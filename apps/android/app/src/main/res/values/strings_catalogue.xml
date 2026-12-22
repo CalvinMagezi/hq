@@ -649,6 +649,9 @@
     <string name="noticed_label_closed_opening">HQ closed while opening</string>
     <string name="noticed_label_safe_copy">Copies of the Vault saved</string>
     <string name="noticed_label_saved_age">Saved copy, age when shown</string>
+    <string name="noticed_group_speech">Speech model kept ready</string>
+    <string name="noticed_label_speech_ready">Already loaded at the tap</string>
+    <string name="noticed_label_speech_let_go">Let go, phone short of memory</string>
     <string name="noticed_label_mic_open">Until the microphone records</string>
     <string name="noticed_label_mic_ready">Until words can show</string>
     <string name="noticed_what_allowed_first_run">Times you tapped Allow on Android\'s notification question during first run.</string>
@@ -668,6 +671,8 @@
     <string name="noticed_what_start_running">Times you tapped Start HQ while HQ was in fact running.</string>
     <string name="noticed_what_closed_opening">Times the app closed during its start.</string>
     <string name="noticed_what_safe_copy">Copies saved from safe mode.</string>
+    <string name="noticed_what_speech_ready">Taps on the message box\'s mic when the speech model was already loaded, of all taps.</string>
+    <string name="noticed_what_speech_let_go">Times HQ gave the speech model\'s memory back because the phone was short.</string>
     <string name="noticed_what_saved_age">How old the copy saved on this phone was each time it was shown.</string>
     <string name="noticed_what_mic_open">How long after tapping the message box\'s mic the phone began to record.</string>
     <string name="noticed_what_mic_ready">How long after that tap the speech model was ready to write what you say.</string>
@@ -2224,6 +2229,8 @@
     <string name="speech_title">Speech model</string>
     <string name="speech_on_phone">On this phone</string>
     <string name="speech_language">Language</string>
+    <string name="speech_keep_ready">Keep speech ready</string>
+    <string name="speech_keep_ready_detail">Loads the speech model before you tap the mic. Uses about 70 MB while the chat is open and for 5 minutes after.</string>
     <string name="speech_language_value">Understands English</string>
     <string name="speech_from">Comes from</string>
     <string name="speech_from_value">The sherpa-onnx project on GitHub</string>

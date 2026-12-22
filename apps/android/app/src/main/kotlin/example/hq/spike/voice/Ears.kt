@@ -17,6 +17,7 @@ import java.io.File
 import java.io.IOException
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.locks.ReentrantLock
+import kotlin.concurrent.withLock
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.withContext
@@ -29,15 +30,34 @@ import kotlinx.coroutines.withContext
 class Ears(app: Context) {
     private val models = VoiceModels(app)
     @Volatile private var recognizer: OnlineRecognizer? = null
-    private val prepareLock = Any()
+    /** Held while the model loads, so it is loaded once and never let go half-way. */
+    private val loadLock = ReentrantLock()
+    /** Requests listening now, guarded by [use]; the model is not let go under them. */
+    private var users = 0
+    private val use = Any()
     /** One microphone user at a time: the voice sheet, or another app's dictation. */
     private val micLock = ReentrantLock()
 
     /** Another listener holds the microphone. */
     class Busy : Exception("the microphone is in use by another request")
 
-    suspend fun prepare() = withContext(Dispatchers.Default) {
-        synchronized(prepareLock) { if (recognizer == null) recognizer = OnlineRecognizer(null, config(models.stt)) }
+    suspend fun prepare() = withContext(Dispatchers.Default) { load() }
+
+    val loaded: Boolean get() = recognizer != null
+
+    /** Loads the model, on the calling thread; takes seconds on a budget phone. */
+    fun load() = loadLock.withLock { if (recognizer == null) recognizer = OnlineRecognizer(null, config(models.stt)) }
+
+    /** Gives the model's memory back. False, and nothing changes, while someone listens or it is loading. */
+    fun unload(): Boolean = synchronized(use) {
+        if (users > 0 || !loadLock.tryLock()) return false
+        try {
+            recognizer?.release()
+            recognizer = null
+            true
+        } finally {
+            loadLock.unlock()
+        }
     }
 
     /**
@@ -51,9 +71,11 @@ class Ears(app: Context) {
     suspend fun hear(stop: AtomicBoolean, wait: Boolean = true, patient: Boolean = false, patience: Patience = Patience.Default, onRecording: () -> Unit, onPartial: (String) -> Unit, onLoad: (Load) -> Unit = {}): String =
         withContext(Dispatchers.IO) {
             if (wait) micLock.lock() else if (!micLock.tryLock()) throw Busy()
+            synchronized(use) { users++ }
             try {
                 hearLocked(stop, patient, patience, onRecording, onPartial, onLoad) { isActive }
             } finally {
+                synchronized(use) { users-- }
                 micLock.unlock()
             }
         }
@@ -79,7 +101,7 @@ class Ears(app: Context) {
             // The microphone is open before the model starts loading, so the load never delays the first words.
             if (recognizer == null) {
                 onLoad(Load.Waiting)
-                loader = Thread({ runCatching { synchronized(prepareLock) { if (recognizer == null) recognizer = OnlineRecognizer(null, config(models.stt)) } } }, "ears-load").also { it.start() }
+                loader = Thread({ runCatching { load() } }, "ears-load").also { it.start() }
             } else onLoad(Load.Ready)
             val started = SystemClock.elapsedRealtime()
             val backlog = AudioBacklog(BACKLOG_CHUNKS)

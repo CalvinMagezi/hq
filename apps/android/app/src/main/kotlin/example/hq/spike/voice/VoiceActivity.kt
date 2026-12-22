@@ -132,6 +132,7 @@ class VoiceActivity : ComponentActivity() {
             }
         }
         askOnResume = true
+        VoiceEngines.speechReady(this).want()
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -157,6 +158,7 @@ class VoiceActivity : ComponentActivity() {
         super.onStop()
         // Nothing listens once the sheet is gone: the microphone is only ever open in front of the owner.
         session.quiet()
+        if (!isChangingConfigurations) VoiceEngines.speechReady(this).left()
         if (!isChangingConfigurations && !dismissing && !awayToSettings) finish()
     }
 
