@@ -1,3 +1,4 @@
+import { toStepWords } from './stepText'
 import { toChangedNotes } from './turnUndo'
 import { hqJson } from './hqAuth'
 import { useThreadStore, type NextStep, type Thread, type ThreadMessage, type ToolStep } from '~/store/threadStore'
@@ -53,6 +54,7 @@ interface ApiToolStep {
   args?: string
   result?: string
   duration_ms?: number
+  step?: unknown
 }
 
 /** Set on replies the backend posted for a watched coding-agent session. */
@@ -138,6 +140,7 @@ function toToolStep(step: ApiToolStep): ToolStep {
     durationMs: step.duration_ms,
     progressMessages: [],
     inputArgs: parseToolArgs(step.args),
+    words: toStepWords(step.step),
     resultOutput: step.result,
   }
 }

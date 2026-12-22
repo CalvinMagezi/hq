@@ -80,9 +80,9 @@ describe('Chat on the panes', () => {
 
 describe('A reply reads result first', () => {
   const steps = [
-    { toolCallId: 'a', toolName: 'vault_read', status: 'done' as const, startedAt: 0, progressMessages: [], inputArgs: { path: 'Notebooks/Shop/Stock rules.md' } },
-    { toolCallId: 'c', toolName: 'vault_read', status: 'done' as const, startedAt: 0, progressMessages: [], inputArgs: { path: 'Notebooks/Projects/Unrelated Scope.md' } },
-    { toolCallId: 'b', toolName: 'vault_write_note', status: 'done' as const, startedAt: 0, progressMessages: [], inputArgs: { path: 'Notebooks/Daily/Steps.md' } },
+    { toolCallId: 'a', toolName: 'vault_read', status: 'done' as const, startedAt: 0, progressMessages: [], inputArgs: { path: 'Notebooks/Shop/Stock rules.md' }, words: { key: 'note_read_named', params: { note: 'Stock rules' } } },
+    { toolCallId: 'c', toolName: 'vault_read', status: 'done' as const, startedAt: 0, progressMessages: [], inputArgs: { path: 'Notebooks/Projects/Unrelated Scope.md' }, words: { key: 'note_read_named', params: { note: 'Unrelated Scope' } } },
+    { toolCallId: 'b', toolName: 'vault_write_note', status: 'done' as const, startedAt: 0, progressMessages: [], inputArgs: { path: 'Notebooks/Daily/Steps.md' }, words: { key: 'note_saved_named', params: { note: 'Steps' } } },
   ]
   const html = (live: boolean) =>
     inRouter(
