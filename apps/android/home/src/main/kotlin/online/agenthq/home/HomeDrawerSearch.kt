@@ -44,6 +44,7 @@ internal enum class DrawerOpening { BROWSE, SEARCH }
 
 private val SearchTextSize = 16.sp
 private val SearchDetailSize = 12.sp
+private const val HQ_CAPTURE = "example.hq.spike.capture.CaptureActivity"
 
 @Composable
 internal fun HomeSearchPill(openSearch: () -> Unit) {
@@ -69,16 +70,45 @@ internal fun AppDrawer(
     opening: DrawerOpening,
     style: HomeStyle,
     reduceMotion: Boolean,
+    used: List<String>,
     close: () -> Unit,
     launch: (LaunchableApp) -> Unit,
 ) {
     val field = remember { TextFieldState() }
     val query = field.text.toString()
-    val matches = remember(apps, query) { rankApps(apps, query, LaunchableApp::label) }
+    val useOrder = remember(used) { used.withIndex().associate { it.value to it.index } }
+    val matches = remember(apps, query, useOrder) {
+        rankApps(apps, query, { useOrder[it.id] ?: Int.MAX_VALUE }, LaunchableApp::label)
+    }
+    val found = remember(state, locked, query) {
+        HqMatches(
+            hqSearchRows(state, locked, query),
+            noteSearchRows(state, locked, query),
+            eventSearchRows(state, locked, query),
+        )
+    }
+    val ask = query.trim().takeIf { it.isNotEmpty() && apps.any { app -> app.packageName == HQ_PACKAGE } }
     val keyboard = LocalSoftwareKeyboardController.current
     val context = LocalContext.current
     val dismiss = { keyboard?.hide(); close() }
     val launchMatch: (LaunchableApp) -> Unit = { app -> launch(app); dismiss() }
+    val openRow: (HqSearchRow) -> Unit = { if (context.openHq(it.destination)) dismiss() }
+    val openNote: (HqRecentNote) -> Unit = { if (context.openHqLink(noteHqLink(it.path))) dismiss() }
+    val openEvent: () -> Unit = { if (context.openCalendarApp()) dismiss() }
+    val askHq: (String) -> Unit = { if (context.askHq(it)) dismiss() }
+    // Enter opens whatever is listed first.
+    val submit: () -> Unit = {
+        val app = matches.firstOrNull()
+        val row = found.rows.firstOrNull()
+        val note = found.notes.firstOrNull()
+        when {
+            app != null -> launchMatch(app)
+            row != null -> openRow(row)
+            note != null -> openNote(note)
+            found.events.isNotEmpty() -> openEvent()
+            ask != null -> askHq(ask)
+        }
+    }
     val pane = stringResource(R.string.all_apps)
 
     Column(Modifier.fillMaxSize().imePadding().testTag("home-drawer").semantics { paneTitle = pane }) {
@@ -87,18 +117,14 @@ internal fun AppDrawer(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(Tokens.Gap),
         ) {
-            DrawerSearchField(field, opening, Modifier.weight(1f)) { matches.firstOrNull()?.let(launchMatch) }
+            DrawerSearchField(field, opening, Modifier.weight(1f)) { submit() }
             HomeButton(stringResource(R.string.close_all_apps), dismiss)
         }
         if (query.isBlank()) {
             if (style == HomeStyle.Minimal) AlphabeticalApps(apps, reduceMotion, launchMatch)
             else AppDrawerGrid(apps, arrangement, dismiss, launch)
         } else {
-            val hqRows = remember(state, locked, query) { hqSearchRows(state, locked, query) }
-            val ask = query.takeIf { apps.any { app -> app.packageName == HQ_PACKAGE } }
-            DrawerSearchResults(query, matches, hqRows, ask, reduceMotion, launchMatch) { destination ->
-                if (context.openHq(destination)) dismiss()
-            }
+            DrawerSearchResults(query, matches, found, ask, reduceMotion, launchMatch, openRow, openNote, openEvent, askHq)
         }
     }
 }
@@ -116,15 +142,25 @@ internal fun AlphabeticalApps(apps: List<LaunchableApp>, reduceMotion: Boolean, 
     }
 }
 
+/** What HQ has sent the phone that matches the query. */
+private data class HqMatches(
+    val rows: List<HqSearchRow>,
+    val notes: List<HqRecentNote>,
+    val events: List<HqCalendarEvent>,
+)
+
 @Composable
 private fun DrawerSearchResults(
     query: String,
     apps: List<LaunchableApp>,
-    hqRows: List<HqSearchRow>,
+    found: HqMatches,
     ask: String?,
     reduceMotion: Boolean,
     launch: (LaunchableApp) -> Unit,
-    openHq: (HqDestination) -> Unit,
+    openRow: (HqSearchRow) -> Unit,
+    openNote: (HqRecentNote) -> Unit,
+    openEvent: () -> Unit,
+    askHq: (String) -> Unit,
 ) {
     val list = remember { LazyListState() }
     LaunchedEffect(query) { list.scrollToItem(0) }
@@ -138,19 +174,30 @@ private fun DrawerSearchResults(
             item { SearchHeading(stringResource(R.string.search_apps)) }
             appRows(apps, launch)
         }
-        if (hqRows.isNotEmpty()) {
+        if (found.rows.isNotEmpty()) {
             item { SearchHeading(stringResource(R.string.search_hq)) }
-            items(hqRows) { row ->
+            items(found.rows) { row ->
                 val status = when (row.destination) {
                     HqDestination.CHAT -> row.agentState?.label
                     HqDestination.TASKS -> R.string.search_task_running
                     HqDestination.INBOX -> R.string.search_approval_pending
                 }
-                SearchRow(row.title, row.taskTitle, status?.let { stringResource(it) }) { openHq(row.destination) }
+                SearchRow(row.title, row.taskTitle, status?.let { stringResource(it) }) { openRow(row) }
+            }
+        }
+        if (found.notes.isNotEmpty()) {
+            item { SearchHeading(stringResource(R.string.widget_recent_vault)) }
+            items(found.notes) { note -> SearchRow(noteTitle(note), note.folder.ifBlank { null }) { openNote(note) } }
+        }
+        if (found.events.isNotEmpty()) {
+            item { SearchHeading(stringResource(R.string.widget_calendar)) }
+            items(found.events) { event ->
+                val time = calendarTime(CalendarWidgetRow(event.startMs, event.allDay, event.title), System.currentTimeMillis())
+                SearchRow(event.title, time) { openEvent() }
             }
         }
         if (ask != null) item {
-            SearchRow(stringResource(R.string.search_ask_hq, ask)) { openHq(HqDestination.CHAT) }
+            SearchRow(stringResource(R.string.search_ask_hq, ask)) { askHq(ask) }
         }
     }
 }
@@ -190,6 +237,18 @@ private fun SearchRow(
 }
 
 internal fun Context.openHq(destination: HqDestination): Boolean = openHqLink(destination.uri)
+
+/**
+ * Hands the typed words to HQ's capture sheet, opened on Chat, so they are not typed twice. Nothing is
+ * sent until the owner taps there, and the same sheet can keep them as a note or a task instead.
+ */
+private fun Context.askHq(words: String): Boolean = runCatching {
+    startActivity(
+        Intent(Intent.ACTION_SEND).setClassName(HQ_PACKAGE, HQ_CAPTURE)
+            .setType("text/plain").putExtra(Intent.EXTRA_TEXT, words).putExtra("mode", "chat")
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+    )
+}.isSuccess || openHq(HqDestination.CHAT)
 
 internal fun Context.openHqLink(link: String): Boolean = runCatching {
     startActivity(Intent(Intent.ACTION_VIEW, link.toUri()).setPackage(HQ_PACKAGE))

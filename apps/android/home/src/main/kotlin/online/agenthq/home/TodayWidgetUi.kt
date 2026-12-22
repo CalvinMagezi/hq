@@ -316,7 +316,7 @@ private fun CalendarWidget(rows: List<CalendarWidgetRow>, nowMs: Long, onOpenCal
 }
 
 @Composable
-private fun calendarTime(row: CalendarWidgetRow, nowMs: Long): String {
+internal fun calendarTime(row: CalendarWidgetRow, nowMs: Long): String {
     if (row.allDay) return stringResource(R.string.calendar_all_day)
     val zone = ZoneId.systemDefault()
     val start = Instant.ofEpochMilli(row.startMs).atZone(zone)
