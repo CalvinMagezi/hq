@@ -141,7 +141,7 @@ pub(super) const TABLE: &[(&str, &[Trait])] = &[
     ("session_search", &[KeyRead, KeyHandoff, KeyNotes, UntrustedSource, EagerPhone, ReadOnly]),
     ("tool_output_read", &[UntrustedSource]),
     ("topic_manage", &[]),
-    ("topic_read", &[UntrustedSource, ReadOnly]),
+    ("topic_read", &[KeyAgent, UntrustedSource, ReadOnly]),
     ("trace", &[UntrustedSource, ReadOnly]),
     ("trace_export", &[]),
     // notifications
