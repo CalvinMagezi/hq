@@ -34,6 +34,11 @@ pub fn is_finance(parts: &[&str]) -> bool {
     })
 }
 
+/// Whether the text names a sum of money.
+pub fn has_amount(text: &str) -> bool {
+    AMOUNT.is_match(text)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
