@@ -428,10 +428,11 @@ const TASK_PROTOCOL_STEPS: &str = "## Working on tasks\n\
      4. Stop with `task_release` and a status: `ready_for_review` when done and it needs checking, `blocked` (the summary is the reason) when stuck, `to_do` to hand it back. Never `complete` unless the work is verified.\n";
 const TASK_PROTOCOL_LINKS: &str = "5. Link what a task came from with `task_link_add`. File a big piece of work as its own initiative with one task per workstream.\n\
      Knowledge and notes belong in the vault, not in tasks.\n\n";
-/// The tasks scope has no link-writing tool and no vault, so its step 5 names what it can do.
-/// Tools that change many tasks in one call. Each gets a batch id (when the caller sent none).
-const BATCH_TOOLS: [&str; 2] = ["task_create_many", "task_update_many"];
+/// Tools that change many tasks or notes in one call. Each gets a batch id (when the caller sent
+/// none).
+const BATCH_TOOLS: [&str; 3] = ["task_create_many", "task_update_many", "vault_bulk"];
 
+/// The tasks scope has no link-writing tool and no vault, so its step 5 names what it can do.
 const TASK_PROTOCOL_LINKS_SCOPED: &str = "5. Give `task_create` the `links` a task came from (a url, pull request, commit or task). `task_create_many` files a big piece of work in one call.\n\n";
 
 /// What a tasks-scoped connection is told on connect: the restricted-access note and how to
@@ -732,7 +733,7 @@ async fn handle_call_as(
         && let Some(obj) = call_args.as_object_mut()
     {
         obj.insert(hq_db::actors::TRACE_ARG.into(), json!(trace_id));
-        // A call that acts on many tasks gets one batch id, which the call's own ledger row and
+        // A call that acts on many things gets one batch id, which the call's own ledger row and
         // every row its items write then share.
         if BATCH_TOOLS.contains(&args.tool.as_str()) && !obj.contains_key("batch_id") {
             obj.insert("batch_id".into(), json!(hq_db::ledger::new_batch_id()));

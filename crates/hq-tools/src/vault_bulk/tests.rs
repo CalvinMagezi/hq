@@ -2,14 +2,15 @@ use super::*;
 
 struct Fixture {
     dir: tempfile::TempDir,
+    db: Arc<Database>,
     tool: Box<dyn HqTool>,
 }
 
 fn fixture() -> Fixture {
     let dir = tempfile::tempdir().unwrap();
     let db = Arc::new(Database::open_memory().unwrap());
-    let tool = create_vault_bulk_tools(dir.path(), Some(db)).remove(0);
-    Fixture { dir, tool }
+    let tool = create_vault_bulk_tools(dir.path(), Some(db.clone())).remove(0);
+    Fixture { dir, db, tool }
 }
 
 impl Fixture {
@@ -63,6 +64,19 @@ async fn one_confirm_trashes_a_folder_and_one_undo_brings_it_back() {
     assert!(!f.has("Notebooks/Inbox/n0.md"));
     let again = f.apply(&preview, json!({})).await.unwrap_err();
     assert!(again.to_string().contains("run once"), "{again}");
+
+    // One ledger row per note, all found by one batch id.
+    let id = preview["plan_id"].as_str().unwrap();
+    let rows: i64 =
+        f.db.with_conn(|c| {
+            Ok(c.query_row(
+                "SELECT COUNT(*) FROM hq_ledger WHERE batch_id = ?1 AND subject_kind = 'note'",
+                [id],
+                |r| r.get(0),
+            )?)
+        })
+        .unwrap();
+    assert_eq!(rows, 40);
 
     let undone = f.undo(&preview).await.unwrap();
     assert_eq!(undone["undone"], 40, "{undone}");

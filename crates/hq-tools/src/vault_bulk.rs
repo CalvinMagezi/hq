@@ -11,6 +11,7 @@
 use anyhow::{Result, bail};
 use async_trait::async_trait;
 use hq_db::Database;
+use hq_db::ledger;
 use hq_db::vault_bulk as plans;
 use hq_vault::VaultClient;
 use hq_vault::rel_path::{RelPath, TRASH_FOLDER, owner_only_folder, protected_folder};
@@ -647,6 +648,49 @@ impl VaultBulkTool {
         Ok(())
     }
 
+    /// One ledger row per note, all under one batch id (the gateway's for this call, else the
+    /// plan id), so `trace` can say what a bulk call did. Names only. Best effort.
+    fn record_in_ledger(
+        &self,
+        args: &Value,
+        actor: &str,
+        plan_id: &str,
+        action: &str,
+        notes: &[&str],
+    ) {
+        let text = |key: &str| {
+            args.get(key)
+                .and_then(Value::as_str)
+                .filter(|s| !s.is_empty())
+        };
+        let fresh = ledger::new_trace_id();
+        let written = self.db.with_conn(|c| {
+            for note in notes {
+                ledger::append(
+                    c,
+                    &ledger::Entry {
+                        kind: ledger::Kind::Write,
+                        actor: text(hq_db::actors::ACTOR_ARG).unwrap_or(actor),
+                        agent_session: text(hq_db::actors::SESSION_ARG),
+                        client: text(hq_db::actors::CLIENT_ARG),
+                        trace_id: text(hq_db::actors::TRACE_ARG).unwrap_or(&fresh),
+                        span_id: &ledger::new_span_id(),
+                        parent_span_id: None,
+                        batch_id: text("batch_id").or(Some(plan_id)),
+                        tool: Some("vault_bulk"),
+                        subject: Some((ledger::SubjectKind::Note, note)),
+                        ok: true,
+                        detail: Some(json!({ "action": action, "plan": plan_id })),
+                    },
+                )?;
+            }
+            Ok(())
+        });
+        if let Err(e) = written {
+            tracing::debug!(error = %e, "vault_bulk: ledger rows not written");
+        }
+    }
+
     fn save(&self, plan_id: &str, done: &[Done]) -> Result<()> {
         let results = serde_json::to_string(done)?;
         self.db
@@ -725,6 +769,8 @@ impl VaultBulkTool {
             one.after = note_hash(root, &one.now);
         }
         self.save(&plan.id, &done)?;
+        let notes: Vec<&str> = done.iter().map(|d| d.path.as_str()).collect();
+        self.record_in_ledger(args, actor, &plan.id, action.as_str(), &notes);
         Ok(json!({
             "plan_id": plan.id,
             "action": action.as_str(),
@@ -812,21 +858,22 @@ impl VaultBulkTool {
             .iter()
             .map(|d| skip(&d.now, "changed or gone since the batch"))
             .collect();
-        let mut restored = 0;
+        let mut restored: Vec<&str> = Vec::new();
         for one in ready.into_iter().rev() {
             if let Some(why) = fence.refusal(&one.path) {
                 skipped.push(skip(&one.path, why));
                 continue;
             }
             match self.undo_one(action, one, args).await {
-                Ok(()) => restored += 1,
+                Ok(()) => restored.push(&one.path),
                 Err(e) => skipped.push(skip(&one.now, e.to_string())),
             }
         }
+        self.record_in_ledger(args, actor, &plan.id, "undo", &restored);
         Ok(json!({
             "plan_id": plan.id,
             "action": action.as_str(),
-            "undone": restored,
+            "undone": restored.len(),
             "skipped_total": skipped.len(),
             "skipped": skipped.into_iter().take(SHOWN).collect::<Vec<_>>(),
         }))

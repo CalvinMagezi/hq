@@ -1,4 +1,4 @@
-# A bulk note move reads the whole vault once or twice for every note
+# A bulk note move reads the whole vault several times for every note
 
 **Reason skipped:** each note goes through `vault_move`, so links, search, topics and provenance behave as for a single move. A batch planner would have to repeat all of that.
 **Date:** 2026-12-22
