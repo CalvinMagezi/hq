@@ -360,8 +360,11 @@ heat, uptime or tools needs its own `detail` card. Three cards per caller may wa
 text is built from the cleaned actor id and the registry's own machine names, never from text the
 caller sent, and an unknown machine answers with no list of the known ones. Every ask, allowed or
 not, writes an audit row with the actor id (`hq machines audit`). Stop everything ends every grant
-and voids an approval nobody has used. A tool that raises a card is not `ReadOnly`; the row that
-puts `device_state` on the read profile waits for the agent-profile change in the gateway thread.
+and voids an approval nobody has used. A tool that raises a card is not `ReadOnly`, so it is not on
+the read key. **Reach as built (2026-12-22):** `device_state` and `device_apps` carry `KeyAgent` in the
+traits table, so an outside agent with its own `hqp_` key can call them and gets a card for each
+machine (`device_apps`: a card each ask). They are not on `KeyRead`, so a read-only key or a
+connector's read grant never reaches them. A test holds both facts.
 
 **S6 first half as built (2026-12-21).** `device_apps { host?, kind? }`. A computer answers
 `running`: the busiest programs by name from its last facts. This phone answers `recent` (apps used

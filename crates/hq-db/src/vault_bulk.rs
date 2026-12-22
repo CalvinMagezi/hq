@@ -1,4 +1,4 @@
-//! Stored plans of the `vault_bulk` tool (`sql/251_vault_bulk_plans.sql`). The tool decides what a
+//! Stored plans of the `vault_bulk` tool (`sql/253_vault_bulk_plans.sql`). The tool decides what a
 //! plan does; this keeps it, lets it run once and keeps what it did for the undo.
 
 use anyhow::Result;

@@ -701,14 +701,12 @@ async fn handle_call_as(
             None,
         ));
     }
-    // The agent profile reads the owner's people, money and family folders and does not write them.
-    if allowed == Some(agent_allowlist())
-        && caller.connector.is_none()
-        && touches_owner_only_folder(&args.tool, &call_args)
-    {
+    // The agent profile, on a key or a connector grant, reads the owner's people, money and
+    // family folders and does not write them.
+    if allowed == Some(agent_allowlist()) && touches_owner_only_folder(&args.tool, &call_args) {
         return Err(ErrorData::invalid_params(
             format!(
-                "{}: this key can read the owner's People, Finances and Family folders but not write them. Put what you found in a note elsewhere and say so on your task.",
+                "{}: the agent profile can read the owner's People, Finances and Family folders but not write them. Put what you found in a note elsewhere and say so on your task.",
                 args.tool
             ),
             None,
@@ -1073,7 +1071,7 @@ fn mark_scope(args: &mut Value, allowed: Option<&[&str]>, connector: Option<&str
             json!(label),
         );
     }
-    if allowed == Some(agent_allowlist()) && connector.is_none() {
+    if allowed == Some(agent_allowlist()) {
         obj.insert(
             hq_tools::harness_session::OWNER_FOLDERS_READ_ONLY_ARG.into(),
             json!(true),
@@ -1663,11 +1661,12 @@ mod tests {
     }
 
     #[test]
-    fn only_an_agent_profile_key_is_marked_read_only_in_the_owners_folders() {
+    fn only_the_agent_profile_is_marked_read_only_in_the_owners_folders() {
         let key = hq_tools::harness_session::OWNER_FOLDERS_READ_ONLY_ARG;
         for (allowed, connector, marked) in [
             (Some(agent_allowlist()), None, true),
-            (Some(agent_allowlist()), Some("Claude"), false),
+            (Some(agent_allowlist()), Some("Claude"), true),
+            (Some(notes_allowlist()), Some("Claude"), false),
             (None, None, false),
         ] {
             let mut args = json!({ key: !marked });

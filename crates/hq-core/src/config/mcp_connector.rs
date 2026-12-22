@@ -147,7 +147,7 @@ pub const ACME_DIRECTORY_LETSENCRYPT_STAGING: &str =
     "https://acme-staging-v02.api.letsencrypt.org/directory";
 
 /// Grant scopes a consent page may offer, narrowest first.
-pub const CONNECTOR_SCOPES: &[&str] = &["read_only", "tasks", "notes", "full"];
+pub const CONNECTOR_SCOPES: &[&str] = &["read_only", "tasks", "notes", "agent", "full"];
 
 /// The connector's settings once checked. Origins are lowercase, with no trailing slash.
 #[derive(Debug, Clone, PartialEq, Eq)]

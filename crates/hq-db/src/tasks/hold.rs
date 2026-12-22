@@ -8,6 +8,8 @@ use super::*;
 
 pub const HOLD_PARKED: &str = "parked";
 pub const HOLD_PROPOSED: &str = "proposed";
+/// The tag an intake source puts on a task it proposes; lifting the hold takes it off.
+pub const TAG_PROPOSED: &str = "intake-proposed";
 
 /// SQL term for "this task row (alias `t`) holds nothing", for every query that decides what
 /// work could be picked up or counted as open.
@@ -89,6 +91,12 @@ pub(super) fn clear_task_hold(conn: &Connection, task_id: &str, by: &str) -> Res
          WHERE id = ?1",
         params![task_id],
     )?;
+    if hold == HOLD_PROPOSED {
+        conn.execute(
+            "DELETE FROM task_tags WHERE task_id = ?1 AND tag = ?2",
+            params![task_id, TAG_PROPOSED],
+        )?;
+    }
     log(conn, task_id, "lift", &hold, by, None)?;
     Ok(true)
 }
