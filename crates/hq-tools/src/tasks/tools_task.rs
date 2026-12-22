@@ -358,7 +358,7 @@ impl HqTool for TaskListTool {
         true
     }
     fn search_hint(&self) -> Option<&str> {
-        Some("list/filter tasks by space, initiative, status, tag, priority; find my queue by tag")
+        Some("List open tasks or find my queue by tag, space, initiative, status or priority")
     }
     async fn execute(&self, args: Value) -> Result<Value> {
         let mut filter = t::TaskFilter {
@@ -584,6 +584,10 @@ impl HqTool for TaskGetTool {
     fn name(&self) -> &str {
         "task_get"
     }
+    fn search_hint(&self) -> Option<&str> {
+        Some("Show task details by internal or display ID, including subtasks and dependencies")
+    }
+
     fn description(&self) -> &str {
         "Get a single task by its internal id or display id (e.g. \"AGENT-HQ-027\"), with its \
          sub-tasks and the tasks it is blocking. blocked_by lists open dependencies."

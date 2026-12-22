@@ -26,4 +26,17 @@ fn the_instructions_of_the_real_registry_fit_under_two_kilobytes() {
         text.len()
     );
     assert!(text.contains("task_next") && text.contains("Categories: "));
+    for name in [
+        "hq_read",
+        "hq_write",
+        "vault_search",
+        "vault_read",
+        "vault_note",
+        "web_search",
+        "web_fetch",
+        "harness_session_status",
+        "harness_session_spawn",
+    ] {
+        assert!(text.contains(&format!("`{name}`")), "missing {name}");
+    }
 }

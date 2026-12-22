@@ -222,7 +222,7 @@ impl HqTool for HarnessSessionSpawnTool {
     /// Read by the phone's per-turn hint ranker, which loads this tool on request: the words a person asks with.
     fn search_hint(&self) -> Option<&str> {
         Some(
-            "Send a helper, a coding agent such as Claude Code or Codex, to do longer work like fix a failing test, build a feature or change a repository on the laptop",
+            "Start a coding agent or send a helper to fix a failing test, build a feature or change a repository on your computer or laptop",
         )
     }
     fn description(&self) -> &str {

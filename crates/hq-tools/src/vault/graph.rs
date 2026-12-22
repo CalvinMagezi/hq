@@ -85,6 +85,10 @@ impl HqTool for VaultSearchTool {
         )
     }
 
+    fn search_hint(&self) -> Option<&str> {
+        Some("Find notes about a topic in the vault by keyword, meaning or recency")
+    }
+
     fn description(&self) -> &str {
         "Search vault notes by keyword, semantic, hybrid, or recency. Supports filtering by notebook and tags, and sorting by relevance or recency. Each result includes when it was last touched."
     }

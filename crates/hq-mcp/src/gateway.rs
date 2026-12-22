@@ -469,6 +469,14 @@ pub fn server_instructions(registry: &ToolRegistry) -> String {
          - `hq_discover(category?, query?)` lists categories; a category or query lists tools; a tool's exact name gives its schema and usage notes.\n\n",
         registry.len(),
     ));
+    if registry.get("vault_search").is_some()
+        && registry.get("web_search").is_some()
+        && registry.get("harness_session_spawn").is_some()
+    {
+        instructions.push_str(
+            "Use `hq_read` for read-only tools such as `vault_search`, `vault_read`, `web_search`, `web_fetch` and `harness_session_status`. Use `hq_write` for actions such as `vault_note` and `harness_session_spawn`.\n\n",
+        );
+    }
     if registry.get("task_claim").is_some() {
         instructions.push_str(TASK_PROTOCOL_STEPS);
         instructions.push_str(TASK_PROTOCOL_LINKS);
@@ -1117,6 +1125,7 @@ fn compact_output(text: String, tool: &str) -> String {
 mod tests {
     use super::*;
     use hq_tool_api::registry::HqTool;
+    use std::sync::Arc;
 
     struct DummyTool {
         name: &'static str,
@@ -2197,6 +2206,44 @@ mod tests {
         let map = args.as_object().unwrap().clone();
         let r = handle_discover(registry, Some(&map), allowed).unwrap();
         serde_json::from_str(&r.content[0].as_text().unwrap().text).unwrap()
+    }
+
+    fn search_registry(vault: &tempfile::TempDir) -> ToolRegistry {
+        let path = vault.path();
+        let mut config = hq_core::config::HqConfig {
+            vault_path: path.to_path_buf(),
+            ..Default::default()
+        };
+        config.self_update.enabled = true;
+        config.topics.enabled = true;
+        crate::registry::create_default_registry(
+            Arc::new(hq_vault::VaultClient::new(path.to_path_buf()).unwrap()),
+            Arc::new(hq_db::Database::open_memory().unwrap()),
+            path.join("skills"),
+            path.join("Agents"),
+            Some(&config),
+        )
+    }
+
+    #[test]
+    fn every_registered_tool_name_returns_its_full_schema_first() {
+        let vault = tempfile::tempdir().unwrap();
+        let registry = search_registry(&vault);
+        let mut failures = Vec::new();
+        for tool in registry.list() {
+            let found = discover_json(&registry, json!({"query": tool.name}), None);
+            let tools = found["tools"].as_array().unwrap();
+            if tools.len() != 1
+                || tools[0]["name"] != tool.name
+                || tools[0]["parameters"] != tool.parameters
+            {
+                failures.push(tool.name);
+            }
+        }
+        assert!(
+            failures.is_empty(),
+            "exact discovery failed for {failures:?}"
+        );
     }
 
     #[test]
