@@ -121,11 +121,13 @@ class HqClient(private val token: () -> String, private val base: String = LOCAL
         )
     }
 
-    /** Oldest first within the page. Pass the oldest id you have as [before] for the page above it. */
-    suspend fun messages(threadId: String, before: String? = null, limit: Int = MESSAGE_PAGE): List<StoredMessage> {
+    /** Oldest first within the page. Pass the oldest id you have as [before] for the page above it. [rows] sees HQ's own objects, for [SavedChat]. */
+    suspend fun messages(threadId: String, before: String? = null, limit: Int = MESSAGE_PAGE, rows: ((JSONArray) -> Unit)? = null): List<StoredMessage> {
         val query = "limit=$limit" + (before?.let { "&before=$it" } ?: "")
         return send(authed("/api/threads/$threadId/messages?$query").build()) { body ->
-            JSONArray(body).objects().map(StoredMessage::from)
+            val array = JSONArray(body)
+            rows?.invoke(array)
+            array.objects().map(StoredMessage::from)
         }
     }
 

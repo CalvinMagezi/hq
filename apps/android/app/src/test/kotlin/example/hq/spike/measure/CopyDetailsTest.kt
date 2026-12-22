@@ -60,6 +60,8 @@ class CopyDetailsTest {
             start.closed_while_opening 0 | 0
             safe_copy.saved 1 | 0
             saved_copy.age 12/3/1 | 8/0/0
+            mic.tap_to_open 0/0/0/0 | 0/0/0/0
+            mic.tap_to_ready 0/0/0/0 | 0/0/0/0
 
         """.trimIndent()
         assertEquals(expected, text)

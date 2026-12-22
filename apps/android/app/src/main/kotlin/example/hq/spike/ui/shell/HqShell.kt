@@ -217,16 +217,6 @@ fun HqShell(
 }
 
 @Composable
-fun NotBuilt(place: Place) {
-    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-        Text(
-            "${place.label} is not built in the native app yet.",
-            style = HqType.BodySm, color = Mts.InkMuted, textAlign = TextAlign.Center, modifier = Modifier.padding(horizontal = 32.dp),
-        )
-    }
-}
-
-@Composable
 fun TopBar(
     title: String, status: String, statusColor: Color, onSearch: () -> Unit, onSettings: () -> Unit, showSearch: Boolean = true, updateDot: Boolean = false,
     actions: @Composable () -> Unit = {}, stopped: Boolean = false, onStatus: () -> Unit = {},

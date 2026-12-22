@@ -1,6 +1,3 @@
-import { queryOptions } from '@tanstack/react-query'
-import { hqJson } from './hqAuth'
-
 export interface OpenRouterUsage {
   usage: number
   usage_daily: number | null
@@ -23,13 +20,6 @@ export interface OpenRouterUsageResponse {
   note?: string
   error?: string
 }
-
-export const OPENROUTER_USAGE_POLL_MS = 60_000
-
-export const openrouterUsageQuery = queryOptions({
-  queryKey: ['openrouter-usage'],
-  queryFn: (): Promise<OpenRouterUsageResponse> => hqJson('/api/openrouter-usage'),
-})
 
 const SMALL_USD = 10
 
