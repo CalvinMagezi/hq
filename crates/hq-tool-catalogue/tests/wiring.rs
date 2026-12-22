@@ -234,15 +234,17 @@ fn every_tool_type_in_the_source_is_in_the_catalogue() {
     let dir = tempfile::tempdir().unwrap();
     let config = rich_config(dir.path());
     let mut built: BTreeSet<String> = BTreeSet::new();
-    let services = [
-        mcp_services(dir.path(), &config),
-        chat_services(
-            dir.path(),
-            &config,
-            Some(RequestIdentity::from_web_thread("th-1", false, false)),
-            Provenance::OwnerTyped,
-        ),
-    ];
+    let mut chat = chat_services(dir.path(), &config, None, Provenance::OwnerTyped);
+    // The main chat, which is where `send_to_topic` is listed.
+    let main = chat
+        .db
+        .as_ref()
+        .unwrap()
+        .with_conn(|c| Ok(hq_db::chat::main_thread(c)?.thread_id))
+        .unwrap();
+    chat.chat.as_mut().unwrap().identity =
+        Some(RequestIdentity::from_web_thread(&main, false, false));
+    let services = [mcp_services(dir.path(), &config), chat];
     for services in &services {
         for tool in build_tools(services) {
             built.insert(base_name(tool.type_label()));
@@ -423,4 +425,29 @@ async fn explain_tool_visibility_says_where_a_tool_is_built_and_who_reaches_it()
         .unwrap();
     assert_eq!(git["owner_approval"], "zone B: the owner's tap");
     assert_eq!(git["dropped_on_a_phone_install"], true);
+}
+
+#[test]
+fn only_a_typed_turn_in_the_main_chat_can_pass_work_to_a_topic() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut config = rich_config(dir.path());
+    config.topics.enabled = true;
+    let mut services = chat_services(dir.path(), &config, None, Provenance::OwnerTyped);
+    let main = services
+        .db
+        .as_ref()
+        .unwrap()
+        .with_conn(|c| Ok(hq_db::chat::main_thread(c)?.thread_id))
+        .unwrap();
+    let mut listed = |thread: &str, provenance| {
+        let chat = services.chat.as_mut().unwrap();
+        chat.identity = Some(RequestIdentity::from_web_thread(thread, false, false));
+        chat.provenance = provenance;
+        names(&services).iter().any(|n| n == "send_to_topic")
+    };
+    assert!(listed(&main, Provenance::OwnerTyped));
+    assert!(!listed("a-topic-chat", Provenance::OwnerTyped));
+    for provenance in [Provenance::Automated, Provenance::Ask, Provenance::SubAgent] {
+        assert!(!listed(&main, provenance), "{provenance:?}");
+    }
 }
