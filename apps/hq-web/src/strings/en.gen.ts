@@ -647,7 +647,7 @@ export const en = {
   hub_note_phone_own: "The phone's own settings, like Background work and Keep running, are on the phone.",
   hub_shown_by: "Shown by HQ Hub on this computer",
   hub_notif_needs_title: "Needs you on this computer",
-  hub_notif_needs_body: "HQ Hub shows a notice on this computer. Its only button is Open.",
+  hub_notif_needs_body: "HQ Hub shows a notice on this computer. Small requests can be answered there.",
   hub_notif_updates_title: "Updates",
   hub_notif_updates_body: "This window has no web push. Your phone shows its own notifications.",
   hub_notif_updates_body_here: "This window has no web push. HQ Hub shows the notices.",

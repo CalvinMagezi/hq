@@ -247,7 +247,11 @@ impl World for Live {
             Some("pending_owner_approval") => bail!(
                 "the owner has not yet allowed pull requests for {repo}; HQ asked, and the handover can be asked for again once they answer"
             ),
-            _ => bail!("publish did not report a result"),
+            other => bail!(
+                "publish did not open the pull request ({}): {}",
+                other.unwrap_or("no status"),
+                reply["message"].as_str().unwrap_or("no reason given")
+            ),
         }
     }
 

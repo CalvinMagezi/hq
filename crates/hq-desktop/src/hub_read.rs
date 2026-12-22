@@ -1,7 +1,9 @@
 //! What the native window reads from this machine's own HQ: a closed list of GET routes, sent to
 //! the local web server with this machine's web token, and only once that server has proved it
-//! holds the token. Never a path the page chooses, never a write, never a paired hub (whose token
-//! this app does not hold). See `docs/security/DESKTOP.md`, section "Reading HQ from the window".
+//! holds the token. Never a path the page chooses, never a write by the page, and no page command
+//! reaches a paired hub. The app's own notices read what waits on a paired hub and send the
+//! owner's Allow or Decline there (`crate::waiting`). See `docs/security/DESKTOP.md`, section
+//! "Reading HQ from the window".
 
 use anyhow::{Context, Result, bail};
 use serde::Deserialize;
@@ -65,6 +67,11 @@ fn utc_text(secs: i64) -> String {
         .to_string()
 }
 
+/// HQ answered 401: the token is no longer good.
+#[derive(Debug, thiserror::Error)]
+#[error("HQ answered 401: it refused the sign-in")]
+pub struct SignInRefused;
+
 /// Reads one route. `token` must already be proven to belong to the server at `upstream`.
 pub async fn read(upstream: SocketAddr, token: &str, what: &HubRead) -> Result<serde_json::Value> {
     let client = reqwest::Client::builder()
@@ -80,6 +87,9 @@ pub async fn read(upstream: SocketAddr, token: &str, what: &HubRead) -> Result<s
         .send()
         .await
         .context("HQ did not answer")?;
+    if answer.status() == reqwest::StatusCode::UNAUTHORIZED {
+        return Err(anyhow::Error::new(SignInRefused));
+    }
     if !answer.status().is_success() {
         bail!("HQ answered {} for {}", answer.status(), what.path());
     }
