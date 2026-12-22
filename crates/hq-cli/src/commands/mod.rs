@@ -1,6 +1,7 @@
 pub mod adoption;
 pub mod agents;
 pub mod approvals;
+pub mod audit;
 pub mod browser_login;
 pub mod chat;
 pub mod chrome;

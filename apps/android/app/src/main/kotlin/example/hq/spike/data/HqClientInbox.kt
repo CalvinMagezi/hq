@@ -22,30 +22,34 @@ suspend fun HqClient.notifications(state: String?, limit: Int = 50): HqClient.In
     send(authed("/api/notifications?limit=$limit" + (state?.let { "&state=$it" } ?: "")).build()) { text ->
         val o = JSONObject(text)
         HqClient.InboxList(
-            o.optJSONArray("notifications").objects().map { n ->
-                val meta = n.optJSONObject("metadata")
-                val extra = meta?.optJSONObject("extra")
-                HqClient.InboxItem(
-                    n.getString("id"), n.optString("kind", ""), n.optString("title", ""), n.optString("description", ""), n.optString("state", ""),
-                    n.optString("created_at", ""), meta?.optStringOrNull("link"), extra?.optStringOrNull("source_task"), extra?.optStringOrNull("val_kind"),
-                    n.optJSONArray("actions").strings(), alertDialog(meta), approvalFacts(meta),
-                    signInDevice(meta), n.optBoolean("silenced", false),
-                    if (n.has("owner_only")) n.optBoolean("owner_only") else null, n.optStringOrNull("source_group"), n.optStringOrNull("expired_reason"),
-                    siteApprovals(n, meta), openLabel = extra?.optStringOrNull("open_label"),
-                    read = if (n.has("read")) n.optBoolean("read") else null,
-                    file = meta?.optStringOrNull("artifact_path"),
-                    chat = n.optStringOrNull("chat"),
-                    hasChat = n.has("chat"),
-                    ask = AskFacts.parse(meta),
-                    reach = ReachFacts.parse(n.optJSONObject("reach")),
-                )
-            },
+            o.optJSONArray("notifications").objects().map(::inboxItem),
             o.optInt("unread_count", 0), o.optInt("pending_approvals_count", 0),
             if (o.has("needs_you_owner_only")) o.optInt("needs_you_owner_only") else null,
             if (o.has("needs_you_helpers")) o.optInt("needs_you_helpers") else null,
             o.optInt("expired_count", 0),
         )
     }
+
+/** One item of the inbox as HQ sends it. */
+internal fun inboxItem(n: JSONObject): HqClient.InboxItem {
+    val meta = n.optJSONObject("metadata")
+    val extra = meta?.optJSONObject("extra")
+    return HqClient.InboxItem(
+        n.getString("id"), n.optString("kind", ""), n.optString("title", ""), n.optString("description", ""), n.optString("state", ""),
+        n.optString("created_at", ""), meta?.optStringOrNull("link"), extra?.optStringOrNull("source_task"), extra?.optStringOrNull("val_kind"),
+        n.optJSONArray("actions").strings(), alertDialog(meta), approvalFacts(meta),
+        signInDevice(meta), n.optBoolean("silenced", false),
+        if (n.has("owner_only")) n.optBoolean("owner_only") else null, n.optStringOrNull("source_group"), n.optStringOrNull("expired_reason"),
+        siteApprovals(n, meta), openLabel = extra?.optStringOrNull("open_label"),
+        read = if (n.has("read")) n.optBoolean("read") else null,
+        file = meta?.optStringOrNull("artifact_path"),
+        chat = n.optStringOrNull("chat"),
+        hasChat = n.has("chat"),
+        ask = AskFacts.parse(meta),
+        reach = ReachFacts.parse(n.optJSONObject("reach")),
+        waiting = WaitingFacts.parse(n.optJSONObject("waiting")),
+    )
+}
 
 /** Marks every update read, which is what "Mark all as read" asks. */
 suspend fun HqClient.markAllRead() { postJson("/api/notifications/read-all") }
@@ -117,4 +121,23 @@ suspend fun HqClient.approveLowRisk(ids: List<String>): BatchResult =
     send(authed("/api/notifications/approve-low-risk").post(json(JSONObject().put("ids", JSONArray(ids)))).build()) { text ->
         val o = JSONObject(text)
         BatchResult(o.optJSONArray("approved")?.length() ?: 0, o.optJSONArray("skipped")?.length() ?: 0)
+    }
+
+/** A finished piece of work waiting for one tap. [itemId] is the inbox item that carries its answer. */
+data class StagedHandoff(val itemId: String?, val kind: String, val tainted: Boolean, val replaces: Boolean)
+
+suspend fun HqClient.handoffs(): List<StagedHandoff> = send(authed("/api/handoffs").get().build()) { text ->
+    val rows = JSONObject(text).optJSONArray("handoffs") ?: JSONArray()
+    (0 until rows.length()).map { rows.getJSONObject(it) }.map { o ->
+        StagedHandoff(o.optString("item_id").takeIf { !o.isNull("item_id") && it.isNotBlank() }, o.optString("kind"), o.optBoolean("tainted", true), o.optBoolean("replace", true))
+    }
+}
+
+data class FiledHandoffs(val filed: Int, val failed: Int)
+
+/** Files every waiting note that is safe to file together. HQ decides which; the rest stays for a look. */
+suspend fun HqClient.fileSafeHandoffs(): FiledHandoffs =
+    send(authed("/api/handoffs/file-safe").post(json(JSONObject())).build()) { text ->
+        val o = JSONObject(text)
+        FiledHandoffs(o.optInt("filed"), o.optInt("failed"))
     }

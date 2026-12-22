@@ -44,6 +44,19 @@ pub async fn run_vault_cleanup(vault_path: &Path, db: &Database) -> Result<()> {
             Err(e) => tracing::warn!(%e, "vault-cleanup: provenance purge failed"),
         }
 
+        // Closed months of the agent ledger go to `_data/ledger/` first; then reads past 90 days
+        // and everything past 365 days leave the database. Nothing is pruned unless it is in a file.
+        match db.with_conn(|conn| {
+            hq_tools::trace_export::run_monthly(vault_path, conn, chrono::Utc::now())
+        }) {
+            Ok(r) if r.rows_written == 0 && r.rows_pruned == 0 => {}
+            Ok(r) => actions.push(format!(
+                "Ledger: wrote {} row(s) to monthly files, dropped {} old row(s) from the database",
+                r.rows_written, r.rows_pruned
+            )),
+            Err(e) => tracing::warn!(%e, "vault-cleanup: ledger export failed, nothing pruned"),
+        }
+
         // Earlier note texts HQ kept for Undo, past their retention or over the size bound.
         match db.with_conn(|conn| {
             hq_db::note_keep::prune_prev(

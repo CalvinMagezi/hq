@@ -255,26 +255,39 @@ pub fn backlink_index(snap: &Snapshot) -> HashMap<String, Vec<Backlink>> {
     );
     let mut index: HashMap<String, Vec<Backlink>> = HashMap::new();
     for note in &snap.notes {
-        for link in extract(&note.text) {
-            let (targets, ambiguous) = match set.resolve(&note.path, &link) {
-                Resolution::Unique(p) => (vec![p], false),
-                Resolution::Ambiguous(ps) => (ps, true),
-                _ => continue,
-            };
-            for target in targets.into_iter().filter(|t| *t != note.path) {
-                index.entry(target).or_default().push(Backlink {
-                    path: note.path.clone(),
-                    line: link.line,
-                    link: note.text[link.span.clone()].to_string(),
-                    ambiguous,
-                });
-            }
+        for (target, backlink) in links_from(&set, &note.path, &note.text) {
+            index.entry(target).or_default().push(backlink);
         }
     }
     for list in index.values_mut() {
         list.sort_by(|a, b| (&a.path, a.line).cmp(&(&b.path, b.line)));
     }
     index
+}
+
+/// Every note the text at `path` links to in `set`, each with the link that reaches it. A link
+/// that fits several notes is given once for each, marked. Links to itself are left out.
+pub fn links_from(set: &NoteSet, path: &str, text: &str) -> Vec<(String, Backlink)> {
+    let mut out = Vec::new();
+    for link in extract(text) {
+        let (targets, ambiguous) = match set.resolve(path, &link) {
+            Resolution::Unique(p) => (vec![p], false),
+            Resolution::Ambiguous(ps) => (ps, true),
+            _ => continue,
+        };
+        for target in targets.into_iter().filter(|t| t != path) {
+            out.push((
+                target,
+                Backlink {
+                    path: path.to_string(),
+                    line: link.line,
+                    link: text[link.span.clone()].to_string(),
+                    ambiguous,
+                },
+            ));
+        }
+    }
+    out
 }
 
 /// The links in other notes that reach `target`. For one note; use [`backlink_index`] for many.

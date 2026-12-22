@@ -250,6 +250,8 @@ pub(crate) struct NotificationItem {
     /// once by `approval_reach`. Absent for anything else and from an older HQ, which each screen then judges itself.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) reach: Option<serde_json::Value>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) waiting: Option<crate::waiting::Waiting>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -308,7 +310,7 @@ pub(crate) struct NotificationActionResponse {
 const VALUE_ITEM_COLUMNS: &str = "SELECT v.id, v.source_task, v.kind, v.title, v.body, v.artifact_path, v.score, v.state, v.created_at, v.link, \
      d.session_id, d.pending_seq, d.kind, d.question, d.command, d.options, d.approve_option, d.answered_at IS NOT NULL, \
      v.dedup_key, o.tool, o.args, v.read_at IS NOT NULL, v.owner_only, v.expired_reason, o.tainted, \
-     c.project, c.destination, c.offered AND c.countable, c.shape \
+     c.project, c.destination, c.offered AND c.countable, c.shape, v.expires_at \
      FROM value_items v LEFT JOIN dialog_alerts d ON d.item_id = v.id \
      LEFT JOIN owner_approvals o ON o.item_id = v.id \
      LEFT JOIN approval_rule_candidates c ON c.item_id = v.id";
@@ -547,8 +549,10 @@ fn notification_from_row(
         expired_reason: row.get(23)?,
         notice_words,
         reach: None,
+        waiting: None,
     };
     item.reach = crate::approval_reach::reach_json(&item, Utc::now());
+    item.waiting = crate::waiting::of(&item, row.get(29)?, Utc::now());
     Ok(item)
 }
 
