@@ -29,6 +29,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.unit.sp
+import java.util.Locale
 
 class KeysSettingsActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -48,10 +49,27 @@ class KeysSettingsActivity : ComponentActivity() {
                 SetupStep(R.string.select_keyboard, R.string.select_help) {
                     getSystemService(InputMethodManager::class.java).showInputMethodPicker()
                 }
+                TypingSpeed()
             }
         }
     }
 }
+
+@Composable
+private fun TypingSpeed() {
+    val timing = KeyTimings.summary()
+    val text = if (timing == null) {
+        stringResource(R.string.speed_none)
+    } else {
+        stringResource(R.string.speed_some, timing.count, millis(timing.medianMicros), millis(timing.slowMicros))
+    }
+    Column(Modifier.fillMaxWidth().padding(Tokens.Inset), verticalArrangement = Arrangement.spacedBy(Tokens.Gap)) {
+        BasicText(stringResource(R.string.speed), style = TextStyle(color = Tokens.Ink, fontSize = 18.sp))
+        BasicText(text, style = TextStyle(color = Tokens.Muted, fontSize = 16.sp))
+    }
+}
+
+private fun millis(micros: Long) = String.format(Locale.US, "%.1f", micros / 1000.0)
 
 @Composable
 private fun SetupStep(title: Int, details: Int, activate: () -> Unit) {
