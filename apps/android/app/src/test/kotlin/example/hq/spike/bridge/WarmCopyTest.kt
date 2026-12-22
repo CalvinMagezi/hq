@@ -16,6 +16,19 @@ class WarmCopyTest {
         assertEquals("warm_pull", JSONObject(BridgeWire.warmPull()).getString("cmd"))
     }
 
+    @Test fun aNewerCopyIsAskedForOnlyWhereItCostsNothing() {
+        assertTrue(WarmRhythm.wantsFresh(metered = false))
+        assertFalse(WarmRhythm.wantsFresh(metered = true))
+        assertFalse(WarmRhythm.wantsFresh(metered = null))
+        assertFalse(JSONObject(BridgeWire.warmPull()).has("fresh"))
+        assertTrue(JSONObject(BridgeWire.warmPull(true)).getBoolean("fresh"))
+    }
+
+    @Test fun whyNoNewerCopyWasMadeIsKept() {
+        val e = BridgeWire.parse("""{"event":"warm_copy","name":"a.hqbak","size":1,"modified":5,"new":false,"held":"mobile_data"}""") as BridgeEvent.WarmCopy
+        assertEquals("mobile_data", fold(e).warm?.held)
+    }
+
     @Test fun aHeldCopyIsReadAndShownWithItsAge() {
         val e = BridgeWire.parse("""{"event":"warm_copy","name":"hq-backup-20261221T080000Z.hqbak","size":4096,"modified":1000,"new":true}""") as BridgeEvent.WarmCopy
         assertEquals(1000L, e.modified)
