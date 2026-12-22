@@ -771,6 +771,8 @@ pub fn list_for_task_opts(
     Ok(json!({ "task": task_id, "sessions": views }))
 }
 
+const COMPACT_LABEL_CHARS: usize = 40;
+
 /// One small row per session for `harness_session_list`: no goal, criteria, prompts or tails.
 fn compact_session_views(db: &Arc<Database>, rows: &[HarnessSessionRow]) -> Vec<Value> {
     let running: Vec<HarnessSessionRow> = rows
@@ -797,9 +799,13 @@ fn compact_session_views(db: &Arc<Database>, rows: &[HarnessSessionRow]) -> Vec<
             let (agent_status, pending) = match &live {
                 Some(Liveness::Alive(agent)) => (
                     json!(agent.status),
-                    agent.pending.is_some() && agent.pending_seq.is_some(),
+                    json!(agent.pending.is_some() && agent.pending_seq.is_some()),
                 ),
-                _ => (json!(row.last_agent_status), false),
+                // The agent ended and the supervisor has not recorded it yet.
+                Some(Liveness::Gone) => (json!("gone"), json!(false)),
+                // Nobody could look, so whether it waits on a dialog is unknown.
+                Some(Liveness::HostUnreachable(_)) => (json!(row.last_agent_status), Value::Null),
+                None => (json!(row.last_agent_status), json!(false)),
             };
             let task_display_id = row
                 .mission_id
@@ -813,7 +819,8 @@ fn compact_session_views(db: &Arc<Database>, rows: &[HarnessSessionRow]) -> Vec<
             json!({
                 "reachable": reachable,
                 "id": row.id,
-                "label": row.label,
+                // Kept short so a full list stays under the MCP gateway's output cut.
+                "label": row.label.chars().take(COMPACT_LABEL_CHARS).collect::<String>(),
                 "harness": row.harness,
                 "host": row.host,
                 "status": row.status,
