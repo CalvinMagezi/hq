@@ -173,6 +173,7 @@ object BridgeSupervisor {
     fun allowFollower(id: String, allow: Boolean): Boolean = isDeviceId(id) && send(BridgeWire.followAllow(id, allow))
 
     fun allowFacts(id: String, allow: Boolean): Boolean = isDeviceId(id) && send(BridgeWire.factsAllow(id, allow))
+    fun allowApps(id: String, allow: Boolean): Boolean = isDeviceId(id) && send(BridgeWire.appsAllow(id, allow))
 
     /**
      * On the phone that shows another's HQ: remember [id] as the phone to show and ask it for its sign-in. The bridge is turned on
@@ -351,6 +352,7 @@ object BridgeSupervisor {
         }
         // Only the bridge offers the facts, so only the bridge starts again (HQ keeps running).
         if (event is BridgeEvent.FactsAllowed && event.restart) process?.destroy()
+        if (event is BridgeEvent.AppsAllowed && event.restart) process?.destroy()
         if (event is BridgeEvent.Ready) {
             followTarget(context)?.let { id ->
                 flow.update { it.copy(follow = FollowState.Asking(id)) }

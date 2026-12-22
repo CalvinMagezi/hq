@@ -80,14 +80,62 @@ fn a_phone_is_never_asked_what_is_running_and_says_why() {
 }
 
 #[test]
-fn another_phone_is_not_asked_yet_and_says_so() {
+fn another_phone_is_never_asked_what_is_running_and_is_found_by_its_label() {
     let (_db, mut m) = machine_with_processes("phone-note", &[]);
     let mut f: MachineFacts = serde_json::from_str(m.facts.as_deref().unwrap()).unwrap();
     f.measured_by = Some("bridge".into());
     m.facts = Some(serde_json::to_string(&f).unwrap());
     assert_eq!(where_is(&m, true), Where::PairedPhone);
-    let v = answer_for(&m, Some("installed"), true, 0);
-    assert_eq!(v["status"], "not_built_yet");
+    let v = answer_for(&m, Some("running"), true, 0);
+    assert_eq!(v["status"], "not_possible_on_android");
+    assert!(peer_is("phone-note", "Note"));
+    assert!(peer_is("phone-note-10", "Note 10+"));
+    assert!(!peer_is("phone-note", "Air"));
+}
+
+#[test]
+fn what_the_bridge_says_about_another_phone_becomes_one_plain_answer() {
+    let ok = json!({"status": "ok", "body": {"kind": "installed", "at": 1, "apps": [{"name": "Maps\u{7}"}]}});
+    let v = peer_answer("phone-note", "installed", &ok);
+    assert_eq!(v["status"], "ok");
+    assert_eq!(v["source"], "paired_phone");
+    assert_eq!(v["apps"][0]["name"], "Maps");
+    let refused =
+        json!({"status": "ok", "body": {"kind": "recent", "at": 1, "why": "needs_usage_access"}});
+    let v = peer_answer("phone-note", "recent", &refused);
+    assert_eq!(v["status"], "not_allowed_on_phone");
+    assert!(v.get("source").is_none());
+    let v = peer_answer("phone-note", "recent", &json!({"status": "not_agreed"}));
+    assert_eq!(v["status"], "not_shared");
+    assert!(v["why"].as_str().unwrap().contains("Let it see which apps"));
+    assert_eq!(
+        peer_answer("p", "recent", &json!({"status": "no_peer"}))["status"],
+        "unknown_machine"
+    );
+    assert_eq!(
+        peer_answer("p", "recent", &json!({"status": "silent"}))["status"],
+        "no_answer"
+    );
+    assert_eq!(
+        peer_answer("p", "recent", &json!({}))["status"],
+        "no_answer"
+    );
+}
+
+#[test]
+fn the_raw_reply_is_for_this_kind_and_this_ask_and_is_deleted_once_read() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join(FILE);
+    std::fs::write(
+        &path,
+        json!({"kind": "recent", "at": 100, "apps": []}).to_string(),
+    )
+    .unwrap();
+    assert!(read_raw(&path, "installed", 50).is_none());
+    assert!(read_raw(&path, "recent", 200).is_none());
+    let body = read_raw(&path, "recent", 100).unwrap();
+    assert!(String::from_utf8(body).unwrap().contains("\"recent\""));
+    assert!(!path.exists());
 }
 
 #[test]
