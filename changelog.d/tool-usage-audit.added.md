@@ -1,0 +1,1 @@
+Tool usage can be audited. `hq audit [--days N]` prints counts only: calls and failures per tool, tools never called, calls by origin (native chat, driver wake, MCP, routine) and model calls by day. Each tool call now records its origin, a fixed error class, duration and result size.
