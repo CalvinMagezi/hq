@@ -1,4 +1,1 @@
-**Claiming a task no longer needs your name when HQ knows your session.** `task_claim`, `task_next`
-and `task_pickup` take the actor from the session the runtime identified when `actor` is left out,
-so a model that forgets the name is not refused. Two sessions still get separate leases, and a
-shared key alone still has to name itself.
+`task_claim` and `task_pickup` no longer need an `actor` from a chat session or helper HQ can identify. A chat session that claims this way cannot verify that task itself under another name.

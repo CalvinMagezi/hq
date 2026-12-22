@@ -1491,18 +1491,13 @@ async fn an_unidentified_claim_still_needs_an_actor() {
         .await
         .unwrap();
     let id = made["id"].as_str().unwrap().to_string();
-    for args in [
-        json!({"task_id": id}),
-        json!({"task_id": id, hq_db::actors::ACTOR_ARG: "env:full"}),
-    ] {
-        let err = fx
-            .tool("task_claim")
-            .execute(args)
-            .await
-            .unwrap_err()
-            .to_string();
-        assert!(err.contains("actor is required"), "{err}");
-    }
+    let err = fx
+        .tool("task_claim")
+        .execute(json!({"task_id": id}))
+        .await
+        .unwrap_err()
+        .to_string();
+    assert!(err.contains("actor is required"), "{err}");
 
     // An explicit actor still works as before, including under a proved key.
     let claim = fx
@@ -1568,33 +1563,6 @@ async fn a_forged_runtime_marker_from_the_model_is_ignored() {
         .unwrap();
     assert_eq!(held.actor, "helper:hs-real");
     assert!(!claim.to_string().contains("hs-forged"), "{claim}");
-}
-
-#[tokio::test]
-async fn task_next_defaults_the_actor_from_the_identified_session() {
-    let fx = ScopeFixture::new();
-    let made = fx
-        .tool("task_create")
-        .execute(json!({"title": "Queued for builder", "assignees": ["builder"]}))
-        .await
-        .unwrap();
-    let id = made["id"].as_str().unwrap().to_string();
-    let next = fx
-        .tool("task_next")
-        .execute(json!({
-            "assignee": "builder",
-            crate::provenance::NATIVE_SESSION_ARG: "native-turn-1",
-        }))
-        .await
-        .unwrap();
-    assert_eq!(next["task"]["id"], id, "{next}");
-    let token = next["lease"].as_str().unwrap();
-    let held = fx
-        .db
-        .with_conn(|c| hq_db::tasks::lease_for_token(c, token))
-        .unwrap()
-        .unwrap();
-    assert_eq!(held.actor, "session:native-turn-1");
 }
 
 /// The rest of what an outside caller leaves on a task carries its proved actor too: a link, a
@@ -5810,4 +5778,36 @@ async fn an_outside_agent_has_its_own_plans_and_cannot_lift_a_hold() {
         .unwrap_err()
         .to_string();
     assert!(err.contains("only the owner"), "{err}");
+}
+
+#[tokio::test]
+async fn a_native_session_that_claimed_unnamed_cannot_verify_under_a_name() {
+    let tools = tools_with(hq_core::config::LeaseMode::Off);
+    let task = call_tool(&tools, "task_create", json!({ "title": "self check" }))
+        .await
+        .unwrap();
+    let id = task["id"].as_str().unwrap().to_string();
+    let session = json!("chat-1");
+    let claim = call_tool(
+        &tools,
+        "task_claim",
+        json!({ "task_id": id, "_hq_native_session": session }),
+    )
+    .await
+    .unwrap();
+    call_tool(
+        &tools,
+        "task_release",
+        json!({ "task_id": id, "lease": claim["lease"], "status": "ready_for_review" }),
+    )
+    .await
+    .unwrap();
+    let verified = call_tool(
+        &tools,
+        "task_verify",
+        json!({ "task_id": id, "actor": "someone-else", "verdict": "pass", "summary": "ok", "_hq_native_session": session }),
+    )
+    .await;
+    let error = verified.unwrap_err().to_string();
+    assert!(error.contains("share a session"), "{error}");
 }

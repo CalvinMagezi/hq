@@ -12,7 +12,7 @@ use serde_json::{Value, json};
 use std::sync::Arc;
 
 use super::json::*;
-use super::tools_lease::{claim_actor, claim_response, hide_machine_paths, is_outside_agent};
+use super::tools_lease::{claim_identity, claim_response, hide_machine_paths, is_outside_agent};
 use super::tools_lease::{lease_actor, proved_actor, resume_json, ttl_secs};
 use hq_tool_api::registry::HqTool;
 use hq_tool_api::util::arg_str;
@@ -276,12 +276,12 @@ impl HqTool for TaskPickupTool {
         let settings = self.settings.clone();
         let ttl = ttl_secs(&settings);
 
-        let actor = if claim {
-            claim_actor(&args, &arg_str(&args, "actor"))?
+        let (actor, session_ref) = if claim {
+            claim_identity(&args)?
         } else {
-            String::new()
+            Default::default()
         };
-        let (harness, session_ref) = (arg_str(&args, "harness"), arg_str(&args, "session_ref"));
+        let (harness, session_ref) = (arg_str(&args, "harness"), session_ref);
         let (host, cwd, branch) = (
             arg_str(&args, "host"),
             arg_str(&args, "cwd"),
