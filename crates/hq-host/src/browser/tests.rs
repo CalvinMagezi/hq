@@ -243,12 +243,17 @@ fn ext_reply(m: &Value) -> Value {
     }
 }
 
-/// Params carrying `session`'s proof for a call to `method`.
-fn signed_for(method: &str, session: &str, mut params: Value) -> Value {
+/// `params` carrying `session`'s proof over `challenge` for a call to `method`.
+fn proven(method: &str, session: &str, mut params: Value, challenge: &str) -> Value {
     params[browser_approval::SESSION_PARAM] = json!(session);
     params[browser_approval::SESSION_MAC_PARAM] =
-        json!(browser_approval::session_proof(session, method).unwrap());
+        json!(browser_approval::session_proof(method, &params, session, challenge).unwrap());
     params
+}
+
+/// Params carrying `session`'s proof for one call to `method`.
+fn signed_for(method: &str, session: &str, params: Value) -> Value {
+    proven(method, session, params, &browser_approval::challenge())
 }
 
 /// The proof for a `browser.act`, the call most of these tests make.
@@ -264,9 +269,10 @@ fn target(mut params: Value) -> Value {
 }
 
 fn approved(method: &str, session: &str, params: Value) -> Value {
-    let mut p = signed_for(method, session, params);
+    let challenge = browser_approval::challenge();
+    let mut p = proven(method, session, params, &challenge);
     p[browser_approval::APPROVAL_PARAM] =
-        json!(browser_approval::issue(method, &p, session).unwrap());
+        json!(browser_approval::issue(method, &p, session, &challenge).unwrap());
     p
 }
 
@@ -289,16 +295,24 @@ fn acting_needs_a_live_grant_and_a_hard_block_is_never_sent() {
     let s = server(dir.path());
     let ext = fake_extension(s.socket_path(), "p1", ext_reply);
     wait_for_profiles(&s, 1);
-    let act = signed(
-        "s-live",
-        target(json!({"step": {"kind": "click", "ref": "e1"}})),
-    );
+    let act = || {
+        signed(
+            "s-live",
+            target(json!({"step": {"kind": "click", "ref": "e1"}})),
+        )
+    };
     assert_eq!(
-        answer(&s, "browser.act", &act).unwrap_err().0,
+        answer(&s, "browser.act", &act()).unwrap_err().0,
         "grant_required"
     );
     grant_for(&s, "s-live");
-    answer(&s, "browser.act", &act).unwrap();
+    let once = act();
+    answer(&s, "browser.act", &once).unwrap();
+    assert_eq!(
+        answer(&s, "browser.act", &once).unwrap_err().0,
+        "session_required",
+        "a captured call cannot be sent again"
+    );
     let cookie = signed(
         "s-live",
         target(json!({"step": {"kind": "fill", "ref": "e1", "text": "document.cookie"}})),
@@ -311,7 +325,7 @@ fn acting_needs_a_live_grant_and_a_hard_block_is_never_sent() {
     )
     .unwrap();
     assert_eq!(
-        answer(&s, "browser.act", &act).unwrap_err().0,
+        answer(&s, "browser.act", &act()).unwrap_err().0,
         "grant_required"
     );
     drop(s);
@@ -393,7 +407,7 @@ fn a_grant_or_an_upload_without_the_cards_approval_is_refused_and_never_sent() {
     tampered["step"]["files"] = json!(["/etc/hosts"]);
     assert_eq!(
         answer(&s, "browser.act", &tampered).unwrap_err().0,
-        "approval_required"
+        "session_required"
     );
     let ok = approved("browser.act", "s-card", target(sensitive));
     answer(&s, "browser.act", &ok).unwrap();
@@ -419,21 +433,17 @@ fn an_approval_is_single_use_and_expires() {
     wait_for_profiles(&s, 1);
     let once = approved("browser.grant", "s-once", json!({}));
     answer(&s, "browser.grant", &once).unwrap();
-    assert_eq!(
-        answer(&s, "browser.grant", &once).unwrap_err().0,
-        "approval_spent"
-    );
-    let mut stale = signed_for("browser.grant", "s-once", json!({}));
+    assert!(answer(&s, "browser.grant", &once).is_err(), "spent");
+    let old = browser_approval::challenge_until(Instant::now());
+    let mut stale = proven("browser.grant", "s-once", json!({}), &old);
     stale[browser_approval::APPROVAL_PARAM] =
-        json!(browser_approval::issue_until("browser.grant", &stale, "s-once", 1).unwrap());
-    assert_eq!(
-        answer(&s, "browser.grant", &stale).unwrap_err().0,
-        "approval_expired"
-    );
+        json!(browser_approval::issue("browser.grant", &stale, "s-once", &old).unwrap());
+    assert!(answer(&s, "browser.grant", &stale).is_err(), "ran out");
     // A card for an act does not start a grant, even with a good proof for the grant call.
-    let mut wrong_method = signed_for("browser.grant", "s-once", json!({}));
+    let c = browser_approval::challenge();
+    let mut wrong_method = proven("browser.grant", "s-once", json!({}), &c);
     wrong_method[browser_approval::APPROVAL_PARAM] =
-        json!(browser_approval::issue("browser.act", &wrong_method, "s-once").unwrap());
+        json!(browser_approval::issue("browser.act", &wrong_method, "s-once", &c).unwrap());
     assert_eq!(
         answer(&s, "browser.grant", &wrong_method).unwrap_err().0,
         "approval_required"
@@ -463,15 +473,20 @@ fn an_act_on_a_tab_that_left_the_approved_site_is_refused_and_never_sent() {
         answer(&s, "browser.act", &act).unwrap_err().0,
         "origin_mismatch"
     );
-    let mut open_tab = signed("s-site", json!({"step": {"kind": "click", "ref": "e1"}}));
+    let step = json!({"step": {"kind": "click", "ref": "e1"}});
+    let mut open_tab = step.clone();
     assert_eq!(
-        answer(&s, "browser.act", &open_tab).unwrap_err().0,
+        answer(&s, "browser.act", &signed("s-site", open_tab.clone()))
+            .unwrap_err()
+            .0,
         "invalid_params"
     );
     open_tab["tab_id"] = json!(TAB);
     open_tab["expect_url_origin"] = json!("not an origin");
     assert_eq!(
-        answer(&s, "browser.act", &open_tab).unwrap_err().0,
+        answer(&s, "browser.act", &signed("s-site", open_tab))
+            .unwrap_err()
+            .0,
         "invalid_params"
     );
     answer(
@@ -557,16 +572,17 @@ fn a_revoke_needs_a_proven_session_and_one_that_fails_ends_nothing() {
     let _ext = fake_extension(s.socket_path(), "p1", ext_reply);
     wait_for_profiles(&s, 1);
     grant_for(&s, "s-keep");
-    let act = signed(
-        "s-keep",
-        target(json!({"step": {"kind": "click", "ref": "e1"}})),
-    );
+    let act = || {
+        signed(
+            "s-keep",
+            target(json!({"step": {"kind": "click", "ref": "e1"}})),
+        )
+    };
     // No session at all, a forged proof, and a proof made for another method.
     let mut forged = signed_for("browser.revoke", "s-keep", json!({}));
-    // Inside the allowed window, with a MAC that is not the key's.
     forged[browser_approval::SESSION_MAC_PARAM] = json!(format!(
         "{}.{}",
-        browser_approval::now_secs() + 60,
+        browser_approval::challenge(),
         "00".repeat(32)
     ));
     for bad in [
@@ -580,7 +596,7 @@ fn a_revoke_needs_a_proven_session_and_one_that_fails_ends_nothing() {
             "{bad}"
         );
     }
-    answer(&s, "browser.act", &act).expect("the grant is still live");
+    answer(&s, "browser.act", &act()).expect("the grant is still live");
     // Another session's revoke ends only its own.
     answer(
         &s,
@@ -588,35 +604,16 @@ fn a_revoke_needs_a_proven_session_and_one_that_fails_ends_nothing() {
         &signed_for("browser.revoke", "s-other", json!({})),
     )
     .unwrap();
-    answer(&s, "browser.act", &act).expect("still live");
-}
-
-#[test]
-fn an_old_session_proof_is_refused() {
-    let dir = short_dir();
-    let s = server(dir.path());
-    let _ext = fake_extension(s.socket_path(), "p1", ext_reply);
-    wait_for_profiles(&s, 1);
-    grant_for(&s, "s-old");
-    let mut act = signed(
-        "s-old",
-        target(json!({"step": {"kind": "click", "ref": "e1"}})),
-    );
-    act[browser_approval::SESSION_MAC_PARAM] =
-        json!(browser_approval::session_proof_until("s-old", "browser.act", 1).unwrap());
-    assert_eq!(
-        answer(&s, "browser.act", &act).unwrap_err().0,
-        "session_required"
-    );
+    answer(&s, "browser.act", &act()).expect("still live");
 }
 
 #[test]
 fn the_batch_clock_and_the_grant_are_checked_before_a_step() {
     let past = Instant::now() - Duration::from_secs(1);
-    assert_eq!(stop_before_step(None, past).unwrap().0, "timed_out");
-    assert!(stop_before_step(None, Instant::now() + Duration::from_secs(5)).is_none());
+    assert_eq!(stop_before_step(None, None, past).unwrap().0, "timed_out");
+    assert!(stop_before_step(None, None, Instant::now() + Duration::from_secs(5)).is_none());
     let grant = Grant::new();
-    grant.start("s", "p", grant.revokes("s"));
+    grant.start("s", "p", grant.revokes("s"), browser_policy::GRANT_TTL);
     let ticket = grant.admit("s", "p").unwrap();
     assert!(grant.still(&ticket));
 }
@@ -661,3 +658,64 @@ fn every_step_carries_the_approved_origin_to_the_extension() {
         "{acts:?}"
     );
 }
+
+mod signing_in;
+
+#[test]
+fn a_scroll_is_sent_without_a_grant() {
+    let dir = short_dir();
+    let s = server(dir.path());
+    let ext = fake_extension(s.socket_path(), "p1", ext_reply);
+    wait_for_profiles(&s, 1);
+    let scroll = signed("s-scroll", target(json!({"step": {"kind": "scroll"}})));
+    answer(&s, "browser.act", &scroll).unwrap();
+    drop(s);
+    assert_eq!(acts_seen(&ext.join().unwrap()), 1);
+}
+
+#[test]
+fn a_grant_says_how_long_it_runs() {
+    let dir = short_dir();
+    let s = server(dir.path());
+    let _ext = fake_extension(s.socket_path(), "p1", ext_reply);
+    wait_for_profiles(&s, 1);
+    let call = approved("browser.grant", "s-long", json!({"minutes": 480}));
+    let out = answer(&s, "browser.grant", &call).unwrap();
+    assert_eq!(out["granted_for_secs"], 8 * 60 * 60);
+}
+
+#[test]
+fn a_wait_reaches_the_extension_with_what_it_waits_for() {
+    let dir = short_dir();
+    let s = server(dir.path());
+    let ext = fake_extension(s.socket_path(), "p1", ext_reply);
+    wait_for_profiles(&s, 1);
+    let params = json!({"tab_id": TAB, "text": "Done", "timeout_ms": 600_000});
+    answer(&s, "browser.wait", &params).unwrap();
+    drop(s);
+    let seen = ext.join().unwrap();
+    let wait = seen.iter().find(|m| m["op"] == "wait").unwrap();
+    assert_eq!(wait["text"], "Done");
+    assert_eq!(wait["timeout_ms"], 15_000);
+}
+
+#[test]
+fn a_pause_is_told_apart_from_a_chrome_that_is_closed() {
+    let dir = short_dir();
+    let s = server(dir.path());
+    let mut stream = UnixStream::connect(s.socket_path()).unwrap();
+    write_json_frame(
+        &mut stream,
+        &json!({"type":"hello","profile_id":"p1","profile_label":"Work","tabs":[]}),
+    )
+    .unwrap();
+    read_json_frame(&mut stream).unwrap().unwrap();
+    write_json_frame(&mut stream, &json!({"type":"bye","reason":"paused"})).unwrap();
+    drop(stream);
+    wait_for_profiles(&s, 0);
+    let (code, msg) = answer(&s, "browser.tabs", &json!({})).unwrap_err();
+    assert_eq!(code, "chrome_not_running");
+    assert!(msg.contains("paused"), "{msg}");
+}
+
+mod lending;

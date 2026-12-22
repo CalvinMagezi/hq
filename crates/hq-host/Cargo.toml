@@ -16,8 +16,11 @@ reqwest = { workspace = true, features = ["blocking"] }
 portable-pty = "0.9"
 vt100 = "0.16"
 glob = "0.3"
+# The one-use browser challenge (already in the lock file).
+rand = { workspace = true }
 regex = { workspace = true }
 sha2 = { workspace = true }
+hex = { workspace = true }
 base64 = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
