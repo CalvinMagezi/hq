@@ -141,7 +141,7 @@ fn the_backfill_distrusts_a_minute_that_a_bulk_write_touched() {
         "UPDATE tasks SET updated_at = '2026-03-02 08:00:00' WHERE id = 'tk-10'",
     );
     run(&db, "DELETE FROM task_last_activity");
-    run(&db, include_str!("../../sql/251_task_last_activity.sql"));
+    run(&db, include_str!("../../sql/257_task_last_activity.sql"));
     assert_eq!(get(&db, "tk-0").last_activity_at, "2026-01-01 00:00:00");
     assert_eq!(get(&db, "tk-10").last_activity_at, "2026-03-02 08:00:00");
 }
