@@ -45,6 +45,10 @@ class KeysService : InputMethodService(), SavedStateRegistryOwner {
     private val dictator by lazy { Dictator(this, { currentInputConnection }, { voice = it }) }
     private val clipActions = ClipActions(::paste, { clipboard?.togglePin(it.text) }, { clipboard?.remove(it.text) }, { clipboard?.clear() }, { clips = null })
     private val dictionary by lazy { WordDictionary(resources) { refreshSuggestions() } }
+    // Until the word list is in, every word looks unknown, so nothing is learned before then.
+    private val personal = Personal { dictionary.current()?.index?.contains(it) == true }
+    private var learns = false
+    private var forgotten = 0
 
     override fun onCreate() {
         super.onCreate()
@@ -53,6 +57,8 @@ class KeysService : InputMethodService(), SavedStateRegistryOwner {
         stateController.performRestore(null)
         lifecycle.currentState = Lifecycle.State.RESUMED
         clipboard = ClipboardKeeper(this, ::inPasswordField, ::refreshClips)
+        forgotten = PersonalStore.forgotten
+        PersonalStore.load(this, personal)
     }
 
     override fun onCreateInputView(): View {
@@ -79,6 +85,13 @@ class KeysService : InputMethodService(), SavedStateRegistryOwner {
         lastShiftAt = 0L
         lastSpaceAt = 0L
         clips = null
+        // Apps ask for no learning in private windows.
+        learns = fieldAllowed && (attribute?.imeOptions ?: 0) and EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING == 0
+        if (forgotten != PersonalStore.forgotten) {
+            forgotten = PersonalStore.forgotten
+            personal.forget()
+            suggested = null
+        }
         micShown = !isPassword(attribute?.inputType ?: InputType.TYPE_NULL)
         voice = VoiceState.Off
         clipboard?.read()
@@ -86,6 +99,9 @@ class KeysService : InputMethodService(), SavedStateRegistryOwner {
     }
 
     override fun onFinishInput() {
+        // Not after a "forget": what is in memory is from before it.
+        if (learns && forgotten == PersonalStore.forgotten) PersonalStore.save(this, personal)
+        learns = false
         dictator.cancel()
         super.onFinishInput()
         fieldAllowed = false
@@ -178,6 +194,7 @@ class KeysService : InputMethodService(), SavedStateRegistryOwner {
                 lastAuto = null
                 if (connection.commitText(key.label, 1)) {
                     lastAuto = if (fixed != null && separator != null) fixed.copy(separator = separator) else null
+                    if (separator != null) learn(connection)
                     refreshState()
                 }
             }
@@ -191,6 +208,7 @@ class KeysService : InputMethodService(), SavedStateRegistryOwner {
                 val connection = currentInputConnection ?: return
                 autoCorrect(connection)
                 lastAuto = null
+                learn(connection, separated = false)
                 pressEnter(connection)
                 refreshState()
             }
@@ -242,14 +260,22 @@ class KeysService : InputMethodService(), SavedStateRegistryOwner {
         val word = if (words != null) currentInputConnection?.let(::wordBeforeCursor) else null
         if (word?.text != rejected) rejected = null
         val found = if (word != null && words != null) suggestionsFor(word, words) else Suggestions.None
-        strip = Strip(visible = true, candidates = found.candidates, autoCorrect = found.autoCorrect.takeIf { word?.text != rejected })
+        val candidates = found.candidates.ifEmpty { if (word == null) nextWords() else emptyList() }
+        strip = Strip(visible = true, candidates = candidates, autoCorrect = found.autoCorrect.takeIf { word?.text != rejected })
+    }
+
+    // What usually follows the word just typed, offered before the next one is started.
+    private fun nextWords(): List<Candidate> {
+        val before = currentInputConnection?.getTextBeforeCursor(LOOKBACK, 0) ?: return emptyList()
+        val previous = previousWord(before) ?: return emptyList()
+        return personal.next(previous, 3).map { Candidate(it, typed = false, next = true) }
     }
 
     // A key press and the cursor report that follows it ask about the same word, so it is looked up once.
     private fun suggestionsFor(word: TypedWord, words: WordDictionary.Loaded): Suggestions {
         val key = "${word.atSentenceStart}:${word.text}"
         suggested?.let { (asked, answer) -> if (asked == key) return answer }
-        return suggest(word, words.index, words.completions).also { suggested = key to it }
+        return suggest(word, words.index, words.completions, personal).also { suggested = key to it }
     }
 
     // Replaces the word before the cursor with its clear correction, if it has one. Run before a
@@ -271,13 +297,37 @@ class KeysService : InputMethodService(), SavedStateRegistryOwner {
         if (connection.getTextBeforeCursor(written.length, 0)?.toString() != written) return false
         replaceWord(connection, written.length, fixed.typed)
         rejected = fixed.typed
+        // Two spaces taken back are not a word.
+        if (learns) personal.keep(fixed.typed.trim(), midSentence = false)
+        suggested = null
         return true
+    }
+
+    /** Takes note of the word just finished. [separated] when its space or mark is already in the box. */
+    private fun learn(connection: InputConnection, separated: Boolean = true) {
+        if (!learns || dictionary.current() == null) return
+        var before = connection.getTextBeforeCursor(LOOKBACK, 0)?.toString() ?: return
+        if (separated) before = before.dropLast(1)
+        val (word, start) = lastWord(before) ?: return
+        val typed = typedWordBefore(before)
+        val previous = previousWord(before.substring(0, start))
+        personal.learn(previous, word, midSentence = typed?.atSentenceStart == false)
+        suggested = null
     }
 
     private fun pick(candidate: Candidate) {
         val connection = currentInputConnection ?: return
-        val word = wordBeforeCursor(connection) ?: return
-        replaceWord(connection, word.text.length, candidate.text + " ")
+        if (candidate.next) {
+            connection.commitText(candidate.text + " ", 1)
+        } else {
+            val word = wordBeforeCursor(connection) ?: return
+            replaceWord(connection, word.text.length, candidate.text + " ")
+            if (candidate.typed && learns) {
+                personal.keep(word.text, midSentence = !word.atSentenceStart)
+                suggested = null
+            }
+        }
+        learn(connection)
         lastAuto = null
         rejected = null
         refreshState()

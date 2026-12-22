@@ -6,8 +6,8 @@ import kotlin.math.ln
 /** The word being typed: [text] as typed, and whether it opens a sentence (so a capital is expected). */
 internal data class TypedWord(val text: String, val atSentenceStart: Boolean)
 
-/** One entry in the suggestion strip. [text] is what replaces the word. */
-internal data class Candidate(val text: String, val typed: Boolean)
+/** One entry in the suggestion strip. [text] replaces the word, or with [next] is added after the last one. */
+internal data class Candidate(val text: String, val typed: Boolean, val next: Boolean = false)
 
 internal data class Suggestions(val candidates: List<Candidate> = emptyList(), val autoCorrect: String? = null) {
     companion object {
@@ -111,17 +111,19 @@ private fun contraction(typed: String): String? {
  * correction is clearly better: one edit away, a word of three letters or more, and no other word that is as
  * likely a slip comes within [DOMINANCE] times as common.
  */
-internal fun suggest(word: TypedWord, index: WordIndex, completions: Completions? = null): Suggestions {
+internal fun suggest(word: TypedWord, index: WordIndex, completions: Completions? = null, personal: Personal? = null): Suggestions {
     val text = word.text
-    contraction(text)?.let { fixed ->
+    contraction(text)?.takeIf { personal?.knows(text) != true }?.let { fixed ->
         return Suggestions(listOf(Candidate(text, typed = true), Candidate(fixed, typed = false)), fixed)
     }
     if (text.length < MIN_WORD) return Suggestions.None
     val first = text[0]
     val lower = text.lowercase()
     val name = text.drop(1).any { it.isUpperCase() } || (first.isUpperCase() && !word.atSentenceStart)
-    val longer = completions?.of(lower, SHOWN).orEmpty().map { matchCase(text, it) }
-    if (name || index.contains(lower)) {
+    // One's own words first, as they are written, then the common ones.
+    val own = personal?.completions(lower, SHOWN).orEmpty().map { matchCase(text, it) }
+    val longer = (own + completions?.of(lower, SHOWN).orEmpty().map { matchCase(text, it) }).distinct().take(SHOWN)
+    if (name || index.contains(lower) || personal?.knows(lower) == true) {
         return if (longer.isEmpty()) Suggestions.None else Suggestions(longer.map { Candidate(it, typed = false) })
     }
 

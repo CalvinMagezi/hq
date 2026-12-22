@@ -229,7 +229,7 @@ private fun TopRow(strip: Strip, onPick: (Candidate) -> Unit, panel: ClipPanel, 
         when {
             voice != VoiceState.Off -> VoiceLine(voice, Modifier.weight(1f))
             panel.clips != null -> Box(Modifier.weight(1f))
-            strip.candidates.isEmpty() && offered != null -> {
+            strip.candidates.all { it.next } && offered != null -> {
                 val shown = stringResource(R.string.paste_clip, offered.text.take(60).replace('\n', ' '))
                 Box(
                     Modifier.weight(1f).padding(half).heightIn(min = Tokens.TouchTarget)

@@ -29,6 +29,9 @@
     <string name="voice_no_permission">Allow the mic for HQ Keys and for HQ.</string>
     <string name="voice_needs_hq">Voice needs the HQ app from the same release.</string>
     <string name="voice_needs_android_12">Voice needs Android 12 or newer.</string>
+    <string name="forget">Forget learned words</string>
+    <string name="forget_help">HQ Keys learns your own words and what usually follows what, on this phone only. Tap to erase that.</string>
+    <string name="forgotten">Erased.</string>
     <string name="speed">Typing speed on this phone</string>
     <string name="speed_none">Type a few words with HQ Keys, then open this screen again.</string>
     <string name="speed_some">Last %1$d key presses: half took under %2$s ms, 95 in 100 under %3$s ms.</string>
