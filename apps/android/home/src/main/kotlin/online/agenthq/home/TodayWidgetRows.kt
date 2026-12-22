@@ -71,24 +71,29 @@ internal fun todayWidgetRows(
     locked: Boolean,
     nowMs: Long,
     visibility: TodayWidgetVisibility,
+    held: Boolean = false,
 ): TodayWidgetRows? {
-    if (state == null || state.isStale(nowMs)) return null
+    if (state == null || (!held && state.isStale(nowMs))) return null
     val approvalShown = visibility.shows(TodayWidget.Approvals) && state.approvals > 0
     val approvals = if (approvalShown && !locked) {
         state.approvalItems.take(3).map {
             // A card HQ judged shows its whole plain line: allowing what is cut short would be allowing what was not read.
             val max = if (it.reach != null) APPROVAL_WHOLE_MAX else APPROVAL_SUMMARY_MAX
-            ApprovalWidgetRow(it.id, it.helper, truncateWidgetText(it.summary.ifBlank { it.helper }, max), it.reach)
+            // An answer cannot be sent while HQ is away, and the request may have been settled since.
+            val reach = if (held) "open" else it.reach
+            ApprovalWidgetRow(it.id, it.helper, truncateWidgetText(it.summary.ifBlank { it.helper }, max), reach)
         }
     } else emptyList()
-    val approvalFailed = approvalShown && !locked && state.approvalErrorAt != 0L
-    val asks = if (approvalShown && !locked) askWidgetRows(state.askItems) else emptyList()
+    val approvalFailed = !held && approvalShown && !locked && state.approvalErrorAt != 0L
+    val asked = if (held) state.askItems.map { it.copy(questionId = null) } else state.askItems
+    val asks = if (approvalShown && !locked) askWidgetRows(asked) else emptyList()
     val helpers = if (visibility.shows(TodayWidget.Helpers) && !locked) helperWidgetRows(state.agents) else emptyList()
     val taskLine = if (!locked && state.tasksRunning > 0 && state.agents.none { !it.taskTitle.isNullOrBlank() }) {
         TaskWidgetRow(state.tasksRunning, state.activeTaskTitle?.takeIf { it.isNotBlank() })
     } else null
     val vault = if (visibility.shows(TodayWidget.RecentVault) && !locked) recentVaultRows(state.recentNotes, nowMs) else emptyList()
-    val calendar = if (visibility.shows(TodayWidget.Calendar) && !locked) calendarWidgetRows(state.calendarEvents) else emptyList()
+    val events = if (held) state.calendarEvents.filter { it.endMs > nowMs } else state.calendarEvents
+    val calendar = if (visibility.shows(TodayWidget.Calendar) && !locked) calendarWidgetRows(events) else emptyList()
     return TodayWidgetRows(
         approvalCount = if (approvalShown) state.approvals else 0,
         approvals = approvals,

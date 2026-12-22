@@ -385,6 +385,16 @@ are on this phone" on the paired-device row). That phone's own app answers, afte
 the asker cleans every name again. Nothing is stored on either side. An unlisted asker is told the
 phone has not agreed, with where to switch it on.
 
+**S4 as built (2026-12-22).** A Mac or Linux machine tells more of its battery and memory:
+`power.capacity_percent` (what the battery still holds against new), `power.cycles`,
+`power.minutes_to_empty` (only while on the battery) and `memory.swap_used_percent`. A Mac reads them
+from `ioreg -rn AppleSmartBattery`, `pmset -g batt` and `sysctl vm.swapusage`; Linux from the battery
+folder under `/sys/class/power_supply` and `/proc/meminfo`. Each is left out when the machine does
+not give it. `SCHEMA` stays 1 on purpose: the fields are optional, so an older reader keeps what it
+knows, and a bump would make an older hub refuse a newer host's whole report (the `schema <= SCHEMA`
+check). The hub bounds them on the way in and `device_state` shows them in the `power` and `memory`
+groups. A target (battery under 20%, heat) is judged on the same fields as before.
+
 Order (changed 2026-12-21 after the owner's answers): S0, S1, S2 deliver "what is the A32's
 battery?". S3 follows at once because the owner wants to ask about the Note 10+ and wants one
 always-current store. S5 and S6 are now in scope (outside agents by card, app lists) and come before

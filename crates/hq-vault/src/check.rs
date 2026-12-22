@@ -296,6 +296,16 @@ mod tests {
     }
 
     #[test]
+    fn a_link_reaches_a_note_kept_outside_the_notebooks() {
+        let v = vault(&[("Exports/2026/dump.md", "x"), ("Archive/Old log.md", "x")]);
+        let text =
+            "[[dump]] [[Exports/2026/dump]] [[Old log#Top]] [a](/Archive/Old%20log.md) [[gone]]";
+        let (broken, _) = broken_links_in(v.path(), "Notebooks/New.md", text);
+        assert_eq!(broken.len(), 1, "{broken:?}");
+        assert_eq!(broken[0].link, "[[gone]]");
+    }
+
+    #[test]
     fn a_near_miss_gets_a_suggestion_when_one_note_is_nearest() {
         let v = vault(&[
             ("Notebooks/Quarterly Review.md", ""),
