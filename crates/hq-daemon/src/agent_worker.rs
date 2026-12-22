@@ -81,6 +81,13 @@ async fn process_event(
         return Ok(false);
     }
 
+    // Mail about money (marked on this device by the ingest) is kept as its sender and subject
+    // and never put to a model.
+    if msg.meta.contains_key("finance") {
+        write_event_note(vault_path, msg, "Mail about money. No model read it.")?;
+        return Ok(true);
+    }
+
     if crate::email_triage::is_email_triage(msg) {
         // The ingest layer only forwards raw email fields; the structured
         // CLASSIFICATION/SUMMARY/DRAFT prompt is built here and must reach the
@@ -249,8 +256,31 @@ fn write_event_note(vault_path: &Path, msg: &MailboxMessage, summary: &str) -> a
         now.to_rfc3339(),
         msg.content
     );
-    std::fs::write(dir.join(fname), note)?;
+    std::fs::write(dir.join(&fname), &note)?;
+    record_event_provenance(
+        vault_path,
+        &format!("_events/{}/{fname}", now.format("%Y-%m-%d")),
+        &note,
+    );
     Ok(())
+}
+
+/// An event's words come from outside (a mail, a webhook, a notice), so its note is recorded as
+/// imported: never the owner's words, and no longer of unknown origin.
+fn record_event_provenance(vault_path: &Path, rel: &str, note: &str) {
+    let Some(db) = shadow_db(vault_path) else {
+        return;
+    };
+    let writer = hq_db::provenance::Attribution {
+        actor_id: Some("system:agent-worker"),
+        source_kind: Some(hq_db::provenance::SourceKind::Imported),
+        session_id: None,
+        task_id: None,
+    };
+    let hash = hq_db::search::content_hash(note);
+    if let Err(e) = db.with_conn(|c| hq_db::provenance::record(c, rel, &hash, &writer)) {
+        warn!(path = rel, error = %e, "agent-worker: could not record the event note's origin");
+    }
 }
 
 #[cfg(test)]
@@ -279,6 +309,37 @@ mod tests {
             "the body"
         );
         assert_eq!(body_after_header("plain body"), "plain body");
+    }
+
+    #[tokio::test]
+    async fn an_event_note_is_recorded_as_imported_and_money_mail_skips_the_model() {
+        let tmp = TempDir::new().unwrap();
+        std::fs::create_dir_all(tmp.path().join("_data")).unwrap();
+        let db = hq_db::Database::open(&tmp.path().join("_data").join("vault.db")).unwrap();
+        let mut msg = ev("[mail-ingest flow=email-triage source=gmail kind=email.totriage]\n\nx");
+        msg.meta.insert("finance".into(), "1".into());
+        // A router with no provider: a finance event never reaches it.
+        assert!(
+            process_event(tmp.path(), &LlmRouter::from_env(), &msg)
+                .await
+                .unwrap()
+        );
+
+        let day = Utc::now().format("%Y-%m-%d").to_string();
+        let file = std::fs::read_dir(tmp.path().join("_events").join(&day))
+            .unwrap()
+            .next()
+            .unwrap()
+            .unwrap();
+        let rel = format!("_events/{day}/{}", file.file_name().to_string_lossy());
+        let note = std::fs::read_to_string(file.path()).unwrap();
+        assert!(note.contains("No model read it"));
+        let hash = hq_db::search::content_hash(&note);
+        let kept = db
+            .with_conn(|c| hq_db::provenance::current(c, &rel, &hash))
+            .unwrap()
+            .expect("recorded");
+        assert_eq!(kept.source_kind, hq_db::provenance::SourceKind::Imported);
     }
 
     #[test]

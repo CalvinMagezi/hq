@@ -124,6 +124,14 @@ fn always_denied_roots_with(
     if let Some(dir) = gws_dir.filter(|d| !home.as_ref().is_some_and(|h| h.starts_with(d))) {
         roots.push(dir);
     }
+    // A company's own gws account folder holds that account's tokens.
+    if let Ok(config) = hq_core::config::HqConfig::load_cached() {
+        for dir in config.companies.iter().filter_map(|c| c.gws_config_dir()) {
+            if !home.as_ref().is_some_and(|h| h.starts_with(&dir)) {
+                roots.push(dir);
+            }
+        }
+    }
     roots.push(hq_core::config::HqConfig::config_read_path());
     roots.push(hq_core::config::HqConfig::config_file_path());
     roots.push(hq_core::approval_key::key_path());
@@ -153,7 +161,23 @@ fn is_always_secret_location(path: &Path) -> bool {
     {
         return true;
     }
-    is_hq_config_sibling(&resolved) || is_hq_config_sibling(path)
+    is_gws_account_dir(&resolved)
+        || is_gws_account_dir(path)
+        || is_hq_config_sibling(&resolved)
+        || is_hq_config_sibling(path)
+}
+
+/// A second Google account kept beside gws's own folder (`~/.config/gws-work`).
+fn is_gws_account_dir(path: &Path) -> bool {
+    let Some(config) = dirs::home_dir().map(|h| h.join(".config")) else {
+        return false;
+    };
+    path.strip_prefix(config).is_ok_and(|rest| {
+        rest.components()
+            .next()
+            .and_then(|c| c.as_os_str().to_str())
+            .is_some_and(|first| first.starts_with("gws-"))
+    })
 }
 
 /// Backups of the HQ config (`config.yaml.bak-*`) and `*.env` files next to

@@ -77,6 +77,15 @@ impl Writer {
         }
     }
 
+    /// A daemon job writing words that came from outside (a web page, a document, a mail): the
+    /// version counts as imported, never as HQ's own or the owner's.
+    pub fn imported(job: &str) -> Self {
+        Self {
+            source_kind: SourceKind::Imported,
+            ..Self::system(job)
+        }
+    }
+
     /// A daemon job, named.
     pub fn system(job: &str) -> Self {
         Self {
