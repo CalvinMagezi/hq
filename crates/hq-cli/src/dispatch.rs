@@ -418,6 +418,11 @@ pub(crate) async fn dispatch(command: Commands, config: &HqConfig) -> Result<()>
         Commands::StopEverything => commands::stop_everything::run(config).await,
         Commands::Usage { sub } => commands::usage::run(config, &sub).await,
         Commands::Cost => commands::usage::run(config, "summary").await,
+        Commands::Egress {
+            since,
+            folder,
+            json,
+        } => commands::egress::run(config, since.as_deref(), folder.as_deref(), json),
         Commands::Summary => commands::usage::run(config, "daily").await,
 
         // Web Dashboard

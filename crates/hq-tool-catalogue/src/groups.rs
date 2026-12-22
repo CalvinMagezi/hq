@@ -48,6 +48,7 @@ pub(crate) const CATALOGUE: &[ToolSpec] = &[
     spec("night", Surfaces::Chat, night).db(),
     spec("approvals_census", Surfaces::Mcp, approvals_census).db(),
     spec("trace", Surfaces::Mcp, trace).db(),
+    spec("egress_report", Surfaces::Both, egress_report).db(),
     spec("browser", Surfaces::Chat, browser).db(),
     spec("background_turns", Surfaces::Both, background_turns).db(),
     spec("subagent_runs", Surfaces::Both, subagent_runs).db(),
@@ -225,6 +226,13 @@ fn approvals_census(s: &ToolServices) -> Tools {
 /// What agents did, from the append-only ledger: over MCP, on the owner's full key.
 fn trace(s: &ToolServices) -> Tools {
     vec![Box::new(hq_tools::trace::TraceTool::new(s.db()))]
+}
+
+/// What left this machine, to whom, and what the folder rules held back.
+fn egress_report(s: &ToolServices) -> Tools {
+    vec![Box::new(hq_tools::egress_report::EgressReportTool::new(
+        s.db(),
+    ))]
 }
 
 /// The owner's own Chrome: native chat only, never the MCP registry, where any local client

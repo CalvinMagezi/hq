@@ -30,6 +30,10 @@ pub enum Kind {
     /// One field of a task moved: the one place a row holds values, clipped (`detail` has the
     /// field and its before and after).
     FieldChanged,
+    /// A note's text or name was handed to a model or an outside agent (`detail.to`).
+    Sent,
+    /// The owner's folder rule kept a note from one (`detail.to`).
+    Withheld,
 }
 
 impl Kind {
@@ -39,13 +43,22 @@ impl Kind {
             Kind::Open => "open",
             Kind::Search => "search",
             Kind::FieldChanged => "field_changed",
+            Kind::Sent => "sent",
+            Kind::Withheld => "withheld",
         }
     }
 
     fn parse(text: &str) -> Option<Self> {
-        [Kind::Write, Kind::Open, Kind::Search, Kind::FieldChanged]
-            .into_iter()
-            .find(|k| k.as_str() == text)
+        [
+            Kind::Write,
+            Kind::Open,
+            Kind::Search,
+            Kind::FieldChanged,
+            Kind::Sent,
+            Kind::Withheld,
+        ]
+        .into_iter()
+        .find(|k| k.as_str() == text)
     }
 }
 
@@ -294,6 +307,7 @@ macro_rules! filter {
      AND (?7 IS NULL OR batch_id = ?7)
      AND (?8 IS NULL OR tool = ?8)
      AND (?9 IS NULL OR kind = ?9)
+     AND (?9 IS NOT NULL OR kind NOT IN ('sent', 'withheld'))
      AND (?10 IS NULL OR subject_id = ?10)"
     };
 }
@@ -379,8 +393,103 @@ pub fn query(conn: &Connection, q: &Query, now: DateTime<Utc>) -> Result<Answer>
 
 /// Parse a kind a caller typed.
 pub fn parse_kind(text: &str) -> Result<Kind> {
-    Kind::parse(text.trim())
-        .ok_or_else(|| anyhow::anyhow!("kind is write, open, search or field_changed"))
+    Kind::parse(text.trim()).ok_or_else(|| {
+        anyhow::anyhow!("kind is write, open, search, field_changed, sent or withheld")
+    })
+}
+
+/// One note handed over, or kept back.
+pub struct Egress<'a> {
+    /// Who did the reading: an actor id, or `hq` for HQ's own chat and helpers.
+    pub actor: &'a str,
+    pub trace_id: &'a str,
+    /// The tool that read it, or `prompt` for a pinned note.
+    pub tool: &'a str,
+    /// Where it went, or would have: `anthropic`, `copilot, openrouter`.
+    pub to: &'a str,
+    pub path: &'a str,
+    pub withheld: bool,
+}
+
+/// Add one `sent` or `withheld` row.
+pub fn append_egress(conn: &Connection, row: &Egress<'_>) -> Result<i64> {
+    append(
+        conn,
+        &Entry {
+            kind: if row.withheld {
+                Kind::Withheld
+            } else {
+                Kind::Sent
+            },
+            actor: row.actor,
+            agent_session: None,
+            client: None,
+            trace_id: row.trace_id,
+            span_id: &new_span_id(),
+            parent_span_id: None,
+            batch_id: None,
+            tool: Some(row.tool),
+            subject: Some((SubjectKind::Note, row.path)),
+            ok: !row.withheld,
+            detail: Some(json!({ "to": row.to })),
+        },
+    )
+}
+
+/// Whether `row` is already recorded since `since` (ledger time): the same note, destination,
+/// tool and outcome. A pinned note goes out with every turn and needs one row a day, not hundreds.
+pub fn egress_recorded(conn: &Connection, row: &Egress<'_>, since: &str) -> Result<bool> {
+    let kind = if row.withheld {
+        Kind::Withheld
+    } else {
+        Kind::Sent
+    };
+    Ok(conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM hq_ledger WHERE subject_kind = 'note' AND subject_id = ?1
+            AND kind = ?2 AND tool = ?3 AND at >= ?4 AND json_extract(detail, '$.to') = ?5)",
+        params![
+            clip(row.path, MAX_SUBJECT_CHARS),
+            kind.as_str(),
+            row.tool,
+            since,
+            row.to
+        ],
+        |r| r.get(0),
+    )?)
+}
+
+/// One note's traffic to one destination over a window.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EgressRow {
+    pub to: String,
+    pub path: String,
+    pub withheld: bool,
+    pub times: i64,
+    pub last_at: String,
+}
+
+/// What was sent and what was kept back since `since` (ledger time), one row per destination and
+/// note, the newest first.
+pub fn egress_since(conn: &Connection, since: &str) -> Result<Vec<EgressRow>> {
+    let rows = conn
+        .prepare(
+            "SELECT COALESCE(json_extract(detail, '$.to'), '?'), COALESCE(subject_id, '?'),
+                    kind = 'withheld', COUNT(*), MAX(at)
+               FROM hq_ledger
+              WHERE at >= ?1 AND kind IN ('sent', 'withheld')
+              GROUP BY 1, 2, 3 ORDER BY 5 DESC",
+        )?
+        .query_map(params![since], |r| {
+            Ok(EgressRow {
+                to: r.get(0)?,
+                path: r.get(1)?,
+                withheld: r.get(2)?,
+                times: r.get(3)?,
+                last_at: r.get(4)?,
+            })
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    Ok(rows)
 }
 
 /// Longest text kept for one side of a field change.
