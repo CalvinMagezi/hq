@@ -4,6 +4,10 @@
 <dict>
   <key>NSLocalNetworkUsageDescription</key>
   <string>HQ uses your local network to pair with your phone and your other computers.</string>
+  <!-- macOS charges a program's use of the microphone to the app it was started from, so without this
+       line nothing run in Terminals can record (Claude Code's voice input, for one). -->
+  <key>NSMicrophoneUsageDescription</key>
+  <string>A program you run in HQ's Terminals wants to use the microphone, for example the voice input in Claude Code.</string>
   <key>CFBundleURLTypes</key>
   <array>
     <dict>
