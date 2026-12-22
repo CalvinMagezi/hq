@@ -25,6 +25,11 @@ class MoneyMessageRulesTest {
         ).forEach { assertTrue(it, MoneyMessageRules.looksLikeMoneyMessage(it)) }
     }
 
+    @Test fun airtelPaidWithTidAndBalMatches() {
+        val message = "PAID. TID 123. UGX 9,000 to <NAME> Charge UGX 100. Bal UGX 9"
+        assertTrue(message, MoneyMessageRules.looksLikeMoneyMessage(message))
+    }
+
     @Test fun ordinaryPriceMentionsDoNotMatch() {
         listOf(
             "",

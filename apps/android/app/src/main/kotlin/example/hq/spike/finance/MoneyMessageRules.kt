@@ -16,6 +16,8 @@ object MoneyMessageRules {
             "|\\b(?:cash\\s*out|cash-out|cashout)\\b" +
             "|\\bwithdraw(?:al|n|s|ing)?\\b|\\bwithdrew\\b" +
             "|\\bbalance\\b" +
+            "|\\bbal\\b" +
+            "|\\btid\\b\\s*:?\\s*\\d+\\b" +
             "|\\b(?:transaction\\s+id|txn\\s+id|id)\\s*:?\\s*\\d{6,}\\b" +
             "|\\bfrom your mobile money account\\b" +
             "|\\bto repay\\b" +

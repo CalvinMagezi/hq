@@ -362,14 +362,14 @@ class VoiceSession(
         _state.update { it.copy(screen = null) }
     }
 
-    /** The picture of this press, unless the owner took its chip off. A new press brings a new picture, which puts the chip back. */
+    /** The picture of this press, unless the owner took its chip off or the screen's words look like a money message. */
     private fun pictureNow(): ScreenPicture? {
         val latest = ScreenContexts.latestPicture(now())
         if (latest !== seenPicture) {
             seenPicture = latest
             pictureDropped = false
         }
-        return if (pictureDropped) null else latest
+        return if (pictureDropped || moneyScreenNow()) null else latest
     }
 
     /** The chip's x: the picture stays on the phone for this question and the ones after it in this sheet. */
@@ -381,11 +381,14 @@ class VoiceSession(
     /** The words on screen that this press read, when this app may be read and they are still fresh. */
     private fun textNow(): ScreenText? = ScreenContexts.latestText(now())
 
+    /** True when the screen's words look like a mobile-money message, whether or not the owner chose to share them. */
+    private fun moneyScreenNow(): Boolean = textNow()?.let { ScreenTextRules.moneyMessage(it.share.text) } == true
+
     /** The owner tapped Share: the next question carries the screen's words, and the sheet says how many. Money messages stay out. */
     fun shareText() {
         val latest = textNow() ?: return
         if (ScreenTextRules.moneyMessage(latest.share.text)) {
-            _state.update { it.copy(textOffer = null, textShared = false, moneyTextLeftOut = true) }
+            _state.update { it.copy(textOffer = null, textShared = false, moneyTextLeftOut = true, picture = null) }
             return
         }
         sharing = true
@@ -411,6 +414,7 @@ class VoiceSession(
                 textOffer = if (money) null else latest?.let { t -> TextOffer(t.share.app, t.chars) },
                 textShared = sharing && latest != null && !money,
                 moneyTextLeftOut = money,
+                picture = pictureNow()?.app,
             )
         }
     }
@@ -486,12 +490,12 @@ class VoiceSession(
         val moneyText = offered != null && ScreenTextRules.moneyMessage(offered.share.text)
         val text = offered.takeUnless { moneyText }
         shared = text
+        val screenMoney = moneyText || moneyScreenNow()
         // A note, task or reminder said in plain words needs no picture; anything else is asked with it, unless the owner took it off.
-        val shot = if (LocalVerbs.parse(question, java.time.LocalDateTime.now()) == null) pictureNow() else null
+        val shot = if (!screenMoney && LocalVerbs.parse(question, java.time.LocalDateTime.now()) == null) pictureNow() else null
         pictureHeld = shot != null
         inChat = false
-        val screenMoney = moneyText || (textNow()?.let { ScreenTextRules.moneyMessage(it.share.text) } == true)
-        _state.update { it.copy(heard = question, reply = "", problem = null, needsOk = false, queued = false, textShared = false, textLeftOut = false, moneyTextLeftOut = screenMoney, handover = false) }
+        _state.update { it.copy(heard = question, reply = "", problem = null, needsOk = false, queued = false, textShared = false, textLeftOut = false, moneyTextLeftOut = screenMoney, picture = if (screenMoney) null else it.picture, handover = false) }
         if (!connection.connected.value) {
             if (status.value is Connection.Stopped) return refuse(words.s(R.string.voice_fail_hq_stopped))
             _state.update { it.copy(phase = VoicePhase.WaitingForHq) }
