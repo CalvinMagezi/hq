@@ -189,6 +189,11 @@ object BridgeSupervisor {
         return true
     }
 
+    /** Ends the child so the supervisor starts it again: it holds the database it opened, even after that file is replaced. */
+    fun restartBridge() {
+        process?.destroy()
+    }
+
     /** Forgets the answer to an earlier ask for a planned move, so the next one is waited for fresh. */
     fun resetHandover() = flow.update { it.copy(handover = HandoverState.Asking) }
 
@@ -197,6 +202,7 @@ object BridgeSupervisor {
         runCatching { File(context.filesDir, FOLLOW_FILE).delete() }
         FollowSession.clear()
         WarmRhythm.stop()
+        Handover.advise(context, BridgeEvent.HubAdvice("none", "", ""))
         flow.update { it.copy(follow = FollowState.Idle) }
         send(BridgeWire.followStop())
     }
@@ -341,6 +347,8 @@ object BridgeSupervisor {
             WarmRhythm.start(context) { fresh -> send(BridgeWire.warmPull(fresh)) }
         }
         if (event is BridgeEvent.HandoverAsked) Handover.respond(context)
+        if (event is BridgeEvent.HubMoved) Handover.stepAside(context, event.peer, event.term)
+        if (event is BridgeEvent.HubAdvice) Handover.advise(context, event)
         if (event is BridgeEvent.FollowStopped) {
             FollowSession.clear()
             WarmRhythm.stop()

@@ -230,6 +230,7 @@ object BridgeReducer {
         is BridgeEvent.WarmCopy -> s.copy(warm = WarmState(e.name, e.modified, null, (s.warm?.seq ?: 0) + 1, e.held))
         is BridgeEvent.HandoverResult -> s.copy(handover = if (e.ok) HandoverState.Granted else HandoverState.Refused(e.reason.ifBlank { "That phone would not let go of HQ." }))
         BridgeEvent.HandoverAsked -> s
+        is BridgeEvent.HubMoved -> s
         is BridgeEvent.Ping, is BridgeEvent.Keep -> s
         BridgeEvent.Bye -> s.copy(running = false, ticket = null, request = null)
     }

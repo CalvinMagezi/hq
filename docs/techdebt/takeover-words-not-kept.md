@@ -11,5 +11,6 @@ HQ" asks for the words and uses them once.
 **Remove when:** the owner decides how the words are kept (a sealed value only the restore can read,
 or typed each time), and an automatic take-over exists that needs them with nobody there.
 
-Also open: the take-over does not stop the other phone. With the lease loop not started, two phones
-that both run HQ both send reminders, so the screen says to use it only when the other is off.
+Also open: the other phone turns its HQ down only once it hears from this one (within 2 minutes of
+its bridge reaching this phone). Until then both send reminders, so the screen says to use this when
+the other is off.

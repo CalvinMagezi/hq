@@ -96,6 +96,8 @@ sealed interface BridgeEvent {
     data class FollowStopped(val wasOpen: Boolean) : BridgeEvent
     /** The shown hub looks to need a move. [go] is `hand_over`, `take_over` or `none` (withdrawn); [text] is the plain words. */
     data class HubAdvice(val go: String, val why: String, val text: String) : BridgeEvent
+    /** The phone [peer], let show this HQ, has since become the HQ itself at [term]: this phone steps aside. */
+    data class HubMoved(val peer: String, val term: Long) : BridgeEvent
     /** A paired follower asks this phone to let go of HQ: turn it down, take a last backup, answer with `handover_ready`. */
     data object HandoverAsked : BridgeEvent
     /** The phone HQ was asked of answered: [ok] when it let go, otherwise [reason] in plain words. */
@@ -154,6 +156,7 @@ object BridgeWire {
             "follow_given" -> BridgeEvent.FollowGiven(o.optInt("port"), o.optString("token"))
             "follow_stopped" -> BridgeEvent.FollowStopped(o.optBoolean("was_open"))
             "hub_advice" -> BridgeEvent.HubAdvice(o.optString("move", "none"), o.optString("why"), o.optString("text"))
+            "hub_moved" -> BridgeEvent.HubMoved(o.optString("peer"), o.optLong("term"))
             "handover_asked" -> BridgeEvent.HandoverAsked
             "handover_result" -> BridgeEvent.HandoverResult(o.optBoolean("ok"), o.optString("reason"))
             "warm_copy" -> BridgeEvent.WarmCopy(o.optString("name"), o.optLong("size"), o.optLong("modified"), o.optBoolean("new"), o.optString("held").takeIf { it.isNotEmpty() })
@@ -215,6 +218,8 @@ object BridgeWire {
     /** [fresh] first asks the other phone to make a newer copy, when it can spare one. */
     fun warmPull(fresh: Boolean = false) = line("warm_pull") { if (fresh) put("fresh", true) }
     fun handoverRequest(id: String) = line("handover_request") { put("id", id) }
+    /** This phone stopped running HQ because [peer] holds it at [term]. */
+    fun hubYield(peer: String, term: Long) = line("hub_yield") { put("peer", peer); put("term", term) }
     fun handoverReady(ok: Boolean, reason: String = "") = line("handover_ready") { put("ok", ok); put("reason", reason) }
     fun quit() = line("quit")
 

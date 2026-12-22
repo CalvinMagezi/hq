@@ -1,0 +1,1 @@
+- A phone showing another's HQ now sends a notification when that phone looks to need a move (low battery, shutting down, or silent for 3 minutes). Tapping it opens Pair a device.

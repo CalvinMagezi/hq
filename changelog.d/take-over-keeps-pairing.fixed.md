@@ -1,0 +1,1 @@
+- "Make this phone the HQ" keeps the two phones paired, so the old one can show the new HQ. When the old phone comes back it turns its own HQ down, keeps a last backup and shows the new one, so two HQs no longer run side by side.

@@ -27,11 +27,14 @@ mod follow;
 mod handover;
 #[path = "bridge_watch.rs"]
 mod hubwatch;
+#[path = "bridge_moved.rs"]
+mod moved;
 #[path = "bridge_provision.rs"]
 mod provision;
 #[path = "bridge_warm.rs"]
 mod warm;
 pub(crate) use handover::{Hook as HandoverHook, responder as handover_responder};
+pub(crate) use moved::take_over;
 pub use provision::ProvisionSetup;
 
 use anyhow::{Result, anyhow};
@@ -195,6 +198,12 @@ enum Command {
         #[serde(default)]
         reason: String,
     },
+    /// The app turned this phone's HQ down because `peer` holds it now (`bridge_moved.rs`, after the
+    /// event `hub_moved`).
+    HubYield {
+        peer: String,
+        term: u64,
+    },
     Quit,
 }
 
@@ -321,6 +330,7 @@ where
     handover::register(&control);
     let facts_task = tokio::spawn(facts_pull::run(Arc::downgrade(&control)));
     let apps_task = tokio::spawn(apps_pull::run(Arc::downgrade(&control)));
+    let moved_task = tokio::spawn(moved::run(Arc::downgrade(&control)));
     control
         .emit(json!({
             "event": "ready", "version": PROTOCOL_VERSION, "id": control.bridge.id().to_string(),
@@ -358,6 +368,7 @@ where
     handover::unregister(&control);
     facts_task.abort();
     apps_task.abort();
+    moved_task.abort();
     control.stop_all();
     control.bridge.endpoint().close().await;
     control.emit(json!({"event": "bye"})).await;
@@ -439,6 +450,7 @@ impl Control {
             Command::WarmPull { fresh } => self.warm_pull(fresh).await,
             Command::HandoverRequest { id } => self.handover_request(id).await,
             Command::HandoverReady { ok, reason } => self.handover_ready(ok, reason).await,
+            Command::HubYield { peer, term } => self.hub_yield(peer, term).await,
             Command::Quit => return false,
         }
         true
