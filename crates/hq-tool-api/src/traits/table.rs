@@ -237,6 +237,7 @@ pub(super) const TABLE: &[(&str, &[Trait])] = &[
     ("vault_append_note", &[KeyNotes, KeyAgent, VaultWrite, EagerPhone]),
     ("vault_backlinks", &[KeyRead, KeyHandoff, KeyNotes, KeyAgent, ReadOnly]),
     ("vault_batch_read", &[UntrustedSource, ReadOnly, KeyAgent]),
+    ("vault_bulk", &[KeyAgent, VaultWrite]),
     ("vault_context", &[KeyRead, KeyHandoff, KeyNotes, KeyAgent, UntrustedSource, ReadOnly]),
     ("vault_delete", &[VaultWrite]),
     ("vault_find", &[KeyRead, KeyHandoff, KeyNotes, KeyAgent, UntrustedSource, OwnerResult, EagerPhone, ReadOnly]),
