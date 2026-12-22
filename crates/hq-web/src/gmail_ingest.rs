@@ -13,7 +13,10 @@ use axum::{
 use hq_core::config::HqConfig;
 use hq_core::mailbox;
 use hq_core::types::MailboxMessageType;
-use std::path::Path;
+use std::collections::HashMap;
+use std::future::Future;
+use std::path::{Path, PathBuf};
+use std::pin::Pin;
 use std::sync::Arc;
 use tokio::process::Command;
 use tracing::{info, warn};
@@ -45,6 +48,72 @@ fn save_seen(vault_path: &Path, mut seen: Vec<String>) {
     }
 }
 
+/// Most characters of a preview carried into the triage event.
+const PREVIEW_CAP: usize = 300;
+const GWS_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(60);
+
+/// Runs one `gws` command against one account's config directory and returns its stdout.
+/// A seam so a poll can be tested with no `gws` binary.
+type Gws<'a> = &'a (
+        dyn Fn(
+    Vec<String>,
+    Option<PathBuf>,
+) -> Pin<Box<dyn Future<Output = Result<Vec<u8>>> + Send>>
+            + Send
+            + Sync
+    );
+
+fn run_gws(
+    args: Vec<String>,
+    config_dir: Option<PathBuf>,
+) -> Pin<Box<dyn Future<Output = Result<Vec<u8>>> + Send>> {
+    Box::pin(async move {
+        let mut command = Command::new(hq_core::paths::resolve_gws_binary());
+        command.args(&args).kill_on_drop(true);
+        if let Some(dir) = config_dir {
+            command.env("GOOGLE_WORKSPACE_CLI_CONFIG_DIR", dir);
+        }
+        let out = tokio::time::timeout(GWS_TIMEOUT, command.output()).await??;
+        if !out.status.success() {
+            anyhow::bail!(
+                "gws failed: {}",
+                String::from_utf8_lossy(&out.stderr).trim()
+            );
+        }
+        Ok(out.stdout)
+    })
+}
+
+/// The start of a message as Gmail previews it. `None` when gws cannot say: triage then works
+/// from sender and subject, as it did before.
+async fn fetch_preview(gws: Gws<'_>, dir: Option<PathBuf>, message_id: &str) -> Option<String> {
+    let params = serde_json::json!({"userId": "me", "id": message_id, "format": "metadata"});
+    let args = ["gmail", "users", "messages", "get", "--params"]
+        .into_iter()
+        .map(String::from)
+        .chain([params.to_string()])
+        .collect();
+    let out = match gws(args, dir).await {
+        Ok(out) => out,
+        Err(e) => {
+            warn!(error = %e, "gmail-ingest: no preview for a message");
+            return None;
+        }
+    };
+    let value: serde_json::Value = serde_json::from_slice(&out).ok()?;
+    let preview: String = value
+        .get("snippet")?
+        .as_str()?
+        .chars()
+        .take(PREVIEW_CAP)
+        .collect();
+    (!preview.trim().is_empty()).then_some(preview)
+}
+
+fn seen_key(company_id: &str, message_id: &str) -> String {
+    format!("{company_id}:{message_id}")
+}
+
 /// Enqueue one triage event if the message is new for this company. Dedup key is
 /// `company_id:message_id`, persisted immediately so a crash cannot re-enqueue.
 /// Returns true when a new event was enqueued, false when deduped or invalid.
@@ -54,15 +123,19 @@ fn enqueue_triage(
     message_id: &str,
     from: &str,
     subject: &str,
+    preview: Option<&str>,
 ) -> Result<bool> {
     if message_id.is_empty() {
         return Ok(false);
     }
-    let key = format!("{}:{}", company_id, message_id);
+    let key = seen_key(company_id, message_id);
     let mut seen = load_seen(vault_path);
     if seen.iter().any(|s| s == &key) {
         return Ok(false);
     }
+    // Mail about money is marked here, on this device: the worker records it without a model, and
+    // its preview is not carried at all.
+    let finance = hq_core::intake::finance::is_finance(&[from, subject, preview.unwrap_or("")]);
     // `kind=email.totriage` is what is_email_triage matches on; `source` is only informational.
     let content = format!(
         "[mail-ingest flow=email-triage source=gmail kind=email.totriage]\n\nFrom: {from}\nSubject: {subject}"
@@ -79,6 +152,11 @@ fn enqueue_triage(
     msg.meta.insert("from".into(), from.to_string());
     msg.meta.insert("subject".into(), subject.to_string());
     msg.meta.insert("company_id".into(), company_id.to_string());
+    if finance {
+        msg.meta.insert("finance".into(), "1".into());
+    } else if let Some(preview) = preview {
+        msg.meta.insert("snippet".into(), preview.to_string());
+    }
     mailbox::send_message(vault_path, &msg)?;
     seen.push(key);
     save_seen(vault_path, seen);
@@ -114,6 +192,22 @@ pub enum PollOutcome {
 /// Fetch Gmail via gws for every company with an `email` listener backed by gws,
 /// enqueue triage events.
 pub async fn poll_and_enqueue(vault_path: &Path, config: &HqConfig) -> Result<PollOutcome> {
+    poll_with(vault_path, config, &run_gws).await
+}
+
+/// The account folder two settings would both read, so one mailbox is polled once: an unset
+/// folder is gws's own default.
+fn account_key(dir: Option<&PathBuf>) -> PathBuf {
+    dir.cloned()
+        .or_else(|| {
+            std::env::var_os("GOOGLE_WORKSPACE_CLI_CONFIG_DIR")
+                .filter(|v| !v.is_empty())
+                .map(PathBuf::from)
+        })
+        .unwrap_or_else(|| hq_core::config::expand_home("~/.config/gws"))
+}
+
+async fn poll_with(vault_path: &Path, config: &HqConfig, gws: Gws<'_>) -> Result<PollOutcome> {
     let email_companies: Vec<&hq_core::config::CompanyConfig> = config
         .companies
         .iter()
@@ -134,6 +228,7 @@ pub async fn poll_and_enqueue(vault_path: &Path, config: &HqConfig) -> Result<Po
     let mut total = 0usize;
     let mut usable = 0usize;
     let email_company_count = email_companies.len();
+    let mut polled: HashMap<PathBuf, String> = HashMap::new();
     for company in email_companies {
         if !company.connectors.iter().any(|b| b.kind == "gws") {
             // A company that DOES declare an email listener but has no
@@ -143,30 +238,47 @@ pub async fn poll_and_enqueue(vault_path: &Path, config: &HqConfig) -> Result<Po
             continue;
         }
         usable += 1;
-        let output = match Command::new(hq_core::paths::resolve_gws_binary())
-            .args(["gmail", "+triage", "--format", "json"])
-            .output()
-            .await
-        {
-            Ok(o) if o.status.success() => o,
-            Ok(o) => {
-                warn!(company = %company.id, stderr = %String::from_utf8_lossy(&o.stderr), "gmail-ingest: gws failed");
-                continue;
-            }
+        let dir = company.gws_config_dir();
+        if let Some(first) = polled.get(&account_key(dir.as_ref())) {
+            warn!(
+                company = %company.id,
+                other = %first,
+                "gmail-ingest: two companies use one gws account, so it is read once, for the \
+                 first; give this company's gws connector its own config_dir"
+            );
+            continue;
+        }
+        polled.insert(account_key(dir.as_ref()), company.id.clone());
+        let args = ["gmail", "+triage", "--format", "json"].map(String::from);
+        let output = match gws(args.to_vec(), dir.clone()).await {
+            Ok(o) => o,
             Err(e) => {
-                warn!(company = %company.id, error = %e, "gmail-ingest: gws spawn failed");
+                warn!(company = %company.id, error = %e, "gmail-ingest: gws failed");
                 continue;
             }
         };
-        let parsed: TriageOut = match serde_json::from_slice(&output.stdout) {
+        let parsed: TriageOut = match serde_json::from_slice(&output) {
             Ok(p) => p,
             Err(e) => {
                 warn!(company = %company.id, error = %e, "gmail-ingest: bad gws JSON");
                 continue;
             }
         };
+        let seen = load_seen(vault_path);
         for m in parsed.messages {
-            match enqueue_triage(vault_path, &company.id, &m.id, &m.from, &m.subject) {
+            // Only a new message costs a second call for its preview.
+            if m.id.is_empty() || seen.contains(&seen_key(&company.id, &m.id)) {
+                continue;
+            }
+            let preview = fetch_preview(gws, dir.clone(), &m.id).await;
+            match enqueue_triage(
+                vault_path,
+                &company.id,
+                &m.id,
+                &m.from,
+                &m.subject,
+                preview.as_deref(),
+            ) {
                 Ok(true) => total += 1,
                 Ok(false) => {}
                 Err(e) => warn!(company = %company.id, error = %e, "gmail-ingest: enqueue failed"),
@@ -318,17 +430,17 @@ mod tests {
     fn enqueue_dedups_per_company() {
         let tmp = tempfile::tempdir().unwrap();
         let v = tmp.path();
-        assert!(enqueue_triage(v, "acme", "m1", "a@b.com", "Hi").unwrap());
+        assert!(enqueue_triage(v, "acme", "m1", "a@b.com", "Hi", None).unwrap());
         // same company + id -> deduped
-        assert!(!enqueue_triage(v, "acme", "m1", "a@b.com", "Hi").unwrap());
+        assert!(!enqueue_triage(v, "acme", "m1", "a@b.com", "Hi", None).unwrap());
         // different company, same id -> enqueued (namespaced key)
-        assert!(enqueue_triage(v, "globex", "m1", "a@b.com", "Hi").unwrap());
+        assert!(enqueue_triage(v, "globex", "m1", "a@b.com", "Hi", None).unwrap());
     }
 
     #[test]
     fn empty_id_is_noop() {
         let tmp = tempfile::tempdir().unwrap();
-        assert!(!enqueue_triage(tmp.path(), "acme", "", "a@b.com", "Hi").unwrap());
+        assert!(!enqueue_triage(tmp.path(), "acme", "", "a@b.com", "Hi", None).unwrap());
     }
 
     #[test]
@@ -339,5 +451,84 @@ mod tests {
         let back = load_seen(tmp.path());
         assert_eq!(back.len(), SEEN_CAP);
         assert_eq!(back[0], "50");
+    }
+
+    fn company(id: &str, config_dir: Option<&str>) -> hq_core::config::CompanyConfig {
+        serde_json::from_value(serde_json::json!({
+            "id": id,
+            "name": id,
+            "identity": {"contact_name": "Alex", "role": "Owner"},
+            "listeners": [{"id": "inbox", "kind": "email", "path": "/x"}],
+            "connectors": [{"name": "gmail", "kind": "gws", "config_dir": config_dir}],
+        }))
+        .unwrap()
+    }
+
+    /// Each account's mailbox answers with its own message; every message is queued once.
+    fn fake_gws(
+        args: Vec<String>,
+        dir: Option<PathBuf>,
+    ) -> Pin<Box<dyn Future<Output = Result<Vec<u8>>> + Send>> {
+        Box::pin(async move {
+            let account = dir.map_or("default".to_string(), |d| {
+                d.file_name().unwrap().to_string_lossy().into_owned()
+            });
+            let reply = if args.contains(&"+triage".to_string()) {
+                serde_json::json!({"messages": [
+                    {"id": format!("m-{account}"), "from": "sam@example.com", "subject": "Hi"},
+                    {"id": format!("f-{account}"), "from": "x@example.com", "subject": "Invoice 7"},
+                ]})
+            } else {
+                serde_json::json!({"snippet": "Can we move it to Friday?"})
+            };
+            Ok(serde_json::to_vec(&reply)?)
+        })
+    }
+
+    fn queued(vault: &Path) -> Vec<hq_core::types::MailboxMessage> {
+        mailbox::receive_messages(vault, "agent-worker").unwrap()
+    }
+
+    #[tokio::test]
+    async fn two_accounts_are_each_read_once_with_a_preview() {
+        let tmp = tempfile::tempdir().unwrap();
+        let config = HqConfig {
+            companies: vec![
+                company("acme", Some("/a/one")),
+                company("globex", Some("/a/two")),
+            ],
+            ..Default::default()
+        };
+        for expected in [4, 0] {
+            let PollOutcome::Polled(n) = poll_with(tmp.path(), &config, &fake_gws).await.unwrap()
+            else {
+                panic!("configured");
+            };
+            assert_eq!(n, expected);
+        }
+        let messages = queued(tmp.path());
+        assert_eq!(messages.len(), 4);
+        for m in &messages {
+            let finance = m.meta["messageId"].starts_with("f-");
+            assert_eq!(m.meta.contains_key("finance"), finance);
+            // Mail about money carries no preview at all.
+            assert_eq!(m.meta.contains_key("snippet"), !finance);
+        }
+    }
+
+    #[tokio::test]
+    async fn two_companies_on_one_account_read_it_once() {
+        let tmp = tempfile::tempdir().unwrap();
+        let config = HqConfig {
+            companies: vec![
+                company("acme", Some("/a/one")),
+                company("globex", Some("/a/one")),
+            ],
+            ..Default::default()
+        };
+        poll_with(tmp.path(), &config, &fake_gws).await.unwrap();
+        let messages = queued(tmp.path());
+        assert_eq!(messages.len(), 2);
+        assert!(messages.iter().all(|m| m.meta["company_id"] == "acme"));
     }
 }

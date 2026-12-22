@@ -198,8 +198,9 @@ client record on the owner's phone. A fixed list the owner approved needs no suc
 - **Grants.** Unchanged: scoped, listed, revocable one by one, and killed by the kill switch.
   Removing a client revokes every grant it holds and drops its waiting requests and unexchanged
   codes in one transaction, so its access and refresh tokens stop working at once.
-- **Not built.** A Settings screen for the list. The routes are what an owner app calls; until
-  the screen lands the owner adds a client with a signed-in `POST /api/oauth/clients`.
+- **Adding one.** `hq connector client add | list | remove` (steps in `docs/CLAUDE_CONNECTOR.md`),
+  or a signed-in `POST /api/oauth/clients`.
+- **Not built.** A Settings screen for the list.
 
 ## Limiting the blast radius
 

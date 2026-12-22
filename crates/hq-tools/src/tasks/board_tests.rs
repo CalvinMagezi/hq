@@ -342,3 +342,47 @@ async fn the_board_narrows_to_one_agent_and_skips_parked_work() {
     let parked = w.call("work_board", json!({})).await.unwrap();
     assert!(parked["waiting"].as_array().unwrap().is_empty());
 }
+
+/// What the gateway sets on a call made with an agent's own key.
+fn as_key(name: &str, mut args: Value) -> Value {
+    args[hq_db::actors::ACTOR_ARG] = json!(format!("pr_{name}"));
+    args
+}
+
+#[tokio::test]
+async fn an_agent_key_reads_its_own_inbox_and_a_retried_comment_lands_once() {
+    let w = World::new();
+    let made = w
+        .call(
+            "task_create",
+            json!({ "title": "Port the parser", "assignees": ["gemini"], "created_by": "owner" }),
+        )
+        .await
+        .unwrap();
+    let id = made["id"].as_str().unwrap().to_string();
+    let said = json!({ "task_id": id, "body": "@gemini the fixtures are in place" });
+    let first = w
+        .call("task_comment_add", as_key("codex", said.clone()))
+        .await
+        .unwrap();
+    let again = w
+        .call("task_comment_add", as_key("codex", said))
+        .await
+        .unwrap();
+    assert_eq!(first["id"], again["id"]);
+
+    // A key cannot read another agent's inbox by typing its name.
+    let got = w
+        .call("task_inbox", as_key("gemini", json!({ "actor": "codex" })))
+        .await
+        .unwrap();
+    let items = got["items"].as_array().unwrap();
+    assert_eq!(items.len(), 1, "{got}");
+    assert_eq!(items[0]["by"], "pr_codex");
+    assert_eq!(items[0]["because"], json!(["assigned", "mentioned"]));
+    let mine = w
+        .call("task_inbox", as_key("codex", json!({})))
+        .await
+        .unwrap();
+    assert!(mine["items"].as_array().unwrap().is_empty(), "{mine}");
+}

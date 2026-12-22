@@ -66,6 +66,12 @@ pub fn report(db: &Database, days: u32, only: Option<&str>) -> String {
         let _ = write!(out, "\nNo such site. Sites: {}.\n", names.join(", "));
         return out;
     }
+    if sites.iter().any(|s| s.kind == Kind::Label) && !crate::local_embed::is_ready() {
+        out.push_str(
+            "\nThe local embedding model is not on this machine, so sites that pick a label \
+             collect nothing here.\n",
+        );
+    }
     for s in sites {
         let stats = db
             .with_conn(|c| tiny_shadow::stats(c, s.name, days, s.guarded.map(|g| g.0)))

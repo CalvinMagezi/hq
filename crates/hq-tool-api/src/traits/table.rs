@@ -212,6 +212,7 @@ pub(super) const TABLE: &[(&str, &[Trait])] = &[
     ("task_list", &[KeyRead, KeyHandoff, KeyTasks, KeyNotes, KeyAgent, KeySession, OwnToolNoAsk, EagerPhone, ReadOnly]),
     ("task_next", &[KeyTasks, KeyNotes, KeyAgent, EagerPhone]),
     ("task_overview", &[KeyRead, KeyHandoff, KeyTasks, KeyNotes, KeyAgent, ReadOnly]),
+    ("task_inbox", &[KeyTasks, KeyNotes, KeyAgent]),
     ("task_pickup", &[KeyTasks, KeyNotes, KeyAgent]),
     ("task_related", &[KeyRead, KeyHandoff, KeyTasks, KeyNotes, KeyAgent, ReadOnly]),
     ("task_release", &[KeyTasks, KeyNotes, KeyAgent, KeySession, OwnToolNoAsk]),

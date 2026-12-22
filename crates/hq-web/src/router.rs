@@ -883,6 +883,7 @@ pub fn create_router(state: Arc<WsState>) -> Router {
     notifications_watch::spawn_notifications_watcher(state.clone());
     web_push::spawn_dispatcher(state.clone());
     reply_notice::spawn(state.clone());
+    hq_memory::tiny::needs_owner::spawn(state.db.clone());
     topic_idle::spawn(state.clone());
     tasks_watch::spawn_tasks_watcher(state.clone());
     routine_runner::spawn_routine_runner(state.clone());

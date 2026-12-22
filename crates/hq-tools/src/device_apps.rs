@@ -57,6 +57,22 @@ fn want_path() -> PathBuf {
     HqConfig::config_file_path().with_file_name(WANT)
 }
 
+/// The tool's ask of the bridge process to fetch another phone's apps: one line,
+/// `<machine id>\t<kind>`, written here and read by the bridge.
+pub const PULL_WANT: &str = "device-apps-pull.want";
+/// The bridge process's answer: `{"id","kind","status","body"}`, read once and deleted here.
+pub const PULL_REPLY: &str = "device-apps-pull.json";
+/// How long a tool call waits for another phone: the bridge's own ask has a timeout of its own.
+pub const PULL_WAIT: Duration = Duration::from_secs(20);
+
+pub fn pull_want_path() -> PathBuf {
+    HqConfig::config_file_path().with_file_name(PULL_WANT)
+}
+
+pub fn pull_reply_path() -> PathBuf {
+    HqConfig::config_file_path().with_file_name(PULL_REPLY)
+}
+
 /// An app or program name as it will be shown: no control characters, cut to length. `None` for a
 /// name with nothing left.
 pub fn clean_name(raw: &str) -> Option<String> {
@@ -170,6 +186,111 @@ fn ask_app(host: &str, kind: &str) -> Value {
     )
 }
 
+/// What this phone's app says for `kind`, as the bytes it wrote, for the bridge to hand to a
+/// paired phone that asked. Empty when the app did not answer in time. The reply file is deleted.
+pub fn ask_app_raw(kind: &str) -> Vec<u8> {
+    let _ = std::fs::remove_file(report_path());
+    let asked = Utc::now().timestamp();
+    if std::fs::write(want_path(), kind).is_err() {
+        return Vec::new();
+    }
+    let start = Instant::now();
+    while start.elapsed() < WAIT {
+        std::thread::sleep(Duration::from_millis(200));
+        if let Some(bytes) = read_raw(&report_path(), kind, asked) {
+            return bytes;
+        }
+    }
+    let _ = std::fs::remove_file(want_path());
+    Vec::new()
+}
+
+fn read_raw(path: &std::path::Path, kind: &str, asked: i64) -> Option<Vec<u8>> {
+    if std::fs::metadata(path).ok()?.len() > MAX_REPLY_BYTES {
+        let _ = std::fs::remove_file(path);
+        return None;
+    }
+    let body = std::fs::read(path).ok()?;
+    let v: Value = serde_json::from_slice(&body).ok()?;
+    if v.get("kind").and_then(Value::as_str) != Some(kind)
+        || v.get("at").and_then(Value::as_i64)? < asked
+    {
+        return None;
+    }
+    let _ = std::fs::remove_file(path);
+    Some(body)
+}
+
+/// Whether the paired device labelled `label` is the machine `id` (as `pulled` names it).
+pub fn peer_is(id: &str, label: &str) -> bool {
+    ["android", ""]
+        .iter()
+        .any(|platform| registry::pulled::machine_id(label, platform) == id)
+}
+
+/// Asks the bridge process to fetch `kind` of apps from the paired phone `id`, and turns what it
+/// says into the tool's answer. The reply file is deleted once read.
+fn ask_peer(id: &str, kind: &str) -> Value {
+    let _ = std::fs::remove_file(pull_reply_path());
+    let asked = Utc::now().timestamp();
+    if std::fs::write(pull_want_path(), format!("{id}\t{kind}\t{asked}")).is_err() {
+        return refused(id, kind, "unavailable", "HQ could not reach the bridge.");
+    }
+    let start = Instant::now();
+    while start.elapsed() < PULL_WAIT {
+        std::thread::sleep(Duration::from_millis(250));
+        let Ok(body) = std::fs::read(pull_reply_path()) else {
+            continue;
+        };
+        let Ok(v) = serde_json::from_slice::<Value>(&body) else {
+            continue;
+        };
+        if v.get("ts").and_then(Value::as_i64) != Some(asked) {
+            continue;
+        }
+        let _ = std::fs::remove_file(pull_reply_path());
+        return peer_answer(id, kind, &v);
+    }
+    let _ = std::fs::remove_file(pull_want_path());
+    refused(
+        id,
+        kind,
+        "no_answer",
+        "The bridge did not answer. It may be stopped on this phone.",
+    )
+}
+
+/// The tool's answer from the bridge's reply about another phone.
+pub fn peer_answer(id: &str, kind: &str, v: &Value) -> Value {
+    match v.get("status").and_then(Value::as_str) {
+        Some("ok") => {
+            let mut out = reply(id, kind, v.get("body").unwrap_or(&Value::Null));
+            if out["status"] == "ok" {
+                out["source"] = json!("paired_phone");
+            }
+            out
+        }
+        Some("not_agreed") => refused(
+            id,
+            kind,
+            "not_shared",
+            "That phone has not agreed to share its apps here. On that phone, in paired devices, choose 'Let it see which apps are on this phone'.",
+        ),
+        Some("no_peer") => refused(
+            id,
+            kind,
+            "unknown_machine",
+            "HQ does not know a paired phone by that name.",
+        ),
+        _ => refused(
+            id,
+            kind,
+            "no_answer",
+            "That phone did not answer. It may be off or asleep.",
+        ),
+    }
+}
+
 fn read_reply(path: &std::path::Path, host: &str, kind: &str, asked: i64) -> Option<Value> {
     let len = std::fs::metadata(path).ok()?.len();
     if len > MAX_REPLY_BYTES {
@@ -273,12 +394,7 @@ fn answer_for(m: &Machine, kind: Option<&str>, phone_hub: bool, now: i64) -> Val
                 "not_possible_on_android",
                 "Android does not tell an app which other apps are open. Ask for recent or installed.",
             ),
-            k => refused(
-                &m.id,
-                k,
-                "not_built_yet",
-                "HQ cannot yet ask another phone for its apps.",
-            ),
+            k => ask_peer(&m.id, k),
         },
     }
 }

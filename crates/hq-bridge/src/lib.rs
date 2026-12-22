@@ -6,6 +6,7 @@
 //! `Bridge::start` with a handler (the long-term service) and `Bridge::open_ticket` (one
 //! throwaway endpoint per ticket, closed when the ticket is spent, expired or burned).
 
+pub mod apps;
 pub mod bridge;
 pub mod claude;
 pub mod code;

@@ -17,7 +17,7 @@ const MAX_BULK_ITEMS: usize = 100;
 const KEY_REF_PREFIX: char = '@';
 /// Fields every item inherits from the call, so the caller sets them once. An item may set its
 /// own `lease`, `actor` or names, as it could in a single call.
-const INHERITED: &[&str] = &["lease", "actor", "created_by", "author"];
+const INHERITED: &[&str] = &["lease", "actor", "created_by", "author", "batch_id"];
 /// What the gateway proved about the caller: the session it is, and the scoped key it came in on.
 /// They come only from the call itself: an item or `defaults` carrying one is ignored, so a bulk
 /// call can neither act as another session nor drop its scope for its items.

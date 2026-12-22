@@ -75,6 +75,16 @@ pub struct Power {
     /// The machine's own battery saver is on.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub saver: Option<bool>,
+    /// What the battery holds now against what it held new, percent. A computer says it; a phone
+    /// does not (Android gives it only on some versions).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub capacity_percent: Option<u8>,
+    /// Charge cycles the battery has been through.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cycles: Option<u32>,
+    /// Minutes the charge lasts at the present draw. Only while running on the battery.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub minutes_to_empty: Option<u32>,
 }
 
 /// The words a battery's health may be told in. Anything else is dropped.
@@ -161,6 +171,9 @@ pub struct MachineFacts {
     pub thermal: Option<Thermal>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub memory: Option<Memory>,
+    /// Swap in use, percent of the swap the machine has. Shown with the memory readings.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub swap_used_percent: Option<f64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub load_1m: Option<f64>,
     #[serde(default)]

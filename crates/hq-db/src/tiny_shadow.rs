@@ -202,6 +202,62 @@ pub fn stats(conn: &Connection, site: &str, days: u32, guarded: Option<&str>) ->
     Ok(s)
 }
 
+/// One chat message as the needs-owner site reads it. Off-the-record messages are never read.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ChatLine {
+    /// The owner typed it (not HQ, and not an MCP client asking a question).
+    pub from_owner: bool,
+    /// HQ wrote it without being asked: a helper notice or a turn it ran to steer one, where
+    /// "does this need the owner" is a real question.
+    pub on_its_own: bool,
+    pub content: String,
+    pub at: DateTime<Utc>,
+}
+
+/// A thread's messages since `since`, oldest first.
+pub fn chat_lines(
+    conn: &Connection,
+    thread_id: &str,
+    since: DateTime<Utc>,
+) -> Result<Vec<ChatLine>> {
+    let mut stmt = conn.prepare(
+        "SELECT role, content, created_at,
+                CASE WHEN json_valid(meta) THEN
+                    role = 'assistant' AND json_type(meta, '$.driver') = 'object'
+                    AND COALESCE(json_extract(meta, '$.for_owner'), 0) = 0
+                    AND COALESCE(json_extract(meta, '$.driver.mode'), '') <> 'routine'
+                END,
+                CASE WHEN json_valid(meta) THEN json_extract(meta, '$.source.kind') END
+         FROM chat_messages
+         WHERE thread_id = ?1 AND role IN ('user', 'assistant') AND created_at >= ?2
+               AND COALESCE(off_record, 0) = 0
+         ORDER BY created_at, rowid",
+    )?;
+    let rows = stmt.query_map(params![thread_id, since.to_rfc3339()], |r| {
+        Ok((
+            r.get::<_, String>(0)?,
+            r.get::<_, String>(1)?,
+            r.get::<_, String>(2)?,
+            r.get::<_, Option<bool>>(3)?,
+            r.get::<_, Option<String>>(4)?,
+        ))
+    })?;
+    let mut out = Vec::new();
+    for row in rows {
+        let (role, content, at, on_its_own, source) = row?;
+        let Ok(at) = DateTime::parse_from_rfc3339(&at) else {
+            continue;
+        };
+        out.push(ChatLine {
+            from_owner: role == "user" && source.as_deref() != Some("mcp"),
+            on_its_own: on_its_own.unwrap_or(false),
+            content,
+            at: at.with_timezone(&Utc),
+        });
+    }
+    Ok(out)
+}
+
 /// Deletes runs older than `days` days. Returns how many went.
 pub fn prune(conn: &Connection, days: u32) -> Result<usize> {
     let cutoff = fmt(Utc::now() - Duration::days(i64::from(days)));

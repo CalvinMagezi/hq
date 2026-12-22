@@ -131,6 +131,8 @@ data class BridgeState(
     val followers: Set<String> = emptySet(),
     /** The paired devices the owner let ask how this phone is, as this phone last asked for. */
     val factsPeers: Set<String> = emptySet(),
+    /** The paired devices the owner let ask which apps this phone has, as this phone last asked for. */
+    val appsPeers: Set<String> = emptySet(),
     val warm: WarmState? = null,
     val handover: HandoverState = HandoverState.Idle,
     /** What the shown hub's state calls for, in plain words, until it is withdrawn or the hub is no longer shown. */
@@ -220,6 +222,7 @@ object BridgeReducer {
         is BridgeEvent.EdgeForgotten -> s.copy(edge = EdgeState.Idle, edgeInfo = null)
         is BridgeEvent.FollowAllowed -> s.copy(followers = if (e.allow) s.followers + e.id else s.followers - e.id)
         is BridgeEvent.FactsAllowed -> s.copy(factsPeers = if (e.allow) s.factsPeers + e.id else s.factsPeers - e.id)
+        is BridgeEvent.AppsAllowed -> s.copy(appsPeers = if (e.allow) s.appsPeers + e.id else s.appsPeers - e.id)
         is BridgeEvent.FollowGiven -> s.copy(follow = FollowState.Showing((s.follow as? FollowState.Asking)?.id.orEmpty(), e.port))
         is BridgeEvent.FollowStopped -> s.copy(follow = FollowState.Idle, advice = null)
         is BridgeEvent.HubAdvice -> s.copy(advice = if (e.go == "none" || e.text.isBlank()) null else HubAdviceNow(e.go, e.text))

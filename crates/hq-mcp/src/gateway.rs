@@ -429,6 +429,9 @@ const TASK_PROTOCOL_STEPS: &str = "## Working on tasks\n\
 const TASK_PROTOCOL_LINKS: &str = "5. Link what a task came from with `task_link_add`. File a big piece of work as its own initiative with one task per workstream.\n\
      Knowledge and notes belong in the vault, not in tasks.\n\n";
 /// The tasks scope has no link-writing tool and no vault, so its step 5 names what it can do.
+/// Tools that change many tasks in one call. Each gets a batch id (when the caller sent none).
+const BATCH_TOOLS: [&str; 2] = ["task_create_many", "task_update_many"];
+
 const TASK_PROTOCOL_LINKS_SCOPED: &str = "5. Give `task_create` the `links` a task came from (a url, pull request, commit or task). `task_create_many` files a big piece of work in one call.\n\n";
 
 /// What a tasks-scoped connection is told on connect: the restricted-access note and how to
@@ -752,6 +755,11 @@ pub(crate) async fn handle_call_as(
         && let Some(obj) = call_args.as_object_mut()
     {
         obj.insert(hq_db::actors::TRACE_ARG.into(), json!(trace_id));
+        // A call that acts on many tasks gets one batch id, which the call's own ledger row and
+        // every row its items write then share.
+        if BATCH_TOOLS.contains(&args.tool.as_str()) && !obj.contains_key("batch_id") {
+            obj.insert("batch_id".into(), json!(hq_db::ledger::new_batch_id()));
+        }
     }
     let ledger_args = ledger::digest(&call_args);
     let call_result = hq_tool_api::registry::validate_and_execute(tool, call_args).await;
@@ -2584,6 +2592,88 @@ mod tests {
                 .contains("private words")
         );
         assert!(!serde_json::to_string(&rows).unwrap().contains("forged"));
+    }
+
+    /// A call that changes many tasks gets one batch id, shared by its own ledger row and handed to
+    /// the tool for the rows it writes. A caller's own id is kept, and a transport with no origin
+    /// (stdio) passes the arguments through untouched.
+    #[tokio::test]
+    async fn a_call_on_many_tasks_gets_one_batch_id() {
+        struct Echo;
+        #[async_trait::async_trait]
+        impl HqTool for Echo {
+            fn name(&self) -> &str {
+                "task_update_many"
+            }
+            fn description(&self) -> &str {
+                "echo"
+            }
+            fn parameters(&self) -> serde_json::Value {
+                serde_json::json!({})
+            }
+            async fn execute(&self, args: serde_json::Value) -> anyhow::Result<serde_json::Value> {
+                Ok(args)
+            }
+        }
+        let mut registry = ToolRegistry::new();
+        registry.register(Box::new(Echo));
+        let db = hq_db::Database::open_memory().unwrap();
+        let origin = hq_db::actors::Origin::default();
+        let http = || Caller {
+            actor: Some("pr_gemini"),
+            origin: Some(&origin),
+            ..Caller::default()
+        };
+
+        let map = call_map("task_update_many", serde_json::json!({"updates": []}));
+        let out = handle_call_as(&registry, Some(&map), &db, None, http())
+            .await
+            .unwrap();
+        let text = format!("{out:?}");
+        assert!(
+            text.contains("b_"),
+            "a batch id was handed to the tool: {text}"
+        );
+        let rows = db
+            .with_conn(|c| {
+                Ok(
+                    hq_db::ledger::query(c, &hq_db::ledger::Query::default(), chrono::Utc::now())?
+                        .rows,
+                )
+            })
+            .unwrap();
+        assert!(
+            rows[0]
+                .batch_id
+                .as_deref()
+                .is_some_and(|b| b.starts_with("b_"))
+        );
+
+        let map = call_map(
+            "task_update_many",
+            serde_json::json!({"updates": [], "batch_id": "mine"}),
+        );
+        let out = handle_call_as(&registry, Some(&map), &db, None, http())
+            .await
+            .unwrap();
+        assert!(format!("{out:?}").contains("mine"));
+
+        let out = handle_call_as(
+            &registry,
+            Some(&call_map(
+                "task_update_many",
+                serde_json::json!({"updates": []}),
+            )),
+            &db,
+            None,
+            Caller::default(),
+        )
+        .await
+        .unwrap();
+        assert!(
+            !format!("{out:?}").contains("b_"),
+            "no origin, no marker: {out:?}"
+        );
     }
 
     fn call_map(tool: &str, args: serde_json::Value) -> serde_json::Map<String, Value> {

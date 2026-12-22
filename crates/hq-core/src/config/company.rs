@@ -22,12 +22,37 @@ pub struct ListenerDef {
 pub struct ConnectorBinding {
     pub name: String,
     pub kind: String,
+    /// For `gws`: the config directory of the Google account this company uses
+    /// (`GOOGLE_WORKSPACE_CLI_CONFIG_DIR`). `~/` is the home folder. Unset is gws's default.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub config_dir: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct CompanyIdentity {
     pub contact_name: String,
     pub role: String,
+}
+
+impl CompanyConfig {
+    /// The Google account folder of this company's `gws` connector, `~/` expanded. `None` for
+    /// gws's default account.
+    pub fn gws_config_dir(&self) -> Option<std::path::PathBuf> {
+        self.connectors
+            .iter()
+            .find(|b| b.kind == "gws")
+            .and_then(|b| b.config_dir.as_deref())
+            .filter(|d| !d.trim().is_empty())
+            .map(expand_home)
+    }
+}
+
+/// `~/x` under this user's home; any other path as written.
+pub fn expand_home(path: &str) -> std::path::PathBuf {
+    match (path.strip_prefix("~/"), dirs::home_dir()) {
+        (Some(rest), Some(home)) => home.join(rest),
+        _ => std::path::PathBuf::from(path),
+    }
 }
 
 /// Look up a company by id from a slice. Returns `None` if not found.
