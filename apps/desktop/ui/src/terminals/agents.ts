@@ -4,6 +4,8 @@
 // so every spelling is folded to one id first. A kind not in the table gets a neutral mark and its
 // own name, never another agent's face.
 
+import { t as say } from '../../../../hq-web/src/strings'
+
 export interface AgentLook {
   /** The id every spelling folds to. */
   id: string
@@ -38,7 +40,7 @@ const ALIASES: Record<string, string> = {
   'gemini-cli': 'gemini',
 }
 
-const NEUTRAL: AgentLook = { id: '', name: 'Agent', letter: '·', color: '#6b6c70' }
+const NEUTRAL: AgentLook = { id: '', name: say('term_agent_word'), letter: '·', color: '#6b6c70' }
 
 /** The look for an agent kind, in any spelling the host uses. Unknown or missing: neutral. */
 export function agentLook(kind: string | null | undefined): AgentLook {
@@ -63,7 +65,7 @@ export function needWords(need: string): string {
     case 'done':
       return 'finished its turn'
     case 'unknown':
-      return 'running (its state is not read)'
+      return say('term_state_not_read')
     default:
       return 'idle'
   }

@@ -1,6 +1,8 @@
 // What each desk HQ started has spent, read from HQ through the window's read-only channel. Pure
 // parsing and wording here so `bun test` covers it; page.ts does the reading.
 
+import { t } from '../../../../hq-web/src/strings'
+
 /** One desk's spend as `GET /api/harness-sessions/spend` reports it. */
 export interface DeskSpend {
   spent: number
@@ -27,7 +29,7 @@ export function spendBySession(answer: unknown): Map<string, DeskSpend> {
 export function spendLabel(s: DeskSpend | undefined): string {
   if (!s) return ''
   const money = (usd: number) => `$${usd.toFixed(2).replace(/\.00$/, '')}`
-  if (s.paused && s.cap !== null) return `${money(s.cap)} cap reached`
+  if (s.paused && s.cap !== null) return t('term_cap_reached', { money: money(s.cap) })
   if (s.spent < SHOWN_FROM_USD) return ''
-  return s.cap === null ? money(s.spent) : `${money(s.spent)} of ${money(s.cap)}`
+  return s.cap === null ? money(s.spent) : t('term_x_of_y', { done: money(s.spent), total: money(s.cap) })
 }
