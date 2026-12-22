@@ -393,6 +393,24 @@
 
   const fail = (code, message, extra = {}) => ({ ok: false, code, message, ...extra });
 
+  // HQ's own web app marks its pages. Nothing is pressed or typed there through this extension: a
+  // browser HQ drives could otherwise answer HQ's own approval cards.
+  const HQ_APP_MARK = 'meta[name="agent-hq-app"]';
+  const isHqApp = () => Boolean(document.querySelector?.(HQ_APP_MARK));
+  const HQ_APP_REFUSAL = "This is HQ's own app. HQ reads it but never presses or types in it: the owner does that.";
+
+  // The web link `el` is, or sits in, or null.
+  function webLink(el) {
+    const a = el?.closest?.("a[href]") ?? (el?.tagName === "A" && el.href ? el : null);
+    return a && /^https?:\/\//i.test(a.href || "") ? a : null;
+  }
+
+  function describeCover(top) {
+    const role = roleOf(top);
+    const name = nameOf(top);
+    return `${role || (top.tagName || "element").toLowerCase()}${name ? ` "${clip(name, 60)}"` : ""}`;
+  }
+
   function perform(step, el) {
     switch (step.kind) {
       case "click":
@@ -436,10 +454,14 @@
     if (step.kind === "upload") {
       return fail("needs_trusted", "upload runs through the debugger", { retry_trusted: true });
     }
+    if (step.kind !== "scroll" && isHqApp()) return fail("hq_own_page", HQ_APP_REFUSAL);
     const keyboard = step.kind === "press";
     const scroll = step.kind === "scroll";
     const el = step.ref ? resolve(step.ref) : keyboard ? document.activeElement : null;
     if (step.ref && !el) return fail("not_found", `no element ${step.ref}: look again, the page changed`);
+    if (keyboard && el?.tagName === "IFRAME") {
+      return fail("invalid_params", "a frame has the focus: give `press` the ref of a control inside it");
+    }
     if (!el && !scroll) return fail("invalid_params", `${step.kind} needs a ref`);
     const risk = sensitiveReason(el) || (keyboard && step.key === "Enter" ? submitRisk(el) : null);
     if (risk && step.sensitive !== true) {
@@ -456,6 +478,14 @@
     }
     el.scrollIntoView?.({ block: "center", inline: "center" });
     if ((step.kind === "click" || step.kind === "hover") && !actionable(el)) {
+      // A card or preview laid over a plain link: a click on the link's own element goes to that
+      // link and nowhere else, so there is nothing to mis-aim.
+      const link = step.kind === "click" && webLink(el);
+      const { w, h } = center(el);
+      if (link && w > 0 && h > 0) {
+        el.click();
+        return { ok: true, note: "something lay over the link, so the link itself was clicked" };
+      }
       return fail("not_actionable", "the element is covered or has no size", { retry_trusted: true });
     }
     return perform(step, el);
@@ -471,11 +501,14 @@
 
   // Whether something other than `el` (or a part of it, or its own label) sits at the point a
   // trusted click would land, such as an overlay: the click would go to that instead.
-  function covered(el, { x, y, w, h }) {
-    if (w <= 0 || h <= 0) return true;
+  function covering(el, { x, y, w, h }) {
+    if (w <= 0 || h <= 0) return el;
     const top = hitAt(el, x, y);
-    if (!top || top === el || el.contains?.(top) === true) return false;
-    return top.closest?.("label")?.control !== el;
+    if (!top || top === el || el.contains?.(top) === true) return null;
+    if (top.closest?.("label")?.control === el) return null;
+    // A click on another part of the same link goes where the link goes.
+    const link = webLink(el);
+    return link && webLink(top) === link ? null : top;
   }
 
   function locate(msg) {
@@ -483,7 +516,18 @@
     if (!el) return fail("not_found", `no element ${msg.ref}: look again, the page changed`);
     el.scrollIntoView?.({ block: "center", inline: "center" });
     const spot = center(el);
-    return { ok: true, ...spot, checked: el.checked === true, sensitive: sensitiveReason(el), covered: covered(el, spot) };
+    if (isHqApp()) return fail("hq_own_page", HQ_APP_REFUSAL);
+    const cover = covering(el, spot);
+    const link = webLink(el);
+    return {
+      ok: true,
+      ...spot,
+      checked: el.checked === true,
+      sensitive: sensitiveReason(el),
+      covered: cover !== null,
+      cover: cover && cover !== el ? describeCover(cover) : undefined,
+      href: cover !== null && link ? clip(link.href, MAX_VALUE_CHARS) : undefined,
+    };
   }
 
   // Where a frame sits in this page. The frame is found by its address, so two frames with one
@@ -615,6 +659,7 @@
     const el = resolve(msg.ref);
     if (!el) return fail("not_found", `no element ${msg.ref}: look again, the page changed`);
     if (document.activeElement !== el) return fail("focus_mismatch", "the focused control is not the one that was approved");
+    if (isHqApp()) return fail("hq_own_page", HQ_APP_REFUSAL);
     const risk = sensitiveReason(el);
     if (risk && msg.sensitive !== true) return fail("approval_required", `${risk} needs the owner's approval`);
     return { ok: true };
@@ -623,10 +668,18 @@
   // The origin of the document this frame holds right now, so the extension can compare it with
   // the origin the owner approved before it dispatches a step.
   function documentOrigin() {
-    return { ok: true, origin: location.origin };
+    return { ok: true, origin: location.origin, ...(isHqApp() ? { hq_app: true } : {}) };
+  }
+
+  // Whether the words are on the page as a reader sees it, for `wait`.
+  function hasText(msg) {
+    const needle = String(msg.text ?? "").toLowerCase();
+    const root = document.body || document.documentElement;
+    return { ok: true, found: needle !== "" && String(root?.innerText ?? "").toLowerCase().includes(needle) };
   }
 
   const ACT_HANDLERS = {
+    has_text: hasText,
     origin: documentOrigin,
     confirm_focus: confirmFocus,
     shot_mask: maskSecrets,

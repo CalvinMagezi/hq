@@ -46,6 +46,11 @@ const MAX_WAIT_MS = 8000;
 const MAX_EVENTS = 30;
 const MAX_EVENT_TEXT = 300;
 const WHEEL_ORIGIN = { x: 200, y: 200 };
+const WAIT_DEFAULT_MS = 8000;
+const WAIT_MAX_MS = 15000;
+const WAIT_POLL_MS = 300;
+// A popup the step just before `wait` opened still counts.
+const POPUP_GRACE_MS = 10000;
 const KEY_CODES = {
   Enter: 13, Tab: 9, Escape: 27, Backspace: 8, Delete: 46, " ": 32, ArrowLeft: 37, ArrowUp: 38,
   ArrowRight: 39, ArrowDown: 40, Home: 36, End: 35, PageUp: 33, PageDown: 34,
@@ -122,6 +127,8 @@ async function setPaused(paused) {
       reconnectTimer = null;
     }
     await chrome.alarms.clear(RECONNECT_ALARM);
+    // Say why before going, so HQ can tell "paused" from "Chrome is closed".
+    sendNative({ type: "bye", reason: "paused" });
     const port = nativePort;
     nativePort = null;
     try {
@@ -711,7 +718,9 @@ async function cdpStep(tab, frameId, step) {
     let y = 0;
     if (POINT_KINDS.has(step.kind)) {
       if (spot.covered) {
-        throw new CmdError("target_covered", "another element covers that control, so a click on it would land elsewhere");
+        const what = spot.cover ? ` (${spot.cover})` : "";
+        const where = spot.href ? `. It is a link to ${spot.href}: use \`open\` with that address` : "";
+        throw new CmdError("target_covered", `another element${what} covers that control, so a click on it would land elsewhere${where}`);
       }
       const off = await frameOffset(tab.id, frameId, { x: spot.x, y: spot.y });
       x = spot.x + off.x;
@@ -772,13 +781,17 @@ async function assertApprovedOrigin(tabId, expected) {
   if (!doc?.ok || doc.origin !== expected) {
     throw new CmdError("origin_mismatch", "The page in the tab is on a different site than the owner approved.");
   }
+  return doc;
 }
 
 async function actStep(tab, step, expectOrigin) {
   const { frameId, ref } = step.ref ? parseRef(step.ref) : { frameId: FRAME_ID_TOP, ref: undefined };
   const local = { ...step, ref };
   await ensureReader(tab.id);
-  await assertApprovedOrigin(tab.id, expectOrigin);
+  const doc = await assertApprovedOrigin(tab.id, expectOrigin);
+  if (doc.hq_app && step.kind !== "scroll") {
+    throw new CmdError("hq_own_page", "This is HQ's own app. HQ reads it but never presses or types in it.");
+  }
   await frameCall(tab.id, frameId, { hq: "act_begin" });
   let tier = "A";
   let res = null;
@@ -820,6 +833,7 @@ async function runSteps(msg, steps) {
     const { tier, res, diff: piece } = await actStep(tab, step, expectOrigin);
     mergeDiff(diff, piece);
     const entry = { kind: step.kind, ref: step.ref ?? null, tier, ok: res.ok === true };
+    if (res.note) entry.note = res.note;
     if (!entry.ok) {
       entry.code = res.code ?? "step_failed";
       entry.message = res.message ?? "the step did not run";
@@ -990,6 +1004,47 @@ async function networkErrors(msg) {
   return { tab_id: tab.id, errors: [...seen, ...(earlier?.errors ?? [])].slice(0, MAX_EVENTS) };
 }
 
+// Waits for a page to reach a state, so a sign-in redirect or a popup is not guessed at with
+// repeated reads. Every condition given must hold; with none, the tab has finished loading.
+async function waitFor(msg) {
+  const tab = await targetTab(msg.tab_id);
+  const limit = Math.min(Number(msg.timeout_ms) || WAIT_DEFAULT_MS, WAIT_MAX_MS);
+  const started = Date.now();
+  const since = started - POPUP_GRACE_MS;
+  for (;;) {
+    if (await isPaused()) throw new CmdError("paused", "The owner paused the Agent HQ extension.");
+    const now = await targetTab(tab.id);
+    const popup = createdTabs.find((c) => c.at >= since && c.tab.openerTabId === tab.id);
+    let met = true;
+    if (msg.url_contains) met = String(now.url ?? "").includes(msg.url_contains);
+    if (met && msg.new_tab) met = Boolean(popup);
+    if (met && (msg.text || msg.gone_text)) {
+      met = false;
+      if (pageUrlOk(now.url)) {
+        await ensureReader(tab.id).catch(() => {});
+        const has = async (text) => (await frameCall(tab.id, FRAME_ID_TOP, { hq: "has_text", text }));
+        const want = msg.text ? await has(msg.text) : { ok: true, found: true };
+        const gone = msg.gone_text ? await has(msg.gone_text) : { ok: true, found: false };
+        met = want?.ok === true && want.found && gone?.ok === true && !gone.found;
+      }
+    }
+    if (met && !msg.url_contains && !msg.new_tab && !msg.text && !msg.gone_text) {
+      met = now.status !== "loading";
+    }
+    const waited = Date.now() - started;
+    if (met || waited >= limit) {
+      return {
+        tab_id: tab.id,
+        met,
+        waited_ms: waited,
+        url: String(now.url ?? "").slice(0, MAX_TAB_FIELD_CHARS),
+        new_tab_id: popup?.tab.id,
+      };
+    }
+    await sleep(WAIT_POLL_MS);
+  }
+}
+
 async function runCommand(msg) {
   assertAllowed(msg);
   switch (msg.op) {
@@ -1019,6 +1074,8 @@ async function runCommand(msg) {
     case "act":
     case "act_batch":
       return await actCommand(msg);
+    case "wait":
+      return await waitFor(msg);
     case "screenshot":
       return await screenshot(msg);
     case "console_errors":
@@ -1178,7 +1235,7 @@ async function doConnectNative() {
 }
 
 chrome.tabs.onCreated.addListener((tab) => {
-  createdTabs.push({ seq: ++createdSeq, tab });
+  createdTabs.push({ seq: ++createdSeq, at: Date.now(), tab });
   if (createdTabs.length > MAX_CREATED_TABS) createdTabs.shift();
 });
 

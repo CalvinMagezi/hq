@@ -10,7 +10,7 @@
 
 use crate::browser_approval::{self, Refusal};
 use crate::browser_policy::{self, Grant, MAX_STEPS, STEP_KINDS, Ticket, Tier};
-use crate::chrome_bridge::{ChromeBridgeError, ProbeServer, default_socket_path};
+use crate::chrome_bridge::{ChromeBridgeError, ProbeServer, ProfileSnapshot, default_socket_path};
 use serde_json::{Value, json};
 use std::sync::{Arc, LazyLock, Mutex};
 use std::time::{Duration, Instant};
@@ -31,6 +31,9 @@ const MAX_PATH_CHARS: usize = 512;
 const MAX_CLIP_PX: i64 = 8_000;
 const MAX_WAIT_MS: u64 = 8_000;
 const DEFAULT_WAIT_MS: u64 = 1_500;
+/// `wait`: how long a page state is waited for. Kept under the command timeout.
+const DEFAULT_UNTIL_MS: u64 = 8_000;
+const MAX_UNTIL_MS: u64 = 15_000;
 /// A batch can run several steps and settle after each, so it gets longer than one read.
 const ACT_TIMEOUT: Duration = Duration::from_secs(30);
 
@@ -104,6 +107,7 @@ fn extension_params(op: &str, params: &Value) -> Result<Value, Fail> {
         "act" => with_tab(json!({ "step": clean_step(params.get("step"))? }), params),
         "act_batch" => act_batch_params(params),
         "screenshot" => screenshot_params(params),
+        "wait" => until_params(params),
         "console_errors" | "network_errors" => wait_params(params),
         _ => read_params(params),
     }
@@ -267,6 +271,25 @@ fn wait_params(params: &Value) -> Result<Value, Fail> {
     with_tab(json!({ "wait_ms": wait }), params)
 }
 
+fn until_params(params: &Value) -> Result<Value, Fail> {
+    let mut out = with_tab(json!({}), params)?;
+    for key in ["url_contains", "text", "gone_text"] {
+        if let Some(v) = text_field(params, key, MAX_QUERY_CHARS)?.filter(|v| !v.is_empty()) {
+            out[key] = json!(v);
+        }
+    }
+    if params.get("new_tab") == Some(&json!(true)) {
+        out["new_tab"] = json!(true);
+    }
+    let limit = params
+        .get("timeout_ms")
+        .and_then(Value::as_u64)
+        .unwrap_or(DEFAULT_UNTIL_MS)
+        .min(MAX_UNTIL_MS);
+    out["timeout_ms"] = json!(limit);
+    Ok(out)
+}
+
 fn read_params(params: &Value) -> Result<Value, Fail> {
     let mut out = json!({});
     if params.get("tab_id").is_some() {
@@ -351,7 +374,9 @@ fn act_target(params: &Value) -> Result<(i64, String), Fail> {
 
 fn timeout_for(op: &str) -> Duration {
     match op {
-        "act" | "act_batch" | "screenshot" | "console_errors" | "network_errors" => ACT_TIMEOUT,
+        "act" | "act_batch" | "screenshot" | "console_errors" | "network_errors" | "wait" => {
+            ACT_TIMEOUT
+        }
         _ => COMMAND_TIMEOUT,
     }
 }
@@ -540,6 +565,8 @@ fn act(server: &ProbeServer, op: &str, params: &Value) -> Result<Value, Fail> {
                 "Acting in the browser needs the owner's grant. Call the `grant` action: it asks the owner on a card.",
             )
         })?),
+        // Scrolling changes nothing on a page.
+        Tier::Free => None,
         _ => {
             browser_approval::consume(&format!("browser.{op}"), params).map_err(approval_fail)?;
             None
@@ -563,7 +590,10 @@ fn run(server: &ProbeServer, op: &str, params: &Value) -> Result<Value, Fail> {
     let profile = params.get("profile").and_then(Value::as_str);
     let reply = server
         .send_command(profile, op, &sent, timeout_for(op))
-        .map_err(|e| bridge_fail(&e))?;
+        .map_err(|e| match e {
+            ChromeBridgeError::ChromeNotRunning => not_connected(server),
+            other => bridge_fail(&other),
+        })?;
     unwrap_reply(&reply)
 }
 
@@ -592,13 +622,14 @@ fn grant(server: &ProbeServer, params: &Value) -> Result<Value, Fail> {
     let seen = GRANT.revokes(&session);
     let profile = profile_of(server, params)?;
     browser_approval::consume("browser.grant", params).map_err(approval_fail)?;
-    if !GRANT.start(&session, &profile, seen) {
+    let minutes = browser_policy::grant_minutes(params);
+    if !GRANT.start(&session, &profile, seen, Duration::from_secs(minutes * 60)) {
         return Err(fail(
             "grant_revoked",
             "A revoke came in while this grant was being made, so it did not start. Ask again.",
         ));
     }
-    Ok(json!({ "granted_for_secs": browser_policy::GRANT_TTL.as_secs() }))
+    Ok(json!({ "granted_for_secs": minutes * 60 }))
 }
 
 /// Answers a `browser.*` method.
@@ -616,6 +647,32 @@ pub(crate) fn call(method: &str, params: &Value) -> Result<Value, Fail> {
     answer(&server, method, params)
 }
 
+/// How long a profile has to say how many tabs it has open now.
+const COUNT_TIMEOUT: Duration = Duration::from_secs(3);
+
+/// The tabs open in a profile now. The list from its `hello` is as old as the connection, so it is
+/// only the fallback.
+fn live_tab_count(server: &ProbeServer, profile: &ProfileSnapshot) -> usize {
+    server
+        .send_command(Some(&profile.profile_id), "tabs", &json!({}), COUNT_TIMEOUT)
+        .ok()
+        .and_then(|reply| unwrap_reply(&reply).ok())
+        .and_then(|r| r["tab_count"].as_u64())
+        .map_or(profile.tabs.len(), |n| n as usize)
+}
+
+/// Why no Chrome profile is connected, in words the owner can act on.
+fn not_connected(server: &ProbeServer) -> Fail {
+    let why = if server.paused_by_owner() {
+        "The Agent HQ extension is paused: press Resume in its toolbar popup."
+    } else if !crate::chrome_install::is_installed() {
+        "The Agent HQ extension was never set up on this computer: run `hq chrome install` there and load the folder it prints."
+    } else {
+        "No Chrome profile with the Agent HQ extension is connected: Chrome is closed, or the extension is turned off in chrome://extensions."
+    };
+    fail(ChromeBridgeError::ChromeNotRunning.code(), why)
+}
+
 fn answer(server: &ProbeServer, method: &str, params: &Value) -> Result<Value, Fail> {
     match method {
         "browser.profiles" => {
@@ -626,13 +683,14 @@ fn answer(server: &ProbeServer, method: &str, params: &Value) -> Result<Value, F
                     json!({
                         "profile": p.profile_id,
                         "label": p.profile_label,
-                        "tab_count": p.tabs.len(),
+                        "tab_count": live_tab_count(server, p),
+                        "extension_version": p.version,
                         "last_seen_ms": p.last_seen_ms,
                     })
                 })
                 .collect();
             if profiles.is_empty() {
-                return Err(bridge_fail(&ChromeBridgeError::ChromeNotRunning));
+                return Err(not_connected(server));
             }
             Ok(json!({ "profiles": profiles }))
         }
@@ -648,6 +706,7 @@ fn answer(server: &ProbeServer, method: &str, params: &Value) -> Result<Value, F
         | "browser.act"
         | "browser.act_batch"
         | "browser.screenshot"
+        | "browser.wait"
         | "browser.console_errors"
         | "browser.network_errors" => run(server, &method["browser.".len()..], params),
         other => Err(fail("unknown_method", format!("no method {other:?}"))),

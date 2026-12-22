@@ -1,6 +1,7 @@
 //! The four approval tiers of `browser` calls, shared by the host and the `browser` tool.
 //!
-//! - Tier 0, free: reading and tab management (`tabs`, `look`, `screenshot`, `console_errors`).
+//! - Tier 0, free: reading and tab management (`tabs`, `look`, `screenshot`, `console_errors`,
+//!   `wait`), and steps that only scroll.
 //! - Tier 1, session grant: `act` and `act_batch` with ordinary steps. They run only while the
 //!   owner's grant is live (`Grant`), which only a Tier 2 `grant` call can start.
 //! - Tier 2, owner card: `grant`, a file `upload`, and any step the caller marks `sensitive`
@@ -14,8 +15,19 @@ use std::sync::Mutex;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
-/// How long one owner grant lets ordinary steps run.
+/// How long one owner grant lets ordinary steps run when the call names no time.
 pub const GRANT_TTL: Duration = Duration::from_secs(30 * 60);
+/// The longest one grant may be asked for: one long task, not a standing permission.
+pub const MAX_GRANT_MINUTES: u64 = 8 * 60;
+
+/// The minutes a `grant` call asks for, held to what a grant may be. The owner's card carries the
+/// same argument, so what the owner read is what starts.
+pub fn grant_minutes(args: &Value) -> u64 {
+    args.get("minutes")
+        .and_then(Value::as_u64)
+        .unwrap_or(GRANT_TTL.as_secs() / 60)
+        .clamp(1, MAX_GRANT_MINUTES)
+}
 /// Steps one `act_batch` may carry.
 pub const MAX_STEPS: usize = 8;
 
@@ -93,6 +105,12 @@ fn asks_owner(step: &Value) -> bool {
     step["kind"] == "upload" || step["sensitive"] == true
 }
 
+/// Whether every step only moves the view, which changes nothing on a page.
+fn only_scrolls(args: &Value) -> bool {
+    let steps = steps_of(args);
+    !steps.is_empty() && steps.iter().all(|s| s["kind"] == "scroll")
+}
+
 /// The tier of one call. `action` is the name without the `browser.` prefix.
 pub fn classify(action: &str, args: &Value) -> Tier {
     if hard_block(args).is_some() {
@@ -101,6 +119,7 @@ pub fn classify(action: &str, args: &Value) -> Tier {
     match action {
         "grant" => Tier::OwnerAsk,
         "act" | "act_batch" if steps_of(args).iter().any(|s| asks_owner(s)) => Tier::OwnerAsk,
+        "act" | "act_batch" if only_scrolls(args) => Tier::Free,
         "act" | "act_batch" => Tier::Granted,
         _ => Tier::Free,
     }
@@ -188,7 +207,7 @@ impl Grant {
 
     /// Starts a grant, unless a revoke of this session or of everything happened since `seen`
     /// (from [`Grant::revokes`]). Returns whether it started.
-    pub fn start(&self, session: &str, profile: &str, seen: Seen) -> bool {
+    pub fn start(&self, session: &str, profile: &str, seen: Seen, ttl: Duration) -> bool {
         let mut held = self.held();
         if self.revokes(session) != seen {
             return false;
@@ -196,7 +215,7 @@ impl Grant {
         let id = self.next.fetch_add(1, Ordering::Relaxed);
         held.insert(
             (session.to_string(), profile.to_string()),
-            (Instant::now() + GRANT_TTL, id),
+            (Instant::now() + ttl, id),
         );
         true
     }

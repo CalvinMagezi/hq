@@ -86,6 +86,7 @@ const ALLOWED: &[&str] = &[
     "browser.act",
     "browser.act_batch",
     "browser.screenshot",
+    "browser.wait",
     "browser.console_errors",
     "browser.network_errors",
     "browser.grant",

@@ -103,6 +103,8 @@ export const Route = createRootRoute({
       { name: 'viewport', content: 'width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content' },
       { title: t('doc_title') },
       { name: 'theme-color', content: '#000000' },
+      // HQ's browser extension reads this and never presses or types on a page that has it.
+      { name: 'agent-hq-app', content: 'owner' },
       { name: 'apple-mobile-web-app-capable', content: 'yes' },
       { name: 'apple-mobile-web-app-status-bar-style', content: 'black-translucent' },
     ],
