@@ -519,7 +519,7 @@ pub use calibration::*;
 pub use checkpoints::*;
 pub use crud::*;
 pub use due::*;
-pub use field_changes::{FieldChange, diff as field_diff};
+pub use field_changes::{FieldChange, Marks, diff as field_diff, diff_marks, marks};
 pub use handover::*;
 pub use hold::*;
 pub use leases::*;

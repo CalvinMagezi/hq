@@ -103,6 +103,11 @@ pub fn new_span_id() -> String {
     uuid::Uuid::new_v4().simple().to_string()[..16].to_string()
 }
 
+/// A new batch id for one bulk call, so every row it makes can be found with one filter.
+pub fn new_batch_id() -> String {
+    format!("b_{}", &uuid::Uuid::new_v4().simple().to_string()[..16])
+}
+
 /// The hash a search is recorded under: the first 16 hex characters of SHA-256 over the trimmed,
 /// lower-cased query. Enough to see the same question asked twice, not to read it back.
 pub fn query_hash(query: &str) -> String {

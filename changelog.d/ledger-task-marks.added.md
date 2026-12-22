@@ -1,0 +1,1 @@
+**Shelving, parking and archiving show in a task's history.** `task_shelve`, `task_unshelve`, `task_shelve_completed` and `task_bulk` now leave a ledger row for each task they move (shelved, hold, archived), and a bulk call carries one batch id on every row, so `trace(batch_id=...)` lists everything one bulk action did.
