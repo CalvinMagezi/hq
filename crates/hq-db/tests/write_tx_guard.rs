@@ -72,6 +72,11 @@ const REVIEWED: &[(&str, usize, &str)] = &[
         1,
         "each step is a single upsert statement",
     ),
+    (
+        "crates/hq-web/src/tool_predictor/turns.rs",
+        1,
+        "read-only snapshot, never committed",
+    ),
 ];
 
 fn rust_files(dir: &Path, out: &mut Vec<PathBuf>) {
