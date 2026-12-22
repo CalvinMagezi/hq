@@ -48,7 +48,7 @@ pub use placement::{
     Placement, create_task_in, derive_id_prefix, find_or_create_folder, find_or_create_initiative,
     resolve_space_id, slug,
 };
-use tools_board::{TaskPickupTool, WorkBoardTool};
+use tools_board::{TaskInboxTool, TaskPickupTool, WorkBoardTool};
 use tools_bulk::{TaskCreateManyTool, TaskUpdateManyTool};
 use tools_graph::TaskRelatedTool;
 use tools_lease::*;
@@ -194,6 +194,10 @@ pub(crate) fn build_task_tools(
             db: db.clone(),
         }),
         Box::new(TaskVerifyTool { db: db.clone() }),
+        Box::new(TaskInboxTool {
+            settings: settings.clone(),
+            db: db.clone(),
+        }),
         Box::new(TaskPickupTool {
             settings: settings.clone(),
             db: db.clone(),

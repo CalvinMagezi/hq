@@ -1163,6 +1163,7 @@ impl HqTool for TaskCommentAddTool {
         let hints = ActorHints::from_args(&args, "author");
         let settings = self.settings.clone();
         let caller = crate::harness_session::caller_session(&args).map(str::to_string);
+        let outside = super::tools_lease::is_outside_agent(&args);
         let comment = self
             .db
             .call_waiting(hq_db::pool::INTERACTIVE_WAIT, move |c| {
@@ -1170,6 +1171,15 @@ impl HqTool for TaskCommentAddTool {
                     .ok_or_else(|| anyhow::anyhow!("no task found for that id"))?;
                 crate::a2a::check_task_access(c, caller.as_deref(), &task.id)?;
                 let author = hints.resolve(c, &settings, Some(&task.id))?.name;
+                // An outside agent saying the same thing again is a retried call: the first one stands.
+                if outside
+                    && let Some(id) = t::recent_same_comment(c, &task.id, &author, &body)?
+                    && let Some(first) = t::list_comments(c, &task.id)?
+                        .into_iter()
+                        .find(|m| m.id == id)
+                {
+                    return Ok(first);
+                }
                 t::add_comment(c, &task.id, &author, &body, None)
             })
             .await?;

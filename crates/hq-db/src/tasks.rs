@@ -474,6 +474,9 @@ mod hold;
 mod hold_tests;
 #[cfg(test)]
 mod hygiene_tests;
+mod inbox;
+#[cfg(test)]
+mod inbox_tests;
 mod leases;
 mod links;
 mod messages;
@@ -524,6 +527,7 @@ pub use due::*;
 pub use field_changes::{FieldChange, diff as field_diff};
 pub use handover::*;
 pub use hold::*;
+pub use inbox::*;
 pub use leases::*;
 pub use links::*;
 pub use messages::*;
