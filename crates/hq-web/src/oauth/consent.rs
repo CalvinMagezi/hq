@@ -21,7 +21,7 @@ const BINDER_COOKIE: &str = "hq_oauth_request";
 /// Matches the request's lifetime in the store.
 const BINDER_MAX_AGE_SECS: i64 = store::REQUEST_TTL_SECS;
 const GONE: &str = "this request has expired, was already answered, or was started in another \
-                    browser; press Connect in Claude again from this one";
+                    browser; press Connect in the app again from this one";
 
 /// `Set-Cookie` for a request's binder: unreadable by scripts, sent only to the request routes.
 /// `Secure` is left off only for a plain-http loopback consent origin, where WebKit drops a

@@ -110,7 +110,7 @@ its life, leaving weeks of retries; the first certificate and a 6 day one leave 
 
 Everything Caddy or a tunnel used to do in front of HQ happens here, on every request:
 
-1. **Path allow-list**, byte for byte, no decoding or normalising: `/mcp`, `/oauth/token`,
+1. **Path allow-list**, byte for byte, no decoding or normalising: `/mcp`, `/oauth/start`, `/oauth/token`,
    `/oauth/revoke`, `/.well-known/oauth-protected-resource`,
    `/.well-known/oauth-protected-resource/mcp`, `/.well-known/oauth-authorization-server`. This is
    exactly `deploy/Caddyfile.connector`'s list. (The sprint brief says "two `.well-known` paths":

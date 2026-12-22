@@ -129,7 +129,7 @@ export function ConsentForm(p: ConsentFormProps) {
   return (
     <Card title={t('connect_title')}>
       <form onSubmit={submit} className="flex flex-col gap-4">
-        <p className="a-body-sm">{t('connect_ask')}</p>
+        <p className="a-body-sm">{t('connect_ask', { client: req.client_name })}</p>
         <div>
           <div className="a-drow" style={{ padding: 0 }}><span>{t('connect_asked_at', { time: clockTime(req.created_at) })}</span></div>
           <div className="a-drow" style={{ padding: 0 }}><span>{t('connect_returns_to', { host: req.redirect_host })}</span></div>
@@ -167,7 +167,7 @@ export function ConsentForm(p: ConsentFormProps) {
           <input id="hq-connect-name" className="a-input" value={p.label} maxLength={MAX_LABEL_CHARS} onChange={(e) => p.onLabel(e.target.value)} />
         </div>
 
-        <p className="a-body-sm a-muted">{t('connect_privacy')}</p>
+        <p className="a-body-sm a-muted">{t('connect_privacy', { client: req.client_name })}</p>
 
         {p.error && <p role="alert" className="a-body-sm" style={{ color: 'var(--warn)' }}>{p.error}</p>}
 
@@ -195,7 +195,7 @@ function Consent({ id, req }: { id: string; req: ConnectRequest }) {
     setError(null)
     try {
       const { redirect } = approve ? await approveConnectRequest(id, scope, label) : await denyConnectRequest(id)
-      const target = safeRedirect(redirect)
+      const target = safeRedirect(redirect, req.redirect_host)
       if (!target) throw new Error(t('connect_bad_address'))
       window.location.assign(target)
     } catch (err) {

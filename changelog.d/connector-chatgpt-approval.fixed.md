@@ -1,0 +1,1 @@
+**ChatGPT can be connected.** Approving a ChatGPT or other registered client's connection no longer fails with "HQ sent an unexpected address", the approval page names the app that is asking, and a loopback consent page is advertised through the public `https` address (`/oauth/start`) for clients that refuse a plain `http` sign-in address.

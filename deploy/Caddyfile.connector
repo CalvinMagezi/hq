@@ -11,7 +11,7 @@
 }
 
 hq.example.com {
-	@machine path /mcp /oauth/token /oauth/revoke /.well-known/oauth-protected-resource /.well-known/oauth-protected-resource/mcp /.well-known/oauth-authorization-server
+	@machine path /mcp /oauth/start /oauth/token /oauth/revoke /.well-known/oauth-protected-resource /.well-known/oauth-protected-resource/mcp /.well-known/oauth-authorization-server
 	handle @machine {
 		# Anthropic's outbound range at the time of writing
 		# (https://platform.claude.com/docs/en/api/ip-addresses). Defence in depth only: the

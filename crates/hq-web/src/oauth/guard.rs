@@ -445,10 +445,10 @@ fn ask_owner(
     let mut item = ValueItem::new(
         SOURCE,
         ValueKind::ActionNeeded,
-        format!("Claude wants to run {}", call.tool),
+        format!("{} wants to run {}", grant.label, call.tool),
         format!(
-            "The claude.ai connection \"{}\" asks to run {} with exactly these arguments:\n\n{shown}\n\n\
-             {note}Approve to let it run once. Dismiss to refuse. If you did not ask Claude for this, \
+            "The connection \"{}\" asks to run {} with exactly these arguments:\n\n{shown}\n\n\
+             {note}Approve to let it run once. Dismiss to refuse. If you did not ask for this, \
              dismiss it and disconnect the connection in Settings.",
             grant.label, call.tool
         ),

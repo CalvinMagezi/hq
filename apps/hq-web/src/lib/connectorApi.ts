@@ -68,7 +68,7 @@ const LOOPBACK_HOSTS = new Set(['localhost', '127.0.0.1'])
 const CLAUDE_HOSTS = new Set(['claude.ai', 'claude.com'])
 
 /** The server checked the redirect already; the page refuses anything else before navigating, so a bug there cannot turn this page into an open redirect. */
-export function safeRedirect(target: string): string | null {
+export function safeRedirect(target: string, registeredHost?: string): string | null {
   let url: URL
   try {
     url = new URL(target)
@@ -77,7 +77,8 @@ export function safeRedirect(target: string): string | null {
   }
   const claude = url.protocol === 'https:' && CLAUDE_HOSTS.has(url.hostname)
   const loopback = url.protocol === 'http:' && LOOPBACK_HOSTS.has(url.hostname)
-  return claude || loopback ? url.toString() : null
+  const registered = url.protocol === 'https:' && url.host === registeredHost
+  return claude || loopback || registered ? url.toString() : null
 }
 
 const MS_PER_SECOND = 1000
