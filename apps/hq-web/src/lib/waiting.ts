@@ -44,6 +44,8 @@ export interface Waiting {
   buttons: WaitingButton[]
   /** A closed card may carry the buttons that answer; otherwise it offers Open. */
   quick: boolean
+  /** Work is held until it is answered, so it raises the tray. */
+  blocks: boolean
   quote?: WaitingQuote
   expires_at: string | null
   topic_id: string | null

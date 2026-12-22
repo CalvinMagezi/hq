@@ -2,6 +2,7 @@
 // what a key does there. Kept apart from the page so both are tested without a browser.
 import { approvalKeyAction } from '~/components/ui/ApprovalCard'
 import type { NotificationItem } from '~/lib/notificationsApi'
+import { trayItems } from '~/lib/needsTray'
 import { isSandboxGrantNotification } from '~/lib/sandboxGrantsApi'
 
 /** The words of an answer the bar can give: the safe one declines, the other allows once. */
@@ -31,6 +32,25 @@ export function barCanAnswer(item: NotificationItem): boolean {
 /** The requests the bar can answer, oldest first: the one that has waited longest leads. */
 export function barRequests(items: NotificationItem[]): NotificationItem[] {
   return items.filter(barCanAnswer).sort((a, b) => Date.parse(a.created_at) - Date.parse(b.created_at))
+}
+
+/** The kinds whose own buttons HQ names are enough to answer from the bar, without a key. */
+const BAR_BUTTON_KINDS = ['ask', 'desk_cap', 'paused_helper']
+
+/** Whether the bar draws this item's buttons: a question with one-tap answers, a capped desk, a paused helper. */
+export function barCanTap(item: NotificationItem): boolean {
+  const w = item.waiting
+  return Boolean(w && w.quick && BAR_BUTTON_KINDS.includes(w.kind))
+}
+
+/**
+ * What the bar steps through: the same items as the tray that hold work up. The ones it can answer come
+ * first; the others are named, so the owner knows to open HQ.
+ */
+export function barStack(items: NotificationItem[]): NotificationItem[] {
+  const answerable = barRequests(items)
+  const rest = trayItems(items).filter((i) => i.waiting.blocks && !answerable.some((a) => a.id === i.id))
+  return [...answerable, ...rest.filter(barCanTap), ...rest.filter((i) => !barCanTap(i))]
 }
 
 export type BarKeyAction = 'safe' | 'allow' | 'hide' | 'to-message' | 'ignore'

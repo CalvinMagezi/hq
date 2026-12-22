@@ -68,6 +68,17 @@ pub(crate) enum Kind {
     Other,
 }
 
+impl Kind {
+    /// Work is held until the owner answers, so this raises the tray on whatever screen they are on.
+    /// The rest (finished work to look over, a reminder) waits in Needs you.
+    fn blocks(self) -> bool {
+        !matches!(
+            self,
+            Kind::Handoff | Kind::TaskReview | Kind::Reminder | Kind::Other
+        )
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub(crate) enum Tone {
@@ -117,6 +128,8 @@ pub(crate) struct Waiting {
     /// A closed card may carry the buttons that answer. When false it offers Open, and the answer
     /// is given after reading.
     pub(crate) quick: bool,
+    /// See [`Kind::blocks`].
+    pub(crate) blocks: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) quote: Option<Quote>,
     pub(crate) expires_at: Option<String>,
@@ -177,6 +190,7 @@ pub(crate) fn of(
         kind,
         buttons,
         quick,
+        blocks: kind.blocks(),
         quote,
         expires_at,
         topic_id: None,

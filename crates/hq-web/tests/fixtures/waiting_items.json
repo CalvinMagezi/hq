@@ -76,6 +76,7 @@
     "title": "A title",
     "topic": "hq",
     "waiting": {
+      "blocks": true,
       "buttons": [
         {
           "call": {
@@ -177,6 +178,7 @@
     "title": "A title",
     "topic": "hq",
     "waiting": {
+      "blocks": true,
       "buttons": [
         {
           "call": {
@@ -277,6 +279,7 @@
     "title": "A title",
     "topic": "hq",
     "waiting": {
+      "blocks": true,
       "buttons": [
         {
           "call": {
@@ -382,6 +385,7 @@
     "title": "A title",
     "topic": "hq",
     "waiting": {
+      "blocks": true,
       "buttons": [
         {
           "call": {
@@ -491,6 +495,7 @@
     "title": "Next for the launcher",
     "topic": "hq",
     "waiting": {
+      "blocks": true,
       "buttons": [
         {
           "call": {
@@ -559,6 +564,7 @@
     "title": "A title",
     "topic": "hq",
     "waiting": {
+      "blocks": true,
       "buttons": [
         {
           "call": {
@@ -611,6 +617,7 @@
     "title": "A title",
     "topic": "hq",
     "waiting": {
+      "blocks": false,
       "buttons": [
         {
           "call": {
@@ -700,6 +707,7 @@
     "title": "A title",
     "topic": "helpers",
     "waiting": {
+      "blocks": true,
       "buttons": [
         {
           "call": {
@@ -754,6 +762,7 @@
     "title": "A title",
     "topic": "hq",
     "waiting": {
+      "blocks": true,
       "buttons": [
         {
           "call": {
@@ -806,6 +815,7 @@
     "title": "A title",
     "topic": "hq",
     "waiting": {
+      "blocks": true,
       "buttons": [
         {
           "call": {
@@ -858,6 +868,7 @@
     "title": "A title",
     "topic": "hq",
     "waiting": {
+      "blocks": true,
       "buttons": [
         {
           "call": {
@@ -904,6 +915,7 @@
     "title": "A title",
     "topic": "hq",
     "waiting": {
+      "blocks": true,
       "buttons": [
         {
           "call": {
@@ -956,6 +968,7 @@
     "title": "A title",
     "topic": "tasks",
     "waiting": {
+      "blocks": false,
       "buttons": [
         {
           "call": {

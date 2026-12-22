@@ -390,6 +390,7 @@ fn the_wire_form_is_what_the_clients_parse() {
                 {"label": "Review, then allow", "tone": "primary", "call": {"type": "open"}},
             ],
             "quick": false,
+            "blocks": false,
             "topic_id": null,
         })
     );
