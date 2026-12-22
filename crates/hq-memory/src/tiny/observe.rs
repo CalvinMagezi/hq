@@ -49,22 +49,35 @@ pub fn label(db: &Database, site: &'static Site, text: &str, reference: &str) {
     };
     let (db, text, reference) = (db.clone(), prepared(text), reference.to_string());
     handle.spawn(async move {
-        let hash = input_hash(&text);
-        if db
-            .with_conn(|c| tiny_shadow::seen(c, site.name, &hash))
-            .unwrap_or(true)
-        {
-            return;
-        }
-        let started = Instant::now();
-        let Ok(embedding) = crate::local_embed::generate_embedding_local(&text).await else {
-            return;
-        };
-        if let Err(e) = record_label(&db, site, &hash, &embedding, &reference, started) {
-            tracing::debug!(site = site.name, error = %e, "tiny shadow run not stored");
-        }
-        prune_now_and_then(&db, cfg.retention_days);
+        run_label(&db, site, &text, &reference, cfg.retention_days).await;
     });
+}
+
+/// [`label`] for a caller that works through many inputs at once: one at a time, so a small
+/// machine never embeds them all together.
+pub(crate) async fn label_in_turn(db: &Database, site: &'static Site, text: &str, reference: &str) {
+    let Some(cfg) = config() else { return };
+    if crate::local_embed::is_ready() {
+        run_label(db, site, &prepared(text), reference, cfg.retention_days).await;
+    }
+}
+
+async fn run_label(db: &Database, site: &Site, text: &str, reference: &str, retention_days: u32) {
+    let hash = input_hash(text);
+    if db
+        .with_conn(|c| tiny_shadow::seen(c, site.name, &hash))
+        .unwrap_or(true)
+    {
+        return;
+    }
+    let started = Instant::now();
+    let Ok(embedding) = crate::local_embed::generate_embedding_local(text).await else {
+        return;
+    };
+    if let Err(e) = record_label(db, site, &hash, &embedding, reference, started) {
+        tracing::debug!(site = site.name, error = %e, "tiny shadow run not stored");
+    }
+    prune_now_and_then(db, retention_days);
 }
 
 /// Scores the head on one input, then stores the run and its embedding as an example. The head

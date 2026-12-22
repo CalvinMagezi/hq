@@ -1,13 +1,13 @@
 ---
 audience: build
 order: 120
-summary: "Small on-device heads that watch six of HQ's model calls and measure how often they would agree, without acting."
-updated: 2026-12-20
+summary: "Small on-device heads that watch nine of HQ's calls and rules and measure how often they would agree, without acting."
+updated: 2026-12-22
 ---
 
 # Tiny models, shadow only
 
-A tiny head runs on this machine beside a call HQ already makes. The two answers are stored side
+A tiny head runs on this machine beside a call or rule HQ already has. The two answers are stored side
 by side, and `hq tiny report` says how often they matched. **Nothing reads a head's answer to act:**
 the call goes on exactly as before. The point is a measured number before any head may take a call
 over (the agreement bar per site is in `crates/hq-memory/src/tiny/site.rs`).
@@ -28,9 +28,22 @@ the text; a text site keeps only a word-overlap score. Rows are deleted after
 | `topic_classify` | the topic the classifier filed a loose chat message under | nearest neighbours |
 | `event_triage` | the model's summary of an incoming event | the event's first lines, word overlap |
 | `chat_title` | the model's chat title | the question's first words, word overlap |
+| `needs_owner` | what you did next after a message HQ wrote on its own | nearest neighbours |
+| `session_summary` | the model's summary of an exited helper session | the output's last lines, word overlap |
+| `link_summary` | the model's summary of a saved link's page | the page's first words, word overlap |
 
-A site that skips something (`memory_turn` says skip, `email_triage` says fyi) is also held to a
-stricter bar on those answers (99%), since a wrong skip loses a memory or an email.
+A site that skips something (`memory_turn` says skip, `email_triage` and `needs_owner` say fyi) is also held to a
+stricter bar on those answers (99%), since a wrong skip loses a memory, an email or an alert.
+
+`needs_owner` has no model call to copy: today a rule alerts you when a message starts with
+`Needs you:`. Its reference is read off the main chat every half hour: `needs` when your next
+message came within an hour and before HQ wrote anything else, `fyi` otherwise, and nothing at all
+when you sent no message for 12 hours. Off-the-record messages are never read. This is a proxy:
+an unrelated message soon after counts as `needs`, and a question you answer the next morning
+counts as `fyi`. Check a head that clears the bar against real judgments before it decides an alert.
+
+`session_summary` only collects when `relay.summarize_session_exits` is on (it is off by default),
+and only for sessions that no chat is watching.
 
 ## How a label head works
 
