@@ -85,6 +85,7 @@ sealed interface BridgeEvent {
 
     /** A paired device was let ask how this phone is (`bridge.facts_peers`), or stopped. The bridge offers it again when it starts. */
     data class FactsAllowed(val id: String, val allow: Boolean, val restart: Boolean) : BridgeEvent
+    data class AppsAllowed(val id: String, val allow: Boolean, val restart: Boolean) : BridgeEvent
     /**
      * The hub gave its sign-in and a loopback [port] now reaches its web app. The only follow event that holds a secret: [BridgeSupervisor]
      * keeps [token] in memory in [FollowSession] and it is never kept in screen state or logged.
@@ -149,6 +150,7 @@ object BridgeWire {
             "edge_forgotten" -> BridgeEvent.EdgeForgotten(o.optBoolean("changed"))
             "follow_allowed" -> BridgeEvent.FollowAllowed(o.optString("id"), o.optBoolean("allow"), o.optBoolean("restart"))
             "facts_allowed" -> BridgeEvent.FactsAllowed(o.optString("id"), o.optBoolean("allow"), o.optBoolean("restart"))
+            "apps_allowed" -> BridgeEvent.AppsAllowed(o.optString("id"), o.optBoolean("allow"), o.optBoolean("restart"))
             "follow_given" -> BridgeEvent.FollowGiven(o.optInt("port"), o.optString("token"))
             "follow_stopped" -> BridgeEvent.FollowStopped(o.optBoolean("was_open"))
             "hub_advice" -> BridgeEvent.HubAdvice(o.optString("move", "none"), o.optString("why"), o.optString("text"))
@@ -206,6 +208,7 @@ object BridgeWire {
 
     /** Lets a paired device ask how this phone is (battery, storage, memory, heat, network), or stops it. */
     fun factsAllow(id: String, allow: Boolean) = line("facts_allow") { put("id", id); put("allow", allow) }
+    fun appsAllow(id: String, allow: Boolean) = line("apps_allow") { put("id", id); put("allow", allow) }
     /** On the phone that shows another's HQ: ask the paired hub [id] for its sign-in and a port to its web app. */
     fun followRequest(id: String, waitSecs: Int = 0) = line("follow_request") { put("id", id); if (waitSecs > 0) put("wait_secs", waitSecs) }
     fun followStop() = line("follow_stop")
