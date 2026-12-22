@@ -29,6 +29,11 @@ pub struct BackupConfig {
     /// Also back up `config.yaml`, which holds API keys and tokens. Off by default.
     #[serde(default)]
     pub include_config: bool,
+
+    /// Hours between copies made for a standby phone while this device is on mobile data
+    /// (`POST /backup/fresh`). 0, the default, makes none there.
+    #[serde(default)]
+    pub warm_mobile_hours: u64,
 }
 
 fn default_every_hours() -> u64 {
@@ -48,6 +53,7 @@ impl Default for BackupConfig {
             every_hours: default_every_hours(),
             keep: default_keep(),
             include_config: false,
+            warm_mobile_hours: 0,
         }
     }
 }

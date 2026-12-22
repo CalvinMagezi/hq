@@ -102,7 +102,10 @@ fn app_and_db_consenting_at(consent: &str) -> (axum::Router, Arc<WsState>, tempf
         "vault_search",
         "vault_delete",
         "vault_write_note",
+        "vault_read",
         "task_create",
+        "task_history",
+        "session_search",
     ] {
         registry.register(Box::new(Fake(name)));
     }
@@ -907,6 +910,59 @@ async fn a_notes_grant_writes_notes_files_tasks_and_cannot_delete_or_change_sett
     .await;
     assert!(text_of(&held).contains("Waiting for the owner"), "{held}");
     assert!(newest_request(&state.db).body.contains("skills/x/SKILL.md"));
+}
+
+/// A grant of scope `agent`: notes and tasks like `notes`, plus a task's history, with no chat
+/// history tools, and the owner's People, Finances and Family folders are read-only to it.
+#[tokio::test]
+async fn an_agent_grant_has_the_agent_tools_and_cannot_write_the_owners_private_folders() {
+    let (app, _state, _vault) = app_and_db();
+    let code = approved_code(&app, "agent").await;
+    let (status, tokens) = exchange(&app, &code).await;
+    assert_eq!(status, StatusCode::OK, "{tokens}");
+    let token = tokens["access_token"].as_str().unwrap().to_string();
+
+    for (tool, args) in [
+        ("vault_search", json!({})),
+        ("task_history", json!({})),
+        ("vault_write_note", json!({"path": "Notebooks/a.md"})),
+    ] {
+        let (_, _, r) = send(&app, mcp(&token, call_with(tool, args))).await;
+        assert!(text_of(&r).contains("\"ran\""), "{tool}: {r}");
+    }
+    let (_, _, r) = send(&app, mcp(&token, call_with("session_search", json!({})))).await;
+    let message = r["error"]["message"].as_str().unwrap_or_default();
+    assert!(message.starts_with("unknown tool: session_search."), "{r}");
+
+    for path in [
+        "Notebooks/People/ann.md",
+        "Finances/ledger.md",
+        "family/notes.md",
+    ] {
+        let (_, _, r) = send(
+            &app,
+            mcp(
+                &token,
+                call_with("vault_write_note", json!({ "path": path })),
+            ),
+        )
+        .await;
+        let message = r["error"]["message"].as_str().unwrap_or_default();
+        assert!(
+            message.contains("can read the owner's People"),
+            "{path}: {r}"
+        );
+    }
+    // The same folders stay readable.
+    let (_, _, r) = send(
+        &app,
+        mcp(
+            &token,
+            call_with("vault_read", json!({"path": "Notebooks/People/ann.md"})),
+        ),
+    )
+    .await;
+    assert!(text_of(&r).contains("\"ran\""), "{r}");
 }
 
 #[tokio::test]

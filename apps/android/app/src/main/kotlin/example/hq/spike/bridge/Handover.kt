@@ -1,9 +1,15 @@
 package example.hq.spike.bridge
 
+import android.app.NotificationManager
+import android.app.PendingIntent
 import android.content.Context
+import android.content.Intent
 import android.util.Log
+import example.hq.spike.AlertPoster
 import example.hq.spike.HubService
 import example.hq.spike.ui.firstrun.RestoreLogic
+import example.hq.spike.ui.pairing.PairingActivity
+import example.hq.spike.ui.pairing.PairingWords
 import java.io.File
 import java.io.IOException
 import java.util.concurrent.TimeUnit
@@ -31,6 +37,8 @@ object Handover {
     private const val COPY_WAIT_MS = 120_000L
     private const val FOLLOW_TRIES = 16
     private const val FOLLOW_EVERY_MS = 15_000L
+    private const val MOVED_TAG = "hub-moved"
+    private const val ADVICE_TAG = "hub-advice"
 
     // ---------------------------------------------------------------- the phone that holds HQ
 
@@ -104,7 +112,57 @@ object Handover {
         Log.i(TAG, "the new holder did not answer; the owner can show it from Pair a device")
     }
 
+    // ---------------------------------------------------------------- the phone that lost HQ without being asked
+
+    /**
+     * [peer] became the HQ while this phone was off or out of reach. Turns HQ down here if it runs, keeps one last backup of
+     * anything only this phone had, records the claim and shows the other phone. The owner can turn HQ on again by hand; the
+     * same claim does not turn it down twice.
+     */
+    fun stepAside(context: Context, peer: String, term: Long) {
+        if (!BridgeSupervisor.isDeviceId(peer)) return
+        val app = context.applicationContext
+        Thread({
+            if (isActive(runCatching { File(app.filesDir, "mode").readText() }.getOrNull())) {
+                val backupFailure = try {
+                    HubService.switchMode(app, false)
+                    if (!HubService.holdHq()) "HQ would not stop." else try { lastBackup(app) } finally { HubService.releaseHq() }
+                } catch (e: IOException) {
+                    // Nothing is recorded, so the bridge says it again the next time it starts.
+                    Log.w(TAG, "HQ could not be turned down after it moved")
+                    return@Thread
+                }
+                tellMoved(app, backupFailure)
+            }
+            BridgeSupervisor.send(BridgeWire.hubYield(peer, term))
+            if (BridgeSupervisor.followTarget(app) != peer) BridgeSupervisor.startFollowing(app, peer)
+        }, "step-aside").apply { isDaemon = true }.start()
+    }
+
+    private fun tellMoved(app: Context, backupFailure: String?) {
+        val body = if (backupFailure == null) PairingWords.MOVED_AWAY_BODY else "${PairingWords.MOVED_AWAY_NO_BACKUP} $backupFailure"
+        runCatching {
+            val notice = AlertPoster.simpleNotice(app, AlertPoster.NEEDS, PairingWords.MOVED_AWAY_TITLE, body, AlertPoster.open(app))
+            app.getSystemService(NotificationManager::class.java).notify(MOVED_TAG, 0, notice)
+        }
+    }
+
     // ---------------------------------------------------------------- the phone that wants HQ
+
+    /** Says that the shown HQ looks to need a move, with a tap that opens Pair a device where the buttons are. Withdrawn when it no longer does. */
+    fun advise(context: Context, advice: BridgeEvent.HubAdvice) {
+        val app = context.applicationContext
+        runCatching {
+            val notices = app.getSystemService(NotificationManager::class.java)
+            if (advice.go == "none" || advice.text.isBlank()) {
+                notices.cancel(ADVICE_TAG, 0)
+                return
+            }
+            val open = Intent(app, PairingActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            val tap = PendingIntent.getActivity(app, 0, open, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+            notices.notify(ADVICE_TAG, 0, AlertPoster.simpleNotice(app, AlertPoster.NEEDS, PairingWords.ADVICE_TITLE, advice.text, tap))
+        }
+    }
 
     /**
      * Moves HQ here from the phone shown: ask it to let go, fetch its last backup, become the HQ with the words typed. [step] says

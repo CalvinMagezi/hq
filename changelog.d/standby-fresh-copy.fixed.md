@@ -1,0 +1,1 @@
+**The standby phone's copy of HQ is minutes old, not a day old.** On Wi-Fi the standby now asks the hub for a newer copy before it pulls, so a take-over after a dead phone loses little. Nothing extra is sent over mobile data unless you set `backup.warm_mobile_hours`.

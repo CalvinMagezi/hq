@@ -6,26 +6,12 @@ import {
   type HostWorkspace,
   type DialogOption,
   type PendingDialog,
-  type Purpose,
   type WorkbenchHost,
   type WorkbenchHosts,
 } from './sessionsApi'
 import { agentName, computerName, isThisComputer } from './names'
 
 export const DEFAULT_AGENT = 'claude-code'
-
-export const CATEGORY_NAMES: Record<AgentCategory, string> = {
-  coding: 'Coding agents',
-  general_purpose: 'General-purpose agents',
-}
-
-export const PURPOSE_NAMES: Record<Purpose, string> = {
-  code: 'Code changes',
-  general: 'General help',
-  research: 'Research',
-  review: 'Peer review',
-  monitor: 'Monitor other sessions',
-}
 
 /** A harness the server did not classify is a coding agent, as every harness was before categories. */
 export const agentCategory = (hosts: Pick<WorkbenchHosts, 'categories'> | null, harness: string): AgentCategory =>

@@ -19,9 +19,6 @@ export interface Divider extends Box {
   parent: Box
 }
 
-/** Thickness of a divider, as a fraction of its parent box's width or height. */
-export const DIVIDER = 0
-
 export function layoutOf(node: Node, box: Box = { x: 0, y: 0, w: 1, h: 1 }): { panes: PaneBox[]; dividers: Divider[] } {
   if (node.kind === 'pane') return { panes: [{ id: node.id, ...box }], dividers: [] }
   const right = node.dir === 'right'

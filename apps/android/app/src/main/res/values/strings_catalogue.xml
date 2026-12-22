@@ -1870,9 +1870,6 @@
     </plurals>
     <string name="hub_title">HQ Hub</string>
     <string name="hub_window_phone">HQ · HQ on your phone</string>
-    <string name="hub_tab_computer">This computer</string>
-    <string name="hub_tab_devices">Devices</string>
-    <string name="hub_tab_helpers">Helpers</string>
     <string name="hub_off_title">HQ is off</string>
     <string name="hub_off_sub">HQ on this computer</string>
     <string name="hub_off_state">Off</string>
@@ -2760,6 +2757,8 @@
     <string name="connect_scope_tasks_line">Read and change tasks, and nothing else. No notes, no helpers.</string>
     <string name="connect_scope_notes_title">Notes and tasks</string>
     <string name="connect_scope_notes_line">Read everything Read only can, add and edit notes, and change tasks. It cannot delete or move notes, change settings, run commands or start helpers.</string>
+    <string name="connect_scope_agent_title">Working helper</string>
+    <string name="connect_scope_agent_line">Like Notes and tasks, plus a task\'s history and where a note came from. It cannot change your People, Finances or Family folders, and has no chat history.</string>
     <string name="connect_scope_full_title">Everything</string>
     <string name="connect_scope_full_line">Every HQ tool: change notes and tasks, and start helpers on your computers. Text it reads on a web page or in an email could steer these.</string>
     <string name="connect_name">Name for this connection</string>
@@ -4292,8 +4291,6 @@
     </plurals>
     <string name="settings_computers_none">No computer paired</string>
     <string name="trail_github_default">HQ changes your code for you</string>
-    <string name="settings_hq_version">HQ %1$s</string>
-    <string name="settings_hq_running">HQ is running</string>
     <string name="settings_tab_safety">Safety</string>
     <string name="settings_tab_time">Time limits</string>
     <string name="settings_tab_tools">Tools</string>

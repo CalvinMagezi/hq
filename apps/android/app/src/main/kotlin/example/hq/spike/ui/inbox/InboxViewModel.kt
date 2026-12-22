@@ -7,6 +7,7 @@ import example.hq.spike.NotifAccess
 import example.hq.spike.R
 import example.hq.spike.data.HqServices
 import example.hq.spike.data.pollWhileShown
+import example.hq.spike.data.readWhenMoved
 import example.hq.spike.data.StoredMessage
 import example.hq.spike.voice.VoiceTurn
 import example.hq.spike.ui.shell.ClientRestore
@@ -194,7 +195,9 @@ class InboxActions(
 )
 
 class InboxViewModel(app: Application) : AndroidViewModel(app) {
-    private val client = HqServices.get(app).client
+    private val services = HqServices.get(app)
+    private val client = services.client
+    private var readAt = 0L
     private val _state = MutableStateFlow(InboxUi())
     val state: StateFlow<InboxUi> = _state
     private val queue = ClearQueue({ id -> client.answerNotification(id, "dismiss") }, { id -> Undo.restore(ClientRestore(client), UndoKind.Notification, id) })
@@ -217,7 +220,15 @@ class InboxViewModel(app: Application) : AndroidViewModel(app) {
     )
 
     init {
-        viewModelScope.launch { pollWhileShown(POLL_MS) { if (!frozen) refresh() } }
+        // The socket says when something waiting moved, so a card shows with its notice. The timer is the fallback: with no
+        // socket it reads every beat, with one only once a minute has passed without a read.
+        viewModelScope.launch {
+            pollWhileShown(POLL_MS) {
+                val fresh = System.currentTimeMillis() - readAt < LIVE_FALLBACK_MS
+                if (!frozen && !(services.connection.connected.value && fresh)) refresh()
+            }
+        }
+        viewModelScope.launch { readWhenMoved(services.inboxMoved) { if (!frozen) refresh() } }
     }
 
     /** Reads the inbox now rather than at the next poll: a chat that waits for an answer shows its request at once. */
@@ -251,6 +262,7 @@ class InboxViewModel(app: Application) : AndroidViewModel(app) {
 
     suspend fun refresh() {
         refreshBanner()
+        readAt = System.currentTimeMillis()
         val pending = try { client.notifications("pending", PENDING_LIMIT) } catch (e: HqUnavailable) { null }
         if (frozen) return
         if (pending == null) {
@@ -674,6 +686,7 @@ class InboxViewModel(app: Application) : AndroidViewModel(app) {
 
     private companion object {
         const val POLL_MS = 20_000L
+        private const val LIVE_FALLBACK_MS = 60_000L
         const val HISTORY_LIMIT = 200
         const val PENDING_LIMIT = 500
         const val HTTP_NOT_FOUND = 404
