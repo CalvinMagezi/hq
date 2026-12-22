@@ -507,6 +507,7 @@ impl GovernedTool {
     /// Execute the inner tool, record success, and prepend the
     /// read-before-write warning when one applies.
     async fn run_tracked(&self, id: &str, args: Value) -> Result<ToolResult> {
+        super::batch::mark_ran();
         let warning = self.track_read_before_write(&args);
         let taint_source = self.taint_source_of_run(&args);
         // Here, where every allowed call ends up, so no permission mode starts a helper wide.
@@ -967,9 +968,16 @@ impl GovernedTool {
             tainted: self.taint.is_tainted(),
             taint_source: self.taint.source(),
         };
-        let denial = approval
-            .check_asked_noted(tool_name, args, because, instead.as_deref())
-            .await;
+        // In a batch, one card can stand for this call and the ones after it (`batch.rs`).
+        let note = instead.as_deref();
+        let denial = match super::batch::answer(approval, tool_name, args, &because, note).await {
+            Some(answer) => answer,
+            None => {
+                approval
+                    .check_asked_noted(tool_name, args, because, note)
+                    .await
+            }
+        };
         // The owner approved exactly this call: tell the tool so, bound to its arguments.
         if denial.is_none()
             && tool_name == hq_tools::harness_session::unsandboxed::SPAWN_TOOL

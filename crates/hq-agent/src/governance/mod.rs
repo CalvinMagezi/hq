@@ -31,6 +31,7 @@ use crate::tools::{AgentTool, ToolRegistry};
 pub mod approval_census;
 mod approval_rules;
 mod ask_owner;
+mod batch;
 #[cfg(test)]
 mod bypass_corpus_tests;
 mod charter_cover;
@@ -52,6 +53,7 @@ mod tainted_calls;
 mod trackers;
 
 pub use ask_owner::{ASK_OWNER_TOOL, AskOwnerTool};
+pub(crate) use batch::{Batch, RunStepsTool};
 use governed_tool::GovernedTool;
 pub use owner_approval::{
     AskedBecause, FolderCover, OwnerApproval, Raised, STREAK_NUDGE_AT, STREAK_WINDOW_SECS, Zone,

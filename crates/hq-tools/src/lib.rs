@@ -82,6 +82,7 @@ pub mod provenance;
 pub mod reminders;
 pub mod roles;
 pub mod routines;
+pub mod run_steps;
 pub mod scorecard;
 pub mod secret_intake;
 pub mod self_update;

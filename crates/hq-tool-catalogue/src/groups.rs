@@ -47,6 +47,8 @@ pub(crate) const CATALOGUE: &[ToolSpec] = &[
     spec("host", Surfaces::Both, host).db(),
     spec("night", Surfaces::Chat, night).db(),
     spec("approvals_census", Surfaces::Mcp, approvals_census).db(),
+    // Outside agents only: HQ's own chat has its own `run_steps` (`hq-agent`).
+    spec("run_steps", Surfaces::Mcp, run_steps),
     spec("trace", Surfaces::Mcp, trace).db(),
     spec("browser", Surfaces::Chat, browser).db(),
     spec("background_turns", Surfaces::Both, background_turns).db(),
@@ -213,6 +215,10 @@ fn host(s: &ToolServices) -> Tools {
 /// Can HQ be left running tonight: a read from stored facts, chat only.
 fn night(s: &ToolServices) -> Tools {
     vec![Box::new(hq_tools::night::NightReadyTool::new(s.db()))]
+}
+
+fn run_steps(_: &ToolServices) -> Tools {
+    vec![Box::new(hq_tools::run_steps::RunStepsTool)]
 }
 
 /// What asked the owner and how much, counts only: over MCP, so a helper or the CLI can read it.
