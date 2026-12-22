@@ -3,7 +3,7 @@
 //! A read (a task or note opened, a search) stays 90 days. Anything else stays 365 days. Before a
 //! row goes it is copied into its month's file under `_data/ledger/` (`hq_tools::trace_export`),
 //! so age takes rows out of the database and not out of the record. The database trigger enforces
-//! both floors (`sql/251_ledger_prune.sql`); the cut-offs here only choose what to try.
+//! both floors (`sql/253_ledger_prune.sql`); the cut-offs here only choose what to try.
 
 use anyhow::Result;
 use chrono::{DateTime, Duration, Utc};
@@ -65,7 +65,7 @@ pub fn prune_exported(
 ) -> Result<usize> {
     let read_cut = ledger::format_time(now - Duration::days(READ_DAYS));
     let write_cut = ledger::format_time(now - Duration::days(WRITE_DAYS));
-    let tx = conn.unchecked_transaction()?;
+    let tx = crate::write_tx::immediate(conn)?;
     tx.execute("UPDATE hq_ledger_prune_gate SET open = 1 WHERE id = 1", [])?;
     let gone = tx.execute(
         "DELETE FROM hq_ledger
