@@ -43,7 +43,7 @@ const CHART_COLOURS = ['var(--brand-blue)', 'var(--brand-sky)', 'var(--ink)', 'v
 const hoursUntil = (resetsAt: number) => Math.max(0, (resetsAt * SECONDS_TO_MS - Date.now()) / MS_PER_HOUR)
 
 /** Within the limit is a grey bar; past the warning point and over it are amber. Never green or red. */
-function Bar({ value, calm }: { value: number; calm: boolean }) {
+export function Bar({ value, calm }: { value: number; calm: boolean }) {
   return (
     <div className={`a-prog st-meter ${calm ? 'sp-meter' : 'warn'}`} role="img" aria-label={pct(value)}>
       <u style={{ width: `${Math.min(MAX_BAR_PCT, Math.max(0, value))}%` }} />
@@ -277,7 +277,7 @@ function ForecastPanel() {
   )
 }
 
-function CopilotCard() {
+export function CopilotCard() {
   const { data } = useQuery(copilotUsageQuery)
   const q = data?.active ? data.quota : undefined
   if (!q) return null
@@ -328,7 +328,7 @@ function AllowanceWindows({ windows }: { windows: UsageWindow[] }) {
   )
 }
 
-function ProviderCard({ p }: { p: ProviderRow }) {
+export function ProviderCard({ p }: { p: ProviderRow }) {
   const name = serviceName(p.backend)
   const r = p.provider
   const requests = p.rate_limit && outOf(p.rate_limit.requests_remaining, p.rate_limit.requests_limit)

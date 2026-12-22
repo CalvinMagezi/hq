@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from '
 import { useHubPhone, useInHub } from '~/lib/hubWindow'
 import { fetchHello, type Hello, helloUpstreamGone, helloYouStopped, startingSeconds } from '~/lib/hello'
 import { UNREACHABLE_GRACE_MS, useDeviceOnline } from '~/lib/reachability'
+import { noteHello, onRestartChange, restartDeadline, returningSoon, RETURNING_POLL_MS } from '~/lib/reconnect'
 import { hqJson, needsSignIn, onSignInChange } from '~/lib/hqAuth'
 import { useHQStore } from '~/store/hqStore'
 import { t } from '~/strings'
@@ -28,6 +29,8 @@ export interface ConnectionInputs {
   proxyUpstreamGone: boolean
   /** HQ Hub says the person stopped HQ on purpose. */
   youStopped?: boolean
+  /** HQ said it is restarting and the socket has not been back since. */
+  restartingUntil?: number
   lite: boolean
   inHub: boolean
   /** The HQ window shows HQ on a paired phone, so Connected names whose HQ it is. */
@@ -109,6 +112,16 @@ export function connectionState(
       words: t('state_offline'),
       dot: 'warn',
       actionsOff: null,
+    }
+  }
+
+  if (!inputs.socketOpen && nowMs < (inputs.restartingUntil ?? 0)) {
+    return {
+      ...base,
+      state: 'starting',
+      words: t('state_hub_restarting'),
+      dot: 'work',
+      actionsOff: t('off_until_started'),
     }
   }
 
@@ -211,6 +224,7 @@ export function useConnection(options?: UseConnectionOptions): UseConnectionResu
   const timerRef = useRef<number | null>(null)
   const abortControllerRef = useRef<AbortController | null>(null)
 
+  const restartingUntil = useSyncExternalStore(onRestartChange, restartDeadline, () => 0)
   const lite = hello?.edition === 'lite'
   const polledAiDown = useAiDown(!status401 && hello !== null && hello.edition !== 'lite')
   const aiDown = options?.aiDown ?? polledAiDown
@@ -229,6 +243,7 @@ export function useConnection(options?: UseConnectionOptions): UseConnectionResu
     aiDown,
     proxyUpstreamGone,
     youStopped: helloYouStopped(),
+    restartingUntil,
     lite,
     inHub,
     phone,
@@ -278,17 +293,20 @@ export function useConnection(options?: UseConnectionOptions): UseConnectionResu
 
     const finishedAt = Date.now()
     setNowMs(finishedAt)
+    noteHello(result !== null, result?.starting != null)
+    // While HQ is starting or restarting it is asked every second, so it is heard the moment it is back.
+    const soon = returningSoon(finishedAt)
 
     if (result) {
       setHello(result)
       setHelloAnsweredAt(finishedAt)
       setRetryAttempt(0)
-      scheduleNext(CONNECTED_POLL_MS)
+      scheduleNext(soon ? RETURNING_POLL_MS : CONNECTED_POLL_MS)
     } else {
       setHello(null)
       const nextAttempt = retryAttemptRef.current + 1
       setRetryAttempt(nextAttempt)
-      const delay = retryDelayMs(retryAttemptRef.current)
+      const delay = soon ? RETURNING_POLL_MS : retryDelayMs(retryAttemptRef.current)
       scheduleNext(delay)
     }
   }, [clearScheduled])
@@ -333,9 +351,10 @@ export function useConnection(options?: UseConnectionOptions): UseConnectionResu
     return () => document.removeEventListener('visibilitychange', onVisibilityChange)
   }, [poll, clearScheduled])
 
-  // The socket dropping is the first sign HQ may be gone: ask at once instead of at the next poll.
+  // The socket dropping is the first sign HQ may be gone, and the socket opening the first sign it is
+  // back: ask at once either way instead of showing the old answer until the next poll.
   useEffect(() => {
-    if (!socketOpen) void poll()
+    void poll()
   }, [socketOpen, poll])
 
   // Retries when online event fires.
