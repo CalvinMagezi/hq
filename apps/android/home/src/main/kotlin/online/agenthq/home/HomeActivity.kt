@@ -61,6 +61,7 @@ class HomeActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         home?.updateLocked()
+        home?.rankApps()
     }
 
     override fun onStop() {
@@ -185,6 +186,8 @@ private class HomeSession(
     fun closeDrawer() {
         drawerOpening = null
     }
+
+    fun rankApps() = repository.rankApps()
 
     fun updateLocked() {
         locked = activity.getSystemService(KeyguardManager::class.java)?.isKeyguardLocked ?: true
