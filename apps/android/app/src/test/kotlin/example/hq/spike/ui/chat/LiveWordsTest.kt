@@ -1,6 +1,7 @@
 package example.hq.spike.ui.chat
 
 import example.hq.spike.R
+import example.hq.spike.data.StepWords
 import example.hq.spike.data.ToolStep
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
@@ -9,18 +10,17 @@ import org.junit.Test
 
 class LiveWordsTest {
     @Test
-    fun aRunningStepKeepsItsNameInTheLiveSentence() {
-        val fetch = ToolWords.line(ToolStep("c1", "web_fetch", """{"url":"https://www.vercel.com/blog"}""", null, null))
-        assertEquals(StepLine(R.string.step_web_fetch_site, "vercel.com"), fetch)
-        assertEquals(StepLine(R.string.live_step_web_fetch_site, "vercel.com"), LiveWords.present(fetch))
-        val search = ToolWords.line(ToolStep("c2", "web_search", """{"query":"vercel boards"}""", null, null))
-        assertEquals(StepLine(R.string.live_step_web_search_for, "vercel boards"), LiveWords.present(search))
+    fun aRunningStepKeepsItsNamesInTheLiveSentence() {
+        val words = StepWords("web_fetch_site", mapOf("site" to "example.com"))
+        val fetch = ToolWords.line(ToolStep("c1", "web_fetch", null, null, null, words))
+        assertEquals(StepLine(R.string.step_web_fetch_site, listOf("example.com")), fetch)
+        assertEquals(StepLine(R.string.live_step_web_fetch_site, listOf("example.com")), LiveWords.present(fetch))
     }
 
     @Test
-    fun everyLineTheTableCanMakeFromACommonToolHasLiveWords() {
-        val tools = listOf("web_search", "vault_read", "vault_write_note", "task_list", "task_create", "load_skill", "bash", "read_file", "git_diff", "vault_move")
-        tools.forEach { name -> assertNotNull(name, LiveWords.present(ToolWords.line(ToolStep("c", name, null, null, null)))) }
+    fun everyLineHqCanSendHasLiveWords() {
+        STEP_STRINGS.forEach { (key, res) -> assertNotNull(key, LiveWords.present(StepLine(res.done))) }
+        assertNotNull(LiveWords.present(ToolWords.line(ToolStep("c", "unknown_tool", null, null, null))))
     }
 
     @Test
