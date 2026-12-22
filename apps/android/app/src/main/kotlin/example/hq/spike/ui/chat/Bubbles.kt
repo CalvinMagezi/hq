@@ -210,7 +210,7 @@ private fun QuietFooter(tools: List<ToolStep>, onUsed: (() -> Unit)?) {
 
 /** A step's sentence, with the note, page or search it named. */
 @Composable
-private fun StepLine.text(): String = if (arg != null) stringResource(res, arg) else stringResource(res)
+private fun StepLine.text(): String = stringResource(res, *args.toTypedArray())
 
 @Composable
 private fun Step(label: String, done: Boolean) {
