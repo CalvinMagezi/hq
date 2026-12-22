@@ -20,7 +20,7 @@ pub enum PrincipalAction {
         /// cli-local, cli-remote, chat-cloud, routine-cloud or other
         #[arg(long, default_value = "other")]
         surface: String,
-        /// read (look only) or notes (also write notes and work tasks)
+        /// read (look only), notes (also write notes and work tasks) or agent (notes without session logs, plus task history and note provenance)
         #[arg(long, default_value = "notes")]
         profile: String,
     },
@@ -32,7 +32,7 @@ pub enum PrincipalAction {
     Resume { id: String },
     /// End one agent for good: its key stops working
     Revoke { id: String },
-    /// Change what one agent may use: read or notes
+    /// Change what one agent may use: read, notes or agent
     Profile { id: String, profile: String },
 }
 

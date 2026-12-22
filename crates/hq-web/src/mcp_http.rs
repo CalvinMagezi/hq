@@ -453,6 +453,7 @@ fn principal_for_secret(state: &WsState, secret: &str) -> hq_db::principals::Sta
 fn principal_allowlist(profile: &str) -> Option<&'static [&'static str]> {
     match profile {
         "notes" => Some(hq_mcp::gateway::notes_allowlist()),
+        "agent" => Some(hq_mcp::gateway::agent_allowlist()),
         _ => Some(hq_mcp::gateway::spark_readonly_allowlist()),
     }
 }
@@ -588,7 +589,7 @@ fn initialize_result(
         (Some(_), Some(allowed)) if allowed == hq_mcp::gateway::tasks_allowlist() => {
             result["instructions"] = hq_mcp::gateway::tasks_scope_instructions().into();
         }
-        (Some(_), Some(allowed)) if allowed == hq_mcp::gateway::notes_allowlist() => {
+        (Some(_), Some(allowed)) if hq_mcp::gateway::is_notes_like(Some(allowed)) => {
             result["instructions"] = hq_mcp::gateway::notes_scope_instructions().into();
         }
         (Some(_), Some(allowed)) if allowed == hq_mcp::gateway::session_allowlist() => {
@@ -1408,6 +1409,35 @@ mod tests {
         assert_eq!(forged["error"]["code"], -32001, "{forged}");
         assert!(!forged.to_string().contains("paused"), "{forged}");
     }
+    /// The `agent` profile is the notes profile without the session-log tools: it writes notes
+    /// like a notes key, and what only made noise for an outside agent is out of its reach.
+    #[tokio::test]
+    async fn an_agent_profile_key_writes_notes_but_has_no_session_logs() {
+        let (app, state) = app_and_state(None);
+        let make = |name: &str, profile: &str| {
+            state
+                .db
+                .with_conn(|c| hq_db::principals::create(c, name, "openai", "cli-local", profile))
+                .unwrap()
+        };
+        let agent = make("agent-one", "agent");
+        let notes = make("notes-one", "notes");
+        let seen = |res: &Value| res["result"]["content"][0]["text"].to_string();
+
+        assert!(seen(&rpc(&app, Some(&agent.key), call("vault_note")).await).contains("ran"));
+        assert!(seen(&rpc(&app, Some(&agent.key), call("vault_search")).await).contains("ran"));
+        for tool in ["config_edit", "harness_session_spawn", "vault_delete"] {
+            let res = rpc(&app, Some(&agent.key), call(tool)).await;
+            assert!(res.to_string().contains("unknown tool"), "{tool}: {res}");
+        }
+        // A notes key reads session logs; the agent profile does not.
+        assert!(
+            seen(&rpc(&app, Some(&notes.key), call("harness_session_logs")).await).contains("ran")
+        );
+        let logs = rpc(&app, Some(&agent.key), call("harness_session_logs")).await;
+        assert!(logs.to_string().contains("unknown tool"), "{logs}");
+    }
+
     /// Hands back the actor the gateway set, so a test sees what a tool would.
     struct ActorEcho(&'static str);
 

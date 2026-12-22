@@ -32,6 +32,10 @@ pub enum Trait {
     KeyTasks,
     /// The notes key: the reads, note writes and task work.
     KeyNotes,
+    /// The agent profile: what an outside agent with a key of its own (`hqp_`) may use. The notes
+    /// key less the tools that only make noise for it, plus the reads it needs to see who holds
+    /// what and where a note came from.
+    KeyAgent,
     /// A launched agent's own session token: its team's task threads, roster and sessions.
     KeySession,
     /// An agent the owner runs by hand in a desktop pane: the roster and its space.
@@ -119,6 +123,7 @@ impl Trait {
         Trait::KeyHandoff,
         Trait::KeyTasks,
         Trait::KeyNotes,
+        Trait::KeyAgent,
         Trait::KeySession,
         Trait::KeyDesktopSession,
         Trait::MarkedDenied,
@@ -247,6 +252,63 @@ mod tests {
             let mut own = std::collections::HashSet::new();
             for t in *traits {
                 assert!(own.insert(*t), "{name} lists {t:?} twice");
+            }
+        }
+    }
+
+    /// The agent profile is the notes key with a few reads added and a few noisy tools left out,
+    /// and nothing else: a tool reaching an outside agent that the notes key does not has to be a
+    /// read-only one or the task link, which writes nothing but a pointer.
+    #[test]
+    fn the_agent_profile_is_the_notes_key_less_noise_plus_reads() {
+        let left_out = [
+            "harness_session_logs",
+            "harness_session_events",
+            "history_restore",
+            "session_search",
+        ];
+        let added = [
+            "task_link_add",
+            "task_history",
+            "task_activity",
+            "note_provenance",
+            "vault_batch_read",
+        ];
+        for name in names(Trait::KeyNotes) {
+            assert_eq!(
+                has(name, Trait::KeyAgent),
+                !left_out.contains(name),
+                "{name}: the agent profile and the notes key differ without a reason"
+            );
+        }
+        for name in names(Trait::KeyAgent) {
+            assert!(
+                has(name, Trait::KeyNotes) || added.contains(name),
+                "{name} is on the agent profile without a reason"
+            );
+        }
+        for name in added {
+            assert!(
+                has(name, Trait::KeyAgent),
+                "{name} should be on the agent profile"
+            );
+            assert!(
+                !has(name, Trait::KeyNotes),
+                "{name} is now on notes: update this test"
+            );
+        }
+        for name in names(Trait::KeyTasks) {
+            assert!(has(name, Trait::KeyAgent), "agent lost {name} from tasks");
+        }
+        // Nothing the owner must approve, nothing that starts or reaches outside HQ.
+        for name in names(Trait::KeyAgent) {
+            for t in [
+                Trait::ZoneB,
+                Trait::ZoneC,
+                Trait::ConnectorConfirm,
+                Trait::Outward,
+            ] {
+                assert!(!has(name, t), "{name} is on the agent profile but is {t:?}");
             }
         }
     }

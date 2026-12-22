@@ -14,8 +14,10 @@ use sha2::{Digest, Sha256};
 pub const KEY_PREFIX: &str = "hqp_";
 /// Every id starts with this.
 pub const ID_PREFIX: &str = "pr_";
-/// The profiles a principal may hold. `read` is the Spark list, `notes` adds note writes and tasks.
-pub const PROFILES: &[&str] = &["read", "notes"];
+/// The profiles a principal may hold. `read` is the Spark list, `notes` adds note writes and tasks,
+/// `agent` is `notes` without the session-log tools and with task history, note provenance and
+/// task links (the profile for an outside agent).
+pub const PROFILES: &[&str] = &["read", "notes", "agent"];
 /// Where the agent comes from, for routing and quota later.
 pub const VENDORS: &[&str] = &["openai", "google", "anthropic", "local", "other"];
 /// How it reaches HQ, which will pick a default budget.

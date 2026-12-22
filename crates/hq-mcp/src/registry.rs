@@ -266,6 +266,7 @@ mod tests {
             ("handoff", crate::gateway::handoff_allowlist()),
             ("tasks", crate::gateway::tasks_allowlist()),
             ("notes", crate::gateway::notes_allowlist()),
+            ("agent", crate::gateway::agent_allowlist()),
             ("presence", crate::gateway::presence_allowlist()),
         ] {
             for name in list {
