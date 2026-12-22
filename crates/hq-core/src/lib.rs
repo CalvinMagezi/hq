@@ -55,6 +55,7 @@ pub mod sensitive;
 pub mod server_proof;
 pub mod settings_cards;
 pub mod setup_provider;
+pub mod step_words;
 pub mod telegram_access;
 #[cfg(any(test, feature = "test-util"))]
 pub mod test_util;
