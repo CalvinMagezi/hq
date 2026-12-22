@@ -86,11 +86,6 @@ pub struct Key {
 /// `egress.rules` can tighten or loosen who reads a folder, so its card says which way loosens.
 pub const KEYS: &[Key] = &[
     Key {
-        path: "egress.rules",
-        ty: Ty::List(ListKind::FolderRule),
-        what: "which providers may read which vault folders, one line per folder such as `Notebooks/Finances = anthropic` or `Family = local` (empty: no limits)",
-    },
-    Key {
         path: "daemon.memory_recall",
         ty: Ty::Choice(&["shadow", "query", "recent", "off"]),
         what: "how what HQ remembers reaches a chat (query: only what fits the message)",
@@ -214,6 +209,11 @@ pub const KEYS: &[Key] = &[
         path: "agent_host.publish.repos",
         ty: Ty::List(ListKind::Repo),
         what: "repositories whose branches HQ's helpers may publish as pull requests without a card each time. A repository not listed asks you first (when asking is on) or is refused",
+    },
+    Key {
+        path: "egress.rules",
+        ty: Ty::List(ListKind::FolderRule),
+        what: "which providers may read which vault folders, one line per folder such as `Notebooks/Finances = anthropic` or `Family = local` (empty: no limits)",
     },
 ];
 

@@ -323,5 +323,4 @@ impl Gate {
 }
 
 #[cfg(test)]
-#[path = "egress_gate_tests.rs"]
 mod tests;
