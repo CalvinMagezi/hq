@@ -103,6 +103,7 @@ mod teams_api;
 mod thread_search_api;
 mod threads_api;
 pub mod tls;
+mod tool_predictor;
 mod topic_idle;
 mod topic_notes_api;
 mod topic_send;

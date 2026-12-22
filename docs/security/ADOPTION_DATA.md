@@ -41,6 +41,7 @@ log in `.vault/_data/vault.db`), with no model.
 | Screen time on the phone (Android's Usage access, `apps/android/app/src/main/kotlin/example/hq/spike/usage/`): the apps used most, per day or week, shown in the phone's Settings and as package ids and milliseconds to the HQ launcher on the same phone. Nothing is stored (Android holds the history), and `UsageBoundaryTest` fails the build if the code can reach HQ's client, the network, a log or a file | the owner's phone and the HQ launcher on it | no |
 | `hq adoption` and `hq offers replay`, the same numbers on the command line | the terminal of the machine HQ runs on | no |
 | `GET /api/adoption` and `GET /api/offers/replay`, the same numbers for `scripts/phone-hq.sh` | a computer the owner signed in as a device | counts only, to that computer |
+| Experimental tool predictor shadow report (`GET /api/tool-predictor/report`, `scripts/phone-hq.sh tool-predictor`) | a computer the owner signed in as a device | counts and availability only, to that computer |
 
 These routes sit behind the web token or a signed-in device token
 (`docs/security/WEB_AUTH.md`); MCP keys and claude.ai connector tokens cannot reach it.
@@ -83,6 +84,23 @@ answer crosses, and that answer is counts and the catalog's own wording, never a
 Do not copy `vault.db` or chat history off the phone to compute these elsewhere: a laptop session,
 and above all an AI coding session, would then hold the person's chats, and a coding agent sends
 what it reads to its model provider.
+
+## Tool predictor shadow report
+
+The hub compares a nearest-neighbour predictor using its cached Model2Vec embedder with the
+existing keyword ranker. It evaluates up to 1,000 linked native turns from the past 30 days, with
+Private, off-the-record, relay and MCP messages excluded. This route requires a web or signed-in
+device token even on loopback. If the local embedder is unavailable, its scores are absent.
+The report saves nothing and leaves the chat prompt and tool list alone.
+
+The session-to-message link is recorded when native chat starts a run. Topics reuse those same
+messages. The report counts messages without a link and tool rows with no link to an eligible
+turn. It reads search hits and misses from routing telemetry. A tool call counts as deferred
+when the same run recorded activating the tool, so direct calls without a recorded activation
+are outside that measure. Each tool name counts once per turn. The nearest-neighbour predictor
+scores cosine similarity thresholds of 0.40, 0.60 and 0.80 and only learns from labels recorded
+before the turn being scored. The keyword replay uses the hub's current registered tool hints
+and native tiering rules. Its input catalog can differ from the historical chat catalog.
 
 ## "I can also do this for you"
 
