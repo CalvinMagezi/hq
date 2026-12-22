@@ -40,75 +40,48 @@ fn title_from_path(path: &str) -> String {
 
 // ─── Hybrid Search ───────────────────────────────────────────────────────────
 
-/// Hybrid search: run both keyword and semantic search, normalize scores to [0,1],
-/// merge with keyword * 0.4 + semantic * 0.6 weighting.
+/// The usual reciprocal rank fusion constant: it keeps one list's first place from outweighing a
+/// note both lists rank well.
+const RRF_K: f64 = 60.0;
+
+/// Hybrid search: keyword and semantic search merged by reciprocal rank fusion. The two score on
+/// scales that cannot be compared (BM25 and cosine), so only each note's place in each list
+/// counts. A note first in both lists scores 1.0.
 pub fn hybrid_search(
     conn: &Connection,
     query: &str,
     query_embedding: Option<(&[f32], &str)>,
     limit: usize,
 ) -> Result<Vec<SearchResult>> {
-    let keyword_results = keyword_search(conn, query, limit * 2)?;
-
-    let query_embedding = match query_embedding {
-        Some(emb) => emb,
-        None => {
-            // No embedding available — return keyword-only results
-            let mut results = keyword_results;
-            results.truncate(limit);
-            return Ok(results);
-        }
+    let Some((query_embedding, model)) = query_embedding else {
+        // No embedding available — return keyword-only results
+        return keyword_search(conn, query, limit);
     };
-
-    let (query_embedding, model) = query_embedding;
+    let keyword_results = fts::keyword_search_wide(conn, query, limit * 2)?;
     let semantic_results = semantic_search(conn, query_embedding, model, limit * 2)?;
-
-    // Find max scores for normalization (floor at 1.0 to avoid division by zero)
-    let max_keyword = keyword_results
-        .iter()
-        .map(|r| r.relevance)
-        .fold(1.0f64, f64::max);
-    let max_semantic = semantic_results
-        .iter()
-        .map(|r| r.relevance)
-        .fold(1.0f64, f64::max);
 
     // Merge into a map keyed by note_path
     let mut merged: HashMap<String, SearchResult> = HashMap::new();
-
-    for r in keyword_results {
-        let normalized = r.relevance / max_keyword;
-        merged.insert(
-            r.note_path.clone(),
-            SearchResult {
-                relevance: normalized * 0.4,
-                match_type: MatchType::Hybrid,
-                ..r
-            },
-        );
-    }
-
-    for r in semantic_results {
-        let normalized = r.relevance / max_semantic;
-        if let Some(existing) = merged.get_mut(&r.note_path) {
-            existing.relevance += normalized * 0.6;
-        } else {
-            merged.insert(
-                r.note_path.clone(),
-                SearchResult {
-                    relevance: normalized * 0.6,
+    for list in [keyword_results, semantic_results] {
+        for (place, r) in list.into_iter().enumerate() {
+            let share = (RRF_K + 1.0) / (RRF_K + place as f64 + 1.0) / 2.0;
+            merged
+                .entry(r.note_path.clone())
+                .and_modify(|existing| existing.relevance += share)
+                .or_insert(SearchResult {
+                    relevance: share,
                     match_type: MatchType::Hybrid,
                     ..r
-                },
-            );
+                });
         }
     }
 
     let mut results: Vec<SearchResult> = merged.into_values().collect();
     results.sort_by(|a, b| {
-        b.relevance
-            .partial_cmp(&a.relevance)
-            .unwrap_or(std::cmp::Ordering::Equal)
+        is_background(&a.note_path)
+            .cmp(&is_background(&b.note_path))
+            .then_with(|| b.relevance.total_cmp(&a.relevance))
+            .then_with(|| a.note_path.cmp(&b.note_path))
     });
     results.truncate(limit);
     Ok(results)

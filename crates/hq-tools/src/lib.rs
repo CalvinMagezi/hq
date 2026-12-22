@@ -66,6 +66,7 @@ pub mod host_undo;
 pub mod host_update;
 pub mod identity_note;
 pub mod inbox_clear;
+pub mod intake;
 pub mod job_card;
 pub mod link_capture;
 pub mod look_at_image;

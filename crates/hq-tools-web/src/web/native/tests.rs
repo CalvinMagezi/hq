@@ -948,11 +948,13 @@ async fn code_engines_get_their_paging_and_freshness_parameters() {
         gh.contains("page=3") && gh.contains("per_page=10") && gh.contains("pushed%3A%3E"),
         "{gh}"
     );
-    let so = find("/2.3/search/advanced");
-    assert!(
-        so.contains("site=stackoverflow") && so.contains("page=3") && so.contains("fromdate="),
-        "{so}"
-    );
+    // The three Stack Exchange sites are asked at once and arrive in any order, so pick the one
+    // this test is about instead of the first to show up.
+    let so = urls
+        .iter()
+        .find(|u| u.contains("/2.3/search/advanced") && u.contains("site=stackoverflow"))
+        .unwrap_or_else(|| panic!("no stackoverflow request in {urls:?}"));
+    assert!(so.contains("page=3") && so.contains("fromdate="), "{so}");
     assert!(find("/-/v1/search").contains("from=20"));
     assert!(find("/api/v1/crates").contains("page=3"));
 }

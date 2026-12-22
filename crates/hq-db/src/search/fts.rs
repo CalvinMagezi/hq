@@ -32,6 +32,43 @@ fn join_terms(query: &str, joiner: &str) -> String {
         .join(joiner)
 }
 
+/// Words that make a question a question and say nothing about its subject. A note rarely has
+/// all of them, so left in they push the note that answers behind ones that merely chat.
+const QUESTION_WORDS: &[&str] = &[
+    "a", "about", "an", "and", "any", "are", "as", "at", "be", "been", "being", "by", "can",
+    "could", "did", "do", "does", "for", "from", "had", "has", "have", "how", "i", "if", "in",
+    "into", "is", "it", "its", "many", "me", "much", "my", "of", "on", "or", "our", "should", "so",
+    "than", "that", "the", "their", "them", "there", "these", "they", "this", "to", "was", "we",
+    "were", "what", "when", "where", "which", "who", "whom", "why", "will", "with", "would", "you",
+    "your",
+];
+
+/// `query` with its [`QUESTION_WORDS`] taken out, or as it is when nothing else is left.
+fn content_words(query: &str) -> String {
+    let kept: Vec<&str> = query
+        .split(|c: char| !(c.is_alphanumeric() || c == '_'))
+        .filter(|t| !t.is_empty())
+        .filter(|t| !QUESTION_WORDS.contains(&t.to_lowercase().as_str()))
+        .collect();
+    if kept.is_empty() {
+        query.to_string()
+    } else {
+        kept.join(" ")
+    }
+}
+
+/// Folders of material kept for the record: old logs, exports, the model catalogue and deleted
+/// notes. Their matches are listed after every other match.
+pub const BACKGROUND_FOLDERS: &[&str] = &["Archive/", "Exports/", "Models/", "_trash/"];
+
+/// Whether `path` is in one of the [`BACKGROUND_FOLDERS`].
+pub fn is_background(path: &str) -> bool {
+    BACKGROUND_FOLDERS.iter().any(|folder| {
+        path.get(..folder.len())
+            .is_some_and(|head| head.eq_ignore_ascii_case(folder))
+    })
+}
+
 // ─── Index Operations ────────────────────────────────────────────────────────
 
 /// Index a note into FTS5 for full-text search.
@@ -136,6 +173,7 @@ pub fn keyword_search_filtered(
     filter: &SearchFilter<'_>,
 ) -> Result<Vec<SearchResult>> {
     let prefix = filter;
+    let query = &content_words(query);
     let all_terms = join_terms(query, " ");
     if all_terms.is_empty() {
         return Ok(Vec::new());
@@ -145,6 +183,26 @@ pub fn keyword_search_filtered(
     let any_terms = join_terms(query, " OR ");
     if hits.is_empty() && any_terms != all_terms {
         return match_query(conn, &any_terms, limit, prefix);
+    }
+    Ok(hits)
+}
+
+/// [`keyword_search`] with the notes that hold only some of the words added after the ones that
+/// hold them all. For ranking merged with another search, where one note that happens to have
+/// every word must not hide the rest.
+pub(super) fn keyword_search_wide(
+    conn: &Connection,
+    query: &str,
+    limit: usize,
+) -> Result<Vec<SearchResult>> {
+    let mut hits = keyword_search(conn, query, limit)?;
+    let any_terms = join_terms(&content_words(query), " OR ");
+    if hits.len() < limit && !any_terms.is_empty() {
+        for hit in match_query(conn, &any_terms, limit, &SearchFilter::default())? {
+            if hits.len() < limit && !hits.iter().any(|h| h.note_path == hit.note_path) {
+                hits.push(hit);
+            }
+        }
     }
     Ok(hits)
 }
@@ -180,7 +238,8 @@ fn match_query(
          WHERE notes_fts MATCH ?1 AND (?3 IS NULL OR path LIKE ?3 ESCAPE '\\')
            AND (?4 IS NULL OR lower(tags) LIKE ?4 ESCAPE '\\')
            AND (?5 = 0 OR path IN ({}))
-         ORDER BY rank
+         ORDER BY (path LIKE 'Archive/%' OR path LIKE 'Exports/%' OR path LIKE 'Models/%'
+                   OR path LIKE '\\_trash/%' ESCAPE '\\'), rank
          LIMIT ?2",
         crate::provenance::HQ_WRITTEN_PATHS_SQL
     );

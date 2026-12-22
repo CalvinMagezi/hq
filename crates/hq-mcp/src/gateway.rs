@@ -705,14 +705,12 @@ async fn handle_call_as(
             None,
         ));
     }
-    // The agent profile reads the owner's people, money and family folders and does not write them.
-    if allowed == Some(agent_allowlist())
-        && caller.connector.is_none()
-        && touches_owner_only_folder(&args.tool, &call_args)
-    {
+    // The agent profile, on a key or a connector grant, reads the owner's people, money and
+    // family folders and does not write them.
+    if allowed == Some(agent_allowlist()) && touches_owner_only_folder(&args.tool, &call_args) {
         return Err(ErrorData::invalid_params(
             format!(
-                "{}: this key can read the owner's People, Finances and Family folders but not write them. Put what you found in a note elsewhere and say so on your task.",
+                "{}: the agent profile can read the owner's People, Finances and Family folders but not write them. Put what you found in a note elsewhere and say so on your task.",
                 args.tool
             ),
             None,

@@ -37,6 +37,30 @@ pub enum ConnectorAction {
         #[arg(long, default_value_t = 30)]
         limit: i64,
     },
+    /// Apps other than Claude (Gemini, ChatGPT) that you let connect, each with its own id
+    Client {
+        #[command(subcommand)]
+        action: ClientAction,
+    },
+}
+
+#[derive(Subcommand)]
+pub enum ClientAction {
+    /// Make a client. The id and secret are shown once, for you to paste into the app
+    Add {
+        /// What the consent page calls it, for example "Gemini"
+        name: String,
+        /// The callback address the app shows you, exactly as written (repeat for more)
+        #[arg(long = "redirect-uri", required = true)]
+        redirect_uris: Vec<String>,
+        /// Make a client with no secret, bound by PKCE alone (the app must allow that)
+        #[arg(long)]
+        no_secret: bool,
+    },
+    /// The clients you added, never their secrets
+    List,
+    /// Remove a client and disconnect everything it was granted
+    Remove { id: String },
 }
 
 pub fn run(config: &HqConfig, action: ConnectorAction) -> Result<()> {
@@ -115,10 +139,86 @@ fn run_with_output(
             }
             Ok(())
         }
+        ConnectorAction::Client { action } => client(config, db, action, now, out),
         ConnectorAction::Off => {
             let n =
                 db.with_conn(|c| store::revoke_all(c, "owner turned the connector off", now))?;
             writeln!(out, "Revoked {n} grant(s) and closed the window.")?;
+            Ok(())
+        }
+    }
+}
+
+fn client(
+    config: &HqConfig,
+    db: &hq_db::Database,
+    action: ClientAction,
+    now: i64,
+    out: &mut dyn Write,
+) -> Result<()> {
+    match action {
+        ClientAction::Add {
+            name,
+            redirect_uris,
+            no_secret,
+        } => {
+            let added = db.with_conn(|c| {
+                store::clients::add_client(c, &name, &redirect_uris, !no_secret, now)
+            })?;
+            writeln!(out, "Added {}.", added.name)?;
+            writeln!(out, "Client id:     {}", added.client_id)?;
+            match &added.client_secret {
+                Some(secret) => {
+                    writeln!(out, "Client secret: {secret}")?;
+                    writeln!(
+                        out,
+                        "The secret is shown only now. HQ keeps a hash, so a lost secret means a new client."
+                    )?;
+                }
+                None => writeln!(out, "No secret: this client is bound by PKCE alone.")?,
+            }
+            if let Ok(Some(s)) = config
+                .mcp_connector
+                .settings(config.web_auth_token.as_deref())
+            {
+                writeln!(out, "Server URL:    {}", s.resource())?;
+            } else {
+                writeln!(
+                    out,
+                    "The connector is off, so this client cannot connect yet (`hq connector status`)."
+                )?;
+            }
+            writeln!(
+                out,
+                "Paste these into the app's custom connector settings, then press Connect and approve it on the consent page. HQ takes the secret in the form or in a Basic header."
+            )?;
+            Ok(())
+        }
+        ClientAction::List => {
+            let clients = db.with_conn(store::clients::list_clients)?;
+            if clients.is_empty() {
+                writeln!(out, "No clients added by hand.")?;
+            }
+            for c in clients {
+                let secret = if c.has_secret { "secret" } else { "no secret" };
+                writeln!(
+                    out,
+                    "{}  {}  {secret}  {}",
+                    c.client_id,
+                    c.name,
+                    c.redirect_uris.join(" ")
+                )?;
+            }
+            Ok(())
+        }
+        ClientAction::Remove { id } => {
+            if !db.with_conn(|c| store::clients::remove_client(c, &id, now))? {
+                bail!("no client {id}; `hq connector client list` lists them");
+            }
+            writeln!(
+                out,
+                "Removed {id} and disconnected everything it was granted."
+            )?;
             Ok(())
         }
     }
@@ -217,6 +317,98 @@ mod tests {
         let on = run(&config(true), &db, ConnectorAction::Status).unwrap();
         assert!(on.contains("https://hq.example.com/mcp"), "{on}");
         assert!(on.contains("Not accepting"), "{on}");
+    }
+
+    fn add(db: &hq_db::Database, cfg: &HqConfig, name: &str, no_secret: bool) -> Result<String> {
+        run(
+            cfg,
+            db,
+            ConnectorAction::Client {
+                action: ClientAction::Add {
+                    name: name.into(),
+                    redirect_uris: vec!["https://app.example.com/callback".into()],
+                    no_secret,
+                },
+            },
+        )
+    }
+
+    #[test]
+    fn a_client_is_made_once_listed_without_its_secret_and_removed() {
+        let db = hq_db::Database::open_memory().unwrap();
+        let cfg = config(true);
+        let shown = add(&db, &cfg, "Gemini", false).unwrap();
+        let id = shown
+            .lines()
+            .find_map(|l| l.strip_prefix("Client id:     "))
+            .unwrap()
+            .to_string();
+        let secret = shown
+            .lines()
+            .find_map(|l| l.strip_prefix("Client secret: "))
+            .unwrap()
+            .to_string();
+        assert!(
+            id.starts_with("hqclient_") && secret.starts_with("hqs_"),
+            "{shown}"
+        );
+        assert!(shown.contains("https://hq.example.com/mcp"), "{shown}");
+
+        let listed = run(
+            &cfg,
+            &db,
+            ConnectorAction::Client {
+                action: ClientAction::List,
+            },
+        )
+        .unwrap();
+        assert!(
+            listed.contains(&id) && listed.contains("Gemini"),
+            "{listed}"
+        );
+        assert!(
+            !listed.contains(&secret),
+            "the list must never show a secret"
+        );
+
+        let public = add(&db, &cfg, "Other", true).unwrap();
+        assert!(public.contains("No secret"), "{public}");
+
+        let removed = run(
+            &cfg,
+            &db,
+            ConnectorAction::Client {
+                action: ClientAction::Remove { id: id.clone() },
+            },
+        )
+        .unwrap();
+        assert!(removed.contains(&id), "{removed}");
+        let again = run(
+            &cfg,
+            &db,
+            ConnectorAction::Client {
+                action: ClientAction::Remove { id },
+            },
+        );
+        assert!(again.is_err());
+    }
+
+    #[test]
+    fn a_client_with_a_bad_callback_is_refused_with_the_reason() {
+        let db = hq_db::Database::open_memory().unwrap();
+        let err = run(
+            &config(true),
+            &db,
+            ConnectorAction::Client {
+                action: ClientAction::Add {
+                    name: "Gemini".into(),
+                    redirect_uris: vec!["http://app.example.com/*".into()],
+                    no_secret: false,
+                },
+            },
+        )
+        .unwrap_err();
+        assert!(err.to_string().contains("redirect URI"), "{err}");
     }
 
     #[test]

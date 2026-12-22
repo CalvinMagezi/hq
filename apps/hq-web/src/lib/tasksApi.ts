@@ -339,7 +339,7 @@ export async function fetchRecentWorkSessionsClient(days: number): Promise<{ wor
   return readJson(await hqFetch(`/api/work-sessions?days=${days}`))
 }
 
-export type LinkKind = 'vault_note' | 'chat_thread' | 'session' | 'commit' | 'pr' | 'url' | 'task'
+export type LinkKind = 'vault_note' | 'chat_thread' | 'session' | 'commit' | 'pr' | 'url' | 'task' | 'email' | 'event' | 'doc'
 
 /** A typed link from a task to what it came from or produced. */
 export interface TaskLinkItem {

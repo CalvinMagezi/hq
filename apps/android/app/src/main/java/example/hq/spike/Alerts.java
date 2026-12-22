@@ -114,6 +114,12 @@ final class Alerts {
                 if (!problem.equals(lastProblem)) Log.w(HubService.TAG, "alert poll failed: " + problem);
                 lastProblem = problem;
             }
+            // The launcher's facts come before the slower work below, and are read even when that work fails.
+            try {
+                example.hq.spike.home.HqStateFeed.refresh(c);
+            } catch (Exception e) {
+                Log.w(HubService.TAG, "launcher refresh failed: " + e.getClass().getSimpleName());
+            }
             try {
                 pollServer(c);
             } catch (IOException | JSONException | RuntimeException e) {
@@ -129,7 +135,6 @@ final class Alerts {
             try {
                 example.hq.spike.capture.OutboxSender.flushNow(c);
                 example.hq.spike.capture.Widgets.refreshTasks(c);
-                example.hq.spike.home.HqStateFeed.refresh(c);
                 // A calendar meeting or the night hours start and end a phone mode here, with no screen open.
                 example.hq.spike.modes.ModeRunner.tick(c);
             } catch (Exception e) {
@@ -137,7 +142,7 @@ final class Alerts {
                 Log.w(HubService.TAG, "outbox flush failed: " + e.getClass().getSimpleName());
             }
             try {
-                awaitWake(nextLookMs(c));
+                awaitWake(Math.min(nextLookMs(c), example.hq.spike.home.HqStateFeed.dueInMs(c)));
             } catch (InterruptedException e) {
                 return;
             }
