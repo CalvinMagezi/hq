@@ -95,7 +95,7 @@ fun NeedsTrayStrip(ui: InboxUi, actions: InboxActions, onReview: (InboxCard?) ->
         (answer as? Answer.Failed)?.let { Text(stringResource(R.string.approval_banner_failed), style = HqType.BodySm, color = Mts.Amber) }
         if (total > 1) Text(
             stringResource(R.string.approval_banner_more, (total - 1).toString()), style = HqType.BodySmBold, color = Mts.BrandBlue,
-            modifier = Modifier.fillMaxWidth().heightIn(min = 40.dp).clickable(role = Role.Button) { onMore() }.padding(vertical = 10.dp).testTag("needs-tray-more"),
+            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).clickable(role = Role.Button) { onMore() }.padding(vertical = 14.dp).testTag("needs-tray-more"),
         )
         when (card?.let { NeedsTray.buttons(it) } ?: NeedsTray.Buttons.Review) {
             NeedsTray.Buttons.AllowOrNot -> {
