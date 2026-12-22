@@ -101,7 +101,7 @@ sealed interface BridgeEvent {
     /** The phone HQ was asked of answered: [ok] when it let go, otherwise [reason] in plain words. */
     data class HandoverResult(val ok: Boolean, val reason: String) : BridgeEvent
     /** The newest backup of the shown HQ is held on this phone. [modified] is when the hub wrote it, in seconds; [new] is false when it was already held. */
-    data class WarmCopy(val name: String, val size: Long, val modified: Long, val new: Boolean) : BridgeEvent
+    data class WarmCopy(val name: String, val size: Long, val modified: Long, val new: Boolean, val held: String? = null) : BridgeEvent
     data object Bye : BridgeEvent
 }
 
@@ -156,7 +156,7 @@ object BridgeWire {
             "hub_advice" -> BridgeEvent.HubAdvice(o.optString("move", "none"), o.optString("why"), o.optString("text"))
             "handover_asked" -> BridgeEvent.HandoverAsked
             "handover_result" -> BridgeEvent.HandoverResult(o.optBoolean("ok"), o.optString("reason"))
-            "warm_copy" -> BridgeEvent.WarmCopy(o.optString("name"), o.optLong("size"), o.optLong("modified"), o.optBoolean("new"))
+            "warm_copy" -> BridgeEvent.WarmCopy(o.optString("name"), o.optLong("size"), o.optLong("modified"), o.optBoolean("new"), o.optString("held").takeIf { it.isNotEmpty() })
             "bye" -> BridgeEvent.Bye
             else -> null
         }
@@ -212,7 +212,8 @@ object BridgeWire {
     /** On the phone that shows another's HQ: ask the paired hub [id] for its sign-in and a port to its web app. */
     fun followRequest(id: String, waitSecs: Int = 0) = line("follow_request") { put("id", id); if (waitSecs > 0) put("wait_secs", waitSecs) }
     fun followStop() = line("follow_stop")
-    fun warmPull() = line("warm_pull")
+    /** [fresh] first asks the other phone to make a newer copy, when it can spare one. */
+    fun warmPull(fresh: Boolean = false) = line("warm_pull") { if (fresh) put("fresh", true) }
     fun handoverRequest(id: String) = line("handover_request") { put("id", id) }
     fun handoverReady(ok: Boolean, reason: String = "") = line("handover_ready") { put("ok", ok); put("reason", reason) }
     fun quit() = line("quit")

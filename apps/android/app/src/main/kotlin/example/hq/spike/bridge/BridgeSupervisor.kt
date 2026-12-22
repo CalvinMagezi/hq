@@ -338,7 +338,7 @@ object BridgeSupervisor {
         if (event is BridgeEvent.FollowGiven) {
             FollowSession.set(event.port, event.token)
             // A copy of that HQ is kept while it is shown, so this phone can take over with what it has seen.
-            WarmRhythm.start(context) { send(BridgeWire.warmPull()) }
+            WarmRhythm.start(context) { fresh -> send(BridgeWire.warmPull(fresh)) }
         }
         if (event is BridgeEvent.HandoverAsked) Handover.respond(context)
         if (event is BridgeEvent.FollowStopped) {

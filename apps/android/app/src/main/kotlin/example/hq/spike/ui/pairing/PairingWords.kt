@@ -98,7 +98,14 @@ object PairingWords {
     fun warmLine(warm: example.hq.spike.bridge.WarmState?, nowMs: Long): String {
         if (warm == null || warm.name == null) return warm?.error?.let { "$WARM_NONE ($it)" } ?: WARM_NONE
         val age = example.hq.spike.bridge.Takeover.ageWordsFor(warm.modifiedSec, nowMs)
-        return "Copy of that HQ held here: $age." + (warm.error?.let { " The last try to get a newer one failed: $it" } ?: "")
+        return "Copy of that HQ held here: $age." + heldWords(warm.held) + (warm.error?.let { " The last try to get a newer one failed: $it" } ?: "")
+    }
+
+    private fun heldWords(why: String?): String = when (why) {
+        "mobile_data" -> " The other phone is on mobile data, so it is not making newer copies."
+        "backups_off" -> " Backups are off on the other phone, so there is no newer copy to make. Turn them on there."
+        "disk_full" -> " The other phone is too full to make a newer copy."
+        else -> ""
     }
 
     /** What the follow page says while the other phone's HQ is not on screen yet. */
