@@ -48,7 +48,8 @@ impl Tier {
         match self {
             Tier::Basic => &["power", "storage", "memory", "network"],
             Tier::Detail => &[
-                "power", "storage", "memory", "network", "load", "thermal", "uptime", "tools",
+                "power", "storage", "memory", "network", "data", "load", "thermal", "uptime",
+                "tools",
             ],
         }
     }

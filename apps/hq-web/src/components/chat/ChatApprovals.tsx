@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import { ChevronRight, X } from 'lucide-react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { ApprovalCard } from '~/components/ui/ApprovalCard'
@@ -35,6 +35,8 @@ import { paneShowsRequests } from '~/lib/workPane'
 import { useWorkPane, usePane } from '~/store/workPaneStore'
 import { useHQStore } from '~/store/hqStore'
 import { useLiveRunning } from '~/store/threadStore'
+import { useWS } from '~/context/WebSocketContext'
+import { useRefreshOn } from '~/lib/useRefreshOn'
 import { t, tn } from '~/strings'
 
 type ApprovalAction =
@@ -52,8 +54,12 @@ type ApprovalAction =
   | 'reject'
   | 'dismiss'
 
-const POLL_MS = 4000
-const IDLE_SECRETS_POLL_MS = 12_000
+/** Fallbacks only: the socket says when something changed (see the events below). */
+export const APPROVALS_FALLBACK_MS = 30_000
+export const SECRETS_IDLE_FALLBACK_MS = 180_000
+/** A new, answered or put-back item, here or on another screen. */
+export const APPROVAL_EVENTS = ['inbox:change', 'notification:resolved', 'notification:restored'] as const
+export const SECRET_EVENTS = ['secret_request_created', 'secret_request_resolved'] as const
 /** Answered cards kept on screen with their outcome, newest first, so the slot never fills with old answers. */
 const RESOLVED_SHOWN = 3
 /** Delay before an answered approval card clears itself from the slot above the composer. */
@@ -95,16 +101,36 @@ export function ChatApprovals({ threadId, sessionIds = [], waiting, onKeepGoing,
       return res.notifications
     },
     enabled: !!threadId,
-    refetchInterval: POLL_MS,
+    refetchInterval: APPROVALS_FALLBACK_MS,
   })
   const pendingSecretsQuery = useQuery({
     queryKey: PENDING_SECRETS_QUERY_KEY,
     queryFn: listPendingSecrets,
     enabled: !!threadId,
-    // A secret is asked for mid-reply or by a running helper, and is rare: look every 4 s while HQ works or one waits, else every 12 s.
-    refetchInterval: (q) => (isStreaming || (q.state.data?.length ?? 0) > 0 ? POLL_MS : IDLE_SECRETS_POLL_MS),
+    // A secret is asked for mid-reply or by a running helper, and is rare: the socket says so, this only covers a missed event.
+    refetchInterval: (q) => ((q.state.data?.length ?? 0) > 0 ? APPROVALS_FALLBACK_MS : SECRETS_IDLE_FALLBACK_MS),
     retry: false,
   })
+  const refreshList = useCallback(
+    () => (threadId ? client.invalidateQueries({ queryKey: ['chat-approvals', threadId] }) : undefined),
+    [threadId, client],
+  )
+  const refreshSecrets = useCallback(
+    () => (threadId ? client.invalidateQueries({ queryKey: PENDING_SECRETS_QUERY_KEY }) : undefined),
+    [threadId, client],
+  )
+  useRefreshOn(APPROVAL_EVENTS, refreshList)
+  useRefreshOn(SECRET_EVENTS, refreshSecrets)
+  // Events sent while the socket was down are gone, so a reconnect looks once.
+  const { connected } = useWS()
+  const wasConnected = useRef(connected)
+  useEffect(() => {
+    if (connected && !wasConnected.current) {
+      void refreshList()
+      void refreshSecrets()
+    }
+    wasConnected.current = connected
+  }, [connected, refreshList, refreshSecrets])
   const [secretReceipts, setSecretReceipts] = useState<SecretResolution[]>([])
   const [busy, setBusy] = useState<string | null>(null)
   const [errors, setErrors] = useState<Record<string, string | null>>({})

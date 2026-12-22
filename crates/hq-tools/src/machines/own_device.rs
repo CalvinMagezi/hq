@@ -1,4 +1,4 @@
-//! A phone hub's own device: what the app reports (battery, health, heat, network, memory) joined
+//! A phone hub's own device: what the app reports (battery, health, heat, network, memory, data use) joined
 //! to what the hub can read for itself (disk, load, uptime).
 //!
 //! The hub and the app share one Android uid, but a battery, a thermal status and a network type
@@ -30,7 +30,7 @@ pub const WAIT: Duration = Duration::from_secs(3);
 pub const NAME: &str = "this phone";
 
 /// The groups the app measures. The rest the hub reads for itself.
-const APP_PARTS: &[&str] = &["power", "thermal", "memory", "network"];
+const APP_PARTS: &[&str] = &["power", "thermal", "memory", "network", "data_use"];
 
 pub fn report_path() -> PathBuf {
     HqConfig::config_file_path().with_file_name(FILE)
@@ -72,6 +72,7 @@ pub fn merge(own: MachineFacts, app: Option<&MachineFacts>, now: i64) -> Machine
         thermal: own.thermal,
         memory: own.memory,
         network: own.network,
+        data_use: own.data_use,
         measured_by: Some("self".into()),
         ..Default::default()
     };
@@ -97,6 +98,7 @@ pub fn merge(own: MachineFacts, app: Option<&MachineFacts>, now: i64) -> Machine
             "thermal" => out.thermal = app.thermal.clone(),
             "memory" => out.memory = app.memory.clone(),
             "network" => out.network = app.network.clone(),
+            "data_use" => out.data_use = app.data_use,
             _ => continue,
         }
         out.parts_at.insert((*part).into(), at);
@@ -110,8 +112,25 @@ fn has(f: &MachineFacts, part: &str) -> bool {
         "thermal" => f.thermal.is_some(),
         "memory" => f.memory.is_some(),
         "network" => f.network.is_some(),
+        "data_use" => f.data_use.is_some(),
         _ => false,
     }
+}
+
+/// Why queued work should wait for this phone's battery, from what its app last reported. A
+/// report older than [`FRESH_SECS`] holds nothing: a stopped app must not stall the queue.
+pub fn hold_reason_from(app: &MachineFacts, now: i64) -> Option<String> {
+    let at = part_time(app, "power");
+    if !(0..=FRESH_SECS).contains(&(now - at)) {
+        return None;
+    }
+    app.power.as_ref()?.hold_reason()
+}
+
+/// [`hold_reason_from`] the app's file.
+pub fn hold_reason(now: i64) -> Option<String> {
+    let app = parse(&std::fs::read(report_path()).ok()?)?;
+    hold_reason_from(&app, now)
 }
 
 /// Reads the app's file and the hub's own facts, and records `this-device`. Returns whether a
