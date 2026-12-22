@@ -406,7 +406,6 @@ fn the_wider_everyday_looks_still_cannot_run_write_or_leave() {
         &["diff", "a", "b", "c"],
         &["diff", "a", "/etc/passwd"],
         &["diff", "--to-file=x", "a", "b"],
-        &["df", "/"],
         &["df", "-h", "-x"],
         &["id", "-u", "root"],
         &["git", "log", "--pretty=format:$(id)`x`"],
@@ -507,6 +506,166 @@ fn every_other_sed_keeps_its_card() {
         &["sed", "-n", "1,5p", "/etc/passwd"],
         &["sed", "-n", "1,5p", "../x"],
         &["sed", "-n", "1,5p", ".env"],
+    ] {
+        assert_eq!(kind(argv), None, "{argv:?}");
+    }
+}
+
+#[test]
+fn a_look_may_name_a_folder_or_file_in_full_when_it_is_in_a_home_folder() {
+    for argv in [
+        &["ls", "-la", "/home/alice/project"][..],
+        &["ls", "/Users/alice"],
+        &["ls", "/root"],
+        &["cat", "/home/alice/project/README.md"],
+        &["head", "-n", "20", "/Users/alice/notes/todo.md"],
+        &["rg", "probe", "/home/alice/project"],
+        &["grep", "-rn", "probe", "/root/project/src"],
+        &["find", "/home/alice/project", "-name", "*.rs"],
+        &["du", "-sh", "/home/alice/project"],
+    ] {
+        // The folder the call names does not matter when every path is given in full.
+        assert_eq!(classify(&call("/tmp", argv)), Some(Kind::Reads), "{argv:?}");
+    }
+    for argv in [
+        // Outside a home folder.
+        &["cat", "/etc/passwd"][..],
+        &["ls", "/var/log"],
+        &["cat", "/opt/app/config.yml"],
+        // Hidden at the top of the home folder, secrets, histories, Library.
+        &["cat", "/home/alice/.hq/config.yaml"],
+        &["ls", "/home/alice/.hq"],
+        &["cat", "/home/alice/project/.env"],
+        &["cat", "/home/alice/project/.zsh_history"],
+        &["ls", "/Users/alice/Library/Mail"],
+        &["ls", "/Users/alice/library/Mail"],
+        &["cat", "/home/alice/project/../.ssh/id_rsa"],
+        // A file directly in the home folder.
+        &["cat", "/home/alice/notes.txt"],
+        &["head", "-5", "/root/notes.txt"],
+        // Walking the whole home folder.
+        &["rg", "invoice", "/home/alice"],
+        &["find", "/root", "-name", "*.eml"],
+        &["du", "-sh", "/Users/alice"],
+        &["diff", "-r", "/home/alice", "/home/alice/copy"],
+    ] {
+        assert_eq!(
+            classify(&call("/home/alice/project", argv)),
+            None,
+            "{argv:?}"
+        );
+    }
+    // One path inside the folder still needs the folder to be a project's.
+    assert_eq!(
+        classify(&call("/tmp", &["cat", "/home/alice/project/a", "b"])),
+        None
+    );
+    // And a walk that names no path walks the folder it runs in.
+    assert_eq!(classify(&call("/root", &["rg", "invoice"])), None);
+}
+
+#[test]
+fn a_computer_that_runs_as_root_has_project_folders_too() {
+    assert_eq!(classify(&call("/root", &["ls", "-la"])), Some(Kind::Reads));
+    assert_eq!(
+        classify(&call("/root/project", &["git", "status"])),
+        Some(Kind::Reads)
+    );
+    assert_eq!(classify(&call("/root/.ssh", &["ls"])), None);
+}
+
+#[test]
+fn git_dash_c_is_the_same_look_in_that_folder() {
+    let args = call(
+        "/tmp",
+        &["git", "-C", "/home/alice/project", "log", "--oneline", "-5"],
+    );
+    assert_eq!(classify(&args), Some(Kind::Reads));
+    let folded = in_folder(&args);
+    assert_eq!(folded["cwd"], "/home/alice/project");
+    assert_eq!(folded["argv"], json!(["git", "log", "--oneline", "-5"]));
+    let inside = in_folder(&call("/home/alice/code", &["git", "-C", "app", "status"]));
+    assert_eq!(inside["cwd"], "/home/alice/code/app");
+    for argv in [
+        &["git", "-C", "/home/alice/project", "push"][..],
+        &[
+            "git",
+            "-C",
+            "/home/alice/project",
+            "-c",
+            "core.pager=sh",
+            "log",
+        ],
+        &["git", "-C", "/home/alice/project", "-C", "/etc", "status"],
+        &["git", "-C", "../other", "status"],
+        &["git", "-C", "/etc/app", "status"],
+        &["git", "-C", "/home/alice/.ssh", "status"],
+        &["git", "-C"],
+    ] {
+        assert_eq!(
+            classify(&call("/home/alice/project", argv)),
+            None,
+            "{argv:?}"
+        );
+    }
+}
+
+#[test]
+fn how_full_a_disk_is_may_be_asked_of_any_path() {
+    for argv in [
+        &["df", "/"][..],
+        &["df", "-h", "/"],
+        &["df", "-h", "/System/Volumes/Data"],
+        &["df", "-h", "."],
+    ] {
+        assert_eq!(kind(argv), Some(Kind::Static), "{argv:?}");
+    }
+    for argv in [
+        &["df", "/a/../b"][..],
+        &["df", "/net/example.com/x"],
+        &["df", "--output=x", "/"],
+        &["df", "-h", "a b"],
+    ] {
+        assert_eq!(kind(argv), None, "{argv:?}");
+    }
+}
+
+#[test]
+fn the_usual_ways_of_asking_about_runs_and_branches_need_no_card() {
+    for argv in [
+        &["gh", "run", "view", "123", "--job", "456", "--log-failed"][..],
+        &["gh", "run", "view", "123", "--exit-status", "--verbose"],
+        &["gh", "run", "list", "--commit", "abc123", "--event=push"],
+        &[
+            "gh", "pr", "list", "--head", "hq/x", "--base", "main", "--draft",
+        ],
+        &["gh", "pr", "checks", "12", "--required"],
+        &["git", "branch", "-avv"],
+        &["git", "branch", "--list", "hq/*"],
+        &["git", "branch", "--contains", "HEAD~1"],
+        &["git", "branch", "-r", "--merged", "origin/main"],
+        &[
+            "git",
+            "branch",
+            "--sort=-committerdate",
+            "--format=%(refname:short)",
+        ],
+        &["git", "rev-parse", "--verify", "-q", "origin/main"],
+    ] {
+        assert_eq!(kind(argv), Some(Kind::Reads), "{argv:?}");
+    }
+    for argv in [
+        &["gh", "run", "view", "123", "--jq", "env.GH_TOKEN"][..],
+        &["gh", "pr", "view", "1", "--template", "x"],
+        &["gh", "pr", "checks", "12", "--watch"],
+        &["git", "branch", "newname"],
+        &["git", "branch", "--sort=refname", "newname"],
+        &["git", "branch", "-a", "newname"],
+        &["git", "branch", "-D", "x"],
+        &["git", "branch", "--contains", "main", "newname"],
+        &["git", "branch", "--format=%(refname)", "newname"],
+        &["git", "branch", "--edit-description"],
+        &["git", "branch", "--set-upstream-to=origin/main"],
     ] {
         assert_eq!(kind(argv), None, "{argv:?}");
     }

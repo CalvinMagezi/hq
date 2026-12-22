@@ -38,7 +38,7 @@ impl HqTool for ApprovalsCensusTool {
     fn description(&self) -> &str {
         "What asked the owner in the last days: asks by source (exact-call approvals by tool, helper \
          dialogs, sandbox grants, ask_owner, other gates) with answers and wait seconds, the host_run \
-         command shapes, helper policy escalations, and asks per helper-hour and pings per away-hour. \
+         command shapes, the tools connected agents' cards were for, helper policy escalations, and asks per helper-hour and pings per away-hour. \
          Counts and stripped command heads only. Run it before and after a change meant to cut asks."
     }
 
