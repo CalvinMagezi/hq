@@ -314,7 +314,7 @@ class ShellActivity : ComponentActivity() {
         AppLock.leftAt = stoppedAt
         chat.left()
         // A turn of the screen recreates this activity and dictation carries on; leaving the app ends it.
-        if (!isChangingConfigurations) chat.stopDictating()
+        if (!isChangingConfigurations) chat.dictationLeft()
         example.hq.spike.ui.shell.ResumePoint.keep(this, lastPlace)
         Thread { example.hq.spike.update.Updater.leftApp(applicationContext) }.start()
         super.onStop()
@@ -323,6 +323,7 @@ class ShellActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         rereadNotifications()
+        chat.dictationReturned(locked)
         // Coming back to the chat by any door (the icon, a widget, Recents) answers the reply notice that was waiting.
         if (example.hq.spike.update.AppVisibility.inChat) example.hq.spike.ui.chat.clearReplyNotice(this)
         chat.checkAssistantOffer()
