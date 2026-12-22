@@ -110,6 +110,7 @@ pub mod topic_read;
 pub mod trace;
 pub mod usage_forecast;
 pub mod vault;
+pub mod vault_bulk;
 pub mod vault_health;
 pub mod vault_reorg;
 pub mod vault_repair;

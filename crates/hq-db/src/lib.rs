@@ -134,6 +134,7 @@ pub mod turn_sessions;
 pub mod turn_shape;
 pub mod usage_ledger;
 pub mod value_items;
+pub mod vault_bulk;
 pub mod vault_cache;
 pub mod vault_health;
 pub mod wake_waits;
