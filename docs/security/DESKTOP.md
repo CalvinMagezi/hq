@@ -33,7 +33,16 @@ ends when the app quits (or earlier, as noted).
 The pairing endpoints use UDP on all interfaces because a phone has to find the Mac on the local
 network. macOS asks the person for Local Network access the first time
 (`NSLocalNetworkUsageDescription` in `Info.plist`); without it recent macOS drops that traffic
-silently. The app registers no login item and no launch agent, and has no plugin that could
+silently.
+
+A program run in **Terminals** that records (the voice input in Claude Code, for one) is charged by macOS
+to AgentHQ, so the app declares the microphone for it (`NSMicrophoneUsageDescription`, and the
+`audio-input` entitlement when signed with a certificate). macOS asks the person the first time, and
+refusing leaves everything else working. Once allowed, as in any terminal app, every program started
+from a pane can record. The permission is the Mac's to take back, under System Settings, Privacy &
+Security, Microphone.
+
+The app registers no login item and no launch agent, and has no plugin that could
 (a test reads `Cargo.toml` and the sources for it).
 
 ## 3. The two windows

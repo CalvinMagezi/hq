@@ -36,6 +36,7 @@ fn core_routes(router: Router<Arc<WsState>>) -> Router<Arc<WsState>> {
             backup_download::FILE_PATH,
             get(backup_download::file_handler),
         )
+        .route(backup_fresh::FRESH_PATH, post(backup_fresh::fresh_handler))
         .route("/api/vault-status", get(api::vault_status_handler))
         .route("/api/ws-ticket", post(auth::ws_ticket_handler))
         .route(

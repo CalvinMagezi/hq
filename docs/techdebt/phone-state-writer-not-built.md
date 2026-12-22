@@ -1,4 +1,4 @@
-# Nothing asks `hub-state` yet, and nothing writes a goodbye
+# The phone says goodbye only when its battery is nearly flat
 
 **Reason skipped:** the bridge serves this phone's battery, charger and goodbye from
 `device-power.json` beside `config.yaml` (`hq_bridge::state`, offered to `bridge.followers`), tested

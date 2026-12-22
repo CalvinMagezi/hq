@@ -71,4 +71,22 @@ class DeviceFactsRulesTest {
         assertTrue(DeviceFactsRules.mayWrite(1_000, 7_000, true))
         assertFalse(DeviceFactsRules.mayWrite(1_000, 3_000, true))
     }
+
+    @Test fun dataUseCountsEachSliceInThePeriodsItsMiddleFallsIn() {
+        fun slice(start: Long, bytes: Long) = DeviceFactsRules.Bucket(start, start + 10, bytes)
+        // A month that began after the week did, as in the first days of a month.
+        val mobile = listOf(slice(0, 1), slice(96, 2), slice(200, 4))
+        val used = DeviceFactsRules.dataUse(7, mobile, listOf(slice(200, 8)), dayStartMs = 150, weekStartMs = 0, monthStartMs = 100)
+        assertEquals(DeviceFactsRules.Traffic(4, 8), used.today)
+        assertEquals(DeviceFactsRules.Traffic(7, 8), used.week)
+        assertEquals(DeviceFactsRules.Traffic(6, 8), used.month)
+    }
+
+    @Test fun dataUseIsReportedWithItsOwnTime() {
+        val none = DeviceFactsRules.Traffic(0, 0)
+        val use = DeviceFactsRules.DataUse(5, DeviceFactsRules.Traffic(3, 4), none, none)
+        val out = DeviceFactsRules.report(DeviceFactsRules.Reading(7, null, null, null, null, use))
+        assertTrue(out, out.contains(""""data_use":{"today":{"mobile_bytes":3,"wifi_bytes":4},"last_7_days":{"mobile_bytes":0,"wifi_bytes":0}"""))
+        assertTrue(out, out.contains(""""parts_at":{"data_use":5}"""))
+    }
 }

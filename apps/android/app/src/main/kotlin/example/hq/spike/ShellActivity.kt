@@ -113,7 +113,6 @@ import example.hq.spike.ui.usage.UsageViewModel
 import example.hq.spike.ui.usage.balanceFixture
 import example.hq.spike.ui.usage.rememberUsageDetail
 import example.hq.spike.ui.usage.snapshotFixture
-import example.hq.spike.ui.shell.NotBuilt
 import example.hq.spike.ui.shell.Place
 import example.hq.spike.ui.theme.HqTheme
 import example.hq.spike.ui.lock.LockScreen
@@ -316,7 +315,7 @@ class ShellActivity : ComponentActivity() {
         AppLock.leftAt = stoppedAt
         chat.left()
         // A turn of the screen recreates this activity and dictation carries on; leaving the app ends it.
-        if (!isChangingConfigurations) chat.stopDictating()
+        if (!isChangingConfigurations) chat.dictationLeft()
         example.hq.spike.ui.shell.ResumePoint.keep(this, lastPlace)
         Thread { example.hq.spike.update.Updater.leftApp(applicationContext) }.start()
         super.onStop()
@@ -325,6 +324,7 @@ class ShellActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         rereadNotifications()
+        chat.dictationReturned(locked)
         // Coming back to the chat by any door (the icon, a widget, Recents) answers the reply notice that was waiting.
         if (example.hq.spike.update.AppVisibility.inChat) example.hq.spike.ui.chat.clearReplyNotice(this)
         chat.checkAssistantOffer()
@@ -600,8 +600,7 @@ class ShellActivity : ComponentActivity() {
                 if (stopped != null && StartRules.autoOpenOk(StartRules.lastAutoOpen(this@ShellActivity), now)) { StartRules.markAutoOpen(this@ShellActivity, now); connectionOpen = true }
             }
             LaunchedEffect(chatState.failed, connectionOpen) { if (chatState.failed || connectionOpen) services.refreshAi() }
-            // A reply in progress may stop to ask for the owner's OK: the inbox is read every few seconds while one runs,
-            // and once more when it ends, so the request shows in the chat and in the Inbox without waiting for the poll.
+            // A request a reply stops for reaches the chat through the socket (InboxViewModel); one more read when the reply ends.
             val replying = chatState.live != null
             // The tray: put away until something new waits, or open at one card over whatever is on screen.
             var trayHidden by remember { mutableStateOf(emptySet<String>()) }
@@ -609,20 +608,7 @@ class ShellActivity : ComponentActivity() {
             val trayIds = example.hq.spike.ui.inbox.NeedsTray.ids(inboxState)
             val trayCovered = settingsState.open || searchState.open || web != null || notesState.top != null ||
                 tasksState.detail != null || tasksState.away.open || helpersState.open != null
-            LaunchedEffect(replying) {
-                if (fixture != null) return@LaunchedEffect
-                if (!replying) {
-                    inbox.refreshNow()
-                    return@LaunchedEffect
-                }
-                // Only while the app is in front: a long reply run with the screen off is asked about when the owner looks, and by the alert watch.
-                lifecycle.repeatOnLifecycle(androidx.lifecycle.Lifecycle.State.STARTED) {
-                    while (true) {
-                        delay(CHAT_NEEDS_POLL_MS)
-                        inbox.refreshNow()
-                    }
-                }
-            }
+            LaunchedEffect(replying) { if (fixture == null && !replying) inbox.refreshNow() }
             // The quiet dot on Vault: HQ is asked now and then whether it filed something while the owner was elsewhere.
             LaunchedEffect(shown is Connection.Connected) {
                 if (fixture != null || shown !is Connection.Connected) return@LaunchedEffect
@@ -749,7 +735,6 @@ class ShellActivity : ComponentActivity() {
                         Place.Inbox -> InboxPlace(inboxState, chatState, tasksState)
                         Place.Tasks -> TasksPlace(tasksState)
                         Place.Helpers -> HelpersScreen(helpersState, helpers.actions)
-                        else -> NotBuilt(place)
                     }
                 }
                 if (locked) LockScreen(onUnlocked = { locked = false })
@@ -932,8 +917,6 @@ class ShellActivity : ComponentActivity() {
         const val EXTRA_SHEET = "sheet"
         /** A model access code from [example.hq.spike.ui.pairing.PairLinkActivity]. Only ever shown for confirmation. */
         const val EXTRA_GIFT = "gift"
-        /** How often the inbox is read while a reply runs, so a request it stops for shows in the chat. */
-        const val CHAT_NEEDS_POLL_MS = 4_000L
         const val VAULT_DOT_POLL_MS = 120_000L
         const val STATE_WEB = "web"
         const val STATE_RESUME_SEARCH = "resume_search"

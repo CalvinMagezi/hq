@@ -4,7 +4,7 @@
 finished workers for teams whose lead asks (`report: "when_settled"`). Making it the default belongs to
 the evaluation (T12), which has to show a team beats one helper first.
 **Date:** 2026-12-19
-**Where:** `crates/hq-tools/src/a2a/team_settle.rs`, `crates/hq-tools/src/a2a/team_rollup.rs`, `crates/hq-db/src/teams.rs`
+**Where:** `crates/hq-tools/src/a2a/team_settle.rs`, `crates/hq-tools/src/team_rollup.rs`, `crates/hq-db/src/teams.rs`
 **Remove when:** the items below are built or dropped on purpose.
 
 - The settle message and the held relays exist only for a team that asked. A delegation without

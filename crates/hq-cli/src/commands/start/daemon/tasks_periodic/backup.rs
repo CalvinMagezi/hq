@@ -418,6 +418,7 @@ mod tests {
             every_hours: 24,
             keep,
             include_config: false,
+            warm_mobile_hours: 0,
         };
         (config, backups)
     }
