@@ -25,8 +25,11 @@ suspend fun HqClient.setTopicsEnabled(enabled: Boolean): TopicsConfig =
     TopicsConfig.from(putJson("/api/topics/config", JSONObject().put("enabled", enabled)))
 
 /** The main chat as a mixed list of messages, cards, markers, tag headers and groups; the page holds [limit] visible items. */
-suspend fun HqClient.topicsView(threadId: String, limit: Int = TOPICS_PAGE, before: String? = null, after: String? = null, around: String? = null): TopicsView =
-    send(authed("/api/threads/${enc(threadId)}/messages?view=topics&${cursorQuery(limit, before, after, around)}").build(), parse = TopicsWire::view)
+suspend fun HqClient.topicsView(threadId: String, limit: Int = TOPICS_PAGE, before: String? = null, after: String? = null, around: String? = null, raw: ((String) -> Unit)? = null): TopicsView =
+    send(authed("/api/threads/${enc(threadId)}/messages?view=topics&${cursorQuery(limit, before, after, around)}").build()) { body ->
+        raw?.invoke(body)
+        TopicsWire.view(body)
+    }
 
 /** One topic's own messages across every stretch, folded and settled ones included, oldest first. [id] is a topic id or any tag it ever had. */
 suspend fun HqClient.topicMessages(id: String, limit: Int = TOPICS_PAGE, before: String? = null, after: String? = null, around: String? = null): TopicsView =

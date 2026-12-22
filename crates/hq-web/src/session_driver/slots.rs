@@ -122,7 +122,11 @@ pub(super) async fn refill_from_queue(
 ) -> Vec<String> {
     let out = refill(ctx, card, initiative, false).await;
     if out.waiting {
-        let opening = next_opening(ctx, card);
+        // A wait for power has no known time: the next looks find it.
+        let opening = match out.power {
+            Some(_) => None,
+            None => next_opening(ctx, card),
+        };
         let first = hq_db::refill_waits::note_by(
             ctx.db,
             &card.id,
@@ -134,7 +138,10 @@ pub(super) async fn refill_from_queue(
         .unwrap_or(false);
         if first {
             let mut lines = out.lines;
-            let line = wait_line(ctx.now, opening.as_ref());
+            let line = match &out.power {
+                Some(why) => power_line(why),
+                None => wait_line(ctx.now, opening.as_ref()),
+            };
             note_charter_wait(ctx, opening.as_ref(), &line);
             lines.push(line);
             return lines;
@@ -173,6 +180,13 @@ fn wait_line(now: i64, opening: Option<&(i64, String)>) -> String {
     }
 }
 
+/// The one line the owner gets when work starts waiting for power.
+fn power_line(why: &str) -> String {
+    format!(
+        "The next task waits for power ({why}). HQ keeps it queued and starts it by itself once the charger is back. Ask for it now and it starts anyway."
+    )
+}
+
 /// A charter in force for this chat keeps the wake time and the line, so its brief can say what
 /// the work waited for.
 fn note_charter_wait(ctx: &Ctx<'_>, opening: Option<&(i64, String)>, line: &str) {
@@ -193,8 +207,11 @@ fn clear_charter_wait(ctx: &Ctx<'_>) {
 
 struct Refilled {
     lines: Vec<String>,
-    /// A start failed only because no lane could take the work now.
+    /// Nothing more starts for now, but a later try can: no lane could take the work, the
+    /// computer is busy, or it waits for power.
     waiting: bool,
+    /// Why the queue waits for power.
+    power: Option<String>,
     /// Tasks started.
     started: usize,
     /// There was nothing ready to start or no slot free: nothing is waiting.
@@ -215,6 +232,7 @@ async fn refill(
     let mut out = Refilled {
         lines: Vec::new(),
         waiting: false,
+        power: None,
         started: 0,
         drained: false,
     };
@@ -232,6 +250,15 @@ async fn refill(
     }
     let ready = ready_tasks(ctx.db, initiative, free + REFILL_LOOKAHEAD);
     out.drained = ready.is_empty();
+    // A low battery would only die sooner with more builds on it: queued work waits for the
+    // charger. Running helpers carry on, and a start the owner asks for is never held.
+    if !ready.is_empty()
+        && let Some(why) = hq_tools::machines::power_hold(ctx.db, &card.host, ctx.now)
+    {
+        out.waiting = true;
+        out.power = Some(why);
+        return out;
+    }
     // A swamped computer would only slow every build further: queued work waits, as it does for
     // a free lane. Reviews and fixes are never held here, and naming an agent outright never is.
     if !ready.is_empty()

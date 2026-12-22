@@ -181,6 +181,12 @@ dialog.hq-sheet.hq-html-fullscreen .a-sheet-body{display:flex;flex-direction:col
   .a-top:has(.hq-top-chat-actions:not(:empty)) .a-find,
   .a-top:has(.hq-top-chat-actions:not(:empty)) .a-top-gear{width:44px;min-width:44px;height:44px}
 }
+/* With the walk-away clock in the bar, a small phone has no room for Search and the gear too: they go in the menu. */
+@container app (max-width:399px){
+  .a-top:has(.hq-top-chat-actions:not(:empty)) .a-find,
+  .a-top:has(.hq-top-chat-actions:not(:empty)) .a-top-gear{display:none}
+  .a-top:has(.hq-top-chat-actions:not(:empty)) .a-top-more{display:inline-flex}
+}
 
 /* Reply-to: the quoted line above a reply and above the composer. */
 .hq-quote {
@@ -372,3 +378,7 @@ dialog.hq-sheet.a-sheet.hq-table-full .a-scroll-x{overflow:auto;max-height:calc(
 .hq-bar-none,.hq-bar-hint{margin:0}
 .hq-bar-send{display:flex;gap:8px;align-items:center}
 .hq-bar-send textarea{flex:1;min-width:0;resize:none;padding:8px 10px;border:1px solid var(--hairline);border-radius:var(--radius-md);background:var(--surface-000);color:var(--ink);font:inherit}
+
+/* Walk-away: the clock is green while it is on. */
+.hq-walk-on{color:var(--brand-green)}
+.hq-walk-strip{flex-wrap:wrap}

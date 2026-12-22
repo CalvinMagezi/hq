@@ -412,8 +412,6 @@ object SettingsWords {
 
     fun githubWarns(g: JSONObject?): Boolean = g?.optString("standing") in setOf("needs_install", "reconnect")
 
-    fun aboutStatus(w: Words, h: JSONObject?): String = h?.text("version")?.let { w.s(R.string.settings_hq_version, it) } ?: if (h == null) notAnswered(w) else w.s(R.string.settings_hq_running)
-
     // ------------------------------------------------------------ Safety and limits (read only, four tabs)
 
     enum class SafetyTab(@androidx.annotation.StringRes val label: Int) { Safety(R.string.settings_tab_safety), Time(R.string.settings_tab_time), Helpers(R.string.place_helpers), Tools(R.string.settings_tab_tools) }
@@ -757,7 +755,6 @@ object SettingsWords {
     }
 
     fun pairWaiting(w: Words, left: String) = w.s(R.string.settings_pair_waiting, left)
-    fun pairExpired(w: Words) = w.s(R.string.settings_pair_expired)
 
     /** The sentence under a failed pairing or setup call: the server's own words when it gave some. */
     fun chatAppFailure(w: Words, status: Int, serverText: String?): String = when {

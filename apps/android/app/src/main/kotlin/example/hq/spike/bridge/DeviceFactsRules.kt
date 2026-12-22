@@ -4,7 +4,7 @@ import android.os.BatteryManager
 
 /**
  * What this phone says about itself to the HQ it runs (`docs/plans/host-state-tools.md`, slice S2): the readings only Android's
- * own APIs can give (battery, charge type, power saver, thermal status, network kind, free memory), as the `MachineFacts` shape the
+ * own APIs can give (battery, charge type, power saver, thermal status, network kind, free memory, HQ's own data use), as the `MachineFacts` shape the
  * hub reads. Pure: no `Context`, so each rule has a JVM test. Every value is a number, a boolean or a word from a closed list, and
  * a reading the system did not give is left out, never written as zero. Nothing here names a place, a network, an app or a person.
  */
@@ -32,6 +32,25 @@ object DeviceFactsRules {
 
     data class Net(val kind: String, val metered: Boolean?)
 
+    /** Bytes this app moved, by the kind of link. */
+    data class Traffic(val mobile: Long, val wifi: Long)
+
+    /** HQ's own traffic: today, the last seven days (today included) and this calendar month. */
+    data class DataUse(val atSecs: Long, val today: Traffic, val week: Traffic, val month: Traffic)
+
+    /** One slice of Android's history of this app's traffic. */
+    data class Bucket(val startMs: Long, val endMs: Long, val bytes: Long)
+
+    /** How long a reading of the history is reused: reading it on every battery change would cost more than it tells. */
+    const val DATA_EVERY_MS = 10 * 60_000L
+
+    /** Puts each slice in the periods its middle falls in, since Android's slices do not start at midnight. */
+    fun dataUse(atSecs: Long, mobile: List<Bucket>, wifi: List<Bucket>, dayStartMs: Long, weekStartMs: Long, monthStartMs: Long): DataUse {
+        fun since(buckets: List<Bucket>, from: Long) = buckets.filter { it.startMs + (it.endMs - it.startMs) / 2 >= from }.sumOf { it.bytes }
+        fun used(from: Long) = Traffic(since(mobile, from), since(wifi, from))
+        return DataUse(atSecs, used(dayStartMs), used(weekStartMs), used(monthStartMs))
+    }
+
     /** One reading of the phone; a part that could not be read is null and does not appear in the report. */
     data class Reading(
         val atSecs: Long,
@@ -39,6 +58,7 @@ object DeviceFactsRules {
         val throttled: Boolean?,
         val net: Net?,
         val memoryFreePercent: Double?,
+        val data: DataUse? = null,
     )
 
     /** `BatteryManager.EXTRA_HEALTH`, in the words the hub knows; anything else is left out. */
@@ -118,6 +138,11 @@ object DeviceFactsRules {
             val m = n.metered?.let { ",\"metered\":$it" } ?: ""
             parts += "\"network\":{\"kind\":\"${n.kind}\"$m}"
             at += "\"network\":${r.atSecs}"
+        }
+        r.data?.let { d ->
+            fun used(t: Traffic) = "{\"mobile_bytes\":${t.mobile},\"wifi_bytes\":${t.wifi}}"
+            parts += "\"data_use\":{\"today\":${used(d.today)},\"last_7_days\":${used(d.week)},\"this_month\":${used(d.month)}}"
+            at += "\"data_use\":${d.atSecs}"
         }
         val body = (listOf("\"schema\":1", "\"platform\":\"android\"", "\"taken_at\":${r.atSecs}") + parts +
             listOf("\"parts_at\":{${at.joinToString(",")}}")).joinToString(",")

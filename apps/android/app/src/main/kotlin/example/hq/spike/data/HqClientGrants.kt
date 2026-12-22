@@ -5,7 +5,6 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 const val SANDBOX_GRANTS_SOURCE = "sandbox-grants"
-const val NO_SANDBOX_PROFILE = "none"
 const val TASK_SCOPE_PREFIX = "task:"
 const val REPO_SCOPE_PREFIX = "repo:"
 
