@@ -3,7 +3,7 @@
 use crate::WsState;
 use crate::chat_uploads::{self, ChatAttachment, ResolvedAttachment};
 use axum::extract::{
-    State,
+    Query, State,
     ws::{Message, WebSocket, WebSocketUpgrade},
 };
 use axum::response::IntoResponse;
@@ -20,6 +20,7 @@ mod event_json;
 mod helpers;
 #[cfg(test)]
 mod main_chat_tests;
+mod only;
 mod record;
 mod request;
 #[cfg(test)]
@@ -138,12 +139,14 @@ enum ClientMsg {
 
 pub async fn ws_handler(
     ws: WebSocketUpgrade,
+    Query(query): Query<only::SocketQuery>,
     State(state): State<Arc<WsState>>,
 ) -> impl IntoResponse {
-    ws.on_upgrade(move |socket| handle_ws(socket, state))
+    let waiting_only = query.waiting_only();
+    ws.on_upgrade(move |socket| handle_ws(socket, state, waiting_only))
 }
 
-async fn handle_ws(socket: WebSocket, state: Arc<WsState>) {
+async fn handle_ws(socket: WebSocket, state: Arc<WsState>, waiting_only: bool) {
     // While a client is connected, another process's writes (the `hq` command line) are looked for
     // every couple of seconds, so its screen follows them. With none connected it is every 30 s.
     let _live = state.db.hold_fast_checks();
@@ -155,8 +158,10 @@ async fn handle_ws(socket: WebSocket, state: Arc<WsState>) {
     // Frames for this socket alone, such as the refusal of a message sent into a locked chat.
     let (own_tx, mut own_rx) = tokio::sync::mpsc::unbounded_channel::<String>();
     // Push any active hq-edge progress snapshots immediately so clients never need to poll.
-    for frame in crate::edge_api::active_progress_frames(&state) {
-        let _ = own_tx.send(frame);
+    if !waiting_only {
+        for frame in crate::edge_api::active_progress_frames(&state) {
+            let _ = own_tx.send(frame);
+        }
     }
 
     let send_state = state.clone();
@@ -165,6 +170,7 @@ async fn handle_ws(socket: WebSocket, state: Arc<WsState>) {
         loop {
             let frame = tokio::select! {
                 f = next_frame(&mut rx) => match f {
+                    Some(f) if waiting_only && !only::is_waiting(&f) => continue,
                     Some(f) if send_lock.may_send(&send_state, &f) => f,
                     Some(_) => continue,
                     None => break,

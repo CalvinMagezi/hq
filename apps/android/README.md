@@ -163,8 +163,11 @@ only records what is already unread.
 If your HQ runs on a server, the app can ask it too: Settings, Notifications, **Your HQ on a server**
 takes its address (https only) and a one-time code from Settings, Devices on that HQ, and signs the
 phone in like any other device (`ServerHq`; the device token is sealed with the app's Keystore key).
-That HQ is then asked once a minute with the ETag of its last answer, so a list that has not changed
-costs a bodiless 304 on mobile data. Its questions get the same buttons, and an answer goes back to
+The app keeps a socket to that HQ that carries only "what waits has changed" (`ServerLink`,
+`/ws?only=waiting`), and on that word reads the list, so a new request shows within seconds. While the
+socket is up the list is otherwise read every five minutes; without it (or with an older HQ) once a
+minute. Each read sends the ETag of the last answer, so a list that has not changed costs a bodiless
+304 on mobile data. Its questions get the same buttons, and an answer goes back to
 the HQ that asked; tapping one opens that HQ's web app.
 
 When HQ could read the dialog a coding agent waits at, the notification says what it asks and the

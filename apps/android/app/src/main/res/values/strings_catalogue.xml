@@ -677,7 +677,7 @@
     <string name="settings_where_do_i_find">Where do I find my key\?</string>
     <string name="settings_your_key">Your key</string>
     <string name="settings_if_your_hq_runs">If your HQ runs on a server, sign this phone in to it. Its questions then arrive here with the same buttons. Get a one-time code from Settings, Devices on that HQ.</string>
-    <string name="settings_questions_from_coding_agents">Questions from helpers on your server HQ come here. The phone checks once a minute. Disconnect stops that on this phone. To sign this phone out completely, use Other devices on that HQ.</string>
+    <string name="settings_questions_from_coding_agents">Questions from helpers on your server HQ come here, within a few seconds. Disconnect stops that on this phone. To sign this phone out completely, use Other devices on that HQ.</string>
     <string name="settings_signed_in">Connected</string>
     <string name="settings_samsung_may_put_agenthq">Samsung may put AgentHQ to sleep. Open Background usage limits, then Sleeping apps, and check that it is not on the list.</string>
     <string name="settings_sleeping_apps">Sleeping apps</string>

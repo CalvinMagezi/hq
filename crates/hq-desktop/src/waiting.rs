@@ -192,7 +192,8 @@ pub async fn listen(
         .and_then(Value::as_str)
         .filter(|t| plain_id(t))
         .ok_or_else(|| anyhow!("HQ gave no ticket"))?;
-    let request = format!("ws://{upstream}/ws?ticket={ticket}").into_client_request()?;
+    let request =
+        format!("ws://{upstream}/ws?only=waiting&ticket={ticket}").into_client_request()?;
     let (mut socket, _) =
         tokio::time::timeout(CALL_TIMEOUT, tokio_tungstenite::connect_async(request))
             .await
