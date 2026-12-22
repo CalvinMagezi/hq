@@ -12,7 +12,8 @@ import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.time.format.DateTimeParseException
 
-enum class CardKind { HelperAsks, TaskReview, Approval, SandboxGrant, HelperStuck, Update, SignIn, Reminder, Ask }
+/** [DeskCap] and [PausedHelper] are a helper HQ stopped on a limit: answered with their own two words, never Allow or Not now. */
+enum class CardKind { HelperAsks, TaskReview, Approval, SandboxGrant, HelperStuck, Update, SignIn, Reminder, Ask, DeskCap, PausedHelper }
 
 enum class CardIcon { Sparkle, Info, Pause, Check, Task, Warning }
 
@@ -212,6 +213,9 @@ object InboxWords {
                 item.id, CardKind.Reminder, Plain.strip(item.title.trim()), Plain.strip(item.description.trim()), "Reminder", item.createdAt, CardIcon.Info,
                 null, false, "", item.link, "Reminder", item.state,
             )
+            // A desk at its spend cap, or a helper HQ paused: a plain "no" to these would stop the helper, so each has its own buttons.
+            RAISE_CAP in item.actions -> stopped(item, CardKind.DeskCap, "Raise the cap")
+            RESUME_HELPER in item.actions -> stopped(item, CardKind.PausedHelper, "Resume")
             helper != null -> helperCard(item, helper.groupValues[1], helper.groupValues[2], session?.groupValues?.get(1), session?.groupValues?.get(2))
             item.kind == "action_needed" && item.sourceTask == TASK_REVIEW_SOURCE -> {
                 // Saying yes here only clears the notice, so it is not offered as "Allow": the owner is asked to look at the task.
@@ -245,6 +249,24 @@ object InboxWords {
             }
             else -> InboxCard(item.id, CardKind.Update, Plain.strip(item.title.trim()), Plain.strip(item.description.trim()), whereOf(item, null), item.createdAt, updateIcon(item), null, false, "", item.link, askedBy(item, null), item.state)
         }
+    }
+
+    private const val RAISE_CAP = "raise_cap"
+    private const val STOP_DESK = "stop_desk"
+    private const val RESUME_HELPER = "resume_helper"
+    private const val STOP_HELPER = "stop_helper"
+
+    private fun stopped(item: InboxItem, kind: CardKind, yes: String): InboxCard {
+        val full = Plain.strip(item.description.trim())
+        val body = if (full.length > APPROVAL_BODY) full.take(APPROVAL_BODY).trimEnd() + "…" else full
+        return InboxCard(item.id, kind, Plain.strip(item.title.trim()), body, "A helper", item.createdAt, CardIcon.Pause, null, false, yes, item.link, "A helper", item.state, fullBody = full)
+    }
+
+    /** What HQ is sent for a yes or no on [kind]'s own buttons. */
+    fun actionFor(kind: CardKind, allow: Boolean): String = when (kind) {
+        CardKind.DeskCap -> if (allow) RAISE_CAP else STOP_DESK
+        CardKind.PausedHelper -> if (allow) RESUME_HELPER else STOP_HELPER
+        else -> if (allow) "approve" else "reject"
     }
 
     private fun helperCard(item: InboxItem, label: String, what: String, sessionId: String?, host: String?): InboxCard {

@@ -118,3 +118,22 @@ suspend fun HqClient.approveLowRisk(ids: List<String>): BatchResult =
         val o = JSONObject(text)
         BatchResult(o.optJSONArray("approved")?.length() ?: 0, o.optJSONArray("skipped")?.length() ?: 0)
     }
+
+/** A finished piece of work waiting for one tap. [itemId] is the inbox item that carries its answer. */
+data class StagedHandoff(val itemId: String?, val kind: String, val tainted: Boolean, val replaces: Boolean)
+
+suspend fun HqClient.handoffs(): List<StagedHandoff> = send(authed("/api/handoffs").get().build()) { text ->
+    val rows = JSONObject(text).optJSONArray("handoffs") ?: JSONArray()
+    (0 until rows.length()).map { rows.getJSONObject(it) }.map { o ->
+        StagedHandoff(o.optString("item_id").takeIf { !o.isNull("item_id") && it.isNotBlank() }, o.optString("kind"), o.optBoolean("tainted", true), o.optBoolean("replace", true))
+    }
+}
+
+data class FiledHandoffs(val filed: Int, val failed: Int)
+
+/** Files every waiting note that is safe to file together. HQ decides which; the rest stays for a look. */
+suspend fun HqClient.fileSafeHandoffs(): FiledHandoffs =
+    send(authed("/api/handoffs/file-safe").post(json(JSONObject())).build()) { text ->
+        val o = JSONObject(text)
+        FiledHandoffs(o.optInt("filed"), o.optInt("failed"))
+    }
