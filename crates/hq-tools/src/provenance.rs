@@ -387,11 +387,17 @@ impl Recorder {
     /// A note was written by the tool call whose arguments are `args`.
     pub fn after_write(&self, rel: &str, args: &Value) {
         let writer = resolve(args, &self.db);
-        self.record(rel, &writer);
+        self.record_traced(rel, &writer, text_arg(args, hq_db::actors::TRACE_ARG));
     }
 
     /// A note was written by `writer`, which the caller already knows (the web app, a command).
     pub fn record(&self, rel: &str, writer: &Writer) {
+        self.record_traced(rel, writer, None);
+    }
+
+    /// As [`Recorder::record`], with the trace id of the call that wrote it, so a trace names the
+    /// versions it made.
+    fn record_traced(&self, rel: &str, writer: &Writer, trace_id: Option<&str>) {
         // Hash the file as it is now: that is the version this record describes.
         let raw = match std::fs::read_to_string(self.vault_path.join(rel)) {
             Ok(raw) => raw,
@@ -404,6 +410,12 @@ impl Recorder {
         let result = self.db.with_conn(|conn| {
             hq_db::provenance::record(conn, rel, &hash, &writer.attribution())?;
             hq_db::provenance::clear_deleted(conn, rel)?;
+            // The text of this version, for a diff. Never decides trust and never fails the write.
+            if let Err(e) =
+                hq_db::note_versions::record(conn, rel, &raw, &writer.attribution(), trace_id)
+            {
+                debug!(path = rel, error = %e, "provenance: could not keep the version's text");
+            }
             if writer.source_kind == SourceKind::Agent {
                 hq_db::note_keep::tie_or_drop(conn, rel, &hash)?;
             } else {
@@ -553,6 +565,11 @@ impl Recorder {
         };
         let hash = hq_db::search::content_hash(&raw);
         let kept = self.db.with_conn(|conn| {
+            // The text about to be replaced is the "before" of whatever this write does, even
+            // when nobody recorded who wrote it.
+            if let Err(e) = hq_db::note_versions::seed(conn, rel, &raw) {
+                debug!(path = rel, error = %e, "provenance: could not seed the earlier version");
+            }
             // Text the owner kept counts as theirs again.
             let ours = hq_db::provenance::current(conn, rel, &hash)?.is_some_and(|p| {
                 p.source_kind == SourceKind::Agent

@@ -229,6 +229,7 @@ pub(super) const TABLE: &[(&str, &[Trait])] = &[
     // vault
     ("context_packet", &[UntrustedSource, ReadOnly]),
     ("identity_note", &[]),
+    ("note_history", &[UntrustedSource, ReadOnly]),
     ("note_provenance", &[ReadOnly, KeyAgent]),
     ("note_review", &[ConnectorConfirm]),
     ("vault_append_note", &[KeyNotes, KeyAgent, VaultWrite, EagerPhone]),

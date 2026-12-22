@@ -12,6 +12,7 @@ pub(crate) use crate::write_policy::{
 mod context;
 mod graph;
 mod health;
+mod history;
 mod import;
 mod person;
 mod read;
@@ -21,6 +22,7 @@ mod write;
 pub use context::*;
 pub use graph::*;
 pub use health::VaultHealthTool;
+pub use history::NoteHistoryTool;
 pub use import::{
     Caller, Conflict, ImportSettings, Importer, InventoryFilter, Source, VaultImportTool,
     VaultInventoryTool,
@@ -138,6 +140,7 @@ pub fn create_vault_tools(
     if let Some(db) = db {
         tools.push(Box::new(NoteReviewTool::new(vault.clone(), db.clone())));
         tools.push(Box::new(NoteProvenanceTool::new(vault.clone(), db.clone())));
+        tools.push(Box::new(NoteHistoryTool::new(vault.clone(), db.clone())));
         tools.push(Box::new(
             VaultSearchTool::new(db.clone())
                 .with_query_embedder(graph::configured_query_embedder()),
