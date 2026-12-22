@@ -1,0 +1,1 @@
+**A Working agent choice for connected apps.** The consent page for a connector grant now offers the agent profile that agent keys have: notes and tasks, plus a task's history, where a note came from and linking notes to its task, with no chat history. Its writes into your People, Finances and Family folders are refused. Existing connections keep their scope.
