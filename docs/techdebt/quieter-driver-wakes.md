@@ -7,3 +7,5 @@
 - Each helper's event still starts its own chat turn. Sharing one needs: no helper's output able to
   steer another, per-helper replies and work stamps, and wakes that survive a busy chat.
 - The check-in fingerprint lives in memory, so the first check-in after a restart runs a turn.
+- The fingerprint reads only the first tool lines of a screen, and does not see task comments or
+  checkpoints. The five-skip cap bounds how long such a change goes unread.
