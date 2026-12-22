@@ -166,6 +166,9 @@
     </service>
     <receiver android:name=".AnswerReceiver" android:exported="false"/>
     <receiver android:name=".control.ControlStopReceiver" android:exported="false"/>
+    <receiver android:name=".control.HomeStopReceiver" android:exported="true" android:permission="${applicationId}.permission.APPROVE_REQUEST">
+      <intent-filter><action android:name="online.agenthq.app.action.CONTROL_STOP"/></intent-filter>
+    </receiver>
     <receiver android:name=".edge.EdgeActionReceiver" android:exported="false"/>
     <receiver android:name=".ReminderWakeReceiver" android:exported="false"/>
     <!-- The phone's assistant slot. Only the system can bind the first two (BIND_VOICE_INTERACTION). -->
