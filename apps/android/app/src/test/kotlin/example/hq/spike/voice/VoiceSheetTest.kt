@@ -106,6 +106,12 @@ class VoiceSheetTest {
         assertEquals(1, dropped)
     }
 
+    @Test fun aMoneyScreenSaysWhyItsTextIsNotShared() {
+        rule.setContent { HqTheme { VoiceSheet(VoiceState(VoicePhase.Idle, moneyTextLeftOut = true), DlState.Ready, item, {}, { null }, {}, {}) } }
+        rule.onNodeWithText("This screen looks like a money message, so its text is not shared.").assertIsDisplayed()
+        rule.onAllNodesWithText("Share the text from Chrome").assertCountEquals(0)
+    }
+
     @Test fun noOfferIsShownWhileHqIsAnswering() {
         rule.setContent { HqTheme { VoiceSheet(VoiceState(VoicePhase.Answering, textOffer = TextOffer("Chrome", 900)), DlState.Ready, item, {}, { null }, {}, {}) } }
         rule.onAllNodesWithText("Share the text from Chrome").assertCountEquals(0)

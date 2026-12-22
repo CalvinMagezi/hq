@@ -1190,6 +1190,11 @@
     <string name="capture_save_in">Save in</string>
     <string name="capture_save_and_open">Save and open</string>
     <string name="capture_more_options">More options</string>
+    <string name="capture_money_title">This looks like a money message</string>
+    <string name="capture_money_body">HQ keeps mobile-money messages out of notes and chat. Save it anyway\?</string>
+    <string name="capture_money_cancel">Cancel</string>
+    <string name="capture_money_save">Save anyway</string>
+    <string name="capture_money_busy">Saving…</string>
     <string name="confirm_not_now">Not now</string>
     <string name="confirm_busy_stopping">Stopping…</string>
     <string name="confirm_busy_removing">Removing…</string>
@@ -3011,6 +3016,7 @@
     <string name="voice_text_shared_app">The text from %1$s goes with this question</string>
     <string name="voice_text_drop">Leave the screen text out</string>
     <string name="voice_text_left_out">Your screen did not go with this question. Hold Home and ask again to send it.</string>
+    <string name="voice_text_money_left_out">This screen looks like a money message, so its text is not shared.</string>
     <string name="voice_picture">A picture of your screen goes with this question</string>
     <string name="voice_picture_app">A picture of %1$s goes with this question</string>
     <string name="voice_picture_drop">Leave the picture out</string>
