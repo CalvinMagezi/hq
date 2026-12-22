@@ -49,7 +49,7 @@ export class EndDeskDialog {
     const actions = doc.createElement('div')
     actions.className = 'end-actions'
     this.keepBtn = this.makeButton('Keep it working', 'end-keep', () => this.finish(false))
-    this.endBtn = this.makeButton('End the desk', 'end-confirm', () => this.finish(true))
+    this.endBtn = this.makeButton('End the helper', 'end-confirm', () => this.finish(true))
     actions.append(this.keepBtn, this.endBtn)
 
     card.append(this.titleEl, this.bodyEl, this.changesEl, actions)

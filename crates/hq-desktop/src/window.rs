@@ -219,7 +219,8 @@ pub fn title_page(title: &str) -> Option<&'static str> {
         "Inbox" => Some("/inbox"),
         "Vault" => Some("/notes"),
         "Tasks" => Some("/tasks"),
-        "Coding tools" => Some("/helpers"),
+        // "Coding tools" is what an HQ older than this app still calls them.
+        "Helpers" | "Coding tools" => Some("/helpers"),
         "Settings" => Some("/settings"),
         _ => None,
     }
@@ -380,6 +381,7 @@ mod tests {
             ("(99+) Inbox · HQ", "/inbox"),
             ("Vault · HQ", "/notes"),
             ("Tasks · HQ", "/tasks"),
+            ("Helpers · HQ", "/helpers"),
             ("Coding tools · HQ", "/helpers"),
             ("Settings · HQ", "/settings"),
         ] {
@@ -410,7 +412,7 @@ mod tests {
             ("place_inbox", "Inbox"),
             ("place_notes", "Vault"),
             ("place_tasks", "Tasks"),
-            ("place_helpers", "Coding tools"),
+            ("place_helpers", "Helpers"),
             ("place_settings", "Settings"),
         ] {
             assert!(

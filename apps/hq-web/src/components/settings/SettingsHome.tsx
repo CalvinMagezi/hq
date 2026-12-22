@@ -1,7 +1,7 @@
 import { Link } from '@tanstack/react-router'
 import { Archive, Bell, Brain, CheckSquare, ChevronRight, Terminal, Clock, Code, Folder, Gauge, KeyRound, Lock, LogOut, MessageSquare, Monitor, ShieldCheck, Smartphone, BarChart3, type LucideIcon } from 'lucide-react'
 import { settingsGroups, type WhereHqRuns } from '~/lib/settingsGroups'
-import { t } from '~/strings'
+import { t, type StringKey } from '~/strings'
 
 const ROW_ICONS: Record<string, LucideIcon> = {
   notifications: Bell,
@@ -22,6 +22,9 @@ const ROW_ICONS: Record<string, LucideIcon> = {
   work_tasks: CheckSquare,
   work_helpers: Terminal,
 }
+
+/** What a row is for, under its name, where the name alone does not say. */
+const ROW_HINTS: Record<string, StringKey> = { work_tasks: 'trail_work_tasks', work_helpers: 'trail_work_helpers' }
 
 interface Props extends WhereHqRuns {
   /** The words at the right of a row, by row id. */
@@ -52,6 +55,7 @@ export function SettingsHome({ lite, hub, phone, trailing, needsLook = [], onSig
           <div className="a-set">
             {group.rows.map((row) => {
               const Icon = ROW_ICONS[row.id]
+              const under = trailing[row.id] ?? (ROW_HINTS[row.id] && t(ROW_HINTS[row.id]))
               const inner = (
                 <>
                   {Icon && (
@@ -61,7 +65,7 @@ export function SettingsHome({ lite, hub, phone, trailing, needsLook = [], onSig
                   )}
                   <div className="a-li-main">
                     <b>{t(row.label)}</b>
-                    {trailing[row.id] && <span className={needsLook.includes(row.id) ? 'a-warn-t' : undefined}>{trailing[row.id]}</span>}
+                    {under && <span className={needsLook.includes(row.id) ? 'a-warn-t' : undefined}>{under}</span>}
                   </div>
                   <ChevronRight className="a-ic a-muted" aria-hidden="true" />
                 </>

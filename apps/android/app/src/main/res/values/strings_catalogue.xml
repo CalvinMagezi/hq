@@ -161,7 +161,7 @@
     <string name="new_signin_body">%1$s signed in with a one-time code at %2$s.</string>
     <string name="new_signin_advice">If it was not you, sign it out now. Then make a new code only on your own device.</string>
     <string name="desk_cap_raise">Raise the cap</string>
-    <string name="desk_cap_stop">Stop the desk</string>
+    <string name="desk_cap_stop">Stop the helper</string>
     <string name="pairing_open_desktop">Open the desktop app</string>
     <string name="new_signin_unknown">A new device</string>
     <string name="new_signin_today">%1$s today</string>
@@ -1533,8 +1533,8 @@
     <string name="time_short_week">%1$sw</string>
     <string name="time_unknown">Not known</string>
     <string name="approved_when">approved %1$s for %2$s</string>
-    <string name="place_helpers">Coding tools</string>
-    <string name="helpers_back">Back to Coding tools</string>
+    <string name="place_helpers">Helpers</string>
+    <string name="helpers_back">Back to Helpers</string>
     <string name="helpers_details_aria">Helper details</string>
     <string name="helpers_waiting_for_you">Needs your OK</string>
     <string name="helpers_answer_in_terminal">Nothing is answered for you. Use the terminal to choose.</string>
@@ -1563,7 +1563,7 @@
     <string name="inbox_tab_done">Done</string>
     <string name="inbox_doors_label">Where HQ and its helpers work</string>
     <string name="inbox_door_tasks">Tasks</string>
-    <string name="inbox_door_helpers">Coding tools</string>
+    <string name="inbox_door_helpers">Helpers</string>
     <string name="inbox_updates_unread">Unread updates</string>
     <string name="inbox_helpers_fold">From helpers · %1$s</string>
     <string name="inbox_helpers_fold_line">The chat or helper that started each one answers it. Nothing for you to do.</string>
@@ -1864,7 +1864,7 @@
     <string name="hub_window_phone">HQ · HQ on your phone</string>
     <string name="hub_tab_computer">This computer</string>
     <string name="hub_tab_devices">Devices</string>
-    <string name="hub_tab_helpers">Helpers</string>
+    <string name="hub_tab_helpers">Coding programs</string>
     <string name="hub_off_title">HQ is off</string>
     <string name="hub_off_sub">HQ on this computer</string>
     <string name="hub_off_state">Off</string>
@@ -3429,7 +3429,7 @@
     <string name="teams_stop_failed">Couldn\'t stop the team: %1$s</string>
     <string name="teams_failed">Couldn\'t read the teams: %1$s</string>
     <string name="helpers_filters_aria">Filter the helpers</string>
-    <string name="helpers_list_aria">Coding tools</string>
+    <string name="helpers_list_aria">Helpers</string>
     <string name="helpers_group_lost">Lost contact</string>
     <string name="helpers_group_offline">Computer offline</string>
     <string name="helpers_group_past">Finished and stopped</string>
@@ -4718,8 +4718,8 @@
         <item quantity="other">Ran %1$s calls without asking</item>
     </plurals>
     <string name="chat_folders_revoke">Stop allowing</string>
-    <string name="helper_setup_title">Set up your coding tools</string>
-    <string name="helper_setup_intro">Coding tools do coding work for you. HQ installs the ones you pick with each vendor\'s own installer. Sign-in pages open on that computer, and you only sign in.</string>
+    <string name="helper_setup_title">Set up your coding programs</string>
+    <string name="helper_setup_intro">Coding programs do coding work for you. HQ installs the ones you pick with each vendor\'s own installer. Sign-in pages open on that computer, and you only sign in.</string>
     <string name="helper_setup_computer">On %1$s</string>
     <string name="helper_setup_state_ready">Ready</string>
     <string name="helper_setup_state_signed_out">Installed, not signed in</string>
@@ -4733,7 +4733,7 @@
     <string name="helper_setup_running">Working on it. Pages to sign in open on that computer.</string>
     <string name="helper_setup_link">Open sign-in page</string>
     <string name="helper_setup_failed">That did not finish</string>
-    <string name="helper_setup_none_connected">No computer is connected yet. Start HQ\'s host on this one, or pair another. Its coding tools then show up here.</string>
+    <string name="helper_setup_none_connected">No computer is connected yet. Start HQ\'s host on this one, or pair another. Its coding programs then show up here.</string>
     <string name="helper_setup_checked">Checked %1$s</string>
     <string name="sites_trusted_title">Sites HQ reads without asking</string>
     <string name="sites_trusted_body">You allowed these in three or more chats. Removing one makes HQ ask again.</string>
@@ -6048,7 +6048,7 @@
     <string name="wn_row_body">What each recent update changed.</string>
     <string name="wn_row_act">See what\'s new</string>
     <string name="wn_row_none">This build has no list of changes.</string>
-    <string name="chat_desks_header">At their desks</string>
+    <string name="chat_desks_header">Helpers at work</string>
     <string name="chat_desks_more_waiting">%1$s more waiting</string>
     <string name="chat_desks_more_working">%1$s more working</string>
     <string name="chat_desks_more">%1$s more</string>

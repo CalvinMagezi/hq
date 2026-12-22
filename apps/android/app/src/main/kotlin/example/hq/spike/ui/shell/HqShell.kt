@@ -1,5 +1,6 @@
 package example.hq.spike.ui.shell
 
+import androidx.annotation.StringRes
 import androidx.activity.compose.BackHandler
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.contentDescription
@@ -85,12 +86,12 @@ import example.hq.spike.ui.theme.sideSafe
  * and its agents work: they keep their pages and open from an Inbox item, a chat card, search, a link or Settings, never
  * from the bar.
  */
-enum class Place(val label: String, val icon: ImageVector?, val onBar: Boolean = true) {
-    Notes("Vault", HqIcons.Notes),
-    Tasks("Tasks", HqIcons.Tasks, onBar = false),
-    Chat("Chat", null),
-    Helpers("Helpers", HqIcons.Helpers, onBar = false),
-    Inbox("Inbox", HqIcons.Inbox, onBar = false),
+enum class Place(@StringRes val label: Int, val icon: ImageVector?, val onBar: Boolean = true) {
+    Notes(R.string.place_notes, HqIcons.Notes),
+    Tasks(R.string.place_tasks, HqIcons.Tasks, onBar = false),
+    Chat(R.string.place_chat, null),
+    Helpers(R.string.place_helpers, HqIcons.Helpers, onBar = false),
+    Inbox(R.string.place_inbox, HqIcons.Inbox, onBar = false),
     ;
 
     companion object {
@@ -170,7 +171,7 @@ fun HqShell(
         Box(Modifier.fillMaxSize().background(Mts.Surface000).sideSafe()) {
             Column(Modifier.fillMaxSize().statusBarsPadding()) {
                 TopBar(
-                    title = if (head == Place.Chat) stringResource(R.string.chat_head_title) else head.label,
+                    title = if (head == Place.Chat) stringResource(R.string.chat_head_title) else stringResource(head.label),
                     status = shownUsage?.text ?: subline(head)?.let { "$it \u00b7 $statusText" } ?: statusText,
                     statusColor = shownUsage?.let { ChatHead.text(it.tone) } ?: statusColor,
                     onSearch = onSearch, onSettings = onSettings, showSearch = head in SEARCH_PLACES, updateDot = updateDot,
@@ -309,14 +310,14 @@ fun BottomBar(current: Place, chatCount: Int, notesDot: Boolean = false, onSelec
                 Box(
                     Modifier.weight(1f).fillMaxHeight()
                         .selectable(selected, role = Role.Tab, onClick = { onSelect(place) })
-                        .semantics { if (count > 0) contentDescription = ChatHead.tabWords(w, place.label, count) },
+                        .semantics { if (count > 0) contentDescription = ChatHead.tabWords(w, w.s(place.label), count) },
                     contentAlignment = Alignment.Center,
                 ) {
                     // The green bar over the selected place, 32 dp in from each side, hanging from the line.
                     if (selected) Box(Modifier.align(Alignment.TopCenter).fillMaxWidth().padding(horizontal = 32.dp).height(3.dp).background(Mts.BrandGreen, RoundedCornerShape(bottomStart = 3.dp, bottomEnd = 3.dp)))
                     Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
                         if (place == Place.Chat) ChatMark(selected, count) else PlaceIcon(place, selected, place == Place.Notes && notesDot)
-                        Text(place.label, style = HqType.BodyBold.copy(fontSize = 15.sp, lineHeight = 20.sp), color = if (selected) Mts.Ink else Mts.InkMuted, maxLines = 1)
+                        Text(stringResource(place.label), style = HqType.BodyBold.copy(fontSize = 15.sp, lineHeight = 20.sp), color = if (selected) Mts.Ink else Mts.InkMuted, maxLines = 1)
                     }
                 }
             }
