@@ -4854,6 +4854,7 @@ dependencies = [
  "chrono-tz",
  "hq-core",
  "hq-lease",
+ "hq-vault",
  "r2d2",
  "rusqlite",
  "serde",

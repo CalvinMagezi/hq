@@ -153,9 +153,19 @@ pub fn move_path(conn: &Connection, from: &str, to: &str) -> Result<()> {
     if from == to {
         return Ok(());
     }
-    conn.execute("DELETE FROM note_born WHERE path = ?1", [to])?;
+    // Only replace what `to` holds when `from` has something to bring: a move already recorded
+    // (HQ's own tool and the watcher both saw it) must not be wiped by the second call.
+    conn.execute(
+        "DELETE FROM note_born WHERE path = ?2
+            AND EXISTS (SELECT 1 FROM note_born WHERE path = ?1)",
+        [from, to],
+    )?;
     conn.execute("UPDATE note_born SET path = ?2 WHERE path = ?1", [from, to])?;
-    conn.execute("DELETE FROM note_prev WHERE path = ?1", [to])?;
+    conn.execute(
+        "DELETE FROM note_prev WHERE path = ?2
+            AND EXISTS (SELECT 1 FROM note_prev WHERE path = ?1)",
+        [from, to],
+    )?;
     conn.execute("UPDATE note_prev SET path = ?2 WHERE path = ?1", [from, to])?;
     Ok(())
 }

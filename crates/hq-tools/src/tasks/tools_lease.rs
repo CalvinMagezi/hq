@@ -56,7 +56,7 @@ pub(super) fn proved_actor(args: &Value) -> Option<String> {
 /// Whether the call comes from an outside agent: an agent key, a claude.ai grant, a connector
 /// or the tasks-scoped key. The owner's own ways in (the chat, the web, the CLI, a paired
 /// device, the full key) and HQ's own helpers are never one, and are never held back by a lease.
-pub(super) fn is_outside_agent(args: &Value) -> bool {
+pub(crate) fn is_outside_agent(args: &Value) -> bool {
     if crate::harness_session::caller_session(args).is_some() {
         return false;
     }
