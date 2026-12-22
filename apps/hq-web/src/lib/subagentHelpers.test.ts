@@ -3,8 +3,8 @@ import { countRunningHelpers, extractHelperRuns, helperStatusLabel, resolveChatH
 import type { HelperRun } from './helperRunsApi'
 import { searchHelperRuns } from './helperRunsApi'
 import { useHelperRunsStore } from '~/store/helperRunsStore'
-import { liveSentence, liveText } from './liveLine'
-import { stepLine, stepText } from './stepWords'
+import { liveSentence } from './liveLine'
+import { liveText } from './stepText'
 
 describe('subagent helpers', () => {
   test('extracts multiple helpers from spawn_subagents with roles, plain goals and status', () => {
@@ -44,47 +44,11 @@ describe('subagent helpers', () => {
     ])
   })
 
-  test('live working indicator names how many helpers are running and what each does', () => {
-    const one = liveText(
-      liveSentence([
-        {
-          toolName: 'spawn_subagents',
-          status: 'running',
-          inputArgs: { task: { role: 'explorer', prompt: 'Find the invoice' } },
-        },
-      ]),
-    )
-    expect(one).toBe('Asking explorer: Find the invoice…')
-
-    const two = liveText(
-      liveSentence([
-        {
-          toolName: 'spawn_subagents',
-          status: 'running',
-          inputArgs: {
-            tasks: [
-              { role: 'explorer', prompt: 'Find the invoice' },
-              { role: 'coder', prompt: 'Draft the spreadsheet' },
-            ],
-          },
-        },
-      ]),
-    )
-    expect(two).toBe('Asking 2 helpers: explorer (Find the invoice), coder (Draft the spreadsheet)…')
-
-    const fallback = liveText(liveSentence([{ toolName: 'spawn_subagents', status: 'running' }]))
-    expect(fallback).toBe('Asking a helper to work on it…')
-
-    expect(
-      stepText(
-        stepLine('spawn_subagents', {
-          tasks: [
-            { role: 'explorer', prompt: 'Find the invoice' },
-            { role: 'coder', prompt: 'Draft the spreadsheet' },
-          ],
-        }),
-      ),
-    ).toBe('Asked 2 helpers: explorer (Find the invoice), coder (Draft the spreadsheet)')
+  test("the live line draws HQ's words for the step that is running", () => {
+    const running = liveSentence([
+      { toolName: 'spawn_subagents', status: 'running', words: { key: 'helper_one_goal', params: { name: 'explorer', goal: 'Find the invoice' } } },
+    ])
+    expect(running && liveText(running)).toBe('Asking explorer: Find the invoice…')
   })
 
   test('resolveChatHelpers uses real helper runs when present and falls back to tool steps when unavailable', async () => {
