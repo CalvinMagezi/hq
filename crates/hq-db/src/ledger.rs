@@ -419,6 +419,32 @@ pub fn export_rows(
     Ok(rows)
 }
 
+/// The newest rows in a span of time, newest first, for a screen that sums them up: at most `max`
+/// (never over [`MAX_EXPORT_ROWS`]). `since` and `until` are in the ledger's own format
+/// (see [`parse_time`]). One actor's rows only when `actor` is named. Heartbeats are left out: a
+/// helper sends one every few minutes and they would crowd everything else out.
+pub fn window(
+    conn: &Connection,
+    since: &str,
+    until: Option<&str>,
+    actor: Option<&str>,
+    max: usize,
+) -> Result<Vec<Row>> {
+    let max = max.clamp(1, MAX_EXPORT_ROWS) as i64;
+    let mut stmt = conn.prepare(
+        "SELECT id, at, kind, actor, agent_session, client, trace_id, span_id, parent_span_id,
+                batch_id, tool, subject_kind, subject_id, ok, detail
+           FROM hq_ledger
+          WHERE at >= ?1 AND (?2 IS NULL OR at < ?2) AND (?3 IS NULL OR actor = ?3)
+            AND COALESCE(tool, '') <> 'task_heartbeat'
+          ORDER BY id DESC LIMIT ?4",
+    )?;
+    let rows = stmt
+        .query_map(params![since, until, actor, max], row_of)?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    Ok(rows)
+}
+
 /// Parse a kind a caller typed.
 pub fn parse_kind(text: &str) -> Result<Kind> {
     Kind::parse(text.trim())
