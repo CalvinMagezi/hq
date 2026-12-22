@@ -648,6 +648,8 @@ private fun Safety(ui: SettingsUi, actions: SettingsActions) {
                 else Facts(rows, actions.onPage, scroller) { if (it.opens == SettingsPage.Origins) ScrollTarget.SafetyAllowedAddresses else null }
             }
             if (ui.safetyTab == SettingsWords.SafetyTab.Safety) AccessRow { actions.onPage(SettingsPage.Access) }
+            val openWeb = LocalOpenWeb.current
+            if (ui.safetyTab == SettingsWords.SafetyTab.Safety) ActivityRow { openWeb(WebPage.Activity) }
             if (ui.safetyTab == SettingsWords.SafetyTab.Safety) DoesByItselfRows(actions.onPage)
             if (ui.safetyTab == SettingsWords.SafetyTab.Helpers && rows.isNotEmpty()) HelperPolicy(SettingsWords.helperPolicy(ui.snap.settings))
         }
