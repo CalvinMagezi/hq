@@ -99,7 +99,7 @@ internal fun HomePages(
                 when {
                     index == TODAY_PAGE -> HomeToday(
                         feed, locked, hq, hqApp, actions::launch, reduceMotion, minimal, openSearch, arrangement, actions.todayWidgets,
-                        suggested,
+                        suggested, suggestedFits,
                     )
                     minimal -> AlphabeticalApps(snapshot?.apps.orEmpty(), reduceMotion, actions::launch)
                     page >= pages -> AddHomePage(
@@ -135,6 +135,7 @@ private fun HomeToday(
     arrangement: HomeArrangement,
     todayWidgets: TodayWidgetVisibility,
     suggested: List<LaunchableApp>,
+    roomy: Boolean,
 ) {
     val context = LocalContext.current
     val state = feed.state
@@ -186,7 +187,11 @@ private fun HomeToday(
     } else null
     Column(Modifier.fillMaxSize()) {
         Column(target.weight(1f).fillMaxWidth()) {
-            if (minimal) HomeSearchPill(openSearch)
+            // A short screen keeps its room for what needs the owner.
+            if (minimal && roomy) {
+                val events = state?.calendarEvents.takeUnless { locked }.orEmpty()
+                HomeHeader(nextUp(events, now), now)
+            }
             val status: (@Composable () -> Unit)? = if (minimal) hqStatus(feed, locked, hqApp, launch) else null
             val classicStatus: (@Composable () -> Unit)? =
                 if (!minimal && feed.phase == HqPhase.Connecting) hqStatus(feed, locked, hqApp, launch) else null
@@ -200,6 +205,8 @@ private fun HomeToday(
             ) { context.openHq(it) }
         }
         if (suggested.isNotEmpty()) SuggestedRow(suggested, launch)
+        // Under the thumb, with the apps.
+        if (minimal) HomeSearchPill(openSearch, hqApp, launch)
     }
 }
 
@@ -240,7 +247,7 @@ private fun ExistingHomePage(
             val hqApp = snapshot?.apps?.firstOrNull { it.packageName == HQ_PACKAGE }
             hqStatus(feed, locked, hqApp, launch)?.invoke()
         }
-        if (page == 0) HomeSearchPill(openSearch)
+        if (page == 0) HomeSearchPill(openSearch, snapshot?.apps?.firstOrNull { it.packageName == HQ_PACKAGE }, launch)
         if (hq.mode == Mode.Focus) FocusNotice { hq.setMode(Mode.Normal) }
         HomeGrid(page, snapshot, Modifier.weight(1f), arrangement, tilt, launch, widgets, hq.mode.visibility().showIconGrid)
     }

@@ -2,6 +2,7 @@ package online.agenthq.home
 
 import android.content.Context
 import android.content.Intent
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.ScrollableDefaults
@@ -14,6 +15,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.LazyListState
@@ -37,6 +39,7 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.paneTitle
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.sp
 import androidx.core.net.toUri
 
@@ -46,18 +49,38 @@ private val SearchTextSize = 16.sp
 private val SearchDetailSize = 12.sp
 private const val HQ_CAPTURE = "example.hq.spike.capture.CaptureActivity"
 
+/** Opens search. With HQ installed, its mark on the right goes straight to typing to HQ. */
 @Composable
-internal fun HomeSearchPill(openSearch: () -> Unit) {
-    Box(
-        Modifier.fillMaxWidth().padding(top = Tokens.Gap, bottom = Tokens.Inset).heightIn(min = Tokens.TouchTarget)
-            .clip(CircleShape).background(Tokens.Panel).clickable(role = Role.Button, onClick = openSearch)
-            .padding(horizontal = Tokens.Inset),
-        contentAlignment = Alignment.CenterStart,
+internal fun HomeSearchPill(openSearch: () -> Unit, hqApp: LaunchableApp?, launch: (LaunchableApp) -> Unit) {
+    val context = LocalContext.current
+    Row(
+        Modifier.fillMaxWidth().padding(top = Tokens.Gap, bottom = Tokens.Gap).heightIn(min = Tokens.TouchTarget)
+            .clip(CircleShape).background(Tokens.Panel),
+        verticalAlignment = Alignment.CenterVertically,
     ) {
-        BasicText(
-            stringResource(R.string.home_search),
-            style = TextStyle(fontFamily = Tokens.Font, color = Tokens.Ink, fontSize = SearchTextSize),
-        )
+        Box(
+            Modifier.weight(1f).heightIn(min = Tokens.TouchTarget)
+                .clickable(role = Role.Button, onClick = openSearch).padding(horizontal = Tokens.Inset),
+            contentAlignment = Alignment.CenterStart,
+        ) {
+            BasicText(
+                stringResource(if (hqApp != null) R.string.home_ask_or_search else R.string.home_search),
+                style = TextStyle(fontFamily = Tokens.Font, color = Tokens.Ink, fontSize = SearchTextSize),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+        val mark = hqApp?.let { rememberAppIcon(it) }
+        if (hqApp != null && mark != null) {
+            Box(
+                Modifier.size(Tokens.TouchTarget).clip(CircleShape).clickable(role = Role.Button) {
+                    if (!context.openHqLink("hq://chat?compose=1")) launch(hqApp)
+                },
+                contentAlignment = Alignment.Center,
+            ) {
+                Image(mark, stringResource(R.string.ask_hq), Modifier.size(Tokens.DockIcon))
+            }
+        }
     }
 }
 

@@ -76,7 +76,8 @@ private fun ApprovalsWidget(
     onVerdict: (String, ApprovalVerdict) -> Unit,
     onOpen: () -> Unit,
 ) {
-    WidgetCard(stringResource(R.string.widget_approvals)) {
+    // An amber edge means something is waiting on the owner.
+    WidgetCard(stringResource(R.string.widget_approvals), edge = Tokens.Waiting) {
         if (rows.approvalCount > 0) {
             WidgetDetail(pluralStringResource(R.plurals.panel_pending_count, rows.approvalCount, rows.approvalCount))
         }
@@ -131,7 +132,7 @@ private fun ApprovalRowView(row: ApprovalWidgetRow, pending: Boolean, onVerdict:
 
 @Composable
 private fun AsksWidget(asks: List<AskWidgetRow>, pendingId: String?, onChoice: (String, String) -> Unit, onOpen: () -> Unit) {
-    WidgetCard(stringResource(R.string.widget_asks), onHeaderClick = onOpen) {
+    WidgetCard(stringResource(R.string.widget_asks), onHeaderClick = onOpen, edge = Tokens.Waiting) {
         Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(Tokens.Gap)) {
             asks.forEach { row ->
                 BasicText(
@@ -329,13 +330,14 @@ internal fun calendarTime(row: CalendarWidgetRow, nowMs: Long): String {
 private fun WidgetCard(
     title: String,
     onHeaderClick: (() -> Unit)? = null,
+    edge: androidx.compose.ui.graphics.Color = Tokens.Hairline,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     val shape = RoundedCornerShape(Tokens.LargeRadius)
     val headingStyle = TextStyle(fontFamily = Tokens.Font, color = Tokens.Ink, fontSize = WidgetHeadingSize)
     Column(
         Modifier.fillMaxWidth().clip(shape).background(Tokens.Panel.copy(alpha = Tokens.PanelOpacity))
-            .border(Tokens.PanelBorder, Tokens.Hairline, shape)
+            .border(Tokens.PanelBorder, edge, shape)
             .heightIn(min = Tokens.TouchTarget).padding(Tokens.Inset),
         verticalArrangement = Arrangement.spacedBy(Tokens.Gap),
     ) {
