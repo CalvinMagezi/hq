@@ -1,0 +1,1 @@
+**A topic can have a chat of its own (server side).** Work in a topic's chat runs beside the main chat instead of waiting for it, keeps its own history, and is filed in the topic. Folder, command and site allows are shared with the main chat, so you are not asked twice. The apps do not show these chats yet.
