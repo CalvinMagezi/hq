@@ -27,6 +27,7 @@ import { isCover, needsSignInPage, ownsSignedOut } from '~/lib/covers'
 import { titleWithWaiting } from '~/lib/inboxBadge'
 import { inDesktopShell, titleWithDetail, useDetailTitle } from '~/lib/docTitle'
 import { BalanceChip, HeaderTitle, placeFact, placeTitle } from '~/components/StatusLine'
+import { UsageSheet } from '~/components/chat/UsageSheet'
 import { HeaderClock } from '~/components/HeaderClock'
 import { SavedStrip } from '~/components/SavedStrip'
 import { ConnectionSheet } from '~/components/ConnectionSheet'
@@ -200,8 +201,24 @@ function useChip() {
   return { ...headerChip({ budgets, copilot: data, openrouter, providers, settings }), to: '/settings/spending' as const }
 }
 
+/** The balance in the top bar. On Chat it opens the usage sheet over the conversation; elsewhere it opens Spending. */
 function CopilotChip({ state, chip }: { state: ConnectionState; chip: ReturnType<typeof useChip> }) {
+  const onChat = useRouterState({ select: (r) => r.location.pathname === '/' || r.location.pathname.startsWith('/chat') })
+  const [open, setOpen] = useState(false)
+  useEffect(() => {
+    if (!onChat) setOpen(false)
+  }, [onChat])
   if (state !== 'connected' || !chip.label) return null
+  if (onChat) {
+    return (
+      <>
+        <button type="button" className={`a-bal ${chip.limit ? 'warn' : ''}`} title={chip.title} aria-label={t('usage_head_open', { line: chip.label })} aria-haspopup="dialog" onClick={() => setOpen(true)}>
+          <BalanceChip state={state} label={chip.label} title={chip.title} limit={chip.limit} bare />
+        </button>
+        {open && <UsageSheet onClose={() => setOpen(false)} />}
+      </>
+    )
+  }
   return (
     <Link to={chip.to} className={`a-bal ${chip.limit ? 'warn' : ''}`} title={chip.title} aria-label={t('balance_aria', { balance: chip.label })}>
       <BalanceChip state={state} label={chip.label} title={chip.title} limit={chip.limit} bare />

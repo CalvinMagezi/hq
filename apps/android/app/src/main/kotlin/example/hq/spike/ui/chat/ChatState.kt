@@ -109,6 +109,8 @@ data class ChatRow(
 
 data class ChatUiState(
     val threadId: String? = null,
+    /** The messages shown are the copy kept on this phone, saved at this time (epoch millis); null once HQ has sent them again. */
+    val savedAtMs: Long? = null,
     /** An earlier chat is open (from a search result or a link), not the main chat: the screen offers the way back. */
     val earlier: Boolean = false,
     val title: String = NEW_CHAT,
