@@ -46,10 +46,14 @@ object OfflineStrip {
     fun line(w: Words, c: Connection, savedAtMs: Long?, nowMs: Long = System.currentTimeMillis()): String? {
         val lead = lead(c)?.let { w.s(it) } ?: return null
         if (savedAtMs == null || savedAtMs <= 0) return w.s(R.string.strip_line_bare, lead)
+        return w.s(R.string.strip_line, lead, saved(w, savedAtMs, nowMs))
+    }
+
+    /** "Saved on this phone at 14:32.", with the day in place of the time for a copy from before today. */
+    fun saved(w: Words, savedAtMs: Long, nowMs: Long = System.currentTimeMillis()): String {
         val at = Instant.ofEpochMilli(savedAtMs)
         val today = w.clockOrDay(at, Instant.ofEpochMilli(nowMs)) == w.clock(at)
-        val saved = w.s(if (today) R.string.strip_saved_at else R.string.strip_saved_on, w.clockOrDay(at, Instant.ofEpochMilli(nowMs)))
-        return w.s(R.string.strip_line, lead, saved)
+        return w.s(if (today) R.string.strip_saved_at else R.string.strip_saved_on, w.clockOrDay(at, Instant.ofEpochMilli(nowMs)))
     }
 }
 

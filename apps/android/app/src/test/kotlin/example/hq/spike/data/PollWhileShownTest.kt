@@ -53,6 +53,37 @@ class PollWhileShownTest {
         job.cancel()
     }
 
+    @Test fun aBurstOfCountsIsOneReadAndACountDuringAReadGetsOneMore() = runBlocking {
+        val moved = MutableStateFlow(0)
+        val shown = MutableStateFlow(true)
+        val reads = AtomicInteger()
+        val job = launch(Dispatchers.Default) { readWhenMoved(moved, shown, settleMs = 100) { reads.incrementAndGet(); delay(200) } }
+        delay(50)
+        assertEquals("nothing moved yet", 0, reads.get())
+        moved.value = 1
+        moved.value = 2
+        waitFor("one read for the burst") { reads.get() == 1 }
+        moved.value = 3
+        waitFor("one more for the count that arrived during it") { reads.get() == 2 }
+        delay(400)
+        assertEquals(2, reads.get())
+        job.cancel()
+    }
+
+    @Test fun aCountMissedWhileAwayIsReadOnTheWayBack() = runBlocking {
+        val moved = MutableStateFlow(0)
+        val shown = MutableStateFlow(false)
+        val reads = AtomicInteger()
+        val job = launch(Dispatchers.Default) { readWhenMoved(moved, shown, settleMs = 10) { reads.incrementAndGet() } }
+        delay(50)
+        moved.value = 1
+        delay(100)
+        assertEquals(0, reads.get())
+        shown.value = true
+        waitFor("the read on return") { reads.get() == 1 }
+        job.cancel()
+    }
+
     @Test fun theAwayBeatIsSlowerThanTheFrontBeat() {
         assertEquals(1_000L, beatMs(1_000, 5_000, onScreen = true))
         assertEquals(5_000L, beatMs(1_000, 5_000, onScreen = false))

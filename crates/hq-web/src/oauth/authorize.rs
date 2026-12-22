@@ -17,7 +17,8 @@ const CLAUDE_CALLBACKS: &[&str] = &[
 ];
 /// PKCE verifiers are 43 to 128 characters, so an S256 challenge is exactly this long.
 const S256_CHALLENGE_LEN: usize = 43;
-const MAX_STATE_LEN: usize = 1024;
+// Some clients pack a whole signed session into `state`, well past 1 KiB.
+const MAX_STATE_LEN: usize = 8192;
 const MAX_SCOPE_LEN: usize = 256;
 
 /// Whether HQ will send a code to `uri`: Claude's hosted callback, or a loopback `/callback`

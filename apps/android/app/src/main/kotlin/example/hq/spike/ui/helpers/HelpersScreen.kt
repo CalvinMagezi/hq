@@ -185,7 +185,6 @@ private fun WorkingBar() {
     )
 }
 
-private val OWN_RULE = 3.dp
 private const val SWEEP_MS = 1_600
 private const val SWEEP_SHARE = 0.4f
 

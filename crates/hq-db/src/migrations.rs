@@ -95,6 +95,7 @@ const RENAMED: &[(&str, &str)] = &[
     ("158_vault_repairs", "157_vault_repairs"),
     ("159_session_strict", "157_session_strict"),
     ("211_helper_pauses", "210_helper_pauses"),
+    ("252_connector_agent_scope", "251_connector_agent_scope"),
 ];
 
 /// One migration and its `schema_version` row commit together, under the write
@@ -771,6 +772,85 @@ mod tests {
             .query_map([], |_| Ok(()))
             .unwrap()
             .count() as i64;
+        assert_eq!(fk, 0);
+        super::run(&existing).unwrap();
+    }
+
+    /// Existing connector grants and the tokens behind them survive the rebuild that allows the
+    /// `agent` scope, with the refresh key and counters later migrations put on the grant.
+    #[test]
+    fn the_agent_scope_keeps_existing_connector_grants_tokens_and_refresh_keys() {
+        let existing = rusqlite::Connection::open_in_memory().unwrap();
+        existing.pragma_update(None, "foreign_keys", "ON").unwrap();
+        let idx = super::MIGRATIONS
+            .iter()
+            .position(|(v, _)| *v == "252_connector_agent_scope")
+            .unwrap();
+        super::apply(&existing, &super::MIGRATIONS[..idx]).unwrap();
+        let grant = |id: &str, scope: &str| {
+            existing.execute(
+                "INSERT INTO mcp_oauth_grants
+                   (id, client_id, client_name, label, grant_scope, scope, resource, created_at,
+                    expires_at, refresh_key, refresh_counter, refresh_at, replayed_counter)
+                 VALUES (?1, 'c', 'Claude', 'Claude', ?2, 'hq', 'r', 1, 2, 'key-1', 7, 5, 3)",
+                [id, scope],
+            )
+        };
+        grant("g-notes", "notes").unwrap();
+        grant("g-agent", "agent").expect_err("the old table does not know the agent scope");
+        existing
+            .execute(
+                "INSERT INTO mcp_oauth_tokens (token_hash, grant_id, kind, expires_at, rotated_at, replayed_at)
+                 VALUES ('t-1', 'g-notes', 'refresh', 9, 4, 6)",
+                [],
+            )
+            .unwrap();
+
+        super::run(&existing).unwrap();
+
+        let kept: (String, i64, i64, i64, String) = existing
+            .query_row(
+                "SELECT refresh_key, refresh_counter, refresh_at, replayed_counter, grant_scope
+                 FROM mcp_oauth_grants WHERE id = 'g-notes'",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)),
+            )
+            .unwrap();
+        assert_eq!(kept, ("key-1".into(), 7, 5, 3, "notes".into()));
+        let token: (i64, i64) = existing
+            .query_row(
+                "SELECT rotated_at, replayed_at FROM mcp_oauth_tokens WHERE token_hash = 't-1'",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .unwrap();
+        assert_eq!(token, (4, 6), "no token is lost or changed");
+
+        grant("g-agent", "agent").unwrap();
+        existing
+            .execute(
+                "INSERT INTO mcp_oauth_tokens (token_hash, grant_id, kind, expires_at)
+                 VALUES ('t-2', 'g-agent', 'access', 9)",
+                [],
+            )
+            .unwrap();
+        existing
+            .execute("DELETE FROM mcp_oauth_grants WHERE id = 'g-agent'", [])
+            .unwrap();
+        let left: i64 = existing
+            .query_row(
+                "SELECT COUNT(*) FROM mcp_oauth_tokens WHERE grant_id = 'g-agent'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(left, 0, "the foreign key still names the grants table");
+        let fk = existing
+            .prepare("PRAGMA foreign_key_check")
+            .unwrap()
+            .query_map([], |_| Ok(()))
+            .unwrap()
+            .count();
         assert_eq!(fk, 0);
         super::run(&existing).unwrap();
     }
