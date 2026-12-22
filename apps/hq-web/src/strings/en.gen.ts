@@ -3577,6 +3577,7 @@ export const en = {
   brief_failed: "That did not go through. Try again.",
   brief_section_needs_you: "Needs you",
   brief_section_due: "Due",
+  brief_section_meetings: "Meetings today",
   brief_section_helpers: "Helpers",
   brief_section_done: "Done today",
   brief_section_stuck: "Stuck",
