@@ -199,7 +199,7 @@ mod tests {
                     (tool_name, agent_name, session_id, timestamp, success, origin,
                      error_msg, error_class)
                  VALUES ('vault_read', 'hq', 's', ?1, 0, 'native_chat',
-                         'permission denied: /Users/private/note.md', 'denied')",
+                         'permission denied: /srv/private/note.md', 'denied')",
                 [now],
             )?;
             let report = audit_report(c, now, 7, &["vault_read".into(), "never_tool".into()])?;
@@ -208,7 +208,7 @@ mod tests {
             let text = String::from_utf8(out)?;
             assert!(text.contains("vault_read"));
             assert!(text.contains("never_tool"));
-            assert!(!text.contains("/Users/private"));
+            assert!(!text.contains("/srv/private"));
             assert!(!text.contains("permission denied"));
             Ok(())
         })
