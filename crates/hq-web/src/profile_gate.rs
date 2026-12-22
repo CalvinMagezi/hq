@@ -270,6 +270,7 @@ mod tests {
             ("GET", "/api/workbench/hosts"),
             ("GET", "/api/setup/status"),
             ("GET", "/api/capabilities"),
+            ("GET", "/api/tool-predictor/report"),
             ("GET", "/api/settings"),
             ("GET", "/api/threads"),
             ("GET", "/api/budgets"),
