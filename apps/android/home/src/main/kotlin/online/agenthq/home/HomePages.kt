@@ -68,7 +68,8 @@ internal fun HomePages(
             maxHeight >= Tokens.TouchTarget * 2 + Tokens.TileHeight * MIN_TODAY_ROWS
         val suggestedFits = dockFits &&
             maxHeight >= Tokens.TouchTarget * 2 + Tokens.TileHeight * (MIN_TODAY_ROWS + 1)
-        val suggested = if (minimal && suggestedFits && !locked && !arrangement.editing &&
+        // In a meeting or focusing, home does not offer distractions.
+        val suggested = if (minimal && suggestedFits && !locked && !arrangement.editing && hq.mode == Mode.Normal &&
             actions.todayWidgets.shows(TodayWidget.Suggested)
         ) {
             val inDock = actions.favourites.ids.toHashSet()

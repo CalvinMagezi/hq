@@ -86,7 +86,9 @@ class HomeActivity : ComponentActivity() {
         home?.closeDrawer()
     }
 
-    private fun onActingStop() = Unit
+    private fun onActingStop() {
+        if (!stopHqActing()) showMessage(R.string.acting_stop_failed)
+    }
 
     private fun showRecovery() {
         val frame = FrameLayout(this)
@@ -117,7 +119,6 @@ private class HomeSession(
     private val onStopActing: () -> Unit,
     private val modeSource: ModeSource = ModeStore(activity.filesDir),
     private val digestSource: DigestSource = NoDigestSource,
-    private val actingSource: ActingSource = NotActing,
 ) {
     private val repository = LauncherRepository(activity.applicationContext)
     private val wallpaper = ViewModelProvider(activity)[HomeWallpaper::class.java]
@@ -128,7 +129,7 @@ private class HomeSession(
     private var hqFeed by mutableStateOf(hqSource.initial())
     private var mode by mutableStateOf(modeSource.mode.value)
     private var digest by mutableStateOf<DigestState>(DigestState.Unavailable)
-    private var acting by mutableStateOf(false)
+    private val phoneModes = PhoneModeStore(activity.filesDir)
     private var locked by mutableStateOf(true)
     private var notified by mutableStateOf(emptySet<String>())
     private var drawerOpening by mutableStateOf<DrawerOpening?>(null)
@@ -149,7 +150,7 @@ private class HomeSession(
                 HomeIcons(repository.iconStyle, repository.snapshot?.apps) {
                     HomeScreen(
                         repository, widgets, hqFeed, locked, drawerOpening, { drawerOpening = it },
-                        HomeHqControls(mode, ::persistMode, digest, acting, onStopActing),
+                        HomeHqControls(mode, ::persistMode, digest, hqFeed.isActing(), onStopActing),
                         wallpaper,
                     )
                 }
@@ -164,9 +165,11 @@ private class HomeSession(
         hqJob = activity.lifecycleScope.launch {
             launch { modeSource.mode.collect { mode = it } }
             launch { digestSource.rows.collect { digest = it } }
-            launch { actingSource.acting.collect { acting = it } }
             launch { activity.contentResolver.notifiedPackages().collect { notified = it } }
-            hqSource.feeds.collect { hqFeed = it }
+            hqSource.feeds.collect {
+                hqFeed = it
+                follow(it)
+            }
         }
     }
 
@@ -174,7 +177,6 @@ private class HomeSession(
         hqJob?.cancel()
         hqJob = null
         digest = DigestState.Unavailable
-        acting = false
         locked = true
         if (observingLock) {
             activity.unregisterReceiver(lockReceiver)
@@ -182,6 +184,14 @@ private class HomeSession(
         }
         repository.stop()
         widgets.stop()
+    }
+
+    /** Home takes on a meeting or focus the phone has just entered, and leaves it when the phone does. */
+    private fun follow(feed: HqFeed) {
+        val now = feed.state?.phoneMode?.takeIf { feed.phase == HqPhase.Live } ?: return
+        val before = phoneModes.load()
+        if (now == before || !phoneModes.save(now)) return
+        followedMode(before, now)?.let(::persistMode)
     }
 
     private fun persistMode(mode: Mode) {
