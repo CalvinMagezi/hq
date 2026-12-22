@@ -386,6 +386,9 @@ html[data-embed="1"] .a-rail {
 /* The shared sheet is a modal <dialog>: undo the browser's own dialog box so `.a-sheet` places it. */
 dialog.hq-sheet{margin:0;border:0;color:var(--ink);max-width:none;width:auto;height:auto;inset:auto;left:0;right:0;bottom:0;position:fixed}
 dialog.hq-sheet::backdrop{background:var(--scrim)}
+/* A task peek is long: the review answers stay in reach, and each step is one line with its mark. */
+dialog.hq-sheet.hq-peek .a-sheet-foot{position:sticky;bottom:-24px;margin-bottom:-24px;padding-bottom:24px;background:var(--surface-100)}
+.hq-peek-steps li{display:flex;align-items:center;gap:8px}
 @container app (min-width:768px){
   dialog.hq-sheet.side{left:auto;right:0;top:0;bottom:0}
   dialog.hq-sheet.center{left:50%;top:50%;right:auto;bottom:auto}

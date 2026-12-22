@@ -1,3 +1,4 @@
+import { peekOnClick } from '~/lib/peek'
 import { ApprovalCard } from '~/components/ui/ApprovalCard'
 import { SandboxGrantCard } from '~/components/ui/SandboxGrantCard'
 import { t } from '~/strings'
@@ -150,7 +151,12 @@ export function NotificationCard({ notification, selected, onAction, onAnswered,
               {later.label}
             </button>
           )}
-          <Link to="/tasks" search={checkTaskId ? { task: checkTaskId } : {}} className="a-btn">
+          <Link
+            to="/tasks"
+            search={checkTaskId ? { task: checkTaskId } : {}}
+            className="a-btn"
+            onClick={checkTaskId ? peekOnClick({ kind: 'task', id: checkTaskId }) : undefined}
+          >
             {t('tasks_check_it')}
           </Link>
         </div>
@@ -228,7 +234,7 @@ export function NotificationCard({ notification, selected, onAction, onAnswered,
         </p>
       )}
       {refused && (
-        <Link to="/helpers/$id" params={{ id: helperId }} className="a-btn secondary">
+        <Link to="/helpers/$id" params={{ id: helperId }} className="a-btn secondary" onClick={peekOnClick({ kind: 'helper', id: helperId })}>
           {t('inbox_open_helper')}
         </Link>
       )}
@@ -240,7 +246,7 @@ export function NotificationCard({ notification, selected, onAction, onAnswered,
       {ranOut && <p className="a-cap a-muted">{t('inbox_request_ran_out')}</p>}
       {stuckOpen && (
         <div className="a-card-actions">
-          <Link to="/helpers/$id" params={{ id: helperId }} className="a-btn">
+          <Link to="/helpers/$id" params={{ id: helperId }} className="a-btn" onClick={peekOnClick({ kind: 'helper', id: helperId })}>
             {t('inbox_open_it_to_see')}
           </Link>
         </div>

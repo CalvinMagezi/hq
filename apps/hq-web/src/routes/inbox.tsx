@@ -57,6 +57,8 @@ function NotificationsPage() {
     const onKey = (e: KeyboardEvent) => {
       const el = e.target as HTMLElement | null
       if (e.ctrlKey || e.metaKey || e.altKey || (el && (el.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName)))) return
+      // With a sheet or a confirmation open, these keys are not about the list behind it.
+      if (document.querySelector('dialog[open]')) return
       const open = items.find((n) => n.id === linkedId)
       const go = (step: 1 | -1) => {
         const id = neighbour(items, linkedId, step)

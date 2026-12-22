@@ -720,6 +720,15 @@
     <string name="settings_asking_hq">Asking HQ…</string>
     <string name="tasks_filter">Filter</string>
     <string name="tasks_send_back">Send back</string>
+    <string name="peek_task">Task</string>
+    <string name="peek_helper">Helper</string>
+    <string name="peek_approve_review">Approve review</string>
+    <string name="peek_send_back_why">What should change\? (optional)</string>
+    <string name="peek_answer_failed">HQ didn\'t take that. Try again.</string>
+    <string name="peek_unavailable">Can\'t load this right now.</string>
+    <string name="peek_steps">Steps: %1$s of %2$s done</string>
+    <string name="peek_open_tasks">Open in Tasks</string>
+    <string name="peek_open_helpers">Open in Helpers</string>
     <string name="tasks_your_answer_goes_on">Your answer goes on the task as a comment, and it moves back to In progress.</string>
     <string name="tasks_what_should_change">What should change\?</string>
     <string name="tasks_add_a_sub_task">Add a sub-task</string>

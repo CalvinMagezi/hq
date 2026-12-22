@@ -1,3 +1,4 @@
+import { peekOnClick } from '~/lib/peek'
 import { Link } from '@tanstack/react-router'
 import { useState } from 'react'
 import { Mic, Copy, Check, Eraser, EyeOff, FilePlus, GitBranch, ListChecks, Pencil, Plug, Reply, RotateCw, Star, Terminal } from 'lucide-react'
@@ -353,7 +354,7 @@ function DriverLabel({ driver }: { driver: DriverMeta }) {
       </span>
       {drove && <span className="a-warn-t">{t('chat_acted_for_you')}</span>}
       {!drove && (
-        <Link to="/helpers/$id" params={{ id: driver.sessionId }} className="a-link">
+        <Link to="/helpers/$id" params={{ id: driver.sessionId }} className="a-link" onClick={peekOnClick({ kind: 'helper', id: driver.sessionId })}>
           {t('chat_answer_in_helpers')}
         </Link>
       )}
