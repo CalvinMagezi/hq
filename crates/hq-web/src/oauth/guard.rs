@@ -16,8 +16,12 @@ pub(crate) const MAX_CALLS_PER_MINUTE: i64 = 120;
 /// Calls one launched session may make in a minute. Higher than a connector's: an agent loops
 /// over tools, but a runaway one still gets stopped.
 pub(crate) const MAX_SESSION_CALLS_PER_MINUTE: i64 = 300;
-/// Session rows share the connector call log, kept apart by this id prefix.
+/// Calls one agent key (`hqp_`) may make in a minute. The same as a connector's: an outside agent
+/// is one conversation or one CLI, not a launched helper looping over tools.
+pub(crate) const MAX_PRINCIPAL_CALLS_PER_MINUTE: i64 = 120;
+/// Session and principal rows share the connector call log, kept apart by these id prefixes.
 const SESSION_LOG_PREFIX: &str = "session:";
+const PRINCIPAL_LOG_PREFIX: &str = "principal:";
 const RATE_WINDOW_SECS: i64 = 60;
 /// How long a call that needs approval waits before answering "pending". claude.ai's own
 /// tool timeout is not published, so this stays well under a minute.
@@ -137,6 +141,39 @@ pub(crate) async fn session_call(
             id,
             true,
             "Too many calls from this session in the last minute; wait and try again.",
+        );
+    }
+    let reply = call_tool(state, id, body, allowed, caller).await;
+    let failed = reply.0.get("error").is_some() || reply.0["result"]["isError"] == true;
+    log(&state.db, &key, &call, if failed { "error" } else { "ok" });
+    reply
+}
+
+/// One `tools/call` from an agent's own key: logged by principal id, tool and argument digest
+/// (never the arguments), and limited per key so a looping agent cannot run up the phone's
+/// database or flood the vault. The limit is on the key, not the owner's other keys, so a runaway
+/// agent stops alone.
+pub(crate) async fn principal_call(
+    state: &WsState,
+    id: Value,
+    body: &Value,
+    allowed: Option<&[&str]>,
+    caller: CallCaller<'_>,
+    principal: &str,
+) -> Json<Value> {
+    let call = Call::of(body);
+    let key = format!("{PRINCIPAL_LOG_PREFIX}{principal}");
+    if over_limit(
+        &state.db,
+        &key,
+        MAX_PRINCIPAL_CALLS_PER_MINUTE,
+        super::now(),
+    ) {
+        log(&state.db, &key, &call, "rate_limited");
+        return tool_text(
+            id,
+            true,
+            "Too many calls from this agent key in the last minute; wait and try again.",
         );
     }
     let reply = call_tool(state, id, body, allowed, caller).await;

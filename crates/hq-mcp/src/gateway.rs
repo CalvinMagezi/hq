@@ -119,6 +119,24 @@ pub fn notes_allowlist() -> &'static [&'static str] {
     traits::names(Trait::KeyNotes)
 }
 
+/// Tool names reachable by an agent's own key at profile `agent` (an `hqp_` key made with
+/// `hq principal add --profile agent`): the notes profile without the tools that only make noise
+/// for an outside agent (session logs and events, a search of HQ's own chat history, restoring
+/// an old chat), and with the reads it needs to work among others: why a task changed
+/// (`task_history`, `task_activity`), where a note came from (`note_provenance`), linking its
+/// notes to its task (`task_link_add`) and many notes in one call (`vault_batch_read`). It is held to
+/// the notes rules everywhere ([`is_notes_like`]): no writes into HQ's own folders, task work
+/// attributed to the caller, no routing. An exact list, so a new tool is denied until its row in
+/// `hq_tool_api::traits` says so.
+pub fn agent_allowlist() -> &'static [&'static str] {
+    traits::names(Trait::KeyAgent)
+}
+
+/// Whether `allowed` is a profile held to the notes rules: the notes key or the agent profile.
+pub fn is_notes_like(allowed: Option<&[&str]>) -> bool {
+    allowed.is_some_and(|a| a == notes_allowlist() || a == agent_allowlist())
+}
+
 /// What a launched agent may call with its own session token: its team's task
 /// threads, roster and sessions, and nothing that reads the wider vault or changes
 /// settings.
@@ -667,13 +685,26 @@ async fn handle_call_as(
     // A connector grant reaches here only after the owner approved a write into a system folder.
     // A notes key has no owner to ask, so the folders HQ loads as instructions or keeps private
     // are closed to it.
-    if allowed == Some(notes_allowlist())
+    if is_notes_like(allowed)
         && caller.connector.is_none()
         && touches_system_folder(&args.tool, &call_args)
     {
         return Err(ErrorData::invalid_params(
             format!(
                 "{}: this key cannot write into HQ's own folders (skills, commands, agents, system)",
+                args.tool
+            ),
+            None,
+        ));
+    }
+    // The agent profile reads the owner's people, money and family folders and does not write them.
+    if allowed == Some(agent_allowlist())
+        && caller.connector.is_none()
+        && touches_owner_only_folder(&args.tool, &call_args)
+    {
+        return Err(ErrorData::invalid_params(
+            format!(
+                "{}: this key can read the owner's People, Finances and Family folders but not write them. Put what you found in a note elsewhere and say so on your task.",
                 args.tool
             ),
             None,
@@ -840,6 +871,26 @@ fn touches_system_folder(tool: &str, args: &Value) -> bool {
                 other => other.as_str().into_iter().collect::<Vec<_>>(),
             })
             .any(in_system_folder)
+}
+
+/// Whether `tool` is a vault write and `args` name a note or folder in one of the owner's
+/// people, money or family folders (`hq_vault::rel_path::OWNER_ONLY_FOLDERS`). A path that does
+/// not parse counts as inside, as for the system folders.
+fn touches_owner_only_folder(tool: &str, args: &Value) -> bool {
+    traits::has(tool, Trait::VaultWrite)
+        && VAULT_PATH_ARGS
+            .iter()
+            .filter_map(|k| args.get(*k))
+            .flat_map(|v| match v {
+                Value::Array(items) => items.iter().filter_map(Value::as_str).collect(),
+                other => other.as_str().into_iter().collect::<Vec<_>>(),
+            })
+            .any(|p| {
+                !matches!(
+                    hq_vault::rel_path::owner_only_folder(p.trim().trim_start_matches('/')),
+                    Ok(None)
+                )
+            })
 }
 
 /// Whether a connector's call to `tool` with `args` waits for the owner's approval. Remote MCP
@@ -1020,7 +1071,7 @@ fn mark_scope(args: &mut Value, allowed: Option<&[&str]>, connector: Option<&str
     }
     // The notes profile files tasks the way the tasks profile does: no routing tags, no agent
     // mailbox writes, attributed to the scope.
-    if allowed == Some(tasks_allowlist()) || allowed == Some(notes_allowlist()) {
+    if allowed == Some(tasks_allowlist()) || is_notes_like(allowed) {
         obj.insert(
             hq_tools::harness_session::TASKS_SCOPE_ARG.into(),
             json!(true),

@@ -23,6 +23,27 @@ pub const PRIVATE_FOLDERS: &[&str] = &["_system", "_threads", "_data"];
 pub const INSTRUCTION_FOLDERS: &[&str] =
     &["skills", "_skills", "_commands", "agents", "_mailboxes"];
 
+/// Folders an outside agent with its own key may read but not write: the owner's people,
+/// money and family. The agent profile's note writes into them are refused, so such an agent
+/// leaves what it found elsewhere and tells the owner. Lowercase; each is matched at the top of
+/// the vault or directly under `Notebooks/`, whatever the case. Meant to be configurable: see
+/// `docs/techdebt/agent-owner-only-folders-fixed.md`.
+pub const OWNER_ONLY_FOLDERS: &[&str] = &["people", "finances", "family"];
+
+/// The entry of [`OWNER_ONLY_FOLDERS`] that `raw` is, or sits inside, at the top of the vault or
+/// directly under `Notebooks/`. `Err` when `raw` is not a vault path at all, which callers treat
+/// as inside.
+pub fn owner_only_folder(raw: &str) -> Result<Option<&'static str>> {
+    let path = RelPath::parse(raw)?;
+    let mut parts = path.parts.iter().map(|p| fold(p));
+    let first = parts.next();
+    let candidate = match first.as_deref() {
+        Some("notebooks") => parts.next(),
+        other => other.map(str::to_string),
+    };
+    Ok(candidate.and_then(|c| OWNER_ONLY_FOLDERS.iter().copied().find(|f| *f == c)))
+}
+
 /// Where a note goes when it is deleted; kept for 30 days.
 pub const TRASH_FOLDER: &str = "_trash";
 
@@ -118,6 +139,38 @@ pub fn protected_folder<'a>(raw: &str, folders: &[&'a str]) -> Result<Option<&'a
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn owner_only_folders_match_at_the_top_or_under_notebooks_in_any_case() {
+        for inside in [
+            "People/ann.md",
+            "people",
+            "./Finances/2026/ledger.md",
+            "Notebooks/Family/trip.md",
+            "notebooks/PEOPLE/x.md",
+            "Notebooks/People",
+        ] {
+            assert!(
+                owner_only_folder(inside).unwrap().is_some(),
+                "{inside} should be owner-only"
+            );
+        }
+        for outside in [
+            "Notebooks/Projects/People-and-culture.md",
+            "Notebooks/Projects/Family/x.md",
+            "Inbox/people.md",
+            "Notebooks/Meetings/a.md",
+            "peoples/x.md",
+            "",
+        ] {
+            assert_eq!(
+                owner_only_folder(outside).unwrap(),
+                None,
+                "{outside} should not be owner-only"
+            );
+        }
+        assert!(owner_only_folder("../People/x.md").is_err());
+    }
 
     #[test]
     fn the_system_folders_are_the_private_ones_the_instruction_ones_and_the_trash() {
