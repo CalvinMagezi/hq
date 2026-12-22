@@ -5,6 +5,7 @@ edition.workspace = true
 
 [dependencies]
 hq-core = { workspace = true }
+hq-vault = { workspace = true }
 hq-lease = { workspace = true }
 rusqlite = { workspace = true }
 tokio = { workspace = true }

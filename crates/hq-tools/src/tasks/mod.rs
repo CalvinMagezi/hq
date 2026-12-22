@@ -51,6 +51,7 @@ pub use placement::{
 use tools_board::{TaskInboxTool, TaskPickupTool, WorkBoardTool};
 use tools_bulk::{TaskCreateManyTool, TaskUpdateManyTool};
 use tools_graph::TaskRelatedTool;
+pub(crate) use tools_lease::is_outside_agent;
 use tools_lease::*;
 pub use tools_lease::{lease_ttl_secs, task_settings};
 use tools_links::*;
