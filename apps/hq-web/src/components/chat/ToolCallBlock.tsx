@@ -3,7 +3,7 @@ import { t, tn } from '~/strings'
 import { ChevronDown, ChevronRight, CheckCircle2, Code2, Terminal, AlignLeft } from 'lucide-react'
 import type { ToolStep } from '~/store/threadStore'
 import { CREDITS_TOOLTIP, formatCredits, type StepCredit } from '~/lib/stepCredits'
-import { stepLines, stepText } from '~/lib/stepWords'
+import { stepLines, stepText } from '~/lib/stepText'
 import { usePersistentToggle } from './usePersistentToggle'
 
 const MS_PER_SECOND = 1000
