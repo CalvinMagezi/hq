@@ -52,6 +52,7 @@ pub(crate) const CATALOGUE: &[ToolSpec] = &[
     spec("run_steps", Surfaces::Mcp, run_steps),
     spec("trace", Surfaces::Mcp, trace).db(),
     spec("browser", Surfaces::Chat, browser).db(),
+    spec("helper_browser", Surfaces::Mcp, helper_browser),
     spec("background_turns", Surfaces::Both, background_turns).db(),
     spec("subagent_runs", Surfaces::Both, subagent_runs).db(),
     spec("watches", Surfaces::Chat, watches).db(),
@@ -253,6 +254,12 @@ fn trace(s: &ToolServices) -> Tools {
 /// could read their logged-in pages outside a chat's taint tracking.
 fn browser(_: &ToolServices) -> Tools {
     vec![Box::new(hq_tools::browser::BrowserTool::new())]
+}
+
+/// The sites the owner lent a helper. Over MCP, where it answers only a helper's own session:
+/// the gateway names the caller, and the computer holds the lend.
+fn helper_browser(_: &ToolServices) -> Tools {
+    vec![Box::new(hq_tools::browser::HelperBrowserTool::new())]
 }
 
 fn watch_origin(s: &ToolServices) -> Option<hq_tools::background_turns::WatchOrigin> {

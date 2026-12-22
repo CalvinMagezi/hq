@@ -1,10 +1,23 @@
 # Browser credentials: typing a saved login into the owner's Chrome
 
-Status: design, 2026-12-18. Slice C1 (the store, the origin parser and `hq browser login`) is built
-(`crates/hq-host/src/browser_logins.rs`); nothing uses a saved login yet. Task PERSONAL-INBOX-482. It builds on the
-browser tool of Slice 2 (PR 1379, not merged when this was written) and must not start before
-that slice has landed and its open security findings are closed. Slice 2 facts below were read from
-branch `feat/browser-act-s2` at `abf583399`; check them against `main` before building.
+Status: design 2026-12-18; C1 (the store, the origin parser, `hq browser login`) and C2 (the
+`fill_secret` step, the card, the extension) are built, 2026-12-22. `crates/hq-cli/tests/browser_live.rs`
+signs in to a fixture site with the real host and a real Chromium and searches every reply and file
+for the password. The C3 intake card is not built. Task PERSONAL-INBOX-482.
+
+Where the build differs from the design below:
+
+- **The value is written by the page reader, not the debugger.** It checks the field, the frame and
+  the form's target and sets the value in one synchronous step, on the approved element. The
+  debugger's `Input.insertText` types into whatever has focus at that instant, so a page or a
+  third-party frame that moved focus between the check and the insert would have received the
+  password. A site that accepts only trusted keystrokes into its login form would not work; none is
+  known yet.
+- Filled fields are cleared the same way after a sign-in that stops part way.
+- Approvals answer a one-use challenge the host hands out (two minutes to answer it), not a clock
+  time, so "spent nonces survive a restart" holds without storing any.
+- `credential_list` has no `last_used`.
+- A sign-in step returns no before and after difference of the page.
 
 ## The problem
 

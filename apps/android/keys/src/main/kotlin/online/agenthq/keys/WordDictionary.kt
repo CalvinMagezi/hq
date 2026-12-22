@@ -10,12 +10,14 @@ import android.os.Looper
  * and [release] drops the index and discards a load still in flight, so nothing outlives the keyboard.
  */
 internal class WordDictionary(private val resources: Resources, private val onReady: () -> Unit) {
-    @Volatile private var index: WordIndex? = null
+    class Loaded(val index: WordIndex, val completions: Completions)
+
+    @Volatile private var loaded: Loaded? = null
     @Volatile private var released = false
     private var started = false
 
-    /** The index, or null while it is still loading (the first call starts the load). */
-    fun current(): WordIndex? {
+    /** The word list, or null while it is still loading (the first call starts the load). */
+    fun current(): Loaded? {
         if (!started && !released) {
             started = true
             Thread({ load() }, "keys-dictionary").apply {
@@ -23,12 +25,12 @@ internal class WordDictionary(private val resources: Resources, private val onRe
                 priority = Thread.MIN_PRIORITY
             }.start()
         }
-        return index
+        return loaded
     }
 
     fun release() {
         released = true
-        index = null
+        loaded = null
     }
 
     private fun load() {
@@ -40,9 +42,9 @@ internal class WordDictionary(private val resources: Resources, private val onRe
             return
         }
         if (released) return
-        val built = WordIndex(words)
+        val built = Loaded(WordIndex(words), Completions(words))
         if (released) return
-        index = built
+        loaded = built
         Handler(Looper.getMainLooper()).post { if (!released) onReady() }
     }
 }

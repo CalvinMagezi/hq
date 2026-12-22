@@ -17,6 +17,9 @@ class HomeManifestTest {
             ?: error("ApprovalActionReceiver is missing from the manifest")
         assertTrue(receiver.contains("android:permission=\"\${applicationId}.permission.APPROVE_REQUEST\""))
         assertFalse(receiver.contains("READ_STATE"))
+        val stop = Regex("""<receiver[^>]*\.control\.HomeStopReceiver[^>]*>""").find(manifest)?.value
+            ?: error("HomeStopReceiver is missing from the manifest")
+        assertTrue(stop.contains("android:permission=\"\${applicationId}.permission.APPROVE_REQUEST\""))
         for (provider in listOf(".home.HqStateProvider", ".usage.UsageProvider", ".notifs.NotifProvider")) {
             val line = manifest.lineSequence().first { it.contains(provider) }
             assertTrue(provider, line.contains("android:readPermission=\"\${applicationId}.permission.READ_STATE\""))

@@ -28,6 +28,9 @@ pub fn for_call(tool: &str, args: &Value) -> Option<String> {
         crate::charter::TOOL => crate::charter::describe(args),
         crate::e2e::TOOL => crate::e2e::describe(args),
         crate::phone_adb::TOOL => crate::phone_adb::describe(args),
+        crate::browser::TOOL => {
+            crate::browser::grant_note(args).or_else(|| crate::browser::sign_in::describe(args))
+        }
         crate::harness_session::unsandboxed::SPAWN_TOOL => {
             if crate::harness_session::unsandboxed::requested(args) {
                 crate::harness_session::unsandboxed::describe(args)
@@ -61,6 +64,9 @@ pub fn summary_with_completeness(tool: &str, args: &Value) -> Option<(Value, boo
         return steps_summary(args);
     }
     let own = match tool {
+        crate::browser::TOOL if crate::browser::sign_in::types_a_login(args) => {
+            crate::browser::sign_in::summary(args).map(Some)
+        }
         crate::host_run::TOOL => Some(crate::host_run::summary(args)),
         crate::config_edit::CONFIG_TOOL => Some(crate::config_edit::summary(args)),
         crate::harness_session::unsandboxed::SPAWN_TOOL => {
@@ -279,6 +285,12 @@ pub fn title_for(tool: &str, args: &Value) -> Option<String> {
                     && h.chars().all(|c| c.is_alphanumeric() || " ._-".contains(c))
             })
     };
+    if tool == crate::browser::TOOL
+        && let Some(title) =
+            crate::browser::grant_title(args).or_else(|| crate::browser::sign_in::title(args))
+    {
+        return Some(title);
+    }
     let sentence = match tool {
         crate::run_steps::TOOL => {
             let steps = crate::run_steps::parse(args).ok()?.len();
