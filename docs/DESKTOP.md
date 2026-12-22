@@ -172,6 +172,12 @@ what scrolled off. The shells run without the helper sandbox: they are yours, li
 and the host that runs HQ's helpers is a different one with its sandbox untouched. After a reboot the
 shells are gone and each pane starts a fresh one in its folder.
 
+**Voice.** The voice input in Claude Code (`/voice`, then hold Space) works in a pane once macOS lets
+AgentHQ use the microphone; it asks the first time. A pane that was already running when the app was
+updated may still be refused, because its host was started by the older app: restart the Mac, or stop
+the Terminals host, and open the pane again. The app is signed ad hoc, so macOS may ask again after an
+update.
+
 The layout is `~/.hq/desktop/terminals.json` (owner-only, written whole and swapped into place). A file
 that cannot be read is set aside as `terminals.json.bad` and the window starts empty. The window talks to
 the host through `agent.attach` (`docs/AGENT_HOST.md`, "Attaching a window"); xterm.js (MIT, no network, no
