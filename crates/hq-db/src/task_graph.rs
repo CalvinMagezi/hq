@@ -183,6 +183,7 @@ fn doc_from_row(row: Row) -> Doc {
     }
 }
 
+#[cfg(test)]
 fn load_docs(conn: &Connection) -> Result<Vec<Doc>> {
     Ok(load_rows(conn)?.into_iter().map(doc_from_row).collect())
 }
@@ -200,13 +201,32 @@ impl Corpus {
                 *tag_df.entry(tag).or_insert(0.0) += 1.0;
             }
         }
+        let term_df: HashMap<String, f64> = term_df
+            .into_iter()
+            .map(|(t, df)| (t.to_string(), df))
+            .collect();
+        let tag_df: HashMap<String, f64> = tag_df
+            .into_iter()
+            .map(|(t, df)| (t.to_string(), df))
+            .collect();
+        Corpus::with_stats(docs, n, &term_df, &tag_df)
+    }
+
+    /// Vectors for `docs` against statistics of a corpus of `n` tasks: how many use each term
+    /// and each tag. `new` counts them from `docs` themselves.
+    fn with_stats(
+        docs: Vec<Doc>,
+        n: f64,
+        term_df: &HashMap<String, f64>,
+        tag_df: &HashMap<String, f64>,
+    ) -> Self {
         let vectors: Vec<HashMap<String, f64>> = docs
             .iter()
             .map(|d| {
                 d.term_counts
                     .iter()
                     .map(|(term, tf)| {
-                        let idf = ((n + 1.0) / (term_df[term.as_str()] + 1.0)).ln() + 1.0;
+                        let idf = idf(n, term_df.get(term).copied().unwrap_or(1.0));
                         (term.clone(), (1.0 + tf.ln()) * idf)
                     })
                     .collect()
@@ -219,7 +239,7 @@ impl Corpus {
         // A tag on every task has weight 0, so routing tags like "hq" never link anything.
         let tag_weight = tag_df
             .iter()
-            .map(|(t, df)| ((*t).to_string(), ((n + 1.0) / (df + 1.0)).ln()))
+            .map(|(t, df)| (t.clone(), ((n + 1.0) / (df + 1.0)).ln()))
             .collect();
         Corpus {
             docs,
@@ -279,6 +299,11 @@ impl Corpus {
         });
         Some((score, evidence))
     }
+}
+
+/// How much a term used by `df` of `n` tasks says.
+fn idf(n: f64, df: f64) -> f64 {
+    ((n + 1.0) / (df + 1.0)).ln() + 1.0
 }
 
 fn round3(x: f64) -> f64 {
@@ -705,6 +730,135 @@ pub struct SimilarTask {
     pub evidence: Value,
 }
 
+/// Most tasks, best word match first, that `similar_to_text` reads and scores.
+const MAX_SCORED: i64 = 200;
+/// Most words of the new text, rarest and most repeated first, used to find those tasks.
+const MAX_QUERY_TERMS: usize = 32;
+
+/// How many indexed tasks use each word. Read in one pass: looking words up one at a time costs
+/// more than the whole list once there are a few thousand to look up.
+fn indexed_usage(conn: &Connection) -> Result<HashMap<String, f64>> {
+    let mut stmt = conn.prepare_cached("SELECT term, doc FROM task_fts_vocab")?;
+    let rows = stmt.query_map([], |r| {
+        Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)? as f64))
+    })?;
+    Ok(rows.collect::<rusqlite::Result<HashMap<_, _>>>()?)
+}
+
+/// How many live tasks use `term`, counting `query` itself and not `excluded`.
+fn usage(indexed: &HashMap<String, f64>, term: &str, query: &Doc, excluded: Option<&Doc>) -> f64 {
+    let mine = f64::from(u8::from(query.term_counts.contains_key(term)));
+    let theirs = f64::from(u8::from(
+        excluded.is_some_and(|d| d.term_counts.contains_key(term)),
+    ));
+    indexed.get(term).copied().unwrap_or(0.0) + mine - theirs
+}
+
+/// The text of one live task, for scoring.
+fn load_doc(conn: &Connection, id: &str) -> Result<Option<Doc>> {
+    let mut stmt = conn.prepare_cached(
+        "SELECT initiative_id, title, COALESCE(description, '') FROM tasks \
+         WHERE id = ?1 AND archived_at IS NULL",
+    )?;
+    let mut rows = stmt.query(params![id])?;
+    let Some(row) = rows.next()? else {
+        return Ok(None);
+    };
+    let (initiative_id, title, description): (String, String, String) =
+        (row.get(0)?, row.get(1)?, row.get(2)?);
+    let mut tags = conn.prepare_cached("SELECT tag FROM task_tags WHERE task_id = ?1")?;
+    let tags = tags
+        .query_map(params![id], |r| r.get::<_, String>(0))?
+        .map(|t| t.map(|t| t.to_lowercase()))
+        .collect::<rusqlite::Result<BTreeSet<_>>>()?;
+    Ok(Some(doc_from_row(Row {
+        id: id.to_string(),
+        initiative_id,
+        title,
+        description,
+        tags,
+        fingerprint: String::new(),
+    })))
+}
+
+/// The tasks worth scoring against `query`, which is the last doc, with the statistics of every
+/// live task. A likely duplicate has to share words (tags and initiative alone score under
+/// `DUPLICATE_MIN_SCORE`), so the word index finds it without reading the whole list.
+fn candidate_corpus(conn: &Connection, exclude_id: Option<&str>, query: Doc) -> Result<Corpus> {
+    let excluded = match exclude_id {
+        Some(id) => load_doc(conn, id)?,
+        None => None,
+    };
+    let live: i64 = conn.query_row(
+        "SELECT COUNT(*) FROM tasks WHERE archived_at IS NULL",
+        [],
+        |r| r.get(0),
+    )?;
+    let n = (live - i64::from(excluded.is_some()) + 1) as f64;
+
+    let indexed = indexed_usage(conn)?;
+    let used = |term: &str| usage(&indexed, term, &query, excluded.as_ref());
+    let mut weighted: Vec<(&String, f64)> = query
+        .term_counts
+        .iter()
+        // A word only this text has can find nothing.
+        .filter(|(term, _)| used(term) > 1.0)
+        .map(|(term, tf)| (term, (1.0 + tf.ln()) * idf(n, used(term))))
+        .collect();
+    weighted.sort_by(|a, b| b.1.total_cmp(&a.1).then(a.0.cmp(b.0)));
+    // Terms are letters and digits only, so quoting them is enough.
+    let wanted = weighted
+        .iter()
+        .take(MAX_QUERY_TERMS)
+        .map(|(term, _)| format!("\"{term}\""))
+        .collect::<Vec<_>>()
+        .join(" OR ");
+
+    let mut docs = Vec::new();
+    if !wanted.is_empty() {
+        let ids = conn
+            .prepare_cached(
+                "SELECT m.task_id FROM task_fts JOIN task_fts_map m ON m.docid = task_fts.rowid \
+                 WHERE task_fts MATCH ?1 AND m.task_id <> ?2 \
+                 ORDER BY bm25(task_fts, 3.0, 1.0), m.task_id LIMIT ?3",
+            )?
+            .query_map(
+                params![wanted, exclude_id.unwrap_or_default(), MAX_SCORED],
+                |r| r.get::<_, String>(0),
+            )?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        for id in ids {
+            docs.extend(load_doc(conn, &id)?);
+        }
+        // Ties are broken by position, so keep the order the full corpus had.
+        docs.sort_by(|a, b| a.id.cmp(&b.id));
+    }
+    let term_df: HashMap<String, f64> = docs
+        .iter()
+        .chain([&query])
+        .flat_map(|doc| doc.term_counts.keys())
+        .map(|term| (term.clone(), used(term)))
+        .collect();
+    docs.push(query);
+
+    let mut tag_df: HashMap<String, f64> = HashMap::new();
+    let mut stmt = conn.prepare_cached(
+        "SELECT lower(g.tag), COUNT(DISTINCT g.task_id) FROM task_tags g \
+           JOIN tasks t ON t.id = g.task_id \
+          WHERE t.archived_at IS NULL AND t.id <> ?1 GROUP BY lower(g.tag)",
+    )?;
+    for row in stmt.query_map(params![exclude_id.unwrap_or_default()], |r| {
+        Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?))
+    })? {
+        let (tag, df) = row?;
+        tag_df.insert(tag, df as f64);
+    }
+    for tag in &docs[docs.len() - 1].tags {
+        *tag_df.entry(tag.clone()).or_insert(0.0) += 1.0;
+    }
+    Ok(Corpus::with_stats(docs, n, &term_df, &tag_df))
+}
+
 /// Tasks that read like a task with this title, description, tags and initiative,
 /// highest score first. Nothing is written and nothing is indexed: the text is
 /// scored against the live tasks the way the stored index would score it, so it
@@ -718,19 +872,17 @@ pub fn similar_to_text(
     description: &str,
     tags: &[String],
 ) -> Result<Vec<SimilarTask>> {
-    let mut docs = load_docs(conn)?;
-    docs.retain(|d| Some(d.id.as_str()) != exclude_id);
     let mut term_counts = HashMap::new();
     tokenize(title, TITLE_TERM_BOOST, &mut term_counts);
     tokenize(description, 1.0, &mut term_counts);
-    docs.push(Doc {
+    let query = Doc {
         id: String::new(),
         initiative_id: initiative_id.to_string(),
         tags: tags.iter().map(|t| t.to_lowercase()).collect(),
         term_counts,
         fingerprint: String::new(),
-    });
-    let corpus = Corpus::new(docs);
+    };
+    let corpus = candidate_corpus(conn, exclude_id, query)?;
     let new = corpus.docs.len() - 1;
     let mut scored: Vec<(f64, usize, Value)> = (0..new)
         .filter_map(|j| {

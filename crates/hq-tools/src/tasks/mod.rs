@@ -13,6 +13,7 @@ use std::sync::Arc;
 use hq_tool_api::registry::HqTool;
 
 pub mod activity;
+mod compact;
 mod field_ledger;
 mod from_note;
 mod json;
@@ -251,6 +252,8 @@ pub(crate) fn build_task_tools(
 
 #[cfg(test)]
 mod board_tests;
+#[cfg(test)]
+mod compact_tests;
 #[cfg(test)]
 mod field_ledger_tests;
 #[cfg(test)]
