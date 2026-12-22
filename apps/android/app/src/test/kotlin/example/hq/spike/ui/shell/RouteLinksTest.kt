@@ -14,7 +14,8 @@ class RouteLinksTest {
             val last = web.substringAfterLast('/')
             when {
                 "view=" in web -> assertEquals(link, web.substringAfter("view="), t!!.web)
-                web == "/settings/spending" -> assertEquals(link, "usage", t!!.web)
+                // Pages the phone has no screen for open the web page inside the app, named in the link.
+                link.startsWith("hq://web/") -> assertEquals(link, link.substringAfter("hq://web/"), t!!.web)
                 first == "settings" -> assertEquals(link, last, t!!.screen)
                 first == "reminders" -> assertEquals(link, "reminders", t!!.screen)
                 first == "chat" -> assertEquals(link, Place.Chat to web.removePrefix("/chat").removePrefix("/").substringBefore('?').ifEmpty { null }, t!!.place to t.id)
