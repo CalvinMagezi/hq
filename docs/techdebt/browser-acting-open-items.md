@@ -1,7 +1,7 @@
 # Browser acting and sign-in: soft spots left on purpose
 
 **Reason skipped:** each item below is a known, narrow gap, found in review or while building and not worth blocking the work on.
-**Date:** 2026-12-22 (the acting items date from 2026-12-18)
+**Date:** 2026-12-22
 **Where:** `crates/hq-host/src/browser_approval.rs`, `crates/hq-host/src/browser/`, `crates/hq-tools/src/browser.rs`, `packages/chrome-extension/`
 **Remove when:** each item is fixed as written in its own line.
 
