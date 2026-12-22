@@ -52,6 +52,7 @@ import example.hq.spike.data.folderListing
 import example.hq.spike.data.folderCounts
 import example.hq.spike.data.moveNote
 import example.hq.spike.data.createNote
+import example.hq.spike.data.newMeetingNote
 import example.hq.spike.data.deleteNote
 import example.hq.spike.data.trash
 import example.hq.spike.data.trashedText
@@ -69,6 +70,7 @@ class NotesActions(
     val onOpenNote: (String) -> Unit = {},
     val onBack: () -> Unit = {},
     val onNew: (String) -> Unit = {},
+    val onNewMeeting: () -> Unit = {},
     val onEdit: () -> Unit = {},
     val onMenu: (Boolean) -> Unit = {},
     /** About this note: open it, close it, ask HQ again, and put back what HQ's last change replaced. */
@@ -176,7 +178,7 @@ class NotesViewModel(app: Application) : AndroidViewModel(app) {
 
     val actions = NotesActions(
         onRefresh = ::refresh, onOpenFolder = ::openFolder, onRetryFolder = ::retryFolder, onOpenNote = ::openNote,
-        onBack = ::back, onNew = ::newNote, onEdit = ::edit, onMenu = { open -> _state.update { it.copy(menu = open) } },
+        onBack = ::back, onNew = ::newNote, onNewMeeting = ::startMeeting, onEdit = ::edit, onMenu = { open -> _state.update { it.copy(menu = open) } },
         onTogglePin = ::togglePin, onMakeTask = ::makeTask,
         onAbout = about::open, onAboutClose = about::close, onAboutRetry = about::retry, onPutBack = about::putBack,
         onExport = { (_state.value.reader as? ReaderPhase.Ready)?.note?.let { n -> _state.update { it.copy(menu = false) }; exporter.choose(n.path, n.title, n.body) } },
@@ -878,6 +880,28 @@ class NotesViewModel(app: Application) : AndroidViewModel(app) {
         val text = draft ?: ""
         _state.update { it.copy(write = WriteState(null, folder, "", TextFieldValue(text, TextRange(text.length)), original = "", status = SaveStatus.Saved)) }
         push(NotesRoute.Write(null))
+    }
+
+    /** Makes the note of the meeting on now and opens it ready to type under Notes, its reader underneath. */
+    private fun startMeeting() {
+        viewModelScope.launch {
+            try {
+                val path = client.newMeetingNote()
+                val note = client.note(path)
+                openNote(path)
+                val body = NoteText.withoutFirstBlock(note.content)
+                val text = drafts.getString(draftKey(path, ""), null) ?: body
+                val at = NoteText.caretUnder(text, "## Notes")
+                _state.update {
+                    it.copy(write = WriteState(path, NoteRefs.folderTrail(path), VaultRules.titleOf(note.content, path), TextFieldValue(text, TextRange(at)), original = body, status = if (text != body) SaveStatus.Unsaved else SaveStatus.Saved, base = note.hash))
+                }
+                push(NotesRoute.Write(path))
+            } catch (e: NoteNotFound) {
+                _state.update { it.copy(notice = Notice(getApplication<Application>().getString(example.hq.spike.R.string.notes_new_meeting_fail))) }
+            } catch (e: HqUnavailable) {
+                _state.update { it.copy(notice = Notice(getApplication<Application>().getString(example.hq.spike.R.string.notes_new_meeting_fail))) }
+            }
+        }
     }
 
     private fun edit() {
