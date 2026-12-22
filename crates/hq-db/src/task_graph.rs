@@ -183,11 +183,6 @@ fn doc_from_row(row: Row) -> Doc {
     }
 }
 
-#[cfg(test)]
-fn load_docs(conn: &Connection) -> Result<Vec<Doc>> {
-    Ok(load_rows(conn)?.into_iter().map(doc_from_row).collect())
-}
-
 impl Corpus {
     fn new(docs: Vec<Doc>) -> Self {
         let n = docs.len() as f64;

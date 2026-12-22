@@ -322,8 +322,8 @@ impl HqTool for TaskListTool {
     fn description(&self) -> &str {
         "List tasks, filtered by space, initiative, status, tag or priority. `tag` also finds an \
          agent's queue: agents are routed by tag, so `{\"tag\": \"reviewer\"}` returns every task \
-         tagged for \"reviewer\". To read many, pass compact: one short row each. Otherwise rows \
-         leave out `description` unless include_description is true; task_get returns one task in full. Replies are paged: check `has_more` and pass `offset` for \
+         tagged for \"reviewer\". `compact` gives short rows, for reading many; other rows omit \
+         `description` unless include_description. task_get returns one in full. Replies are paged: check `has_more` and pass `offset` for \
          the rest, never assume one reply is the whole list."
     }
     fn parameters(&self) -> Value {
@@ -342,8 +342,8 @@ impl HqTool for TaskListTool {
                 "topic": { "type": "string", "description": "Only this topic's tasks: its tag from the topic list" },
                 "search": { "type": "string", "description": "Words that must all appear in the title, description or id" },
                 "updated_since": { "type": "string", "description": "Only tasks changed after this UTC time or date. Pass the previous reply's `as_of` to poll." },
-                "sort": { "type": "string", "enum": ["activity", "updated", "created", "priority"], "description": "Latest real work (default), latest write, newest or most urgent first" },
-                "compact": { "type": "boolean", "description": "Short rows under `columns`, for reading many" },
+                "sort": { "type": "string", "enum": ["activity", "updated", "created", "priority"], "description": "Default: activity, the latest real work" },
+                "compact": { "type": "boolean" },
                 "archived": { "type": "boolean", "description": "List deleted tasks instead of the rest" },
                 "shelf": { "type": "string", "enum": ["include", "exclude", "only"], "description": "Shelved tasks (task_shelve): include (default), leave out or list only them" },
                 "stale": { "type": "boolean", "description": "Only in-progress tasks nobody holds that look abandoned (see task_stale)" },

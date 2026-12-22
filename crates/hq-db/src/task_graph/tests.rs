@@ -136,6 +136,11 @@ fn top_ids(db: &Database, id: &str, k: usize) -> Vec<String> {
     .unwrap()
 }
 
+/// Every live task, tokenized: what the graph build reads.
+fn load_docs(conn: &Connection) -> Result<Vec<Doc>> {
+    Ok(load_rows(conn)?.into_iter().map(doc_from_row).collect())
+}
+
 #[test]
 fn retrieval_quality_on_labeled_fixture() {
     const K: usize = 2;
