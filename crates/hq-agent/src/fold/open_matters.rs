@@ -21,6 +21,51 @@ use hq_db::thread_folds::{self, Fold};
 /// Where the note lives, relative to the vault.
 pub const NOTE_PATH: &str = "Notebooks/Open matters.md";
 
+/// Where personal and health matters go instead, marked private so nothing from it reaches a
+/// draft for someone else.
+pub const PRIVATE_NOTE_PATH: &str = "Notebooks/Open matters private.md";
+
+/// Words that make a matter personal, beside what [`hq_core::sensitive`] already holds back.
+const PERSONAL_WORDS: &[&str] = &[
+    "family",
+    "wife",
+    "husband",
+    "mum",
+    "mom",
+    "mother",
+    "father",
+    "dad",
+    "sister",
+    "brother",
+    "son",
+    "daughter",
+    "children",
+    "kids",
+    "baby",
+    "aunt",
+    "uncle",
+    "cousin",
+    "grandmother",
+    "grandfather",
+    "doctor",
+    "hospital",
+    "clinic",
+    "surgery",
+    "treatment",
+    "prescription",
+    "medicine",
+    "sickle",
+];
+
+/// Whether a matter is about the owner's family or health rather than their work.
+fn is_personal(text: &str) -> bool {
+    hq_core::sensitive::is_sensitive_for_memory(text)
+        || text
+            .to_lowercase()
+            .split(|c: char| !c.is_alphanumeric())
+            .any(|w| PERSONAL_WORDS.contains(&w))
+}
+
 /// At most this many entries, newest blocks first, so the note stays short on a phone.
 const MAX_ITEMS: usize = 30;
 
@@ -168,9 +213,40 @@ pub fn render(matters: &[Matter], updated: &str) -> String {
     out
 }
 
-/// Rewrites the note from the owner's active blocks. Writes only when the text changed, and only
-/// once the note has something to say or already exists, so a vault with no folds gets no file.
-/// Returns how many matters it lists.
+/// The private note's text: the same list under its own title, marked private.
+fn render_private(matters: &[Matter], updated: &str) -> String {
+    render(matters, updated)
+        .replacen(
+            "title: Open matters\n",
+            "title: Open matters private\naudience: private\n",
+            1,
+        )
+        .replacen("# Open matters\n", "# Open matters private\n", 1)
+}
+
+/// Writes `text` over `path` when the body changed. A note with nothing to say is not created.
+fn replace_note(path: &Path, empty: bool, text: &str) -> Result<()> {
+    let existing = std::fs::read_to_string(path).ok();
+    if empty && existing.is_none() {
+        return Ok(());
+    }
+    let body_of = |text: &str| text.split_once("\n---\n").map(|(_, b)| b.to_string());
+    if existing.as_deref().and_then(body_of) == body_of(text) {
+        return Ok(());
+    }
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir)?;
+    }
+    let tmp = path.with_extension("md.tmp");
+    std::fs::write(&tmp, text)?;
+    std::fs::rename(&tmp, path)?;
+    Ok(())
+}
+
+/// Rewrites the notes from the owner's active blocks: work matters in [`NOTE_PATH`], personal and
+/// health ones in [`PRIVATE_NOTE_PATH`]. Writes only when the text changed, and only once a note
+/// has something to say or already exists, so a vault with no folds gets no file. Returns how
+/// many matters are listed across both.
 pub fn write(db: &Database, vault_path: &Path) -> Result<usize> {
     let blocks = db.with_conn(thread_folds::owner_active)?;
     // What the owner marked done stays off the list, however often a summary lists it again.
@@ -182,24 +258,24 @@ pub fn write(db: &Database, vault_path: &Path) -> Result<usize> {
             &m.text,
         ))
     });
-    let path = vault_path.join(NOTE_PATH);
-    let existing = std::fs::read_to_string(&path).ok();
-    if matters.is_empty() && existing.is_none() {
-        return Ok(0);
-    }
-    let body_of = |text: &str| text.split_once("\n---\n").map(|(_, b)| b.to_string());
+    let listed = matters.len();
+    let (private, work): (Vec<Matter>, Vec<Matter>) =
+        matters.into_iter().partition(|m| is_personal(&m.text));
     let updated = chrono::Local::now().format("%Y-%m-%d %H:%M").to_string();
-    let text = render(&matters, &updated);
-    if existing.as_deref().and_then(body_of) == body_of(&text) {
-        return Ok(matters.len());
+    let mut main = render(&work, &updated);
+    if !private.is_empty() {
+        main.push_str(&format!(
+            "\nPersonal matters ({}) are kept in [[Open matters private]].\n",
+            private.len()
+        ));
     }
-    if let Some(dir) = path.parent() {
-        std::fs::create_dir_all(dir)?;
-    }
-    let tmp = path.with_extension("md.tmp");
-    std::fs::write(&tmp, text)?;
-    std::fs::rename(&tmp, &path)?;
-    Ok(matters.len())
+    replace_note(
+        &vault_path.join(PRIVATE_NOTE_PATH),
+        private.is_empty(),
+        &render_private(&private, &updated),
+    )?;
+    replace_note(&vault_path.join(NOTE_PATH), listed == 0, &main)?;
+    Ok(listed)
 }
 
 #[cfg(test)]
@@ -355,5 +431,19 @@ mod tests {
         let note = std::fs::read_to_string(dir.path().join(NOTE_PATH)).unwrap();
         assert!(!note.contains("Okello"));
         assert!(note.contains("Nothing open right now."));
+    }
+
+    #[test]
+    fn family_and_health_matters_are_told_from_work() {
+        assert!(is_personal("book the clinic for Friday"));
+        assert!(is_personal("call my sister back"));
+        assert!(is_personal("refill the medication"));
+        assert!(!is_personal(
+            "pin the release note and pay the party supplier"
+        ));
+        assert!(!is_personal("send the person on the team the sonnet draft"));
+        let note = render_private(&[], "2026-01-01 10:00");
+        assert!(note.contains("\naudience: private\n"), "{note}");
+        assert!(note.contains("# Open matters private\n"), "{note}");
     }
 }

@@ -1,27 +1,72 @@
 package example.hq.spike.home
 
 import android.content.Context
+import android.os.PowerManager
 import android.os.SystemClock
+import example.hq.spike.HubService
 import example.hq.spike.calendar.AndroidCalendarReader
+import example.hq.spike.capture.TaskLine
 import example.hq.spike.data.HqClient
 import example.hq.spike.data.HqServices
 import example.hq.spike.data.HqUnavailable
 import example.hq.spike.data.helpers
 import example.hq.spike.data.inProgress
+import example.hq.spike.data.LaneReport
 import example.hq.spike.data.laneQuotas
 import example.hq.spike.data.vaultSignals
 import example.hq.spike.ui.inbox.CardKind
 import example.hq.spike.ui.inbox.InboxWords
+import kotlinx.coroutines.async
 import kotlinx.coroutines.runBlocking
 import org.json.JSONObject
 
-/** Fills [HqStateStore] from the hub poll. Reads HQ at most every [EVERY_MS], and only once the launcher is installed. */
+/**
+ * Fills [HqStateStore] from the hub poll, and only once the launcher is installed. Reads HQ every [EVERY_MS], or sooner
+ * when HQ says something changed or the launcher comes on screen, as long as the phone's screen is on.
+ */
 object HqStateFeed {
     private const val EVERY_MS = 30_000L
+    /** The least between two reads when something changed: a busy helper sends changes many times a minute. */
+    private const val CHANGED_MS = 10_000L
+    /** The least between two reads when the launcher asked, which means the owner is looking. */
+    private const val ASKED_MS = 5_000L
+    private const val SHORTEST_WAIT_MS = 250L
     private const val TASK_ROWS = 1
     const val HOME_PACKAGE = "online.agenthq.home"
 
     @Volatile private var lastAt = 0L
+    /** The gap an early read must keep, or [EVERY_MS] when nothing asked for one. */
+    @Volatile private var wantedGap = EVERY_MS
+
+    /** HQ said something changed. */
+    @JvmStatic
+    fun changed() {
+        wantedGap = minOf(wantedGap, CHANGED_MS)
+    }
+
+    /** The launcher came on screen and wants facts from now. */
+    fun launcherAsked() {
+        wantedGap = ASKED_MS
+        HubService.wakeAlerts()
+    }
+
+    /** HQ answers again after a restart or an update, so nothing read before counts. */
+    fun reconnected() {
+        lastAt = 0L
+        changed()
+    }
+
+    internal fun waitMs(gap: Long, lastAt: Long, now: Long): Long = (lastAt + gap - now).coerceAtLeast(0)
+
+    /** How long the hub poll may sleep before an early read is due. */
+    @JvmStatic
+    fun dueInMs(c: Context): Long {
+        val gap = wantedGap
+        if (gap >= EVERY_MS || !screenOn(c)) return Long.MAX_VALUE
+        return waitMs(gap, lastAt, SystemClock.elapsedRealtime()).coerceAtLeast(SHORTEST_WAIT_MS)
+    }
+
+    private fun screenOn(c: Context): Boolean = c.getSystemService(PowerManager::class.java)?.isInteractive == true
 
     /** What the alert poll already knows, so the launcher counts the same approvals the widget does. */
     @JvmStatic
@@ -45,24 +90,36 @@ object HqStateFeed {
     @JvmStatic
     fun refresh(c: Context) {
         val now = SystemClock.elapsedRealtime()
-        if (!wanted(c) || now - lastAt < EVERY_MS) return
+        if (!wanted(c)) {
+            wantedGap = EVERY_MS
+            return
+        }
+        val gap = if (screenOn(c)) wantedGap else EVERY_MS
+        if (waitMs(gap, lastAt, now) > 0) return
         lastAt = now
+        wantedGap = EVERY_MS
         val client = HqServices.get(c.applicationContext).background
         try {
-            val rows = runBlocking { client.helpers() }.filter { !it.archived && it.alive != false }
-            val (top, total) = runBlocking { client.inProgress(TASK_ROWS) }
-            val quotas = runCatching { runBlocking { client.laneQuotas() } }.getOrNull()
-            val notes = runCatching { recentNotes(runBlocking { client.vaultSignals() }.recent) }.getOrNull()
+            // Side by side, so the launcher waits for the slowest answer and not for all of them in turn.
+            val facts = runBlocking {
+                val helpers = async { client.helpers() }
+                val tasks = async { client.inProgress(TASK_ROWS) }
+                val quotas = async { runCatching { client.laneQuotas() }.getOrNull() }
+                val notes = async { runCatching { recentNotes(client.vaultSignals().recent) }.getOrNull() }
+                Facts(helpers.await(), tasks.await(), quotas.await(), notes.await())
+            }
+            val rows = facts.helpers.filter { !it.archived && it.alive != false }
+            val (top, total) = facts.tasks
             val events = nextCalendarEvents(AndroidCalendarReader(c.applicationContext))
             HqStateStore.update(c) {
                 it.copy(
                     bridge = HqState.Bridge.Linked,
                     agents = rows.map { r ->
-                        HqState.AgentFact(r.id, r.label, r.harness, HqState.agentState(r.agentStatus), r.taskTitle, laneQuotaLabel(quotas, r.harness))
+                        HqState.AgentFact(r.id, r.label, r.harness, HqState.agentState(r.agentStatus), r.taskTitle, laneQuotaLabel(facts.quotas, r.harness))
                     },
                     tasksRunning = total,
                     activeTitle = top.firstOrNull()?.title,
-                    recentNotes = notes ?: it.recentNotes,
+                    recentNotes = facts.notes ?: it.recentNotes,
                     calendarEvents = events,
                 )
             }
@@ -101,6 +158,13 @@ object HqStateFeed {
 
     /** Whether the HQ launcher is installed, so Settings shows its switch. */
     fun launcherInstalled(c: Context): Boolean = wanted(c)
+
+    private class Facts(
+        val helpers: List<HqClient.HelperRow>,
+        val tasks: Pair<List<TaskLine>, Int>,
+        val quotas: LaneReport?,
+        val notes: List<HqState.RecentNote>?,
+    )
 
     private fun wanted(c: Context): Boolean = try {
         c.packageManager.getPackageInfo(HOME_PACKAGE, 0); true

@@ -121,7 +121,9 @@ private class HomeSession(
     private val wallpaper = ViewModelProvider(activity)[HomeWallpaper::class.java]
     val widgets = HomeWidgetHost(activity, repository, savedState).also { repository.validWidget = it::isValid }
     private var hqJob: Job? = null
-    private var hqState by mutableStateOf<HqState?>(null)
+    private val hqSource = HqStateSource(activity.applicationContext)
+    // Kept while home is off screen, so coming back shows it at once and not an empty card.
+    private var hqFeed by mutableStateOf(hqSource.initial())
     private var mode by mutableStateOf(modeSource.mode.value)
     private var digest by mutableStateOf<DigestState>(DigestState.Unavailable)
     private var acting by mutableStateOf(false)
@@ -142,7 +144,7 @@ private class HomeSession(
         activity.setContent {
             HomeIcons(repository.iconStyle, repository.snapshot?.apps) {
                 HomeScreen(
-                    repository, widgets, hqState, locked, drawerOpening, { drawerOpening = it },
+                    repository, widgets, hqFeed, locked, drawerOpening, { drawerOpening = it },
                     HomeHqControls(mode, ::persistMode, digest, acting, onStopActing),
                     wallpaper,
                 )
@@ -158,14 +160,13 @@ private class HomeSession(
             launch { modeSource.mode.collect { mode = it } }
             launch { digestSource.rows.collect { digest = it } }
             launch { actingSource.acting.collect { acting = it } }
-            HqStateSource(activity.applicationContext).states.collect { hqState = it }
+            hqSource.feeds.collect { hqFeed = it }
         }
     }
 
     fun stop() {
         hqJob?.cancel()
         hqJob = null
-        hqState = null
         digest = DigestState.Unavailable
         acting = false
         locked = true
