@@ -1,5 +1,5 @@
 import { Link } from '@tanstack/react-router'
-import { Archive, Bell, Brain, CheckSquare, ChevronRight, Terminal, Clock, Code, Folder, Gauge, KeyRound, Lock, LogOut, MessageSquare, Monitor, ShieldCheck, Smartphone, BarChart3, type LucideIcon } from 'lucide-react'
+import { Activity, Archive, Bell, Brain, CheckSquare, ChevronRight, Terminal, Clock, Code, Folder, Gauge, KeyRound, Lock, LogOut, MessageSquare, Monitor, ShieldCheck, Smartphone, BarChart3, type LucideIcon } from 'lucide-react'
 import { settingsGroups, type WhereHqRuns } from '~/lib/settingsGroups'
 import { t } from '~/strings'
 
@@ -17,6 +17,7 @@ const ROW_ICONS: Record<string, LucideIcon> = {
   safety: ShieldCheck,
   folders: Folder,
   access: Lock,
+  activity: Activity,
   memory: Brain,
   backup: Archive,
   work_tasks: CheckSquare,

@@ -41,6 +41,10 @@ internal data class HqState(
     val askItems: List<HqAsk> = emptyList(),
     /** HQ's own app said it could not reach HQ when it wrote this. */
     val offline: Boolean = false,
+    /** HQ is doing something on this phone right now. */
+    val acting: Boolean = false,
+    /** The phone's mode as HQ set it: normal, meeting, focus, night or driving. */
+    val phoneMode: String = "normal",
 ) {
     fun isStale(now: Long): Boolean = updatedAt < now - TEN_MINUTES_MS
 
@@ -73,6 +77,8 @@ internal data class HqState(
                     calendarEvents = parseCalendarEvents(encoded.optJSONArray("calendarEvents")),
                     askItems = parseAskItems(encoded.optJSONArray("askItems")),
                     offline = encoded.optString("bridge") == "offline",
+                    acting = encoded.optJSONObject("control")?.optBoolean("acting") == true,
+                    phoneMode = encoded.optJSONObject("control")?.optString("mode").orEmpty().ifBlank { "normal" },
                 )
             }.getOrNull()
         }

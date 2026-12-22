@@ -725,6 +725,20 @@ fn session_routes(router: Router<Arc<WsState>>) -> Router<Arc<WsState>> {
         // Owner-only: teams of helpers, and one stop for a whole team. Lite does not serve them.
         .route("/api/teams", get(teams_api::list_handler))
         .route("/api/teams/{id}/stop", post(teams_api::stop_handler))
+        // Owner-only: what agents did, and the agents that can reach HQ. Lite does not serve them.
+        .route(
+            "/api/agent-activity",
+            get(agent_activity_api::activity_handler),
+        )
+        .route("/api/agents", get(agent_activity_api::agents_handler))
+        .route(
+            "/api/agents/{id}/pause",
+            post(agent_activity_api::pause_handler),
+        )
+        .route(
+            "/api/agents/{id}/resume",
+            post(agent_activity_api::resume_handler),
+        )
         // Owner-only: spend per desk and the owner's cap for one desk. Lite does not serve them.
         .route(
             "/api/harness-sessions/spend",
