@@ -447,7 +447,7 @@ private fun ofChat(card: InboxCard, threadId: String, sessionIds: Set<String>): 
     }
 
 @Composable
-private fun NeedCard(
+internal fun NeedCard(
     card: InboxCard,
     answer: Answer?,
     offline: Boolean,

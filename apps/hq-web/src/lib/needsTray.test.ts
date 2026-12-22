@@ -14,6 +14,7 @@ describe('the Needs you tray', () => {
       at('desk_cap', '2026-01-02T00:00:00Z'),
       { ...items.approval, id: 'val_done', state: 'resolved' },
       { ...items.approval, id: 'val_update', waiting: undefined },
+      { ...items.approval, id: 'val_quiet', silenced: true },
     ])
     expect(listed.map((i) => i.waiting.kind)).toEqual(['desk_cap', 'approval', 'task_review'])
     expect(listed.map((i) => i.waiting.blocks)).toEqual([true, true, false])

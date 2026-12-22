@@ -231,10 +231,12 @@ class InboxViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /** Opens one item on its own page, once the list has it: a notification or a link can arrive before the first read. */
-    fun openItem(id: String) {
+    /** Opens one waiting item's page; [onGone] when it no longer waits, so the tap still lands somewhere. */
+    fun openItem(id: String, onGone: () -> Unit = {}) {
         viewModelScope.launch {
             if (_state.value.needs.none { it.id == id }) refresh()
-            _state.value.needs.firstOrNull { it.id == id }?.let { card -> _state.update { it.copy(details = card) } }
+            val card = _state.value.needs.firstOrNull { it.id == id }
+            if (card != null) _state.update { it.copy(details = card) } else onGone()
         }
     }
 

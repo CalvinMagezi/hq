@@ -12,10 +12,10 @@ export function trayHiddenOn(pathname: string): boolean {
   return COVERED.some((re) => re.test(pathname))
 }
 
-/** Everything that waits, what holds work up first, each group oldest first. */
+/** Everything that waits, what holds work up first, each group oldest first. A silenced topic stays quiet. */
 export function trayItems(items: NotificationItem[]): TrayItem[] {
   return items
-    .filter((i): i is TrayItem => i.state === 'pending' && Boolean(i.waiting))
+    .filter((i): i is TrayItem => i.state === 'pending' && !i.silenced && Boolean(i.waiting))
     .sort((a, b) => Number(b.waiting.blocks) - Number(a.waiting.blocks) || Date.parse(a.created_at) - Date.parse(b.created_at))
 }
 

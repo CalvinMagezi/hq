@@ -103,6 +103,8 @@ data class InboxCard(
     val notice: example.hq.spike.data.NoticeFacts? = null,
     /** For a structured question HQ asked (`ask_owner`): its questions and options. Such a card is never answered with Allow. */
     val ask: example.hq.spike.data.AskFacts? = null,
+    /** Work is held until this is answered, so it raises the tray. */
+    val blocks: Boolean = false,
 ) {
     /** The file's name, for the button. */
     val fileName: String? get() = file?.substringAfterLast('/')?.ifBlank { null }
@@ -158,12 +160,16 @@ object InboxWords {
     const val REMINDER_SOURCE = "reminder"
     private val RUN_TITLE = Regex("^HQ wants to run (\\S+)$")
 
+    /** What holds work up, for an HQ that does not say so itself. */
+    private val OLDER_BLOCKING = setOf(CardKind.SignIn, CardKind.Ask, CardKind.HelperAsks, CardKind.SandboxGrant, CardKind.Approval, CardKind.DeskCap, CardKind.PausedHelper)
+
     fun card(item: InboxItem): InboxCard = worded(item).let { c ->
         c.copy(
             title = plainTitle(c.title), silenced = item.silenced, group = item.sourceGroup, ownerOnly = item.ownerOnly,
             expiredReason = item.expiredReason, siteApprovals = item.siteApprovals, digest = item.sourceTask == DIGEST_SOURCE,
             openLabel = bringBackLabel(item), read = item.read, sourceTask = item.sourceTask, fromHelper = item.dialog != null, file = item.file,
             chat = item.chat, hasChat = item.hasChat, notice = item.notice, ask = item.ask,
+            blocks = item.waiting?.blocks ?: (c.kind in OLDER_BLOCKING),
         )
     }
 
