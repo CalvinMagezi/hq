@@ -333,7 +333,11 @@ pub fn mark_reviewed(
 pub struct StoredMessage {
     #[serde(flatten)]
     pub message: ChatMessage,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        serialize_with = "with_step_words"
+    )]
     pub meta: Option<serde_json::Value>,
     /// Where the message was written or delivered (`web`, `android`, `desktop`, `telegram`,
     /// `discord`, `cli`). `None` for messages from before migration 167: read those as their
@@ -343,6 +347,18 @@ pub struct StoredMessage {
     /// Reply-to, star and off the record (migration 168).
     #[serde(flatten)]
     pub marks: Marks,
+}
+
+/// Replies saved before HQ sent the plain line for each step get it as they are served.
+fn with_step_words<S: serde::Serializer>(
+    meta: &Option<serde_json::Value>,
+    out: S,
+) -> std::result::Result<S::Ok, S::Error> {
+    let mut meta = meta.clone();
+    if let Some(meta) = &mut meta {
+        hq_core::step_words::fill_steps(meta);
+    }
+    meta.serialize(out)
 }
 
 /// What the owner's app marked a message with. Set by the server from the owner's send or tap,

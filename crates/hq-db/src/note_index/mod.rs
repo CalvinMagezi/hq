@@ -11,6 +11,7 @@
 
 pub mod links;
 pub mod meta;
+pub mod moves;
 
 use anyhow::Result;
 use chrono::DateTime;
