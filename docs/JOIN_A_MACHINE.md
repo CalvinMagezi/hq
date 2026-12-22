@@ -110,9 +110,7 @@ today, read from the code and not yet run on two real phones:
 4. Each phone now lists the other under "Paired with this phone".
 
 What a peer phone does not do yet: it keeps its own notes (no replication, HUB-2), it does not take
-over when the first phone is gone (`docs/HUB_LEASE.md`: the loop is not started), and it does not
-report its battery and storage to the first phone's machine registry
-(`docs/techdebt/machine-facts-phone-side-not-built.md`).
+over when the first phone is gone (`docs/HUB_LEASE.md`: the loop is not started).
 
 ## Older setup: Tailscale and a join code
 

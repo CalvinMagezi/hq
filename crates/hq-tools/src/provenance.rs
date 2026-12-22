@@ -193,6 +193,7 @@ pub fn pass_on_attestation(outer: &Value, inner: &mut Value) {
     for (key, value) in attested {
         let runtime_set = key.starts_with(NATIVE_ARG_PREFIX)
             || key == crate::harness_session::CONNECTOR_ARG
+            || key == crate::harness_session::OWNER_FOLDERS_READ_ONLY_ARG
             || [
                 hq_db::actors::ACTOR_ARG,
                 hq_db::actors::SESSION_ARG,

@@ -28,4 +28,12 @@ class ChangeFramesTest {
     @Test fun aLongFrameIsNotLookedInto() {
         assertFalse(ChangeFrames.wakesAlerts("""{"type":"text_delta","content":"${"x".repeat(700)}:change\""}"""))
     }
+
+    @Test fun onlyWhatWaitsOnTheOwnerMovesTheInbox() {
+        assertTrue(ChangeFrames.movesInbox("""{"type":"inbox:change"}"""))
+        assertTrue(ChangeFrames.movesInbox("""{"type":"notification:badge_count","unread_count":2}"""))
+        assertTrue(ChangeFrames.movesInbox("""{"action":"approve","id":"v-1","new_state":"approved","type":"notification:resolved"}"""))
+        assertFalse(ChangeFrames.movesInbox("""{"type":"helpers:change"}"""))
+        assertFalse(ChangeFrames.movesInbox("""{"type":"turn_end","thread_id":"t-1"}"""))
+    }
 }
