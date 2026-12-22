@@ -367,6 +367,19 @@ pub struct PublishAsk {
     /// refuses the request, which is the safe way to fail.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub replace: Option<String>,
+    /// The commit a pre-PR review approved: the host refuses to push any other. An older host
+    /// does not know the field and refuses the request, which is the safe way to fail.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub expect_head: Option<String>,
+    /// The merge base the review read the change against; the host refuses a push whose branch
+    /// forks from the base anywhere else.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub expect_merge_base: Option<String>,
+    /// Report what a pre-PR review reads (head, merge base, size, paths, the patch). Off unless
+    /// the review gate is on, so a publish with the gate off asks the host for exactly what it
+    /// always did.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub review: bool,
 }
 
 /// What the host's checks found, and the pull request once it is open.
@@ -382,6 +395,19 @@ pub struct PublishOutcome {
     pub url: Option<String>,
     #[serde(default)]
     pub existing: bool,
+    /// What the review gate reads; an older host sends none of it.
+    #[serde(default)]
+    pub head: String,
+    #[serde(default)]
+    pub merge_base: String,
+    #[serde(default)]
+    pub lines: u32,
+    #[serde(default)]
+    pub docs_or_comments_only: bool,
+    #[serde(default)]
+    pub paths: Vec<String>,
+    #[serde(default)]
+    pub diff: Option<String>,
 }
 
 /// A pull request whose check status the host reads with its own `gh` login.
