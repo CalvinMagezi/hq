@@ -185,6 +185,18 @@ pub enum BridgeAction {
         #[command(flatten)]
         net: NetArgs,
     },
+    /// Finish taking HQ over on this phone, on the hub's restored vault before it is swapped in
+    /// (the phone app runs it): keep this phone's own pairings, claim HQ, let the old hub show it
+    TakeOver {
+        /// The vault this phone is about to replace
+        #[arg(long)]
+        from: PathBuf,
+        /// The device id of the phone that held HQ
+        #[arg(long)]
+        hub: Option<String>,
+        #[command(flatten)]
+        net: NetArgs,
+    },
     /// Revoke a peer. A running `serve` stops serving it at its next request; the bridge of a
     /// running daemon closes its connections at once when it revokes through its own API
     Revoke { id: String },
@@ -447,6 +459,11 @@ async fn start(net: &NetArgs, db: Database, serve: bool, setup: Option<Role>) ->
         None
     };
     let hook = Arc::new(super::bridge_control::HandoverHook::default());
+    let lease = if serve && setup == Some(Role::Hub) {
+        offer_lease(config.as_ref(), &mut services, db.clone()).await?
+    } else {
+        None
+    };
     let (follow, state, handover, facts, apps) = if serve && setup == Some(Role::Hub) {
         (
             offer_follow(config.as_ref(), &mut services).await?,
@@ -491,6 +508,9 @@ async fn start(net: &NetArgs, db: Database, serve: bool, setup: Option<Role>) ->
         bridge.hold(listener);
     }
     if let Some(listener) = apps {
+        bridge.hold(listener);
+    }
+    if let Some(listener) = lease {
         bridge.hold(listener);
     }
     bridge.share(hook);
@@ -651,6 +671,34 @@ async fn offer_apps(
     Ok(Some(listener))
 }
 
+/// Offers this phone's voter (which term it last heard of, and who holds it) to the phones in
+/// `bridge.followers`, as the service `hub-lease`, so a phone that held HQ can learn it moved.
+/// Nothing is offered while the list is empty.
+async fn offer_lease(
+    config: Option<&HqConfig>,
+    services: &mut Option<hq_bridge::Services>,
+    db: Database,
+) -> Result<Option<hq_bridge::lease::LeaseListener>> {
+    let Some(config) = config else {
+        return Ok(None);
+    };
+    let ids = config.bridge.followers().map_err(|e| anyhow!(e))?;
+    if ids.is_empty() {
+        return Ok(None);
+    }
+    let peers = ids
+        .iter()
+        .map(|id| id.parse::<EndpointId>())
+        .collect::<Result<std::collections::BTreeSet<_>, _>>()
+        .map_err(|_| anyhow!("bridge.followers: not a machine id"))?;
+    let listener =
+        hq_bridge::lease::LeaseListener::serve(hq_bridge::lease::open_voter(&db)?).await?;
+    let services =
+        services.get_or_insert_with(|| hq_bridge::Services::new(std::collections::BTreeMap::new()));
+    listener.offer(services, peers);
+    Ok(Some(listener))
+}
+
 /// Offers a planned move of HQ to the phones in `bridge.followers`, as the service `hub-handover`.
 /// Nothing is offered while the list is empty.
 async fn offer_handover(
@@ -722,6 +770,25 @@ pub async fn run(config: &HqConfig, action: BridgeAction) -> Result<()> {
         BridgeAction::Serve { net } => serve(&net, db).await,
         BridgeAction::Run { net } => run_control(&net, db).await,
         BridgeAction::Ping { peer, count, net } => ping(&net, db, &peer, count).await,
+        BridgeAction::TakeOver { from, hub, net } => {
+            let me = hq_bridge::key::load_or_create_key(&key_path(&net)?)?
+                .public()
+                .to_string();
+            let own = HqConfig {
+                vault_path: from,
+                ..config.clone()
+            }
+            .db_path();
+            let done = super::bridge_control::take_over(
+                &db,
+                &own,
+                &me,
+                hub.as_deref(),
+                &HqConfig::config_file_path(),
+            )?;
+            println!("{}", serde_json::to_string(&done)?);
+            Ok(())
+        }
         BridgeAction::Doctor => {
             if !super::bridge_doctor::run(&db, config).await? {
                 std::process::exit(1);
@@ -1450,6 +1517,30 @@ mod tests {
             .expect("services were made for the offer")
             .peers
             .get(hq_bridge::handover::SERVICE)
+            .cloned()
+            .unwrap();
+        assert!(named.iter().any(|id| id.to_string() == phone));
+    }
+
+    #[tokio::test]
+    async fn followers_are_offered_the_hub_term_with_a_list_alone() {
+        let phone = iroh::SecretKey::generate().public().to_string();
+        let db = Database::open_memory().unwrap();
+        let mut config = HqConfig::default();
+        let mut services = None;
+        assert!(
+            offer_lease(Some(&config), &mut services, db.clone())
+                .await
+                .unwrap()
+                .is_none()
+        );
+        config.bridge.followers = vec![phone.clone()];
+        let listener = offer_lease(Some(&config), &mut services, db).await.unwrap();
+        assert!(listener.is_some());
+        let named = services
+            .expect("services were made for the offer")
+            .peers
+            .get(hq_bridge::lease::SERVICE)
             .cloned()
             .unwrap();
         assert!(named.iter().any(|id| id.to_string() == phone));

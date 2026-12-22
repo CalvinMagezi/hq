@@ -258,7 +258,8 @@ mod tests {
 
     /// The agent profile is the notes key with a few reads added and a few noisy tools left out,
     /// and nothing else: a tool reaching an outside agent that the notes key does not has to be a
-    /// read-only one or the task link, which writes nothing but a pointer.
+    /// read-only one, the task link (which writes nothing but a pointer), or `vault_bulk`, which
+    /// the owner settled on for this profile: previewed first, and undone in one call.
     #[test]
     fn the_agent_profile_is_the_notes_key_less_noise_plus_reads() {
         let left_out = [
@@ -273,6 +274,7 @@ mod tests {
             "task_activity",
             "note_provenance",
             "vault_batch_read",
+            "vault_bulk",
             // How a machine or a phone is. Neither answers an outside agent until the owner has
             // tapped a card for that machine (`device_state/access.rs`), so neither is ReadOnly
             // and neither is on the read key.

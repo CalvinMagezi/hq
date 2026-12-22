@@ -27,18 +27,6 @@ export function invalidateNote(client: QueryClient, path: string): Promise<void>
   return client.invalidateQueries({ predicate: (q) => q.queryKey.includes(path) })
 }
 
-/** Calls `onChange` when the note at `path` changed somewhere else. */
-export function useNoteChanged(path: string | null | undefined, onChange: (change: NoteChanged) => void): void {
-  const ws = useWSOptional()
-  useEffect(() => {
-    if (!ws || !path) return
-    return ws.subscribe((msg) => {
-      const change = noteChangedIn(msg)
-      if (change && change.path === path) onChange(change)
-    })
-  }, [ws, path, onChange])
-}
-
 /** Reloads any note on screen when hq says it changed. Mounted once, under the socket and the query client. */
 export function NoteChangedBridge(): null {
   const ws = useWSOptional()

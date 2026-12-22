@@ -1,0 +1,61 @@
+import { useQuery } from '@tanstack/react-query'
+import { Link } from '@tanstack/react-router'
+import { Sheet } from '~/components/ui/Sheet'
+import { Bar, CopilotCard, ProviderCard } from '~/components/settings/UsageLimits'
+import { budgetsQuery, pct, providersQuery, usd, type BudgetStatus } from '~/lib/usageApi'
+import { fetchSettings } from '~/lib/settingsApi'
+import { spanWords, standingWords } from '~/lib/spendLimits'
+import { t } from '~/strings'
+
+const MS_PER_HOUR = 3_600_000
+
+/** One limit as the sheet draws it: no edit menu, that lives on Spending. */
+function Limit({ b }: { b: BudgetStatus }) {
+  const calm = b.state === 'ok'
+  const hours = Math.max(0, (b.resets_at * 1000 - Date.now()) / MS_PER_HOUR)
+  return (
+    <div className="flex flex-col gap-1" data-testid="usage-limit">
+      <div className="st-fact-row a-body-sm">
+        <b>{b.name}</b>
+        <span className="a-muted">
+          {t('spend_of', { spent: usd(b.spent_usd), limit: usd(b.limit_usd) })} · {pct(b.pct)}
+        </span>
+      </div>
+      <Bar value={b.pct} calm={calm} />
+      <p className={`a-body-sm ${calm ? 'a-muted' : 'a-warn-t'}`}>{standingWords(b, spanWords(hours))}</p>
+    </div>
+  )
+}
+
+/** What is left and what was spent, over the chat: the limits and each AI service, with the two places to change them. */
+export function UsageSheet({ onClose }: { onClose: () => void }) {
+  const model = useQuery({ queryKey: ['settings'], queryFn: fetchSettings, staleTime: 60_000, retry: false, select: (s) => s.model.active }).data
+  const budgets = useQuery(budgetsQuery)
+  const providers = useQuery(providersQuery)
+  return (
+    <Sheet title={t('usage_sheet_title')} onClose={onClose} placement="side">
+      <div className="flex flex-col gap-3">
+        {model && <p className="a-body-sm a-muted">{model}</p>}
+        {(budgets.isLoading || providers.isLoading) && (
+          <p className="a-loading a-muted" role="status">
+            {t('spend_loading')}
+          </p>
+        )}
+        {(budgets.isError || providers.isError) && (
+          <p className="a-body-sm a-warn-t" role="alert">
+            {t('spend_load_failed')}
+          </p>
+        )}
+        {budgets.data?.budgets.map((b) => <Limit key={b.name} b={b} />)}
+        <CopilotCard />
+        {providers.data?.backends.map((p) => <ProviderCard key={p.backend} p={p} />)}
+        <Link to="/settings/spending" className="a-link" onClick={onClose}>
+          {t('row_spending')}
+        </Link>
+        <Link to="/settings" className="a-link" onClick={onClose}>
+          {t('usage_sheet_service')}
+        </Link>
+      </div>
+    </Sheet>
+  )
+}

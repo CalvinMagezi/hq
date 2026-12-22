@@ -44,6 +44,12 @@ enum class Counter(val key: String, val slots: Int = 1) {
 
     /** Slot 0 under an hour, slot 1 up to a day, slot 2 older. */
     SavedCopyAge("saved_copy.age", 3),
+
+    /** From the tap on the message box's microphone until it records: under 0.3 s, under 1 s, under 3 s, longer. */
+    MicTapToOpen("mic.tap_to_open", 4),
+
+    /** From the same tap until the speech model can show words, in the same four steps. */
+    MicTapToReady("mic.tap_to_ready", 4),
 }
 
 /** Where a download's bytes are counted. */

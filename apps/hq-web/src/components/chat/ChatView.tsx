@@ -29,6 +29,7 @@ import { ChatTitle } from './ChatTitle'
 import { WorkPane } from './WorkPane'
 import { WhatHqUsed } from './WhatHqUsed'
 import { ShelfSheet } from './ShelfSheet'
+import { WalkAwayButton, WalkAwaySheet, WalkAwayStrip, useWalkAway } from './WalkAway'
 import { NeedsYouPill } from './NeedsYouPill'
 import { AwayCard } from './AwayCard'
 import { countRunningHelpers, resolveChatHelpers } from '~/lib/subagentHelpers'
@@ -200,6 +201,18 @@ export function ChatView({ active, threadId, openTopic }: Props) {
   const chatHelpers = resolveChatHelpers(helperRuns, allAssistantSteps)
   const runningHelpersCount = countRunningHelpers(chatHelpers)
 
+  const walk = useWalkAway(connected)
+  const [walkOpen, setWalkOpen] = useState(false)
+  const walkButton = (
+    <WalkAwayButton
+      walk={walk}
+      onClick={() => {
+        walk.clearFailed()
+        setWalkOpen(true)
+      }}
+    />
+  )
+
   const activeThread = threads.find((t) => t.threadId === activeThreadId)
   const renderedMessages = useMemo(
     () => (topics.list ? lookupMessages(topics.list.feed.items, topics.list.tail) : messages),
@@ -234,6 +247,7 @@ export function ChatView({ active, threadId, openTopic }: Props) {
   const narrowHeaderActions = (
     <>
       {activeThreadId && waitingRequests > 0 && <NeedsYouPill count={waitingRequests} open={paneShowsRequests(pane)} onOpen={() => panes().showTab(activeThreadId, 'needs')} />}
+      {walkButton}
       <button type="button" className="a-ib sm" aria-label={t('chat_find_title')} title={t('chat_find_title')} onClick={() => setFindOpen(true)}>
         <Search className="a-ic sm" aria-hidden="true" />
       </button>
@@ -279,6 +293,7 @@ export function ChatView({ active, threadId, openTopic }: Props) {
           </Link>
         )}
         {activeThreadId && waitingRequests > 0 && <NeedsYouPill count={waitingRequests} open={paneShowsRequests(pane)} onOpen={() => panes().showTab(activeThreadId, 'needs')} />}
+        {walkButton}
         <button type="button" className="a-ib sm" aria-label={t('chat_find_title')} title={t('chat_find_title')} onClick={() => setFindOpen(true)}>
           <Search className="a-ic sm" aria-hidden="true" />
         </button>
@@ -306,6 +321,8 @@ export function ChatView({ active, threadId, openTopic }: Props) {
           <PanelRight className="a-ic sm" aria-hidden="true" />
         </button>
       </div>
+      <WalkAwayStrip walk={walk} />
+      {walkOpen && <WalkAwaySheet walk={walk} onClose={() => setWalkOpen(false)} />}
       {inEarlierChat && (
         <div className="a-stale" role="status" data-testid="chat-earlier-bar">
           <span>{t('chat_earlier_bar')}</span>

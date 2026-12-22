@@ -14,7 +14,8 @@ use super::tools_lease::ActorHints;
 use hq_tool_api::registry::HqTool;
 use hq_tool_api::util::arg_str;
 
-const KIND_LIST: &str = "vault_note, chat_thread, session, commit, pr, url, task";
+const KIND_LIST: &str =
+    "vault_note, chat_thread, session, commit, pr, url, task, email, event, doc";
 
 /// A link requested alongside a new task, parsed and checked before anything is written.
 #[derive(Debug, Clone)]
@@ -83,7 +84,8 @@ impl HqTool for TaskLinkAddTool {
         "Link a task to what it came from or produced, so it can be found from the other side. Kinds: \
          vault_note (a path such as Notebooks/Projects/plan.md), chat_thread (a thread id), session \
          (a harness session id), commit (a sha or repo@sha), pr (owner/repo#123 or a GitHub pull \
-         request URL), url (http or https) and task (another task's id). Use direction origin for \
+         request URL), url (http or https), task (another task's id), and email, event or doc (the message, event or \
+         document id). Use direction origin for \
          what the task came from, produced for what it made, related otherwise. Adding a link that \
          exists returns it. Link every task that came from a note or a conversation."
     }
@@ -92,7 +94,7 @@ impl HqTool for TaskLinkAddTool {
             "type": "object",
             "properties": {
                 "task_id": { "type": "string", "description": "Internal id or display id (id and task_id both work)" },
-                "kind": { "type": "string", "enum": ["vault_note", "chat_thread", "session", "commit", "pr", "url", "task"] },
+                "kind": { "type": "string", "enum": ["vault_note", "chat_thread", "session", "commit", "pr", "url", "task", "email", "event", "doc"] },
                 "ref": { "type": "string", "description": "What to link to, in the shape its kind needs" },
                 "label": { "type": "string", "description": "Short note on why, optional" },
                 "direction": { "type": "string", "enum": ["origin", "related", "produced"], "default": "related" },
@@ -148,7 +150,7 @@ impl HqTool for TaskLinkRemoveTool {
             "type": "object",
             "properties": {
                 "task_id": { "type": "string", "description": "Internal id or display id (id and task_id both work)" },
-                "kind": { "type": "string", "enum": ["vault_note", "chat_thread", "session", "commit", "pr", "url", "task"] },
+                "kind": { "type": "string", "enum": ["vault_note", "chat_thread", "session", "commit", "pr", "url", "task", "email", "event", "doc"] },
                 "ref": { "type": "string" }
             },
             "required": ["task_id", "kind", "ref"]
@@ -189,7 +191,7 @@ impl HqTool for TaskLinkListTool {
             "type": "object",
             "properties": {
                 "task_id": { "type": "string", "description": "List this task's links (id and task_id both work)" },
-                "kind": { "type": "string", "enum": ["vault_note", "chat_thread", "session", "commit", "pr", "url", "task"], "description": "With ref, find the tasks linked to it" },
+                "kind": { "type": "string", "enum": ["vault_note", "chat_thread", "session", "commit", "pr", "url", "task", "email", "event", "doc"], "description": "With ref, find the tasks linked to it" },
                 "ref": { "type": "string" }
             }
         })
