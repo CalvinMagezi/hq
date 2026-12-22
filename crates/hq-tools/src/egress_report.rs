@@ -150,9 +150,8 @@ impl HqTool for EgressReportTool {
     }
 
     fn search_hint(&self) -> Option<&str> {
-        Some(
-            "what left my machine, which provider saw my notes, privacy, data sent to models, folder rules",
-        )
+        // Rides every phone turn as the tool's line in the deferred list: keep it short.
+        Some("privacy: notes sent")
     }
 
     fn is_read_only(&self) -> bool {
