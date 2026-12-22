@@ -107,6 +107,8 @@ fun ChatScreen(
     Box(Modifier.fillMaxSize()) {
         Column(Modifier.fillMaxSize()) {
             if (problemBar == null) example.hq.spike.ui.connection.ChatBanner(status, onStartHq, onAiKeys)
+            // Until HQ has sent the chat again, what is shown is this phone's copy, and says from when.
+            state.savedAtMs?.let { SavedCopyLine(it) }
             // One long chat: no chat name row and no switcher. The bar shows only while an earlier chat is open, from a search result or a link.
             if (state.earlier) EarlierBar(actions.onBackToMain, Modifier.fillMaxWidth())
             // One circle per helper that runs now; nothing is drawn while none does.
@@ -146,6 +148,15 @@ fun ChatScreen(
             }
         }
     }
+}
+
+@Composable
+private fun SavedCopyLine(savedAtMs: Long) {
+    val words = example.hq.spike.ui.shell.rememberWords()
+    Text(
+        example.hq.spike.ui.connection.OfflineStrip.saved(words, savedAtMs), style = example.hq.spike.ui.theme.HqType.Caption,
+        color = example.hq.spike.ui.theme.Mts.InkMuted, modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
+    )
 }
 
 /** Chip and tap behaviour for rich blocks, built from the chat state. */
