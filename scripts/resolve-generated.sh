@@ -18,7 +18,7 @@ all=0
 case "${1:-}" in
     --all) all=1 ;;
     "") ;;
-    *) sed -n '2,12p' "$0" | sed 's/^# \{0,1\}//'; exit 2 ;;
+    *) sed -n '2,/^set /{/^set /!p;}' "$0" | sed 's/^# \{0,1\}//'; exit 2 ;;
 esac
 
 CARGO_LOCK=Cargo.lock
