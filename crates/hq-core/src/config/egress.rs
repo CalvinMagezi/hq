@@ -400,11 +400,14 @@ mod tests {
 
     #[test]
     fn a_backend_is_named_by_who_runs_it_and_matched_by_name_or_host() {
-        let mut config = HqConfig::default();
-        config.backends = serde_yaml::from_str(
+        let backends = serde_yaml::from_str(
             "primary: main\nfallbacks: [spare, desk]\nbackends:\n  - {name: main, kind: anthropic-compatible}\n  - {name: spare, kind: openai-compatible, endpoint: 'https://api.example.com/v1'}\n  - {name: desk, kind: openai-compatible, endpoint: 'http://127.0.0.1:11434/v1'}\n  - {name: unused, kind: openrouter}\n",
         )
         .unwrap();
+        let config = HqConfig {
+            backends,
+            ..Default::default()
+        };
         let all = model_audience(&config, None);
         assert_eq!(all.describe(), "anthropic, api.example.com, local");
         let rules: EgressConfig =
