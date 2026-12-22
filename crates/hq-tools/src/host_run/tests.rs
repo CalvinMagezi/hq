@@ -544,7 +544,7 @@ fn a_path_named_in_full_is_judged_by_where_it_really_leads() {
         "/home/alice/.hq/approval",
         "/home/alice/other/.ssh/x",
         "/home/alice/notes.txt",
-        "/home/bob/project/notes.md",
+        "/home/user/project/notes.md",
     ] {
         let (out, asked) = run_resolving(&args, &[&cwd, leads_to]);
         assert!(out.is_err(), "{leads_to}");
