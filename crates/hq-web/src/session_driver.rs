@@ -135,18 +135,8 @@ async fn drive_due(state: &Arc<WsState>) {
             return;
         }
     };
-    // Candidates are collected per chat first, so several helpers due in one pass share one turn.
-    let mut groups: Vec<(String, Vec<Candidate>)> = Vec::new();
     for row in due {
-        if let Some(c) = handle_due(state, row, every, &cfg).await {
-            match groups.iter_mut().find(|(t, _)| *t == c.thread) {
-                Some((_, g)) => g.push(c),
-                None => groups.push((c.thread.clone(), vec![c])),
-            }
-        }
-    }
-    for (_, group) in groups {
-        start_candidates(state, group).await;
+        handle_due(state, row, every, &cfg).await;
     }
     pipeline::flush_digest(state);
     // Last, so a wake the loop just handled (a chain turn, a settle) is seen as live work.
@@ -158,8 +148,10 @@ async fn handle_due(
     mut row: HarnessSessionRow,
     every: u64,
     cfg: &hq_core::config::AgentHostConfig,
-) -> Option<Candidate> {
-    let thread = row.owner_thread.clone()?;
+) {
+    let Some(thread) = row.owner_thread.clone() else {
+        return;
+    };
     if row.drive
         && !state
             .db
@@ -175,10 +167,10 @@ async fn handle_due(
         let _ = state
             .db
             .with_conn(|c| registry::set_owner(c, &row.id, None));
-        return None;
+        return;
     }
     if state.active_chat_turns.read().await.contains_key(&thread) {
-        return None;
+        return;
     }
     let reason = row.pm_wake.clone().unwrap_or_else(|| CHECK_IN.to_string());
     let claimed = state.db.with_conn(|c| match &row.pm_wake {
@@ -186,7 +178,7 @@ async fn handle_due(
         None => registry::claim_checkin(c, &row.id, every),
     });
     if !matches!(claimed, Ok(true)) {
-        return None;
+        return;
     }
     let task = linked_task(state, &row);
     let meta = |mode: &str| json!({"session_id": row.id, "reason": reason, "mode": mode});
@@ -205,7 +197,7 @@ async fn handle_due(
             &json!({"driver": meta(MODE_UPDATE)}),
         );
         broadcast_sync(state, &thread);
-        return None;
+        return;
     }
     if reason == registry::WAKE_HANDED_OVER {
         // `helper_handover` moved the work and this chat with it: one plain line.
@@ -221,7 +213,7 @@ async fn handle_due(
             &json!({"driver": meta(MODE_UPDATE)}),
         );
         broadcast_sync(state, &thread);
-        return None;
+        return;
     }
     if reason == registry::WAKE_RESUMED {
         // HQ started it again after its computer came back: one plain line, no model turn.
@@ -237,18 +229,18 @@ async fn handle_due(
             &json!({"driver": meta(MODE_UPDATE)}),
         );
         broadcast_sync(state, &thread);
-        return None;
+        return;
     }
     if reason == registry::WAKE_EDGE_TERMINAL {
         handle_edge_terminal(state, &row, task.as_ref(), &thread, cfg).await;
-        return None;
+        return;
     }
     // A scope decision is HQ's alone: with no driving turn to take it, the session blocks
     // and its terminal summary tells the chat once.
     if reason == registry::WAKE_EDGE_SCOPE_DRIFT {
         if !row.drive {
             close_drift(state, &row.id, "Drive is off for this session");
-            return None;
+            return;
         }
         if pace::held(state, &row).is_some() {
             close_drift(
@@ -256,40 +248,40 @@ async fn handle_due(
                 &row.id,
                 "HQ cannot take a driver turn on this session right now",
             );
-            return None;
+            return;
         }
     }
     // Before the chain: a pipeline step must not also wake the orchestrator for the same close.
     if pipeline::dispatch(state, &row, task.as_ref(), &thread, &reason, cfg).await {
-        return None;
+        return;
     }
     // A reviewer nobody's pipeline owns, and no grant lets HQ act on: the chat hears its verdict.
     if pipeline::advisory_waiting(state, &row) {
         pipeline::advisory_wake(state, &row, task.as_ref(), &thread, &reason).await;
-        return None;
+        return;
     }
     match chain::assess(state, &row, task.as_ref(), &reason) {
         chain::Close::Ignore => {}
         chain::Close::Capped => {
             chain_capped(state, &row, task.as_ref(), &thread);
-            return None;
+            return;
         }
         chain::Close::Wake(facts) => {
             chain_wake(state, &row, task.as_ref(), &thread, &reason, &facts, cfg).await;
-            return None;
+            return;
         }
     }
     if row.drive {
         if let Some(stop) = driver_guard(state, &row, task.as_ref(), &reason, cfg) {
             if is_stuck_stop(&stop) && hand_stuck_helper_over(state, &row).await {
-                return None;
+                return;
             }
             switch_off(state, &row, task.as_ref(), &reason, &stop);
-            return None;
+            return;
         }
         if reason == WAKE_FINISHED && row.last_wake_nudges == Some(row.nudges_sent) {
             if last_post_was_finished_update(state, &row.id) {
-                return None;
+                return;
             }
             let note = format!(
                 "{}\n\n{ONE_WAKE_PER_NUDGE}",
@@ -301,7 +293,7 @@ async fn handle_due(
                 &note,
                 &json!({"driver": meta(MODE_UPDATE)}),
             );
-            return None;
+            return;
         }
     }
     let capped = if row.drive {
@@ -316,7 +308,7 @@ async fn handle_due(
             || reason == registry::settle::WAKE_FINISH_PING
             || (reason == WAKE_FINISHED && last_post_was_finished_update(state, &row.id))
         {
-            return None;
+            return;
         }
         let mut content = update_text(&row, task.as_ref(), &reason);
         if let Some(hold) = &capped {
@@ -329,14 +321,15 @@ async fn handle_due(
             &content,
             &json!({"driver": meta(MODE_UPDATE)}),
         );
-        return None;
+        return;
     }
     // A check-in is HQ looking again on a timer. The session shows what it showed at the last
     // look: no model turn and nothing posted (a stuck one has its own `stalled` wake).
-    if reason == CHECK_IN && quiet::nothing_new(state, &row, task.as_ref()) {
-        return None;
-    }
-    if reason != CHECK_IN {
+    if reason == CHECK_IN {
+        if quiet::nothing_new(state, &row, task.as_ref()) {
+            return;
+        }
+    } else {
         quiet::remember(state, &row, task.as_ref());
     }
     let done = state
@@ -360,100 +353,49 @@ async fn handle_due(
     );
     let mut drive_meta = meta(MODE_DRIVE);
     attach_review_verdict_event(state, &row, task.as_ref(), &thread, &mut drive_meta);
-    // A turn that carries a governance event for one session runs alone.
-    let solo = drive_meta.get("internal_repo_event").is_some();
-    Some(Candidate {
-        row,
-        task,
-        reason,
-        thread,
-        prompt,
-        meta: drive_meta,
-        solo,
-    })
-}
-
-/// A driver turn `handle_due` has claimed and built but not started, so the pass can fold the
-/// ones of one chat into a single turn.
-pub(crate) struct Candidate {
-    pub(crate) row: HarnessSessionRow,
-    pub(crate) task: Option<Task>,
-    pub(crate) reason: String,
-    pub(crate) thread: String,
-    pub(crate) prompt: String,
-    pub(crate) meta: serde_json::Value,
-    /// Carries a governance event for its own session, so it never shares a turn.
-    pub(crate) solo: bool,
-}
-
-/// Start the driver turn for what a pass collected: one turn for a chat with one candidate, and
-/// one turn covering up to `batch::MAX_BATCH` of them otherwise. What does not fit goes back on
-/// its wake and comes in the next pass.
-async fn start_candidates(state: &Arc<WsState>, mut group: Vec<Candidate>) {
-    let Some(thread) = group.first().map(|c| c.thread.clone()) else {
-        return;
-    };
-    // Solo candidates go first and alone; the rest share.
-    let (solo, mut shared): (Vec<_>, Vec<_>) = group.drain(..).partition(|c| c.solo);
-    for c in solo {
-        start_batch(state, vec![c]).await;
-    }
-    while !shared.is_empty() {
-        let rest = shared.split_off(shared.len().min(batch::MAX_BATCH));
-        start_batch(state, std::mem::replace(&mut shared, rest)).await;
-    }
-    broadcast_sync(state, &thread);
-}
-
-async fn start_batch(state: &Arc<WsState>, batch: Vec<Candidate>) {
-    let Some(first) = batch.first() else {
-        return;
-    };
-    let thread = first.thread.clone();
-    let (prompt, meta) = batch::compose(&batch);
-    match crate::ws::start_driver_turn(state, &thread, prompt, meta).await {
+    match crate::ws::start_driver_turn(state, &thread, prompt, drive_meta).await {
         crate::ws::DriverStart::Started => {
-            for c in &batch {
-                if c.reason == WAKE_FINISHED || c.reason == registry::settle::WAKE_REPORTED_DONE {
-                    let _ = state.db.with_conn(|db| {
-                        registry::set_last_wake_nudges(db, &c.row.id, c.row.nudges_sent)
-                    });
-                }
-            }
-        }
-        // The chat got busy after the check: hand each wake back for the next pass. A check-in
-        // is not handed back: it comes round again.
-        crate::ws::DriverStart::Busy | crate::ws::DriverStart::NoConfig => {
-            for c in batch.iter().filter(|c| c.reason != CHECK_IN) {
+            if reason == WAKE_FINISHED || reason == registry::settle::WAKE_REPORTED_DONE {
                 let _ = state
                     .db
-                    .with_conn(|db| registry::set_wake(db, &c.row.id, &c.reason));
+                    .with_conn(|c| registry::set_last_wake_nudges(c, &row.id, row.nudges_sent));
             }
+        }
+        // The check-in never ran, so what it saw is still news next time.
+        crate::ws::DriverStart::Busy | crate::ws::DriverStart::NoConfig if reason == CHECK_IN => {
+            quiet::forget(&row.id);
+        }
+        // The chat got busy after the check: hand the wake back for the next pass.
+        crate::ws::DriverStart::Busy | crate::ws::DriverStart::NoConfig => {
+            let _ = state
+                .db
+                .with_conn(|c| registry::set_wake(c, &row.id, &reason));
         }
         // The wake is dropped, not handed back, or it would be refused on every pass.
         crate::ws::DriverStart::Refused => {
-            for c in &batch {
-                if c.reason == registry::WAKE_EDGE_SCOPE_DRIFT {
-                    close_drift(
-                        state,
-                        &c.row.id,
-                        "this chat is read-only and HQ does not steer from it",
-                    );
-                } else if c.reason != CHECK_IN {
-                    let note = format!(
-                        "{}\n\nNothing was sent: this chat belongs to a read-only question from an MCP client, and HQ does not steer sessions from there.",
-                        update_text(&c.row, c.task.as_ref(), &c.reason)
-                    );
-                    crate::ws::post_assistant_message(
-                        state,
-                        &c.thread,
-                        &note,
-                        &json!({"driver": {"session_id": c.row.id, "reason": c.reason, "mode": MODE_UPDATE}}),
-                    );
-                }
+            if reason == registry::WAKE_EDGE_SCOPE_DRIFT {
+                close_drift(
+                    state,
+                    &row.id,
+                    "this chat is read-only and HQ does not steer from it",
+                );
+                return;
+            }
+            if reason != CHECK_IN {
+                let note = format!(
+                    "{}\n\nNothing was sent: this chat belongs to a read-only question from an MCP client, and HQ does not steer sessions from there.",
+                    update_text(&row, task.as_ref(), &reason)
+                );
+                crate::ws::post_assistant_message(
+                    state,
+                    &thread,
+                    &note,
+                    &json!({"driver": meta(MODE_UPDATE)}),
+                );
             }
         }
     }
+    broadcast_sync(state, &thread);
 }
 
 /// Handles a native `hq-edge` session reaching a terminal state (`ready_for_review`, `blocked`,
@@ -951,11 +893,6 @@ fn switch_off(
     broadcast_sync(state, thread);
 }
 
-/// SQL (parameter `?1` is the session id): a chat message whose driver meta is about the session,
-/// as its `session_id` or as one of the `session_ids` a batched turn covers.
-const COVERS: &str = "(json_extract(meta, '$.driver.session_id') = ?1
-        OR EXISTS (SELECT 1 FROM json_each(meta, '$.driver.session_ids') WHERE value = ?1))";
-
 /// Whether the newest thing the chat said about this session is a plain "finished a turn" update.
 /// Another one right after it adds nothing, so it is not posted until something else about the
 /// session has been said (a block, a driver reply, a stop notice).
@@ -965,10 +902,10 @@ fn last_post_was_finished_update(state: &WsState, session_id: &str) -> bool {
         .with_conn(|c| {
             let newest: Option<(Option<String>, Option<String>)> = c
                 .query_row(
-                    &format!("SELECT json_extract(meta, '$.driver.reason'), json_extract(meta, '$.driver.mode')
+                    "SELECT json_extract(meta, '$.driver.reason'), json_extract(meta, '$.driver.mode')
                      FROM chat_messages
-                     WHERE {COVERS}
-                     ORDER BY created_at DESC, rowid DESC LIMIT 1"),
+                     WHERE json_extract(meta, '$.driver.session_id') = ?1
+                     ORDER BY created_at DESC, rowid DESC LIMIT 1",
                     [session_id],
                     |r| Ok((r.get(0)?, r.get(1)?)),
                 )
@@ -1009,12 +946,10 @@ pub(crate) fn drive_turns_today(state: &WsState, session_id: &str) -> i64 {
         .db
         .with_conn(|c| {
             Ok(c.query_row(
-                &format!(
-                    "SELECT COUNT(*) FROM chat_messages
-                 WHERE {COVERS}
+                "SELECT COUNT(*) FROM chat_messages
+                 WHERE json_extract(meta, '$.driver.session_id') = ?1
                    AND json_extract(meta, '$.driver.mode') = 'drive'
-                   AND created_at > ?2"
-                ),
+                   AND created_at > ?2",
                 rusqlite::params![session_id, since],
                 |r| r.get(0),
             )?)
@@ -1300,7 +1235,6 @@ pub(crate) fn attach_review_verdict_event(
     });
 }
 
-mod batch;
 mod chain;
 mod charter;
 pub(crate) use charter::section as charter_section;

@@ -8,9 +8,9 @@
 //! a nudge does not make the next check-in look like news by itself: the session answering it
 //! shows up as tool activity.
 //!
-//! A stuck session is still noticed without this: the supervisor writes a `stalled` wake for a
-//! silent screen and a `blocked` wake for a prompt, and the guards in `driver_guard` run before
-//! this check. The map lives in memory, so the first check-in after a restart runs a turn.
+//! The supervisor's `stalled` wake misses a helper whose screen keeps moving (a spinner, a timer),
+//! so a check-in is skipped only `MAX_SKIPS` times in a row. The map lives in memory, so the first
+//! check-in after a restart runs a turn.
 
 use std::collections::HashMap;
 use std::collections::hash_map::DefaultHasher;
@@ -22,8 +22,12 @@ use hq_db::tasks::Task;
 
 use crate::WsState;
 
-static LAST_LOOK: LazyLock<Mutex<HashMap<String, u64>>> =
+/// Per session: the fingerprint at HQ's last look, and check-ins skipped since.
+static LAST_LOOK: LazyLock<Mutex<HashMap<String, (u64, u32)>>> =
     LazyLock::new(|| Mutex::new(HashMap::new()));
+
+/// Unchanged check-ins skipped before one runs anyway.
+pub(super) const MAX_SKIPS: u32 = 5;
 
 /// Most sessions kept; a longer map drops everything (the cost is one extra turn each).
 const MAX_TRACKED: usize = 2_000;
@@ -35,7 +39,6 @@ fn fingerprint(state: &WsState, row: &HarnessSessionRow, task: Option<&Task>) ->
     let mut h = DefaultHasher::new();
     row.last_agent_status.hash(&mut h);
     row.status.hash(&mut h);
-    row.pm_wake.hash(&mut h);
     row.drive.hash(&mut h);
     if let Some(t) = task {
         t.status.hash(&mut h);
@@ -63,21 +66,29 @@ fn fingerprint(state: &WsState, row: &HarnessSessionRow, task: Option<&Task>) ->
     h.finish()
 }
 
-fn put(session: &str, value: u64) {
+fn put(session: &str, value: u64, skips: u32) {
     let mut map = LAST_LOOK.lock().unwrap_or_else(|e| e.into_inner());
     if map.len() >= MAX_TRACKED && !map.contains_key(session) {
         map.clear();
     }
-    map.insert(session.to_string(), value);
+    map.insert(session.to_string(), (value, skips));
 }
 
 /// Note what the session shows now, as the state HQ last looked at.
 pub(super) fn remember(state: &WsState, row: &HarnessSessionRow, task: Option<&Task>) {
-    put(&row.id, fingerprint(state, row, task));
+    put(&row.id, fingerprint(state, row, task), 0);
 }
 
-/// Whether the session shows what it showed at HQ's last look, and so a check-in has nothing to
-/// say. Remembers the current state either way. A session never looked at is not quiet.
+/// Drop what HQ remembers of a session, so its next check-in runs.
+pub(super) fn forget(session: &str) {
+    LAST_LOOK
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .remove(session);
+}
+
+/// Whether this check-in has nothing to say: the session shows what it showed at HQ's last look
+/// and not too many have been skipped. A session never looked at is not quiet.
 pub(super) fn nothing_new(state: &WsState, row: &HarnessSessionRow, task: Option<&Task>) -> bool {
     let now = fingerprint(state, row, task);
     let before = LAST_LOOK
@@ -85,6 +96,10 @@ pub(super) fn nothing_new(state: &WsState, row: &HarnessSessionRow, task: Option
         .unwrap_or_else(|e| e.into_inner())
         .get(&row.id)
         .copied();
-    put(&row.id, now);
-    before == Some(now)
+    let skips = match before {
+        Some((seen, skips)) if seen == now && skips < MAX_SKIPS => skips + 1,
+        _ => 0,
+    };
+    put(&row.id, now, skips);
+    skips > 0
 }
