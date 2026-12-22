@@ -255,6 +255,18 @@ fn final_output(db: &Arc<Database>, session_id: &str) -> Option<String> {
         .filter(|text| !text.trim().is_empty())
 }
 
+/// Shadow only: the output's last lines, scored against the model's summary of it.
+fn shadow_summary(db: &Database, output: &str, summary: &str) {
+    const RULE_SUMMARY_LINES: usize = 8;
+    hq_memory::tiny::text(
+        db,
+        &hq_memory::tiny::site::SESSION_SUMMARY,
+        output,
+        &hq_memory::tiny::head::closing_lines(output, RULE_SUMMARY_LINES),
+        summary,
+    );
+}
+
 /// Summarizer backed by the shared router. The `notification` alias is a scored
 /// pool with failover, and it errors rather than hangs when nothing is
 /// reachable, which is exactly what the raw-excerpt fallback needs.
@@ -994,9 +1006,13 @@ async fn supervise(
         let budget_left = summary_deadline.saturating_duration_since(Instant::now());
         let summary = match (summarizer, &output) {
             (Some(summarize), Some(text)) if budget_left >= MIN_SUMMARY_BUDGET => {
-                let call = (**summarize)(tail_excerpt(text, MAX_TAIL_BYTES));
+                let excerpt = tail_excerpt(text, MAX_TAIL_BYTES);
+                let call = (**summarize)(excerpt.clone());
                 match tokio::time::timeout(budget_left, call).await {
-                    Ok(Ok(summary)) => Some(summary),
+                    Ok(Ok(summary)) => {
+                        shadow_summary(db, &excerpt, &summary);
+                        Some(summary)
+                    }
                     Ok(Err(e)) => {
                         tracing::warn!(session = %row.id, error = %e, "session-supervisor: summary failed, sending raw output");
                         None

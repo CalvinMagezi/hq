@@ -84,13 +84,49 @@ pub const CHAT_TITLE: Site = Site {
     reference: "the model's title, against the question's first words",
 };
 
-pub const ALL: [&Site; 6] = [
+/// Does something HQ wrote on its own need the owner? There is no model call to compare with, so
+/// the reference is what the owner did next (`needs_owner`). That is a proxy, not a judgment.
+pub const NEEDS_OWNER: Site = Site {
+    name: "needs_owner",
+    kind: Kind::Label,
+    bar: TRIAGE_BAR,
+    guarded: Some(("fyi", SKIP_BAR)),
+    min_overlap: 0.0,
+    reference: "whether your next message came within an hour, before HQ wrote anything else",
+};
+
+/// The summary of a helper session that exited. Reference: the model's summary, against the last
+/// lines of the output.
+pub const SESSION_SUMMARY: Site = Site {
+    name: "session_summary",
+    kind: Kind::Text,
+    bar: 0.5,
+    guarded: None,
+    min_overlap: 0.3,
+    reference: "the model's summary, against the output's last lines",
+};
+
+/// What a saved link's page is about. Reference: the model's summary, against the page's first
+/// words.
+pub const LINK_SUMMARY: Site = Site {
+    name: "link_summary",
+    kind: Kind::Text,
+    bar: 0.5,
+    guarded: None,
+    min_overlap: 0.3,
+    reference: "the model's summary, against the page's first words",
+};
+
+pub const ALL: [&Site; 9] = [
     &MEMORY_TURN,
     &TASK_PLACEMENT,
     &EMAIL_TRIAGE,
     &TOPIC_CLASSIFY,
     &EVENT_TRIAGE,
     &CHAT_TITLE,
+    &NEEDS_OWNER,
+    &SESSION_SUMMARY,
+    &LINK_SUMMARY,
 ];
 
 pub fn find(name: &str) -> Option<&'static Site> {
