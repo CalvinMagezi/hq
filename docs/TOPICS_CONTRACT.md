@@ -459,6 +459,9 @@ chat, making the chat if needed. A reply already running there takes the prompt 
 
 **Helpers from a topic chat.** A helper started in a topic chat is that chat's: it reports there.
 There is one ceiling for all chats (`agent_host.max_live_helpers`, 20) and no share per topic. A
-start past it is not queued for HQ to run: the chat says "Waiting for a helper slot (20 in use)",
-and when a slot frees HQ posts one line there with a "Start it" reply. A line owed to the main chat
-waits while the topic chat's helpers are at work.
+start past it waits in line: the chat says "Waiting for a helper slot (20 in use)", and when a slot
+frees HQ runs the start by itself, exactly as it was asked and under the same sandbox rules, then
+says so in that chat. Stop on the chat or Stop everything drops what waits. HQ gives up after a day.
+Two starts are not kept and only get a "Start it" reply when a slot frees: one said off the record,
+and one without its sandbox. A line owed to the main chat waits while the topic chat's helpers are
+at work or still in line.

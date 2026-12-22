@@ -428,6 +428,13 @@ async fn end_chat_turn(state: &Arc<WsState>, thread_id: &str, after: AfterEnd) {
         &topic_chat::tag(&state.db, Some(thread_id), json!({"type": "turn_end", "thread_id": thread_id, "stopped": true, "message_id": message_id})).to_string(),
     );
     if stopped {
+        // A start that waited for a slot must not begin after the owner said stop.
+        if let Err(e) = state
+            .db
+            .with_conn(|c| hq_db::helper_waits::clear_thread(c, thread_id))
+        {
+            tracing::warn!(thread_id, "could not drop waiting helper starts: {e:#}");
+        }
         topic_dispatch::report(
             &state.db,
             &state.tx,
