@@ -21,7 +21,7 @@ impl HqTool for HarnessSessionListTool {
         "harness_session_list"
     }
     fn description(&self) -> &str {
-        "List harness sessions (running and recent) with live the host status (idle, working, blocked, done) and the host each runs on. A session on an unreachable host reports reachable=false instead of a guess. Pass task_id to list every session launched for one HQ task."
+        "List harness sessions (running and recent). Compact rows by default; pass verbose: true for full rows. Pass task_id for one task's sessions."
     }
     fn parameters(&self) -> Value {
         json!({
@@ -30,7 +30,8 @@ impl HqTool for HarnessSessionListTool {
                 "status": { "type": "string", "description": "Optional filter: running, exited, stopped, orphaned" },
                 "task_id": { "type": "string", "description": "Only the sessions of this HQ task (id or display id); ignores status" },
                 "include_desktop": { "type": "boolean", "description": "Default false. When true, also lists the agents the owner runs by hand in desktop app panes, which HQ does not supervise." },
-                "worktree_status": { "type": "boolean", "description": "Default false. When true, each running session with a worktree also reports worktree_status (changed files, ahead and behind its start), one host call each." }
+                "worktree_status": { "type": "boolean", "description": "Default false. When true, each running session with a worktree also reports worktree_status (changed files, ahead and behind its start), one host call each." },
+                "verbose": { "type": "boolean", "description": "Default false. When true, returns the full session rows instead of compact ones." }
             }
         })
     }
@@ -54,6 +55,10 @@ impl HqTool for HarnessSessionListTool {
             .get("include_desktop")
             .and_then(Value::as_bool)
             .unwrap_or(false);
+        let verbose = args
+            .get("verbose")
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
         let db = self.db.clone();
         tokio::task::spawn_blocking(move || {
             // A claude.ai connection sees only the sessions it may drive; the owner's stay theirs.
@@ -61,15 +66,16 @@ impl HqTool for HarnessSessionListTool {
                 crate::harness_session::connector_may_drive(&db, &args, &r.id).is_ok()
             };
             if task.is_empty() {
-                crate::harness_session::list_including(
+                crate::harness_session::list_including_opts(
                     &db,
                     status,
                     with_worktrees,
                     with_desktop,
                     &keep,
+                    verbose,
                 )
             } else {
-                crate::harness_session::list_for_task(&db, &task, &keep)
+                crate::harness_session::list_for_task_opts(&db, &task, &keep, verbose)
             }
         })
         .await?

@@ -253,6 +253,29 @@ async fn a_task_with_no_checkpoint_says_so() {
 }
 
 #[tokio::test]
+async fn task_pickup_defaults_the_actor_from_the_identified_session() {
+    let w = World::new();
+    let id = codex_stops_midway(&w).await;
+    w.age(&id, 3600);
+    let got = w
+        .call(
+            "task_pickup",
+            json!({
+                "task_id": id,
+                crate::provenance::NATIVE_SESSION_ARG: "pickup-session-1",
+            }),
+        )
+        .await
+        .unwrap();
+    assert_eq!(got["picked_up"], true);
+    let live =
+        w.db.with_conn(|c| t::live_lease(c, &id, 900))
+            .unwrap()
+            .unwrap();
+    assert_eq!(live.actor, "session:pickup-session-1");
+}
+
+#[tokio::test]
 async fn an_outside_agent_sees_who_holds_a_task_but_not_the_machine() {
     let w = World::new();
     let id = codex_stops_midway(&w).await;
@@ -271,7 +294,7 @@ async fn an_outside_agent_sees_who_holds_a_task_but_not_the_machine() {
     let packet = w
         .call(
             "task_pickup",
-            json!({ "task_id": id, "_hq_actor": "pr_gemini" }),
+            json!({ "task_id": id, "actor": "gemini", "_hq_actor": "pr_gemini" }),
         )
         .await
         .unwrap();
@@ -280,14 +303,14 @@ async fn an_outside_agent_sees_who_holds_a_task_but_not_the_machine() {
 }
 
 #[tokio::test]
-async fn pickup_under_a_proved_name_needs_no_typed_actor_and_refuses_a_parked_task() {
+async fn pickup_under_a_proved_name_keeps_the_proved_actor_and_refuses_a_parked_task() {
     let w = World::new();
     let id = codex_stops_midway(&w).await;
     w.age(&id, 3600);
     let got = w
         .call(
             "task_pickup",
-            json!({ "task_id": id, "_hq_actor": "pr_gemini" }),
+            json!({ "task_id": id, "actor": "gemini", "_hq_actor": "pr_gemini" }),
         )
         .await
         .unwrap();

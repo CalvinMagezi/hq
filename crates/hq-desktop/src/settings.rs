@@ -47,6 +47,10 @@ pub struct Settings {
     pub share_model: bool,
     /// The model hubs should use. Unset: the first one Ollama lists.
     pub shared_model: Option<String>,
+    /// Show the desk bar by itself when something new waits and HQ is not in front. Off unless
+    /// turned on from the menu bar. Written only when on, so an older app can still read the file.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub bar_on_wait: bool,
 }
 
 impl Default for Settings {
@@ -66,6 +70,7 @@ impl Default for Settings {
             bundle_rename_handled: false,
             share_model: false,
             shared_model: None,
+            bar_on_wait: false,
         }
     }
 }

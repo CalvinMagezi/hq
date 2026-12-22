@@ -1960,3 +1960,22 @@ fn row_of_id(state: &WsState, id: &str) -> HarnessSessionRow {
 
 #[path = "charter_tests.rs"]
 mod charter_tests;
+
+#[test]
+fn an_unchanged_session_is_quiet_until_the_skip_limit_or_a_change() {
+    let state = test_state();
+    let mut row = row(true);
+    row.id = "hs-quiet-test".into();
+    assert!(!quiet::nothing_new(&state, &row, None), "never looked at");
+    for _ in 0..quiet::MAX_SKIPS {
+        assert!(quiet::nothing_new(&state, &row, None));
+    }
+    assert!(
+        !quiet::nothing_new(&state, &row, None),
+        "looks again anyway"
+    );
+    row.last_agent_status = Some("blocked".into());
+    assert!(!quiet::nothing_new(&state, &row, None), "a change is news");
+    quiet::forget(&row.id);
+    assert!(!quiet::nothing_new(&state, &row, None), "forgotten");
+}

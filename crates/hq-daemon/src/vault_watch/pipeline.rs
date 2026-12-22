@@ -70,6 +70,9 @@ impl From<SyncReport> for Applied {
 /// database was busy); a file that cannot be read is counted in `Applied::failed`, not an error.
 pub trait Target: Send + Sync + 'static {
     fn apply(&self, work: &Work) -> Result<Applied>;
+
+    /// Put work that is ready together in the order it should run.
+    fn order(&self, _due: &mut [(Work, u32)]) {}
 }
 
 /// The real target: the search index in the vault database.
@@ -85,6 +88,16 @@ impl DbTarget {
 }
 
 impl Target for DbTarget {
+    /// Paths that exist before paths that are gone: a rename is then read at its new name while
+    /// the old one is still on record, so what was linked to it can follow
+    /// (`hq_db::note_index::moves`).
+    fn order(&self, due: &mut [(Work, u32)]) {
+        due.sort_by_key(|(work, _)| match work {
+            Work::Note(rel) | Work::Folder(rel) => !self.vault_path.join(rel).exists(),
+            Work::Everything => false,
+        });
+    }
+
     fn apply(&self, work: &Work) -> Result<Applied> {
         let vault = self.vault_path.clone();
         match work {
@@ -196,6 +209,8 @@ async fn run_due(
     }
     let target = target.clone();
     let results = tokio::task::spawn_blocking(move || {
+        let mut due = due;
+        target.order(&mut due);
         due.into_iter()
             .map(|(work, attempts)| {
                 let result = target.apply(&work);
