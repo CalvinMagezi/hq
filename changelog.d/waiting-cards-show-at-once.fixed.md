@@ -1,0 +1,1 @@
+**A card shows up with its notice.** When something needs your OK, the chat on the web and the inbox on the phone now read it the moment HQ says so, instead of on their next timed look. The web chat asks HQ far less often while it waits.

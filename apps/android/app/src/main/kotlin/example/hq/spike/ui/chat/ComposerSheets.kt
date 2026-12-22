@@ -109,9 +109,9 @@ fun AddSheet(actions: ChatActions, pickers: SystemPickers) {
             }
             Row(Modifier.padding(top = 12.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 // The camera icon opens the camera; the gallery has its own tile.
-                Tile(HqIcons.Camera, "Camera", Modifier.weight(1f)) { actions.onCloseAdd(); pickers.camera() }
-                Tile(HqIcons.Image, "A photo", Modifier.weight(1f)) { actions.onCloseAdd(); pickers.photos() }
-                Tile(HqIcons.File, "A file", Modifier.weight(1f)) { actions.onCloseAdd(); pickers.files() }
+                Tile(HqIcons.Camera, "Camera", Modifier.weight(1f)) { actions.onCloseAdd(); actions.onPicking(); pickers.camera() }
+                Tile(HqIcons.Image, "A photo", Modifier.weight(1f)) { actions.onCloseAdd(); actions.onPicking(); pickers.photos() }
+                Tile(HqIcons.File, "A file", Modifier.weight(1f)) { actions.onCloseAdd(); actions.onPicking(); pickers.files() }
             }
         }
     }
