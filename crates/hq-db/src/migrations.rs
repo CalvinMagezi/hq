@@ -96,6 +96,7 @@ const RENAMED: &[(&str, &str)] = &[
     ("159_session_strict", "157_session_strict"),
     ("211_helper_pauses", "210_helper_pauses"),
     ("252_connector_agent_scope", "251_connector_agent_scope"),
+    ("255_tool_usage_audit", "254_tool_usage_audit"),
 ];
 
 /// One migration and its `schema_version` row commit together, under the write
