@@ -201,6 +201,13 @@ pub(super) fn report(
         if !dispatch::is_open(c, thread_id)? {
             return Ok(None);
         }
+        // A reply that only started helpers is not the answer: the line waits for the reply that
+        // comes after them.
+        if matches!(end, End::Finished { waiting: false })
+            && dispatch::helpers_working(c, thread_id)? > 0
+        {
+            return Ok(None);
+        }
         let Some(topic) = topic_chats::topic_of(c, thread_id)? else {
             // The topic was removed meanwhile; there is nothing to name.
             dispatch::close(c, thread_id, dispatch::STOPPED, &now())?;
@@ -260,6 +267,49 @@ pub(super) fn report(
         }
         Ok(None) => {}
         Err(e) => tracing::warn!(thread_id, "no report from a topic chat: {e:#}"),
+    }
+}
+
+/// How long a topic chat must be quiet before the sweep reports it.
+const SETTLED_SECS: i64 = 10 * 60;
+
+/// Reports the prompts whose helpers ended without another reply in the topic chat (a helper in
+/// update mode only posts a notice). Runs in the session driver's pass.
+pub(crate) async fn sweep(state: &WsState) {
+    let before = (chrono::Utc::now() - chrono::Duration::seconds(SETTLED_SECS)).to_rfc3339();
+    let due = state
+        .db
+        .with_conn(|c| {
+            let mut due = Vec::new();
+            for thread_id in dispatch::open_threads(c)? {
+                if dispatch::helpers_working(c, &thread_id)? == 0
+                    && dispatch::quiet_since(c, &thread_id, &before)?
+                {
+                    let last = hq_db::chat::get_messages(c, &thread_id, 1)?.pop();
+                    due.push((thread_id, last.filter(|m| m.role == "assistant")));
+                }
+            }
+            Ok(due)
+        })
+        .unwrap_or_else(|e| {
+            tracing::warn!("could not look for finished topic work: {e:#}");
+            Vec::new()
+        });
+    for (thread_id, reply) in due {
+        let busy = state
+            .active_chat_turns
+            .read()
+            .await
+            .contains_key(&thread_id);
+        if !busy && !super::waiting_for_owner(&state.db, &thread_id) {
+            report(
+                &state.db,
+                &state.tx,
+                &thread_id,
+                reply.as_ref(),
+                End::Finished { waiting: false },
+            );
+        }
     }
 }
 

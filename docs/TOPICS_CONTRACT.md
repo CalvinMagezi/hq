@@ -456,3 +456,9 @@ chat, making the chat if needed. A reply already running there takes the prompt 
   the reply's first line (200 characters) only when the replying turn read no outside text. A reply
   that leaves an approval waiting posts `waiting for your OK` and reports again when it ends.
 * A reply that fails, is stopped, or is cut off by a restart says so in its line.
+
+**Helpers from a topic chat.** A helper started in a topic chat is that chat's: it reports there.
+There is one ceiling for all chats (`agent_host.max_live_helpers`, 20) and no share per topic. A
+start past it is not queued for HQ to run: the chat says "Waiting for a helper slot (20 in use)",
+and when a slot frees HQ posts one line there with a "Start it" reply. A line owed to the main chat
+waits while the topic chat's helpers are at work.

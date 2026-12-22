@@ -26,6 +26,7 @@ pub mod decisions;
 mod delegator;
 pub mod desktop_adopt;
 pub mod envelope;
+mod helper_wait;
 pub use delegator::{Delegator, install_delegator};
 mod parent_reporter;
 pub use helper_guide::HELPER_GUIDE;

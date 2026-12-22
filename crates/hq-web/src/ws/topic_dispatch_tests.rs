@@ -185,3 +185,38 @@ fn a_passed_on_turn_has_no_tool_that_changes_hq() {
     assert!(denied.iter().any(|t| t == "model_switch"), "{denied:?}");
     assert!(topic_dispatch::denied_tools(false).is_empty());
 }
+
+#[tokio::test]
+async fn the_line_waits_for_the_helpers_the_reply_started() {
+    let (state, main, topic_chat) = state_with_topic();
+    open_row(&state, &topic_chat);
+    state
+        .db
+        .with_conn(|c| {
+            c.execute(
+                "INSERT INTO harness_sessions (id, harness, agent_name, cwd, logfile, status, owner_thread)
+                 VALUES ('hs-1', 'codex', 't', '/tmp', 'log', 'running', ?1)",
+                [&topic_chat],
+            )?;
+            Ok(())
+        })
+        .unwrap();
+    let started = reply(&state, &topic_chat, "Started a helper.", Value::Null);
+    let finished = End::Finished { waiting: false };
+    report(&state.db, &state.tx, &topic_chat, Some(&started), finished);
+    topic_dispatch::sweep(&state).await;
+    assert!(lines_in(&state, &main).is_empty());
+
+    state
+        .db
+        .with_conn(|c| {
+            c.execute("UPDATE harness_sessions SET status = 'exited'", [])?;
+            Ok(())
+        })
+        .unwrap();
+    let done = reply(&state, &topic_chat, "The form sends now.", Value::Null);
+    report(&state.db, &state.tx, &topic_chat, Some(&done), finished);
+    let said = lines_in(&state, &main);
+    assert_eq!(said.len(), 1);
+    assert_eq!(said[0].message.content, "#website: The form sends now.");
+}

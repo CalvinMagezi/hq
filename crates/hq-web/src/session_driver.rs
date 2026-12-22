@@ -124,6 +124,8 @@ async fn drive_due(state: &Arc<WsState>) {
     pipeline::sweep(state, &cfg).await;
     pipeline::sweep_merged(state, &cfg).await;
     slots::retry_waiting(state, &cfg).await;
+    helper_waits::tell_the_next(state);
+    crate::ws::sweep_topic_work(state).await;
     let every = checkin_minutes(&cfg);
     let due = match state
         .db
@@ -1225,6 +1227,7 @@ pub(crate) fn attach_review_verdict_event(
 
 mod chain;
 mod charter;
+mod helper_waits;
 pub(crate) use charter::section as charter_section;
 mod pace;
 mod pipeline;

@@ -38,6 +38,26 @@ pub fn close(conn: &Connection, thread_id: &str, status: &str, now: &str) -> Res
     )?)
 }
 
+/// Helpers of this chat that are still at work: their end is part of the work passed on.
+pub fn helpers_working(conn: &Connection, thread_id: &str) -> Result<i64> {
+    Ok(conn.query_row(
+        "SELECT COUNT(*) FROM harness_sessions
+          WHERE owner_thread = ?1 AND status = 'running' AND origin <> 'desktop'
+            AND (last_agent_status IS NULL OR last_agent_status NOT IN ('idle', 'done'))",
+        [thread_id],
+        |r| r.get(0),
+    )?)
+}
+
+/// Whether nothing was written in the chat since `before` (RFC 3339).
+pub fn quiet_since(conn: &Connection, thread_id: &str, before: &str) -> Result<bool> {
+    Ok(conn.query_row(
+        "SELECT NOT EXISTS(SELECT 1 FROM chat_messages WHERE thread_id = ?1 AND created_at > ?2)",
+        params![thread_id, before],
+        |r| r.get(0),
+    )?)
+}
+
 /// The chats with an open row.
 pub fn open_threads(conn: &Connection) -> Result<Vec<String>> {
     let mut stmt = conn.prepare(

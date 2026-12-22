@@ -46,7 +46,7 @@ pub(crate) use thread::{fold_config, thread_title};
 use thread::{open_thread, thread_history, with_quote};
 
 pub(crate) use ask::{WebAskRunner, reconcile_asks_after_restart};
-pub(crate) use topic_dispatch::{WebTopicSender, report_after_restart};
+pub(crate) use topic_dispatch::{WebTopicSender, report_after_restart, sweep as sweep_topic_work};
 
 /// The reply running in a chat: how to stop it, and what it has done so far.
 pub(crate) struct ChatTurnSlot {
