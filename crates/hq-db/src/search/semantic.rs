@@ -217,7 +217,12 @@ pub fn semantic_search(
 
     // Pair paths with scores, sort descending
     let mut scored: Vec<(usize, f32)> = scores.iter().copied().enumerate().collect();
-    scored.sort_by(|a, b| b.1.partial_cmp(&a.1).unwrap_or(std::cmp::Ordering::Equal));
+    // Background folders go last, before the cut, so they never crowd out a current note.
+    scored.sort_by(|a, b| {
+        super::is_background(&rows[a.0].0)
+            .cmp(&super::is_background(&rows[b.0].0))
+            .then_with(|| b.1.partial_cmp(&a.1).unwrap_or(std::cmp::Ordering::Equal))
+    });
     scored.truncate(limit);
 
     let mut results = Vec::with_capacity(scored.len());

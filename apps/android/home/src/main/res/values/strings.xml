@@ -28,6 +28,8 @@
   <string name="app_info">App info</string>
   <string name="add_favourite">Add to favourites</string>
   <string name="remove_favourite">Remove from favourites</string>
+  <string name="move_favourite_earlier">Move earlier</string>
+  <string name="move_favourite_later">Move later</string>
   <string name="favourite_save_failed">Couldn\'t save your favourites</string>
   <string name="remove_from_home">Remove from home</string>
   <string name="edit_home">Edit home</string>
@@ -57,6 +59,10 @@
   <string name="widget_add_failed">Couldn\'t add this widget</string>
   <string name="today">Today</string>
   <string name="hq_unreachable">HQ is not reachable</string>
+  <string name="hq_connecting">Connecting to HQ…</string>
+  <string name="hq_reconnecting">Reconnecting to HQ…</string>
+  <string name="hq_reconnecting_minutes">Reconnecting to HQ… Last update %1$dm ago</string>
+  <string name="hq_reconnecting_hours">Reconnecting to HQ… Last update %1$dh ago</string>
   <string name="panel_needs_you">Needs you</string>
   <string name="panel_agents">Agents</string>
   <string name="panel_tasks">Tasks</string>

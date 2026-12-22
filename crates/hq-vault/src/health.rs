@@ -130,6 +130,12 @@ pub struct Counts {
     /// [`Counts::problems`]: nothing is broken, a subject is just filed two ways.
     #[serde(default)]
     pub filing: usize,
+    /// Notes whose `review_by` day has passed. Not counted in [`Counts::problems`].
+    #[serde(default)]
+    pub past_review: usize,
+    /// Notes that carry no properties at all. Not counted in [`Counts::problems`].
+    #[serde(default)]
+    pub no_properties: usize,
 }
 
 impl Counts {
@@ -146,6 +152,9 @@ impl Counts {
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Report {
+    /// Filled by the caller that knows the day ([`past_review`]).
+    #[serde(default)]
+    pub past_review: Vec<PastReview>,
     pub counts: Counts,
     pub dead_links: Vec<DeadLink>,
     pub ambiguous_links: Vec<AmbiguousLink>,
@@ -229,6 +238,7 @@ impl Report {
         self.filing.twin_folders.truncate(MAX_LISTED);
         self.filing.joined_folders.truncate(MAX_LISTED);
         self.filing.placeholder_names.truncate(MAX_LISTED);
+        self.past_review.truncate(MAX_LISTED);
     }
 
     /// Drop what the owner chose to ignore and count again. Call on a [`scan_full`] report,
@@ -320,6 +330,10 @@ impl Report {
         self.filing.joined_folders.clear();
         self.filing.placeholder_names.retain(|p| p == path);
         self.counts.filing = self.filing.total();
+        self.past_review.retain(|p| p.note == path);
+        self.counts.past_review = self.past_review.len();
+        // A count for the whole vault says nothing about one note.
+        self.counts.no_properties = 0;
         self.recount();
     }
 
@@ -455,6 +469,11 @@ pub fn scan_full_with(snap: &Snapshot, names: &crate::check::NameIndex) -> Repor
 
     r.counts.notes = snap.notes.len();
     r.counts.unread = snap.unread.len();
+    r.counts.no_properties = snap
+        .notes
+        .iter()
+        .filter(|n| !n.text.starts_with("---"))
+        .count();
     r.counts.loose = r.loose.len();
     r.counts.empty = r.empty.len();
     r.counts.duplicates = r.duplicates.len();
@@ -546,6 +565,34 @@ fn frontmatter_problem(text: &str) -> Option<FrontmatterProblem> {
         }
     }
     None
+}
+
+/// A note whose `review_by` day has passed.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PastReview {
+    pub note: String,
+    pub review_by: String,
+}
+
+/// The notes whose `review_by` property names a day before `today` (`YYYY-MM-DD`), and are not
+/// already marked superseded. Kept apart from [`scan`], which does not read the clock.
+pub fn past_review(snap: &Snapshot, today: &str) -> Vec<PastReview> {
+    let mut out: Vec<PastReview> = snap
+        .notes
+        .iter()
+        .filter_map(|n| {
+            let (fm, _) = hq_core::frontmatter_utils::split_frontmatter(&n.text);
+            let fm: serde_yaml::Value = serde_yaml::from_str(fm?).ok()?;
+            let day = fm.get("review_by")?.as_str()?.get(..10)?.to_string();
+            let superseded = fm.get("status").and_then(|s| s.as_str()) == Some("superseded");
+            (!superseded && day.as_str() < today).then(|| PastReview {
+                note: n.path.clone(),
+                review_by: day,
+            })
+        })
+        .collect();
+    out.sort_by(|a, b| (&a.review_by, &a.note).cmp(&(&b.review_by, &b.note)));
+    out
 }
 
 /// Notes with the same words, whatever the spacing, in groups of two or more. Short notes are
@@ -736,6 +783,28 @@ mod tests {
             r.duplicates[0].notes,
             ["Notebooks/One.md", "Notebooks/Two.md"]
         );
+    }
+
+    #[test]
+    fn a_passed_review_date_is_listed_and_a_superseded_note_is_not() {
+        let s = snap(
+            &[
+                ("Notebooks/Old.md", "---\nreview_by: 2026-01-01\n---\nbody"),
+                ("Notebooks/Due.md", "---\nreview_by: 2027-01-01\n---\nbody"),
+                (
+                    "Notebooks/Gone.md",
+                    "---\nreview_by: 2026-01-01\nstatus: superseded\n---\nbody",
+                ),
+                ("Notebooks/Plain.md", "no properties"),
+            ],
+            &[],
+        );
+        let due: Vec<String> = past_review(&s, "2026-06-01")
+            .into_iter()
+            .map(|p| p.note)
+            .collect();
+        assert_eq!(due, ["Notebooks/Old.md"]);
+        assert_eq!(scan(&s).counts.no_properties, 1);
     }
 
     #[test]
