@@ -253,7 +253,9 @@ private fun SearchRow(
             .padding(horizontal = Tokens.Gap, vertical = Tokens.Gap),
         verticalArrangement = Arrangement.Center,
     ) {
-        BasicText(title, style = TextStyle(fontFamily = Tokens.Font, color = Tokens.Ink, fontSize = SearchTextSize))
+        // The padding holds the dot clear of the last letter.
+        val name = if (app == null) Modifier else Modifier.notifiedDot(app.packageName).padding(end = Tokens.Inset)
+        BasicText(title, name, TextStyle(fontFamily = Tokens.Font, color = Tokens.Ink, fontSize = SearchTextSize))
         if (detail != null) BasicText(detail, style = secondary)
         if (status != null) BasicText(status, style = secondary)
     }

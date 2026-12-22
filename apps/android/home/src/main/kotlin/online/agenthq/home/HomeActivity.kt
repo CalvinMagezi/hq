@@ -16,6 +16,7 @@ import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -129,6 +130,7 @@ private class HomeSession(
     private var digest by mutableStateOf<DigestState>(DigestState.Unavailable)
     private var acting by mutableStateOf(false)
     private var locked by mutableStateOf(true)
+    private var notified by mutableStateOf(emptySet<String>())
     private var drawerOpening by mutableStateOf<DrawerOpening?>(null)
     private var observingLock = false
     private val lockReceiver = object : BroadcastReceiver() {
@@ -143,12 +145,14 @@ private class HomeSession(
         val bars = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
         activity.enableEdgeToEdge(statusBarStyle = bars, navigationBarStyle = bars)
         activity.setContent {
-            HomeIcons(repository.iconStyle, repository.snapshot?.apps) {
-                HomeScreen(
-                    repository, widgets, hqFeed, locked, drawerOpening, { drawerOpening = it },
-                    HomeHqControls(mode, ::persistMode, digest, acting, onStopActing),
-                    wallpaper,
-                )
+            CompositionLocalProvider(LocalNotified provides notified) {
+                HomeIcons(repository.iconStyle, repository.snapshot?.apps) {
+                    HomeScreen(
+                        repository, widgets, hqFeed, locked, drawerOpening, { drawerOpening = it },
+                        HomeHqControls(mode, ::persistMode, digest, acting, onStopActing),
+                        wallpaper,
+                    )
+                }
             }
         }
     }
@@ -161,6 +165,7 @@ private class HomeSession(
             launch { modeSource.mode.collect { mode = it } }
             launch { digestSource.rows.collect { digest = it } }
             launch { actingSource.acting.collect { acting = it } }
+            launch { activity.contentResolver.notifiedPackages().collect { notified = it } }
             hqSource.feeds.collect { hqFeed = it }
         }
     }

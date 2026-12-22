@@ -10,6 +10,7 @@
   <string name="home_search">Search</string>
   <string name="home_ask_or_search">Ask HQ or search the phone</string>
   <string name="ask_hq">Ask HQ</string>
+  <string name="app_has_notifications">Has notifications</string>
   <string name="search_apps">Apps</string>
   <string name="search_hq">HQ</string>
   <string name="search_ask_hq">Ask HQ: %1$s</string>

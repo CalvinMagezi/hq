@@ -44,7 +44,7 @@ private fun SuggestedApp(app: LaunchableApp, launch: (LaunchableApp) -> Unit, mo
             .heightIn(min = Tokens.TouchTarget),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        if (bitmap != null) Image(bitmap, null, Modifier.size(Tokens.AppIcon))
+        if (bitmap != null) Image(bitmap, null, Modifier.size(Tokens.AppIcon).notifiedDot(app.packageName))
         BasicText(
             app.label,
             style = TextStyle(
