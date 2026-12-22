@@ -1,0 +1,1 @@
+**Your Mac says what waits, also when HQ is on your phone.** A notice for anything that holds work up, with Allow and Decline on the small requests, and a menu bar count while something waits. With the phone as HQ, sign in once in the window and it works with the window closed. A switch in the menu bar brings the desk bar up by itself.

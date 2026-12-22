@@ -57,7 +57,7 @@ impl World {
         let claim = self
             .call(
                 "task_claim",
-                json!({ "task_id": id, "_hq_actor": "pr_codex", "harness": "codex", "session_ref": "cx-1" }),
+                json!({ "task_id": id, "actor": "codex", "_hq_actor": "pr_codex", "harness": "codex", "session_ref": "cx-1" }),
             )
             .await
             .unwrap();
@@ -205,7 +205,7 @@ async fn sending_back_returns_the_task_with_the_feedback() {
     let again = w
         .call(
             "task_pickup",
-            json!({ "task_id": id, "_hq_actor": "pr_codex" }),
+            json!({ "task_id": id, "actor": "codex", "_hq_actor": "pr_codex" }),
         )
         .await
         .unwrap();
@@ -269,7 +269,7 @@ async fn with_peer_review_on_an_outside_agent_cannot_complete_what_it_worked() {
     let id = made["id"].as_str().unwrap().to_string();
     w.call(
         "task_claim",
-        json!({ "task_id": id, "_hq_actor": "pr_codex" }),
+        json!({ "task_id": id, "actor": "codex", "_hq_actor": "pr_codex" }),
     )
     .await
     .unwrap();
@@ -304,7 +304,7 @@ async fn with_peer_review_off_nothing_changes_for_an_outside_agent() {
     let id = made["id"].as_str().unwrap().to_string();
     w.call(
         "task_claim",
-        json!({ "task_id": id, "_hq_actor": "pr_codex" }),
+        json!({ "task_id": id, "actor": "codex", "_hq_actor": "pr_codex" }),
     )
     .await
     .unwrap();
