@@ -1,6 +1,7 @@
 import { HqHttpError, hqJson } from './hqAuth'
 import { t } from '~/strings'
 import type { AskMeta } from './askApi'
+import type { Waiting } from './waiting'
 
 export type NotificationKind = 'action_needed' | 'value_item'
 export type NotificationState = 'pending' | 'approved' | 'dismissed' | 'expired'
@@ -102,6 +103,8 @@ export interface NotificationItem {
   notice_words?: { label?: string; tier?: string; batch?: boolean }
   /** What each place may offer for this approval, decided once by HQ, and the one plain line of the whole request. Absent for anything that is not a plain approval and from an older HQ. */
   reach?: ApprovalReach
+  /** For anything that waits on the owner: its kind, buttons and quote. Absent for every other item. */
+  waiting?: Waiting
 }
 
 /** A place an approval can be answered from. `app` is HQ's own card and banner; the rest name where an answer came from. */

@@ -65,6 +65,7 @@ impl AgentSession {
         &self,
         tc: &ToolCall,
     ) -> Result<hq_core::types::ToolResult> {
+        let call_started = std::time::Instant::now();
         // Backstop, redundant by design: `ToolGuardian::build_registry` is the
         // authoritative gate and already excludes autonomy-restricted tools
         // from an unattended session's registry entirely, so this branch
@@ -157,17 +158,29 @@ impl AgentSession {
             let agent_name = self.config.agent_name.clone();
             let session_id = self.session_id.clone();
             let tool_name = tc.name.clone();
+            let origin = self.config.tool_origin;
             let success = result.is_ok();
             let error_msg = result.as_ref().err().map(|e| e.to_string());
+            let error_class = error_msg.as_deref().map(hq_db::tool_usage::classify_error);
+            let result_bytes = result.as_ref().map(|r| r.text().len() as i64).unwrap_or(0);
+            let duration_ms = call_started.elapsed().as_millis() as i64;
+            let at = hq_db::tool_usage::now_epoch();
             tokio::task::spawn_blocking(move || {
                 let _ = db.with_conn(|conn| {
-                    hq_db::tool_usage::record_tool_call(
+                    hq_db::tool_usage::record_call(
                         conn,
-                        &tool_name,
-                        &agent_name,
-                        &session_id,
-                        success,
-                        error_msg.as_deref(),
+                        &hq_db::tool_usage::ToolCallRecord {
+                            tool_name: &tool_name,
+                            agent_name: &agent_name,
+                            session_id: &session_id,
+                            origin,
+                            success,
+                            error_class,
+                            duration_ms,
+                            result_bytes,
+                            error_msg: error_msg.as_deref(),
+                            at,
+                        },
                     )
                 });
             });

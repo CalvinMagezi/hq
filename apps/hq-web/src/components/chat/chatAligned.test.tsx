@@ -80,9 +80,9 @@ describe('Chat on the panes', () => {
 
 describe('A reply reads result first', () => {
   const steps = [
-    { toolCallId: 'a', toolName: 'vault_read', status: 'done' as const, startedAt: 0, progressMessages: [], inputArgs: { path: 'Notebooks/Shop/Stock rules.md' } },
-    { toolCallId: 'c', toolName: 'vault_read', status: 'done' as const, startedAt: 0, progressMessages: [], inputArgs: { path: 'Notebooks/Projects/Unrelated Scope.md' } },
-    { toolCallId: 'b', toolName: 'vault_write_note', status: 'done' as const, startedAt: 0, progressMessages: [], inputArgs: { path: 'Notebooks/Daily/Steps.md' } },
+    { toolCallId: 'a', toolName: 'vault_read', status: 'done' as const, startedAt: 0, progressMessages: [], inputArgs: { path: 'Notebooks/Shop/Stock rules.md' }, words: { key: 'note_read_named', params: { note: 'Stock rules' } } },
+    { toolCallId: 'c', toolName: 'vault_read', status: 'done' as const, startedAt: 0, progressMessages: [], inputArgs: { path: 'Notebooks/Projects/Unrelated Scope.md' }, words: { key: 'note_read_named', params: { note: 'Unrelated Scope' } } },
+    { toolCallId: 'b', toolName: 'vault_write_note', status: 'done' as const, startedAt: 0, progressMessages: [], inputArgs: { path: 'Notebooks/Daily/Steps.md' }, words: { key: 'note_saved_named', params: { note: 'Steps' } } },
   ]
   const html = (live: boolean) =>
     inRouter(
@@ -129,6 +129,13 @@ describe('A reply reads result first', () => {
     expect(approvals).toContain('className="a-btn quiet compact"')
     expect(approvals).toContain('resolved.length > 0')
     expect(approvals).toContain('clearTimers')
+  })
+  test('chat approvals refresh on socket events, with slow timers only as a fallback', () => {
+    const approvals = read('ChatApprovals.tsx')
+    expect(approvals).toContain('useRefreshOn(APPROVAL_EVENTS, refreshList)')
+    expect(approvals).toContain('useRefreshOn(SECRET_EVENTS, refreshSecrets)')
+    expect(approvals).toContain('APPROVALS_FALLBACK_MS = 30_000')
+    expect(approvals).not.toContain('4000')
   })
 })
 

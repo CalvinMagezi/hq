@@ -147,6 +147,7 @@ impl HqTool for TaskVerifyTool {
         let handles: Vec<String> = [
             arg_str(&args, "session_ref"),
             arg_str(&args, hq_db::actors::SESSION_ARG),
+            super::tools_lease::native_session(&args).unwrap_or_default(),
         ]
         .into_iter()
         .map(|h| h.trim().to_string())

@@ -92,7 +92,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
     var isGithubConnected: () -> Boolean = { false }
 
     val actions = ChatActions(
-        onDraft = ::setDraft, onDictate = dictation::start, onStopDictating = dictation::stop, onSend = ::send, onRetrySend = ::retrySend, onRemoveQueued = ::removeQueued, onQuickReply = ::quickReply, onQuickOther = ::replyTo, onNowPick = ::pickNow, onNowAnswer = ::answerNow,
+        onDraft = ::setDraft, onDictate = dictation::start, onStopDictating = dictation::stop, onDictateSend = ::stopAndSend, onPicking = dictation::expectAway, onSend = ::send, onRetrySend = ::retrySend, onRemoveQueued = ::removeQueued, onQuickReply = ::quickReply, onQuickOther = ::replyTo, onNowPick = ::pickNow, onNowAnswer = ::answerNow,
         brief = BriefActions(onToggle = ::toggleBrief, onGotIt = { actOnBrief("ack", BriefReceipt.Acked) }, onSnooze = { actOnBrief("snooze", BriefReceipt.Snoozed) }, onSkip = { actOnBrief("skip", BriefReceipt.Skipped) }, onStart = ::startFromBrief, onChoose = ::chooseOnBrief, onUndo = ::undoBrief, onRowAct = ::rowActOnBrief),
         onStop = ::stop, onSendNow = ::sendNow, onRetry = ::retry,
         onBackToMain = ::backToMain, onOpenChat = ::openThread,
@@ -913,7 +913,19 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
     private fun focusServed() = _state.update { if (it.focusServed == it.focusDraft) it else it.copy(focusServed = it.focusDraft) }
 
     /** The app went out of sight for good (not a turn of the screen): the microphone is only ever open in front of the owner. */
-    fun stopDictating() = dictation.stop()
+    /** The app went out of sight, and came back: see [ComposerDictation.left]. */
+    fun dictationLeft() = dictation.left()
+    fun dictationReturned(locked: Boolean) = dictation.returned(locked)
+
+    /** Send pressed while the microphone listens: the words are finished first, then the message goes as it would from Send. */
+    private fun stopAndSend() {
+        // A key that was already in the box and that the owner chose to send stays their choice; one that only shows up now is held.
+        val guardedBefore = SecretGuard.find(_state.value.draft) != null
+        dictation.finish {
+            val s = _state.value
+            if (s.canSend && (guardedBefore || SecretGuard.find(s.draft) == null)) send()
+        }
+    }
 
     /** True when the speech model is on the phone, so the microphone can dictate here and nothing goes off it. */
     fun canDictate(): Boolean = dictation.available()

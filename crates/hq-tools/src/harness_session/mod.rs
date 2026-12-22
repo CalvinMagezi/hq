@@ -58,6 +58,7 @@ pub mod placement;
 pub mod placement_apply;
 pub mod policy;
 pub mod pr_checks;
+pub mod pre_pr_review;
 mod preflight;
 pub mod publish;
 pub mod sandbox_access;

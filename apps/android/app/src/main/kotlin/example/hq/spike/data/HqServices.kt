@@ -17,6 +17,7 @@ import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.merge
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
@@ -77,6 +78,11 @@ class HqServices private constructor(private val app: Context) {
     @Volatile private var aiFailure: AiStatus? = null
     @Volatile private var lastProbe: ProbeFacts? = null
 
+    private val _inboxMoved = MutableStateFlow(0)
+
+    /** Counts the times something waiting on the owner moved: the socket said so, or it came back after missing what was said. */
+    val inboxMoved: StateFlow<Int> = _inboxMoved
+
     /** What the last look at a down HQ found, kept so the state can be decided again each second without another probe. */
     private data class ProbeFacts(val alive: Boolean, val step: Int, val usualMs: Long?)
 
@@ -107,6 +113,7 @@ class HqServices private constructor(private val app: Context) {
                 example.hq.spike.home.HqStateFeed.changed()
                 HubService.wakeAlerts()
             }
+            if (ChangeFrames.movesInbox(frame)) _inboxMoved.update { it + 1 }
             if (example.hq.spike.WorkWakeRules.helpersMoved(frame)) example.hq.spike.WorkWake.poke()
         }
         // Edge sessions arrive as frames the coordinator already reads; a change in its map is the work-wake loop's cue.
@@ -117,6 +124,8 @@ class HqServices private constructor(private val app: Context) {
             connection.connected.collect { up ->
                 if (up) example.hq.spike.home.HqStateFeed.reconnected() else if (was) example.hq.spike.home.HqStateFeed.changed()
                 if (up || was) HubService.wakeAlerts()
+                // What moved while the socket was down was never announced, so the waiting cards read again.
+                if (up) _inboxMoved.update { it + 1 }
                 was = up
             }
         }

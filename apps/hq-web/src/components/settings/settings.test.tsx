@@ -38,7 +38,7 @@ describe('Notifications page', () => {
   test('the HQ window has no switches and says its notice has one button', () => {
     const html = view('hub')
     expect(html).not.toContain('role="switch"')
-    expect(html).toContain('Its only button is Open.')
+    expect(html).toContain('Small requests can be answered there.')
   })
 })
 

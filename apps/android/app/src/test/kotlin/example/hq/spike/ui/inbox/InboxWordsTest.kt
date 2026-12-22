@@ -289,4 +289,28 @@ class InboxWordsTest {
         val lists = inboxLists(listOf(item("Delete 3 old backups?", "Remove them."), signIn), emptyList())
         assertEquals(CardKind.SignIn, lists.needs.first().kind)
     }
+
+    @Test fun aStoppedHelperIsAnsweredWithItsOwnWordsNeverAllowOrNotNow() {
+        val desk = InboxWords.card(item("Codex reached its spending cap", "Codex has spent $5.00 of its $5.00 cap.", listOf("raise_cap", "stop_desk", "approve", "reject"), "desk-cap"))
+        assertEquals(CardKind.DeskCap, desk.kind)
+        assertFalse("no Allow from a notice, the lock screen or a batch", desk.canAllow)
+        val paused = InboxWords.card(item("Codex is paused", "It used its job allowance.", listOf("resume_helper", "stop_helper", "approve", "reject"), "job-envelope"))
+        assertEquals(CardKind.PausedHelper, paused.kind)
+        assertFalse(paused.canAllow)
+        assertEquals("raise_cap", InboxWords.actionFor(desk.kind, true))
+        assertEquals("stop_desk", InboxWords.actionFor(desk.kind, false))
+        assertEquals("resume_helper", InboxWords.actionFor(paused.kind, true))
+        assertEquals("stop_helper", InboxWords.actionFor(paused.kind, false))
+        assertEquals("reject", InboxWords.actionFor(CardKind.Approval, false))
+    }
+
+    @Test fun onlyNewNotesThatReadNothingOutsideAreFiledTogether() {
+        val needs = listOf("val_1", "val_2", "val_3", "val_4").map { InboxWords.card(item("Notes", "Filed", source = HandoffDesk.SOURCE).copy(id = it)) }
+        fun staged(id: String, kind: String = "note", tainted: Boolean = false, replaces: Boolean = false) = example.hq.spike.data.StagedHandoff(id, kind, tainted, replaces)
+        val safe = HandoffDesk.safeCount(
+            listOf(staged("val_1"), staged("val_2", tainted = true), staged("val_3", replaces = true), staged("val_4", kind = "email"), staged("val_9")),
+            needs,
+        )
+        assertEquals(1, safe)
+    }
 }
