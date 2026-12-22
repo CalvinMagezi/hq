@@ -19,6 +19,7 @@ pub mod gone_page;
 pub mod helpers;
 pub mod host;
 pub mod hub_read;
+mod links_gen;
 pub mod logfile;
 pub mod menu;
 pub mod mods;

@@ -391,14 +391,20 @@ example `open hq://chat`.
 
 | Link | Opens |
 |------|-------|
-| `hq://chat` | The chat |
-| `hq://inbox` | The inbox |
-| `hq://inbox/<id>` | One inbox item |
+| `hq://chat`, `hq://chat/<id>` | The chat |
+| `hq://inbox`, `hq://inbox/<id>` | The inbox, or one item |
+| `hq://tasks`, `hq://tasks/<id>`, `hq://tasks/away` | Tasks, one task, or "While you were away" |
+| `hq://helpers`, `hq://helpers/<id>` | Helpers, or one helper |
+| `hq://web/board`, `hq://web/timeline`, `hq://web/usage` | The task board, the timeline, spending |
+| `hq://settings/devices`, `hq://settings/reminders` | Devices, reminders |
+| `hq://notes` | The Vault |
 | `hq://notes/<path>.md` | One Vault note, by its path in the Vault with each part percent-encoded (`hq://notes/Projects/My%20note.md`) |
 | `hq://notes/n/<id>` | One Vault note, by the id it carries |
 | `hq://terminals/<pane>` | That terminal's space and tab |
 
-Any web page or program can send a link, so nothing else is accepted: no query, no other page and
+These are the phone's own links, from the web app's route table (`apps/hq-web/src/lib/routes.ts`), so
+a link copied on the phone lands on the same thing here (`hq://vault/...` works like `hq://notes/...`).
+Any web page or program can send a link, so nothing else is accepted: no other query, no other page and
 no action. An unknown link only brings the app forward. A link never starts the host or switches
 pairing on. If the page cannot open (for example the phone is the hub and cannot be reached), the
 Hub window shows why. macOS registers the scheme for a built `AgentHQ.app`, not for `tauri dev`.
