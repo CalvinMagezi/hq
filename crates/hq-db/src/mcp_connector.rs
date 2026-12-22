@@ -38,6 +38,9 @@ pub enum GrantScope {
     Tasks,
     /// The `notes` profile: the read profile plus note writes and task work.
     Notes,
+    /// The `agent` profile: notes plus the reads and links an outside agent needs to work among
+    /// others, held to the same folder rules as an `agent` key.
+    Agent,
 }
 
 impl GrantScope {
@@ -47,6 +50,7 @@ impl GrantScope {
             Self::ReadOnly => "read_only",
             Self::Tasks => "tasks",
             Self::Notes => "notes",
+            Self::Agent => "agent",
         }
     }
 
@@ -56,6 +60,7 @@ impl GrantScope {
             "read_only" => Some(Self::ReadOnly),
             "tasks" => Some(Self::Tasks),
             "notes" => Some(Self::Notes),
+            "agent" => Some(Self::Agent),
             _ => None,
         }
     }
