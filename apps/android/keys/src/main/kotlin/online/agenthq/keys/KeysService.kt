@@ -1,5 +1,6 @@
 package online.agenthq.keys
 
+import android.content.Intent
 import android.inputmethodservice.InputMethodService
 import android.os.SystemClock
 import android.text.InputType
@@ -39,6 +40,9 @@ class KeysService : InputMethodService(), SavedStateRegistryOwner {
     private var clips by mutableStateOf<List<Clip>?>(null)
     private var offeredClip by mutableStateOf<Clip?>(null)
     private var clipboard: ClipboardKeeper? = null
+    private var voice by mutableStateOf<VoiceState>(VoiceState.Off)
+    private var micShown by mutableStateOf(true)
+    private val dictator by lazy { Dictator(this, { currentInputConnection }, { voice = it }) }
     private val clipActions = ClipActions(::paste, { clipboard?.togglePin(it.text) }, { clipboard?.remove(it.text) }, { clipboard?.clear() }, { clips = null })
     private val dictionary by lazy { WordDictionary(resources) { refreshSuggestions() } }
 
@@ -60,7 +64,8 @@ class KeysService : InputMethodService(), SavedStateRegistryOwner {
             setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnDetachedFromWindow)
             setContent {
                 val panel = ClipPanel(clips, offeredClip, ::openClipboard, clipActions)
-                KeyboardView(layout, strip, { haptic(this) }, ::press, ::repeatDelete, ::pick, panel)
+                val mic = MicKey(micShown, voice, ::tapMic)
+                KeyboardView(layout, strip, { haptic(this) }, ::press, ::repeatDelete, ::pick, panel, mic)
             }
         }
     }
@@ -74,11 +79,14 @@ class KeysService : InputMethodService(), SavedStateRegistryOwner {
         lastShiftAt = 0L
         lastSpaceAt = 0L
         clips = null
+        micShown = !isPassword(attribute?.inputType ?: InputType.TYPE_NULL)
+        voice = VoiceState.Off
         clipboard?.read()
         refreshState()
     }
 
     override fun onFinishInput() {
+        dictator.cancel()
         super.onFinishInput()
         fieldAllowed = false
         lastAuto = null
@@ -86,6 +94,24 @@ class KeysService : InputMethodService(), SavedStateRegistryOwner {
         suggested = null
         strip = Strip.Off
         clips = null
+    }
+
+    // The keyboard going away ends the listening: nothing should hear with no keys on screen.
+    override fun onWindowHidden() {
+        dictator.cancel()
+        super.onWindowHidden()
+    }
+
+    private fun tapMic() {
+        clips = null
+        when {
+            dictator.active -> dictator.stop()
+            !dictator.allowed() -> startActivity(
+                Intent(this, KeysSettingsActivity::class.java).putExtra(KeysSettingsActivity.ASK_MIC, true)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+            )
+            else -> dictator.start()
+        }
     }
 
     private fun inPasswordField(): Boolean =
@@ -133,7 +159,9 @@ class KeysService : InputMethodService(), SavedStateRegistryOwner {
     }
 
     private fun handleKey(key: Key) {
-        // The offer of a paste makes way once typing starts.
+        // Typing takes over from the mic, and the offer of a paste makes way.
+        dictator.cancel()
+        voice = VoiceState.Off
         offeredClip = null
         val now = SystemClock.uptimeMillis()
         val doubleTap = key.action == KeyAction.SHIFT && now - lastShiftAt < DOUBLE_TAP_MS
@@ -281,6 +309,7 @@ class KeysService : InputMethodService(), SavedStateRegistryOwner {
     }
 
     override fun onDestroy() {
+        dictator.cancel()
         clipboard?.release()
         dictionary.release()
         lifecycle.currentState = Lifecycle.State.DESTROYED

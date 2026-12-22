@@ -61,6 +61,7 @@ internal fun KeyboardView(
     onRepeat: (Repeat) -> Unit,
     onPick: (Candidate) -> Unit,
     panel: ClipPanel = ClipPanel.None,
+    mic: MicKey = MicKey.None,
 ) {
     val half = Tokens.Gap / 4
     val press by rememberUpdatedState(onPress)
@@ -69,7 +70,7 @@ internal fun KeyboardView(
     val rollover = remember { Rollover { type(it) } }
     CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
         Column(modifier = Modifier.fillMaxWidth().background(Tokens.Ground).padding(half)) {
-            TopRow(strip, onPick, panel)
+            TopRow(strip, onPick, panel, mic)
             val rows = layout.rows()
             if (panel.clips != null) {
                 ClipboardPanel(panel.clips, (Tokens.KeyHeight + half * 2) * rows.size, panel.actions)
@@ -203,9 +204,16 @@ internal class ClipPanel(
     }
 }
 
-/** The row above the keys: the clipboard button, then suggestions or the last copy. */
+/** The mic button. [shown] is false in password fields. */
+internal class MicKey(val shown: Boolean, val state: VoiceState, val tap: () -> Unit) {
+    companion object {
+        val None = MicKey(false, VoiceState.Off) {}
+    }
+}
+
+/** The row above the keys: the clipboard button, then suggestions or the last copy, then the mic. */
 @Composable
-private fun TopRow(strip: Strip, onPick: (Candidate) -> Unit, panel: ClipPanel) {
+private fun TopRow(strip: Strip, onPick: (Candidate) -> Unit, panel: ClipPanel, mic: MicKey) {
     val half = Tokens.Gap / 4
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         val label = stringResource(R.string.clipboard)
@@ -217,7 +225,9 @@ private fun TopRow(strip: Strip, onPick: (Candidate) -> Unit, panel: ClipPanel) 
                 .drawBehind { clipboardIcon(if (panel.clips == null) Tokens.Ink else Tokens.BrandGreen) },
         )
         val offered = panel.offered
+        val voice = mic.state
         when {
+            voice != VoiceState.Off -> VoiceLine(voice, Modifier.weight(1f))
             panel.clips != null -> Box(Modifier.weight(1f))
             strip.candidates.isEmpty() && offered != null -> {
                 val shown = stringResource(R.string.paste_clip, offered.text.take(60).replace('\n', ' '))
@@ -234,7 +244,44 @@ private fun TopRow(strip: Strip, onPick: (Candidate) -> Unit, panel: ClipPanel) 
             strip.visible -> SuggestionStrip(strip, onPick, Modifier.weight(1f))
             else -> Box(Modifier.weight(1f))
         }
+        if (mic.shown) {
+            val listening = voice == VoiceState.Starting || voice == VoiceState.Listening
+            val name = stringResource(if (listening) R.string.voice_stop else R.string.voice_start)
+            Box(
+                Modifier.padding(half).size(Tokens.TouchTarget).clip(RoundedCornerShape(Tokens.SmallRadius))
+                    .background(if (voice == VoiceState.Listening) Tokens.BrandGreen else Tokens.Panel)
+                    .clickable(role = Role.Button, onClick = mic.tap)
+                    .semantics { contentDescription = name }
+                    .drawBehind { micIcon(if (voice == VoiceState.Listening) Tokens.Ground else Tokens.Ink) },
+            )
+        }
     }
+}
+
+@Composable
+private fun VoiceLine(state: VoiceState, modifier: Modifier) {
+    val text = when (state) {
+        VoiceState.Off -> return
+        VoiceState.Starting -> R.string.voice_starting
+        VoiceState.Listening -> R.string.voice_listening
+        is VoiceState.Problem -> state.message
+    }
+    Box(modifier.heightIn(min = Tokens.TouchTarget).padding(horizontal = Tokens.Gap), contentAlignment = Alignment.Center) {
+        BasicText(
+            stringResource(text),
+            maxLines = 2,
+            style = TextStyle(color = if (state is VoiceState.Problem) Tokens.Muted else Tokens.BrandGreen, fontSize = 14.sp),
+        )
+    }
+}
+
+private fun DrawScope.micIcon(color: Color) {
+    val w = size.width
+    val line = Stroke(width = 1.8.dp.toPx())
+    drawRoundRect(color, Offset(w * 0.41f, w * 0.22f), Size(w * 0.18f, w * 0.34f), CornerRadius(w * 0.09f), style = line)
+    drawArc(color, 0f, 180f, useCenter = false, topLeft = Offset(w * 0.32f, w * 0.3f), size = Size(w * 0.36f, w * 0.36f), style = line)
+    drawLine(color, Offset(w * 0.5f, w * 0.66f), Offset(w * 0.5f, w * 0.76f), line.width)
+    drawLine(color, Offset(w * 0.4f, w * 0.76f), Offset(w * 0.6f, w * 0.76f), line.width)
 }
 
 private fun DrawScope.clipboardIcon(color: Color) {
