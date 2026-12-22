@@ -108,6 +108,7 @@ skill_edit = 15
 skill_manage_tool = 16
 vault_reorg = 17
 shortcuts = 18
+vault_bulk = 18
 
 # 19: downstream of the tangle
 advisor = 19

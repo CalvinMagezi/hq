@@ -1055,6 +1055,7 @@ fn mark_scope(args: &mut Value, allowed: Option<&[&str]>, connector: Option<&str
     obj.remove(hq_tools::harness_session::HANDOFF_SCOPE_ARG);
     obj.remove(hq_tools::harness_session::TASKS_SCOPE_ARG);
     obj.remove(hq_tools::harness_session::CONNECTOR_ARG);
+    obj.remove(hq_tools::harness_session::OWNER_FOLDERS_READ_ONLY_ARG);
     for key in [
         hq_db::actors::ACTOR_ARG,
         hq_db::actors::SESSION_ARG,
@@ -1069,6 +1070,12 @@ fn mark_scope(args: &mut Value, allowed: Option<&[&str]>, connector: Option<&str
         obj.insert(
             hq_tools::harness_session::CONNECTOR_ARG.into(),
             json!(label),
+        );
+    }
+    if allowed == Some(agent_allowlist()) && connector.is_none() {
+        obj.insert(
+            hq_tools::harness_session::OWNER_FOLDERS_READ_ONLY_ARG.into(),
+            json!(true),
         );
     }
     if allowed == Some(handoff_allowlist()) {
@@ -1652,6 +1659,20 @@ mod tests {
         let mut granted = json!({key: "forged-label"});
         mark_scope(&mut granted, None, Some("Claude"));
         assert_eq!(granted[key], "Claude");
+    }
+
+    #[test]
+    fn only_an_agent_profile_key_is_marked_read_only_in_the_owners_folders() {
+        let key = hq_tools::harness_session::OWNER_FOLDERS_READ_ONLY_ARG;
+        for (allowed, connector, marked) in [
+            (Some(agent_allowlist()), None, true),
+            (Some(agent_allowlist()), Some("Claude"), false),
+            (None, None, false),
+        ] {
+            let mut args = json!({ key: !marked });
+            mark_scope(&mut args, allowed, connector);
+            assert_eq!(args.get(key).is_some(), marked, "{connector:?}");
+        }
     }
 
     #[test]

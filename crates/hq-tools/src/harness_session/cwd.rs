@@ -12,6 +12,10 @@ pub const TASKS_SCOPE_ACTOR: &str = "mcp:tasks";
 pub const CONNECTOR_ARG: &str = "_hq_connector";
 /// Prefix of the name a connector grant's writes are attributed to.
 pub const CONNECTOR_ACTOR: &str = "mcp:connector";
+/// Set by the gateway, never by a caller, on an agent-profile key's call: the owner's people,
+/// money and family folders are read only for it. The gateway checks the paths a call names;
+/// a tool that picks its own notes (`vault_bulk`) has to check this itself.
+pub const OWNER_FOLDERS_READ_ONLY_ARG: &str = "_hq_owner_folders_read_only";
 
 /// The connector grant's label, when the call came in on one.
 pub fn connector_label(args: &Value) -> Option<&str> {
