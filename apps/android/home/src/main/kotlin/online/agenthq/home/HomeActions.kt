@@ -65,6 +65,8 @@ internal class HomeActions(
         arrangement.editing = false
     }
 
+    val rankedApps: List<String> get() = repository.rankedApps
+
     val favourites: HomeFavourites get() = repository.favourites
 
     fun toggleFavourite(app: LaunchableApp) {
