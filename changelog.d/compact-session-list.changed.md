@@ -1,0 +1,1 @@
+**A session list now fits in context.** `harness_session_list` returns compact rows by default: id, label, harness, host, status, agent status, a pending dialog flag, the linked task display id and `updated_at`. Long fields such as the goal, definition of done, prompts and tails are left out. Pass `verbose: true` when the full rows are needed.

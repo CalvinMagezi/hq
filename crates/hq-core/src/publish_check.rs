@@ -96,6 +96,13 @@ pub fn refused_path(path: &str) -> Option<&'static str> {
 /// `owner/name` from a remote URL (`https://host/owner/name.git`, `git@host:owner/name.git`,
 /// `ssh://git@host/owner/name`, a local path ending in `owner/name.git`): its last two path
 /// parts. `None` for anything with fewer, or with a part that is not a plain repository name.
+/// Whether a path is prose (markdown, text, reStructuredText, or under `docs/`), not code.
+pub fn is_doc_path(path: &str) -> bool {
+    const DOC_EXTENSIONS: [&str; 4] = [".md", ".mdx", ".txt", ".rst"];
+    let p = path.to_ascii_lowercase();
+    DOC_EXTENSIONS.iter().any(|e| p.ends_with(e)) || p.starts_with("docs/")
+}
+
 pub fn repo_slug_of_url(url: &str) -> Option<String> {
     let url = url.trim().trim_end_matches('/');
     let path = url.rsplit_once(':').map_or(url, |(_, rest)| rest);

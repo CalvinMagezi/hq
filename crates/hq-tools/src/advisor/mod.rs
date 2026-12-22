@@ -39,6 +39,42 @@ use crate::tasks::verify::reviewer::family_of;
 use crate::provenance::{NATIVE_BACKEND_ARG, NATIVE_MODEL_ARG, NATIVE_RUN_ARG, NATIVE_TAINTED_ARG};
 use hq_tool_api::registry::HqTool;
 
+struct PublishOutside;
+
+#[async_trait]
+impl crate::harness_session::pre_pr_review::Outside for PublishOutside {
+    async fn advise(
+        &self,
+        db: Arc<Database>,
+        cfg: &HqConfig,
+        run: &str,
+        avoid_family: &str,
+        briefing: (&str, &str, &str),
+    ) -> Result<Value> {
+        advise_once(db, cfg, run, avoid_family, briefing).await
+    }
+
+    fn lane_family(&self, lane: &str, cfg: &HqConfig) -> String {
+        use crate::tasks::verify::helper_reviewer::{COPILOT_FAMILY, session_lane_family};
+        // A Copilot lane with no model set runs whatever Copilot picks: no family to count on.
+        match session_lane_family(lane, cfg) {
+            f if f == COPILOT_FAMILY => {
+                crate::harness_session::pre_pr_review::UNKNOWN_FAMILY.into()
+            }
+            f => f,
+        }
+    }
+
+    fn model_family(&self, model: &str) -> String {
+        family_of(model)
+    }
+}
+
+/// Lets the pre-PR review in `harness_session_publish` ask the advisor. Call once at start-up.
+pub fn install_for_publish() {
+    crate::harness_session::pre_pr_review::install_outside(Arc::new(PublishOutside));
+}
+
 pub const TOOL_NAME: &str = "hq_advise";
 /// Turns whose call counts are remembered; the oldest is forgotten first.
 const TURNS_REMEMBERED: usize = 256;
@@ -61,6 +97,38 @@ pub fn create_advisor_tools(db: Arc<Database>, config: &HqConfig) -> Vec<Box<dyn
         config.advisor.clone(),
         Candidates::Config(Box::new(config.clone()), OnceLock::new()),
     ))]
+}
+
+/// One advisor call made by HQ itself, not by a model's tool call: the pre-PR review of a small
+/// change. HQ writes the briefing, so the session counts as clean; `avoid_family` names the
+/// author's family so the answer comes from another one. Declined when `advisor.enabled` is off.
+pub async fn advise_once(
+    db: Arc<Database>,
+    config: &HqConfig,
+    run: &str,
+    avoid_family: &str,
+    briefing: (&str, &str, &str),
+) -> Result<Value> {
+    if !config.advisor.enabled {
+        return Ok(json!({ "status": "declined", "reason": "advisor.enabled is off" }));
+    }
+    let tool = AdvisorTool::new(
+        db,
+        config.advisor.clone(),
+        Candidates::Config(Box::new(config.clone()), OnceLock::new()),
+    );
+    let (question, context, my_take) = briefing;
+    let args = json!({
+        "question": question,
+        "context": context,
+        "my_take": my_take,
+        "lens": "adversarial",
+        "depth": "quick",
+        NATIVE_RUN_ARG: run,
+        NATIVE_TAINTED_ARG: false,
+        NATIVE_MODEL_ARG: avoid_family,
+    });
+    tool.execute(args).await
 }
 
 /// Where the backends come from: the config (built on first use), or a fixed list in a test.
