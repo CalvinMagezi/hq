@@ -1,1 +1,0 @@
-**A charter's helper number and paid-by-the-call line now bind.** `helpers_at_once` was only a hint, and `metered_soft_usd` was stored and never read. Past the number, a new start waits for a helper to finish; once paid lanes have spent the line since the charter began, they take none of its work and it moves back to plan lanes or waits.

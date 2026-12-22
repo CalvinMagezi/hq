@@ -1,1 +1,0 @@
-**`context_related` and `context_expand` follow `[[wikilinks]]`.** The notes a note links to, and the notes that link to it, are found from an index kept beside the vault's note list, so a team's own notes lead to each other and not only the concept pages HQ wrote. Links to notes outside a helper's folders still stay closed.

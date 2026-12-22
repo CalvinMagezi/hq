@@ -1,1 +1,0 @@
-**The host list says how each computer is reached.** Each row of `host_list` now carries its transport (built in, bridge, tcp or ssh) and how to take it off the list, so the dead entries left over from earlier tries are easy to tell from the live ones. `host_add` says it is the older ssh route and points at `hq bridge pair`.

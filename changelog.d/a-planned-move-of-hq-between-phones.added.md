@@ -1,1 +1,0 @@
-**One phone can ask the other to let go of HQ.** A phone in `bridge.followers` can ask the phone that holds HQ to turn its HQ down and take a last backup (service `hub-handover`); the holder's app answers when it is done. This is the bridge half of "Move HQ to this phone"; the buttons come in the app change.

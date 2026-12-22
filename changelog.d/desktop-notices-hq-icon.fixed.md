@@ -1,1 +1,0 @@
-The desktop app's notices (an agent in a terminal needs you or has finished) now carry HQ's name and icon instead of Script Editor's, and the clock at the top right of the Terminals window is larger and in the brand green.

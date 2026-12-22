@@ -1,1 +1,0 @@
-**A driven lead's workers are driven with it.** Workers a lead brings in join its chat and are driven with it. A worker's finished turn goes to its lead only, and a worker stuck at a dialog is now also reported to its lead, with HQ answering the dialog inside the usual ask-before rules. Workers hold no Drive slot and get no check-ins.

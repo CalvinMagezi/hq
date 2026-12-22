@@ -1,1 +1,0 @@
-**The desktop hub page is now Building.** The control page has a new subtitle and four tabs with icons: This computer, Devices, Staff and Rules, with Notices moved into Rules alongside what desks run without asking.

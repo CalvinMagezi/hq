@@ -1,1 +1,0 @@
-**Opening a crafted spreadsheet can no longer crash or exhaust HQ.** The spreadsheet reader (`calamine`) is updated to 0.39, which fixes a high-severity advisory (RUSTSEC-2026-0628): a hand-made `.xls`, `.xlsb` or `.ods` file could cause panics and unbounded memory use when HQ read it.

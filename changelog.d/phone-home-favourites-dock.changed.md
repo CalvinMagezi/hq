@@ -1,1 +1,0 @@
-**The phone's home bottom strip keeps HQ on the left and scrolls your favourite apps beside it.** Press and hold any app in All apps or in search, then choose "Add to favourites". Only the favourites scroll, so HQ never moves. Press and hold a favourite to take it off again. The Search bar at the top now spans the full width of the screen with a little space under it.

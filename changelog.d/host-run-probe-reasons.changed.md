@@ -1,1 +1,0 @@
-**A command card says why it asks.** A command HQ always asks about now says so on the card (for example that it changes a remote or runs another program), instead of looking like every other request.

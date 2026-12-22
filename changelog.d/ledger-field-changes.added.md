@@ -1,1 +1,0 @@
-**Who changed which field of a task.** An update that edits a task now records one ledger row per field it moved (title, assignees, priority, tags, dates and so on) with the old and new value and the agent that did it. `task_history` shows the latest changes, and `trace(task=..., kind="field_changed")` shows all of them.

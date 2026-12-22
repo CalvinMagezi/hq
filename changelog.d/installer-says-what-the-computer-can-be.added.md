@@ -1,1 +1,0 @@
-**The installer says what a computer can be.** `install.sh` now prints the computer's memory and free disk, which coding agents and `gh` it found, whether it can write to the install folder, and a verdict such as "a helper host, not a build host", before it downloads anything. It never stops the install by itself.

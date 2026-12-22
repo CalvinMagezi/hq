@@ -1,1 +1,0 @@
-**The default live-session cap now matches the helper ceiling.** `agent_host.spawn_limits.max_live_sessions` defaulted to 12 while `max_live_helpers` allows 20, so a thirteenth helper asked you for an "Allow one more session start?" card on a stock config. Both now default to 20. A cap you set yourself is unchanged.

@@ -1,1 +1,0 @@
-**A finishing helper lists what it was unsure about.** `report_done` takes up to three choices the helper made and is not confident about. They show on the helper's finish line, so you know where to look hardest.

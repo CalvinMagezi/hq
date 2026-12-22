@@ -1,1 +1,0 @@
-**Turning a machine's gate on later now finishes setup.** A computer paired with its gate off, then given `agent_host.gate_listen`, kept telling the hub "this machine offers no gate" because `hq bridge serve` skipped any hub that already had a setup row. It now runs setup again for those hubs once, at the next start, and keeps the same ports and key.

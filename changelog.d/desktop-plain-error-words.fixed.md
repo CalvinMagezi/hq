@@ -1,1 +1,0 @@
-**The desktop app no longer shows raw system errors.** A missing or blocked `hq` program, an unwritable folder or a full disk now say what is wrong and what to do next, instead of "No such file or directory (os error 2)".

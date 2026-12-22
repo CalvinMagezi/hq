@@ -1,1 +1,0 @@
-**Phone: a small internal cleanup of the chat list rows.** The rows kept four fields (running, unread, group, spoken) that nothing read since the chats sheet went. They are gone; nothing on screen changes.

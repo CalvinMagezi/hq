@@ -1,1 +1,0 @@
-**A night under a job card now saves allowance for your morning.** Helpers started under a job card with no charter are routed with the same 15 point owner reserve a charter uses: weekly and monthly lanes that are on course to run out are used after lanes that are not. Nothing waits or stops because of it, and a lane with no room fails the start exactly as before.

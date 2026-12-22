@@ -1,1 +1,0 @@
-**`hq bridge doctor` finds the broken layer of a helper computer.** It walks paired, setup, gate, host, login service and the hub's `/mcp` through the forward, stops at the first layer that fails, and prints the command that fixes it. It replaces six hand probes when a computer is added and nothing works.

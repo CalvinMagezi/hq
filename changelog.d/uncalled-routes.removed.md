@@ -1,1 +1,0 @@
-**Six web routes that nothing called are gone.** Removed: `GET /api/tasks/{id}/events`, `GET /api/initiatives/{id}/progress`, `GET /api/harness-sessions/{id}/pending`, `GET /api/verification/queue`, `GET /api/suite/storage` and `POST /api/offers/later/open`.

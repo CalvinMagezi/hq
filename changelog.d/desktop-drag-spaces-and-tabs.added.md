@@ -1,1 +1,0 @@
-**Drag spaces and tabs into the order you want.** In the desktop app, press and drag a space in the sidebar, or a tab in the strip, and a line shows where it will land. A plain click still just opens it, and the order is kept.
