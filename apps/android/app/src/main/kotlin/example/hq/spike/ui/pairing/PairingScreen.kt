@@ -371,6 +371,7 @@ private fun PeerRow(peer: BridgePeer, bridge: BridgeState, vm: PairingViewModel,
     val shown = (bridge.follow as? FollowState.Showing)?.id == peer.id || (bridge.follow as? FollowState.Asking)?.id == peer.id
     val allowed = peer.id.lowercase() in bridge.followers
     val seen = peer.id.lowercase() in bridge.factsPeers
+    val seesApps = peer.id.lowercase() in bridge.appsPeers
     Column(Modifier.fillMaxWidth().testTag("peer-$tag")) {
         Row(Modifier.fillMaxWidth().heightIn(min = 64.dp), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f).padding(vertical = 8.dp)) {
@@ -395,6 +396,10 @@ private fun PeerRow(peer: BridgePeer, bridge: BridgeState, vm: PairingViewModel,
             Text(if (seen) PairingWords.FACTS_ALLOWED_STOP else PairingWords.FACTS_ALLOW, color = Mts.Ink, style = HqType.BodySmBold)
         }
         if (seen) Body(PairingWords.FACTS_ALLOWED_LINE, Modifier.testTag("facts-allowed-line-$tag"))
+        TextButton(onClick = { vm.letItSeeApps(peer, !seesApps) }, modifier = Modifier.testTag("apps-allow-$tag")) {
+            Text(if (seesApps) PairingWords.APPS_ALLOWED_STOP else PairingWords.APPS_ALLOW, color = Mts.Ink, style = HqType.BodySmBold)
+        }
+        if (seesApps) Body(PairingWords.APPS_ALLOWED_LINE, Modifier.testTag("apps-allowed-line-$tag"))
         if (shown) {
             bridge.advice?.let { Body(it.text, Modifier.testTag("advice-$tag")) }
             Body(PairingWords.warmLine(bridge.warm, System.currentTimeMillis()), Modifier.testTag("warm-line-$tag"))
