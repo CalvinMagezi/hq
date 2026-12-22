@@ -175,28 +175,28 @@ class KeysService : InputMethodService(), SavedStateRegistryOwner {
             return
         }
         // The first call starts the background load; until it lands the strip is empty.
-        val index = dictionary.current()
-        val word = if (index != null) currentInputConnection?.let(::wordBeforeCursor) else null
+        val words = dictionary.current()
+        val word = if (words != null) currentInputConnection?.let(::wordBeforeCursor) else null
         if (word?.text != rejected) rejected = null
-        val found = if (word != null && index != null) suggestionsFor(word, index) else Suggestions.None
+        val found = if (word != null && words != null) suggestionsFor(word, words) else Suggestions.None
         strip = Strip(visible = true, candidates = found.candidates, autoCorrect = found.autoCorrect.takeIf { word?.text != rejected })
     }
 
     // A key press and the cursor report that follows it ask about the same word, so it is looked up once.
-    private fun suggestionsFor(word: TypedWord, index: WordIndex): Suggestions {
+    private fun suggestionsFor(word: TypedWord, words: WordDictionary.Loaded): Suggestions {
         val key = "${word.atSentenceStart}:${word.text}"
         suggested?.let { (asked, answer) -> if (asked == key) return answer }
-        return suggest(word, index).also { suggested = key to it }
+        return suggest(word, words.index, words.completions).also { suggested = key to it }
     }
 
     // Replaces the word before the cursor with its clear correction, if it has one. Run before a
     // separator is committed. Returns what it did so a backspace can take it back.
     private fun autoCorrect(connection: InputConnection): AutoCorrection? {
         if (!fieldAllowed) return null
-        val index = dictionary.current() ?: return null
+        val words = dictionary.current() ?: return null
         val word = wordBeforeCursor(connection) ?: return null
         if (word.text == rejected) return null
-        val fix = suggestionsFor(word, index).autoCorrect ?: return null
+        val fix = suggestionsFor(word, words).autoCorrect ?: return null
         replaceWord(connection, word.text.length, fix)
         return AutoCorrection(word.text, fix, ' ')
     }
