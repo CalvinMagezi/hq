@@ -388,6 +388,25 @@ pub fn list_including(
     include_desktop: bool,
     keep: &dyn Fn(&HarnessSessionRow) -> bool,
 ) -> Result<Value> {
+    list_including_opts(
+        db,
+        status_filter,
+        worktree_status,
+        include_desktop,
+        keep,
+        true,
+    )
+}
+
+/// `list_including`, with compact rows unless `verbose` asks for the full ones.
+pub fn list_including_opts(
+    db: &Arc<Database>,
+    status_filter: Option<String>,
+    worktree_status: bool,
+    include_desktop: bool,
+    keep: &dyn Fn(&HarnessSessionRow) -> bool,
+    verbose: bool,
+) -> Result<Value> {
     let rows = db.with_conn(move |c| {
         if include_desktop {
             registry::list_with_desktop(c, status_filter.as_deref(), SESSION_LIST_LIMIT)
@@ -396,7 +415,11 @@ pub fn list_including(
         }
     })?;
     let rows: Vec<HarnessSessionRow> = rows.into_iter().filter(|r| keep(r)).collect();
-    let mut views = session_views(db, &rows);
+    let mut views = if verbose {
+        session_views(db, &rows)
+    } else {
+        compact_session_views(db, &rows)
+    };
     if worktree_status {
         for (row, view) in rows.iter().zip(views.iter_mut()) {
             if row.status == registry::STATUS_RUNNING {
@@ -723,6 +746,16 @@ pub fn list_for_task(
     task: &str,
     keep: &dyn Fn(&HarnessSessionRow) -> bool,
 ) -> Result<Value> {
+    list_for_task_opts(db, task, keep, true)
+}
+
+/// `list_for_task`, with compact rows unless `verbose` asks for the full ones.
+pub fn list_for_task_opts(
+    db: &Arc<Database>,
+    task: &str,
+    keep: &dyn Fn(&HarnessSessionRow) -> bool,
+    verbose: bool,
+) -> Result<Value> {
     let (task_id, rows) = db.with_conn(|c| {
         let found =
             hq_db::tasks::get_task(c, task)?.ok_or_else(|| anyhow::anyhow!("no task '{task}'"))?;
@@ -730,7 +763,67 @@ pub fn list_for_task(
         Ok((found.display_id, rows))
     })?;
     let rows: Vec<HarnessSessionRow> = rows.into_iter().filter(|r| keep(r)).collect();
-    Ok(json!({ "task": task_id, "sessions": session_views(db, &rows) }))
+    let views = if verbose {
+        session_views(db, &rows)
+    } else {
+        compact_session_views(db, &rows)
+    };
+    Ok(json!({ "task": task_id, "sessions": views }))
+}
+
+/// One small row per session for `harness_session_list`: no goal, criteria, prompts or tails.
+fn compact_session_views(db: &Arc<Database>, rows: &[HarnessSessionRow]) -> Vec<Value> {
+    let running: Vec<HarnessSessionRow> = rows
+        .iter()
+        .filter(|r| r.status == registry::STATUS_RUNNING)
+        .cloned()
+        .collect();
+    let polled = poll_hosts(&running);
+    let mission_ids: Vec<String> = rows.iter().filter_map(|r| r.mission_id.clone()).collect();
+    let tasks: HashMap<String, String> = db
+        .with_conn(move |c| {
+            let mut found = HashMap::new();
+            for id in mission_ids {
+                if let Some(task) = hq_db::tasks::get_task(c, &id)? {
+                    found.insert(id, task.display_id);
+                }
+            }
+            Ok(found)
+        })
+        .unwrap_or_default();
+    rows.iter()
+        .map(|row| {
+            let live = (row.status == registry::STATUS_RUNNING).then(|| liveness(&polled, row));
+            let (agent_status, pending) = match &live {
+                Some(Liveness::Alive(agent)) => (
+                    json!(agent.status),
+                    agent.pending.is_some() && agent.pending_seq.is_some(),
+                ),
+                _ => (json!(row.last_agent_status), false),
+            };
+            let task_display_id = row
+                .mission_id
+                .as_ref()
+                .and_then(|id| tasks.get(id))
+                .cloned();
+            // An unreachable host's status is its last known one, so say that it is not live.
+            let reachable = live
+                .as_ref()
+                .map(|l| !matches!(l, Liveness::HostUnreachable(_)));
+            json!({
+                "reachable": reachable,
+                "id": row.id,
+                "label": row.label,
+                "harness": row.harness,
+                "host": row.host,
+                "status": row.status,
+                "agent_status": agent_status,
+                "pending": pending,
+                "task_display_id": task_display_id,
+                "updated_at": hq_db::wire_time::to_instant(&row.updated_at),
+            })
+        })
+        .collect()
 }
 
 pub(super) fn session_views(db: &Arc<Database>, rows: &[HarnessSessionRow]) -> Vec<Value> {
