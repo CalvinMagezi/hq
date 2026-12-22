@@ -447,15 +447,16 @@ async fn start(net: &NetArgs, db: Database, serve: bool, setup: Option<Role>) ->
         None
     };
     let hook = Arc::new(super::bridge_control::HandoverHook::default());
-    let (follow, state, handover, facts) = if serve && setup == Some(Role::Hub) {
+    let (follow, state, handover, facts, apps) = if serve && setup == Some(Role::Hub) {
         (
             offer_follow(config.as_ref(), &mut services).await?,
             offer_state(config.as_ref(), &mut services).await?,
             offer_handover(config.as_ref(), &mut services, hook.clone()).await?,
             offer_facts(config.as_ref(), &mut services, db.clone()).await?,
+            offer_apps(config.as_ref(), &mut services).await?,
         )
     } else {
-        (None, None, None, None)
+        (None, None, None, None, None)
     };
     let setup = setup.map(|role| setup_config(config.as_ref(), role));
     let bridge = Bridge::start_with_setup(
@@ -487,6 +488,9 @@ async fn start(net: &NetArgs, db: Database, serve: bool, setup: Option<Role>) ->
         bridge.hold(listener);
     }
     if let Some(listener) = facts {
+        bridge.hold(listener);
+    }
+    if let Some(listener) = apps {
         bridge.hold(listener);
     }
     bridge.share(hook);
@@ -611,6 +615,36 @@ async fn offer_facts(
         .map_err(|_| anyhow!("bridge.facts_peers: not a machine id"))?;
     let listener =
         hq_bridge::facts::FactsListener::serve(Arc::new(move || own_facts_report(&db))).await?;
+    let services =
+        services.get_or_insert_with(|| hq_bridge::Services::new(std::collections::BTreeMap::new()));
+    listener.offer(services, peers);
+    Ok(Some(listener))
+}
+
+/// Offers this phone's app list (recent or installed apps, by name) to the devices in
+/// `bridge.apps_peers`, as the service `device-apps`. A list of its own, apart from the facts one.
+/// The phone's own app answers, after dropping banks, wallets and password managers. Nothing is
+/// offered while the list is empty.
+async fn offer_apps(
+    config: Option<&HqConfig>,
+    services: &mut Option<hq_bridge::Services>,
+) -> Result<Option<hq_bridge::apps::AppsListener>> {
+    let Some(config) = config else {
+        return Ok(None);
+    };
+    let ids = config.bridge.apps_peers().map_err(|e| anyhow!(e))?;
+    if ids.is_empty() {
+        return Ok(None);
+    }
+    let peers = ids
+        .iter()
+        .map(|id| id.parse::<EndpointId>())
+        .collect::<Result<std::collections::BTreeSet<_>, _>>()
+        .map_err(|_| anyhow!("bridge.apps_peers: not a machine id"))?;
+    let listener = hq_bridge::apps::AppsListener::serve(Arc::new(|kind: &str| {
+        hq_tools::device_apps::ask_app_raw(kind)
+    }))
+    .await?;
     let services =
         services.get_or_insert_with(|| hq_bridge::Services::new(std::collections::BTreeMap::new()));
     listener.offer(services, peers);
@@ -1336,6 +1370,35 @@ mod tests {
             .cloned()
             .unwrap();
         assert!(named.iter().any(|id| id.to_string() == phone));
+    }
+
+    #[tokio::test]
+    async fn apps_are_offered_only_to_the_devices_named_for_apps() {
+        let phone = iroh::SecretKey::generate().public().to_string();
+        let mut config = HqConfig::default();
+        let mut services = None;
+        // Seeing how the phone is, or showing its HQ, is not seeing its apps.
+        config.bridge.followers = vec![phone.clone()];
+        config.bridge.facts_peers = vec![phone.clone()];
+        assert!(
+            offer_apps(Some(&config), &mut services)
+                .await
+                .unwrap()
+                .is_none()
+        );
+        assert!(services.is_none());
+        config.bridge.apps_peers = vec![phone.clone()];
+        let listener = offer_apps(Some(&config), &mut services).await.unwrap();
+        assert!(listener.is_some());
+        let named = services
+            .expect("services were made for the offer")
+            .peers
+            .get(hq_bridge::apps::SERVICE)
+            .cloned()
+            .unwrap();
+        assert!(named.iter().any(|id| id.to_string() == phone));
+        config.bridge.apps_peers = vec!["nope".into()];
+        assert!(offer_apps(Some(&config), &mut None).await.is_err());
     }
 
     #[tokio::test]

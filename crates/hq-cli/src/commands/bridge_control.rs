@@ -13,6 +13,8 @@
 #[path = "bridge_copilot.rs"]
 mod copilot;
 pub use copilot::CopilotSetup;
+#[path = "bridge_apps.rs"]
+mod apps_pull;
 #[path = "bridge_connector.rs"]
 mod connector;
 #[path = "bridge_edge.rs"]
@@ -162,6 +164,13 @@ enum Command {
         id: String,
         allow: bool,
     },
+    /// Let a paired device ask which apps this phone has (recent or installed, by name), or stop
+    /// (`bridge_follow.rs`, service `device-apps`). Its own switch, apart from `FactsAllow`. Takes
+    /// effect when the bridge restarts.
+    AppsAllow {
+        id: String,
+        allow: bool,
+    },
     /// Show a paired hub's HQ here: its sign-in and a loopback port to its web app.
     FollowRequest {
         id: String,
@@ -305,6 +314,7 @@ where
     });
     handover::register(&control);
     let facts_task = tokio::spawn(facts_pull::run(Arc::downgrade(&control)));
+    let apps_task = tokio::spawn(apps_pull::run(Arc::downgrade(&control)));
     control
         .emit(json!({
             "event": "ready", "version": PROTOCOL_VERSION, "id": control.bridge.id().to_string(),
@@ -341,6 +351,7 @@ where
     }
     handover::unregister(&control);
     facts_task.abort();
+    apps_task.abort();
     control.stop_all();
     control.bridge.endpoint().close().await;
     control.emit(json!({"event": "bye"})).await;
@@ -416,6 +427,7 @@ impl Control {
             Command::ConnectorOff => self.connector_off().await,
             Command::FollowAllow { id, allow } => self.follow_allow(id, allow).await,
             Command::FactsAllow { id, allow } => self.facts_allow(id, allow).await,
+            Command::AppsAllow { id, allow } => self.apps_allow(id, allow).await,
             Command::FollowRequest { id, wait_secs } => self.follow_request(id, wait_secs),
             Command::FollowStop => self.follow_stop().await,
             Command::WarmPull => self.warm_pull().await,
