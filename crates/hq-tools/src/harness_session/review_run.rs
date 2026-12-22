@@ -37,9 +37,20 @@ pub struct Ran {
 /// The review lanes in the owner's order. A lane that cannot take a review carries the reason.
 /// An error means the host could not be reached at all.
 pub async fn review_lanes(db: &Arc<Database>, cfg: &HqConfig) -> Result<Vec<Lane>> {
+    review_lanes_on(db, cfg, None).await
+}
+
+/// [`review_lanes`] judged on `host_name`, the host a review will really start on.
+pub async fn review_lanes_on(
+    db: &Arc<Database>,
+    cfg: &HqConfig,
+    host_name: Option<&str>,
+) -> Result<Vec<Lane>> {
     let (db, cfg) = (db.clone(), cfg.clone());
+    let host_name = host_name.map(str::to_string);
     agent_host::blocking(move || -> Result<Vec<Lane>> {
-        let host = agent_host::host(None).map_err(|e| anyhow::anyhow!("host unreachable: {e}"))?;
+        let host = agent_host::host(host_name.as_deref())
+            .map_err(|e| anyhow::anyhow!("host unreachable: {e}"))?;
         let mut lanes = lanes_for(&db, &cfg, &host, Purpose::Review, None);
         for lane in &mut lanes {
             if lane.unusable.is_none()
@@ -82,6 +93,13 @@ fn endpoint_for(db: &Arc<Database>, cfg: &HqConfig, host: &str) -> Option<String
 
 /// The label every review session carries, which is how a stale one is told from any other.
 const LABEL: &str = "verification review";
+/// The label of a review of a branch before its pull request: a detached checkout that a publish
+/// call is waiting on. The sweep leaves it alone while that call can still be waiting, and stops
+/// it once it is older than any review is allowed to run (a crashed caller never will).
+const PRE_PR_LABEL: &str = "pre-PR review";
+/// How long a pre-PR reviewer may live before the sweep counts it abandoned: the longest wait for
+/// a verdict plus time to stop it.
+const PRE_PR_MAX_AGE: Duration = Duration::from_secs(15 * 60);
 
 /// Stops review sessions still running from an earlier pass: the daemon restarted mid-review, so
 /// nothing waits on them and nothing would stop them. Only a session with this label, no task and
@@ -107,21 +125,43 @@ pub async fn stop_stale(db: &Arc<Database>) {
 }
 
 fn is_stale_review(row: &hq_db::harness_sessions_registry::HarnessSessionRow) -> bool {
-    row.label == LABEL
-        && row.mission_id.is_none()
+    let ours = row.mission_id.is_none()
         && row.parent_session_id.is_none()
-        && row.purpose == Purpose::Review.as_str()
+        && row.purpose == Purpose::Review.as_str();
+    match row.label.as_str() {
+        LABEL => ours,
+        PRE_PR_LABEL => ours && older_than(&row.created_at, PRE_PR_MAX_AGE),
+        _ => false,
+    }
+}
+
+/// Whether a stored timestamp (RFC 3339, or SQLite's `YYYY-MM-DD HH:MM:SS` in UTC) is older than
+/// `age`. One that cannot be read is not old, so it is never swept by mistake.
+fn older_than(stamp: &str, age: Duration) -> bool {
+    let at = chrono::DateTime::parse_from_rfc3339(stamp)
+        .map(|t| t.with_timezone(&chrono::Utc))
+        .or_else(|_| {
+            chrono::NaiveDateTime::parse_from_str(stamp, "%Y-%m-%d %H:%M:%S").map(|t| t.and_utc())
+        });
+    at.is_ok_and(|t| {
+        chrono::Utc::now().signed_duration_since(t)
+            > chrono::Duration::from_std(age).unwrap_or_default()
+    })
 }
 
 /// Stops the review session however the wait ends, a cut-off pass included.
-struct StopOnDrop(Arc<Database>, String);
+struct StopOnDrop(Arc<Database>, Option<String>);
 
 impl Drop for StopOnDrop {
     fn drop(&mut self) {
-        let (db, id) = (self.0.clone(), self.1.clone());
-        std::thread::spawn(move || {
-            let _ = control::stop(&db, &id);
-        });
+        if let Some(id) = self.1.take() {
+            let db = self.0.clone();
+            std::thread::spawn(move || {
+                if let Err(error) = control::stop(&db, &id) {
+                    tracing::warn!(session = %id, %error, "could not stop review session");
+                }
+            });
+        }
     }
 }
 
@@ -132,14 +172,21 @@ fn review_request<'a>(
     lane: &'a str,
     prompt: &'a str,
     cwd: &'a std::path::Path,
+    worktree: Option<agent_host::WorktreeBase>,
 ) -> SpawnRequest<'a> {
+    // A review of a checkout is a pre-PR one; every other review is a task verification.
+    let label = if worktree.is_some() {
+        PRE_PR_LABEL
+    } else {
+        LABEL
+    };
     SpawnRequest {
         origin: None,
         host: None,
         harness: lane,
         prompt: Some(prompt),
         cwd,
-        label: LABEL,
+        label,
         mission_id: None,
         watch: None,
         parent: None,
@@ -147,7 +194,7 @@ fn review_request<'a>(
         purpose: Some(Purpose::Review),
         observe: &[],
         model: None,
-        worktree: None,
+        worktree,
         owns: &[],
         policy: Some(command_policy::VERIFIER),
     }
@@ -155,22 +202,97 @@ fn review_request<'a>(
 
 /// Starts a review session on `lane` with `prompt` and waits up to `timeout` for its verdict.
 pub async fn run(db: &Arc<Database>, lane: &str, prompt: &str, timeout: Duration) -> Result<Ran> {
-    let host = agent_host::host(None).map_err(|e| anyhow::anyhow!("host unreachable: {e}"))?;
-    let dir = {
-        let (h, l) = (host.clone(), lane.to_string());
-        agent_host::blocking(move || workspace_start_dir(&h, None, LABEL, &l)).await??
+    run_in(db, lane, prompt, timeout, None).await
+}
+
+/// A commit of a repository a review reads, checked out detached for it alone.
+pub struct Checkout<'a> {
+    /// The host that holds the folder.
+    pub host: &'a str,
+    /// Any folder of the repository, such as the helper's own worktree.
+    pub repo_dir: &'a std::path::Path,
+    pub commit: &'a str,
+}
+
+/// [`run`], with the reviewer started in a detached worktree of `checkout` when one is given.
+pub async fn run_in(
+    db: &Arc<Database>,
+    lane: &str,
+    prompt: &str,
+    timeout: Duration,
+    checkout: Option<Checkout<'_>>,
+) -> Result<Ran> {
+    let host_name = checkout.as_ref().map(|c| c.host);
+    let host = agent_host::host(host_name).map_err(|e| anyhow::anyhow!("host unreachable: {e}"))?;
+    let dir = match &checkout {
+        Some(c) => c.repo_dir.to_path_buf(),
+        None => {
+            let (h, l) = (host.clone(), lane.to_string());
+            agent_host::blocking(move || workspace_start_dir(&h, None, LABEL, &l))
+                .await??
+                .path
+        }
     };
-    let report = spawn_on(db, host, review_request(lane, prompt, &dir.path)).await?;
+    let pre_pr_commit = checkout.as_ref().map(|c| c.commit.to_string());
+    let base = checkout.map(|c| agent_host::WorktreeBase::Detached(c.commit.to_string()));
+    let report = spawn_on(db, host, review_request(lane, prompt, &dir, base)).await?;
     let id = report["session_id"]
         .as_str()
         .ok_or_else(|| anyhow::anyhow!("the review session reported no id"))?
         .to_string();
     let harness = report["harness"].as_str().unwrap_or(lane).to_string();
-    let _stop = StopOnDrop(db.clone(), id.clone());
+    let mut stop = StopOnDrop(db.clone(), Some(id.clone()));
+    let mut result = wait_for_verdict(db, &id, harness, timeout).await;
+    if let Some(commit) = pre_pr_commit {
+        // A reviewer that changed the checkout or moved its HEAD reviewed something else than
+        // the commit that would be pushed: its verdict does not stand.
+        if result.is_ok() {
+            result = untouched_checkout(db, &id, host_name, &commit).and(result);
+        }
+        let (db, id) = (db.clone(), id.clone());
+        let stopped = agent_host::blocking(move || control::stop(&db, &id)).await;
+        if let Ok(Ok(report)) = stopped {
+            stop.1 = None;
+            // A checkout the stop left behind is not a clean cleanup.
+            if let Some(kept) = report["worktree"]["kept"].as_str() {
+                result = Err(anyhow::anyhow!(
+                    "the review checkout was kept at {kept}, so the review is not clean"
+                ));
+            }
+        }
+    }
+    result
+}
+
+/// Fails unless the review checkout still sits at `commit` with nothing changed in it.
+fn untouched_checkout(
+    db: &Arc<Database>,
+    id: &str,
+    host: Option<&str>,
+    commit: &str,
+) -> Result<()> {
+    let mut view = serde_json::json!({});
+    control::add_worktree_status_on(db, id, || agent_host::host(host), &mut view);
+    let status = &view["worktree_status"];
+    if status.is_null() {
+        bail!("could not confirm the review checkout was left alone");
+    }
+    if status["head"].as_str() != Some(commit) || status["changed"].as_u64() != Some(0) {
+        bail!("the reviewer changed the checkout it was given");
+    }
+    Ok(())
+}
+
+async fn wait_for_verdict(
+    db: &Arc<Database>,
+    id: &str,
+    harness: String,
+    timeout: Duration,
+) -> Result<Ran> {
     let deadline = Instant::now() + timeout;
     loop {
         let verdict = {
-            let (d, i) = (db.clone(), id.clone());
+            let (d, i) = (db.clone(), id.to_string());
             db_read(d, i).await?
         };
         if let Some(verdict) = verdict {
@@ -179,7 +301,7 @@ pub async fn run(db: &Arc<Database>, lane: &str, prompt: &str, timeout: Duration
         if Instant::now() >= deadline {
             bail!("{harness} gave no verdict within {}s", timeout.as_secs());
         }
-        let (d, i) = (db.clone(), id.clone());
+        let (d, i) = (db.clone(), id.to_string());
         let waited = agent_host::blocking(move || {
             control::wait(&d, &i, &[AgentStatus::Done, AgentStatus::Blocked], SLICE)
         })
@@ -187,7 +309,7 @@ pub async fn run(db: &Arc<Database>, lane: &str, prompt: &str, timeout: Duration
         match waited["agent_status"].as_str() {
             Some("blocked") => bail!("{harness} stopped at a dialog before it gave a verdict"),
             Some("done") => {
-                let (d, i) = (db.clone(), id.clone());
+                let (d, i) = (db.clone(), id.to_string());
                 return match db_read(d, i).await? {
                     Some(verdict) => Ok(Ran { harness, verdict }),
                     None => bail!("{harness} ended without a verdict"),
@@ -249,6 +371,7 @@ mod tests {
         mk("hs-task-review", LABEL, Some("tk-1"), "review");
         mk("hs-other-label", "my review", None, "review");
         mk("hs-code", LABEL, None, "code");
+        mk("hs-pre-pr", PRE_PR_LABEL, None, "review");
         let stale: Vec<String> = db
             .with_conn(|c| registry::list(c, Some(registry::STATUS_RUNNING), 50))
             .unwrap()
@@ -262,7 +385,7 @@ mod tests {
     #[test]
     fn a_review_session_is_read_only_belongs_to_no_task_and_is_never_the_workers() {
         let dir = std::path::Path::new("/tmp/review");
-        let req = review_request("codex", "p", dir);
+        let req = review_request("codex", "p", dir, None);
         assert_eq!(req.purpose, Some(Purpose::Review));
         assert!(req.mission_id.is_none() && req.parent.is_none() && req.worktree.is_none());
         assert!(req.owns.is_empty() && req.observe.is_empty());
