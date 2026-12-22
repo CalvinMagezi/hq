@@ -7,18 +7,23 @@
 //! that is already there.
 
 use crate::parse::{Draft, Kind, ReviewState};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 pub const SHEET_NAME: &str = "Ledger";
-pub const COLUMNS: [&str; 11] = [
+pub const COLUMNS: [&str; 12] = [
     "date", "time", "provider", "kind", "txn_id", "category", "status", "flow", "amount", "fee",
-    "balance",
+    "balance", "payee",
 ];
-const TYPES: &str = "date,text,text,text,text,text,text,text,ugx,ugx,ugx";
+const TYPES: &str = "date,text,text,text,text,text,text,text,ugx,ugx,ugx,text";
 pub const STATUS_DRAFT: &str = "draft";
 pub const STATUS_CONFIRMED: &str = "confirmed";
 pub const CATEGORY_UNKNOWN: &str = "unknown";
 const CENTS: i64 = 100;
+const PAYEE: &str = "payee";
+const CATEGORY_CELL: usize = 5;
+const STATUS_CELL: usize = 6;
+const FLOW_CELL: usize = 7;
+const PAYEE_CELL: usize = 11;
 /// Marks the tiles and chart this module wrote, so a re-import stretches those and no other.
 const OWN_ID_PREFIX: &str = "fin_";
 const FIRST_STATUS_COL: char = 'G';
@@ -28,7 +33,7 @@ const CATEGORY_COL: char = 'F';
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Row {
-    pub cells: [String; 11],
+    pub cells: [String; 12],
 }
 
 /// What a message did to the owner's money, before the owner says otherwise. Transfers between the
@@ -84,6 +89,7 @@ pub fn row_from(d: &Draft) -> Option<Row> {
             money(d.amount_cents),
             opt(d.fee_cents),
             opt(d.balance_cents),
+            d.payee_code.clone().unwrap_or_default(),
         ],
     })
 }
@@ -101,9 +107,12 @@ fn key_of(r: &Row) -> String {
 /// The first `sheet` block of a note: where it sits and what it holds.
 struct SheetBlock {
     /// The line of the closing fence.
+    header_at: usize,
     close_at: usize,
     header: Vec<String>,
     rows: Vec<Row>,
+    /// The line each row sits on.
+    row_at: Vec<usize>,
 }
 
 fn is_rule(cells: &[String]) -> bool {
@@ -123,21 +132,30 @@ fn find_sheet(lines: &[&str]) -> Option<SheetBlock> {
             .position(|l| l.starts_with("```"))?;
     let mut header: Option<Vec<String>> = None;
     let mut rows = Vec::new();
-    for line in lines.iter().take(close).skip(open + 1) {
+    let (mut header_at, mut row_at) = (0, Vec::new());
+    for (at, line) in lines.iter().enumerate().take(close).skip(open + 1) {
         if !line.starts_with('|') {
             continue;
         }
         let cells = split_cells(line);
         match &header {
-            None => header = Some(cells),
-            Some(h) if !is_rule(&cells) => rows.push(row_by_header(h, &cells)),
+            None => {
+                header = Some(cells);
+                header_at = at;
+            }
+            Some(h) if !is_rule(&cells) => {
+                rows.push(row_by_header(h, &cells));
+                row_at.push(at);
+            }
             Some(_) => {}
         }
     }
     Some(SheetBlock {
+        header_at,
         close_at: close,
         header: header?,
         rows,
+        row_at,
     })
 }
 
@@ -182,8 +200,8 @@ fn split_cells(line: &str) -> Vec<String> {
 
 /// Adds the drafts that are not in the note yet. A note that exists is edited, never rewritten: new
 /// rows go in before the sheet's closing fence and the ranges of the tiles are stretched to cover
-/// them, so everything else the owner changed comes back byte for byte. Returns the note and how
-/// many rows were added.
+/// them. In rows already there only two cells are ever filled: a blank payee, and the category of a
+/// draft still `unknown`. Returns the note and how many rows were added.
 pub fn import(existing: Option<&str>, drafts: &[Draft]) -> (String, usize) {
     let fresh_rows = |seen: &mut HashSet<String>| -> Vec<Row> {
         drafts
@@ -199,24 +217,154 @@ pub fn import(existing: Option<&str>, drafts: &[Draft]) -> (String, usize) {
         return (render(&rows), added);
     };
     let mut seen: HashSet<String> = sheet.rows.iter().map(key_of).collect();
-    let fresh = fresh_rows(&mut seen);
-    if fresh.is_empty() {
-        return (note.to_string(), 0);
+    let mut fresh = fresh_rows(&mut seen);
+    let known = categories_by_payee(&sheet.rows);
+    let codes = codes_by_key(drafts);
+    for r in &mut fresh {
+        // The second message about a payment may be the one that names the other party.
+        if r.cells[PAYEE_CELL].is_empty()
+            && let Some(code) = codes.get(&key_of(r))
+        {
+            r.cells[PAYEE_CELL] = code.to_string();
+        }
+        suggest_category(r, &known);
+    }
+    let mut out: Vec<String> = lines.iter().map(|l| l.to_string()).collect();
+    fill_existing(&mut out, &sheet, &codes, &known);
+    let last = sheet.rows.len() + fresh.len() + 1;
+    let mut header = sheet.header.clone();
+    if !header.iter().any(|h| h == PAYEE) {
+        header.push(PAYEE.to_string());
+    }
+    if !fresh.is_empty() {
+        let added_lines = fresh.iter().map(|r| row_line(&header, r));
+        out.splice(sheet.close_at..sheet.close_at, added_lines);
+        for line in &mut out {
+            *line = stretch_range(line, last);
+        }
+    }
+    for line in &mut out {
+        group_spending_plot(line);
     }
     let eol = if note.contains("\r\n") { "\r\n" } else { "\n" };
-    let last = sheet.rows.len() + fresh.len() + 1;
-    let mut out: Vec<String> = Vec::with_capacity(lines.len() + fresh.len());
-    for (i, line) in lines.iter().enumerate() {
-        if i == sheet.close_at {
-            out.extend(fresh.iter().map(|r| row_line(&sheet.header, r)));
-        }
-        out.push(stretch_range(line, last));
-    }
     let mut text = out.join(eol);
     if note.ends_with('\n') {
         text.push_str(eol);
     }
     (text, fresh.len())
+}
+
+/// Adds the payee column to a ledger written before it, then fills the two cells import may fill.
+fn fill_existing(
+    out: &mut [String],
+    sheet: &SheetBlock,
+    codes: &HashMap<String, &str>,
+    known: &HashMap<(String, String), String>,
+) {
+    let mut header = sheet.header.clone();
+    if !header.iter().any(|h| h == PAYEE) {
+        header.push(PAYEE.to_string());
+        let rule_at = sheet.header_at + 1;
+        append_cell(&mut out[sheet.header_at], PAYEE);
+        if out[rule_at].starts_with("|-") || out[rule_at].starts_with("| -") {
+            out[rule_at].push_str("---|");
+        }
+        for &at in &sheet.row_at {
+            append_cell(&mut out[at], "");
+        }
+        if let Some(open) = out[..sheet.header_at]
+            .iter_mut()
+            .rfind(|l| l.starts_with("```sheet"))
+        {
+            *open = open.replacen("ugx,ugx,ugx\"", "ugx,ugx,ugx,text\"", 1);
+        }
+    }
+    let column = |name: &str| header.iter().position(|h| h == name);
+    for (row, &at) in sheet.rows.iter().zip(&sheet.row_at) {
+        let mut row = row.clone();
+        if row.cells[PAYEE_CELL].is_empty()
+            && let (Some(code), Some(col)) = (codes.get(&key_of(&row)), column(PAYEE))
+        {
+            set_cell(&mut out[at], col, code);
+            row.cells[PAYEE_CELL] = code.to_string();
+        }
+        let before = row.cells[CATEGORY_CELL].clone();
+        suggest_category(&mut row, known);
+        if row.cells[CATEGORY_CELL] != before
+            && let Some(col) = column("category")
+        {
+            set_cell(&mut out[at], col, &row.cells[CATEGORY_CELL]);
+        }
+    }
+}
+
+fn codes_by_key(drafts: &[Draft]) -> HashMap<String, &str> {
+    drafts
+        .iter()
+        .filter_map(|d| Some((key_of(&row_from(d)?), d.payee_code.as_deref()?)))
+        .collect()
+}
+
+/// The category the owner last confirmed for each payee and flow.
+fn categories_by_payee(rows: &[Row]) -> HashMap<(String, String), String> {
+    let mut confirmed: Vec<&Row> = rows
+        .iter()
+        .filter(|r| {
+            r.cells[STATUS_CELL] == STATUS_CONFIRMED
+                && !r.cells[PAYEE_CELL].is_empty()
+                && r.cells[CATEGORY_CELL] != CATEGORY_UNKNOWN
+                && !r.cells[CATEGORY_CELL].is_empty()
+        })
+        .collect();
+    confirmed.sort_by_key(|r| (&r.cells[0], &r.cells[1]));
+    confirmed
+        .into_iter()
+        .map(|r| (payee_and_flow(r), r.cells[CATEGORY_CELL].clone()))
+        .collect()
+}
+
+fn payee_and_flow(r: &Row) -> (String, String) {
+    (r.cells[PAYEE_CELL].clone(), r.cells[FLOW_CELL].clone())
+}
+
+/// A suggestion on a draft that has none. The row stays a draft for the owner to confirm.
+fn suggest_category(r: &mut Row, known: &HashMap<(String, String), String>) {
+    if r.cells[STATUS_CELL] == STATUS_DRAFT
+        && r.cells[CATEGORY_CELL] == CATEGORY_UNKNOWN
+        && let Some(category) = known.get(&payee_and_flow(r))
+    {
+        r.cells[CATEGORY_CELL] = category.clone();
+    }
+}
+
+fn append_cell(line: &mut String, value: &str) {
+    let trimmed = line.trim_end().len();
+    line.truncate(trimmed);
+    line.push_str(&format!(" {value} |"));
+}
+
+/// Replaces one cell and leaves every other byte of the line as it was.
+fn set_cell(line: &mut String, col: usize, value: &str) {
+    let mut pipes = Vec::new();
+    let mut escaped = false;
+    for (i, ch) in line.char_indices() {
+        match (escaped, ch) {
+            (false, '\\') => escaped = true,
+            (false, '|') => pipes.push(i),
+            _ => escaped = false,
+        }
+    }
+    if let (Some(&open), Some(&close)) = (pipes.get(col), pipes.get(col + 1)) {
+        line.replace_range(open + 1..close, &format!(" {} ", cell_text(value)));
+    }
+}
+
+/// An ungrouped bar draws one bar per row. Grouping by flow adds up each category.
+fn group_spending_plot(line: &mut String) {
+    let ours = format!("```plot id={OWN_ID_PREFIX}spending ");
+    if line.starts_with(&ours) && !line.contains(" group=") {
+        *line = line.replacen(" x=category", " group=flow x=category", 1);
+    }
 }
 
 fn row_line(header: &[String], r: &Row) -> String {
@@ -304,7 +452,7 @@ fn tiles(last: usize) -> String {
     let drafts = format!("status={STATUS_DRAFT}");
     out.push_str(&tile("Waiting for review", "count", &amounts, &drafts));
     out.push_str(&format!(
-        "```plot id={OWN_ID_PREFIX}spending type=bar from={c}1:{a}{last} x=category y=amount title=\"Spending by category\" where=\"flow=outflow and {confirmed}\"\n```\n"
+        "```plot id={OWN_ID_PREFIX}spending type=bar from={c}1:{a}{last} group=flow x=category y=amount title=\"Spending by category\" where=\"flow=outflow and {confirmed}\"\n```\n"
     ));
     out
 }
@@ -312,7 +460,51 @@ fn tiles(last: usize) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::export::drafts_with_payees;
     use crate::parse::parse_at;
+
+    fn sent(txn: u64, body_date: &str) -> Vec<Draft> {
+        let body = format!(
+            "You have sent UGX 1,000 to PAT DOE, 0700000000 on {body_date} 09:00:00, fee: 0. ID :{txn}."
+        );
+        drafts_with_payees([("MTNMobMoney", 0, body.as_str())], &|_| "p1".to_string())
+    }
+
+    #[test]
+    fn an_older_ledger_gains_the_payee_column_without_touching_the_owners_cells() {
+        let (note, _) = import(None, &sent(1000000001, "2026-03-04"));
+        let old = note
+            .replace(" | payee |", " |")
+            .replace(" | p1 |", " |")
+            .replace("ugx,ugx,ugx,text\"", "ugx,ugx,ugx\"")
+            .replace("---|---|\n", "---|\n")
+            .replace("| unknown | draft |", "|   rent | confirmed |")
+            .replace(" group=flow", "");
+        assert!(!old.contains("payee") && !old.contains("p1"), "{old}");
+        let (new, added) = import(Some(&old), &sent(1000000001, "2026-03-04"));
+        assert_eq!(added, 0);
+        assert!(new.contains("| balance | payee |"), "{new}");
+        assert!(new.contains("|   rent | confirmed |"), "{new}");
+        assert!(new.contains("group=flow x=category"));
+        assert_eq!(parse_rows(&new)[0].cells[PAYEE_CELL], "p1");
+        assert_eq!(import(Some(&new), &sent(1000000001, "2026-03-04")).0, new);
+    }
+
+    #[test]
+    fn a_new_draft_takes_the_category_last_confirmed_for_that_payee() {
+        let (note, _) = import(None, &sent(1000000001, "2026-03-04"));
+        let confirmed = note.replace("| unknown | draft |", "| rent | confirmed |");
+        let (next, added) = import(Some(&confirmed), &sent(1000000002, "2026-04-04"));
+        assert_eq!(added, 1);
+        let row = &parse_rows(&next)[1];
+        assert_eq!(
+            (
+                row.cells[CATEGORY_CELL].as_str(),
+                row.cells[STATUS_CELL].as_str()
+            ),
+            ("rent", STATUS_DRAFT)
+        );
+    }
 
     const SENT: &str = "You have sent UGX 32,000 to <NAME>, 0700000000 on 2026-03-04 10:11:12, fee: 218. Reason: . New balance: 80,455. ID :47152250553.";
 

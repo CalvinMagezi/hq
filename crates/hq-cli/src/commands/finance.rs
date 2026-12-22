@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use anyhow::{Context, Result, bail};
 use clap::Subcommand;
 use hq_core::config::HqConfig;
-use hq_finance::{export::drafts_from_export, ledger, validate};
+use hq_finance::{export::export_with_payees, ledger, validate};
 
 /// Where the ledger lives. Under `_data/`, which agent read tools refuse and the vault listing skips.
 const LEDGER_REL: &str = "_data/finance/ledger.md";
@@ -35,7 +35,8 @@ pub enum FinanceCommand {
 fn read_drafts(messages: &Path) -> Result<Vec<hq_finance::parse::Draft>> {
     let json = std::fs::read_to_string(messages)
         .with_context(|| format!("{} cannot be read", messages.display()))?;
-    drafts_from_export(&json).context("the export is not a list of { sender, date, body }")
+    export_with_payees(&json, &hq_tools::finance::payee_coder())
+        .context("the export is not a list of { sender, date, body }")
 }
 
 pub fn run(config: &HqConfig, command: FinanceCommand) -> Result<()> {
@@ -59,7 +60,7 @@ fn import(config: &HqConfig, messages: &Path, dry_run: bool) -> Result<()> {
         println!("dry run: nothing written");
         return Ok(());
     }
-    if added == 0 {
+    if existing.as_deref() == Some(note.as_str()) {
         println!("the ledger is up to date");
         return Ok(());
     }
