@@ -86,11 +86,91 @@ pub(crate) fn parse_pmset_batt(text: &str) -> Option<Power> {
         let pct = rest.trim().split_once('%')?.0.trim();
         pct.parse::<u8>().ok().filter(|p| *p <= 100)
     });
+    // "1:23 remaining" while discharging is the time to empty; while charging it is the time to
+    // full, which is not what is asked. "(no estimate)" says nothing.
+    let minutes_to_empty = if on_charger == Some(false) {
+        text.lines().find_map(|l| {
+            let (clock, _) = l.split_once(" remaining")?;
+            let clock = clock.rsplit([' ', ';']).next()?;
+            let (h, m) = clock.split_once(':')?;
+            let minutes = h.parse::<u32>().ok()? * 60 + m.parse::<u32>().ok()?;
+            (minutes > 0 && minutes < 100 * 60).then_some(minutes)
+        })
+    } else {
+        None
+    };
     (on_charger.is_some() || battery_percent.is_some()).then_some(Power {
         battery_percent,
         on_charger,
+        minutes_to_empty,
         ..Default::default()
     })
+}
+
+/// What `ioreg -rn AppleSmartBattery` adds on a Mac: how much the battery still holds against what
+/// it held new, and the charge cycles it has had. Both are absent when the lines are missing.
+/// ```text
+///     "CycleCount" = 312
+///     "DesignCapacity" = 5103
+///     "AppleRawMaxCapacity" = 4510
+/// ```
+/// Older Macs put the real capacity in `MaxCapacity`; newer ones put a percent there and the real
+/// figure in `AppleRawMaxCapacity`, so a `MaxCapacity` of 100 or less is not a capacity.
+pub(crate) fn parse_ioreg_battery(text: &str) -> (Option<u8>, Option<u32>) {
+    let num = |key: &str| -> Option<u64> {
+        text.lines().find_map(|l| {
+            // `    |   "CycleCount" = 312`: the key is what sits between the first two quotes.
+            let (k, v) = l.split_once('=')?;
+            let name = k.split('"').nth(1)?;
+            (name == key)
+                .then(|| v.trim().parse::<u64>().ok())
+                .flatten()
+        })
+    };
+    let design = num("DesignCapacity").filter(|d| *d > 0);
+    let now = num("AppleRawMaxCapacity").or_else(|| num("MaxCapacity").filter(|m| *m > 100));
+    let capacity = design.zip(now).map(|(d, n)| (n * 100 / d).min(100) as u8);
+    let cycles = num("CycleCount")
+        .and_then(|c| u32::try_from(c).ok())
+        .filter(|c| *c < 100_000);
+    (capacity, cycles)
+}
+
+/// `sysctl -n vm.swapusage`: `total = 3072.00M  used = 1203.50M  free = 1868.50M  (encrypted)`.
+pub(crate) fn parse_swapusage(text: &str) -> Option<f64> {
+    let mb = |key: &str| -> Option<f64> {
+        let rest = text
+            .split_once(key)?
+            .1
+            .trim_start()
+            .strip_prefix('=')?
+            .trim_start();
+        let n: String = rest
+            .chars()
+            .take_while(|c| c.is_ascii_digit() || *c == '.')
+            .collect();
+        n.parse().ok()
+    };
+    let (total, used) = (mb("total")?, mb("used")?);
+    (total > 0.0).then(|| ((used / total * 100.0).clamp(0.0, 100.0) * 10.0).round() / 10.0)
+}
+
+/// `/proc/meminfo`'s `SwapTotal` and `SwapFree`, as the percent of swap in use. `None` when the
+/// machine has no swap.
+pub(crate) fn parse_meminfo_swap(text: &str) -> Option<f64> {
+    let kb = |key: &str| -> Option<f64> {
+        text.lines().find_map(|l| {
+            l.strip_prefix(key)?
+                .strip_prefix(':')?
+                .split_whitespace()
+                .next()?
+                .parse()
+                .ok()
+        })
+    };
+    let (total, free) = (kb("SwapTotal")?, kb("SwapFree")?);
+    (total > 0.0)
+        .then(|| (((total - free) / total * 100.0).clamp(0.0, 100.0) * 10.0).round() / 10.0)
 }
 
 /// A Linux `power_supply` folder's readings: batteries by `capacity`, mains by `online`.
@@ -99,6 +179,7 @@ pub(crate) fn power_from_sysfs(root: &Path) -> Option<Power> {
     let mut battery: Option<u8> = None;
     let mut status: Option<String> = None;
     let mut mains: Option<bool> = None;
+    let mut extras = SysfsExtras::default();
     for e in entries.flatten() {
         let p = e.path();
         let kind = std::fs::read_to_string(p.join("type")).unwrap_or_default();
@@ -111,6 +192,7 @@ pub(crate) fn power_from_sysfs(root: &Path) -> Option<Power> {
                 status = std::fs::read_to_string(p.join("status"))
                     .ok()
                     .map(|s| s.trim().to_string());
+                extras = SysfsExtras::read(&p);
             }
             "Mains" | "USB" => {
                 if let Some(on) = std::fs::read_to_string(p.join("online"))
@@ -128,11 +210,66 @@ pub(crate) fn power_from_sysfs(root: &Path) -> Option<Power> {
             .as_deref()
             .map(|s| matches!(s, "Charging" | "Full" | "Not charging"))
     });
+    let discharging = status.as_deref() == Some("Discharging") && on_charger != Some(true);
     (battery.is_some() || on_charger.is_some()).then_some(Power {
         battery_percent: battery,
         on_charger,
+        capacity_percent: extras.capacity_percent,
+        cycles: extras.cycles,
+        minutes_to_empty: extras.minutes_to_empty.filter(|_| discharging),
         ..Default::default()
     })
+}
+
+/// What a Linux battery folder adds: the capacity it holds against new, its cycle count and, from
+/// the charge left over the present draw, the minutes it will last. Each is absent when the
+/// kernel does not give the files (many do not).
+#[derive(Default)]
+struct SysfsExtras {
+    capacity_percent: Option<u8>,
+    cycles: Option<u32>,
+    minutes_to_empty: Option<u32>,
+}
+
+impl SysfsExtras {
+    fn read(dir: &Path) -> Self {
+        let num = |name: &str| -> Option<u64> {
+            std::fs::read_to_string(dir.join(name))
+                .ok()?
+                .trim()
+                .parse()
+                .ok()
+        };
+        // A battery reports energy (µWh) or charge (µAh), not both.
+        let (full, design, now) = if num("energy_full").is_some() {
+            (
+                num("energy_full"),
+                num("energy_full_design"),
+                num("energy_now"),
+            )
+        } else {
+            (
+                num("charge_full"),
+                num("charge_full_design"),
+                num("charge_now"),
+            )
+        };
+        let draw = num("power_now")
+            .or_else(|| num("current_now"))
+            .filter(|d| *d > 0);
+        Self {
+            capacity_percent: full
+                .zip(design.filter(|d| *d > 0))
+                .map(|(f, d)| (f * 100 / d).min(100) as u8),
+            cycles: num("cycle_count")
+                .filter(|c| *c > 0 && *c < 100_000)
+                .and_then(|c| u32::try_from(c).ok()),
+            minutes_to_empty: now
+                .zip(draw)
+                .map(|(n, d)| (n * 60 / d) as u32)
+                .filter(|m| (1..100 * 60).contains(m)),
+        }
+    }
 }
 
 /// `pmset -g therm`: `CPU_Speed_Limit = 80` means the machine is slowing itself down.
@@ -332,11 +469,33 @@ fn measure(hq: Option<HqHost>) -> MachineFacts {
             .as_deref()
             .map(parse_df)
             .unwrap_or_default(),
-        power: sysfs_power.or_else(|| {
-            run(&["pmset", "-g", "batt"])
-                .as_deref()
-                .and_then(parse_pmset_batt)
-        }),
+        power: sysfs_power
+            .or_else(|| {
+                run(&["pmset", "-g", "batt"])
+                    .as_deref()
+                    .and_then(parse_pmset_batt)
+            })
+            .map(|mut p| {
+                // A Mac's battery health and cycles come from the registry, not from `pmset`.
+                if macos && p.battery_percent.is_some() {
+                    let (capacity, cycles) = run(&["ioreg", "-rn", "AppleSmartBattery"])
+                        .as_deref()
+                        .map(parse_ioreg_battery)
+                        .unwrap_or_default();
+                    p.capacity_percent = p.capacity_percent.or(capacity);
+                    p.cycles = p.cycles.or(cycles);
+                }
+                p
+            }),
+        swap_used_percent: std::fs::read_to_string("/proc/meminfo")
+            .ok()
+            .as_deref()
+            .and_then(parse_meminfo_swap)
+            .or_else(|| {
+                run(&["sysctl", "-n", "vm.swapusage"])
+                    .as_deref()
+                    .and_then(parse_swapusage)
+            }),
         thermal: thermal_from_sysfs(Path::new("/sys/class/thermal")).or_else(|| {
             run(&["pmset", "-g", "therm"])
                 .as_deref()
@@ -413,6 +572,101 @@ mod tests {
         assert!(parse_df("").is_empty());
         assert!(parse_df("df: unknown option").is_empty());
         assert!(parse_df("h\n/dev/x notanumber 1 2 3% /").is_empty());
+    }
+
+    #[test]
+    fn pmset_time_remaining_is_the_time_to_empty_only_while_on_the_battery() {
+        let on_battery = "Now drawing from 'Battery Power'\n -InternalBattery-0 (id=1)\t54%; discharging; 2:07 remaining present: true\n";
+        assert_eq!(
+            parse_pmset_batt(on_battery).unwrap().minutes_to_empty,
+            Some(127)
+        );
+        let charging = "Now drawing from 'AC Power'\n -InternalBattery-0 (id=1)\t54%; charging; 1:23 remaining present: true\n";
+        assert_eq!(
+            parse_pmset_batt(charging).unwrap().minutes_to_empty,
+            None,
+            "that is the time to full"
+        );
+        let none = "Now drawing from 'Battery Power'\n -InternalBattery-0 (id=1)\t54%; discharging; (no estimate) present: true\n";
+        assert_eq!(parse_pmset_batt(none).unwrap().minutes_to_empty, None);
+        let zero = "Now drawing from 'Battery Power'\n -InternalBattery-0 (id=1)\t54%; discharging; 0:00 remaining present: true\n";
+        assert_eq!(parse_pmset_batt(zero).unwrap().minutes_to_empty, None);
+    }
+
+    #[test]
+    fn ioreg_gives_capacity_against_new_and_cycles() {
+        let apple_silicon = "  | {\n  |   \"CycleCount\" = 312\n  |   \"DesignCapacity\" = 5103\n  |   \"MaxCapacity\" = 100\n  |   \"AppleRawMaxCapacity\" = 4510\n  | }\n";
+        assert_eq!(parse_ioreg_battery(apple_silicon), (Some(88), Some(312)));
+        let older = "\"CycleCount\" = 900\n\"DesignCapacity\" = 6000\n\"MaxCapacity\" = 5400\n";
+        assert_eq!(parse_ioreg_battery(older), (Some(90), Some(900)));
+        // A percent in MaxCapacity and no raw figure is not a capacity.
+        assert_eq!(
+            parse_ioreg_battery("\"DesignCapacity\" = 6000\n\"MaxCapacity\" = 100\n"),
+            (None, None)
+        );
+        assert_eq!(parse_ioreg_battery("nothing here"), (None, None));
+        // A figure above new is capped, and a silly cycle count is dropped.
+        assert_eq!(
+            parse_ioreg_battery(
+                "\"DesignCapacity\" = 100\n\"MaxCapacity\" = 5000\n\"CycleCount\" = 4000000000\n"
+            ),
+            (Some(100), None)
+        );
+    }
+
+    #[test]
+    fn swap_is_the_percent_in_use_on_both_systems() {
+        let mac = "total = 3072.00M  used = 1203.50M  free = 1868.50M  (encrypted)";
+        assert_eq!(parse_swapusage(mac), Some(39.2));
+        assert_eq!(
+            parse_swapusage("total = 0.00M  used = 0.00M  free = 0.00M"),
+            None
+        );
+        assert_eq!(parse_swapusage("nothing"), None);
+        let linux = "MemTotal:       16000000 kB\nSwapTotal:       2000000 kB\nSwapFree:        1500000 kB\n";
+        assert_eq!(parse_meminfo_swap(linux), Some(25.0));
+        assert_eq!(
+            parse_meminfo_swap("SwapTotal: 0 kB\nSwapFree: 0 kB\n"),
+            None
+        );
+        assert_eq!(parse_meminfo_swap("MemTotal: 1 kB\n"), None);
+    }
+
+    #[test]
+    fn a_linux_battery_folder_gives_capacity_cycles_and_time_left() {
+        let dir = tempfile::tempdir().unwrap();
+        let bat = dir.path().join("BAT0");
+        std::fs::create_dir(&bat).unwrap();
+        for (name, value) in [
+            ("type", "Battery"),
+            ("capacity", "60"),
+            ("status", "Discharging"),
+            ("energy_full", "40000000"),
+            ("energy_full_design", "50000000"),
+            ("energy_now", "24000000"),
+            ("power_now", "12000000"),
+            ("cycle_count", "211"),
+        ] {
+            std::fs::write(bat.join(name), format!("{value}\n")).unwrap();
+        }
+        let p = power_from_sysfs(dir.path()).unwrap();
+        assert_eq!(p.capacity_percent, Some(80));
+        assert_eq!(p.cycles, Some(211));
+        assert_eq!(p.minutes_to_empty, Some(120));
+        // On the charger the time to empty is not given.
+        std::fs::write(bat.join("status"), "Charging\n").unwrap();
+        assert_eq!(power_from_sysfs(dir.path()).unwrap().minutes_to_empty, None);
+        // A kernel that gives none of the files gives none of the figures.
+        let bare = tempfile::tempdir().unwrap();
+        let b = bare.path().join("BAT0");
+        std::fs::create_dir(&b).unwrap();
+        std::fs::write(b.join("type"), "Battery\n").unwrap();
+        std::fs::write(b.join("capacity"), "50\n").unwrap();
+        let p = power_from_sysfs(bare.path()).unwrap();
+        assert_eq!(
+            (p.capacity_percent, p.cycles, p.minutes_to_empty),
+            (None, None, None)
+        );
     }
 
     #[test]

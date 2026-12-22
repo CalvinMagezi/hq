@@ -25,6 +25,8 @@ where they are.
   not valid, or that appears twice.
 - **Notes nothing links to**, and **empty notes**. These are listed but are not counted as
   something to fix.
+- **Notes past their review date** (`review_by`), unless marked superseded, and how many notes
+  carry no properties at all. Also listed, not counted as something to fix.
 
 - **Filing.** One subject kept in two folders (`Agent HQ` and `Agent-HQ`), a folder that is two
   folders with the slash left out (`ProjectsChamuka` for `Projects/Chamuka`), and notes named
@@ -123,12 +125,17 @@ plain `[[Name]]` links, links with a heading, a folder, a `.md` ending, embeds, 
 links. A note that moves to another folder keeps its own relative links working. Moving a whole
 folder fixes links into it too.
 
+Only links are rewritten. The result of a move also names the notes that still write the old
+path as plain text (`still_named_in_text`), and reading the old path says where a note with that
+name is now.
+
 If a link could mean either of two notes with the same name, HQ leaves it alone and lists it in
 the result of the move, instead of pointing it at the wrong one.
 
 ## Limits
 
-- It reads notes under `Notebooks/`. Notes larger than 2 MB are not read; they are counted
+- It checks notes under `Notebooks/`. A link may also reach a note or file in `Archive/`,
+  `Exports/` or `Models/`; those are not checked themselves. Notes larger than 2 MB are not read; they are counted
   under "not checked".
 - A note renamed outside HQ (in another editor or by a sync tool) is noticed at the next check,
   when its exact text appears under a new name, and the links to the old name can then be fixed.

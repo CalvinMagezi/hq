@@ -1,0 +1,1 @@
+**Ask HQ how healthy a computer's battery is.** "How is the MacBook's battery?" now also gives how much it still holds against new, its charge cycles, the minutes left while it runs on the battery, and how much swap is in use. A machine that cannot say a figure leaves it out rather than guessing.

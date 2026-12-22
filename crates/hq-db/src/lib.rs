@@ -43,6 +43,7 @@ pub mod host_behind;
 pub mod host_builds;
 pub mod host_disk;
 pub mod host_jobs;
+pub mod intake;
 pub mod lane_health;
 pub mod machine_grants;
 pub mod machines;
