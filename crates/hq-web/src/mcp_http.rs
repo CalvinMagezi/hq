@@ -348,7 +348,15 @@ async fn handle_mcp(
                         crate::oauth::guard::session_call(state, id, &body, allowed, caller, sid)
                             .await
                     }
-                    None => call_tool(state, id, &body, allowed, caller).await,
+                    None => match principal.as_ref() {
+                        Some(p) => {
+                            crate::oauth::guard::principal_call(
+                                state, id, &body, allowed, caller, &p.id,
+                            )
+                            .await
+                        }
+                        None => call_tool(state, id, &body, allowed, caller).await,
+                    },
                 }
             }
         },
@@ -1436,6 +1444,32 @@ mod tests {
         );
         let logs = rpc(&app, Some(&agent.key), call("harness_session_logs")).await;
         assert!(logs.to_string().contains("unknown tool"), "{logs}");
+    }
+
+    /// One agent key is held to a call budget per minute. A runaway agent stops alone: the owner's
+    /// own keys and every other agent go on.
+    #[tokio::test]
+    async fn a_looping_agent_key_is_limited_alone() {
+        let (app, state) = app_and_state(None);
+        let make = |name: &str| {
+            state
+                .db
+                .with_conn(|c| hq_db::principals::create(c, name, "openai", "cli-local", "read"))
+                .unwrap()
+        };
+        let looper = make("looper");
+        let other = make("other");
+        let seen = |res: &Value| res["result"]["content"][0]["text"].to_string();
+
+        for _ in 0..crate::oauth::guard::MAX_PRINCIPAL_CALLS_PER_MINUTE {
+            let res = rpc(&app, Some(&looper.key), call("vault_search")).await;
+            assert!(seen(&res).contains("ran"), "{res}");
+        }
+        let stopped = rpc(&app, Some(&looper.key), call("vault_search")).await;
+        assert!(seen(&stopped).contains("Too many calls"), "{stopped}");
+        assert_eq!(stopped["result"]["isError"], true, "{stopped}");
+        assert!(seen(&rpc(&app, Some(&other.key), call("vault_search")).await).contains("ran"));
+        assert!(seen(&rpc(&app, Some(FULL), call("vault_search")).await).contains("ran"));
     }
 
     /// Hands back the actor the gateway set, so a test sees what a tool would.
