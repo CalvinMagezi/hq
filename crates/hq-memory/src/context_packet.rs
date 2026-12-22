@@ -6,8 +6,11 @@
 
 use crate::context_task::{TaskRecord, record_budget, task_context};
 use crate::graph_paths::{self, GraphOutcome, GraphQuery};
+use crate::packet_rules::{
+    is_private, kind_policy_days, named_in, parse_day, reads_outward, record_kind, written_on,
+};
 use anyhow::Result;
-use chrono::{DateTime, NaiveDate, Utc};
+use chrono::{DateTime, Utc};
 use hq_core::types::Note;
 use hq_db::Database;
 use hq_vault::VaultClient;
@@ -44,6 +47,9 @@ pub struct ContextNeed {
     pub max_age_days: Option<i64>,
     /// Dynamic claims: always flagged for a recheck against the source of truth.
     pub time_sensitive: bool,
+    /// The work is writing for someone outside, so private notes stay out unless named. Also
+    /// worked out from the task's words; this only ever turns it on.
+    pub outward: bool,
     pub budget_chars: Option<usize>,
     pub max_sources: Option<usize>,
     /// Build the need from this HQ task (id or display id): its record, the notes it links, and
@@ -75,6 +81,7 @@ impl ContextNeed {
         extend_unique(&mut self.source_prefixes, &other.source_prefixes);
         self.max_age_days = self.max_age_days.or(other.max_age_days);
         self.time_sensitive |= other.time_sensitive;
+        self.outward |= other.outward;
         self.budget_chars = self.budget_chars.or(other.budget_chars);
         self.max_sources = self.max_sources.or(other.max_sources);
         if self.task_id.is_none() {
@@ -115,6 +122,14 @@ pub enum GapKind {
     },
     /// The reader hit its call or size rate limit and got less than it asked for.
     RateLimited,
+    /// Private notes left out of writing for someone outside. Only how many, never which.
+    Private {
+        count: usize,
+    },
+    /// Lines in the quoted notes marked `[?]`: claims nobody has verified.
+    Unverified {
+        count: usize,
+    },
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -122,6 +137,9 @@ pub struct PacketGap {
     pub kind: GapKind,
     pub detail: String,
 }
+
+/// How vault notes mark a claim nobody has checked.
+const UNVERIFIED_MARK: &str = "[?]";
 
 /// How well the author of the version an entry quotes is known.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -356,15 +374,10 @@ fn fm_string_list(note: &Note, key: &str) -> Vec<String> {
 }
 
 fn fm_date(note: &Note, key: &str) -> Option<DateTime<Utc>> {
-    let raw = note.frontmatter.get(key)?.as_str()?;
-    if let Ok(dt) = DateTime::parse_from_rfc3339(raw) {
-        return Some(dt.with_timezone(&Utc));
-    }
-    let day = NaiveDate::parse_from_str(raw, "%Y-%m-%d").ok()?;
-    Some(day.and_hms_opt(23, 59, 59)?.and_utc())
+    parse_day(note.frontmatter.get(key)?.as_str()?)
 }
 
-/// Modified time can only make an entry stale, never verified.
+/// Dates can only make an entry stale, never verified.
 fn classify(note: &Note, need: &ContextNeed, now: DateTime<Utc>) -> (Freshness, String) {
     let status = note
         .frontmatter
@@ -376,37 +389,56 @@ fn classify(note: &Note, need: &ContextNeed, now: DateTime<Utc>) -> (Freshness, 
         || note.frontmatter.contains_key("superseded_by")
         || crate::note_freshness::has_superseded_banner(&note.content)
     {
-        return (
-            Freshness::Historical,
-            format!("note marked {status:?} or superseded"),
-        );
+        let successor = fm_string_list(note, "superseded_by");
+        let why = if successor.is_empty() {
+            format!("note marked {status:?} or superseded")
+        } else {
+            format!("superseded by {}", successor.join(", "))
+        };
+        return (Freshness::Historical, why);
     }
+    let mut review_ahead = false;
     for key in ["valid_through", "review_after", "review_by"] {
-        if fm_date(note, key).is_some_and(|d| d < now) {
-            return (Freshness::Stale, format!("{key} has passed"));
+        match fm_date(note, key) {
+            Some(d) if d < now => return (Freshness::Stale, format!("{key} has passed")),
+            Some(_) => review_ahead = true,
+            None => {}
         }
     }
-    let age_days = (now - note.modified_at).num_days();
-    let policy = fm_i64(note, "review_interval_days")
-        .or(need.max_age_days)
-        .unwrap_or(DEFAULT_MAX_AGE_DAYS);
-    if age_days > policy {
-        return (
-            Freshness::Stale,
-            format!("last edited {age_days} days ago, beyond the {policy} day policy"),
-        );
+    let (written, how) = written_on(note);
+    let age_days = (now - written).num_days();
+    // A review date still ahead is the author's own word on how long the note holds.
+    if !review_ahead {
+        if let Some(kind) = record_kind(note) {
+            return (
+                Freshness::Stale,
+                format!("a {kind} note records its day ({age_days} days ago), not the present"),
+            );
+        }
+        let policy = fm_i64(note, "review_interval_days").unwrap_or_else(|| {
+            match (kind_policy_days(note), need.max_age_days) {
+                (Some(kind), Some(asked)) => kind.min(asked),
+                (kind, asked) => kind.or(asked).unwrap_or(DEFAULT_MAX_AGE_DAYS),
+            }
+        });
+        if age_days > policy {
+            return (
+                Freshness::Stale,
+                format!("{how} {age_days} days ago, beyond the {policy} day policy"),
+            );
+        }
     }
     if need.time_sensitive {
         return (
             Freshness::Recheck,
             format!(
-                "time-sensitive: recheck against the source of truth (edited {age_days} days ago)"
+                "time-sensitive: recheck against the source of truth ({how} {age_days} days ago)"
             ),
         );
     }
     (
         Freshness::WithinPolicy,
-        format!("edited {age_days} days ago; an edit date does not prove validity"),
+        format!("{how} {age_days} days ago; an edit date does not prove validity"),
     )
 }
 
@@ -476,7 +508,11 @@ fn build_entry(
         freshness_note,
         content_hash: hash_content(&note.content),
         supersedes: fm_string_list(note, "supersedes"),
-        conflicts_with: fm_string_list(note, "conflicts_with"),
+        conflicts_with: [
+            fm_string_list(note, "conflicts_with"),
+            fm_string_list(note, "contradictions"),
+        ]
+        .concat(),
         provenance,
     }
 }
@@ -701,6 +737,7 @@ pub fn build_packet(
     let excerpt_budget = budget.saturating_sub(task_record.as_ref().map_or(0, TaskRecord::chars));
 
     let mut candidates = direct_candidates(need);
+    let linked: Vec<String> = task_sources.iter().map(|s| s.path.clone()).collect();
     candidates.extend(task_sources.into_iter().map(|s| Candidate {
         path: s.path,
         via: s.via.to_string(),
@@ -717,6 +754,20 @@ pub fn build_packet(
     if !need.graph_seeds.is_empty() {
         candidates.extend(graph_candidates(vault, db, need, &mut gaps));
     }
+
+    // What the work says it is, for the private-note rule. Sources the caller named by ref, and
+    // notes the task itself links, are asked for.
+    let wording = [
+        task,
+        effective.why.as_str(),
+        task_record.as_ref().map_or("", |t| t.title.as_str()),
+        task_record.as_ref().map_or("", |t| t.description.as_str()),
+    ]
+    .join("\n");
+    let outward = effective.outward || reads_outward(&wording);
+    let asked_for: HashSet<String> = need.refs.iter().cloned().chain(linked).collect();
+    let mut private = 0usize;
+    let mut unverified: Vec<(String, usize)> = Vec::new();
 
     let mut seen = HashSet::new();
     let mut entries: Vec<PacketEntry> = Vec::new();
@@ -743,9 +794,25 @@ pub fn build_packet(
                 continue;
             }
         };
+        if outward
+            && is_private(&cand.path, &note)
+            && !asked_for.contains(&cand.path)
+            && !named_in(&wording, &cand.path)
+        {
+            private += 1;
+            continue;
+        }
         let excerpt = select_excerpt(&note.content, &terms, remaining.min(EXCERPT_CHARS_CAP));
         used += excerpt.chars().count();
         let id = format!("S{}", entries.len() + 1);
+        let marked = note
+            .content
+            .lines()
+            .filter(|l| l.contains(UNVERIFIED_MARK))
+            .count();
+        if marked > 0 {
+            unverified.push((id.clone(), marked));
+        }
         let provenance = lookup_provenance(vault, db, &cand.path);
         entries.push(build_entry(
             &note, &cand, id, excerpt, need, now, provenance,
@@ -759,11 +826,30 @@ pub fn build_packet(
             ),
         });
     }
+    if private > 0 {
+        gaps.push(PacketGap {
+            kind: GapKind::Private { count: private },
+            detail: format!(
+                "{private} private note(s) left out because this reads as writing for someone outside; put a note's path in refs to include it"
+            ),
+        });
+    }
     if dropped > 0 {
         gaps.push(PacketGap {
             kind: GapKind::OverBudget,
             detail: format!(
                 "{dropped} candidate source(s) omitted: packet budget or source limit reached"
+            ),
+        });
+    }
+    if !unverified.is_empty() {
+        let count = unverified.iter().map(|(_, n)| n).sum();
+        let ids: Vec<&str> = unverified.iter().map(|(id, _)| id.as_str()).collect();
+        gaps.push(PacketGap {
+            kind: GapKind::Unverified { count },
+            detail: format!(
+                "{count} line(s) marked {UNVERIFIED_MARK} in {} are not verified: do not state them as fact",
+                ids.join(", ")
             ),
         });
     }

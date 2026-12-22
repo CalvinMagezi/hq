@@ -263,3 +263,74 @@ fn recent_notes_orders_newest_first_and_respects_limit() {
     assert_eq!(results[1].note_path, "c.md");
     assert_eq!(results[0].match_type, MatchType::Recent);
 }
+
+#[test]
+fn question_words_do_not_decide_what_is_found() {
+    let conn = setup_test_db();
+    index_note(
+        &conn,
+        "Notebooks/chat.md",
+        "Chat",
+        "how many of the things do we have at once",
+        "",
+    )
+    .unwrap();
+    index_note(
+        &conn,
+        "Notebooks/helpers.md",
+        "Helpers",
+        "the ceiling is twenty helpers",
+        "",
+    )
+    .unwrap();
+    let hits = keyword_search(&conn, "How many helpers do we have?", 5).unwrap();
+    assert_eq!(hits[0].note_path, "Notebooks/helpers.md");
+    // A query made only of question words is still searched.
+    assert!(!keyword_search(&conn, "how many", 5).unwrap().is_empty());
+}
+
+#[test]
+fn background_folders_are_listed_after_everything_else() {
+    let conn = setup_test_db();
+    index_note(
+        &conn,
+        "Archive/old.md",
+        "herons",
+        "herons herons herons",
+        "",
+    )
+    .unwrap();
+    index_note(&conn, "Notebooks/new.md", "Birds", "we saw herons once", "").unwrap();
+    let hits = keyword_search(&conn, "herons", 5).unwrap();
+    assert_eq!(hits[0].note_path, "Notebooks/new.md");
+    assert_eq!(hits.len(), 2);
+    assert_eq!(
+        keyword_search(&conn, "herons", 1).unwrap()[0].note_path,
+        "Notebooks/new.md"
+    );
+}
+
+#[test]
+fn a_note_both_searches_rank_beats_one_only_keywords_found() {
+    let conn = setup_test_db();
+    index_note(
+        &conn,
+        "Notebooks/loud.md",
+        "Loud",
+        "rust rust rust rust",
+        "",
+    )
+    .unwrap();
+    index_note(
+        &conn,
+        "Notebooks/both.md",
+        "Both",
+        "rust once, among other words",
+        "",
+    )
+    .unwrap();
+    store_embedding(&conn, "Notebooks/both.md", &[1.0, 0.0], "m").unwrap();
+    let hits = hybrid_search(&conn, "rust", Some((&[1.0, 0.0], "m")), 10).unwrap();
+    assert_eq!(hits[0].note_path, "Notebooks/both.md");
+    assert!(hits[0].relevance <= 1.0 && hits[0].relevance > hits[1].relevance);
+}

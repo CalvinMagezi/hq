@@ -1,8 +1,9 @@
 package online.agenthq.home
 
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class HqStateTest {
@@ -36,13 +37,13 @@ class HqStateTest {
                 newestApprovalTitle = "Approval",
                 tasksRunning = 1,
             ),
-            HqState.parse(json(), now),
+            HqState.parse(json()),
         )
     }
 
     @Test fun acceptsVersionOnePayloadWithoutSearchDetails() {
         val minimal = """{"v":1,"updatedAt":$now,"approvals":0,"agents":[{"state":"idle"}]}"""
-        assertEquals(HqState(0, listOf(HqAgent(AgentState.IDLE, null, null)), now), HqState.parse(minimal, now))
+        assertEquals(HqState(0, listOf(HqAgent(AgentState.IDLE, null, null)), now), HqState.parse(minimal))
     }
 
     @Test fun readsWidgetFactsAndIgnoresMalformedEntries() {
@@ -65,7 +66,7 @@ class HqStateTest {
               ]
             }
         """.trimIndent()
-        val state = HqState.parse(json, now)!!
+        val state = HqState.parse(json)!!
         assertEquals(listOf(HqApproval("val_1", "reviewer", "reviewer asks to use bash")), state.approvalItems)
         assertEquals(42L, state.approvalErrorAt)
         assertEquals(listOf(HqRecentNote("Notebooks/A.md", "A", "Notebooks", 1000L)), state.recentNotes)
@@ -74,18 +75,25 @@ class HqStateTest {
         assertEquals("60% left", state.agents.single().quota)
     }
 
-    @Test fun rejectsOnlyOnceTimestampIsOlderThanTenMinutes() {
-        assertNotNull(HqState.parse(json(now - TEN_MINUTES_MS), now))
-        assertNull(HqState.parse(json(now - TEN_MINUTES_MS - 1), now))
+    @Test fun isStaleOnlyOnceTheTimestampIsOlderThanTenMinutes() {
+        assertFalse(HqState.parse(json(now - TEN_MINUTES_MS))!!.isStale(now))
+        assertTrue(HqState.parse(json(now - TEN_MINUTES_MS - 1))!!.isStale(now))
+    }
+
+    @Test fun readsThatHqCouldNotBeReached() {
+        val down = HqState.parse(json().replace("linked", "offline"))!!
+        assertTrue(down.offline)
+        assertFalse(down.isLive(now))
+        assertTrue(HqState.parse(json())!!.isLive(now))
     }
 
     @Test fun ignoresAbsentMalformedAndUnsupportedPayloads() {
-        assertNull(HqState.parse(null, now))
-        assertNull(HqState.parse("garbage", now))
-        assertNull(HqState.parse("{}", now))
-        assertNull(HqState.parse(json(version = 2), now))
-        assertNull(HqState.parse(json().replace(now.toString(), "$now.5"), now))
-        assertNull(HqState.parse(json().replace("waiting", "unknown"), now))
-        assertNull(HqState.parse(json().replace("\"approvals\": 2", "\"approvals\": -2"), now))
+        assertNull(HqState.parse(null))
+        assertNull(HqState.parse("garbage"))
+        assertNull(HqState.parse("{}"))
+        assertNull(HqState.parse(json(version = 2)))
+        assertNull(HqState.parse(json().replace(now.toString(), "$now.5")))
+        assertNull(HqState.parse(json().replace("waiting", "unknown")))
+        assertNull(HqState.parse(json().replace("\"approvals\": 2", "\"approvals\": -2")))
     }
 }

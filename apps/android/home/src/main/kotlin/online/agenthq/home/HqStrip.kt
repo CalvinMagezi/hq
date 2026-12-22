@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -19,6 +20,7 @@ import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
@@ -29,7 +31,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.sp
 
 @Composable
-internal fun HqStrip(state: HqState, locked: Boolean, openHq: (() -> Unit)?) {
+internal fun HqStrip(state: HqState, locked: Boolean, openHq: (() -> Unit)?, note: String? = null) {
     val shape = RoundedCornerShape(Tokens.LargeRadius)
     val agents = state.agents.map(HqAgent::state)
     val click = if (openHq == null) Modifier else Modifier.clickable(role = Role.Button, onClick = openHq)
@@ -56,8 +58,44 @@ internal fun HqStrip(state: HqState, locked: Boolean, openHq: (() -> Unit)?) {
         } else {
             AgentDots(agents)
         }
+        if (note != null) {
+            BasicText(note, style = TextStyle(fontFamily = Tokens.Font, color = Tokens.Waiting, fontSize = 12.sp))
+        }
     }
 }
+
+/** What the strip says when the facts on screen are from before HQ went away. */
+@Composable
+internal fun reconnectingNote(minutes: Long): String {
+    return when {
+        minutes < 1 -> stringResource(R.string.hq_reconnecting)
+        minutes < 60 -> stringResource(R.string.hq_reconnecting_minutes, minutes)
+        else -> stringResource(R.string.hq_reconnecting_hours, minutes / 60)
+    }
+}
+
+/** Holds the strip's place until HQ first answers. Still, so it costs no battery while it waits. */
+@Composable
+internal fun HqConnecting(openHq: (() -> Unit)?) {
+    val shape = RoundedCornerShape(Tokens.LargeRadius)
+    val click = if (openHq == null) Modifier else Modifier.clickable(role = Role.Button, onClick = openHq)
+    Column(
+        Modifier.fillMaxWidth().background(Tokens.Panel.copy(alpha = Tokens.PanelOpacity), shape)
+            .border(Dp.Hairline, Tokens.Hairline, shape).then(click)
+            .heightIn(min = Tokens.TouchTarget).padding(Tokens.Inset).testTag("home-hq-connecting"),
+        verticalArrangement = Arrangement.spacedBy(Tokens.Gap),
+    ) {
+        BasicText(
+            stringResource(R.string.hq_connecting),
+            style = TextStyle(fontFamily = Tokens.Font, color = Tokens.Muted, fontSize = 14.sp),
+        )
+        SKELETON_LINES.forEach { width ->
+            Box(Modifier.fillMaxWidth(width).height(Tokens.Gap).background(Tokens.Hairline, CircleShape))
+        }
+    }
+}
+
+private val SKELETON_LINES = listOf(0.7f, 0.45f)
 
 @Composable
 private fun AgentDots(agents: List<AgentState>) {

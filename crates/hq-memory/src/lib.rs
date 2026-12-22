@@ -31,6 +31,7 @@ pub mod neighbour_tags;
 pub mod note_freshness;
 pub mod ollama;
 pub mod openrouter_embed;
+mod packet_rules;
 pub mod querier;
 pub mod recall;
 pub mod remember;

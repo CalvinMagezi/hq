@@ -18,8 +18,8 @@ internal sealed interface TodayRows {
     ) : TodayRows
 }
 
-internal fun todayRows(state: HqState?, digest: DigestState, locked: Boolean, now: Long): TodayRows {
-    if (state == null || state.isStale(now)) return TodayRows.Unreachable
+internal fun todayRows(state: HqState?, digest: DigestState, locked: Boolean, now: Long, held: Boolean = false): TodayRows {
+    if (state == null || (!held && state.isStale(now))) return TodayRows.Unreachable
     val counts = state.agents.groupingBy(HqAgent::state).eachCount()
     return TodayRows.Panels(
         approvals = state.approvals,
