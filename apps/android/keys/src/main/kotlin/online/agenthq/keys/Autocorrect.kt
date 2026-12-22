@@ -106,7 +106,11 @@ internal fun suggest(word: TypedWord, index: WordIndex): Suggestions {
 }
 
 /** What the strip above the keys shows. [visible] is false in fields that take no suggestions. */
-internal data class Strip(val visible: Boolean, val candidates: List<Candidate> = emptyList()) {
+internal data class Strip(
+    val visible: Boolean,
+    val candidates: List<Candidate> = emptyList(),
+    val autoCorrect: String? = null,
+) {
     companion object {
         val Off = Strip(visible = false)
     }
