@@ -1,6 +1,7 @@
 package online.agenthq.keys
 
 import android.inputmethodservice.InputMethodService
+import android.os.SystemClock
 import android.text.InputType
 import android.view.HapticFeedbackConstants
 import android.view.KeyEvent
@@ -31,6 +32,9 @@ class KeysService : InputMethodService(), SavedStateRegistryOwner {
     private var fieldAllowed = false
     private var lastAuto: AutoCorrection? = null
     private var rejected: String? = null
+    private var lastShiftAt = 0L
+    private var lastSpaceAt = 0L
+    private var suggested: Pair<String, Suggestions>? = null
     private val dictionary by lazy { WordDictionary(resources) { refreshSuggestions() } }
 
     override fun onCreate() {
@@ -48,7 +52,7 @@ class KeysService : InputMethodService(), SavedStateRegistryOwner {
         }
         return ComposeView(this).apply {
             setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnDetachedFromWindow)
-            setContent { KeyboardView(layout, strip, { key -> handleKey(this, key) }, ::pick) }
+            setContent { KeyboardView(layout, strip, { haptic(this) }, ::press, ::repeatDelete, ::pick) }
         }
     }
 
@@ -58,6 +62,8 @@ class KeysService : InputMethodService(), SavedStateRegistryOwner {
         fieldAllowed = suggestionsAllowed(attribute?.inputType ?: InputType.TYPE_NULL)
         lastAuto = null
         rejected = null
+        lastShiftAt = 0L
+        lastSpaceAt = 0L
         refreshState()
     }
 
@@ -66,6 +72,7 @@ class KeysService : InputMethodService(), SavedStateRegistryOwner {
         fieldAllowed = false
         lastAuto = null
         rejected = null
+        suggested = null
         strip = Strip.Off
     }
 
@@ -81,12 +88,28 @@ class KeysService : InputMethodService(), SavedStateRegistryOwner {
     // Keep the editor in the client app even in landscape.
     override fun onEvaluateFullscreenMode() = false
 
-    private fun handleKey(view: View, key: Key) {
+    private fun haptic(view: View) {
         view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
-        layout = layout.after(key)
+    }
+
+    private fun press(position: KeyPosition) {
+        val key = layout.rows().getOrNull(position.row)?.getOrNull(position.column) ?: return
+        val started = System.nanoTime()
+        handleKey(key)
+        KeyTimings.add((System.nanoTime() - started) / 1_000)
+    }
+
+    private fun handleKey(key: Key) {
+        val now = SystemClock.uptimeMillis()
+        val doubleTap = key.action == KeyAction.SHIFT && now - lastShiftAt < DOUBLE_TAP_MS
+        lastShiftAt = if (key.action == KeyAction.SHIFT && !doubleTap) now else 0L
+        val secondSpace = key.label == " " && now - lastSpaceAt < DOUBLE_SPACE_MS
+        lastSpaceAt = if (key.label == " " && !secondSpace) now else 0L
+        layout = layout.after(key, doubleTap)
         when (key.action) {
             KeyAction.TEXT -> {
                 val connection = currentInputConnection ?: return
+                if (secondSpace && fullStop(connection)) return
                 val separator = key.label.singleOrNull()?.takeIf(::endsWord)
                 val fixed = if (separator != null) autoCorrect(connection) else null
                 lastAuto = null
@@ -113,6 +136,31 @@ class KeysService : InputMethodService(), SavedStateRegistryOwner {
         }
     }
 
+    /** The next delete while backspace is held down. */
+    private fun repeatDelete(repeat: Repeat) {
+        lastAuto = null
+        val connection = currentInputConnection ?: return
+        // A selection is deleted by the key event; counting back from the cursor would miss it.
+        val length = if (repeat.wholeWord && connection.getSelectedText(0).isNullOrEmpty()) {
+            connection.getTextBeforeCursor(LOOKBACK, 0)?.let(::wordDeleteLength) ?: 0
+        } else {
+            0
+        }
+        if (length > 0) connection.deleteSurroundingText(length, 0) else sendDownUpKeyEvents(KeyEvent.KEYCODE_DEL)
+        refreshState()
+    }
+
+    // "word " and another space gives "word. ". A backspace right after puts the two spaces back.
+    private fun fullStop(connection: InputConnection): Boolean {
+        if (!fieldAllowed) return false
+        val before = connection.getTextBeforeCursor(2, 0) ?: return false
+        if (!endsSentenceOnSecondSpace(before)) return false
+        replaceWord(connection, 1, ". ")
+        lastAuto = AutoCorrection("  ", ".", ' ')
+        refreshState()
+        return true
+    }
+
     private fun refreshState() {
         refreshShift()
         refreshSuggestions()
@@ -130,7 +178,15 @@ class KeysService : InputMethodService(), SavedStateRegistryOwner {
         val index = dictionary.current()
         val word = if (index != null) currentInputConnection?.let(::wordBeforeCursor) else null
         if (word?.text != rejected) rejected = null
-        strip = Strip(visible = true, candidates = if (word != null && index != null) suggest(word, index).candidates else emptyList())
+        val found = if (word != null && index != null) suggestionsFor(word, index) else Suggestions.None
+        strip = Strip(visible = true, candidates = found.candidates, autoCorrect = found.autoCorrect.takeIf { word?.text != rejected })
+    }
+
+    // A key press and the cursor report that follows it ask about the same word, so it is looked up once.
+    private fun suggestionsFor(word: TypedWord, index: WordIndex): Suggestions {
+        val key = "${word.atSentenceStart}:${word.text}"
+        suggested?.let { (asked, answer) -> if (asked == key) return answer }
+        return suggest(word, index).also { suggested = key to it }
     }
 
     // Replaces the word before the cursor with its clear correction, if it has one. Run before a
@@ -140,7 +196,7 @@ class KeysService : InputMethodService(), SavedStateRegistryOwner {
         val index = dictionary.current() ?: return null
         val word = wordBeforeCursor(connection) ?: return null
         if (word.text == rejected) return null
-        val fix = suggest(word, index).autoCorrect ?: return null
+        val fix = suggestionsFor(word, index).autoCorrect ?: return null
         replaceWord(connection, word.text.length, fix)
         return AutoCorrection(word.text, fix, ' ')
     }
@@ -172,7 +228,7 @@ class KeysService : InputMethodService(), SavedStateRegistryOwner {
     }
 
     private fun refreshShift() {
-        if (layout.symbols) return
+        if (layout.symbols || layout.capsLock) return
         val modes = requestedCapsMode(currentInputEditorInfo?.inputType ?: InputType.TYPE_NULL)
         // Android can report CAP_MODE_WORDS at a paragraph start for a sentence-caps request.
         val shifted = modes != 0 && (currentInputConnection?.getCursorCapsMode(modes) ?: 0) != 0
@@ -195,5 +251,8 @@ class KeysService : InputMethodService(), SavedStateRegistryOwner {
         super.onDestroy()
     }
 }
+
+private const val DOUBLE_TAP_MS = 350L
+private const val DOUBLE_SPACE_MS = 1_100L
 
 private data class AutoCorrection(val typed: String, val corrected: String, val separator: Char)
