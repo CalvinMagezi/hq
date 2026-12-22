@@ -554,7 +554,7 @@ impl HqTool for HostRunTool {
     }
 
     fn search_hint(&self) -> Option<&str> {
-        Some("Run a command on a connected laptop or desktop computer")
+        Some("Run a command on your laptop")
     }
 
     fn description(&self) -> &str {

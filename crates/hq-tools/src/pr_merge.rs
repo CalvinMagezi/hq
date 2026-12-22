@@ -729,7 +729,7 @@ impl HqTool for PrMergeTool {
     }
 
     fn search_hint(&self) -> Option<&str> {
-        Some("Check and merge a pull request with owner approval")
+        Some("Merge a pull request with approval")
     }
 
     fn description(&self) -> &str {
