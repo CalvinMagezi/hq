@@ -18,6 +18,8 @@ use crate::error::ApiError;
 
 /// Lets the 202 reach the browser before the process goes away.
 const REPLY_FLUSH_DELAY: Duration = Duration::from_millis(500);
+/// How long a restart usually takes. Apps show "Restarting HQ" and retry sooner for about this long.
+const RESTART_EXPECTED_SECS: u64 = 20;
 const SYSTEMD_ENV: &str = "INVOCATION_ID";
 const LAUNCHD_ENV: &str = "XPC_SERVICE_NAME";
 pub(crate) const MANUAL_RESTART_HINT: &str = "HQ is not running under a service manager that would start it again, so it cannot restart itself. Restart HQ by hand (stop it and run `hq start all` again) to apply the change.";
@@ -56,6 +58,14 @@ pub(crate) fn supervisor(state: &WsState) -> Option<Supervisor> {
     detect_supervisor(|name| std::env::var(name).ok(), &launchd_label(state))
 }
 
+/// Tells every open app that HQ is about to restart, so it says so and tries again soon instead of
+/// learning it from a dropped socket and waiting out its backoff.
+fn announce_restart(state: &WsState) {
+    state.broadcast(
+        &json!({ "type": "system:restarting", "expected_secs": RESTART_EXPECTED_SECS }).to_string(),
+    );
+}
+
 async fn restart_after_reply(supervisor: Supervisor) {
     tokio::time::sleep(REPLY_FLUSH_DELAY).await;
     match supervisor {
@@ -77,6 +87,7 @@ pub(crate) async fn restart_handler(
         return Err(ApiError::Conflict(MANUAL_RESTART_HINT.into()));
     };
     tracing::info!(?supervisor, "restart: requested from the web app");
+    announce_restart(&state);
     tokio::spawn(restart_after_reply(supervisor));
     Ok((StatusCode::ACCEPTED, Json(json!({ "restarting": true }))))
 }
@@ -92,6 +103,18 @@ mod tests {
                 .find(|(k, _)| *k == name)
                 .map(|(_, v)| v.to_string())
         }
+    }
+
+    #[test]
+    fn open_apps_are_told_before_a_restart() {
+        let vault = tempfile::tempdir().expect("temp dir");
+        let state = WsState::new(vault.path().to_path_buf(), None);
+        let mut frames = state.tx.subscribe();
+        announce_restart(&state);
+        let frame: serde_json::Value =
+            serde_json::from_str(&frames.try_recv().expect("a frame")).expect("json");
+        assert_eq!(frame["type"], "system:restarting");
+        assert_eq!(frame["expected_secs"], RESTART_EXPECTED_SECS);
     }
 
     #[test]

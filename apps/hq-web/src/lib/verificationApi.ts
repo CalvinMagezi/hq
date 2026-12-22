@@ -321,7 +321,6 @@ export interface TaskVerification {
 const BASE = '/api/verification'
 
 export const fetchVerificationStatus = () => hqJson<VerificationStatus>(`${BASE}/status`)
-export const fetchQueueHealth = () => hqJson<QueueHealth>(`${BASE}/queue`)
 export const fetchBriefing = (hours = 24) => hqJson<Briefing>(`${BASE}/briefing?hours=${encodeURIComponent(String(hours))}`)
 
 export const listSweeps = () => hqJson<{ sweeps: Sweep[] }>(`${BASE}/sweeps`)

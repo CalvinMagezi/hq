@@ -1880,9 +1880,6 @@ settings_may_stop_until:
 # HQ Hub, the desktop window (docs/plans/ux-run/web/wave-3/01-this-pc.md section 5)
 hub_title: "HQ Hub"
 hub_window_phone: "HQ · HQ on your phone"
-hub_tab_computer: "This computer"
-hub_tab_devices: "Devices"
-hub_tab_helpers: "Helpers"
 hub_off_title: "HQ is off"
 hub_off_sub: "HQ on this computer"
 hub_off_state: "Off"
@@ -4296,8 +4293,6 @@ settings_computers_state:
   other: "{n} computers paired"
 settings_computers_none: "No computer paired"
 trail_github_default: "HQ changes your code for you"
-settings_hq_version: "HQ {version}"
-settings_hq_running: "HQ is running"
 settings_tab_safety: "Safety"
 settings_tab_time: "Time limits"
 settings_tab_tools: "Tools"
