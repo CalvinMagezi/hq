@@ -188,6 +188,9 @@ new_signin_today: "{time} today"
 new_signin_day: "{time} on {date}"
 it_was_me: "It was me"
 sign_it_out: "Sign it out"
+# Buttons on a card that waits for the owner, named by HQ
+waiting_answer: "Answer"
+waiting_not_now: "Not now"
 
 # Moving phones (wave-0/03-data-transfer.md)
 moved_title: "Your Vault came with you"

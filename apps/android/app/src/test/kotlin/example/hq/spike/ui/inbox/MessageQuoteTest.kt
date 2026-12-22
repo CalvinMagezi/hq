@@ -10,8 +10,6 @@ import androidx.compose.ui.test.performClick
 import example.hq.spike.ui.shell.LocalNeedsLayerOpen
 import example.hq.spike.ui.theme.HqTheme
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
-import org.junit.Assert.assertNull
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -28,64 +26,9 @@ class MessageQuoteTest {
 
     @org.junit.Before fun english() = java.util.Locale.setDefault(java.util.Locale.ENGLISH)
 
-    private val send = """{"to":"supplier@example.com","subject":"Delivery","body":"Hi, can you confirm the delivery cost per trip before Friday?\n\nThank you.\nBest wishes\nA. Person"}"""
-
-    // ---------------------------------------------------------------- the words
-
-    @Test fun aSendQuotesTheFirstTwoLinesAndWhoItGoesTo() {
-        val q = MessageQuotes.of("send_message", send)!!
-        assertEquals("supplier@example.com", q.to)
-        assertEquals(listOf("Hi, can you confirm the delivery cost per trip before Friday?", "Thank you."), q.lines)
-        assertEquals(true, q.more)
-        assertEquals("Hi, can you confirm the delivery cost per trip before Friday?\nThank you.…", q.shown)
-    }
-
-    @Test fun aShortMessageIsQuotedWholeWithNoEllipsis() {
-        val q = MessageQuotes.of("telegram_send", """{"chat":"team","text":"On my way"}""")!!
-        assertEquals("team", q.to)
-        assertEquals("On my way", q.shown)
-        assertFalse(q.more)
-    }
-
-    @Test fun theArgumentsMayBeWrappedAndTheRecipientsAList() {
-        val q = MessageQuotes.of("gmail_send", """{"args":{"to":["a@example.com","b@example.com"],"body":"See you at nine."}}""")!!
-        assertEquals("a@example.com, b@example.com", q.to)
-        assertEquals("See you at nine.", q.shown)
-        val nested = MessageQuotes.of("send", """{"message":{"to":"c@example.com","text":"Done."}}""")!!
-        assertEquals("c@example.com", nested.to)
-        assertEquals("Done.", nested.shown)
-    }
-
-    @Test fun aSendWithNoRecipientStillQuotesTheMessage() {
-        val q = MessageQuotes.of("send_message", """{"body":"Hello"}""")!!
-        assertNull(q.to)
-        assertEquals("Hello", q.shown)
-    }
-
-    @Test fun aToolThatDoesNotSendQuotesNothing() {
-        assertNull(MessageQuotes.of("write_note", """{"content":"A note","path":"Inbox/a.md"}"""))
-        assertNull(MessageQuotes.of("bash", """{"command":"ls"}"""))
-    }
-
-    @Test fun anythingUnreadableQuotesNothing() {
-        assertNull(MessageQuotes.of(null, send))
-        assertNull(MessageQuotes.of("send_message", null))
-        assertNull(MessageQuotes.of("send_message", ""))
-        assertNull(MessageQuotes.of("send_message", "not json at all"))
-        assertNull(MessageQuotes.of("send_message", """{"to":"x@example.com"}"""))
-        assertNull(MessageQuotes.of("send_message", """{"body":"  \n \n "}"""))
-    }
-
-    @Test fun theCardForASendCarriesTheQuote() {
-        val item = example.hq.spike.data.HqClient.InboxItem(
-            "val_1", "action_needed", "Send a message to the supplier", "HQ wants to run send_message", "pending", "2026-10-21T12:00:00+00:00", null, null, null, listOf("approve", "reject"),
-            approval = example.hq.spike.data.HqClient.ApprovalFacts("send_message", send, loses = false, verb = null, threadId = "th-1"),
-        )
-        val card = InboxWords.card(item)
-        assertEquals("supplier@example.com", card.sends?.to)
-        assertEquals(2, card.sends?.lines?.size)
-        // A request with no message in it keeps the plain card.
-        assertNull(InboxWords.card(item.copy(approval = item.approval!!.copy(tool = "bash", args = "{\"command\":\"ls\"}"))).sends)
+    @Test fun aLongerMessageShowsAnEllipsisAndAShortOneNone() {
+        assertEquals("Hi\nThank you.…", MessageQuote(null, listOf("Hi", "Thank you."), more = true).shown)
+        assertEquals("On my way", MessageQuote("team", listOf("On my way"), more = false).shown)
     }
 
     // ---------------------------------------------------------------- the card and the stub

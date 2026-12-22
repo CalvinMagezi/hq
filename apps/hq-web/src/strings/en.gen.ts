@@ -469,6 +469,7 @@ export const en = {
   more_menu: "Search, Spending and Settings",
   more_spending: "Spending · {balance}",
   more_search: "Search",
+  approval_quote_to: "To {to}",
   helper_state_needs: "Needs your OK",
   helper_state_working: "Working on it",
   helper_state_ready: "Ready",

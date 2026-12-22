@@ -91,7 +91,11 @@ export function NotificationCard({ notification, selected, onAction, onAnswered,
   const where = [serverHqLine(notification), relTime(notification.created_at)].filter(Boolean).join(' · ')
   // A task to check is looked over on its own page, never approved from the card.
   const taskCheck = kind === 'task_check'
-  const approvable = !taskCheck && notification.actions.includes('approve')
+  // A helper stopped at its limits, or a desk at its cap, is resumed or stopped by name, never "allowed".
+  const paused = notification.waiting?.kind === 'paused_helper' ? notification.waiting : null
+  // Approving a secret request's notice hands over no secret: it is typed on its own card in the chat.
+  const secret = notification.waiting?.kind === 'secret' ? notification.waiting.buttons[0] : null
+  const approvable = !taskCheck && !paused && !signOff && !secret && notification.actions.includes('approve')
   const checkTaskId = taskCheck ? taskCheckId(notification) : null
 
   const signInActions =
@@ -136,10 +140,40 @@ export function NotificationCard({ notification, selected, onAction, onAnswered,
         />
       )
     } else if (taskCheck && isPending) {
+      // Clearing the notice is HQ's "Not now"; the task itself is judged on its own page.
+      const later = notification.waiting?.buttons.find((b) => b.call.type === 'action')
       answer = (
         <div className="a-card-actions">
+          {later && (
+            <button type="button" className="a-btn secondary" disabled={loadingAction !== null} onClick={() => void act(notification.id, 'reject')}>
+              {later.label}
+            </button>
+          )}
           <Link to="/tasks" search={checkTaskId ? { task: checkTaskId } : {}} className="a-btn">
             {t('tasks_check_it')}
+          </Link>
+        </div>
+      )
+    } else if (paused && isPending) {
+      answer = (
+        <div className="a-card-actions">
+          {paused.buttons.map((b) => {
+            const call = b.call
+            if (call.type !== 'action') return null
+            const look = b.tone === 'danger' ? 'a-btn danger' : b.tone === 'primary' ? 'a-btn' : 'a-btn secondary'
+            return (
+              <button key={b.label} type="button" className={look} disabled={loadingAction !== null} onClick={() => void act(notification.id, call.action)}>
+                {b.label}
+              </button>
+            )
+          })}
+        </div>
+      )
+    } else if (secret && isPending) {
+      answer = (
+        <div className="a-card-actions">
+          <Link to="/chat" className="a-btn">
+            {secret.label}
           </Link>
         </div>
       )
@@ -150,13 +184,14 @@ export function NotificationCard({ notification, selected, onAction, onAnswered,
         <ApprovalCard
           quoteTitle={t('approval_quote_inbox')}
           summary={notification.metadata.approval?.summary}
+          message={notification.waiting?.quote}
           tool={notification.metadata.approval?.tool}
           args={notification.metadata.approval?.args}
           inWords={notification.metadata.approval?.words ?? notification.description}
           loses={notification.metadata.approval?.loses}
           verb={notification.metadata.approval?.verb}
           tainted={notification.metadata.approval?.tainted}
-          requireDetailsFirst={mustReadFirst(notification)}
+          requireDetailsFirst={notification.waiting ? !notification.waiting.quick : mustReadFirst(notification)}
           readReason={notification.metadata.approval?.read_first}
           busy={loadingAction !== null}
           error={failure}
