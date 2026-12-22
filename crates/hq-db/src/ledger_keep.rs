@@ -3,7 +3,7 @@
 //! A read (a task or note opened, a search) stays 90 days. Anything else stays 365 days. Before a
 //! row goes it is copied into its month's file under `_data/ledger/` (`hq_tools::trace_export`),
 //! so age takes rows out of the database and not out of the record. The database trigger enforces
-//! both floors (`sql/253_ledger_prune.sql`); the cut-offs here only choose what to try.
+//! both floors (`sql/252_ledger_prune.sql`); the cut-offs here only choose what to try.
 
 use anyhow::Result;
 use chrono::{DateTime, Duration, Utc};
