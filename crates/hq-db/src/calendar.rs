@@ -1,4 +1,4 @@
-//! The owner's calendar as this device last saw it (`sql/252_calendar_events.sql`).
+//! The owner's calendar as this device last saw it (`sql/254_calendar_events.sql`).
 
 use std::collections::HashSet;
 
