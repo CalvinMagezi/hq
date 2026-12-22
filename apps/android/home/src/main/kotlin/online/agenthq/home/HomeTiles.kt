@@ -161,7 +161,7 @@ private fun AppTile(app: LaunchableApp, dock: Boolean, modifier: Modifier) {
 private fun appIcon(app: LaunchableApp, dock: Boolean, description: String?): Boolean {
     val size = if (dock) Tokens.DockIcon else Tokens.AppIcon
     val bitmap = rememberAppIcon(app) ?: return false
-    Image(bitmap, description, Modifier.size(size))
+    Image(bitmap, description, Modifier.size(size).notifiedDot(app.packageName))
     return true
 }
 

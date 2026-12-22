@@ -118,6 +118,13 @@ pub fn extension_id() -> io::Result<String> {
     derive_extension_id(key).map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))
 }
 
+/// Whether the owner ever ran `hq chrome install` for this user.
+pub fn is_installed() -> bool {
+    hq_core::config::HqConfig::hq_dir()
+        .join("chrome-extension")
+        .is_dir()
+}
+
 /// The version in the embedded manifest: what an extension built from this `hq` should report.
 pub fn embedded_version() -> String {
     serde_json::from_slice::<Value>(EXTENSION_FILES[0].1)
