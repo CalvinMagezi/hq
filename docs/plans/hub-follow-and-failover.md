@@ -1,7 +1,7 @@
 # One HQ on two phones: follow, switch and fail over
 
-Status: design, 2026-12-20. Nothing here is built except the lease protocol it rests on
-(`docs/HUB_LEASE.md`). Slices are at the end, each small enough for one pull request.
+Status: design of 2026-12-20, mostly built by 2026-12-22 (section 6 says what is and is not).
+Unit tested only: apart from showing the other phone's HQ, nothing here has been run on two phones.
 
 ## Problem
 
@@ -74,6 +74,9 @@ The pieces exist: `hq-backup` (sealed, checked, restorable on a phone) and `hq b
 - **Rhythm.** Every 15 minutes while anything changed, only on Wi-Fi or a charger, plus one last
   copy at every switch and at every "last words" (below). The copy is the whole backup at first;
   a cheaper delta is a later slice and is worth doing only if the measured size says so.
+  As built, the standby asks the hub for a newer copy before it pulls (`POST /backup/fresh`,
+  `docs/BACKUP.md`), and the hub makes one when what it holds is older than 30 minutes (2 hours on
+  battery) and it is not spending mobile data.
 - **Key.** The seven backup words, typed once on the standby and kept in its Keystore. Without
   them a copy is unreadable, so a lost standby leaks nothing.
 - **Loss window.** At most the last rhythm, shown in plain words after a failover ("HQ moved to the
@@ -83,8 +86,12 @@ The pieces exist: `hq-backup` (sealed, checked, restorable on a phone) and `hq b
   row, sign-ins that never travel in a backup) are not carried. After a restore the new hub signs
   in to what it needs again; a backup never carries a sign-in, so the owner may see one card.
 - **The old hub comes back.** It does not take the seat back (`HUB_LEASE.md`: no automatic move
-  back). It sees a higher term, turns into a follower, and keeps its own vault as an *orphan copy*
-  for 14 days, never merged, so a note written only there can be found by hand.
+  back). It sees a higher term, turns its HQ down, takes one last backup of its own vault (never
+  merged, so a note written only there can be found by hand) and shows the new hub. As built
+  (`bridge_moved.rs`), the term is a claim the new hub makes when it takes over, and the old hub
+  asks for it 15 seconds after its bridge starts and every 2 minutes after. Nothing expires, so a
+  hub that hears nothing keeps running. The take-over also puts the new hub's own pairings back
+  into the restored database, without which the two phones would no longer know each other.
 
 ## 4. How failover decides
 
@@ -111,9 +118,9 @@ gated, so a phone that is merely out of range of the other never loses HQ. The t
 (`_hq_term`) already stops a stale hub from steering helpers, so the worst case of a wrong
 take-over is a second vault that must be looked at by hand, not two HQs acting at once.
 
-Both phones should report battery and charger on change, not only on a rhythm. That is the
-"phone side" of the machine registry (`docs/techdebt/machine-facts-phone-side-not-built.md`) and
-is a prerequisite for the first two rows.
+Both phones should report battery and charger on change, not only on a rhythm. The hub now
+reads a peer phone's facts on a rhythm (`crates/hq-tools/src/machines/pulled.rs`); a push on
+change is still a prerequisite for the first two rows.
 
 ## 5. What the owner approves
 
@@ -128,8 +135,9 @@ Everything else is automatic. Four approvals, each once:
    share). No third party sees more than encrypted bytes, and nothing here sends vault content to
    a model provider or any service.
 
-"Move HQ to the Note" is a chat tool and a button, `hub_switch`, behind the owner card every
-change of this size gets.
+"Move HQ to the Note" is a button on the Note ("Move HQ to this phone"). The chat tool
+(`hub_switch`) is not built: the backup words have to be typed on the Note either way
+(`docs/techdebt/hub-switch-from-chat-not-built.md`).
 
 ## 6. Slices
 
@@ -153,8 +161,17 @@ and wait for the owner's card.
 
 Built so far (unit tested only, nothing run on the two phones except slices 3 and 4): 1 to 4;
 5 as `hub-state` (the bridge service and the app's power file, no route into `machines`);
-6 as `warm_pull` and the app's rhythm and "Make this phone the HQ"; 8 as `hub-handover` and
-"Move HQ to this phone". Slice 7 is built in part: the follower asks the hub every 20 seconds and tells the owner when a move is called for (`bridge_watch.rs`, a line in Pair a device); the lease loop, the Mac or edge as tie-breaker and "take over by itself" are not.
+6 as `warm_pull`, the hub's fresh copy on request, the app's rhythm and "Make this phone the HQ";
+8 as `hub-handover` and "Move HQ to this phone". Slice 7 is built in part: the follower asks the hub
+every 20 seconds and notifies the owner when a move is called for (`bridge_watch.rs`), and a phone
+that was taken over from steps aside (`bridge_moved.rs`).
+
+Not built: the lease loop on phones, the Mac or edge as tie-breaker, "take over by itself", the chat
+tool, and re-pairing the computers (they are paired with the old hub, so after a move they reach the
+new one only once paired with it). The lease loop was left out on purpose for two phones: it steps a
+leader down when it cannot reach two voters, which would stop a lone phone's helpers, against
+section 4. "Take over by itself" needs the backup words kept on the standby
+(`docs/techdebt/takeover-words-not-kept.md`).
 
 Slices 3 and 4 alone deliver goal 1. Slices 5 to 8 deliver goals 2 and 3.
 
@@ -166,18 +183,16 @@ None of these can run in the cloud. Each says what to do and what should happen.
    the A32's chat and notes. Write a note on the Note; it appears on the A32.
 2. **Away from home.** Turn Wi-Fi off on the Note. It still shows the A32's HQ through the relay,
    or says plainly that it cannot reach it.
-3. **Switch.** Say "move HQ to the Note" on the A32. Within a minute the Note is the hub and the A32
-   follows. No note written before the switch is missing.
-4. **Low battery.** Unplug the Note while it is the hub and drain it to 15%. The A32 takes over
-   before the Note dies, with no loss, and says so.
-5. **Power off.** Switch the hub off from the power button. The other phone takes over within three
-   minutes (or asks, if "take over by itself" is off). Check what the card says was lost.
-6. **Dead battery.** Pull the hub's charger until it dies. Same result as 5, with the loss window
-   shown.
-7. **Comes back.** Turn the old hub back on. It follows, does not take the seat back, and keeps no
-   running helpers or reminders of its own.
-8. **Both away.** Turn both phones off, then on. One of them ends up the hub and the owner is asked
-   at most once.
+3. **Copy age.** Leave the Note showing the A32 on Wi-Fi for an hour, then read the copy line in
+   Pair a device. It is under 45 minutes old. With the A32 on mobile data, no new copy is made and
+   the line says why.
+4. **Planned move and back.** On the Note, "Move HQ to this phone". The Note becomes the hub and the
+   A32 shows it. No note written before the move is missing. Then move it back from the A32.
+5. **Power off.** Switch the A32 off. Within about 3 minutes the Note says it has not answered. Tap
+   the notice, "Make this phone the HQ", type the words. HQ runs on the Note.
+6. **Comes back.** Turn the A32 on. Within about 2 minutes it says HQ now runs on the other phone,
+   turns its own HQ down and shows the Note's. No reminder arrives twice after that.
+7. **Low battery.** Unplug the hub and drain it to 15%. The other phone says to move HQ.
 
 Record battery drain per hour on each phone while following and while hub, and the size and time
 of one warm copy, so the rhythm in section 3 is set from numbers.

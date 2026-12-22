@@ -27,11 +27,14 @@ mod follow;
 mod handover;
 #[path = "bridge_watch.rs"]
 mod hubwatch;
+#[path = "bridge_moved.rs"]
+mod moved;
 #[path = "bridge_provision.rs"]
 mod provision;
 #[path = "bridge_warm.rs"]
 mod warm;
 pub(crate) use handover::{Hook as HandoverHook, responder as handover_responder};
+pub(crate) use moved::take_over;
 pub use provision::ProvisionSetup;
 
 use anyhow::{Result, anyhow};
@@ -179,8 +182,12 @@ enum Command {
         wait_secs: Option<u64>,
     },
     FollowStop,
-    /// Fetches the shown hub's newest backup (the warm copy); the event is `warm_copy`.
-    WarmPull,
+    /// Fetches the shown hub's newest backup (the warm copy); the event is `warm_copy`. With
+    /// `fresh`, asks the hub to make a newer one first.
+    WarmPull {
+        #[serde(default)]
+        fresh: bool,
+    },
     /// Ask a paired phone to let go of HQ (`bridge_handover.rs`); the event is `handover_result`.
     HandoverRequest {
         id: String,
@@ -190,6 +197,12 @@ enum Command {
         ok: bool,
         #[serde(default)]
         reason: String,
+    },
+    /// The app turned this phone's HQ down because `peer` holds it now (`bridge_moved.rs`, after the
+    /// event `hub_moved`).
+    HubYield {
+        peer: String,
+        term: u64,
     },
     Quit,
 }
@@ -222,6 +235,8 @@ struct Slots {
     grant: Option<(u16, String)>,
     /// The task that asks the shown hub how it is (`bridge_watch.rs`).
     watch: Option<JoinHandle<()>>,
+    /// The pull of the warm copy, while one runs (`bridge_warm.rs`).
+    warm: Option<JoinHandle<()>>,
     /// The answer a follower's ask is waiting for (`bridge_handover.rs`).
     handover: Option<tokio::sync::oneshot::Sender<hq_bridge::handover::Reply>>,
     /// Pings run on their own until they answer or give up; shutdown ends the ones still going.
@@ -315,6 +330,7 @@ where
     handover::register(&control);
     let facts_task = tokio::spawn(facts_pull::run(Arc::downgrade(&control)));
     let apps_task = tokio::spawn(apps_pull::run(Arc::downgrade(&control)));
+    let moved_task = tokio::spawn(moved::run(Arc::downgrade(&control)));
     control
         .emit(json!({
             "event": "ready", "version": PROTOCOL_VERSION, "id": control.bridge.id().to_string(),
@@ -352,6 +368,7 @@ where
     handover::unregister(&control);
     facts_task.abort();
     apps_task.abort();
+    moved_task.abort();
     control.stop_all();
     control.bridge.endpoint().close().await;
     control.emit(json!({"event": "bye"})).await;
@@ -430,9 +447,10 @@ impl Control {
             Command::AppsAllow { id, allow } => self.apps_allow(id, allow).await,
             Command::FollowRequest { id, wait_secs } => self.follow_request(id, wait_secs),
             Command::FollowStop => self.follow_stop().await,
-            Command::WarmPull => self.warm_pull().await,
+            Command::WarmPull { fresh } => self.warm_pull(fresh).await,
             Command::HandoverRequest { id } => self.handover_request(id).await,
             Command::HandoverReady { ok, reason } => self.handover_ready(ok, reason).await,
+            Command::HubYield { peer, term } => self.hub_yield(peer, term).await,
             Command::Quit => return false,
         }
         true
@@ -452,6 +470,7 @@ impl Control {
             slots.follow.take(),
             slots.watch.take(),
             slots.follow_ask.take(),
+            slots.warm.take(),
         ];
         slots.grant = None;
         for task in tasks.into_iter().flatten() {

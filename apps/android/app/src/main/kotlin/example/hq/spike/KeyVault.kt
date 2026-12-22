@@ -10,8 +10,6 @@ object KeyVault {
     /** Why a name and value cannot be stored, or null when they can. An empty value is refused here. */
     fun problem(name: String, value: String): String? = if (value.isEmpty()) "value is empty" else HubConfig.entryProblem(name, value)
 
-    fun isName(name: String): Boolean = HubConfig.isCredentialName(name)
-
     /** The stored names, sorted. Opens the Keystore, so call it off the main thread. */
     fun names(context: Context): List<String> = SecretStore.names(context)
 

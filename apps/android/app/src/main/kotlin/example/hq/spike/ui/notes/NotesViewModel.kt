@@ -264,9 +264,6 @@ class NotesViewModel(app: Application) : AndroidViewModel(app) {
     /** Closes every page, as when a result is sent to a chat. */
     fun closeAll() = _state.update { it.copy(stack = emptyList(), write = null, menu = false, fromChat = false) }
 
-    /** True when a page is open, so the system Back key should pop it. */
-    fun hasPage(): Boolean = _state.value.stack.isNotEmpty()
-
     fun refresh() {
         if (frozen) return
         if (!_state.value.loaded && slowJob == null) {
