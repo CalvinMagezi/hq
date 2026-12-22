@@ -10,11 +10,14 @@ import android.net.Uri
 class HqStateProvider : ContentProvider() {
     override fun onCreate() = true
 
-    override fun query(uri: Uri, projection: Array<String>?, selection: String?, selectionArgs: Array<String>?, sortOrder: String?): Cursor =
-        MatrixCursor(arrayOf(COLUMN_JSON)).apply {
+    override fun query(uri: Uri, projection: Array<String>?, selection: String?, selectionArgs: Array<String>?, sortOrder: String?): Cursor {
+        // Answer with what is saved now; the newer read follows and announces itself.
+        if (uri.getQueryParameter("fresh") != null) HqStateFeed.launcherAsked()
+        return MatrixCursor(arrayOf(COLUMN_JSON)).apply {
             addRow(arrayOf(HqStateStore.read(context!!).toJson()))
             setNotificationUri(context!!.contentResolver, HqStateStore.uri(context!!))
         }
+    }
 
     override fun getType(uri: Uri) = "vnd.android.cursor.item/vnd.hq.state"
     override fun insert(uri: Uri, values: ContentValues?): Uri? = null

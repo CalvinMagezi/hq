@@ -23,6 +23,8 @@ use crate::types::{Connection, ConsolidationResult, Memory};
 /// Tags an auto-generated MEMORY.md line as model output, not something the owner stated.
 const INFERRED_MARKER: &str = "(inferred)";
 
+/// Days an insight note describes the present before a context packet calls it old.
+const INSIGHT_REVIEW_DAYS: i64 = 30;
 /// Max lines in the auto-generated insights section of MEMORY.md.
 /// Matches Claude Code's MAX_ENTRYPOINT_LINES.
 const MAX_INDEX_LINES: usize = 200;
@@ -655,6 +657,7 @@ sources: [{sources_str}]
 harnesses: [{harnesses_str}]
 memoriesConsolidated: {count}
 createdAt: "{created_at}"
+review_by: {review_by}
 actionable: {actionable}
 ---
 
@@ -674,6 +677,7 @@ actionable: {actionable}
 "#,
             count = memories.len(),
             created_at = now.to_rfc3339(),
+            review_by = (now + chrono::Duration::days(INSIGHT_REVIEW_DAYS)).format("%Y-%m-%d"),
         );
 
         collector.push((file_path.to_string_lossy().into_owned(), content));
@@ -752,6 +756,7 @@ mod tests {
         let content = &out[0].1;
         assert!(content.contains("\nstatus: inferred\n"), "{content}");
         assert!(content.contains("\nsource_kind: generated\n"), "{content}");
+        assert!(content.contains("\nreview_by: 2"), "{content}");
         std::fs::remove_dir_all(dir).ok();
     }
 

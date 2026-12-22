@@ -58,15 +58,18 @@ internal class LauncherRepository(private val context: Context) {
     var snapshot by mutableStateOf<LauncherSnapshot?>(null)
         private set
 
+    /** Loaded apps by component and install path, which changes on every update of the app. */
+    private var known = HashMap<String, LaunchableApp>()
+
     private val callback = object : LauncherApps.Callback() {
-        override fun onPackageAdded(packageName: String, user: UserHandle) = changed(user)
-        override fun onPackageRemoved(packageName: String, user: UserHandle) = changed(user)
-        override fun onPackageChanged(packageName: String, user: UserHandle) = changed(user)
+        override fun onPackageAdded(packageName: String, user: UserHandle) = changed(user, packageName)
+        override fun onPackageRemoved(packageName: String, user: UserHandle) = changed(user, packageName)
+        override fun onPackageChanged(packageName: String, user: UserHandle) = changed(user, packageName)
         override fun onPackagesAvailable(names: Array<out String>, user: UserHandle, replacing: Boolean) =
-            changed(user)
+            changed(user, *names)
 
         override fun onPackagesUnavailable(names: Array<out String>, user: UserHandle, replacing: Boolean) {
-            if (!replacing) changed(user)
+            if (!replacing) changed(user, *names)
         }
     }
 
@@ -79,8 +82,11 @@ internal class LauncherRepository(private val context: Context) {
         launcher.unregisterCallback(callback)
     }
 
-    private fun changed(changedUser: UserHandle) {
-        if (changedUser == user) refresh()
+    private fun changed(changedUser: UserHandle, vararg packages: String) {
+        if (changedUser != user) return
+        // A label or icon can change without a new install, so these are loaded again.
+        known.values.removeAll { it.packageName in packages }
+        refresh()
     }
 
     var validWidget: (HomeWidgetPlacement) -> Boolean = { true }
@@ -90,22 +96,35 @@ internal class LauncherRepository(private val context: Context) {
     fun refresh() {
         val activities = runCatching { launcher.getActivityList(null, user) }.getOrNull() ?: return
         val collator = Collator.getInstance(context.resources.configuration.locales[0])
-        val apps = activities.asSequence()
+        val seen = HashMap<String, LaunchableApp>()
+        val loaded = activities.asSequence()
             .filter { it.componentName.packageName != context.packageName }
             .map { info ->
-                val label = runCatching { info.label.toString() }.getOrDefault(info.componentName.packageName)
-                LaunchableApp(info, label)
+                val key = info.componentName.flattenToString() + '\n' + info.applicationInfo.sourceDir
+                (known[key] ?: LaunchableApp(info, label(info))).also { seen[key] = it }
             }
             .distinctBy(LaunchableApp::id)
             .sortedWith(compareBy<LaunchableApp, String>(collator, LaunchableApp::label).thenBy { it.id })
             .toList()
+        known = seen
+        // The same list object when nothing changed: the icon cache is tied to it.
+        val apps = snapshot?.apps?.takeIf { sameObjects(it, loaded) } ?: loaded
 
         val ids = apps.map(LaunchableApp::id)
         val updated = layout?.reconcile(ids, validWidget) ?: HomeLayout.firstRun(ids, dockCandidates(apps))
         layout = updated
         persistLayout(updated)
-        snapshot = LauncherSnapshot(apps, updated)
+        val current = snapshot
+        if (current == null || current.apps !== apps || current.layout != updated) {
+            snapshot = LauncherSnapshot(apps, updated)
+        }
     }
+
+    private fun label(info: LauncherActivityInfo): String =
+        runCatching { info.label.toString() }.getOrDefault(info.componentName.packageName)
+
+    private fun sameObjects(one: List<LaunchableApp>, other: List<LaunchableApp>): Boolean =
+        one.size == other.size && one.indices.all { one[it] === other[it] }
 
     fun cycleIconStyle(): Boolean {
         val styles = IconStyle.entries
@@ -128,8 +147,11 @@ internal class LauncherRepository(private val context: Context) {
         return true
     }
 
-    fun toggleFavourite(app: LaunchableApp): Boolean {
-        val next = favourites.toggle(app.id)
+    fun toggleFavourite(app: LaunchableApp): Boolean = saveFavourites(favourites.toggle(app.id))
+
+    fun moveFavourite(id: String, target: String): Boolean = saveFavourites(favourites.move(id, target))
+
+    private fun saveFavourites(next: HomeFavourites): Boolean {
         if (!favouritesStore.save(next)) return false
         favourites = next
         return true

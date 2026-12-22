@@ -149,6 +149,10 @@ fun HqShell(
     onRequestHandled: () -> Unit = {},
     aboveBar: @Composable BoxScope.(Place) -> Unit = {},
     overlay: @Composable () -> Unit = {},
+    /** What holds work up, as a strip over whatever is on screen; null when nothing does. */
+    tray: (@Composable () -> Unit)? = null,
+    /** True while a full-screen page hides the Chat, whose own cards are then out of sight. */
+    trayCovered: Boolean = false,
     content: @Composable (Place) -> Unit,
 ) {
     var current by rememberSaveable { mutableStateOf(startAt) }
@@ -208,21 +212,17 @@ fun HqShell(
                 )
             }
             overlay()
+            // The Chat and the Needs-you layer show these as cards already; everywhere else the tray brings them along.
+            if (tray != null && (trayCovered || (current != Place.Chat && current != Place.Inbox))) AttentionPost(AttentionKind.Approval, "needs", content = tray)
             // Above the overlays, so an Undo from a page that covers the bar still shows; lifted over the bar while it is there.
             val navInset = with(LocalDensity.current) { WindowInsets.navigationBars.getBottom(this).toDp() }
             val lift = if (WindowInsets.isImeVisible) 0.dp else SlimBarHeight + SlimBarLine + navInset
-            SnackbarSlot(attention, aboveBar = lift, belowBar = 0.dp, Modifier.align(Alignment.BottomCenter).imePadding())
+            val decision = attention.visible(AttentionSlot.Decision)
+            Column(Modifier.align(Alignment.BottomCenter).imePadding()) {
+                SnackbarSlot(attention, aboveBar = if (decision == null) lift else 0.dp, belowBar = 0.dp)
+                decision?.content?.let { Box(Modifier.padding(bottom = lift)) { it() } }
+            }
         }
-    }
-}
-
-@Composable
-fun NotBuilt(place: Place) {
-    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-        Text(
-            "${place.label} is not built in the native app yet.",
-            style = HqType.BodySm, color = Mts.InkMuted, textAlign = TextAlign.Center, modifier = Modifier.padding(horizontal = 32.dp),
-        )
     }
 }
 

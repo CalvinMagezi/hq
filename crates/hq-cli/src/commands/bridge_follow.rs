@@ -295,6 +295,9 @@ impl Control {
             if let Some(watch) = slots.watch.take() {
                 watch.abort();
             }
+            if let Some(pull) = slots.warm.take() {
+                pull.abort();
+            }
             (slots.follow.take(), slots.follow_ask.take())
         };
         if let Some(ask) = ask {

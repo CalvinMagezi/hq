@@ -5,6 +5,7 @@
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
+use hq_core::step_words::StepWords;
 use hq_core::types::SessionEvent;
 use serde_json::{Map, Value, json};
 
@@ -127,6 +128,8 @@ struct StepRecord {
     id: String,
     name: String,
     args: String,
+    /// The plain line, decided from the whole arguments (`args` is cut).
+    words: StepWords,
     result: Option<String>,
     started: Instant,
     duration_ms: Option<u64>,
@@ -414,6 +417,7 @@ impl TurnRecord {
                     id: tool_call_id.clone(),
                     name: tool_name.clone(),
                     args: args_preview(arguments, MAX_STEP_ARGS_CHARS),
+                    words: step_words(tool_name, arguments),
                     result: None,
                     started: Instant::now(),
                     duration_ms: None,
@@ -670,7 +674,8 @@ impl TurnRecord {
 
 impl StepRecord {
     fn to_json(&self) -> Value {
-        let mut v = json!({ "id": self.id, "name": self.name, "args": self.args });
+        let mut v =
+            json!({ "id": self.id, "name": self.name, "args": self.args, "step": self.words });
         if let Some(result) = &self.result {
             v["result"] = Value::String(result.clone());
         }
@@ -686,6 +691,15 @@ impl StepRecord {
 pub(super) fn args_preview(arguments: &Value, cap: usize) -> String {
     let text = scrub(arguments).to_string();
     cap_chars(&hq_core::redact::redact_secrets(&text), cap)
+}
+
+/// The plain line for one call, under the same rule as [`args_preview`]: no credential in it.
+pub(super) fn step_words(tool_name: &str, arguments: &Value) -> StepWords {
+    let mut words = hq_core::step_words::words(tool_name, &scrub(arguments));
+    for value in words.params.values_mut() {
+        *value = hq_core::redact::redact_secrets(value).to_string();
+    }
+    words
 }
 
 /// A tool result a person may see: known secret shapes redacted, cut to `cap` characters.

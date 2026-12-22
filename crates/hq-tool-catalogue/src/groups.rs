@@ -92,6 +92,10 @@ pub(crate) const CATALOGUE: &[ToolSpec] = &[
 fn vault(s: &ToolServices) -> Tools {
     let mut tools =
         hq_tools::vault_reorg::create_vault_tools_with_reorg(s.vault_path.clone(), s.db.clone());
+    tools.extend(hq_tools::vault_bulk::create_vault_bulk_tools(
+        &s.vault_path,
+        s.db.clone(),
+    ));
     // The owner's own web chat may read its own thread's messages through `context_packet`.
     if let (Surface::Chat, Some(thread), Some(vault)) = (s.surface, s.web_thread(), s.vault.clone())
     {
@@ -224,7 +228,13 @@ fn approvals_census(s: &ToolServices) -> Tools {
 
 /// What agents did, from the append-only ledger: over MCP, on the owner's full key.
 fn trace(s: &ToolServices) -> Tools {
-    vec![Box::new(hq_tools::trace::TraceTool::new(s.db()))]
+    vec![
+        Box::new(hq_tools::trace::TraceTool::new(s.db())),
+        Box::new(hq_tools::trace_export::TraceExportTool::new(
+            s.db(),
+            s.vault_path.clone(),
+        )),
+    ]
 }
 
 /// The owner's own Chrome: native chat only, never the MCP registry, where any local client

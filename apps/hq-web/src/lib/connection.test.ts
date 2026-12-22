@@ -206,3 +206,18 @@ describe('connectionState', () => {
     expect(view.state).not.toBe('unreachable')
   })
 })
+
+describe('a restart HQ announced', () => {
+  const restarting = { ...baseInputs, restartingUntil: NOW + 5_000 }
+
+  test('says so once the socket is gone, even past the unreachable wait', () => {
+    const view = connectionState({ ...restarting, socketOpen: false, hello: null, helloAnsweredAt: NOW - 60_000 }, NOW)
+    expect(view.state).toBe('starting')
+    expect(view.words).toBe('Restarting HQ')
+  })
+
+  test('leaves a chat that is still linked alone, and ends with the window', () => {
+    expect(connectionState(restarting, NOW).state).toBe('connected')
+    expect(connectionState({ ...restarting, socketOpen: false }, NOW + 5_000).state).toBe('reconnecting')
+  })
+})

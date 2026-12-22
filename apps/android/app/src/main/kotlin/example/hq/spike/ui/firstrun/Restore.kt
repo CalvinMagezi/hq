@@ -206,6 +206,8 @@ object RestoreLogic {
 /**
  * Restores a `.hqbak` into a fresh folder beside the live vault, then swaps it in. hq is held stopped for the swap,
  * so nothing has the old vault open. A failed restore leaves the live vault as it was.
+ *
+ * `beforeSwap` sees the restored folder while the live vault is still in place; a reason from it stops the restore.
  */
 object Restore {
     private const val WAIT_MINUTES = 30L
@@ -224,7 +226,7 @@ object Restore {
         if (running.get() == 0) wipe(File(context.applicationContext.cacheDir, WORK))
     }
 
-    suspend fun run(context: Context, archive: Uri, secret: BackupSecret): RestoreOutcome = withContext(Dispatchers.IO) {
+    suspend fun run(context: Context, archive: Uri, secret: BackupSecret, beforeSwap: (File) -> String? = { null }): RestoreOutcome = withContext(Dispatchers.IO) {
         val app = context.applicationContext
         val work = File(app.cacheDir, WORK)
         val home = File(app.filesDir, "hqhome")
@@ -271,6 +273,10 @@ object Restore {
                     is RestoreFailure.Sentence -> app.getString(f.id)
                     is RestoreFailure.Reason -> f.text
                 })
+            }
+            beforeSwap(into)?.let { reason ->
+                wipe(into)
+                return@withContext RestoreOutcome.Failed(reason)
             }
             if (!swap(home, into)) {
                 wipe(into)

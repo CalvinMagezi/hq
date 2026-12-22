@@ -121,11 +121,13 @@ class HqClient(private val token: () -> String, private val base: String = LOCAL
         )
     }
 
-    /** Oldest first within the page. Pass the oldest id you have as [before] for the page above it. */
-    suspend fun messages(threadId: String, before: String? = null, limit: Int = MESSAGE_PAGE): List<StoredMessage> {
+    /** Oldest first within the page. Pass the oldest id you have as [before] for the page above it. [rows] sees HQ's own objects, for [SavedChat]. */
+    suspend fun messages(threadId: String, before: String? = null, limit: Int = MESSAGE_PAGE, rows: ((JSONArray) -> Unit)? = null): List<StoredMessage> {
         val query = "limit=$limit" + (before?.let { "&before=$it" } ?: "")
         return send(authed("/api/threads/$threadId/messages?$query").build()) { body ->
-            JSONArray(body).objects().map(StoredMessage::from)
+            val array = JSONArray(body)
+            rows?.invoke(array)
+            array.objects().map(StoredMessage::from)
         }
     }
 
@@ -218,6 +220,8 @@ class HqClient(private val token: () -> String, private val base: String = LOCAL
         val ask: AskFacts? = null,
         /** What each place may offer for a waiting approval, and HQ's plain line of the whole request. Null from an older HQ and on every other item. */
         val reach: ReachFacts? = null,
+        /** HQ's word on what waits: its kind, whether the closed card may allow it, and the message it would send. */
+        val waiting: WaitingFacts? = null,
     )
 
     /** What HQ says an approval is about: [tool] and [args] verbatim, [loses] and [verb] (one of [LOSING_VERBS]) decided by HQ, never by the card's words. */

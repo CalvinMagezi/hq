@@ -21,8 +21,12 @@ import example.hq.spike.data.TopicRef
 import example.hq.spike.data.bringTopicBack
 import example.hq.spike.data.editImpact
 import example.hq.spike.data.StoredMessage
+import example.hq.spike.data.SavedChat
+import example.hq.spike.data.SavedCopy
+import org.json.JSONArray
 import example.hq.spike.ui.chat.blocks.Attachment
 import java.util.UUID
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -78,13 +82,17 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
     /** Waiting messages the owner removed, so their bubble goes instead of turning into a send. */
     private val removedQueued = mutableSetOf<String>()
     private var frozen = false
+    /** The main chat's id, once the list said which it is. Opened by default. Declared above [init], which reads the saved chat into it. */
+    private var mainThreadId: String? = null
+    private var openedLatest = false
+    private val savedChat = SavedChat(SavedCopy.of(app))
     var onLocalOfferAccepted: (LocalOfferKind) -> Unit = {}
     /** Set by the shell: where the Shelf opens. */
     var onOpenShelf: () -> Unit = {}
     var isGithubConnected: () -> Boolean = { false }
 
     val actions = ChatActions(
-        onDraft = ::setDraft, onDictate = dictation::start, onStopDictating = dictation::stop, onSend = ::send, onRetrySend = ::retrySend, onRemoveQueued = ::removeQueued, onQuickReply = ::quickReply, onQuickOther = ::replyTo, onNowPick = ::pickNow, onNowAnswer = ::answerNow,
+        onDraft = ::setDraft, onDictate = dictation::start, onStopDictating = dictation::stop, onDictateSend = ::stopAndSend, onPicking = dictation::expectAway, onSend = ::send, onRetrySend = ::retrySend, onRemoveQueued = ::removeQueued, onQuickReply = ::quickReply, onQuickOther = ::replyTo, onNowPick = ::pickNow, onNowAnswer = ::answerNow,
         brief = BriefActions(onToggle = ::toggleBrief, onGotIt = { actOnBrief("ack", BriefReceipt.Acked) }, onSnooze = { actOnBrief("snooze", BriefReceipt.Snoozed) }, onSkip = { actOnBrief("skip", BriefReceipt.Skipped) }, onStart = ::startFromBrief, onChoose = ::chooseOnBrief, onUndo = ::undoBrief, onRowAct = ::rowActOnBrief),
         onStop = ::stop, onSendNow = ::sendNow, onRetry = ::retry,
         onBackToMain = ::backToMain, onOpenChat = ::openThread,
@@ -127,6 +135,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
     )
 
     init {
+        showSavedChat()
         // Subjects already refused on this phone are not offered again.
         _state.update { it.copy(topics = it.topics.copy(offerGone = declines.all())) }
         viewModelScope.launch { exporter.state.collect { e -> _state.update { it.copy(export = e) } } }
@@ -248,7 +257,8 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
         val id = s.threadId ?: return
         val running = try { client.threads().running } catch (e: HqUnavailable) { return }
         if (s.live != null && id !in running) _state.update { it.copy(live = null) }
-        loadMessages(id)
+        // What a dropped socket missed is a stretch at the end; the whole page is read only when that does not join up.
+        loadMessages(id, recent = true)
     }
 
     private fun setDraft(text: String) {
@@ -800,7 +810,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
         val shown = OfferFlow.strip(page.sortedBy { it.createdAt }.map(::toUi), _state.value.answeredOffers)
         _state.update {
             if (it.threadId != id) it
-            else it.copy(messages = shown, hasOlder = page.size >= HqClient.MESSAGE_PAGE, hasNewer = false, focus = null, scrollToBottom = it.scrollToBottom + 1)
+            else it.copy(savedAtMs = null, messages = shown, hasOlder = page.size >= HqClient.MESSAGE_PAGE, hasNewer = false, focus = null, scrollToBottom = it.scrollToBottom + 1)
         }
         mergeQueued()
         return true
@@ -852,7 +862,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
     private fun openThread(id: String) {
         val row = _state.value.chats.firstOrNull { it.id == id }
         _state.update {
-            it.copy(threadId = id, earlier = mainThreadId != null && id != mainThreadId, title = row?.title ?: it.title, messages = emptyList(), live = null, failed = false,
+            it.copy(threadId = id, savedAtMs = null, earlier = mainThreadId != null && id != mainThreadId, title = row?.title ?: it.title, messages = emptyList(), live = null, failed = false,
                 draft = drafts.read(draftKey(id)), contexts = emptyList(), files = emptyList(), editing = null, replyingTo = null, offRecord = false, pressed = null, hasOlder = false, hasNewer = false, focus = null, offerResult = null, replyCompletedInSession = false, sessions = SessionsUi(), topics = TopicsUi(config = it.topics.config, offerGone = it.topics.offerGone))
         }
         sessions.cancelPoll()
@@ -889,7 +899,8 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
     /** After an update closed the app: the stretch of the chat the owner was reading comes back as soon as the chat knows its thread. */
     fun resumeAt(messageId: String) {
         viewModelScope.launch {
-            val id = kotlinx.coroutines.withTimeoutOrNull(RESUME_WAIT_MS) { _state.first { it.threadId != null }.threadId } ?: return@launch
+            // The saved copy names the chat before HQ has answered; the old place can only be read once it has.
+            val id = kotlinx.coroutines.withTimeoutOrNull(RESUME_WAIT_MS) { _state.first { it.threadId != null && it.savedAtMs == null }.threadId } ?: return@launch
             openAt(id, messageId)
         }
     }
@@ -902,7 +913,19 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
     private fun focusServed() = _state.update { if (it.focusServed == it.focusDraft) it else it.copy(focusServed = it.focusDraft) }
 
     /** The app went out of sight for good (not a turn of the screen): the microphone is only ever open in front of the owner. */
-    fun stopDictating() = dictation.stop()
+    /** The app went out of sight, and came back: see [ComposerDictation.left]. */
+    fun dictationLeft() = dictation.left()
+    fun dictationReturned(locked: Boolean) = dictation.returned(locked)
+
+    /** Send pressed while the microphone listens: the words are finished first, then the message goes as it would from Send. */
+    private fun stopAndSend() {
+        // A key that was already in the box and that the owner chose to send stays their choice; one that only shows up now is held.
+        val guardedBefore = SecretGuard.find(_state.value.draft) != null
+        dictation.finish {
+            val s = _state.value
+            if (s.canSend && (guardedBefore || SecretGuard.find(s.draft) == null)) send()
+        }
+    }
 
     /** True when the speech model is on the phone, so the microphone can dictate here and nothing goes off it. */
     fun canDictate(): Boolean = dictation.available()
@@ -926,7 +949,10 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
         // The main chat is read through the topic list when topics are on: its cards and markers stand where folded stretches were.
         if (id == mainThreadId) topics.probe()
         if (topics.feeds(id)) {
-            val shown = topics.loadLatest(id) ?: return
+            var view: String? = null
+            val shown = topics.loadLatest(id, raw = { view = it }) ?: return
+            _state.update { if (it.threadId != id) it else it.copy(savedAtMs = null) }
+            keepCopy(id, view?.let { SavedChat.messagesOfView(it) })
             shown.mapNotNull { it.clientId }.forEach { cid ->
                 pending -= cid
                 sentContexts.remove(cid); sentFiles.remove(cid); sentReplace.remove(cid)
@@ -935,15 +961,17 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
             return
         }
         var asked = if (recent) RECENT_PAGE else HqClient.MESSAGE_PAGE
-        var page = try { client.messages(id, limit = asked) } catch (e: HqUnavailable) {
+        var rows: JSONArray? = null
+        var page = try { client.messages(id, limit = asked, rows = { rows = it }) } catch (e: HqUnavailable) {
             // HQ may say the chat is gone; any failure keeps everything as it was.
             return
         }
         // More than a stretch of news: the short read does not reach what is already shown, so the whole page is read.
         if (recent && page.size >= asked && page.minByOrNull { it.createdAt }?.let { first -> _state.value.messages.none { m -> m.id == first.id } } == true) {
             asked = HqClient.MESSAGE_PAGE
-            page = try { client.messages(id) } catch (e: HqUnavailable) { return }
+            page = try { client.messages(id, rows = { rows = it }) } catch (e: HqUnavailable) { return }
         }
+        keepCopy(id, rows)
         val pageLimit = asked
         val shown = OfferFlow.strip(page.sortedBy { it.createdAt }.map(::toUi), _state.value.answeredOffers)
         if (page.any { it.spoken }) SpokenThreads.mark(getApplication(), id)
@@ -958,7 +986,8 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
             val unsaved = MessageSendState.unsavedLocals(it.messages, shown)
             val full = page.size >= pageLimit
             val merged = ChatReducer.mergeLatest(it.messages, shown, full)
-            it.copy(messages = merged + unsaved, hasOlder = if (merged.size > shown.size) it.hasOlder else full)
+            // A saved copy on screen never knew whether there is older history; the page just read does.
+            it.copy(savedAtMs = null, messages = merged + unsaved, hasOlder = if (merged.size > shown.size && it.savedAtMs == null) it.hasOlder else full)
         }
         mergeQueued()
     }
@@ -1068,18 +1097,40 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
         mainThreadId?.let(::openThread)
     }
 
-    private var openedLatest = false
-
     private suspend fun openLatest() {
-        refreshSuggestions()
-        refreshNow()
-        refreshBrief()
+        // Beside each other: the history needs only the list, and none of these three should hold it up.
+        viewModelScope.launch { refreshSuggestions() }
+        viewModelScope.launch { refreshNow() }
+        viewModelScope.launch { refreshBrief() }
         refreshChats()
+        if (openedLatest) return
         val s = _state.value
-        val untouched = s.threadId == null && s.messages.isEmpty() && s.draft.isBlank()
         // The main chat when HQ has one, else the newest chat as before.
-        val first = mainThreadId ?: s.chats.firstOrNull()?.id
-        if (!openedLatest && untouched) first?.let { openedLatest = true; openThread(it) }
+        val first = mainThreadId ?: s.chats.firstOrNull()?.id ?: return
+        if (s.savedAtMs != null) {
+            // The saved copy is on screen already: it is read again under the reader's eyes, without emptying the chat first.
+            openedLatest = true
+            if (first == s.threadId) loadMessages(first, recent = true) else openThread(first)
+        } else if (s.threadId == null && s.messages.isEmpty() && s.draft.isBlank()) {
+            openedLatest = true
+            openThread(first)
+        }
+    }
+
+    /** The end of the main chat as last read, so an update or a restart opens on it instead of on nothing while HQ starts. */
+    private fun showSavedChat() {
+        val saved = savedChat.read() ?: return
+        mainThreadId = saved.threadId
+        val shown = saved.messages.map(::toUi)
+        _state.update { it.copy(threadId = saved.threadId, savedAtMs = saved.atMs, messages = shown, draft = drafts.read(draftKey(saved.threadId))) }
+        mergeQueued()
+    }
+
+    /** Keeps the newest messages of the main chat for next time. A main chat marked Private is not kept at all. */
+    private fun keepCopy(threadId: String, rows: JSONArray?) {
+        if (rows == null || threadId != mainThreadId) return
+        val marked = _state.value.chats.any { it.id == threadId && it.isPrivate }
+        viewModelScope.launch(Dispatchers.IO) { if (marked) savedChat.forget() else savedChat.write(threadId, rows) }
     }
 
     /** What the empty chat offers: HQ's own pick of what works here. Keeps the last answer when hq is not reachable. */
@@ -1088,12 +1139,10 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
         _state.update { it.copy(suggestions = picked, pillsCleared = false) }
     }
 
-    /** The main chat's id, once the list said which it is. Opened by default. */
-    private var mainThreadId: String? = null
-
     private suspend fun refreshChats() {
         val list = try { client.threads() } catch (e: HqUnavailable) { return }
         mainThreadId = list.mainThreadId
+        if (list.threads.any { it.id == list.mainThreadId && it.isPrivate }) savedChat.forget()
         // The Home-hold sheet needs the main chat's id even when HQ is not answering, so it is kept.
         list.mainThreadId?.let { example.hq.spike.voice.MainChat.remember(getApplication(), it) }
         val spokenIds = SpokenThreads.all(getApplication())
