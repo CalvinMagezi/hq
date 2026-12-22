@@ -116,7 +116,7 @@ pub(super) fn check_lease_lock(
         held.actor,
         held.started_at,
         held.last_heartbeat_at,
-        ttl / 60
+        t::lease_ttl_for(&held.actor, ttl) / 60
     )
 }
 
@@ -583,13 +583,14 @@ pub(super) fn claim_response(
          needs checking, blocked when you cannot go on, to_do to hand it back. Use complete only for \
          work that has been verified.",
     );
+    let ttl = t::lease_ttl_for(&claimed.session.actor, ttl_secs(settings));
     let mut out = json!({
         "lease": claimed.token,
         "lease_id": claimed.session.id,
         "moved_to_in_progress": claimed.moved,
         "resuming": resuming,
-        "ttl_secs": settings.lease_ttl(),
-        "heartbeat_every_secs": settings.lease_ttl() / HEARTBEATS_PER_TTL,
+        "ttl_secs": ttl,
+        "heartbeat_every_secs": ttl / HEARTBEATS_PER_TTL.cast_signed(),
         "task": task_json_with_warnings(&claimed.task),
         "next": next,
     });
@@ -806,8 +807,8 @@ impl HqTool for TaskHeartbeatTool {
                 })
             })
             .await?;
-        let mut out =
-            json!({ "ok": true, "lease": lease_json(&lease), "ttl_secs": settings.lease_ttl() });
+        let ttl = t::lease_ttl_for(&lease.actor, ttl);
+        let mut out = json!({ "ok": true, "lease": lease_json(&lease), "ttl_secs": ttl });
         if saved.is_some() {
             out["checkpoint_saved"] = json!(true);
         }

@@ -72,6 +72,27 @@ pub fn predict(query: &[f32], examples: &[Example]) -> Option<Prediction> {
     })
 }
 
+/// A rule head for a summary of a log: its last `n` lines that say something.
+pub fn closing_lines(text: &str, n: usize) -> String {
+    let mut lines: Vec<&str> = text
+        .lines()
+        .rev()
+        .map(str::trim)
+        .filter(|l| l.chars().any(char::is_alphanumeric))
+        .take(n)
+        .collect();
+    lines.reverse();
+    lines.join("\n")
+}
+
+/// A rule head for a summary of a page: its first `n` words.
+pub fn opening_words(text: &str, n: usize) -> String {
+    text.split_whitespace()
+        .take(n)
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
 /// Word overlap of two texts, as the F1 of their word sets (lowercase letters and digits).
 pub fn word_overlap(a: &str, b: &str) -> f64 {
     let words = |t: &str| -> std::collections::BTreeSet<String> {
@@ -141,6 +162,18 @@ mod tests {
         assert!(q.confidence < 0.9, "{q:?}");
         p.clear();
         assert_eq!(predict(&[1.0, 1.0], &p), None);
+    }
+
+    #[test]
+    fn the_rule_heads_take_the_end_of_a_log_and_the_start_of_a_page() {
+        assert_eq!(
+            closing_lines("built\ntests pass\n\n ---- \nPR opened\n> \n", 2),
+            "tests pass\nPR opened"
+        );
+        assert_eq!(
+            opening_words("  Matooke prices\n rose this week ", 3),
+            "Matooke prices rose"
+        );
     }
 
     #[test]

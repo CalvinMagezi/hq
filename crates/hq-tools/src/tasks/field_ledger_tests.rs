@@ -126,3 +126,131 @@ async fn a_long_description_is_kept_clipped_not_whole() {
         after.chars().count()
     );
 }
+
+async fn make_task(w: &World, title: &str) -> String {
+    let made = w
+        .call("task_create", json!({"title": title, "created_by": "hq"}))
+        .await
+        .unwrap();
+    made["id"].as_str().unwrap().to_string()
+}
+
+#[tokio::test]
+async fn shelving_an_open_task_shows_the_shelf_and_the_park_and_unshelving_takes_them_back() {
+    let w = World::new();
+    let id = make_task(&w, "Set aside").await;
+
+    w.call(
+        "task_shelve",
+        json!({"ids": [id], ACTOR_ARG: "pr_codex", TRACE_ARG: TRACE}),
+    )
+    .await
+    .unwrap();
+    let history = w.call("task_history", json!({"id": id})).await.unwrap();
+    let changes = history["changes"].as_array().unwrap();
+    let shelved = changes.iter().find(|c| c["field"] == "shelved").unwrap();
+    assert_eq!(
+        (&shelved["before"], &shelved["after"]),
+        (&json!(false), &json!(true))
+    );
+    assert_eq!(shelved["by"], "pr_codex");
+    let hold = changes.iter().find(|c| c["field"] == "hold").unwrap();
+    assert_eq!(hold["after"], "parked", "an open task is parked too");
+
+    // The owner's own surface has no proved actor: the row says owner, and a repeat adds nothing.
+    w.call("task_unshelve", json!({"ids": [id]})).await.unwrap();
+    w.call("task_unshelve", json!({"ids": [id]})).await.unwrap();
+    let history = w.call("task_history", json!({"id": id})).await.unwrap();
+    let back: Vec<_> = history["changes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|c| c["by"] == "owner")
+        .collect();
+    assert_eq!(back.len(), 2, "shelved and hold, once: {history}");
+    assert!(
+        back.iter()
+            .any(|c| c["field"] == "hold" && c["after"].is_null())
+    );
+}
+
+#[tokio::test]
+async fn a_bulk_plan_marks_every_task_it_moved_under_the_plans_id() {
+    let w = World::new();
+    let (a, b) = (make_task(&w, "One").await, make_task(&w, "Two").await);
+    let who = json!({ACTOR_ARG: "pr_codex", TRACE_ARG: TRACE});
+    let mut preview =
+        json!({"step": "preview", "action": "park", "ids": [a, b], "reason": "quiet"});
+    preview
+        .as_object_mut()
+        .unwrap()
+        .extend(who.as_object().unwrap().clone());
+    let p = w.call("task_bulk", preview).await.unwrap();
+    let mut apply = json!({"step": "apply", "action": "park",
+        "plan_id": p["plan_id"], "plan_hash": p["plan_hash"]});
+    apply
+        .as_object_mut()
+        .unwrap()
+        .extend(who.as_object().unwrap().clone());
+    w.call("task_bulk", apply).await.unwrap();
+
+    let rows =
+        w.db.with_conn(|c| {
+            let q = hq_db::ledger::Query {
+                batch_id: p["plan_id"].as_str().map(str::to_string),
+                kind: Some(hq_db::ledger::Kind::FieldChanged),
+                ..Default::default()
+            };
+            Ok(hq_db::ledger::query(c, &q, chrono::Utc::now())?.rows)
+        })
+        .unwrap();
+    let holds = rows
+        .iter()
+        .filter(|r| r.detail.as_ref().is_some_and(|d| d["field"] == "hold"))
+        .count();
+    assert_eq!(holds, 2, "one hold row for each task: {rows:?}");
+    assert!(rows.iter().all(|r| r.actor == "pr_codex"));
+
+    // Undoing it is in the same batch, the other way round.
+    let mut undo = json!({"step": "undo", "plan_id": p["plan_id"]});
+    undo.as_object_mut()
+        .unwrap()
+        .extend(who.as_object().unwrap().clone());
+    w.call("task_bulk", undo).await.unwrap();
+    let history = w.call("task_history", json!({"id": a})).await.unwrap();
+    let holds: Vec<_> = history["changes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|c| c["field"] == "hold")
+        .collect();
+    assert_eq!(holds.len(), 2, "parked, then lifted: {history}");
+}
+
+#[tokio::test]
+async fn update_many_gives_each_task_row_the_calls_batch_id() {
+    let w = World::new();
+    let (a, b) = (make_task(&w, "One").await, make_task(&w, "Two").await);
+    w.call(
+        "task_update_many",
+        json!({
+            "updates": [{"id": a, "title": "One!"}, {"id": b, "title": "Two!"}],
+            "batch_id": "b_test",
+            ACTOR_ARG: "pr_codex",
+            TRACE_ARG: TRACE,
+        }),
+    )
+    .await
+    .unwrap();
+    let rows =
+        w.db.with_conn(|c| {
+            let q = hq_db::ledger::Query {
+                batch_id: Some("b_test".into()),
+                kind: Some(hq_db::ledger::Kind::FieldChanged),
+                ..Default::default()
+            };
+            Ok(hq_db::ledger::query(c, &q, chrono::Utc::now())?.rows)
+        })
+        .unwrap();
+    assert_eq!(rows.len(), 2, "{rows:?}");
+}

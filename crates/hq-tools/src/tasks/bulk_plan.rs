@@ -234,13 +234,18 @@ impl HqTool for TaskBulkTool {
                 }
                 let lifter = (!is_outside_agent(&args)).then_some("owner");
                 let done = self.db.with_conn(|c| {
-                    t::apply_bulk(
+                    let ids: Vec<String> = plan.items.iter().map(|i| i.id.clone()).collect();
+                    let before = super::field_ledger::marks_before(c, &ids);
+                    let done = t::apply_bulk(
                         c,
                         plan_id.trim(),
                         &arg_str(&args, "plan_hash"),
                         &actor,
                         lifter,
-                    )
+                    )?;
+                    // The plan's id is the batch: every task it moved is one filter away.
+                    super::field_ledger::record_marks(c, &args, TOOL, Some(&done.plan_id), &before);
+                    Ok(done)
                 })?;
                 let shown = SHOWN.min(done.changed.len());
                 Ok(json!({
@@ -260,9 +265,21 @@ impl HqTool for TaskBulkTool {
             "undo" => {
                 let plan_id = arg_str(&args, "plan_id");
                 let owner = !is_outside_agent(&args);
-                let undone = self
-                    .db
-                    .with_conn(|c| t::undo_bulk(c, plan_id.trim(), &actor, owner))?;
+                let undone = self.db.with_conn(|c| {
+                    let ids: Vec<String> = t::get_bulk_plan(c, plan_id.trim())?
+                        .map(|p| p.items.iter().map(|i| i.id.clone()).collect())
+                        .unwrap_or_default();
+                    let before = super::field_ledger::marks_before(c, &ids);
+                    let undone = t::undo_bulk(c, plan_id.trim(), &actor, owner)?;
+                    super::field_ledger::record_marks(
+                        c,
+                        &args,
+                        TOOL,
+                        Some(&undone.plan_id),
+                        &before,
+                    );
+                    Ok(undone)
+                })?;
                 Ok(json!({
                     "plan_id": undone.plan_id,
                     "action": undone.action,

@@ -41,8 +41,8 @@ pub(super) fn changed_list(current: &[String], id: &str, allow: bool) -> Result<
     Ok(out)
 }
 
-/// Writes `bridge.facts_peers` to the config at `path`, changing nothing else.
-pub(super) fn write_facts_peers(path: &Path, ids: &[String]) -> Result<()> {
+/// Writes `bridge.<key>` (a list of device ids) to the config at `path`, changing nothing else.
+fn write_peer_list(path: &Path, key: &'static str, ids: &[String]) -> Result<()> {
     let rendered = format!(
         "[{}]",
         ids.iter()
@@ -56,8 +56,13 @@ pub(super) fn write_facts_peers(path: &Path, ids: &[String]) -> Result<()> {
             .collect(),
     );
     let content = std::fs::read_to_string(path).unwrap_or_default();
-    let text = edit_config_text(&content, &[(&["bridge", "facts_peers"], rendered, value)])?;
+    let text = edit_config_text(&content, &[(&["bridge", key], rendered, value)])?;
     commit(path, &text).map(drop)
+}
+
+/// Writes `bridge.facts_peers` to the config at `path`, changing nothing else.
+pub(super) fn write_facts_peers(path: &Path, ids: &[String]) -> Result<()> {
+    write_peer_list(path, "facts_peers", ids)
 }
 
 /// Lets `peer` ask this device how it is (`allow`), or stops it, in the config at `path`.
@@ -66,6 +71,15 @@ pub(super) fn facts_allow_in(path: &Path, peer: &str, allow: bool) -> Result<()>
     let next = changed_list(&config.bridge.facts_peers, peer, allow)
         .map_err(|e| anyhow!("{e}").context("at most a few devices may ask how this one is"))?;
     write_facts_peers(path, &next)
+}
+
+/// Lets `peer` ask which apps this device has (`allow`), or stops it, in the config at `path`. A
+/// list of its own, apart from `facts_peers`.
+pub(super) fn apps_allow_in(path: &Path, peer: &str, allow: bool) -> Result<()> {
+    let config = HqConfig::load_from_path(path).unwrap_or_default();
+    let next = changed_list(&config.bridge.apps_peers, peer, allow)
+        .map_err(|e| anyhow!("{e}").context("at most a few devices may ask for its apps"))?;
+    write_peer_list(path, "apps_peers", &next)
 }
 
 /// The address the paired-devices web door gets when letting a phone show this HQ finds none set.
@@ -181,6 +195,31 @@ impl Control {
                 .await
             }
             Err(e) => self.fail("facts_allow", format!("{e:#}")).await,
+        }
+    }
+
+    /// Lets a paired device ask which apps this phone has (recent or installed, by name), or stops
+    /// it. Its own switch, apart from "how this phone is". Takes effect when the bridge restarts.
+    pub(super) async fn apps_allow(&self, id: String, allow: bool) {
+        let result = (|| -> Result<String> {
+            let peer: EndpointId = id
+                .trim()
+                .parse()
+                .map_err(|_| anyhow!("that is not a device id"))?;
+            if !peers::is_paired(self.bridge.db(), &peer.to_string())? {
+                bail!("that device is not paired with this phone");
+            }
+            apps_allow_in(&self.provision.config, &peer.to_string(), allow)?;
+            Ok(peer.to_string())
+        })();
+        match result {
+            Ok(id) => {
+                self.emit(json!({
+                    "event": "apps_allowed", "id": id, "allow": allow, "restart": true,
+                }))
+                .await
+            }
+            Err(e) => self.fail("apps_allow", format!("{e:#}")).await,
         }
     }
 
@@ -350,6 +389,28 @@ mod tests {
                 .facts_peers
                 .is_empty()
         );
+    }
+
+    #[test]
+    fn letting_a_device_ask_for_apps_is_a_separate_list_from_how_this_one_is() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.yaml");
+        std::fs::write(&path, "model: x\n").unwrap();
+        let (a, b) = (id(1), id(2));
+        facts_allow_in(&path, &a, true).unwrap();
+        apps_allow_in(&path, &b, true).unwrap();
+        apps_allow_in(&path, &b, true).unwrap();
+        let config = HqConfig::load_from_path(&path).unwrap();
+        assert_eq!(
+            config.bridge.facts_peers,
+            vec![a.clone()],
+            "seeing how it is is not seeing its apps"
+        );
+        assert_eq!(config.bridge.apps_peers, vec![b.clone()], "listed once");
+        apps_allow_in(&path, &b, false).unwrap();
+        let config = HqConfig::load_from_path(&path).unwrap();
+        assert!(config.bridge.apps_peers.is_empty());
+        assert_eq!(config.bridge.facts_peers, vec![a]);
     }
 
     #[test]

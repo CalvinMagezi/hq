@@ -23,7 +23,15 @@ fn check_company(company_id: &str, config: &HqConfig) -> Result<()> {
 pub async fn send_via_company(company_id: &str, to: &str, subject: &str, body: &str) -> Result<()> {
     let config = HqConfig::load_cached().context("failed to load HqConfig")?;
     check_company(company_id, &config)?;
-    let output = Command::new(hq_core::paths::resolve_gws_binary())
+    let mut command = Command::new(hq_core::paths::resolve_gws_binary());
+    // The reply leaves from the account the mail came in on.
+    if let Some(dir) = config
+        .company_by_id(company_id)
+        .and_then(|c| c.gws_config_dir())
+    {
+        command.env("GOOGLE_WORKSPACE_CLI_CONFIG_DIR", dir);
+    }
+    let output = command
         .args([
             "gmail",
             "+send",
@@ -84,6 +92,7 @@ mod tests {
             vec![ConnectorBinding {
                 name: "mail".into(),
                 kind: "imap_smtp".into(),
+                config_dir: None,
             }],
         )]);
         let err = check_company("northwind", &config).unwrap_err();
@@ -97,6 +106,7 @@ mod tests {
             vec![ConnectorBinding {
                 name: "gmail".into(),
                 kind: "gws".into(),
+                config_dir: None,
             }],
         )]);
         check_company("northwind", &config).unwrap();

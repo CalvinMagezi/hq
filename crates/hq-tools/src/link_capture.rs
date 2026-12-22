@@ -26,6 +26,8 @@ const MIN_TITLE_LETTERS: usize = 3;
 const MAX_NAME_TRIES: usize = 100;
 const MAX_TAGS: usize = 3;
 const MAX_TAG_CHARS: usize = 32;
+/// Words the shadow rule takes from a page: about the length of the summary it is scored against.
+const RULE_SUMMARY_WORDS: usize = 50;
 const MAX_PER_RUN: usize = 3;
 const MAX_PER_DAY: usize = 50;
 const MAX_ATTEMPTS: i64 = 3;
@@ -294,7 +296,7 @@ fn after_write(db: &Arc<Database>, vault: &VaultClient, path: &str) {
         tracing::warn!(error = %e, "link capture: could not refresh the search index");
     }
     crate::provenance::Recorder::new(db.clone(), vault.vault_path().to_path_buf())
-        .record(path, &crate::provenance::Writer::system(WRITER));
+        .record(path, &crate::provenance::Writer::imported(WRITER));
 }
 
 /// Whether any capture is ready, so a run with nothing to do never builds a model client.
@@ -335,6 +337,14 @@ where
     let Some(enriched) = parse_reply(&reply) else {
         return try_later(db, capture, "the reply was not the JSON asked for");
     };
+    // Shadow only: the page's first words, scored against the model's summary.
+    hq_memory::tiny::text(
+        db,
+        &hq_memory::tiny::site::LINK_SUMMARY,
+        &page,
+        &hq_memory::tiny::head::opening_words(&page, RULE_SUMMARY_WORDS),
+        &enriched.summary,
+    );
     let outcome = {
         // Hold the per-note lock only across the synchronous read-compare-write; drop it before
         // `name_after_page` (which may move the note and lock referrers) and before any `.await`.

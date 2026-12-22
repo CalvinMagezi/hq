@@ -374,8 +374,16 @@ asks over a request file and the app answers in a reply file, which the hub read
 an app list is in no table and no cache. The app drops banks, wallets, money apps, password
 managers and HQ itself (`ScreenContextRules.denied`) before it writes, and the hub cleans every name
 again. The owner's own chat reads it with no card; any other caller needs a card for each ask, and
-a grant for `device_state` does not stand in for it (`access::authorize_apps`). Another phone's apps
-(over the bridge) are the second half and not built: the answer says `not_built_yet`.
+a grant for `device_state` does not stand in for it (`access::authorize_apps`).
+
+**S6 second half as built (2026-12-22).** Another phone's apps are asked over the bridge, on a
+request only: the `device_apps` tool leaves a request file, the bridge process asks the paired phone
+for service `device-apps` (one line, `recent` or `installed`) and leaves a reply file, which the tool
+reads once and deletes. The phone being asked must list the asker in `bridge.apps_peers`, a list apart
+from `facts_peers`: seeing how a phone is does not let a device see its apps ("Let it see which apps
+are on this phone" on the paired-device row). That phone's own app answers, after its deny list, and
+the asker cleans every name again. Nothing is stored on either side. An unlisted asker is told the
+phone has not agreed, with where to switch it on.
 
 Order (changed 2026-12-21 after the owner's answers): S0, S1, S2 deliver "what is the A32's
 battery?". S3 follows at once because the owner wants to ask about the Note 10+ and wants one

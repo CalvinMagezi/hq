@@ -73,7 +73,9 @@ pub use bridge::{
 pub use budgets::{Budget, BudgetAction, BudgetPeriod, BudgetScope, BudgetsConfig};
 pub use charters::{AllowanceConfig, ChartersConfig, PaceTo};
 pub use collaboration::*;
-pub use company::{CompanyConfig, CompanyIdentity, ConnectorBinding, ListenerDef, company_by_id};
+pub use company::{
+    CompanyConfig, CompanyIdentity, ConnectorBinding, ListenerDef, company_by_id, expand_home,
+};
 pub use context_fold::ContextFoldConfig;
 pub use copilot_usage::{CopilotUsageConfig, copilot_active, openrouter_key, openrouter_primary};
 pub use decisions::{

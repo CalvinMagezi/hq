@@ -92,8 +92,13 @@ trace(actor="pr_codex-laptop", kind="write", since="2h")
 `task_update` also adds one `field_changed` row per field it moved (title, description, status,
 priority, dates, estimate, blocked reason, waiting on, parent, tags, assignees) with the old and new
 value, each cut to 300 characters. `task_history` shows the latest 20 under `changes`;
-`trace(task="WRK-12", kind="field_changed")` shows all of them. Only `task_update` writes these so
-far: changes made at the board, by shelving, or by the bulk tools are not in it yet.
+`trace(task="WRK-12", kind="field_changed")` shows all of them. `task_update_many` goes through the
+same path. `task_shelve`, `task_unshelve`, `task_shelve_completed` and `task_bulk` (apply and undo)
+add rows for the three marks a task can carry: `shelved`, `hold` and `archived`. A bulk plan's id is
+the `batch_id` of every row it makes, and a `task_update_many` or `task_create_many` call over the
+HTTP door gets one minted, so `trace(batch_id=...)` lists everything one bulk action did. Status moves
+by claim, release and verify were already in `task_events`; changes made in the web app or the
+phone's own screens are the owner's and are not in the ledger.
 
 Notes keep their last versions. Every write of a note, by an agent or the owner, adds a row to
 `note_versions` with the text, who wrote it (the same attribution as `note_provenance`) and the
