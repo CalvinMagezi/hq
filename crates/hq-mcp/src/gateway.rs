@@ -743,6 +743,7 @@ async fn handle_call_as(
         }
     }
     let ledger_args = ledger::digest(&call_args);
+    let call_started = std::time::Instant::now();
     let mut door = egress::Door::new(&caller);
     let call_result = match door.refuse(tool.is_read_only(), &call_args) {
         Some(why) => Err(anyhow::anyhow!(why)),
@@ -752,6 +753,7 @@ async fn handle_call_as(
         door.screen(tool.is_read_only(), &mut result);
         result
     });
+    let call_duration_ms = call_started.elapsed().as_millis() as i64;
 
     if args.tool == PRESENCE_TOOL {
         return Ok(match call_result {
@@ -762,17 +764,33 @@ async fn handle_call_as(
 
     // Telemetry is best-effort and must not fail the call.
     let error_msg = call_result.as_ref().err().map(|e| e.to_string());
+    let (success, error_class, result_bytes) = match &call_result {
+        Ok(result) => (true, None, result.to_string().len() as i64),
+        Err(_) => (
+            false,
+            error_msg.as_deref().map(hq_db::tool_usage::classify_error),
+            0,
+        ),
+    };
+    let at = hq_db::tool_usage::now_epoch();
     let _ = db.with_conn(|conn| {
-        if let Err(e) = hq_db::tool_usage::record_tool_call(
+        if let Err(e) = hq_db::tool_usage::record_call(
             conn,
-            &args.tool,
-            caller.actor.unwrap_or(UNKNOWN_ACTOR),
-            caller
-                .origin
-                .and_then(|o| o.agent_session.as_deref())
-                .unwrap_or(&session_id),
-            error_msg.is_none(),
-            error_msg.as_deref(),
+            &hq_db::tool_usage::ToolCallRecord {
+                tool_name: &args.tool,
+                agent_name: caller.actor.unwrap_or(UNKNOWN_ACTOR),
+                session_id: caller
+                    .origin
+                    .and_then(|o| o.agent_session.as_deref())
+                    .unwrap_or(&session_id),
+                origin: hq_db::tool_usage::ORIGIN_MCP,
+                success,
+                error_class,
+                duration_ms: call_duration_ms,
+                result_bytes,
+                error_msg: error_msg.as_deref(),
+                at,
+            },
         ) {
             debug!(tool = args.tool, error = %e, "gateway: failed to record tool_usage row");
         }

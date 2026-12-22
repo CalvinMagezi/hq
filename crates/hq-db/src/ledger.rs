@@ -274,7 +274,7 @@ pub fn parse_time(text: &str, now: DateTime<Utc>) -> Result<String> {
     }
 }
 
-fn row_of(r: &rusqlite::Row<'_>) -> rusqlite::Result<Row> {
+pub(crate) fn row_of(r: &rusqlite::Row<'_>) -> rusqlite::Result<Row> {
     let detail: Option<String> = r.get(14)?;
     Ok(Row {
         id: r.get(0)?,
@@ -389,6 +389,48 @@ pub fn query(conn: &Connection, q: &Query, now: DateTime<Utc>) -> Result<Answer>
         by_actor,
         rows,
     })
+}
+
+/// The most rows one export reads.
+pub const MAX_EXPORT_ROWS: usize = 50_000;
+
+/// Every row a filter matches, oldest first, up to `max` (at most [`MAX_EXPORT_ROWS`]). The same
+/// filter as [`query`]; `limit` is ignored. For writing a file, not for an answer.
+pub fn export_rows(
+    conn: &Connection,
+    q: &Query,
+    now: DateTime<Utc>,
+    max: usize,
+) -> Result<Vec<Row>> {
+    let since = parse_time(q.since.as_deref().unwrap_or(DEFAULT_SINCE), now)?;
+    let until = q.until.as_deref().map(|u| parse_time(u, now)).transpose()?;
+    let max = max.clamp(1, MAX_EXPORT_ROWS) as i64;
+    let rows = conn
+        .prepare(concat!(
+            "SELECT id, at, kind, actor, agent_session, client, trace_id, span_id, parent_span_id,
+                    batch_id, tool, subject_kind, subject_id, ok, detail
+               FROM hq_ledger WHERE ",
+            filter!(),
+            " ORDER BY id ASC LIMIT ?11"
+        ))?
+        .query_map(
+            params![
+                since,
+                until,
+                q.actor,
+                q.client,
+                q.agent_session,
+                q.trace_id,
+                q.batch_id,
+                q.tool,
+                q.kind.map(Kind::as_str),
+                q.subject,
+                max
+            ],
+            row_of,
+        )?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    Ok(rows)
 }
 
 /// Parse a kind a caller typed.

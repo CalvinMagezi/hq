@@ -62,6 +62,8 @@ pub struct SessionConfig {
     pub is_live_user_turn: bool,
     /// HQ started this chat turn itself; only the spend ledger reads it.
     pub hq_started: bool,
+    /// Which surface started this session, stored on each tool_usage row.
+    pub tool_origin: &'static str,
     /// Emit `StepCredits` after each step served by Copilot (web chat only, since it costs one HTTP call per step).
     pub copilot_step_credits: bool,
     /// Append a short `[meter]` line after each tool step when the loop will call the model again.
@@ -99,6 +101,7 @@ impl Default for SessionConfig {
             background_review: true,
             is_live_user_turn: false,
             hq_started: false,
+            tool_origin: hq_db::tool_usage::ORIGIN_NATIVE_CHAT,
             copilot_step_credits: false,
             context_meter: true,
         }

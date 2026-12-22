@@ -839,6 +839,15 @@ pub(crate) enum Commands {
         #[arg(long)]
         json: bool,
     },
+    /// Audit local tool and model usage: counts only, never arguments, messages or paths
+    Audit {
+        /// How many days back to read (default 30)
+        #[arg(long)]
+        days: Option<i64>,
+        /// Print JSON
+        #[arg(long)]
+        json: bool,
+    },
 
     /// Inspect local owner-approval records (`hq approvals census`, `hq approvals stats`)
     #[command(subcommand)]

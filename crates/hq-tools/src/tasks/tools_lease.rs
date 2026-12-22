@@ -124,6 +124,53 @@ pub(super) fn check_lease_lock(
 /// client on a machine the owner may not control is visibly that wherever its work shows; any
 /// other caller may not take a name of that shape.
 pub(super) fn lease_actor(args: &Value, actor: &str) -> Result<String> {
+    named_lease_actor(args, actor, true)
+}
+
+/// The native chat session the runtime says is calling.
+pub(super) fn native_session(args: &Value) -> Option<String> {
+    args.get(crate::provenance::NATIVE_SESSION_ARG)
+        .and_then(Value::as_str)
+        .map(t::clean_label)
+        .filter(|s| !s.is_empty())
+}
+
+/// The actor a claim uses when the caller did not name one: a per-session identity the runtime
+/// attested.
+fn default_claim_actor(args: &Value) -> Option<String> {
+    if let Some(session) = crate::harness_session::caller_session(args)
+        .map(t::clean_label)
+        .filter(|s| !s.is_empty())
+    {
+        return Some(hq_db::actors::helper(&session));
+    }
+    native_session(args).map(|session| format!("session:{session}"))
+}
+
+/// The session ref a claim records. The runtime's session id wins over the caller's, so
+/// `task_verify` sees the same worker whatever name or ref it gives there.
+pub(super) fn claim_session_ref(args: &Value) -> String {
+    native_session(args).unwrap_or_else(|| arg_str(args, "session_ref"))
+}
+
+/// The actor and session ref for a claim.
+pub(super) fn claim_identity(args: &Value) -> Result<(String, String)> {
+    let explicit = arg_str(args, "actor");
+    let session_ref = claim_session_ref(args);
+    if !explicit.trim().is_empty() {
+        return Ok((lease_actor(args, &explicit)?, session_ref));
+    }
+    let actor = match default_claim_actor(args) {
+        Some(default) => attested_lease_actor(args, &default)?,
+        None => lease_actor(args, &proved_actor(args).unwrap_or_default())?,
+    };
+    if actor.trim().is_empty() {
+        bail!("actor is required: name yourself, for example your agent name");
+    }
+    Ok((actor, session_ref))
+}
+
+fn named_lease_actor(args: &Value, actor: &str, proved_fallback: bool) -> Result<String> {
     if let Some(label) = crate::harness_session::connector_label(args) {
         return Ok(crate::harness_session::connector_actor(label));
     }
@@ -142,7 +189,15 @@ pub(super) fn lease_actor(args: &Value, actor: &str) -> Result<String> {
     if crate::harness_session::is_tasks_scope_actor(&t::clean_label(actor)) {
         bail!("{scope} names are for the tasks-scoped key; claim under your own name");
     }
-    Ok(proved_actor(args).unwrap_or_else(|| actor.to_string()))
+    if proved_fallback {
+        Ok(proved_actor(args).unwrap_or_else(|| actor.to_string()))
+    } else {
+        Ok(actor.to_string())
+    }
+}
+
+fn attested_lease_actor(args: &Value, actor: &str) -> Result<String> {
+    named_lease_actor(args, actor, false)
 }
 
 /// The name without the tasks-scope prefix, which is the name a task is assigned to.
@@ -481,7 +536,7 @@ impl HqTool for TaskClaimTool {
             "type": "object",
             "properties": {
                 "task_id": { "type": "string", "description": "Internal id or display id (id and task_id both work)" },
-                "actor": { "type": "string", "description": "Your name, for example your agent name. Shown on the task." },
+                "actor": { "type": "string", "description": "Your name, for example your agent name. Shown on the task. Optional when HQ identifies your session; otherwise required." },
                 "harness": { "type": "string", "description": "The tool you run in, for example claude-code, codex or cursor" },
                 "session_ref": { "type": "string", "description": "Your own session id, if you have one. Claiming again with the same actor and session_ref replaces your lease." },
                 "host": { "type": "string", "description": "Machine name" },
@@ -489,7 +544,7 @@ impl HqTool for TaskClaimTool {
                 "branch": { "type": "string", "description": "Git branch you work on" },
                 "takeover": { "type": "boolean", "description": "End another session's lease on this task", "default": false }
             },
-            "required": ["task_id", "actor"]
+            "required": ["task_id"]
         })
     }
     fn category(&self) -> &str {
@@ -500,8 +555,8 @@ impl HqTool for TaskClaimTool {
     }
     async fn execute(&self, args: Value) -> Result<Value> {
         let task_id = task_ref(&args)?;
-        let actor = lease_actor(&args, &arg_str(&args, "actor"))?;
-        let (harness, session_ref) = (arg_str(&args, "harness"), arg_str(&args, "session_ref"));
+        let (actor, session_ref) = claim_identity(&args)?;
+        let harness = arg_str(&args, "harness");
         let (host, cwd, branch) = (
             arg_str(&args, "host"),
             arg_str(&args, "cwd"),
@@ -689,7 +744,7 @@ impl HqTool for TaskNextTool {
             .and_then(Value::as_bool)
             .unwrap_or(false);
         let (initiative_id, tag) = (opt_str(&args, "initiative_id"), opt_str(&args, "tag"));
-        let (harness, session_ref) = (arg_str(&args, "harness"), arg_str(&args, "session_ref"));
+        let (harness, session_ref) = (arg_str(&args, "harness"), claim_session_ref(&args));
         let (host, cwd, branch) = (
             arg_str(&args, "host"),
             arg_str(&args, "cwd"),

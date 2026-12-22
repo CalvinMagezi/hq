@@ -229,7 +229,13 @@ fn approvals_census(s: &ToolServices) -> Tools {
 
 /// What agents did, from the append-only ledger: over MCP, on the owner's full key.
 fn trace(s: &ToolServices) -> Tools {
-    vec![Box::new(hq_tools::trace::TraceTool::new(s.db()))]
+    vec![
+        Box::new(hq_tools::trace::TraceTool::new(s.db())),
+        Box::new(hq_tools::trace_export::TraceExportTool::new(
+            s.db(),
+            s.vault_path.clone(),
+        )),
+    ]
 }
 
 /// What left this machine, to whom, and what the folder rules held back.
