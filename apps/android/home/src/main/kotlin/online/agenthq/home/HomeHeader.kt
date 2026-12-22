@@ -19,6 +19,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
@@ -63,7 +64,7 @@ internal fun HomeHeader(next: HqCalendarEvent?, nowMs: Long) {
                 .clickable(role = Role.Button) { context.openCalendarApp() },
             verticalArrangement = Arrangement.Center,
         ) {
-            val date = DateFormat.getBestDateTimePattern(context.resources.configuration.locales[0], "EEEEdMMMM")
+            val date = DateFormat.getBestDateTimePattern(LocalConfiguration.current.locales[0], "EEEEdMMMM")
             Clock(DATE_SP, date, date)
             if (next != null) {
                 val time = Instant.ofEpochMilli(next.startMs).atZone(ZoneId.systemDefault())
