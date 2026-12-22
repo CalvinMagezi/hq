@@ -120,11 +120,18 @@ class HqServices private constructor(private val app: Context) {
                 was = up
             }
         }
+        connection.hqStarting = { !healthy && lastProbe?.alive == true }
+        // The chat socket waits longer after each failed try. These are the moments it need not: HQ answered again (below, in the health
+        // loop), the network came back, or the screen came on.
+        scope.launch { network.offlineSince.drop(1).collect { if (it == null) connection.kick() } }
         scope.launch(Dispatchers.IO) { client.warmUp() }
         scope.launch {
             while (true) {
                 if (client.healthy()) {
-                    if (sawDown) StartRules.recordStart(app, System.currentTimeMillis() - downSince)
+                    if (sawDown) {
+                        StartRules.recordStart(app, System.currentTimeMillis() - downSince)
+                        connection.kick()
+                    }
                     sawDown = false
                     stepFloor = 0
                     healthy = true
@@ -151,7 +158,7 @@ class HqServices private constructor(private val app: Context) {
         // chat outbox's clock is read on the same beat: one wake-up for both, not one each. With the screen away it is every few seconds,
         // and the screen coming back decides at once.
         scope.launch { while (true) { delay(beatMs(DOWN_POLL_MS, AWAY_BEAT_MS)); beat() } }
-        scope.launch { AppVisibility.onScreen.drop(1).collect { if (it) beat() } }
+        scope.launch { AppVisibility.onScreen.drop(1).collect { if (it) { connection.kick(); beat() } } }
         scope.launch { connection.events.collect { chatSender.onEvent(it) } }
         scope.launch {
             kotlinx.coroutines.flow.combine(connection.connected, status) { up, s -> up && s !is Connection.Offline }
@@ -160,14 +167,19 @@ class HqServices private constructor(private val app: Context) {
     }
 
     /**
-     * The wait between two health looks at a hq that answers. With the screen in front, or no chat socket, it is the usual few seconds.
-     * With the screen away and the socket up, the socket is the watch: it closes at once when hq stops, and the screen coming back looks
-     * at once, so a look on a timer finds nothing the socket has not. It waits a minute, or until either happens.
+     * The wait between two health looks at a hq that answers. While the chat socket is up it is the watch: it closes at once when hq
+     * stops, and the next look happens then, so a restart shorter than the usual wait is still seen, and the socket is told the moment
+     * HQ answers again. With the screen away a look on a timer finds nothing the socket has not, so it waits a minute, or until the
+     * socket closes or the screen comes back.
      */
     private suspend fun waitForNextLook() {
         val usual = beatMs(LIVE_POLL_MS, AWAY_LIVE_POLL_MS)
-        if (AppVisibility.visible || !connection.connected.value) {
+        if (!connection.connected.value) {
             delay(usual)
+            return
+        }
+        if (AppVisibility.visible) {
+            withTimeoutOrNull(usual) { connection.connected.first { !it } }
             return
         }
         withTimeoutOrNull(LINKED_AWAY_POLL_MS) {
@@ -208,7 +220,8 @@ class HqServices private constructor(private val app: Context) {
         val before = _status.value
         _status.value = ConnectionRules.decide(
             ConnectionInputs(
-                nowMs = now, processAlive = if (healthy) true else probe?.alive ?: true, restarting = !healthy && HubService.restarting(),
+                nowMs = now, processAlive = if (healthy) true else probe?.alive ?: true,
+                restarting = (!healthy && HubService.restarting()) || (!connection.connected.value && connection.restarting(now)),
                 startStep = if (healthy) null else (probe?.step ?: 1) - 1, startedAtMs = downSince, stepMovedAtMs = if (healthy) null else stepMovedAt,
                 usualStartMs = probe?.usualMs ?: StartRules.usual(StartRules.starts(app))?.times(MS_PER_SECOND),
                 serverSignedOut = ServerHq.signedOut(app) && ServerHq.address(app) != null,
