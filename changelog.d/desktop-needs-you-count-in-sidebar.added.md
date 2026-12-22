@@ -1,1 +1,0 @@
-**The desktop sidebar's Needs you row shows how many things wait.** The Dock icon and HQ's own pages already counted them, but the row you press to answer showed nothing. It now carries the same number, read from the page title, and nothing when nothing waits.

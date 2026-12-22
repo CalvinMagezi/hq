@@ -1,1 +1,0 @@
-**Running desks moved to the Helpers sheet.** The "At their desks" list no longer sits above the chat composer; it now appears as a scrollable section inside the Helpers sheet when coding agents are running.

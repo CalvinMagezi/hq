@@ -1,1 +1,0 @@
-**The Android restore now clears unpacked notes left by an interrupted one.** A restore that was cut short could leave a hidden `.hq-restore-` work folder, holding your notes unencrypted, in the app's private storage. The next restore from a backup file deletes such folders while HQ is stopped, both before it starts and after it ends.

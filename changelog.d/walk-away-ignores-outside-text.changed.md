@@ -1,1 +1,0 @@
-**Walk-away no longer asks after outside text.** While walk-away is on, a chat that read a web page or a file keeps its cover: scripts, installs, feature-branch pushes and settings the charter covers run with no card. The floor and the injection rules still ask, and a chat's own charter keeps the older rule.

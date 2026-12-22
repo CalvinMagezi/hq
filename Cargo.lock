@@ -4592,7 +4592,7 @@ dependencies = [
 
 [[package]]
 name = "hq-acp"
-version = "0.9.1"
+version = "0.9.2"
 dependencies = [
  "nix 0.28.0",
  "serde_json",
@@ -4602,7 +4602,7 @@ dependencies = [
 
 [[package]]
 name = "hq-agent"
-version = "0.9.1"
+version = "0.9.2"
 dependencies = [
  "anyhow",
  "async-stream",
@@ -4641,7 +4641,7 @@ dependencies = [
 
 [[package]]
 name = "hq-backup"
-version = "0.9.1"
+version = "0.9.2"
 dependencies = [
  "argon2",
  "chrono",
@@ -4662,7 +4662,7 @@ dependencies = [
 
 [[package]]
 name = "hq-books"
-version = "0.9.1"
+version = "0.9.2"
 dependencies = [
  "chrono",
  "rand 0.8.8",
@@ -4671,7 +4671,7 @@ dependencies = [
 
 [[package]]
 name = "hq-bridge"
-version = "0.9.1"
+version = "0.9.2"
 dependencies = [
  "anyhow",
  "chrono",
@@ -4699,7 +4699,7 @@ dependencies = [
 
 [[package]]
 name = "hq-cli"
-version = "0.9.1"
+version = "0.9.2"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -4766,7 +4766,7 @@ dependencies = [
 
 [[package]]
 name = "hq-convert"
-version = "0.9.1"
+version = "0.9.2"
 dependencies = [
  "base64 0.22.1",
  "calamine",
@@ -4793,7 +4793,7 @@ dependencies = [
 
 [[package]]
 name = "hq-core"
-version = "0.9.1"
+version = "0.9.2"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
@@ -4821,7 +4821,7 @@ dependencies = [
 
 [[package]]
 name = "hq-daemon"
-version = "0.9.1"
+version = "0.9.2"
 dependencies = [
  "anyhow",
  "chrono",
@@ -4845,7 +4845,7 @@ dependencies = [
 
 [[package]]
 name = "hq-db"
-version = "0.9.1"
+version = "0.9.2"
 dependencies = [
  "anyhow",
  "argon2",
@@ -4869,7 +4869,7 @@ dependencies = [
 
 [[package]]
 name = "hq-desktop"
-version = "0.9.1"
+version = "0.9.2"
 dependencies = [
  "anyhow",
  "axum",
@@ -4903,7 +4903,7 @@ dependencies = [
 
 [[package]]
 name = "hq-edge"
-version = "0.9.1"
+version = "0.9.2"
 dependencies = [
  "anyhow",
  "dirs",
@@ -4927,7 +4927,7 @@ dependencies = [
 
 [[package]]
 name = "hq-export"
-version = "0.9.1"
+version = "0.9.2"
 dependencies = [
  "base64 0.22.1",
  "csv",
@@ -4954,7 +4954,7 @@ dependencies = [
 
 [[package]]
 name = "hq-finance"
-version = "0.9.1"
+version = "0.9.2"
 dependencies = [
  "chrono",
  "regex",
@@ -4965,7 +4965,7 @@ dependencies = [
 
 [[package]]
 name = "hq-gate"
-version = "0.9.1"
+version = "0.9.2"
 dependencies = [
  "base64 0.22.1",
  "ed25519-dalek",
@@ -4979,7 +4979,7 @@ dependencies = [
 
 [[package]]
 name = "hq-host"
-version = "0.9.1"
+version = "0.9.2"
 dependencies = [
  "base64 0.22.1",
  "chrono",
@@ -5008,7 +5008,7 @@ dependencies = [
 
 [[package]]
 name = "hq-lease"
-version = "0.9.1"
+version = "0.9.2"
 dependencies = [
  "serde",
  "serde_json",
@@ -5020,7 +5020,7 @@ dependencies = [
 
 [[package]]
 name = "hq-llm"
-version = "0.9.1"
+version = "0.9.2"
 dependencies = [
  "anyhow",
  "async-openai",
@@ -5043,7 +5043,7 @@ dependencies = [
 
 [[package]]
 name = "hq-mcp"
-version = "0.9.1"
+version = "0.9.2"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -5067,7 +5067,7 @@ dependencies = [
 
 [[package]]
 name = "hq-memory"
-version = "0.9.1"
+version = "0.9.2"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -5094,7 +5094,7 @@ dependencies = [
 
 [[package]]
 name = "hq-mods"
-version = "0.9.1"
+version = "0.9.2"
 dependencies = [
  "hex",
  "serde",
@@ -5106,7 +5106,7 @@ dependencies = [
 
 [[package]]
 name = "hq-net"
-version = "0.9.1"
+version = "0.9.2"
 dependencies = [
  "base64 0.22.1",
  "curve25519-dalek 5.1.0",
@@ -5120,7 +5120,7 @@ dependencies = [
 
 [[package]]
 name = "hq-relay"
-version = "0.9.1"
+version = "0.9.2"
 dependencies = [
  "anyhow",
  "chrono",
@@ -5146,14 +5146,14 @@ dependencies = [
 
 [[package]]
 name = "hq-sandbox"
-version = "0.9.1"
+version = "0.9.2"
 dependencies = [
  "tempfile",
 ]
 
 [[package]]
 name = "hq-suite-adapter"
-version = "0.9.1"
+version = "0.9.2"
 dependencies = [
  "anyhow",
  "calamine",
@@ -5191,7 +5191,7 @@ dependencies = [
 
 [[package]]
 name = "hq-suite-calc"
-version = "0.9.1"
+version = "0.9.2"
 dependencies = [
  "regex",
  "thiserror 2.0.21",
@@ -5199,7 +5199,7 @@ dependencies = [
 
 [[package]]
 name = "hq-suite-docs"
-version = "0.9.1"
+version = "0.9.2"
 dependencies = [
  "hq-convert",
  "hq-export",
@@ -5212,7 +5212,7 @@ dependencies = [
 
 [[package]]
 name = "hq-suite-exchange"
-version = "0.9.1"
+version = "0.9.2"
 dependencies = [
  "hex",
  "hq-convert",
@@ -5227,7 +5227,7 @@ dependencies = [
 
 [[package]]
 name = "hq-suite-governor"
-version = "0.9.1"
+version = "0.9.2"
 dependencies = [
  "chrono",
  "hq-suite-md",
@@ -5241,7 +5241,7 @@ dependencies = [
 
 [[package]]
 name = "hq-suite-ingest"
-version = "0.9.1"
+version = "0.9.2"
 dependencies = [
  "hex",
  "hq-convert",
@@ -5254,7 +5254,7 @@ dependencies = [
 
 [[package]]
 name = "hq-suite-md"
-version = "0.9.1"
+version = "0.9.2"
 dependencies = [
  "chrono",
  "hex",
@@ -5266,7 +5266,7 @@ dependencies = [
 
 [[package]]
 name = "hq-suite-shrink"
-version = "0.9.1"
+version = "0.9.2"
 dependencies = [
  "hex",
  "hq-convert",
@@ -5286,7 +5286,7 @@ dependencies = [
 
 [[package]]
 name = "hq-suite-sinks"
-version = "0.9.1"
+version = "0.9.2"
 dependencies = [
  "hex",
  "hq-backup",
@@ -5299,7 +5299,7 @@ dependencies = [
 
 [[package]]
 name = "hq-suite-slides"
-version = "0.9.1"
+version = "0.9.2"
 dependencies = [
  "hq-export",
  "roxmltree 0.21.1",
@@ -5309,7 +5309,7 @@ dependencies = [
 
 [[package]]
 name = "hq-suite-store"
-version = "0.9.1"
+version = "0.9.2"
 dependencies = [
  "hex",
  "hq-suite-md",
@@ -5322,7 +5322,7 @@ dependencies = [
 
 [[package]]
 name = "hq-suite-xlsx"
-version = "0.9.1"
+version = "0.9.2"
 dependencies = [
  "hq-convert",
  "hq-suite-calc",
@@ -5335,7 +5335,7 @@ dependencies = [
 
 [[package]]
 name = "hq-syntax"
-version = "0.9.1"
+version = "0.9.2"
 dependencies = [
  "tree-sitter",
  "tree-sitter-dart",
@@ -5351,7 +5351,7 @@ dependencies = [
 
 [[package]]
 name = "hq-tool-api"
-version = "0.9.1"
+version = "0.9.2"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -5367,7 +5367,7 @@ dependencies = [
 
 [[package]]
 name = "hq-tool-catalogue"
-version = "0.9.1"
+version = "0.9.2"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -5388,7 +5388,7 @@ dependencies = [
 
 [[package]]
 name = "hq-tools"
-version = "0.9.1"
+version = "0.9.2"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -5442,7 +5442,7 @@ dependencies = [
 
 [[package]]
 name = "hq-tools-coding"
-version = "0.9.1"
+version = "0.9.2"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -5459,7 +5459,7 @@ dependencies = [
 
 [[package]]
 name = "hq-tools-office"
-version = "0.9.1"
+version = "0.9.2"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -5480,7 +5480,7 @@ dependencies = [
 
 [[package]]
 name = "hq-tools-web"
-version = "0.9.1"
+version = "0.9.2"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -5510,7 +5510,7 @@ dependencies = [
 
 [[package]]
 name = "hq-tunnel"
-version = "0.9.1"
+version = "0.9.2"
 dependencies = [
  "boringtun",
  "hq-net",
@@ -5528,7 +5528,7 @@ dependencies = [
 
 [[package]]
 name = "hq-update"
-version = "0.9.1"
+version = "0.9.2"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -5561,7 +5561,7 @@ dependencies = [
 
 [[package]]
 name = "hq-vault"
-version = "0.9.1"
+version = "0.9.2"
 dependencies = [
  "anyhow",
  "blake3",
@@ -5578,7 +5578,7 @@ dependencies = [
 
 [[package]]
 name = "hq-web"
-version = "0.9.1"
+version = "0.9.2"
 dependencies = [
  "anyhow",
  "async-trait",

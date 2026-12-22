@@ -1,1 +1,0 @@
-**`hq doctor` shows storage.** A new Storage section says how full the disk holding your vault is, how big the database is, and which tables take most of it. HQ keeps some records forever, and until now there was no way to see whether any of them had grown large enough to matter.

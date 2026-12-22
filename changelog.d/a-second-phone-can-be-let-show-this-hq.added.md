@@ -1,1 +1,0 @@
-**A second phone can be let show this HQ.** List its machine id under `bridge.followers` and the hub hands that phone, and only that phone, its web sign-in over the bridge, so the phone can open this HQ's notes and chat instead of an empty one of its own. Nothing shows it in the app yet; this is the hub's half.

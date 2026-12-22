@@ -1,1 +1,0 @@
-**A team's roll-up says what did not run.** When a lead asked for a part and HQ refused it (for example a second writer in a busy folder) and no worker did it later, the roll-up still read "Team finished". The refusal is now remembered, and the roll-up, its Inbox card and the lead's settle message name each part that never ran and say the team is not finished.

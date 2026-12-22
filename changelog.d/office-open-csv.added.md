@@ -1,1 +1,0 @@
-`office_open` now opens a CSV or TSV (a bank or mobile-money statement, say) as a typed sheet note. The delimiter is detected, number and date columns get real types, and the export has numbers and dates instead of text.

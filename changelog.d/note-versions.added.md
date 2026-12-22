@@ -1,1 +1,0 @@
-**A note's last versions, with who wrote each.** Every write of a note keeps its text for a while (20 versions or 90 days, 64 KB each), and the text an agent is about to replace is kept first. `note_history` lists the versions with lines added and removed and the trace of the call, shows one version's diff, and returns its text so a bad edit can be put back.

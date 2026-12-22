@@ -1,1 +1,0 @@
-**The phone's chat header shows helpers once.** The eye with its count stays; the extra "HQ is driving N agents" line under it is gone. Tap the eye to see each running helper, the task it is on and its state.

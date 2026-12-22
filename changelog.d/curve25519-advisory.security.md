@@ -1,1 +1,0 @@
-**The newer copy of the curve25519 library is updated past an arithmetic bug (RUSTSEC-2026-0620).** The older copy that other parts still need is affected only in builds made with a nightly compiler, which HQ does not use.

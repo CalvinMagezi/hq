@@ -1,1 +1,0 @@
-**The verification queue alert no longer offers a button that does nothing.** It offered "Allow once" and "Decline" though there was nothing to decide. It now only offers Dismiss, and a new day's alert replaces the earlier one instead of stacking under it.

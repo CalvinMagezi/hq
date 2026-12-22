@@ -1,1 +1,0 @@
-**The writer role can be delegated by a builder lead.** The built-in `writer` role had no command policy, so a lead on the default `builder` policy was refused with "a session it starts needs one too". It now runs under `builder`, like the builder and fixer roles.

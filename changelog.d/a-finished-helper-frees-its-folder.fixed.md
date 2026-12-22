@@ -1,1 +1,0 @@
-**A helper that has reported done no longer holds its folder.** A worker that finished but had not been closed yet kept the whole folder (or its `owns` paths) claimed, so the next stage of a chain was refused with "already writes in …". Once a helper reports done and sits idle, its claim is released; if it starts working again, the claim comes back.

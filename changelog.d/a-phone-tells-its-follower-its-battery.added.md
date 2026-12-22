@@ -1,1 +1,0 @@
-**A phone tells the phone it shares HQ with how it is.** A phone listed in `bridge.followers` can now ask this one for its battery percent, charger and goodbye (service `hub-state`), so a move of HQ between two phones can check the other can carry it. Readings come from `device-power.json` beside `config.yaml` (the app writes it) and count only while fresh.

@@ -1,1 +1,0 @@
-**The edge says when a phone goes unreachable.** `hq-edge` logs one line when a device stops answering, with how long ago it last did, and one when it comes back, instead of dropping the connection without a trace. A retrying client adds no extra lines.

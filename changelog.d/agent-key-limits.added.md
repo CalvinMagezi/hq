@@ -1,1 +1,0 @@
-**Agent keys now have a call limit and can be rotated.** One `hqp_` key may make 120 calls a minute; past that it is told to wait, and only that key is slowed. `hq principal rotate <id>` gives an agent a new key and ends the old one at once, keeping the agent and its history (a key never ends on a timer).
