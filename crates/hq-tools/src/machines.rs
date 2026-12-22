@@ -84,6 +84,9 @@ pub fn sanitize(mut f: MachineFacts) -> MachineFacts {
             p.battery_percent = None;
         }
         // Words, from a closed list: a device cannot put text of its own choosing in a reading.
+        p.capacity_percent = p.capacity_percent.filter(|c| *c <= 100);
+        p.cycles = p.cycles.filter(|c| *c < 100_000);
+        p.minutes_to_empty = p.minutes_to_empty.filter(|m| *m <= 100 * 60);
         p.health = p
             .health
             .take()
@@ -93,6 +96,7 @@ pub fn sanitize(mut f: MachineFacts) -> MachineFacts {
             .take()
             .filter(|w| machine_facts::CHARGE_TYPE_WORDS.contains(&w.as_str()));
     }
+    f.swap_used_percent = f.swap_used_percent.filter(|p| (0.0..=100.0).contains(p));
     f.parts_at.retain(|k, _| PART_KEYS.contains(&k.as_str()));
     f.measured_by = f
         .measured_by

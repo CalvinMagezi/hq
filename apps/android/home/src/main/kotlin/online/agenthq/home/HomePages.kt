@@ -41,7 +41,7 @@ internal data class HomeHqControls(
 @Composable
 internal fun HomePages(
     snapshot: LauncherSnapshot?,
-    state: HqState?,
+    feed: HqFeed,
     locked: Boolean,
     pager: PagerState,
     arrangement: HomeArrangement,
@@ -77,6 +77,8 @@ internal fun HomePages(
                 overscrollEffect = if (reduceMotion) null else rememberOverscrollEffect(),
                 flingBehavior = homePagerFling(pager, reduceMotion),
                 userScrollEnabled = !arrangement.holdingIcon,
+                // Keeps the app list built beside Today, so the first swipe to it does not stutter.
+                beyondViewportPageCount = if (minimal) 1 else 0,
                 modifier = Modifier.weight(1f).fillMaxWidth().testTag("home-pager").semantics {
                     customActions = buildList {
                         add(CustomAccessibilityAction(drawerLabel) { openDrawer(); true })
@@ -87,13 +89,13 @@ internal fun HomePages(
                 val page = index.toHomePage()
                 when {
                     index == TODAY_PAGE -> HomeToday(
-                        state, locked, hq, hqApp, actions::launch, reduceMotion, minimal, openSearch, arrangement, actions.todayWidgets,
+                        feed, locked, hq, hqApp, actions::launch, reduceMotion, minimal, openSearch, arrangement, actions.todayWidgets,
                     )
                     minimal -> AlphabeticalApps(snapshot?.apps.orEmpty(), reduceMotion, actions::launch)
                     page >= pages -> AddHomePage(
                         actions::addPage, Modifier.homeTarget(arrangement, HomeTarget(emptyPage = page)),
                     )
-                    else -> ExistingHomePage(page, snapshot, state, locked, arrangement, tilt, actions::launch, openSearch, widgets, hq)
+                    else -> ExistingHomePage(page, snapshot, feed, locked, arrangement, tilt, actions::launch, openSearch, widgets, hq)
                 }
             }
             if (!minimal) {
@@ -102,7 +104,9 @@ internal fun HomePages(
             } else if (dockFits && !arrangement.editing) {
                 val favourites = actions.favourites.resolve(snapshot?.byId.orEmpty())
                     .filter { it.packageName != HQ_PACKAGE }
-                if (hqApp != null || favourites.isNotEmpty()) MinimalDock(hqApp, favourites, actions::launch)
+                if (hqApp != null || favourites.isNotEmpty()) {
+                    MinimalDock(hqApp, favourites, reduceMotion, actions::launch, actions::moveFavourite)
+                }
             }
         }
     }
@@ -110,7 +114,7 @@ internal fun HomePages(
 
 @Composable
 private fun HomeToday(
-    state: HqState?,
+    feed: HqFeed,
     locked: Boolean,
     hq: HomeHqControls,
     hqApp: LaunchableApp?,
@@ -122,10 +126,12 @@ private fun HomeToday(
     todayWidgets: TodayWidgetVisibility,
 ) {
     val context = LocalContext.current
+    val state = feed.state
+    val held = feed.phase == HqPhase.Reconnecting
     val target = if (minimal) Modifier.homeTarget(arrangement, HomeTarget(emptyPage = TODAY_PAGE.toHomePage()))
         else Modifier
     val now = System.currentTimeMillis()
-    val widgetRows = if (minimal) todayWidgetRows(state, locked, now, todayWidgets) else null
+    val widgetRows = if (minimal) todayWidgetRows(state, locked, now, todayWidgets, held) else null
     var pendingApprovalId by remember { mutableStateOf<String?>(null) }
     var seenUpdatedAt by remember { mutableStateOf(state?.updatedAt ?: 0L) }
     var sendFailed by remember { mutableStateOf(false) }
@@ -169,24 +175,44 @@ private fun HomeToday(
     } else null
     Column(target.fillMaxSize()) {
         if (minimal) HomeSearchPill(openSearch)
-        val status: (@Composable () -> Unit)? = if (minimal && state != null) {
-            { HqStrip(state, locked, hqApp?.let { { launch(it) } }) }
-        } else null
+        val status: (@Composable () -> Unit)? = if (minimal) hqStatus(feed, locked, hqApp, launch) else null
+        val classicStatus: (@Composable () -> Unit)? =
+            if (!minimal && feed.phase == HqPhase.Connecting) hqStatus(feed, locked, hqApp, launch) else null
         TodayPage(
-            todayRows(state, hq.digest, locked, now), hq.mode, reduceMotion, hq.setMode,
+            todayRows(state, hq.digest, locked, now, held), hq.mode, reduceMotion, hq.setMode,
             modifier = if (minimal) Modifier.fillMaxWidth() else Modifier.fillMaxSize(),
-            status = status,
+            status = status ?: classicStatus,
             replacePanels = minimal,
             widgets = widgetSlot,
+            connecting = feed.phase == HqPhase.Connecting,
         ) { context.openHq(it) }
     }
+}
+
+/** The card that says how HQ is doing: live facts, facts from before it went away, or that it is on its way. */
+private fun hqStatus(
+    feed: HqFeed,
+    locked: Boolean,
+    hqApp: LaunchableApp?,
+    launch: (LaunchableApp) -> Unit,
+): (@Composable () -> Unit)? {
+    val open: (() -> Unit)? = hqApp?.let { { launch(it) } }
+    val state = feed.state
+    if (state != null) {
+        return {
+            val note = if (feed.phase == HqPhase.Reconnecting) reconnectingNote(feed.ageMinutes) else null
+            HqStrip(state, locked, open, note)
+        }
+    }
+    if (feed.phase != HqPhase.Connecting) return null
+    return { HqConnecting(open) }
 }
 
 @Composable
 private fun ExistingHomePage(
     page: Int,
     snapshot: LauncherSnapshot?,
-    state: HqState?,
+    feed: HqFeed,
     locked: Boolean,
     arrangement: HomeArrangement,
     tilt: () -> Float,
@@ -196,9 +222,9 @@ private fun ExistingHomePage(
     hq: HomeHqControls,
 ) {
     Column(Modifier.fillMaxSize()) {
-        if (page == 0 && state != null) {
+        if (page == 0) {
             val hqApp = snapshot?.apps?.firstOrNull { it.packageName == HQ_PACKAGE }
-            HqStrip(state, locked, hqApp?.let { { launch(it) } })
+            hqStatus(feed, locked, hqApp, launch)?.invoke()
         }
         if (page == 0) HomeSearchPill(openSearch)
         if (hq.mode == Mode.Focus) FocusNotice { hq.setMode(Mode.Normal) }

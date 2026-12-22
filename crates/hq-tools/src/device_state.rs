@@ -66,6 +66,11 @@ fn group_value(f: &MachineFacts, group: &str) -> Option<Value> {
                 "health": p.health,
                 "charge_type": p.charge_type,
                 "battery_saver": p.saver,
+                // How much the battery still holds against new, its cycles, and the time it has
+                // left on the battery. A machine that cannot say leaves them out (null).
+                "capacity_percent": p.capacity_percent,
+                "cycles": p.cycles,
+                "minutes_to_empty": p.minutes_to_empty,
             })
         }),
         "storage" => (!f.disks.is_empty()).then(|| {
@@ -82,7 +87,8 @@ fn group_value(f: &MachineFacts, group: &str) -> Option<Value> {
         }),
         "memory" => f.memory.as_ref().map(|m| {
             json!({ "free_percent": m.free_percent.map(|p| (p * 10.0).round() / 10.0),
-                    "pressure": m.pressure })
+                    "pressure": m.pressure,
+                    "swap_used_percent": f.swap_used_percent })
         }),
         "load" => f
             .load_1m

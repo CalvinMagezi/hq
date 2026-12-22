@@ -57,6 +57,8 @@ internal class IconRenderer(
     }
     private val mask = Paint().apply { xfermode = PorterDuffXfermode(PorterDuff.Mode.SRC_IN) }
 
+    /** Synchronized because the warm-up thread and composition share the cache and the paints. */
+    @Synchronized
     fun bitmapFor(app: LaunchableApp): Bitmap? {
         val key = Key(app.packageName, style, app.info.componentName.className)
         cache.get(key)?.let { return it }

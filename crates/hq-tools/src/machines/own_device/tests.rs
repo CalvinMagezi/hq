@@ -31,6 +31,7 @@ fn app(at: i64) -> MachineFacts {
             health: Some("good".into()),
             charge_type: Some("none".into()),
             saver: Some(false),
+            ..Default::default()
         }),
         thermal: Some(Thermal {
             celsius: Some(31.5),

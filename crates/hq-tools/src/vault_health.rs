@@ -172,6 +172,8 @@ fn scan_snapshot_with(
         .retain(|p| !ignored.contains(&(health::kind::SIMILAR.to_string(), p.key())));
     report.counts.set_aside += similar_before - report.similar.len();
     report.counts.similar = report.similar.len();
+    report.past_review = health::past_review(snap, &now.format("%Y-%m-%d").to_string());
+    report.counts.past_review = report.past_review.len();
     if cap {
         report.cap();
     }
@@ -699,6 +701,19 @@ pub fn render_markdown(stored: &Stored) -> String {
     if c.problems() == 0 {
         out.push_str("Every link reaches a note, and nothing needs fixing.\n\n");
     }
+    if c.set_aside > 0 {
+        out.push_str(&format!(
+            "{} set aside: found, but not counted, because you chose to leave them alone. \
+             `hq vault health --count-again` counts them again.\n\n",
+            c.set_aside
+        ));
+    }
+    if c.no_properties > 0 {
+        out.push_str(&format!(
+            "{} of {} notes carry no properties, so nothing says how old or how private they are.\n\n",
+            c.no_properties, c.notes
+        ));
+    }
     let mut section = |title: &str, lines: Vec<String>, total: usize| {
         if total == 0 {
             return;
@@ -771,6 +786,14 @@ pub fn render_markdown(stored: &Stored) -> String {
             .map(|f| format!("`{}`: {:?}", f.note, f.problem))
             .collect(),
         c.frontmatter,
+    );
+    section(
+        "Past their review date",
+        r.past_review
+            .iter()
+            .map(|p| format!("`{}` (review by {})", p.note, p.review_by))
+            .collect(),
+        c.past_review,
     );
     let f = &r.filing;
     section(

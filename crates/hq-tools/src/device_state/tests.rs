@@ -303,3 +303,52 @@ fn a_spoken_name_finds_the_one_machine_it_means_and_two_matches_are_not_guessed(
     assert!(resolve(&all, "tablet").unwrap_err().is_empty());
     assert!(resolve(&all, "+ ").unwrap_err().is_empty());
 }
+
+#[test]
+fn a_computers_battery_health_cycles_time_left_and_swap_are_told_and_bounded() {
+    let mut f = facts();
+    f.power = Some(Power {
+        battery_percent: Some(40),
+        on_charger: Some(false),
+        capacity_percent: Some(88),
+        cycles: Some(312),
+        minutes_to_empty: Some(127),
+        ..Default::default()
+    });
+    f.swap_used_percent = Some(39.2);
+    let db = db_with("laptop", f.clone(), 1000);
+    let all = machines::list(&db).unwrap();
+    let v = machine_answer(&all[0], &["power", "memory"], 1100, "cached", false);
+    assert_eq!(v["power"]["capacity_percent"], 88);
+    assert_eq!(v["power"]["cycles"], 312);
+    assert_eq!(v["power"]["minutes_to_empty"], 127);
+    assert_eq!(v["memory"]["swap_used_percent"], 39.2);
+    // Figures that cannot be right are not told.
+    f.power = Some(Power {
+        capacity_percent: Some(250),
+        cycles: Some(4_000_000),
+        minutes_to_empty: Some(u32::MAX),
+        ..Default::default()
+    });
+    f.swap_used_percent = Some(500.0);
+    // A report is cleaned on the way in, before it is stored.
+    let db = db_with("laptop", crate::machines::sanitize(f), 1000);
+    let all = machines::list(&db).unwrap();
+    let v = machine_answer(&all[0], &["power", "memory"], 1100, "cached", false);
+    assert!(v["power"]["capacity_percent"].is_null());
+    assert!(v["power"]["cycles"].is_null());
+    assert!(v["power"]["minutes_to_empty"].is_null());
+    assert!(v["memory"]["swap_used_percent"].is_null());
+}
+
+#[test]
+fn a_report_from_an_older_host_without_the_new_fields_is_still_read() {
+    let old = r#"{"schema":1,"platform":"linux","taken_at":5,"power":{"battery_percent":50,"on_charger":true}}"#;
+    let f: MachineFacts = serde_json::from_str(old).unwrap();
+    assert_eq!(f.power.as_ref().unwrap().cycles, None);
+    assert_eq!(f.swap_used_percent, None);
+    // And a newer report read by a reader that does not know a field keeps what it knows.
+    let newer = r#"{"schema":1,"platform":"linux","taken_at":5,"power":{"battery_percent":50,"future_field":1},"another":2}"#;
+    let f: MachineFacts = serde_json::from_str(newer).unwrap();
+    assert_eq!(f.power.unwrap().battery_percent, Some(50));
+}

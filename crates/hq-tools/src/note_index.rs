@@ -18,7 +18,8 @@ pub(crate) fn reindex_moved_note(
         let _ = hq_db::search::remove_note(conn, &from);
         // So do the topics it is in and the tasks that link it.
         let _ = hq_db::topics::notes::note_moved(conn, &from, &to);
-        if let Some(note) = note {
+        // A note moved into a background folder leaves the index, as it would on the next sync.
+        if let Some(note) = note.filter(|_| !hq_db::search::is_background(&to)) {
             let tags = note.tags.join(" ");
             let _ = hq_db::search::index_note(conn, &to, &note.title, &note.content, &tags);
         }
