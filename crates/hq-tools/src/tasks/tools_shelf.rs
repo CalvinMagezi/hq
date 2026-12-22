@@ -99,7 +99,12 @@ impl HqTool for TaskShelveTool {
     async fn execute(&self, args: Value) -> Result<Value> {
         let ids = id_list(&args)?;
         check_ids(&self.db, &args, &ids)?;
-        let out = self.db.with_conn(|c| t::shelve_tasks(c, &ids))?;
+        let out = self.db.with_conn(|c| {
+            let before = super::field_ledger::marks_before(c, &ids);
+            let out = t::shelve_tasks(c, &ids)?;
+            super::field_ledger::record_marks(c, &args, "task_shelve", None, &before);
+            Ok(out)
+        })?;
         Ok(outcome_json(&out))
     }
 }
@@ -139,9 +144,12 @@ impl HqTool for TaskUnshelveTool {
         } else {
             Some("owner")
         };
-        let out = self
-            .db
-            .with_conn(|c| t::unshelve_tasks_as(c, &ids, lifter))?;
+        let out = self.db.with_conn(|c| {
+            let before = super::field_ledger::marks_before(c, &ids);
+            let out = t::unshelve_tasks_as(c, &ids, lifter)?;
+            super::field_ledger::record_marks(c, &args, "task_unshelve", None, &before);
+            Ok(out)
+        })?;
         Ok(outcome_json(&out))
     }
 }
@@ -190,9 +198,21 @@ impl HqTool for TaskShelveCompletedTool {
             space_id: Some(arg_str(&args, "space_id")).filter(|s| !s.is_empty()),
             initiative_id: Some(arg_str(&args, "initiative_id")).filter(|s| !s.is_empty()),
         };
-        let out = self
-            .db
-            .with_conn(|c| t::shelve_completed(c, days, &scope, dry_run))?;
+        let out = self.db.with_conn(|c| {
+            let out = t::shelve_completed(c, days, &scope, dry_run)?;
+            if !dry_run {
+                // Only finished tasks go, and they carry no hold, so the shelf is all that moved.
+                super::field_ledger::record_change(
+                    c,
+                    &args,
+                    "task_shelve_completed",
+                    None,
+                    &out.changed,
+                    ("shelved", json!(false), json!(true)),
+                );
+            }
+            Ok(out)
+        })?;
         Ok(json!({ "matched": out.matched, "changed": out.changed, "dry_run": out.dry_run }))
     }
 }
