@@ -167,16 +167,6 @@ export async function fetchFoldersClient(spaceId?: string): Promise<{ folders: F
   return readJson(await hqFetch(`/api/folders${qs}`))
 }
 
-export async function createFolderClient(spaceId: string, name: string): Promise<Folder> {
-  return readJson(
-    await hqFetch('/api/folders', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ space_id: spaceId, name }),
-    })
-  )
-}
-
 export async function createInitiativeClient(spaceId: string, name: string, folder?: string): Promise<Initiative> {
   return readJson(
     await hqFetch('/api/initiatives', {

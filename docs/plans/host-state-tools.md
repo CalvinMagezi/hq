@@ -55,7 +55,7 @@ learn more about the owner's devices than the owner agreed to.
 
 1. **Nothing calls `record_device_facts`.** It has no caller outside its tests. The phone side was
    skipped on purpose in A4 because the Android app is compiled in CI only
-   (`docs/techdebt/machine-facts-phone-side-not-built.md`), and the transport for a second phone was
+   (the A4 techdebt note, since removed), and the transport for a second phone was
    left as an open choice.
 2. **The phone's battery has one reader, and it is not the registry.** `device-power.json` feeds
    `hub-state` for the other phone and the failover decision. It never reaches `machines`,
@@ -228,7 +228,7 @@ The night read (`night.rs`) switches to this file, which ends the unchecked sysf
 
 ### Other phones (the Note 10+, a second A32), decision D1: pull over the bridge
 
-A peer phone has no door to post to (`machine-facts-phone-side-not-built.md`), so the hub pulls.
+A peer phone has no door to post to, so the hub pulls.
 Every phone offers a `device-facts` service to the peers named in a short list (the hub), exactly
 the way `hub-state` is offered to `bridge.followers`. The hub pulls on the same rhythm as a computer
 and writes what it gets into the same store. Pull matches how computers work, uses the peer access

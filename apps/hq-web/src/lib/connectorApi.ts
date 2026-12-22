@@ -3,34 +3,6 @@ import { hqJson } from './hqAuth'
 /** What a connected client may reach: the gateway allowlist it is held to. */
 export type GrantScope = 'read_only' | 'tasks' | 'notes' | 'full'
 
-export interface ConnectorGrant {
-  id: string
-  client_name: string
-  label: string
-  grant_scope: GrantScope
-  created_at: number
-  last_used_at: number | null
-}
-
-export interface ConnectorCall {
-  grant_id: string
-  tool: string
-  outcome: 'ok' | 'error' | 'pending' | 'declined' | 'refused' | 'rate_limited'
-  at: number
-}
-
-export type ConnectorStatus =
-  | { enabled: false }
-  | {
-      enabled: true
-      url: string
-      consent_origin: string
-      default_scope: GrantScope
-      armed_until: number | null
-      grants: ConnectorGrant[]
-      recent_calls: ConnectorCall[]
-    }
-
 export interface ConnectRequest {
   client_name: string
   client_id: string
@@ -48,14 +20,6 @@ export const SCOPE_CHOICES = [
   { id: 'notes', title: 'connect_scope_notes_title', line: 'connect_scope_notes_line' },
   { id: 'full', title: 'connect_scope_full_title', line: 'connect_scope_full_line' },
 ] as const satisfies readonly { id: GrantScope; title: string; line: string }[]
-
-export const fetchConnector = () => hqJson<ConnectorStatus>('/api/oauth/connector')
-export const armConnector = (minutes?: number) =>
-  hqJson<{ armed_until: number }>('/api/oauth/connector/arm', 'POST', minutes ? { minutes } : {})
-export const disarmConnector = () => hqJson<{ armed_until: null }>('/api/oauth/connector/disarm', 'POST')
-export const connectorOff = () => hqJson<{ revoked: number }>('/api/oauth/connector/off', 'POST')
-export const revokeGrant = (id: string) =>
-  hqJson<{ revoked: boolean }>(`/api/oauth/grants/${encodeURIComponent(id)}/revoke`, 'POST')
 
 export const fetchConnectRequest = (id: string) =>
   hqJson<ConnectRequest>(`/api/oauth/requests/${encodeURIComponent(id)}`)
