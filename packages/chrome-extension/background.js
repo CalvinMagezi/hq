@@ -1,7 +1,8 @@
 // Agent HQ Browser Bridge (MV3 Service Worker)
 //
 // Host to extension: {type:"cmd", id, op, ...params}, op = tabs | focus | open | close | look | changes |
-//                    act | act_batch | screenshot | console_errors | network_errors.
+//                    act | act_batch | screenshot | console_errors | network_errors |
+//                    describe | clear_filled.
 // A result too big for one native message goes out as {type:"cmd_chunk", id, seq, data} pieces first,
 // then the cmd_result carries result.chunks (the host puts them back as result.data_b64).
 // Extension to host: {type:"cmd_result", id, profile_id, ok:true, result} or
@@ -68,6 +69,7 @@ const READ_KINDS = new Set([
 ]);
 const STEP_KINDS = new Set([
   "click", "hover", "focus", "fill", "select", "check", "uncheck", "press", "scroll", "upload",
+  "fill_secret",
 ]);
 
 const RESTRICTED_SCHEMES = [
@@ -615,47 +617,50 @@ async function frameOffset(tabId, frameId, point = null) {
   return offset;
 }
 
+// The debugger is handed the file input itself, as an object from this extension's own world in
+// the page (the reader holds it under a random token). Nothing is written on the document, so the
+// page has no marker to copy or move between the check and the choice of files.
 async function cdpUpload(tab, frameId, step, target) {
   const token = crypto.randomUUID();
-  const marked = await frameCall(tab.id, frameId, { hq: "mark_upload", ref: step.ref, token });
-  if (!marked?.ok) {
-    throw new CmdError(marked?.code ?? "not_found", marked?.message ?? "the frame did not answer");
+  const held = await frameCall(tab.id, frameId, { hq: "hold_upload", ref: step.ref, token });
+  if (!held?.ok) {
+    throw new CmdError(held?.code ?? "not_found", held?.message ?? "the frame did not answer");
   }
+  const worlds = [];
+  const ours = `chrome-extension://${chrome.runtime.id}`;
+  const onEvent = (source, method, params) => {
+    const context = params?.context;
+    if (source.tabId !== tab.id || method !== "Runtime.executionContextCreated") return;
+    if (context?.auxData?.type === "isolated" && context.origin === ours) worlds.push(context.id);
+  };
+  chrome.debugger.onEvent.addListener(onEvent);
   try {
-    await cdp(target, "DOM.getDocument", { depth: -1, pierce: true });
-    const search = await cdp(target, "DOM.performSearch", { query: `[data-hq-upload="${token}"]` });
-    try {
-      // Exactly one holder: a page that copied the marker onto its own input is not obeyed.
-      if (search.resultCount !== 1) {
-        throw new CmdError("marker_moved", "the page changed which input the upload is for");
+    await cdp(target, "Runtime.enable");
+    const expression = `globalThis.__hqUpload?.(${JSON.stringify(token)}) ?? null`;
+    let objectId = null;
+    // One world per frame; only the one holding the token answers with a node.
+    for (const contextId of worlds) {
+      const out = await cdp(target, "Runtime.evaluate", { contextId, expression }).catch(() => null);
+      if (out?.result?.subtype === "node") {
+        objectId = out.result.objectId;
+        break;
       }
-      const { nodeIds } = await cdp(target, "DOM.getSearchResults", {
-        searchId: search.searchId,
-        fromIndex: 0,
-        toIndex: 1,
-      });
-      if (nodeIds?.length !== 1) {
-        throw new CmdError("not_found", "the file input could not be found");
-      }
-      const markerHeld = async () => (await frameCall(tab.id, frameId, { hq: "verify_upload", ref: step.ref, token }))?.ok === true;
-      if (!(await markerHeld())) {
-        throw new CmdError("marker_moved", "the page changed which input the upload is for");
-      }
-      await cdp(target, "DOM.setFileInputFiles", { files: step.files, nodeId: nodeIds[0] });
-      if (!(await markerHeld())) {
-        throw new CmdError("marker_moved", "the page moved the upload marker while the files were chosen: check where they went");
-      }
-    } finally {
-      await cdp(target, "DOM.discardSearchResults", { searchId: search.searchId }).catch(() => {});
     }
+    if (!objectId) throw new CmdError("not_found", "the file input could not be found");
+    await cdp(target, "DOM.setFileInputFiles", { files: step.files, objectId });
   } finally {
-    await frameCall(tab.id, frameId, { hq: "unmark_upload", token });
+    chrome.debugger.onEvent.removeListener(onEvent);
+    await cdp(target, "Runtime.disable").catch(() => {});
+    await frameCall(tab.id, frameId, { hq: "drop_upload", token });
   }
 }
 
-async function cdpClickAt(target, x, y, kind) {
+// Moving the pointer runs the page's hover code, which can slide something else under it: the
+// control is looked at again (`stillThere`) before the button goes down.
+async function cdpClickAt(target, x, y, kind, stillThere) {
   await cdp(target, "Input.dispatchMouseEvent", { type: "mouseMoved", x, y });
   if (kind === "hover") return;
+  await stillThere();
   const button = { button: "left", clickCount: 1, x, y };
   await cdp(target, "Input.dispatchMouseEvent", { type: "mousePressed", ...button });
   await cdp(target, "Input.dispatchMouseEvent", { type: "mouseReleased", ...button });
@@ -679,7 +684,9 @@ async function focusAndConfirm(tabId, frameId, step, kind = "focus") {
 }
 
 async function confirmFocusOnly(tabId, frameId, step) {
-  const confirmed = await frameCall(tabId, frameId, { hq: "confirm_focus", ref: step.ref, sensitive: step.sensitive });
+  const confirmed = await frameCall(tabId, frameId, {
+    hq: "confirm_focus", ref: step.ref, sensitive: step.sensitive, typing: step.kind === "fill",
+  });
   if (!confirmed?.ok) throw new CmdError(confirmed?.code ?? "focus_mismatch", confirmed?.message ?? "the frame did not answer");
 }
 
@@ -726,13 +733,26 @@ async function cdpStep(tab, frameId, step) {
       x = spot.x + off.x;
       y = spot.y + off.y;
     }
+    const stillThere = async () => {
+      const now = await frameCall(tab.id, frameId, { hq: "locate", ref: step.ref });
+      if (!now?.ok || now.covered || now.x !== spot.x || now.y !== spot.y) {
+        throw new CmdError("target_covered", "the control moved or was covered as the pointer reached it");
+      }
+      if (now.sensitive && step.sensitive !== true) {
+        throw new CmdError("approval_required", `${now.sensitive} needs the owner's approval`);
+      }
+      const off = await frameOffset(tab.id, frameId, { x: now.x, y: now.y });
+      if (now.x + off.x !== x || now.y + off.y !== y) {
+        throw new CmdError("target_covered", "the frame moved as the pointer reached it");
+      }
+    };
     switch (step.kind) {
       case "click":
       case "hover":
-        return await cdpClickAt(target, x, y, step.kind);
+        return await cdpClickAt(target, x, y, step.kind, stillThere);
       case "check":
       case "uncheck":
-        if (spot.checked !== (step.kind === "check")) await cdpClickAt(target, x, y, "click");
+        if (spot.checked !== (step.kind === "check")) await cdpClickAt(target, x, y, "click", stillThere);
         return;
       case "scroll":
         return await cdp(target, "Input.dispatchMouseEvent", {
@@ -792,6 +812,7 @@ async function actStep(tab, step, expectOrigin) {
   if (doc.hq_app && step.kind !== "scroll") {
     throw new CmdError("hq_own_page", "This is HQ's own app. HQ reads it but never presses or types in it.");
   }
+  if (step.kind === "fill_secret") return await secretStep(tab.id, frameId, local);
   await frameCall(tab.id, frameId, { hq: "act_begin" });
   let tier = "A";
   let res = null;
@@ -811,6 +832,39 @@ async function actStep(tab, step, expectOrigin) {
   await sleep(ACT_SETTLE_MS);
   const diff = await frameCall(tab.id, frameId, { hq: "act_end" });
   return { tier, res, diff: diff?.ok ? diff : null };
+}
+
+// A saved login is typed by the page reader, which checks the field, the frame and the form's
+// target and writes in one go. There is no before and after read, so no page text travels with
+// a step that typed a secret, and the value is kept nowhere here.
+async function secretStep(tabId, frameId, step) {
+  const res = await frameCall(tabId, frameId, {
+    hq: "secret_fill", ref: step.ref, field: step.field, value: step.value, allow: step.allow_origins,
+  });
+  await sleep(ACT_SETTLE_MS);
+  return { tier: "A", res: res ?? { ok: false, code: "step_failed", message: "the frame did not answer" }, diff: null };
+}
+
+// The role and name of controls, for the owner's card.
+async function describeControls(msg) {
+  const tab = await targetTab(msg.tab_id);
+  if (!pageUrlOk(tab.url)) {
+    throw new CmdError("restricted_tab", `Cannot read this kind of page: ${tab.url}`);
+  }
+  await ensureReader(tab.id);
+  const controls = [];
+  for (const ref of (Array.isArray(msg.refs) ? msg.refs : []).slice(0, MAX_STEPS)) {
+    const at = parseRef(ref);
+    const found = await frameCall(tab.id, at.frameId, { hq: "describe", ref: at.ref });
+    if (found?.ok) controls.push({ ref, role: found.role, name: found.name });
+  }
+  return { tab_id: tab.id, controls };
+}
+
+async function clearFilled(msg) {
+  const tab = await targetTab(msg.tab_id);
+  await everyFrame(tab.id, { hq: "secret_clear" });
+  return { tab_id: tab.id };
 }
 
 async function runSteps(msg, steps) {
@@ -1076,6 +1130,10 @@ async function runCommand(msg) {
       return await actCommand(msg);
     case "wait":
       return await waitFor(msg);
+    case "describe":
+      return await describeControls(msg);
+    case "clear_filled":
+      return await clearFilled(msg);
     case "screenshot":
       return await screenshot(msg);
     case "console_errors":

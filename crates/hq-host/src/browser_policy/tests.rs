@@ -69,13 +69,13 @@ fn a_plain_call_is_not_blocked() {
 fn a_grant_starts_ends_and_lapses() {
     let g = Grant::new();
     assert!(g.admit("s1", "p1").is_none());
-    g.start("s1", "p1", g.revokes("s1"));
+    g.start("s1", "p1", g.revokes("s1"), GRANT_TTL);
     let ticket = g.admit("s1", "p1").unwrap();
     assert!(g.still(&ticket));
     g.end_session("s1");
     assert!(!g.still(&ticket));
     assert!(g.admit("s1", "p1").is_none());
-    g.start("s1", "p1", g.revokes("s1"));
+    g.start("s1", "p1", g.revokes("s1"), GRANT_TTL);
     let late = g.admit("s1", "p1").unwrap();
     g.held()
         .get_mut(&("s1".to_string(), "p1".to_string()))
@@ -88,12 +88,12 @@ fn a_grant_starts_ends_and_lapses() {
 #[test]
 fn a_grant_belongs_to_its_session_and_profile() {
     let g = Grant::new();
-    g.start("s1", "p1", g.revokes("s1"));
+    g.start("s1", "p1", g.revokes("s1"), GRANT_TTL);
     assert!(g.admit("s2", "p1").is_none(), "another session");
     assert!(g.admit("s1", "p2").is_none(), "another profile");
     let ticket = g.admit("s1", "p1").unwrap();
     g.end_session("s1");
-    g.start("s1", "p1", g.revokes("s1"));
+    g.start("s1", "p1", g.revokes("s1"), GRANT_TTL);
     assert!(
         !g.still(&ticket),
         "a grant made after a revoke is not the old one"
@@ -108,16 +108,16 @@ fn a_grant_in_flight_does_not_start_after_a_revoke_of_its_session_or_of_everythi
     // The call read the counts, then asked the owner; its own session was revoked meanwhile.
     let seen = g.revokes("s1");
     g.end_session("s1");
-    assert!(!g.start("s1", "p1", seen));
+    assert!(!g.start("s1", "p1", seen, GRANT_TTL));
     assert!(g.admit("s1", "p1").is_none());
     // The same through the stop-all.
     let seen = g.revokes("s1");
     g.end_all();
-    assert!(!g.start("s1", "p1", seen));
+    assert!(!g.start("s1", "p1", seen, GRANT_TTL));
     // Another session's revoke does not get in the way, and a fresh read starts normally.
     let seen = g.revokes("s1");
     g.end_session("someone-else");
-    assert!(g.start("s1", "p1", seen));
+    assert!(g.start("s1", "p1", seen, GRANT_TTL));
     assert!(g.admit("s1", "p1").is_some());
 }
 
@@ -144,4 +144,23 @@ fn origins_compare_by_scheme_host_and_port() {
     assert!(carries_data("https://a.example/p?q=1"));
     assert!(carries_data("https://a.example/p#frag"));
     assert!(!carries_data("https://a.example/p"));
+}
+
+#[test]
+fn scrolling_alone_needs_no_grant_and_anything_beside_it_does() {
+    let scroll = json!({"kind": "scroll"});
+    assert_eq!(classify("act", &json!({ "step": scroll })), Tier::Free);
+    let two = json!({"steps": [scroll, scroll]});
+    assert_eq!(classify("act_batch", &two), Tier::Free);
+    let mixed = json!({"steps": [scroll, click()]});
+    assert_eq!(classify("act_batch", &mixed), Tier::Granted);
+    assert_eq!(classify("act_batch", &json!({"steps": []})), Tier::Granted);
+}
+
+#[test]
+fn a_grant_lasts_what_was_asked_and_never_past_eight_hours() {
+    assert_eq!(grant_minutes(&json!({})), 30);
+    assert_eq!(grant_minutes(&json!({"minutes": 240})), 240);
+    assert_eq!(grant_minutes(&json!({"minutes": 0})), 1);
+    assert_eq!(grant_minutes(&json!({"minutes": 100_000})), 480);
 }
