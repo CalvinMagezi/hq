@@ -31,10 +31,11 @@ class ComposerDictationTest {
     private var onCall = false
     private var clock = 0L
     private val counted = mutableListOf<Pair<Counter, Int>>()
+    private val lookedOver = mutableListOf<String>()
 
     @After fun close() = scope.cancel()
 
-    private fun dictation(hear: Hear) = ComposerDictation(app, state, scope, { kept += it }, hear, onCall = { onCall }, now = { clock }, count = { c, slot -> counted += c to slot })
+    private fun dictation(hear: Hear) = ComposerDictation(app, state, scope, { kept += it }, hear, onCall = { onCall }, now = { clock }, count = { c, slot -> counted += c to slot }, heard = { text, from, to -> lookedOver += text.substring(from, to).trim() })
 
     private fun say(id: Int) = app.getString(id)
 
@@ -211,6 +212,19 @@ class ComposerDictationTest {
         assertNull(sent)
         end.complete(Unit)
         assertEquals("Pay the invoice", sent)
+    }
+
+    @Test fun onlyTheWordsJustSaidAreHandedOnToBeLookedOver() {
+        state.update { it.copy(draft = "Meet at noon") }
+        dictation { _, rec, part, _ -> rec(); part("tomorrow"); "tomorrow" }.start(4, 4)
+        assertEquals(listOf("tomorrow"), lookedOver)
+    }
+
+    @Test fun wordsSentAtOnceAreNotLookedOver() {
+        var dictation: ComposerDictation? = null
+        dictation = dictation { _, rec, part, _ -> rec(); part("go"); dictation?.finish {}; "go" }
+        dictation.start(0, 0)
+        assertTrue(lookedOver.isEmpty())
     }
 
     @Test fun aFailureNeverSends() {

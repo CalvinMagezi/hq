@@ -124,6 +124,8 @@ data class ChatUiState(
     val draft: String = "",
     /** The microphone is filling the box: words appear in [draft] as they are said, and the field takes the cursor from here. */
     val dictation: DictationUi = DictationUi(),
+    /** Words in [draft] that dictation may have misheard, with what was more likely said. Offered, never applied by itself. */
+    val wordFixes: List<online.agenthq.lexicon.WordFix> = emptyList(),
     /** Goes up each time a link asks for the composer (hq://chat?compose=1); the field takes focus and the keyboard on every change. */
     val focusDraft: Int = 0,
     /** The [focusDraft] the composer has already acted on, so a count left over from before does not open the keyboard each time the box comes back on screen. */

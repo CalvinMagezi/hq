@@ -1,5 +1,6 @@
 package online.agenthq.keys
 
+import online.agenthq.lexicon.WordIndex
 import android.content.res.Resources
 import android.os.Handler
 import android.os.Looper
@@ -33,7 +34,7 @@ internal class WordDictionary(private val resources: Resources, private val onRe
 
     private fun load() {
         val words = try {
-            resources.openRawResource(R.raw.words_en).bufferedReader().useLines { lines ->
+            resources.openRawResource(online.agenthq.lexicon.R.raw.words_en).bufferedReader().useLines { lines ->
                 lines.filter { it.isNotEmpty() }.toList()
             }
         } catch (_: Exception) {

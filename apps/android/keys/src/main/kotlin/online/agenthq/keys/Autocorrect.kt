@@ -1,5 +1,6 @@
 package online.agenthq.keys
 
+import online.agenthq.lexicon.WordIndex
 import android.text.InputType
 
 /** The word being typed: [text] as typed, and whether it opens a sentence (so a capital is expected). */
