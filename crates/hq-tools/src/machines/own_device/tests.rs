@@ -108,3 +108,31 @@ fn the_file_is_parsed_bounded_and_a_newer_schema_or_junk_is_refused() {
     assert!(parse(b"not json").is_none());
     assert!(parse(&vec![b' '; MAX_REPORT_BYTES + 1]).is_none());
 }
+
+#[test]
+fn a_phone_holds_the_queue_only_on_a_fresh_low_or_overheating_battery() {
+    let app = |power: &str| {
+        let body = format!(
+            r#"{{"schema":1,"platform":"android","taken_at":1000,"power":{power},"parts_at":{{"power":1000}}}}"#
+        );
+        parse(body.as_bytes()).unwrap()
+    };
+    let low = app(r#"{"battery_percent":19,"on_charger":false}"#);
+    assert!(hold_reason_from(&low, 1000).unwrap().contains("19%"));
+    // Old or from the future: a stopped app must not stall the queue.
+    assert_eq!(hold_reason_from(&low, 1000 + FRESH_SECS + 1), None);
+    assert_eq!(hold_reason_from(&low, 999), None);
+    for fine in [
+        r#"{"battery_percent":20,"on_charger":false}"#,
+        r#"{"battery_percent":3,"on_charger":true}"#,
+        r#"{"battery_percent":3}"#,
+    ] {
+        assert_eq!(hold_reason_from(&app(fine), 1000), None, "{fine}");
+    }
+    let hot = app(r#"{"battery_percent":90,"on_charger":true,"health":"overheat"}"#);
+    assert!(
+        hold_reason_from(&hot, 1000)
+            .unwrap()
+            .contains("overheating")
+    );
+}
