@@ -43,6 +43,7 @@ object DeviceFactsWatch {
         }
         val registered = runCatching { context.registerReceiver(receiver, filter) }.isSuccess
         var lastWrite = 0L
+        var data: DeviceFactsRules.DataUse? = null
         var seenWant = want.lastModified()
         try {
             while (alive.getAsBoolean()) {
@@ -51,7 +52,10 @@ object DeviceFactsWatch {
                 val due = lastWrite <= 0 || now - lastWrite >= DeviceFactsRules.EVERY_MS
                 if ((asked || dirty.get() || due) && DeviceFactsRules.mayWrite(lastWrite, now, asked)) {
                     dirty.set(false)
-                    if (write(context, file)) lastWrite = now
+                    if (data == null || asked || now - data.atSecs * 1000 >= DeviceFactsRules.DATA_EVERY_MS) {
+                        data = DeviceDataUse.read(context, now)
+                    }
+                    if (write(context, file, data)) lastWrite = now
                 }
                 try { Thread.sleep(TICK_MS) } catch (_: InterruptedException) { return }
             }
@@ -60,8 +64,8 @@ object DeviceFactsWatch {
         }
     }
 
-    private fun write(context: Context, file: File): Boolean {
-        val body = DeviceFactsRules.report(read(context))
+    private fun write(context: Context, file: File, data: DeviceFactsRules.DataUse?): Boolean {
+        val body = DeviceFactsRules.report(read(context).copy(data = data))
         // Written beside it and moved in, so the hub never reads half a report.
         return runCatching {
             val part = File(file.path + ".part")

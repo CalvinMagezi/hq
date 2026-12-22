@@ -58,28 +58,34 @@ class Ears(app: Context) {
             }
         }
 
-    /** The recogniser loads while the microphone already records: what was said meanwhile waits in an [AudioBacklog]. */
+    /** The microphone records before the recogniser is loaded: what was said meanwhile waits in an [AudioBacklog]. */
     enum class Load { Waiting, Slow, Ready }
 
     /** [onRecording] fires once the microphone really records; opening it takes up to a second on a budget phone. */
     private fun hearLocked(stop: AtomicBoolean, patient: Boolean, patience: Patience, onRecording: () -> Unit, onPartial: (String) -> Unit, onLoad: (Load) -> Unit, active: () -> Boolean): String {
-        val loader = if (recognizer == null) Thread({ runCatching { synchronized(prepareLock) { if (recognizer == null) recognizer = OnlineRecognizer(null, config(models.stt)) } } }, "ears-load").also { it.start() } else null
+        var loader: Thread? = null
         val minBuffer = AudioRecord.getMinBufferSize(RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT)
         val mic = AudioRecord(MediaRecorder.AudioSource.VOICE_RECOGNITION, RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, maxOf(minBuffer, BUFFER_BYTES))
         var stream: com.k2fsa.sherpa.onnx.OnlineStream? = null
+        val chunk = ShortArray(CHUNK)
         return try {
             if (mic.state != AudioRecord.STATE_INITIALIZED) throw IOException("microphone did not open")
             mic.startRecording()
             // Another app (a call, a recorder) holds the microphone: Android starts the stream but never records.
             if (MicAsk.blocked(mic.recordingState == AudioRecord.RECORDSTATE_RECORDING, android.os.Build.VERSION.SDK_INT, silenced(mic))) throw Busy()
-            val chunk = ShortArray(CHUNK)
             var n = mic.read(chunk, 0, chunk.size)
             if (n < 0) throw IOException("microphone did not start")
             onRecording()
+            // The microphone is open before the model starts loading, so the load never delays the first words.
+            if (recognizer == null) {
+                onLoad(Load.Waiting)
+                loader = Thread({ runCatching { synchronized(prepareLock) { if (recognizer == null) recognizer = OnlineRecognizer(null, config(models.stt)) } } }, "ears-load").also { it.start() }
+            } else onLoad(Load.Ready)
             val started = SystemClock.elapsedRealtime()
             val backlog = AudioBacklog(BACKLOG_CHUNKS)
-            var announced = false
             var slow = false
+            // True while the last piece read has been neither decoded nor kept.
+            var unfed = true
             var shown = ""
             var streamAt = 0L
             var changedAt = 0L
@@ -87,19 +93,20 @@ class Ears(app: Context) {
             while (active() && !stop.get() && SystemClock.elapsedRealtime() - started < longest) {
                 val engine = recognizer
                 if (engine == null) {
-                    if (loader != null && !loader.isAlive) throw IllegalStateException("recogniser did not load")
+                    if (loader?.isAlive == false && recognizer == null) throw IllegalStateException("recogniser did not load")
                     backlog.add(chunk, n)
-                    if (!announced) { announced = true; onLoad(Load.Waiting) }
+                    unfed = false
                     if (!slow && SystemClock.elapsedRealtime() - started > SLOW_LOAD_MS) { slow = true; onLoad(Load.Slow) }
                 } else {
                     val st = stream ?: engine.createStream().also { s ->
                         stream = s
                         streamAt = SystemClock.elapsedRealtime()
                         changedAt = streamAt
-                        backlog.drain().forEach { piece -> s.acceptWaveform(FloatArray(piece.size) { piece[it] / PCM_SCALE }, RATE) }
-                        if (announced) onLoad(Load.Ready)
+                        backlog.drain().forEach { piece -> feed(s, piece, piece.size) }
+                        if (loader != null) onLoad(Load.Ready)
                     }
-                    st.acceptWaveform(FloatArray(n) { chunk[it] / PCM_SCALE }, RATE)
+                    feed(st, chunk, n)
+                    unfed = false
                     while (engine.isReady(st)) engine.decode(st)
                     val text = engine.getResult(st).text
                     if (text != shown) {
@@ -116,21 +123,40 @@ class Ears(app: Context) {
                 }
                 n = mic.read(chunk, 0, chunk.size)
                 if (n < 0) throw IOException("microphone read failed ($n)")
+                unfed = true
             }
-            chunk.fill(0)
+            mic.stop()
+            // Stopped before the model was ready: what was said is waiting, so wait for the model instead of dropping it.
+            if (recognizer == null && active()) {
+                if (unfed && n > 0) backlog.add(chunk, n)
+                unfed = false
+                loader?.join(LOAD_WAIT_MS)
+                if (recognizer == null) throw IllegalStateException("recogniser did not load")
+                onLoad(Load.Ready)
+            }
             val engine = recognizer
-            val st = stream
+            val st = stream ?: engine?.takeIf { active() }?.createStream()?.also { s ->
+                stream = s
+                backlog.drain().forEach { piece -> feed(s, piece, piece.size) }
+            }
             if (engine == null || st == null) "" else {
+                if (unfed && n > 0) feed(st, chunk, n)
+                // A streaming model holds the last word back until it hears what follows: a little silence lets it out.
+                st.acceptWaveform(FloatArray(TAIL_SAMPLES), RATE)
                 st.inputFinished()
                 while (engine.isReady(st)) engine.decode(st)
                 readable(engine.getResult(st).text, !patient)
             }
         } finally {
+            chunk.fill(0)
             runCatching { mic.stop() }
             mic.release()
             stream?.release()
         }
     }
+
+    private fun feed(stream: com.k2fsa.sherpa.onnx.OnlineStream, samples: ShortArray, n: Int) =
+        stream.acceptWaveform(FloatArray(n) { samples[it] / PCM_SCALE }, RATE)
 
     /** From Android 10 the system can silence a client that is recording while another app has priority. */
     private fun silenced(mic: AudioRecord): Boolean {
@@ -142,12 +168,16 @@ class Ears(app: Context) {
         const val RATE = 16_000
         const val CHUNK = RATE / 10
         const val PCM_SCALE = 32_768f
-        /** Three seconds of 16-bit audio, so a slow decode never makes Android drop what was said meanwhile. */
-        const val BUFFER_BYTES = RATE * 2 * 3
+        /** Ten seconds of 16-bit audio, so decoding what waited for the model never makes Android drop what is said meanwhile. */
+        const val BUFFER_BYTES = RATE * 2 * 10
         const val LONGEST_REQUEST_MS = 30_000L
-        /** Past this the label falls back to Getting ready and the oldest audio is dropped. */
+        /** Past this the voice sheet's label falls back to Getting ready. */
         const val SLOW_LOAD_MS = 2_500L
-        const val BACKLOG_CHUNKS = 30
+        /** Fifteen seconds in 100 ms pieces; past that the oldest audio is dropped. */
+        const val BACKLOG_CHUNKS = 150
+        /** How long a stopped request waits for a model that is still loading. */
+        const val LOAD_WAIT_MS = 30_000L
+        const val TAIL_SAMPLES = RATE / 2
         const val FEATURE_DIM = 80
         const val THREADS = 2
         /** Silence that ends a request once something was said; short enough to feel like a conversation. */

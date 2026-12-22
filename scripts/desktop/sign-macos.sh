@@ -86,11 +86,12 @@ sign() {
 
 # Inner programs first, then the bundle that seals them; --deep is not used for real signatures.
 shopt -s nullglob
+entitlements="$(dirname "${BASH_SOURCE[0]}")/entitlements.plist"
 main_exe=$(plutil -extract CFBundleExecutable raw "$app/Contents/Info.plist")
 for exe in "$app"/Contents/MacOS/*; do
   [[ $(basename "$exe") == "$main_exe" ]] || sign "$exe"
 done
-sign "$app"
+sign --entitlements "$entitlements" "$app"
 codesign --verify --strict --verbose=2 "$app"
 
 # Uploads one file and waits for Apple's verdict, printing the notary log when it is refused.

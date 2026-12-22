@@ -21,5 +21,26 @@ suspend fun pollWhileShown(everyMs: Long, onScreen: StateFlow<Boolean> = AppVisi
     }
 }
 
+/**
+ * Runs [read] when [moved] counts up while the app is on screen. A burst of counts is folded into one read, a count that
+ * arrives during a read gets one more, and counts missed while the app was away are read on the way back.
+ */
+suspend fun readWhenMoved(moved: StateFlow<Int>, onScreen: StateFlow<Boolean> = AppVisibility.onScreen, settleMs: Long = SETTLE_MS, read: suspend () -> Unit) {
+    var seen = moved.value
+    onScreen.collectLatest { shown ->
+        if (!shown) return@collectLatest
+        moved.collect { count ->
+            if (count == seen) return@collect
+            delay(settleMs)
+            val covered = moved.value
+            read()
+            seen = covered
+        }
+    }
+}
+
+/** The server sends a change and then the new counts; this long folds them into one read. */
+private const val SETTLE_MS = 150L
+
 /** How long a once-a-second housekeeping loop waits: its own beat while the screen is in front, a slower one while it is away. */
 fun beatMs(frontMs: Long, awayMs: Long, onScreen: Boolean = AppVisibility.visible): Long = if (onScreen) frontMs else awayMs

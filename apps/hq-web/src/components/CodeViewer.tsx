@@ -1,19 +1,5 @@
 import { useEffect, useState } from 'react'
-
-// Lazy-load shiki via dynamic import to keep it out of the main bundle
-let highlighterPromise: Promise<any> | null = null
-
-function getHighlighter() {
-    if (!highlighterPromise) {
-        highlighterPromise = import('shiki').then(({ createHighlighter }) =>
-            createHighlighter({
-                themes: ['vitesse-dark'],
-                langs: ['javascript', 'typescript', 'tsx', 'jsx', 'json', 'yaml', 'bash', 'go', 'rust', 'html', 'css', 'sql', 'python']
-            })
-        )
-    }
-    return highlighterPromise
-}
+import { highlightCode, loadHighlighter } from '~/lib/highlighter'
 
 export function CodeViewer({ content, path }: { content: string; path: string }) {
     const [html, setHtml] = useState<string>('')
@@ -46,14 +32,11 @@ export function CodeViewer({ content, path }: { content: string; path: string })
         }
         const lang = langMap[ext] || 'text'
 
-        getHighlighter().then((highlighter) => {
+        loadHighlighter().then(() => {
             if (!active) return
-            try {
-                const result = highlighter.codeToHtml(cleanContent, { lang, theme: 'vitesse-dark' })
-                setHtml(result)
-            } catch (e) {
-                setHtml(`<pre><code>${cleanContent.replace(/</g, '&lt;').replace(/>/g, '&gt;')}</code></pre>`)
-            }
+            // Null when the highlighter could not be had or does not know the language: plain text then.
+            const coloured = highlightCode(cleanContent, lang)
+            setHtml(coloured ?? `<pre><code>${cleanContent.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')}</code></pre>`)
         })
 
         return () => { active = false }
