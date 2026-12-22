@@ -15,7 +15,9 @@ pub use import::IMPORT_TOOL_NAME;
 /// Turns a name or number into the code the ledger keeps for it. Keyed with this install's secret,
 /// because phone numbers are few enough to guess from a plain hash. Empty when there is no key.
 pub fn payee_coder() -> impl Fn(&str) -> String {
-    let key = hq_core::approval_key::load_or_create_key().ok();
+    let key = hq_core::approval_key::load_or_create_key()
+        .inspect_err(|e| tracing::warn!("payee codes are left blank: {e:#}"))
+        .ok();
     move |party| match &key {
         Some(key) => {
             let mac = hq_core::approval_key::hmac_hex(key, &format!("finance-payee:{party}"));

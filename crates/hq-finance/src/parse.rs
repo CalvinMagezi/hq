@@ -245,7 +245,7 @@ static PARTY_END: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"(?i)\s+on \d{4}-|[\s.]+(?:fee|charge|new balance|balance|reason|id|your|at a fee)\b|\s\.|\.\s*$")
         .unwrap()
 });
-static PHONE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\d{9,}").unwrap());
+static PHONE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"[0-9]{9,}").unwrap());
 const PHONE_DIGITS: usize = 9;
 
 /// Who the money went to or came from, normalised so the same party reads the same twice. Personal
@@ -260,6 +260,8 @@ pub fn counterparty(kind: Kind, body: &str) -> Option<String> {
     let party = PAID_NAME_FIRST
         .captures(body)
         .map(|c| c[1].to_string())
+        // "paid UGX 900 to X ... UGX 0" is an amount first, not a name first.
+        .filter(|p| !p.to_ascii_lowercase().starts_with("ugx"))
         .or_else(|| AFTER_AMOUNT.captures(body).map(|c| c[2].to_string()))?;
     let party = PARTY_END.split(&party).next().unwrap_or_default();
     // A number outlives a renamed contact; its last digits match with or without the country code.
@@ -419,6 +421,16 @@ mod tests {
                 "PAID.TID 100. UGX 9,000 to CORNER SHOP Charge UGX 100. Bal UGX 9."
             ),
             Some("corner shop".into())
+        );
+    }
+
+    #[test]
+    fn an_amount_is_never_taken_for_the_payee() {
+        let b = "You have paid UGX 123456789 to CORNER SHOP. Fee: UGX 0. New balance: UGX 9. ID: 1000000003.";
+        assert_eq!(counterparty(Kind::Paid, b), Some("corner shop".into()));
+        counterparty(
+            Kind::Sent,
+            "You have sent UGX 1,000 to PAT, ٠٧٠٠٠٠٠٠٠٠ on 2026-03-04 09:00:00.",
         );
     }
 

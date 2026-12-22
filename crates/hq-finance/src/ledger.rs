@@ -119,12 +119,17 @@ fn is_rule(cells: &[String]) -> bool {
     cells
         .iter()
         .all(|c| c.chars().all(|ch| matches!(ch, '-' | ':' | ' ')))
+        && cells.iter().any(|c| c.contains('-'))
 }
 
 /// Reads the sheet by its header names, so a column the owner added, moved or removed does not
 /// make a row unreadable. A column the ledger does not know is left alone; a missing one reads empty.
 fn find_sheet(lines: &[&str]) -> Option<SheetBlock> {
-    let open = lines.iter().position(|l| l.starts_with("```sheet"))?;
+    let is_sheet = |l: &&str| l.starts_with("```sheet");
+    let open = lines
+        .iter()
+        .position(|l| is_sheet(l) && (l.contains("id=ledger") || l.contains("name=Ledger")))
+        .or_else(|| lines.iter().position(is_sheet))?;
     let close = open
         + 1
         + lines[open + 1..]
@@ -218,8 +223,10 @@ pub fn import(existing: Option<&str>, drafts: &[Draft]) -> (String, usize) {
     };
     let mut seen: HashSet<String> = sheet.rows.iter().map(key_of).collect();
     let mut fresh = fresh_rows(&mut seen);
-    let known = categories_by_payee(&sheet.rows);
     let codes = codes_by_key(drafts);
+    // Rows that gain their payee in this import count too, or a second import would differ.
+    let coded: Vec<Row> = sheet.rows.iter().map(|r| with_code(r, &codes)).collect();
+    let known = categories_by_payee(&coded);
     for r in &mut fresh {
         // The second message about a payment may be the one that names the other party.
         if r.cells[PAYEE_CELL].is_empty()
@@ -263,21 +270,8 @@ fn fill_existing(
 ) {
     let mut header = sheet.header.clone();
     if !header.iter().any(|h| h == PAYEE) {
+        add_payee_column(out, sheet);
         header.push(PAYEE.to_string());
-        let rule_at = sheet.header_at + 1;
-        append_cell(&mut out[sheet.header_at], PAYEE);
-        if out[rule_at].starts_with("|-") || out[rule_at].starts_with("| -") {
-            out[rule_at].push_str("---|");
-        }
-        for &at in &sheet.row_at {
-            append_cell(&mut out[at], "");
-        }
-        if let Some(open) = out[..sheet.header_at]
-            .iter_mut()
-            .rfind(|l| l.starts_with("```sheet"))
-        {
-            *open = open.replacen("ugx,ugx,ugx\"", "ugx,ugx,ugx,text\"", 1);
-        }
     }
     let column = |name: &str| header.iter().position(|h| h == name);
     for (row, &at) in sheet.rows.iter().zip(&sheet.row_at) {
@@ -303,6 +297,48 @@ fn codes_by_key(drafts: &[Draft]) -> HashMap<String, &str> {
         .iter()
         .filter_map(|d| Some((key_of(&row_from(d)?), d.payee_code.as_deref()?)))
         .collect()
+}
+
+fn with_code(row: &Row, codes: &HashMap<String, &str>) -> Row {
+    let mut row = row.clone();
+    if row.cells[PAYEE_CELL].is_empty()
+        && let Some(code) = codes.get(&key_of(&row))
+    {
+        row.cells[PAYEE_CELL] = code.to_string();
+    }
+    row
+}
+
+/// Gives the sheet its payee column, whatever shape its table is in.
+fn add_payee_column(out: &mut [String], sheet: &SheetBlock) {
+    let width = sheet.header.len();
+    append_cell(&mut out[sheet.header_at], width, PAYEE);
+    let rule_at = sheet.header_at + 1;
+    let rule = split_cells(&out[rule_at]);
+    if is_rule(&rule) {
+        append_cell(&mut out[rule_at], width, "---");
+    }
+    for &at in &sheet.row_at {
+        append_cell(&mut out[at], width, "");
+    }
+    if let Some(open) = out[..sheet.header_at]
+        .iter_mut()
+        .rfind(|l| l.starts_with("```sheet"))
+    {
+        add_type(open, width);
+    }
+}
+
+/// Types are positional, so one is added only when there is one for every existing column.
+fn add_type(open: &mut String, width: usize) {
+    let Some(start) = open.find("types=\"").map(|i| i + "types=\"".len()) else {
+        return;
+    };
+    if let Some(len) = open[start..].find('"')
+        && open[start..start + len].split(',').count() == width
+    {
+        open.insert_str(start + len, ",text");
+    }
 }
 
 /// The category the owner last confirmed for each payee and flow.
@@ -337,9 +373,15 @@ fn suggest_category(r: &mut Row, known: &HashMap<(String, String), String>) {
     }
 }
 
-fn append_cell(line: &mut String, value: &str) {
-    let trimmed = line.trim_end().len();
-    line.truncate(trimmed);
+fn append_cell(line: &mut String, width: usize, value: &str) {
+    let have = split_cells(line).len();
+    line.truncate(line.trim_end().len());
+    if !line.ends_with('|') || line.ends_with("\\|") {
+        line.push_str(" |");
+    }
+    for _ in have..width {
+        line.push_str("  |");
+    }
     line.push_str(&format!(" {value} |"));
 }
 
@@ -488,6 +530,24 @@ mod tests {
         assert!(new.contains("group=flow x=category"));
         assert_eq!(parse_rows(&new)[0].cells[PAYEE_CELL], "p1");
         assert_eq!(import(Some(&new), &sent(1000000001, "2026-03-04")).0, new);
+    }
+
+    #[test]
+    fn an_odd_but_valid_table_gains_the_column_in_the_right_sheet() {
+        let old = "```sheet name=Notes id=notes\n| a |\n|---|\n| 1 |\n```\n\n```sheet name=Ledger id=ledger types=\"date,text,text,text,text,text,text,text,ugx,ugx,ugx,text\"\n| date | time | provider | kind | txn_id | category | status | flow | amount | fee | balance | note\n|:--|:--|:--|:--|:--|:--|:--|:--|--:|--:|--:|:--|\n| 2026-03-04 | 09:00 | MTN | sent | 1000000001 | rent | confirmed | outflow | 1000\n| | | | | | | | | | | |\n```\n";
+        let (new, _) = import(Some(&old), &sent(1000000001, "2026-03-04"));
+        assert!(new.contains("| note | payee |"), "{new}");
+        assert!(new.contains("|:--| --- |"), "{new}");
+        assert!(new.contains("ugx,ugx,ugx,text,text\""), "{new}");
+        assert!(new.contains("name=Notes id=notes\n| a |\n|---|"), "{new}");
+        let widths: Vec<usize> = new
+            .lines()
+            .skip_while(|l| !l.contains("name=Ledger"))
+            .skip(1)
+            .take_while(|l| l.starts_with('|'))
+            .map(|l| split_cells(l).len())
+            .collect();
+        assert_eq!(widths, vec![13; 5], "{new}");
     }
 
     #[test]

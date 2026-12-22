@@ -32,11 +32,14 @@ pub enum FinanceCommand {
     },
 }
 
-fn read_drafts(messages: &Path) -> Result<Vec<hq_finance::parse::Draft>> {
+/// A run that writes nothing passes no coder, so it does not create the key either.
+fn read_drafts(
+    messages: &Path,
+    code: &dyn Fn(&str) -> String,
+) -> Result<Vec<hq_finance::parse::Draft>> {
     let json = std::fs::read_to_string(messages)
         .with_context(|| format!("{} cannot be read", messages.display()))?;
-    export_with_payees(&json, &hq_tools::finance::payee_coder())
-        .context("the export is not a list of { sender, date, body }")
+    export_with_payees(&json, code).context("the export is not a list of { sender, date, body }")
 }
 
 pub fn run(config: &HqConfig, command: FinanceCommand) -> Result<()> {
@@ -47,7 +50,11 @@ pub fn run(config: &HqConfig, command: FinanceCommand) -> Result<()> {
 }
 
 fn import(config: &HqConfig, messages: &Path, dry_run: bool) -> Result<()> {
-    let drafts = read_drafts(messages)?;
+    let drafts = if dry_run {
+        read_drafts(messages, &|_| String::new())?
+    } else {
+        read_drafts(messages, &hq_tools::finance::payee_coder())?
+    };
     let path = config.vault_path.join(LEDGER_REL);
     let existing = match std::fs::read_to_string(&path) {
         Ok(text) => Some(text),
@@ -73,7 +80,7 @@ fn import(config: &HqConfig, messages: &Path, dry_run: bool) -> Result<()> {
 }
 
 fn check(messages: &Path) -> Result<()> {
-    let report = validate::replay(&read_drafts(messages)?);
+    let report = validate::replay(&read_drafts(messages, &|_| String::new())?);
     println!("{}", serde_json::to_string_pretty(&report)?);
     match report.explained_share() {
         Some(s) => println!(
