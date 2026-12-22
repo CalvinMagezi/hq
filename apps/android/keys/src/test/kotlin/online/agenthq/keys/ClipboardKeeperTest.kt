@@ -60,4 +60,18 @@ class ClipboardKeeperTest {
         val file = File(context.noBackupFilesDir, "clips")
         assertEquals(1, file.readLines().size)
     }
+
+    @Test
+    fun openingAPasswordFieldDoesNotThrowAwayAnEarlierCopy() {
+        passwordField = true
+        val before = keeper()
+        before.release()
+        copy("account 0140 copied earlier")
+        val keeper = keeper()
+        keeper.catchUp()
+        assertEquals(emptyList<Clip>(), keeper.list())
+        passwordField = false
+        keeper.catchUp()
+        assertEquals(listOf("account 0140 copied earlier"), keeper.list().map { it.text })
+    }
 }

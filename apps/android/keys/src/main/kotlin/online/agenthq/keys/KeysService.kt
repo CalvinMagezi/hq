@@ -93,8 +93,9 @@ class KeysService : InputMethodService(), SavedStateRegistryOwner {
             suggested = null
         }
         micShown = !isPassword(attribute?.inputType ?: InputType.TYPE_NULL)
-        voice = VoiceState.Off
-        clipboard?.read()
+        // Some apps restart input while words are still arriving from the mic.
+        if (!dictator.active) voice = VoiceState.Off
+        clipboard?.catchUp()
         refreshState()
     }
 
@@ -134,7 +135,7 @@ class KeysService : InputMethodService(), SavedStateRegistryOwner {
         currentInputStarted && isPassword(currentInputEditorInfo?.inputType ?: InputType.TYPE_NULL)
 
     private fun openClipboard() {
-        clipboard?.read()
+        clipboard?.catchUp()
         clips = clipboard?.list().orEmpty()
     }
 

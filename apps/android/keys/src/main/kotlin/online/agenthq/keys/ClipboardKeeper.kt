@@ -19,9 +19,15 @@ internal class ClipboardKeeper(
     private val file = File(context.noBackupFilesDir, "clips")
     private val history = ClipHistory()
     private val listener = ClipboardManager.OnPrimaryClipChangedListener { read() }
+    private var written = ""
 
     init {
-        runCatching { if (file.exists()) history.load(file.readText()) }
+        runCatching {
+            if (file.exists()) {
+                written = file.readText()
+                history.load(written)
+            }
+        }
         manager?.addPrimaryClipChangedListener(listener)
     }
 
@@ -29,7 +35,15 @@ internal class ClipboardKeeper(
         manager?.removePrimaryClipChangedListener(listener)
     }
 
-    /** Looks at what is on the clipboard now. Also catches a copy made while the keyboard was not running. */
+    /**
+     * Picks up a copy made while the keyboard was not running. It waits while a password field is open: the
+     * copy was not made there, and looking now would throw it away as if it had been.
+     */
+    fun catchUp() {
+        if (inPasswordField()) changed() else read()
+    }
+
+    /** Looks at what has just been put on the clipboard. */
     fun read() {
         // Android refuses the clipboard to a keyboard that is not the chosen one.
         val clip: ClipData = runCatching { manager?.primaryClip }.getOrNull() ?: return
@@ -67,8 +81,10 @@ internal class ClipboardKeeper(
     }
 
     private fun changed() {
+        // Listing drops what has lapsed, so storage does not keep it either.
         history.list(now())
-        runCatching { file.writeText(history.save()) }
+        val saved = history.save()
+        if (saved != written) runCatching { file.writeText(saved) }.onSuccess { written = saved }
         onChange()
     }
 }
