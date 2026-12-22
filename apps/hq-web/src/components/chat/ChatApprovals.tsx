@@ -12,6 +12,7 @@ import {
 } from '~/lib/secretsApi'
 import { DialogAnswer, openDialog } from '~/components/notifications/DialogAnswer'
 import { AskAnswer, openAsk } from '~/components/notifications/AskAnswer'
+import { WaitingButtons } from '~/components/notifications/WaitingButtons'
 import { SignOffActions, signOffKind } from '~/components/notifications/SignOffItem'
 import { ReviewedSafeButton } from './ReviewedSafeButton'
 import { HqHttpError } from '~/lib/hqAuth'
@@ -46,6 +47,8 @@ type ApprovalAction =
   | 'approve_folder'
   | 'approve_pattern'
   | 'approve_rule'
+  | 'resume_helper'
+  | 'stop_helper'
   | 'reject'
   | 'dismiss'
 
@@ -191,7 +194,7 @@ export function ChatApprovals({ threadId, sessionIds = [], waiting, onKeepGoing,
     setBusy(item.id)
     setErrors((prev) => ({ ...prev, [item.id]: null }))
     // The receipt shows at the tap, before the server has answered; a refusal takes it back.
-    recordOutcome(item.id, action === 'reject' || action === 'dismiss' ? 'denied' : 'approved')
+    recordOutcome(item.id, action === 'reject' || action === 'dismiss' || action === 'stop_helper' ? 'denied' : 'approved')
     try {
       await executeNotificationAction(item.id, action, opts)
     } catch (err) {
@@ -437,6 +440,21 @@ function ApprovalEntry({ item, threadId, canReview = true, grants, starters, bus
           }
         />
       </div>
+    )
+  }
+  // A helper stopped at its limits is resumed or stopped by name; "Decline" here would stop it unasked.
+  if (item.waiting?.kind === 'paused_helper') {
+    return (
+      <section className="a-card" aria-label={item.title}>
+        <p className="text-xs font-semibold">{item.title}</p>
+        <p className="text-xs">{item.description}</p>
+        <WaitingButtons
+          buttons={item.waiting.buttons}
+          disabled={busy}
+          onCall={(call) => call.type === 'action' && onAnswer(call.action as ApprovalAction)}
+        />
+        {error && <p role="alert">{error}</p>}
+      </section>
     )
   }
   const signOff = signOffKind(item)

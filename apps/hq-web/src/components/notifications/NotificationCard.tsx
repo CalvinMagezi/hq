@@ -20,6 +20,7 @@ import { AskAnswer, openAsk } from './AskAnswer'
 import { DialogAnswer, openDialog } from './DialogAnswer'
 import { SignInActions, SignInBody } from './SignInItem'
 import { SignOffActions, signOffKind } from './SignOffItem'
+import { WaitingButtons } from './WaitingButtons'
 import { useQuery } from '@tanstack/react-query'
 import { listDevices, signOutDevice } from '~/lib/deviceSignIn'
 import { toastAlert } from '~/lib/toast'
@@ -156,18 +157,11 @@ export function NotificationCard({ notification, selected, onAction, onAnswered,
       )
     } else if (paused && isPending) {
       answer = (
-        <div className="a-card-actions">
-          {paused.buttons.map((b) => {
-            const call = b.call
-            if (call.type !== 'action') return null
-            const look = b.tone === 'danger' ? 'a-btn danger' : b.tone === 'primary' ? 'a-btn' : 'a-btn secondary'
-            return (
-              <button key={b.label} type="button" className={look} disabled={loadingAction !== null} onClick={() => void act(notification.id, call.action)}>
-                {b.label}
-              </button>
-            )
-          })}
-        </div>
+        <WaitingButtons
+          buttons={paused.buttons}
+          disabled={loadingAction !== null}
+          onCall={(call) => call.type === 'action' && void act(notification.id, call.action)}
+        />
       )
     } else if (secret && isPending) {
       answer = (

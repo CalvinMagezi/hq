@@ -54,6 +54,11 @@ describe('what waits reads the way HQ says it', () => {
     }
   })
 
+  test('the chat stops and resumes a paused helper by name too', () => {
+    const chat = readFileSync(join(import.meta.dir, '../chat/ChatApprovals.tsx'), 'utf8')
+    expect(chat).toMatch(/kind === 'paused_helper'[\s\S]*?<WaitingButtons/)
+  })
+
   test('a message to be sent is quoted with who it goes to', async () => {
     const quote = fixtures.approval_send.waiting!.quote!
     const html = await card('approval_send')
