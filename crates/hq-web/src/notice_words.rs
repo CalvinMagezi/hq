@@ -64,6 +64,7 @@ fn tool_label(tool: &str) -> &'static str {
         "task_delete" => "Delete a task",
         "task_bulk" => "Delete several tasks",
         "vault_delete" => "Delete a note",
+        "vault_bulk" => "Change several notes",
         "web_fetch" => "Open a web page",
         "calendar_create_event" => "Add a calendar event",
         "calendar_update_event" => "Change a calendar event",
