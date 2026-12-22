@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test'
 import { readFileSync } from 'node:fs'
-import { ANDROID_OUT, androidFile, load, placeholders, WEB_OUT, webFile, webKeys } from '../../../../scripts/strings/build'
+import { ANDROID_OUT, ANDROID_STEPS_OUT, androidFile, androidStepsFile, load, placeholders, WEB_OUT, webFile, webKeys } from '../../../../scripts/strings/build'
 import { t, tn } from '.'
 import { inlineCounts, inlineStrings } from '../../../../scripts/strings/inline'
 import baseline from './inline-baseline.json'
@@ -14,6 +14,7 @@ describe('the catalogue', () => {
   test('the generated web and phone files are current', () => {
     expect(readFileSync(WEB_OUT, 'utf8')).toBe(webFile(webKeys(cat)))
     expect(readFileSync(ANDROID_OUT, 'utf8')).toBe(androidFile(cat))
+    expect(readFileSync(ANDROID_STEPS_OUT, 'utf8')).toBe(androidStepsFile(cat))
   }, SOURCE_SCAN_MS)
 
   test("the web file leaves the phone's own sentences out, and keeps keys the code builds", () => {

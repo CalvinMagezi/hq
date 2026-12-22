@@ -1,4 +1,5 @@
 import type { ChangedNotes } from '~/lib/turnUndo'
+import type { StepWords } from '~/lib/stepText'
 import { create } from 'zustand'
 import { createJSONStorage, persist, type PersistStorage } from 'zustand/middleware'
 import { idbStateStorage } from '~/lib/offlineCache'
@@ -23,6 +24,8 @@ export interface ToolStep {
   durationMs?: number
   progressMessages: string[]
   inputArgs?: Record<string, unknown>
+  /** HQ's plain line for this call. */
+  words?: StepWords
   resultOutput?: string
 }
 
@@ -168,7 +171,7 @@ interface ThreadState {
   appendReasoning: (threadId: string, delta: string) => void
   /** Flag every running reply as incomplete after the socket skipped events. */
   markGap: () => void
-  startToolStep: (threadId: string, toolCallId: string, toolName: string, inputArgs?: Record<string, unknown>) => void
+  startToolStep: (threadId: string, toolCallId: string, toolName: string, inputArgs?: Record<string, unknown>, words?: StepWords) => void
   updateToolStepProgress: (threadId: string, toolCallId: string, message: string) => void
   endToolStep: (threadId: string, toolCallId?: string, resultOutput?: string) => void
   addStepCredit: (threadId: string, turn: number, delta: number | null) => void
@@ -357,14 +360,14 @@ export const useThreadStore = create<ThreadState>()(
         appendContent: (threadId, delta) => patchLive(threadId, (t) => ({ content: t.content + delta })),
         appendReasoning: (threadId, delta) => patchLive(threadId, (t) => ({ reasoning: t.reasoning + delta })),
         markGap: () => set((s) => ({ live: Object.fromEntries(Object.entries(s.live).map(([id, t]) => [id, { ...t, gap: true }])) })),
-        startToolStep: (threadId, toolCallId, toolName, inputArgs) =>
+        startToolStep: (threadId, toolCallId, toolName, inputArgs, words) =>
           patchLive(threadId, (t) => ({
             // A repeated id (a resend after a reconnect, or the start that follows a prepared step) must not
             // add a second row with the same key; it only supplies the arguments the first one lacked.
             toolSteps: t.toolSteps.some((step) => step.toolCallId === toolCallId)
-              ? t.toolSteps.map((step) => (step.toolCallId === toolCallId && !step.inputArgs && inputArgs ? { ...step, inputArgs } : step))
+              ? t.toolSteps.map((step) => (step.toolCallId === toolCallId && !step.inputArgs && inputArgs ? { ...step, inputArgs, words: words ?? step.words } : step))
               : [...t.toolSteps, {
-                  toolCallId, toolName, status: 'running', startedAt: Date.now(), progressMessages: [], inputArgs,
+                  toolCallId, toolName, status: 'running', startedAt: Date.now(), progressMessages: [], inputArgs, words,
                 }],
           })),
         updateToolStepProgress: (threadId, toolCallId, message) =>
