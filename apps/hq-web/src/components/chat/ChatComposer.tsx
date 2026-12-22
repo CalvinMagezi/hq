@@ -40,6 +40,9 @@ interface Props {
   /** The next send goes off the record. */
   offRecord?: boolean
   onToggleOffRecord?: () => void
+  /** A second box on the same screen (a topic's chat) names itself and takes its own id. */
+  id?: string
+  label?: string
 }
 
 /** Message input with attachments, and the send/stop button. */
@@ -61,7 +64,7 @@ export function sendState({ connected, running, canQueue, plain, blocked, hasCon
 }
 
 export const ChatComposer = forwardRef<HTMLTextAreaElement, Props>(function ChatComposer(
-  { value, onChange, onSend, onStop, onEditLast, running, attachments, onAddFiles, onRemoveAttachment, onRetryAttachment, connected, canQueue = false, hasKeptFiles = false, replyTo, onCancelReply, offRecord = false, onToggleOffRecord },
+  { value, onChange, onSend, onStop, onEditLast, running, attachments, onAddFiles, onRemoveAttachment, onRetryAttachment, connected, canQueue = false, hasKeptFiles = false, replyTo, onCancelReply, offRecord = false, onToggleOffRecord, id = 'hq-composer', label },
   ref,
 ) {
   const textareaRef = useRef<HTMLTextAreaElement>(null)
@@ -269,11 +272,11 @@ export const ChatComposer = forwardRef<HTMLTextAreaElement, Props>(function Chat
           </button>
         )}
         <div className="a-comp-field">
-          <label className="a-sr" htmlFor="hq-composer">
-            {t('chat_message_hq')}
+          <label className="a-sr" htmlFor={id}>
+            {label ?? t('chat_message_hq')}
           </label>
           <textarea
-            id="hq-composer"
+            id={id}
             ref={textareaRef}
             value={value}
             onChange={(e) => {
@@ -287,7 +290,7 @@ export const ChatComposer = forwardRef<HTMLTextAreaElement, Props>(function Chat
             aria-activedescendant={menuOpen && triggerItems.length > 0 ? `hq-trig-${at}` : undefined}
             onKeyDown={onKeyDown}
             onPaste={onPaste}
-            placeholder={t('chat_message_hq')}
+            placeholder={label ?? t('chat_message_hq')}
             rows={1}
             enterKeyHint="enter"
           />
