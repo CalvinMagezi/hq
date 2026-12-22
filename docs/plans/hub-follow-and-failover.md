@@ -111,9 +111,9 @@ gated, so a phone that is merely out of range of the other never loses HQ. The t
 (`_hq_term`) already stops a stale hub from steering helpers, so the worst case of a wrong
 take-over is a second vault that must be looked at by hand, not two HQs acting at once.
 
-Both phones should report battery and charger on change, not only on a rhythm. That is the
-"phone side" of the machine registry (`docs/techdebt/machine-facts-phone-side-not-built.md`) and
-is a prerequisite for the first two rows.
+Both phones should report battery and charger on change, not only on a rhythm. The hub now
+reads a peer phone's facts on a rhythm (`crates/hq-tools/src/machines/pulled.rs`); a push on
+change is still a prerequisite for the first two rows.
 
 ## 5. What the owner approves
 
