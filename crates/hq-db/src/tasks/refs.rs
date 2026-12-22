@@ -12,7 +12,10 @@ pub const LINK_COMMIT: &str = "commit";
 pub const LINK_PR: &str = "pr";
 pub const LINK_URL: &str = "url";
 pub const LINK_TASK: &str = "task";
-pub const LINK_KINDS: [&str; 7] = [
+pub const LINK_EMAIL: &str = "email";
+pub const LINK_EVENT: &str = "event";
+pub const LINK_DOC: &str = "doc";
+pub const LINK_KINDS: [&str; 10] = [
     LINK_VAULT_NOTE,
     LINK_CHAT_THREAD,
     LINK_SESSION,
@@ -20,6 +23,9 @@ pub const LINK_KINDS: [&str; 7] = [
     LINK_PR,
     LINK_URL,
     LINK_TASK,
+    LINK_EMAIL,
+    LINK_EVENT,
+    LINK_DOC,
 ];
 
 pub const DIRECTION_ORIGIN: &str = "origin";
@@ -226,7 +232,7 @@ pub fn normalize_link(
     }
     let stored = match kind {
         LINK_VAULT_NOTE => vault_note_ref(text)?,
-        LINK_CHAT_THREAD | LINK_SESSION => id_ref(kind, text)?,
+        LINK_CHAT_THREAD | LINK_SESSION | LINK_EMAIL | LINK_EVENT | LINK_DOC => id_ref(kind, text)?,
         LINK_COMMIT => commit_ref(text)?,
         LINK_PR => pr_ref(text)?,
         LINK_URL => url_ref(text)?,
