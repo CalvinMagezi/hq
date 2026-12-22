@@ -159,7 +159,13 @@ impl HqTool for VaultSearchTool {
                         let vector = query_vector
                             .as_ref()
                             .map(|(v, model)| (v.as_slice(), model.as_str()));
-                        hq_db::search::hybrid_search(conn, &query_owned, vector, fetch)?
+                        match vector {
+                            Some((vector, model)) if mode_owned == "semantic" => {
+                                hq_db::search::semantic_search(conn, vector, model, fetch)?
+                            }
+                            // Without a query vector, "semantic" falls back to keywords.
+                            _ => hq_db::search::hybrid_search(conn, &query_owned, vector, fetch)?,
+                        }
                     }
                 };
 

@@ -1073,3 +1073,120 @@ fn citations_to_a_chat_message_outside_the_granted_threads_do_not_verify() {
     let revoked = verify_citations_in("[S1]", &p, &f.vault, Some(&f.db));
     assert_eq!(revoked.changed, vec!["S1".to_string()]);
 }
+
+fn days_ago(n: i64) -> String {
+    (Utc::now() - Duration::days(n))
+        .format("%Y-%m-%d")
+        .to_string()
+}
+
+#[test]
+fn an_undated_note_older_than_its_kinds_policy_is_flagged() {
+    let f = fixture();
+    let old = days_ago(92);
+    put(
+        &f,
+        "Notebooks/fact.md",
+        &format!("type: fact-sheet\nupdated: {old}"),
+        "herd count",
+    );
+    put(
+        &f,
+        "Notebooks/who.md",
+        &format!("type: person\nupdated: {old}"),
+        "herd count",
+    );
+    put(&f, "Notebooks/study.md", "type: research", "herd count");
+    put(
+        &f,
+        "Notebooks/kept.md",
+        &format!("type: fact-sheet\nupdated: {old}\nreview_by: 2999-01-01"),
+        "herd count",
+    );
+    let need = refs(&[
+        "Notebooks/fact.md",
+        "Notebooks/who.md",
+        "Notebooks/study.md",
+        "Notebooks/kept.md",
+    ]);
+    let p = build_packet(&f.vault, None, "herd", &need, Utc::now());
+    let freshness = |path: &str| p.entries.iter().find(|e| e.path == path).unwrap().freshness;
+    assert_eq!(freshness("Notebooks/fact.md"), Freshness::Stale);
+    assert_eq!(freshness("Notebooks/who.md"), Freshness::WithinPolicy);
+    assert_eq!(freshness("Notebooks/study.md"), Freshness::Stale);
+    assert_eq!(freshness("Notebooks/kept.md"), Freshness::WithinPolicy);
+}
+
+#[test]
+fn a_superseded_note_names_its_successor() {
+    let f = fixture();
+    put(
+        &f,
+        "Notebooks/old.md",
+        "superseded_by: Notebooks/new.md",
+        "herd count",
+    );
+    let p = build_packet(
+        &f.vault,
+        None,
+        "herd",
+        &refs(&["Notebooks/old.md"]),
+        Utc::now(),
+    );
+    assert_eq!(p.entries[0].freshness, Freshness::Historical);
+    assert_eq!(
+        p.entries[0].freshness_note,
+        "superseded by Notebooks/new.md"
+    );
+}
+
+#[test]
+fn private_notes_stay_out_of_writing_for_an_outsider_unless_named() {
+    let f = fixture();
+    let notes = [
+        ("Notebooks/People/jane-doe.md", ""),
+        ("Notebooks/health.md", "audience: private"),
+        ("Notebooks/farm.md", ""),
+    ];
+    for (path, front) in notes {
+        put(&f, path, front, "farm history");
+        index(&f, path, "farm", "farm history");
+    }
+    let mut need = ContextNeed {
+        queries: vec!["farm".into()],
+        ..Default::default()
+    };
+    let paths = |p: &ContextPacket| {
+        let mut out: Vec<String> = p.entries.iter().map(|e| e.path.clone()).collect();
+        out.sort();
+        out
+    };
+    let build = |task: &str, need: &ContextNeed| {
+        build_packet(&f.vault, Some(&f.db), task, need, Utc::now())
+    };
+
+    let outward = build("draft a summary of the farm for an investor", &need);
+    assert_eq!(paths(&outward), ["Notebooks/farm.md"]);
+    assert!(
+        outward
+            .gaps
+            .iter()
+            .any(|g| g.kind == GapKind::Private { count: 2 })
+    );
+    assert!(!outward.render().contains("jane-doe"));
+
+    assert_eq!(paths(&build("review the farm notes", &need)).len(), 3);
+
+    let named = build("draft a summary for an investor using jane-doe.md", &need);
+    assert_eq!(
+        paths(&named),
+        ["Notebooks/People/jane-doe.md", "Notebooks/farm.md"]
+    );
+
+    need.refs = vec!["Notebooks/health.md".into()];
+    need.outward = true;
+    assert_eq!(
+        paths(&build("the farm", &need)),
+        ["Notebooks/farm.md", "Notebooks/health.md"]
+    );
+}
