@@ -1,0 +1,74 @@
+package online.agenthq.keys
+
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import java.io.File
+
+/**
+ * Watches the system clipboard while the keyboard is alive and keeps [history] in the app's private,
+ * never backed up storage. HQ Keys has no network permission, so nothing here can leave the phone.
+ */
+internal class ClipboardKeeper(
+    context: Context,
+    private val inPasswordField: () -> Boolean,
+    private val onChange: () -> Unit,
+    private val now: () -> Long = System::currentTimeMillis,
+) {
+    private val manager = context.getSystemService(ClipboardManager::class.java)
+    private val file = File(context.noBackupFilesDir, "clips")
+    private val history = ClipHistory()
+    private val listener = ClipboardManager.OnPrimaryClipChangedListener { read() }
+
+    init {
+        runCatching { if (file.exists()) history.load(file.readText()) }
+        manager?.addPrimaryClipChangedListener(listener)
+    }
+
+    fun release() {
+        manager?.removePrimaryClipChangedListener(listener)
+    }
+
+    /** Looks at what is on the clipboard now. Also catches a copy made while the keyboard was not running. */
+    fun read() {
+        // Android refuses the clipboard to a keyboard that is not the chosen one.
+        val clip: ClipData = runCatching { manager?.primaryClip }.getOrNull() ?: return
+        val description = clip.description
+        val copiedAt = description.timestamp
+        // Password managers mark their copies; the key is a constant from Android 13 and was in use before it.
+        val sensitive = description.extras?.getBoolean("android.content.extra.IS_SENSITIVE") == true
+        // Only plain text is read. A copied file or picture is left where it is.
+        val text = if (clip.itemCount > 0) clip.getItemAt(0).text?.toString() else null
+        if (sensitive || inPasswordField() || text == null) {
+            history.skip(copiedAt)
+        } else {
+            history.offer(text, copiedAt, now())
+        }
+        changed()
+    }
+
+    fun list(): List<Clip> = history.list(now())
+
+    fun fresh(): Clip? = history.fresh(now())
+
+    fun togglePin(text: String) {
+        history.togglePin(text, now())
+        changed()
+    }
+
+    fun remove(text: String) {
+        history.remove(text)
+        changed()
+    }
+
+    fun clear() {
+        history.clear()
+        changed()
+    }
+
+    private fun changed() {
+        history.list(now())
+        runCatching { file.writeText(history.save()) }
+        onChange()
+    }
+}

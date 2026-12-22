@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.Composable
@@ -27,6 +28,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalLayoutDirection
@@ -55,6 +60,7 @@ internal fun KeyboardView(
     onKey: (KeyPosition) -> Unit,
     onRepeat: (Repeat) -> Unit,
     onPick: (Candidate) -> Unit,
+    panel: ClipPanel = ClipPanel.None,
 ) {
     val half = Tokens.Gap / 4
     val press by rememberUpdatedState(onPress)
@@ -63,8 +69,13 @@ internal fun KeyboardView(
     val rollover = remember { Rollover { type(it) } }
     CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
         Column(modifier = Modifier.fillMaxWidth().background(Tokens.Ground).padding(half)) {
-            if (strip.visible) SuggestionStrip(strip, onPick)
-            for ((rowIndex, row) in layout.rows().withIndex()) {
+            TopRow(strip, onPick, panel)
+            val rows = layout.rows()
+            if (panel.clips != null) {
+                ClipboardPanel(panel.clips, (Tokens.KeyHeight + half * 2) * rows.size, panel.actions)
+                return@Column
+            }
+            for ((rowIndex, row) in rows.withIndex()) {
                 Row(Modifier.fillMaxWidth()) {
                     for ((column, key) in row.withIndex()) {
                         val position = KeyPosition(rowIndex, column)
@@ -180,12 +191,66 @@ private fun KeyboardKey(key: Key, layout: KeyboardLayout, modifier: Modifier, to
 private const val GLOW_FILL = 0.4f
 private const val GLOW_FADE_MS = 220
 
+/** The clipboard's side of the keyboard. [clips] is null while the keys are showing. */
+internal class ClipPanel(
+    val clips: List<Clip>?,
+    val offered: Clip?,
+    val open: () -> Unit,
+    val actions: ClipActions,
+) {
+    companion object {
+        val None = ClipPanel(null, null, {}, ClipActions({}, {}, {}, {}, {}))
+    }
+}
+
+/** The row above the keys: the clipboard button, then suggestions or the last copy. */
 @Composable
-private fun SuggestionStrip(strip: Strip, onPick: (Candidate) -> Unit) {
+private fun TopRow(strip: Strip, onPick: (Candidate) -> Unit, panel: ClipPanel) {
+    val half = Tokens.Gap / 4
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        val label = stringResource(R.string.clipboard)
+        Box(
+            Modifier.padding(half).size(Tokens.TouchTarget).clip(RoundedCornerShape(Tokens.SmallRadius))
+                .background(Tokens.Panel)
+                .clickable(role = Role.Button, onClick = if (panel.clips == null) panel.open else panel.actions.close)
+                .semantics { contentDescription = label }
+                .drawBehind { clipboardIcon(if (panel.clips == null) Tokens.Ink else Tokens.BrandGreen) },
+        )
+        val offered = panel.offered
+        when {
+            panel.clips != null -> Box(Modifier.weight(1f))
+            strip.candidates.isEmpty() && offered != null -> {
+                val shown = stringResource(R.string.paste_clip, offered.text.take(60).replace('\n', ' '))
+                Box(
+                    Modifier.weight(1f).padding(half).heightIn(min = Tokens.TouchTarget)
+                        .clip(RoundedCornerShape(Tokens.SmallRadius)).background(Tokens.Panel)
+                        .clickable(role = Role.Button) { panel.actions.paste(offered) }
+                        .padding(horizontal = Tokens.Gap),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    BasicText(shown, maxLines = 1, overflow = TextOverflow.Ellipsis, style = TextStyle(color = Tokens.BrandGreen, fontSize = 16.sp))
+                }
+            }
+            strip.visible -> SuggestionStrip(strip, onPick, Modifier.weight(1f))
+            else -> Box(Modifier.weight(1f))
+        }
+    }
+}
+
+private fun DrawScope.clipboardIcon(color: Color) {
+    val w = size.width
+    val line = Stroke(width = 1.8.dp.toPx())
+    val corner = CornerRadius(2.dp.toPx())
+    drawRoundRect(color, Offset(w * 0.3f, w * 0.27f), Size(w * 0.4f, w * 0.5f), corner, style = line)
+    drawRoundRect(color, Offset(w * 0.39f, w * 0.21f), Size(w * 0.22f, w * 0.12f), corner)
+}
+
+@Composable
+private fun SuggestionStrip(strip: Strip, onPick: (Candidate) -> Unit, modifier: Modifier) {
     val half = Tokens.Gap / 4
     val label = stringResource(R.string.suggestions)
     Row(
-        Modifier.fillMaxWidth().padding(half).semantics { contentDescription = label },
+        modifier.padding(half).semantics { contentDescription = label },
         horizontalArrangement = Arrangement.spacedBy(half * 2),
     ) {
         for (slot in 0 until 3) {

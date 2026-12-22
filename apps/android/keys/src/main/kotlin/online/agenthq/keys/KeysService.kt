@@ -35,6 +35,11 @@ class KeysService : InputMethodService(), SavedStateRegistryOwner {
     private var lastShiftAt = 0L
     private var lastSpaceAt = 0L
     private var suggested: Pair<String, Suggestions>? = null
+
+    private var clips by mutableStateOf<List<Clip>?>(null)
+    private var offeredClip by mutableStateOf<Clip?>(null)
+    private var clipboard: ClipboardKeeper? = null
+    private val clipActions = ClipActions(::paste, { clipboard?.togglePin(it.text) }, { clipboard?.remove(it.text) }, { clipboard?.clear() }, { clips = null })
     private val dictionary by lazy { WordDictionary(resources) { refreshSuggestions() } }
 
     override fun onCreate() {
@@ -43,6 +48,7 @@ class KeysService : InputMethodService(), SavedStateRegistryOwner {
         stateController.performAttach()
         stateController.performRestore(null)
         lifecycle.currentState = Lifecycle.State.RESUMED
+        clipboard = ClipboardKeeper(this, ::inPasswordField, ::refreshClips)
     }
 
     override fun onCreateInputView(): View {
@@ -52,7 +58,10 @@ class KeysService : InputMethodService(), SavedStateRegistryOwner {
         }
         return ComposeView(this).apply {
             setViewCompositionStrategy(ViewCompositionStrategy.DisposeOnDetachedFromWindow)
-            setContent { KeyboardView(layout, strip, { haptic(this) }, ::press, ::repeatDelete, ::pick) }
+            setContent {
+                val panel = ClipPanel(clips, offeredClip, ::openClipboard, clipActions)
+                KeyboardView(layout, strip, { haptic(this) }, ::press, ::repeatDelete, ::pick, panel)
+            }
         }
     }
 
@@ -64,6 +73,8 @@ class KeysService : InputMethodService(), SavedStateRegistryOwner {
         rejected = null
         lastShiftAt = 0L
         lastSpaceAt = 0L
+        clips = null
+        clipboard?.read()
         refreshState()
     }
 
@@ -74,6 +85,28 @@ class KeysService : InputMethodService(), SavedStateRegistryOwner {
         rejected = null
         suggested = null
         strip = Strip.Off
+        clips = null
+    }
+
+    private fun inPasswordField(): Boolean =
+        currentInputStarted && isPassword(currentInputEditorInfo?.inputType ?: InputType.TYPE_NULL)
+
+    private fun openClipboard() {
+        clipboard?.read()
+        clips = clipboard?.list().orEmpty()
+    }
+
+    private fun refreshClips() {
+        offeredClip = clipboard?.fresh()
+        if (clips != null) clips = clipboard?.list().orEmpty()
+    }
+
+    private fun paste(clip: Clip) {
+        currentInputConnection?.commitText(clip.text, 1)
+        clips = null
+        offeredClip = null
+        lastAuto = null
+        refreshState()
     }
 
     override fun onUpdateSelection(
@@ -100,6 +133,8 @@ class KeysService : InputMethodService(), SavedStateRegistryOwner {
     }
 
     private fun handleKey(key: Key) {
+        // The offer of a paste makes way once typing starts.
+        offeredClip = null
         val now = SystemClock.uptimeMillis()
         val doubleTap = key.action == KeyAction.SHIFT && now - lastShiftAt < DOUBLE_TAP_MS
         lastShiftAt = if (key.action == KeyAction.SHIFT && !doubleTap) now else 0L
@@ -246,6 +281,7 @@ class KeysService : InputMethodService(), SavedStateRegistryOwner {
     }
 
     override fun onDestroy() {
+        clipboard?.release()
         dictionary.release()
         lifecycle.currentState = Lifecycle.State.DESTROYED
         super.onDestroy()
