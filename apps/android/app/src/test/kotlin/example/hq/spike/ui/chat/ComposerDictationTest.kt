@@ -221,9 +221,11 @@ class ComposerDictationTest {
     }
 
     @Test fun wordsSentAtOnceAreNotLookedOver() {
-        var dictation: ComposerDictation? = null
-        dictation = dictation { _, rec, part, _ -> rec(); part("go"); dictation?.finish {}; "go" }
-        dictation.start(0, 0)
+        val end = CompletableDeferred<Unit>()
+        val d = dictation { _, rec, part, _ -> rec(); part("go"); end.await(); "go" }
+        d.start(0, 0)
+        d.finish {}
+        end.complete(Unit)
         assertTrue(lookedOver.isEmpty())
     }
 
