@@ -310,6 +310,27 @@ pub fn zoom_main(app: &AppHandle, command: hq_desktop::view_menu::Command) {
     }
 }
 
+/// Makes HQ's web view out of sight when it is not there yet, so a paired hub's sign-in is known
+/// before the person opens a page. Does nothing while the window is closed.
+pub async fn preload_main(app: &AppHandle, desktop: &Desktop) -> Result<(), String> {
+    let Some(window) = window(app) else {
+        return Ok(());
+    };
+    if overlay(app, MAIN).is_some() {
+        return Ok(());
+    }
+    show_main_page(app, &window, desktop, "/").await?;
+    if !matches!(current(app), View::Web(_))
+        && let Some(view) = overlay(app, MAIN)
+    {
+        let _ = view.hide();
+        if window.is_focused().unwrap_or(false) {
+            refocus(app);
+        }
+    }
+    Ok(())
+}
+
 /// Shows HQ's web app at one page, or brings its view forward and takes it there.
 pub async fn show_main(app: &AppHandle, desktop: &Desktop, path: &str) -> Result<(), String> {
     let path =

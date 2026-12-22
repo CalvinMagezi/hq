@@ -25,6 +25,8 @@ import kotlinx.coroutines.launch
 import example.hq.spike.data.notifications
 import example.hq.spike.data.answerNotification
 import example.hq.spike.data.approveLowRisk
+import example.hq.spike.data.handoffs
+import example.hq.spike.data.fileSafeHandoffs
 import example.hq.spike.data.clearDone
 import example.hq.spike.data.markAllRead
 import example.hq.spike.data.markRead
@@ -107,6 +109,10 @@ data class InboxUi(
     /** Approve all (low risk): a tap is on its way, and what the last one did in words. */
     val batchBusy: Boolean = false,
     val batchNote: String? = null,
+    /** Finished notes HQ can file together (see [HandoffDesk]), and what the last tap did. */
+    val handoffsSafe: Int = 0,
+    val handoffBusy: Boolean = false,
+    val handoffNote: String? = null,
 ) {
     /** The updates not yet read: what Activity counts. */
     val unreadUpdates: List<InboxCard> get() = ActivityWords.unread(shownUpdates)
@@ -168,6 +174,7 @@ class InboxActions(
     /** Not now on a question: it stays open and HQ asks again later. */
     val onAskNotNow: (InboxCard) -> Unit = {},
     /** Approve all (low risk): the cards HQ marked batchable, approved together. */
+    val onFileHandoffs: () -> Unit = {},
     val onApproveLowRisk: (List<InboxCard>) -> Unit = {},
     /** Marks every update read ("Mark all as read"). */
     val onReadAll: () -> Unit = {},
@@ -207,7 +214,7 @@ class InboxViewModel(app: Application) : AndroidViewModel(app) {
         onAskSignOut = { c -> _state.update { it.copy(askSignOut = c, signOutError = null) } }, onSignOutConfirm = ::signOut,
         onClearHelpers = { clear(NeedsLayout.oldHelpers(_state.value.shownNeeds)) }, onShowOwner = { _state.update { it.copy(catchUpDismissed = true) } }, onRestore = ::restoreDone, onBringBack = ::bringBack, onOpenFile = ::openFile,
         onReminderDone = { answerReminder(it, "done", null) }, onReminderSnooze = { c, until -> answerReminder(c, "snooze", until) },
-        onAskAnswer = ::answerAsk, onAskNotNow = ::putOffAsk, onApproveLowRisk = ::approveLowRisk,
+        onAskAnswer = ::answerAsk, onAskNotNow = ::putOffAsk, onApproveLowRisk = ::approveLowRisk, onFileHandoffs = ::fileHandoffs,
         onSecretFulfill = { id, values -> client.fulfillSecret(id, values) }, onSecretCancel = { id -> client.cancelSecret(id) }, onSecretResolved = ::secretResolved,
         onReadAll = ::readAll, onRead = ::markRead, onForgetSite = ::forgetSite, onClearDone = ::clearDone, onRestoreAll = ::restoreAllGone,
     )
@@ -235,10 +242,12 @@ class InboxViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /** Opens one item on its own page, once the list has it: a notification or a link can arrive before the first read. */
-    fun openItem(id: String) {
+    /** Opens one waiting item's page; [onGone] when it no longer waits, so the tap still lands somewhere. */
+    fun openItem(id: String, onGone: () -> Unit = {}) {
         viewModelScope.launch {
             if (_state.value.needs.none { it.id == id }) refresh()
-            _state.value.needs.firstOrNull { it.id == id }?.let { card -> _state.update { it.copy(details = card) } }
+            val card = _state.value.needs.firstOrNull { it.id == id }
+            if (card != null) _state.update { it.copy(details = card) } else onGone()
         }
     }
 
@@ -271,10 +280,13 @@ class InboxViewModel(app: Application) : AndroidViewModel(app) {
             _state.value.sandboxStarters
         }
         if (_state.value.tab == InboxTab.Done) loadSites()
+        // Asked only when two or more pieces of finished work wait; an HQ without the route has none to offer.
+        val handoffsSafe = if (lists.needs.count { it.sourceTask == HandoffDesk.SOURCE } < HandoffDesk.MIN) 0 else
+            try { HandoffDesk.safeCount(client.handoffs(), lists.needs) } catch (e: HqUnavailable) { 0 }
         // An HQ without the route (older build) answers an error: no requests, the same as none pending.
         val secrets = try { client.pendingSecrets() } catch (e: HqUnavailable) { emptyList() }
         // A poll that began before an answer landed must not bring its card back beside the receipt.
-        _state.update { it.copy(secrets = secrets.filter { s -> it.secretReceipts.none { r -> r.resolution.requestId == s.requestId } }, loaded = true, offline = false, needs = lists.needs, updates = lists.updates, done = lists.done, sandboxStarters = starters, details = it.details?.let { d -> lists.needs.firstOrNull { n -> n.id == d.id } }, ownerOnlyCount = pending.needsOwnerOnly, checkedAt = InboxWords.clock(java.time.OffsetDateTime.now().toString())) }
+        _state.update { it.copy(secrets = secrets.filter { s -> it.secretReceipts.none { r -> r.resolution.requestId == s.requestId } }, loaded = true, offline = false, needs = lists.needs, updates = lists.updates, done = lists.done, handoffsSafe = handoffsSafe, sandboxStarters = starters, details = it.details?.let { d -> lists.needs.firstOrNull { n -> n.id == d.id } }, ownerOnlyCount = pending.needsOwnerOnly, checkedAt = InboxWords.clock(java.time.OffsetDateTime.now().toString())) }
     }
 
     /** A secret request was answered: its card gives way to a receipt now, not at the next poll. */
@@ -501,19 +513,48 @@ class InboxViewModel(app: Application) : AndroidViewModel(app) {
         } else {
             // A helper is answered in its own terminal first, and only if its screen still shows the dialog this card quoted.
             if (card.kind == CardKind.HelperAsks && card.sessionId != null && !answerHelper(card, if (allow) "enter" else "esc")) return@submitAnswer
-            client.answerNotification(card.id, action ?: if (allow) "approve" else "reject")
+            client.answerNotification(card.id, action ?: InboxWords.actionFor(card.kind, allow))
         }
         val spoken = allow && card.kind == CardKind.Approval && card.quote != null && card.threadId != null
         // The card leaves now, not after the refresh below has read the lists again: that read is several requests one after another.
         _state.update {
             it.copy(
-                answering = it.answering - card.id, details = null, line = InboxLine(if (allow) "Allowed." else "Not now. Nothing was done."),
+                answering = it.answering - card.id, details = null, line = InboxLine(answeredLine(card.kind, allow)),
                 allowed = if (spoken) Allowed(card, InboxWords.clock(java.time.OffsetDateTime.now().toString())) else it.allowed,
                 needs = it.needs.filter { n -> n.id !in card.ids },
             )
         }
         if (card.kind == CardKind.Approval || card.kind == CardKind.SandboxGrant || card.kind == CardKind.HelperAsks) showResolved(card, allow)
         refresh()
+    }
+
+    private fun answeredLine(kind: CardKind, allow: Boolean): String {
+        val stopped = when (kind) {
+            CardKind.DeskCap -> if (allow) R.string.desk_cap_raised else R.string.desk_cap_stopped
+            CardKind.PausedHelper -> if (allow) R.string.paused_helper_resumed else R.string.paused_helper_stopped
+            else -> return if (allow) "Allowed." else "Not now. Nothing was done."
+        }
+        return getApplication<Application>().getString(stopped)
+    }
+
+    /** File the finished notes that are safe to file together; HQ checks each one again. */
+    private fun fileHandoffs() {
+        if (_state.value.handoffBusy) return
+        _state.update { it.copy(handoffBusy = true, handoffNote = null) }
+        viewModelScope.launch {
+            val app = getApplication<Application>()
+            val note = try {
+                val r = client.fileSafeHandoffs()
+                if (r.failed > 0) app.getString(R.string.handoff_desk_partial, r.filed.toString(), r.failed.toString())
+                else app.resources.getQuantityString(R.plurals.handoff_desk_done, r.filed, r.filed.toString())
+            } catch (e: HqUnavailable) {
+                app.getString(R.string.handoff_desk_failed)
+            }
+            _state.update { it.copy(handoffBusy = false, handoffNote = note) }
+            refresh()
+            kotlinx.coroutines.delay(BATCH_NOTE_MS)
+            _state.update { if (it.handoffNote == note) it.copy(handoffNote = null) else it }
+        }
     }
 
     /** Sends [key] to the helper if its live screen still shows the quoted dialog; says why and returns false if not. */
@@ -658,7 +699,7 @@ class InboxViewModel(app: Application) : AndroidViewModel(app) {
 
 class InboxLists(val needs: List<InboxCard>, val updates: List<InboxCard>, val done: List<DoneEntry>)
 
-internal val NEEDS_ORDER = listOf(CardKind.SignIn, CardKind.Reminder, CardKind.Ask, CardKind.HelperAsks, CardKind.SandboxGrant, CardKind.TaskReview, CardKind.Approval, CardKind.HelperStuck)
+internal val NEEDS_ORDER = listOf(CardKind.SignIn, CardKind.Reminder, CardKind.Ask, CardKind.HelperAsks, CardKind.SandboxGrant, CardKind.TaskReview, CardKind.Approval, CardKind.DeskCap, CardKind.PausedHelper, CardKind.HelperStuck)
 
 /** What the three tabs show for what the server holds: things that need the owner, updates, and what the owner already decided. */
 fun inboxLists(pending: List<example.hq.spike.data.HqClient.InboxItem>, history: List<example.hq.spike.data.HqClient.InboxItem>): InboxLists {

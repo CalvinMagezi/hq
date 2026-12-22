@@ -48,6 +48,11 @@ pub(crate) fn relay_session(
 ) -> (hq_agent::session::SessionConfig, PathBuf) {
     let session = hq_agent::session::SessionConfig {
         model: hq_core::config::resolve_session_model(config),
+        tool_origin: if live_user {
+            hq_db::tool_usage::ORIGIN_NATIVE_CHAT
+        } else {
+            hq_db::tool_usage::ORIGIN_DRIVER_WAKE
+        },
         max_budget_usd: (!live_user)
             .then_some(config.budget.session_cap_usd)
             .flatten(),

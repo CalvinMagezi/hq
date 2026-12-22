@@ -13,6 +13,7 @@ mod mod_commands;
 mod native;
 mod notify;
 mod terminal_commands;
+mod tray;
 mod update_commands;
 mod workspace;
 

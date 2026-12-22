@@ -1,0 +1,1 @@
+The agent ledger now has a retention and a record that outlives it. Reads (a task or note opened, a search) stay in the database 90 days and everything else 365 days. Before a row goes, the daily cleanup copies each closed month to an owner-only file under `_data/ledger/`, and a new `trace_export` tool writes a filtered copy on request.

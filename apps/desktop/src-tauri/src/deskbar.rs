@@ -18,6 +18,9 @@ use tauri::{
 /// Set while a summon waits for the page to finish loading, so a first summon shows the bar once
 /// it has something to draw instead of a blank white panel.
 static SHOW_WHEN_LOADED: AtomicBool = AtomicBool::new(false);
+/// Set while the bar is showing (or about to) because something new waits, not because the person
+/// asked for it. Such a bar never takes the keyboard, and goes when nothing waits.
+static PEEKING: AtomicBool = AtomicBool::new(false);
 
 /// Shows the bar on the screen with the mouse, or hides it when it is already showing.
 pub async fn toggle(app: AppHandle) {
@@ -28,8 +31,38 @@ pub async fn toggle(app: AppHandle) {
         return;
     }
     let desktop = app.state::<Arc<Desktop>>().inner().clone();
+    PEEKING.store(false, Ordering::SeqCst);
     if let Err(e) = summon(&app, &desktop).await {
         eprintln!("desk bar: could not show it: {e}");
+    }
+}
+
+/// Shows the bar by itself, leaving the keyboard with whatever the person is typing in. Does
+/// nothing when it is already showing.
+pub async fn peek(app: &AppHandle, desktop: &Desktop) {
+    if app
+        .get_webview_window(LABEL)
+        .is_some_and(|w| w.is_visible().unwrap_or(false))
+    {
+        return;
+    }
+    PEEKING.store(true, Ordering::SeqCst);
+    if let Err(e) = summon(app, desktop).await {
+        eprintln!("desk bar: could not show it: {e}");
+    }
+}
+
+/// Puts away a bar that showed by itself, unless the person has since clicked into it.
+pub fn unpeek(app: &AppHandle) {
+    if !PEEKING.swap(false, Ordering::SeqCst) {
+        return;
+    }
+    // One still loading must not come up after all.
+    SHOW_WHEN_LOADED.store(false, Ordering::SeqCst);
+    if let Some(window) = app.get_webview_window(LABEL)
+        && !window.is_focused().unwrap_or(false)
+    {
+        let _ = window.hide();
     }
 }
 
@@ -62,6 +95,9 @@ fn reveal(app: &AppHandle, window: &WebviewWindow) -> Result<(), String> {
         let _ = window.set_position(PhysicalPosition::new(at.x, at.y));
     }
     window.show().map_err(|e| e.to_string())?;
+    if PEEKING.load(Ordering::SeqCst) {
+        return Ok(());
+    }
     window.set_focus().map_err(|e| e.to_string())?;
     if let Some(view) = app.get_webview(LABEL) {
         let _ = view.set_focus();
