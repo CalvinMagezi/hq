@@ -186,6 +186,9 @@ class OnDeviceRecognitionService : RecognitionService() {
             } catch (e: Exception) {
                 Log.w(TAG, "dictation for another app failed", e)
                 tell(caller) { it.error(SpeechRecognizer.ERROR_CLIENT) }
+            } finally {
+                // With HQ's own screen away, the model goes again after a while.
+                VoiceEngines.speechReady(applicationContext).left()
             }
         }
     }

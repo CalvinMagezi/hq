@@ -195,7 +195,7 @@ class ComposerDictationTest {
         assertEquals("Call mum", state.value.draft)
         assertEquals(DictationPhase.Off, state.value.dictation.phase)
         assertFalse(state.value.dictation.cold)
-        assertEquals(listOf(Counter.MicTapToOpen to 0, Counter.MicTapToReady to 2), counted)
+        assertEquals(listOf(Counter.MicTapToOpen to 0, Counter.SpeechReadyOnTap to 1, Counter.MicTapToReady to 2), counted)
     }
 
     @Test fun theWaitAfterTheTapIsCountedInFourSteps() {

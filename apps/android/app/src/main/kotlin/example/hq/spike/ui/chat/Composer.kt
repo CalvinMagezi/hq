@@ -3,6 +3,9 @@ package example.hq.spike.ui.chat
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.waitForUpOrCancellation
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
@@ -26,8 +29,10 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -36,6 +41,7 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.LiveRegionMode
@@ -180,7 +186,8 @@ private fun MessageRow(state: ChatUiState, actions: ChatActions, onVoice: (Int, 
         BasicTextField(
             value = field.value, onValueChange = field.onChange, readOnly = listening, textStyle = HqType.Body.copy(color = Mts.Ink),
             cursorBrush = SolidColor(Mts.Ink), maxLines = MAX_LINES,
-            modifier = Modifier.weight(1f).focusRequester(focus).heightIn(min = 48.dp).clip(FieldShape).background(Mts.Surface100)
+            // A box being written in may be dictated into next: have the speech model ready.
+            modifier = Modifier.weight(1f).onFocusChanged { if (it.isFocused) actions.onWantSpeech() }.focusRequester(focus).heightIn(min = 48.dp).clip(FieldShape).background(Mts.Surface100)
                 .border(1.dp, Mts.Line, FieldShape).padding(horizontal = 16.dp, vertical = 11.dp),
             decorationBox = { inner ->
                 Box {
@@ -241,9 +248,23 @@ private fun SendButton(enabled: Boolean, onSend: () -> Unit) {
 @Composable
 private fun VoiceButton(onVoice: () -> Unit) {
     val label = stringResource(R.string.chat_voice)
+    // The microphone opens as the finger goes down, not when it lifts. A screen reader's click, which has no finger, still works.
+    var pressed by remember { mutableStateOf(false) }
+    val start by rememberUpdatedState(onVoice)
     Box(
         Modifier.size(48.dp).clip(CircleShape).background(Mts.Surface200).border(1.dp, Mts.Line, CircleShape)
-            .clickable(role = Role.Button, onClickLabel = label, onClick = onVoice).semantics { contentDescription = label },
+            .pointerInput(Unit) {
+                awaitEachGesture {
+                    awaitFirstDown(requireUnconsumed = false)
+                    pressed = true
+                    start()
+                    if (waitForUpOrCancellation() == null) pressed = false
+                }
+            }
+            .clickable(role = Role.Button, onClickLabel = label) {
+                if (!pressed) start()
+                pressed = false
+            }.semantics { contentDescription = label },
         contentAlignment = Alignment.Center,
     ) {
         Icon(HqIcons.Mic, null, Modifier.size(24.dp), tint = Mts.Ink)

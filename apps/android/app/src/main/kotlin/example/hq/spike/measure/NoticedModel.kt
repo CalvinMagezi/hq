@@ -54,6 +54,8 @@ object Noticed {
         line(R.string.noticed_group_saved_copy, R.string.noticed_label_saved_age, R.string.noticed_what_saved_age, Counter.SavedCopyAge, Shape.Ages),
         line(R.string.noticed_group_mic, R.string.noticed_label_mic_open, R.string.noticed_what_mic_open, Counter.MicTapToOpen, Shape.Ages),
         line(R.string.noticed_group_mic, R.string.noticed_label_mic_ready, R.string.noticed_what_mic_ready, Counter.MicTapToReady, Shape.Ages),
+        line(R.string.noticed_group_speech, R.string.noticed_label_speech_ready, R.string.noticed_what_speech_ready, Counter.SpeechReadyOnTap, Shape.OfTotal, two = true),
+        line(R.string.noticed_group_speech, R.string.noticed_label_speech_let_go, R.string.noticed_what_speech_let_go, Counter.SpeechLetGoLowMemory, Shape.Number),
     )
 
     private fun line(group: Int, label: Int, what: Int, counter: Counter, shape: Shape, two: Boolean = false, asks: Boolean = false) =

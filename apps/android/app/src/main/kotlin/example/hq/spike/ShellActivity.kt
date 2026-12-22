@@ -315,7 +315,10 @@ class ShellActivity : ComponentActivity() {
         AppLock.leftAt = stoppedAt
         chat.left()
         // A turn of the screen recreates this activity and dictation carries on; leaving the app ends it.
-        if (!isChangingConfigurations) chat.dictationLeft()
+        if (!isChangingConfigurations) {
+            chat.dictationLeft()
+            example.hq.spike.voice.VoiceEngines.speechReady(this).left()
+        }
         example.hq.spike.ui.shell.ResumePoint.keep(this, lastPlace)
         Thread { example.hq.spike.update.Updater.leftApp(applicationContext) }.start()
         super.onStop()
@@ -325,6 +328,8 @@ class ShellActivity : ComponentActivity() {
         super.onResume()
         rereadNotifications()
         chat.dictationReturned(locked)
+        // The chat is in front: the speech model is loaded before a tap on the microphone asks for it.
+        if (!locked && lastPlace == Place.Chat) example.hq.spike.voice.VoiceEngines.speechReady(this).want(example.hq.spike.voice.SpeechReady.AFTER_RESUME_MS)
         // Coming back to the chat by any door (the icon, a widget, Recents) answers the reply notice that was waiting.
         if (example.hq.spike.update.AppVisibility.inChat) example.hq.spike.ui.chat.clearReplyNotice(this)
         chat.checkAssistantOffer()
