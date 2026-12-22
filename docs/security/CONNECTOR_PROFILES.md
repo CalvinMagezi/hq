@@ -8,7 +8,7 @@ out what else HQ has by trying names.
 |---|---|---|---|
 | `read` | `AGENTHQ_SPARK_API_KEY` | Read only | Search and read the vault, session logs and events, memory graph. |
 | `notes` | `AGENTHQ_NOTES_API_KEY` | Notes and tasks | `read`, plus adding and editing notes, plus the task tools. |
-| `agent` | none (a principal key, `hq principal add --profile agent`) | Working agent | `notes`, less the chat-history tools, plus task history and activity, note provenance, task links and batch reads. Its writes into the People, Finances and Family folders are refused. |
+| `agent` | none (a principal key, `hq principal add --profile agent`) | Working helper | `notes`, less the chat-history tools, plus task history and activity, note provenance, task links and batch reads. Its writes into the People, Finances and Family folders are refused. |
 | `full` | `AGENTHQ_API_KEY` | Everything | Every tool, with the connector's approval rules. |
 
 The lists live in `crates/hq-mcp/src/gateway.rs`: `spark_readonly_allowlist()` (read),
