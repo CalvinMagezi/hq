@@ -133,7 +133,10 @@ fn ensure_no_running_daemon(config: &HqConfig) -> Result<()> {
         Ok(None) => anyhow::bail!(
             "another hq daemon is already running (instance lock held) — stop it first"
         ),
-        Ok(Some(_lock)) => Ok(()),
+        Ok(Some(lock)) => {
+            lock.release();
+            Ok(())
+        }
     }
 }
 
