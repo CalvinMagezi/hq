@@ -14,23 +14,34 @@
 
 /* ---------- tokens: MTS dark, as HqTheme.kt (Mts object) ---------- */
 :root{
-  --surface-000:#000000;   /* app ground, top bar, lists (phone: background) */
-  --surface-100:#231F20;   /* bars, cards, sheets, settings sets */
-  --surface-200:#322E2F;   /* selected row, tonal button, dialog, user bubble */
-  --ink:#FFFFFF; --ink-muted:#D0D2D3;
-  --line:#8A8687;          /* control borders, 3:1 on 000 and 100 */
-  --hairline:#4A4647;      /* dividers and card outlines only */
-  --brand-green:#22FF37; --brand-blue:#00ADEE; --brand-indigo:#2E3191; --brand-sky:#00C6FA;
-  --on-green:#000000; --on-blue:#000000; --on-indigo:#FFFFFF;
-  --text-blue:#00ADEE; --text-green:#22FF37;
-  --action-border:#22FF37; --action-hover:#7DFF8B;
+  /* tokens:start dark */
+  --surface-000:#000000;
+  --surface-100:#231F20;
+  --surface-200:#322E2F;
+  --ink:#FFFFFF;
+  --ink-muted:#D0D2D3;
+  --line:#8A8687;
+  --hairline:#4A4647;
+  --brand-green:#22FF37;
+  --brand-blue:#00ADEE;
+  --brand-indigo:#2E3191;
+  --brand-sky:#00C6FA;
+  --on-green:#000000;
+  --on-blue:#000000;
+  --on-indigo:#FFFFFF;
+  --text-blue:#00ADEE;
+  --text-green:#22FF37;
+  --action-border:#22FF37;
+  --action-hover:#7DFF8B;
   --focus-ring:#00ADEE;
-  --danger:#FF6B6B;        /* MTS danger-text: 7.6:1 on 000, 5.9 on 100, 4.8 on 200 */
-  --danger-hover:#FF8F8F;  /* derived */
-  --warn:#FFB300;          /* derived: the phone's Mts.Amber, 11.7:1 on 000. Needs you, starting, saved */
-  --mark-ground:#0A0A0F;   /* behind the HQ mark only (Mts.LauncherGround) */
-  --snack-action:#00668F;  /* Undo on the inverted toast (MTS text-blue, light) */
+  --danger:#FF6B6B;
+  --danger-hover:#FF8F8F;
+  --on-danger:#000000;
+  --warn:#FFB300;
+  --mark-ground:#0A0A0F;
+  --snack-action:#00668F;
   --scrim:rgba(0,0,0,.62);
+  /* tokens:end */
   --font-sans:"Clear Sans",system-ui,-apple-system,"Segoe UI",sans-serif;
   --font-mono:ui-monospace,"JetBrains Mono",Menlo,Consolas,monospace;
   --space-1:4px;--space-2:8px;--space-3:12px;--space-4:16px;--space-5:24px;--space-6:32px;--space-7:48px;--space-8:64px;
@@ -42,9 +53,23 @@
 }
 /* Light theme: MTS light values, ready for the owner decision. Not drawn by default. */
 [data-theme="light"]{
-  --surface-000:#F9F9F9;--surface-100:#FFFFFF;--surface-200:#F1F2F2;--ink:#000000;--ink-muted:#555555;
-  --line:#767676;--hairline:#D0D2D3;--text-blue:#00668F;--text-green:#006B1A;--action-border:#000000;
-  --focus-ring:#00668F;--danger:#C4001A;--danger-hover:#A30016;--warn:#8A5A00;--scrim:rgba(0,0,0,.4)}
+  /* tokens:start light */
+  --surface-000:#F9F9F9;
+  --surface-100:#FFFFFF;
+  --surface-200:#F1F2F2;
+  --ink:#000000;
+  --ink-muted:#555555;
+  --line:#767676;
+  --hairline:#D0D2D3;
+  --text-blue:#00668F;
+  --text-green:#006B1A;
+  --action-border:#000000;
+  --focus-ring:#00668F;
+  --danger:#C4001A;
+  --danger-hover:#A30016;
+  --warn:#8A5A00;
+  --scrim:rgba(0,0,0,.4);
+  /* tokens:end */}
 
 /* ---------- base ---------- */
 .a-app{container:app/inline-size;position:relative;box-sizing:border-box;background:var(--surface-000);color:var(--ink);font:400 16px/24px var(--font-sans);-webkit-font-smoothing:antialiased;overflow:hidden}

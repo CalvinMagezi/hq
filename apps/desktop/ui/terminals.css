@@ -3,32 +3,34 @@
 @font-face { font-family: 'JetBrains Mono'; src: url('fonts/jetbrains-mono-latin-400-normal.woff2') format('woff2'); font-weight: 400; font-style: normal; font-display: block; }
 @font-face { font-family: 'JetBrains Mono'; src: url('fonts/jetbrains-mono-latin-700-normal.woff2') format('woff2'); font-weight: 700; font-style: normal; font-display: block; }
 :root {
-  /* MTS dark tokens, the same family hq-web uses (apps/hq-web/src/styles/aligned-ui.css). */
-  --bg: #231f20;
-  --side: #000000;
-  --line: #4a4647;
-  --hair: #4a4647;
-  --line-strong: #8a8687;
-  --ink: #ffffff;
-  /* Both clear 4.5:1 on every surface they sit on (the side, the stage, a lit row, a menu). */
-  --muted: #d0d2d3;
-  --dim: #a9a6a7;
-  --row: #322e2f;
-  --hover: #2c2829;
-  --press: #3a3536;
-  --menu: #322e2f;
-  /* Blue is work in motion, green is done and go, amber is waiting for you, red is failed. */
-  --accent: #00adee;
-  --sky: #00c6fa;
-  --indigo: #2e3191;
-  --warn: #ffb300;
-  --warn-wash: #3a2e10;
-  --accent-wash: #0b3445;
-  --danger: #ff7f7f;
-  --danger-wash: #3d1f22;
-  --on-color: #000000;
-  --crab: #e0896a;
-  --brand: #22ff37;
+  /* The colours come from apps/tokens/tokens.yaml.
+     --muted and --dim clear 4.5:1 on every surface they sit on (the side, the stage, a lit row, a menu).
+     Blue is work in motion, green is done and go, amber is waiting for you, red is failed. */
+  /* tokens:start terminals */
+  --bg:#231F20;
+  --side:#000000;
+  --line:#4A4647;
+  --hair:#4A4647;
+  --line-strong:#8A8687;
+  --ink:#FFFFFF;
+  --muted:#D0D2D3;
+  --dim:#A9A6A7;
+  --row:#322E2F;
+  --hover:#2C2829;
+  --press:#3A3536;
+  --menu:#322E2F;
+  --accent:#00ADEE;
+  --sky:#00C6FA;
+  --indigo:#2E3191;
+  --warn:#FFB300;
+  --warn-wash:#3A2E10;
+  --accent-wash:#0B3445;
+  --danger:#FF7F7F;
+  --danger-wash:#3D1F22;
+  --on-color:#000000;
+  --crab:#E0896A;
+  --brand:#22FF37;
+  /* tokens:end */
   --ui: 'Clear Sans', -apple-system, 'SF Pro Text', system-ui, sans-serif;
   --mono: 'JetBrains Mono', 'SF Mono', Menlo, Monaco, Consolas, monospace;
 }

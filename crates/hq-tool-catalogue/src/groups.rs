@@ -48,7 +48,10 @@ pub(crate) const CATALOGUE: &[ToolSpec] = &[
     spec("host", Surfaces::Both, host).db(),
     spec("night", Surfaces::Chat, night).db(),
     spec("approvals_census", Surfaces::Mcp, approvals_census).db(),
+    // Outside agents only: HQ's own chat has its own `run_steps` (`hq-agent`).
+    spec("run_steps", Surfaces::Mcp, run_steps),
     spec("trace", Surfaces::Mcp, trace).db(),
+    spec("egress_report", Surfaces::Both, egress_report).db(),
     spec("browser", Surfaces::Chat, browser).db(),
     spec("helper_browser", Surfaces::Mcp, helper_browser),
     spec("background_turns", Surfaces::Both, background_turns).db(),
@@ -251,6 +254,10 @@ fn night(s: &ToolServices) -> Tools {
     vec![Box::new(hq_tools::night::NightReadyTool::new(s.db()))]
 }
 
+fn run_steps(_: &ToolServices) -> Tools {
+    vec![Box::new(hq_tools::run_steps::RunStepsTool)]
+}
+
 /// What asked the owner and how much, counts only: over MCP, so a helper or the CLI can read it.
 fn approvals_census(s: &ToolServices) -> Tools {
     vec![Box::new(
@@ -267,6 +274,13 @@ fn trace(s: &ToolServices) -> Tools {
             s.vault_path.clone(),
         )),
     ]
+}
+
+/// What left this machine, to whom, and what the folder rules held back.
+fn egress_report(s: &ToolServices) -> Tools {
+    vec![Box::new(hq_tools::egress_report::EgressReportTool::new(
+        s.db(),
+    ))]
 }
 
 /// The owner's own Chrome: native chat only, never the MCP registry, where any local client

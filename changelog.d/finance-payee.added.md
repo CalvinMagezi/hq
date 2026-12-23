@@ -1,0 +1,1 @@
+The money ledger remembers who you paid as a scrambled code (never the name or number), suggests the category you last confirmed for them, and its spending chart now adds up by category. Import once more to fill in older rows.

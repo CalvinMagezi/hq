@@ -52,6 +52,7 @@ mod lane_quotas_api;
 mod list_etag;
 mod lock_guard;
 mod mcp_http;
+mod meeting_new;
 mod memory_api;
 mod model_api;
 mod note_ids;
@@ -121,6 +122,7 @@ mod walk_away_api;
 mod web_push;
 mod workbench_api;
 mod ws;
+pub use ws::save_running_replies;
 
 #[cfg(test)]
 use axum::Router;

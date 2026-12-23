@@ -26,8 +26,9 @@ use crate::Database;
 
 /// Longest window the census reads; the call rows are kept 30 days.
 pub const MAX_DAYS: i64 = 30;
-/// Command shapes listed.
-const TOP_SHAPES: usize = 10;
+/// Command shapes listed, most asked first. High enough to name every one in practice, so the
+/// asks behind `host_run` add up; a cap only so a stray window cannot return thousands.
+const MAX_SHAPES: usize = 200;
 /// A running helper that has not updated for this long is counted only to its last update, so a
 /// session nobody closed does not add hours forever.
 const STALE_RUNNING_SECS: i64 = 6 * 3600;
@@ -93,6 +94,8 @@ pub struct SourceCensus {
     pub sources: Vec<SourceRow>,
     /// `host_run` command shapes, most asked first.
     pub host_run_shapes: Vec<ShapeRow>,
+    /// The tools a connected agent's cards asked to run, most asked first.
+    pub connector_tools: Vec<(String, usize)>,
     /// Policy escalations helpers raised, by dialog kind (`command`, `edit`, `path`, `unknown`).
     pub escalations: Vec<(String, usize)>,
     pub load: LoadView,
@@ -145,6 +148,7 @@ pub fn census(db: &Database, days: i64, now: DateTime<Utc>) -> Result<SourceCens
             total_asks,
             sources,
             host_run_shapes: host_run_shapes(c, from)?,
+            connector_tools: connector_tools(c, from)?,
             escalations: escalations(c, from)?,
             load: LoadView::of(load_on(c, from, to, total_asks)?),
         })
@@ -402,7 +406,7 @@ fn host_run_shapes(c: &Connection, from: i64) -> Result<Vec<ShapeRow>> {
           ORDER BY COUNT(*) DESC, shape ASC, folder_class ASC LIMIT ?2",
     )?;
     let rows = stmt
-        .query_map(params![from, TOP_SHAPES as i64], |r| {
+        .query_map(params![from, MAX_SHAPES as i64], |r| {
             Ok(ShapeRow {
                 shape: r.get(0)?,
                 folder_class: r.get(1)?,
@@ -415,6 +419,28 @@ fn host_run_shapes(c: &Connection, from: i64) -> Result<Vec<ShapeRow>> {
         })?
         .collect::<rusqlite::Result<Vec<_>>>()?;
     Ok(rows)
+}
+
+/// Which tools the connector's cards were for. A card's key is
+/// `connector:<grant>:<tool>:<digest of the arguments>`; only the tool's name is read out.
+fn connector_tools(c: &Connection, from: i64) -> Result<Vec<(String, usize)>> {
+    let mut stmt = c.prepare(
+        "SELECT dedup_key FROM value_items
+          WHERE kind = 'action_needed' AND source_task = 'mcp-connector'
+            AND CAST(strftime('%s', created_at) AS INTEGER) >= ?1",
+    )?;
+    let keys = stmt
+        .query_map(params![from], |r| r.get::<_, Option<String>>(0))?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    let mut counts = std::collections::BTreeMap::<String, usize>::new();
+    for key in keys.into_iter().flatten() {
+        if let Some(tool) = key.split(':').nth(2).filter(|t| !t.is_empty()) {
+            *counts.entry(tool.to_string()).or_default() += 1;
+        }
+    }
+    let mut out: Vec<(String, usize)> = counts.into_iter().collect();
+    out.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+    Ok(out)
 }
 
 /// Escalated policy decisions by dialog kind: what helpers' command policies left to the owner.

@@ -50,6 +50,7 @@ data class BriefActions(
 private fun sectionTitle(section: String): Int = when (section) {
     "needs_you" -> R.string.brief_section_needs_you
     "due" -> R.string.brief_section_due
+    "meetings" -> R.string.brief_section_meetings
     "helpers" -> R.string.brief_section_helpers
     "done" -> R.string.brief_section_done
     "stuck" -> R.string.brief_section_stuck

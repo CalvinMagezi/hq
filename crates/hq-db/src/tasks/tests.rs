@@ -309,8 +309,8 @@ fn delete_with_subtasks_needs_cascade_and_cleans_dependencies() {
     assert!(get(&db, "tk-o").depends_on.is_empty());
 }
 
-/// A file-backed database: the in-memory one uses shared-cache locking,
-/// which fails fast instead of waiting like real WAL connections do.
+/// A file-backed database, for the tests that need real WAL connections: there a reader never
+/// holds up a writer, which the in-memory database cannot show.
 fn setup_file_db() -> (Database, String) {
     let path = std::env::temp_dir().join(format!("hq-tasks-{}.db", uuid::Uuid::new_v4()));
     let db = Database::open(&path).unwrap();

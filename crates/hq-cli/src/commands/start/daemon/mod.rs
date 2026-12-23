@@ -555,6 +555,12 @@ fn default_tasks() -> Vec<DaemonTask> {
             Duration::from_secs(1800),
             Duration::from_secs(120),
         ),
+        // Notes of meetings that ended, after the calendar so it can tell which did.
+        DaemonTask::delayed(
+            "meeting-notes",
+            Duration::from_secs(1800),
+            Duration::from_secs(420),
+        ),
         // Every 30 minutes — Ollama-heavy tasks staggered to avoid simultaneous model loading at startup
         DaemonTask::delayed(
             "memory-consolidation",
@@ -644,6 +650,9 @@ fn default_tasks() -> Vec<DaemonTask> {
         // Archives old completed tasks when `tasks.auto_archive_after_days` is set; display only.
         DaemonTask::with_default_timeout("task-auto-archive", Duration::from_secs(86400)),
         DaemonTask::with_default_timeout("task-stale-pass", Duration::from_secs(86400)),
+        // Quiet to-dos, stuck blocks and finished parents (`tasks.tidy`, report only by
+        // default), and the weekly list of what waits on the owner.
+        DaemonTask::with_default_timeout("task-tidy", Duration::from_secs(86400)),
         // Switches off self-made tools unused for 14 days; the weekly digest says which.
         DaemonTask::with_default_timeout("self-tools-idle", Duration::from_secs(86400)),
     ]
@@ -796,6 +805,7 @@ async fn dispatch_task(
         "verify-briefing" => tasks_periodic::run_verify_briefing(vault_path, db, config).await,
         "email-poll" => tasks_periodic::run_email_poll(vault_path, config).await,
         "calendar-pull" => tasks_periodic::run_calendar_pull(db, config).await,
+        "meeting-notes" => tasks_periodic::run_meeting_notes(vault_path, db, config).await,
         "memory-consolidation" => {
             if memory_consolidation_allowed(config, db) {
                 tasks_periodic::run_memory_consolidation(vault_path, db).await
@@ -855,6 +865,7 @@ async fn dispatch_task(
         "identity-note" => tasks_periodic::run_identity_note(vault_path, db, config).await,
         "task-auto-archive" => tasks_periodic::run_task_auto_archive(db, config).await,
         "task-stale-pass" => tasks_periodic::run_task_stale_pass(db, config).await,
+        "task-tidy" => tasks_periodic::run_task_tidy(db, config).await,
         "self-tools-idle" => tasks_periodic::run_self_tools_idle(db).await,
 
         unknown => {

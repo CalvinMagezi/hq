@@ -2,6 +2,7 @@
 // started, in one list, sorted by what it needs from the person. The model is pure (no page, no
 // Tauri) so `bun test` runs it; `drawFleet` only paints what the model says. Whatever a pane or a
 // starter said about itself is somebody else's text: it goes in with `textContent` and nothing else.
+import { t as say, tn as sayN } from '../../../../hq-web/src/strings'
 import { agentLook } from './agents'
 import { agentMark } from './agentmark'
 import { agentRows, elapsed, helperGroups, spaceTitle } from './format'
@@ -51,12 +52,12 @@ export interface Fleet {
 const ORDER: Phase[] = ['needs', 'working', 'unread', 'finished', 'idle', 'ended']
 
 const TITLE: Record<Phase, string> = {
-  needs: 'Needs you',
-  working: 'Working',
-  unread: 'Running, state not read',
-  finished: 'Finished its turn',
-  idle: 'Idle',
-  ended: 'Ended',
+  needs: say('term_needs_you'),
+  working: say('term_working'),
+  unread: say('term_unread'),
+  finished: say('term_finished_turn'),
+  idle: say('term_idle'),
+  ended: say('term_ended'),
 }
 
 export function phaseOf(need: PaneInfo['need']): Phase {
@@ -89,17 +90,17 @@ export function stateText(phase: Phase, secs: number): string {
   const t = elapsed(secs)
   switch (phase) {
     case 'needs':
-      return `Waiting for you, ${t}`
+      return say('term_waiting_for', { time: t })
     case 'working':
-      return `Working, ${t}`
+      return say('term_working_for', { time: t })
     case 'finished':
-      return `Finished ${t} ago`
+      return say('term_finished_ago', { time: t })
     case 'ended':
-      return `Ended ${t} ago`
+      return say('term_ended_ago', { time: t })
     case 'unread':
-      return `Running, state not read, ${t}`
+      return say('term_unread_for', { time: t })
     default:
-      return `Idle, ${t}`
+      return say('term_idle_for', { time: t })
   }
 }
 
@@ -122,7 +123,7 @@ export function fleetOf(view: View): Fleet {
           agent: info.agent,
           phase: phaseOf(info.need),
           secs: info.since_secs,
-          startedBy: `In your terminals, ${spaceTitle(space)}`,
+          startedBy: say('term_in_your_terminals', { space: spaceTitle(space) }),
           purpose: '',
           where: shortPath(info.cwd, home),
           space: space.id,
@@ -165,22 +166,22 @@ export function fleetOf(view: View): Fleet {
 /** The line at the head of the place: what the fleet is doing, in a sentence. */
 export function headline(f: Fleet): string {
   // Silence is not calm when the host that would speak is not answering.
-  if (!f.reachable && f.rows.length === 0) return 'The terminal host is not answering, so nothing can be seen here yet.'
-  if (f.rows.length === 0) return 'All quiet. Nothing is running on this computer.'
+  if (!f.reachable && f.rows.length === 0) return say('term_fleet_blind')
+  if (f.rows.length === 0) return say('term_fleet_quiet')
   const bits: string[] = []
-  if (f.counts.needs > 0) bits.push(f.counts.needs === 1 ? '1 needs you' : `${f.counts.needs} need you`)
-  if (f.counts.working > 0) bits.push(`${f.counts.working} working`)
-  if (f.counts.unread > 0) bits.push(`${f.counts.unread} running, not read`)
-  if (f.counts.finished > 0) bits.push(`${f.counts.finished} finished`)
+  if (f.counts.needs > 0) bits.push(sayN('term_need_you', f.counts.needs))
+  if (f.counts.working > 0) bits.push(say('term_n_working', { n: f.counts.working }))
+  if (f.counts.unread > 0) bits.push(say('term_n_unread', { n: f.counts.unread }))
+  if (f.counts.finished > 0) bits.push(say('term_n_finished', { n: f.counts.finished }))
   const rest = f.counts.idle + f.counts.ended
-  if (rest > 0) bits.push(`${rest} idle`)
+  if (rest > 0) bits.push(say('term_n_idle', { n: rest }))
   return `${bits.join(', ')}.`
 }
 
 /** What the tooltip of a row says, whole: its long fields are cut off by the row. */
 export function rowTip(r: FleetRow): string {
-  const open = r.kind === 'helper' ? 'Click to watch it. Take over when you want to type.' : 'Click to go to this terminal.'
-  return [`${agentLook(r.agent).name}: ${r.label}`, stateText(r.phase, r.secs), r.startedBy, r.purpose ? `For: ${r.purpose}` : '', r.where, open].filter(Boolean).join('\n')
+  const open = r.kind === 'helper' ? say('term_click_watch') : say('term_click_go')
+  return [`${agentLook(r.agent).name}: ${r.label}`, stateText(r.phase, r.secs), r.startedBy, r.purpose ? say('term_for_purpose', { purpose: r.purpose }) : '', r.where, open].filter(Boolean).join('\n')
 }
 
 export interface FleetHandlers {
@@ -210,7 +211,7 @@ function markFor(doc: Document, phase: Phase): HTMLElement {
 /** Paints the place. `view` is read for the browser test line only. */
 export function drawFleet(doc: Document, root: HTMLElement, fleet: Fleet, view: View, handlers: FleetHandlers): void {
   const parts: HTMLElement[] = []
-  parts.push(el(doc, 'h2', '', 'Overview'))
+  parts.push(el(doc, 'h2', '', say('term_overview')))
   const head = el(doc, 'p', fleet.rows.length === 0 ? 'fleet-head calm' : 'fleet-head', headline(fleet))
   head.setAttribute('role', 'status')
   parts.push(head)
@@ -230,7 +231,7 @@ export function drawFleet(doc: Document, root: HTMLElement, fleet: Fleet, view: 
       button.tabIndex = 0
       button.dataset.key = r.key
       button.title = rowTip(r)
-      button.setAttribute('aria-label', `${agentLook(r.agent).name}: ${r.label}. ${stateText(r.phase, r.secs)}. ${r.startedBy}. ${r.kind === 'helper' ? 'Watch it' : 'Go to it'}`)
+      button.setAttribute('aria-label', `${agentLook(r.agent).name}: ${r.label}. ${stateText(r.phase, r.secs)}. ${r.startedBy}. ${r.kind === 'helper' ? say('term_watch_it') : say('term_go_to_it')}`)
       const stack = el(doc, 'span', 'stack')
       stack.append(el(doc, 'span', 'name', r.label))
       const sub = [r.startedBy, r.purpose ? `for ${r.purpose}` : '', r.where].filter(Boolean).join(' · ')
@@ -254,13 +255,13 @@ export function drawFleet(doc: Document, root: HTMLElement, fleet: Fleet, view: 
   }
 
   const actions = el(doc, 'div', 'fleet-actions')
-  const fresh = el(doc, 'button', '', 'Open a terminal')
+  const fresh = el(doc, 'button', '', say('term_open_terminal'))
   fresh.type = 'button'
   fresh.title = 'Cmd T'
   fresh.addEventListener('click', handlers.newTerminal)
-  const tasks = el(doc, 'button', '', 'Open Tasks')
+  const tasks = el(doc, 'button', '', say('term_open_tasks'))
   tasks.type = 'button'
-  tasks.title = 'What HQ and its helpers are working through'
+  tasks.title = say('term_tasks_hint')
   tasks.addEventListener('click', handlers.openTasks)
   actions.append(fresh, tasks)
   parts.push(actions)

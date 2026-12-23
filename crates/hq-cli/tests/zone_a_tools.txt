@@ -3,13 +3,14 @@
 # inbox_clear only moves requests the owner does not decide into a restorable "no longer waiting" list, refuses everything the owner must decide, and is closed to helpers and background turns.
 # wait_for_host only parks a one-shot reminder for a paired machine: it refuses helper callers, is capped at 10 adds an hour and 50 pending, and the reminder it raises asks the owner to continue, it never runs the work itself.
 # helper_browser asks nothing per call: the owner's card was the `lend`, which names the helper, the sites and the time. It answers only a helper session the gateway proved, and the computer holds it to that lend.
-# config_edit, helper_setup, host_clean (apply), host_undo (undo), host_update (apply), desktop_mod (put), e2e (start), vault_export and the office tool ask for some arguments;
+# config_edit, helper_setup, host_clean (apply), host_fix (everything but look), host_undo (undo), host_update (apply), desktop_mod (put), e2e (start), vault_export and the office tool ask for some arguments;
 # phone_adb asks for start, install and uninstall, and for every step but looking and stopping once the chat has read outside text; each step inside an owner-opened session is bounded by `phone_allow.rs`.
 # device_apps only reads app names: it drops a request file the phone's app answers, deletes the reply once read, and another agent's ask raises an owner card each time, so nothing it does needs a second yes.
 # harness_session_send and _publish ask once the chat has read outside text.
 # sandbox_request is itself the gate: it approves under the owner's profile, asks the owner, or refuses.
 # context_note_write is reachable only with a helper's session token and is bounded by its task's notes: it creates a new note (never overwrites) or appends a dated section, so an owner prompt per write would stop an unattended helper at the last step.
 # report_blocked moves only the caller's own task, and only from in progress to blocked, which asks the owner for something.
+# run_steps does nothing by itself: every step goes through that tool's own gate, and one card covers only calls on its batchable list.
 # command_request is itself the gate: it files one owner card for one exact command line and runs nothing; only the owner's yes changes the session's command policy, and it is reachable only with a helper's session token.
 # report_done records the caller's own finished report and moves only its own task from in progress to ready for review; harness_session_keep sets one flag that stops HQ closing a finished helper, as harness_session_stop is the opposite flag, and closing is reversible.
 # identity_note adds one short plain sentence to HQ's own identity note, which the owner can read with its history. It is refused to a session that has read outside text or runs unattended (governance::tainted_calls::identity_refusal), to helpers and outside callers (in the tool), and cannot touch the owner's sections or SOUL.md. A card per line would defeat the point.
@@ -17,6 +18,7 @@
 # helper_handover moves one helper to another lane on HQ's own branch and brief, the same move HQ makes by itself when a lane runs out; it is capped, refuses when the branch cannot be pushed, and a tainted unattended turn is refused before it (`tainted_calls`). A card per handover would stall the work the owner wants moved.
 # handoff only stages a finished note under Notebooks/ and files one owner card; nothing is applied until the owner taps Approve, and the apply code is unreachable from any tool.
 # task_bulk parks, unparks and restores with no card, as task_shelve, task_unshelve and task_restore do; applying an archive asks (needs_owner), with the whole list on the card, and an undo only reverses the caller's own batch.
+# initiative_merge is the owner's own tidy: it refuses every agent and helper, only counts unless told to apply, keeps every task and id, and undo takes it back.
 # Add a line only after deciding the tool needs no approval.
 # pr_watch only reads pull request checks through the owner's computer and posts one chat line and one notification when they settle: no model call, at most 10 watches, closed to unattended turns (`requires_live_user_turn`), and the text it writes carries only repository names and numbers.
 # trace_export copies ledger rows the owner can already read with `trace` into a new file on the owner's own disk (`_data/ledger/exports/`, mode 0600). It sends nothing out, changes no existing file and reaches only the MCP door on the full key.
@@ -56,6 +58,7 @@ harness_session_unsubscribe
 harness_session_watch
 helper_setup
 host_clean
+host_fix
 host_lockdown
 host_undo
 host_update
@@ -65,6 +68,7 @@ hq_ask_result
 identity_note
 inbox_clear
 initiative_create
+initiative_merge
 initiative_shelve
 note_review
 notify_owner
@@ -83,6 +87,7 @@ remind_update
 report_blocked
 report_done
 report_review
+run_steps
 sandbox_request
 space_create
 space_update

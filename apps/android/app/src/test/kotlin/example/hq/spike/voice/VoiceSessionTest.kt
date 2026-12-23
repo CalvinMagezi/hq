@@ -282,6 +282,28 @@ class VoiceSessionTest {
         assertFalse(session.state.value.textShared)
     }
 
+    @Test fun aMoneyScreenIsNotOfferedAndSaysWhyItStaysOut() {
+        ScreenContexts.begin(off = false)
+        ScreenContexts.setText(ScreenText(example.hq.spike.data.ScreenShare("Messages", "You have sent UGX 1,234 to <NAME>. New balance: UGX 9,000. ID: 000000001."), System.currentTimeMillis()))
+        session.micNeeded()
+        assertNull(session.state.value.textOffer)
+        assertTrue(session.state.value.moneyTextLeftOut)
+        assertFalse(session.state.value.textShared)
+        session.shareText()
+        assertFalse(session.state.value.textShared)
+        assertTrue(session.state.value.moneyTextLeftOut)
+    }
+
+    @Test fun aMoneyScreenWithholdsItsPictureTooAndOffersNoPictureChip() {
+        ScreenContexts.begin(off = false)
+        ScreenContexts.setText(ScreenText(example.hq.spike.data.ScreenShare("Messages", "You have sent UGX 1,234 to <NAME>. New balance: UGX 9,000. ID: 000000001."), System.currentTimeMillis()))
+        ScreenContexts.setPicture(ScreenPicture(byteArrayOf(1), "Messages", System.currentTimeMillis()))
+        session.micNeeded()
+        assertTrue(session.state.value.moneyTextLeftOut)
+        assertNull(session.state.value.textOffer)
+        assertNull(session.state.value.picture)
+    }
+
     @Test fun closingTheSheetForgetsThePagesWords() {
         ScreenContexts.begin(off = false)
         ScreenContexts.setText(pageText())

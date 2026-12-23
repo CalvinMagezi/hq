@@ -46,7 +46,7 @@ off everywhere.
   and nobody to ask, so the model (or text it read) setting one up is asked about once, here
 - installing coding helpers and opening their sign-in on a computer (`helper_setup` with `setup`, `install` or `login`): one approval for the whole batch, asked in every mode but bypass; `docs/HELPER_SETUP.md`
 - other machines and agents: `host_add`, `host_send`, and starting a coding agent (`harness_session_spawn`, `work_intake`, `agent_delegate`), which is as strong as `bash`. Steering an agent already started (`harness_session_send`, `harness_session_answer`) does not ask in a clean session; see below for a tainted one
-- a command on one of the owner's computers (`host_run`): the computer, the folder and the command as a list of words, shown verbatim on the card with each word quoted so no two commands look alike. Like the calendar changes it asks in every mode but bypass and in a clean chat, except for a fixed set of read-only looks (`which`, `--version`, `--help`, `ls`/`cat`/`head`, and `sed -n` printing numbered lines, inside a project folder, `git status|log|diff`, `gh ... view|list|status`: `crates/hq-tools/src/host_run/probe.rs`) that run with no card in the owner's own chat (`which`, `--version` and `--help` also after it read outside text; the ones that read files, history or GitHub only before it, except that a chat whose only outside text came from an earlier local look (`ls`, `cat`, `head`, `sed -n`, `git ...`, never `gh`) taints softly, `taint::SOFT_SOURCE`, and still lets another local look run: any other source replaces the soft one, for the rest of the turn and in the next turn's stamp), and that ask like any command otherwise or when nobody is there to ask, never runs in a turn with nobody to ask, and is refused to a helper, a team or a connector. The tool runs only with a marker the governance layer sets after spending an approval of exactly those arguments, so another word, folder or computer needs its own approval and one approval is one run, except that the owner can allow one workspace kind (`git commit`, `cargo test`, ...) in one folder on one computer for one chat for 8 hours (`owner_command_grants`); a cloud command from a short list of programs can be allowed by its exact label (below); every other sensitive command (a push outside `hq/`, delete, anything that runs another program) never gets that offer. Secrets on the command line are refused before any card, and what it prints taints the chat like other outside text. `docs/AGENT_HOST.md`, "Running a command from chat"
+- a command on one of the owner's computers (`host_run`): the computer, the folder and the command as a list of words, shown verbatim on the card with each word quoted so no two commands look alike. Like the calendar changes it asks in every mode but bypass and in a clean chat, except for a fixed set of read-only looks (`which`, `--version`, `--help`, `ls`/`cat`/`head`, and `sed -n` printing numbered lines, inside a project folder or named in full under a home folder, `git status|log|diff`, `gh ... view|list|status`: `crates/hq-tools/src/host_run/probe.rs`) that run with no card in the owner's own chat (`which`, `--version` and `--help` also after it read outside text; the ones that read files, history or GitHub only before it, except that a chat whose only outside text came from an earlier local look (`ls`, `cat`, `head`, `sed -n`, `git ...`, never `gh`) taints softly, `taint::SOFT_SOURCE`, and still lets another local look run: any other source replaces the soft one, for the rest of the turn and in the next turn's stamp), and that ask like any command otherwise or when nobody is there to ask, never runs in a turn with nobody to ask, and is refused to a helper, a team or a connector. The tool runs only with a marker the governance layer sets after spending an approval of exactly those arguments, so another word, folder or computer needs its own approval and one approval is one run, except that the owner can allow one workspace kind (`git commit`, `cargo test`, ...) in one folder on one computer for one chat for 8 hours (`owner_command_grants`); a cloud command from a short list of programs can be allowed by its exact label (below); every other sensitive command (a push outside `hq/`, delete, anything that runs another program) never gets that offer. Secrets on the command line are refused before any card, and what it prints taints the chat like other outside text. `docs/AGENT_HOST.md`, "Running a command from chat"
 - moving an office file's original to the trash: `office_file` with `action: confirm` (the HQ Suite; the original stays recoverable for 30 days, and `status`, `shrink`, `abandon` and `undo` never ask)
 - exports to a path: `convert_from_markdown`, `vault_export` and `vault_export_pdf` when given `output`
 - the owner's other accounts: `google_workspace` and the tools of remote MCP servers (`remote_mcp:`), except the ones a server marks read-only (see below)
@@ -306,6 +306,44 @@ After the owner approves the same `git push origin <branch>` to the same reposit
 card offers "Always allow pushing <repository>:<branch>". The rule covers exactly that project,
 shape and destination, is made only by the owner's answer, and is listed, expiring and revocable.
 Nothing else is offered one. `docs/security/APPROVAL_RULES.md`.
+
+## One card for several calls (`run_steps`)
+
+Asking once per call keeps the owner on the phone. `run_steps` takes 2 to 8 calls in a fixed
+order and puts them on one card, in HQ's own chat and for an outside agent on the connector.
+HQ's own chat also does this by itself when a model makes several changing calls in one reply.
+
+What does not change:
+
+- Every call goes through the same gate as when it is made alone: refusals, path and injection
+  rules, folder allows, charters, walk-away and learned rules.
+- The card lists each call with its arguments. The approval is bound to that exact list
+  (`args_digest`), is signed and is spent once. Changing, adding or reordering a call asks again.
+- Arguments are fixed before the first call runs, so outside text read by an earlier call cannot
+  change a later one.
+
+What keeps its own card (`hq_tools::run_steps::batchable`):
+
+- A call that deletes or overwrites (`hq_core::losing`), and a helper started outside its sandbox.
+- Merges, HQ changing its own settings or code, task deletes, bulk archives, messages sent in the
+  owner's name, device actions, secrets, and any call whose card shows stored text.
+- A call the gate has a warning of its own about: the outbound check on a push, a push after a
+  cloud read, or a rule that would have refused it.
+- Anything not on the list. A new entry is a security decision.
+
+How it runs:
+
+- HQ's own chat (`hq-agent/src/governance/batch.rs`): the calls run in order. The first one that
+  would raise a card raises it for itself and the listed calls after it, so calls that need no
+  answer run without waiting. If the card is not answered in time, none of the listed calls runs,
+  and the resume turn calls `run_steps` with exactly that list. A `run_steps` stops at the first
+  call that is refused or says it failed.
+- The connector (`hq-web/src/oauth/guard/batch.rs`, `hq-mcp/src/run_steps.rs`): the card is raised
+  before anything runs. A list with a call that must be asked alone is refused without asking the
+  owner. Each call then runs as its own `hq_call` would, stopping at the first failure.
+
+Turns HQ starts with nobody in the chat do not batch yet
+(`docs/techdebt/batch-unattended-turns-ask-one-by-one.md`).
 
 ## Approve all (low risk)
 

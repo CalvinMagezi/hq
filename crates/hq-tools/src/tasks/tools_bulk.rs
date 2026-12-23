@@ -217,6 +217,7 @@ impl HqTool for TaskCreateManyTool {
                         "display_id": task["display_id"],
                         "title": task["title"],
                         "deduplicated": task.get("deduplicated").cloned().unwrap_or(json!(false)),
+                        "already_filed": task.get("already_filed").cloned().unwrap_or(json!(false)),
                     }));
                 }
                 Err(e) => results.push(
@@ -225,8 +226,16 @@ impl HqTool for TaskCreateManyTool {
             }
         }
         let failed = results.iter().filter(|r| r["ok"] == json!(false)).count();
-        let mut out =
-            json!({ "created": results.len() - failed, "failed": failed, "results": results });
+        let already = results
+            .iter()
+            .filter(|r| r["already_filed"] == json!(true))
+            .count();
+        let mut out = json!({
+            "created": results.len() - failed - already,
+            "failed": failed,
+            "already_filed": already,
+            "results": results,
+        });
         if let (Some(hint), Some(obj)) = (hint, out.as_object_mut()) {
             obj.insert("hq_task_protocol".to_string(), hint);
         }

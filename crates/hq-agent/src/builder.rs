@@ -238,6 +238,10 @@ pub struct SessionBuilder {
     /// Set once the session is pinned: its children then run on its provider, never on the
     /// chain's primary.
     pinned: bool,
+    /// The one backend a pinned session talks to, for the owner's folder rules.
+    pinned_backend: Option<String>,
+    /// The owner's folder rules as this session's tools and pinned notes obey them.
+    egress_gate: Option<Arc<hq_tools::egress_gate::Gate>>,
     /// Send full schemas only for the core tools and defer the rest behind `tool_search`. Nothing
     /// is removed: a deferred tool is listed by name and one search away.
     slim_tools: bool,
@@ -290,6 +294,8 @@ impl SessionBuilder {
             owner_words: Vec::new(),
             pinned_model: None,
             pinned: false,
+            pinned_backend: None,
+            egress_gate: None,
             slim_tools: false,
             ask_turn: false,
             child_parent_turn_id: None,
@@ -641,6 +647,7 @@ impl SessionBuilder {
         };
         self.provider_override = Some(provider);
         self.pinned = true;
+        self.pinned_backend = Some(name.to_string());
         self.session_config_override
             .get_or_insert_with(|| provider::session_config_from_hq_config(&self.config))
             .model = pinned;
@@ -705,6 +712,12 @@ impl SessionBuilder {
         for words in &self.owner_words {
             taint.note_owner_words(words);
         }
+        self.egress_gate = Some(Arc::new(hq_tools::egress_gate::Gate::new(
+            self.config.egress.clone(),
+            hq_core::config::model_audience(&self.config, self.pinned_backend.as_deref()),
+            vault_path.clone(),
+            shared_db.clone(),
+        )));
         tools.extend(self.subagent_tools(
             &backends.provider,
             &vault_path,
@@ -764,6 +777,7 @@ impl SessionBuilder {
         );
         session.session_id = session_id;
         session.set_taint(taint);
+        session.set_egress_gate(self.egress_gate.clone());
 
         // Explicit root backend: when the versioned `backends` chain is
         // configured (see `provider::resolve_backends`) *and no `.provider(...)` override was

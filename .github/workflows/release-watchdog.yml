@@ -72,6 +72,13 @@ jobs:
             echo "Nothing to retry."
             exit 0
           fi
+          # A run that already published cannot be re-run into shape (re-running a build leg reaches
+          # `sign`, which refuses an existing tag). Release's own `completeness` job starts a new run.
+          published=$(gh api "repos/$REPO/actions/runs/$id/jobs?per_page=100" --jq '[.jobs[] | select(.name == "Sign and publish" and .conclusion == "success")] | length')
+          if [ "$published" != "0" ]; then
+            echo "Run $id already published its release."
+            exit 0
+          fi
           # Only two kinds of failure are retried: a job GitHub never gave a runner, and a job whose log shows
           # a package download refused with 429 or a 5xx. A failed step of our own code is a real failure.
           jobs=$(gh api "repos/$REPO/actions/runs/$id/jobs?per_page=100" --jq '.jobs[] | select(.conclusion == "cancelled" or .conclusion == "failure") | .id')

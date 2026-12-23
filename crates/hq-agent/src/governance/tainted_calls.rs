@@ -57,6 +57,11 @@ pub(super) fn always_ask_reason(tool: &str, args: &Value) -> Option<String> {
     if tool == hq_tools::host_clean::TOOL && hq_tools::host_clean::changes_computer(args) {
         return Some("would remove files from a computer's disk".into());
     }
+    // Restarting a service, stopping a program, sleeping or restarting a computer interrupts work
+    // there, and a restart can leave it out of reach: never silent, and no charter lifts it.
+    if tool == hq_tools::host_fix::TOOL && hq_tools::host_fix::changes_computer(args) {
+        return Some("would change what is running on a computer".into());
+    }
     // Putting files back is never silent either: it overwrites what is on the disk now with what a
     // command removed, and a charter does not lift the card.
     if tool == hq_tools::host_undo::TOOL && hq_tools::host_undo::changes_computer(args) {
