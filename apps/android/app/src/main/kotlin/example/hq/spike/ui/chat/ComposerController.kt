@@ -2,9 +2,9 @@ package example.hq.spike.ui.chat
 
 import android.app.Application
 import android.net.Uri
-import android.provider.OpenableColumns
 import example.hq.spike.data.HqClient
 import example.hq.spike.data.HqUnavailable
+import example.hq.spike.data.describeFile
 import example.hq.spike.ui.chat.blocks.NoteRefs
 import java.util.UUID
 import kotlinx.coroutines.CoroutineScope
@@ -79,8 +79,7 @@ class ComposerController(
     fun addFiles(uris: List<Uri>) {
         scope.launch {
             for (uri in uris) {
-                // Asked off the screen's thread: a cloud drive can take seconds to say what a file is called.
-                val about = withContext(Dispatchers.IO) { describe(uri) }
+                val about = app.contentResolver.describeFile(uri)
                 if (state.value.files.size >= MAX_FILES) {
                     state.update { it.copy(notice = Notice("You can attach up to $MAX_FILES files to a message.")) }
                     return@launch
@@ -123,22 +122,6 @@ class ComposerController(
 
     private fun update(id: String, change: (PendingFile) -> PendingFile) =
         state.update { s -> s.copy(files = s.files.map { if (it.id == id) change(it) else it }) }
-
-    private class About(val name: String, val size: Long, val mime: String)
-
-    /** What the app that holds the file says about it. One that refuses or fails is no reason to close: the upload then says what went wrong. */
-    private fun describe(uri: Uri): About {
-        val unnamed = uri.lastPathSegment ?: "file"
-        return try {
-            val mime = app.contentResolver.getType(uri).orEmpty()
-            app.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE), null, null, null)?.use { c ->
-                if (c.moveToFirst()) About(c.getString(0) ?: "file", if (c.isNull(1)) -1L else c.getLong(1), mime) else null
-            } ?: About(unnamed, -1L, mime)
-        } catch (e: RuntimeException) {
-            android.util.Log.w("hq-composer", "a picked file could not be described: " + e.javaClass.simpleName)
-            About(unnamed, -1L, "")
-        }
-    }
 
     companion object {
         const val MAX_FILES = 10
