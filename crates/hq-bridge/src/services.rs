@@ -51,6 +51,11 @@ const MAX_FORWARDED: usize = 256;
 /// After a dial failed, connections that were already waiting behind it end at once instead of each
 /// dialing for [`DIAL_TIMEOUT`] in turn, which held their local sockets open for N times as long.
 const DIAL_FAILURE_MEMO: Duration = Duration::from_secs(5);
+/// How long a kept connection may stay completely silent after a request before a new one is dialed
+/// beside it. A peer that was killed, or left by another network, looks connected until the transport
+/// gives up on it (15 to 30 s), and until then every request on it fails. A live path answers with at
+/// least an acknowledgement well inside this, on a slow mobile link too.
+const KEPT_SILENCE: Duration = Duration::from_secs(3);
 
 /// Lowercase letters, digits and `-`, 1 to [`MAX_NAME`] bytes.
 pub fn valid_name(name: &str) -> bool {
@@ -361,6 +366,15 @@ struct Link {
     dialed_at: std::sync::Mutex<Option<tokio::time::Instant>>,
     /// When the last dial failed; cleared when one succeeds.
     dial_failed_at: std::sync::Mutex<Option<tokio::time::Instant>>,
+    /// Requests failing now, so the log says it once.
+    outage: std::sync::Mutex<Option<Outage>>,
+}
+
+/// A run of failed requests. An app that shows the peer asks many times a minute while it is away,
+/// and a line for each buried everything else in the log.
+struct Outage {
+    since: std::time::Instant,
+    failed: u64,
 }
 
 impl Link {
@@ -378,6 +392,25 @@ impl Link {
             .lock()
             .unwrap()
             .is_some_and(|at| at.elapsed() < DIAL_FAILURE_MEMO)
+    }
+
+    /// A request failed. True for the first of a run, which is the one worth a line.
+    fn request_failed(&self) -> bool {
+        let mut outage = self.outage.lock().unwrap();
+        let first = outage.is_none();
+        outage
+            .get_or_insert_with(|| Outage {
+                since: std::time::Instant::now(),
+                failed: 0,
+            })
+            .failed += 1;
+        first
+    }
+
+    /// A request got through. After a run of failures: how long it lasted and how many there were.
+    fn request_passed(&self) -> Option<(Duration, u64)> {
+        let ended = self.outage.lock().unwrap().take()?;
+        Some((ended.since.elapsed(), ended.failed))
     }
 
     /// How much of [`DIRECT_WAIT`] the kept connection has left.
@@ -430,13 +463,22 @@ pub async fn run_forward(
             (dialer.clone(), peer.clone(), service.clone(), link.clone());
         tokio::spawn(async move {
             match open_stream(&dialer, &peer, &service, &link, options).await {
-                Ok((send, recv)) => local.pipe(send, recv, SERVICE_IDLE).await,
+                Ok((send, recv)) => {
+                    if let Some((lasted, failed)) = link.request_passed() {
+                        let secs = lasted.as_secs();
+                        tracing::info!(%service, failed, secs, "bridge forward: working again");
+                    }
+                    local.pipe(send, recv, SERVICE_IDLE).await
+                }
                 // Expected while the peer is away or on a relay, and as often as the caller asks:
                 // not a warning.
                 Err(e) if e.is::<Unreachable>() || e.is::<NotDirect>() => {
                     tracing::debug!(%service, "bridge forward: {e}")
                 }
-                Err(e) => tracing::warn!(%service, "bridge forward: {e:#}"),
+                Err(e) if link.request_failed() => {
+                    tracing::warn!(%service, "bridge forward: {e:#} (said once until it works again)")
+                }
+                Err(e) => tracing::debug!(%service, "bridge forward: {e:#}"),
             }
             drop(permit);
         });
@@ -608,9 +650,9 @@ async fn stream_to(
     let kept = &link.conn;
     let mut slot = kept.lock().await;
     if let Some((code, reason)) = refusal(&dialer.standing(peer).await) {
-        if let Some(conn) = slot.take() {
-            conn.close(code.into(), reason);
-        }
+        *slot = None;
+        // Every one, not only the kept one: an older connection may still carry streams.
+        dialer.close_all(peer, code, reason);
         bail!("{peer} is not a paired peer");
     }
     let alive = slot
@@ -635,23 +677,79 @@ async fn stream_to(
     if direct_only && !reaches_directly(&conn, link.direct_grace()).await {
         return Err(NotDirect.into());
     }
-    match open_service(&conn, service).await {
+    let heard = datagrams_in(&conn);
+    let mut asked = std::pin::pin!(open_service(&conn, service));
+    match tokio::time::timeout(KEPT_SILENCE, &mut asked).await {
         // The connection broke under us: one fresh dial. A refusal by the service is final.
-        Err(_) if conn.close_reason().is_some() => {
-            let fresh = dial(dialer, peer, link).await?;
-            *kept.lock().await = Some(fresh.clone());
-            if direct_only && !reaches_directly(&fresh, link.direct_grace()).await {
-                return Err(NotDirect.into());
-            }
-            open_service(&fresh, service).await
+        Ok(Err(_)) if conn.close_reason().is_some() => {}
+        Ok(result) => return result,
+        // Something came in, so the path works and the peer is only slow.
+        Err(_) if datagrams_in(&conn) != heard => return asked.await,
+        // Nothing at all came in: dial beside it. Whichever answers first is used.
+        Err(_) => {
+            return tokio::select! {
+                Ok(stream) = &mut asked => Ok(stream),
+                Ok(stream) = redial(dialer, peer, service, link, &conn, direct_only) => Ok(stream),
+                else => Err(anyhow!("the peer did not answer")),
+            };
         }
-        result => result,
     }
+    redial(dialer, peer, service, link, &conn, direct_only).await
+}
+
+/// Datagrams received on `conn` so far, acknowledgements and heartbeats included.
+fn datagrams_in(conn: &Connection) -> u64 {
+    conn.stats().udp_rx.datagrams
+}
+
+/// A stream on a connection newer than `old`, which is dead or silent: the one another request
+/// already dialed, or a new dial. `old` is not closed, since other streams may still be running on
+/// it; it ends with the last of them, or when the transport gives up on it.
+async fn redial(
+    dialer: &Dialer,
+    peer: &str,
+    service: &str,
+    link: &Link,
+    old: &Connection,
+    direct_only: bool,
+) -> Result<(SendStream, RecvStream)> {
+    let fresh = {
+        let mut slot = link.conn.lock().await;
+        let newer = slot
+            .as_ref()
+            .filter(|c| c.stable_id() != old.stable_id() && c.close_reason().is_none())
+            .cloned();
+        match newer {
+            Some(conn) => conn,
+            None if link.dial_failed_lately() => bail!("the peer did not answer in time"),
+            None => {
+                let conn = dial(dialer, peer, link).await?;
+                *slot = Some(conn.clone());
+                conn
+            }
+        }
+    };
+    if direct_only && !reaches_directly(&fresh, link.direct_grace()).await {
+        return Err(NotDirect.into());
+    }
+    open_service(&fresh, service).await
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_run_of_failures_is_one_line_and_its_end_is_another() {
+        let link = Link::default();
+        assert!(link.request_passed().is_none(), "nothing was wrong");
+        assert!(link.request_failed());
+        assert!(!link.request_failed());
+        assert!(!link.request_failed());
+        assert_eq!(link.request_passed().map(|(_, failed)| failed), Some(3));
+        assert!(link.request_passed().is_none());
+        assert!(link.request_failed(), "the next run is said again");
+    }
 
     #[test]
     fn names_are_short_lowercase_ascii() {

@@ -1,0 +1,1 @@
+**Log files no longer grow for good.** When a service starts and its log is over 8 MB, the last 2 MB are set aside as `<name>.log.1` and the log starts empty. A phone that is away is one line in the bridge log, with another when it is back, instead of a line for every request, and log files no longer contain colour codes.
