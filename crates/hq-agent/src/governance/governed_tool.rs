@@ -564,6 +564,7 @@ impl GovernedTool {
         if let Some((source, provenance)) = taint_source
             && !self.owner_results_only(&result)
         {
+            let provenance = super::fleet_s1::judged_by_reply(source, provenance, &result);
             self.taint.mark_with_provenance(source, provenance);
         }
         if result.is_ok() {
