@@ -127,18 +127,19 @@ data class TasksUi(
     val visibleIds: Set<String> get() = groups.flatMapTo(HashSet()) { g -> g.tasks.map { it.id } }
     val workingIds: Set<String> get() = sessions.mapTo(HashSet()) { it.taskId }
     val shown: List<TaskItem> get() = tasks.filter { it.id !in hidden }
-    val groups: List<TaskGroup> get() = words?.let { w ->
+    /** Sorted and grouped once for each state, however often the screen asks. */
+    val groups: List<TaskGroup> by lazy(LazyThreadSafetyMode.NONE) { words?.let { w ->
         when (tab) {
             TaskTab.Today -> TasksLogic.today(w, shown, today)
             TaskTab.Upcoming -> TasksLogic.upcoming(w, shown, today)
             TaskTab.All -> TasksLogic.allList(w, shown.filter(keep), chip, archived.filter(keep))
         }
-    } ?: emptyList()
+    } ?: emptyList() }
 
     /** Initiative sub-groups for the Waiting on you section on the Today tab. */
-    val waitingGroups: List<WaitingGroup> get() = words?.let { w ->
+    val waitingGroups: List<WaitingGroup> by lazy(LazyThreadSafetyMode.NONE) { words?.let { w ->
         groups.firstOrNull { it.key == "waiting" }?.let { WaitingGroups.group(w, it.tasks, tree) }
-    } ?: emptyList()
+    } ?: emptyList() }
 }
 
 /** The briefing read from this phone's HQ and a server HQ, each with when the phone last read it. A server part read from the saved copy is [serverStale]. */
@@ -739,10 +740,10 @@ class TasksViewModel(app: Application) : AndroidViewModel(app) {
             try {
                 client.archiveTask(t.id)
                 succeeded(t.id)
-                say(w().s(R.string.tasks_task_archived), w().s(R.string.undo)) { client.restoreTask(t.id); refresh() }
+                say(w().s(R.string.undo_task_archived), w().s(R.string.undo)) { client.restoreTask(t.id); refresh() }
             } catch (e: HqUnavailable) {
                 failed(t.id)
-                say(if (e.status == HTTP_BAD_REQUEST && t.subtaskCount > 0) w().s(R.string.tasks_archive_subs_first) else why(e, R.string.tasks_archive_no_reply))
+                say(if (e.status == HTTP_BAD_REQUEST && t.subtaskCount > 0) w().s(R.string.tasks_delete_subs_first) else why(e, R.string.tasks_delete_no_reply))
             }
         }
     }

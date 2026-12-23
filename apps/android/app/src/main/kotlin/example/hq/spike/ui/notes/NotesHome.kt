@@ -49,6 +49,7 @@ import example.hq.spike.R
 import example.hq.spike.data.HqClient.NoteItem
 import example.hq.spike.ui.chat.blocks.NoteRefs
 import example.hq.spike.ui.shell.HqIcons
+import example.hq.spike.ui.shell.NewButton
 import example.hq.spike.ui.theme.HqType
 import example.hq.spike.ui.theme.Mts
 
@@ -110,7 +111,7 @@ private fun NotesList(ui: NotesUi, actions: NotesActions) {
                 }
             }
         }
-        NewNoteButton(stringResource(R.string.vault_new), Modifier.align(Alignment.BottomEnd).padding(16.dp), onLongClick = { actions.onNew(INBOX) }) { actions.onNewSheet(true) }
+        NewButton(stringResource(R.string.vault_new), list, Modifier.align(Alignment.BottomEnd).padding(16.dp), stringResource(R.string.vault_create_empty), onLongClick = { actions.onNew(INBOX) }) { actions.onNewSheet(true) }
     }
 }
 
@@ -267,21 +268,6 @@ private fun NewMark() {
     }
 }
 
-@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
-@Composable
-internal fun NewNoteButton(label: String, modifier: Modifier, onLongClick: (() -> Unit)? = null, onClick: () -> Unit) {
-    val longLabel = stringResource(R.string.vault_create_empty)
-    val haptic = androidx.compose.ui.platform.LocalHapticFeedback.current
-    Row(
-        modifier.heightIn(min = 56.dp).clip(CircleShape).background(Mts.BrandGreen)
-            .combinedClickable(role = Role.Button, onLongClickLabel = longLabel, onLongClick = onLongClick?.let { go -> { haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.LongPress); go() } }, onClick = onClick).padding(start = 20.dp, end = 24.dp),
-        horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Icon(HqIcons.Plus, null, Modifier.size(24.dp), tint = Mts.OnGreen)
-        Text(label, style = HqType.BodySmBold, color = Mts.OnGreen)
-    }
-}
-
 /** The system pickers the New sheet opens: a document, and the camera writing to a file this app owns. */
 class VaultPickers(val file: () -> Unit, val photo: () -> Unit)
 
@@ -360,7 +346,7 @@ private fun EmptyNotes(actions: NotesActions, onAskHq: () -> Unit) {
         Box(Modifier.size(72.dp).background(Mts.Surface200, RoundedCornerShape(20.dp)), contentAlignment = Alignment.Center) { Icon(HqIcons.Notes, null, Modifier.size(36.dp), tint = Mts.Ink) }
         Text(stringResource(R.string.notes_your_notes_will_show), style = HqType.H2, color = Mts.Ink)
         Text(stringResource(R.string.notes_write_one_yourself_or), style = HqType.BodySm, color = Mts.InkMuted)
-        Box(Modifier.padding(top = 8.dp)) { NewNoteButton(stringResource(R.string.quick_note_title), Modifier) { actions.onNew(INBOX) } }
+        Box(Modifier.padding(top = 8.dp)) { NewButton(stringResource(R.string.quick_note_title), null) { actions.onNew(INBOX) } }
         Box(
             Modifier.heightIn(min = 48.dp).clip(CircleShape).border(1.dp, Mts.Line, CircleShape).clickable(role = Role.Button, onClick = onAskHq).padding(horizontal = 24.dp),
             contentAlignment = Alignment.Center,

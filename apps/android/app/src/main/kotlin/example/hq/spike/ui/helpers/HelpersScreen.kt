@@ -58,6 +58,7 @@ import example.hq.spike.ui.chat.Spinner
 import example.hq.spike.ui.inbox.AnswerPair
 import example.hq.spike.ui.inbox.PrimaryButton
 import example.hq.spike.ui.shell.HqIcons
+import example.hq.spike.ui.shell.NewButton
 import example.hq.spike.ui.shell.pressClick
 import example.hq.spike.ui.shell.pressFrame
 import example.hq.spike.ui.theme.HqType
@@ -72,12 +73,14 @@ private const val LINE_MS = 4_000L
 @Composable
 fun HelpersScreen(shownUi: HelpersUi, actions: HelpersActions) {
     val ui = shownUi.copy(words = example.hq.spike.ui.shell.rememberWords())
+    val list = androidx.compose.foundation.lazy.rememberLazyListState()
+    example.hq.spike.ui.shell.ReselectEffect(example.hq.spike.ui.shell.Place.Helpers, list)
     Box(Modifier.fillMaxSize()) {
         Column(Modifier.fillMaxSize()) {
             Chips(ui, actions)
-            Feed(ui, actions)
+            Feed(ui, list, actions)
         }
-        StartButton(Modifier.align(Alignment.BottomEnd).padding(16.dp), actions.onStartOpen)
+        NewButton(stringResource(R.string.helpers_start_a_helper), list, Modifier.align(Alignment.BottomEnd).padding(16.dp), onClick = actions.onStartOpen)
         ui.line?.let { Snack(it, actions.onDismissLine, Modifier.align(Alignment.BottomCenter).padding(bottom = 4.dp)) }
     }
 }
@@ -109,12 +112,10 @@ fun StopEverythingButton(onClick: () -> Unit) {
 }
 
 @Composable
-private fun Feed(ui: HelpersUi, actions: HelpersActions) {
+private fun Feed(ui: HelpersUi, list: androidx.compose.foundation.lazy.LazyListState, actions: HelpersActions) {
     val shown = ui.cards.filter { matches(it, ui.filter) }
     val live = shown.filter { it.state != HelperState.Finished && it.state != HelperState.Stopped }
     val past = shown.filter { it.state == HelperState.Finished || it.state == HelperState.Stopped }
-    val list = androidx.compose.foundation.lazy.rememberLazyListState()
-    example.hq.spike.ui.shell.ReselectEffect(example.hq.spike.ui.shell.Place.Helpers, list)
     LazyColumn(Modifier.fillMaxSize(), state = list, contentPadding = PaddingValues(start = 16.dp, top = 4.dp, end = 16.dp, bottom = 104.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         if (ui.unanswered) item(key = "unanswered") { example.hq.spike.ui.shell.NotAnsweringLine(stringResource(R.string.helpers_offline_line), actions.onRefresh) }
         val board = ui.laneBoard
@@ -237,14 +238,6 @@ private fun PastRow(c: HelperCard, onClick: () -> Unit) {
         c.said?.let { Text(it, style = SmallText, color = Mts.InkMuted, maxLines = 3, overflow = TextOverflow.Ellipsis) }
         c.unsure?.let { Text(it, style = SmallText, color = Mts.Amber, maxLines = 3, overflow = TextOverflow.Ellipsis) }
     }
-}
-
-@Composable
-private fun StartButton(modifier: Modifier, onClick: () -> Unit) {
-    Row(
-        modifier.heightIn(min = 56.dp).clip(CircleShape).background(Mts.BrandGreen).clickable(role = Role.Button, onClick = onClick).padding(start = 20.dp, end = 24.dp),
-        horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically,
-    ) { Icon(HqIcons.Plus, null, Modifier.size(24.dp), tint = Mts.OnGreen); Text(stringResource(R.string.helpers_start_a_helper), style = HqType.BodySmBold, color = Mts.OnGreen) }
 }
 
 @Composable

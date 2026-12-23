@@ -1010,7 +1010,6 @@
     <string name="chat_back_to_latest">Back to latest</string>
     <string name="chat_result_gone">That message is no longer there.</string>
     <string name="chat_result_failed">Couldn\'t open that message.</string>
-    <string name="chat_archive">Archive</string>
     <string name="chat_search_chats">Search chats</string>
     <string name="chat_search_matters">Matters</string>
     <string name="chat_search_messages">Messages</string>
@@ -4036,7 +4035,7 @@
     <string name="tasks_stuck_hours">%1$sh</string>
     <string name="tasks_stuck_under_hour">&lt;1h</string>
     <string name="tasks_for_who">for %1$s</string>
-    <string name="tasks_archived_ago">Archived %1$s</string>
+    <string name="tasks_deleted_ago">Deleted %1$s</string>
     <string name="tasks_done_ago">Done %1$s</string>
     <string name="tasks_earlier">earlier</string>
     <string name="tasks_waiting_on">Waiting on %1$s</string>
@@ -4055,7 +4054,6 @@
     <string name="tasks_priority_normal">Normal</string>
     <string name="tasks_priority_low">Low</string>
     <string name="tasks_priority_none">None</string>
-    <string name="tasks_hq_finished">HQ finished %1$s</string>
     <string name="tasks_today">Today</string>
     <string name="tasks_tomorrow">Tomorrow</string>
     <string name="tasks_next_week">Next week</string>
@@ -4083,11 +4081,11 @@
     <string name="tasks_remove_chip">Remove %1$s</string>
     <string name="tasks_add_details">Add details</string>
     <string name="tasks_what_was_done">What was done</string>
-    <string name="tasks_archive_hint">It can be brought back with Undo.</string>
+    <string name="tasks_delete_hint">You can restore it later, from All, then Deleted.</string>
     <string name="tasks_archived_notice">Deleted %1$s. Restore it to work on it again, with its comments and sub-tasks.</string>
     <string name="tasks_hide_details">Hide details</string>
     <string name="tasks_show_details">Show details</string>
-    <string name="tasks_finished_ago">HQ says this is finished, %1$s. Look it over, then mark it done.</string>
+    <string name="tasks_finished_ago">HQ said this was finished %1$s. Look it over, then mark it done.</string>
     <string name="tasks_finished_plain">HQ says this is finished. Look it over, then mark it done.</string>
     <string name="tasks_change_status">Change status</string>
     <string name="tasks_change_priority">Change priority</string>
@@ -4132,9 +4130,8 @@
     <string name="tasks_note_added_not_moved">Note added, use Status to move the task.</string>
     <string name="tasks_add_sub_no_reply">Couldn\'t add it. HQ didn\'t answer in time. Try again.</string>
     <string name="tasks_comment_no_reply">Couldn\'t post the comment. HQ didn\'t answer in time. Try again.</string>
-    <string name="tasks_task_archived">Task archived</string>
-    <string name="tasks_archive_subs_first">Archive its sub-tasks first.</string>
-    <string name="tasks_archive_no_reply">Couldn\'t archive it, HQ didn\'t answer.</string>
+    <string name="tasks_delete_subs_first">Delete its sub-tasks first.</string>
+    <string name="tasks_delete_no_reply">Couldn\'t delete it, HQ didn\'t answer.</string>
     <string name="tasks_task_added">Task added</string>
     <string name="tasks_no_initiative">No initiative</string>
     <string name="tasks_old">Old</string>
