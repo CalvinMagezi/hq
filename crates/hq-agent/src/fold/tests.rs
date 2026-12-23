@@ -717,3 +717,19 @@ fn a_soft_reply_stamp_never_hides_a_hard_one_in_view() {
         Some("web_fetch")
     );
 }
+
+#[test]
+fn a_fold_that_keeps_failing_is_tried_less_and_less_often() {
+    let (id, start) = ("failing-fold", Instant::now());
+    let minutes = |m: u64| Duration::from_secs(m * 60);
+    assert!(!resting(id, start));
+    assert_eq!(note_outcome(id, false, start), Some(minutes(5)));
+    assert!(resting(id, start + minutes(4)) && !resting(id, start + minutes(5)));
+    assert_eq!(note_outcome(id, false, start), Some(minutes(10)));
+    for _ in 0..40 {
+        note_outcome(id, false, start);
+    }
+    assert_eq!(note_outcome(id, false, start), Some(LONGEST_WAIT));
+    assert_eq!(note_outcome(id, true, start), None);
+    assert!(!resting(id, start), "one that worked clears the count");
+}

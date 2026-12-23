@@ -138,7 +138,7 @@ pub fn build_request(req: &ChatRequest) -> Result<CreateChatCompletionRequest> {
         messages,
         tools,
         temperature: req.temperature,
-        max_completion_tokens: req.max_tokens,
+        max_completion_tokens: crate::output_cap::on_wire(&req.model, req.max_tokens),
         stream: Some(false),
         ..Default::default()
     })

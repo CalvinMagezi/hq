@@ -22,6 +22,7 @@ pub mod ollama;
 pub mod openai_compat;
 pub mod openrouter_usage;
 pub mod outcome_sink;
+mod output_cap;
 pub mod prompted_tools;
 pub mod provider;
 mod provider_error;

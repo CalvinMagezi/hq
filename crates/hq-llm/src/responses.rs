@@ -92,7 +92,7 @@ pub fn build_body(request: &ChatRequest, stream: bool) -> Value {
     if !instructions.is_empty() {
         body["instructions"] = json!(instructions.join("\n\n"));
     }
-    if let Some(max) = request.max_tokens {
+    if let Some(max) = crate::output_cap::on_wire(&request.model, request.max_tokens) {
         body["max_output_tokens"] = json!(max);
     }
     if !request.tools.is_empty() {
@@ -403,7 +403,7 @@ mod tests {
         };
         let body = build_body(&request, true);
         assert_eq!(body["instructions"], "be terse");
-        assert_eq!(body["max_output_tokens"], 100);
+        assert_eq!(body["max_output_tokens"], 8_100, "with room to think");
         assert!(body.get("temperature").is_none());
         assert_eq!(body["tools"][0]["name"], "get_weather");
         assert_eq!(body["tools"][0]["strict"], false);

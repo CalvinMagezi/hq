@@ -853,8 +853,11 @@ pub(super) fn message_token_estimate(msg: &ChatMessage) -> usize {
         .iter()
         .map(|c| estimate_token_count(&c.name) + estimate_token_count(&c.arguments.to_string()))
         .sum();
-    estimate_token_count(&msg.content) + calls
+    estimate_token_count(&msg.content) + calls + msg.image_parts.len() * PICTURE_TOKENS
 }
+
+/// What a picture is counted as. Services charge by size, from a few hundred to a few thousand.
+const PICTURE_TOKENS: usize = 1_500;
 
 #[cfg(test)]
 mod token_estimate_tests {

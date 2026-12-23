@@ -31,8 +31,9 @@ pub use history::{
     mcp_caller, quote_prefix, unreadable_history, untrusted_question, view_messages,
 };
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 use anyhow::{Result, bail};
 use async_trait::async_trait;
@@ -406,6 +407,12 @@ impl Summarizer for LlmSummarizer {
         };
         let response =
             hq_llm::with_origin(hq_llm::origin::COMPACTION, self.provider.chat(&request)).await?;
+        // Every caller asks for text. Taking silence for "nothing to say" would mark messages as
+        // read that no model ever sorted.
+        anyhow::ensure!(
+            !response.message.content.trim().is_empty(),
+            "the model's answer came back empty"
+        );
         Ok(response.message.content)
     }
 }
@@ -822,10 +829,42 @@ pub fn needs_fold(db: &Database, thread_id: &str, cfg: &ContextFoldConfig) -> Re
     })
 }
 
+/// Threads whose last fold failed: how often in a row, and when it may be tried again. Every try
+/// is a model call over the whole tail, so one that keeps failing must not be made after every
+/// reply. Kept in memory: a restart tries again at once.
+static FAILED: Mutex<Option<HashMap<String, (u32, Instant)>>> = Mutex::new(None);
+
+/// The wait after a first failure; it doubles with each one after it.
+const FIRST_WAIT: Duration = Duration::from_secs(5 * 60);
+const LONGEST_WAIT: Duration = Duration::from_secs(6 * 60 * 60);
+
+/// Whether a fold of this thread failed too recently to try again.
+fn resting(thread_id: &str, now: Instant) -> bool {
+    let guard = FAILED.lock().unwrap_or_else(|e| e.into_inner());
+    guard
+        .as_ref()
+        .and_then(|f| f.get(thread_id))
+        .is_some_and(|(_, again)| now < *again)
+}
+
+/// Notes how a fold went. After a failure, returns how long this thread rests.
+fn note_outcome(thread_id: &str, worked: bool, now: Instant) -> Option<Duration> {
+    let mut guard = FAILED.lock().unwrap_or_else(|e| e.into_inner());
+    let failed = guard.get_or_insert_with(HashMap::new);
+    if worked {
+        failed.remove(thread_id);
+        return None;
+    }
+    let times = failed.get(thread_id).map_or(0, |(n, _)| *n);
+    let wait = (FIRST_WAIT * 2u32.saturating_pow(times.min(16))).min(LONGEST_WAIT);
+    failed.insert(thread_id.to_string(), (times + 1, now + wait));
+    Some(wait)
+}
+
 /// Runs [`fold_thread`] in the background with the model from config, logging instead of
 /// failing. Chat surfaces call this after a reply is saved.
 pub fn spawn_fold(db: Database, thread_id: String, cfg: ContextFoldConfig) {
-    if !cfg.enabled {
+    if !cfg.enabled || resting(&thread_id, Instant::now()) {
         return;
     }
     tokio::spawn(async move {
@@ -842,7 +881,9 @@ pub fn spawn_fold(db: Database, thread_id: String, cfg: ContextFoldConfig) {
             }
         }
         let summarizer = LlmSummarizer::from_config(&cfg);
-        match fold_thread(&db, &thread_id, &cfg, &summarizer).await {
+        let folded = fold_thread(&db, &thread_id, &cfg, &summarizer).await;
+        let rests = note_outcome(&thread_id, folded.is_ok(), Instant::now()).unwrap_or_default();
+        match folded {
             Ok(done) if !done.is_empty() => {
                 tracing::info!(thread_id, ?done, "chat history folded");
                 embed_folds(&db, &done).await;
@@ -852,7 +893,8 @@ pub fn spawn_fold(db: Database, thread_id: String, cfg: ContextFoldConfig) {
             Ok(_) => {}
             Err(e) => tracing::warn!(
                 thread_id,
-                "chat fold skipped, will retry after the next reply: {e:#}"
+                "chat fold failed, will be tried again in {} minutes: {e:#}",
+                rests.as_secs() / 60
             ),
         }
     });

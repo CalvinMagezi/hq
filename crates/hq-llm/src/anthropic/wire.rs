@@ -95,9 +95,13 @@ pub(crate) fn build_messages_body(
         }
     }
 
+    // Room for thinking never goes past what the model may write at all.
+    let max_tokens = crate::output_cap::on_wire(&req.model, req.max_tokens)
+        .map(|m| m.min(default_max_tokens.max(req.max_tokens.unwrap_or(0))))
+        .unwrap_or(default_max_tokens);
     let mut body = serde_json::json!({
         "model": req.model,
-        "max_tokens": req.max_tokens.unwrap_or(default_max_tokens),
+        "max_tokens": max_tokens,
         "messages": messages,
     });
     let obj = body.as_object_mut().expect("json object literal");

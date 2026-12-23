@@ -79,7 +79,8 @@ fn assistant_tool_calls_map_to_tool_use_blocks() {
     };
 
     let body = build_messages_body(&req, TEST_LIMIT, false);
-    assert_eq!(body["max_tokens"], json!(1024));
+    // 1,024 plus room to think would pass what this model may write, so the model's own limit holds.
+    assert_eq!(body["max_tokens"], json!(TEST_LIMIT));
 
     let content = &body["messages"][1]["content"];
     assert_eq!(content[0]["type"], "text");
