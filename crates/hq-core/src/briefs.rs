@@ -449,6 +449,9 @@ pub struct Signals {
     pub charters: Vec<CharterRef>,
     /// Pull requests that are green and wait for the owner's Merge tap (waiting `pr_merge` cards).
     pub merge_cards: usize,
+    /// The most replies running at once and the model calls of the busiest hour, past day.
+    pub replies_at_once: i64,
+    pub busiest_hour_calls: i64,
     /// How much HQ asked in the past day, for the morning brief's one load line.
     pub approval_load: Option<crate::approval_load::ApprovalLoad>,
 }
@@ -742,6 +745,7 @@ fn morning(s: &Signals) -> Vec<Group> {
         add_row(&mut g, Section::Allowance, merge_row(s));
         add_row(&mut g, Section::Allowance, room_row(s));
         add_row(&mut g, Section::Allowance, load_row(s));
+        add_row(&mut g, Section::Allowance, parallel_row(s));
     }
     g
 }
@@ -913,6 +917,19 @@ fn night_row(s: &Signals) -> Option<Row> {
 fn load_row(s: &Signals) -> Option<Row> {
     let l = s.approval_load.as_ref()?;
     Some(row(l.key(), l.line()?, None))
+}
+
+/// Said only when chats did run beside each other. Never the reason a brief is made.
+fn parallel_row(s: &Signals) -> Option<Row> {
+    if s.replies_at_once < 2 {
+        return None;
+    }
+    let key = format!("parallel:{}:{}", s.replies_at_once, s.busiest_hour_calls);
+    let text = format!(
+        "Past day: up to {} replies at once, {} model calls in the busiest hour.",
+        s.replies_at_once, s.busiest_hour_calls
+    );
+    Some(row(key, text, None))
 }
 
 /// The morning's one line on what the gates held overnight.
@@ -2361,5 +2378,19 @@ mod tests {
         quiet.approval_load = Some(ApprovalLoad::default());
         let b = built(plan(&ctx(Slot::Morning), &quiet));
         assert!(!b.keys().iter().any(|k| k.starts_with("load:")));
+    }
+
+    #[test]
+    fn replies_that_ran_beside_each_other_are_counted_in_the_morning_only() {
+        let mut s = busy();
+        s.replies_at_once = 1;
+        s.busiest_hour_calls = 40;
+        assert!(parallel_row(&s).is_none());
+        s.replies_at_once = 3;
+        assert_eq!(
+            parallel_row(&s).unwrap().text,
+            "Past day: up to 3 replies at once, 40 model calls in the busiest hour."
+        );
+        assert!(parallel_row(&Signals::default()).is_none());
     }
 }
