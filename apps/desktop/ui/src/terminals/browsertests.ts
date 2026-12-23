@@ -2,6 +2,7 @@
 // (`browser.*` host methods, one tile per lane with Take over) has not landed, so today it shows what
 // the host can already say: terminals and helpers on this computer whose title or starter names a
 // browser test tool. That is a guess from words, not a test result, and the panel says so.
+import { t as say, tn as sayN } from '../../../../hq-web/src/strings'
 import { agentRows, elapsed, helperGroups, spaceTitle } from './format'
 import { panesOf } from './tree'
 import { engineWord, laneTime, ordered, progress, starter, stateWord, summary } from './lanes'
@@ -65,16 +66,16 @@ export function testRuns(view: View): TestRun[] {
 
 /** The one line at the head of the panel. */
 export function headline(runs: TestRun[]): string {
-  if (runs.length === 0) return 'Nothing on this computer looks like a browser test right now.'
+  if (runs.length === 0) return say('term_tests_none')
   const waiting = runs.filter((r) => r.need === 'blocked').length
-  const base = runs.length === 1 ? '1 run looks like a browser test.' : `${runs.length} runs look like browser tests.`
-  return waiting > 0 ? `${base} ${waiting} waiting for you.` : base
+  const base = sayN('term_tests_runs', runs.length)
+  return waiting > 0 ? say('term_tests_waiting', { base, n: waiting }) : base
 }
 
 /** What the person can paste into Chat to get HQ started on it. */
 export function askText(runs: TestRun[]): string {
-  const seen = runs.length === 0 ? 'Nothing on my Mac looks like a browser test run right now.' : `${headline(runs)}`
-  return `${seen} Please run the browser tests for the app I am working on, in the background, and tell me when they finish and what failed.`
+  const seen = runs.length === 0 ? say('term_tests_ask_none') : `${headline(runs)}`
+  return say('term_tests_ask', { seen })
 }
 
 export interface TestsHandlers {
@@ -112,13 +113,13 @@ function laneRow(doc: Document, lane: BrowserLane, nowSecs: number, handlers: Te
   if (lane.pane) {
     main.setAttribute('role', 'button')
     main.tabIndex = 0
-    main.title = 'Click to open the terminal or helper that runs this lane'
+    main.title = say('term_lane_open')
     const go = () => handlers.openLane(lane)
     main.addEventListener('click', go)
   }
   row.append(main)
   if (lane.trace) {
-    const copy = el(doc, 'button', 'lane-copy', 'Copy trace path')
+    const copy = el(doc, 'button', 'lane-copy', say('term_copy_trace'))
     copy.type = 'button'
     copy.title = lane.trace
     copy.addEventListener('click', () => handlers.copy(lane.trace as string))
@@ -130,20 +131,20 @@ function laneRow(doc: Document, lane: BrowserLane, nowSecs: number, handlers: Te
 /** Draws the panel. Everything a pane or a lane said goes in with `textContent`. */
 export function drawTests(doc: Document, root: HTMLElement, runs: TestRun[], lanes: BrowserLane[], nowSecs: number, handlers: TestsHandlers): void {
   const parts: HTMLElement[] = []
-  parts.push(el(doc, 'h2', '', 'Browser tests'))
+  parts.push(el(doc, 'h2', '', say('term_browser_tests')))
   const live = lanes.length > 0
   const lead = el(doc, 'p', 'tests-head', live ? `${summary(lanes)}.` : headline(runs))
   lead.setAttribute('role', 'status')
   parts.push(lead)
 
   if (live) {
-    parts.push(el(doc, 'h3', '', 'Lanes'))
+    parts.push(el(doc, 'h3', '', say('term_lanes')))
     const list = el(doc, 'div', 'tests-list lanes')
     list.setAttribute('role', 'list')
     for (const lane of ordered(lanes)) list.append(laneRow(doc, lane, nowSecs, handlers))
     parts.push(list)
     if (runs.length > 0) {
-      parts.push(el(doc, 'h3', '', 'Terminals and helpers that look like browser tests (a guess from words)'))
+      parts.push(el(doc, 'h3', '', say('term_tests_guess')))
     }
   }
 
@@ -158,7 +159,7 @@ export function drawTests(doc: Document, root: HTMLElement, runs: TestRun[], lan
       else if (run.need === 'blocked') mark.append(el(doc, 'span', 'alert', '!'))
       else mark.append(el(doc, 'span', 'ring'))
       row.append(el(doc, 'span', run.kind === 'helper' ? 'crab helper' : 'crab'), el(doc, 'span', 'name', run.label), el(doc, 'span', 'age', elapsed(run.secs)), mark)
-      row.title = run.kind === 'helper' ? 'A helper HQ started. Click to watch it.' : 'One of your terminals. Click to go to it.'
+      row.title = run.kind === 'helper' ? say('term_run_helper') : say('term_run_terminal')
       row.addEventListener('click', () => handlers.open(run))
       list.append(row)
     }
@@ -167,23 +168,23 @@ export function drawTests(doc: Document, root: HTMLElement, runs: TestRun[], lan
 
   const what = el(doc, 'div', 'tests-what')
   if (live) {
-    what.append(el(doc, 'p', '', 'Each lane is a browser run on this computer. It appears when its runner starts and stays a day after it ends. A trace is a folder on this computer.'))
+    what.append(el(doc, 'p', '', say('term_lanes_about')))
   } else {
     what.append(
-      el(doc, 'h3', '', 'What this place shows today'),
-      el(doc, 'p', '', 'No browser lane is running, so the list above (if any) comes from this computer’s terminals and helpers: a run is listed when its title or what started it names Playwright, Cypress, Selenium, Puppeteer, e2e or Ekyuma. It is a guess from words, not a test result.'),
-      el(doc, 'h3', '', 'What it will show'),
-      el(doc, 'p', '', 'One row per browser lane, with its engine, target, step and how it ended, and the terminal or helper that drives it. A lane shows here as soon as its runner starts one.'),
+      el(doc, 'h3', '', say('term_shows_today')),
+      el(doc, 'p', '', say('term_shows_today_about')),
+      el(doc, 'h3', '', say('term_will_show')),
+      el(doc, 'p', '', say('term_will_show_about')),
     )
   }
   parts.push(what)
 
   const actions = el(doc, 'div', 'tests-actions')
-  const ask = el(doc, 'button', 'primary', 'Ask HQ to run them')
+  const ask = el(doc, 'button', 'primary', say('term_ask_run_tests'))
   ask.type = 'button'
-  ask.title = 'Copies a request and opens Chat; paste it there'
+  ask.title = say('term_ask_run_tests_hint')
   ask.addEventListener('click', handlers.ask)
-  const fresh = el(doc, 'button', '', 'Open a terminal')
+  const fresh = el(doc, 'button', '', say('term_open_terminal'))
   fresh.type = 'button'
   fresh.title = 'Cmd T'
   fresh.addEventListener('click', handlers.newTerminal)

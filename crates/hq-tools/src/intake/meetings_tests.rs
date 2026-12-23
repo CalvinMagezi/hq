@@ -14,6 +14,7 @@ use serde_json::{Value, json};
 
 use super::gws::{Gws, Output};
 use super::meetings::{due, pass};
+use super::new_meeting::new_meeting;
 use super::router::{Report, Router};
 
 const DOC: &str = "1AbCdEfGhIjKlMnOpQrStUv";
@@ -332,4 +333,63 @@ async fn a_search_is_due_after_a_meeting_ends_or_when_the_last_is_old() {
         })
         .unwrap();
     assert!(due(&env.db, "work", at("2026-12-11T06:00:00Z")).unwrap());
+}
+
+#[tokio::test]
+async fn the_notes_document_is_filed_beside_the_owner_s_own_note() {
+    let env = env();
+    switched_on(&env).await;
+    env.db
+        .with_conn(|c| {
+            calendar::replace_window(
+                c,
+                "work",
+                0,
+                i64::MAX,
+                &[Event {
+                    account: "work".into(),
+                    event_id: "ev1".into(),
+                    series_id: String::new(),
+                    title: "Acme x Example".into(),
+                    starts_at: at("2026-12-11T10:58:00Z").timestamp(),
+                    ends_at: at("2026-12-11T11:30:00Z").timestamp(),
+                    all_day: false,
+                    attendees: vec!["Ada Byron".into()],
+                    link: String::new(),
+                }],
+                false,
+                1,
+            )
+        })
+        .unwrap();
+    let vault = VaultClient::new(env.dir.path().to_path_buf()).unwrap();
+    let typed = new_meeting(&env.db, &vault, at("2026-12-11T11:00:00Z")).unwrap();
+    let before = std::fs::read_to_string(env.dir.path().join(&typed.path)).unwrap();
+
+    env.drive.add(DOC, NAME, "2026-12-11T12:00:00Z", NOTES);
+    let report = run_at(&env, "2026-12-11T12:05:00Z").await;
+    assert_eq!((report.landed, report.proposed), (1, 2));
+
+    assert_eq!(
+        notes_in(&env, "Notebooks/Meetings"),
+        [
+            "2026-12-11 - Acme x Example (minutes).md",
+            "2026-12-11 - Acme x Example.md",
+        ]
+    );
+    assert_eq!(
+        std::fs::read_to_string(env.dir.path().join(&typed.path)).unwrap(),
+        before,
+        "the owner's note is not rewritten"
+    );
+    let minutes = std::fs::read_to_string(
+        env.dir
+            .path()
+            .join("Notebooks/Meetings/2026-12-11 - Acme x Example (minutes).md"),
+    )
+    .unwrap();
+    assert!(
+        minutes.contains("[[2026-12-11 - Acme x Example]]"),
+        "{minutes}"
+    );
 }

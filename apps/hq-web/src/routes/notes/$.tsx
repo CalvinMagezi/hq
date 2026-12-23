@@ -1,5 +1,5 @@
 import { createFileRoute, useNavigate } from '@tanstack/react-router'
-import { lazy, Suspense, useState, useCallback, useMemo, useRef, type CSSProperties } from 'react'
+import { lazy, Suspense, useState, useEffect, useCallback, useMemo, useRef, type CSSProperties } from 'react'
 import { marked } from 'marked'
 import DOMPurify from 'dompurify'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
@@ -19,6 +19,7 @@ import { NoteBody } from '~/components/suite/NoteBody'
 import { MoveNote } from '~/components/vault/MoveNote'
 import { ImageViewer } from '~/components/ImageViewer'
 import { NoteEditor } from '~/components/NoteEditor'
+import { clearEdit, wantsEdit } from '~/lib/newMeeting'
 import { SuiteBar } from '~/components/notes/SuiteBar'
 import { NotePages } from '~/components/notes/NotePages'
 import { hasPages, suiteKindOf, suiteSourceOf } from '~/lib/suiteApi'
@@ -153,7 +154,10 @@ function VaultFileView({ filePath, content, hash, topics }: {
     const initialPinned = isMd && /^---[\s\S]*?^pinned:\s*true/m.test(content)
     const [isPinned, setIsPinned] = useState(initialPinned)
     const [pinning, setPinning] = useState(false)
-    const [editing, setEditing] = useState(false)
+    // A note just made by "New meeting" opens ready to type.
+    const [startTyping] = useState(() => wantsEdit(filePath))
+    const [editing, setEditing] = useState(startTyping)
+    useEffect(() => clearEdit(filePath), [filePath])
     const [moving, setMoving] = useState(false)
     const [sideOpen, setSideOpen] = useState(false)
     // From 1400 px the About panel is docked beside the note and can be folded away for good; below that it is a sheet.
@@ -344,6 +348,7 @@ ${safeHtml}
         if (editing) {
             viewer = (
                 <NoteEditor
+                    cursorUnder={startTyping ? '## Notes' : undefined}
                     content={content}
                     filePath={filePath}
                     base={hash}

@@ -1,5 +1,6 @@
 // One terminal on screen: an xterm bound to one pane of the host. The host keeps the screen, so
 // this object can be thrown away and made again at any time and the pane looks the same.
+import { t as say } from '../../../../hq-web/src/strings'
 import { plainError } from '../plainError'
 import { FitAddon } from '@xterm/addon-fit'
 import { Unicode11Addon } from '@xterm/addon-unicode11'
@@ -174,8 +175,8 @@ export class PaneTerm {
     const ask = doc.createElement('button')
     ask.type = 'button'
     ask.className = 'pane-ask'
-    ask.textContent = 'Ask HQ'
-    ask.title = 'Ask HQ about this helper (Shift Cmd A)'
+    ask.textContent = say('term_ask_hq')
+    ask.title = say('term_ask_hint')
     ask.addEventListener('mousedown', (e) => {
       e.preventDefault()
       e.stopPropagation()
@@ -277,7 +278,7 @@ export class PaneTerm {
       this.term.loadAddon(gl)
       this.gl = gl
     } catch {
-      this.say('This computer cannot draw the terminal quickly; text may look wrong.')
+      this.say(say('term_slow_draw'))
     }
   }
 
@@ -444,12 +445,12 @@ export class PaneTerm {
       case 'exit':
         if (this.watching) {
           this.ended = true
-          this.say(`Ended with code ${event.code ?? 0}.`)
+          this.say(say('term_ended_code', { code: event.code ?? 0 }))
         } else if ((event.code ?? 0) === 0) {
           this.hooks.finished()
         } else {
           this.ended = true
-          this.say(`Exited with code ${event.code}. Press any key to close.`)
+          this.say(say('term_exited_code', { code: event.code ?? 0 }))
         }
         break
       case 'closed':
@@ -476,7 +477,7 @@ export class PaneTerm {
 
   private catchUp(): void {
     this.catchingUp = true
-    this.say('Catching up...')
+    this.say(say('term_catching_up'))
     void this.backend.detach(this.id).catch(() => undefined)
     const settle = (): void => {
       if (this.disposed) return
@@ -517,7 +518,7 @@ export class PaneTerm {
   private reconnect(reason: string): void {
     if (this.reopens >= REOPEN_LIMIT) {
       this.gaveUp = true
-      this.say(`Disconnected: ${reason}`)
+      this.say(say('term_disconnected', { why: reason }))
       return
     }
     this.reopens += 1

@@ -136,6 +136,7 @@ pub(super) const TABLE: &[(&str, &[Trait])] = &[
     ("work_intake", &[KeyHandoff, NarrowedStart, NoAskDenied]),
     // memory
     ("chat_scrub_secret", &[]),
+    ("egress_report", &[ReadOnly]),
     ("history_restore", &[KeyRead, KeyHandoff, KeyNotes, UntrustedSource, EagerPhone, ReadOnly]),
     ("memory_entity_graph", &[KeyRead, KeyHandoff, KeyNotes, KeyAgent, ReadOnly]),
     ("send_to_topic", &[NoAskDenied, ReadOnlyDenied]),

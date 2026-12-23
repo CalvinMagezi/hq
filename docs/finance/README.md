@@ -14,6 +14,16 @@ automatic capture exists.
    `confirmed`. Only confirmed rows are totalled.
 4. The tiles and chart in the note are computed by the Suite.
 
+## The payee column
+
+Each row carries `payee`: a code for who was paid or who paid, not the name or number. It is an
+HMAC-SHA256 (16 hex characters) keyed with this install's secret (`approval.key`, beside the config
+file, outside the vault). Phone numbers are few enough to guess from a plain hash, so the key
+matters. A draft whose payee you have confirmed before arrives with that category filled in; it
+stays a draft until you confirm it. Importing again fills the code on older rows, adds the column
+to an older ledger, and never changes a confirmed row's category. If the key is lost, or the vault
+is restored on another install, old codes stop matching new ones.
+
 ## From the phone
 
 Ask HQ in the phone chat where your mobile money went, and HQ calls `finance_import_messages`.
@@ -55,7 +65,7 @@ carries it. A person who never imported is never reminded.
 | The import request | Raw messages, in transit to HQ | Single-use action id, signed-in routes only, the MCP key does not pass, body size capped, body not logged. If HQ runs on another machine they cross your paired link, not the internet |
 | The export file | Raw messages | You made it and you delete it. HQ never copies it |
 | `hq-finance` | Parsed drafts in memory | The crate has no dependency on a model, vault, database or network crate (`tests/boundary.rs`) |
-| `_data/finance/ledger.md` | Amounts, dates, ids. No names or phone numbers: the parser does not keep them | `_data` is a private vault folder: `vault_read`, `vault_list` and the other read tools refuse it, and the vault listing skips it |
+| `_data/finance/ledger.md` | Amounts, dates, ids, and a keyed code per payee. No names or phone numbers: they are turned into the code in memory and dropped | `_data` is a private vault folder: `vault_read`, `vault_list` and the other read tools refuse it, and the vault listing skips it |
 | Search and embeddings | Nothing | The index reconcile walks `Notebooks/` only (`hq-db/src/search/reconcile.rs`), the vault note walker skips `_data` (`hq-vault/src/notes.rs`) and the vault watcher's scan skips it (`SCAN_SKIP`) |
 | Chat and model context | Nothing | Agents reach notes through the vault tools, which refuse `_data` |
 | Backups | The ledger, inside the archive | `hq backup` seals the archive with a passphrase or key file (`docs/BACKUP.md`). Copies you make by hand are not covered |

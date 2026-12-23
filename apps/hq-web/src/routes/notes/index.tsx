@@ -1,5 +1,5 @@
-import { createFileRoute, Link } from '@tanstack/react-router'
-import { useQuery } from '@tanstack/react-query'
+import { createFileRoute, Link, useNavigate } from '@tanstack/react-router'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Plus, Search, Trash2 } from 'lucide-react'
 import { type NoteTreeNode, type PinnedNote, type RecentFile, type VaultSignals } from '~/lib/vaultApi'
 import { noteTreeQuery, pinnedNotesQuery, vaultSignalsQuery } from '~/lib/queries'
@@ -11,6 +11,8 @@ import { VaultHealthCard } from '~/components/vault/VaultHealthCard'
 import { TopicsRow } from '~/components/vault/TopicsRow'
 import { StarredRow } from '~/components/vault/StarredRow'
 import { topFolders } from '~/components/vault/noteRows'
+import { useEdition } from '~/lib/edition'
+import { openNewMeeting } from '~/lib/newMeeting'
 import { useVaultTopicsOn } from '~/lib/vaultTopics'
 import { t } from '~/strings'
 import '~/components/vault/notes.css'
@@ -40,10 +42,12 @@ interface NotesHomeViewProps {
     topicsRow?: React.ReactNode
     /** The search line also names #tag, when topics are on. */
     tagHint?: boolean
+    /** Starts the note of the meeting on now; absent where there is no calendar. */
+    onNewMeeting?: () => void
 }
 
 /** Notes home: find, the folders to open, a few short rows, a row of pins, what changed lately. */
-export function NotesHomeView({ pinned, recent, folders, onRetryPinned, onRetryRecent, intro, trashLink, topicsRow, tagHint }: NotesHomeViewProps) {
+export function NotesHomeView({ pinned, recent, folders, onRetryPinned, onRetryRecent, intro, trashLink, topicsRow, tagHint, onNewMeeting }: NotesHomeViewProps) {
     return (
         <Panes
             detailLabel={t('notes_your_notes')}
@@ -51,6 +55,11 @@ export function NotesHomeView({ pinned, recent, folders, onRetryPinned, onRetryR
                 <>
                     <PaneHead title={t('notes_your_notes')}>
                         {trashLink}
+                        {onNewMeeting && (
+                            <button type="button" className="a-btn compact secondary" onClick={onNewMeeting}>
+                                {t('notes_new_meeting')}
+                            </button>
+                        )}
                         <button type="button" className="a-btn compact" onClick={openNewNote} title={t('notes_new_note_key')}>
                             <Plus className="a-ic" aria-hidden="true" />
                             {t('notes_new_note')}
@@ -91,6 +100,9 @@ const EMPTY_SIGNALS: VaultSignals = { recent: [], work: [], review: [], activity
 
 function VaultHome() {
     const topicsOn = useVaultTopicsOn()
+    const navigate = useNavigate()
+    const queryClient = useQueryClient()
+    const lite = useEdition() === 'lite'
     const signalsQuery = useQuery(vaultSignalsQuery)
     const pinnedQuery = useQuery({ ...pinnedNotesQuery, select: (d) => d.notes })
     const tree = useQuery(noteTreeQuery(NOTEBOOKS))
@@ -105,6 +117,7 @@ function VaultHome() {
             onRetryRecent={() => signalsQuery.refetch()}
             topicsRow={<TopicsRow />}
             tagHint={topicsOn}
+            onNewMeeting={lite ? undefined : () => void openNewMeeting(navigate, queryClient)}
             trashLink={
                 <Link to="/notes/trash" className="a-btn compact secondary">
                     <Trash2 className="a-ic" aria-hidden="true" />

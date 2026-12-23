@@ -2,7 +2,7 @@
 //! time the phone received the message in milliseconds, as Android stores it. One file the owner
 //! chose to hand over; nothing here reads an inbox.
 
-use crate::parse::{Draft, parse_at};
+use crate::parse::{Draft, counterparty, parse_at};
 use serde::Deserialize;
 
 #[derive(Debug, Deserialize)]
@@ -24,12 +24,39 @@ pub fn drafts_from_messages<'a>(
         .collect()
 }
 
+/// Drafts that also carry a code for the other party, made by `code` from the name or number. The
+/// name is dropped here and goes nowhere else.
+pub fn drafts_with_payees<'a>(
+    messages: impl IntoIterator<Item = (&'a str, i64, &'a str)>,
+    code: &dyn Fn(&str) -> String,
+) -> Vec<Draft> {
+    let mut msgs: Vec<(&str, i64, &str)> = messages.into_iter().collect();
+    msgs.sort_by_key(|m| m.1);
+    msgs.iter()
+        .filter_map(|(sender, date, body)| {
+            let mut d = parse_at(sender, body, *date)?;
+            d.payee_code = counterparty(d.kind, body)
+                .map(|p| code(&p))
+                .filter(|c| !c.is_empty());
+            Some(d)
+        })
+        .collect()
+}
+
 /// The same for an export file: a JSON array of `{ sender, date, body }`.
 pub fn drafts_from_export(json: &str) -> Result<Vec<Draft>, serde_json::Error> {
+    export_with_payees(json, &|_| String::new())
+}
+
+pub fn export_with_payees(
+    json: &str,
+    code: &dyn Fn(&str) -> String,
+) -> Result<Vec<Draft>, serde_json::Error> {
     let msgs: Vec<Message> = serde_json::from_str(json)?;
-    Ok(drafts_from_messages(
+    Ok(drafts_with_payees(
         msgs.iter()
             .map(|m| (m.sender.as_str(), m.date, m.body.as_str())),
+        code,
     ))
 }
 
