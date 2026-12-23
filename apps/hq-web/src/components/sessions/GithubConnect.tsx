@@ -55,7 +55,7 @@ export function GithubConnect() {
   const disconnect = () => run(async () => open((await githubApi.disconnect()).settings_url))
 
   return (
-    <section className="a-card mx-4 mb-3">
+    <section className="a-card">
       <b className="a-body-b">{t('github_title')}</b>
       <p className="a-body-sm">{t('github_what_it_does')}</p>
       {failed && <ErrorText>{t('github_failed')}</ErrorText>}

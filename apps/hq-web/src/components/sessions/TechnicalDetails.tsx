@@ -47,7 +47,7 @@ export function TechnicalDetails({ session: s, refreshKey, pollMs, onText, onSen
   }
 
   return (
-    <section aria-label={t('helpers_technical_details')} className="a-wrap shrink-0">
+    <section aria-label={t('helpers_technical_details')} className="shrink-0">
       <button
         ref={toggle}
         type="button"
@@ -56,8 +56,10 @@ export function TechnicalDetails({ session: s, refreshKey, pollMs, onText, onSen
         className="flex w-full items-center gap-2 min-h-11 text-left a-body-sm"
       >
         {open ? <ChevronDown className="a-ic" aria-hidden="true" /> : <ChevronRight className="a-ic" aria-hidden="true" />}
-        <span className="a-body-b">{t('helpers_technical_details')}</span>
-        {!open && <span className="a-muted">{t('helpers_technical_hint')}</span>}
+        <span className="min-w-0">
+          <b className="a-body-b block">{t('helpers_technical_details')}</b>
+          {!open && <small className="a-body-sm a-muted block">{t('helpers_technical_hint')}</small>}
+        </span>
       </button>
       {open && (
         <div onKeyDown={onKeyDown} className="flex flex-col">

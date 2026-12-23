@@ -264,7 +264,7 @@ function FindButton({ lite }: { lite: boolean }) {
     <button type="button" className="a-find" aria-label={words} onClick={() => window.dispatchEvent(new Event('hq:open-search'))}>
       <Search className="a-ic" aria-hidden="true" />
       <span>{words}</span>
-      <kbd className="a-kbd">{t('search_kbd')}</kbd>
+      <kbd className="a-kbd" aria-hidden="true">{t('search_kbd')}</kbd>
     </button>
   )
 }

@@ -1492,6 +1492,7 @@
     <string name="fail_clear_updates_newer">Couldn\'t clear the updates. A newer HQ is running. Reload to keep going.</string>
     <string name="fail_delete_limit_newer">Couldn\'t delete the limit. A newer HQ is running. Reload to keep going.</string>
     <string name="data_chat_first">Opening Chat</string>
+    <string name="data_not_measured">Not measured yet. Open Chat once from the start to see it.</string>
     <string name="data_phone">Counted on your phone this month</string>
     <string name="data_idle_over">More than HQ aims for.</string>
     <string name="tz_hq_title">HQ\'s time zone</string>
@@ -4574,6 +4575,7 @@
     <string name="task_rel_subtasks">Sub-tasks (%1$s/%2$s)</string>
     <string name="task_rel_add_sub">Add a sub-task...</string>
     <string name="task_rel_waiting_on">Waiting on (%1$s)</string>
+    <string name="task_rel_blocking">Holding up (%1$s)</string>
     <string name="task_rel_remove_dep">Remove dependency</string>
     <string name="task_rel_id_hint">Task id, e.g. FR-012</string>
     <string name="brief_waiting_review">Waiting for review</string>

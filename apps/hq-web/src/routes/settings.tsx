@@ -187,7 +187,7 @@ function SettingsLayout() {
   )
   return (
     <>
-      <Panes list={list} detail={detail} showDetail={!home} listLabel={t('settings_title')} detailLabel={titleKey ? t(titleKey) : t('settings_title')} />
+      <Panes list={list} detail={detail} showDetail={!home} listLabel={t('settings_title')} detailLabel={titleKey ? t(titleKey) : t('inbox_details')} />
       {signingOut && <SignOutDialog onClose={() => setSigningOut(false)} />}
     </>
   )

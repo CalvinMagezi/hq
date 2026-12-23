@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useId, useMemo, useRef, useState } from 'react'
 import { ChevronDown, ChevronRight } from 'lucide-react'
 import './tasks.css'
 import type { Initiative, TaskItem } from '~/lib/tasksApi'
@@ -52,6 +52,7 @@ export function todayGroups(tasks: TaskItem[]): Array<[string, TaskItem[]]> {
 
 export function TaskListView({ tasks, allById, initiativeById, onSelect, sections, selection, grouping = 'list', onToggleDone, onCheck, selectedId }: Props) {
   // Parents whose sub-tasks are folded away (not to be confused with the folded sections below).
+  const ids = useId()
   const [foldedParents, setFoldedParents] = useState<Set<string>>(new Set())
   // Done today starts folded: it is a record, not something to act on.
   const [doneOpen, setDoneOpen] = useState(false)
@@ -86,14 +87,14 @@ export function TaskListView({ tasks, allById, initiativeById, onSelect, section
           </button>
         </div>
       )}
-      {grouped.map(([groupName, items]) => {
+      {grouped.map(([groupName, items], index) => {
         const folded = isFolded(groupName)
-        const bodyId = `section-${groupName}`
+        const bodyId = `${ids}-${index}`
         return (
           <section key={groupName}>
             <h2 className="a-grp tk-gh">
               {selection && <GroupBox name={groupName} items={items} selection={selection} disabled={folded} />}
-              <button type="button" aria-expanded={!folded} aria-controls={bodyId} onClick={() => toggleSection(groupName)} className="tk-fold">
+              <button type="button" aria-expanded={!folded} aria-controls={folded ? undefined : bodyId} onClick={() => toggleSection(groupName)} className="tk-fold">
                 <span>
                   {groupName} ({items.length})
                 </span>

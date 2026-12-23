@@ -74,7 +74,6 @@
 /* ---------- base ---------- */
 .a-app{container:app/inline-size;position:relative;box-sizing:border-box;background:var(--surface-000);color:var(--ink);font:400 16px/24px var(--font-sans);-webkit-font-smoothing:antialiased;overflow:hidden}
 .a-app *,.a-app *::before,.a-app *::after{box-sizing:border-box}
-.a-app :where(h1,h2,h3,h4,p,ul,ol,dl,dd,figure){margin:0}
 .a-app :where(ul,ol){padding:0;list-style:none}
 .a-app :where(button){appearance:none;background:none;border:0;padding:0;margin:0;font:inherit;color:inherit;text-align:inherit;cursor:pointer}
 .a-app :where(input,textarea,select){font:inherit;color:inherit}
@@ -203,6 +202,8 @@
 @media (max-width:767px){.a-btn.a-wide-only{display:none}}
 @media (max-width:1023px){.a-ib.a-desk-only{display:none}}
 .a-back{display:inline-flex}
+.a-helper{display:flex;flex-direction:column;gap:16px;width:100%;max-width:792px;margin:0 auto;padding:16px 16px 32px}
+.a-helper .a-comp{padding:0;border:0;background:none}
 .a-wrap{width:100%;max-width:760px;margin:0 auto;padding:0 16px}
 @container app (min-width:1024px){
   .a-panes{grid-template-columns:var(--list-w) minmax(0,1fr)}
@@ -258,7 +259,7 @@ a.a-li:hover,button.a-li:hover{background:var(--surface-200)}
 .a-trow-main{flex:1 1 0;min-width:0;padding:12px 0;color:var(--ink);text-align:left;display:block}
 .a-trow-title{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;font:700 16px/24px var(--font-sans)}
 .a-trow-meta{display:block;margin-top:2px;font:400 14px/20px var(--font-sans);color:var(--ink-muted)}
-.a-trow-meta b{color:var(--warn)}
+.a-trow-meta b{color:var(--warn);display:inline-flex;align-items:center;gap:4px;white-space:nowrap}
 .a-trow-meta b.danger{color:var(--danger)}
 .a-trow .a-prog{margin-top:8px;max-width:240px}
 .a-trow-act{flex:none;margin-top:10px}
@@ -280,6 +281,8 @@ a.a-card:hover,button.a-card:hover{border-color:var(--line)}
 .a-card-head b{flex:1 1 0;min-width:0;font:700 16px/24px var(--font-sans)}
 .a-card-actions{display:flex;flex-wrap:wrap;gap:8px}
 .a-card-actions .a-btn{flex:1 1 140px}
+.a-card-actions .a-btn.quiet{flex:none}
+@media (hover:none) and (pointer:coarse){.a-btn .a-kbd{display:none}} /* no keys to press on a touch screen */
 
 /* ---------- chips, tags, the helper state pill ---------- */
 .a-chips{display:flex;gap:8px;padding:10px 16px;overflow-x:auto;scrollbar-width:none;flex:none}
@@ -586,8 +589,10 @@ textarea.a-input{min-height:96px;resize:vertical}
 
 /* The new look: the Updates and Done switch, the Access tiles, the exact request under a fold. */
 .hq-approval-call{margin-top:8px}
-.hq-approval-summary{display:grid;gap:6px;margin:4px 0 0}
-.hq-approval-summary dd{margin:0}
+.a-card.is-approval .a-card-actions .a-btn{max-width:240px}
+.hq-approval-summary{display:grid;grid-template-columns:minmax(0,1fr);gap:6px;margin:4px 0 0}
+.hq-approval-summary>div{min-width:0}
+.hq-approval-summary dd{margin:0;overflow-wrap:anywhere}
 .hq-approval-call summary{cursor:pointer;color:var(--ink-muted);font:600 13px/20px var(--font-sans)}
 .hq-seg{display:flex;gap:2px;margin:8px 16px;padding:2px;border-radius:var(--radius-pill);background:var(--surface-200)}
 .hq-seg-opt{flex:1 1 0;display:inline-flex;align-items:center;justify-content:center;gap:6px;min-height:36px;padding:0 12px;border-radius:var(--radius-pill);font:700 14px/20px var(--font-sans);color:var(--ink-muted)}

@@ -1046,7 +1046,7 @@ function TasksPage() {
             showDetail={detailOpen || wideView}
             sideOpen={sideOpen}
             listLabel={t('place_tasks')}
-            detailLabel={selectedTask?.title ?? t('place_tasks')}
+            detailLabel={selectedTask?.title ?? t('inbox_details')}
             sideLabel={t('inbox_details')}
             resizeKey="tasks"
           />

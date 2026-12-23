@@ -100,6 +100,10 @@ export interface ApprovalCardProps {
   summary?: ApprovalSummaryRow[] | null
   /** The message the request would send, as HQ quotes it; shown in place of the call. */
   message?: WaitingQuote | null
+  /** What is asked, so two cards on one page have two names for a screen reader. */
+  title?: string
+  /** False for an ask that runs no tool (an offer, a reminder): its words are the whole of it, so there is nothing to quote. */
+  runs?: boolean
   /** What the quote is headed with, for example approval_quote_chat. */
   quoteTitle: string
   /** HQ's own explanation, always below the quote and marked as HQ's words. */
@@ -144,6 +148,7 @@ export function ApprovalCard(p: ApprovalCardProps) {
   const allowHint = allowKeyHint()
   // HQ quotes the message when the request is about sending words; the call itself sits under "Show the exact request".
   const message = p.command ? null : p.message
+  const wordsOnly = p.runs === false && !p.tool && !raw && Boolean(p.inWords)
   const quote = (text: string, testId: string, more: boolean) => (
     <blockquote className="a-quote" data-testid={testId}>
       {p.tool && <code data-testid="approval-tool">{p.tool}</code>}
@@ -173,7 +178,7 @@ export function ApprovalCard(p: ApprovalCardProps) {
       {rows.map((row) => (
         <div key={row.label}>
           <dt className="text-xs a-muted">{row.label}</dt>
-          <dd className="text-xs">
+          <dd className="a-body-sm">
             <code className="whitespace-pre-wrap break-words">{row.value}</code>
           </dd>
         </div>
@@ -185,7 +190,7 @@ export function ApprovalCard(p: ApprovalCardProps) {
     <section
       className="a-card is-approval"
       tabIndex={0}
-      aria-label={t('approval_head', { who: t('approval_who_hq') })}
+      aria-label={[t('approval_head', { who: t('approval_who_hq') }), p.title].filter(Boolean).join(': ')}
       onKeyDown={(e) =>
         handleApprovalKeyDown(e, {
           busy: p.busy,
@@ -236,7 +241,8 @@ export function ApprovalCard(p: ApprovalCardProps) {
           )}
         </>
       )}
-      {!message && !summary && (
+      {wordsOnly && <p className="a-body-sm">{p.inWords}</p>}
+      {!message && !summary && !wordsOnly && (
         <>
           <p className="text-xs font-semibold">{p.quoteTitle}</p>
           {call}
@@ -253,13 +259,13 @@ export function ApprovalCard(p: ApprovalCardProps) {
           {t(p.readReason === 'outside_text' ? 'approval_read_outside' : 'approval_read_long')}
         </p>
       )}
-      {p.inWords && (!summary || open) && (
+      {p.inWords && !wordsOnly && (!summary || open) && (
         <>
           <p className="text-xs font-semibold">{t('approval_in_words')}</p>
           <p className="text-xs">{p.inWords}</p>
         </>
       )}
-      <div className="a-dlg-actions" style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+      <div className="a-card-actions">
         <button type="button" className="a-btn safe" disabled={p.busy} onClick={p.onDecline}>
           {t('notice_action_decline')}
           <kbd className="a-kbd" aria-hidden="true">
@@ -296,7 +302,7 @@ export function ApprovalCard(p: ApprovalCardProps) {
         {p.more}
       </div>
       {open && p.alsoAllow && (
-        <div className="a-dlg-actions" data-testid="approval-also-allow" style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+        <div className="a-btns" data-testid="approval-also-allow">
           {p.alsoAllow}
         </div>
       )}

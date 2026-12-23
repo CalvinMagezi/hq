@@ -4,7 +4,7 @@ import { SandboxGrantCard } from '~/components/ui/SandboxGrantCard'
 import { t } from '~/strings'
 import { useState, type ComponentType, type ReactNode } from 'react'
 import { Link } from '@tanstack/react-router'
-import { mustReadFirst } from '~/lib/chatApprovals'
+import { mustReadFirst, runsSomething } from '~/lib/chatApprovals'
 import { answerErrorLine, cardKind, lapsed, serverHqLine, taskCheckId, type CardKind } from '~/lib/inboxCard'
 import { ClipboardCheck, LifeBuoy, ShieldAlert, Sparkles, TriangleAlert } from 'lucide-react'
 import type { NotificationItem } from '~/lib/notificationsApi'
@@ -181,9 +181,11 @@ export function NotificationCard({ notification, selected, onAction, onAnswered,
     } else if (approvable) {
       answer = (
         <ApprovalCard
+          title={notification.title}
           quoteTitle={t('approval_quote_inbox')}
           summary={notification.metadata.approval?.summary}
           message={notification.waiting?.quote}
+          runs={runsSomething(notification)}
           tool={notification.metadata.approval?.tool}
           args={notification.metadata.approval?.args}
           inWords={notification.metadata.approval?.words ?? notification.description}

@@ -16,7 +16,7 @@ import { WaitingButtons } from '~/components/notifications/WaitingButtons'
 import { SignOffActions, signOffKind } from '~/components/notifications/SignOffItem'
 import { ReviewedSafeButton } from './ReviewedSafeButton'
 import { HqHttpError } from '~/lib/hqAuth'
-import { approvalsForThread, liveAndStubs, mustReadFirst, otherChatApprovals, splitSaid } from '~/lib/chatApprovals'
+import { approvalsForThread, liveAndStubs, mustReadFirst, otherChatApprovals, runsSomething, splitSaid } from '~/lib/chatApprovals'
 import { executeNotificationAction, fetchNotificationsClient, type NotificationItem, type ThreadRefresh } from '~/lib/notificationsApi'
 import {
   SANDBOX_GRANTS_QUERY_KEY,
@@ -275,8 +275,8 @@ export function ChatApprovals({ threadId, sessionIds = [], waiting, onKeepGoing,
     return otherwise ? <div className="hq-slot">{otherwise}</div> : null
   }
   return (
-    <div className="shrink-0 max-h-[45dvh] overflow-y-auto overscroll-contain px-3 sm:px-6 pb-2">
-      <div className="max-w-4xl mx-auto space-y-2">
+    <div className="hq-slot max-h-[45dvh] overflow-y-auto overscroll-contain">
+      <div className="max-w-[728px] mx-auto space-y-2">
         {resolved.map((item) => (
           <section key={item.id} className="a-card" data-testid="approval-resolved" aria-label={item.title}>
             <div className="flex items-center justify-between gap-2">
@@ -323,7 +323,7 @@ export function ChatApprovals({ threadId, sessionIds = [], waiting, onKeepGoing,
             error={errors[item.id] ?? null}
             onAnswer={(a, opts) => void answer(item, a, opts)}
             onDialogAnswered={onDialogAnswered}
-                    onAskAnswered={onAskAnswered}
+            onAskAnswered={onAskAnswered}
             reviewedThrough={reviewedThrough}
             streaming={isStreaming}
             onReviewed={() => void client.invalidateQueries({ queryKey: key })}
@@ -506,7 +506,7 @@ function ApprovalEntry({ item, threadId, canReview = true, grants, starters, bus
   return (
     <div>
       <p className="text-xs font-semibold px-1 pb-1">
-        {item.metadata.approval ? t('chat_approval_head') : item.title} · <span style={{ color: 'var(--warn)' }}>{t('chat_approval_state')}</span>
+        {item.metadata.approval && canReview ? t('chat_approval_head') : item.title} · <span style={{ color: 'var(--warn)' }}>{t('chat_approval_state')}</span>
       </p>
       {said && (
         <p className="text-xs" data-testid="approval-said">
@@ -514,9 +514,11 @@ function ApprovalEntry({ item, threadId, canReview = true, grants, starters, bus
         </p>
       )}
       <ApprovalCard
+        title={item.title}
         quoteTitle={t('approval_quote_chat')}
         summary={item.metadata.approval?.summary}
         message={item.waiting?.quote}
+        runs={runsSomething(item)}
         tool={item.metadata.approval?.tool}
         args={item.metadata.approval?.args}
         inWords={item.metadata.approval?.words ?? (rest || item.description)}

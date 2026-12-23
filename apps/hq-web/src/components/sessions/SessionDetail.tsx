@@ -101,16 +101,18 @@ export function SessionDetail({ session: s, onBack, onChanged, onToggleSide, onE
           </button>
         )}
       </PaneHead>
-      <div className="a-wrap flex flex-col gap-2">
-        <span className="a-body-sm a-muted">{computerName(s.host)}</span>
-        <SessionTaskLink session={s} />
-        <ActionError error={action.error} />
+      <div className="a-helper">
+        <div className="flex flex-col items-start gap-1 min-w-0">
+          <span className="a-body-sm a-muted">{computerName(s.host)}</span>
+          <SessionTaskLink session={s} />
+          <ActionError error={action.error} />
+        </div>
+        <Body session={s} screenText={screenText} pendingGrant={pendingGrant} onSent={afterSend} onChanged={onChanged} />
+        <TechnicalDetails session={s} refreshKey={sentCount} pollMs={screenPollMs(s)} onText={setScreenText} onSent={afterSend} />
+        <SessionGrantsTimeline grants={grants} revokingId={revokingId} error={grantError} onRevoke={(id) => void handleRevokeGrant(id)} />
+        <Answers sessionId={s.id} />
+        <Advanced session={s} />
       </div>
-      <Body session={s} screenText={screenText} pendingGrant={pendingGrant} onSent={afterSend} onChanged={onChanged} />
-      <TechnicalDetails session={s} refreshKey={sentCount} pollMs={screenPollMs(s)} onText={setScreenText} onSent={afterSend} />
-      <SessionGrantsTimeline grants={grants} revokingId={revokingId} error={grantError} onRevoke={(id) => void handleRevokeGrant(id)} />
-      <Answers sessionId={s.id} />
-      <Advanced session={s} />
     </div>
   )
 }
@@ -128,7 +130,7 @@ function Body({ session: s, screenText, pendingGrant, onSent, onChanged }: BodyP
   if (!canSend(s)) {
     const lost = helperState(s) === 'lost'
     return (
-      <p role="status" className="px-3 py-3 text-xs" style={{ color: 'var(--warn)' }}>
+      <p role="status" className="a-body-sm a-warn-t">
         {lost ? t('helpers_lost_note') : t('helpers_offline_note', { computer: computerName(s.host) })}
       </p>
     )
@@ -241,9 +243,7 @@ function Advanced({ session: s }: { session: HarnessSession }) {
   return (
     <details>
       <summary className="a-btn quiet compact">{t('helpers_new_advanced')}</summary>
-      <div>
-        <pre className="a-quote">{attachCommand(s)}</pre>
-      </div>
+      <pre className="a-quote mt-2">{attachCommand(s)}</pre>
     </details>
   )
 }

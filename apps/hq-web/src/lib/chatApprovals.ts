@@ -3,6 +3,7 @@ import { isSandboxGrantNotification, parseSandboxGrantNotification } from './san
 import { SECRET_REQUEST_SOURCE } from './secretsApi'
 
 const SAID = 'You said:'
+const OWNER_APPROVAL_SOURCE = 'owner-approval'
 
 /** Most unattached ("Not from this chat") requests shown inline in a chat; the rest stay in Needs you. */
 export const OTHER_CHAT_LIMIT = 3
@@ -34,6 +35,14 @@ export function canAllowInline(item: NotificationItem): boolean {
 export function mustReadFirst(item: NotificationItem): boolean {
   const first = item.metadata.approval?.read_first
   return first === undefined ? !canAllowInline(item) : first !== null
+}
+
+/**
+ * Whether the yes runs a tool HQ can quote. An offer or a reminder has only its words, so its card shows
+ * those and never "could not read what this will run". A tool request whose record is gone still says it.
+ */
+export function runsSomething(item: NotificationItem): boolean {
+  return Boolean(item.metadata.approval) || item.category === OWNER_APPROVAL_SOURCE
 }
 
 function belongsToThread(item: NotificationItem, threadId: string, watched: Set<string>): boolean {

@@ -66,7 +66,7 @@ export function AppLockSection() {
 
   if (!status) return null
   return (
-    <section className="a-card mx-4 mb-3" aria-labelledby="hq-lock-section">
+    <section className="a-card" aria-labelledby="hq-lock-section">
       <b className="a-body-b" id="hq-lock-section">
         {t('lock_section')}
       </b>

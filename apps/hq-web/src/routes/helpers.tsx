@@ -123,7 +123,7 @@ function WorkbenchPage() {
         showDetail={Boolean(selectedId)}
         sideOpen={sideOpen}
         listLabel={t('helpers_list_aria')}
-        detailLabel={t('place_helpers')}
+        detailLabel={t('inbox_details')}
         sideLabel={t('helpers_details_aria')}
         resizeKey="helpers"
         detail={
@@ -320,7 +320,9 @@ function AgentList({ away, offWhy, list, hosts, selectedId, showArchived, onShow
         )}
         <LockdownBanner hosts={hosts} />
         <HelperSetup />
-        <GithubConnect />
+        <div className="mx-4 mb-3 empty:hidden">
+          <GithubConnect />
+        </div>
         {!away && <TeamsStrip />}
         {!away && <LanesStrip sessions={everyone} picked={lane} onPick={setLane} onShowNeeds={() => { setLane(null); setChip('needs') }} />}
         {lane && (
