@@ -38,6 +38,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import online.agenthq.lexicon.WordFix
 import example.hq.spike.data.createNote
 import example.hq.spike.data.note
@@ -1208,7 +1209,13 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
         if (s.savedAtMs != null) {
             // The saved copy is on screen already: it is read again under the reader's eyes, without emptying the chat first.
             openedLatest = true
-            if (first == s.threadId) { loadMessages(first, recent = true); resumeIfRunning(first) } else openThread(first)
+            if (first != s.threadId) openThread(first)
+            // The chat link comes up a moment after HQ answers and reads the end of the chat then ([reconcile]), which takes the saved copy's
+            // mark off. Reading it here as well did the same work twice while HQ is busiest starting, so this only steps in when that read did not come.
+            else if (withTimeoutOrNull(LINK_WAIT_MS) { _state.first { it.savedAtMs == null || it.threadId != first } } == null) {
+                loadMessages(first, recent = true)
+                resumeIfRunning(first)
+            }
         } else if (s.threadId == null && s.messages.isEmpty()) {
             openedLatest = true
             openThread(first)
@@ -1307,6 +1314,9 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
 
         /** How long a resumed place waits for the chat to learn its thread before it gives up and leaves the chat at the latest. */
         const val RESUME_WAIT_MS = 20_000L
+
+        /** How long the saved copy waits for the chat link to read the chat before the list is read without it. */
+        const val LINK_WAIT_MS = 4_000L
         const val AWAY_PREFS = "chat_away"
         const val AWAY_LEFT = "left_at"
         const val RESULT_MS = 6_000L
