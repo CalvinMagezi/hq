@@ -16,6 +16,8 @@ normal and the `BypassPermissions` paths.
      store (`~/.config/gws`, or `GOOGLE_WORKSPACE_CLI_CONFIG_DIR`),
      `~/.config/gh/hosts.yml`, `~/.docker/config.json`, `~/.kube/config`,
      `~/.netrc`, `~/.git-credentials`, `~/.herenow/credentials`;
+   - the coding agents' own sign-ins, package registry, cloud and database credentials, password
+     stores, and browser profiles (`HOME_SECRETS` in `secrets.rs` is the list);
    - `~/.hq/{config.yaml,wallet.enc,seed.enc,secret.key}`, the active HQ
      config (`HQ_CONFIG_PATH`), its backups and `*.env` beside it (a server
      keeps its env files in `/etc/hq`, root-only, out of the service user's reach);
@@ -23,7 +25,9 @@ normal and the `BypassPermissions` paths.
      but not `.pub`) anywhere, and any `/proc/*/environ`.
 
    For bash, every path-like token in the command is checked (with `~`,
-   `$HOME` and the cwd resolved). For other tools, any string under a
+   `$HOME` and the cwd resolved), and a command that walks a folder holding one of these
+   (`tar c ~/.hq`, `grep -r key ~`) counts as naming it. A link is judged by its target too, and
+   `grep` leaves out matches in such files and says so. For other tools, any string under a
    `file_path`/`path`/`paths`/`input_path`/`file`/`files` key is checked,
    at any depth. That covers `grep`, `convert_to_markdown`,
    `ocr_extract_text` and batch edits, which the older path allowlist did

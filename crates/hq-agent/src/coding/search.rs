@@ -461,12 +461,10 @@ mod tests {
             assert!(tool.is_read_only(), "{} is not read-only", tool.name());
         }
     }
+
     async fn grep(args: Value) -> String {
         let result = GrepTool.execute("t", args).await.unwrap();
-        match &result.content[0] {
-            hq_core::types::ToolResultContent::Text { text } => text.clone(),
-            other => panic!("not text: {other:?}"),
-        }
+        result.content[0].text.clone()
     }
 
     /// A pattern is only ever a pattern: `--pre` would run a program on every file searched.
