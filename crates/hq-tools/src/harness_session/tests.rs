@@ -4130,6 +4130,76 @@ fn an_answer_from_the_agent_page_closes_the_dialog_notice() {
     );
 }
 
+/// A second tap on a dialog that was answered hears that, whatever the screen shows by then.
+#[test]
+fn a_second_answer_to_one_dialog_is_told_it_was_already_answered() {
+    let gone = r#"{"error":{"code":"no_dialog","message":"not waiting"},"id":"x"}"#;
+    let answer_again = |pending: (&'static str, String, Option<&'static str>)| {
+        let (_dir, host) = fake_host(&[pending, ("agent answer", String::new(), Some(gone))]);
+        let db = Arc::new(Database::open_memory().unwrap());
+        seed_watched(&db, "hs-a", None);
+        db.with_conn(|c| {
+            let detail = r#"{"seq":7,"by":"owner","registered":true}"#;
+            registry::record_event(c, "hs-a", "answered", "owner", Some(detail))
+        })
+        .unwrap();
+        let row = control::get_row(&db, "hs-a").unwrap();
+        let host: crate::agent_host::Host = Arc::new(host);
+        let (choice, who) = (answer::Choice::Option(1), answer::Answerer::Owner);
+        answer::answer_with(&db, &host, &row, 7, choice, who, None)
+            .unwrap_err()
+            .to_string()
+    };
+    // The other answer landed between the read and the key press.
+    let err = answer_again(("agent pending", pending_json(7), None));
+    assert!(err.contains("already answered (by owner)"), "{err}");
+    // The agent went on to its next question.
+    let err = answer_again(("agent pending", pending_json(8), None));
+    assert!(
+        err.contains("already answered") && err.contains("number 8"),
+        "{err}"
+    );
+}
+
+/// What a stopped helper was asking can never be answered, so its cards leave the inbox with it.
+#[test]
+fn stopping_a_helper_takes_its_questions_out_of_the_inbox() {
+    let (_dir, host) = fake_host(&[("workspace close", OK.into(), None)]);
+    let db = Arc::new(Database::open_memory().unwrap());
+    seed_watched(&db, "hs-a", None);
+    for key in [
+        "session-blocked-hs-a-7",
+        "session-stalled-hs-a-1700000000",
+        "session-blocked-hs-ab-7",
+        "session-error-screen-hs-a",
+    ] {
+        let item = hq_core::types::ValueItem::new(
+            "session-supervisor",
+            hq_core::types::ValueKind::ActionNeeded,
+            key,
+            "x",
+        )
+        .with_dedup_key(key);
+        hq_db::value_items::insert(&db, &item).unwrap();
+    }
+    let row = control::get_row(&db, "hs-a").unwrap();
+    let host: crate::agent_host::Host = Arc::new(host);
+    control::stop_on(&db, &host, &row, None, registry::STOP_OWNER).unwrap();
+
+    let mut left: Vec<String> =
+        hq_db::value_items::list_by_state(&db, hq_core::types::ValueState::Pending)
+            .unwrap()
+            .into_iter()
+            .map(|i| i.title)
+            .collect();
+    left.sort();
+    // Another helper's question, and a sign-in to fix on that computer, are still true.
+    assert_eq!(
+        left,
+        ["session-blocked-hs-ab-7", "session-error-screen-hs-a"]
+    );
+}
+
 #[test]
 fn a_stale_number_or_a_remember_option_from_an_automated_caller_presses_nothing() {
     let replies = [

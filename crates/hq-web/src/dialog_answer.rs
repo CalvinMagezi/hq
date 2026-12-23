@@ -193,6 +193,7 @@ fn moved_on(e: &anyhow::Error) -> bool {
     let msg = e.to_string();
     [
         "at a different dialog now",
+        "was already answered",
         "not waiting at a dialog",
         "is not running",
         "no harness session",
