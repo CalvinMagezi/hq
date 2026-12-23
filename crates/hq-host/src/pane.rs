@@ -401,10 +401,7 @@ impl Pane {
         Ok(())
     }
 
-    /// Stops the process and everything it started: SIGHUP to the process
-    /// group (the agent is its own session leader), then SIGKILL to the group
-    /// if the leader is still alive after a grace period. Does nothing once
-    /// the process has exited, so a recycled pid is never signalled.
+    /// Keeps what an agent's own hook said: its state, and the session to resume it by.
     pub(crate) fn record_report(
         &self,
         state: Option<crate::detect::AgentState>,
@@ -544,6 +541,10 @@ impl Pane {
         self.stopping.load(Ordering::SeqCst)
     }
 
+    /// Stops the process and everything it started: SIGHUP to the process
+    /// group (the agent is its own session leader), then SIGKILL to the group
+    /// if the leader is still alive after a grace period. Does nothing once
+    /// the process has exited, so a recycled pid is never signalled.
     pub(crate) fn kill(&self) {
         self.stopping.store(true, Ordering::SeqCst);
         if lock(&self.shared.state).exit.is_some() {
