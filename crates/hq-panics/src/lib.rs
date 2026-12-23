@@ -33,11 +33,25 @@ impl Drop for Scope {
     }
 }
 
+/// What a shell reports for a program that a closed pipe ended (128 + SIGPIPE).
+const READER_GONE_EXIT: i32 = 141;
+
+/// Whether a panic is only `println!` finding that nobody reads any more: `hq status | head -3`,
+/// or leaving a pager. That is the ordinary end of a command, not a bug.
+fn is_reader_gone(said: &str) -> bool {
+    said.starts_with("failed printing to stdout") && said.contains("Broken pipe")
+}
+
 /// Makes a panic outside a guarded scope end the process, after the usual message. Called once,
 /// first thing in `main`.
 pub fn end_the_process_unless_guarded() {
     let report = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info| {
+        if let Some(said) = info.payload().downcast_ref::<String>()
+            && is_reader_gone(said)
+        {
+            std::process::exit(READER_GONE_EXIT);
+        }
         report(info);
         // `try_with`: a thread that is already going away has no guard.
         if GUARDED.try_with(Cell::get).unwrap_or(0) == 0 {
@@ -104,6 +118,17 @@ mod tests {
         let gone = tokio::spawn(guarded_task(async { panic!("on purpose") })).await;
         assert!(gone.unwrap_err().is_panic());
         assert_eq!(depth(), 0);
+    }
+
+    #[test]
+    fn a_reader_that_left_is_told_from_a_bug() {
+        assert!(is_reader_gone(
+            "failed printing to stdout: Broken pipe (os error 32)"
+        ));
+        assert!(!is_reader_gone(
+            "failed printing to stdout: No space left on device (os error 28)"
+        ));
+        assert!(!is_reader_gone("Broken pipe"));
     }
 
     /// The process ends, or not, in a copy of this test program, told by the environment.
