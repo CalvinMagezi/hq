@@ -2,7 +2,7 @@
 // description, prefills a safe hq/<slug> branch name, and asks Rust to create a git worktree and
 // open a new tab running that agent. Everything is built with DOM nodes and textContent.
 import { t as say } from '../../../../hq-web/src/strings'
-import { plainError } from '../plainError'
+import { errorLine } from '../plainError'
 import { agentMark } from './agentmark'
 import { spaceTitle } from './format'
 import { icon } from './icons'
@@ -152,7 +152,7 @@ export function openNewDesk(doc: Document, opts: NewDeskOptions): { close(): voi
       await opts.submit({ type: 'new_desk', space: opts.space.id, ...draft })
       close()
     } catch (e) {
-      errorEl.textContent = plainError(e)
+      errorEl.textContent = errorLine(e)
       submitting = false
       footer.submit.disabled = false
     }
@@ -270,7 +270,7 @@ function buildFooter(
   const submit = el(doc, 'button', 'nd-submit')
   submit.type = 'button'
   submit.disabled = disabled
-  submit.append(el(doc, 'span', '', say('term_start_helper')), el(doc, 'kbd', 'nd-kbd', '⌘↵'))
+  submit.append(el(doc, 'span', '', say('term_start_helper')), el(doc, 'kbd', 'nd-kbd', 'Cmd Enter'))
   submit.addEventListener('click', onSubmit)
   wrap.append(cancel, submit)
   return { wrap, submit }

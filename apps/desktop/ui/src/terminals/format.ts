@@ -41,7 +41,7 @@ export function initial(title: string): string {
 /** `↓29`, `↑1`, both, `gone` for a branch whose upstream was deleted, or nothing. */
 export function distance(git: GitInfo | undefined): string {
   if (!git) return ''
-  if (git.gone) return 'gone'
+  if (git.gone) return say('term_upstream_gone')
   return [git.behind > 0 ? `↓${git.behind}` : '', git.ahead > 0 ? `↑${git.ahead}` : ''].filter(Boolean).join(' ')
 }
 
@@ -84,7 +84,7 @@ export interface AgentRow {
   secs: number
 }
 
-/** `1 agent`, `3 agents`. */
+/** `1 helper`, `3 helpers`. */
 export const agentsText = (n: number): string => sayN('term_agents', n)
 
 /** The panes with an agent in them, with where each lives, ready for the Agents list. */

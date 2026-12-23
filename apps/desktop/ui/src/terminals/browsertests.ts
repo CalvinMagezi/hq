@@ -2,6 +2,7 @@
 // (`browser.*` host methods, one tile per lane with Take over) has not landed, so today it shows what
 // the host can already say: terminals and helpers on this computer whose title or starter names a
 // browser test tool. That is a guess from words, not a test result, and the panel says so.
+import { agentMark } from './agentmark'
 import { t as say, tn as sayN } from '../../../../hq-web/src/strings'
 import { agentRows, elapsed, helperGroups, spaceTitle } from './format'
 import { panesOf } from './tree'
@@ -17,6 +18,8 @@ export interface TestRun {
   /** The pane id (a terminal) or the helper's name. */
   pane: string
   label: string
+  /** The agent running it, for its mark; none for a plain shell. */
+  agent: string | null
   need: PaneInfo['need']
   secs: number
   /** For a terminal: where to take the window to show it. */
@@ -44,7 +47,8 @@ export function testRuns(view: View): TestRun[] {
         runs.push({
           kind: 'terminal',
           pane,
-          label: `${spaceTitle(space)}: ${info.title.trim() || 'terminal'}`,
+          label: `${spaceTitle(space)}: ${info.title.trim() || say('term_a_terminal')}`,
+          agent: info.agent,
           need: info.need,
           secs: agents.get(pane)?.secs ?? info.since_secs,
           space: space.id,
@@ -58,7 +62,7 @@ export function testRuns(view: View): TestRun[] {
     for (const row of group.rows) {
       const info = named.get(row.name)
       if (!info || !looksLikeBrowserTest(info)) continue
-      runs.push({ kind: 'helper', pane: row.name, label: row.label, need: row.need, secs: row.secs })
+      runs.push({ kind: 'helper', pane: row.name, label: row.label, agent: row.agent, need: row.need, secs: row.secs })
     }
   }
   return runs.sort((a, b) => b.secs - a.secs)
@@ -158,7 +162,7 @@ export function drawTests(doc: Document, root: HTMLElement, runs: TestRun[], lan
       if (run.need === 'working') mark.append(el(doc, 'span', 'spin'))
       else if (run.need === 'blocked') mark.append(el(doc, 'span', 'alert', '!'))
       else mark.append(el(doc, 'span', 'ring'))
-      row.append(el(doc, 'span', run.kind === 'helper' ? 'crab helper' : 'crab'), el(doc, 'span', 'name', run.label), el(doc, 'span', 'age', elapsed(run.secs)), mark)
+      row.append(agentMark(doc, run.agent, run.kind === 'helper'), el(doc, 'span', 'name', run.label), el(doc, 'span', 'age', elapsed(run.secs)), mark)
       row.title = run.kind === 'helper' ? say('term_run_helper') : say('term_run_terminal')
       row.addEventListener('click', () => handlers.open(run))
       list.append(row)
@@ -186,7 +190,7 @@ export function drawTests(doc: Document, root: HTMLElement, runs: TestRun[], lan
   ask.addEventListener('click', handlers.ask)
   const fresh = el(doc, 'button', '', say('term_open_terminal'))
   fresh.type = 'button'
-  fresh.title = 'Cmd T'
+  fresh.title = say('term_new_terminal_key')
   fresh.addEventListener('click', handlers.newTerminal)
   actions.append(ask, fresh)
   parts.push(actions)

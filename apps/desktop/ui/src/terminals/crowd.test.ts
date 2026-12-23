@@ -35,12 +35,12 @@ describe('crowded', () => {
   test('two agents in one folder, one of them working, mark the space', () => {
     const v = view([space('s1', '/w/app', ['p1', 'p2'])], [info('p1', 'working', '/w/app'), info('p2', 'idle', '/w/app', 'codex')])
     const found = crowded(v)
-    expect(found.get('s1')).toEqual(['claude in app', 'codex in app'])
+    expect(found.get('s1')).toEqual(['Claude Code in app', 'Codex in app'])
   })
 
   test('a helper in the same folder counts, and is named', () => {
     const v = view([space('s1', '/w/app', ['p1'])], [info('p1', 'idle', '/w/app')], [info('h1', 'working', '/w/app/', null, { label: 'Fix flaky test' })])
-    expect(crowded(v).get('s1')).toEqual(['claude in app', 'helper Fix flaky test'])
+    expect(crowded(v).get('s1')).toEqual(['Claude Code in app', 'HQ’s helper Fix flaky test'])
   })
 
   test('agents that are all idle, or alone, or in other folders, mark nothing', () => {

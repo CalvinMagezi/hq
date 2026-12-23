@@ -262,7 +262,7 @@ function cardSubline(kind: 'done' | 'failed' | 'waiting', desk: ShiftDesk): stri
     return [desk.harness, desk.taskDisplayId].filter(Boolean).join(' · ')
   }
   if (kind === 'failed') {
-    return [desk.harness, desk.taskDisplayId, 'ended with an error'].filter(Boolean).join(' · ')
+    return [desk.harness, desk.taskDisplayId, t('term_ended_error')].filter(Boolean).join(' · ')
   }
   const since = formatWaitingSince(desk.waitingSince)
   return since || [desk.harness, desk.taskDisplayId].filter(Boolean).join(' · ')

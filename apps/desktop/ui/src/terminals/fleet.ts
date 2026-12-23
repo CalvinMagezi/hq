@@ -234,7 +234,7 @@ export function drawFleet(doc: Document, root: HTMLElement, fleet: Fleet, view: 
       button.setAttribute('aria-label', `${agentLook(r.agent).name}: ${r.label}. ${stateText(r.phase, r.secs)}. ${r.startedBy}. ${r.kind === 'helper' ? say('term_watch_it') : say('term_go_to_it')}`)
       const stack = el(doc, 'span', 'stack')
       stack.append(el(doc, 'span', 'name', r.label))
-      const sub = [r.startedBy, r.purpose ? `for ${r.purpose}` : '', r.where].filter(Boolean).join(' · ')
+      const sub = [r.startedBy, r.purpose ? say('term_for_what', { purpose: r.purpose }) : '', r.where].filter(Boolean).join(' · ')
       stack.append(el(doc, 'span', 'sub', sub))
       button.append(agentMark(doc, r.agent, r.kind === 'helper'), stack, el(doc, 'span', 'state', stateText(r.phase, r.secs)), markFor(doc, r.phase))
       const go = () => handlers.open(r)
@@ -257,7 +257,7 @@ export function drawFleet(doc: Document, root: HTMLElement, fleet: Fleet, view: 
   const actions = el(doc, 'div', 'fleet-actions')
   const fresh = el(doc, 'button', '', say('term_open_terminal'))
   fresh.type = 'button'
-  fresh.title = 'Cmd T'
+  fresh.title = say('term_new_terminal_key')
   fresh.addEventListener('click', handlers.newTerminal)
   const tasks = el(doc, 'button', '', say('term_open_tasks'))
   tasks.type = 'button'

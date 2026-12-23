@@ -1,7 +1,7 @@
 // The Terminals window. Everything the host, a folder or a terminal says goes into the page with
 // textContent, never as markup.
 import { t as say, tn as sayN } from '../../../../hq-web/src/strings'
-import { plainError } from '../plainError'
+import { errorLine, plainError } from '../plainError'
 import { fillStrings } from '../htmlStrings'
 import type { Backend } from './api'
 import { crowded } from './crowd'
@@ -160,7 +160,7 @@ export function startPage(backend: Backend, doc: Document = document): { stop():
   const hostReady: Promise<void> = backend
     .start()
     .catch((e) => {
-      foot.fail('press', plainError(e))
+      foot.fail('press', errorLine(e))
     })
     .then(() => {
       hostSettled = true
@@ -274,7 +274,7 @@ export function startPage(backend: Backend, doc: Document = document): { stop():
       }
       await backend.show(target)
     } catch (e) {
-      foot.fail('press', plainError(e))
+      foot.fail('press', errorLine(e))
     }
   }
 
@@ -398,7 +398,7 @@ export function startPage(backend: Backend, doc: Document = document): { stop():
     } catch {
       foot.fail('press', say('term_copy_request_failed'))
     }
-    await backend.show('web:/chat').catch((e) => foot.fail('press', plainError(e)))
+    await backend.show('web:/chat').catch((e) => foot.fail('press', errorLine(e)))
   }
 
   // ---- doing things --------------------------------------------------------------------------
@@ -462,7 +462,7 @@ export function startPage(backend: Backend, doc: Document = document): { stop():
       show(await backend.act(action))
       foot.ok('press')
     } catch (e) {
-      foot.fail('press', plainError(e))
+      foot.fail('press', errorLine(e))
     }
   }
 
@@ -620,7 +620,7 @@ export function startPage(backend: Backend, doc: Document = document): { stop():
     lastMods = key
     mods = next
     drawMods(doc, modsEl, next, {
-      set: (id, on) => void backend.setMod(id, on).then(showMods).catch((e) => foot.fail('press', plainError(e))),
+      set: (id, on) => void backend.setMod(id, on).then(showMods).catch((e) => foot.fail('press', errorLine(e))),
       run: (a) => void runMod(a),
     })
     const theme = JSON.stringify(next.theme)
@@ -647,7 +647,7 @@ export function startPage(backend: Backend, doc: Document = document): { stop():
       t.typeIn(line)
       t.focus()
     } catch (e) {
-      foot.fail('press', plainError(e))
+      foot.fail('press', errorLine(e))
     }
   }
 
@@ -757,7 +757,7 @@ export function startPage(backend: Backend, doc: Document = document): { stop():
       openMenu(e.clientX, e.clientY, [
         { label: say('term_rename'), run: () => nameEl.dispatchEvent(new MouseEvent('dblclick')) },
         { label: say('term_copy_path'), run: () => void copy(space.folder) },
-        { label: say('term_show_in_finder'), run: () => void backend.reveal(space.id).catch((err) => foot.fail('press', plainError(err))) },
+        { label: say('term_show_in_finder'), run: () => void backend.reveal(space.id).catch((err) => foot.fail('press', errorLine(err))) },
         { label: here > 0 ? say('term_close_space_ends', { agents: agentsText(here) }) : say('term_close_space'), run: () => void act({ type: 'close_space', space: space.id }) },
       ])
     })
@@ -1086,7 +1086,7 @@ export function startPage(backend: Backend, doc: Document = document): { stop():
     void backend
       .start()
       .catch((e) => {
-        foot.fail('press', plainError(e))
+        foot.fail('press', errorLine(e))
       })
       .then(() => {
         hostStarting = false
@@ -1422,7 +1422,7 @@ export function startPage(backend: Backend, doc: Document = document): { stop():
     const previous = again.map((path) => {
       const row = h(doc, 'button', 'row recent', folderName(path), { type: 'button', title: path })
       row.prepend(icon(doc, 'folder', 13))
-      row.addEventListener('click', () => void openFolder(path).catch((err) => (newSpaceError.textContent = plainError(err))))
+      row.addEventListener('click', () => void openFolder(path).catch((err) => (newSpaceError.textContent = errorLine(err))))
       return row
     })
     const rows = found.map((path) => {
@@ -1466,7 +1466,7 @@ export function startPage(backend: Backend, doc: Document = document): { stop():
       try {
         await openFolder(wholePath(newSpaceInput.value))
       } catch (err) {
-        newSpaceError.textContent = plainError(err)
+        newSpaceError.textContent = errorLine(err)
       }
     }
   })
@@ -1480,7 +1480,7 @@ export function startPage(backend: Backend, doc: Document = document): { stop():
       }
       await openFolder(picked)
     } catch (err) {
-      newSpaceError.textContent = plainError(err)
+      newSpaceError.textContent = errorLine(err)
     }
   }
   $('choose-folder').addEventListener('click', () => void chooseInFinder())
@@ -1648,7 +1648,7 @@ export function startPage(backend: Backend, doc: Document = document): { stop():
       if (looks++ % MODS_EVERY === 0) showMods(await backend.mods())
       foot.ok('look')
     } catch (e) {
-      foot.fail('look', plainError(e))
+      foot.fail('look', errorLine(e))
     } finally {
       busy = false
     }
@@ -1728,7 +1728,7 @@ export function startPage(backend: Backend, doc: Document = document): { stop():
             try {
               await openFolder(path)
             } catch (e) {
-              foot.fail('press', plainError(e))
+              foot.fail('press', errorLine(e))
             }
           }
         })()

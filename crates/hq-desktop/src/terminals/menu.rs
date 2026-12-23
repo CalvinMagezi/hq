@@ -128,7 +128,7 @@ pub fn items() -> Vec<Item> {
         ),
         item(
             "term-new-space",
-            "New Space…",
+            "New Floor…",
             "CmdOrCtrl+N",
             Command::NewSpace,
         ),
@@ -158,13 +158,13 @@ pub fn items() -> Vec<Item> {
         ),
         item(
             "term-prev-space",
-            "Previous Space",
+            "Previous Floor",
             "Alt+CmdOrCtrl+Up",
             Command::PrevSpace,
         ),
         item(
             "term-next-space",
-            "Next Space",
+            "Next Floor",
             "Alt+CmdOrCtrl+Down",
             Command::NextSpace,
         ),
@@ -224,7 +224,7 @@ pub fn items() -> Vec<Item> {
         ),
         item(
             "term-rename-space",
-            "Rename Space…",
+            "Rename Floor…",
             "Alt+CmdOrCtrl+R",
             Command::RenameSpace,
         ),
