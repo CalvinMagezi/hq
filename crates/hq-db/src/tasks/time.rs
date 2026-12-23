@@ -143,6 +143,19 @@ fn lease_intervals(conn: &Connection, task_id: &str) -> Result<(Vec<(i64, i64)>,
     Ok((out, live))
 }
 
+/// Time worked on the live tasks of one initiative: each task's leases merged, then summed.
+pub(super) fn initiative_leased_seconds(conn: &Connection, initiative_id: &str) -> Result<i64> {
+    let mut stmt =
+        conn.prepare("SELECT id FROM tasks WHERE initiative_id = ?1 AND archived_at IS NULL")?;
+    let ids = stmt
+        .query_map(params![initiative_id], |r| r.get::<_, String>(0))?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    Ok(leases_for(conn, ids.iter())?
+        .into_values()
+        .map(|mut intervals| union_seconds(&mut intervals))
+        .sum())
+}
+
 /// [`lease_intervals`] for many tasks at once: the intervals of each task in `task_ids`, from one
 /// query. A task with no readable lease has no entry.
 fn leases_for<'a>(

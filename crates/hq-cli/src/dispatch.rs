@@ -97,6 +97,7 @@ pub(crate) fn lite_rule(command: &Commands) -> LiteRule {
         | Commands::Tools
         | Commands::Cost
         | Commands::Summary
+        | Commands::Audit { .. }
         | Commands::Version => LiteRule::Open,
         // `hq web status` and `hq web stop` only manage the process.
         Commands::Web(args) if !args.serves() => LiteRule::Open,
@@ -444,6 +445,7 @@ pub(crate) async fn dispatch(command: Commands, config: &HqConfig) -> Result<()>
         Commands::Rules(action) => commands::rules::run(config, action),
         Commands::Scorecard { print } => commands::scorecard::run(config, print),
         Commands::Adoption { json } => commands::adoption::run_adoption(config, json),
+        Commands::Audit { days, json } => commands::audit::run(config, days, json),
         Commands::Approvals(action) => commands::approvals::run(config, action),
         Commands::Machines(action) => commands::machines::run(config, action),
         Commands::Lock(action) => commands::lock::run(config, action),

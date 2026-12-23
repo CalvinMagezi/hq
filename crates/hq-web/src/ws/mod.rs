@@ -993,7 +993,15 @@ impl ChatTurn {
         }
         let topic_card = topic_card.map(|c| c.text);
         let is_followup = followup_turn_id.is_some();
+        let routine_turn = self.routine_run().is_some();
         let automated = driver_turn || session_driver || is_followup;
+        let tool_origin = if routine_turn {
+            hq_db::tool_usage::ORIGIN_ROUTINE
+        } else if automated {
+            hq_db::tool_usage::ORIGIN_DRIVER_WAKE
+        } else {
+            hq_db::tool_usage::ORIGIN_NATIVE_CHAT
+        };
         let hooks = hq_agent::native_hq::NativeHqHooks {
             history,
             turn_id: followup_turn_id,
@@ -1094,6 +1102,7 @@ impl ChatTurn {
             cwd.clone(),
             hq_agent::session::SessionConfig {
                 hq_started: automated,
+                tool_origin,
                 ..self.session_config(&config)
             },
             hooks,

@@ -27,13 +27,15 @@ pub(super) fn session_event_json(
             arguments,
         } => {
             let args = record::args_preview(arguments, LIVE_ARGS_CHARS);
-            serde_json::json!({"type": "tool_start", "thread_id": tid, "tool_name": tool_name, "tool_call_id": tool_call_id, "args": args})
+            let step = record::step_words(tool_name, arguments);
+            serde_json::json!({"type": "tool_start", "thread_id": tid, "tool_name": tool_name, "tool_call_id": tool_call_id, "args": args, "step": step})
         }
         SessionEvent::ToolPreparing {
             tool_name,
             tool_call_id,
         } => {
-            serde_json::json!({"type": "tool_preparing", "thread_id": tid, "tool_call_id": tool_call_id, "tool_name": tool_name})
+            let step = record::step_words(tool_name, &serde_json::Value::Null);
+            serde_json::json!({"type": "tool_preparing", "thread_id": tid, "tool_call_id": tool_call_id, "tool_name": tool_name, "step": step})
         }
         SessionEvent::ToolProgress {
             tool_call_id,

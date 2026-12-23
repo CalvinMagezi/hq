@@ -84,6 +84,7 @@ when unsure). To reproduce a job locally:
 | Job | Run it with |
 |-----|-------------|
 | Rust (fmt, clippy, test) | the three commands under "Checks before you open a PR" |
+| Rust (macOS check on Linux) | `ZIG_PYTHON=<venv>/bin/python bash scripts/ci/macos-cross-check.sh` (setup in the script's header) |
 | Web | `cd apps/hq-web && bun install --frozen-lockfile && bun run build` |
 | Supply chain | `cargo audit` and `cargo deny check` (`cargo install cargo-audit cargo-deny --locked`) |
 | Secret scan | `gitleaks git . --config .gitleaks.toml --redact` |

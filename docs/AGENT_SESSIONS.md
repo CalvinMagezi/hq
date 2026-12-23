@@ -1182,8 +1182,8 @@ endpoints do not recognise are logged and answered generically, never with ssh o
   an approval mode. `POST .../{id}/stop`, `/resume`, `/rename` and `/archive` manage a session;
   an archived session leaves the default list (`include_archived=true` brings it back) and only a
   session that is not running can be archived. All of these need `X-HQ-Client`.
-- `GET /api/harness-sessions?task_id=&status=&host=&include_archived=` is `harness_session_list` plus the task
-  and goal. `GET /api/harness-sessions/{id}` is one row, live.
+- `GET /api/harness-sessions?task_id=&status=&host=&include_archived=` is the `harness_session_list` set as full
+  rows plus the task and goal (the tool itself answers with compact rows unless `verbose` is true). `GET /api/harness-sessions/{id}` is one row, live.
 - `GET /api/harness-sessions/{id}/screen/stream?lines=N` is the same screen as server-sent events: a
   `screen` event on connect and again only when it changes, an `end` event (`stopped`, `time` or
   `unavailable`) when the session is not running any more or after 15 minutes, and a keepalive

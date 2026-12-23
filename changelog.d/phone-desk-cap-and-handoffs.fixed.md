@@ -1,0 +1,1 @@
+**The phone answers a stopped helper properly.** A desk at its spending cap, or a paused helper, now has its own buttons (Raise the cap or Stop the desk, Resume or Stop the helper). Before, "Not now" on that card stopped the helper. The phone can also file several finished pieces of work with one tap, as the web already could.

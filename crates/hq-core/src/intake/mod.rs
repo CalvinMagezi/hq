@@ -91,6 +91,9 @@ pub fn normalise_title(title: &str) -> String {
         .join(" ")
 }
 
+/// Where meeting notes live, one file per meeting: `YYYY-MM-DD - <title>.md`.
+pub const MEETINGS_FOLDER: &str = "Notebooks/Meetings";
+
 /// The same meeting seen in two places has the same fingerprint. Participants are left out
 /// because a notification mail does not list them.
 pub fn fingerprint(title: &str, date: NaiveDate) -> String {

@@ -30,16 +30,16 @@ The app is one window, named AgentHQ in the Dock, Finder and title bar. The left
 there and is the only navigation: HQ's web app shows no rail or bottom bar of its own inside the window
 (the shell hides them, `ONE_NAVIGATION_SCRIPT` in `crates/hq-desktop/src/window.rs`; the page's own
 header, with Search, the balance and the gear that leads to Settings, stays). A signal bar runs across the
-top of the window: how many desks are working, how many things wait for you (click it for Sign-off) and the
-clock (click it for the Shift report). The left column, the spine, has three parts:
+top of the window: how many helpers are working, how many things wait for you (click it for the Inbox) and the
+clock (click it for While you were away). The left column, the spine, has three parts:
 
 | Part | What it holds |
 |---|---|
 | HQ | HQ's own row at the top: the conversation with HQ (the web app's `/chat`; Option Cmd 0 goes there and back) |
-| Floors | your folders (Cmd N opens one), the desks working in them, and the desks HQ opened on this computer |
-| Rooms | Sign-off (`/inbox`, Option Cmd 3), Map, Ops board (`/tasks`), Vault (`/notes`, Option Cmd 1), Test lab and Building (the control page described above) |
+| Floors | your folders (Cmd N opens one), the helpers working in them, and the helpers HQ opened on this computer |
+| Rooms | Inbox (`/inbox`, Option Cmd 3), Map, Tasks (`/tasks`), Vault (`/notes`, Option Cmd 1), Test lab and Building (the control page described above) |
 
-Sign-off carries a small number when things wait for you. The room you are in has its icon in two tones.
+Inbox carries a small number when things wait for you. The room you are in has its icon in two tones.
 Choosing a place covers the right-hand part of the window with it; choosing a space, an agent or a terminal
 key brings the terminals back. Behind the scenes they are three web views in the one window, each with the
 limits it had as a window of its own (`docs/security/DESKTOP.md`, section 11). The web app opens `/`,
@@ -54,11 +54,11 @@ colour alone. Clicking a row goes to the terminal, or opens the helper's live vi
 With nothing running it says so calmly. It reads only what the terminal host already reports, so HQ's task
 list (who works on which task) stays in Tasks.
 
-**Shift report** is a stage view drawn by the Terminals page (not a sidebar room) that summarizes what
-finished, failed or waited while you were away, along with desk spend when known. It opens automatically
+**While you were away** (the shift report) is a stage view drawn by the Terminals page (not a sidebar room) that summarizes what
+finished, failed or waited while you were away, along with what the helpers spent when known. It opens automatically
 once when the window returns to the front after 30 minutes or more away, or at any time via Shift Cmd Y or
-by clicking the clock in the signal bar. Open jumps to a desk's local pane (or Map if it ran elsewhere),
-Answer opens Sign-off, and Esc or Cmd Esc leaves the view.
+by clicking the clock in the signal bar. Open jumps to a helper's local pane (or Map if it ran elsewhere),
+Answer opens the Inbox, and Esc or Cmd Esc leaves the view.
 
 **Test lab** is a room drawn by the Terminals page. A browser lane is one file,
 `~/.hq/desktop/lanes/<id>.json`, which whatever runs the lane writes atomically (write a temporary file, rename
@@ -95,7 +95,7 @@ agents as Needs you, Working and Idle with how long each has been in that state.
 right says how many are working and shows the clock. **Window, Terminals** (Shift Cmd T) brings the
 terminals back in front of an HQ view.
 
-**New desk.** Pressing Cmd T or clicking `+` on any floor row opens the New desk dialog over the stage. It lists the coding agents installed on this computer (from `crates/hq-desktop/src/helpers.rs`), takes the job text, and prefills an editable `hq/<slug>` branch name. Submitting validates the branch name, creates a local git worktree from the floor's current HEAD under `<repo>/../.hq-desks/<repo-name>/<branch>` (refusing if that folder already exists), and opens a new tab in that worktree running the chosen agent with the job text passed directly in `argv` with no shell interpolation. Everything stays local to this computer with no call to the HQ server.
+**New helper.** Pressing Cmd T or clicking `+` on any floor row opens the New helper dialog over the stage. It lists the coding agents installed on this computer (from `crates/hq-desktop/src/helpers.rs`), takes the job text, and prefills an editable `hq/<slug>` branch name. Submitting validates the branch name, creates a local git worktree from the floor's current HEAD under `<repo>/../.hq-desks/<repo-name>/<branch>` (refusing if that folder already exists), and opens a new tab in that worktree running the chosen agent with the job text passed directly in `argv` with no shell interpolation. Everything stays local to this computer with no call to the HQ server.
 
 **Notices.** When an agent in one of your terminals stops to ask you something, or finishes after at
 least fifteen seconds of work, and you are not looking at that pane, macOS shows a notice ("Claude
@@ -114,7 +114,13 @@ below. On This computer, Notices chooses how much to hear (needs me or finished,
 me, or none) and whether it makes a sound; the choice is `~/.hq/desktop/notices.json`. When macOS has not
 been answered or says no, the same place says so and, for a refusal, opens System Settings.
 
-**Approvals that wait in HQ.** When HQ's window is not the one in front and a request is waiting for your OK (a tool call HQ asked about, or a request from a connection), the same kind of notice says so: the kind of ask and its risk ("Delete a task", "Needs your OK, High risk"), never the request itself, a path or any words from a model. It is said once, three or more at once are one line with a count, and it goes away when you answer anywhere. A click opens that approval. It follows the same Notices choice (a "none" turns it off too). There is no Allow button on the notice yet: you answer in HQ, where a waiting approval also shows as a banner on every page and in the desk bar (Option Space).
+**What waits in HQ.** When HQ's window is not the one in front and something holds work up (a tool call HQ asked about, a request from a connection, a helper's question, a sign-in), the same kind of notice says so: the kind of ask and its risk ("Delete a task", "Needs your OK, High risk"), never the request itself, a path or any words from a model. It is said once, three or more at once are one line with a count, and it goes away when you answer anywhere. A click opens it. It follows the same Notices choice (a "none" turns it off too).
+
+A small request carries **Allow** and **Decline** on the notice itself (macOS shows them on hover, or always if HQ's notices are set to Alerts in System Settings). One that HQ will only let you turn down from here carries Decline alone, and the rest you answer in HQ. Allow asks for the Mac to be unlocked. HQ checks every answer again when it arrives.
+
+While something waits, the menu bar shows **HQ** and how many. Its menu lists them in the same general words, opens any one, shows the desk bar, and has a switch, off to begin with, that brings the desk bar up by itself when something new arrives. The bar that comes up this way does not take the keyboard from what you are typing in.
+
+**With HQ on your phone**, all of the above comes from the phone's HQ. This Mac uses the sign-in you gave the window, keeps it in memory only, and listens to the phone's HQ for changes, so the notice arrives in seconds with HQ's window closed. After the app is restarted it loads the HQ page out of sight to pick the sign-in up again; if you were signed out, sign in once in the window. Quitting the app ends all of it.
 
 **HQ can check in and drive.** Ask HQ "what are my terminals doing" or "tell the one in hq to run the tests": HQ sees every pane's state and the end of its screen and, after the usual card, types into it (`docs/AGENT_HOST.md`, "The desktop app's terminals as a host"). It cannot start, stop or remove a terminal, and a lockdown stops its typing.
 
@@ -135,9 +141,9 @@ missing note changes nothing) and a Mac host with this build.
 | Cmd 1 to 9 | The first to the eighth terminal of this space; 9 is the last. Always, whatever the window is showing |
 | Shift Cmd A | Ask HQ about the focused terminal: a panel on the right sends your question with what the terminal shows, and HQ answers there. Nothing is typed into the terminal |
 | Shift Cmd R, Alt Cmd R | Rename the terminal, or the space (also a double-click on its name). Empty goes back to the automatic name |
-| Option Cmd 1, 2, 3 | Vault, HQ, Sign-off |
+| Option Cmd 1, 2, 3 | Vault, HQ, Inbox |
 | Option Cmd 0 | Go to HQ, or back to where you were |
-| Shift Cmd Y | Open the Shift report (also clicking the clock in the signal bar). Esc or Cmd Esc leaves it |
+| Shift Cmd Y | Open While you were away (also clicking the clock in the signal bar). Esc or Cmd Esc leaves it |
 | Option Space | Show or hide the desk bar from any app: a small panel with the oldest request waiting for you (Enter takes the safe answer, Decline), and a box that sends a message to HQ's chat. Tab moves to the box, Esc or a click outside hides it. Also App menu, Show desk bar. See "The desk bar" in `docs/security/DESKTOP.md` |
 | Cmd Esc | Step out of the terminal you are in to HQ; whatever runs there keeps running. Plain Esc always goes to the terminal |
 | Cmd N | A new space: type a folder (`~` works, Tab completes), Enter |
@@ -162,7 +168,7 @@ missing note changes nothing) and a Mac host with this build.
 Cmd W closes the pane while the terminals are showing, and the HQ view otherwise. Every key lives in the menu bar (`crates/hq-desktop/src/terminals/menu.rs`),
 so a key is changed in one place.
 
-Closing a pane that runs an agent opens the **End desk** dialog first, keeping the agent alive until you confirm. The dialog looks at the desk's git folder (`git status` and `git diff --numstat`) and lists up to six uncommitted tracked or untracked files with their added and removed line counts (plus a count of any remaining files, or a note when the folder is clean or cannot be read), so you can see what stays on disk before stopping the agent.
+Closing a pane that runs an agent opens the **End the helper** dialog first, keeping the agent alive until you confirm. The dialog looks at the helper's git folder (`git status` and `git diff --numstat`) and lists up to six uncommitted tracked or untracked files with their added and removed line counts (plus a count of any remaining files, or a note when the folder is clean or cannot be read), so you can see what stays on disk before stopping the agent.
 
 Every pane is a login shell (`$SHELL -l`, so your profile runs) in the pane's folder, kept by a
 **host of its own** (`hq host serve --dir ~/.hq/desktop/terminals --allow-unsandboxed`) that the app
@@ -397,14 +403,20 @@ example `open hq://chat`.
 
 | Link | Opens |
 |------|-------|
-| `hq://chat` | The chat |
-| `hq://inbox` | The inbox |
-| `hq://inbox/<id>` | One inbox item |
+| `hq://chat`, `hq://chat/<id>` | The chat |
+| `hq://inbox`, `hq://inbox/<id>` | The inbox, or one item |
+| `hq://tasks`, `hq://tasks/<id>`, `hq://tasks/away` | Tasks, one task, or "While you were away" |
+| `hq://helpers`, `hq://helpers/<id>` | Helpers, or one helper |
+| `hq://web/board`, `hq://web/timeline`, `hq://web/usage` | The task board, the timeline, spending |
+| `hq://settings/devices`, `hq://settings/reminders` | Devices, reminders |
+| `hq://notes` | The Vault |
 | `hq://notes/<path>.md` | One Vault note, by its path in the Vault with each part percent-encoded (`hq://notes/Projects/My%20note.md`) |
 | `hq://notes/n/<id>` | One Vault note, by the id it carries |
 | `hq://terminals/<pane>` | That terminal's space and tab |
 
-Any web page or program can send a link, so nothing else is accepted: no query, no other page and
+These are the phone's own links, from the web app's route table (`apps/hq-web/src/lib/routes.ts`), so
+a link copied on the phone lands on the same thing here (`hq://vault/...` works like `hq://notes/...`).
+Any web page or program can send a link, so nothing else is accepted: no other query, no other page and
 no action. An unknown link only brings the app forward. A link never starts the host or switches
 pairing on. If the page cannot open (for example the phone is the hub and cannot be reached), the
 Hub window shows why. macOS registers the scheme for a built `AgentHQ.app`, not for `tauri dev`.

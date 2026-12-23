@@ -1,15 +1,20 @@
-//! A macOS notice for an approval that waits for the owner, when HQ is not in front of them.
+//! A macOS notice for something that holds work up until the owner answers, when HQ is not in front
+//! of them.
 //!
 //! The words are HQ's own general ones: the kind of ask and its risk, from `notice_words` on the item
 //! (a fixed label such as "Delete a task" and "High risk"), and never the request's arguments, a path or
 //! anything a model wrote. So a notice on a shared screen or in the notification history says what kind
-//! of thing waits and nothing more. A click opens that approval in HQ, where the banner, the card and the
-//! desk bar answer it. The notice has no Allow button: this computer's notice is a place of general words
-//! (`reach.places.desktop` in `docs/security/OWNER_APPROVAL.md`), and a button needs a real Mac to test.
+//! of thing waits and nothing more. A click opens it in HQ.
 //!
-//! This reads the list the app's own HQ already serves (`HubRead::Pending`); nothing leaves the computer.
+//! Buttons follow HQ's word for this computer (`reach.places.desktop`, see
+//! `docs/security/OWNER_APPROVAL.md`): Allow and Decline, Decline alone, or none. HQ checks the same
+//! rule again when the answer arrives.
+//!
+//! The list comes from this computer's own HQ or from a paired hub (`crate::waiting`).
 
 use crate::terminals::notices::{Level, Notice};
+use crate::waiting::{blocks, general_label, pending, silenced};
+use crate::words::word;
 use chrono::{DateTime, Utc};
 use serde_json::Value;
 use std::collections::{HashMap, HashSet};
@@ -24,12 +29,21 @@ pub const INBOX_PANE: &str = "inbox";
 /// What a notice's pane starts with when it names one approval.
 pub const ONE_PREFIX: &str = "inbox:";
 
+/// The buttons a notice carries under its words.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Buttons {
+    Decline,
+    AllowDecline,
+}
+
 /// What one look found.
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct Round {
     pub notices: Vec<Notice>,
     /// Notices (by id) about approvals nobody waits on any more: take them off the screen.
     pub settled: Vec<String>,
+    /// The notices (by id) that carry buttons, and which.
+    pub buttons: Vec<(String, Buttons)>,
 }
 
 /// The approvals announced so far, so one is said once and taken back when it is answered.
@@ -41,8 +55,11 @@ pub struct ApprovalNotices {
 
 struct Waiting<'a> {
     id: &'a str,
-    label: Option<&'a str>,
+    label: String,
     tier: Option<&'a str>,
+    /// A plain approval (it has a `reach`), as against a question, a sign-in and the rest.
+    approval: bool,
+    buttons: Option<Buttons>,
 }
 
 fn tier_words(tier: &str) -> &'static str {
@@ -61,11 +78,9 @@ fn waiting(inbox: &Value, now: DateTime<Utc>) -> Vec<Waiting<'_>> {
     items
         .iter()
         .filter(|i| {
-            i.get("state").and_then(Value::as_str) == Some("pending")
-                // Only a plain approval has a `reach`: a helper's question, a sign-in and the rest
-                // keep to their own pages.
-                && i.get("reach").is_some_and(Value::is_object)
-                && !i.get("silenced").and_then(Value::as_bool).unwrap_or(false)
+            pending(i)
+                && !silenced(i)
+                && (i.get("reach").is_some_and(Value::is_object) || blocks(i))
         })
         .filter_map(|i| {
             let id = i.get("id").and_then(Value::as_str)?;
@@ -76,14 +91,23 @@ fn waiting(inbox: &Value, now: DateTime<Utc>) -> Vec<Waiting<'_>> {
             if (now - made).num_seconds() > FRESH_SECS {
                 return None;
             }
-            let words = i.get("notice_words");
+            let reach = i.get("reach").filter(|r| r.is_object());
+            let here = reach
+                .and_then(|r| r.get("places")?.get("desktop"))
+                .and_then(Value::as_str);
             Some(Waiting {
                 id,
-                label: words
-                    .and_then(|w| w.get("label"))
-                    .and_then(Value::as_str)
-                    .filter(|l| !l.trim().is_empty()),
-                tier: words.and_then(|w| w.get("tier")).and_then(Value::as_str),
+                label: general_label(i),
+                tier: i
+                    .get("notice_words")
+                    .and_then(|w| w.get("tier"))
+                    .and_then(Value::as_str),
+                approval: reach.is_some(),
+                buttons: match here {
+                    Some("allow") => Some(Buttons::AllowDecline),
+                    Some("decline") => Some(Buttons::Decline),
+                    _ => None,
+                },
             })
         })
         .collect()
@@ -110,7 +134,7 @@ impl ApprovalNotices {
             .map(|items| {
                 items
                     .iter()
-                    .filter(|i| i.get("state").and_then(Value::as_str) == Some("pending"))
+                    .filter(|i| pending(i))
                     .filter_map(|i| i.get("id").and_then(Value::as_str))
                     .collect()
             })
@@ -127,6 +151,7 @@ impl ApprovalNotices {
                 .filter(|n| !after.contains(n))
                 .cloned()
                 .collect(),
+            buttons: Vec::new(),
         };
         round.settled.sort();
         if level == Level::Off || hq_in_front {
@@ -143,11 +168,15 @@ impl ApprovalNotices {
             for w in &fresh {
                 let id = format!("approval:{}", w.id);
                 self.up.insert(w.id.to_string(), id.clone());
+                if let Some(buttons) = w.buttons {
+                    round.buttons.push((id.clone(), buttons));
+                }
                 round.notices.push(Notice {
-                    title: w.label.unwrap_or("A request needs your OK").to_string(),
-                    body: match w.tier {
-                        Some(t) => format!("Needs your OK \u{b7} {}", tier_words(t)),
-                        None => "Open HQ to see it".to_string(),
+                    title: w.label.clone(),
+                    body: match (w.approval, w.tier) {
+                        (true, Some(t)) => format!("Needs your OK \u{b7} {}", tier_words(t)),
+                        (true, None) => "Open HQ to see it".to_string(),
+                        (false, _) => word("hub_wait_open"),
                     },
                     pane: Some(format!("{ONE_PREFIX}{}", w.id)),
                     id,
@@ -158,8 +187,13 @@ impl ApprovalNotices {
             for w in &fresh {
                 self.up.insert(w.id.to_string(), id.clone());
             }
+            let title = if fresh.iter().all(|w| w.approval) {
+                format!("{} requests need your OK", fresh.len())
+            } else {
+                word("hub_wait_many").replace("{count}", &fresh.len().to_string())
+            };
             round.notices.push(Notice {
-                title: format!("{} requests need your OK", fresh.len()),
+                title,
                 body: "Open HQ to answer".to_string(),
                 pane: Some(INBOX_PANE.to_string()),
                 id,

@@ -1,0 +1,1 @@
+**HQ Keys has a clipboard.** Recent copies are one tap away for an hour, and pinned ones stay. It is kept only on the phone, and leaves out what looks like a password, a one-time code or PIN, a key or a card number, and anything an app marks as private.

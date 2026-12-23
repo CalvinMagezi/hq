@@ -19,6 +19,8 @@ pub mod gone_page;
 pub mod helpers;
 pub mod host;
 pub mod hub_read;
+pub mod hub_session;
+mod links_gen;
 pub mod logfile;
 pub mod menu;
 pub mod mods;
@@ -34,6 +36,7 @@ pub mod terminals;
 #[cfg(unix)]
 pub mod update;
 pub mod view_menu;
+pub mod waiting;
 pub mod window;
 pub mod window_place;
 pub mod words;

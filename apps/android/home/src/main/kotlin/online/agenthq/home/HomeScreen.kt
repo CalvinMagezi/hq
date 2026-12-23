@@ -92,7 +92,7 @@ internal fun HomeScreen(
                 if (drawerOpening != null) {
                     AppDrawer(
                         snapshot?.apps.orEmpty(), arrangement, feed.state, locked, drawerOpening, style,
-                        snapshot?.layout?.reduceMotion == true, closeDrawer, actions::launch,
+                        snapshot?.layout?.reduceMotion == true, actions.rankedApps, closeDrawer, actions::launch,
                     )
                 } else {
                     HomePages(snapshot, feed, locked, pager, arrangement, actions, openDrawer, openSearch, widgets, hq, wallpaper)

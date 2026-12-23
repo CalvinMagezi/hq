@@ -6,6 +6,7 @@ use crate::chooser;
 use crate::claude;
 use crate::helpers;
 use crate::host::{self, HostController, HostSpec};
+use crate::hub_session::HubSession;
 use crate::pairing::{HubServices, PairingConfig, PairingController};
 use crate::proxy::{self, ProxyConfig, ProxyHandle};
 use crate::rename;
@@ -182,6 +183,8 @@ pub struct Desktop {
     latest: Mutex<std::collections::HashMap<&'static str, String>>,
     /// Whether HQ's own bridge (not this app) holds a paired hub's web forward.
     bridge_trust: crate::bridge_holder::BridgeTrust,
+    /// What the window signs in to a paired hub with (`hub_session`).
+    hub_session: HubSession,
 }
 
 /// Everything the Helpers tab and a helper's page show.
@@ -331,6 +334,7 @@ impl Desktop {
             trying: Mutex::new(None),
             try_gate: tokio::sync::Mutex::new(()),
             latest: Mutex::new(Default::default()),
+            hub_session: HubSession::default(),
         })
     }
 
@@ -782,8 +786,19 @@ impl Desktop {
         let mut current = self.settings.lock().unwrap();
         new.share_model = current.share_model;
         new.shared_model = current.shared_model.clone();
+        new.bar_on_wait = current.bar_on_wait;
         new.save(&self.dir)?;
         *current = new;
+        Ok(())
+    }
+
+    /// The menu bar's own switch: the desk bar shows itself when something new waits.
+    pub fn set_bar_on_wait(&self, on: bool) -> Result<()> {
+        let mut current = self.settings.lock().unwrap();
+        let mut next = current.clone();
+        next.bar_on_wait = on;
+        next.save(&self.dir)?;
+        *current = next;
         Ok(())
     }
 
@@ -839,8 +854,7 @@ impl Desktop {
         let hub = self.config.bridge.hub_web_listen();
         let held = hub.map(|listen| (listen, self.pairing.holds_forward(listen)));
         if let Some((listen, ours)) = held
-            && ours != Some(true)
-            && !self.bridge_trust.holds(listen)
+            && !self.may_send_to(listen, ours)
         {
             if let Some(running) = slot.take() {
                 running.shutdown().await;
@@ -861,20 +875,33 @@ impl Desktop {
                     Arc::new(move || ours().filter(|_| !trust.holds(listen)));
                 gate
             });
-            *slot = Some(
-                proxy::start_marked(
-                    ProxyConfig {
-                        listen: SocketAddr::new(Ipv4Addr::LOCALHOST.into(), port),
-                        upstream: self.upstream,
-                    },
-                    gate,
-                    Some(self.host.you_stopped_flag()),
-                    hub.is_some(),
-                )
-                .await?,
-            );
+            let config = ProxyConfig {
+                listen: SocketAddr::new(Ipv4Addr::LOCALHOST.into(), port),
+                upstream: self.upstream,
+            };
+            let stopped = Some(self.host.you_stopped_flag());
+            *slot = Some(if hub.is_some() {
+                let session = self.hub_session.clone();
+                proxy::start_for_hub(config, gate, stopped, session).await?
+            } else {
+                proxy::start_marked(config, gate, stopped, false).await?
+            });
         }
         Ok(slot.as_ref().expect("just set").origin())
+    }
+
+    /// Whether the hub's forward on `listen` is one this app may hand a sign-in to: it holds the
+    /// forward itself, or the bridge this machine trusts does.
+    fn may_send_to(&self, listen: SocketAddr, ours: Option<bool>) -> bool {
+        ours == Some(true) || self.bridge_trust.holds(listen)
+    }
+
+    /// Where a paired hub's HQ is reached, and whether this app may send it the sign-in now.
+    /// `None` when this computer runs its own HQ.
+    pub(crate) fn hub_target(&self) -> Option<(SocketAddr, bool)> {
+        let listen = self.config.bridge.hub_web_listen()?;
+        let ours = self.pairing.holds_forward(listen);
+        Some((self.upstream, self.may_send_to(listen, ours)))
     }
 
     /// This machine's web token, when this app talks to its own HQ (a paired hub has its own).
@@ -885,16 +912,27 @@ impl Desktop {
             .filter(|t| !t.trim().is_empty() && self.config.bridge.hub_web_listen().is_none())
     }
 
-    /// One of the reads in `hub_read`, from this machine's own HQ, once the server on HQ's port has
-    /// proved it holds the token. Refused for a paired hub and when no token is set.
-    pub async fn hub_read(&self, what: &crate::hub_read::HubRead) -> Result<serde_json::Value> {
+    /// The sign-in a paired hub accepted from the window, kept in memory.
+    pub fn hub_session(&self) -> &HubSession {
+        &self.hub_session
+    }
+
+    /// This computer's own HQ and its web token, once the server there has proved it holds it.
+    pub(crate) async fn own_hq(&self) -> Result<(SocketAddr, &str)> {
         let Some(token) = self.local_token() else {
             bail!("this window reads only this computer's own HQ, with its web token set");
         };
         if !host::proves_hq(self.upstream, token).await {
             bail!("the server on HQ's port did not prove it is HQ");
         }
-        crate::hub_read::read(self.upstream, token, what).await
+        Ok((self.upstream, token))
+    }
+
+    /// One of the reads in `hub_read`, from this machine's own HQ, once the server on HQ's port has
+    /// proved it holds the token. Refused for a paired hub and when no token is set.
+    pub async fn hub_read(&self, what: &crate::hub_read::HubRead) -> Result<serde_json::Value> {
+        let (upstream, token) = self.own_hq().await?;
+        crate::hub_read::read(upstream, token, what).await
     }
 
     /// Asks this machine's own HQ one question about a desk (`hub_read::ask`), under the same
