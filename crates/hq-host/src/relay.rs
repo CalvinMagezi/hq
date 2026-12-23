@@ -6,7 +6,7 @@
 
 use std::io::{Read, Write};
 use std::net::{Ipv4Addr, Shutdown, TcpListener, TcpStream};
-use std::os::unix::fs::{MetadataExt, PermissionsExt};
+use std::os::unix::fs::PermissionsExt;
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::Path;
 use std::sync::Arc;
@@ -14,7 +14,10 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 const SOCKET_MODE: u32 = 0o600;
-const ACCEPT_POLL: Duration = Duration::from_millis(50);
+/// Rest after a failed accept, so the loop does not spin.
+const ACCEPT_ERROR_PAUSE: Duration = Duration::from_millis(50);
+/// How often the sandbox looks whether its relay listens yet.
+const RELAY_LOOK: Duration = Duration::from_millis(10);
 /// How long `sandbox_init` waits for its relay to start listening.
 const RELAY_READY: Duration = Duration::from_secs(3);
 const COPY_BUF: usize = 16 * 1024;
@@ -83,38 +86,41 @@ pub fn run_relay(port: u16, unix: &Path) -> std::io::Result<()> {
 }
 
 /// Outside: accepts on a new unix socket at `path` and forwards each connection
-/// to the egress proxy on loopback `port`, until `stop` is set. The socket file
-/// is removed at the end.
+/// to the egress proxy on loopback `port`. `stop_bridge` ends it.
 pub fn serve_bridge(path: &Path, port: u16, stop: Arc<AtomicBool>) -> std::io::Result<()> {
     let _ = std::fs::remove_file(path);
     let listener = UnixListener::bind(path)?;
     std::fs::set_permissions(path, std::fs::Permissions::from_mode(SOCKET_MODE))?;
-    listener.set_nonblocking(true)?;
-    let ours = std::fs::metadata(path)?.ino();
-    let path = path.to_path_buf();
     std::thread::Builder::new()
         .name("egress-bridge".into())
         .spawn(move || {
-            while !stop.load(Ordering::SeqCst) {
-                match listener.accept() {
-                    Ok((client, _)) => {
-                        let _ = client.set_nonblocking(false);
-                        let Ok(proxy) = TcpStream::connect((Ipv4Addr::LOCALHOST, port)) else {
-                            client.close();
-                            continue;
-                        };
-                        std::thread::spawn(move || pipe(client, proxy));
-                    }
-                    Err(_) => std::thread::sleep(ACCEPT_POLL),
+            loop {
+                let accepted = listener.accept();
+                if stop.load(Ordering::SeqCst) {
+                    break;
                 }
-            }
-            // The path is the agent's name, so a relaunch under the same name binds a new
-            // socket there while this thread is still asleep. Only remove our own.
-            if std::fs::metadata(&path).is_ok_and(|m| m.ino() == ours) {
-                let _ = std::fs::remove_file(&path);
+                let Ok((client, _)) = accepted else {
+                    std::thread::sleep(ACCEPT_ERROR_PAUSE);
+                    continue;
+                };
+                let Ok(proxy) = TcpStream::connect((Ipv4Addr::LOCALHOST, port)) else {
+                    client.close();
+                    continue;
+                };
+                std::thread::spawn(move || pipe(client, proxy));
             }
         })?;
     Ok(())
+}
+
+/// Ends the bridge at `path` and removes its socket. The path is the agent's name, so the caller
+/// does this before it starts another there: a bridge that tidied up after itself could remove
+/// the socket of the one that follows it.
+pub fn stop_bridge(path: &Path, stop: &AtomicBool) {
+    stop.store(true, Ordering::SeqCst);
+    // It waits in `accept`, so it is given a connection to wake it.
+    let _ = UnixStream::connect(path);
+    let _ = std::fs::remove_file(path);
 }
 
 /// The first thing run inside a bubblewrap sandbox: starts the relay as a child
@@ -144,7 +150,7 @@ pub fn sandbox_init(port: u16, unix: &Path, argv: &[String]) -> std::io::Error {
         if std::time::Instant::now() > deadline {
             return std::io::Error::other("the egress relay did not start");
         }
-        std::thread::sleep(ACCEPT_POLL);
+        std::thread::sleep(RELAY_LOOK);
     }
     std::process::Command::new(program).args(args).exec()
 }
@@ -153,35 +159,22 @@ pub fn sandbox_init(port: u16, unix: &Path, argv: &[String]) -> std::io::Error {
 mod tests {
     use super::*;
 
-    fn gone(path: &Path) -> bool {
-        let deadline = std::time::Instant::now() + Duration::from_secs(3);
-        while path.exists() {
-            if std::time::Instant::now() > deadline {
-                return false;
-            }
-            std::thread::sleep(ACCEPT_POLL);
-        }
-        true
-    }
-
     #[test]
-    fn a_stopped_bridge_does_not_remove_the_socket_of_one_started_after_it() {
+    fn a_stopped_bridge_ends_and_leaves_the_path_to_the_next_one() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("eg.sock");
-        let (first, second) = (
-            Arc::new(AtomicBool::new(false)),
-            Arc::new(AtomicBool::new(false)),
-        );
-        serve_bridge(&path, 1, first.clone()).unwrap();
-        // The same agent name is launched again and the new bridge takes over the path.
-        serve_bridge(&path, 1, second.clone()).unwrap();
-        first.store(true, Ordering::SeqCst);
-        // The old bridge notices its stop flag one poll later, which is when it used to
-        // remove whatever was at the path.
-        std::thread::sleep(ACCEPT_POLL * 4);
-        assert!(path.exists(), "the new bridge's socket was removed");
-        UnixStream::connect(&path).expect("the new bridge still accepts connections");
-        second.store(true, Ordering::SeqCst);
-        assert!(gone(&path), "a stopped bridge leaves its own socket behind");
+        for _ in 0..50 {
+            let stop = Arc::new(AtomicBool::new(false));
+            serve_bridge(&path, 1, stop.clone()).unwrap();
+            UnixStream::connect(&path).expect("the bridge accepts connections");
+            stop_bridge(&path, &stop);
+            assert!(!path.exists(), "a stopped bridge leaves its socket behind");
+            // Its thread held the only other copy of the flag.
+            let deadline = std::time::Instant::now() + Duration::from_secs(5);
+            while Arc::strong_count(&stop) > 1 {
+                assert!(std::time::Instant::now() < deadline, "it still waits");
+                std::thread::sleep(Duration::from_millis(1));
+            }
+        }
     }
 }

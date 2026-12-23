@@ -27,7 +27,12 @@ const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 const IDLE_TIMEOUT: Duration = Duration::from_secs(120);
 const HEAD_TIMEOUT: Duration = Duration::from_secs(10);
 const DRAIN_TIMEOUT: Duration = Duration::from_millis(200);
-const ACCEPT_POLL: Duration = Duration::from_millis(50);
+/// Rest after a failed accept (out of file descriptors, say), so the loop does not spin.
+const ACCEPT_ERROR_PAUSE: Duration = Duration::from_millis(50);
+const WAKE_TIMEOUT: Duration = Duration::from_secs(1);
+/// How often a quiet tunnel looks whether it should end.
+const TUNNEL_LOOK: Duration = Duration::from_secs(1);
+const COPY_BUF: usize = 64 * 1024;
 /// Decisions kept per agent for `decisions`.
 const LOG_CAPACITY: usize = 200;
 const DEFAULT_PORT: u16 = 443;
@@ -213,6 +218,19 @@ fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
 struct AgentProxy {
     port: u16,
     stop: Arc<AtomicBool>,
+    bridge: Option<std::path::PathBuf>,
+}
+
+impl AgentProxy {
+    /// The listener waits in `accept`, so it is given a connection to wake it.
+    fn end(&self) {
+        self.stop.store(true, Ordering::SeqCst);
+        let proxy = SocketAddr::from((Ipv4Addr::LOCALHOST, self.port));
+        let _ = TcpStream::connect_timeout(&proxy, WAKE_TIMEOUT);
+        if let Some(path) = &self.bridge {
+            crate::relay::stop_bridge(path, &self.stop);
+        }
+    }
 }
 
 type Log = Arc<Mutex<VecDeque<Decision>>>;
@@ -247,7 +265,6 @@ impl Egress {
     ) -> std::io::Result<u16> {
         self.close(agent);
         let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))?;
-        listener.set_nonblocking(true)?;
         let port = listener.local_addr()?.port();
         let stop = Arc::new(AtomicBool::new(false));
         let log: Log = Arc::new(Mutex::new(VecDeque::new()));
@@ -260,26 +277,32 @@ impl Egress {
         std::thread::Builder::new()
             .name(format!("egress-{agent}"))
             .spawn(move || {
-                while !accept_stop.load(Ordering::SeqCst) {
-                    match listener.accept() {
-                        Ok((client, _)) => {
-                            admit(client, &rules, &open, &accept_log, &accept_stop);
-                        }
-                        Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
-                            std::thread::sleep(ACCEPT_POLL);
-                        }
-                        Err(_) => std::thread::sleep(ACCEPT_POLL),
+                loop {
+                    let accepted = listener.accept();
+                    if accept_stop.load(Ordering::SeqCst) {
+                        break;
+                    }
+                    match accepted {
+                        Ok((client, _)) => admit(client, &rules, &open, &accept_log, &accept_stop),
+                        Err(_) => std::thread::sleep(ACCEPT_ERROR_PAUSE),
                     }
                 }
             })?;
-        lock(&self.agents).insert(agent.to_string(), AgentProxy { port, stop });
+        lock(&self.agents).insert(
+            agent.to_string(),
+            AgentProxy {
+                port,
+                stop,
+                bridge: bridge.map(Into::into),
+            },
+        );
         Ok(port)
     }
 
     /// Stops `agent`'s listener; its open tunnels end at their next read.
     pub fn close(&self, agent: &str) {
         if let Some(proxy) = lock(&self.agents).remove(agent) {
-            proxy.stop.store(true, Ordering::SeqCst);
+            proxy.end();
         }
     }
 
@@ -289,7 +312,7 @@ impl Egress {
         let mut agents = lock(&self.agents);
         let current = agents.get(agent).is_some_and(|p| p.port == port);
         if let (true, Some(proxy)) = (current, agents.remove(agent)) {
-            proxy.stop.store(true, Ordering::SeqCst);
+            proxy.end();
         }
     }
 
@@ -311,7 +334,7 @@ impl Egress {
 impl Drop for Egress {
     fn drop(&mut self) {
         for proxy in lock(&self.agents).values() {
-            proxy.stop.store(true, Ordering::SeqCst);
+            proxy.end();
         }
     }
 }
@@ -461,7 +484,6 @@ fn serve(
     stop: &AtomicBool,
 ) -> std::io::Result<()> {
     // BSD kernels hand an accepted socket the listener's non-blocking flag.
-    client.set_nonblocking(false)?;
     let Some((head, leftover)) = read_head(&mut client)? else {
         refuse(&mut client, "400 Bad Request");
         return Ok(());
@@ -566,53 +588,73 @@ fn serve(
 
 /// Copies both ways until the upstream closes, goes idle, or the agent's listener
 /// is closed. Plain HTTP ends with the upstream's reply (`Connection: close`).
+/// Each direction has a thread of its own, so a side with nothing to say never holds up the other.
 fn tunnel(client: TcpStream, upstream: TcpStream, stop: &AtomicBool) {
-    let (Ok(mut c_read), Ok(mut u_read)) = (client.try_clone(), upstream.try_clone()) else {
-        return;
-    };
-    let (mut c_write, mut u_write) = (client, upstream);
-    let _ = c_read.set_read_timeout(Some(ACCEPT_POLL * 4));
-    let _ = u_read.set_read_timeout(Some(ACCEPT_POLL * 4));
-    let mut idle_since = Instant::now();
-    let mut buf = vec![0u8; 16 * 1024];
-    let mut client_open = true;
-    loop {
-        if stop.load(Ordering::SeqCst) || idle_since.elapsed() > IDLE_TIMEOUT {
-            break;
-        }
-        let mut moved = false;
-        if client_open {
-            match c_read.read(&mut buf) {
-                Ok(0) => {
-                    client_open = false;
-                    let _ = u_write.shutdown(Shutdown::Write);
-                }
-                Ok(n) => {
-                    if u_write.write_all(&buf[..n]).is_err() {
-                        break;
-                    }
-                    moved = true;
-                }
-                Err(e) if is_timeout(&e) => {}
-                Err(_) => break,
-            }
-        }
-        match u_read.read(&mut buf) {
-            Ok(0) => break,
-            Ok(n) => {
-                if c_write.write_all(&buf[..n]).is_err() {
-                    break;
-                }
-                moved = true;
-            }
-            Err(e) if is_timeout(&e) => {}
-            Err(_) => break,
-        }
-        if moved {
-            idle_since = Instant::now();
+    for side in [&client, &upstream] {
+        let _ = side.set_nodelay(true);
+        if side.set_read_timeout(Some(TUNNEL_LOOK)).is_err() {
+            return;
         }
     }
-    let _ = c_write.shutdown(Shutdown::Both);
+    let end = || {
+        let _ = client.shutdown(Shutdown::Both);
+        let _ = upstream.shutdown(Shutdown::Both);
+    };
+    let moved = Mutex::new(Instant::now());
+    std::thread::scope(|scope| {
+        let out = std::thread::Builder::new().spawn_scoped(scope, || {
+            // A client that has said all it will still gets its answer.
+            match copy(&client, &upstream, &moved, stop) {
+                Ended::Closed => {
+                    let _ = upstream.shutdown(Shutdown::Write);
+                }
+                Ended::Broken => end(),
+            }
+        });
+        if out.is_ok() {
+            copy(&upstream, &client, &moved, stop);
+        }
+        end();
+    });
+}
+
+enum Ended {
+    /// The sending side closed its end.
+    Closed,
+    /// A failure, no traffic either way for too long, or the listener was closed.
+    Broken,
+}
+
+fn copy(
+    mut from: &TcpStream,
+    mut to: &TcpStream,
+    moved: &Mutex<Instant>,
+    stop: &AtomicBool,
+) -> Ended {
+    let mut buf = vec![0u8; COPY_BUF];
+    loop {
+        let read = from.read(&mut buf);
+        // Looked at after the wait: nothing read once the listener is closed goes on.
+        if stop.load(Ordering::SeqCst) {
+            return Ended::Broken;
+        }
+        match read {
+            Ok(0) => return Ended::Closed,
+            Ok(n) => {
+                if to.write_all(&buf[..n]).is_err() {
+                    return Ended::Broken;
+                }
+                *lock(moved) = Instant::now();
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
+            Err(e) if is_timeout(&e) => {
+                if lock(moved).elapsed() > IDLE_TIMEOUT {
+                    return Ended::Broken;
+                }
+            }
+            Err(_) => return Ended::Broken,
+        }
+    }
 }
 
 /// The first TLS record the client sends, complete, or None if it is not a
