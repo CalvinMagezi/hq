@@ -9,6 +9,7 @@
 mod archive;
 mod crypto;
 mod error;
+mod frame_guard;
 mod fsutil;
 pub mod health;
 mod key;

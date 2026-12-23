@@ -27,6 +27,7 @@ use sha2::{Digest, Sha256};
 
 use crate::crypto::{Header, OpenReader, SealWriter, classify, random};
 use crate::error::{BackupError, Result, corrupt, refused};
+use crate::frame_guard::FrameGuard;
 use crate::fsutil;
 use crate::key::{Argon2Cost, Secret};
 use crate::{retention, snapshot};
@@ -52,9 +53,6 @@ const STALE_WORK: Duration = Duration::from_secs(24 * 60 * 60);
 const NOT_READABLE: &str = "not readable by this user";
 /// Room kept free on top of what a backup is known to need in its work folder.
 const WORK_MARGIN: u64 = 16 * 1024 * 1024;
-/// A GNU long-name record is a path, and a path is at most this long. A bigger claim is not a name.
-const MAX_EXTENSION_BYTES: u64 = 64 * 1024;
-const TAR_BLOCK: usize = 512;
 const WORK_NONCE_BYTES: usize = 8;
 const RESTORE_NONCE_BYTES: usize = 6;
 /// The folder of notes a person writes. Whatever is in it is theirs, so no rule about HQ's own
@@ -1016,88 +1014,6 @@ fn read_manifest(
     Ok(manifest)
 }
 
-/// Passes a decompressed tar stream through and refuses what tar-rs would otherwise buffer without
-/// limit. It reads whole an extension record (a long name, PAX data) of whatever size its header
-/// claims, and honours a PAX `size` that overrides the header's. HQ writes neither PAX nor sparse
-/// entries and no path is longer than a few kilobytes, so a stream with a PAX or sparse header, or
-/// a long-name record bigger than a path can be, is not one HQ made. The guard follows the
-/// 512-byte block framing only as far as it takes to see each header, the same way tar-rs does
-/// once PAX and sparse entries are out of the picture.
-struct FrameGuard<R> {
-    inner: R,
-    header: [u8; TAR_BLOCK],
-    filled: usize,
-    /// Data and padding bytes still to pass before the next header.
-    skip: u64,
-    tripped: Rc<Cell<bool>>,
-}
-
-impl<R> FrameGuard<R> {
-    fn new(inner: R) -> Self {
-        Self {
-            inner,
-            header: [0; TAR_BLOCK],
-            filled: 0,
-            skip: 0,
-            tripped: Rc::new(Cell::new(false)),
-        }
-    }
-
-    /// Set when the guard stopped the stream.
-    fn tripped(&self) -> Rc<Cell<bool>> {
-        Rc::clone(&self.tripped)
-    }
-
-    fn check_header(&mut self) -> io::Result<()> {
-        let block: &[u8; TAR_BLOCK] = &self.header;
-        let header = tar::Header::from_byte_slice(block);
-        let kind = header.entry_type();
-        let size = header.entry_size().unwrap_or(0);
-        let refused = match kind {
-            tar::EntryType::XHeader | tar::EntryType::XGlobalHeader | tar::EntryType::GNUSparse => {
-                true
-            }
-            tar::EntryType::GNULongName | tar::EntryType::GNULongLink => size > MAX_EXTENSION_BYTES,
-            _ => false,
-        };
-        if refused {
-            self.tripped.set(true);
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidData,
-                "the backup holds a tar record HQ never writes",
-            ));
-        }
-        self.skip = size
-            .div_ceil(TAR_BLOCK as u64)
-            .saturating_mul(TAR_BLOCK as u64);
-        Ok(())
-    }
-}
-
-impl<R: Read> Read for FrameGuard<R> {
-    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
-        let n = self.inner.read(buf)?;
-        let mut data = &buf[..n];
-        while !data.is_empty() {
-            if self.skip > 0 {
-                let take = self.skip.min(data.len() as u64) as usize;
-                self.skip -= take as u64;
-                data = &data[take..];
-                continue;
-            }
-            let take = (TAR_BLOCK - self.filled).min(data.len());
-            self.header[self.filled..self.filled + take].copy_from_slice(&data[..take]);
-            self.filled += take;
-            data = &data[take..];
-            if self.filled == TAR_BLOCK {
-                self.filled = 0;
-                self.check_header()?;
-            }
-        }
-        Ok(n)
-    }
-}
-
 /// What [`extract`] writes while it reads.
 #[derive(Clone, Copy)]
 enum Unpack<'a> {
@@ -1121,6 +1037,13 @@ impl<'a> Unpack<'a> {
     }
 }
 
+/// What [`extract`] read.
+struct Unpacked {
+    manifest: Manifest,
+    /// Files whose name this disk could not tell from another's, as "a.md is now a (2).md".
+    renamed: Vec<String>,
+}
+
 /// Reads a whole backup, checking everything, and writes what `unpack` asks for. The returned
 /// manifest has been compared with what was actually read: same entries, same sizes, same hashes.
 /// Nothing is trustworthy until this returns `Ok`.
@@ -1129,7 +1052,7 @@ fn extract(
     secret: &Secret,
     unpack: Unpack<'_>,
     limits: &Limits,
-) -> Result<Manifest> {
+) -> Result<Unpacked> {
     let mut file = BufReader::new(File::open(archive_path).map_err(|e| {
         BackupError::Refused(format!("cannot open {}: {e}", archive_path.display()))
     })?);
@@ -1153,6 +1076,7 @@ fn extract(
 
     let mut seen: BTreeMap<String, (u64, String)> = BTreeMap::new();
     let mut manifest: Option<Manifest> = None;
+    let mut renamed = Vec::new();
     let mut total = 0u64;
     let mut buf = vec![0u8; COPY_BUF];
 
@@ -1196,7 +1120,13 @@ fn extract(
                 if let Some(parent) = target.parent() {
                     fsutil::create_private_dir(parent)?;
                 }
-                Some(fsutil::create_private_file(&target)?)
+                let (file, stored) = fsutil::create_private_file_beside(&target)?;
+                if stored != target {
+                    let now = stored.file_name().unwrap_or_default().to_string_lossy();
+                    let shown = name.strip_prefix("vault/").unwrap_or(&name);
+                    renamed.push(format!("{shown} is now {now}"));
+                }
+                Some(file)
             }
             None => None,
         };
@@ -1263,7 +1193,7 @@ fn extract(
     for dir in &manifest.dirs {
         check_relative_dir(dir)?;
     }
-    Ok(manifest)
+    Ok(Unpacked { manifest, renamed })
 }
 
 /// The checks that need the database as a file. With `require_known_schema` a database from a
@@ -1301,7 +1231,7 @@ fn check_archive(
     need: u64,
 ) -> Result<Manifest> {
     let work = make_work_dir(archive.parent(), need)?;
-    let manifest = extract(archive, secret, Unpack::Database(work.path()), limits)?;
+    let manifest = extract(archive, secret, Unpack::Database(work.path()), limits)?.manifest;
     check_database(&work.path().join(DB_ENTRY), &manifest, require_known_schema)?;
     Ok(manifest)
 }
@@ -1427,7 +1357,8 @@ pub fn restore(opts: &RestoreOptions<'_>) -> Result<RestoreReport> {
     let work_guard = Cleanup(work.clone());
 
     let limits = Limits::with_max_bytes(opts.max_bytes);
-    let manifest = extract(opts.archive, opts.secret, Unpack::All(&work), &limits)?;
+    let Unpacked { manifest, renamed } =
+        extract(opts.archive, opts.secret, Unpack::All(&work), &limits)?;
 
     let staged_db = work.join(DB_ENTRY);
     check_database(&staged_db, &manifest, true)?;
@@ -1439,6 +1370,8 @@ pub fn restore(opts: &RestoreOptions<'_>) -> Result<RestoreReport> {
     }
     fsutil::create_private_dir(&vault.join("_data"))?;
     fs::rename(&staged_db, vault.join(DB_RELATIVE))?;
+    // On the disk before it is in place: the old copy may be deleted as soon as this says "done".
+    fsutil::flush(&vault.join(DB_RELATIVE))?;
 
     if existing {
         move_into_existing(&vault, &into, &work)?;
@@ -1455,6 +1388,9 @@ pub fn restore(opts: &RestoreOptions<'_>) -> Result<RestoreReport> {
 
     // From here the vault is in place; nothing below may undo it.
     let mut warnings = Vec::new();
+    if !renamed.is_empty() {
+        warnings.push(renamed_note(&renamed));
+    }
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
@@ -1500,6 +1436,19 @@ pub fn restore(opts: &RestoreOptions<'_>) -> Result<RestoreReport> {
         config_restored,
         warnings,
     })
+}
+
+/// Says which files got another name, the first few by name.
+fn renamed_note(renamed: &[String]) -> String {
+    const SHOWN: usize = 10;
+    let mut listed = renamed[..renamed.len().min(SHOWN)].join("; ");
+    if renamed.len() > SHOWN {
+        listed.push_str(&format!("; and {} more", renamed.len() - SHOWN));
+    }
+    format!(
+        "this disk treats capital and small letters as the same, so files whose names differ only \
+         in that could not keep them. Nothing was lost: {listed}"
+    )
 }
 
 fn reindex(vault: &Path) -> Result<()> {
@@ -1888,6 +1837,27 @@ mod hostile {
             good(t, &[("vault/a.md", b"hello")], &junk)
         });
         assert!(refuse(dir.path(), &path).to_string().len() > 5);
+    }
+
+    /// A disk that ignores case (a Mac's) says the second of `Note.md` and `note.md` exists. This
+    /// one does not, so the first is put there by hand.
+    #[test]
+    fn a_name_the_disk_cannot_tell_from_another_gets_a_number() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = db_bytes(dir.path());
+        let files: &[(&str, &[u8])] = &[("vault/n/note.md", b"small"), ("vault/n/b.md", b"b")];
+        let path = seal(dir.path(), "case.hqbak", |t| good(t, files, &db));
+        let root = dir.path().join("out");
+        fs::create_dir_all(root.join("vault/n")).unwrap();
+        fs::write(root.join("vault/n/note.md"), "CAPITAL").unwrap();
+
+        let got = extract(&path, &secret(), Unpack::All(&root), &Limits::default()).unwrap();
+        assert_eq!(got.renamed, ["n/note.md is now note (2).md"]);
+        let read = |name: &str| fs::read_to_string(root.join("vault/n").join(name)).unwrap();
+        assert_eq!(read("note.md"), "CAPITAL");
+        assert_eq!(read("note (2).md"), "small");
+        assert_eq!(read("b.md"), "b");
+        assert!(renamed_note(&got.renamed).contains("note (2).md"));
     }
 
     #[test]
