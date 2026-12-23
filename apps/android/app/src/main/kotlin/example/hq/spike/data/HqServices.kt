@@ -4,6 +4,16 @@ import android.content.Context
 import android.content.Intent
 import example.hq.spike.HubService
 import example.hq.spike.ServerHq
+import example.hq.spike.finance.AndroidSmsReader
+import example.hq.spike.finance.AutomaticFinanceImport
+import example.hq.spike.finance.FinanceCounts
+import example.hq.spike.finance.FinanceImporter
+import example.hq.spike.finance.FinanceModule
+import example.hq.spike.finance.FinanceObserver
+import example.hq.spike.finance.FinancePrefs
+import example.hq.spike.finance.FinanceProblem
+import example.hq.spike.finance.FinanceUploadException
+import example.hq.spike.finance.HqFinancePoster
 import example.hq.spike.ui.startup.FirstLaunch
 import example.hq.spike.ui.startup.StartRules
 import kotlinx.coroutines.withContext
@@ -21,6 +31,7 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
 
 /** The parts of the app that live as long as the process: the client, its socket and the health status. */
 class HqServices private constructor(private val app: Context) {
@@ -38,6 +49,32 @@ class HqServices private constructor(private val app: Context) {
     val chatOutbox = ChatOutbox(java.io.File(app.filesDir, CHAT_OUTBOX_FILE))
     val chatSender = ChatOutboxSender(chatOutbox, send = { e -> connection.sendChat(e.content, e.threadId, e.clientId, files = e.files, source = e.source, marks = SendMarks(topic = e.topic), shared = e.shared) })
 
+    private val financePrefs = FinancePrefs(app)
+    private val smsInbox = AndroidSmsReader(app)
+    private val financeImportLock = Any()
+    private val _autoImportProblem = MutableStateFlow<FinanceProblem?>(null)
+    internal val autoImportProblem: StateFlow<FinanceProblem?> = _autoImportProblem
+    internal val financeObserver = FinanceObserver(
+        app.contentResolver, financePrefs,
+        AutomaticFinanceImport(financePrefs, smsInbox, ::postAutomaticFinance, financeImportLock),
+        scope,
+    )
+
+    private fun postAutomaticFinance(payload: org.json.JSONObject): FinanceCounts {
+        val counts = try {
+            FinanceCounts.fromReceipt(runBlocking { background.postFinanceAutoImport(payload) })
+        } catch (error: HqUnavailable) {
+            _autoImportProblem.value = FinanceProblem.from(error)
+            throw FinanceUploadException()
+        }
+        if (counts == null) {
+            _autoImportProblem.value = FinanceProblem.RequestFailed
+            throw FinanceUploadException()
+        }
+        _autoImportProblem.value = null
+        return counts
+    }
+
     /** Saves calendar events HQ asks for; it listens on the same socket for as long as the process lives. */
     private val calendarPrefs = example.hq.spike.calendar.CalendarPrefs(app)
     val calendarStore = example.hq.spike.calendar.AndroidCalendarStore(app)
@@ -48,14 +85,10 @@ class HqServices private constructor(private val app: Context) {
             example.hq.spike.calendar.CalendarModifier(example.hq.spike.calendar.AndroidCalendarEditor(app), calendarPrefs),
         ),
         example.hq.spike.contacts.ContactsModule(example.hq.spike.contacts.ContactsSearcher(example.hq.spike.contacts.AndroidContactsReader(app))),
-        example.hq.spike.finance.FinanceModule(
-            example.hq.spike.finance.FinanceImporter(
-                example.hq.spike.finance.FinancePrefs(app),
-                example.hq.spike.finance.AndroidSmsReader(app),
-                example.hq.spike.finance.HqFinancePoster(client),
-                log = example.hq.spike.finance.FinancePrefs::androidLog,
-            ),
-        ),
+        FinanceModule(FinanceImporter(
+            financePrefs, smsInbox, HqFinancePoster(client),
+            log = FinancePrefs::androidLog, importLock = financeImportLock,
+        )),
     )
     private val deviceActions = example.hq.spike.deviceactions.DeviceActionHandler(
         example.hq.spike.deviceactions.HqDeviceActionLink(client),
@@ -137,6 +170,7 @@ class HqServices private constructor(private val app: Context) {
         scope.launch {
             while (true) {
                 if (client.healthy()) {
+                    if (!healthy) financeObserver.refresh(catchUp = true)
                     if (sawDown) {
                         StartRules.recordStart(app, System.currentTimeMillis() - downSince)
                         connection.kick()
@@ -197,6 +231,7 @@ class HqServices private constructor(private val app: Context) {
     }
 
     private fun beat() {
+        financeObserver.refresh()
         recompute()
         chatSender.tick()
     }

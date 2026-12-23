@@ -49,6 +49,10 @@ data class FinanceCounts(
     companion object {
         fun fromJson(o: JSONObject): FinanceCounts? {
             if (o.optString("outcome") != "imported") return null
+            return fromReceipt(o)
+        }
+
+        fun fromReceipt(o: JSONObject): FinanceCounts? {
             val seen = nonNegInt(o, "seen") ?: return null
             val ignored = nonNegInt(o, "ignored") ?: return null
             val transactions = nonNegInt(o, "transactions") ?: return null
@@ -94,12 +98,68 @@ interface FinancePrefsStore {
     fun recordImport(markMs: Long?, importedAtMs: Long, counts: FinanceCounts)
     fun hasRequestId(requestId: String): Boolean
     fun rememberRequestId(requestId: String)
+    fun isAutoImportEnabled(): Boolean = false
 }
 
 /** The SMS inbox reader behind a seam so gating, selection and failure paths run on the JVM. */
 interface SmsReader {
     fun hasPermission(): Boolean
     fun read(senders: List<String>, sinceMs: Long, maxMessages: Int): List<FinanceMessage>
+}
+
+/** A windowed scan that keeps the provider cursor open only for the callback. */
+interface SmsInbox : SmsReader {
+    fun <T> scan(senders: List<String>, sinceMs: Long, consume: (Sequence<FinanceMessage>) -> T): T
+}
+
+class AutomaticFinanceImport(
+    private val prefs: FinancePrefsStore,
+    private val inbox: SmsInbox,
+    private val post: (JSONObject) -> FinanceCounts,
+    private val importLock: Any,
+    private val nowMs: () -> Long = System::currentTimeMillis,
+) {
+    fun enabled(): Boolean = prefs.isEnabled() && prefs.isAutoImportEnabled() && inbox.hasPermission()
+
+    fun run() = synchronized(importLock) {
+        if (!enabled()) return@synchronized
+        val since = FinanceWindow.startMs(nowMs(), null, prefs.lastMarkMs())
+        try {
+            inbox.scan(FinanceLimits.ALLOWED_SENDERS, since, ::upload)
+        } catch (_: FinanceReadException) {
+            // The next inbox event or startup retries from the last committed mark.
+        } catch (_: FinanceUploadException) {
+            // A partly uploaded window is safe to retry because HQ deduplicates transactions.
+        }
+    }
+
+    private fun upload(messages: Sequence<FinanceMessage>) {
+        var mark: Long? = null
+        var total: FinanceCounts? = null
+        val batches = messages.filter { it.sender.lowercase() in FinanceLimits.ALLOWED_SENDERS_LOWER }
+            .chunked(BATCH_SIZE).iterator()
+        while (enabled() && batches.hasNext()) {
+            val batch = batches.next()
+            if (!enabled()) return
+            val counts = post(FinanceUploadBody.toJson(batch))
+            val previous = total
+            total = if (previous == null) counts else FinanceCounts(
+                seen = previous.seen + counts.seen,
+                ignored = previous.ignored + counts.ignored,
+                transactions = previous.transactions + counts.transactions,
+                added = previous.added + counts.added,
+                waitingForReview = counts.waitingForReview,
+            )
+            val newest = batch.maxOf { it.dateMs }
+            mark = maxOf(mark ?: newest, newest)
+        }
+        if (total != null && enabled()) prefs.recordImport(mark, nowMs(), total)
+    }
+
+    private companion object {
+        // Leave headroom below HQ's byte limit for long multipart SMS bodies.
+        const val BATCH_SIZE = 25
+    }
 }
 
 /** The upload call behind a seam so the importer does not depend on OkHttp. */
@@ -225,45 +285,49 @@ class FinanceImporter(
     private val poster: FinancePoster,
     private val nowMs: () -> Long = System::currentTimeMillis,
     private val log: (String) -> Unit = {},
+    private val importLock: Any = Any(),
 ) {
-    fun import(actionId: String, request: FinanceImportRequest): FinanceOutcome {
+    fun import(actionId: String, request: FinanceImportRequest): FinanceOutcome =
+        synchronized(importLock) { runImport(actionId, request) }
+
+    private fun runImport(actionId: String, request: FinanceImportRequest): FinanceOutcome {
         if (prefs.hasRequestId(request.requestId)) {
-            log("finance_import $actionId phase=duplicate")
+            log("finance_import phase=duplicate")
             return FinanceOutcome.AlreadySettled(null)
         }
         if (!prefs.isEnabled()) {
-            log("finance_import $actionId phase=not_set_up")
+            log("finance_import phase=not_set_up")
             return FinanceOutcome.NotSetUp
         }
         if (!reader.hasPermission()) {
-            log("finance_import $actionId phase=permission_missing")
+            log("finance_import phase=permission_missing")
             return FinanceOutcome.PermissionMissing
         }
         val sinceMs = FinanceWindow.startMs(nowMs(), request.sinceDays, prefs.lastMarkMs())
-        val messages = readMessages(actionId, request, sinceMs) ?: return FinanceOutcome.ReadFailed(FinanceLimits.REASON_SMS_READ_FAILED)
+        val messages = readMessages(request, sinceMs) ?: return FinanceOutcome.ReadFailed(FinanceLimits.REASON_SMS_READ_FAILED)
         val counts = uploadMessages(actionId, messages) ?: return FinanceOutcome.ReadFailed(FinanceLimits.REASON_UPLOAD_FAILED)
         val maxDate = messages.maxOfOrNull { it.dateMs }
         prefs.rememberRequestId(request.requestId)
         prefs.recordImport(maxDate, nowMs(), counts)
-        log("finance_import $actionId phase=imported seen=${counts.seen} ignored=${counts.ignored} transactions=${counts.transactions} added=${counts.added} waiting_for_review=${counts.waitingForReview}")
+        log("finance_import phase=imported seen=${counts.seen} ignored=${counts.ignored} transactions=${counts.transactions} added=${counts.added} waiting_for_review=${counts.waitingForReview}")
         return FinanceOutcome.AlreadySettled(counts)
     }
 
-    private fun readMessages(actionId: String, request: FinanceImportRequest, sinceMs: Long): List<FinanceMessage>? = try {
+    private fun readMessages(request: FinanceImportRequest, sinceMs: Long): List<FinanceMessage>? = try {
         val allowed = request.senders.map { it.lowercase() }.toSet()
         // Drop anything outside the request's senders even if a provider ignores COLLATE NOCASE.
         reader.read(request.senders, sinceMs, request.maxMessages)
             .filter { it.sender.lowercase() in allowed }
             .take(request.maxMessages)
     } catch (e: FinanceReadException) {
-        log("finance_import $actionId phase=read_failed")
+        log("finance_import phase=read_failed")
         null
     }
 
     private fun uploadMessages(actionId: String, messages: List<FinanceMessage>): FinanceCounts? = try {
         poster.postImport(actionId, FinanceUploadBody.toJson(messages))
     } catch (e: FinanceUploadException) {
-        log("finance_import $actionId phase=upload_failed")
+        log("finance_import phase=upload_failed")
         null
     }
 }

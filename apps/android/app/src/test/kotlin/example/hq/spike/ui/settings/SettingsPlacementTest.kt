@@ -67,6 +67,7 @@ class SettingsPlacementTest {
         val holds = mapOf(
             SettingsPage.Privacy to SettingsWords.PRIVACY_PAGES,
             SettingsPage.Keys to listOf(SettingsPage.Spending),
+            SettingsPage.Finance to listOf(SettingsPage.FinanceReview),
             SettingsPage.Safety to listOf(SettingsPage.Memory, SettingsPage.Suggests, SettingsPage.Topics, SettingsPage.Reminders, SettingsPage.Origins, SettingsPage.Access),
             SettingsPage.Devices to listOf(SettingsPage.Messaging, SettingsPage.Computers),
         )
@@ -105,6 +106,13 @@ class SettingsPlacementTest {
         assertEquals(SettingsPage.Update, SettingsRoutes.page("update"))
         assertEquals(SettingsPage.About, SettingsRoutes.page("about"))
         assertEquals(SettingsPage.Keys, SettingsRoutes.page("keys"))
+    }
+
+    @Test fun financeReviewHasFinanceAndPrivacyInItsBackStack() {
+        assertEquals(
+            listOf(SettingsPage.Privacy, SettingsPage.Finance, SettingsPage.FinanceReview),
+            SettingsRoutes.stack("financereview"),
+        )
     }
 
     @Test fun aNameIsReadWithoutRegardToCase() = assertEquals(SettingsPage.KeepRunning, SettingsRoutes.page("KeepRunning"))

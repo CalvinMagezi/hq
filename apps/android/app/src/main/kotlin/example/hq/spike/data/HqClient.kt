@@ -8,6 +8,7 @@ import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.MediaType.Companion.toMediaTypeOrNull
 import example.hq.spike.Loopback
 import example.hq.spike.ServerProof
+import example.hq.spike.finance.FinanceReview
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
@@ -469,6 +470,17 @@ class HqClient(private val token: () -> String, private val base: String = LOCAL
     /** Uploads allowlisted mobile-money messages to settle a finance.import action; body is never logged. */
     suspend fun postFinanceImport(actionId: String, payload: JSONObject): JSONObject =
         send(authed("/api/finance/import/${java.net.URLEncoder.encode(actionId, "UTF-8")}").post(payload.toString().toRequestBody("application/json".toMediaType())).build()) { JSONObject(it) }
+
+    suspend fun postFinanceAutoImport(payload: JSONObject): JSONObject =
+        postJson("/api/finance/auto-import", payload)
+
+    internal suspend fun financeReview() =
+        send(authed("/api/finance/review").build()) { FinanceReview.rows(JSONObject(it)) }
+
+    internal suspend fun postFinanceReview(edits: JSONArray) =
+        send(authed("/api/finance/review").post(json(JSONObject().put("edits", edits))).build()) {
+            FinanceReview.results(JSONObject(it), edits)
+        }
 
     /** The device actions still open for this session, so one whose socket dropped after the insert can still be settled. */
     suspend fun pendingDeviceActions(): List<ChatEvent.DeviceAction> = send(authed("/api/device-actions/pending").build()) { body ->

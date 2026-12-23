@@ -14,6 +14,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import org.junit.Assert.assertThrows
 import org.junit.Assert.fail
 import org.junit.Test
 
@@ -25,6 +26,8 @@ class FinanceImportTest {
         var enabled: Boolean = true,
         var markMs: Long? = null,
     ) : FinancePrefsStore {
+        var automatic = false
+        override fun isAutoImportEnabled() = automatic
         val seenRequests = mutableSetOf<String>()
         var lastCounts: FinanceCounts? = null
         var lastRecordedMark: Long? = null
@@ -48,13 +51,17 @@ class FinanceImportTest {
         var allowed: Boolean = true,
         var messages: List<FinanceMessage> = emptyList(),
         var fail: Boolean = false,
-    ) : SmsReader {
+    ) : SmsInbox {
         var readCalls = 0
+        var scannedRows = 0
         var lastSenders: List<String> = emptyList()
         var lastSinceMs: Long = -1L
         var lastMax: Int = -1
 
         override fun hasPermission() = allowed
+        override fun <T> scan(senders: List<String>, sinceMs: Long, consume: (Sequence<FinanceMessage>) -> T): T =
+            consume(read(senders, sinceMs, Int.MAX_VALUE).asSequence().onEach { scannedRows++ })
+
         override fun read(senders: List<String>, sinceMs: Long, maxMessages: Int): List<FinanceMessage> {
             readCalls++
             lastSenders = senders
@@ -277,6 +284,113 @@ class FinanceImportTest {
         assertEquals(1, poster.postCalls)
         assertTrue("must not post /result after HTTP 200 upload", results.isEmpty())
     }
+
+    @Test fun automaticImportGatesReadsAndUsesTheSharedWindow() {
+        val start = nowMs - 1000L
+        val prefs = FakePrefs(markMs = start)
+        val reader = FakeReader(messages = listOf(
+            FinanceMessage("OtherSender", nowMs, "synthetic"),
+            FinanceMessage("MTNMoMo", nowMs - 1, "synthetic"),
+        ))
+        val importer = AutomaticFinanceImport(prefs, reader, { payload ->
+            val messages = payload.getJSONArray("messages")
+            assertEquals(1, messages.length())
+            assertEquals("MTNMoMo", messages.getJSONObject(0).getString("sender"))
+            FinanceCounts(1, 0, 1, 1, 1)
+        }, Any(), { nowMs })
+
+        importer.run()
+        prefs.automatic = true
+        prefs.enabled = false
+        importer.run()
+        prefs.enabled = true
+        reader.allowed = false
+        importer.run()
+        assertEquals(0, reader.readCalls)
+
+        reader.allowed = true
+        importer.run()
+        assertEquals(FinanceLimits.ALLOWED_SENDERS, reader.lastSenders)
+        assertEquals(FinanceWindow.startMs(nowMs, null, start), reader.lastSinceMs)
+        assertEquals(nowMs - 1, prefs.markMs)
+    }
+
+    @Test fun failedAutomaticBatchLeavesTheWholeWindowRetryable() {
+        val prefs = FakePrefs(markMs = nowMs - 1000L).apply { automatic = true }
+        val reader = FakeReader(messages = List(30) { FinanceMessage("MTNMoMo", nowMs, "synthetic") })
+        var attempts = 0
+        val importer = AutomaticFinanceImport(prefs, reader, { payload ->
+            attempts++
+            if (attempts == 2) throw FinanceUploadException()
+            val seen = payload.getJSONArray("messages").length()
+            FinanceCounts(seen, 0, seen, seen, seen)
+        }, Any(), { nowMs })
+
+        importer.run()
+        assertEquals(0, prefs.recordCalls)
+        assertEquals(nowMs - 1000L, prefs.markMs)
+        importer.run()
+        assertEquals(4, attempts)
+        assertEquals(nowMs, prefs.markMs)
+        assertEquals(30, prefs.lastCounts?.seen)
+    }
+
+    @Test fun turningOffAutomaticImportStopsTheNextBatch() {
+        val prefs = FakePrefs().apply { automatic = true }
+        val reader = FakeReader(messages = List(30) { FinanceMessage("MTNMoMo", nowMs, "synthetic") })
+        var uploads = 0
+        val importer = AutomaticFinanceImport(prefs, reader, {
+            uploads++
+            prefs.automatic = false
+            FinanceCounts(25, 0, 25, 25, 25)
+        }, Any())
+
+        importer.run()
+        assertEquals(1, uploads)
+        assertEquals(25, reader.scannedRows)
+        assertNull(prefs.markMs)
+    }
+
+    @Test fun originalSmsUsesTheExactTransactionFieldAndFiltersSenders() {
+        val original = "Synthetic transfer. Transaction ID: 123456."
+        val reader = FakeReader(messages = listOf(
+            FinanceMessage("OtherSender", nowMs, original),
+            FinanceMessage("AirtelMoney", nowMs, original),
+            FinanceMessage("MTNMoMo", nowMs, "<#> ${original}"),
+            FinanceMessage("MTNMoMo", nowMs, "Synthetic. ID: 1234567."),
+            FinanceMessage("MTNMoMo", nowMs, "Synthetic phone number 123456."),
+            FinanceMessage("mtnmomo", nowMs, original),
+        ))
+        assertEquals(original, FinanceOriginalSms.find(reader, reviewRow()))
+        assertEquals(listOf("MTNMobMoney", "MTNMoMo"), reader.lastSenders)
+        assertNull(FinanceOriginalSms.find(reader, reviewRow().copy(transactionId = "")))
+        assertEquals(1, reader.readCalls)
+    }
+
+    @Test fun reviewSendsTheShownRevisionAndChecksEachOutcomeInOrder() {
+        val row = reviewRow()
+        val edit = row.confirmation(FinanceReviewFields("food", "cashout"))
+        assertEquals(setOf("key", "rev", "category", "flow", "status"), edit.keys().asSequence().toSet())
+        assertEquals(row.rev, edit.getString("rev"))
+        assertEquals("confirmed", edit.getString("status"))
+        assertEquals(setOf("key", "rev", "status"), row.confirmation(FinanceReviewFields(row.category, row.flow)).keys().asSequence().toSet())
+
+        val edits = JSONArray()
+        val results = JSONArray()
+        listOf("applied", "stale", "missing", "ambiguous").forEachIndexed { i, outcome ->
+            val key = "synthetic-$i"
+            edits.put(JSONObject().put("key", key))
+            results.put(JSONObject().put("key", key).put("result", outcome))
+        }
+        val body = JSONObject().put("results", results)
+        assertEquals(FinanceReviewResult.entries, FinanceReview.results(body, edits))
+        results.getJSONObject(0).put("key", "unexpected")
+        assertThrows(org.json.JSONException::class.java) { FinanceReview.results(body, edits) }
+    }
+
+    private fun reviewRow() = FinanceReviewRow(
+        "synthetic", "revision", "2026-01-01", "12:00", "mtn", "123456", "100", "unknown", "outflow",
+    )
 
     @Test fun moduleClaimsOnlyFinanceImportAndRejectsDuplicateRegistration() {
         val module = FinanceModule(FinanceImporter(FakePrefs(), FakeReader(), FakePoster()))

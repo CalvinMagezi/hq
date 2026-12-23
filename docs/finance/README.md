@@ -1,9 +1,8 @@
 # Personal finance from mobile-money messages
 
 `hq finance` turns the MTN and Airtel transaction messages you choose to export into a ledger you
-review, on your own machine. This page is the data-flow review: where a copy of your data can be,
-and what keeps it from going further. Status: import is by hand or approved in chat. HQ has routes
-for automatic import, but no app calls them yet, so nothing reads your inbox on its own.
+review, on your own machine. This page describes where a copy of your data can be and what keeps
+it from going further. On Android, automatic import is off until you turn it on in Finance settings.
 
 ## The flow
 
@@ -49,6 +48,18 @@ The first time, the phone has no permission to read messages. Android grants it 
 Settings, Finance: the chat answers `not_set_up` or `permission_missing` and points there. It is
 never requested in the middle of a chat.
 
+### Automatic import and review on Android
+
+In Settings, Finance, turn on **Import automatically** after enabling Finance and granting SMS
+access. While the HQ app process is running, it checks the allowlisted inbox at startup and after
+SMS changes. Automatic and approved imports share a saved import mark. An unsuccessful upload
+leaves that mark in place so the phone can retry.
+
+Open **Review drafts** from Finance settings to change categories or flows, then confirm a single
+row or explicitly confirm a selection. Tap a row to see its original message, when that transaction
+ID can be found among the provider's allowlisted senders on the phone. The phone reads the message
+for that view only. Review does not send the original message to HQ.
+
 ## The owner's routes
 
 Three routes serve the phone's automatic import and review screen. None is a tool, so no model can
@@ -69,8 +80,8 @@ sheet cannot be read is refused with `ledger_unreadable` and left as it is.
 
 Once a week, a person who has a ledger gets one inbox item with two numbers: how many rows wait for
 review, and how old the newest transaction is (daemon task `finance-nudge`, off with
-`daemon.finance_nudge: false`). It reads counts from the ledger, never a message, and never
-imports: an import needs your approval each time. The item is device-only, so no push service
+`daemon.finance_nudge: false`). The reminder reads counts from the ledger and never imports
+messages. The item is device-only, so no push service
 carries it. A person who never imported is never reminded.
 
 ## Where a copy can be, and why it goes no further
