@@ -79,8 +79,7 @@ pub fn yaml_str(fm: &serde_yaml::Mapping, key: &str) -> Option<String> {
 }
 
 pub fn yaml_true(fm: &serde_yaml::Mapping, key: &str) -> bool {
-    matches!(fm.get(key), Some(serde_yaml::Value::Bool(true)))
-        || yaml_str(fm, key).as_deref() == Some("true")
+    hq_vault::frontmatter::is_yes(fm.get(key))
 }
 
 pub fn yaml_str_list(fm: &serde_yaml::Mapping, key: &str) -> Vec<String> {

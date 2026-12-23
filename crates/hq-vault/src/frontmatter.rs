@@ -247,7 +247,12 @@ pub fn merge_leading_frontmatter(title: String, content: &str, tags: Vec<String>
 
 /// Whether the properties pin the note: `pinned: true`, or `yes`.
 pub fn is_pinned(fm: &HashMap<String, serde_yaml::Value>) -> bool {
-    match fm.get("pinned") {
+    is_yes(fm.get("pinned"))
+}
+
+/// A property a person set to `true` or `yes`, quoted or not. YAML reads a bare `yes` as text.
+pub fn is_yes(value: Option<&serde_yaml::Value>) -> bool {
+    match value {
         Some(serde_yaml::Value::Bool(b)) => *b,
         Some(serde_yaml::Value::String(s)) => {
             s.eq_ignore_ascii_case("yes") || s.eq_ignore_ascii_case("true")
