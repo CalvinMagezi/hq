@@ -442,6 +442,11 @@ async fn end_chat_turn(state: &Arc<WsState>, thread_id: &str, after: AfterEnd) {
             send_now = resend.is_some(),
             "chat turn stopped by user"
         );
+        // What it was asking the owner outlives it: the card is still in the Inbox.
+        let scope = format!("web:{thread_id}");
+        if let Err(e) = hq_db::parked_calls::recover_ended_turn(&state.db, &scope) {
+            tracing::warn!(thread_id, "could not park what the reply was asking: {e:#}");
+        }
     }
     state.broadcast(
         &TurnEnd {

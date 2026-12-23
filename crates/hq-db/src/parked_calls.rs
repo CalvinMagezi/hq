@@ -294,30 +294,42 @@ pub fn release(db: &Database, id: &str) -> Result<()> {
 /// still waits, and dropped when it does not.
 pub fn recover_stale(db: &Database, older_than: i64) -> Result<usize> {
     db.with_conn(|c| {
-        // A reservation outlives its wait only if the turn died inside it. When its card is still
-        // the owner's to answer, the call is parked like any other, so their yes resumes the job;
-        // with no card there is nothing to wait for.
-        c.execute(
-            "UPDATE parked_calls SET status = 'parked',
-               item_id = (SELECT v.id FROM value_items v WHERE v.dedup_key = parked_calls.dedup_key
-                          ORDER BY v.created_at DESC, v.rowid DESC LIMIT 1)
-             WHERE status = 'reserved' AND created_at < ?1
-               AND (SELECT v.state IN ('pending','routed','delivered')
-                           OR (v.state = 'engaged' AND v.engagement = 'approved')
-                    FROM value_items v WHERE v.dedup_key = parked_calls.dedup_key
-                    ORDER BY v.created_at DESC, v.rowid DESC LIMIT 1)",
-            [older_than],
-        )?;
-        c.execute(
-            "DELETE FROM parked_calls WHERE status = 'reserved' AND created_at < ?1",
-            [older_than],
-        )?;
+        settle_reserved(c, older_than, None)?;
         Ok(c.execute(
             "UPDATE parked_calls SET status = 'parked', claimed_at = NULL
              WHERE status = 'resuming' AND COALESCE(claimed_at, 0) < ?1",
             [older_than],
         )?)
     })
+}
+
+/// The reply of one chat was ended from outside (Stop, Send now) while its calls were asking: what
+/// it still waits for is parked now, so an answer given a second later is not lost.
+pub fn recover_ended_turn(db: &Database, scope: &str) -> Result<()> {
+    db.with_conn(|c| settle_reserved(c, i64::MAX, Some(scope)))
+}
+
+/// A reservation outlives its wait only if the turn died inside it. When its card is still the
+/// owner's to answer, the call is parked like any other, so their yes resumes the job; with no card
+/// there is nothing to wait for. `scope` limits it to one chat.
+fn settle_reserved(c: &rusqlite::Connection, older_than: i64, scope: Option<&str>) -> Result<()> {
+    c.execute(
+        "UPDATE parked_calls SET status = 'parked',
+           item_id = (SELECT v.id FROM value_items v WHERE v.dedup_key = parked_calls.dedup_key
+                      ORDER BY v.created_at DESC, v.rowid DESC LIMIT 1)
+         WHERE status = 'reserved' AND created_at < ?1 AND (?2 IS NULL OR scope = ?2)
+           AND (SELECT v.state IN ('pending','routed','delivered')
+                       OR (v.state = 'engaged' AND v.engagement = 'approved')
+                FROM value_items v WHERE v.dedup_key = parked_calls.dedup_key
+                ORDER BY v.created_at DESC, v.rowid DESC LIMIT 1)",
+        params![older_than, scope],
+    )?;
+    c.execute(
+        "DELETE FROM parked_calls
+         WHERE status = 'reserved' AND created_at < ?1 AND (?2 IS NULL OR scope = ?2)",
+        params![older_than, scope],
+    )?;
+    Ok(())
 }
 
 /// Ends a call's parking with its outcome (`resumed`, `declined`, `expired`, `retired`, `spent`).
@@ -647,6 +659,18 @@ mod tests {
         assert!(get(&db, "k3").unwrap().is_some(), "just made");
         recover_stale(&db, now + 5).unwrap();
         assert!(get(&db, "k3").unwrap().is_none());
+    }
+
+    #[test]
+    fn a_reply_ended_while_asking_leaves_its_own_call_parked_and_no_other_chats() {
+        let db = db();
+        for (scope, key) in [("web:t1", "k1"), ("web:t2", "k2")] {
+            assert!(reserve(&db, scope, key, "bash", "{}", false, i64::MAX / 2).unwrap());
+            request(&db, key);
+        }
+        recover_ended_turn(&db, "web:t1").unwrap();
+        assert_eq!(get(&db, "k1").unwrap().unwrap().status, PARKED);
+        assert_eq!(get(&db, "k2").unwrap().unwrap().status, RESERVED);
     }
 
     #[test]
