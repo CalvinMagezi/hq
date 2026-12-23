@@ -76,7 +76,7 @@ object TopicPages {
  */
 @Composable
 fun TopicPageView(state: ChatUiState, page: TopicPage, actions: ChatActions, blocks: BlockActions, modifier: Modifier = Modifier) {
-    val coveredBySheet = state.pressed != null || state.used != null || state.addOpen || state.picker != null || state.page != null || state.note != null || state.topics.groupOpen != null || state.sessions.open || state.export != null
+    val coveredBySheet = state.pressed != null || state.used != null || state.addOpen || state.picker != null || state.page != null || state.note != null || state.topics.groupOpen != null || state.topics.all != null || state.sessions.open || state.export != null
     BackHandler(enabled = !coveredBySheet, onBack = actions.onCloseTopic)
     Column(modifier.fillMaxSize().background(Mts.Surface000)) {
         TopicHeader(page, actions.onCloseTopic) { actions.topicEdits.onOpenFix(page.topic) }
@@ -176,7 +176,8 @@ private fun TopicMessages(state: ChatUiState, page: TopicPage, actions: ChatActi
             // The top of the list: what the topic holds, where it stands, and why edit is off here.
             item(key = "head") { TopicTop(page) }
         }
-        if (state.running && state.live != null || state.offline) QueueNote(state)
+        // With topic chats a message from here does not wait for the chat underneath.
+        if (!state.topics.hasChats && state.running && state.live != null || state.offline) QueueNote(state)
     }
 }
 

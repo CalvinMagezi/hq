@@ -55,9 +55,20 @@ data class TopicsUi(
     val offerGone: Set<String> = emptySet(),
     /** An edit or a regenerate that would also remove messages kept in topics, waiting for the owner to say go ahead. */
     val drop: EditDrop? = null,
+    /** The open thread is this topic's own chat; null in the main chat and in any other. */
+    val chat: TopicRef? = null,
+    /** The topics that have a chat of their own, for the strip over the chat. */
+    val chats: List<Topic> = emptyList(),
+    /** The sheet listing every topic is open; null while it is shut, empty until HQ has answered. */
+    val all: TopicList? = null,
 ) {
     val on: Boolean get() = config?.enabled == true
+    /** This HQ gives each topic a chat of its own (contract 2). */
+    val hasChats: Boolean get() = on && (config?.contract ?: 0) >= 2
 }
+
+/** Every topic, as the sheet draws them. [topics] is null while it is being read; [failed] when HQ did not answer. */
+data class TopicList(val topics: List<Topic>? = null, val failed: Boolean = false)
 
 enum class PickMode { Fold, Move }
 
