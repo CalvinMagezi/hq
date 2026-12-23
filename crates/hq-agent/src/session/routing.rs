@@ -57,7 +57,6 @@ impl AgentSession {
     }
 
     async fn execute_tool_untimed(&self, tc: &ToolCall) -> Result<hq_core::types::ToolResult> {
-        let call_started = std::time::Instant::now();
         // Backstop, redundant by design: `ToolGuardian::build_registry` is the
         // authoritative gate and already excludes autonomy-restricted tools
         // from an unattended session's registry entirely, so this branch
@@ -108,6 +107,19 @@ impl AgentSession {
             return self.handle_tool_search(&tc.arguments).await;
         }
 
+        if tc.name == super::read_script::SCRIPT_TOOL {
+            return Ok(self.run_read_script(tc).await);
+        }
+
+        self.run_registered_tool(tc).await
+    }
+
+    /// Run a tool from the registry under this session's rules, and log the call.
+    pub(super) async fn run_registered_tool(
+        &self,
+        tc: &ToolCall,
+    ) -> Result<hq_core::types::ToolResult> {
+        let call_started = std::time::Instant::now();
         let tool = {
             // Take a cloneable execution handle, then drop the registry lock
             // *before* awaiting `execute`. Holding the global mutex across the

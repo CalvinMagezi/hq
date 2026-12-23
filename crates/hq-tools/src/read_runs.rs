@@ -73,12 +73,17 @@ const READ_TOOLS: &[&str] = &[
     "work_board",
 ];
 
+/// Whether `name` only searches, lists or reads.
+pub fn is_read_tool(name: &str) -> bool {
+    READ_TOOLS.binary_search(&name).is_ok()
+}
+
 /// The read runs of replies saved since `since` (Unix seconds).
 pub fn since(conn: &Connection, since: i64) -> Result<ReadRuns> {
     let since = DateTime::<Utc>::from_timestamp(since, 0)
         .unwrap_or_default()
         .to_rfc3339();
-    hq_db::read_runs::read_runs(conn, &since, |name| READ_TOOLS.binary_search(&name).is_ok())
+    hq_db::read_runs::read_runs(conn, &since, is_read_tool)
 }
 
 #[cfg(test)]

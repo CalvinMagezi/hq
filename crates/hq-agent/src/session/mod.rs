@@ -9,6 +9,7 @@ mod credits;
 mod drop_output;
 pub mod r#loop;
 mod meter;
+mod read_script;
 pub mod routing;
 mod skills;
 mod steered_reply;
@@ -283,6 +284,9 @@ pub struct AgentSession {
     /// Offer the model `drop_tool_output` (see `drop_output.rs`). Fixed for the session, since the
     /// tool's schema is part of the cached request prefix. Off unless the builder turns it on.
     pub(super) drop_tool_output: bool,
+    /// Offer the model `read_script` (see `read_script.rs`). Fixed for the session, like
+    /// `drop_tool_output`.
+    pub(super) read_script: bool,
     /// The taint its governed tools share, so the skill review knows whether the session read
     /// text an outsider could have written. `None` (a session not built by `SessionBuilder`)
     /// counts as tainted.
@@ -364,6 +368,7 @@ impl AgentSession {
             skills_in_play: std::collections::HashSet::new(),
             vault_path: None,
             drop_tool_output: false,
+            read_script: false,
             taint: None,
             egress_gate: None,
             start_time: Instant::now(),
