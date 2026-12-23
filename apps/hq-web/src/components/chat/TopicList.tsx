@@ -4,7 +4,7 @@ import { ArrowLeft, Loader2, X } from 'lucide-react'
 import { t, tn } from '~/strings'
 import { topicsApi, type Topic, type TopicRef } from '~/lib/topicsApi'
 import { topicNeedsOwner, topicRunning, topicSections } from '~/lib/topicStrip'
-import { shortDate } from '~/lib/topicWords'
+import { shortDay } from '~/lib/time'
 
 interface Props {
   chats: Topic[]
@@ -29,8 +29,8 @@ export function TopicList({ chats, onOpen, onClose }: Props) {
           <span>
             #{topic.tag} ·{' '}
             {topic.state === 'settled'
-              ? t('topic_search_settled', { date: shortDate(topic.settledAt ?? topic.lastActivityAt), messages })
-              : t('topic_search_active', { date: shortDate(topic.lastActivityAt), messages })}
+              ? t('topic_search_settled', { date: shortDay(topic.settledAt ?? topic.lastActivityAt), messages })
+              : t('topic_search_active', { date: shortDay(topic.lastActivityAt), messages })}
           </span>
         </span>
         {(needs || topicRunning(topic)) && (

@@ -1,5 +1,6 @@
 import { useEffect, useState, type RefObject } from 'react'
 import { t } from '~/strings'
+import { longDay } from '~/lib/time'
 
 const NEAR_END = 200
 const sameDay = (a: number, b: number) => new Date(a).toDateString() === new Date(b).toDateString()
@@ -38,7 +39,7 @@ export function ScrolledBack({ scrollRef, enabled }: { scrollRef: RefObject<HTML
     }
   }, [scrollRef, enabled])
   if (at === null) return null
-  const date = new Date(at).toLocaleDateString([], { day: 'numeric', month: 'long' })
+  const date = longDay(at)
   return (
     <span className="a-cap hq-scrolled" aria-hidden="true">
       {t('topic_scrolled_back', { date })}

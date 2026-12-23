@@ -15,18 +15,13 @@ import {
   type WhatsNewDoc,
   type WhatsNewRelease,
 } from '~/lib/whatsNew'
+import { calendarDay } from '~/lib/time'
 
 const AREA_WORDS: Record<WhatsNewArea, StringKey> = {
   phone: 'wn_group_phone',
   desktop: 'wn_group_desktop',
   engine: 'wn_group_engine',
   hq: 'wn_group_hq',
-}
-
-/** "9 Dec" from the file's `YYYY-MM-DD`; the file's own text when it is not a date. */
-function shortDate(day: string): string {
-  const d = new Date(`${day}T12:00:00`)
-  return Number.isNaN(d.getTime()) ? day : d.toLocaleDateString(undefined, { day: 'numeric', month: 'short' })
 }
 
 /** The list scrolls inside the sheet, so the button under it never leaves the screen. */
@@ -106,7 +101,7 @@ function AllReleases({ doc }: { doc: WhatsNewDoc }) {
     <div className={LIST}>
       {releases.map((r) => (
         <section key={r.build} className="flex flex-col gap-2">
-          <h3 className="a-h3">{t('wn_release_line', { build: r.build, date: shortDate(r.date) })}</h3>
+          <h3 className="a-h3">{t('wn_release_line', { build: r.build, date: calendarDay(r.date) })}</h3>
           <Lines releases={[r]} />
         </section>
       ))}
