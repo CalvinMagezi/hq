@@ -6652,12 +6652,13 @@
     <string name="term_ended_error">ended with an error</string>
     <string name="term_for_what">for %1$s</string>
     <string name="term_shift_empty">Nothing happened while you were away.</string>
+    <string name="term_shift_unread">This report comes from the HQ on this computer, and it could not be read just now.</string>
     <plurals name="term_shift_things">
         <item quantity="one">%1$s thing</item>
         <item quantity="other">%1$s things</item>
     </plurals>
     <string name="term_shift_finished">finished</string>
-    <string name="term_shift_range">While you were away · %1$s to %2$s</string>
+    <string name="term_shift_range">%1$s to %2$s</string>
     <string name="term_since">since %1$s</string>
     <string name="term_shift_spend">These helpers have spent $%1$s in all.</string>
     <string name="term_is_waiting">%1$s is waiting for you</string>

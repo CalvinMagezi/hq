@@ -44,6 +44,8 @@ export interface ShiftViewState {
   sinceMs: number
   nowMs: number
   loading?: boolean
+  /** HQ could not be read, so nothing is known: an empty report must not claim nothing happened. */
+  unread?: boolean
 }
 
 export interface ShiftHandlers {
@@ -164,7 +166,7 @@ export function headlineText(r: ShiftReport): string {
   return headlineParts(r).map((p) => p.text).join('')
 }
 
-/** `While you were away · 18:40 to 08:10`, in 24-hour local time. */
+/** `18:40 to 08:10`, in 24-hour local time. */
 export function formatShiftRange(sinceMs: number, nowMs: number): string {
   return t('term_shift_range', { from: clock(new Date(sinceMs)), to: clock(new Date(nowMs)) })
 }
@@ -224,6 +226,45 @@ export function writeTimestamp(storage: Pick<Storage, 'setItem'>, key: string, m
   }
 }
 
+/** Knows when the person was last at the window, and when coming back to it is worth a report. The whole window
+ * counts: an hour in Chat, which covers the terminals, is not an hour away. */
+export class AwayWatch {
+  private touched = 0
+  private since: number | undefined
+
+  constructor(private readonly storage: Pick<Storage, 'getItem' | 'setItem'>, now: number) {
+    // A fresh profile's first time away is measured from now.
+    if (readTimestamp(storage, LAST_SEEN_KEY) === null) this.leaving(now)
+  }
+
+  /** The person is here. Written at most once a minute. */
+  seen(now: number): void {
+    if (now - this.touched >= TOUCH_THROTTLE_MS) this.leaving(now)
+  }
+
+  /** The window lost the person, or may have: the time is kept to the second. */
+  leaving(now: number): void {
+    this.touched = now
+    writeTimestamp(this.storage, LAST_SEEN_KEY, now)
+  }
+
+  /** The window has the person back. */
+  back(now: number): void {
+    const last = readTimestamp(this.storage, LAST_SEEN_KEY)
+    this.leaving(now)
+    if (last === null || !shouldShowShift(last, now)) return
+    this.since = last
+    writeTimestamp(this.storage, AWAY_SINCE_KEY, last)
+  }
+
+  /** When the person left, once per absence, for a report not shown yet. */
+  take(): number | undefined {
+    const since = this.since
+    this.since = undefined
+    return since
+  }
+}
+
 /** Menu-less shortcut: Shift Cmd Y opens the Shift report. */
 export function isShiftKey(e: Pick<KeyboardEvent, 'metaKey' | 'shiftKey' | 'ctrlKey' | 'altKey' | 'code'>): boolean {
   return e.metaKey && e.shiftKey && !e.ctrlKey && !e.altKey && e.code === 'KeyY'
@@ -276,7 +317,9 @@ export function drawShift(doc: Document, root: HTMLElement, state: ShiftViewStat
     return
   }
 
-  if (isEmptyShift(state.report)) {
+  if (state.unread) {
+    body.append(el(doc, 'p', 'shift-empty', t('term_shift_unread')))
+  } else if (isEmptyShift(state.report)) {
     body.append(el(doc, 'p', 'shift-empty', EMPTY_SHIFT_TEXT))
   } else {
     const h1 = el(doc, 'p', 'shift-headline')
