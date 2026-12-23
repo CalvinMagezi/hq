@@ -968,6 +968,14 @@ impl ChatTurn {
                 record.is_dispatched(),
             )
         };
+        // How many replies run beside each other, for the morning brief's count.
+        let running = self.turns.read().await.len().max(1) as i64;
+        if let Err(e) = self
+            .db
+            .with_conn(|c| hq_db::turn_load::note(c, running, chrono::Utc::now().timestamp()))
+        {
+            tracing::warn!("could not count the replies running: {e:#}");
+        }
         // The topic card for the owner's own message (`topics.route: card`): a few lines the turn
         // note carries in place of the topic list, built on the device and bounded in time.
         let user_message_id = user_message.clone();

@@ -1,0 +1,1 @@
+**The morning brief counts parallel work.** When chats ran beside each other in the past day, one line says how many replies ran at once and how many model calls the busiest hour made. Battery is not counted yet.
