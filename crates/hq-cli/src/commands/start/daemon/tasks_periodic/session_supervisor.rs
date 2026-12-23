@@ -742,7 +742,7 @@ async fn deliver_messages(db: &Database, row: &registry::HarnessSessionRow, agen
 
 /// Keeps a session resumable into its own conversation: stores the id the
 /// agent's hooks reported and, when it is new, gives the host the matching
-/// restart command. Best effort; the next sweep tries again.
+/// restart command. The id is kept even when the host could not be told: HQ's own resume uses it.
 async fn keep_resume_current(
     db: &Database,
     row: &registry::HarnessSessionRow,
@@ -763,7 +763,7 @@ async fn keep_resume_current(
     };
     let (row_c, agent_c) = (row.clone(), agent.clone());
     let refreshed = tokio::task::spawn_blocking(move || {
-        hq_tools::harness_session::refresh_restart_command(&host, &row_c, &agent_c)
+        hq_tools::harness_session::refresh_restart_command(&db_arc, &host, &row_c, &agent_c)
     })
     .await;
     match refreshed {

@@ -1458,6 +1458,7 @@ pub fn record_agent_session_id(
 /// Once the agent has reported its conversation id, has the host restart it
 /// into exactly that conversation instead of the most recent one.
 pub fn refresh_restart_command(
+    db: &Arc<Database>,
     host: &Host,
     row: &HarnessSessionRow,
     agent: &AgentInfo,
@@ -1466,7 +1467,7 @@ pub fn refresh_restart_command(
         return Ok(());
     };
     let harness = resolve(&row.harness)?.with_model(row.model.as_deref())?;
-    let args = build_args(&harness, &row.id, Some(token), true);
+    let args = super::launch::restart_args_into(db, &harness, &row.id, token);
     host.update_resume(&row.agent_name, &agent.kind, args)?;
     Ok(())
 }

@@ -145,6 +145,17 @@ fn a_reported_conversation_id_becomes_the_hosts_restart_command() {
             meta: vec![],
         })
         .unwrap();
+    let saved_argv = || -> Vec<String> {
+        let saved = std::fs::read_to_string(dir.join("session.json")).unwrap();
+        let saved: serde_json::Value = serde_json::from_str(&saved).unwrap();
+        serde_json::from_value(saved["panes"][0]["resume_argv"].clone()).unwrap()
+    };
+    let first = saved_argv();
+    assert!(
+        first.iter().any(|a| a == "--settings"),
+        "a restart before the first report keeps the hooks too: {first:?}"
+    );
+
     let mut client = Client::connect(&dir).unwrap();
     client
         .call(
@@ -153,7 +164,7 @@ fn a_reported_conversation_id_becomes_the_hosts_restart_command() {
         )
         .unwrap();
 
-    let db = Database::open_memory().unwrap();
+    let db = Arc::new(Database::open_memory().unwrap());
     db.with_conn(|c| {
         registry::insert(
             c,
@@ -181,16 +192,10 @@ fn a_reported_conversation_id_becomes_the_hosts_restart_command() {
     let agent = backend.agent(SESSION).unwrap().unwrap();
     assert_eq!(agent.agent_session_id.as_deref(), Some("conv-x"));
 
-    refresh_restart_command(&backend, &row, &agent).unwrap();
+    refresh_restart_command(&db, &backend, &row, &agent).unwrap();
 
-    let saved: serde_json::Value =
-        serde_json::from_str(&std::fs::read_to_string(dir.join("session.json")).unwrap()).unwrap();
-    let argv: Vec<&str> = saved["panes"][0]["resume_argv"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .filter_map(|v| v.as_str())
-        .collect();
+    let argv = saved_argv();
+    let argv: Vec<&str> = argv.iter().map(String::as_str).collect();
     assert_eq!(argv[0], "claude");
     let at = argv
         .iter()
