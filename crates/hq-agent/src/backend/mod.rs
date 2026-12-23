@@ -383,6 +383,7 @@ impl BackendError {
             | LlmError::ServerError { .. }
             | LlmError::Network(_) => BackendError::Transient(err.to_string()),
             LlmError::Auth { .. } => BackendError::Auth(err.to_string()),
+            LlmError::Refused { .. } => BackendError::Unavailable(err.to_string()),
             LlmError::ContextOverflow { .. } => BackendError::ContextOverflow(err.to_string()),
             LlmError::Other(_) => BackendError::Other(err.to_string()),
         }
@@ -696,6 +697,10 @@ mod tests {
                 message: "big".into(),
             },
             LlmError::Network("reset".into()),
+            LlmError::Refused {
+                status: 400,
+                message: "bad field".into(),
+            },
             LlmError::Other(anyhow::anyhow!("odd")),
         ];
         for err in &errors {
