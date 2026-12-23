@@ -38,8 +38,8 @@ fn a_card_is_raised_once_a_day_and_is_a_normal_ask() {
     let db = Database::open_memory().unwrap();
     let spec = park_spec(3).unwrap();
     let k = key(PARK, "2026-12-17", &[]);
-    assert!(raise(&db, k.clone(), &spec, now()).unwrap());
-    assert!(!raise(&db, k.clone(), &spec, now()).unwrap());
+    assert!(raise(&db, k.clone(), &spec, now(), Duration::hours(LIFE_HOURS)).unwrap());
+    assert!(!raise(&db, k.clone(), &spec, now(), Duration::hours(LIFE_HOURS)).unwrap());
     let ask = owner_asks::get_by_key(&db, &k).unwrap().unwrap();
     assert_eq!(ask.scope, SCOPE);
     assert_eq!(ask.risk, "R0");
@@ -87,4 +87,20 @@ fn only_the_right_slot_and_enough_work_raise_a_card() {
             .unwrap()
             .is_some()
     );
+}
+
+#[test]
+fn the_night_question_is_gone_by_morning() {
+    let db = Database::open_memory().unwrap();
+    hq_db::owner_prefs::set(&db, hq_db::owner_prefs::OWNER_TIMEZONE, "Africa/Kampala").unwrap();
+    // 18:30 in Kampala: it stands until 05:00, when a start would be too late.
+    let evening = Utc.with_ymd_and_hms(2026, 12, 17, 15, 30, 0).unwrap();
+    let ids = vec!["INB-1".to_string()];
+    raise_for(&db, Slot::Evening, "d1", 0, &ids, evening);
+    let ask = owner_asks::get_by_key(&db, &key(NIGHT, "d1", &ids))
+        .unwrap()
+        .unwrap();
+    let five = Utc.with_ymd_and_hms(2026, 12, 18, 2, 0, 0).unwrap();
+    assert_eq!(ask.expires_at, five.timestamp());
+    assert_eq!(ask.title, "Start 1 task for tonight?");
 }

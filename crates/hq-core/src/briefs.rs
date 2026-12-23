@@ -223,7 +223,7 @@ pub struct Brief {
     pub suggestions: usize,
     /// Whether a notice may be raised for this brief (actionable, and under the day's notice cap).
     pub notice: bool,
-    /// The counts a notice says (`2 decisions, 1 failed overnight`): only numbers, never a task
+    /// The counts a notice says (`2 decisions, 1 helper failed`): only numbers, never a task
     /// title or a name. Set only on a morning brief that holds a decision or a failure.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub notice_line: Option<String>,
@@ -413,13 +413,16 @@ pub struct Signals {
     pub requests: usize,
     pub oldest_request_days: i64,
     pub waiting: Vec<TaskRef>,
-    pub in_review: i64,
+    /// Tasks in review besides the ones in `waiting`, so nothing is counted twice.
+    pub in_review: usize,
     pub due: Vec<DueRef>,
     /// Today's calendar events with a time, earliest first, for the morning brief.
     pub meetings: Vec<MeetingRef>,
     /// Tasks proposed from meeting notes that the owner has not kept or dropped.
     pub meeting_proposals: usize,
     pub helpers: HelperCounts,
+    /// `helpers` counts from the last brief shown today, not the past day.
+    pub helpers_since_brief: bool,
     pub running_helpers: usize,
     pub awaiting: Vec<HelperRef>,
     pub done: Vec<TaskRef>,
@@ -647,7 +650,6 @@ fn finish(
     let needs = needs_total(s);
     let actionable = needs > 0
         || !s.due.is_empty()
-        || !s.awaiting.is_empty()
         || suggestions > 0
         || groups
             .iter()
@@ -718,8 +720,10 @@ pub fn signature(keys: &BTreeSet<String>) -> String {
     hex::encode(&h.finalize()[..8])
 }
 
+/// What waits for the owner, one number for the headline, the last line and the notice: requests,
+/// tasks waiting or in review, and helpers that are ready to check.
 fn needs_total(s: &Signals) -> usize {
-    s.requests + s.waiting.len() + usize::try_from(s.in_review.max(0)).unwrap_or(0)
+    s.requests + s.waiting.len() + s.in_review + s.awaiting.len()
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -766,7 +770,7 @@ fn midday(s: &Signals, last: Option<&LastShown>, unopened: &BTreeSet<String>) ->
     let event = all.iter().any(|g| {
         g.rows
             .iter()
-            .any(|r| is_new(r) && is_event(g.section, &r.key))
+            .any(|r| is_new(r) && is_event(g.section, &r.key) && !only_fell(&r.key, last))
     });
     if !event {
         return Vec::new();
@@ -792,7 +796,7 @@ fn is_event(section: Section, key: &str) -> bool {
     match section {
         Section::NeedsYou => true,
         Section::Helpers => {
-            // `helpers:finished:ready:stopped:failed`
+            // `helpers:[since:]finished:ready:stopped:failed`
             key.starts_with("await:")
                 || key
                     .strip_prefix("helpers:")
@@ -804,6 +808,18 @@ fn is_event(section: Section, key: &str) -> bool {
         Section::Ci => key.ends_with(":failed") || key.ends_with(":timed out"),
         _ => false,
     }
+}
+
+/// Whether a counted row is new only because its number went down since `last`: three requests
+/// left of five is the owner's own work, not a reason to interrupt them.
+fn only_fell(key: &str, last: Option<&LastShown>) -> bool {
+    let counted = ["needs:requests:", "needs:review:", "stuck:paused:"];
+    let Some(kind) = counted.into_iter().find(|k| key.starts_with(k)) else {
+        return false;
+    };
+    let count = |k: &str| k.strip_prefix(kind).and_then(|n| n.parse::<usize>().ok());
+    let before = last.and_then(|l| l.keys.iter().find_map(|k| count(k)));
+    before.is_some_and(|before| count(key).is_some_and(|now| now < before))
 }
 
 /// Marks the facts that were on a brief nobody opened and are still true: "Still waiting: ...".
@@ -911,12 +927,12 @@ fn night_row(s: &Signals) -> Option<Row> {
     Some(row(n.key(), n.row_text(), None))
 }
 
-/// The morning's one line on how much HQ asked in the past day (`hq_core::approval_load`): asks per
-/// helper-hour and pings per away-hour, counts only. Like the allowance row it is never the reason
+/// The morning's one line on how much HQ asked in the past day (`hq_core::approval_load`): two
+/// counts; the rates are in `hq approvals census`. Like the allowance row it is never the reason
 /// a brief is made.
 fn load_row(s: &Signals) -> Option<Row> {
     let l = s.approval_load.as_ref()?;
-    Some(row(l.key(), l.line()?, None))
+    Some(row(l.key(), l.brief_line()?, None))
 }
 
 /// Said only when chats did run beside each other. Never the reason a brief is made.
@@ -948,9 +964,9 @@ fn stale_row(s: &Signals) -> Option<Row> {
     let mut r = row(
         format!("stale:{}:{}", w.count, w.oldest_days / 7),
         format!(
-            "{} sat in progress with nobody on them, the oldest {} days",
+            "{} sat in progress with nobody on them, the oldest {}",
             plural(w.count, "task", "tasks"),
-            w.oldest_days
+            days(w.oldest_days)
         ),
         Some("tasks"),
     );
@@ -966,12 +982,8 @@ fn room_row(s: &Signals) -> Option<Row> {
 
 /// The numbers a morning notice may say, limited to what the brief shows.
 fn notice_counts(s: &Signals) -> crate::brief_words::NoticeCounts {
-    let waiting = s.waiting.len();
-    let others = usize::try_from(s.in_review.max(0))
-        .unwrap_or(0)
-        .saturating_sub(waiting);
     crate::brief_words::NoticeCounts {
-        decisions: s.requests + waiting + others + s.awaiting.len(),
+        decisions: needs_total(s),
         failed: s.helpers.failed,
         silent_computers: s.silent_hosts.len(),
     }
@@ -1023,7 +1035,7 @@ fn needs_you(s: &Signals) -> Option<Group> {
     let mut rows = Vec::new();
     if s.requests > 0 {
         let oldest = if s.oldest_request_days >= 1 {
-            format!(", the oldest {} days", s.oldest_request_days)
+            format!(", the oldest {}", days(s.oldest_request_days))
         } else {
             String::new()
         };
@@ -1040,11 +1052,11 @@ fn needs_you(s: &Signals) -> Option<Group> {
             Some(&format!("task:{}", t.id)),
         ));
     }
-    let others = s.in_review - i64::try_from(s.waiting.len()).unwrap_or(0);
-    if others > 0 {
+    if s.in_review > 0 {
+        let more = if s.waiting.is_empty() { "" } else { "more " };
         rows.push(row(
-            format!("needs:review:{others}"),
-            format!("{others} more in review"),
+            format!("needs:review:{}", s.in_review),
+            format!("{} {more}in review", s.in_review),
             Some("tasks"),
         ));
     }
@@ -1059,10 +1071,7 @@ fn due(s: &Signals) -> Option<Group> {
             let when = match d.days {
                 0 => "Due today".to_string(),
                 1 => "Due tomorrow".to_string(),
-                n if n < 0 => format!(
-                    "Overdue {}",
-                    plural(n.unsigned_abs() as usize, "day", "days")
-                ),
+                n if n < 0 => format!("Overdue {}", days(-n)),
                 n => format!("Due in {n} days"),
             };
             row(
@@ -1095,8 +1104,12 @@ fn helpers(s: &Signals) -> Option<Group> {
         }
         rows.push(row(
             format!(
-                "helpers:{}:{}:{}:{}",
-                h.finished, h.ready_for_review, h.stopped, h.failed
+                "helpers:{}{}:{}:{}:{}",
+                if s.helpers_since_brief { "since:" } else { "" },
+                h.finished,
+                h.ready_for_review,
+                h.stopped,
+                h.failed
             ),
             said,
             Some("helpers"),
@@ -1197,7 +1210,7 @@ fn topic(s: &Signals) -> Option<Group> {
             format!("topic:{}", t.id),
             format!(
                 "Quiet for {}: {}",
-                plural(t.quiet_days.max(1) as usize, "day", "days"),
+                days(t.quiet_days.max(1)),
                 one_line(&t.name)
             ),
             Some(&format!("topic:{}", t.id)),
@@ -1291,7 +1304,10 @@ fn tonight(s: &Signals) -> Option<Group> {
 
 fn headline(slot: Slot, s: &Signals, suggestions: usize) -> String {
     let needs = needs_total(s);
-    let helpers_done = s.helpers.finished.max(s.helpers.stopped + s.helpers.failed);
+    let (helpers_done, how) = match s.helpers.finished {
+        0 => (s.helpers.stopped + s.helpers.failed, "stopped"),
+        n => (n, "finished"),
+    };
     let mut counts: Vec<(usize, String)> = Vec::new();
     if needs > 0 {
         counts.push((
@@ -1312,7 +1328,7 @@ fn headline(slot: Slot, s: &Signals, suggestions: usize) -> String {
     if helpers_done > 0 {
         counts.push((
             helpers_done,
-            format!("{} finished", plural(helpers_done, "helper", "helpers")),
+            format!("{} {how}", plural(helpers_done, "helper", "helpers")),
         ));
     }
     if !s.done.is_empty() && slot != Slot::Morning {
@@ -1340,6 +1356,10 @@ fn headline(slot: Slot, s: &Signals, suggestions: usize) -> String {
 
 fn plural(n: usize, one: &str, many: &str) -> String {
     format!("{n} {}", if n == 1 { one } else { many })
+}
+
+fn days(n: i64) -> String {
+    plural(usize::try_from(n).unwrap_or(0), "day", "days")
 }
 
 fn hours_or_minutes(minutes: i64) -> String {
@@ -1491,7 +1511,7 @@ mod tests {
             requests: 3,
             oldest_request_days: 2,
             waiting: vec![task("INB-4", "Reply to the supplier")],
-            in_review: 4,
+            in_review: 3,
             due: vec![DueRef {
                 task: task("INB-9", "Pay the invoice"),
                 days: 0,
@@ -1703,6 +1723,56 @@ mod tests {
     }
 
     #[test]
+    fn midday_stays_quiet_when_the_only_change_is_that_less_is_waiting() {
+        let mut base = busy();
+        base.done.clear();
+        base.paused_helpers = 2;
+        let morning_brief = built(plan(&ctx(Slot::Morning), &base));
+        let mut c = ctx(Slot::Midday);
+        c.last_shown = Some(LastShown {
+            signature: morning_brief.signature.clone(),
+            keys: morning_brief.keys(),
+            age_hours: 5,
+            same_day: true,
+            answered: true,
+        });
+        let mut s = base.clone();
+        s.requests = 2;
+        s.in_review = 1;
+        s.paused_helpers = 1;
+        s.helpers = HelperCounts {
+            finished: 4,
+            ..HelperCounts::default()
+        };
+        s.helpers_since_brief = true;
+        assert_eq!(plan(&c, &s), Plan::Hold(Rule::NothingNew));
+        s.requests = 10;
+        assert!(matches!(plan(&c, &s), Plan::Build(_)), "ten is more than 3");
+        s.requests = 2;
+        // The same numbers as the morning's, but these helpers failed since.
+        s.helpers = base.helpers;
+        assert!(matches!(plan(&c, &s), Plan::Build(_)));
+    }
+
+    #[test]
+    fn one_day_is_a_day_and_helpers_that_only_failed_did_not_finish() {
+        let s = Signals {
+            requests: 1,
+            oldest_request_days: 1,
+            in_review: 2,
+            helpers: HelperCounts {
+                failed: 2,
+                ..HelperCounts::default()
+            },
+            ..Signals::default()
+        };
+        let b = built(plan(&ctx(Slot::Morning), &s));
+        assert_eq!(b.headline, "3 need you, 2 helpers stopped");
+        let text: Vec<&str> = b.groups[0].rows.iter().map(|r| r.text.as_str()).collect();
+        assert_eq!(text, ["1 request, the oldest 1 day", "2 in review"]);
+    }
+
+    #[test]
     fn a_stuck_computer_or_a_failed_helper_is_a_midday_event_but_a_stale_row_is_not() {
         assert!(is_event(Section::Stuck, "stuck:host:Mac"));
         assert!(!is_event(Section::Stuck, "stale:9:3"));
@@ -1858,7 +1928,7 @@ mod tests {
         // 3 requests, the waiting task, 3 more in review and the helper to check; 1 failed; 1 computer.
         assert_eq!(
             b.notice_line.as_deref(),
-            Some("8 decisions, 1 failed overnight, 1 computer not answering")
+            Some("8 decisions, 1 helper failed, 1 computer not answering")
         );
         // Due today and an offer to start are cards, not notices.
         let due_only = Signals {
@@ -1891,7 +1961,7 @@ mod tests {
             ..Signals::default()
         };
         let b = built(plan(&ctx(Slot::Morning), &failed));
-        assert_eq!(b.notice_line.as_deref(), Some("2 failed overnight"));
+        assert_eq!(b.notice_line.as_deref(), Some("2 helpers failed"));
         let mut c = ctx(Slot::Morning);
         c.notices_today = MAX_NOTICES_PER_DAY;
         assert!(!built(plan(&c, &failed)).notice);
@@ -2357,9 +2427,10 @@ mod tests {
             .find(|g| g.section == Section::Allowance)
             .unwrap();
         assert!(
-            allowance.rows.iter().any(|r| r
-                .text
-                .starts_with("Past 24 h: 14 asks over 6.5 helper-hours")),
+            allowance
+                .rows
+                .iter()
+                .any(|r| r.text.starts_with("HQ asked you 14 things in the past day")),
             "{allowance:?}"
         );
         // Not in the midday or evening briefs.
