@@ -10,13 +10,11 @@
 //! A backup file is untrusted input when it is restored: entry names, types, sizes and counts are
 //! all checked, and files are written only inside a fresh private folder next to the target.
 
-use std::cell::Cell;
 use std::collections::BTreeMap;
 use std::ffi::OsStr;
 use std::fs::{self, File};
 use std::io::{self, BufReader, Read, Write};
 use std::path::{Component, Path, PathBuf};
-use std::rc::Rc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use flate2::Compression;
