@@ -50,6 +50,12 @@ enum class Counter(val key: String, val slots: Int = 1) {
 
     /** From the same tap until the speech model can show words, in the same four steps. */
     MicTapToReady("mic.tap_to_ready", 4),
+
+    /** Slot 0 the speech model was already in memory at the tap, slot 1 taps. */
+    SpeechReadyOnTap("speech.ready_on_tap", 2),
+
+    /** Times the model was let go because the phone was short of memory. */
+    SpeechLetGoLowMemory("speech.let_go_low_memory"),
 }
 
 /** Where a download's bytes are counted. */

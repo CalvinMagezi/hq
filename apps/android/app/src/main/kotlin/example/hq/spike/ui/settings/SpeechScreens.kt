@@ -1,13 +1,25 @@
 package example.hq.spike.ui.settings
 
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import example.hq.spike.R
 import example.hq.spike.download.DlState
@@ -21,7 +33,38 @@ import example.hq.spike.ui.download.DownloadRow
 import example.hq.spike.ui.shell.rememberWords
 import example.hq.spike.ui.theme.HqType
 import example.hq.spike.ui.theme.Mts
+import example.hq.spike.voice.VoiceEngines
 import example.hq.spike.voice.VoiceModels
+
+/** The switch for loading the model ahead of the tap. */
+@Composable
+private fun KeepReadyRow() {
+    val context = LocalContext.current
+    var on by remember { mutableStateOf(VoiceEngines.keepReady(context)) }
+    val toggle: (Boolean) -> Unit = { now -> on = now; VoiceEngines.setKeepReady(context, now) }
+    Row(
+        Modifier.fillMaxWidth().heightIn(min = 64.dp).toggleable(value = on, role = Role.Switch, onValueChange = toggle).padding(horizontal = 20.dp, vertical = 8.dp),
+        horizontalArrangement = Arrangement.spacedBy(16.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(Modifier.weight(1f)) {
+            Text(stringResource(R.string.speech_keep_ready), style = HqType.BodyBold, color = Mts.Ink)
+            Text(stringResource(R.string.speech_keep_ready_detail), style = HqType.BodySm, color = Mts.InkMuted)
+        }
+        Switch(
+            checked = on,
+            onCheckedChange = null,
+            colors = SwitchDefaults.colors(
+                checkedTrackColor = Mts.BrandGreen,
+                checkedThumbColor = Mts.OnGreen,
+                checkedBorderColor = Mts.BrandGreen,
+                uncheckedTrackColor = Mts.Surface200,
+                uncheckedThumbColor = Mts.Line,
+                uncheckedBorderColor = Mts.Line,
+            ),
+        )
+    }
+}
 
 /** The "Speech model" section of Phone assistant: what it is, where it came from, what it cost in mobile data, and Delete. Before the download it offers it. */
 @Composable
@@ -38,6 +81,7 @@ internal fun SpeechSection(ui: SettingsUi, actions: SettingsActions) {
                 if (paid > 0) add(FactRow(stringResource(R.string.speech_data), w.s(R.string.speech_data_value, DownloadRules.usedMb(paid))))
             }
             Facts(rows)
+            KeepReadyRow()
             Text(stringResource(R.string.speech_note), style = HqType.BodySm, color = Mts.InkMuted, modifier = Modifier.padding(start = 20.dp, top = 12.dp, end = 20.dp))
             Column(Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
                 CardButton(stringResource(R.string.speech_delete_act), false) { actions.onAskDeleteSpeech(true) }

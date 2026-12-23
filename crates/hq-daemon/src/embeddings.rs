@@ -14,7 +14,7 @@ use std::pin::Pin;
 use std::sync::Arc;
 
 use anyhow::Result;
-use hq_core::config::EmbeddingProvider;
+use hq_core::config::{Audience, EgressConfig, EmbeddingProvider, Recipient};
 use hq_db::Database;
 use hq_db::search::{
     NOTEBOOKS_DIR, PathOutcome, content_hash, pending_embeddings, reconcile_path,
@@ -27,6 +27,18 @@ use tracing::{debug, info, warn};
 /// Stop a batch after this many failures in a row. A provider that is down or not configured
 /// fails every note, and there is no point asking it twenty times.
 const MAX_CONSECUTIVE_FAILURES: usize = 3;
+
+/// More notes than a vault holds: "every note that waits".
+const ALL_PENDING: usize = 1_000_000;
+
+/// Whether the folder rules (`egress.rules`) keep this note from the remote embedder. Vectors made
+/// on this machine are not sent anywhere. A held note is still found by its words.
+fn held_from_provider(rules: &EgressConfig, model: &str, path: &str) -> bool {
+    model == hq_memory::openrouter_embedding_model()
+        && rules
+            .refusal(path, &Audience::one(Recipient::new("openrouter")))
+            .is_some()
+}
 
 /// Runs of the embedder are serialized, so the scheduled task and the background worker never
 /// embed the same note twice at once.
@@ -102,12 +114,21 @@ pub async fn embed_pending(
     let _running = RUN_LOCK.lock().await;
     let mut report = EmbedReport::default();
 
-    let wanted = batch_size + skip.len();
+    // Notes a folder rule keeps from the provider are passed over, so ask for all that wait when
+    // there are rules: a queue full of held notes must not starve the rest.
+    let rules = hq_core::config::HqConfig::load_cached()
+        .map(|c| c.egress)
+        .unwrap_or_default();
+    let wanted = if rules.is_empty() {
+        batch_size + skip.len()
+    } else {
+        ALL_PENDING
+    };
     let model_owned = model.to_string();
     let pending = db.with_conn(move |conn| pending_embeddings(conn, &model_owned, wanted))?;
     let pending: Vec<_> = pending
         .into_iter()
-        .filter(|p| !skip.contains(&p.path))
+        .filter(|p| !skip.contains(&p.path) && !held_from_provider(&rules, model, &p.path))
         .take(batch_size)
         .collect();
     if pending.is_empty() {
@@ -250,6 +271,29 @@ mod tests {
     use hq_db::search::EmbedReason;
 
     use super::*;
+
+    #[test]
+    fn a_ruled_note_is_not_sent_to_a_remote_embedder() {
+        let rules = EgressConfig {
+            rules: vec!["Finances = local".into()],
+        };
+        let remote = hq_memory::openrouter_embedding_model();
+        assert!(held_from_provider(
+            &rules,
+            &remote,
+            "Notebooks/Finances/a.md"
+        ));
+        assert!(!held_from_provider(
+            &rules,
+            &remote,
+            "Notebooks/Projects/a.md"
+        ));
+        assert!(!held_from_provider(
+            &rules,
+            hq_memory::LOCAL_EMBEDDING_MODEL,
+            "Notebooks/Finances/a.md"
+        ));
+    }
 
     /// A stand-in embedder that counts its calls, can fail on demand, and returns a vector that
     /// depends on the text so a replaced embedding is visible.

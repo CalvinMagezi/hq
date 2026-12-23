@@ -10,6 +10,7 @@ internal object Tokens {
     val Ink = Color(0xFFFFFFFF)
     val Muted = Color(0xFFD0D2D3)
     val BrandBlue = Color(0xFF00ADEE)
+    val BrandGreen = Color(0xFF22FF37)
 
     val SmallRadius = 12.dp
     val TouchTarget = 48.dp

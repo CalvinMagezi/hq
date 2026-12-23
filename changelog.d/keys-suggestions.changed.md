@@ -1,0 +1,1 @@
+**HQ Keys guesses better.** It puts the apostrophe back in words like "don't", knows which letters sit beside each other, completes a word you are still typing, offers "thank you" when the space was missed, and writes a lone "i" as "I".

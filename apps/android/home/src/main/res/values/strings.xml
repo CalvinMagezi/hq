@@ -8,6 +8,10 @@
   <string name="open_all_apps">Open all apps</string>
   <string name="close_all_apps">Close</string>
   <string name="home_search">Search</string>
+  <string name="home_ask_or_search">Ask HQ or search the phone</string>
+  <string name="ask_hq">Ask HQ</string>
+  <string name="acting_stop_failed">Couldn\'t stop HQ. Use the Stop on its notification.</string>
+  <string name="app_has_notifications">Has notifications</string>
   <string name="search_apps">Apps</string>
   <string name="search_hq">HQ</string>
   <string name="search_ask_hq">Ask HQ: %1$s</string>
@@ -98,6 +102,7 @@
   <string name="widget_running_helpers">Running helpers</string>
   <string name="widget_recent_vault">Recent vault</string>
   <string name="widget_calendar">Calendar</string>
+  <string name="widget_suggested">Suggested apps</string>
   <string name="widget_asks">Questions from HQ</string>
   <string name="widget_ask_open">Open HQ</string>
   <string name="widget_approve">Approve</string>

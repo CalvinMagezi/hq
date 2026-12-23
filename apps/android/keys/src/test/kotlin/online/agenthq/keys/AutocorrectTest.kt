@@ -1,5 +1,6 @@
 package online.agenthq.keys
 
+import online.agenthq.lexicon.WordIndex
 import android.text.InputType
 import java.io.File
 import org.junit.Assert.assertEquals
@@ -126,7 +127,7 @@ class AutocorrectTest {
     private companion object {
         // The shipped word list, read from the module so the test runs against the real data.
         val realIndex: WordIndex by lazy {
-            val file = listOf("src/main/res/raw/words_en.txt", "keys/src/main/res/raw/words_en.txt").map(::File).first { it.exists() }
+            val file = listOf("../lexicon/src/main/res/raw/words_en.txt", "lexicon/src/main/res/raw/words_en.txt").map(::File).first { it.exists() }
             WordIndex(file.readLines().filter { it.isNotEmpty() })
         }
     }

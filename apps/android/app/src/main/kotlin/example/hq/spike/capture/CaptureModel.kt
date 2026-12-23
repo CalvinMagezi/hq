@@ -1,6 +1,7 @@
 package example.hq.spike.capture
 
 import android.content.Context
+import example.hq.spike.finance.MoneyMessageRules
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -91,4 +92,11 @@ object CaptureWords {
 
     fun noteBody(folder: String, title: String, body: String, enrichUrl: String? = null): JSONObject =
         JSONObject().put("folder", folder).put("title", noteTitle(title, body)).put("content", body).apply { enrichUrl?.let { put("enrich_url", it) } }
+
+    /** True when the final title or body of this save looks like a mobile-money transaction message. */
+    fun moneyMessage(mode: CaptureMode, title: String, body: String): Boolean {
+        val finalTitle = if (mode == CaptureMode.Note) noteTitle(title, body) else title.trim()
+        val finalBody = if (mode == CaptureMode.Chat) chatDraft(title, body) else body
+        return MoneyMessageRules.looksLikeMoneyMessage(finalTitle) || MoneyMessageRules.looksLikeMoneyMessage(finalBody)
+    }
 }

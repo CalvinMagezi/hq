@@ -84,19 +84,25 @@ impl ServerHandler for HqMcpServer {
     async fn call_tool(
         &self,
         request: CallToolRequestParams,
-        _context: RequestContext<RoleServer>,
+        context: RequestContext<RoleServer>,
     ) -> Result<CallToolResponse, ErrorData> {
         // A pane HQ launched carries its session id, so what it calls is marked as spawned.
         let marked = std::env::var(hq_tools::harness_session::SESSION_ENV)
             .ok()
             .filter(|id| !id.trim().is_empty())
             .and_then(|id| gateway::mark_spawned_session(request.arguments.as_ref(), &id));
-        gateway::dispatch(
+        // The client's own name, which the folder rules (`egress.rules`) match on.
+        let client = context.peer.peer_info().map(|i| i.client_info.name.clone());
+        gateway::dispatch_for(
             &self.registry,
             request.name.as_ref(),
             marked.as_ref().or(request.arguments.as_ref()),
             &self.db,
             self.allowed,
+            gateway::Caller {
+                client_name: client.as_deref(),
+                ..Default::default()
+            },
         )
         .await
         .map(CallToolResponse::from)

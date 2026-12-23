@@ -50,6 +50,7 @@ jobs:
       site: ${{ steps.areas.outputs.site }}
       installer: ${{ steps.areas.outputs.installer }}
       workflows: ${{ steps.areas.outputs.workflows }}
+      macos: ${{ steps.areas.outputs.macos }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -196,10 +197,42 @@ jobs:
             case "$r" in success | skipped) ;; *) exit 1 ;; esac
           done
 
-  rust-macos:
-    name: Rust (macOS build)
+  # GitHub often has no Mac runner to give, so the macOS build is split. Every Rust change is
+  # compile-checked for both Mac targets on Linux, which catches Linux-only calls and broken Mac-only
+  # code. A real Mac, to link and run the binary, is waited for only when the change can affect that
+  # (`macos` in scripts/ci/changed-areas.sh) and on every push to main.
+  rust-macos-cross:
+    name: Rust (macOS check on Linux)
     needs: changes
     if: needs.changes.outputs.rust == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install Rust toolchain
+        run: |
+          bash scripts/ci/install-rust.sh "$RUST_TOOLCHAIN" --target aarch64-apple-darwin --target x86_64-apple-darwin
+
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          prefix-key: ci-rust-macos-cross
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+
+      - name: Install zig, the C compiler for the Mac targets (pinned, hash verified)
+        run: |
+          python3 -m venv "$RUNNER_TEMP/zig-venv"
+          "$RUNNER_TEMP/zig-venv/bin/pip" install --quiet --require-hashes -r scripts/ci/ziglang-requirements.txt
+
+      - name: Compile-check the CLI for Apple Silicon and Intel Macs
+        run: ZIG_PYTHON="$RUNNER_TEMP/zig-venv/bin/python" bash scripts/ci/macos-cross-check.sh
+
+  rust-macos-native:
+    name: Rust (macOS runner build)
+    needs: changes
+    if: needs.changes.outputs.macos == 'true'
     runs-on: macos-15
     timeout-minutes: 45
     steps:
@@ -230,6 +263,28 @@ jobs:
           rustup target add x86_64-apple-darwin
           cargo build -p hq-cli --locked --target x86_64-apple-darwin
           arch -x86_64 target/x86_64-apple-darwin/debug/hq --version
+
+  # The required check, under its old name. It asks for `success` from each half that had to run: a
+  # job no runner ever picked up does not always report `failure` or `cancelled` to the jobs after it.
+  rust-macos:
+    name: Rust (macOS build)
+    if: always()
+    needs: [changes, rust-macos-cross, rust-macos-native]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Every half of the macOS build that had to run passed
+        env:
+          CHANGES: ${{ needs.changes.result }}
+          RUST: ${{ needs.changes.outputs.rust }}
+          MACOS: ${{ needs.changes.outputs.macos }}
+          CROSS: ${{ needs.rust-macos-cross.result }}
+          NATIVE: ${{ needs.rust-macos-native.result }}
+        run: |
+          echo "changes=$CHANGES rust=$RUST macos=$MACOS cross=$CROSS native=$NATIVE"
+          [ "$CHANGES" = success ] || exit 1
+          if [ "$RUST" = true ] && [ "$CROSS" != success ]; then exit 1; fi
+          if [ "$MACOS" = true ] && [ "$NATIVE" != success ]; then exit 1; fi
 
   rust-windows:
     name: Rust (Windows build, smoke)
@@ -654,7 +709,8 @@ jobs:
       - migrations
       - rust-lint
       - rust-test
-      - rust-macos
+      - rust-macos-cross
+      - rust-macos-native
       - rust-windows
       - web
       - npm-installer

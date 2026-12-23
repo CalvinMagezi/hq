@@ -6,6 +6,7 @@
 //! become a note or a task the owner has not yet accepted, never an action.
 
 pub mod finance;
+pub mod notes;
 
 use chrono::NaiveDate;
 use sha2::{Digest, Sha256};
@@ -90,6 +91,9 @@ pub fn normalise_title(title: &str) -> String {
         .collect::<Vec<_>>()
         .join(" ")
 }
+
+/// Where meeting notes live, one file per meeting: `YYYY-MM-DD - <title>.md`.
+pub const MEETINGS_FOLDER: &str = "Notebooks/Meetings";
 
 /// The same meeting seen in two places has the same fingerprint. Participants are left out
 /// because a notification mail does not list them.
