@@ -2,7 +2,7 @@
 audience: owner
 order: 25
 summary: "How to run a Release by hand, what to check when a merge to main builds nothing, and which changes wait for the owner to install them."
-updated: 2026-12-03
+updated: 2026-12-23
 ---
 
 # Running and unsticking a Release
@@ -43,21 +43,30 @@ main's head and, if it has no Release run after 15 minutes, starts one. It never
 for a commit that already has one, so a red Release is not retried in a loop. It cannot help if
 Actions itself is down.
 
-**One retry for a missing Mac runner.** GitHub sometimes cannot give the macOS arm64 build leg a runner
-("The job was not acquired by Runner of type hosted even after multiple attempts"; a capacity notice
-sits next to it). That skips Package and Sign, so nothing is published. On 2026-12-02 two runs in a
-row failed this way. The watchdog re-runs the failed jobs of the newest Release once, first attempt
-only, and only when a failed or cancelled job carries that message, or its log shows a package download
-refused with 429 or a 5xx (Maven Central did that to the Android APK build). Every other red run waits
-for a person.
+**One retry for a missing Mac runner.** GitHub sometimes cannot give a build leg a runner ("The job
+was not acquired by Runner of type hosted even after multiple attempts"; a capacity notice sits next
+to it). The watchdog re-runs the failed jobs of the newest Release once, first attempt only, when
+that run published nothing and a failed or cancelled job carries that message, or its log shows a
+package download refused with 429 or a 5xx (Maven Central did that to the Android APK build). Every
+other red run waits for a person.
 
 **Mac builds that never start do not hold a release back.** The Package job looks at why a build leg
 is not green. A Mac leg that GitHub never gave a runner (the same "not acquired by Runner" message)
 is left out: the release carries the other platforms and the manifest lists only what is in it, so
 the phone and servers still get their build. Macs on the main channel simply have nothing new from
-that release (the updater says the platform is not published, and does not treat it as an error), and
-the next release carries the Mac builds again. Both Linux builds are always required. A Mac build
-that ran and failed, or any other red job, still stops the release.
+that release (the updater says the platform is not published, and does not treat it as an error).
+Both Linux builds are always required. A Mac build that ran and failed, or any other red job, still
+stops the release.
+
+**An incomplete release says so and is built again.** The last job, "Say what the release lacks",
+compares the release's files with `scripts/release/completeness.sh`: the Mac app and `hq` for both
+Mac processors, and the Android apps. Anything missing is listed in the release notes, and if the
+commit is still main's head and no other Release run is waiting, the job starts one. A commit gets
+at most three runs. A published release is never edited apart from its notes, so the pieces arrive
+in the newer release. To check the newest build, read its notes.
+
+The Intel Mac jobs run on `macos-15-intel` runners and the Apple Silicon ones on `macos-15`, so a
+shortage of one kind does not stop both.
 
 ## A Release went red
 
