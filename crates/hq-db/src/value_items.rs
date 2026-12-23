@@ -283,20 +283,10 @@ pub fn set_all_pending_delivered(db: &Database) -> Result<usize> {
     })
 }
 
-/// Runs `f` as one unit with the state change it follows: an error undoes everything since the
-/// savepoint, so a decline never stands while a rule it should have removed survives.
+/// Runs `f` as one unit with the state change it follows: an error undoes all of it, so a decline
+/// never stands while a rule it should have removed survives.
 fn atomically<T>(c: &rusqlite::Connection, f: impl FnOnce() -> Result<T>) -> Result<T> {
-    c.execute_batch("SAVEPOINT decline_unit")?;
-    match f() {
-        Ok(v) => {
-            c.execute_batch("RELEASE decline_unit")?;
-            Ok(v)
-        }
-        Err(e) => {
-            let _ = c.execute_batch("ROLLBACK TO decline_unit; RELEASE decline_unit");
-            Err(e)
-        }
-    }
+    crate::write_tx::atomically(c, "decline_unit", f)
 }
 
 /// A decline of `id` on any channel: the rule its card was about goes (`approval_rules::on_decline`)
@@ -1045,14 +1035,14 @@ pub fn dismiss_by_id(db: &Database, id_or_token: &str) -> Result<bool> {
     db.with_conn(|c| {
         let now = Utc::now();
         let pattern = format!("{}%", escape_like(id_or_token));
-        let ids = matching_ids(c, &pattern, "pending','routed','delivered")?;
-        if ids.len() > 1 {
-            anyhow::bail!(
-                "'{id_or_token}' matches {} items; give more of the id",
-                ids.len()
-            );
-        }
         atomically(c, || {
+            let ids = matching_ids(c, &pattern, "pending','routed','delivered")?;
+            if ids.len() > 1 {
+                anyhow::bail!(
+                    "'{id_or_token}' matches {} items; give more of the id",
+                    ids.len()
+                );
+            }
             let n = c.execute(
                 "UPDATE value_items SET state='dismissed', engaged_at=?2 \
                  WHERE id LIKE ?1 ESCAPE '\\' AND state IN ('pending','routed','delivered')",

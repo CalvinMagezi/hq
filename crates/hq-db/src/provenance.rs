@@ -212,50 +212,42 @@ pub fn record(
     let kind = who.source_kind.unwrap_or(SourceKind::Unknown);
     let (session, task) = (clean(who.session_id), clean(who.task_id));
 
-    conn.execute_batch("SAVEPOINT note_provenance_record")?;
-    let result = (|| -> Result<Provenance> {
-        conn.execute(
-            "INSERT OR IGNORE INTO note_provenance
+    let row = crate::write_tx::atomically(
+        conn,
+        "note_provenance_record",
+        || -> Result<Provenance> {
+            conn.execute(
+                "INSERT OR IGNORE INTO note_provenance
                (path, content_hash, actor_id, source_kind, session_id, task_id, written_at)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
-            params![
-                path,
-                content_hash,
-                actor,
-                kind.as_str(),
-                session,
-                task,
-                now()
-            ],
-        )?;
-        let stored = by_version(conn, path, content_hash)?
-            .ok_or_else(|| anyhow::anyhow!("provenance row vanished after insert"))?;
-        if stored.is_unattributed() && who.is_known() {
-            conn.execute(
+                params![
+                    path,
+                    content_hash,
+                    actor,
+                    kind.as_str(),
+                    session,
+                    task,
+                    now()
+                ],
+            )?;
+            let stored = by_version(conn, path, content_hash)?
+                .ok_or_else(|| anyhow::anyhow!("provenance row vanished after insert"))?;
+            if stored.is_unattributed() && who.is_known() {
+                conn.execute(
                 "UPDATE note_provenance
                     SET actor_id = ?2, source_kind = ?3, session_id = ?4, task_id = ?5, recorded_late = 1
                   WHERE id = ?1",
                 params![stored.id, actor, kind.as_str(), session, task],
             )?;
-            return by_version(conn, path, content_hash)?
-                .ok_or_else(|| anyhow::anyhow!("provenance row vanished after update"));
-        }
-        Ok(stored)
-    })();
-    match result {
-        Ok(row) => {
-            conn.execute_batch("RELEASE note_provenance_record")?;
-            // A task's activity view lists these, so whoever watches tasks hears of it.
-            crate::tasks::changed_outside_tx(conn);
-            Ok(row)
-        }
-        Err(e) => {
-            let _ = conn.execute_batch(
-                "ROLLBACK TO note_provenance_record; RELEASE note_provenance_record",
-            );
-            Err(e)
-        }
-    }
+                return by_version(conn, path, content_hash)?
+                    .ok_or_else(|| anyhow::anyhow!("provenance row vanished after update"));
+            }
+            Ok(stored)
+        },
+    )?;
+    // A task's activity view lists these, so whoever watches tasks hears of it.
+    crate::tasks::changed_outside_tx(conn);
+    Ok(row)
 }
 
 /// The record for exactly this version of the note, if one exists. `None` means nobody recorded

@@ -182,8 +182,7 @@ pub fn store_or_reinforce(
 ) -> Result<Stored> {
     let hash = crate::hash::content_hash(params.summary);
     db.with_conn(|conn| {
-        conn.execute_batch("BEGIN IMMEDIATE")?;
-        let result = (|| -> Result<Stored> {
+        hq_db::write_tx::atomically(conn, "store_memory", || -> Result<Stored> {
             let existing: Option<i64> = conn
                 .query_row(
                     "SELECT id FROM memories
@@ -219,17 +218,7 @@ pub fn store_or_reinforce(
                 id: insert_memory(conn, params, trace, extras)?,
                 reinforced: false,
             })
-        })();
-        match result {
-            Ok(stored) => {
-                conn.execute_batch("COMMIT")?;
-                Ok(stored)
-            }
-            Err(e) => {
-                let _ = conn.execute_batch("ROLLBACK");
-                Err(e)
-            }
-        }
+        })
     })
 }
 

@@ -294,8 +294,7 @@ pub fn seen(conn: &Connection) -> Result<Vec<(String, String)>> {
 
 /// Replace what the scan saw with `now`.
 pub fn replace_seen(conn: &Connection, now: &[(String, String)]) -> Result<()> {
-    conn.execute_batch("SAVEPOINT replace_seen")?;
-    let result = (|| -> Result<()> {
+    crate::write_tx::atomically(conn, "replace_seen", || {
         conn.execute("DELETE FROM vault_health_seen", [])?;
         let mut stmt =
             conn.prepare("INSERT OR REPLACE INTO vault_health_seen (path, hash) VALUES (?1, ?2)")?;
@@ -303,30 +302,22 @@ pub fn replace_seen(conn: &Connection, now: &[(String, String)]) -> Result<()> {
             stmt.execute(params![path, hash])?;
         }
         Ok(())
-    })();
-    match result {
-        Ok(()) => {
-            conn.execute_batch("RELEASE replace_seen")?;
-            Ok(())
-        }
-        Err(e) => {
-            let _ = conn.execute_batch("ROLLBACK TO replace_seen; RELEASE replace_seen");
-            Err(e)
-        }
-    }
+    })
 }
 
 /// How long a rename is remembered.
 pub const RENAME_DAYS: i64 = 30;
 
 pub fn add_renames(conn: &Connection, renames: &[(String, String)], at: &str) -> Result<()> {
-    for (old, new) in renames {
-        conn.execute(
-            "INSERT OR REPLACE INTO vault_health_renames (old_path, new_path, seen_at) VALUES (?1, ?2, ?3)",
-            params![old, new, at],
-        )?;
-    }
-    Ok(())
+    crate::write_tx::atomically(conn, "add_renames", || {
+        for (old, new) in renames {
+            conn.execute(
+                "INSERT OR REPLACE INTO vault_health_renames (old_path, new_path, seen_at) VALUES (?1, ?2, ?3)",
+                params![old, new, at],
+            )?;
+        }
+        Ok(())
+    })
 }
 
 /// Renames seen in the last [`RENAME_DAYS`] days, as `(old, new)`. Older ones are dropped.
@@ -389,7 +380,7 @@ pub fn remove_ignore(conn: &Connection, kind: &str, key: &str) -> Result<bool> {
 
 /// Leave many items out of the counts at once, in one transaction. Returns how many were new.
 pub fn add_ignores(conn: &Connection, items: &[(String, String)], at: &str) -> Result<usize> {
-    let tx = conn.unchecked_transaction()?;
+    let tx = crate::write_tx::immediate(conn)?;
     let mut added = 0;
     {
         let mut stmt = tx.prepare(
