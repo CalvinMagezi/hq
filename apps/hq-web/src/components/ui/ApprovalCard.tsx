@@ -2,11 +2,11 @@ import { useState, type KeyboardEvent, type ReactNode } from 'react'
 import { t } from '~/strings'
 import type { WaitingQuote } from '~/lib/waiting'
 import type { ApprovalSummaryRow } from '~/lib/notificationsApi'
+import { isMacPlatform } from '~/lib/keyWords'
 
 const QUOTE_LIMIT = 600
 /** Facts shown on a closed card; the rest wait behind Details. */
 export const COLLAPSED_ROWS = 3
-const MAC_PLATFORM = /mac|iphone|ipad|ipod/i
 const FORM_TAGS = new Set(['INPUT', 'TEXTAREA', 'SELECT'])
 
 export interface ApprovalKeyInput {
@@ -22,12 +22,6 @@ export interface ApprovalKeyInput {
 }
 
 export type ApprovalKeyOutcome = 'decline' | 'allow' | 'ignore'
-
-/** True on Apple platforms, where Cmd is the primary modifier key. */
-export function isMacPlatform(platform?: string): boolean {
-  const p = platform ?? (typeof navigator !== 'undefined' ? navigator.platform : '')
-  return MAC_PLATFORM.test(p)
-}
 
 /** Small key label shown on risky allow buttons. */
 export function allowKeyHint(mac: boolean = isMacPlatform()): string {

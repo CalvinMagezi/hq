@@ -4,6 +4,7 @@ import { readEnterSends, writeEnterSends } from '~/lib/enterRule'
 import { PANE_MODES, readPaneMode, writePaneMode, type PaneMode } from '~/lib/paneMode'
 import { usePrefs } from '~/lib/prefsApi'
 import { TopicsSettings } from './TopicsSettings'
+import { useKeyWords } from '~/lib/keyWords'
 
 const PANE_TEXT: Record<PaneMode, { title: StringKey; line: StringKey }> = {
   auto: { title: 'chat_set_pane_auto_title', line: 'chat_set_pane_auto_line' },
@@ -57,6 +58,7 @@ const KEYS: { place: StringKey; rows: { what: StringKey; keys: string }[] }[] = 
 
 /** How Chat behaves in this browser: whether Enter sends, what the work pane does, and the keys. */
 export function ChatSettings() {
+  const keys = useKeyWords()
   const [enter, setEnter] = useState<boolean>(() => readEnterSends() ?? !window.matchMedia(COARSE).matches)
   const [pane, setPane] = useState<PaneMode>(() => readPaneMode())
   const { prefs, failed, set } = usePrefs()
@@ -138,7 +140,7 @@ export function ChatSettings() {
       <TopicsSettings />
 
       <h3 className="a-grp">{t('chat_set_keys_title')}</h3>
-      <p className="a-muted a-body-sm">{t('chat_set_keys_line')}</p>
+      <p className="a-muted a-body-sm">{keys(t('chat_set_keys_line'))}</p>
       {KEYS.map((group) => (
         <section key={group.place} aria-label={t(group.place)}>
           <p className="a-cap a-muted st-keys-place">{t(group.place)}</p>
@@ -146,7 +148,7 @@ export function ChatSettings() {
             {group.rows.map((row) => (
               <div key={row.what} className="a-drow">
                 <span>{t(row.what)}</span>
-                <span className="st-keys">{row.keys}</span>
+                <span className="st-keys">{keys(row.keys)}</span>
               </div>
             ))}
           </div>

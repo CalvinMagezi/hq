@@ -71,6 +71,7 @@ import { EARLY_HELLO_SCRIPT } from '~/lib/earlyHello'
 import { TopBarSlotContext } from '~/lib/topBarSlot'
 import { useHydrated } from '~/lib/useHydrated'
 import { useQueryClient } from '@tanstack/react-query'
+import { useKeyWords } from '~/lib/keyWords'
 
 
 export function NotFoundPage() {
@@ -263,12 +264,13 @@ function MoreMenu({ state, chip, lite }: { state: ConnectionState; chip: ReturnT
 
 /** The search field from 1024 px, the search icon below it (the design's `.a-find`). */
 function FindButton({ lite }: { lite: boolean }) {
+  const keys = useKeyWords()
   const words = lite ? t('search_field_lite') : t('search_field_all')
   return (
     <button type="button" className="a-find" aria-label={words} onClick={() => window.dispatchEvent(new Event('hq:open-search'))}>
       <Search className="a-ic" aria-hidden="true" />
       <span>{words}</span>
-      <kbd className="a-kbd" aria-hidden="true">{t('search_kbd')}</kbd>
+      <kbd className="a-kbd" aria-hidden="true">{keys(t('search_kbd'))}</kbd>
     </button>
   )
 }

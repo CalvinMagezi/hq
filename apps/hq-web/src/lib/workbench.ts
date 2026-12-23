@@ -9,7 +9,7 @@ import {
   type WorkbenchHost,
   type WorkbenchHosts,
 } from './sessionsApi'
-import { agentName, computerName, isThisComputer } from './names'
+import { agentName, computerInSentence, computerName, isThisComputer } from './names'
 
 export const DEFAULT_AGENT = 'claude-code'
 
@@ -33,7 +33,7 @@ export const fitAgent = (current: string, available: string[]): string =>
 export const BUSY_POLL_MS = 1_500
 export const READY_POLL_MS = 4_000
 
-export { agentName, computerName, isThisComputer }
+export { agentName, computerInSentence, computerName, isThisComputer }
 
 /** The project folder: the last path segment of a working directory, whichever separator it uses. */
 export function folderName(cwd: string): string {

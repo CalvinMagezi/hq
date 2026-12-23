@@ -282,7 +282,7 @@ a.a-card:hover,button.a-card:hover{border-color:var(--line)}
 .a-card-actions{display:flex;flex-wrap:wrap;gap:8px}
 .a-card-actions .a-btn{flex:1 1 140px}
 .a-card-actions .a-btn.quiet{flex:none}
-@media (hover:none) and (pointer:coarse){.a-btn .a-kbd{display:none}} /* no keys to press on a touch screen */
+@media (hover:none) and (pointer:coarse){.a-btn .a-kbd,.a-keyhint{display:none}} /* no keys to press on a touch screen */
 
 /* ---------- chips, tags, the helper state pill ---------- */
 .a-chips{display:flex;gap:8px;padding:10px 16px;overflow-x:auto;scrollbar-width:none;flex:none}
@@ -428,7 +428,7 @@ textarea.a-input{min-height:96px;resize:vertical}
 .a-banner>.a-ic{color:var(--warn)}
 .hq-needs-tray{flex-wrap:wrap}
 .hq-needs-tray>span{display:flex;flex-direction:column;gap:2px}
-.hq-needs-tray-line{overflow:hidden;text-overflow:ellipsis;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;word-break:break-word}
+.hq-needs-tray-line{overflow:hidden;text-overflow:ellipsis;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;word-break:break-all}
 .hq-needs-tray .a-card-actions{flex:1 0 100%;flex-wrap:nowrap;margin:0;padding:0 8px 4px 0}
 .hq-needs-tray .a-card-actions .a-btn{flex:1 1 0;min-width:0;min-height:44px;padding:0 12px}
 .hq-needs-tray-more{padding:0 8px}

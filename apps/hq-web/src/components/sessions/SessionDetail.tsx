@@ -5,7 +5,7 @@ import { attachCommand, canSend, globalSessionsApi, isBlocked, type HarnessSessi
 import { autoAnswers, type AutoAnswer } from '~/lib/autoAnswers'
 import { parseSqliteUtc } from '~/lib/tasksApi'
 import { clockTime, relTime } from '~/lib/time'
-import { computerName, screenPollMs, sessionTitle } from '~/lib/workbench'
+import { computerInSentence, computerName, screenPollMs, sessionTitle } from '~/lib/workbench'
 import { helperState } from './SessionRow'
 import { TechnicalDetails } from './TechnicalDetails'
 import { PaneHead } from '../ui/Panes'
@@ -131,7 +131,7 @@ function Body({ session: s, screenText, pendingGrant, onSent, onChanged }: BodyP
     const lost = helperState(s) === 'lost'
     return (
       <p role="status" className="a-body-sm a-warn-t">
-        {lost ? t('helpers_lost_note') : t('helpers_offline_note', { computer: computerName(s.host) })}
+        {lost ? t('helpers_lost_note') : t('helpers_offline_note', { computer: computerInSentence(s.host) })}
       </p>
     )
   }
