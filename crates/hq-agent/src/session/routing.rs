@@ -32,7 +32,12 @@ impl AgentSession {
         let started_at = super::timing::unix_ms();
         let clock = std::time::Instant::now();
         let result = {
-            let run = self.execute_tool_untimed(tc);
+            let run = async {
+                match tc.name.as_str() {
+                    hq_tools::run_steps::TOOL => self.run_steps(tc).await,
+                    _ => self.execute_tool_untimed(tc).await,
+                }
+            };
             tokio::pin!(run);
             // A call that is still running after a minute is logged once, by name, so a turn that
             // sits on one step can be traced afterwards. It is not cut short: Stop and Send now
@@ -56,7 +61,10 @@ impl AgentSession {
         result
     }
 
-    async fn execute_tool_untimed(&self, tc: &ToolCall) -> Result<hq_core::types::ToolResult> {
+    pub(super) async fn execute_tool_untimed(
+        &self,
+        tc: &ToolCall,
+    ) -> Result<hq_core::types::ToolResult> {
         let call_started = std::time::Instant::now();
         // Backstop, redundant by design: `ToolGuardian::build_registry` is the
         // authoritative gate and already excludes autonomy-restricted tools
@@ -469,6 +477,8 @@ impl AgentSession {
             "executing tool batch: contiguous read-only runs in parallel, order preserved"
         );
 
+        // Calls that would each put a card on the owner's phone can share one (`run_steps.rs`).
+        let batch = Self::batch_of(tool_calls, &is_readonly);
         let mut results: Vec<Option<(String, Option<String>)>> = vec![None; tool_calls.len()];
         let mut i = 0;
         while i < tool_calls.len() {
@@ -496,7 +506,9 @@ impl AgentSession {
             } else {
                 // A mutating call is a barrier: run it alone, in place, so reads on
                 // either side never float across it.
-                let result = self.execute_tool(&tool_calls[i]).await;
+                let result = self
+                    .execute_in_reply(&tool_calls[i], i, batch.as_ref())
+                    .await;
                 results[i] = Some(Self::format_tool_result(&result));
                 i += 1;
             }

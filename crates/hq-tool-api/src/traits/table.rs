@@ -32,6 +32,7 @@ pub(super) const TABLE: &[(&str, &[Trait])] = &[
     ("hq_ask_result", &[KeyHandoff]),
     // coding
     ("file_edit_batch", &[ConnectorConfirm, ZoneB, Streak, ConfinedChild, ReadOnlyDenied]),
+    ("run_steps", &[EagerPhone]),
     ("list_dir", &[ConnectorConfirm, ConfinedChild]),
     ("todo_write", &[ConfinedChild, ReadOnlyDenied]),
     // config
@@ -193,6 +194,7 @@ pub(super) const TABLE: &[(&str, &[Trait])] = &[
     ("folder_list", &[KeyTasks, KeyNotes, KeyAgent]),
     ("initiative_create", &[KeyTasks, KeyNotes, KeyAgent]),
     ("initiative_list", &[KeyTasks, KeyNotes, KeyAgent]),
+    ("initiative_merge", &[]),
     ("initiative_progress", &[]),
     ("initiative_shelve", &[]),
     ("space_create", &[]),

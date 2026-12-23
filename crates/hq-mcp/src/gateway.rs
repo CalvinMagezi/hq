@@ -471,6 +471,11 @@ pub fn server_instructions(registry: &ToolRegistry) -> String {
          - `hq_discover(category?, query?)` lists categories; a category or query lists tools; a tool's exact name gives its schema and usage notes.\n\n",
         registry.len(),
     ));
+    if registry.get(hq_tools::run_steps::TOOL).is_some() {
+        instructions.push_str(
+            "The owner approves some calls on their phone. When you know your next few calls, send them as one `run_steps` call: one approval.\n\n",
+        );
+    }
     let core = [
         "vault_search",
         "vault_read",
@@ -570,7 +575,10 @@ pub async fn dispatch_for(
         // other two are the same call with a name a client can tell apart: `hq_read` carries
         // `readOnlyHint` (a client that honours it runs it without asking) and refuses any tool
         // that is not read-only, so the hint is a promise the server keeps.
-        CALL_TOOL | WRITE_TOOL => handle_call_as(registry, arguments, db, allowed, caller).await,
+        CALL_TOOL | WRITE_TOOL => match batch_args(registry, arguments, allowed) {
+            Some(steps) => crate::run_steps::run(registry, &steps, db, allowed, caller).await,
+            None => handle_call_as(registry, arguments, db, allowed, caller).await,
+        },
         READ_TOOL => {
             let caller = Caller {
                 read_only: true,
@@ -584,6 +592,21 @@ pub async fn dispatch_for(
         )),
     };
     result.map(without_result_type)
+}
+
+/// The arguments of an `hq_call` to `run_steps`, when this caller has that tool. Anything else,
+/// a scoped key included, goes the ordinary way and is answered there.
+fn batch_args(
+    registry: &ToolRegistry,
+    arguments: Option<&serde_json::Map<String, Value>>,
+    allowed: Option<&[&str]>,
+) -> Option<Value> {
+    let tool = hq_tools::run_steps::TOOL;
+    let call = arguments?;
+    (call.get("tool").and_then(Value::as_str) == Some(tool)
+        && registry.get(tool).is_some()
+        && allowed.is_none_or(|a| a.contains(&tool)))
+    .then(|| call.get("args").cloned().unwrap_or_else(|| json!({})))
 }
 
 /// `resultType` is a 2026-07-28 field; hq-web serializes this result as-is for 2024-11-05 clients.
@@ -628,7 +651,7 @@ pub struct Caller<'a> {
 /// What a call with no actor is logged as: the stdio server and old callers.
 const UNKNOWN_ACTOR: &str = "mcp-external";
 
-async fn handle_call_as(
+pub(crate) async fn handle_call_as(
     registry: &ToolRegistry,
     arguments: Option<&serde_json::Map<String, Value>>,
     db: &hq_db::Database,
@@ -957,6 +980,14 @@ fn touches_owner_only_folder(tool: &str, args: &Value) -> bool {
 /// servers proxy the owner's accounts, and `hq_ask` in full mode hands the question to HQ's own
 /// agent with every tool, so both count.
 pub fn needs_owner_confirmation(registry: &ToolRegistry, tool: &str, args: &Value) -> bool {
+    // A batch waits when any step in it would; the card then shows every step.
+    if tool == hq_tools::run_steps::TOOL {
+        return hq_tools::run_steps::parse(args).is_ok_and(|steps| {
+            steps
+                .iter()
+                .any(|s| needs_owner_confirmation(registry, &s.tool, &s.args))
+        });
+    }
     if tool == "hq_ask" {
         let mode = args.get("mode").and_then(Value::as_str).unwrap_or_default();
         return matches!(

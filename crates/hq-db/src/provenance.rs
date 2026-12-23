@@ -389,6 +389,21 @@ pub fn for_session(conn: &Connection, session_id: &str, limit: usize) -> Result<
     Ok(rows.collect::<rusqlite::Result<_>>()?)
 }
 
+/// The latest record for each note an actor wrote, newest first. The actor is the id the ledger
+/// uses (`env:full`, `pr_codex`, `grant:...`), so "what did this agent write" and "what did it do"
+/// name the same agent.
+pub fn for_actor(conn: &Connection, actor_id: &str, limit: usize) -> Result<Vec<Provenance>> {
+    let mut stmt = conn.prepare(&format!(
+        "SELECT {COLS} FROM note_provenance p
+          WHERE actor_id = ?1 AND redacted = 0 AND deleted_at IS NULL
+            AND id = (SELECT MAX(id) FROM note_provenance q
+                       WHERE q.path = p.path AND q.actor_id = ?1 AND q.redacted = 0)
+          ORDER BY id DESC LIMIT ?2"
+    ))?;
+    let rows = stmt.query_map(params![actor_id, limit as i64], from_row)?;
+    Ok(rows.collect::<rusqlite::Result<_>>()?)
+}
+
 /// The same note, re-written by HQ in a way that changes no word of it (a note id added to its
 /// frontmatter): the new version keeps the old one's record, writer and review alike, so the change
 /// neither makes an agent's version look like nobody's nor drops the owner's review. Returns whether
@@ -940,6 +955,51 @@ mod tests {
 
         assert!(set_review_state(&conn, p.id, ReviewState::Reviewed, "  ", None).is_err());
         assert!(set_review_state(&conn, 9_999, ReviewState::Reviewed, "owner", None).is_err());
+    }
+
+    #[test]
+    fn what_an_actor_wrote_is_the_latest_version_of_each_note_and_nobody_elses() {
+        let conn = db();
+        record(
+            &conn,
+            "Notebooks/a.md",
+            "h1",
+            &agent("env:gemini", "as_1", None),
+        )
+        .unwrap();
+        record(
+            &conn,
+            "Notebooks/a.md",
+            "h2",
+            &agent("env:gemini", "as_2", None),
+        )
+        .unwrap();
+        record(
+            &conn,
+            "Notebooks/b.md",
+            "h1",
+            &agent("env:gemini", "as_2", None),
+        )
+        .unwrap();
+        record(
+            &conn,
+            "Notebooks/c.md",
+            "h1",
+            &agent("pr_codex", "as_3", None),
+        )
+        .unwrap();
+        // The owner then rewrote b.md. The list is the actor's own records, so it still shows the
+        // version Gemini wrote (h1), never the owner's.
+        record(&conn, "Notebooks/b.md", "h2", &agent("owner", "s-9", None)).unwrap();
+
+        let mine = for_actor(&conn, "env:gemini", 10).unwrap();
+        let paths: Vec<_> = mine.iter().map(|p| p.path.as_str()).collect();
+        assert_eq!(paths, vec!["Notebooks/b.md", "Notebooks/a.md"]);
+        assert_eq!(mine[0].content_hash, "h1");
+        assert_eq!(mine[1].content_hash, "h2");
+        assert_eq!(for_actor(&conn, "pr_codex", 10).unwrap().len(), 1);
+        assert!(for_actor(&conn, "grant:none", 10).unwrap().is_empty());
+        assert_eq!(for_actor(&conn, "env:gemini", 1).unwrap().len(), 1);
     }
 
     #[test]

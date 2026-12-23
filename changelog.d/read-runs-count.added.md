@@ -1,0 +1,1 @@
+**See how often HQ reads things one call at a time.** `hq usage turns`, and `budget_status` when you give it `breakdown_days`, now say how many chat replies read three or more things in a row, how many model calls that took, and how much tool text it sent. Counts only, never which tools. It is there to decide whether a script that does several reads in one step is worth building.
