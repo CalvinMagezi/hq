@@ -320,17 +320,19 @@ mod macos {
         }
     }
 
-    fn health_url() -> String {
-        let port = hq_core::config::HqConfig::load()
+    fn port() -> u16 {
+        hq_core::config::HqConfig::load()
             .map(|c| c.ws_port)
-            .unwrap_or(5678);
-        format!("http://127.0.0.1:{port}/health")
+            .unwrap_or(5678)
+    }
+
+    fn health_url() -> String {
+        format!("http://127.0.0.1:{}/health", port())
     }
 
     async fn healthy() -> bool {
-        reqwest::get(health_url())
-            .await
-            .is_ok_and(|r| r.status().is_success())
+        use crate::commands::web::{Probe, probe};
+        matches!(probe(([127, 0, 0, 1], port()).into()).await, Probe::Hq)
     }
 
     pub(super) async fn install(target: &str) -> Result<()> {

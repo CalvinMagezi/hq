@@ -4,7 +4,16 @@ use anyhow::Result;
 use hq_core::config::HqConfig;
 use hq_vault::VaultClient;
 
-const PORT_WAIT: std::time::Duration = std::time::Duration::from_millis(300);
+use super::web::Probe;
+
+/// The owner's values and limits, which `hq setup` writes.
+const SOUL_NOTE: &str = "_system/SOUL.md";
+
+/// Whether HQ already keeps its things in this folder: set up by `hq setup`, or by a first start
+/// (a phone's hub, a server), which writes everything but the owner's own note.
+pub fn vault_in_use(vault: &std::path::Path) -> bool {
+    vault.join(SOUL_NOTE).exists() || vault.join(hq_tools::identity_note::NOTE_PATH).exists()
+}
 
 /// System health check — diagnose common issues.
 pub async fn run(config: &HqConfig) -> Result<()> {
@@ -42,11 +51,16 @@ pub async fn check(config: &HqConfig) -> usize {
 
     // 1. Vault exists & scaffolded
     let vault_path = &config.vault_path;
-    if vault_path.join("_system/SOUL.md").exists() {
-        ok(&format!("Vault scaffolded at {}", vault_path.display()));
+    if vault_path.join(SOUL_NOTE).exists() {
+        ok(&format!("Vault: {}", vault_path.display()));
+    } else if vault_in_use(vault_path) {
+        warn(&format!(
+            "Vault: {} works, but has no {SOUL_NOTE} (your values and limits for HQ). `hq setup` writes one to start from",
+            vault_path.display()
+        ));
     } else if vault_path.exists() {
         fail(&format!(
-            "Vault exists at {} but not scaffolded. Run `hq setup`",
+            "The folder {} is there but holds no vault yet. Run `hq setup`",
             vault_path.display()
         ));
         issues += 1;
@@ -116,7 +130,7 @@ pub async fn check(config: &HqConfig) -> usize {
         match VaultClient::new(vault_path.clone()) {
             Ok(vault) => {
                 if let Ok((note_count, _db_size)) = vault.get_stats() {
-                    ok(&format!("Notes: {}", note_count));
+                    ok(&format!("Vault files: {note_count} (HQ's own included)"));
                 }
             }
             Err(e) => {
@@ -130,17 +144,17 @@ pub async fn check(config: &HqConfig) -> usize {
     println!();
     ok("All agent sessions run through HQ's built-in LLM router");
 
-    // 7. Key ports
+    // 7. Whether it runs
     println!();
-    for (port, label) in [(5678, "Agent WS + web UI"), (18900, "Relay Server")] {
-        if is_port_in_use(port) {
-            ok(&format!(
-                "Port {} ({}) in use, so HQ is likely running",
-                port, label
-            ));
-        } else {
-            dim(&format!("Port {} ({}) available", port, label));
+    let (probe, said) = super::ps::answering(config).await;
+    let said = format!("HQ is {said}");
+    match probe {
+        Probe::Hq => ok(&said),
+        Probe::Other => {
+            fail(&said);
+            issues += 1;
         }
+        Probe::Free => dim(&said),
     }
 
     // 8. MCP
@@ -159,12 +173,6 @@ pub async fn check(config: &HqConfig) -> usize {
     }
 
     issues
-}
-
-/// Whether something answers on this machine's `port`.
-fn is_port_in_use(port: u16) -> bool {
-    let here = std::net::SocketAddr::from(([127, 0, 0, 1], port));
-    std::net::TcpStream::connect_timeout(&here, PORT_WAIT).is_ok()
 }
 
 fn ok(msg: &str) {
@@ -190,6 +198,15 @@ fn dim(msg: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_vault_a_first_start_made_is_a_vault() {
+        let dir = tempfile::tempdir().unwrap();
+        assert!(!vault_in_use(dir.path()));
+        std::fs::create_dir(dir.path().join("_system")).unwrap();
+        std::fs::write(dir.path().join(hq_tools::identity_note::NOTE_PATH), "x").unwrap();
+        assert!(vault_in_use(dir.path()));
+    }
 
     #[test]
     fn the_verdict_does_not_send_a_person_without_a_model_to_chat() {

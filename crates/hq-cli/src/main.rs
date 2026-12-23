@@ -318,7 +318,7 @@ fn init_tracing() {
 /// Without this, an unscaffolded vault gets a silent `create_dir_all` and the
 /// user lands in chat against nothing, never told `hq install` was needed.
 fn require_scaffolded_vault(config: &HqConfig) {
-    if config.vault_path.join("_system/SOUL.md").exists() {
+    if commands::health::vault_in_use(&config.vault_path) {
         return;
     }
     eprintln!();

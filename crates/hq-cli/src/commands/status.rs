@@ -15,19 +15,17 @@ pub async fn run(config: &HqConfig) -> Result<()> {
     let vault = VaultClient::new(config.vault_path.clone())?;
     let (note_count, db_size) = vault.get_stats()?;
 
+    println!("HQ:        {}", super::ps::answering(config).await.1);
     println!("Vault:     {}", config.vault_path.display());
-    println!("Notes:     {}", note_count);
+    println!("Files:     {note_count} (HQ's own included)");
 
     // Database info
     let db_path = config.db_path();
     if db_path.exists() {
         let db = Database::open(&db_path)?;
         let indexed = db.with_conn(hq_db::search::indexed_count)?;
-        println!(
-            "DB:        {} ({} indexed notes)",
-            db_path.display(),
-            indexed
-        );
+        println!("In search: {indexed} notes");
+        println!("DB:        {}", db_path.display());
         println!("DB size:   {:.1} MB", db_size as f64 / 1_048_576.0);
     } else {
         println!("DB:        not created yet (HQ creates it on first start)");

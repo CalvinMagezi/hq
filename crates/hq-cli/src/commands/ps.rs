@@ -1,6 +1,8 @@
 use anyhow::Result;
 use hq_core::config::HqConfig;
 
+use super::web::{Probe, probe};
+
 /// The long-running parts of HQ: what each is called here and the command it runs as.
 #[cfg(unix)]
 const COMPONENTS: [(&str, &[&str]); 4] = [
@@ -14,9 +16,22 @@ const COMPONENTS: [(&str, &[&str]); 4] = [
 #[cfg(unix)]
 const SHORT_LIVED_WEB: [&str; 3] = ["status", "stop", "link"];
 
+/// What answers on HQ's own port here, in the words `hq ps`, `hq status` and `hq doctor` share.
+pub(super) async fn answering(config: &HqConfig) -> (Probe, String) {
+    let port = config.ws_port;
+    let probe = probe(([127, 0, 0, 1], port).into()).await;
+    let said = match probe {
+        Probe::Hq => format!("running, answers on port {port}"),
+        Probe::Other => format!("not answering: another program holds port {port}"),
+        Probe::Free => format!("not running (nothing on port {port}; `hq start` starts it)"),
+    };
+    (probe, said)
+}
+
 /// Show the HQ processes running on this machine and whether the daemon answers.
 pub async fn run(config: &HqConfig) -> Result<()> {
     println!("\nHQ on this machine\n");
+    let (probe, said) = answering(config).await;
 
     #[cfg(unix)]
     {
@@ -32,7 +47,10 @@ pub async fn run(config: &HqConfig) -> Result<()> {
                     processes::uptime(process.pid)
                 );
             }
-            if !any {
+            // `hq start` serves the web page itself; `hq web` is only for a machine without it.
+            if !any && label == "Web" && matches!(probe, Probe::Hq) {
+                println!("  {label:<8} served by the daemon");
+            } else if !any {
                 println!("  {label:<8} not running");
             }
         }
@@ -42,16 +60,7 @@ pub async fn run(config: &HqConfig) -> Result<()> {
         "  Process listing needs a Unix system; use `hq web status` and the health line below."
     );
 
-    let url = format!("http://127.0.0.1:{}/health", config.ws_port);
-    let answering = reqwest::get(&url)
-        .await
-        .is_ok_and(|r| r.status().is_success());
-    let state = if answering {
-        "answering"
-    } else {
-        "not answering"
-    };
-    println!("\n  {url}: {state}\n");
+    println!("\n  HQ is {said}\n");
     Ok(())
 }
 

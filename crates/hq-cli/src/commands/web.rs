@@ -670,7 +670,7 @@ fn stop_inheriting_std_handles() {
 
 // ─── Small helpers ──────────────────────────────────────────────────────
 
-enum Probe {
+pub(super) enum Probe {
     Hq,
     Other,
     Free,
@@ -678,7 +678,7 @@ enum Probe {
 
 /// Is an HQ server listening on `addr`? Only an `agent-hq` `/health` counts,
 /// so another program on the port is never mistaken for HQ.
-async fn probe(addr: SocketAddr) -> Probe {
+pub(super) async fn probe(addr: SocketAddr) -> Probe {
     let client = match reqwest::Client::builder()
         .timeout(Duration::from_secs(2))
         .no_proxy()
