@@ -7,8 +7,8 @@ sealed interface Block {
     data class Paragraph(val text: String) : Block
     data class Heading(val level: Int, val text: String) : Block
     data class Quote(val text: String) : Block
-    data class Bullets(val ordered: Boolean, val items: List<String>) : Block
-    data class Checklist(val items: List<Pair<Boolean, String>>) : Block
+    /** A list with the lists inside it, flattened: each item says how deep it sits. */
+    data class Items(val items: List<ListItem>) : Block
     data class Code(val lang: String, val text: String, val closed: Boolean) : Block
     data class ChartBlock(val result: ChartParse, val source: String, val closed: Boolean) : Block
     data class Table(val headers: List<String>, val aligns: List<Align>, val rows: List<List<String>>) : Block
@@ -23,6 +23,9 @@ sealed interface Block {
 
     data class Sheet(val info: String, val source: String, val closed: Boolean, val index: Int) : Block
 }
+
+/** One line of a list: [number] for a numbered one, [checked] for a box to tick, neither for a bullet. */
+data class ListItem(val depth: Int, val text: String, val number: Int? = null, val checked: Boolean? = null)
 
 /**
  * Splits a reply into blocks the way marked does for the web app: fenced code (a `chart` fence or a Mermaid pie
@@ -43,10 +46,9 @@ fun parseBlocks(text: String, streaming: Boolean = false): List<Block> {
             HEADING.matches(line) -> { val m = HEADING.matchEntire(line)!!; out += Block.Heading(m.groupValues[1].length, m.groupValues[2].trim()); i++ }
             HRULE.matches(line) -> i++
             IMAGE.matches(line) -> { IMAGE.matchEntire(line)!!.groupValues.let { out += Block.Image(it[1], it[2].trim()) }; i++ }
-            line.contains('|') && i + 1 < lines.size && TABLE_RULE.matches(lines[i + 1]) -> i = table(lines, i, out)
+            line.contains('|') && i + 1 < lines.size && isTableRule(lines[i + 1]) -> i = table(lines, i, out)
             QUOTE.containsMatchIn(line) -> i = quote(lines, i, out)
-            CHECK.matches(line) -> i = checklist(lines, i, out)
-            BULLET.matches(line) || ORDERED.matches(line) -> i = list(lines, i, out)
+            ITEM.matches(line) -> i = list(lines, i, out)
             else -> i = paragraph(lines, i, out)
         }
     }
@@ -72,14 +74,16 @@ private val CLOSING_FENCE = Regex("^\\s*```\\s*$")
 private val HEADING = Regex("^(#{1,6})\\s+(.*)$")
 private val HRULE = Regex("^\\s*([-*_])(\\s*\\1){2,}\\s*$")
 private val IMAGE = Regex("^\\s*!\\[([^\\]]*)]\\(([^)]*)\\)\\s*$")
-private val TABLE_RULE = Regex("^\\s*\\|?\\s*:?-{3,}:?\\s*(\\|\\s*:?-{3,}:?\\s*)*\\|?\\s*$")
+private val TABLE_RULE = Regex("^\\s*\\|?\\s*:?-+:?\\s*(\\|\\s*:?-+:?\\s*)*\\|?\\s*$")
+/** One dash a column is enough, but then there has to be a pipe: a lone "-" is not a table. */
+private fun isTableRule(line: String) = TABLE_RULE.matches(line) && (line.contains('|') || line.contains("---"))
 private val QUOTE = Regex("^\\s*>")
-private val CHECK = Regex("^\\s*[-*+]\\s+\\[( |x|X)]\\s+.*$")
 private val BULLET = Regex("^\\s*[-*+]\\s+.*$")
-private val ORDERED = Regex("^\\s*\\d+[.)]\\s+.*$")
 private val QUOTE_MARK = Regex("^\\s*>\\s?")
-private val CHECK_ITEM = Regex("^\\s*[-*+]\\s+\\[( |x|X)]\\s+(.*)$")
-private val LIST_MARK = Regex("^\\s*([-*+]|\\d+[.)])\\s+")
+/** Indent, marker, the space after it, an optional tick box, and the words. */
+private val ITEM = Regex("^(\\s*)([-*+]|\\d{1,9}[.)])(\\s+)(?:\\[( |x|X)]\\s+)?(.*)$")
+/** A numbered line may cut a paragraph short only when it starts a list at one, so "2019. It grew." stays a sentence. */
+private val ORDERED_FIRST = Regex("^\\s*1[.)]\\s+.*$")
 private val CELL_SPLIT = Regex("(?<!\\\\)\\|")
 
 private fun fenced(lines: List<String>, start: Int, lang: String, info: String, out: MutableList<Block>, streaming: Boolean, sheets: IntArray): Int {
@@ -88,7 +92,9 @@ private fun fenced(lines: List<String>, start: Int, lang: String, info: String, 
     while (j < lines.size && !CLOSING_FENCE.matches(lines[j])) { body += lines[j]; j++ }
     // Only a reply still arriving can have a fence that is about to close; a finished one never will.
     val closed = j < lines.size || !streaming
-    val text = body.joinToString("\n")
+    // A fence inside a list item is indented with it; that indent is not part of the code.
+    val indent = lines[start].takeWhile { it == ' ' }.length
+    val text = body.joinToString("\n") { line -> line.drop(minOf(indent, line.takeWhile { it == ' ' }.length)) }
     out += when (lang.lowercase()) {
         "chart" -> Block.ChartBlock(if (closed) Charts.parse(text) else ChartParse.Bad("still arriving"), text, closed)
         "sheet" -> Block.Sheet(info, text, closed, sheets[0]++)
@@ -108,26 +114,54 @@ private fun quote(lines: List<String>, start: Int, out: MutableList<Block>): Int
     return j
 }
 
-private fun checklist(lines: List<String>, start: Int, out: MutableList<Block>): Int {
-    var j = start
-    val items = mutableListOf<Pair<Boolean, String>>()
-    while (j < lines.size && CHECK.matches(lines[j])) {
-        val m = CHECK_ITEM.matchEntire(lines[j])!!
-        items += (m.groupValues[1] != " ") to m.groupValues[2].trim(); j++
-    }
-    out += Block.Checklist(items)
-    return j
-}
-
 private fun list(lines: List<String>, start: Int, out: MutableList<Block>): Int {
-    val ordered = ORDERED.matches(lines[start])
+    val items = mutableListOf<ListItem>()
+    /** Where the words of each enclosing item begin, outermost first: a marker at or past it sits inside. */
+    val columns = mutableListOf<Int>()
+    /** The last number at each depth, null under a bullet. */
+    val numbers = mutableListOf<Int?>()
+    var numbered = false
     var j = start
-    val items = mutableListOf<String>()
-    val marker = if (ordered) ORDERED else BULLET
-    while (j < lines.size && marker.matches(lines[j]) && !CHECK.matches(lines[j])) {
-        items += lines[j].replaceFirst(LIST_MARK, "").trim(); j++
+    while (j < lines.size) {
+        val line = lines[j]
+        if (line.isBlank()) {
+            var k = j + 1
+            while (k < lines.size && lines[k].isBlank()) k++
+            val next = lines.getOrNull(k) ?: break
+            val indented = next.takeWhile { it == ' ' }.length >= (columns.lastOrNull() ?: 0)
+            when {
+                ITEM.matches(next) && !HRULE.matches(next) -> j = k
+                // A second paragraph of the last item.
+                indented && !startsBlock(lines, k) -> { items[items.lastIndex] = items.last().let { it.copy(text = it.text + "\n" + next.trim()) }; j = k + 1 }
+                else -> break
+            }
+            continue
+        }
+        if (HRULE.matches(line)) break
+        val m = ITEM.matchEntire(line)
+        if (m == null) {
+            if (startsBlock(lines, j)) break
+            // A wrapped line belongs to the item above it.
+            items[items.lastIndex] = items.last().let { it.copy(text = it.text + " " + line.trim()) }
+            j++
+            continue
+        }
+        val (indent, marker, space, tick, words) = m.destructured
+        while (columns.isNotEmpty() && indent.length < columns.last()) columns.removeAt(columns.lastIndex)
+        val depth = columns.size
+        columns += indent.length + marker.length + if (space.length > 4) 1 else space.length
+        while (numbers.size > depth + 1) numbers.removeAt(numbers.lastIndex)
+        while (numbers.size <= depth) numbers += null
+        val written = marker.dropLast(1).toIntOrNull()
+        // Numbers after bullets (or the other way round) are a new list, as they are on the web.
+        if (depth == 0 && items.isNotEmpty() && (written != null) != numbered) break
+        if (depth == 0) numbered = written != null
+        numbers[depth] = written?.let { numbers[depth]?.plus(1) ?: it }
+        val checked = if (tick.isEmpty()) null else tick != " "
+        items += ListItem(depth, words.trim(), number = numbers[depth].takeIf { checked == null }, checked = checked)
+        j++
     }
-    out += Block.Bullets(ordered, items)
+    out += Block.Items(items)
     return j
 }
 
@@ -162,6 +196,6 @@ private fun paragraph(lines: List<String>, start: Int, out: MutableList<Block>):
 
 private fun startsBlock(lines: List<String>, i: Int): Boolean {
     val l = lines[i]
-    return i > 0 && (FENCE.matches(l) || HEADING.matches(l) || QUOTE.containsMatchIn(l) || CHECK.matches(l) || BULLET.matches(l) || ORDERED.matches(l) ||
-        IMAGE.matches(l) || (l.contains('|') && i + 1 < lines.size && TABLE_RULE.matches(lines[i + 1])))
+    return i > 0 && (FENCE.matches(l) || HEADING.matches(l) || QUOTE.containsMatchIn(l) || BULLET.matches(l) || ORDERED_FIRST.matches(l) ||
+        IMAGE.matches(l) || (l.contains('|') && i + 1 < lines.size && isTableRule(lines[i + 1])))
 }

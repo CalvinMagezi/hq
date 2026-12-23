@@ -40,8 +40,7 @@ fun BlockView(block: Block, actions: BlockActions) {
         is Block.Paragraph -> RichText(block.text, HqType.Body, Mts.Ink, actions.onOpenNote, onOpenId = actions.onOpenId)
         is Block.Heading -> RichText(block.text, if (block.level <= BIG_HEADING_MAX_LEVEL) HqType.H2 else HqType.BodyBold, Mts.Ink, actions.onOpenNote, onOpenId = actions.onOpenId)
         is Block.Quote -> QuoteView { RichText(block.text, HqType.Body, Mts.InkMuted, actions.onOpenNote, onOpenId = actions.onOpenId) }
-        is Block.Bullets -> ListView(block.ordered, block.items, actions.onOpenNote, actions.onOpenId)
-        is Block.Checklist -> ChecklistView(block.items, actions.onOpenNote, actions.onOpenId)
+        is Block.Items -> ListView(block.items, actions.onOpenNote, actions.onOpenId)
         is Block.Code -> CodeBlockView(block.lang, block.text, actions.onCopied)
         is Block.ChartBlock -> ChartBlockView(block, actions)
         is Block.Table -> TableBlockView(block) { actions.onOpenTable(block) }

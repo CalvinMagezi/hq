@@ -1,0 +1,94 @@
+{
+  "about": "Replies both apps must split into the same blocks. Read by apps/hq-web/src/lib/replyBlocks.test.ts and the phone's ReplyBlocksFixturesTest.kt. A list item is [depth, mark, words]; wrapped lines count as one line.",
+  "replies": [
+    {
+      "name": "bullets inside bullets",
+      "markdown": "- Phone\n  - A32\n  - Watch\n- Laptop",
+      "blocks": [["list", [[0, "•", "Phone"], [1, "•", "A32"], [1, "•", "Watch"], [0, "•", "Laptop"]]]]
+    },
+    {
+      "name": "bullets under numbered steps",
+      "markdown": "1. Open Settings\n   - Battery\n   - Apps\n2. Find HQ",
+      "blocks": [["list", [[0, "1", "Open Settings"], [1, "•", "Battery"], [1, "•", "Apps"], [0, "2", "Find HQ"]]]]
+    },
+    {
+      "name": "numbered steps with blank lines between",
+      "markdown": "1. First\n\n2. Second\n\n3. Third",
+      "blocks": [["list", [[0, "1", "First"], [0, "2", "Second"], [0, "3", "Third"]]]]
+    },
+    {
+      "name": "a sentence between two numbered steps",
+      "markdown": "1. First\n\nThen wait a minute.\n\n2. Second",
+      "blocks": [["list", [[0, "1", "First"]]], ["p", "Then wait a minute."], ["list", [[0, "2", "Second"]]]]
+    },
+    {
+      "name": "a command inside a numbered step",
+      "markdown": "1. Run this:\n\n   ```bash\n   adb devices\n   ```\n\n2. Read the list",
+      "blocks": [["list", [[0, "1", "Run this:"]]], ["code", "bash", "adb devices"], ["list", [[0, "2", "Read the list"]]]]
+    },
+    {
+      "name": "a long item wrapped over two lines",
+      "markdown": "- Turn off the automatic\n  removal setting\n- Restart",
+      "blocks": [["list", [[0, "•", "Turn off the automatic removal setting"], [0, "•", "Restart"]]]]
+    },
+    {
+      "name": "a checklist with a sub-item",
+      "markdown": "- [x] Allow background activity\n- [ ] Turn off removal\n  - [ ] For HQ Keys too",
+      "blocks": [["list", [[0, "[x]", "Allow background activity"], [0, "[ ]", "Turn off removal"], [1, "[ ]", "For HQ Keys too"]]]]
+    },
+    {
+      "name": "bullets and then numbers",
+      "markdown": "- one\n- two\n\n1. three",
+      "blocks": [["list", [[0, "•", "one"], [0, "•", "two"]]], ["list", [[0, "1", "three"]]]]
+    },
+    {
+      "name": "numbering that starts at three",
+      "markdown": "3. Third\n4. Fourth",
+      "blocks": [["list", [[0, "3", "Third"], [0, "4", "Fourth"]]]]
+    },
+    {
+      "name": "a year at the start of a wrapped line is not a list",
+      "markdown": "The farm opened in\n2019. It grew fast.",
+      "blocks": [["p", "The farm opened in 2019. It grew fast."]]
+    },
+    {
+      "name": "a number too long to be a list mark",
+      "markdown": "1234567890. is the account.",
+      "blocks": [["p", "1234567890. is the account."]]
+    },
+    {
+      "name": "a list straight after a sentence",
+      "markdown": "Do these:\n- one\n- two",
+      "blocks": [["p", "Do these:"], ["list", [[0, "•", "one"], [0, "•", "two"]]]]
+    },
+    {
+      "name": "a table with alignment, a short row and a pipe in a cell",
+      "markdown": "| Item | Cost | Note |\n|:--|--:|:-:|\n| Milk | 2,000 | a \\| b |\n| Eggs | 500 |",
+      "blocks": [["table", ["Item", "Cost", "Note"], ["start", "end", "center"], [["Milk", "2,000", "a | b"], ["Eggs", "500", ""]]]]
+    },
+    {
+      "name": "a chart that draws",
+      "markdown": "```chart\n{\"type\":\"bar\",\"labels\":[\"a\",\"b\"],\"series\":[{\"name\":\"x\",\"values\":[1,2]}]}\n```",
+      "blocks": [["chart", true]]
+    },
+    {
+      "name": "a chart with no labels",
+      "markdown": "```chart\n{\"type\":\"bar\"}\n```",
+      "blocks": [["chart", false]]
+    },
+    {
+      "name": "heading, wrapped text, quote, rule and picture",
+      "markdown": "## Title\n\nTwo lines\nof text.\n\n> Quoted\n> more\n\n---\n\n![a diagram](https://example.com/a.png)",
+      "blocks": [["h", 2, "Title"], ["p", "Two lines of text."], ["quote", "Quoted more"], ["image", "a diagram"]]
+    }
+  ],
+  "noteRefs": [
+    ["Notebooks/Projects/Plan.md", "Notebooks/Projects/Plan.md"],
+    ["Notebooks/Daily Notes/2026-12-22.md", "Notebooks/Daily Notes/2026-12-22.md"],
+    ["README.md", null],
+    ["src/main.rs", null],
+    ["cat notes/a.md | wc", null],
+    ["../outside/secret.md", null],
+    [" Notebooks/Plan.md", null]
+  ]
+}
