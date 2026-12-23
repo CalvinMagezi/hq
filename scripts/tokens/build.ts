@@ -11,7 +11,7 @@ export const WEB_CSS = join(ROOT, 'apps/hq-web/src/styles/aligned-ui.css')
 export const TERMINALS_CSS = join(ROOT, 'apps/desktop/ui/terminals.css')
 export const KOTLIN_OUT: [string, string][] = [
   [join(ROOT, 'apps/android/app/src/main/kotlin/example/hq/spike/ui/theme/Palette.gen.kt'), 'example.hq.spike.ui.theme'],
-  [join(ROOT, 'apps/android', 'home', 'src/main/kotlin/online/agenthq/home/Palette.gen.kt'), 'online.agenthq.home'],
+  [join(ROOT, 'apps/android', 'home', 'src/main/kotlin/online/agenthq/home', 'Palette.gen.kt'), 'online.agenthq.home'],
   [join(ROOT, 'apps/android/keys/src/main/kotlin/online/agenthq/keys/Palette.gen.kt'), 'online.agenthq.keys'],
 ]
 
