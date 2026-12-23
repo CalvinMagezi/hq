@@ -72,6 +72,7 @@ import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
@@ -94,6 +95,7 @@ private const val LINE_MS = 4_000L
 private const val BODY_LINES = 4
 private const val QUOTE_LINES = 4
 private const val UPDATE_BODY_LINES = 1
+private const val LARGE_TEXT = 1.3f
 
 private fun CardIcon.vector(): ImageVector = when (this) {
     CardIcon.Sparkle -> HqIcons.Spark
@@ -151,7 +153,7 @@ private fun NeedsFeed(ui: InboxUi, actions: InboxActions, onTakeLook: (InboxCard
         if (!ui.loaded && cards.isEmpty() && !ui.offline) item(key = "skeleton") { example.hq.spike.ui.shell.SkeletonCards() }
         items(ui.secretReceipts, key = { "secret-receipt-${it.resolution.requestId}" }) { SecretReceiptCard(it.resolution) }
         items(ui.secrets, key = { "secret-${it.requestId}" }) { req -> SecretRequestCard(req, actions.onSecretFulfill, actions.onSecretCancel, actions.onSecretResolved) }
-        if (ui.offline) item { Text(if (cards.isEmpty()) "HQ hasn't answered yet, so what is waiting on you cannot be shown." else "HQ has stopped. These are the last things it asked.", style = HqType.BodySm, color = Mts.Amber) }
+        if (ui.offline) item(key = "offline") { example.hq.spike.ui.shell.NotAnsweringLine(stringResource(if (cards.isEmpty()) R.string.inbox_needs_offline_none else R.string.inbox_needs_offline_last), actions.onRefresh, inset = 0.dp) }
         if (!NeedsLayout.grouped(cards)) {
             items(cards, key = { it.id }) { card -> NeedCard(card, ui.answering[card.id], ui.offline, actions, onTakeLook, ui.sandboxStarters) }
             return@LazyColumn
@@ -641,7 +643,7 @@ private fun AnswerRow(card: InboxCard, answer: Answer?, offline: Boolean, action
         val yes = stringResource(if (card.kind == CardKind.DeskCap) R.string.desk_cap_raise else R.string.paused_helper_resume)
         // One button per line: "Stop the helper" and "Raise the cap" do not fit side by side at a large text size.
         example.hq.spike.ui.helpers.OutlineButton(no, Modifier.fillMaxWidth(), enabled = !sending && !offline, maxLines = Int.MAX_VALUE) { actions.onNotNow(card) }
-        PrimaryButton(if (sending) "Answering…" else yes, Modifier.fillMaxWidth(), enabled = !sending && !offline, maxLines = Int.MAX_VALUE, busy = sending) { actions.onAllow(card) }
+        PrimaryButton(if (sending) stringResource(R.string.approval_answering) else yes, Modifier.fillMaxWidth(), enabled = !sending && !offline, maxLines = Int.MAX_VALUE, busy = sending) { actions.onAllow(card) }
     } else if (pair) {
         val losing = NoticeWords.losing(card)
         val allow = when {
@@ -658,12 +660,12 @@ private fun AnswerRow(card: InboxCard, answer: Answer?, offline: Boolean, action
             DangerButton(stringResource(R.string.sign_it_out), Modifier.weight(1f), enabled = !sending && !offline) { actions.onAskSignOut(card) }
         } else if (card.kind == CardKind.TaskReview) {
             PrimaryButton(card.allowLabel, Modifier.weight(1f)) { onTakeLook(card) }
-            TextButton("Not now", enabled = !sending && !offline) { actions.onNotNow(card) }
+            TextButton(stringResource(R.string.notify_not_now), enabled = !sending && !offline) { actions.onNotNow(card) }
         } else if (card.kind == CardKind.Approval) {
             // Too long to approve from a card: it is read in full on the details page, which answers it.
             PrimaryButton(stringResource(R.string.approval_review_allow), Modifier.weight(1f), maxLines = 2) { actions.onDetails(card) }
         } else {
-            PrimaryButton(card.allowLabel.ifBlank { "Take a look" }, Modifier.weight(1f)) { onTakeLook(card) }
+            PrimaryButton(card.allowLabel.ifBlank { stringResource(R.string.inbox_take_a_look) }, Modifier.weight(1f)) { onTakeLook(card) }
         }
     }
     // The whole request (HQ's words and the exact call) stays one tap away from a card answered inline.
@@ -785,12 +787,15 @@ private fun CaughtUp(ui: InboxUi, actions: InboxActions) {
         item {
             Column(Modifier.fillMaxWidth().padding(start = 24.dp, top = 48.dp, end = 24.dp, bottom = 28.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Box(Modifier.size(64.dp).background(Mts.Surface200, CircleShape), contentAlignment = Alignment.Center) { Icon(HqIcons.Check, null, Modifier.size(32.dp), tint = Mts.BrandGreen) }
-                Text(stringResource(R.string.inbox_you_re_all_caught), style = HqType.H2, color = Mts.Ink)
-                Text(if (ui.checkedAt.isNotBlank()) "Nothing is waiting on you. Checked at ${ui.checkedAt}." else "Nothing is waiting on you.", style = HqType.BodySm, color = Mts.InkMuted)
+                Text(stringResource(R.string.inbox_you_re_all_caught), style = HqType.H2, color = Mts.Ink, textAlign = TextAlign.Center)
+                Text(
+                    if (ui.checkedAt.isNotBlank()) stringResource(R.string.inbox_caught_up_body, ui.checkedAt) else stringResource(R.string.lanes_next_clear),
+                    style = HqType.BodySm, color = Mts.InkMuted, textAlign = TextAlign.Center,
+                )
             }
         }
         if (today.isNotEmpty()) {
-            item { Text("You decided today".uppercase(), style = HqType.Group.copy(letterSpacing = 0.06.em), color = Mts.InkMuted, modifier = Modifier.asHeading().padding(bottom = 6.dp)) }
+            item { Text(stringResource(R.string.inbox_decided_today).uppercase(), style = HqType.Group.copy(letterSpacing = 0.06.em), color = Mts.InkMuted, modifier = Modifier.asHeading().padding(bottom = 6.dp)) }
             item { DoneList(today, actions, ui.restoring) }
         }
     }
@@ -818,7 +823,8 @@ private fun UpdatesFeed(ui: InboxUi, actions: InboxActions, filter: UpdateFilter
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 24.dp)) {
         // Mark all and Clear all act on every update, whichever chip is on, so they show while there is any update at all.
         if (ui.shownUpdates.isNotEmpty()) item {
-            Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp), horizontalArrangement = Arrangement.End) {
+            // Two lines at large text, each phrase whole, instead of one phrase broken beside the other.
+            androidx.compose.foundation.layout.FlowRow(Modifier.fillMaxWidth().padding(horizontal = 4.dp), horizontalArrangement = Arrangement.End) {
                 if (ui.unreadUpdates.isNotEmpty()) Box(Modifier.heightIn(min = 48.dp).clickable(role = Role.Button, onClick = actions.onReadAll).padding(horizontal = 12.dp), contentAlignment = Alignment.Center) { Text(stringResource(R.string.inbox_read_all), style = HqType.BodySmBold, color = Mts.BrandBlue) }
                 Box(Modifier.heightIn(min = 48.dp).clickable(role = Role.Button, onClick = actions.onClearAll).padding(horizontal = 12.dp), contentAlignment = Alignment.Center) { Text(stringResource(R.string.inbox_clear_all_updates), style = HqType.BodySmBold, color = Mts.BrandBlue) }
             }
@@ -837,6 +843,8 @@ private fun UpdatesFeed(ui: InboxUi, actions: InboxActions, filter: UpdateFilter
 @Composable
 private fun UpdateRow(card: InboxCard, actions: InboxActions) {
     var open by androidx.compose.runtime.saveable.rememberSaveable(card.id) { androidx.compose.runtime.mutableStateOf(false) }
+    // One line holds only two or three words at large text, which says nothing.
+    val largeText = androidx.compose.ui.platform.LocalConfiguration.current.fontScale >= LARGE_TEXT
     var clipped by androidx.compose.runtime.saveable.rememberSaveable(card.id) { androidx.compose.runtime.mutableStateOf(false) }
     val swipe = rememberSwipeToDismissBoxState(confirmValueChange = { (it == SwipeToDismissBoxValue.EndToStart).also { clear -> if (clear) actions.onClear(card) } })
     SwipeToDismissBox(
@@ -868,7 +876,7 @@ private fun UpdateRow(card: InboxCard, actions: InboxActions) {
             }
             Column(Modifier.weight(1f)) {
                 Text(card.title, style = HqType.BodyBold, color = Mts.Ink)
-                if (card.body.isNotBlank()) Text(card.body, style = HqType.BodySm, color = Mts.InkMuted, maxLines = if (open) Int.MAX_VALUE else UPDATE_BODY_LINES, overflow = TextOverflow.Ellipsis, onTextLayout = { if (!open && it.hasVisualOverflow) clipped = true })
+                if (card.body.isNotBlank()) Text(card.body, style = HqType.BodySm, color = Mts.InkMuted, maxLines = if (open) Int.MAX_VALUE else if (largeText) UPDATE_BODY_LINES + 1 else UPDATE_BODY_LINES, overflow = TextOverflow.Ellipsis, onTextLayout = { if (!open && it.hasVisualOverflow) clipped = true })
                 card.fileName?.let { name -> FileButton(name, card, actions) }
                 card.openLabel?.let { label ->
                     val word = label.ifBlank { stringResource(R.string.inbox_bring_back) }
@@ -920,12 +928,12 @@ fun InboxDetails(card: InboxCard, answer: Answer?, offline: Boolean, actions: In
             card.fileName?.let { name -> FileButton(name, card, actions) }
             if (card.kind == CardKind.Ask) AskAnswerRow(card, answer == Answer.Sending, offline, actions)
             if (card.canAllow || card.kind == CardKind.Approval) {
-                Outcome(HqIcons.Check, Mts.BrandBlue, "If you allow it", "HQ records your yes. What asked then goes ahead.")
-                Outcome(HqIcons.Close, Mts.InkMuted, stringResource(R.string.helpers_if_you_say_not_now), "Nothing is done.")
+                Outcome(HqIcons.Check, Mts.BrandBlue, stringResource(R.string.helpers_if_you_allow), stringResource(R.string.inbox_if_allowed))
+                Outcome(HqIcons.Close, Mts.InkMuted, stringResource(R.string.helpers_if_you_say_not_now), stringResource(R.string.inbox_if_declined))
             }
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                KeyValue("Asked by", card.asked)
-                KeyValue("When", InboxWords.clock(card.createdAt).let { if (it.isBlank()) InboxWords.ago(card.createdAt) else if (InboxWords.sameDay(card.createdAt)) "$it today" else it })
+                KeyValue(stringResource(R.string.inbox_d_asked_by), card.asked)
+                KeyValue(stringResource(R.string.inbox_d_when), InboxWords.clock(card.createdAt).let { if (it.isBlank()) InboxWords.ago(card.createdAt) else if (InboxWords.sameDay(card.createdAt)) stringResource(R.string.new_signin_today, it) else it })
             }
         }
         Column(Modifier.fillMaxWidth().background(Mts.Surface100).drawBehind { drawLine(Mts.Hairline, Offset.Zero, Offset(size.width, 0f), 1.dp.toPx()) }.padding(start = 16.dp, top = 12.dp, end = 16.dp, bottom = 24.dp)) {
@@ -973,7 +981,7 @@ private fun Outcome(icon: ImageVector, tint: androidx.compose.ui.graphics.Color,
 @Composable
 private fun KeyValue(key: String, value: String) {
     Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-        Text(key, style = HqType.BodySmBold, color = Mts.Ink, modifier = Modifier.width(90.dp))
+        Text(key, style = HqType.BodySmBold, color = Mts.Ink, modifier = Modifier.width(with(androidx.compose.ui.platform.LocalDensity.current) { 90.dp * fontScale.coerceAtMost(1.5f) }))
         Text(value, style = HqType.BodySm, color = Mts.InkMuted)
     }
 }

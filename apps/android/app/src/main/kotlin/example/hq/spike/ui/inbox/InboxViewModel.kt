@@ -433,7 +433,7 @@ class InboxViewModel(app: Application) : AndroidViewModel(app) {
             it.copy(
                 answering = it.answering - card.id,
                 details = null,
-                line = InboxLine(if (choice.isAllow) "Allowed." else "Not now. Nothing was done."),
+                line = InboxLine(answeredLine(card.kind, choice.isAllow)),
                 needs = it.needs.filter { n -> n.id !in card.ids },
             )
         }
@@ -532,7 +532,8 @@ class InboxViewModel(app: Application) : AndroidViewModel(app) {
         val stopped = when (kind) {
             CardKind.DeskCap -> if (allow) R.string.desk_cap_raised else R.string.desk_cap_stopped
             CardKind.PausedHelper -> if (allow) R.string.paused_helper_resumed else R.string.paused_helper_stopped
-            else -> return if (allow) "Allowed." else "Not now. Nothing was done."
+            CardKind.Approval, CardKind.HelperAsks, CardKind.SandboxGrant -> if (allow) R.string.inbox_answer_allowed else R.string.helpers_answer_not_now_nothing
+            else -> if (allow) R.string.inbox_answer_allowed else R.string.inbox_put_off
         }
         return getApplication<Application>().getString(stopped)
     }
