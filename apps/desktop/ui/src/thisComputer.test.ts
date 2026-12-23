@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test'
-import { agoText, describe as view, externalLines, kindOf, lockdownWho, stopIsRisky, type Report } from './thisComputer'
+import { agoText, describe as view, externalLines, kindOf, lastRunText, lockdownWho, stopIsRisky, type Report } from './thisComputer'
 
 const base: Report = {
   state: 'stopped',
@@ -23,7 +23,7 @@ const starting = (over: object): Report => ({
 })
 
 describe('This computer tab', () => {
-  test('off says HQ Hub starts nothing by itself', () => {
+  test('off says AgentHQ starts nothing by itself', () => {
     const v = view(base, false, null)
     expect(v.title).toBe('HQ is off')
     expect(v.lines[0]).toContain('starts nothing by itself')
@@ -59,7 +59,7 @@ describe('This computer tab', () => {
   test('a held port blocks Open HQ and says it waits', () => {
     const v = view({ ...base, serves_hub: true }, true, null)
     expect(v.kind).toBe('port_held')
-    expect(v.openWhy).toBe("Open HQ waits until HQ Hub holds the port itself.")
+    expect(v.openWhy).toBe("Open HQ waits until AgentHQ holds the port itself.")
   })
   test('stopping is risky only while helpers are working', () => {
     expect(stopIsRisky(base)).toBe(false)
@@ -95,5 +95,17 @@ describe('an HQ this app did not start', () => {
     expect(lines.at(-1)).toContain('process 4321')
     expect(lines.at(-1)).toContain('hq')
     expect(externalLines({ ...base, state: 'external' })).toHaveLength(2)
+  })
+})
+
+describe('the last run', () => {
+  const at = (day: number, hour: number) => new Date(2026, 11, day, hour).getTime() / 1000
+
+  test('says today only when it was today', () => {
+    const now = new Date(2026, 11, 23, 20)
+    expect(lastRunText({ started_at: at(23, 9), ended_at: at(23, 11) }, now)).toStartWith('Last run today,')
+    const before = lastRunText({ started_at: at(21, 9), ended_at: at(21, 11) }, now)
+    expect(before).not.toContain('today')
+    expect(before).toContain('21')
   })
 })

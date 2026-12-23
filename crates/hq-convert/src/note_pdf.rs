@@ -174,25 +174,9 @@ pub fn prepare_note_with(
         .map(|t| t.trim().to_owned())
         .filter(|t| !t.is_empty());
 
-    let mut lines: Vec<String> = Vec::new();
-    let mut fence: Option<String> = None;
-    for line in body.lines() {
-        let trimmed = line.trim_start();
-        if let Some(marker) = fence_marker(trimmed) {
-            match &fence {
-                None => fence = Some(marker),
-                Some(open) if marker.starts_with(open.as_str()) => fence = None,
-                Some(_) => {}
-            }
-            lines.push(line.to_owned());
-            continue;
-        }
-        if fence.is_some() {
-            lines.push(line.to_owned());
-            continue;
-        }
-        lines.push(rewrite_line(line, note_dir, vault, keep_callouts));
-    }
+    let mut lines = outside_code(body, |line| {
+        rewrite_line(line, note_dir, vault, keep_callouts)
+    });
 
     // The title block already prints the title, so a leading H1 that says the
     // same thing would appear twice.
@@ -217,6 +201,36 @@ pub fn prepare_note_with(
         title: title.unwrap_or_else(|| fallback_title.to_owned()),
         markdown: lines.join("\n"),
     }
+}
+
+/// The body's lines, each one that is not part of a code block passed through `rewrite`.
+fn outside_code(body: &str, rewrite: impl Fn(&str) -> String) -> Vec<String> {
+    let mut lines: Vec<String> = Vec::new();
+    let mut fence: Option<String> = None;
+    for line in body.lines() {
+        if let Some(marker) = fence_marker(line.trim_start()) {
+            match &fence {
+                None => fence = Some(marker),
+                Some(open) if marker.starts_with(open.as_str()) => fence = None,
+                Some(_) => {}
+            }
+            lines.push(line.to_owned());
+        } else if fence.is_some() {
+            lines.push(line.to_owned());
+        } else {
+            lines.push(rewrite(line));
+        }
+    }
+    lines
+}
+
+/// `markdown` with the note syntax only a vault understands written out: `[[Projects/Kitende]]`
+/// as "Kitende", `![[site.png]]` as a picture, `%% notes to self %%` left out. Code is untouched.
+pub fn plain_links(markdown: &str, note_dir: &Path, vault: &Path) -> String {
+    outside_code(markdown, |line| {
+        vault_syntax(&COMMENT_RE.replace_all(line, ""), note_dir, vault)
+    })
+    .join("\n")
 }
 
 /// Returns `(frontmatter, body)`. Text without a closed `---` block comes back whole.
@@ -262,7 +276,28 @@ fn rewrite_line(line: &str, note_dir: &Path, vault: &Path, keep_callouts: bool) 
         let dest = c.get(2).or_else(|| c.get(3)).map_or("", |m| m.as_str());
         rewrite_image(alt, dest, note_dir, vault)
     });
-    let line = EMBED_RE.replace_all(&line, |c: &Captures| {
+    let line = vault_syntax(&line, note_dir, vault);
+    if keep_callouts {
+        return line;
+    }
+    match CALLOUT_RE.captures(&line) {
+        Some(c) => {
+            let kind = capitalise(&c[2]);
+            let title = c[3].trim();
+            let label = if title.is_empty() {
+                kind
+            } else {
+                format!("{kind}: {title}")
+            };
+            format!("{}**{label}**", &c[1])
+        }
+        None => line,
+    }
+}
+
+/// Embeds and wiki links as plain pictures and words.
+fn vault_syntax(line: &str, note_dir: &Path, vault: &Path) -> String {
+    let line = EMBED_RE.replace_all(line, |c: &Captures| {
         let target = c[1].trim();
         let alt = c
             .get(2)
@@ -278,28 +313,14 @@ fn rewrite_line(line: &str, note_dir: &Path, vault: &Path, keep_callouts: bool) 
             display_name(target)
         }
     });
-    let line = WIKILINK_RE.replace_all(&line, |c: &Captures| {
-        c.get(2)
-            .map(|m| m.as_str().trim().to_owned())
-            .filter(|a| !a.is_empty())
-            .unwrap_or_else(|| display_name(c[1].trim()))
-    });
-    if keep_callouts {
-        return line.into_owned();
-    }
-    match CALLOUT_RE.captures(&line) {
-        Some(c) => {
-            let kind = capitalise(&c[2]);
-            let title = c[3].trim();
-            let label = if title.is_empty() {
-                kind
-            } else {
-                format!("{kind}: {title}")
-            };
-            format!("{}**{label}**", &c[1])
-        }
-        None => line.into_owned(),
-    }
+    WIKILINK_RE
+        .replace_all(&line, |c: &Captures| {
+            c.get(2)
+                .map(|m| m.as_str().trim().to_owned())
+                .filter(|a| !a.is_empty())
+                .unwrap_or_else(|| display_name(c[1].trim()))
+        })
+        .into_owned()
 }
 
 fn rewrite_image(alt: &str, dest: &str, note_dir: &Path, vault: &Path) -> String {
@@ -825,6 +846,16 @@ mod tests {
             &v,
         );
         assert_eq!(p.markdown, "See Alpha, the beta and Gamma.");
+    }
+
+    #[test]
+    fn plain_links_writes_vault_syntax_out_and_leaves_code_alone() {
+        let v = vault();
+        let md = "See [[Projects/Kitende|the site]] and [[Projects/Kitende]]. %% mine %%\n```\n[[raw]]\n```\n> [!tip] Keep";
+        assert_eq!(
+            plain_links(md, v.path(), v.path()),
+            "See the site and Kitende. \n```\n[[raw]]\n```\n> [!tip] Keep"
+        );
     }
 
     #[test]

@@ -17,7 +17,7 @@ pub use chart::{ChartKind, ChartSeries, ChartSpec, MAX_SERIES};
 
 use hq_suite_md::ColType;
 
-pub use cells::formula_is_safe;
+pub use cells::{formula_is_safe, is_total_row};
 pub use exchange::{ExchangeSheet, ID_HEADER, write_exchange};
 
 /// Longest sheet name Excel accepts.

@@ -203,6 +203,7 @@ class InboxViewModel(app: Application) : AndroidViewModel(app) {
     private val queue = ClearQueue({ id -> client.answerNotification(id, "dismiss") }, { id -> Undo.restore(ClientRestore(client), UndoKind.Notification, id) })
     private var frozen = false
     private val bringing = BringBackGuard()
+    private val reads = ReadOrder()
 
     val actions = InboxActions(
         onRefresh = { viewModelScope.launch { refresh() } }, onTab = ::selectTab, onAllow = { answer(it, allow = true) }, onAllowSite = { answer(it, allow = true, action = "approve_site") }, onAllowPattern = { answer(it, allow = true, action = "approve_pattern") }, onAllowRule = { answer(it, allow = true, action = InboxWords.ALLOW_RULE_ACTION) }, onNotNow = { answer(it, allow = false) },
@@ -264,11 +265,12 @@ class InboxViewModel(app: Application) : AndroidViewModel(app) {
 
     suspend fun refresh() {
         refreshBanner()
+        val turn = reads.begin()
         readAt = System.currentTimeMillis()
         val pending = try { client.notifications("pending", PENDING_LIMIT) } catch (e: HqUnavailable) { null }
         if (frozen) return
         if (pending == null) {
-            _state.update { it.copy(loaded = true, offline = true) }
+            if (reads.lands(turn)) _state.update { it.copy(loaded = true, offline = true) }
             return
         }
         val history = try { client.notifications("history", HISTORY_LIMIT) } catch (e: HqUnavailable) { null }
@@ -283,10 +285,18 @@ class InboxViewModel(app: Application) : AndroidViewModel(app) {
         // Asked only when two or more pieces of finished work wait; an HQ without the route has none to offer.
         val handoffsSafe = if (lists.needs.count { it.sourceTask == HandoffDesk.SOURCE } < HandoffDesk.MIN) 0 else
             try { HandoffDesk.safeCount(client.handoffs(), lists.needs) } catch (e: HqUnavailable) { 0 }
-        // An HQ without the route (older build) answers an error: no requests, the same as none pending.
-        val secrets = try { client.pendingSecrets() } catch (e: HqUnavailable) { emptyList() }
+        // An HQ without the route (older build) says so: no requests. A link that failed says nothing, and the card stays with what was typed into it.
+        val secrets = try { client.pendingSecrets() } catch (e: HqUnavailable) { secretsAfter(e, _state.value.secrets) }
+        if (!reads.lands(turn)) return
+        val leaving = queue.pending
         // A poll that began before an answer landed must not bring its card back beside the receipt.
-        _state.update { it.copy(secrets = secrets.filter { s -> it.secretReceipts.none { r -> r.resolution.requestId == s.requestId } }, loaded = true, offline = false, needs = lists.needs, updates = lists.updates, done = lists.done, handoffsSafe = handoffsSafe, sandboxStarters = starters, details = it.details?.let { d -> lists.needs.firstOrNull { n -> n.id == d.id } }, ownerOnlyCount = pending.needsOwnerOnly, checkedAt = InboxWords.clock(java.time.OffsetDateTime.now().toString())) }
+        _state.update { it.copy(secrets = secrets.filter { s -> it.secretReceipts.none { r -> r.resolution.requestId == s.requestId } }, loaded = true, offline = false, needs = lists.needs.filter { n -> !leaving.containsAll(n.ids) }, updates = lists.updates.filter { u -> !leaving.containsAll(u.ids) }, done = lists.done, handoffsSafe = handoffsSafe, sandboxStarters = starters, details = it.details?.let { d -> lists.needs.firstOrNull { n -> n.id == d.id } }, ownerOnlyCount = pending.needsOwnerOnly, checkedAt = InboxWords.clock(java.time.OffsetDateTime.now().toString())) }
+    }
+
+    /** Reads again after the owner answered something, and drops any read already on its way: that one still lists what was answered. */
+    private suspend fun readAgain() {
+        reads.outdate()
+        refresh()
     }
 
     /** A secret request was answered: its card gives way to a receipt now, not at the next poll. */
@@ -297,7 +307,7 @@ class InboxViewModel(app: Application) : AndroidViewModel(app) {
             ui.copy(secrets = ui.secrets.filter { it.requestId != res.requestId }, secretReceipts = kept)
         }
         viewModelScope.launch {
-            refresh()
+            readAgain()
             // The receipt holds a chat's slot, so it goes after a while; Done keeps the lasting record.
             kotlinx.coroutines.delay(SECRET_RECEIPT_KEEP_MS)
             _state.update { ui -> ui.copy(secretReceipts = ui.secretReceipts.filter { it.resolution.requestId != res.requestId }) }
@@ -341,7 +351,7 @@ class InboxViewModel(app: Application) : AndroidViewModel(app) {
                 if (failed) it.copy(signingOut = false, signOutError = ctx.getString(R.string.fail_sign_out_no_reply, name))
                 else it.copy(signingOut = false, askSignOut = null, details = null, line = InboxLine(ctx.getString(R.string.sign_out_device_done, name)))
             }
-            refresh()
+            readAgain()
         }
     }
 
@@ -365,7 +375,7 @@ class InboxViewModel(app: Application) : AndroidViewModel(app) {
             } finally {
                 bringing.end(card.id)
             }
-            refresh()
+            readAgain()
             actions.onBroughtBack(ChatLink.threadOf(card.link))
         }
     }
@@ -398,7 +408,7 @@ class InboxViewModel(app: Application) : AndroidViewModel(app) {
     /** Marks outside-text replies in [threadId] up to [through] as reviewed, then refreshes notifications. */
     suspend fun markThreadReviewed(threadId: String, through: String) {
         client.markThreadReviewed(threadId, through)
-        refresh()
+        readAgain()
     }
 
     /** Runs one notification answer with shared in-flight guard, 409 handling and failure reporting. */
@@ -414,7 +424,7 @@ class InboxViewModel(app: Application) : AndroidViewModel(app) {
                         // A question says which it was (answered, dismissed or lapsed) in the server's own plain words.
                         val said = e.serverMessage?.takeIf { card.kind == CardKind.Ask && it.isNotBlank() } ?: "Already answered."
                         _state.update { it.copy(answering = it.answering - card.id, details = null, line = InboxLine(said)) }
-                        refresh()
+                        readAgain()
                     }
                     e.status == HqClient.HTTP_BAD_REQUEST && !e.serverMessage.isNullOrBlank() -> {
                         _state.update { it.copy(answering = it.answering + (card.id to Answer.Failed(e.serverMessage))) }
@@ -433,19 +443,19 @@ class InboxViewModel(app: Application) : AndroidViewModel(app) {
             it.copy(
                 answering = it.answering - card.id,
                 details = null,
-                line = InboxLine(if (choice.isAllow) "Allowed." else "Not now. Nothing was done."),
+                line = InboxLine(answeredLine(card.kind, choice.isAllow)),
                 needs = it.needs.filter { n -> n.id !in card.ids },
             )
         }
         showResolved(card, choice.isAllow)
-        refresh()
+        readAgain()
     }
 
     /** Done or Snooze on a reminder's ping; HQ moves the reminder and takes the ping out of the list. */
     private fun answerReminder(card: InboxCard, action: String, until: Long?) = submitAnswer(card) {
         client.answerNotification(card.id, action, until = until)
         _state.update { it.copy(answering = it.answering - card.id, details = null, line = InboxLine(if (action == "done") "Done." else "Snoozed.")) }
-        refresh()
+        readAgain()
     }
 
     /** The owner's answers to a question HQ asked. The card leaves at once; a 409 (answered or lapsed first) is said by [submitAnswer]. */
@@ -463,7 +473,7 @@ class InboxViewModel(app: Application) : AndroidViewModel(app) {
             )
         }
         showResolved(card, allowed = true, said = words)
-        refresh()
+        readAgain()
     }
 
     /** Not now on a question: it stays on the list and HQ asks again after the wait. */
@@ -471,7 +481,7 @@ class InboxViewModel(app: Application) : AndroidViewModel(app) {
         val ask = card.ask ?: return@submitAnswer
         client.snoozeAsk(ask.askId)
         _state.update { it.copy(answering = it.answering - card.id, details = null, line = InboxLine(getApplication<Application>().getString(R.string.ask_back_later))) }
-        refresh()
+        readAgain()
     }
 
     /** Approve all (low risk). HQ checks each card again; what it leaves waiting keeps its own card, and the count is said on the offer. */
@@ -488,7 +498,7 @@ class InboxViewModel(app: Application) : AndroidViewModel(app) {
                 app.getString(R.string.batch_approve_failed)
             }
             _state.update { it.copy(batchBusy = false, batchNote = note) }
-            refresh()
+            readAgain()
             kotlinx.coroutines.delay(BATCH_NOTE_MS)
             _state.update { if (it.batchNote == note) it.copy(batchNote = null) else it }
         }
@@ -525,14 +535,15 @@ class InboxViewModel(app: Application) : AndroidViewModel(app) {
             )
         }
         if (card.kind == CardKind.Approval || card.kind == CardKind.SandboxGrant || card.kind == CardKind.HelperAsks) showResolved(card, allow)
-        refresh()
+        readAgain()
     }
 
     private fun answeredLine(kind: CardKind, allow: Boolean): String {
         val stopped = when (kind) {
             CardKind.DeskCap -> if (allow) R.string.desk_cap_raised else R.string.desk_cap_stopped
             CardKind.PausedHelper -> if (allow) R.string.paused_helper_resumed else R.string.paused_helper_stopped
-            else -> return if (allow) "Allowed." else "Not now. Nothing was done."
+            CardKind.Approval, CardKind.HelperAsks, CardKind.SandboxGrant -> if (allow) R.string.inbox_answer_allowed else R.string.helpers_answer_not_now_nothing
+            else -> if (allow) R.string.inbox_answer_allowed else R.string.inbox_put_off
         }
         return getApplication<Application>().getString(stopped)
     }
@@ -551,7 +562,7 @@ class InboxViewModel(app: Application) : AndroidViewModel(app) {
                 app.getString(R.string.handoff_desk_failed)
             }
             _state.update { it.copy(handoffBusy = false, handoffNote = note) }
-            refresh()
+            readAgain()
             kotlinx.coroutines.delay(BATCH_NOTE_MS)
             _state.update { if (it.handoffNote == note) it.copy(handoffNote = null) else it }
         }
@@ -563,7 +574,7 @@ class InboxViewModel(app: Application) : AndroidViewModel(app) {
         val check = HelperWords.checkAnswer(HelperWords.blocked(card.excerpt), screen.lines, key, screen.live)
         if (check != AnswerCheck.Ok) {
             _state.update { it.copy(answering = it.answering + (card.id to Answer.Failed(HelperWords.checkWords(example.hq.spike.ui.shell.Words.of(getApplication<Application>()), check)))) }
-            refresh()
+            readAgain()
             return false
         }
         try {
@@ -584,7 +595,7 @@ class InboxViewModel(app: Application) : AndroidViewModel(app) {
         val line = app.resources.getQuantityString(ClearWords.plural(cards), cards.size, cards.size)
         _state.update { it.copy(line = InboxLine(line, app.getString(R.string.undo)), updates = it.updates.filter { u -> u.id !in ids }, needs = it.needs.filter { n -> n.id !in ids }) }
         val batch = queue.begin(cards)
-        viewModelScope.launch { queue.run(batch) }
+        viewModelScope.launch { queue.run(batch); readAgain() }
     }
 
     private fun undo() {
@@ -599,7 +610,7 @@ class InboxViewModel(app: Application) : AndroidViewModel(app) {
                     needs = (it.needs + cards.filter { c -> c.kind != CardKind.Update }).distinctBy { n -> n.id },
                 )
             }
-            refresh()
+            readAgain()
         }
     }
 
@@ -629,7 +640,7 @@ class InboxViewModel(app: Application) : AndroidViewModel(app) {
         _state.update { it.copy(updates = it.updates.map { u -> u.copy(read = true) }) }
         viewModelScope.launch {
             try { client.markAllRead() } catch (e: HqUnavailable) { /* the next poll shows what HQ holds */ }
-            refresh()
+            readAgain()
         }
     }
 
@@ -646,7 +657,7 @@ class InboxViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch {
             val cleared = try { client.clearDone(); true } catch (e: HqUnavailable) { false }
             _state.update { it.copy(done = if (cleared) emptyList() else it.done, line = InboxLine(app.getString(if (cleared) R.string.inbox_done_cleared else R.string.activity_clear_failed))) }
-            refresh()
+            readAgain()
         }
     }
 
@@ -670,7 +681,7 @@ class InboxViewModel(app: Application) : AndroidViewModel(app) {
                 else -> null
             }
             _state.update { it.copy(restoring = it.restoring - ids.toSet(), line = line?.let { text -> InboxLine(text) }) }
-            refresh()
+            readAgain()
         }
     }
 
@@ -682,7 +693,7 @@ class InboxViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch {
             val result = Undo.restore(ClientRestore(client), UndoKind.Notification, entry.id)
             _state.update { it.copy(restoring = it.restoring - entry.id, line = Undo.failLine(app, result)?.let { text -> InboxLine(text) }) }
-            refresh()
+            readAgain()
         }
     }
 
@@ -709,9 +720,10 @@ fun inboxLists(pending: List<example.hq.spike.data.HqClient.InboxItem>, history:
         .sortedWith(compareBy({ NEEDS_ORDER.indexOf(it.kind) }, { if (it.kind == CardKind.Approval || it.kind == CardKind.TaskReview) it.createdAt else "" }))
     val done = history.filter { it.kind == "action_needed" && (it.state == "approved" || it.state == "dismissed" || it.expiredReason != null) }
         .map {
-            val title = InboxWords.card(it).title
+            val card = InboxWords.card(it)
+            val title = card.title
             if (it.expiredReason != null) DoneEntry(it.id, title, it.createdAt, expired = true, note = InboxWords.clearedNote(it.expiredReason))
-            else DoneEntry(it.id, (if (it.state == "approved") "Allowed: " else "Not now: ") + title, it.createdAt)
+            else DoneEntry(it.id, InboxWords.decidedWord(card.kind, it.state == "approved") + title, it.createdAt)
         }
     return InboxLists(needs, foldUpdates(cards.filter { it.kind == CardKind.Update }), done)
 }
@@ -733,3 +745,7 @@ fun foldUpdates(updates: List<InboxCard>): List<InboxCard> {
     }
     return kept
 }
+
+/** The secret requests to show when HQ did not list them: none when it has no such list, the ones already on screen when it did not answer. */
+internal fun secretsAfter(e: HqUnavailable, shown: List<PendingSecret>): List<PendingSecret> =
+    if (e.status == HqClient.HTTP_NOT_FOUND) emptyList() else shown

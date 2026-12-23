@@ -187,6 +187,7 @@ impl Writer {
                 Inline::Emph(c) => out.push_str(&format!("<em>{}</em>", self.inlines(c))),
                 Inline::Strong(c) => out.push_str(&format!("<strong>{}</strong>", self.inlines(c))),
                 Inline::Strike(c) => out.push_str(&format!("<del>{}</del>", self.inlines(c))),
+                Inline::Mark(c) => out.push_str(&format!("<mark>{}</mark>", self.inlines(c))),
                 Inline::Code(c) => out.push_str(&format!("<code>{}</code>", escape(c))),
                 Inline::Link { url, content } => {
                     if safe_url(url) {
@@ -207,8 +208,10 @@ impl Writer {
                         escape(alt)
                     )),
                     None => {
-                        let label = if alt.is_empty() { "image" } else { alt };
-                        out.push_str(&format!("<em>[{} unavailable]</em>", escape(label)));
+                        out.push_str(&format!(
+                            "<em>{}</em>",
+                            escape(&crate::util::picture_missing(alt))
+                        ));
                     }
                 },
                 Inline::SoftBreak => out.push('\n'),
@@ -296,6 +299,6 @@ mod tests {
             Some(root.path()),
         );
         assert_eq!(h.matches("data:image/png;base64,").count(), 1, "{h}");
-        assert!(h.contains("[out unavailable]"));
+        assert!(h.contains("[image unavailable: out]"));
     }
 }

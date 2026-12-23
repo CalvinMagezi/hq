@@ -22,7 +22,7 @@ fun inboxFixture(name: String?): InboxUi? {
     )
     val done = listOf(
         DoneEntry("d1", "Allowed: Claude edits Chat.dc.html", ago(30)),
-        DoneEntry("d2", "Not now: Delete 3 old backups", ago(45)),
+        DoneEntry("d2", "Declined: Delete 3 old backups", ago(45)),
     )
     val real = realInbox(::ago)
     val base = InboxUi(loaded = true, needs = needs, updates = updates, done = done, checkedAt = "14:32")

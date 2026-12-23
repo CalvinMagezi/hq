@@ -20,9 +20,9 @@ pub(super) fn result_text(result: &hq_core::types::SessionResult) -> String {
             format!("_{}_", crate::failure_words::plain(error, !text.is_empty()))
         }
         SessionResult::BudgetExhausted(_) => {
-            "_[incomplete: stopped at the session budget cap]_".to_string()
+            "_HQ stopped here: this reply reached its spending limit._".to_string()
         }
-        // The session loop already appends its own "[Session stopped: time limit ...]" note.
+        // The session loop already says why it stopped.
         SessionResult::TimeLimitReached(_)
         | SessionResult::Complete(_)
         | SessionResult::Cancelled(_) => return text.to_string(),

@@ -45,6 +45,30 @@ pub fn counted(n: usize, word: &str) -> String {
     format!("{n} {word}{}", if n == 1 { "" } else { "s" })
 }
 
+/// `%41` and the like turned back into characters. Text that is not valid UTF-8 once decoded is
+/// returned as it came.
+pub fn percent_decode(s: &str) -> String {
+    if !s.contains('%') {
+        return s.to_string();
+    }
+    let digit = |c: Option<&u8>| char::from(*c?).to_digit(16);
+    let b = s.as_bytes();
+    let mut out = Vec::with_capacity(b.len());
+    let mut i = 0;
+    while i < b.len() {
+        if b[i] == b'%'
+            && let (Some(h), Some(l)) = (digit(b.get(i + 1)), digit(b.get(i + 2)))
+        {
+            out.push((h * 16 + l) as u8);
+            i += 3;
+            continue;
+        }
+        out.push(b[i]);
+        i += 1;
+    }
+    String::from_utf8(out).unwrap_or_else(|_| s.to_string())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -62,6 +86,14 @@ mod tests {
         assert_eq!(truncate_chars("héllo", 50), "héllo");
         assert_eq!(truncate_chars("", 3), "");
         assert_eq!(truncate_chars("abc", 0), "");
+    }
+
+    #[test]
+    fn percent_decode_reads_escapes_and_leaves_the_rest() {
+        assert_eq!(percent_decode("a%20b%c3%A9"), "a bé");
+        assert_eq!(percent_decode("%61bc%2"), "abc%2");
+        assert_eq!(percent_decode("100% %+f %zz"), "100% %+f %zz");
+        assert_eq!(percent_decode("%ff"), "%ff");
     }
 
     #[test]

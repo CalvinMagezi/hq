@@ -512,4 +512,31 @@ class NoticePostingTest {
         AlertPoster.repost(c, fresh, forceGeneral = false)
         assertTrue(shadowOf(nm).getNotification(AlertPoster.notificationId("v2")).flags and Notification.FLAG_ONLY_ALERT_ONCE != 0)
     }
+
+    @Test fun theLineForTheRestGoesWhenTheLastQuestionInEveryListIsAnswered() {
+        fun shown() = nm.activeNotifications.map { it.id }
+        val note = Notification.Builder(c, AlertPoster.NEEDS).setSmallIcon(android.R.drawable.stat_notify_sync).build()
+        nm.notify(NoticeIds.NEEDS_FOLDED, note)
+        nm.notify(NoticeIds.LOCK_BATCH, note)
+        AlertPoster.waitingNow(c, "phone", 7, lists = 2)
+        AlertPoster.waitingNow(c, "phone", 0, lists = 2)
+        assertEquals("the server's list has not been read yet", listOf(NoticeIds.LOCK_BATCH, NoticeIds.NEEDS_FOLDED), shown().sorted())
+        AlertPoster.waitingNow(c, "server", 1, lists = 2)
+        assertEquals("one still waits there", 2, shown().size)
+        AlertPoster.waitingNow(c, "server", 0, lists = 2)
+        assertEquals(emptyList<Int>(), shown())
+    }
+
+    @Test fun whatAllowLowRiskDidStaysOnTheShadeForItsFewSeconds() {
+        nm.notify(NoticeIds.LOCK_BATCH, Notification.Builder(c, AlertPoster.NEEDS).setSmallIcon(android.R.drawable.stat_notify_sync).build())
+        AlertPoster.waitingNow(c, "phone", 3, lists = 1)
+        AlertPoster.answeredNow(AnswerReceiver.BATCH)
+        AlertPoster.waitingNow(c, "phone", 0, lists = 1)
+        assertEquals(listOf(NoticeIds.LOCK_BATCH), nm.activeNotifications.map { it.id })
+    }
+
+    @Test fun noTwoNoticesShareANumber() {
+        assertEquals(NoticeIds.all.size, NoticeIds.all.toSet().size)
+        assertTrue(NoticeIds.all.all { it in 2 until NoticeIds.FIRST_HASHED })
+    }
 }

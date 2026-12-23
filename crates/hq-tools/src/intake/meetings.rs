@@ -16,11 +16,12 @@ use hq_core::intake::{
     normalise_title,
 };
 use hq_db::calendar::{self, Event};
-use hq_db::{Database, intake as rows, owner_prefs};
+use hq_db::owner_clock::{self, day_start};
+use hq_db::{Database, intake as rows};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
-use super::calendar::{day_start, json_of};
+use super::calendar::json_of;
 use super::gws::Gws;
 use super::router::{Adapter, Changes, Report, Router, run};
 
@@ -54,10 +55,7 @@ fn stamp(t: DateTime<Utc>) -> String {
 }
 
 pub(super) fn local_date(db: &Database, at: DateTime<Utc>) -> NaiveDate {
-    match owner_prefs::timezone(db) {
-        Some(tz) => at.with_timezone(&tz).date_naive(),
-        None => at.with_timezone(&chrono::Local).date_naive(),
-    }
+    owner_clock::local(db, at).date_naive()
 }
 
 /// Whether to search now: the first time, when a meeting of this account ended a little while

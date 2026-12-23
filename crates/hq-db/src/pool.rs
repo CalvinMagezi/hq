@@ -10,23 +10,26 @@ use crate::migrations;
 /// What `busy_timeout` in [`PRAGMAS`] is, for putting a connection back after a shorter wait.
 const DEFAULT_BUSY_WAIT: std::time::Duration = std::time::Duration::from_secs(30);
 
-/// Performance pragmas applied to every new connection in the pool.
-///
-/// `busy_timeout` is deliberately generous: the vault DB is legitimately shared
-/// with long-lived peers (Hermes' `hq mcp-serve`, CLI invocations, the web app).
-/// A WAL checkpoint against a large WAL routinely exceeds 5s, and giving up that
-/// early was the direct cause of the launchd crash loop on 2026-07-29.
 /// How long a chat turn or tool call that a person is waiting on lets another writer hold the
 /// lock before it answers that the database is busy. Background work keeps the 30 seconds.
 pub const INTERACTIVE_WAIT: std::time::Duration = std::time::Duration::from_secs(10);
 
+/// Performance pragmas applied to every new connection in the pool.
+///
+/// `busy_timeout` is deliberately generous: the vault DB is legitimately shared
+/// with long-lived peers (`hq mcp-serve`, CLI invocations, the web app).
+/// A WAL checkpoint against a large WAL routinely exceeds 5s, and giving up that
+/// early was the direct cause of the launchd crash loop on 2026-07-29.
+///
+/// `journal_size_limit` cuts the WAL file back after a checkpoint. SQLite reuses the file but never
+/// shortens it by itself, so one large write (an import, a prune) used to hold its size for good.
 const PRAGMAS: &str = "
     PRAGMA busy_timeout=30000;
+    PRAGMA journal_size_limit=16777216;
     PRAGMA synchronous=NORMAL;
     PRAGMA mmap_size=67108864;
     PRAGMA cache_size=2000;
     PRAGMA foreign_keys=ON;
-    PRAGMA auto_vacuum=INCREMENTAL;
 ";
 
 /// A simple r2d2 connection manager for rusqlite.
@@ -118,6 +121,10 @@ impl ManageConnection for SqliteConnectionManager {
         retry_busy("connect", || {
             let conn = Connection::open(&self.connection_string)?;
 
+            // Only a file with nothing in it yet can take this, and switching to WAL writes the
+            // first page, so it comes before that. The other way round every new database was
+            // made without it and then rebuilt by a full VACUUM (`migrations::run`).
+            conn.execute_batch("PRAGMA busy_timeout=30000; PRAGMA auto_vacuum=INCREMENTAL;")?;
             // WAL is not supported for in-memory DBs
             if !self.is_memory {
                 conn.execute_batch("PRAGMA journal_mode=WAL;")?;
@@ -132,8 +139,10 @@ impl ManageConnection for SqliteConnectionManager {
         conn.execute_batch("")
     }
 
-    fn has_broken(&self, _conn: &mut Connection) -> bool {
-        false
+    /// A connection still inside a transaction (its closure panicked) would hold the write lock
+    /// from inside the pool, so it is closed, which undoes the transaction.
+    fn has_broken(&self, conn: &mut Connection) -> bool {
+        !conn.is_autocommit()
     }
 }
 
@@ -162,6 +171,41 @@ fn make_side_files_private(db_path: &Path) {
         if let Err(e) = hq_core::fs_private::make_private(Path::new(&side)) {
             warn!(path = ?side, "could not make the database file private: {e}");
         }
+    }
+}
+
+/// In a test, starts an empty database from an already migrated one (`test_template`). Any trouble
+/// leaves the database empty, and the migrations then run as they do in an installed `hq`.
+fn fill_from_test_template(conn: &mut Connection) {
+    let Some(template) = crate::test_template::path() else {
+        return;
+    };
+    let empty = conn
+        .query_row("SELECT COUNT(*) FROM sqlite_master", [], |r| {
+            r.get::<_, i64>(0)
+        })
+        .is_ok_and(|n| n == 0);
+    if empty && let Err(e) = crate::test_template::copy_into(conn, template) {
+        warn!("the test database template was not used: {e:#}");
+    }
+}
+
+/// A closure that returns with its transaction still open (an early `?` between `BEGIN` and
+/// `COMMIT`) must not give the connection back like that: it would keep the write lock, and every
+/// other writer would wait 30 seconds and fail until the process ended. Its changes are undone, and
+/// a closure that thought it had succeeded is told it did not.
+fn undo_open_transaction<T>(conn: &Connection, out: Result<T>) -> Result<T> {
+    if let Err(e) = conn.execute_batch("ROLLBACK") {
+        warn!("could not undo a transaction that was left open: {e}");
+    }
+    match out {
+        Ok(_) => {
+            tracing::error!("a database write returned with its transaction open; it was undone");
+            Err(anyhow::anyhow!(
+                "the database change was not finished, so none of it was saved"
+            ))
+        }
+        Err(e) => Err(e),
     }
 }
 
@@ -270,7 +314,8 @@ impl Database {
 
         // Run migrations on one connection. Migrations take a write lock, so
         // they get the same backoff treatment as connection setup.
-        let conn = pool.get()?;
+        let mut conn = pool.get()?;
+        fill_from_test_template(&mut conn);
         retry_busy("migrations", || {
             migrations::run(&conn).map_err(|e| {
                 // Preserve a genuine rusqlite error so is_busy() can classify it;
@@ -319,7 +364,8 @@ impl Database {
             .max_size(8) // The named memdb is one database for every connection in the pool
             .build(manager)?;
 
-        let conn = pool.get()?;
+        let mut conn = pool.get()?;
+        fill_from_test_template(&mut conn);
         migrations::run(&conn)?;
 
         Ok(Self {
@@ -389,7 +435,10 @@ impl Database {
         if let Some(wait) = wait {
             let _ = conn.busy_timeout(wait);
         }
-        let out = f(&conn);
+        let mut out = f(&conn);
+        if !conn.is_autocommit() {
+            out = undo_open_transaction(&conn, out);
+        }
         if wait.is_some() {
             let _ = conn.busy_timeout(DEFAULT_BUSY_WAIT);
         }
@@ -408,6 +457,12 @@ impl Database {
     /// changed, in this process at once and in another within seconds.
     pub fn changes(&self) -> crate::changes::Changes {
         self.hub.subscribe()
+    }
+
+    /// Wakes what waits on [`Database::changes`] although nothing was written: for a caller that
+    /// sees work a watcher's own timer missed, as one does when the machine slept through it.
+    pub fn wake_watchers(&self) {
+        self.hub.announce();
     }
 
     /// Looks for other processes' writes every couple of seconds (and not every half minute)
@@ -524,6 +579,86 @@ mod open_existing_tests {
             .unwrap();
         assert_eq!(migrated, 0);
         assert!(crate::web_auth::is_revoked(&db, "operator-env-token").is_err());
+    }
+}
+
+#[cfg(test)]
+mod left_open_tests {
+    use super::*;
+
+    fn rows(db: &Database) -> i64 {
+        db.with_conn(|c| Ok(c.query_row("SELECT COUNT(*) FROM t", [], |r| r.get(0))?))
+            .unwrap()
+    }
+
+    /// Mutation: the open transaction is left as it is. The next writer on another connection then
+    /// waits out its busy time and fails, and goes on failing until the process ends.
+    #[test]
+    fn a_transaction_left_open_is_undone_and_frees_the_write_lock() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let path = dir.path().join("vault.db");
+        let db = Database::open(&path).unwrap();
+        db.with_conn(|c| Ok(c.execute_batch("CREATE TABLE t (a INTEGER)")?))
+            .unwrap();
+
+        let failed = db.with_conn(|c| -> Result<()> {
+            c.execute_batch("BEGIN IMMEDIATE; INSERT INTO t VALUES (1);")?;
+            anyhow::bail!("gave up half way")
+        });
+        assert_eq!(failed.unwrap_err().to_string(), "gave up half way");
+        let forgot =
+            db.with_conn(|c| Ok(c.execute_batch("BEGIN IMMEDIATE; INSERT INTO t VALUES (2);")?));
+        assert!(forgot.is_err(), "an unfinished change is not a success");
+
+        let other = Connection::open(&path).unwrap();
+        other
+            .busy_timeout(std::time::Duration::from_millis(50))
+            .unwrap();
+        other.execute("INSERT INTO t VALUES (3)", []).unwrap();
+        assert_eq!(rows(&db), 1, "only the finished write is there");
+    }
+
+    #[test]
+    fn a_panic_inside_a_transaction_does_not_put_it_back_in_the_pool() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let path = dir.path().join("vault.db");
+        let db = Database::open(&path).unwrap();
+        db.with_conn(|c| Ok(c.execute_batch("CREATE TABLE t (a INTEGER)")?))
+            .unwrap();
+        let panicking = db.clone();
+        let joined = std::thread::spawn(move || {
+            let _ = panicking.with_conn(|c| -> Result<()> {
+                c.execute_batch("BEGIN IMMEDIATE; INSERT INTO t VALUES (1);")?;
+                panic!("inside a transaction")
+            });
+        })
+        .join();
+        assert!(joined.is_err());
+
+        let other = Connection::open(&path).unwrap();
+        other
+            .busy_timeout(std::time::Duration::from_millis(50))
+            .unwrap();
+        other.execute("INSERT INTO t VALUES (3)", []).unwrap();
+        assert_eq!(rows(&db), 1);
+    }
+
+    /// Mutation: `auto_vacuum` set after `journal_mode=WAL` again.
+    #[test]
+    fn a_new_database_can_give_space_back_without_being_rebuilt() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let conn = SqliteConnectionManager::file(dir.path().join("new.db"))
+            .connect()
+            .unwrap();
+        conn.execute_batch("CREATE TABLE t (a INTEGER)").unwrap();
+        let mode: i64 = conn
+            .query_row("PRAGMA auto_vacuum", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(mode, 2);
+        let journal: String = conn
+            .query_row("PRAGMA journal_mode", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(journal, "wal");
     }
 }
 

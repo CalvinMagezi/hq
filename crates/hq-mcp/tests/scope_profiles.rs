@@ -140,6 +140,24 @@ async fn the_agent_profile_cannot_write_the_owners_people_money_and_family_folde
     }
     let ok = call(&s, agent, "vault_write_note", write("Inbox/found.md")).await;
     assert!(ran(&ok), "{ok:?}");
+    // The short way to write a note names a folder, not a path, and is held to the same rule.
+    let note = |folder: &str| json!({"folder": folder, "title": "x", "content": "found"});
+    for folder in [
+        "People",
+        "finances/2026",
+        "Notebooks/Family",
+        "./People/",
+        "Peo..ple",
+    ] {
+        let refused = call(&s, agent, "vault_note", note(folder)).await;
+        let message = refused.err().unwrap_or_default();
+        assert!(
+            message.contains("People, Finances and Family"),
+            "{folder}: {message}"
+        );
+    }
+    let ok = call(&s, agent, "vault_note", note("Projects/People")).await;
+    assert!(ran(&ok), "{ok:?}");
     // Reading is allowed: the folder is read-only, not hidden.
     let read = call(&s, agent, "vault_list", json!({"directory": "People"})).await;
     assert!(ran(&read), "{read:?}");

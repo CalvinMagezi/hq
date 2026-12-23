@@ -57,5 +57,7 @@ class ConnectionTest {
         assertEquals(R.string.outcome_start_hq, ConnectionWords.outcome(Connection.Stopped(0, null), retriesItself = false))
         assertEquals(R.string.outcome_hq_fine, ConnectionWords.outcome(Connection.AiNotAnswering(null, 0), retriesItself = true))
         assertEquals(null, ConnectionWords.reason(Connection.Connected))
+        assertEquals(true, ConnectionWords.repeats("You're offline", "You're offline."))
+        assertEquals(false, ConnectionWords.repeats("Signed out of your server", "This phone is signed out of your server HQ."))
     }
 }

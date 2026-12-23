@@ -309,9 +309,7 @@ mod tests {
     }
 
     fn setup() -> rusqlite::Connection {
-        let conn = rusqlite::Connection::open_in_memory().unwrap();
-        crate::migrations::run(&conn).unwrap();
-        conn
+        crate::test_template::memory()
     }
 
     #[test]

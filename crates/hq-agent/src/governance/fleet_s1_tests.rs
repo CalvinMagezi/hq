@@ -281,11 +281,24 @@ async fn github_read_provenance_is_internal_only_for_verified_allowlisted_metada
 }
 
 #[test]
+fn ci_text_from_a_fork_is_external_however_the_repository_is_listed() {
+    let reply = |text: &str| Ok(crate::coding::text_result(text));
+    let judged = |tool, text: &str| judged_by_reply(tool, TaintProvenance::Internal, &reply(text));
+    let fork = r#"{"repo":"acme/app","jobs":[],"from_fork":true}"#;
+    assert_eq!(judged("github_read", fork), TaintProvenance::External);
+    assert_eq!(
+        judged("github_read", r#"{"repo":"acme/app","jobs":[]}"#),
+        TaintProvenance::Internal
+    );
+    assert_eq!(judged("vault_read", fork), TaintProvenance::Internal);
+}
+
+#[test]
 fn internal_github_api_subpath_is_a_strict_allowlist() {
     for ok in [
         "",
         "actions/runs",
-        "actions/runs/123/logs",
+        "actions/runs/123",
         "commits/abc123/status",
         "commits/abc123/check-runs",
         "commits/abc123/check-suites",
@@ -314,6 +327,10 @@ fn internal_github_api_subpath_is_a_strict_allowlist() {
         "pulls/12",
         "pulls/12/files",
         "actions/pulls",
+        "actions/runs/123/logs",
+        "actions/runs/123/jobs",
+        "actions/jobs/9",
+        "actions/jobs/9/logs",
         "contents/README.md",
     ] {
         assert!(

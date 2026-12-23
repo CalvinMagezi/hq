@@ -42,15 +42,74 @@ export function zoneOffsetMinutes(zone: string, ms: number): number {
 }
 
 /** The calendar day of `ms` in `zone`, as a day count. */
-const dayNumber = (ms: number, zone: string) => {
+export const dayNumber = (ms: number, zone: string = displayZone()): number => {
   const p = zoneParts(ms, zone)
   return Math.round(Date.UTC(p.year, p.month - 1, p.day) / DAY_MS)
 }
 
-/** "24 Oct", or "24 Oct 2025" for another year; the browser's own order and language, in the display zone. */
-function dayLabel(ms: number, nowMs: number, zone: string): string {
+/** Every time and date on a screen is written by the helpers below, one way: 24-hour, day before month, in the display zone. */
+const LOCALE = 'en-GB'
+const formats = new Map<string, Intl.DateTimeFormat>()
+
+/** Building a formatter costs far more than using one, and a long chat writes hundreds of times. */
+function formatIn(zone: string, options: Intl.DateTimeFormatOptions, ms: number): string {
+  const key = `${zone} ${JSON.stringify(options)}`
+  let format = formats.get(key)
+  if (!format) {
+    format = new Intl.DateTimeFormat(LOCALE, { timeZone: zone, ...options })
+    formats.set(key, format)
+  }
+  return format.format(ms)
+}
+
+/** How many calendar days before `nowMs` the moment was, in `zone`: 0 today, 1 yesterday, negative ahead. */
+export function daysAgo(when: string | number | Date, nowMs: number = Date.now(), zone: string = displayZone()): number {
+  const ms = parse(when)
+  return ms === null ? 0 : dayNumber(nowMs, zone) - dayNumber(ms, zone)
+}
+
+/** "17:44". Empty for something that is not a time. */
+export function clockTime(when: string | number | Date, zone: string = displayZone()): string {
+  const ms = parse(when)
+  return ms === null ? '' : formatIn(zone, { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }, ms)
+}
+
+/** "24 Oct", or "24 Oct 2025" for another year. */
+export function shortDay(when: string | number | Date, nowMs: number = Date.now(), zone: string = displayZone()): string {
+  const ms = parse(when)
+  if (ms === null) return ''
   const sameYear = zoneParts(ms, zone).year === zoneParts(nowMs, zone).year
-  return new Intl.DateTimeFormat(undefined, { timeZone: zone, day: 'numeric', month: 'short', ...(sameYear ? {} : { year: 'numeric' }) }).format(ms)
+  return formatIn(zone, { day: 'numeric', month: 'short', ...(sameYear ? {} : { year: 'numeric' }) }, ms)
+}
+
+/** "24 October". */
+export function longDay(when: string | number | Date, zone: string = displayZone()): string {
+  const ms = parse(when)
+  return ms === null ? '' : formatIn(zone, { day: 'numeric', month: 'long' }, ms)
+}
+
+/** "Mon", or "Monday" when long. */
+export function weekday(when: string | number | Date, style: 'short' | 'long' = 'short', zone: string = displayZone()): string {
+  const ms = parse(when)
+  return ms === null ? '' : formatIn(zone, { weekday: style }, ms)
+}
+
+/** "24 Oct, 17:44": the whole moment, for a detail that must not be ambiguous. */
+export function dayAndTime(when: string | number | Date, nowMs: number = Date.now(), zone: string = displayZone()): string {
+  const day = shortDay(when, nowMs, zone)
+  return day && `${day}, ${clockTime(when, zone)}`
+}
+
+/** "19 Dec" for a plain `YYYY-MM-DD`, which is a day and not a moment, so no zone moves it. Other text comes back as it was. */
+export function calendarDay(day: string, nowMs: number = Date.now()): string {
+  const ms = /^\d{4}-\d{2}-\d{2}$/.test(day) ? parse(`${day}T00:00:00Z`) : null
+  return ms === null ? day : shortDay(ms, nowMs, 'UTC')
+}
+
+/** The hour of the day, 0 to 23, in the display zone. */
+export function hourOf(when: string | number | Date, zone: string = displayZone()): number {
+  const ms = parse(when)
+  return ms === null ? 0 : zoneParts(ms, zone).hour
 }
 
 interface HqZone {
@@ -100,7 +159,7 @@ export function namedTime(time: string, hqTz: string | null = hqZone(), display:
 /** Midnight UTC, the moment spending limits reset, as a clock time in `zone`. */
 export function utcMidnightIn(zone: string, nowMs: number = Date.now()): string {
   const midnight = Math.floor(nowMs / DAY_MS) * DAY_MS
-  return new Intl.DateTimeFormat(undefined, { timeZone: zone, hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).format(midnight)
+  return clockTime(midnight, zone)
 }
 
 /** Spending's reset line: always names UTC and adds the display zone's time. */
@@ -138,8 +197,8 @@ export function shortAge(when?: string | number | Date, nowMs: number = Date.now
 export function dateByAge(when: string | number | Date, nowMs: number = Date.now(), zone: string = displayZone()): string {
   const ms = parse(when)
   if (ms === null) return t('time_unknown')
-  const days = dayNumber(nowMs, zone) - dayNumber(ms, zone)
-  if (days <= 0) return new Intl.DateTimeFormat(undefined, { timeZone: zone, hour: 'numeric', minute: '2-digit' }).format(ms)
+  const days = daysAgo(ms, nowMs, zone)
+  if (days <= 0) return clockTime(ms, zone)
   if (days === 1) return t('time_yesterday')
-  return dayLabel(ms, nowMs, zone)
+  return shortDay(ms, nowMs, zone)
 }

@@ -6,9 +6,7 @@ use super::*;
 /// The real, fully migrated schema. A hand-picked subset of migrations once hid a table that a
 /// later migration had dropped, so these tests use exactly what production runs.
 fn db() -> Connection {
-    let conn = Connection::open_in_memory().unwrap();
-    crate::migrations::run(&conn).unwrap();
-    conn
+    crate::test_template::memory()
 }
 
 struct Vault {
@@ -428,6 +426,40 @@ fn rebuild_index_applies_the_same_exclusions_as_the_scan() {
 
     let (indexed, errors) = rebuild_index(&conn, &vault.notebooks()).unwrap();
     assert_eq!((indexed, errors), (1, 0));
+}
+
+/// Mutation: the scan trusts `sync_state` alone. A note whose search row was lost then stays out of
+/// search until somebody edits it.
+#[test]
+fn a_note_missing_from_search_is_indexed_again_though_its_file_did_not_change() {
+    let conn = db();
+    let vault = Vault::new();
+    for rel in ["Notebooks/a.md", "Notebooks/b.md"] {
+        vault.write(rel, "herons by the lake");
+        age(&vault, rel, 3600);
+    }
+    vault.sync(&conn);
+    for path in ["Notebooks/a.md", "Notebooks/b.md"] {
+        crate::search::fts::delete_fts_row(&conn, path).unwrap();
+    }
+    assert_eq!(
+        reconcile_path(&conn, vault.root(), "Notebooks/b.md").unwrap(),
+        PathOutcome::Indexed
+    );
+    let report = vault.sync(&conn);
+    assert_eq!((report.indexed, report.unchanged), (1, 1));
+    assert_eq!(keyword_search(&conn, "herons", 5).unwrap().len(), 2);
+}
+
+#[test]
+fn a_rebuild_with_no_notes_folder_leaves_the_index_alone() {
+    let conn = db();
+    let vault = Vault::new();
+    vault.write("Notebooks/a.md", "herons");
+    vault.sync(&conn);
+    let nowhere = vault.root().join("unmounted/Notebooks");
+    assert_eq!(rebuild_index(&conn, &nowhere).unwrap(), (0, 0));
+    assert_eq!(indexed_count(&conn).unwrap(), 1);
 }
 
 #[test]

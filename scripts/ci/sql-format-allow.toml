@@ -413,12 +413,6 @@ reason = "Private helper. `states` is always one of three literals written in th
 
 [[allow]]
 file = "crates/hq-db/src/value_items.rs"
-id = "509616b177ca"
-kind = "fragment"
-reason = "`marks` is one `?` per source name; the names are bound."
-
-[[allow]]
-file = "crates/hq-db/src/value_items.rs"
 id = "258acd5fcdb3"
 kind = "fragment"
 reason = "`where_clause` joins the literals `state = ?1` and `kind = ?N`; both values and the limit are bound."
@@ -455,7 +449,7 @@ reason = "`live_at(n)` swaps `?N` for `?n` in a literal condition; n is a number
 
 [[allow]]
 file = "crates/hq-export/src/typst_markup.rs"
-id = "b24221f8a9b4"
+id = "c574166e2ddc"
 kind = "not-sql"
 reason = "Typst markup for a document export (`show raw.where(...)`), not SQL. Titles and fonts go through `literal()`."
 

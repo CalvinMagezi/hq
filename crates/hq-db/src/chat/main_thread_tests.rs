@@ -5,9 +5,7 @@ use crate::chat_search::{Filters, search_messages};
 use crate::chat_shelf::{self, Source};
 
 fn db() -> Connection {
-    let conn = Connection::open_in_memory().unwrap();
-    crate::migrations::run(&conn).unwrap();
-    conn
+    crate::test_template::memory()
 }
 
 #[test]

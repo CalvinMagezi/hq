@@ -113,13 +113,15 @@ internal class HomeWidgetHost(
         }
     }
 
-    private fun place() {
+    // Android may have closed home while the widget was being set up, and then the layout is still on its way.
+    private fun place() = repository.whenReady { if (runCatching(::placeNow).isFailure) cancel(failed = true) }
+
+    private fun placeNow() {
         val widget = pending ?: return
         if (manager.getAppWidgetInfo(widget.id)?.provider != widget.provider) {
             cancel(failed = true)
             return
         }
-        if (repository.snapshot == null) repository.refresh()
         if (!repository.updateLayout { it.layout.addWidget(widget.id, widget.provider.flattenToString(), widget.page, widget.span) }) {
             cancel()
             activity.showMessage(R.string.layout_save_failed)

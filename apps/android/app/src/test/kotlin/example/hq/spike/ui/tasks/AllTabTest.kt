@@ -81,7 +81,7 @@ class AllTabTest {
 
     @Test fun doneAndArchivedRowsSayWhen() {
         assertEquals("Done 3 h ago", TasksLogic.allMeta(testWords(), t("5", "complete").copy(completedAt = "2026-10-22 09:00:00"), today, false, now))
-        assertEquals("Archived 2 d ago", TasksLogic.allMeta(testWords(), t("6").copy(archivedAt = "2026-10-20 11:00:00"), today, false, now))
+        assertEquals("Deleted 2 d ago", TasksLogic.allMeta(testWords(), t("6").copy(archivedAt = "2026-10-20 11:00:00"), today, false, now))
     }
 
     @Test fun eachChipHasWordsForAnEmptyList() {

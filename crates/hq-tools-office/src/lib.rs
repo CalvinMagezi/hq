@@ -50,11 +50,15 @@ pub fn create_office_tools(
     tools
 }
 
+/// A text argument the call cannot do without.
 fn text<'a>(args: &'a Value, key: &str) -> Result<&'a str> {
     args.get(key)
         .and_then(Value::as_str)
         .filter(|s| !s.trim().is_empty())
-        .with_context(|| format!("`{key}` is needed for this action"))
+        .with_context(|| match key {
+            "action" => "say which `action` to do".to_string(),
+            _ => format!("`{key}` is needed for this call"),
+        })
 }
 
 #[async_trait]
@@ -64,12 +68,12 @@ impl HqTool for OfficeFileTool {
     }
 
     fn description(&self) -> &str {
-        "Make a document in the vault (docx, xlsx, pptx, pdf) smaller. It keeps the text and \\
-         tables as a note and the pictures once, recompressed, and sets the original aside in \\
-         the trash for 30 days. Actions: `status` (where a file stands), `shrink` (write and \\
-         check the record, show what it would save; nothing moves), `confirm` (move the \\
-         original to the trash; the owner is asked), `abandon` (drop a prepared record), \\
-         `undo` (bring the original back). Always `shrink` first and tell the owner what it \\
+        "Make a document in the vault (docx, xlsx, pptx, pdf) smaller. It keeps the text and \
+         tables as a note and the pictures once, recompressed, and sets the original aside in \
+         the trash for 30 days. Actions: `status` (where a file stands), `shrink` (write and \
+         check the record, show what it would save; nothing moves), `confirm` (move the \
+         original to the trash; the owner is asked), `abandon` (drop a prepared record), \
+         `undo` (bring the original back). Always `shrink` first and tell the owner what it \
          would save and what is left out before calling `confirm`."
     }
 

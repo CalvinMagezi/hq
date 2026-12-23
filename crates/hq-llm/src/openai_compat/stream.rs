@@ -1,425 +1,388 @@
 //! Chat Completions stream decoding into normalized chunks.
+//!
+//! Frames are read field by field instead of into a typed struct, because the services HQ talks to
+//! each leave something out or add something: GitHub Copilot sends no `object`, OpenRouter adds
+//! `usage.cost`, DeepSeek has its own cache counters, and reasoning goes by two names.
 
 use anyhow::Result;
-use async_openai::types::{CompletionUsage, CreateChatCompletionStreamResponse};
-use futures::StreamExt;
-use std::collections::VecDeque;
-use std::pin::Pin;
-use std::sync::{Arc, Mutex};
-use tokio_stream::Stream;
+use serde_json::Value;
 
-use super::wire::classify_openai_error;
 use crate::provider::{LlmError, StreamChunk};
+use crate::stream::Decoder;
 
-/// One decoded SSE frame, carrying the typed OpenAI chunk plus any non-standard
-/// reasoning delta (`reasoning_content` / `reasoning`) that `async-openai` drops.
-pub(super) struct SseFrame {
-    pub(super) response: CreateChatCompletionStreamResponse,
-    pub(super) reasoning: Option<String>,
+/// Reads one chat-completions stream.
+///
+/// `Done` is sent once, after any trailing usage frame, and only when a real `finish_reason` was
+/// seen. A connection that closes before that was cut: the caller gets a network error, never a
+/// `Done`, so half a reply is not taken for a whole one.
+pub(super) struct ChatDecoder {
+    /// The model the caller asked for. It wins over the name in the frames: some local servers
+    /// echo a stale alias there, and the reply would then be labelled with the wrong model.
+    model: String,
+    /// Pass the model's thinking on.
+    keep_reasoning: bool,
+    /// `usage.cost` is dollars. Only OpenRouter's is.
+    billed: bool,
+    finish_seen: bool,
+    done: bool,
 }
 
-impl From<CreateChatCompletionStreamResponse> for SseFrame {
-    fn from(response: CreateChatCompletionStreamResponse) -> Self {
+impl ChatDecoder {
+    pub(super) fn new(model: &str, keep_reasoning: bool, billed: bool) -> Self {
         Self {
-            response,
-            reasoning: None,
+            model: model.to_string(),
+            keep_reasoning,
+            billed,
+            finish_seen: false,
+            done: false,
         }
     }
-}
 
-/// Deserialize one raw SSE data payload into a typed stream chunk, patching
-/// in a missing `object` field first: GitHub Copilot's `/chat/completions`
-/// proxy omits it entirely (live-verified), but async-openai's
-/// `CreateChatCompletionStreamResponse` declares it a required `String`, so
-/// every chunk from Copilot would otherwise fail deserialization. A no-op
-/// for compliant payloads that already carry the field.
-#[cfg_attr(not(test), allow(dead_code))]
-pub(super) fn parse_stream_chunk(
-    payload: &str,
-) -> serde_json::Result<CreateChatCompletionStreamResponse> {
-    parse_sse_frame(payload).map(|f| f.response)
-}
-
-/// Like [`parse_stream_chunk`], also preserving `choices[0].delta.reasoning_content`
-/// (or `reasoning`) for models such as DeepSeek and GLM on OpenCode Go.
-pub(super) fn parse_sse_frame(payload: &str) -> serde_json::Result<SseFrame> {
-    let mut value: serde_json::Value = serde_json::from_str(payload)?;
-    let reasoning = value
-        .pointer("/choices/0/delta/reasoning_content")
-        .or_else(|| value.pointer("/choices/0/delta/reasoning"))
-        .and_then(|v| v.as_str())
-        .filter(|s| !s.is_empty())
-        .map(str::to_string);
-    if let Some(obj) = value.as_object_mut() {
-        obj.entry("object")
-            .or_insert_with(|| serde_json::json!("chat.completion.chunk"));
-    }
-    let response = serde_json::from_value(value)?;
-    Ok(SseFrame {
-        response,
-        reasoning,
-    })
-}
-
-/// Where the raw SSE reader leaves the provider-billed cost of the call, which the typed chunk
-/// cannot carry. Set before the chunk holding `usage` is sent, so the consumer sees it in time.
-pub(super) type CostSidecar = Arc<Mutex<Option<f64>>>;
-
-/// The pinned, `Send` upstream stream of raw OpenAI stream frames.
-type OpenAiResponseStream = Pin<
-    Box<dyn Stream<Item = std::result::Result<SseFrame, async_openai::error::OpenAIError>> + Send>,
->;
-
-/// Streaming state for [`finalize_openai_stream`]. Keeps the terminal `Done` /
-/// truncation decision tied to whether a real `finish_reason` was ever seen.
-enum OpenAiStreamPhase {
-    /// Pumping upstream chunks. `buffer` holds normalized chunks mapped from the
-    /// most recent upstream response but not yet yielded (one upstream chunk can
-    /// map to several). `finish_seen` records whether any choice carried a real
-    /// `finish_reason`; `last_model` tracks the provider-echoed model name.
-    Active {
-        inner: OpenAiResponseStream,
-        buffer: VecDeque<Result<StreamChunk>>,
-        finish_seen: bool,
-        last_model: String,
-        sidecar: Option<CostSidecar>,
-    },
-    /// Upstream drained — emit exactly one terminal marker (`Done` on a real
-    /// finish, otherwise a typed truncation error) and stop.
-    Terminal { finish_seen: bool },
-    /// Fully consumed.
-    Ended,
-}
-
-/// Wrap the raw async-openai stream so the terminal marker is state-driven:
-/// `Done` is appended once, after any usage-only chunk, and **only** when a real
-/// `finish_reason` was observed. A premature EOF (no `finish_reason`) instead
-/// yields a typed [`LlmError::Network`] truncation error and never a `Done`, so
-/// the unified consumer treats it as a failed turn rather than a clean finish.
-pub(super) fn finalize_openai_stream<S, T>(
-    inner: S,
-    fallback_model: String,
-) -> impl Stream<Item = Result<StreamChunk>> + Send
-where
-    T: Into<SseFrame> + Send + 'static,
-    S: Stream<Item = std::result::Result<T, async_openai::error::OpenAIError>> + Send + 'static,
-{
-    finalize_openai_stream_with_cost(inner, fallback_model, None)
-}
-
-/// [`finalize_openai_stream`] that also reports the provider-billed cost left in `sidecar`.
-pub(super) fn finalize_openai_stream_with_cost<S, T>(
-    inner: S,
-    fallback_model: String,
-    sidecar: Option<CostSidecar>,
-) -> impl Stream<Item = Result<StreamChunk>> + Send
-where
-    T: Into<SseFrame> + Send + 'static,
-    S: Stream<Item = std::result::Result<T, async_openai::error::OpenAIError>> + Send + 'static,
-{
-    let phase = OpenAiStreamPhase::Active {
-        inner: Box::pin(inner.map(|item| item.map(Into::into))),
-        buffer: VecDeque::new(),
-        finish_seen: false,
-        last_model: fallback_model,
-        sidecar,
-    };
-    futures::stream::unfold(phase, advance_openai_stream)
-}
-
-/// Whether a [`StreamChunk`] represents committed output — mirrors
-/// [`BackendEvent::is_output`](hq_agent) semantics one layer down, at the
-/// raw provider stream, so a truncated-before-output stream can be retried
-/// here instead of only failing over to a worse backend one layer up.
-fn is_output_chunk(chunk: &StreamChunk) -> bool {
-    matches!(
-        chunk,
-        StreamChunk::Text(_) | StreamChunk::Reasoning(_) | StreamChunk::ToolCallDelta { .. }
-    )
-}
-
-fn is_transient_open_failure(e: &anyhow::Error) -> bool {
-    matches!(
-        e.downcast_ref::<LlmError>(),
-        Some(LlmError::Network(_) | LlmError::ServerError { .. })
-    )
-}
-
-/// Re-issue a streaming request once if it truncates (ends without a
-/// `finish_reason`, via [`finalize_openai_stream`]) before producing any
-/// output. DeepSeek's V4 endpoints have been observed dropping the SSE
-/// connection mid-stream with no error frame — a bare connection blip
-/// shouldn't cost a silent fail-over to a worse backend
-/// ([`ProviderChain`](hq_agent)) when a single retry recovers it. Only
-/// retries when *zero* output was seen: once any content/tool-call delta has
-/// been produced, the buffered prelude is chained onto the live stream and
-/// forwarded as-is, matching the chain's own "fail over only before output"
-/// rule one layer up.
-pub(super) async fn stream_with_truncation_retry<F, Fut>(
-    mut make_stream: F,
-) -> Result<Pin<Box<dyn Stream<Item = Result<StreamChunk>> + Send>>>
-where
-    F: FnMut() -> Fut,
-    Fut: std::future::Future<
-            Output = Result<Pin<Box<dyn Stream<Item = Result<StreamChunk>> + Send>>>,
-        >,
-{
-    let mut retried = false;
-    let mut stream = match make_stream().await {
-        Ok(stream) => stream,
-        // The typed client reported a failed connect or a 5xx as the first stream item, which
-        // was retried once; the raw reader reports it before any stream exists, so do the same.
-        Err(e) if is_transient_open_failure(&e) => {
-            tracing::warn!(error = %e, "stream failed to open, retrying once");
-            retried = true;
-            make_stream().await?
+    fn frame(&mut self, frame: &Value, out: &mut Vec<StreamChunk>) {
+        if self.model.is_empty()
+            && let Some(model) = frame["model"].as_str()
+        {
+            self.model = model.to_string();
         }
-        Err(e) => return Err(e),
-    };
-    loop {
-        let mut prelude: Vec<Result<StreamChunk>> = Vec::new();
-        loop {
-            match stream.next().await {
-                Some(Ok(chunk)) => {
-                    let output = is_output_chunk(&chunk);
-                    prelude.push(Ok(chunk));
-                    if output {
-                        return Ok(Box::pin(tokio_stream::iter(prelude).chain(stream)));
-                    }
+        if let Some(choice) = frame["choices"].get(0) {
+            let delta = &choice["delta"];
+            if self.keep_reasoning
+                && let Some(thought) =
+                    words(&delta["reasoning_content"]).or_else(|| words(&delta["reasoning"]))
+            {
+                out.push(StreamChunk::Reasoning(thought));
+            }
+            // One frame can carry several parallel tool calls.
+            for call in delta["tool_calls"].as_array().into_iter().flatten() {
+                let function = &call["function"];
+                out.push(StreamChunk::ToolCallDelta {
+                    index: call["index"].as_u64().unwrap_or(0) as usize,
+                    id: words(&call["id"]),
+                    name: words(&function["name"]),
+                    arguments_delta: words(&function["arguments"]).unwrap_or_default(),
+                });
+            }
+            if let Some(text) = words(&delta["content"]) {
+                out.push(StreamChunk::Text(text));
+            }
+            if !choice["finish_reason"].is_null() {
+                self.finish_seen = true;
+                if choice["finish_reason"] == "length" {
+                    out.push(StreamChunk::CutShort);
                 }
-                Some(Err(e)) if !retried => {
-                    tracing::warn!(
-                        error = %e,
-                        "stream truncated before any output, retrying once"
-                    );
-                    retried = true;
-                    stream = make_stream().await?;
-                    break;
+                if !self.model.is_empty() {
+                    out.push(StreamChunk::ModelInfo(self.model.clone()));
                 }
-                Some(Err(e)) => {
-                    return Ok(Box::pin(tokio_stream::iter(
-                        prelude.into_iter().chain([Err(e)]),
-                    )));
-                }
-                None => return Ok(Box::pin(tokio_stream::iter(prelude))),
+            }
+        }
+        // Usage rides on the finish frame or on one of its own with no choices.
+        if frame["usage"].is_object() {
+            let usage = Usage::read(&frame["usage"], self.billed);
+            out.push(StreamChunk::Usage {
+                input_tokens: usage.input,
+                output_tokens: usage.output,
+                cache_read_tokens: usage.cache_read,
+                cache_write_tokens: 0,
+            });
+            if usage.reasoning > 0 || usage.cost_usd.is_some() {
+                out.push(StreamChunk::Billing {
+                    cost_usd: usage.cost_usd,
+                    reasoning_tokens: usage.reasoning,
+                });
             }
         }
     }
 }
 
-/// Advance the streaming state machine by one yielded item.
-///
-/// Drains any buffered normalized chunks first, then pulls the next upstream
-/// chunk. On EOF (`None`) it transitions to [`OpenAiStreamPhase::Terminal`],
-/// which emits `Done` when a `finish_reason` was seen or a typed truncation
-/// error otherwise. An explicit upstream transport error terminates the stream:
-/// after a clean finish it still resolves to `Done` (a trailing tail error must
-/// not fail an already-complete turn); before any finish it surfaces the typed
-/// error with no `Done`.
-async fn advance_openai_stream(
-    mut phase: OpenAiStreamPhase,
-) -> Option<(Result<StreamChunk>, OpenAiStreamPhase)> {
-    loop {
-        match phase {
-            OpenAiStreamPhase::Active {
-                mut inner,
-                mut buffer,
-                mut finish_seen,
-                mut last_model,
-                sidecar,
-            } => {
-                if let Some(chunk) = buffer.pop_front() {
-                    return Some((
-                        chunk,
-                        OpenAiStreamPhase::Active {
-                            inner,
-                            buffer,
-                            finish_seen,
-                            last_model,
-                            sidecar,
-                        },
-                    ));
-                }
-                match inner.next().await {
-                    Some(Ok(frame)) => {
-                        let SseFrame {
-                            response,
-                            reasoning,
-                        } = frame;
-                        // The requested/resolved model (`fallback_model`, seeded into
-                        // `last_model` at construction) is authoritative: it's what
-                        // the router/chain actually resolved and dispatched to. Some
-                        // OpenAI-compatible servers (notably local llama.cpp-family
-                        // endpoints) echo back a stale or generic `model` field in
-                        // their response envelope that does not reflect what's
-                        // actually loaded/serving (e.g. a leftover alias from a
-                        // previous config). Only ever use `response.model` to fill in
-                        // when we don't already have a resolved model — never let it
-                        // clobber a known-good one, or the turn-badge silently
-                        // mislabels the backend that actually served the turn.
-                        if last_model.is_empty() && !response.model.is_empty() {
-                            last_model = response.model.clone();
-                        }
-                        if response.choices.iter().any(|c| c.finish_reason.is_some()) {
-                            finish_seen = true;
-                        }
-                        if let Some(reasoning) = reasoning {
-                            buffer.push_back(Ok(StreamChunk::Reasoning(reasoning)));
-                        }
-                        buffer.extend(stream_response_to_chunks(&response, &last_model));
-                        if let Some(billing) = response
-                            .usage
-                            .as_ref()
-                            .and_then(|u| billing_chunk(u, sidecar.as_ref()))
-                        {
-                            buffer.push_back(Ok(billing));
-                        }
-                        phase = OpenAiStreamPhase::Active {
-                            inner,
-                            buffer,
-                            finish_seen,
-                            last_model,
-                            sidecar,
-                        };
-                        continue;
-                    }
-                    Some(Err(e)) => {
-                        if finish_seen {
-                            // The response already finished; a trailing transport
-                            // error (e.g. on the usage/`[DONE]` tail) must not fail
-                            // an otherwise-complete turn — fall through to `Done`.
-                            phase = OpenAiStreamPhase::Terminal { finish_seen: true };
-                            continue;
-                        }
-                        return Some((
-                            Err(classify_openai_error(&e).into()),
-                            OpenAiStreamPhase::Ended,
-                        ));
-                    }
-                    None => {
-                        phase = OpenAiStreamPhase::Terminal { finish_seen };
-                        continue;
-                    }
-                }
-            }
-            OpenAiStreamPhase::Terminal { finish_seen } => {
-                let item = if finish_seen {
-                    Ok(StreamChunk::Done)
-                } else {
-                    Err(LlmError::Network(
-                        "OpenAI stream ended before a finish_reason (truncated response)"
-                            .to_string(),
-                    )
-                    .into())
-                };
-                return Some((item, OpenAiStreamPhase::Ended));
-            }
-            OpenAiStreamPhase::Ended => return None,
+impl Decoder for ChatDecoder {
+    fn payload(&mut self, data: &str) -> Result<Vec<StreamChunk>> {
+        if data == "[DONE]" {
+            return self.closed(None);
+        }
+        let frame: Value = serde_json::from_str(data)
+            .map_err(|e| LlmError::Network(format!("unreadable stream frame: {e}")))?;
+        // A provider that fails after the headers went out says so inside the stream.
+        if frame.get("error").is_some_and(|e| !e.is_null()) && !self.finish_seen {
+            return Err(crate::provider_error::classify(None, None, data).into());
+        }
+        if frame["choices"][0]["finish_reason"] == "content_filter" {
+            return Err(crate::provider_error::filtered().into());
+        }
+        let mut out = Vec::new();
+        self.frame(&frame, &mut out);
+        Ok(out)
+    }
+
+    fn finished(&self) -> bool {
+        self.done
+    }
+
+    fn closed(&mut self, cause: Option<LlmError>) -> Result<Vec<StreamChunk>> {
+        self.done = true;
+        // After a finish, a failure on the tail costs nothing: the reply is whole.
+        if self.finish_seen {
+            return Ok(vec![StreamChunk::Done]);
+        }
+        Err(cause
+            .unwrap_or_else(|| {
+                LlmError::Network("the stream ended before a finish_reason (truncated)".into())
+            })
+            .into())
+    }
+}
+
+/// A non-empty string field.
+fn words(v: &Value) -> Option<String> {
+    v.as_str().filter(|s| !s.is_empty()).map(str::to_string)
+}
+
+/// The token counts of a chat-completions answer, streamed or not.
+#[derive(Debug, Default, PartialEq)]
+pub(super) struct Usage {
+    /// Prompt tokens, the cached ones included.
+    pub(super) input: u32,
+    pub(super) output: u32,
+    pub(super) cache_read: u32,
+    /// Already counted in `output`.
+    pub(super) reasoning: u32,
+    pub(super) cost_usd: Option<f64>,
+}
+
+impl Usage {
+    pub(super) fn read(usage: &Value, billed: bool) -> Self {
+        let n = |path: &str| usage.pointer(path).and_then(Value::as_u64).unwrap_or(0) as u32;
+        // DeepSeek counts cache hits beside the totals, everyone else inside the details.
+        let cache_read = match n("/prompt_cache_hit_tokens") {
+            0 => n("/prompt_tokens_details/cached_tokens"),
+            hits => hits,
+        };
+        Self {
+            input: n("/prompt_tokens"),
+            output: n("/completion_tokens"),
+            cache_read,
+            reasoning: n("/completion_tokens_details/reasoning_tokens"),
+            cost_usd: billed.then(|| usage["cost"].as_f64()).flatten(),
         }
     }
 }
 
-/// Map one streamed response chunk into normalized [`StreamChunk`]s, *without* a
-/// terminal `Done` (appended once at stream end by the caller).
-///
-/// Handles both the content-bearing chunks (delta text/tool calls + model info
-/// on the finish chunk) and the trailing usage-only chunk that OpenAI emits when
-/// `stream_options.include_usage` is set (empty `choices`, populated `usage`).
-pub(super) fn stream_response_to_chunks(
-    response: &CreateChatCompletionStreamResponse,
-    model: &str,
-) -> Vec<Result<StreamChunk>> {
-    let mut out = Vec::new();
-    if let Some(choice) = response.choices.first() {
-        out.extend(stream_delta_to_chunks(
-            &choice.delta,
-            choice.finish_reason.is_some(),
-            model,
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn decoder() -> ChatDecoder {
+        ChatDecoder::new("gpt-x", true, true)
+    }
+
+    /// Feed payloads, then close the connection. Returns the chunks and the error, if any.
+    fn run(mut d: ChatDecoder, frames: &[Value]) -> (Vec<StreamChunk>, Option<LlmError>) {
+        let mut chunks = Vec::new();
+        for frame in frames {
+            match d.payload(&frame.to_string()) {
+                Ok(more) => chunks.extend(more),
+                Err(e) => return (chunks, Some(e.downcast().unwrap())),
+            }
+        }
+        match d.closed(None) {
+            Ok(more) => chunks.extend(more),
+            Err(e) => return (chunks, Some(e.downcast().unwrap())),
+        }
+        (chunks, None)
+    }
+
+    fn kinds(chunks: &[StreamChunk]) -> Vec<&'static str> {
+        chunks
+            .iter()
+            .map(|c| match c {
+                StreamChunk::Text(_) => "text",
+                StreamChunk::Reasoning(_) => "reasoning",
+                StreamChunk::ToolCallDelta { .. } => "tool",
+                StreamChunk::ModelInfo(_) => "model",
+                StreamChunk::Usage { .. } => "usage",
+                StreamChunk::Billing { .. } => "billing",
+                StreamChunk::CutShort => "cut",
+                StreamChunk::Done => "done",
+            })
+            .collect()
+    }
+
+    fn finish() -> Value {
+        json!({"choices": [{"index": 0, "delta": {}, "finish_reason": "stop"}]})
+    }
+
+    fn say(text: &str) -> Value {
+        json!({"choices": [{"index": 0, "delta": {"content": text}, "finish_reason": null}]})
+    }
+
+    #[test]
+    fn a_reply_that_reached_the_output_limit_says_so() {
+        let cut = json!({"choices": [{"index": 0, "delta": {}, "finish_reason": "length"}]});
+        let (chunks, error) = run(decoder(), &[say("half an ans"), cut]);
+        assert!(error.is_none());
+        assert_eq!(kinds(&chunks), ["text", "cut", "model", "done"]);
+    }
+
+    #[test]
+    fn a_reply_the_filter_stopped_is_a_refusal_not_an_answer() {
+        let stop =
+            json!({"choices": [{"index": 0, "delta": {}, "finish_reason": "content_filter"}]});
+        let (_, error) = run(decoder(), &[stop]);
+        assert!(matches!(error, Some(LlmError::Refused { .. })), "{error:?}");
+    }
+
+    /// Two parallel calls in one frame are two calls, not one.
+    #[test]
+    fn parallel_tool_calls_in_one_frame_all_come_through() {
+        let (chunks, _) = run(
+            decoder(),
+            &[
+                json!({"choices": [{"index": 0, "delta": {"tool_calls": [
+                    {"index": 0, "id": "call_a", "function": {"name": "search", "arguments": "{\"q\":1}"}},
+                    {"index": 1, "id": "call_b", "function": {"name": "fetch", "arguments": "{}"}},
+                ]}}]}),
+                finish(),
+            ],
+        );
+        let calls: Vec<_> = chunks
+            .iter()
+            .filter_map(|c| match c {
+                StreamChunk::ToolCallDelta {
+                    index,
+                    id,
+                    name,
+                    arguments_delta,
+                } => Some((
+                    *index,
+                    id.as_deref(),
+                    name.as_deref(),
+                    arguments_delta.as_str(),
+                )),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            calls,
+            [
+                (0, Some("call_a"), Some("search"), "{\"q\":1}"),
+                (1, Some("call_b"), Some("fetch"), "{}"),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_whole_reply_ends_with_one_done_after_the_usage() {
+        let usage = json!({"choices": [], "usage": {
+            "prompt_tokens": 100, "completion_tokens": 20, "cost": 0.5,
+            "prompt_tokens_details": {"cached_tokens": 40},
+            "completion_tokens_details": {"reasoning_tokens": 7}
+        }});
+        let (chunks, error) = run(decoder(), &[say("hi"), finish(), usage]);
+        assert!(error.is_none());
+        assert_eq!(
+            kinds(&chunks),
+            ["text", "model", "usage", "billing", "done"]
+        );
+        assert!(matches!(
+            chunks[2],
+            StreamChunk::Usage {
+                input_tokens: 100,
+                output_tokens: 20,
+                cache_read_tokens: 40,
+                cache_write_tokens: 0,
+            }
+        ));
+        assert!(matches!(
+            chunks[3],
+            StreamChunk::Billing { cost_usd: Some(c), reasoning_tokens: 7 } if c == 0.5
         ));
     }
-    // Usage arrives either on the finish chunk or as a separate usage-only chunk
-    // (empty choices). Emit it before the terminal `Done` either way.
-    if let Some(usage) = response.usage.as_ref() {
-        out.push(Ok(usage_to_chunk(usage)));
-    }
-    out
-}
 
-/// Translate an OpenAI [`CompletionUsage`] into a normalized [`StreamChunk::Usage`].
-///
-/// `prompt_tokens` already includes cached prompt tokens (mirroring the buffered
-/// path and [`calculate_cost_with_cache`](hq_llm::models::calculate_cost_with_cache)'s
-/// assumption), and `prompt_tokens_details.cached_tokens` is the cache-read
-/// split when the provider reports one. OpenAI-style APIs don't bill a separate
-/// cache-write rate, so `cache_write_tokens` is zero.
-pub(super) fn usage_to_chunk(usage: &CompletionUsage) -> StreamChunk {
-    let cache_read_tokens = usage
-        .prompt_tokens_details
-        .as_ref()
-        .and_then(|d| d.cached_tokens)
-        .unwrap_or(0);
-    StreamChunk::Usage {
-        input_tokens: usage.prompt_tokens,
-        output_tokens: usage.completion_tokens,
-        cache_read_tokens,
-        cache_write_tokens: 0,
-    }
-}
-
-/// The billed cost and reasoning tokens that ride along with a `usage` payload, when it has any.
-fn billing_chunk(usage: &CompletionUsage, sidecar: Option<&CostSidecar>) -> Option<StreamChunk> {
-    let reasoning_tokens = usage
-        .completion_tokens_details
-        .as_ref()
-        .and_then(|d| d.reasoning_tokens)
-        .unwrap_or(0);
-    let cost_usd = sidecar.and_then(|cell| cell.lock().ok()?.take());
-    (reasoning_tokens > 0 || cost_usd.is_some()).then_some(StreamChunk::Billing {
-        cost_usd,
-        reasoning_tokens,
-    })
-}
-
-/// Flatten one streamed choice delta into normalized [`StreamChunk`]s.
-///
-/// A single upstream chunk can carry multiple parallel tool-call deltas (models
-/// that emit parallel tool calls pack several entries into one `delta.tool_calls`
-/// array). Every one is emitted — not just the first — preserving
-/// tool-then-text-then-model order. `finished` signals this chunk carried a
-/// `finish_reason`, so model info (when known) is appended last.
-///
-/// Note: the terminal [`StreamChunk::Done`] is intentionally **not** emitted
-/// here. It is appended once at stream end by [`chat_stream`], after any
-/// trailing usage-only chunk, so usage is never stranded behind an early `Done`.
-pub(super) fn stream_delta_to_chunks(
-    delta: &async_openai::types::ChatCompletionStreamResponseDelta,
-    finished: bool,
-    model: &str,
-) -> Vec<Result<StreamChunk>> {
-    let mut out: Vec<Result<StreamChunk>> = Vec::new();
-
-    if let Some(ref tool_calls) = delta.tool_calls {
-        for tc in tool_calls {
-            if let Some(ref func) = tc.function {
-                out.push(Ok(StreamChunk::ToolCallDelta {
-                    index: tc.index as usize,
-                    id: tc.id.clone(),
-                    name: func.name.clone(),
-                    arguments_delta: func.arguments.clone().unwrap_or_default(),
-                }));
-            }
-        }
+    #[test]
+    fn usage_without_a_cost_or_thinking_adds_no_billing() {
+        let last = json!({"choices": [{"index": 0, "delta": {}, "finish_reason": "stop"}],
+            "usage": {"prompt_tokens": 10, "completion_tokens": 5}});
+        assert_eq!(
+            kinds(&run(decoder(), &[last]).0),
+            ["model", "usage", "done"]
+        );
     }
 
-    if let Some(ref content) = delta.content
-        && !content.is_empty()
-    {
-        out.push(Ok(StreamChunk::Text(content.clone())));
+    #[test]
+    fn a_connection_that_closes_early_is_an_error_and_never_done() {
+        let (chunks, error) = run(decoder(), &[say("partial")]);
+        assert_eq!(kinds(&chunks), ["text"]);
+        assert!(matches!(error, Some(LlmError::Network(_))));
     }
 
-    if finished && !model.is_empty() {
-        out.push(Ok(StreamChunk::ModelInfo(model.to_string())));
+    #[test]
+    fn a_failure_after_the_finish_does_not_spoil_the_reply() {
+        let mut d = decoder();
+        d.payload(&finish().to_string()).unwrap();
+        let end = d.closed(Some(LlmError::Network("reset".into()))).unwrap();
+        assert_eq!(kinds(&end), ["done"]);
     }
 
-    out
+    #[test]
+    fn an_error_frame_is_the_error_it_names() {
+        let frame = json!({"error": {"code": 429, "message": "slow down"},
+            "choices": [{"index": 0, "delta": {"content": ""}, "finish_reason": "error"}]});
+        let (_, error) = run(decoder(), &[frame]);
+        assert!(matches!(error, Some(LlmError::RateLimit { .. })));
+    }
+
+    /// Copilot sends no `object`, and an unknown `finish_reason` still ends the reply.
+    #[test]
+    fn a_frame_with_missing_or_unknown_fields_is_still_read() {
+        let (chunks, error) = run(
+            decoder(),
+            &[
+                json!({"choices": [{"delta": {"content": "hi", "role": "assistant"},
+                "finish_reason": "malformed_function_call"}]}),
+            ],
+        );
+        assert!(error.is_none());
+        assert_eq!(kinds(&chunks), ["text", "model", "done"]);
+    }
+
+    #[test]
+    fn a_keep_alive_frame_says_nothing() {
+        let mut d = decoder();
+        let out = d.payload(r#"{"choices":[{"index":0,"delta":{}}]}"#);
+        assert!(out.unwrap().is_empty());
+    }
+
+    #[test]
+    fn thinking_goes_by_two_names_and_is_passed_on_only_when_asked() {
+        let frames = [
+            json!({"choices": [{"delta": {"reasoning_content": "a"}}]}),
+            json!({"choices": [{"delta": {"reasoning": "b"}}]}),
+            finish(),
+        ];
+        let (kept, _) = run(decoder(), &frames);
+        assert_eq!(kinds(&kept), ["reasoning", "reasoning", "model", "done"]);
+        let (dropped, _) = run(ChatDecoder::new("m", false, false), &frames);
+        assert_eq!(kinds(&dropped), ["model", "done"]);
+    }
+
+    #[test]
+    fn the_model_asked_for_wins_over_the_one_a_server_echoes() {
+        let echoed =
+            json!({"model": "stale-alias", "choices": [{"delta": {}, "finish_reason": "stop"}]});
+        let name = |d| match &run(d, std::slice::from_ref(&echoed)).0[0] {
+            StreamChunk::ModelInfo(m) => m.clone(),
+            other => panic!("{other:?}"),
+        };
+        assert_eq!(name(decoder()), "gpt-x");
+        assert_eq!(name(ChatDecoder::new("", false, false)), "stale-alias");
+    }
+
+    #[test]
+    fn deepseek_cache_hits_are_counted_and_only_a_billed_cost_is_dollars() {
+        let raw = json!({"prompt_tokens": 9, "completion_tokens": 1, "prompt_cache_hit_tokens": 6, "cost": 99});
+        let usage = Usage::read(&raw, false);
+        assert_eq!((usage.cache_read, usage.cost_usd), (6, None));
+        assert_eq!(Usage::read(&raw, true).cost_usd, Some(99.0));
+        assert_eq!(Usage::read(&json!({}), true), Usage::default());
+    }
 }

@@ -8,6 +8,7 @@ import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
@@ -50,9 +51,9 @@ import example.hq.spike.R
 import example.hq.spike.data.FoldOffer
 import example.hq.spike.data.TopicState
 import example.hq.spike.ui.shell.HqIcons
+import example.hq.spike.ui.theme.HqKeyboard
 import example.hq.spike.ui.theme.HqType
 import example.hq.spike.ui.theme.Mts
-import example.hq.spike.ui.theme.HqKeyboard
 
 private val PillShape = RoundedCornerShape(24.dp)
 private val BarShape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp)
@@ -101,13 +102,19 @@ private fun CheckBox(on: Boolean) {
 }
 
 @Composable
-private fun BarButton(label: Int, filled: Boolean, enabled: Boolean = true, onClick: () -> Unit) {
+private fun BarButton(label: Int, filled: Boolean, enabled: Boolean = true, danger: Boolean = false, onClick: () -> Unit) {
     Box(
-        Modifier.heightIn(min = 48.dp).clip(PillShape).background(if (filled && enabled) Mts.BrandGreen else Color.Transparent)
+        Modifier.heightIn(min = 48.dp).clip(PillShape).background(if (!filled || !enabled) Color.Transparent else if (danger) Mts.Danger else Mts.BrandGreen)
             .border(1.dp, if (filled) Color.Transparent else Mts.Line, PillShape).alpha(if (enabled) 1f else 0.5f)
             .clickable(enabled = enabled, role = Role.Button, onClick = onClick).padding(horizontal = 20.dp),
         contentAlignment = Alignment.Center,
-    ) { Text(stringResource(label), style = HqType.BodySmBold, color = if (filled && enabled) Mts.OnGreen else Mts.Ink, maxLines = 1) }
+    ) { Text(stringResource(label), style = HqType.BodySmBold, color = if (!filled || !enabled) Mts.Ink else if (danger) Mts.Surface000 else Mts.OnGreen, maxLines = 1) }
+}
+
+/** The buttons under a bar or a step, at the right; one that does not fit beside the other goes under it, so no word is cut at large text. */
+@Composable
+private fun BarButtons(modifier: Modifier = Modifier, content: @Composable () -> Unit) {
+    FlowRow(modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp, Alignment.End), verticalArrangement = Arrangement.spacedBy(8.dp)) { content() }
 }
 
 @Composable
@@ -152,7 +159,7 @@ fun FoldBar(pick: TopicPick, actions: TopicEditActions) {
                 keyboardOptions = HqKeyboard.Sentences,
             )
         }
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp, Alignment.End), verticalAlignment = Alignment.CenterVertically) {
+        BarButtons {
             if (pick.into != null) BarButton(R.string.topic_fold_new, filled = false, onClick = actions.onClearInto)
             else BarButton(R.string.topic_fold_add_existing, filled = false) { actions.onChoose(ChoosePurpose.FoldInto) }
             BarButton(R.string.topic_fold_do, filled = true, enabled = ready, onClick = actions.onFold)
@@ -168,7 +175,7 @@ fun MoveBar(pick: TopicPick, actions: TopicEditActions) {
     BarFrame {
         BarHead(if (count > 0) pluralStringResource(R.plurals.topic_move_title, count, count) else stringResource(R.string.topic_move_title_none), actions.onCancelPick)
         Text(stringResource(R.string.topic_move_help), style = HqType.Caption, color = Mts.InkMuted)
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp, Alignment.End), verticalAlignment = Alignment.CenterVertically) {
+        BarButtons {
             BarButton(R.string.topic_move_to_topic, filled = false, enabled = count > 0 && !pick.busy) { actions.onChoose(ChoosePurpose.MoveTo) }
             BarButton(R.string.topic_move_loose, filled = true, enabled = count > 0 && !pick.busy, onClick = actions.onMoveLoose)
         }
@@ -212,9 +219,11 @@ fun TopicChooserSheet(choice: TopicChoice, title: String, actions: TopicEditActi
 @Composable
 fun TopicFixSheet(fix: TopicFix, actions: TopicEditActions) {
     val back: () -> Unit = if (fix.step == FixStep.List) actions.onCloseFix else ({ actions.onFixStep(FixStep.List) })
-    SheetFrame(back, top = null) {
-        Text(stringResource(R.string.topic_fix_title), style = HqType.H2, color = Mts.Ink, modifier = Modifier.padding(start = 24.dp, end = 24.dp))
-        Text(stringResource(R.string.topic_fix_note), style = HqType.BodySm, color = Mts.InkMuted, modifier = Modifier.padding(start = 24.dp, end = 24.dp, top = 4.dp, bottom = 8.dp))
+    SheetFrame(back, top = null, scrolls = true) {
+        // Each step is headed by what it does; the line about HQ filing things wrong belongs to the list of fixes only.
+        val title = when (fix.step) { FixStep.List -> R.string.topic_fix_title; FixStep.Rename -> R.string.topic_fix_rename; FixStep.Remove -> R.string.topic_fix_remove }
+        Text(stringResource(title), style = HqType.H2, color = Mts.Ink, modifier = Modifier.padding(start = 24.dp, end = 24.dp, bottom = if (fix.step == FixStep.List) 0.dp else 12.dp))
+        if (fix.step == FixStep.List) Text(stringResource(R.string.topic_fix_note), style = HqType.BodySm, color = Mts.InkMuted, modifier = Modifier.padding(start = 24.dp, end = 24.dp, top = 4.dp, bottom = 8.dp))
         when (fix.step) {
             FixStep.List -> {
                 ActionRow(HqIcons.Edit, stringResource(R.string.topic_fix_rename), stringResource(R.string.topic_fix_rename_about), { actions.onFixStep(FixStep.Rename) })
@@ -223,7 +232,7 @@ fun TopicFixSheet(fix: TopicFix, actions: TopicEditActions) {
                 KeepOpenRow(fix, actions.onKeepOpen)
                 ActionRow(HqIcons.Trash, stringResource(R.string.topic_fix_remove), stringResource(R.string.topic_fix_remove_about), { actions.onFixStep(FixStep.Remove) }, tint = Mts.Danger)
             }
-            FixStep.Rename -> Column(Modifier.padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            FixStep.Rename -> Column(Modifier.padding(horizontal = 24.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(stringResource(R.string.topic_fix_rename_label), style = HqType.Caption, color = Mts.InkMuted)
                 BasicTextField(
                     value = fix.name, onValueChange = actions.onFixName, singleLine = true, textStyle = HqType.Body.copy(color = Mts.Ink), cursorBrush = SolidColor(Mts.Ink),
@@ -231,16 +240,16 @@ fun TopicFixSheet(fix: TopicFix, actions: TopicEditActions) {
                     keyboardOptions = HqKeyboard.Sentences,
                 )
                 Text(stringResource(R.string.topic_fix_rename_about), style = HqType.Caption, color = Mts.InkMuted)
-                Row(Modifier.fillMaxWidth().padding(bottom = 16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp, Alignment.End)) {
+                BarButtons(Modifier.padding(bottom = 16.dp)) {
                     BarButton(R.string.topic_fold_cancel, filled = false) { actions.onFixStep(FixStep.List) }
                     BarButton(R.string.topic_fix_save, filled = true, enabled = !fix.busy && fix.name.isNotBlank() && fix.name.trim() != fix.ref.name, onClick = actions.onRename)
                 }
             }
             FixStep.Remove -> Column(Modifier.padding(horizontal = 24.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Text(stringResource(R.string.topic_fix_remove_ask, fix.ref.name), style = HqType.BodySm, color = Mts.Ink)
-                Row(Modifier.fillMaxWidth().padding(bottom = 16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp, Alignment.End)) {
+                BarButtons(Modifier.padding(bottom = 16.dp)) {
                     BarButton(R.string.topic_fix_remove_keep, filled = false) { actions.onFixStep(FixStep.List) }
-                    BarButton(R.string.topic_fix_remove_do, filled = true, enabled = !fix.busy, onClick = actions.onRemove)
+                    BarButton(R.string.topic_fix_remove_do, filled = true, enabled = !fix.busy, danger = true, onClick = actions.onRemove)
                 }
             }
         }
@@ -306,9 +315,9 @@ fun EditDropBar(drop: EditDrop, actions: TopicEditActions) {
             Icon(HqIcons.Warning, null, Modifier.size(20.dp), tint = Mts.Amber)
             Text(line, style = HqType.BodySm, color = Mts.Ink, modifier = Modifier.weight(1f))
         }
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp, Alignment.End), verticalAlignment = Alignment.CenterVertically) {
+        BarButtons {
             BarButton(R.string.topic_edit_drop_keep, filled = false, onClick = actions.onDropKeep)
-            BarButton(R.string.topic_edit_drop_go, filled = true, onClick = actions.onDropGo)
+            BarButton(R.string.topic_edit_drop_go, filled = true, danger = true, onClick = actions.onDropGo)
         }
     }
 }

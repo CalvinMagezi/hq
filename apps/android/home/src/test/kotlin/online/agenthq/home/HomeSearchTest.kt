@@ -12,64 +12,64 @@ class HomeSearchTest {
 
     @Test fun wordPrefixesFirstThenDrawerLabelOrder() {
         val labels = listOf("Acafé", "Café noir", "My-Café", "Scafé")
-        assertEquals(listOf("Café noir", "My-Café", "Acafé", "Scafé"), rankApps(labels, " CAFE ") { it })
+        assertEquals(listOf("Café noir", "My-Café", "Acafé", "Scafé"), rankApps(labels, " CAFE ") { SearchLabel(it) })
     }
 
     @Test fun laterWordPrefixOutranksEarlierSubstring() {
         val labels = listOf("Scafé", "Scafé Café")
-        assertEquals(labels.reversed(), rankApps(labels, "cafe") { it })
+        assertEquals(labels.reversed(), rankApps(labels, "cafe") { SearchLabel(it) })
     }
 
     @Test fun emptySpaceOnlyAndUnmatchedQueriesReturnNoApps() {
         val labels = listOf("Calendar")
         for (query in listOf("", "   ", "missing")) {
-            assertTrue(rankApps(labels, query) { it }.isEmpty())
+            assertTrue(rankApps(labels, query) { SearchLabel(it) }.isEmpty())
         }
     }
 
     @Test fun digitsMatchWithWordBoundaries() {
         val labels = listOf("A12", "App 2", "App2")
-        assertEquals(listOf("App 2", "A12", "App2"), rankApps(labels, "2") { it })
+        assertEquals(listOf("App 2", "A12", "App2"), rankApps(labels, "2") { SearchLabel(it) })
     }
 
     @Test fun returnsAtMostEightApps() {
         val labels = ('A'..'L').map { "App $it" }
-        assertEquals(labels.take(8), rankApps(labels, "app") { it })
+        assertEquals(labels.take(8), rankApps(labels, "app") { SearchLabel(it) })
     }
 
     @Test fun theLikelierAppComesFirstAmongEqualMatches() {
         val labels = listOf("Calculator", "Calendar", "Camera")
         val order = mapOf("Camera" to 0, "Calendar" to 1)
-        val ranked = rankApps(labels, "ca", { order[it] ?: Int.MAX_VALUE }) { it }
+        val ranked = rankApps(labels, "ca", { order[it] ?: Int.MAX_VALUE }) { SearchLabel(it) }
         assertEquals(listOf("Camera", "Calendar", "Calculator"), ranked)
     }
 
     @Test fun useNeverLiftsAMatchInsideAWordOverAWordStart() {
         val labels = listOf("Podcasts", "Castbox")
-        val ranked = rankApps(labels, "cast", { if (it == "Podcasts") 0 else 1 }) { it }
+        val ranked = rankApps(labels, "cast", { if (it == "Podcasts") 0 else 1 }) { SearchLabel(it) }
         assertEquals(listOf("Castbox", "Podcasts"), ranked)
     }
 
     @Test fun initialsFindAppsByWordsAndCapitals() {
         val labels = listOf("Google Maps", "WhatsApp", "YouTube", "Gmail")
-        assertEquals(listOf("Google Maps", "Gmail"), rankApps(labels, "gm") { it })
-        assertEquals("WhatsApp", rankApps(labels, "wa") { it }.first())
-        assertEquals("YouTube", rankApps(labels, "yt") { it }.first())
+        assertEquals(listOf("Google Maps", "Gmail"), rankApps(labels, "gm") { SearchLabel(it) })
+        assertEquals("WhatsApp", rankApps(labels, "wa") { SearchLabel(it) }.first())
+        assertEquals("YouTube", rankApps(labels, "yt") { SearchLabel(it) }.first())
     }
 
     @Test fun oneSlipStillFindsTheApp() {
         val labels = listOf("Chrome", "Calendar", "Spotify", "WhatsApp")
         for (slip in listOf("chrme", "chromr", "chrmoe", "chromee")) {
-            assertEquals(slip, listOf("Chrome"), rankApps(labels, slip) { it })
+            assertEquals(slip, listOf("Chrome"), rankApps(labels, slip) { SearchLabel(it) })
         }
-        assertEquals(listOf("Calendar"), rankApps(labels, "calnd") { it })
-        assertTrue(rankApps(labels, "chmre") { it }.isEmpty())
-        assertTrue(rankApps(labels, "xpt") { it }.isEmpty())
+        assertEquals(listOf("Calendar"), rankApps(labels, "calnd") { SearchLabel(it) })
+        assertTrue(rankApps(labels, "chmre") { SearchLabel(it) }.isEmpty())
+        assertTrue(rankApps(labels, "xpt") { SearchLabel(it) }.isEmpty())
     }
 
     @Test fun slipsAreOnlyARescueWhenNothingMatchesAsTyped() {
         val labels = listOf("Mail", "Main menu")
-        assertEquals(listOf("Mail"), rankApps(labels, "mail") { it })
+        assertEquals(listOf("Mail"), rankApps(labels, "mail") { SearchLabel(it) })
     }
 
     @Test fun notesAndEventsAreFoundByAnyWordOrderAndHiddenWhenLocked() {

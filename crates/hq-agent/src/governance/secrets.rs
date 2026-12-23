@@ -54,6 +54,35 @@ pub(crate) const HOME_SECRET_PATHS: &[&str] = &[
     ".hq/net",
     ".hq/tunnel",
     ".herenow/credentials",
+    // The coding helpers' own sign-ins. They read these themselves; HQ never needs to.
+    ".claude/.credentials.json",
+    ".codex/auth.json",
+    ".gemini/oauth_creds.json",
+    ".qwen/oauth_creds.json",
+    ".local/share/opencode/auth.json",
+    ".config/github-copilot",
+    // Registry, cloud and database sign-ins.
+    ".npmrc",
+    ".pypirc",
+    ".cargo/credentials",
+    ".cargo/credentials.toml",
+    ".azure",
+    ".config/rclone",
+    ".terraform.d/credentials.tfrc.json",
+    ".vault-token",
+    ".pgpass",
+    ".my.cnf",
+    ".android/adbkey",
+    // Password stores, and the browsers' cookies and saved passwords.
+    ".password-store",
+    ".local/share/keyrings",
+    ".config/google-chrome",
+    ".config/chromium",
+    ".mozilla",
+    "Library/Keychains",
+    "Library/Cookies",
+    "Library/Application Support/Google/Chrome",
+    "Library/Application Support/Firefox",
 ];
 
 /// OpenSSH private key basenames. A trailing `.pub` is public and allowed.
@@ -70,19 +99,26 @@ const ENV_TEMPLATE_SUFFIXES: &[&str] = &["example", "sample", "template", "dist"
 const SECRET_BASENAMES: &[&str] = &["credentials.json", "secrets.json", "secrets.yaml"];
 
 /// Classify one path. `path` should already be absolute where possible;
-/// relative paths are still checked by basename.
+/// relative paths are still checked by basename. A link is judged by what it is called and by what
+/// it points at, whichever is stricter.
 pub fn classify_path(path: &Path) -> Option<SecretTier> {
-    if is_proc_environ(path) || is_always_secret_location(path) {
+    let resolved = super::paths::resolve_for_check(path);
+    if is_proc_environ(path) || is_always_secret_location(path, &resolved) {
         return Some(SecretTier::Always);
     }
-    let name = path.file_name()?.to_str()?;
-    if is_private_key_name(name) {
+    let names = || {
+        [path, resolved.as_path()]
+            .into_iter()
+            .filter_map(|p| p.file_name()?.to_str())
+            // macOS and Windows open `.ENV` as `.env`.
+            .map(str::to_ascii_lowercase)
+    };
+    if names().any(|n| is_private_key_name(&n)) {
         return Some(SecretTier::Always);
     }
-    if is_project_secret_name(name) {
-        return Some(SecretTier::Tainted);
-    }
-    None
+    names()
+        .any(|n| is_project_secret_name(&n))
+        .then_some(SecretTier::Tainted)
 }
 
 /// The strictest tier any path in `paths` falls into.
@@ -159,17 +195,16 @@ fn always_denied_roots_with(
     roots
 }
 
-fn is_always_secret_location(path: &Path) -> bool {
-    let resolved = path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
+fn is_always_secret_location(path: &Path, resolved: &Path) -> bool {
     if always_denied_roots()
         .iter()
         .any(|root| resolved.starts_with(root) || path.starts_with(root))
     {
         return true;
     }
-    is_gws_account_dir(&resolved)
+    is_gws_account_dir(resolved)
         || is_gws_account_dir(path)
-        || is_hq_config_sibling(&resolved)
+        || is_hq_config_sibling(resolved)
         || is_hq_config_sibling(path)
 }
 
@@ -308,7 +343,134 @@ pub fn path_tokens(command: &str, home: Option<&Path>, cwd: Option<&Path>) -> Ve
         }
     }
     tokens.extend(extra);
+    tokens.extend(swept_stores(&flat, home, cwd, &sweepable_stores(home)));
     tokens
+}
+
+/// Programs that read or copy everything under a folder they are given.
+const TREE_READERS: &[&str] = &[
+    "tar", "bsdtar", "zip", "7z", "7za", "rsync", "ditto", "rclone",
+];
+/// Programs that do so when asked with `-r`, `-R` or `-a`.
+const TREE_READERS_WITH_FLAG: &[&str] = &["cp", "grep", "egrep", "fgrep", "zgrep", "scp", "diff"];
+/// Searches that walk folders on their own but leave hidden names out unless told otherwise.
+const TREE_SEARCHES: &[&str] = &["rg", "ag"];
+
+/// Of those, the ones whose last word is where the copy goes.
+const COPIERS: &[&str] = &["cp", "scp", "rsync", "ditto", "rclone"];
+
+/// The stores a walk can give away. The Mac's `Library` holds stores too, but they are databases a
+/// search prints nothing from, and counting them would refuse every search of a home folder.
+fn sweepable_stores(home: Option<&Path>) -> Vec<PathBuf> {
+    always_denied_roots()
+        .into_iter()
+        .filter(|store| !home.is_some_and(|h| store.starts_with(h.join("Library"))))
+        .filter(|store| store.exists())
+        .collect()
+}
+
+/// The credential stores a command reads by walking a folder above them (`tar c ~/.hq`,
+/// `grep -r key ~`), which name no secret themselves. `cd` is followed, so `cd ~ && tar c .` is
+/// seen too. Like the rest of this file it reads the command's text, so the sandbox stays the
+/// boundary.
+fn swept_stores(
+    flat: &str,
+    home: Option<&Path>,
+    cwd: Option<&Path>,
+    stores: &[PathBuf],
+) -> Vec<PathBuf> {
+    // Where a `cd` in this command went. HQ's own folder says nothing about what is meant.
+    let mut moved_to: Option<PathBuf> = None;
+    let mut found = Vec::new();
+    for segment in flat.split([';', '|', '&', '\n', '(', ')', '`']) {
+        let words: Vec<&str> = segment.split_whitespace().collect();
+        let place = |word: &str| {
+            let path = PathBuf::from(expand_home(word, home));
+            match moved_to.as_deref().or(cwd) {
+                Some(dir) if path.is_relative() => dir.join(path),
+                _ => path,
+            }
+        };
+        if let Some(i) = words.iter().position(|w| matches!(*w, "cd" | "pushd")) {
+            moved_to = match words.get(i + 1) {
+                Some(word) => Some(place(word)),
+                None => home.map(Path::to_path_buf),
+            };
+            continue;
+        }
+        let Some((program, args)) = words.iter().enumerate().find_map(|(i, w)| {
+            let name = w.rsplit('/').next().unwrap_or(w);
+            walks_folders(name, &words[i + 1..]).then_some((name, &words[i + 1..]))
+        }) else {
+            continue;
+        };
+        let mut named: Vec<&str> = args
+            .iter()
+            .copied()
+            .filter(|a| !a.starts_with('-'))
+            .collect();
+        if COPIERS.contains(&program) && named.len() > 1 {
+            named.pop();
+        }
+        let mut folders: Vec<PathBuf> = named
+            .iter()
+            .map(|a| place(a.trim_end_matches('*')))
+            .filter(|p| p.is_dir())
+            .collect();
+        if folders.is_empty() {
+            folders.extend(moved_to.clone());
+        }
+        let folders: Vec<PathBuf> = folders
+            .iter()
+            .map(|f| super::paths::resolve_for_check(f))
+            .collect();
+        let sees_hidden = !TREE_SEARCHES.contains(&program)
+            || args.iter().any(|a| {
+                matches!(*a, "--hidden" | "--no-ignore" | "--unrestricted")
+                    || short_flag(a, &['u', '.', 'a'])
+            });
+        found.extend(
+            stores
+                .iter()
+                .filter(|store| folders.iter().any(|f| walk_reaches(f, store, sees_hidden))),
+        );
+    }
+    found.into_iter().cloned().collect()
+}
+
+/// Whether walking `folder` gets to `store`.
+fn walk_reaches(folder: &Path, store: &Path, sees_hidden: bool) -> bool {
+    let store = super::paths::resolve_for_check(store);
+    store.strip_prefix(folder).is_ok_and(|rest| {
+        sees_hidden
+            || !rest
+                .components()
+                .any(|c| c.as_os_str().to_string_lossy().starts_with('.'))
+    })
+}
+
+fn short_flag(arg: &str, letters: &[char]) -> bool {
+    arg.starts_with('-') && !arg.starts_with("--") && arg.contains(letters)
+}
+
+fn walks_folders(program: &str, args: &[&str]) -> bool {
+    // `tar x` and `tar t` read an archive, not a folder.
+    let reads_archive = program.ends_with("tar")
+        && args.first().is_some_and(|mode| {
+            matches!(*mode, "--extract" | "--list")
+                || (!mode.starts_with("--") && !mode.contains('c') && mode.contains(['x', 't']))
+        });
+    (TREE_READERS.contains(&program) && !reads_archive)
+        || TREE_SEARCHES.contains(&program)
+        || (TREE_READERS_WITH_FLAG.contains(&program)
+            && args.iter().any(|a| {
+                matches!(*a, "--recursive" | "--archive" | "--dereference-recursive")
+                    || short_flag(a, &['r', 'R', 'a'])
+            }))
+        || (program == "find"
+            && args
+                .iter()
+                .any(|a| matches!(*a, "-exec" | "-execdir" | "-ok")))
 }
 
 #[derive(Debug)]
@@ -475,6 +637,129 @@ mod tests {
                 Some(SecretTier::Always),
                 "{rel}"
             );
+        }
+    }
+
+    #[test]
+    fn helper_registry_and_browser_sign_ins_are_always_secret() {
+        let home = dirs::home_dir().unwrap();
+        for rel in [
+            ".claude/.credentials.json",
+            ".codex/auth.json",
+            ".npmrc",
+            ".cargo/credentials.toml",
+            ".config/google-chrome/Default/Cookies",
+            "Library/Keychains/login.keychain-db",
+        ] {
+            assert_eq!(
+                tier(home.join(rel).to_str().unwrap()),
+                Some(SecretTier::Always),
+                "{rel}"
+            );
+        }
+        for rel in [
+            ".claude/CLAUDE.md",
+            ".codex/config.toml",
+            ".cargo/config.toml",
+        ] {
+            assert_eq!(tier(home.join(rel).to_str().unwrap()), None, "{rel}");
+        }
+        assert_eq!(
+            tier("/repo/.npmrc"),
+            None,
+            "a project's own is not a sign-in"
+        );
+    }
+
+    #[test]
+    fn a_secret_name_in_capitals_is_the_same_file_on_a_mac() {
+        assert_eq!(tier("/repo/.ENV"), Some(SecretTier::Tainted));
+        assert_eq!(tier("/work/ID_RSA"), Some(SecretTier::Always));
+        assert_eq!(tier("/repo/README.md"), None);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_link_is_judged_by_what_it_points_at() {
+        use std::os::unix::fs::symlink;
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join(".env"), "K=v").unwrap();
+        std::fs::write(dir.path().join("id_ed25519"), "k").unwrap();
+        symlink(dir.path().join(".env"), dir.path().join("notes.txt")).unwrap();
+        symlink(dir.path().join("id_ed25519"), dir.path().join("todo.txt")).unwrap();
+        assert_eq!(
+            classify_path(&dir.path().join("notes.txt")),
+            Some(SecretTier::Tainted)
+        );
+        assert_eq!(
+            classify_path(&dir.path().join("todo.txt")),
+            Some(SecretTier::Always)
+        );
+    }
+
+    /// The write tools make missing folders, so a path through one lands where it says.
+    #[test]
+    fn a_new_file_reached_through_a_missing_folder_is_judged_where_it_lands() {
+        let home = dirs::home_dir().unwrap();
+        for spelled in [
+            "no-such-folder-here/../.ssh/authorized_keys_new",
+            "./no-such-folder-here/x/../../.hq/gate/new.key",
+        ] {
+            assert_eq!(
+                classify_path(&home.join(spelled)),
+                Some(SecretTier::Always),
+                "{spelled}"
+            );
+        }
+        assert_eq!(
+            classify_path(&home.join("no-such-folder-here/../notes.md")),
+            None
+        );
+    }
+
+    /// A program that reads everything under a folder reads the stores in it, though the command
+    /// names none of them.
+    #[test]
+    fn walking_a_folder_above_a_store_reads_the_store() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = dir.path().canonicalize().unwrap();
+        for rel in [".hq", ".ssh", "work/app"] {
+            std::fs::create_dir_all(home.join(rel)).unwrap();
+        }
+        std::fs::write(home.join(".hq/config.yaml"), "key: x").unwrap();
+        let stores = [home.join(".hq/config.yaml"), home.join(".ssh")];
+        let swept =
+            |command: &str| swept_stores(command, Some(&home), Some(Path::new("/")), &stores).len();
+        for command in [
+            "tar czf /tmp/x.tgz ~",
+            "tar -C / -cf - ~/.hq",
+            "cp -a ~/.hq /tmp/x",
+            "cp -r ~/.hq/* /tmp/x",
+            "grep -rn key ~",
+            "rsync -a ~/ /tmp/x",
+            "rg key ~/.hq",
+            "rg -uu key ~",
+            "cd ~ ; tar c .",
+            "cd ~/work ; grep -r key ..",
+            "cd ; rg --hidden key",
+            "find ~ -type f -exec cat {} +",
+        ] {
+            assert!(swept(command) > 0, "missed: {command}");
+        }
+        for command in [
+            "ls ~",
+            "rg key ~",
+            "grep key ~",
+            "grep -r key ~/work",
+            "cd ~ ; grep -r key work/app",
+            "cp -r ~/work/app ~",
+            "rsync -a ~/work/ ~/",
+            "tar xzf /tmp/x.tgz -C ~",
+            "tar -xf /tmp/x.tar",
+            "find ~ -name '*.md'",
+            "rg key",
+        ] {
+            assert_eq!(swept(command), 0, "stopped: {command}");
         }
     }
 

@@ -131,6 +131,9 @@ object ConnectionWords {
         is Connection.AiNotAnswering -> R.string.reason_ai_down
     }
 
+    /** True when the reason only says the title again ("You're offline", "You're offline."), so a sheet headed by the title leaves it out. */
+    fun repeats(title: String, reason: String): Boolean = reason.trim().trimEnd('.') == title.trim().trimEnd('.')
+
     /** The outcome sentence: it depends only on whether the action waits and retries by itself (A2). */
     @StringRes fun outcome(c: Connection, retriesItself: Boolean): Int? = when (c) {
         Connection.Connected -> null

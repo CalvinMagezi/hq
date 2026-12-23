@@ -4,6 +4,7 @@ import type { ThreadMessage } from '~/store/threadStore'
 import { latestLine, updateCount } from '~/lib/workRows'
 import { usePersistentToggle } from './usePersistentToggle'
 import { IdText } from './IdChip'
+import { clockTime } from '~/lib/time'
 
 interface Props {
   /** Stable for the row's life: the key of its first message. */
@@ -14,8 +15,6 @@ interface Props {
   /** Whether the helper is working now; nothing is drawn as running that HQ cannot tell is. */
   running: boolean
 }
-
-const time = (at: number) => new Date(at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })
 
 /**
  * One row for everything a helper posted in a stretch: a spinner while it works, its latest line and how many updates
@@ -50,7 +49,7 @@ export function WorkRow({ id, messages, name, running }: Props) {
         <ul className="hq-work-lines">
           {messages.map((m) => (
             <li key={m.messageId} className="hq-work-line">
-              <span className="a-cap a-muted hq-work-time">{time(m.createdAt)}</span>
+              <span className="a-cap a-muted hq-work-time">{clockTime(m.createdAt)}</span>
               <span className="a-body-sm hq-work-text">
                 <IdText text={m.content} />
               </span>

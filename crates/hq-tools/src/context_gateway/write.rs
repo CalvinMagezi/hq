@@ -365,7 +365,6 @@ impl ContextNoteWriteTool {
                         return Err(Refusal::Exists.into());
                     }
                     vault.write_note(&rel, &note)?;
-                    crate::vault::sync_note_index_and_cache(db_arc, &rel, &content, &title, &tags);
                     Ok(())
                 })
                 .map_err(refusal_from)?;
@@ -393,14 +392,6 @@ impl ContextNoteWriteTool {
                         .into());
                     }
                     vault.append_to_note(&rel, &extra, None)?;
-                    let after = vault.read_note(&rel)?;
-                    crate::vault::sync_note_index_and_cache(
-                        db_arc,
-                        &rel,
-                        &after.content,
-                        &after.title,
-                        &after.tags,
-                    );
                     Ok(())
                 })
                 .map_err(refusal_from)?;

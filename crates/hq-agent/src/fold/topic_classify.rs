@@ -30,7 +30,7 @@ use hq_db::topics::tidy::{self, Kind};
 use hq_db::topics::wire::Target;
 use hq_db::topics::{auto_fold, filing, index, loose, store};
 
-use super::{ReplyTaint, Summarizer, is_untrusted, reply_taint, rules};
+use super::{ReplyTaint, Summarizer, is_untrusted, model_text, reply_taint, rules};
 
 /// Fewest loose messages worth a model call.
 pub const MIN_BATCH: usize = 8;
@@ -78,7 +78,7 @@ pub fn parse(raw: &str, tags: &BTreeSet<String>, refs: &BTreeSet<String>) -> Par
     let mut used: BTreeSet<String> = BTreeSet::new();
     let mut grouped: BTreeSet<String> = BTreeSet::new();
     for line in raw.lines().map(str::trim) {
-        if let Some(rest) = line.strip_prefix("NEW:") {
+        if let Some(rest) = model_text::after_label(line, "NEW") {
             if out.new_topics.len() >= MAX_NEW {
                 continue;
             }
@@ -88,6 +88,7 @@ pub fn parse(raw: &str, tags: &BTreeSet<String>, refs: &BTreeSet<String>) -> Par
             let name = clean_name(name);
             let members: Vec<String> = members
                 .split_whitespace()
+                .map(|r| r.trim_matches(['[', ']', '`', ',']))
                 .filter(|r| refs.contains(*r) && !grouped.contains(*r))
                 .map(str::to_string)
                 .collect::<BTreeSet<_>>()
@@ -99,10 +100,12 @@ pub fn parse(raw: &str, tags: &BTreeSet<String>, refs: &BTreeSet<String>) -> Par
             }
             continue;
         }
-        let mut words = line.split_whitespace();
+        let mut words = model_text::bullet(line).unwrap_or(line).split_whitespace();
         let (Some(r), Some(tag), Some(conf)) = (words.next(), words.next(), words.next()) else {
             continue;
         };
+        // The refs are shown to it as `[m:1a2b3c4d]`, and it may copy the brackets.
+        let r = r.trim_matches(['[', ']', '`']);
         let tag = tag.trim_start_matches('#').to_lowercase();
         let Ok(conf) = conf.parse::<f64>() else {
             continue;
@@ -339,6 +342,12 @@ mod tests {
             ]
         );
         assert!(p.new_topics.is_empty());
+        let listed = parse(
+            "- [m:aaaaaaaa] #fees 0.95\n* `m:bbbbbbbb` #site 0.9",
+            &tags,
+            &refs,
+        );
+        assert_eq!(listed.filed.len(), 2, "a list is read too: {listed:?}");
     }
 
     #[test]

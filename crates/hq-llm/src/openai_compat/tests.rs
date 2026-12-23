@@ -1,245 +1,13 @@
-use super::stream::{
-    finalize_openai_stream, parse_stream_chunk, stream_delta_to_chunks, stream_response_to_chunks,
-    usage_to_chunk,
-};
 use super::*;
 use crate::provider::ChatRequest;
-use crate::provider::{LlmProvider, StreamChunk};
+use crate::provider::{LlmError, LlmProvider, StreamChunk};
 use anyhow::Result;
-use async_openai::types::ChatCompletionStreamResponseDelta;
 use async_openai::types::{
     ChatCompletionRequestMessage, ChatCompletionRequestUserMessageContent,
-    ChatCompletionRequestUserMessageContentPart, CompletionUsage,
-    CreateChatCompletionStreamResponse,
+    ChatCompletionRequestUserMessageContentPart,
 };
 use futures::StreamExt;
 use hq_core::types::ChatMessage;
-
-/// Regression: GitHub Copilot's `/chat/completions` proxy omits `object`
-/// on every streamed chunk (live-verified shape, minus unrelated fields).
-/// async-openai's typed struct requires it, so this must be patched in
-/// rather than failing every chunk from that endpoint.
-#[test]
-fn parses_a_stream_chunk_missing_the_object_field() {
-    let payload = r#"{"choices":[{"index":0,"delta":{"content":"hi","role":"assistant"}}],
-        "created":1789629918,"id":"abc","model":"gemini-3.8-flash",
-        "usage":{"prompt_tokens":5,"completion_tokens":1,"total_tokens":6}}"#;
-    let chunk = parse_stream_chunk(payload).expect("missing `object` must be tolerated");
-    assert_eq!(chunk.model, "gemini-3.8-flash");
-    assert_eq!(chunk.object, "chat.completion.chunk");
-}
-
-/// A compliant payload that already carries `object` round-trips
-/// unchanged — the patch must be a no-op, not an overwrite.
-#[test]
-fn parses_a_compliant_stream_chunk_unchanged() {
-    let payload = r#"{"choices":[],"created":0,"id":"x","model":"gpt-x",
-        "object":"chat.completion.chunk"}"#;
-    let chunk = parse_stream_chunk(payload).unwrap();
-    assert_eq!(chunk.object, "chat.completion.chunk");
-}
-
-/// Deserialize a stream delta from the OpenAI wire shape (avoids touching the
-/// deprecated `function_call` field directly).
-fn delta(value: serde_json::Value) -> ChatCompletionStreamResponseDelta {
-    serde_json::from_value(value).expect("valid stream delta")
-}
-
-/// Regression: a single upstream chunk that carries two parallel tool calls
-/// must flatten into two `ToolCallDelta`s. The previous `map`-based
-/// translation returned only the first entry, silently dropping the rest.
-#[test]
-fn parallel_tool_calls_in_one_chunk_all_flatten() {
-    let d = delta(serde_json::json!({
-        "tool_calls": [
-            {
-                "index": 0,
-                "id": "call_a",
-                "type": "function",
-                "function": {"name": "search", "arguments": "{\"q\":\"a\"}"}
-            },
-            {
-                "index": 1,
-                "id": "call_b",
-                "type": "function",
-                "function": {"name": "fetch", "arguments": "{\"url\":\"b\"}"}
-            }
-        ]
-    }));
-
-    let chunks = stream_delta_to_chunks(&d, false, "");
-    let calls: Vec<(usize, Option<String>, Option<String>, String)> = chunks
-        .into_iter()
-        .filter_map(|c| match c {
-            Ok(StreamChunk::ToolCallDelta {
-                index,
-                id,
-                name,
-                arguments_delta,
-            }) => Some((index, id, name, arguments_delta)),
-            _ => None,
-        })
-        .collect();
-
-    assert_eq!(calls.len(), 2, "both parallel tool calls must survive");
-    assert_eq!(calls[0].0, 0);
-    assert_eq!(calls[0].1.as_deref(), Some("call_a"));
-    assert_eq!(calls[0].2.as_deref(), Some("search"));
-    assert!(calls[0].3.contains("\"q\""));
-    assert_eq!(calls[1].0, 1);
-    assert_eq!(calls[1].1.as_deref(), Some("call_b"));
-    assert_eq!(calls[1].2.as_deref(), Some("fetch"));
-    assert!(calls[1].3.contains("\"url\""));
-}
-
-/// Order is preserved: tool deltas, then text, then model info on the finish
-/// chunk. The terminal `Done` is appended by the stream layer, not here.
-#[test]
-fn tool_text_and_finish_preserve_order() {
-    let d = delta(serde_json::json!({
-        "content": "hi",
-        "tool_calls": [
-            {"index": 0, "id": "c", "type": "function", "function": {"name": "t", "arguments": ""}}
-        ]
-    }));
-
-    let kinds: Vec<&str> = stream_delta_to_chunks(&d, true, "gpt-x")
-        .iter()
-        .map(|c| match c {
-            Ok(StreamChunk::ToolCallDelta { .. }) => "tool",
-            Ok(StreamChunk::Text(_)) => "text",
-            Ok(StreamChunk::ModelInfo(_)) => "model",
-            Ok(StreamChunk::Usage { .. }) => "usage",
-            Ok(StreamChunk::Done) => "done",
-            _ => "other",
-        })
-        .collect();
-
-    // No terminal Done here — the delta mapper never emits it.
-    assert_eq!(kinds, vec!["tool", "text", "model"]);
-}
-
-/// A keep-alive chunk (no content, no tool calls, no finish) emits nothing.
-#[test]
-fn empty_delta_emits_nothing() {
-    let d = delta(serde_json::json!({}));
-    assert!(stream_delta_to_chunks(&d, false, "").is_empty());
-}
-
-/// Deserialize a full stream response chunk from the OpenAI wire shape.
-fn response(value: serde_json::Value) -> CreateChatCompletionStreamResponse {
-    serde_json::from_value(value).expect("valid stream response")
-}
-
-/// The trailing usage-only chunk (empty `choices`, populated `usage`) maps to
-/// a `StreamChunk::Usage` — and no `Done` (that is appended at stream end).
-#[test]
-fn usage_only_chunk_maps_to_usage_before_done() {
-    let r = response(serde_json::json!({
-        "id": "x",
-        "created": 0,
-        "model": "gpt-x",
-        "object": "chat.completion.chunk",
-        "choices": [],
-        "usage": {
-            "prompt_tokens": 100,
-            "completion_tokens": 20,
-            "total_tokens": 120,
-            "prompt_tokens_details": {"cached_tokens": 40}
-        }
-    }));
-
-    let chunks = stream_response_to_chunks(&r, "gpt-x");
-    assert!(
-        !chunks.iter().any(|c| matches!(c, Ok(StreamChunk::Done))),
-        "usage chunk must not carry a terminal Done"
-    );
-    match chunks.as_slice() {
-        [
-            Ok(StreamChunk::Usage {
-                input_tokens,
-                output_tokens,
-                cache_read_tokens,
-                cache_write_tokens,
-            }),
-        ] => {
-            assert_eq!(*input_tokens, 100);
-            assert_eq!(*output_tokens, 20);
-            assert_eq!(*cache_read_tokens, 40);
-            assert_eq!(*cache_write_tokens, 0);
-        }
-        other => panic!("expected a single Usage chunk, got {other:?}"),
-    }
-}
-
-/// Cache split is preserved from `prompt_tokens_details.cached_tokens`.
-#[test]
-fn usage_to_chunk_reads_cache_split() {
-    let usage: CompletionUsage = serde_json::from_value(serde_json::json!({
-        "prompt_tokens": 500,
-        "completion_tokens": 60,
-        "total_tokens": 560,
-        "prompt_tokens_details": {"cached_tokens": 320}
-    }))
-    .unwrap();
-    assert!(matches!(
-        usage_to_chunk(&usage),
-        StreamChunk::Usage {
-            input_tokens: 500,
-            output_tokens: 60,
-            cache_read_tokens: 320,
-            cache_write_tokens: 0,
-        }
-    ));
-}
-
-/// Providers that omit usage (and cache details) still map cleanly: the
-/// finish chunk yields text + model info, and no Usage is fabricated.
-#[test]
-fn response_without_usage_omits_usage_chunk() {
-    let r = response(serde_json::json!({
-        "id": "x",
-        "created": 0,
-        "model": "gpt-x",
-        "object": "chat.completion.chunk",
-        "choices": [
-            {"index": 0, "delta": {"content": "done"}, "finish_reason": "stop"}
-        ]
-    }));
-    let kinds: Vec<&str> = stream_response_to_chunks(&r, "gpt-x")
-        .iter()
-        .map(|c| match c {
-            Ok(StreamChunk::Text(_)) => "text",
-            Ok(StreamChunk::ModelInfo(_)) => "model",
-            Ok(StreamChunk::Usage { .. }) => "usage",
-            Ok(StreamChunk::Done) => "done",
-            _ => "other",
-        })
-        .collect();
-    assert_eq!(kinds, vec!["text", "model"]);
-}
-
-/// A usage chunk without a cache breakdown reports zero cache reads.
-#[test]
-fn usage_to_chunk_without_cache_details_is_zero() {
-    let usage: CompletionUsage = serde_json::from_value(serde_json::json!({
-        "prompt_tokens": 10,
-        "completion_tokens": 3,
-        "total_tokens": 13
-    }))
-    .unwrap();
-    assert!(matches!(
-        usage_to_chunk(&usage),
-        StreamChunk::Usage {
-            input_tokens: 10,
-            output_tokens: 3,
-            cache_read_tokens: 0,
-            cache_write_tokens: 0,
-        }
-    ));
-}
-
-// ─── Streaming terminal semantics (finish_reason / truncation) ──────
 
 /// Label a normalized chunk for order assertions.
 fn kind(chunk: &Result<StreamChunk>) -> &'static str {
@@ -250,85 +18,10 @@ fn kind(chunk: &Result<StreamChunk>) -> &'static str {
         Ok(StreamChunk::ModelInfo(_)) => "model",
         Ok(StreamChunk::Usage { .. }) => "usage",
         Ok(StreamChunk::Billing { .. }) => "billing",
+        Ok(StreamChunk::CutShort) => "cut",
         Ok(StreamChunk::Done) => "done",
         Err(_) => "error",
     }
-}
-
-/// A normal stream — content, a `finish_reason` chunk, then a trailing
-/// usage-only chunk, then EOF — must emit `Done` exactly once, after the
-/// usage chunk, and never strand usage behind an early `Done`.
-#[tokio::test]
-async fn stream_emits_single_done_after_usage_on_real_finish() {
-    use async_openai::error::OpenAIError;
-
-    let content = response(serde_json::json!({
-        "id": "x", "created": 0, "model": "gpt-x", "object": "chat.completion.chunk",
-        "choices": [{"index": 0, "delta": {"content": "hi"}, "finish_reason": null}]
-    }));
-    let finish = response(serde_json::json!({
-        "id": "x", "created": 0, "model": "gpt-x", "object": "chat.completion.chunk",
-        "choices": [{"index": 0, "delta": {}, "finish_reason": "stop"}]
-    }));
-    let usage = response(serde_json::json!({
-        "id": "x", "created": 0, "model": "gpt-x", "object": "chat.completion.chunk",
-        "choices": [],
-        "usage": {"prompt_tokens": 10, "completion_tokens": 5, "total_tokens": 15}
-    }));
-
-    let inner = tokio_stream::iter(vec![Ok::<_, OpenAIError>(content), Ok(finish), Ok(usage)]);
-    let chunks: Vec<Result<StreamChunk>> =
-        finalize_openai_stream(inner, String::new()).collect().await;
-    let kinds: Vec<&str> = chunks.iter().map(kind).collect();
-
-    // Text, then model info on the finish chunk, then usage, then Done last.
-    assert_eq!(kinds, vec!["text", "model", "usage", "done"]);
-    assert_eq!(
-        chunks
-            .iter()
-            .filter(|c| matches!(c, Ok(StreamChunk::Done)))
-            .count(),
-        1,
-        "Done must be emitted exactly once"
-    );
-    // Usage precedes the single terminal Done.
-    let usage_idx = kinds.iter().position(|k| *k == "usage").unwrap();
-    let done_idx = kinds.iter().position(|k| *k == "done").unwrap();
-    assert!(usage_idx < done_idx, "usage must arrive before Done");
-    assert!(!kinds.contains(&"error"), "a clean finish must not error");
-}
-
-/// Premature EOF — the upstream stream ends after partial content but before
-/// any `finish_reason` — must surface a typed transport error and must NOT
-/// synthesize a terminal `Done`, so the session resolves to `Failed` while
-/// preserving the partial text.
-#[tokio::test]
-async fn stream_premature_eof_yields_error_not_synthetic_done() {
-    use async_openai::error::OpenAIError;
-
-    let partial = response(serde_json::json!({
-        "id": "x", "created": 0, "model": "gpt-x", "object": "chat.completion.chunk",
-        "choices": [{"index": 0, "delta": {"content": "partial"}, "finish_reason": null}]
-    }));
-    // Stream ends here — no finish chunk, no `[DONE]`.
-    let inner = tokio_stream::iter(vec![Ok::<_, OpenAIError>(partial)]);
-    let chunks: Vec<Result<StreamChunk>> =
-        finalize_openai_stream(inner, String::new()).collect().await;
-
-    assert!(
-        chunks
-            .iter()
-            .any(|c| matches!(c, Ok(StreamChunk::Text(t)) if t == "partial")),
-        "partial text must survive"
-    );
-    assert!(
-        !chunks.iter().any(|c| matches!(c, Ok(StreamChunk::Done))),
-        "must not synthesize Done on premature EOF"
-    );
-    assert!(
-        matches!(chunks.last(), Some(Err(_))),
-        "a truncated stream must end with a typed error"
-    );
 }
 
 fn effort_test_request() -> ChatRequest {
@@ -669,26 +362,6 @@ async fn an_openrouter_stream_surfaces_the_billed_cost_and_reasoning_tokens() {
     assert_eq!(billing, Some((Some(BILLED_USD), REASONING_TOKENS)));
 }
 
-/// A stream with no cost and no reasoning tokens sends no `Billing` chunk at all.
-#[tokio::test]
-async fn a_plain_usage_chunk_adds_no_billing_chunk() {
-    use async_openai::error::OpenAIError;
-
-    let usage = response(serde_json::json!({
-        "id": "x", "created": 0, "model": "gpt-x", "object": "chat.completion.chunk",
-        "choices": [{"index": 0, "delta": {}, "finish_reason": "stop"}],
-        "usage": {"prompt_tokens": 10, "completion_tokens": 5, "total_tokens": 15}
-    }));
-    let inner = tokio_stream::iter(vec![Ok::<_, OpenAIError>(usage)]);
-    let chunks: Vec<Result<StreamChunk>> =
-        finalize_openai_stream(inner, String::new()).collect().await;
-    assert!(
-        chunks
-            .iter()
-            .all(|c| !matches!(c, Ok(StreamChunk::Billing { .. })))
-    );
-}
-
 #[tokio::test]
 async fn a_buffered_response_carries_the_billed_cost_and_reasoning_tokens() {
     use wiremock::matchers::{method, path};
@@ -860,7 +533,7 @@ async fn a_non_ascii_error_body_from_a_failed_stream_is_cut_without_panicking() 
         Ok(_) => panic!("a 400 must fail the stream"),
         Err(e) => e.to_string(),
     };
-    assert!(err.contains("streaming request failed: x错"), "{err}");
+    assert!(err.contains("x错"), "{err}");
     assert!(err.len() < 400, "the body is cut: {err}");
 }
 
@@ -1098,4 +771,133 @@ async fn opencode_chat_and_stream_send_headers_and_preserve_reasoning_and_errors
         err.to_string().contains("Settings > Privacy > Regions"),
         "expected provider error message to be preserved, got: {err}"
     );
+}
+
+// ─── A Copilot endpoint ─────────────────────────────────────────────
+
+/// A stand-in for GitHub (the token exchange) and Copilot (the model). The base names
+/// `githubcopilot.com` in its path, which is what marks an endpoint as Copilot's.
+async fn copilot_stand_in(server: &wiremock::MockServer, key: &str) -> OpenRouterProvider {
+    let base = format!("{}/githubcopilot.com", server.uri());
+    let mut provider = OpenRouterProvider::new_with_base(key, &base);
+    provider.github = Some(crate::copilot_signin::Endpoints::custom(
+        &server.uri(),
+        &server.uri(),
+    ));
+    provider
+}
+
+/// Answers the token exchange with `token-1`, `token-2` and so on.
+async fn mount_exchange(server: &wiremock::MockServer) {
+    use wiremock::matchers::{method, path};
+    let count = std::sync::atomic::AtomicUsize::new(0);
+    wiremock::Mock::given(method("GET"))
+        .and(path("/copilot_internal/v2/token"))
+        .respond_with(move |_: &wiremock::Request| {
+            let n = 1 + count.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            wiremock::ResponseTemplate::new(200).set_body_json(
+                serde_json::json!({"token": format!("token-{n}"), "refresh_in": 1500}),
+            )
+        })
+        .mount(server)
+        .await;
+}
+
+/// The session token can run out while the phone sleeps. The first message after that must not
+/// fail: a 401 gets a new token and goes out again, on every wire and streamed or not.
+#[tokio::test]
+async fn a_copilot_token_that_ran_out_is_renewed_and_the_message_goes_through() {
+    use wiremock::matchers::{header, method, path};
+    use wiremock::{Mock, MockServer, ResponseTemplate};
+
+    let sse = |body: String| {
+        ResponseTemplate::new(200)
+            .insert_header("content-type", "text/event-stream")
+            .set_body_string(body)
+    };
+    let chat = sse(billed_stream_body());
+    let responses = sse(include_str!("../../tests/fixtures/responses_text_turn.sse").to_string());
+    for (responses_api, route, answer) in [
+        (false, "/githubcopilot.com/chat/completions", chat),
+        (true, "/githubcopilot.com/responses", responses),
+    ] {
+        let server = MockServer::start().await;
+        mount_exchange(&server).await;
+        Mock::given(method("POST"))
+            .and(path(route))
+            .and(header("authorization", "Bearer token-1"))
+            .respond_with(ResponseTemplate::new(401).set_body_string("token expired"))
+            .expect(1)
+            .mount(&server)
+            .await;
+        Mock::given(method("POST"))
+            .and(path(route))
+            .and(header("authorization", "Bearer token-2"))
+            .respond_with(answer)
+            .expect(1)
+            .mount(&server)
+            .await;
+        let provider = copilot_stand_in(&server, route)
+            .await
+            .with_responses_api(responses_api);
+
+        let chunks: Vec<_> = provider
+            .chat_stream(&ChatRequest::default())
+            .await
+            .unwrap()
+            .collect()
+            .await;
+        assert!(matches!(chunks.last(), Some(Ok(StreamChunk::Done))));
+    }
+}
+
+/// A key Copilot will never take is asked about twice, then reported as what it is.
+#[tokio::test]
+async fn a_copilot_key_that_is_really_refused_is_an_auth_error() {
+    use wiremock::matchers::method;
+    use wiremock::{Mock, MockServer, ResponseTemplate};
+
+    let server = MockServer::start().await;
+    mount_exchange(&server).await;
+    Mock::given(method("POST"))
+        .respond_with(ResponseTemplate::new(401).set_body_string("no seat"))
+        .expect(2)
+        .mount(&server)
+        .await;
+    let provider = copilot_stand_in(&server, "refused-key").await;
+    let error = provider.chat(&ChatRequest::default()).await.unwrap_err();
+    assert!(matches!(
+        error.downcast_ref::<LlmError>(),
+        Some(LlmError::Auth { status: 401, .. })
+    ));
+}
+
+/// The chat outgrew the model. The session makes room when it is told so; before, a streamed call
+/// reported a server fault and the owner got an error instead.
+#[tokio::test]
+async fn a_chat_longer_than_copilot_takes_is_reported_as_too_long_once() {
+    use wiremock::matchers::method;
+    use wiremock::{Mock, MockServer, ResponseTemplate};
+
+    let server = MockServer::start().await;
+    mount_exchange(&server).await;
+    Mock::given(method("POST"))
+        .respond_with(
+            ResponseTemplate::new(400).set_body_json(serde_json::json!({"error": {
+                "message": "prompt token count of 215034 exceeds the limit of 200000",
+                "code": "model_max_prompt_tokens_exceeded"
+            }})),
+        )
+        .expect(1)
+        .mount(&server)
+        .await;
+    let provider = copilot_stand_in(&server, "long-chat-key").await;
+    let error = match provider.chat_stream(&ChatRequest::default()).await {
+        Ok(_) => panic!("a refused prompt must fail"),
+        Err(e) => e,
+    };
+    assert!(matches!(
+        error.downcast_ref::<LlmError>(),
+        Some(LlmError::ContextOverflow { .. })
+    ));
 }

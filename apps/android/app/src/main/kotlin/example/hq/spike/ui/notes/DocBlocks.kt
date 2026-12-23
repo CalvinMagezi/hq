@@ -47,6 +47,9 @@ import example.hq.spike.data.suiteDeleteBlock
 import example.hq.spike.data.suiteEditBlock
 import example.hq.spike.data.suiteInsertBlock
 import example.hq.spike.ui.theme.HqKeyboard
+import example.hq.spike.ui.shell.rememberLeaveTyped
+import example.hq.spike.ui.shell.NotAnsweringLine
+import androidx.compose.runtime.mutableIntStateOf
 
 /** What the person is doing to the list: changing one block, or adding one after a block (or at the end, or at the top). */
 private sealed interface BlockEdit {
@@ -72,7 +75,10 @@ fun DocBlocksEditor(path: String, onClose: (changed: Boolean) -> Unit) {
     var tool by remember { mutableStateOf<DocTool?>(null) }
     var toolBusy by remember { mutableStateOf(false) }
     var toolMessage by remember { mutableStateOf<String?>(null) }
-    LaunchedEffect(path) { blocks = runCatching { client.suiteBlocks(path) } }
+    var tick by remember(path) { mutableIntStateOf(0) }
+    val refused = stringResource(R.string.docblocks_failed)
+    val offline = stringResource(R.string.notes_edit_offline)
+    LaunchedEffect(path, tick) { blocks = runCatching { client.suiteBlocks(path) } }
 
     Dialog(onDismissRequest = { onClose(changed) }, properties = DialogProperties(usePlatformDefaultWidth = false)) {
         DisableSelection {
@@ -87,12 +93,12 @@ fun DocBlocksEditor(path: String, onClose: (changed: Boolean) -> Unit) {
                     }
                     val list = blocks?.getOrNull()
                     Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp)) {
-                        TextButton({ tool = DocTool.Table }, Modifier.heightIn(min = 48.dp), enabled = list != null) { Text(stringResource(R.string.docblocks_table_open), style = HqType.BodySmBold, color = Mts.BrandBlue) }
-                        TextButton({ tool = DocTool.FindReplace }, Modifier.heightIn(min = 48.dp), enabled = list != null) { Text(stringResource(R.string.docblocks_replace_open), style = HqType.BodySmBold, color = Mts.BrandBlue) }
+                        TextButton({ toolMessage = null; tool = DocTool.Table }, Modifier.heightIn(min = 48.dp), enabled = list != null) { Text(stringResource(R.string.docblocks_table_open), style = HqType.BodySmBold, color = Mts.BrandBlue) }
+                        TextButton({ toolMessage = null; tool = DocTool.FindReplace }, Modifier.heightIn(min = 48.dp), enabled = list != null) { Text(stringResource(R.string.docblocks_replace_open), style = HqType.BodySmBold, color = Mts.BrandBlue) }
                     }
                     when {
                         blocks == null -> Text(stringResource(R.string.docblocks_loading), style = HqType.BodySm, color = Mts.InkMuted, modifier = Modifier.padding(16.dp))
-                        list == null -> Text(stringResource(R.string.docblocks_load_failed), style = HqType.BodySm, color = Mts.InkMuted, modifier = Modifier.padding(16.dp))
+                        list == null -> NotAnsweringLine(stringResource(R.string.docblocks_load_failed), onTryAgain = { blocks = null; tick++ })
                         else -> LazyColumn(Modifier.weight(1f)) {
                             if (list.isEmpty()) item { Text(stringResource(R.string.docblocks_empty), style = HqType.Body, color = Mts.Ink, modifier = Modifier.padding(16.dp)) }
                             itemsIndexed(list, key = { _, b -> b.index to b.hash }) { _, row ->
@@ -112,22 +118,29 @@ fun DocBlocksEditor(path: String, onClose: (changed: Boolean) -> Unit) {
                 }
             }
 
-            val failedText = stringResource(R.string.docblocks_failed)
             when (tool) {
-                DocTool.Table -> InsertTableDialog(onDismiss = { tool = null }) { headers, rows ->
+                DocTool.Table -> InsertTableDialog(toolBusy, toolMessage, onDismiss = { tool = null }) { headers, rows ->
+                    toolBusy = true
+                    toolMessage = null
                     scope.launch {
                         runCatching { client.suiteInsertTable(path, blocks?.getOrNull()?.lastOrNull(), headers, rows) }
                             .onSuccess { fresh -> blocks = Result.success(fresh); changed = true; tool = null }
-                            .onFailure { tool = null }
+                            .onFailure { e -> toolMessage = editProblem(e, offline, refused) }
+                        toolBusy = false
                     }
                 }
-                DocTool.FindReplace -> FindReplaceDialog(toolBusy, toolMessage, onDismiss = { tool = null; toolMessage = null }) { find, with ->
+                DocTool.FindReplace -> FindReplaceDialog(toolBusy, toolMessage, onDismiss = { tool = null }) { find, with ->
                     toolBusy = true
+                    // Each block is its own edit, so a run that was cut short may have changed some: read them again either way.
+                    changed = true
                     scope.launch {
                         val result = runCatching { client.suiteFindReplace(path, find, with) }
+                        toolMessage = result.fold(
+                            { r -> if (r.changed + r.refused == 0) context.getString(R.string.docblocks_replace_none) else context.getString(R.string.docblocks_replace_done, r.changed, r.refused) },
+                            { context.getString(R.string.docblocks_replace_cut) },
+                        )
+                        blocks = keepShown(blocks, runCatching { client.suiteBlocks(path) })
                         toolBusy = false
-                        toolMessage = result.fold({ r -> context.getString(R.string.docblocks_replace_done, r.changed, r.refused) }, { failedText })
-                        if (result.isSuccess) { changed = true; blocks = runCatching { client.suiteBlocks(path) } }
                     }
                 }
                 null -> {}
@@ -137,18 +150,20 @@ fun DocBlocksEditor(path: String, onClose: (changed: Boolean) -> Unit) {
                 val start = (target as? BlockEdit.Change)?.row?.src.orEmpty()
                 var field by remember(target) { mutableStateOf(TextFieldValue(start, TextRange(start.length))) }
                 val text = field.text
-                var failed by remember(target) { mutableStateOf(false) }
+                var failed by remember(target) { mutableStateOf<String?>(null) }
+                var deleting by remember(target) { mutableStateOf(false) }
                 var busy by remember(target) { mutableStateOf(false) }
+                val leave = rememberLeaveTyped(text != start, busy) { editing = null }
                 fun run(call: suspend () -> List<BlockRow>) {
                     busy = true
                     scope.launch {
                         runCatching { call() }
                             .onSuccess { fresh -> blocks = Result.success(fresh); changed = true; editing = null }
-                            .onFailure { failed = true; busy = false }
+                            .onFailure { e -> failed = editProblem(e, offline, refused); busy = false }
                     }
                 }
                 AlertDialog(
-                    onDismissRequest = { editing = null },
+                    onDismissRequest = leave,
                     title = {
                         val title = when (target) {
                             is BlockEdit.Change -> stringResource(R.string.docblocks_edit_title, target.row.kind)
@@ -158,10 +173,10 @@ fun DocBlocksEditor(path: String, onClose: (changed: Boolean) -> Unit) {
                     },
                     text = {
                         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            OutlinedTextField(field, { field = it; failed = false }, minLines = 3, maxLines = 12, modifier = Modifier.fillMaxWidth(), keyboardOptions = HqKeyboard.Sentences)
+                            OutlinedTextField(field, { field = it; failed = null }, minLines = 3, maxLines = 12, modifier = Modifier.fillMaxWidth(), keyboardOptions = HqKeyboard.Sentences)
                             // Below the field: the selection's Cut and Copy bar floats above the text and would cover it.
-                            FormatToolbar { field = it(field); failed = false }
-                            if (failed) Text(stringResource(R.string.docblocks_failed), style = HqType.BodySm, color = Mts.InkMuted)
+                            FormatToolbar { field = it(field); failed = null }
+                            failed?.let { Text(it, style = HqType.BodySm, color = Mts.Amber) }
                         }
                     },
                     confirmButton = {
@@ -179,11 +194,11 @@ fun DocBlocksEditor(path: String, onClose: (changed: Boolean) -> Unit) {
                     dismissButton = {
                         Row {
                             if (target is BlockEdit.Change) {
-                                TextButton({ run { client.suiteDeleteBlock(path, target.row.index, target.row.hash) } }, Modifier.heightIn(min = 48.dp), enabled = !busy) {
-                                    Text(stringResource(R.string.docblocks_delete), style = HqType.BodyBold, color = Mts.InkMuted)
+                                TextButton({ if (deleting) run { client.suiteDeleteBlock(path, target.row.index, target.row.hash) } else deleting = true }, Modifier.heightIn(min = 48.dp), enabled = !busy) {
+                                    Text(stringResource(if (deleting) R.string.suite_act_confirm else R.string.docblocks_delete), style = HqType.BodyBold, color = if (deleting) Mts.Danger else Mts.InkMuted)
                                 }
                             }
-                            TextButton({ editing = null }, Modifier.heightIn(min = 48.dp)) { Text(stringResource(R.string.docblocks_cancel), style = HqType.BodyBold, color = Mts.InkMuted) }
+                            TextButton(leave, Modifier.heightIn(min = 48.dp)) { Text(stringResource(R.string.docblocks_cancel), style = HqType.BodyBold, color = Mts.InkMuted) }
                         }
                     },
                     containerColor = Mts.Surface100,

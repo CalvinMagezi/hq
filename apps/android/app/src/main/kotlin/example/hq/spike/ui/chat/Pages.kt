@@ -24,6 +24,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
@@ -52,7 +53,7 @@ private fun PageFrame(title: String, onBack: () -> Unit, trailing: @Composable (
     Column(Modifier.fillMaxSize().background(Mts.Surface000).consumeTouches().statusBarsPadding()) {
         Row(Modifier.fillMaxWidth().height(64.dp).padding(start = 4.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(0.dp)) {
             IconAction(HqIcons.ArrowBack, "Back", iconSize = 24.dp, onClick = onBack)
-            Text(title, style = HqType.BodyBold, color = Mts.Ink, maxLines = 1, modifier = Modifier.weight(1f).padding(start = 4.dp))
+            Text(title, style = HqType.BodyBold, color = Mts.Ink, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f).padding(start = 4.dp))
             trailing()
         }
         Box(Modifier.weight(1f).fillMaxWidth().navigationBarsPadding()) { content() }
@@ -101,14 +102,14 @@ fun ChartPage(spec: ChartSpec, onBack: () -> Unit) {
 
 /** A table on its own page: the heading row and first column stay put, the rest scrolls both ways. Copy puts it on the clipboard for a spreadsheet. */
 @Composable
-fun TablePage(page: Page.Table, onBack: () -> Unit, onCopied: () -> Unit) {
+fun TablePage(page: Page.Table, onBack: () -> Unit, onOpenNote: (String) -> Unit, onCopied: () -> Unit) {
     val copy = rememberCopier()
     PageFrame("Table", onBack, trailing = {
         IconAction(HqIcons.Copy, "Copy table", iconSize = 24.dp) { copy(page.table.toTsv()); onCopied() }
     }) {
         Column(Modifier.fillMaxSize()) {
             Text(page.caption, style = HqType.BodySm, color = Mts.InkMuted, modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
-            TablePageBody(page.table, Modifier.weight(1f))
+            TablePageBody(page.table, onOpenNote, Modifier.weight(1f))
         }
     }
 }

@@ -286,7 +286,7 @@ describe('keeping the inbox: read, Done, silence', () => {
   })
 
   test('only a topic can be silenced: what HQ asks itself never offers it', async () => {
-    const helper = item({ id: 'h1', topic: 'helpers', title: "Harness session 'x' is waiting for you", actions: ['dismiss'] })
+    const helper = item({ id: 'h1', topic: 'helpers', title: "Helper 'x' is waiting for you", actions: ['dismiss'] })
     const offered = await view({ tab: 'pending', items: [helper], selected: helper, onSilence: () => undefined })
     expect(offered).toContain(t('silence_this_helpers'))
     const own = { ...approval, topic: 'hq' }

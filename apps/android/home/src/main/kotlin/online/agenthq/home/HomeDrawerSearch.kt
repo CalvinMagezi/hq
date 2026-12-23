@@ -101,7 +101,7 @@ internal fun AppDrawer(
     val query = field.text.toString()
     val useOrder = remember(used) { used.withIndex().associate { it.value to it.index } }
     val matches = remember(apps, query, useOrder) {
-        rankApps(apps, query, { useOrder[it.id] ?: Int.MAX_VALUE }, LaunchableApp::label)
+        rankApps(apps, query, { useOrder[it.id] ?: Int.MAX_VALUE }, LaunchableApp::search)
     }
     val found = remember(state, locked, query) {
         HqMatches(

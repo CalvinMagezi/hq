@@ -19,6 +19,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.pluralStringResource
@@ -36,7 +37,7 @@ internal fun HqStrip(state: HqState, locked: Boolean, openHq: (() -> Unit)?, not
     val agents = state.agents.map(HqAgent::state)
     val click = if (openHq == null) Modifier else Modifier.clickable(role = Role.Button, onClick = openHq)
     Column(
-        Modifier.fillMaxWidth().background(Tokens.Panel.copy(alpha = Tokens.PanelOpacity), shape)
+        Modifier.fillMaxWidth().clip(shape).background(Tokens.Panel.copy(alpha = Tokens.PanelOpacity))
             .border(Dp.Hairline, Tokens.Hairline, shape).then(click)
             .heightIn(min = Tokens.TouchTarget).padding(Tokens.Inset),
         verticalArrangement = Arrangement.spacedBy(Tokens.Gap),
@@ -80,7 +81,7 @@ internal fun HqConnecting(openHq: (() -> Unit)?) {
     val shape = RoundedCornerShape(Tokens.LargeRadius)
     val click = if (openHq == null) Modifier else Modifier.clickable(role = Role.Button, onClick = openHq)
     Column(
-        Modifier.fillMaxWidth().background(Tokens.Panel.copy(alpha = Tokens.PanelOpacity), shape)
+        Modifier.fillMaxWidth().clip(shape).background(Tokens.Panel.copy(alpha = Tokens.PanelOpacity))
             .border(Dp.Hairline, Tokens.Hairline, shape).then(click)
             .heightIn(min = Tokens.TouchTarget).padding(Tokens.Inset).testTag("home-hq-connecting"),
         verticalArrangement = Arrangement.spacedBy(Tokens.Gap),

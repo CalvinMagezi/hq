@@ -5,6 +5,7 @@ use hq_core::microcompact::{MICROCOMPACT_THRESHOLD, MicrocompactStrategy, microc
 use hq_core::tokens::count_tokens_fast;
 use hq_tool_api::registry::ToolRegistry;
 use hq_tool_api::traits::{self, Trait};
+use hq_tool_api::util::error_text;
 use rmcp::ErrorData;
 use rmcp::model::{CallToolResult, ContentBlock, Tool};
 use serde::Deserialize;
@@ -795,7 +796,10 @@ pub(crate) async fn handle_call_as(
     if args.tool == PRESENCE_TOOL {
         return Ok(match call_result {
             Ok(result) => CallToolResult::success(vec![ContentBlock::text(result.to_string())]),
-            Err(e) => CallToolResult::error(vec![ContentBlock::text(format!("tool error: {e}"))]),
+            Err(e) => CallToolResult::error(vec![ContentBlock::text(format!(
+                "tool error: {}",
+                error_text(&e)
+            ))]),
         });
     }
 
@@ -870,7 +874,8 @@ pub(crate) async fn handle_call_as(
             )]))
         }
         Err(e) => Ok(CallToolResult::error(vec![ContentBlock::text(format!(
-            "tool error: {e}"
+            "tool error: {}",
+            error_text(&e)
         ))])),
     }
 }
@@ -905,7 +910,7 @@ pub async fn call_tool_whole(
     mark_scope(&mut args, allowed, None);
     hq_tool_api::registry::validate_and_execute(t, args)
         .await
-        .map_err(|e| format!("tool error: {e}"))
+        .map_err(|e| format!("tool error: {}", error_text(&e)))
 }
 
 /// Tools a claude.ai connector may run only once the owner approves that exact call: they act
@@ -960,6 +965,11 @@ fn touches_system_folder(tool: &str, args: &Value) -> bool {
 /// people, money or family folders (`hq_vault::rel_path::OWNER_ONLY_FOLDERS`). A path that does
 /// not parse counts as inside, as for the system folders.
 fn touches_owner_only_folder(tool: &str, args: &Value) -> bool {
+    // `vault_note` names a folder and not a path, and always writes under `Notebooks/`.
+    if tool == "vault_note" {
+        let folder = hq_tools::shortcuts::vault::vault_note_folder(args);
+        return !matches!(hq_vault::rel_path::owner_only_folder(&folder), Ok(None));
+    }
     traits::has(tool, Trait::VaultWrite)
         && VAULT_PATH_ARGS
             .iter()

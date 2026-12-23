@@ -46,8 +46,11 @@ pub(crate) fn look_now() {
 }
 
 pub(crate) fn spawn_owner_resume(state: Arc<WsState>) {
+    adopt_orphans(&state);
     tokio::spawn(async move {
         let mut changes = state.db.changes();
+        // Answers given just before HQ stopped are carried out now, not at the next change.
+        run_pass(&state, chrono::Utc::now().timestamp()).await;
         loop {
             tokio::select! {
                 _ = changes.wait(PASS_EVERY) => {}
@@ -56,6 +59,16 @@ pub(crate) fn spawn_owner_resume(state: Arc<WsState>) {
             run_pass(&state, chrono::Utc::now().timestamp()).await;
         }
     });
+}
+
+/// HQ has just started, so no reply is running and every row still held belongs to one that died
+/// with the last process, however young it is. An answer in the first two minutes would otherwise
+/// wait for the next slow pass.
+fn adopt_orphans(state: &WsState) {
+    let just_ahead = chrono::Utc::now().timestamp() + 1;
+    if let Err(e) = parked_calls::recover_stale(&state.db, just_ahead) {
+        tracing::warn!("could not take over the calls of the last run: {e:#}");
+    }
 }
 
 /// Where a parked call's request stands.
@@ -739,6 +752,53 @@ mod tests {
             "an answer is not a call to repeat: {prompt}"
         );
         assert!(parked_calls::list_parked(&state.db).unwrap().is_empty());
+    }
+
+    /// The state a reply leaves when it dies while its question is still being waited for.
+    fn back_to_waiting_in_the_reply(state: &Arc<WsState>) {
+        let changed = state
+            .db
+            .with_conn(|c| {
+                Ok(c.execute(
+                    "UPDATE parked_calls SET status = 'reserved', item_id = NULL",
+                    [],
+                )?)
+            })
+            .unwrap();
+        assert_eq!(changed, 1);
+    }
+
+    #[tokio::test]
+    async fn an_ask_whose_reply_died_with_the_last_process_is_answered_at_once() {
+        let state = new_state();
+        let (_, ask) = park_ask(&state).await;
+        back_to_waiting_in_the_reply(&state);
+        adopt_orphans(&state);
+        crate::ask_api::answer(&state, &ask, &json!({"next": {"options": ["a"]}}))
+            .await
+            .unwrap();
+        let seen: Started = Arc::new(Mutex::new(Vec::new()));
+        pass(&state, DriverStart::Started, &seen).await;
+        assert_eq!(seen.lock().unwrap().len(), 1);
+    }
+
+    #[tokio::test]
+    async fn an_ask_whose_reply_was_stopped_still_takes_an_answer() {
+        let state = new_state();
+        let (thread, ask) = park_ask(&state).await;
+        back_to_waiting_in_the_reply(&state);
+        state
+            .active_chat_turns
+            .write()
+            .await
+            .insert(thread.clone(), crate::ws::ChatTurnSlot::never_ending());
+        crate::ws::stop_chat_turn(&state, &thread).await;
+        crate::ask_api::answer(&state, &ask, &json!({"next": {"options": ["a"]}}))
+            .await
+            .unwrap();
+        let seen: Started = Arc::new(Mutex::new(Vec::new()));
+        pass(&state, DriverStart::Started, &seen).await;
+        assert_eq!(seen.lock().unwrap().len(), 1);
     }
 
     #[tokio::test]

@@ -4,9 +4,7 @@ use super::*;
 
 /// The real, fully migrated schema, so these tests cannot drift from what production runs.
 fn setup_test_db() -> Connection {
-    let conn = Connection::open_in_memory().unwrap();
-    crate::migrations::run(&conn).unwrap();
-    conn
+    crate::test_template::memory()
 }
 
 #[test]

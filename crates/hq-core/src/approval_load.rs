@@ -54,7 +54,28 @@ impl ApprovalLoad {
         self.asks == 0 && self.pings == 0
     }
 
-    /// One fixed sentence, or `None` for a quiet window.
+    /// The morning card's words: the two counts and no rates, short enough for one row.
+    pub fn brief_line(&self) -> Option<String> {
+        if self.is_quiet() {
+            return None;
+        }
+        let mut said = Vec::new();
+        if self.asks > 0 {
+            said.push(format!(
+                "HQ asked you {} in the past day",
+                plural(self.asks, "thing")
+            ));
+        }
+        if self.pings > 0 {
+            said.push(format!(
+                "{} came while you were away",
+                plural(self.pings, "notice")
+            ));
+        }
+        Some(said.join(". "))
+    }
+
+    /// One fixed sentence with both rates, or `None` for a quiet window.
     ///
     /// "Past 24 h: 14 asks over 6.5 helper-hours (2.2 an hour), 3 pings in 9 hours away (0.3 an hour)"
     pub fn line(&self) -> Option<String> {
@@ -146,6 +167,23 @@ mod tests {
             load(14, 6.5, 9, 3).line().unwrap(),
             "Past 24 h: 14 asks over 6.5 helper-hours (2.2 an hour), 3 pings in 9 hours away (0.3 an hour)"
         );
+    }
+
+    #[test]
+    fn the_morning_row_is_two_plain_counts() {
+        assert_eq!(
+            load(14, 8.3, 24, 1).brief_line().unwrap(),
+            "HQ asked you 14 things in the past day. 1 notice came while you were away"
+        );
+        assert_eq!(
+            load(1, 0.0, 0, 0).brief_line().unwrap(),
+            "HQ asked you 1 thing in the past day"
+        );
+        assert_eq!(
+            load(0, 1.0, 9, 2).brief_line().unwrap(),
+            "2 notices came while you were away"
+        );
+        assert_eq!(load(0, 3.0, 10, 0).brief_line(), None);
     }
 
     #[test]

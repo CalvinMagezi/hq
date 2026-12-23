@@ -6,7 +6,7 @@ use chrono::{Datelike, Duration, NaiveTime, TimeZone, Timelike};
 use chrono_tz::Tz;
 use serde::{Deserialize, Serialize};
 
-use crate::reminders::schedule::resolve_wall_clock;
+use crate::reminders::schedule::{day_names, resolve_wall_clock};
 
 /// Shortest gap between two runs of an interval rule. A run is a model call on the owner's spend.
 pub const MIN_EVERY_MINUTES: u32 = 15;
@@ -64,7 +64,8 @@ pub fn parse_times(text: &str) -> Result<Vec<String>> {
         .collect())
 }
 
-fn day_number(name: &str) -> Option<u8> {
+/// 1 (Monday) to 7 (Sunday) from a name (`mon`, `Monday`) or the number itself.
+pub(crate) fn day_number(name: &str) -> Option<u8> {
     let n = name.trim().to_lowercase();
     if let Ok(d) = n.parse::<u8>() {
         return (1..=7).contains(&d).then_some(d);
@@ -98,6 +99,16 @@ pub fn parse_days(text: &str) -> Result<Vec<u8>> {
     days.sort_unstable();
     days.dedup();
     Ok(if days.len() == 7 { Vec::new() } else { days })
+}
+
+/// The days of a clock rule in the words the owner would use; an empty list is every day.
+pub fn describe_days(days: &[u8]) -> String {
+    match days {
+        [] => "every day".to_string(),
+        [1, 2, 3, 4, 5] => "every weekday".to_string(),
+        [6, 7] => "every weekend".to_string(),
+        d => format!("every {}", day_names(d)),
+    }
 }
 
 impl Schedule {
@@ -169,27 +180,7 @@ impl Schedule {
             }
             Self::Every { minutes } => format!("every {minutes} minutes"),
             Self::Clock { times, days } => {
-                let when = match days.as_slice() {
-                    [] => "every day".to_string(),
-                    [1, 2, 3, 4, 5] => "every weekday".to_string(),
-                    [6, 7] => "every weekend".to_string(),
-                    d => {
-                        let names: Vec<&str> = d
-                            .iter()
-                            .map(|n| match n {
-                                1 => "Mon",
-                                2 => "Tue",
-                                3 => "Wed",
-                                4 => "Thu",
-                                5 => "Fri",
-                                6 => "Sat",
-                                _ => "Sun",
-                            })
-                            .collect();
-                        format!("every {}", names.join(", "))
-                    }
-                };
-                format!("{when} at {}", times.join(" and "))
+                format!("{} at {}", describe_days(days), times.join(" and "))
             }
         }
     }

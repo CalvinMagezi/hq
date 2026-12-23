@@ -1,6 +1,6 @@
 //! One agent process in a pseudo-terminal, with its emulated screen.
 
-use crate::detect::Dialog;
+use crate::detect::{Detection, Dialog};
 use crate::emu::{Emulator, FirstPaint, Row};
 use crate::error::HostError;
 use nix::sys::signal::{Signal, killpg};
@@ -132,12 +132,16 @@ pub(crate) struct Reported {
     pub event: String,
 }
 
-/// A dialog read off the screen, and what the screen was when it was read.
+/// What the rules read off the screen, and what the screen was when they did. The host looks at
+/// every pane four times a second, so a screen nobody wrote to is read once.
 struct DialogRead {
     bytes: u64,
     size: (u16, u16),
-    rule: String,
-    dialog: Option<Arc<Dialog>>,
+    /// The agent kind whose rules were asked.
+    kind: String,
+    detection: Option<Detection>,
+    /// The dialog the rule in `detection` reads, once someone asked for it.
+    dialog: Option<Option<Arc<Dialog>>>,
 }
 
 /// How long typing into a pane may take before the host gives up on it.
@@ -463,29 +467,54 @@ impl Pane {
         lock(&self.reported).clone()
     }
 
-    /// The dialog `rule` reads off the screen, read again only when the output or the size changed.
-    pub(crate) fn dialog(
+    /// What the rules of `kind` make of the screen, worked out again only when the output, the
+    /// size or the kind changed.
+    pub(crate) fn detection(
         &self,
-        rule: &str,
-        read: impl FnOnce(&mut dyn Emulator) -> Option<Dialog>,
-    ) -> Option<Arc<Dialog>> {
+        kind: &str,
+        detect: impl FnOnce(&mut dyn Emulator) -> Option<Detection>,
+    ) -> Option<Detection> {
         // Output position and size are taken under the screen lock, so the reading matches them.
         let mut emu = lock(&self.shared.emu);
         let (bytes, size) = (self.bytes_seen(), emu.size());
         let mut cached = lock(&self.dialog_read);
         if let Some(c) = cached
             .as_ref()
-            .filter(|c| c.bytes == bytes && c.size == size && c.rule == rule)
+            .filter(|c| c.bytes == bytes && c.size == size && c.kind == kind)
         {
-            return c.dialog.clone();
+            return c.detection.clone();
         }
-        let dialog = read(emu.as_mut()).map(Arc::new);
+        let detection = detect(emu.as_mut());
         *cached = Some(DialogRead {
             bytes,
             size,
-            rule: rule.to_string(),
-            dialog: dialog.clone(),
+            kind: kind.to_string(),
+            detection: detection.clone(),
+            dialog: None,
         });
+        detection
+    }
+
+    /// The dialog behind `detection`, read off the screen it was made from. When the screen has
+    /// moved on since, it is read off the screen as it is now and not kept.
+    pub(crate) fn dialog(
+        &self,
+        detection: &Detection,
+        read: impl FnOnce(&mut dyn Emulator) -> Option<Dialog>,
+    ) -> Option<Arc<Dialog>> {
+        let mut emu = lock(&self.shared.emu);
+        let (bytes, size) = (self.bytes_seen(), emu.size());
+        let mut cached = lock(&self.dialog_read);
+        let mut current = cached.as_mut().filter(|c| {
+            c.bytes == bytes && c.size == size && c.detection.as_ref() == Some(detection)
+        });
+        if let Some(known) = current.as_ref().and_then(|c| c.dialog.clone()) {
+            return known;
+        }
+        let dialog = read(emu.as_mut()).map(Arc::new);
+        if let Some(c) = current.as_mut() {
+            c.dialog = Some(dialog.clone());
+        }
         dialog
     }
 

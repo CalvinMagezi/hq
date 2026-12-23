@@ -13,7 +13,7 @@ use std::sync::Weak;
 use std::time::Duration;
 
 /// How often the request file is looked at.
-const POLL: Duration = Duration::from_millis(700);
+const POLL: Duration = Duration::from_secs(1);
 
 fn modified(path: &std::path::Path) -> Option<std::time::SystemTime> {
     std::fs::metadata(path).and_then(|m| m.modified()).ok()
@@ -37,7 +37,7 @@ pub(super) async fn run(control: Weak<Control>) {
     let want = hq_tools::device_apps::pull_want_path();
     let mut seen = modified(&want);
     loop {
-        tokio::time::sleep(POLL).await;
+        hq_bridge::beat::beat(POLL).await;
         let Some(c) = control.upgrade() else { return };
         let now = modified(&want);
         if now.is_none() || now == seen {

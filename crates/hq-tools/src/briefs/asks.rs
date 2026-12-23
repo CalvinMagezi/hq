@@ -11,7 +11,7 @@
 use anyhow::Result;
 use chrono::{DateTime, Duration, Utc};
 use hq_core::ask::AskSpec;
-use hq_core::briefs::Slot;
+use hq_core::briefs::{self, Slot};
 use hq_core::types::{ValueItem, ValueKind};
 use hq_db::Database;
 use hq_db::owner_asks::{self, Ask};
@@ -74,15 +74,16 @@ pub fn park_spec(count: usize) -> Result<AskSpec> {
 
 /// "Start tonight's work?" It starts nothing by itself.
 pub fn night_spec(count: usize) -> Result<AskSpec> {
+    let tasks = if count == 1 { "task" } else { "tasks" };
     spec(json!({
-        "title": format!("Start {count} tasks for tonight?"),
+        "title": format!("Start {count} {tasks} for tonight?"),
         "context": "HQ would ask for one charter that runs until 07:00. You still confirm that card yourself.",
         "urgency": "today",
         "risk": "R1",
         "questions": [{
             "id": "night",
             "header": "Tonight",
-            "question": format!("Start {count} ready tasks overnight?"),
+            "question": format!("Start {count} ready {tasks} overnight?"),
             "options": [
                 {"id": "go", "label": "Start until 07:00", "recommended": true},
                 {"id": "rest", "label": "Rest tonight"},
@@ -91,13 +92,29 @@ pub fn night_spec(count: usize) -> Result<AskSpec> {
     }))
 }
 
+/// How long the night ask stands: until a start would be refused as too late
+/// ([`briefs::overnight_minutes`]), so the morning does not open on last night's question.
+fn night_life(db: &Database, now: DateTime<Utc>) -> Duration {
+    let (_, minute) = super::local_clock(db, now);
+    briefs::overnight_minutes(Slot::Evening, minute)
+        .map_or(Duration::hours(LIFE_HOURS), |to_seven| {
+            Duration::minutes((to_seven - briefs::OVERNIGHT_MIN_MINUTES).max(1))
+        })
+}
+
 /// Raises the card once for that key. `Ok(false)` when it was raised before today.
-pub fn raise(db: &Database, key: String, spec: &AskSpec, now: DateTime<Utc>) -> Result<bool> {
+pub fn raise(
+    db: &Database,
+    key: String,
+    spec: &AskSpec,
+    now: DateTime<Utc>,
+    life: Duration,
+) -> Result<bool> {
     if owner_asks::get_by_key(db, &key)?.is_some() {
         return Ok(false);
     }
     let id = uuid::Uuid::new_v4().simple().to_string();
-    let expires = now + Duration::hours(LIFE_HOURS);
+    let expires = now + life;
     let mut item = ValueItem::new(
         "owner-ask",
         ValueKind::ActionNeeded,
@@ -144,10 +161,13 @@ pub fn raise_for(
 ) {
     let result = match slot {
         Slot::Morning if stale >= hq_core::briefs::STALE_PARK_MIN => {
-            park_spec(stale).and_then(|s| raise(db, key(PARK, day, &[]), &s, now))
+            let life = Duration::hours(LIFE_HOURS);
+            park_spec(stale).and_then(|s| raise(db, key(PARK, day, &[]), &s, now, life))
         }
         Slot::Evening if !startable.is_empty() => {
-            night_spec(startable.len()).and_then(|s| raise(db, key(NIGHT, day, startable), &s, now))
+            let life = night_life(db, now);
+            night_spec(startable.len())
+                .and_then(|s| raise(db, key(NIGHT, day, startable), &s, now, life))
         }
         _ => return,
     };

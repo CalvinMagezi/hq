@@ -290,11 +290,6 @@ fn try_later(db: &Database, capture: &DueCapture, reason: &str) -> Result<()> {
 }
 
 fn after_write(db: &Arc<Database>, vault: &VaultClient, path: &str) {
-    let vault_path = vault.vault_path().to_path_buf();
-    let rel = path.to_string();
-    if let Err(e) = db.with_conn(move |c| hq_db::search::reconcile_path(c, &vault_path, &rel)) {
-        tracing::warn!(error = %e, "link capture: could not refresh the search index");
-    }
     crate::provenance::Recorder::new(db.clone(), vault.vault_path().to_path_buf())
         .record(path, &crate::provenance::Writer::imported(WRITER));
 }

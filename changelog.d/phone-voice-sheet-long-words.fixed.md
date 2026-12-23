@@ -1,0 +1,1 @@
+**A long question no longer pushes the buttons off the voice sheet.** While you talk, the box stops growing after about seven lines and follows your last words, so Done, Say more and Stop always stay on screen. The button that asks for the microphone fits its word, and coming back from Android's settings asks for your PIN again if it is due.

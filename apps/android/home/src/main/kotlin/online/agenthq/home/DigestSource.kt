@@ -19,7 +19,3 @@ internal data class DigestGroup(val appName: String, val titles: List<String>)
 internal object NoDigestSource : DigestSource {
     override val rows: Flow<DigestState> = flowOf(DigestState.Unavailable)
 }
-
-internal class FakeDigestSource(state: DigestState) : DigestSource {
-    override val rows: Flow<DigestState> = flowOf(state)
-}

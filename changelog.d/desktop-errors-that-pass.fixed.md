@@ -1,0 +1,3 @@
+**The Terminals window says what went wrong only while it matters.** An error at the foot of the sidebar stayed there after the thing worked again. It now goes with the next look that works, or after a few seconds for something you pressed, and it is shown beside a folded sidebar, where it used to be hidden. Copying a page of output no longer repeats all of it there.
+
+Closing a terminal from its right-click menu asks before it ends the helper in it, as the close button does. Menu keys no longer open terminals beneath the New helper form or the "End?" question, and Cmd W puts those away. A divider being dragged no longer jumps back, and opening a helper's terminal takes one step instead of three.

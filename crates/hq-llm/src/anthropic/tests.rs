@@ -1,8 +1,13 @@
 use super::stream::handle_stream_json;
+use super::wire::{parse_messages_response, parse_usage};
 use super::*;
+use crate::provider::StreamChunk;
+use crate::stream::Decoder;
 use futures::StreamExt;
 use hq_core::types::{ChatMessage, MessageRole, ToolCall, ToolDefinition};
 use serde_json::json;
+
+const TEST_LIMIT: u32 = 4096;
 
 fn msg(role: MessageRole, content: &str) -> ChatMessage {
     ChatMessage {
@@ -33,11 +38,11 @@ fn system_turns_are_hoisted_and_ordering_is_preserved() {
         max_tokens: None,
     };
 
-    let body = build_messages_body(&req, DEFAULT_MAX_TOKENS, false);
+    let body = build_messages_body(&req, TEST_LIMIT, false);
 
     // Both system turns joined in order, hoisted out of `messages`.
     assert_eq!(body["system"], json!("you are helpful\n\nbe terse"));
-    assert_eq!(body["max_tokens"], json!(DEFAULT_MAX_TOKENS));
+    assert_eq!(body["max_tokens"], json!(TEST_LIMIT));
 
     let messages = body["messages"].as_array().unwrap();
     assert_eq!(messages.len(), 3);
@@ -73,8 +78,9 @@ fn assistant_tool_calls_map_to_tool_use_blocks() {
         max_tokens: Some(1024),
     };
 
-    let body = build_messages_body(&req, DEFAULT_MAX_TOKENS, false);
-    assert_eq!(body["max_tokens"], json!(1024));
+    let body = build_messages_body(&req, TEST_LIMIT, false);
+    // 1,024 plus room to think would pass what this model may write, so the model's own limit holds.
+    assert_eq!(body["max_tokens"], json!(TEST_LIMIT));
 
     let content = &body["messages"][1]["content"];
     assert_eq!(content[0]["type"], "text");
@@ -126,7 +132,7 @@ fn consecutive_tool_results_coalesce_into_one_user_message() {
         max_tokens: None,
     };
 
-    let body = build_messages_body(&req, DEFAULT_MAX_TOKENS, false);
+    let body = build_messages_body(&req, TEST_LIMIT, false);
     let messages = body["messages"].as_array().unwrap();
     // user(go) | assistant(2 tool_use) | user(2 tool_result coalesced)
     assert_eq!(messages.len(), 3);
@@ -154,7 +160,7 @@ fn tools_and_stream_serialize_and_temperature_is_dropped() {
         max_tokens: None,
     };
 
-    let body = build_messages_body(&req, DEFAULT_MAX_TOKENS, true);
+    let body = build_messages_body(&req, TEST_LIMIT, true);
     assert_eq!(body["stream"], json!(true));
     // Claude 4.7+ rejects sampling parameters, so a caller's temperature is dropped.
     assert!(body.get("temperature").is_none());
@@ -180,7 +186,7 @@ fn request_for(model: &str) -> ChatRequest {
 #[test]
 fn the_wire_body_keeps_the_model_id_it_is_given() {
     // Copilot's Messages endpoint shares this builder and publishes dotted ids.
-    let body = build_messages_body(&request_for("claude-haiku-4.5"), DEFAULT_MAX_TOKENS, false);
+    let body = build_messages_body(&request_for("claude-haiku-4.5"), TEST_LIMIT, false);
     assert_eq!(body["model"], "claude-haiku-4.5");
 }
 
@@ -274,9 +280,7 @@ fn stream_message_start_emits_model_info_once() {
         "message": {"model": "claude-sonnet-4-6", "usage": {"input_tokens": 20, "output_tokens": 1}}
     });
     let chunks = handle_stream_json(&frame, &mut state);
-    assert!(
-        matches!(chunks.as_slice(), [Ok(StreamChunk::ModelInfo(m))] if m == "claude-sonnet-4-6")
-    );
+    assert!(matches!(chunks.as_slice(), [StreamChunk::ModelInfo(m)] if m == "claude-sonnet-4-6"));
     assert_eq!(state.input_tokens, 20);
     // A second message_start does not re-emit the model.
     assert!(handle_stream_json(&frame, &mut state).is_empty());
@@ -292,7 +296,7 @@ fn stream_text_and_thinking_deltas_translate() {
     });
     assert!(matches!(
         handle_stream_json(&text, &mut state).as_slice(),
-        [Ok(StreamChunk::Text(t))] if t == "Hello"
+        [StreamChunk::Text(t)] if t == "Hello"
     ));
 
     let thinking = json!({
@@ -302,7 +306,7 @@ fn stream_text_and_thinking_deltas_translate() {
     });
     assert!(matches!(
         handle_stream_json(&thinking, &mut state).as_slice(),
-        [Ok(StreamChunk::Reasoning(t))] if t == "hmm"
+        [StreamChunk::Reasoning(t)] if t == "hmm"
     ));
 }
 
@@ -327,12 +331,12 @@ fn stream_tool_use_start_and_input_json_delta_assemble_by_index() {
     let chunks = handle_stream_json(&start, &mut state);
     match chunks.as_slice() {
         [
-            Ok(StreamChunk::ToolCallDelta {
+            StreamChunk::ToolCallDelta {
                 index,
                 id,
                 name,
                 arguments_delta,
-            }),
+            },
         ] => {
             assert_eq!(*index, 0);
             assert_eq!(id.as_deref(), Some("toolu_1"));
@@ -350,12 +354,12 @@ fn stream_tool_use_start_and_input_json_delta_assemble_by_index() {
     });
     match handle_stream_json(&delta, &mut state).as_slice() {
         [
-            Ok(StreamChunk::ToolCallDelta {
+            StreamChunk::ToolCallDelta {
                 index,
                 id,
                 name,
                 arguments_delta,
-            }),
+            },
         ] => {
             assert_eq!(*index, 0);
             assert!(id.is_none());
@@ -381,13 +385,13 @@ fn stream_message_stop_emits_usage_then_done() {
     assert!(matches!(
         chunks.as_slice(),
         [
-            Ok(StreamChunk::Usage {
+            StreamChunk::Usage {
                 input_tokens: 10,
                 output_tokens: 42,
                 cache_read_tokens: 0,
                 cache_write_tokens: 0,
-            }),
-            Ok(StreamChunk::Done)
+            },
+            StreamChunk::Done
         ]
     ));
     assert!(state.done_emitted);
@@ -423,86 +427,28 @@ fn stream_message_start_captures_cache_split_into_usage() {
     assert!(matches!(
         chunks.as_slice(),
         [
-            Ok(StreamChunk::Usage {
+            StreamChunk::Usage {
                 input_tokens: 55,
                 cache_read_tokens: 25,
                 cache_write_tokens: 4,
                 ..
-            }),
-            Ok(StreamChunk::Done)
+            },
+            StreamChunk::Done
         ]
     ));
 }
 
 #[test]
 fn stream_error_event_becomes_structured_error() {
-    let mut state = AnthropicStreamState::default();
     let frame =
         json!({"type": "error", "error": {"type": "overloaded_error", "message": "Overloaded"}});
-    let chunks = handle_stream_json(&frame, &mut state);
-    assert_eq!(chunks.len(), 1);
-    let err = chunks.into_iter().next().unwrap().unwrap_err();
-    assert!(
-        err.downcast_ref::<LlmError>()
-            .is_some_and(|e| matches!(e, LlmError::Overloaded))
-    );
-}
-
-#[test]
-fn drain_sse_buffers_frames_split_across_byte_chunks() {
-    let mut state = AnthropicStreamState::default();
-    let mut buf: Vec<u8> = Vec::new();
-
-    // First byte chunk ends mid-frame (no trailing newline on the data line).
-    buf.extend_from_slice(b"event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"model\":\"claude-x\",\"usage\":{\"input_tokens\":5}}}\n\nevent: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"Hel");
-    let first = drain_sse(&mut buf, &mut state);
-    assert!(matches!(first.as_slice(), [Ok(StreamChunk::ModelInfo(m))] if m == "claude-x"));
-
-    // Second byte chunk completes the split text frame.
-    buf.extend_from_slice(b"lo\"}}\n\n");
-    let second = drain_sse(&mut buf, &mut state);
-    assert!(matches!(second.as_slice(), [Ok(StreamChunk::Text(t))] if t == "Hello"));
-}
-
-// ─── HTTP error classification ──────────────────────────────
-
-#[test]
-fn classify_error_maps_statuses_and_bodies() {
-    let rate = classify_anthropic_error(
-        429,
-        br#"{"type":"error","error":{"type":"rate_limit_error","message":"slow down"}}"#,
-    );
-    assert!(matches!(rate, LlmError::RateLimit { .. }));
-
-    let auth = classify_anthropic_error(
-        401,
-        br#"{"type":"error","error":{"type":"authentication_error","message":"bad key"}}"#,
-    );
-    assert!(matches!(auth, LlmError::Auth { status: 401, .. }));
-
-    let overloaded = classify_anthropic_error(
-        529,
-        br#"{"type":"error","error":{"type":"overloaded_error","message":"overloaded"}}"#,
-    );
-    assert!(matches!(overloaded, LlmError::Overloaded));
-
-    let server = classify_anthropic_error(
-        500,
-        br#"{"type":"error","error":{"type":"api_error","message":"boom"}}"#,
-    );
-    assert!(matches!(server, LlmError::ServerError { status: 500, .. }));
-
-    let overflow = classify_anthropic_error(
-        400,
-        br#"{"type":"error","error":{"type":"invalid_request_error","message":"prompt is too long: 250000 tokens > 200000 maximum"}}"#,
-    );
-    assert!(matches!(overflow, LlmError::ContextOverflow { .. }));
-
-    let too_large = classify_anthropic_error(
-        413,
-        br#"{"type":"error","error":{"type":"request_too_large","message":"body too big"}}"#,
-    );
-    assert!(matches!(too_large, LlmError::ContextOverflow { .. }));
+    let err = AnthropicStreamState::default()
+        .payload(&frame.to_string())
+        .unwrap_err();
+    assert!(matches!(
+        err.downcast_ref::<LlmError>(),
+        Some(LlmError::Overloaded)
+    ));
 }
 
 // ─── Streaming transport (truncation) ───────────────────────
@@ -831,4 +777,39 @@ fn a_users_own_pictures_still_do_not_go_out_on_this_wire() {
     req.messages = vec![user];
     let body = build_messages_body(&req, 1024, false);
     assert_eq!(body["messages"][0]["content"].as_array().unwrap().len(), 1);
+}
+
+// ─── Limits ─────────────────────────────────────────────────
+
+#[test]
+fn the_output_limit_leaves_room_for_a_long_answer() {
+    assert_eq!(output_limit("claude-haiku-5-5", true), 64_000);
+    assert_eq!(output_limit("claude-haiku-5-5", false), 16_000);
+    assert_eq!(output_limit("claude-opus-4-1", true), 32_000);
+    assert_eq!(output_limit("claude-opus-4-8", true), 64_000);
+    assert_eq!(output_limit("claude-3-haiku-20240307", true), 4_096);
+    // Another vendor behind the same wire format: its limit is not known.
+    assert_eq!(output_limit("glm-5", true), 8_192);
+}
+
+#[test]
+fn a_stop_at_the_limit_is_told_apart_from_an_ending_and_a_refusal() {
+    let stop = |reason: &str| {
+        let mut state = AnthropicStreamState::default();
+        let mut chunks = Vec::new();
+        for frame in [
+            json!({"type": "message_delta", "delta": {"stop_reason": reason}, "usage": {"output_tokens": 3}}),
+            json!({"type": "message_stop"}),
+        ] {
+            chunks.extend(state.payload(&frame.to_string())?);
+        }
+        anyhow::Ok(chunks.iter().any(|c| matches!(c, StreamChunk::CutShort)))
+    };
+    assert!(stop("max_tokens").unwrap());
+    assert!(!stop("end_turn").unwrap());
+    let refused = stop("refusal").unwrap_err();
+    assert!(matches!(
+        refused.downcast_ref::<LlmError>(),
+        Some(LlmError::Refused { .. })
+    ));
 }

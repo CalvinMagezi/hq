@@ -4,13 +4,9 @@ import { clearedNote, type NotificationItem } from '~/lib/notificationsApi'
 import { serverHqLine } from '~/lib/inboxCard'
 import { t } from '~/strings'
 import { updateKind, type UpdateKind } from './updateKind'
+import { clockTime } from '~/lib/time'
 
 const KIND_ICON = { tasks: ClipboardCheck, helpers: Bot, hq: Check } as const satisfies Record<UpdateKind, unknown>
-
-/** The clock time of an item, in this browser's clock. */
-export function clockTime(at: string | Date): string {
-  return new Intl.DateTimeFormat(undefined, { hour: 'numeric', minute: '2-digit' }).format(new Date(at))
-}
 
 interface Props {
   notification: NotificationItem

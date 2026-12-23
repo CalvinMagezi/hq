@@ -35,7 +35,7 @@ pub(super) async fn run(control: Weak<Control>) {
     let mut next = Instant::now() + FIRST_AFTER;
     let mut not_shared: HashMap<String, Instant> = HashMap::new();
     loop {
-        tokio::time::sleep(POLL).await;
+        hq_bridge::beat::beat(POLL).await;
         let Some(c) = control.upgrade() else { return };
         let asked = want_changed(&mut seen);
         if !asked && Instant::now() < next {

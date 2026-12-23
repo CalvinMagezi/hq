@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test'
-import { closeKeyDoes, closesEndedPane, isTerminalInput, isTextField, shouldClick, type KeyLike, type Pressable } from './keyboard'
+import { closeKeyDoes, closesEndedPane, isTerminalInput, isTextField, shouldClick, type KeyLike, type Pressable, mayTakeKeyboard } from './keyboard'
 
 const press = (key: string, extra: Partial<KeyLike> = {}): KeyLike => ({ key, ctrlKey: false, metaKey: false, altKey: false, shiftKey: false, defaultPrevented: false, repeat: false, ...extra })
 const el = (tagName: string, role: string | null): Pressable => ({ tagName, getAttribute: (n) => (n === 'role' ? role : null) })
@@ -69,4 +69,18 @@ test('a name, folder or find field is a text field, the terminal\'s own input is
   expect(isTextField({ tagName: 'TEXTAREA', classList: { contains: (n) => n === 'xterm-helper-textarea' } })).toBe(false)
   expect(isTextField({ tagName: 'DIV' })).toBe(false)
   expect(isTextField(null)).toBe(false)
+})
+
+test('a poll picks the keyboard up only where nothing has it; a click may move it, never out of a field', () => {
+  const terminal = { tagName: 'TEXTAREA', classList: { contains: (n: string) => n === 'xterm-helper-textarea' } }
+  const question = { tagName: 'TEXTAREA', classList: { contains: () => false } }
+  for (const asked of [true, false]) {
+    expect(mayTakeKeyboard(question, asked)).toBe(false)
+    expect(mayTakeKeyboard({ tagName: 'INPUT' }, asked)).toBe(false)
+    expect(mayTakeKeyboard(terminal, asked)).toBe(true)
+    expect(mayTakeKeyboard({ tagName: 'BODY' }, asked)).toBe(true)
+    expect(mayTakeKeyboard(null, asked)).toBe(true)
+  }
+  expect(mayTakeKeyboard({ tagName: 'DIV' }, false)).toBe(false)
+  expect(mayTakeKeyboard({ tagName: 'DIV' }, true)).toBe(true)
 })

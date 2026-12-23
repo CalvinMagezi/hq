@@ -23,21 +23,16 @@
 //! once.
 
 use std::collections::HashMap;
-use std::pin::Pin;
-use std::sync::OnceLock;
-use std::time::{Duration, Instant};
+use std::sync::{Arc, OnceLock};
+use std::time::{Duration, Instant, SystemTime};
 
 use anyhow::Result;
 use async_trait::async_trait;
 use tokio::sync::RwLock;
-use tokio_stream::Stream;
-use tokio_stream::wrappers::ReceiverStream;
 
-use crate::anthropic::{
-    AnthropicStreamState, DEFAULT_MAX_TOKENS, build_messages_body, classify_anthropic_error,
-    drain_sse, parse_messages_response, parse_usage,
-};
-use crate::provider::{ChatRequest, ChatResponse, LlmError, LlmProvider, StreamChunk};
+use crate::anthropic::{AnthropicStreamState, build_messages_body, parse_answer, read_answer};
+use crate::provider::{ChatRequest, ChatResponse, ChunkStream, LlmError, LlmProvider};
+use crate::stream::{open_retried, pump, retried};
 
 /// Base URL for the GitHub Copilot API.
 pub const COPILOT_BASE_URL: &str = "https://api.githubcopilot.com";
@@ -111,12 +106,37 @@ const MIN_SESSION_TTL: Duration = Duration::from_secs(30);
 /// (`hermes_cli/models.py`), same cadence.
 const CONTEXT_CACHE_TTL: Duration = Duration::from_secs(3600);
 
-/// Process-wide cache of `max_prompt_tokens` per model id from the live
+/// Longest a turn waits for the catalog when it has never been read. A phone on a weak link must
+/// not hold the owner's message for it: past this the static table answers and the read goes on.
+const CATALOG_WAIT: Duration = Duration::from_secs(5);
+
+/// How long one read of the catalog may take, and how long to leave it after one failed.
+const CATALOG_TIMEOUT: Duration = Duration::from_secs(30);
+const CATALOG_RETRY: Duration = Duration::from_secs(60);
+
+/// Longest a token exchange may take before the fallback is used. The shared client would wait
+/// five minutes.
+const EXCHANGE_TIMEOUT: Duration = Duration::from_secs(15);
+
+/// What the live catalog says one model takes and gives.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct ModelLimits {
+    /// `max_prompt_tokens`
+    prompt: u32,
+    /// `max_output_tokens`
+    output: Option<u32>,
+}
+
+/// The output limit used for a Claude model until the catalog has been read. No Claude model
+/// Copilot serves allows less.
+const OUTPUT_LIMIT: u32 = 16_000;
+
+/// Process-wide cache of the limits per model id from the live
 /// catalog. Global rather than per-`CopilotProvider` instance: the registry
 /// reconstructs providers frequently (every backend-chain rebuild), but the
 /// catalog itself changes rarely and belongs to the account, not the
 /// instance.
-type ContextCache = RwLock<Option<(Instant, HashMap<String, u32>)>>;
+type ContextCache = RwLock<Option<(Instant, HashMap<String, ModelLimits>)>>;
 static CONTEXT_CACHE: OnceLock<ContextCache> = OnceLock::new();
 
 fn context_cache() -> &'static ContextCache {
@@ -127,33 +147,86 @@ fn context_cache() -> &'static ContextCache {
 /// `None` if the model isn't listed there or the fetch/auth fails — callers
 /// fall back to their own static table in that case, same as Hermes's own
 /// `get_copilot_model_context` returning `None`.
+///
+/// A catalog that is out of date answers at once and is read again behind the turn, so only the
+/// first turn after HQ starts can wait for it, and not longer than [`CATALOG_WAIT`].
 pub async fn live_context_window(model: &str) -> Option<u32> {
-    {
-        let cache = context_cache().read().await;
-        if let Some((fetched_at, limits)) = cache.as_ref()
-            && fetched_at.elapsed() < CONTEXT_CACHE_TTL
-        {
-            return limits.get(model).copied();
-        }
-    }
-    let session = cached_session_token(false).await.ok()?;
-    let limits = fetch_context_limits(&session).await?;
-    let value = limits.get(model).copied();
-    let mut cache = context_cache().write().await;
-    *cache = Some((Instant::now(), limits));
-    value
+    window_from(model, context_cache(), CATALOG_WAIT, read_catalog()).await
 }
 
-/// One-shot `GET /models`, parsed into `{model id -> max_prompt_tokens}`.
+/// [`live_context_window`] over a given cache and the read that fills it.
+async fn window_from(
+    model: &str,
+    cache: &ContextCache,
+    wait: Duration,
+    read: impl Future<Output = ()> + Send + 'static,
+) -> Option<u32> {
+    let known = || async {
+        let cache = cache.read().await;
+        cache.as_ref().map(|(at, limits)| {
+            let fresh = at.elapsed() < CONTEXT_CACHE_TTL;
+            (fresh, limits.get(model).map(|l| l.prompt))
+        })
+    };
+    let before = known().await;
+    if let Some((true, window)) = before {
+        return window;
+    }
+    let reading = tokio::spawn(read);
+    if let Some((_, window)) = before {
+        return window;
+    }
+    let _ = tokio::time::timeout(wait, reading).await;
+    known().await.and_then(|(_, window)| window)
+}
+
+/// Reads the catalog into the cache, one read at a time, unless it is fresh or just failed.
+async fn read_catalog() {
+    static LAST_FAILURE: tokio::sync::Mutex<Option<Instant>> = tokio::sync::Mutex::const_new(None);
+    let mut last_failure = LAST_FAILURE.lock().await;
+    let fresh = context_cache()
+        .read()
+        .await
+        .as_ref()
+        .is_some_and(|(at, _)| at.elapsed() < CONTEXT_CACHE_TTL);
+    if fresh || last_failure.is_some_and(|at| at.elapsed() < CATALOG_RETRY) {
+        return;
+    }
+    let read = async {
+        let session = cached_session_token(false).await.ok()?;
+        fetch_context_limits(&session).await
+    };
+    match read.await {
+        Some(limits) => {
+            *context_cache().write().await = Some((Instant::now(), limits));
+            *last_failure = None;
+        }
+        None => *last_failure = Some(Instant::now()),
+    }
+}
+
+/// The most `model` may write in one answer, from the catalog when it was read. It is read when a
+/// chat session is built ([`live_context_window`]), so a request never waits for it.
+async fn output_limit(model: &str, stream: bool) -> u32 {
+    let cache = context_cache().read().await;
+    let limit = cache
+        .as_ref()
+        .and_then(|(_, limits)| limits.get(model)?.output)
+        .unwrap_or(OUTPUT_LIMIT);
+    limit.min(crate::anthropic::output_limit(model, stream))
+}
+
+/// One-shot `GET /models`, parsed into `{model id -> limits}`.
 /// Entries missing either field are skipped rather than failing the whole
 /// fetch — a partial catalog is still useful.
-async fn fetch_context_limits(session: &SessionToken) -> Option<HashMap<String, u32>> {
+async fn fetch_context_limits(session: &SessionToken) -> Option<HashMap<String, ModelLimits>> {
     let api_base = session.api_base.as_deref().unwrap_or(COPILOT_BASE_URL);
     let resp = crate::http::SHARED_HTTP_CLIENT
         .get(format!("{api_base}/models"))
         .header("Authorization", format!("Bearer {}", session.jwt))
         .header("Editor-Version", EDITOR_VERSION)
         .header("Copilot-Integration-Id", COPILOT_INTEGRATION_ID)
+        .timeout(CATALOG_TIMEOUT)
         .send()
         .await
         .ok()?;
@@ -165,11 +238,11 @@ async fn fetch_context_limits(session: &SessionToken) -> Option<HashMap<String, 
 }
 
 /// Pure parse of a `GET /models` response body into `{model id ->
-/// max_prompt_tokens}`. Entries missing either field are skipped rather than
+/// limits}`. Entries without an id or a prompt limit are skipped rather than
 /// failing the whole catalog — a partial catalog is still useful. Split out
 /// from [`fetch_context_limits`] so the parsing logic is testable without a
 /// live request.
-fn parse_context_limits(json: &serde_json::Value) -> HashMap<String, u32> {
+fn parse_context_limits(json: &serde_json::Value) -> HashMap<String, ModelLimits> {
     let mut out = HashMap::new();
     let Some(items) = json.get("data").and_then(|d| d.as_array()) else {
         return out;
@@ -178,15 +251,16 @@ fn parse_context_limits(json: &serde_json::Value) -> HashMap<String, u32> {
         let Some(id) = item.get("id").and_then(|v| v.as_str()) else {
             continue;
         };
-        let Some(max_prompt) = item
-            .get("capabilities")
-            .and_then(|c| c.get("limits"))
-            .and_then(|l| l.get("max_prompt_tokens"))
-            .and_then(|v| v.as_u64())
-        else {
+        let limit = |name: &str| {
+            item["capabilities"]["limits"][name]
+                .as_u64()
+                .map(|n| n as u32)
+        };
+        let Some(prompt) = limit("max_prompt_tokens") else {
             continue;
         };
-        out.insert(id.to_string(), max_prompt as u32);
+        let output = limit("max_output_tokens");
+        out.insert(id.to_string(), ModelLimits { prompt, output });
     }
     out
 }
@@ -248,7 +322,7 @@ mod token_selection_tests {
 
 #[cfg(test)]
 mod context_catalog_tests {
-    use super::parse_context_limits;
+    use super::{ModelLimits, parse_context_limits};
 
     /// Trimmed but structurally exact live catalog entry (captured 2026-09-17
     /// against a real Copilot work-seat subscription's `GET /models`):
@@ -289,8 +363,20 @@ mod context_catalog_tests {
     #[test]
     fn extracts_max_prompt_tokens_per_model_from_the_live_shape() {
         let limits = parse_context_limits(&live_catalog_fixture());
-        assert_eq!(limits.get("gemini-3.8-flash"), Some(&200_000));
-        assert_eq!(limits.get("claude-haiku-4.5"), Some(&176_000));
+        assert_eq!(
+            limits.get("gemini-3.8-flash"),
+            Some(&ModelLimits {
+                prompt: 200_000,
+                output: Some(65_536)
+            })
+        );
+        assert_eq!(
+            limits.get("claude-haiku-4.5"),
+            Some(&ModelLimits {
+                prompt: 176_000,
+                output: Some(16_384)
+            })
+        );
     }
 
     #[test]
@@ -415,7 +501,11 @@ pub(crate) struct SessionToken {
     /// The `tid=...;exp=...;...` value sent as `Authorization: Bearer <jwt>`.
     pub(crate) jwt: String,
     pub(crate) api_base: Option<String>,
-    expires_at: Instant,
+    /// From here on a new token is fetched while this one is still used.
+    refresh_at: SystemTime,
+    /// Wall clock, because the token runs out while a phone or laptop sleeps and `Instant` stands
+    /// still then.
+    expires_at: SystemTime,
 }
 
 /// Process-wide session-token cache, keyed by the raw token it was exchanged
@@ -475,13 +565,17 @@ pub(crate) async fn cached_session_token_at(
     raw_token: &str,
     force: bool,
 ) -> Result<SessionToken, LlmError> {
-    if !force {
-        let cache = session_cache().read().await;
-        if let Some(session) = cache.get(raw_token)
-            && session.expires_at > Instant::now()
-        {
-            return Ok(session.clone());
+    if !force && let Some(session) = live_session(raw_token).await {
+        if session.refresh_at <= SystemTime::now() {
+            renew_behind(ep.clone(), raw_token.to_string());
         }
+        return Ok(session);
+    }
+    // One exchange at a time for a token: whoever comes second takes what the first one got.
+    let gate = exchange_gate(raw_token);
+    let _turn = gate.lock().await;
+    if !force && let Some(session) = live_session(raw_token).await {
+        return Ok(session);
     }
     let session = match exchange_session_token(ep, raw_token).await {
         Ok(session) => session,
@@ -490,16 +584,56 @@ pub(crate) async fn cached_session_token_at(
                 error = %e,
                 "Copilot token exchange failed, falling back to the raw token"
             );
+            let until = SystemTime::now() + EXCHANGE_FAILURE_FALLBACK_TTL;
             SessionToken {
                 jwt: raw_token.to_string(),
                 api_base: None,
-                expires_at: Instant::now() + EXCHANGE_FAILURE_FALLBACK_TTL,
+                refresh_at: until,
+                expires_at: until,
             }
         }
     };
     let mut cache = session_cache().write().await;
     cache.insert(raw_token.to_string(), session.clone());
     Ok(session)
+}
+
+/// The cached session for `raw_token`, while GitHub still takes it.
+async fn live_session(raw_token: &str) -> Option<SessionToken> {
+    let cache = session_cache().read().await;
+    cache
+        .get(raw_token)
+        .filter(|s| s.expires_at > SystemTime::now())
+        .cloned()
+}
+
+/// The lock that lets one exchange run at a time for `raw_token`.
+fn exchange_gate(raw_token: &str) -> Arc<tokio::sync::Mutex<()>> {
+    static GATES: std::sync::Mutex<Option<HashMap<String, Arc<tokio::sync::Mutex<()>>>>> =
+        std::sync::Mutex::new(None);
+    let mut gates = GATES.lock().unwrap_or_else(|e| e.into_inner());
+    gates
+        .get_or_insert_default()
+        .entry(raw_token.to_string())
+        .or_default()
+        .clone()
+}
+
+/// Fetches the next session token while the present one is still good, so no message waits for it.
+/// A failure keeps the present one, and the next request tries again.
+fn renew_behind(ep: crate::copilot_signin::Endpoints, raw_token: String) {
+    tokio::spawn(async move {
+        let gate = exchange_gate(&raw_token);
+        let Ok(_turn) = gate.try_lock() else {
+            return;
+        };
+        match exchange_session_token(&ep, &raw_token).await {
+            Ok(session) => {
+                session_cache().write().await.insert(raw_token, session);
+            }
+            Err(e) => tracing::debug!(error = %e, "Copilot token not renewed yet"),
+        }
+    });
 }
 
 /// `GET /copilot_internal/v2/token`: trade the raw GitHub OAuth token for a
@@ -517,6 +651,7 @@ async fn exchange_session_token(
         .header("Editor-Version", EDITOR_VERSION)
         .header("User-Agent", EXCHANGE_USER_AGENT)
         .header("Accept", "application/json")
+        .timeout(EXCHANGE_TIMEOUT)
         .send()
         .await
         .map_err(|e| LlmError::from_request_error(&e))?;
@@ -588,10 +723,22 @@ pub(crate) fn parse_session_token(json: &serde_json::Value) -> Result<SessionTok
         .filter(|s| !s.is_empty())
         .map(|s| s.trim_end_matches('/').to_string())
         .or_else(|| derive_base_url_from_proxy_ep(&jwt));
+    let now = SystemTime::now();
+    let refresh_at = now + session_ttl(json);
+    // GitHub asks for a new token some minutes before the old one ends.
+    let ends = json
+        .get("expires_at")
+        .and_then(|v| v.as_u64())
+        .and_then(|secs| {
+            SystemTime::UNIX_EPOCH
+                .checked_add(Duration::from_secs(secs))?
+                .checked_sub(SESSION_REFRESH_SAFETY_MARGIN)
+        });
     Ok(SessionToken {
         jwt,
         api_base,
-        expires_at: Instant::now() + session_ttl(json),
+        refresh_at,
+        expires_at: ends.map_or(refresh_at, |ends| ends.max(refresh_at)),
     })
 }
 
@@ -618,6 +765,7 @@ fn session_ttl(json: &serde_json::Value) -> Duration {
 }
 
 /// GitHub Copilot provider. Speaks the Anthropic Messages wire format.
+#[derive(Clone)]
 pub struct CopilotProvider {
     http: reqwest::Client,
     /// Set only by the test constructor, bypassing the process-wide cache
@@ -644,7 +792,8 @@ impl CopilotProvider {
             session_override: Some(SessionToken {
                 jwt: token.to_string(),
                 api_base: Some(base_url.to_string()),
-                expires_at: Instant::now() + Duration::from_secs(3600),
+                refresh_at: SystemTime::now() + Duration::from_secs(3600),
+                expires_at: SystemTime::now() + Duration::from_secs(3600),
             }),
         }
     }
@@ -725,7 +874,7 @@ impl CopilotProvider {
 
     /// Get a session token and send the request with automatic 401 retry on
     /// a forced re-exchange. The `streaming` flag adds the SSE accept header
-    /// when true.
+    /// when true. A non-2xx answer comes back as the error it stands for.
     async fn send_with_retry(
         &self,
         body: &serde_json::Value,
@@ -748,14 +897,13 @@ impl CopilotProvider {
 
         // A stream's headers come at once; a buffered answer's come when it is ready.
         let send = |request: reqwest::RequestBuilder| async move {
-            let sent = if streaming {
-                crate::http::send_within(request, crate::http::STREAM_START_TIMEOUT)
-                    .await
-                    .map_err(crate::http::Stalled::into_error)?
-            } else {
-                request.send().await
-            };
-            sent.map_err(|e| LlmError::from_request_error(&e))
+            if streaming {
+                return crate::stream::send(request, Some(crate::http::STREAM_START_TIMEOUT)).await;
+            }
+            request
+                .send()
+                .await
+                .map_err(|e| LlmError::from_request_error(&e))
         };
 
         let mut resp = send(build(&session)).await?;
@@ -767,6 +915,9 @@ impl CopilotProvider {
             resp = send(build(&session)).await?;
         }
 
+        if !resp.status().is_success() {
+            return Err(crate::provider_error::from_response(resp).await);
+        }
         Ok(resp)
     }
 }
@@ -783,121 +934,149 @@ impl LlmProvider for CopilotProvider {
         "copilot"
     }
 
-    async fn chat(&self, request: &ChatRequest) -> Result<ChatResponse> {
-        let body = build_messages_body(request, DEFAULT_MAX_TOKENS, false);
-        let resp = self.send_with_retry(&body, false).await?;
-
-        let status = resp.status().as_u16();
-        let bytes = resp
-            .bytes()
-            .await
-            .map_err(|e| LlmError::Other(anyhow::anyhow!("failed to read response: {e}")))?;
-
-        if !(200..300).contains(&status) {
-            return Err(classify_anthropic_error(status, &bytes).into());
+    async fn warm(&self) {
+        if let Ok(session) = self.get_session_token(false).await {
+            let base = session.api_base.as_deref().unwrap_or(COPILOT_BASE_URL);
+            crate::http::open_connection(&self.http, base).await;
         }
-
-        let json: serde_json::Value = serde_json::from_slice(&bytes).map_err(|e| {
-            LlmError::Other(anyhow::anyhow!("failed to parse Copilot response: {e}"))
-        })?;
-
-        let message = parse_messages_response(&json)?;
-        let model = json
-            .get("model")
-            .and_then(|m| m.as_str())
-            .unwrap_or(&request.model)
-            .to_string();
-        let (input_tokens, output_tokens, cache_read_tokens, cache_write_tokens) =
-            parse_usage(json.get("usage"));
-
-        Ok(ChatResponse {
-            message,
-            input_tokens,
-            output_tokens,
-            cache_read_tokens,
-            cache_write_tokens,
-            reasoning_tokens: 0,
-            provider_cost_usd: None,
-            model,
-        })
     }
 
-    async fn chat_stream(
-        &self,
-        request: &ChatRequest,
-    ) -> Result<Pin<Box<dyn Stream<Item = Result<StreamChunk>> + Send>>> {
-        let body = build_messages_body(request, DEFAULT_MAX_TOKENS, true);
-        let resp = self.send_with_retry(&body, true).await?;
+    async fn chat(&self, request: &ChatRequest) -> Result<ChatResponse> {
+        let body = build_messages_body(request, output_limit(&request.model, false).await, false);
+        let json =
+            retried(|| async { read_answer(self.send_with_retry(&body, false).await?).await })
+                .await?;
+        parse_answer(&json, &request.model)
+    }
 
-        let status = resp.status().as_u16();
-        if !(200..300).contains(&status) {
-            let bytes = resp.bytes().await.unwrap_or_default();
-            return Err(classify_anthropic_error(status, &bytes).into());
+    async fn chat_stream(&self, request: &ChatRequest) -> Result<ChunkStream> {
+        let limit = output_limit(&request.model, true).await;
+        let body = Arc::new(build_messages_body(request, limit, true));
+        let provider = self.clone();
+        open_retried(Arc::new(move || {
+            let (provider, body) = (provider.clone(), body.clone());
+            Box::pin(async move {
+                Ok(pump(
+                    provider.send_with_retry(&body, true).await?,
+                    Some(crate::http::STREAM_IDLE_TIMEOUT),
+                    AnthropicStreamState::default(),
+                ))
+            })
+        }))
+        .await
+    }
+}
+
+#[cfg(test)]
+mod waiting_tests {
+    use super::*;
+    use wiremock::matchers::{method, path};
+    use wiremock::{Mock, MockServer, ResponseTemplate};
+
+    fn catalog(age: Duration) -> ContextCache {
+        let limits = ModelLimits {
+            prompt: 200_000,
+            output: None,
+        };
+        RwLock::new(Some((
+            Instant::now().checked_sub(age).unwrap(),
+            HashMap::from([("m".to_string(), limits)]),
+        )))
+    }
+
+    #[tokio::test]
+    async fn an_old_catalog_answers_at_once_and_is_read_again_behind_the_turn() {
+        let (started, read) = tokio::sync::oneshot::channel();
+        let never_ends = async move {
+            let _ = started.send(());
+            std::future::pending::<()>().await;
+        };
+        let old = catalog(CONTEXT_CACHE_TTL);
+        let waited = tokio::time::timeout(
+            Duration::from_secs(5),
+            window_from("m", &old, Duration::from_secs(600), never_ends),
+        );
+        assert_eq!(waited.await.expect("no wait"), Some(200_000));
+        read.await.expect("the read was started");
+    }
+
+    #[tokio::test]
+    async fn with_no_catalog_the_wait_has_an_end() {
+        let empty = RwLock::new(None);
+        let read = std::future::pending::<()>();
+        assert_eq!(
+            window_from("m", &empty, Duration::from_millis(20), read).await,
+            None
+        );
+    }
+
+    async fn github(answers: &MockServer) -> crate::copilot_signin::Endpoints {
+        let soon = SystemTime::now()
+            .duration_since(SystemTime::UNIX_EPOCH)
+            .unwrap()
+            .as_secs()
+            + 1_800;
+        Mock::given(method("GET"))
+            .and(path("/copilot_internal/v2/token"))
+            .respond_with(
+                ResponseTemplate::new(200)
+                    .set_delay(Duration::from_millis(50))
+                    .set_body_json(serde_json::json!({
+                        "token": "tid=new", "refresh_in": 1500, "expires_at": soon,
+                    })),
+            )
+            .expect(1)
+            .mount(answers)
+            .await;
+        crate::copilot_signin::Endpoints {
+            web: answers.uri(),
+            api: answers.uri(),
+            host: None,
         }
+    }
 
-        let (tx, rx) = tokio::sync::mpsc::channel::<Result<StreamChunk>>(64);
-        tokio::spawn(async move {
-            let mut byte_stream = resp.bytes_stream();
-            let mut buf: Vec<u8> = Vec::new();
-            let mut state = AnthropicStreamState::default();
+    #[tokio::test]
+    async fn two_requests_that_need_a_token_share_one_exchange() {
+        let server = MockServer::start().await;
+        let ep = github(&server).await;
+        let raw = "raw-shared";
+        let (a, b) = tokio::join!(
+            cached_session_token_at(&ep, raw, false),
+            cached_session_token_at(&ep, raw, false),
+        );
+        assert_eq!(a.unwrap().jwt, "tid=new");
+        assert_eq!(b.unwrap().jwt, "tid=new");
+    }
 
-            loop {
-                let next = tokio::select! {
-                    biased;
-                    _ = tx.closed() => return,
-                    next = crate::http::next_within(&mut byte_stream, crate::http::STREAM_IDLE_TIMEOUT) => next,
-                };
-                let next = match next {
-                    Ok(next) => next,
-                    Err(stalled) => {
-                        let _ = tx.send(Err(stalled.into_error().into())).await;
-                        return;
-                    }
-                };
-
-                match next {
-                    Some(Ok(bytes)) => {
-                        buf.extend_from_slice(&bytes);
-                        for chunk in drain_sse(&mut buf, &mut state) {
-                            let is_err = chunk.is_err();
-                            if tx.send(chunk).await.is_err() {
-                                return;
-                            }
-                            if is_err {
-                                return;
-                            }
-                        }
-                        if state.is_done() {
-                            return;
-                        }
-                    }
-                    Some(Err(e)) => {
-                        let _ = tx.send(Err(LlmError::from_request_error(&e).into())).await;
-                        return;
-                    }
-                    None => {
-                        if !state.is_done() {
-                            let _ = tx
-                                .send(Err(LlmError::Network(
-                                    "Copilot stream closed before message_stop (truncated response)"
-                                        .to_string(),
-                                )
-                                .into()))
-                                .await;
-                        }
-                        return;
-                    }
-                }
+    #[tokio::test]
+    async fn a_token_due_for_renewal_is_used_while_the_next_one_is_fetched() {
+        let server = MockServer::start().await;
+        let ep = github(&server).await;
+        let raw = "raw-renewed";
+        let now = SystemTime::now();
+        let old = SessionToken {
+            jwt: "tid=old".into(),
+            api_base: None,
+            refresh_at: now,
+            expires_at: now + Duration::from_secs(240),
+        };
+        session_cache().write().await.insert(raw.into(), old);
+        let used = cached_session_token_at(&ep, raw, false).await.unwrap();
+        assert_eq!(used.jwt, "tid=old", "no waiting for the new one");
+        for _ in 0..200 {
+            if live_session(raw).await.unwrap().jwt == "tid=new" {
+                return;
             }
-        });
-
-        Ok(Box::pin(ReceiverStream::new(rx)))
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        panic!("the token was not renewed");
     }
 }
 
 #[cfg(test)]
 mod http_tests {
     use super::*;
+    use crate::provider::StreamChunk;
     use futures::StreamExt;
     use hq_core::types::{ChatMessage, MessageRole};
     use tokio::io::{AsyncReadExt, AsyncWriteExt};

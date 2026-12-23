@@ -269,8 +269,8 @@ fn markdown_at(content: &str, p: usize, embed: bool) -> Option<LinkRef> {
         Some(h) => (&raw_dest[..h], Some(&raw_dest[h + 1..])),
         None => (raw_dest, None),
     };
-    let target = percent_decode(raw_path);
-    let (heading, block) = split_fragment(frag.map(percent_decode).as_deref());
+    let target = hq_core::text::percent_decode(raw_path);
+    let (heading, block) = split_fragment(frag.map(hq_core::text::percent_decode).as_deref());
     Some(LinkRef {
         syntax: Syntax::Markdown,
         embed,
@@ -295,32 +295,6 @@ fn trimmed_range(content: &str, start: usize, end: usize) -> (usize, usize) {
         return (start, start);
     }
     (start + lead, end - trail)
-}
-
-fn percent_decode(s: &str) -> String {
-    if !s.contains('%') {
-        return s.to_string();
-    }
-    let b = s.as_bytes();
-    let mut out = Vec::with_capacity(b.len());
-    let mut i = 0;
-    while i < b.len() {
-        if b[i] == b'%'
-            && i + 2 < b.len()
-            && let (Some(h), Some(l)) = (hex(b[i + 1]), hex(b[i + 2]))
-        {
-            out.push(h * 16 + l);
-            i += 3;
-            continue;
-        }
-        out.push(b[i]);
-        i += 1;
-    }
-    String::from_utf8(out).unwrap_or_else(|_| s.to_string())
-}
-
-fn hex(c: u8) -> Option<u8> {
-    (c as char).to_digit(16).map(|d| d as u8)
 }
 
 // ─── Code ────────────────────────────────────────────────────────────────────

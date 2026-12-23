@@ -62,6 +62,24 @@ pub fn format_search_results(results: &WebSearchResults) -> String {
     out
 }
 
+/// The tool's JSON answer. The hits are already written out in `text`, so the same hits as data are
+/// sent only to another HQ (`with_data`), which reads them; a model would pay for them twice.
+pub(super) fn search_reply(results: &WebSearchResults, with_data: bool) -> Value {
+    let mut out = json!({
+        "text": format_search_results(results),
+        "result_count": results.results.len(),
+        "backend": results.backend,
+        "page": results.page,
+        "next_page": results.next_page,
+    });
+    if with_data {
+        out["results"] = json!(results.results);
+        out["attempts"] = json!(results.attempts);
+        out["unsupported_filters"] = json!(results.unsupported_filters);
+    }
+    out
+}
+
 /// Tool-level deadlines, shared with hq-agent's own web tool wrappers.
 pub const SEARCH_TOOL_TIMEOUT_MS: u64 = 30_000;
 pub const FETCH_TOOL_TIMEOUT_MS: u64 = 95_000;
@@ -149,16 +167,7 @@ impl HqTool for WebSearchHqTool {
         )
         .await?;
 
-        Ok(json!({
-            "text": format_search_results(&results),
-            "result_count": results.results.len(),
-            "results": results.results,
-            "backend": results.backend,
-            "page": results.page,
-            "next_page": results.next_page,
-            "attempts": results.attempts,
-            "unsupported_filters": results.unsupported_filters,
-        }))
+        Ok(search_reply(&results, opts.peer_hop))
     }
 }
 
@@ -172,7 +181,7 @@ impl HqTool for WebFetchHqTool {
     }
 
     fn description(&self) -> &str {
-        "Fetch a URL and extract clean text content. HTML pages are reduced to their main content (title, byline, date, body, links) without navigation and footers, falling back to a plain text conversion. Pages that render client-side are recovered from their embedded JSON-LD or framework data, then from the third-party Jina Reader, which is off unless `HQ_WEB_FETCH_JINA=1` (it would receive the URL). PDFs are read from their text layer, with OCR for scanned PDFs where the host has pdftoppm and tesseract. Returns the content with final_url, content_type, method, truncation and notes on partial extraction. Images, audio, video and archives are rejected. No API key required."
+        "Fetch a URL and extract clean text content. HTML pages are reduced to their main content (title, byline, date, body, links) without navigation and footers, falling back to a plain text conversion. Pages that render client-side are recovered from their embedded JSON-LD or framework data where they carry any. PDFs are read from their text layer, with OCR for scanned PDFs where the host has pdftoppm and tesseract. Returns the content with final_url, content_type, method, truncation and notes on partial extraction. Images, audio, video and archives are rejected. No API key required."
     }
 
     fn parameters(&self) -> Value {
@@ -240,7 +249,10 @@ impl HqTool for WebFetchHqTool {
             .map(|n| n as usize)
             .unwrap_or(DEFAULT_MAX_OUTPUT_CHARS);
 
-        let page = web_fetch(url, max_chars).await?;
+        let mut page = web_fetch(url, max_chars).await?;
+        if let Some(rest) = page.how_to_read_the_rest() {
+            page.notes.push(rest);
+        }
 
         Ok(json!({
             "url": page.url,

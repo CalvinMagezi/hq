@@ -345,8 +345,17 @@ fn sheets_of(text: &str) -> Result<Vec<SheetSpec>> {
 }
 
 fn csv_cell(s: &str) -> String {
-    // A text that a spreadsheet program would run as a formula is kept as text.
-    let guarded = if s.starts_with(['=', '+', '@']) {
+    // A text that a spreadsheet program would run as a formula is kept as text. A phone number
+    // (`+256 772 000 001`) is no formula, and an apostrophe in front would spoil it for whatever
+    // reads the file.
+    let phone = s
+        .strip_prefix('+')
+        .is_some_and(|d| !d.is_empty() && d.chars().all(|c| c.is_ascii_digit() || c == ' '));
+    let formula = s.starts_with(['=', '+', '@'])
+        || (s.starts_with('-')
+            && s[1..].starts_with(|c: char| c.is_alphanumeric() || c == '(')
+            && s.parse::<f64>().is_err());
+    let guarded = if formula && !phone {
         format!("'{s}")
     } else {
         s.to_string()
@@ -379,6 +388,8 @@ fn csv_of(spec: &SheetSpec) -> String {
     for (r, row) in spec.rows.iter().enumerate() {
         let cells: Vec<String> = (0..row.len())
             .map(|c| match book.get(si, c as u32, r as u32 + 1) {
+                // A phone or account number is written as it was typed, never as an amount.
+                _ if crate::sheets::is_code(&row[c]) => csv_cell(row[c].trim()),
                 Value::Empty => String::new(),
                 v => csv_cell(&v.to_string()),
             })
@@ -491,17 +502,20 @@ pub fn export_note(vault: &Path, note_rel: &str, format: &str, out: &Path) -> Re
             warnings.extend(crate::quality::diagrams(&text));
             warnings.extend(crate::quality::accent(&text));
             Ok(Exported {
-                fidelity: "Headings, text, tables, pictures and charts were kept. Sheets appear as plain text.".into(),
+                fidelity: "Headings, text, tables, pictures and charts were kept. Sheets appear as tables of their calculated values.".into(),
                 warnings,
             })
         }
         "pptx" => {
             let made = docs::render_slides(vault, &note, Some(out))?;
-            let mut line = format!("{} slide(s) after the title.", made.cards);
+            let mut line = format!(
+                "{} after the title.",
+                crate::edit_plan::plural(made.cards, "slide", "slides")
+            );
             if made.pictures_left_out > 0 {
                 line.push_str(&format!(
-                    " {} picture(s) could not be placed.",
-                    made.pictures_left_out
+                    " {} could not be placed.",
+                    crate::edit_plan::plural(made.pictures_left_out, "picture", "pictures")
                 ));
             }
             let mut warnings = made.warnings;
@@ -532,6 +546,36 @@ pub fn note_title(text: &str) -> Option<String> {
 #[cfg(test)]
 mod style_tests {
     use super::*;
+
+    #[test]
+    fn a_csv_cell_that_would_run_is_text_and_a_phone_number_is_left_alone() {
+        assert_eq!(csv_cell("+256 772 000001"), "+256 772 000001");
+        assert_eq!(csv_cell("+cmd|x"), "'+cmd|x");
+        assert_eq!(csv_cell("=1+1"), "'=1+1");
+        assert_eq!(csv_cell("-2+3+cmd"), "'-2+3+cmd");
+        assert_eq!(csv_cell("-4200"), "-4200");
+        assert_eq!(csv_cell("- none"), "- none");
+        assert_eq!(csv_cell("-"), "-");
+    }
+
+    #[test]
+    fn a_word_file_shows_a_sheet_as_values_and_a_vault_link_as_words() {
+        let v = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(v.path().join("Notebooks")).unwrap();
+        let note = "---\ntitle: Visit\nsuite_kind: doc\n---\n# Visit\n\nSee [[Projects/Kitende]].\n\n```sheet name=S types=\"text,ugx\"\n| item | cost |\n|---|---|\n| Sand | 1200 |\n| Total | =SUM(B2:B2) |\n```\n";
+        std::fs::write(v.path().join("Notebooks/v.md"), note).unwrap();
+        let out = v.path().join("Notebooks/v.docx");
+        export_note(v.path(), "Notebooks/v.md", "docx", &out).unwrap();
+        let mut zip = zip::ZipArchive::new(std::fs::File::open(&out).unwrap()).unwrap();
+        let mut xml = String::new();
+        std::io::Read::read_to_string(&mut zip.by_name("word/document.xml").unwrap(), &mut xml)
+            .unwrap();
+        assert!(xml.contains("See Kitende."), "{xml}");
+        assert!(
+            xml.contains("UGX\u{a0}1,200") && !xml.contains("=SUM"),
+            "{xml}"
+        );
+    }
 
     #[test]
     fn a_brand_colour_toc_and_header_are_written_to_the_frontmatter_and_a_bad_colour_is_refused() {

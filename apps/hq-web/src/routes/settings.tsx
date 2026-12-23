@@ -8,8 +8,8 @@ import { NotificationsPage } from '~/components/settings/NotificationsPage'
 import { SettingsHome } from '~/components/settings/SettingsHome'
 import { SettingsFind } from '~/components/settings/SettingsFind'
 import { readEnterSends } from '~/lib/enterRule'
-import { useHQStore } from '~/store/hqStore'
 import { globalSessionsApi } from '~/lib/sessionsApi'
+import { fetchTaskCounts } from '~/lib/tasksApi'
 import { helpersLine, tasksLine } from '~/lib/workLines'
 import { readPaneMode } from '~/lib/paneMode'
 import { PaneHead, Panes } from '~/components/ui/Panes'
@@ -42,7 +42,8 @@ function SettingsNotHere() {
 const PANE_WORD = { auto: 'chat_set_pane_auto', card: 'chat_set_pane_card', never: 'chat_set_pane_never' } as const
 
 function backupRowWords(status: BackupStatus | null): string {
-  return status?.configured && status.last_ok_at ? t('backup_row', { age: ageWords(status.last_ok_at) }) : t('backup_not_reported')
+  if (!status) return t('backup_not_reported')
+  return status.configured && status.last_ok_at ? t('backup_row', { age: ageWords(status.last_ok_at) }) : t('backup_row_none')
 }
 
 const TITLES: Record<string, StringKey> = {
@@ -88,11 +89,11 @@ function useTrailing(hub: boolean, phone: boolean, backup: BackupStatus | null, 
   }, [])
   const notif = trailNotifKey(prefs, pushOn)
   const hello = useQuery({ queryKey: ['hello'], queryFn: ({ signal }) => fetchHello(signal) }).data
-  const tasks = useHQStore((s) => s.tasks)
-  const helpers = useQuery({ queryKey: ['search', 'helpers'], queryFn: () => globalSessionsApi.list({}), staleTime: 30_000, retry: false }).data ?? []
+  const tasks = useQuery({ queryKey: ['task-counts'], queryFn: fetchTaskCounts, staleTime: 30_000, retry: false }).data
+  const helpers = useQuery({ queryKey: ['search', 'helpers'], queryFn: () => globalSessionsApi.list({}), staleTime: 30_000, retry: false }).data
   return {
     notifications: hub ? '' : t(notif),
-    time: !hqZone ? zoneCity(zone) : zonesDiffer(hqZone, zone) ? t('tz_row_differ', { city: zoneCity(zone), hqCity: zoneCity(hqZone) }) : t('tz_row_same', { city: zoneCity(zone) }),
+    time: !hqZone ? zoneCity(zone) : zonesDiffer(hqZone, zone) ? t('tz_row_differ', { city: zoneCity(zone), hq_city: zoneCity(hqZone) }) : t('tz_row_same', { city: zoneCity(zone) }),
     version: hello ? t('trail_version', { version: hello.version }) : '',
     data: phone ? t('data_used_row_window') : used === null ? '' : t('data_used_row', { size: formatSize(used) }),
     signout: t(hub ? 'trail_sign_out_window' : 'trail_sign_out_browser'),
@@ -102,8 +103,8 @@ function useTrailing(hub: boolean, phone: boolean, backup: BackupStatus | null, 
       enter: t(readEnterSends() ?? !window.matchMedia('(pointer: coarse)').matches ? 'chat_set_enter_on' : 'chat_set_enter_off'),
       pane: t(PANE_WORD[readPaneMode()]),
     }),
-    work_tasks: tasksLine(tasks),
-    work_helpers: helpersLine(helpers),
+    work_tasks: tasks ? tasksLine(tasks) : '',
+    work_helpers: helpers ? helpersLine(helpers) : '',
   }
 }
 

@@ -42,6 +42,16 @@ class ChatHeadTest {
         assertFalse(ChatHead.narrow(390))
     }
 
+    @Test fun largeTextShortensThePillSoTheStatusIsNotCut() {
+        assertFalse(ChatHead.shortPill(411, 1f))
+        assertFalse(ChatHead.shortPill(360, 1f))
+        assertTrue(ChatHead.shortPill(360, 1.15f))
+        assertTrue(ChatHead.shortPill(411, 1.3f))
+        assertTrue(ChatHead.shortPill(340, 1f))
+        // Not connected: the status is the longer and the more urgent of the two.
+        assertTrue(ChatHead.shortPill(411, 1f, connected = false))
+    }
+
     @Test fun thePillSaysOneNeedsYouAndManyNeedYou() {
         val w = testWords()
         assertEquals("1 needs you", ChatHead.pillWords(w, 1))

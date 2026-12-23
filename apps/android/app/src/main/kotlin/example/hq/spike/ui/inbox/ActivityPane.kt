@@ -5,6 +5,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -13,8 +14,11 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.ui.platform.testTag
 import androidx.compose.foundation.lazy.LazyColumn
@@ -24,10 +28,13 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -72,14 +79,19 @@ internal fun PaneTabs(ui: InboxUi, onTab: (InboxTab) -> Unit, work: Boolean = fa
     }
     val four = tabs.size > 2
     val inset = if (four) 4.dp else 16.dp
+    // Four tabs are wider than the screen at large text: they scroll then, and the one that is on is brought into view.
+    BoxWithConstraints {
+    val screen = maxWidth
     Row(
-        Modifier.fillMaxWidth().heightIn(min = 48.dp).background(Mts.Surface100).drawBehind { drawLine(Mts.Hairline, Offset(0f, size.height), Offset(size.width, size.height), 1.dp.toPx()) },
+        (if (four) Modifier.horizontalScroll(rememberScrollState()).widthIn(min = screen) else Modifier.fillMaxWidth()).heightIn(min = 48.dp).background(Mts.Surface100).drawBehind { drawLine(Mts.Hairline, Offset(0f, size.height), Offset(size.width, size.height), 1.dp.toPx()) },
         horizontalArrangement = if (four) Arrangement.SpaceEvenly else Arrangement.Start,
     ) {
         tabs.forEach { (tab, label, count) ->
             val on = if (tab == InboxTab.Updates) ui.tab.inActivity else ui.tab == tab
+            val seen = remember { BringIntoViewRequester() }
+            if (on && four) LaunchedEffect(Unit) { withFrameNanos { }; seen.bringIntoView() }
             Box(
-                Modifier.then(if (four) Modifier else Modifier.weight(1f)).heightIn(min = 48.dp).selectable(selected = on, role = Role.Tab, onClick = { if (!on) onTab(tab) })
+                Modifier.bringIntoViewRequester(seen).then(if (four) Modifier else Modifier.weight(1f)).heightIn(min = 48.dp).selectable(selected = on, role = Role.Tab, onClick = { if (!on) onTab(tab) })
                     .drawBehind { if (on) drawRoundRect(Mts.BrandGreen, Offset(inset.toPx(), size.height - 3.dp.toPx()), Size(size.width - 2 * inset.toPx(), 3.dp.toPx()), CornerRadius(3.dp.toPx())) }
                     .padding(horizontal = if (four) 8.dp else 0.dp),
                 contentAlignment = Alignment.Center,
@@ -91,11 +103,14 @@ internal fun PaneTabs(ui: InboxUi, onTab: (InboxTab) -> Unit, work: Boolean = fa
             }
         }
     }
+    }
 }
 
 @Composable
 private fun Count(count: Int, on: Boolean) {
-    Box(Modifier.heightIn(min = 20.dp).defaultMinSize(minWidth = 20.dp).background(if (on) Mts.BrandGreen else Mts.Surface200, RoundedCornerShape(10.dp)).padding(horizontal = 6.dp), contentAlignment = Alignment.Center) {
+    // As wide as it is tall at every text size, so one digit sits in a circle.
+    val size = with(androidx.compose.ui.platform.LocalDensity.current) { 20.sp.toDp() }
+    Box(Modifier.heightIn(min = size).defaultMinSize(minWidth = size).background(if (on) Mts.BrandGreen else Mts.Surface200, CircleShape).padding(horizontal = 6.dp), contentAlignment = Alignment.Center) {
         Text("$count", style = HqType.Caption.copy(fontWeight = FontWeight.Bold, lineHeight = 20.sp), color = if (on) Mts.OnGreen else Mts.Ink)
     }
 }
@@ -124,17 +139,19 @@ internal fun ActivitySwitch(ui: InboxUi, onTab: (InboxTab) -> Unit) {
     }
 }
 
-/** All, Tasks, Helpers and HQ above the Updates list, each with how many updates it holds; the one that is on is filled with ink, never green. */
+/** All, Tasks, Helpers and HQ above the Updates list, each with how many updates it holds and only while it holds any; the one that is on is filled with ink, never green. */
 @Composable
 internal fun UpdateChips(updates: List<InboxCard>, on: UpdateFilter, onPick: (UpdateFilter) -> Unit) {
     val w = rememberWords()
     val counts = UpdateKinds.counts(updates)
     val group = stringResource(R.string.tasks_show)
+    val shown = UpdateKinds.chips(counts, on)
+    if (shown.isEmpty()) return
     Row(
         Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 2.dp).semantics { contentDescription = group }.testTag("update-chips"),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        UpdateFilter.entries.forEach { f ->
+        shown.forEach { f ->
             val picked = f == on
             Box(
                 Modifier.heightIn(min = 48.dp).clip(CircleShape).then(if (picked) Modifier.background(Mts.Ink) else Modifier.border(1.dp, Mts.Line, CircleShape))

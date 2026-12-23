@@ -247,6 +247,8 @@ pub enum BackendEvent {
     /// failed, so a caller that only sees the eventual `BackendSelected` winner
     /// can still tell the turn didn't run cleanly on the declared primary.
     Failover(String),
+    /// The model reached its output limit: what came is not the whole answer. Before `Done`.
+    CutShort,
     /// Terminal marker — the backend has finished this turn.
     Done,
 }
@@ -266,6 +268,7 @@ impl BackendEvent {
             | BackendEvent::ModelInfo(_)
             | BackendEvent::BackendSelected(_)
             | BackendEvent::Failover(_)
+            | BackendEvent::CutShort
             | BackendEvent::Done => false,
         }
     }
@@ -310,6 +313,7 @@ impl BackendEvent {
                 reasoning_tokens,
             },
             StreamChunk::ModelInfo(m) => BackendEvent::ModelInfo(m),
+            StreamChunk::CutShort => BackendEvent::CutShort,
             StreamChunk::Done => BackendEvent::Done,
         }
     }
@@ -383,6 +387,7 @@ impl BackendError {
             | LlmError::ServerError { .. }
             | LlmError::Network(_) => BackendError::Transient(err.to_string()),
             LlmError::Auth { .. } => BackendError::Auth(err.to_string()),
+            LlmError::Refused { .. } => BackendError::Unavailable(err.to_string()),
             LlmError::ContextOverflow { .. } => BackendError::ContextOverflow(err.to_string()),
             LlmError::Other(_) => BackendError::Other(err.to_string()),
         }
@@ -696,6 +701,10 @@ mod tests {
                 message: "big".into(),
             },
             LlmError::Network("reset".into()),
+            LlmError::Refused {
+                status: 400,
+                message: "bad field".into(),
+            },
             LlmError::Other(anyhow::anyhow!("odd")),
         ];
         for err in &errors {

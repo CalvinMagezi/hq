@@ -137,8 +137,8 @@ impl HqTool for VaultSearchTool {
             .and_then(|v| serde_json::from_value(v.clone()).ok())
             .unwrap_or_default();
 
-        // A tag filter runs after the search, so it needs a deeper pool to fill the limit.
-        let fetch = if tag_filters.is_empty() {
+        // Both filters run after the search, so they need a deeper pool to fill the limit.
+        let fetch = if tag_filters.is_empty() && notebook_filter.is_none() {
             limit * 2
         } else {
             limit
@@ -602,7 +602,7 @@ impl HqTool for VaultReindexTool {
 
     fn behavioral_prompt(&self) -> Option<&str> {
         Some(
-            "Call this right after writing many notes at once (a migration, a bulk import) if vault_search comes back empty for content you just wrote — the background indexer only runs every 30 minutes.",
+            "Call this right after writing many notes at once (a migration, a bulk import) if vault_search comes back empty for content you just wrote — HQ picks new notes up by itself, but that can take up to 30 minutes.",
         )
     }
 

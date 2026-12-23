@@ -16,7 +16,7 @@ import {
   listSandboxStarters,
   parseSandboxGrantNotification,
 } from '~/lib/sandboxGrantsApi'
-import { relTime } from '~/lib/time'
+import { clockTime, relTime } from '~/lib/time'
 import { AskAnswer, openAsk } from './AskAnswer'
 import { DialogAnswer, openDialog } from './DialogAnswer'
 import { SignInActions, SignInBody } from './SignInItem'
@@ -25,7 +25,6 @@ import { WaitingButtons } from './WaitingButtons'
 import { useQuery } from '@tanstack/react-query'
 import { listDevices, signOutDevice } from '~/lib/deviceSignIn'
 import { toastAlert } from '~/lib/toast'
-import { clockTime } from './UpdateRow'
 
 interface Props {
   notification: NotificationItem

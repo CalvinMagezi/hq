@@ -9,14 +9,22 @@ use crate::{MAX_SHEET_NAME, SheetSpec, XlsxReport};
 const MAX_FORMULA_CHARS: usize = 8_192;
 /// Column width limits, in characters.
 const MIN_WIDTH: usize = 8;
-const MAX_WIDTH: usize = 60;
+const MAX_WIDTH: usize = 50;
 /// Days between 1899-12-30 (the spreadsheet epoch) and 1970-01-01.
 const EPOCH_OFFSET_DAYS: i64 = 25_569;
 
 /// How a cell is drawn.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Style {
+    /// The file's default look, and all an exchange sheet's cells use unless they are typed.
     Plain,
+    /// Words, `TRUE` and `FALSE`: a small indent, so a number that ends in the column before does
+    /// not touch them. `wrap` is for a cell longer than its column may grow.
+    Text {
+        wrap: bool,
+    },
+    /// A number with no format of its own.
+    Number,
     Header,
     /// A header over a column of numbers, aligned the way the numbers are.
     HeaderRight,
@@ -237,11 +245,7 @@ pub(crate) fn build_with(specs: &[SheetSpec], formulas: bool, today: Option<f64>
                 .filter(|(_, t)| {
                     matches!(
                         t,
-                        ColType::Int
-                            | ColType::Num
-                            | ColType::Pct
-                            | ColType::Money(_)
-                            | ColType::Date
+                        ColType::Int | ColType::Num | ColType::Pct | ColType::Money(_)
                     )
                 })
                 .map(|(i, _)| i as u32)
@@ -260,7 +264,7 @@ pub(crate) fn build_with(specs: &[SheetSpec], formulas: bool, today: Option<f64>
 
 /// Whether a row is a total row: its first filled cell starts with `total`, `grand total` or
 /// `subtotal`, as a ledger's closing line does.
-fn is_total_row(row: &[String]) -> bool {
+pub fn is_total_row(row: &[String]) -> bool {
     let first = row.iter().map(|c| c.trim()).find(|c| !c.is_empty());
     first.is_some_and(|c| {
         let lower = c.to_ascii_lowercase();
@@ -291,6 +295,29 @@ fn shown_len(cell: &Cell) -> usize {
         },
     };
     n + 2
+}
+
+/// Whether a cell's words run past the widest a column grows, so it wraps instead of spilling over
+/// the next column or being cut there.
+fn wraps(cell: &Cell) -> bool {
+    matches!(cell, Cell::Text(t) if t.contains('\n')) || shown_len(cell) > MAX_WIDTH
+}
+
+/// The style a cell under the header is written with. An exchange sheet keeps the default look.
+pub(crate) fn body_style(cell: &Cell, exchange: bool) -> Style {
+    let text = || Style::Text { wrap: wraps(cell) };
+    match cell {
+        Cell::Text(_) | Cell::Bool(_) if exchange => Style::Plain,
+        Cell::Text(_) | Cell::Bool(_) => text(),
+        Cell::Number(_, s) | Cell::Formula { style: s, .. } if *s != Style::Plain || exchange => {
+            s.clone()
+        }
+        Cell::Formula {
+            value: Some(CachedValue::Text(_) | CachedValue::Bool(_)),
+            ..
+        } => text(),
+        Cell::Number(..) | Cell::Formula { .. } => Style::Number,
+    }
 }
 
 /// A number as its column's format draws it, close enough to size a column by.

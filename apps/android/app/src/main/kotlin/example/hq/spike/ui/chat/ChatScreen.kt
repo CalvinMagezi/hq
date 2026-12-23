@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
@@ -33,6 +34,7 @@ import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.rememberCoroutineScope
@@ -46,6 +48,7 @@ import androidx.compose.ui.res.stringResource
 import kotlinx.coroutines.launch
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -128,7 +131,7 @@ fun ChatScreen(
                 val topicPage = state.topics.page
                 // An open topic is a page over the chat. The chat stays composed under it (so Back lands on the same place) and is hidden from a screen reader.
                 Box(if (topicPage != null) Modifier.fillMaxSize().clearAndSetSemantics {} else Modifier.fillMaxSize()) {
-                    if (state.messages.isEmpty() && state.topics.items.isEmpty() && state.live == null) EmptyChat(Suggestions.visible(state.suggestions, state.pillsCleared), actions.onDraft, state.pillChoices, actions.onFewer, actions.onNever) else Conversation(state, actions, onMarkReviewed, onRefreshThread)
+                    if (state.messages.isEmpty() && state.topics.items.isEmpty() && state.live == null) EmptyChat(Suggestions.visible(state.suggestions, state.pillsCleared), actions.onDraft, state.pillChoices, actions.onFewer, actions.onNever) else key(state.threadId) { Conversation(state, actions, onMarkReviewed, onRefreshThread) }
                 }
                 if (topicPage != null) TopicPageView(state, topicPage, actions, rememberBlockActions(state, actions))
             }
@@ -140,21 +143,25 @@ fun ChatScreen(
                 // Picking messages: the bar takes the place of the box until the owner folds, moves or cancels.
                 if (pick.mode == PickMode.Fold) FoldBar(pick, actions.topicEdits) else MoveBar(pick, actions.topicEdits)
             } else {
-                // The slot grows and shrinks over a moment: typing the first letter puts "what needs you now" away, and the chat above must not hop for it.
-                Column(Modifier.animateContentSize(tween(Motion.FAST_MS, easing = Motion.Enter))) {
-                    when (slot) {
-                        SlotItem.Approval -> needs()
-                        SlotItem.Offer -> OfferSlot(state, actions)
-                        SlotItem.LocalOffer -> state.localOffer?.let { LocalOfferSlot(it) { accepted -> actions.onLocalOfferAnswer(it.kind, accepted) } }
-                        SlotItem.Brief -> BriefSlot(state, actions.brief)
-                        SlotItem.Now -> NowSlot(now, actions.onNowPick, actions.onNowAnswer)
-                        SlotItem.None -> {}
-                    }
-                    // HQ's offer to fold the last stretch into a topic: only while nothing else wants the slot, and not beside a question.
-                    if (slot == SlotItem.None && !asking && !typing) TopicsSuggestion.offer(state)?.let { FoldSuggestionView(it, actions.topicEdits) }
-                }
-                problemBar?.let { ProblemBarView(it, onSignIn) }
-                Composer(state, actions, onVoice)
+                SlotOverBox(
+                    key = slot,
+                    slot = {
+                        when (slot) {
+                            SlotItem.Approval -> needs()
+                            SlotItem.Offer -> OfferSlot(state, actions)
+                            SlotItem.LocalOffer -> state.localOffer?.let { LocalOfferSlot(it) { accepted -> actions.onLocalOfferAnswer(it.kind, accepted) } }
+                            SlotItem.Brief -> BriefSlot(state, actions.brief)
+                            SlotItem.Now -> NowSlot(now, actions.onNowPick, actions.onNowAnswer)
+                            SlotItem.None -> {}
+                        }
+                        // HQ's offer to fold the last stretch into a topic: only while nothing else wants the slot, and not beside a question.
+                        if (slot == SlotItem.None && !asking && !typing) TopicsSuggestion.offer(state)?.let { FoldSuggestionView(it, actions.topicEdits) }
+                    },
+                    box = {
+                        problemBar?.let { ProblemBarView(it, onSignIn) }
+                        Composer(state, actions, onVoice)
+                    },
+                )
             }
         }
     }
@@ -205,7 +212,7 @@ fun ChatOverlays(state: ChatUiState, actions: ChatActions, onOpenHelper: (String
         when (val page = state.page) {
             is Page.SelectText -> SelectTextPage(page.text, actions.onClosePage)
             is Page.Chart -> ChartPage(page.spec, actions.onClosePage)
-            is Page.Table -> TablePage(page, actions.onClosePage) { actions.onNotice("Copied the table") }
+            is Page.Table -> TablePage(page, actions.onClosePage, blocks.onOpenNote) { actions.onNotice("Copied the table") }
             null -> {}
         }
         state.note?.let { sheet ->
@@ -249,16 +256,18 @@ fun ChatOverlays(state: ChatUiState, actions: ChatActions, onOpenHelper: (String
 }
 
 /** The way back to the main chat, shown only while an earlier chat is open (from a search result or a link). */
+@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable
 private fun EarlierBar(onBack: () -> Unit, modifier: Modifier = Modifier) {
     val shape = RoundedCornerShape(24.dp)
-    Row(
-        modifier.padding(start = 16.dp, end = 16.dp).heightIn(min = 48.dp).clip(shape).background(Mts.Surface100).border(1.dp, Mts.Line, shape)
-            .clickable(role = Role.Button, onClickLabel = stringResource(R.string.chat_back_to_main), onClick = onBack).padding(horizontal = 16.dp),
-        horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically,
+    // Two lines when large text leaves no room beside each other, so neither half is cut.
+    FlowRow(
+        modifier.padding(start = 16.dp, end = 16.dp).fillMaxWidth().heightIn(min = 48.dp).clip(shape).background(Mts.Surface100).border(1.dp, Mts.Line, shape)
+            .clickable(role = Role.Button, onClickLabel = stringResource(R.string.chat_back_to_main), onClick = onBack).padding(horizontal = 16.dp, vertical = 10.dp),
+        horizontalArrangement = Arrangement.SpaceBetween, itemVerticalAlignment = Alignment.CenterVertically,
     ) {
-        Text(stringResource(R.string.chat_earlier_bar), style = HqType.BodySm, color = Mts.InkMuted, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
-        Text(stringResource(R.string.chat_back_to_main), style = HqType.BodyBold, color = Mts.Ink, maxLines = 1)
+        Text(stringResource(R.string.chat_earlier_bar), style = HqType.BodySm, color = Mts.InkMuted, modifier = Modifier.padding(end = 12.dp))
+        Text(stringResource(R.string.chat_back_to_main), style = HqType.BodyBold, color = Mts.Ink)
     }
 }
 
@@ -276,15 +285,26 @@ private fun Conversation(state: ChatUiState, actions: ChatActions, onMarkReviewe
     val ctx = remember(state.messages, state.editing, state.offline, state.running, state.threadId, onMarkReviewed, onRefreshThread) {
         MessageContext(state.messages, state.editing, state.offline, state.running, state.threadId, onMarkReviewed, onRefreshThread)
     }
-    val list = rememberLazyListState()
+    // The rows below the newest message: those waiting on the phone, and a reply that failed or is being written.
+    val below = waitingFirst.size + if (state.failed || state.live != null) 1 else 0
+    val chat = state.threadId.orEmpty()
+    val back = remember { ReadingPlace.of(chat, newestFirst) }
+    val list = rememberLazyListState(back?.let { it.first + below } ?: 0, back?.second ?: 0)
     example.hq.spike.ui.shell.ReselectEffect(Place.Chat, list, readsAgain = false)
     val away by remember { derivedStateOf { list.firstVisibleItemIndex > LATEST_AFTER } }
     // Where the reader is, kept for the resume point: the message at the top edge once they have read back, nothing at the latest.
     val itemsNow by androidx.compose.runtime.rememberUpdatedState(newestFirst)
-    val queuedNow by androidx.compose.runtime.rememberUpdatedState(waitingFirst.size)
+    val belowNow by androidx.compose.runtime.rememberUpdatedState(below)
     LaunchedEffect(list) {
         snapshotFlow { list.firstVisibleItemIndex to list.isScrollInProgress }.collect { (at, moving) ->
-            if (!moving) example.hq.spike.ui.shell.ResumePoint.chatAnchor = if (at > LATEST_AFTER) anchorOf(itemsNow.getOrNull(at - queuedNow)) else null
+            if (!moving) example.hq.spike.ui.shell.ResumePoint.chatAnchor = if (at > LATEST_AFTER) anchorOf(itemsNow.getOrNull(at - belowNow)) else null
+        }
+    }
+    DisposableEffect(list) {
+        onDispose {
+            val at = list.firstVisibleItemIndex
+            val row = itemsNow.getOrNull(at - belowNow)
+            ReadingPlace.leave(chat, row?.let { ReadingPlace.At(it.key, list.firstVisibleItemScrollOffset, near = at <= LATEST_AFTER, newest = itemsNow.firstOrNull()?.key) })
         }
     }
     val foldPick = state.topics.pick?.takeIf { it.mode == PickMode.Fold }
@@ -296,11 +316,11 @@ private fun Conversation(state: ChatUiState, actions: ChatActions, onMarkReviewe
         // A message a card or marker hides is found by the item that stands for it.
         val byItem = state.focus.itemId?.let { TopicItems.indexOfItem(newestFirst, it) } ?: -1
         val at = if (byItem >= 0) byItem else WorkRows.indexOfMessage(newestFirst, id)
-        if (at < 0) return@LaunchedEffect
+        if (at < 0 || !ReadingPlace.takeFocus(state.focus)) return@LaunchedEffect
         // A result inside a folded row opens the row, so the message it found is the one on screen.
         (newestFirst[at] as? ChatItem.Work)?.let { opened[it.key] = true }
         // The list runs from the bottom: a negative offset lifts the message off the bottom edge so what came after it shows too.
-        list.scrollToItem(waitingFirst.size + at, -list.layoutInfo.viewportSize.height / 3)
+        list.scrollToItem(below + at, -list.layoutInfo.viewportSize.height / 3)
         lit = (newestFirst[at] as? ChatItem.Topic)?.item?.itemId ?: id
         delay(LIT_MS)
         lit = null

@@ -428,7 +428,7 @@ pub struct AwaitingDecision {
 /// off for by hand without a done report.
 pub fn awaiting_decision(conn: &Connection, limit: usize) -> Result<Vec<AwaitingDecision>> {
     let mut stmt = conn.prepare(
-        "SELECT id, label FROM harness_sessions
+        "SELECT id, label, COALESCE(goal, ''), harness FROM harness_sessions
           WHERE archived_at IS NULL AND origin <> 'desktop'
             AND ((status = 'running' AND keep_open = 0 AND last_agent_status IN ('idle', 'done')
                   AND ((settle_since IS NOT NULL AND settle_escalated_at IS NOT NULL)
@@ -446,7 +446,10 @@ pub fn awaiting_decision(conn: &Connection, limit: usize) -> Result<Vec<Awaiting
                 EVENT_AUTO_CLOSED,
                 format!("-{CLOSED_WINDOW_DAYS} days")
             ],
-            |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)),
+            |r| {
+                let (label, goal, harness) = (r.get(1)?, r.get(2)?, r.get(3)?);
+                Ok((r.get::<_, String>(0)?, shown_name(label, goal, harness)))
+            },
         )?
         .collect::<rusqlite::Result<Vec<_>>>()?;
     rows.into_iter()
@@ -457,6 +460,17 @@ pub fn awaiting_decision(conn: &Connection, limit: usize) -> Result<Vec<Awaiting
             Ok(AwaitingDecision { id, label, summary })
         })
         .collect()
+}
+
+/// What a helper is called: its label, else what it was asked to do, else the program it runs.
+fn shown_name(label: String, goal: String, harness: String) -> String {
+    if !label.trim().is_empty() {
+        return label;
+    }
+    match one_line(&goal, 80) {
+        goal if goal.is_empty() => format!("the {harness} helper"),
+        goal => goal,
+    }
 }
 
 /// Whether any helper is settling, so the driver pass runs often enough to hit the ping interval.
@@ -684,6 +698,17 @@ mod tests {
             assert_eq!(got.len(), 1);
             assert_eq!(got[0].id, "hs-a");
             assert_eq!(got[0].summary.as_deref(), Some("Wrote the review."));
+            // One started without a label is named by its goal, else by its program.
+            c.execute(
+                "UPDATE harness_sessions SET label = '', goal = 'Fix the\nexport'",
+                [],
+            )?;
+            assert_eq!(awaiting_decision(c, 5)?[0].label, "Fix the export");
+            c.execute(
+                "UPDATE harness_sessions SET goal = NULL, harness = 'codex'",
+                [],
+            )?;
+            assert_eq!(awaiting_decision(c, 5)?[0].label, "the codex helper");
             // Kept on purpose: nothing left to decide.
             keep(c, "hs-a")?;
             assert!(awaiting_decision(c, 5)?.is_empty());

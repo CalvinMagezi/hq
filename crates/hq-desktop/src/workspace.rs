@@ -4,6 +4,8 @@
 //! views exist and where the covering page sits; the shell (`apps/desktop`) makes the web views.
 
 use crate::window::main_path_allowed;
+use std::collections::HashMap;
+use std::time::{Duration, Instant};
 
 /// The sidebar's width in the Terminals page when nothing was chosen, in logical pixels.
 /// `terminals.css` says the same as its fallback for `--side-w`; a test reads both.
@@ -86,6 +88,31 @@ pub fn stage(side: f64, width: f64, height: f64) -> Rect {
 
 /// The title of the window.
 pub const TITLE: &str = "AgentHQ";
+
+/// How often a web view whose page process ended is loaded again: this many times a minute. macOS ends
+/// one when memory runs out, which leaves the view blank until something loads it. A page that ends
+/// each time it loads must not be loaded for ever.
+const REVIVALS: usize = 3;
+const REVIVAL_WINDOW: Duration = Duration::from_secs(60);
+
+/// When each web view was last brought back.
+#[derive(Debug, Default)]
+pub struct Revivals {
+    at: HashMap<String, Vec<Instant>>,
+}
+
+impl Revivals {
+    /// Whether the view called `label` may be loaded again now; counts it when so.
+    pub fn allow(&mut self, label: &str, now: Instant) -> bool {
+        let times = self.at.entry(label.to_string()).or_default();
+        times.retain(|t| now.duration_since(*t) < REVIVAL_WINDOW);
+        let may = times.len() < REVIVALS;
+        if may {
+            times.push(now);
+        }
+        may
+    }
+}
 
 #[cfg(test)]
 mod tests {
@@ -198,5 +225,18 @@ mod tests {
             );
         }
         assert_eq!(seen, 8, "spine.ts lists a different number of places");
+    }
+
+    #[test]
+    fn a_page_that_ended_is_brought_back_but_not_for_ever() {
+        let mut revivals = Revivals::default();
+        let start = Instant::now();
+        let at = |secs| start + Duration::from_secs(secs);
+        assert!(revivals.allow("hq", at(0)));
+        assert!(revivals.allow("hq", at(1)));
+        assert!(revivals.allow("hq", at(2)));
+        assert!(!revivals.allow("hq", at(3)), "it ends each time it loads");
+        assert!(revivals.allow("terminals", at(3)), "each view has its own");
+        assert!(revivals.allow("hq", at(61)), "a minute later it may again");
     }
 }

@@ -1,0 +1,1 @@
+**An approval in the chat can always be answered on the phone.** A request with a long command, or two requests at once, pushed the message box and their own buttons off the screen. The requests now scroll between the conversation and the box, and both stay in sight.

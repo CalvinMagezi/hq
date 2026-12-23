@@ -4,7 +4,28 @@ use anyhow::{Context, Result};
 
 use hq_core::types::{ChatMessage, MessageRole, ToolCall};
 
-use crate::provider::{ChatRequest, LlmError, mentions_context_overflow, truncate_message};
+use crate::provider::{ChatRequest, ChatResponse};
+
+/// The output limit sent when the caller sets none, which the Messages API requires. The model's
+/// thinking counts against it too, so a small one cuts replies and long tool calls in the middle. A
+/// buffered call asks for less: nothing arrives until all of it is written.
+pub(crate) fn output_limit(model: &str, stream: bool) -> u32 {
+    let model = model.to_ascii_lowercase();
+    let highest = if !model.contains("claude") {
+        8_192
+    } else if model.contains("claude-3") {
+        4_096
+    } else if ["opus-4-0", "opus-4-1", "opus-4.1", "opus-4-2025"]
+        .iter()
+        .any(|m| model.contains(m))
+        || model.ends_with("opus-4")
+    {
+        32_000
+    } else {
+        64_000
+    };
+    highest.min(if stream { 64_000 } else { 16_000 })
+}
 
 /// Build the Anthropic Messages request body from a generic [`ChatRequest`].
 ///
@@ -74,9 +95,13 @@ pub(crate) fn build_messages_body(
         }
     }
 
+    // Room for thinking never goes past what the model may write at all.
+    let max_tokens = crate::output_cap::on_wire(&req.model, req.max_tokens)
+        .map(|m| m.min(default_max_tokens.max(req.max_tokens.unwrap_or(0))))
+        .unwrap_or(default_max_tokens);
     let mut body = serde_json::json!({
         "model": req.model,
-        "max_tokens": req.max_tokens.unwrap_or(default_max_tokens),
+        "max_tokens": max_tokens,
         "messages": messages,
     });
     let obj = body.as_object_mut().expect("json object literal");
@@ -257,6 +282,33 @@ fn block_before_turn_context(
         .and_then(|b| b.as_object_mut())
 }
 
+/// Whether an answer stopped at a limit instead of ending by itself. `at` holds the `stop_reason`.
+/// A refusal comes as a normal 200 answer, usually an empty one, so it is made an error here.
+pub(crate) fn stopped_early(at: &serde_json::Value) -> Result<bool, crate::provider::LlmError> {
+    match at["stop_reason"].as_str() {
+        Some("refusal") => Err(crate::provider_error::filtered()),
+        Some("max_tokens" | "model_context_window_exceeded") => Ok(true),
+        _ => Ok(false),
+    }
+}
+
+/// A whole buffered Messages answer as a [`ChatResponse`].
+pub(crate) fn parse_answer(json: &serde_json::Value, asked: &str) -> Result<ChatResponse> {
+    let (input_tokens, output_tokens, cache_read_tokens, cache_write_tokens) =
+        parse_usage(json.get("usage"));
+    Ok(ChatResponse {
+        cut_short: stopped_early(json)?,
+        message: parse_messages_response(json)?,
+        input_tokens,
+        output_tokens,
+        cache_read_tokens,
+        cache_write_tokens,
+        reasoning_tokens: 0,
+        provider_cost_usd: None,
+        model: json["model"].as_str().unwrap_or(asked).to_string(),
+    })
+}
+
 /// Extract normalized `(input, output, cache_read, cache_write)` token counts
 /// from a Messages `usage` object. Missing fields default to zero.
 ///
@@ -289,70 +341,4 @@ pub(crate) fn parse_usage(usage: Option<&serde_json::Value>) -> (u32, u32, u32, 
     // observed) overflow case.
     let input = fresh_input.saturating_add(cache_read);
     (input, output, cache_read, cache_write)
-}
-
-// ─── Error classification ───────────────────────────────────────
-
-/// Whether a 4xx message body indicates the prompt/context is too large.
-/// Case-insensitive, with Anthropic's own phrasings on top of the shared ones.
-fn is_context_overflow_message(message: &str) -> bool {
-    let lower = message.to_ascii_lowercase();
-    mentions_context_overflow(&lower)
-        || lower.contains("prompt is too long")
-        || lower.contains("context length")
-        || lower.contains("context window")
-        || lower.contains("exceeds the maximum")
-}
-
-/// Classify a non-2xx Anthropic response into a structured [`LlmError`].
-///
-/// Anthropic error bodies are `{"type":"error","error":{"type","message"}}`.
-/// Uses the HTTP status first, then the typed error/message for the 400 and
-/// 413 capacity cases the status alone can't disambiguate.
-pub(crate) fn classify_anthropic_error(status: u16, body: &[u8]) -> LlmError {
-    let parsed: Option<serde_json::Value> = serde_json::from_slice(body).ok();
-    let err = parsed.as_ref().and_then(|v| v.get("error"));
-    let err_type = err
-        .and_then(|e| e.get("type"))
-        .and_then(|t| t.as_str())
-        .unwrap_or("")
-        .to_string();
-    let err_code = err
-        .and_then(|e| e.get("code"))
-        .and_then(|c| c.as_str())
-        .unwrap_or("")
-        .to_string();
-    let message = err
-        .and_then(|e| e.get("message"))
-        .and_then(|m| m.as_str())
-        .map(|s| s.to_string())
-        .unwrap_or_else(|| String::from_utf8_lossy(body).to_string());
-
-    let truncated = || truncate_message(&message).to_string();
-    match status {
-        // 413 (request too large) and context-overflow 400s should trigger
-        // compaction rather than a permanent failure.
-        413 => LlmError::ContextOverflow {
-            message: truncated(),
-        },
-        400 if is_context_overflow_message(&message) => LlmError::ContextOverflow {
-            message: truncated(),
-        },
-        // Copilot's raw-token integrator rejects models the credential isn't
-        // entitled to with a plain 400 rather than 401/403. That's a
-        // credential problem, not a permanent one — classify like Auth so
-        // the chain fails over to the next backend instead of dead-ending.
-        400 if err_code == "model_not_supported"
-            || err_code == "model_not_available_for_integrator" =>
-        {
-            LlmError::Auth {
-                status,
-                message: truncated(),
-            }
-        }
-        429 | 529 | 401 | 403 | 500..=599 => LlmError::from_http(status, &message),
-        _ if err_type == "overloaded_error" => LlmError::Overloaded,
-        _ if err_type == "rate_limit_error" => LlmError::RateLimit { retry_after: None },
-        _ => LlmError::Other(anyhow::anyhow!("Anthropic HTTP {status}: {}", truncated())),
-    }
 }

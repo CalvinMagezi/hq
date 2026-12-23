@@ -2,11 +2,13 @@ package online.agenthq.home
 
 import android.appwidget.AppWidgetProviderInfo
 import android.content.Context
+import android.graphics.drawable.Drawable
 import android.os.Build
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -18,9 +20,12 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -32,6 +37,8 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.core.graphics.drawable.toBitmap
 import java.text.Collator
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 private data class WidgetChoice(val info: AppWidgetProviderInfo, val label: String)
 private data class WidgetGroup(val appLabel: String, val choices: List<WidgetChoice>)
@@ -72,19 +79,31 @@ private fun WidgetPickerRow(choice: WidgetChoice, choose: () -> Unit) {
     val context = LocalContext.current
     val pixels = with(LocalDensity.current) { Tokens.TouchTarget.roundToPx() }
     val density = LocalResources.current.displayMetrics.densityDpi
-    val image = remember(choice, context, pixels, density) {
-        runCatching {
-            choice.info.loadPreviewImage(context, density)?.toBitmap(pixels, pixels)?.asImageBitmap()
-        }.getOrNull()
+    // Read off the main thread: each picture comes out of another app, and there is one for every row scrolled to.
+    val image by produceState<ImageBitmap?>(null, choice, pixels, density) {
+        value = withContext(Dispatchers.IO) {
+            runCatching { choice.info.loadPreviewImage(context, density)?.fitted(pixels) }.getOrNull()
+        }
     }
     Row(
         Modifier.fillMaxWidth().heightIn(min = Tokens.TouchTarget).clickable(role = Role.Button, onClick = choose),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(Tokens.Gap),
     ) {
-        if (image != null) Image(image, null, Modifier.size(Tokens.TouchTarget))
+        Box(Modifier.size(Tokens.TouchTarget), contentAlignment = Alignment.Center) {
+            image?.let { Image(it, null) }
+        }
         BasicText(choice.label, style = TextStyle(fontFamily = Tokens.Font, color = Tokens.Ink, fontSize = 16.sp))
     }
+}
+
+/** The picture inside a square of [side], in its own proportions. */
+private fun Drawable.fitted(side: Int): ImageBitmap {
+    val longest = maxOf(intrinsicWidth, intrinsicHeight)
+    if (minOf(intrinsicWidth, intrinsicHeight) <= 0) return toBitmap(side, side).asImageBitmap()
+    val width = (side * intrinsicWidth / longest).coerceAtLeast(1)
+    val height = (side * intrinsicHeight / longest).coerceAtLeast(1)
+    return toBitmap(width, height).asImageBitmap()
 }
 
 private fun widgetGroups(context: Context, providers: List<AppWidgetProviderInfo>): List<WidgetGroup> {

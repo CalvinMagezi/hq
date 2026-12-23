@@ -141,6 +141,8 @@ data class WriteState(
     val conflict: Conflict? = null,
     /** Names this editor session, so a Save sent twice by a failing link makes one note ([NoteSaveKey]). */
     val session: String = java.util.UUID.randomUUID().toString(),
+    /** The folder the editor was opened in. Its draft stays under it when another folder is picked, so a saved note leaves no draft behind. */
+    val openedIn: String = folder,
 ) {
     val isNew: Boolean get() = path == null
     val dirty: Boolean get() = text.text != original || (isNew && title.isNotBlank())

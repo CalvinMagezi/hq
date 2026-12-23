@@ -232,7 +232,7 @@ fn runs(
             }),
             Inline::Strong(c) => runs(c, out, true, italic, pictures),
             Inline::Emph(c) => runs(c, out, bold, true, pictures),
-            Inline::Strike(c) => runs(c, out, bold, italic, pictures),
+            Inline::Strike(c) | Inline::Mark(c) => runs(c, out, bold, italic, pictures),
             Inline::Link { content, .. } => runs(content, out, bold, italic, pictures),
             Inline::Image { src, alt } => pictures.push((src.clone(), alt.clone())),
             Inline::SoftBreak => out.push(Run {

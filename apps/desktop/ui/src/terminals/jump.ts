@@ -14,7 +14,7 @@ export function addJumpButton(doc: Document, host: HTMLElement, term: Terminal):
   button.type = 'button'
   button.className = 'jump'
   button.hidden = true
-  button.textContent = '↓ Newest'
+  button.textContent = say('term_jump')
   button.title = say('term_jump_newest')
   // Clicking it must not take the keyboard from the terminal.
   button.addEventListener('mousedown', (e) => {

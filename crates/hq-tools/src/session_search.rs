@@ -29,6 +29,9 @@ pub struct SearchFilters {
     pub topic: Option<String>,
     /// The topic's id once resolved (set by the provider, not by a caller).
     pub topic_id: Option<String>,
+    /// The native session that is searching. The message its turn answers is left out: it holds
+    /// the very words searched for, and the model already has it.
+    pub session_id: Option<String>,
     pub limit: i64,
 }
 
@@ -82,7 +85,8 @@ impl SessionSearchProvider for SqliteSessionSearchProvider {
             // A Private chat brings up nothing in any other chat, so the model never searches one.
             include_private: false,
             topic_id: filters.topic_id.clone(),
-            limit: filters.limit,
+            // One more than asked for, in case one of them is the question itself.
+            limit: filters.limit + 1,
             ..Default::default()
         };
         let query_vector = match &self.embedder {
@@ -96,10 +100,18 @@ impl SessionSearchProvider for SqliteSessionSearchProvider {
             None => None,
         };
         self.db.with_conn(|conn| {
+            let asked = match &filters.session_id {
+                Some(id) => hq_db::turn_sessions::message_for_session(conn, id)?,
+                None => None,
+            };
+            let not_the_question = |m: &MessageHit| Some(&m.message.message_id) != asked.as_ref();
             let mut messages = chat_search::search_messages(conn, &filters.query, &f)?;
+            messages.retain(not_the_question);
             if messages.is_empty() {
                 messages = substring_scan(conn, &filters)?;
+                messages.retain(not_the_question);
             }
+            messages.truncate(usize::try_from(filters.limit).unwrap_or_default());
             // No topic named: the topic the owner is in is a tiebreaker. Its hits come first in the
             // order the search gave them, and every other hit is still there after them.
             if filters.topic_id.is_none() && crate::topic_read::topics_on(&self.db) {
@@ -181,7 +193,7 @@ fn substring_scan(conn: &rusqlite::Connection, f: &SearchFilters) -> Result<Vec<
             f.role,
             f.after,
             f.before,
-            f.limit,
+            f.limit + 1,
             f.topic_id
         ],
         |row| {
@@ -350,6 +362,7 @@ impl HqTool for SessionSearchTool {
                 before: text("before"),
                 topic: text("topic"),
                 topic_id: None,
+                session_id: text(crate::provenance::NATIVE_SESSION_ARG),
                 limit,
             })
             .await?;
@@ -833,6 +846,36 @@ mod tests {
         assert!(none["note"].as_str().unwrap().contains("topic"));
     }
 
+    /// Mutation: the question is not left out. HQ's own search for a word in the question then
+    /// finds the question first.
+    #[tokio::test]
+    async fn the_message_being_answered_is_not_a_result() {
+        let db = Arc::new(Database::open_memory().unwrap());
+        db.with_conn(|c| {
+            let t = hq_db::chat::main_thread(c)?.thread_id;
+            hq_db::chat::add_message(c, &t, "user", "the generator service is due in March")?;
+            let asked = hq_db::chat::add_message(c, &t, "user", "when is the generator service?")?;
+            hq_db::turn_sessions::record(c, "s-1", &asked.message_id)
+        })
+        .unwrap();
+        let tool = SessionSearchTool::new(db);
+        let found = tool
+            .execute(json!({"query": "generator service", "limit": 1, "_hq_native_session": "s-1"}))
+            .await
+            .unwrap();
+        assert_eq!(found["count"], 1);
+        assert_eq!(
+            found["results"][0]["content"],
+            "the generator service is due in March"
+        );
+        // A search from outside that turn still finds both.
+        let all = tool
+            .execute(json!({"query": "generator service"}))
+            .await
+            .unwrap();
+        assert_eq!(all["count"], 2);
+    }
+
     #[tokio::test]
     async fn the_topic_in_front_is_a_tiebreaker_and_hides_nothing() {
         let db = Arc::new(Database::open_memory().unwrap());
@@ -858,6 +901,7 @@ mod tests {
                     before: None,
                     topic: None,
                     topic_id: None,
+                    session_id: None,
                     limit: 20,
                 })
                 .await

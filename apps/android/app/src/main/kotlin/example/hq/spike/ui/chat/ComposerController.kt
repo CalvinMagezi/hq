@@ -2,9 +2,9 @@ package example.hq.spike.ui.chat
 
 import android.app.Application
 import android.net.Uri
-import android.provider.OpenableColumns
 import example.hq.spike.data.HqClient
 import example.hq.spike.data.HqUnavailable
+import example.hq.spike.data.describeFile
 import example.hq.spike.ui.chat.blocks.NoteRefs
 import java.util.UUID
 import kotlinx.coroutines.CoroutineScope
@@ -77,19 +77,21 @@ class ComposerController(
 
     /** Takes the files the system picker returned: too big or empty ones become error chips, the rest start uploading. */
     fun addFiles(uris: List<Uri>) {
-        for (uri in uris) {
-            if (state.value.files.size >= MAX_FILES) {
-                state.update { it.copy(notice = Notice("You can attach up to $MAX_FILES files to a message.")) }
-                return
+        scope.launch {
+            for (uri in uris) {
+                val about = app.contentResolver.describeFile(uri)
+                if (state.value.files.size >= MAX_FILES) {
+                    state.update { it.copy(notice = Notice("You can attach up to $MAX_FILES files to a message.")) }
+                    return@launch
+                }
+                val reject = when { about.size == 0L -> FileError.Empty; about.size > MAX_BYTES -> FileError.TooBig; else -> null }
+                val file = PendingFile(
+                    UUID.randomUUID().toString(), uri.toString(), about.name, about.size, about.mime,
+                    if (reject == null) FileStatus.Uploading else FileStatus.Failed, reject,
+                )
+                state.update { it.copy(files = it.files + file) }
+                if (reject == null) upload(file.id)
             }
-            val (name, size) = describe(uri)
-            val reject = when { size == 0L -> FileError.Empty; size > MAX_BYTES -> FileError.TooBig; else -> null }
-            val file = PendingFile(
-                UUID.randomUUID().toString(), uri.toString(), name, size, app.contentResolver.getType(uri).orEmpty(),
-                if (reject == null) FileStatus.Uploading else FileStatus.Failed, reject,
-            )
-            state.update { it.copy(files = it.files + file) }
-            if (reject == null) upload(file.id)
         }
     }
 
@@ -120,13 +122,6 @@ class ComposerController(
 
     private fun update(id: String, change: (PendingFile) -> PendingFile) =
         state.update { s -> s.copy(files = s.files.map { if (it.id == id) change(it) else it }) }
-
-    private fun describe(uri: Uri): Pair<String, Long> {
-        app.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE), null, null, null)?.use { c ->
-            if (c.moveToFirst()) return (c.getString(0) ?: "file") to (if (c.isNull(1)) -1L else c.getLong(1))
-        }
-        return (uri.lastPathSegment ?: "file") to -1L
-    }
 
     companion object {
         const val MAX_FILES = 10

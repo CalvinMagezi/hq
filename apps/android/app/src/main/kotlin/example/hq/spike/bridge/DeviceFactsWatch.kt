@@ -11,6 +11,7 @@ import android.os.BatteryManager
 import android.os.Build
 import android.os.PowerManager
 import android.util.Log
+import example.hq.spike.Bell
 import java.io.File
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.function.BooleanSupplier
@@ -26,7 +27,10 @@ import java.util.function.BooleanSupplier
  */
 object DeviceFactsWatch {
     private const val TAG = "DeviceFactsWatch"
-    private const val TICK_MS = 1_000L
+    private val bell = Bell()
+
+    /** The service is ending: the loop looks at once and ends. */
+    @JvmStatic fun wake() = bell.ring()
 
     @JvmStatic
     fun watch(context: Context, alive: BooleanSupplier) {
@@ -35,31 +39,36 @@ object DeviceFactsWatch {
         val want = File(dir, DeviceFactsRules.WANT)
         val dirty = AtomicBoolean(true)
         val receiver = object : BroadcastReceiver() {
-            override fun onReceive(c: Context, intent: Intent) { dirty.set(true) }
+            override fun onReceive(c: Context, intent: Intent) { if (!dirty.getAndSet(true)) bell.ring() }
         }
         val filter = IntentFilter().apply {
             addAction(Intent.ACTION_BATTERY_CHANGED)
             addAction(PowerManager.ACTION_POWER_SAVE_MODE_CHANGED)
         }
         val registered = runCatching { context.registerReceiver(receiver, filter) }.isSuccess
+        val asks = HubAsk(dir, DeviceFactsRules.WANT, bell).apply { startWatching() }
         var lastWrite = 0L
         var data: DeviceFactsRules.DataUse? = null
         var seenWant = want.lastModified()
         try {
             while (alive.getAsBoolean()) {
                 val now = System.currentTimeMillis()
-                val asked = want.lastModified().let { it != seenWant }.also { seenWant = want.lastModified() }
-                val due = lastWrite <= 0 || now - lastWrite >= DeviceFactsRules.EVERY_MS
-                if ((asked || dirty.get() || due) && DeviceFactsRules.mayWrite(lastWrite, now, asked)) {
+                val stamp = want.lastModified()
+                val asked = stamp != seenWant
+                var wait = DeviceFactsRules.waitMs(lastWrite, now, asked, dirty.get())
+                if (wait == 0L) {
+                    seenWant = stamp
                     dirty.set(false)
                     if (data == null || asked || now - data.atSecs * 1000 >= DeviceFactsRules.DATA_EVERY_MS) {
                         data = DeviceDataUse.read(context, now)
                     }
                     if (write(context, file, data)) lastWrite = now
+                    wait = DeviceFactsRules.MIN_GAP_MS
                 }
-                try { Thread.sleep(TICK_MS) } catch (_: InterruptedException) { return }
+                try { bell.await(minOf(wait, HubAsk.LOOK_MS)) } catch (_: InterruptedException) { return }
             }
         } finally {
+            asks.stopWatching()
             if (registered) runCatching { context.unregisterReceiver(receiver) }
         }
     }

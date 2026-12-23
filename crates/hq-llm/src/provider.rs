@@ -27,7 +27,12 @@ pub enum LlmError {
     #[error("server error ({status}): {message}")]
     ServerError { status: u16, message: String },
 
-    /// 400 with context overflow indication.
+    /// A 4xx that is none of the above: the provider turned this request down. Sending the same
+    /// request there again gives the same answer, but another backend may take it.
+    #[error("request refused ({status}): {message}")]
+    Refused { status: u16, message: String },
+
+    /// The prompt is longer than the model can read.
     #[error("context overflow: {message}")]
     ContextOverflow { message: String },
 
@@ -52,7 +57,7 @@ impl LlmError {
             | LlmError::Network(_) => Transient,
             LlmError::Auth { .. } => AuthN,
             LlmError::ContextOverflow { .. } => Capacity,
-            LlmError::Other(_) => Permanent,
+            LlmError::Refused { .. } | LlmError::Other(_) => Permanent,
         }
     }
 
@@ -63,39 +68,17 @@ impl LlmError {
 
     /// Whether a backend chain should try its next backend after this error,
     /// before any output. The one failover policy both chains share: outages,
-    /// rate limits and auth move on; an overflow would overflow the next
-    /// backend too; an unclassified error is each chain's own call.
+    /// rate limits, auth and refusals move on; an overflow would overflow the
+    /// next backend too; an unclassified error is each chain's own call.
     pub fn fails_over(&self) -> bool {
         use hq_core::middleware::RuntimeErrorKind::{AuthN, Transient};
-        matches!(self.runtime_error_kind(), Transient | AuthN)
+        matches!(self, LlmError::Refused { .. })
+            || matches!(self.runtime_error_kind(), Transient | AuthN)
     }
 
-    /// Construct from an HTTP status code and response body. The shared
-    /// classifier; each wire's own classifier handles only its extra cases
-    /// and defers here for the rest.
+    /// Construct from an HTTP status code and response body, whichever wire it came over.
     pub fn from_http(status: u16, body: &str) -> Self {
-        match status {
-            429 => LlmError::RateLimit { retry_after: None },
-            529 => LlmError::Overloaded,
-            401 | 403 => LlmError::Auth {
-                status,
-                message: truncate_message(body).to_string(),
-            },
-            400 if body.contains("context") || mentions_context_overflow(body) => {
-                LlmError::ContextOverflow {
-                    message: truncate_message(body).to_string(),
-                }
-            }
-            500..=599 => LlmError::ServerError {
-                status,
-                message: truncate_message(body).to_string(),
-            },
-            _ => LlmError::Other(anyhow::anyhow!(
-                "HTTP {}: {}",
-                status,
-                truncate_message(body)
-            )),
-        }
+        crate::provider_error::classify(Some(status), None, body)
     }
 
     /// Construct from a reqwest or network-level error.
@@ -110,19 +93,8 @@ impl LlmError {
     }
 }
 
-/// Case-sensitive phrases every wire treats as a context overflow.
-const CONTEXT_OVERFLOW_PATTERNS: &[&str] = &["too many tokens", "maximum context", "token limit"];
-
-pub(crate) fn mentions_context_overflow(message: &str) -> bool {
-    CONTEXT_OVERFLOW_PATTERNS
-        .iter()
-        .any(|p| message.contains(p))
-}
-
-/// The first 200 bytes of an error message, cut on a char boundary.
-pub(crate) fn truncate_message(message: &str) -> &str {
-    &message[..message.floor_char_boundary(200)]
-}
+/// A streamed reply, whichever provider it comes from.
+pub type ChunkStream = Pin<Box<dyn Stream<Item = Result<StreamChunk>> + Send>>;
 
 /// A chunk from a streaming LLM response.
 #[derive(Debug, Clone)]
@@ -139,6 +111,9 @@ pub enum StreamChunk {
         name: Option<String>,
         arguments_delta: String,
     },
+    /// The model reached its output limit, so what came is not the whole answer. Sent before
+    /// `Done`; a reply that ended by itself has none.
+    CutShort,
     /// Stream finished
     Done,
     /// Usage information
@@ -190,6 +165,22 @@ pub struct ChatResponse {
     /// The provider's own billed figure for this call, when it reports one.
     pub provider_cost_usd: Option<f64>,
     pub model: String,
+    /// The model reached its output limit, so this is not the whole answer.
+    pub cut_short: bool,
+}
+
+/// A tool call's arguments as the model wrote them. No text is a call without arguments. Text that
+/// is not a JSON object (cut in the middle, or badly written) stays a string, so nothing takes it
+/// for a call without arguments and runs it.
+pub fn tool_arguments(text: &str) -> serde_json::Value {
+    if text.trim().is_empty() {
+        return serde_json::json!({});
+    }
+    match serde_json::from_str(text) {
+        Ok(serde_json::Value::Null) => serde_json::json!({}),
+        Ok(value) => value,
+        Err(_) => serde_json::Value::String(text.to_string()),
+    }
 }
 
 /// Trait for LLM providers (OpenRouter, Anthropic, Google, Ollama).
@@ -198,14 +189,17 @@ pub trait LlmProvider: Send + Sync {
     /// Provider name (e.g., "openrouter", "anthropic")
     fn name(&self) -> &str;
 
+    /// Get ready for a request that is about to come: renew the sign-in and open the connection, so
+    /// the work done to build the request and the handshakes happen side by side. Sends nothing of
+    /// the chat, and a failure is for the request itself to meet. Does nothing unless a provider
+    /// has something to prepare.
+    async fn warm(&self) {}
+
     /// Non-streaming chat completion.
     async fn chat(&self, request: &ChatRequest) -> Result<ChatResponse>;
 
     /// Streaming chat completion.
-    async fn chat_stream(
-        &self,
-        request: &ChatRequest,
-    ) -> Result<Pin<Box<dyn Stream<Item = Result<StreamChunk>> + Send>>>;
+    async fn chat_stream(&self, request: &ChatRequest) -> Result<ChunkStream>;
 
     /// Whether this provider already records its calls and asks the budget gate, so it must not be
     /// wrapped a second time.
@@ -215,9 +209,7 @@ pub trait LlmProvider: Send + Sync {
 }
 
 /// Convert a non-streaming `ChatResponse` into a synthetic stream.
-pub(crate) fn response_to_stream(
-    resp: ChatResponse,
-) -> Pin<Box<dyn Stream<Item = Result<StreamChunk>> + Send>> {
+pub(crate) fn response_to_stream(resp: ChatResponse) -> ChunkStream {
     let mut chunks: Vec<Result<StreamChunk>> = Vec::new();
 
     if let Some(reasoning) = resp.message.reasoning_content.filter(|r| !r.is_empty()) {
@@ -271,51 +263,13 @@ pub(crate) fn response_to_stream(
 
 #[cfg(test)]
 mod tests {
-    use super::{ChatMessage, ChatResponse, LlmError, StreamChunk, response_to_stream};
-
-    #[test]
-    fn from_http_classifies_by_status_and_overflow_phrases() {
-        let cases: &[(u16, &str, &str)] = &[
-            (429, "slow down", "RateLimit"),
-            (529, "busy", "Overloaded"),
-            (401, "bad key", "Auth"),
-            (403, "forbidden", "Auth"),
-            (400, "context too big", "ContextOverflow"),
-            (400, "too many tokens", "ContextOverflow"),
-            (400, "maximum context length is 8192", "ContextOverflow"),
-            (400, "token limit reached", "ContextOverflow"),
-            (400, "bad request", "Other"),
-            (500, "boom", "ServerError"),
-            (503, "unavailable", "ServerError"),
-            (418, "teapot", "Other"),
-        ];
-        for &(status, body, want) in cases {
-            let got = match LlmError::from_http(status, body) {
-                LlmError::RateLimit { .. } => "RateLimit",
-                LlmError::Overloaded => "Overloaded",
-                LlmError::Auth { .. } => "Auth",
-                LlmError::ContextOverflow { .. } => "ContextOverflow",
-                LlmError::ServerError { .. } => "ServerError",
-                LlmError::Network(_) => "Network",
-                LlmError::Other(_) => "Other",
-            };
-            assert_eq!(got, want, "{status} {body:?}");
-        }
-    }
-
-    #[test]
-    fn from_http_truncates_on_a_char_boundary() {
-        let body = "é".repeat(150);
-        let LlmError::Auth { message, .. } = LlmError::from_http(401, &body) else {
-            panic!("expected Auth");
-        };
-        assert_eq!(message.len(), 200);
-    }
+    use super::{ChatMessage, ChatResponse, StreamChunk, response_to_stream};
 
     #[tokio::test]
     async fn a_buffered_reply_keeps_its_reasoning_and_billing() {
         use tokio_stream::StreamExt;
         let resp = ChatResponse {
+            cut_short: false,
             message: ChatMessage {
                 image_parts: Vec::new(),
                 role: hq_core::types::MessageRole::Assistant,

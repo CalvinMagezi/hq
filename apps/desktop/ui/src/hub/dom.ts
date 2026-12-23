@@ -64,6 +64,17 @@ export function groupHead(title: string, note = ''): HTMLElement {
   return box
 }
 
+// The amber count on the Coding programs tab: terminals that wait for an answer, and programs that need
+// something. Each part is read by a different tab, so neither may draw the badge alone.
+const needs = { terminals: 0, programs: 0 }
+
+export function setNeeds(part: keyof typeof needs, n: number) {
+  needs[part] = n
+  const total = needs.terminals + needs.programs
+  $('tab-need').textContent = String(total)
+  show('tab-need', total > 0)
+}
+
 // A notice stays until the person closes it: it never times out.
 export function toast(text: string, label?: string, onAct?: () => void) {
   $('toast-text').textContent = text
@@ -75,6 +86,11 @@ export function toast(text: string, label?: string, onAct?: () => void) {
     onAct?.()
   }
   $('toast').hidden = false
+}
+
+/** Takes the notice away if it is still this one. */
+export function clearToast(text: string) {
+  if ($('toast-text').textContent === text) show('toast', false)
 }
 
 export function initToast() {
@@ -91,6 +107,21 @@ export async function guarded(errorId: string, work: () => Promise<void>) {
   }
 }
 
+const working = new Set<string>()
+
+/** A button that asks the app for something. A second press while it is still at it does nothing. */
+export function onPress(id: string, errorId: string, work: () => Promise<void>) {
+  $(id).addEventListener('click', () => {
+    if (working.has(id)) return
+    working.add(id)
+    $(id).setAttribute('aria-busy', 'true')
+    void guarded(errorId, work).finally(() => {
+      working.delete(id)
+      $(id).removeAttribute('aria-busy')
+    })
+  })
+}
+
 export async function copy(text: string, said: string = t('copy_details_copied')) {
   await navigator.clipboard.writeText(text)
   toast(said)
@@ -104,7 +135,48 @@ export interface ConfirmOptions {
   danger: boolean
 }
 
-// One dialog serves every confirmation. Escape and the quiet button both keep things as they are.
+const FOCUSABLE = 'button, input, select, a[href], summary, [tabindex="0"]'
+
+function focusables(root: HTMLElement): HTMLElement[] {
+  return [...root.querySelectorAll<HTMLElement>(FOCUSABLE)].filter((n) => !n.closest('[hidden]') && !(n as HTMLButtonElement).disabled)
+}
+
+let closeOpenLayer: (() => void) | undefined
+
+/** Shows a dialog or a sheet over the page. Escape and a click beside it close it, Tab stays inside, and the
+ * keyboard goes back to where it was. Returns what closes it. */
+export function openLayer(id: string, first: HTMLElement, onClose: () => void = () => {}): () => void {
+  closeOpenLayer?.()
+  const box = $(id)
+  const before = document.activeElement
+  const onKey = (e: KeyboardEvent) => {
+    if (e.key === 'Escape') return close()
+    if (e.key !== 'Tab') return
+    const inside = focusables(box)
+    const at = inside.indexOf(document.activeElement as HTMLElement)
+    e.preventDefault()
+    inside[(at + (e.shiftKey ? -1 : 1) + inside.length) % inside.length]?.focus()
+  }
+  const close = () => {
+    if (closeOpenLayer !== close) return
+    closeOpenLayer = undefined
+    document.removeEventListener('keydown', onKey)
+    $('scrim').removeEventListener('click', close)
+    show('scrim', false)
+    show(id, false)
+    if (before instanceof HTMLElement) before.focus()
+    onClose()
+  }
+  closeOpenLayer = close
+  document.addEventListener('keydown', onKey)
+  $('scrim').addEventListener('click', close)
+  show('scrim', true)
+  show(id, true)
+  first.focus()
+  return close
+}
+
+// One dialog serves every confirmation. Escape, the quiet button and a click beside it keep things as they are.
 export function confirmDialog(opts: ConfirmOptions): Promise<boolean> {
   return new Promise((resolve) => {
     $('dlg-title').textContent = opts.title
@@ -114,25 +186,13 @@ export function confirmDialog(opts: ConfirmOptions): Promise<boolean> {
     keep.textContent = opts.keep
     act.textContent = opts.act
     act.className = `a-btn${opts.danger ? ' danger' : ''}`
-    show('scrim', true)
-    show('dlg', true)
-    keep.focus()
-    const done = (value: boolean) => {
-      show('scrim', false)
-      show('dlg', false)
-      keep.removeEventListener('click', onKeep)
-      act.removeEventListener('click', onAct)
-      document.removeEventListener('keydown', onKey)
-      resolve(value)
+    let said = false
+    const close = openLayer('dlg', keep, () => resolve(said))
+    keep.onclick = close
+    act.onclick = () => {
+      said = true
+      close()
     }
-    const onKeep = () => done(false)
-    const onAct = () => done(true)
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') done(false)
-    }
-    keep.addEventListener('click', onKeep)
-    act.addEventListener('click', onAct)
-    document.addEventListener('keydown', onKey)
   })
 }
 
@@ -144,4 +204,16 @@ export function unchanged(key: string, signature: unknown): boolean {
   if (rendered.get(key) === next) return true
   rendered.set(key, next)
   return false
+}
+
+/** Rebuilds what is inside `id` when `signature` changed. The keyboard goes back to the control in the same place,
+ * and folded parts the person opened stay open. */
+export function redraw(id: string, signature: unknown, build: () => (Node | string)[]) {
+  if (unchanged(id, signature)) return
+  const box = $(id)
+  const at = box.contains(document.activeElement) ? focusables(box).indexOf(document.activeElement as HTMLElement) : -1
+  const open = [...box.querySelectorAll('details')].map((d) => d.open)
+  box.replaceChildren(...build())
+  box.querySelectorAll('details').forEach((d, i) => (d.open = open[i] ?? false))
+  if (at >= 0) focusables(box)[at]?.focus()
 }

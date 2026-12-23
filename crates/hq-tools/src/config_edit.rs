@@ -27,6 +27,7 @@ use std::path::{Path, PathBuf};
 use anyhow::{Result, bail};
 use async_trait::async_trait;
 use hq_core::config::HqConfig;
+use hq_core::types::ValidationResult;
 use serde_json::{Value, json};
 
 use crate::owner_attestation;
@@ -103,6 +104,11 @@ pub const KEYS: &[Key] = &[
         path: "context_fold.stable_prompt",
         ty: Ty::Bool,
         what: "keep the system prompt the same every turn (memories and the tool list go in a note), so a provider's cache keeps the chat history",
+    },
+    Key {
+        path: "context_fold.stable_tools",
+        ty: Ty::Bool,
+        what: "keep the tool list the same when HQ loads a tool mid-reply, so a provider's cache keeps the chat (the tool is run through call_tool)",
     },
     Key {
         path: "context_fold.topic_aware",
@@ -495,6 +501,13 @@ impl HqTool for ConfigEditTool {
 
     fn category(&self) -> &str {
         "config"
+    }
+
+    async fn validate(&self, args: &Value) -> ValidationResult {
+        if !changes_config(args) {
+            return ValidationResult::ok();
+        }
+        ValidationResult::of(requested(args).and_then(|(key, value)| typed(key, &value)))
     }
 
     async fn execute(&self, args: Value) -> Result<Value> {
@@ -989,15 +1002,25 @@ impl HqTool for RemoteMcpAddTool {
         "config"
     }
 
+    async fn validate(&self, args: &Value) -> ValidationResult {
+        ValidationResult::of(added(&HqConfig::config_file_path(), args))
+    }
+
     async fn execute(&self, args: Value) -> Result<Value> {
         run_add(&HqConfig::config_file_path(), &args)
     }
 }
 
-fn run_add(path: &Path, args: &Value) -> Result<Value> {
-    owner_attestation::require(args)?;
+/// The server to add and the config file's text with it in.
+fn added(path: &Path, args: &Value) -> Result<(String, url::Url, String)> {
     let (name, url) = server_args(args)?;
     let text = add_server_text(&read_text(path)?, &name, url.as_str())?;
+    Ok((name, url, text))
+}
+
+fn run_add(path: &Path, args: &Value) -> Result<Value> {
+    owner_attestation::require(args)?;
+    let (name, url, text) = added(path, args)?;
     let done = commit(path, &text)?;
     Ok(json!({
         "success": true,
@@ -1037,15 +1060,24 @@ impl HqTool for RemoteMcpRemoveTool {
         "config"
     }
 
+    async fn validate(&self, args: &Value) -> ValidationResult {
+        ValidationResult::of(removed(&HqConfig::config_file_path(), args))
+    }
+
     async fn execute(&self, args: Value) -> Result<Value> {
         run_remove(&HqConfig::config_file_path(), &args)
     }
 }
 
+/// The server to remove and the config file's text without it.
+fn removed<'a>(path: &Path, args: &'a Value) -> Result<(&'a str, String)> {
+    let name = args.get("name").and_then(Value::as_str).unwrap_or_default();
+    Ok((name, remove_server_text(&read_text(path)?, name)?))
+}
+
 fn run_remove(path: &Path, args: &Value) -> Result<Value> {
     owner_attestation::require(args)?;
-    let name = args.get("name").and_then(Value::as_str).unwrap_or_default();
-    let text = remove_server_text(&read_text(path)?, name)?;
+    let (name, text) = removed(path, args)?;
     let done = commit(path, &text)?;
     Ok(json!({
         "success": true,

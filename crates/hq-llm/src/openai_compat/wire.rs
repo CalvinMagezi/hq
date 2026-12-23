@@ -1,4 +1,4 @@
-//! Request building, error classification, and response parsing.
+//! Request building and response parsing.
 
 use anyhow::{Context, Result};
 use async_openai::types::{
@@ -11,7 +11,7 @@ use async_openai::types::{
 };
 use hq_core::types::{ChatMessage, MessageRole, ToolCall};
 
-use crate::provider::{ChatRequest, LlmError, mentions_context_overflow, truncate_message};
+use crate::provider::{ChatRequest, tool_arguments};
 
 pub fn build_request(req: &ChatRequest) -> Result<CreateChatCompletionRequest> {
     // Pictures a tool returned ride in a user turn after the tool results, or become a line of
@@ -138,128 +138,10 @@ pub fn build_request(req: &ChatRequest) -> Result<CreateChatCompletionRequest> {
         messages,
         tools,
         temperature: req.temperature,
-        max_completion_tokens: req.max_tokens,
+        max_completion_tokens: crate::output_cap::on_wire(&req.model, req.max_tokens),
         stream: Some(false),
         ..Default::default()
     })
-}
-
-/// Classify an async-openai error into a structured LlmError.
-///
-/// Uses pattern matching on the error enum where possible, falling back to
-/// message content matching only for the API error code field and reqwest errors.
-pub fn classify_openai_error(e: &async_openai::error::OpenAIError) -> LlmError {
-    use async_openai::error::OpenAIError;
-
-    match e {
-        // Structured API errors: use the code field for classification
-        OpenAIError::ApiError(api_err) => {
-            let code = api_err.code.as_deref().unwrap_or("");
-            let msg = &api_err.message;
-
-            // Rate limit / overloaded
-            if code == "429"
-                || code == "rate_limit_exceeded"
-                || msg.contains("rate limit")
-                || msg.contains("Rate limit")
-            {
-                return LlmError::RateLimit { retry_after: None };
-            }
-            if code == "529" || msg.contains("overloaded") {
-                return LlmError::Overloaded;
-            }
-
-            // Auth / payment
-            if code == "401"
-                || code == "402"
-                || code == "403"
-                || code == "invalid_api_key"
-                || msg.contains("Unauthorized")
-                || msg.contains("Payment Required")
-                || msg.contains("insufficient credits")
-            {
-                return LlmError::Auth {
-                    status: code.parse().unwrap_or(401),
-                    message: truncate_message(msg).to_string(),
-                };
-            }
-
-            // Context overflow, checked after rate limit so a rate-limit
-            // message that mentions tokens still fails over.
-            if code == "context_length_exceeded" || mentions_context_overflow(msg) {
-                return LlmError::ContextOverflow {
-                    message: truncate_message(msg).to_string(),
-                };
-            }
-
-            // Server errors (5xx codes)
-            if let Ok(status) = code.parse::<u16>()
-                && (500..600).contains(&status)
-            {
-                return LlmError::from_http(status, msg);
-            }
-
-            LlmError::Other(anyhow::anyhow!("{}", api_err))
-        }
-
-        // Network / HTTP transport errors
-        OpenAIError::Reqwest(req_err) => {
-            if req_err.is_timeout() {
-                return LlmError::Network(format!("request timeout: {req_err}"));
-            }
-            if req_err.is_connect() {
-                return LlmError::Network(format!("connection error: {req_err}"));
-            }
-            if let Some(status) = req_err.status() {
-                let code = status.as_u16();
-                if code == 429 {
-                    return LlmError::RateLimit { retry_after: None };
-                }
-                if code == 402 {
-                    return LlmError::Auth {
-                        status: 402,
-                        message: "Payment required: insufficient OpenRouter credits or model requires payment".to_string(),
-                    };
-                }
-                if (500..600).contains(&code) {
-                    return LlmError::ServerError {
-                        status: code,
-                        message: format!("{req_err}"),
-                    };
-                }
-            }
-            LlmError::Network(format!("{req_err}"))
-        }
-
-        // JSON deserialization errors — often caused by non-200 responses from
-        // OpenRouter that async-openai tries to parse as a normal response.
-        // Check the error message for status code hints.
-        OpenAIError::JSONDeserialize(serde_err) => {
-            let msg = format!("{serde_err}");
-            if msg.contains("402") {
-                return LlmError::Auth {
-                    status: 402,
-                    message: "Model requires payment or insufficient credits. Try a free model."
-                        .to_string(),
-                };
-            }
-            if msg.contains("missing field") {
-                return LlmError::Other(anyhow::anyhow!(
-                    "API returned an unexpected response body ({}). \
-                     The provider likely returned an error body instead of a chat completion — \
-                     check the provider's status page or try again.",
-                    serde_err
-                ));
-            }
-            LlmError::Other(anyhow::anyhow!("failed to parse API response: {serde_err}"))
-        }
-
-        // Stream errors
-        OpenAIError::StreamError(msg) => LlmError::Network(msg.clone()),
-
-        // Everything else
-        _ => LlmError::Other(anyhow::anyhow!("{}", e)),
-    }
 }
 
 /// Parse a response from any OpenRouter model, handling non-standard fields
@@ -310,9 +192,8 @@ pub(crate) fn parse_flexible_response(json: &serde_json::Value) -> Result<ChatMe
                     let id = tc.get("id")?.as_str()?.to_string();
                     let func = tc.get("function")?;
                     let name = func.get("name")?.as_str()?.to_string();
-                    let args_str = func.get("arguments")?.as_str().unwrap_or("{}");
-                    let arguments = serde_json::from_str(args_str)
-                        .unwrap_or(serde_json::Value::String(args_str.to_string()));
+                    let arguments =
+                        tool_arguments(func.get("arguments")?.as_str().unwrap_or_default());
                     Some(ToolCall {
                         id,
                         name,
@@ -344,8 +225,7 @@ pub fn parse_assistant_message(choice: &async_openai::types::ChatChoice) -> Resu
                 .map(|tc| ToolCall {
                     id: tc.id.clone(),
                     name: tc.function.name.clone(),
-                    arguments: serde_json::from_str(&tc.function.arguments)
-                        .unwrap_or(serde_json::Value::String(tc.function.arguments.clone())),
+                    arguments: tool_arguments(&tc.function.arguments),
                 })
                 .collect()
         })

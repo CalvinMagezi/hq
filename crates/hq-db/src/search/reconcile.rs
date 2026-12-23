@@ -12,6 +12,8 @@ use std::path::{Component, Path, PathBuf};
 use anyhow::Result;
 use rusqlite::Connection;
 
+use crate::write_tx::atomically;
+
 use super::fts::{extract_tags_from_frontmatter, index_note, strip_frontmatter};
 
 /// The vault folder the index covers.
@@ -238,23 +240,9 @@ fn under_unlisted_dir(path: &str, unlisted: &[String]) -> bool {
 
 // ─── Removing a path ─────────────────────────────────────────────────────────
 
-fn in_savepoint<T>(conn: &Connection, work: impl FnOnce(&Connection) -> Result<T>) -> Result<T> {
-    conn.execute_batch("SAVEPOINT vault_reconcile")?;
-    match work(conn) {
-        Ok(value) => {
-            conn.execute_batch("RELEASE vault_reconcile")?;
-            Ok(value)
-        }
-        Err(e) => {
-            let _ = conn.execute_batch("ROLLBACK TO vault_reconcile; RELEASE vault_reconcile");
-            Err(e)
-        }
-    }
-}
-
 /// Delete everything derived from a note's text. Returns how many rows went.
 pub(super) fn delete_content_rows(conn: &Connection, path: &str) -> Result<usize> {
-    in_savepoint(conn, |conn| {
+    atomically(conn, "vault_reconcile", || {
         let mut removed = 0;
         removed += super::fts::delete_fts_row(conn, path)?;
         removed += conn.execute("DELETE FROM embeddings WHERE note_path = ?1", [path])?;
@@ -269,16 +257,20 @@ pub(super) fn delete_content_rows(conn: &Connection, path: &str) -> Result<usize
 ///
 /// For a note that is gone. A move uses `remove_note` instead.
 pub fn remove_path_everywhere(conn: &Connection, path: &str) -> Result<()> {
-    in_savepoint(conn, |conn| delete_content_rows(conn, path).map(|_| ()))
+    delete_content_rows(conn, path)?;
+    Ok(())
 }
 
 // ─── Reconciling one file ────────────────────────────────────────────────────
 
+/// The hash the index was built from, or `None` when the note has no search row, whatever
+/// `sync_state` says: it then counts as new and is indexed again.
 fn known_hash(conn: &Connection, rel: &str) -> Result<Option<String>> {
     use rusqlite::OptionalExtension;
     Ok(conn
         .query_row(
-            "SELECT content_hash FROM sync_state WHERE path = ?1",
+            "SELECT content_hash FROM sync_state
+              WHERE path = ?1 AND path IN (SELECT path FROM notes_fts_rows)",
             [rel],
             |row| row.get(0),
         )
@@ -331,7 +323,8 @@ fn reconcile_file(
         .to_string();
     let content = strip_frontmatter(&raw);
     let tags = extract_tags_from_frontmatter(&raw);
-    in_savepoint(conn, |conn| {
+    let token_count = ((raw.len() * 2).div_ceil(7)) as i64;
+    atomically(conn, "vault_reconcile", || -> Result<()> {
         index_note(conn, rel, &title, &content, &tags)?;
         conn.execute(
             "INSERT INTO sync_state (path, content_hash, modified_at, synced_at)
@@ -342,24 +335,23 @@ fn reconcile_file(
                synced_at = excluded.synced_at",
             rusqlite::params![rel, hash, mtime.unwrap_or(now), now],
         )?;
+        // The cache only saves re-reading the file later, and carries the file's own mtime so
+        // "recent notes" orders by when the note changed, not by when it was indexed.
+        if let Err(e) = crate::vault_cache::write_note_cached_at(
+            conn,
+            rel,
+            &raw,
+            &title,
+            None,
+            Some(token_count),
+            mtime,
+        ) {
+            tracing::debug!(path = %rel, error = %e, "vault_cache write failed during sync");
+        }
+        index_listing(conn, rel, &raw, mtime.unwrap_or(now), &hash);
         Ok(())
     })?;
 
-    // The cache only saves re-reading the file later, and carries the file's own mtime so
-    // "recent notes" orders by when the note changed, not by when it was indexed.
-    let token_count = ((raw.len() * 2).div_ceil(7)) as i64;
-    if let Err(e) = crate::vault_cache::write_note_cached_at(
-        conn,
-        rel,
-        &raw,
-        &title,
-        None,
-        Some(token_count),
-        mtime,
-    ) {
-        tracing::debug!(path = %rel, error = %e, "vault_cache write failed during sync");
-    }
-    index_listing(conn, rel, &raw, mtime.unwrap_or(now), &hash);
     // A path never seen before may be a note that moved outside HQ.
     if known.is_none()
         && let Some(vault) = abs.ancestors().nth(rel.split('/').count())
@@ -378,6 +370,13 @@ fn index_listing(conn: &Connection, rel: &str, raw: &str, mtime: i64, hash: &str
     }
 }
 
+/// Whether `rel` is a file of its own now, not reached through a link.
+fn is_plain_note(vault_path: &Path, rel: &str) -> bool {
+    !crosses_symlink(vault_path, rel)
+        && std::fs::symlink_metadata(vault_path.join(rel))
+            .is_ok_and(|meta| meta.file_type().is_file())
+}
+
 /// Bring the index in step with one path under `vault_path`.
 ///
 /// This is what a filesystem event should call: it ignores any state the event carried and
@@ -388,9 +387,7 @@ pub fn reconcile_path(conn: &Connection, vault_path: &Path, rel: &str) -> Result
         return Ok(PathOutcome::Ignored);
     };
     let abs = vault_path.join(&rel);
-    let is_plain_file = !crosses_symlink(vault_path, &rel)
-        && std::fs::symlink_metadata(&abs).is_ok_and(|meta| meta.file_type().is_file());
-    if !is_plain_file {
+    if !is_plain_note(vault_path, &rel) {
         let removed = delete_content_rows(conn, &rel)?;
         return Ok(if removed > 0 {
             PathOutcome::Removed
@@ -421,11 +418,15 @@ struct Known {
     stat: Option<(i64, i64)>,
 }
 
+/// What the index holds under `prefix`. A note with no search row is left out, whatever
+/// `sync_state` says, so a scan indexes it again instead of passing it over for good.
 fn load_known(conn: &Connection, prefix: &str) -> Result<HashMap<String, Known>> {
     let (lower, upper) = prefix_range(prefix);
     let mut stmt = conn.prepare(
         "SELECT s.path, s.content_hash, s.synced_at, n.mtime, n.size, n.hash
-           FROM sync_state s LEFT JOIN note_index n ON n.path = s.path
+           FROM sync_state s
+           JOIN notes_fts_rows f ON f.path = s.path
+           LEFT JOIN note_index n ON n.path = s.path
           WHERE s.path >= ?1 AND s.path < ?2",
     )?;
     let rows = stmt.query_map([&lower, &upper], |r| {
@@ -560,6 +561,10 @@ fn sync_tree(conn: &Connection, notebooks_dir: &Path, subtree: Option<&str>) -> 
 
     for path in load_indexed_paths(conn, &prefix)? {
         if seen.contains(path.as_str()) || under_unlisted_dir(&path, &walk.unlisted) {
+            continue;
+        }
+        // Written and indexed by HQ after the walk went past its folder: it is there, not gone.
+        if indexable_rel_path(&path).is_some() && is_plain_note(vault_path, &path) {
             continue;
         }
         match remove_path_everywhere(conn, &path) {

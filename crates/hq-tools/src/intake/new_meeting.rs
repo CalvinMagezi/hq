@@ -10,12 +10,12 @@ use anyhow::{Context, Result};
 use chrono::{DateTime, Duration, NaiveDate, Utc};
 use hq_core::intake::{MEETINGS_FOLDER, finance, normalise_title};
 use hq_core::types::Note;
+use hq_db::Database;
 use hq_db::calendar::{self, Event};
-use hq_db::{Database, owner_prefs};
+use hq_db::owner_clock::{self, day_start};
 use hq_vault::VaultClient;
 use serde_json::{Value, json};
 
-use super::calendar::day_start;
 use super::router::file_name;
 use crate::provenance::{Recorder, Writer};
 
@@ -38,16 +38,8 @@ pub struct NewMeeting {
 }
 
 fn local(db: &Database, at: DateTime<Utc>) -> (NaiveDate, String) {
-    match owner_prefs::timezone(db) {
-        Some(tz) => {
-            let at = at.with_timezone(&tz);
-            (at.date_naive(), at.format("%H.%M").to_string())
-        }
-        None => {
-            let at = at.with_timezone(&chrono::Local);
-            (at.date_naive(), at.format("%H.%M").to_string())
-        }
-    }
+    let at = owner_clock::local(db, at);
+    (at.date_naive(), at.format("%H.%M").to_string())
 }
 
 /// The timed event the owner is in, or about to be in. Of several, the one that started last.

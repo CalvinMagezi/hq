@@ -58,7 +58,13 @@ class PersonalWords internal constructor(
     }
 
     private fun keep() {
-        runCatching { file.parentFile?.mkdirs(); file.writeText(memory.save()) }
+        // Written beside and moved over, so a phone that dies half way keeps the words it had.
+        runCatching {
+            file.parentFile?.mkdirs()
+            val part = File(file.path + ".part")
+            part.writeText(memory.save())
+            if (!part.renameTo(file)) part.delete()
+        }
     }
 
     companion object {

@@ -6,46 +6,21 @@
 //! writing at the same time this is ordinary, and it already broke the related-tasks index and
 //! helper starts under a job card. Use `write_tx::immediate` or `write_tx::atomically`.
 //!
-//! A deferred transaction is fine when its first statement is a write, or when it only reads and is
-//! never committed. Each use below was read and is one of those. A new use fails this test: switch
-//! it to `write_tx`, or add it here with the reason it cannot hit the problem. A use that goes away
-//! must come off the list too, so the list only shrinks.
+//! A savepoint opened outside a transaction is deferred in the same way, so `SAVEPOINT` written by
+//! hand counts too. Each use below was read and cannot hit the problem. A new use fails this test:
+//! switch it to `write_tx`, or add it here with the reason. A use that goes away must come off the
+//! list too, so the list only shrinks.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
-/// File (relative to the workspace root) to the number of deferred transactions in its non-test
+/// File (relative to the workspace root) to the number of transactions opened by hand in its non-test
 /// code, and why each is safe.
 const REVIEWED: &[(&str, usize, &str)] = &[
     (
-        "crates/hq-db/src/bridge.rs",
-        2,
-        "both start with an INSERT or UPDATE",
-    ),
-    (
-        "crates/hq-db/src/mcp_connector.rs",
+        "crates/hq-cli/src/commands/skills_evidence.rs",
         1,
-        "starts with the UPDATE that claims the token",
-    ),
-    (
-        "crates/hq-db/src/mcp_connector/signed.rs",
-        1,
-        "starts with the UPDATE that advances the grant's counter",
-    ),
-    (
-        "crates/hq-db/src/offers.rs",
-        4,
-        "each starts with an UPDATE ... RETURNING or a DELETE",
-    ),
-    (
-        "crates/hq-db/src/secret_scrub.rs",
-        1,
-        "starts with an UPDATE",
-    ),
-    (
-        "crates/hq-db/src/subagent_runs.rs",
-        3,
-        "each starts with an UPDATE",
+        "a savepoint whose first statement is a write, undone on purpose for a preview",
     ),
     (
         "crates/hq-db/src/task_graph.rs",
@@ -53,26 +28,18 @@ const REVIEWED: &[(&str, usize, &str)] = &[
         "read-only snapshot, never committed",
     ),
     (
-        "crates/hq-db/src/usage_ledger.rs",
-        1,
-        "starts with INSERT ... SELECT",
-    ),
-    (
-        "crates/hq-db/src/vault_health.rs",
-        1,
-        "starts with INSERT OR IGNORE",
-    ),
-    (
-        "crates/hq-memory/src/graph_index.rs",
-        1,
-        "starts with DELETE",
-    ),
-    (
-        "crates/hq-tools/src/harness_usage_collect.rs",
-        1,
-        "each step is a single upsert statement",
+        "crates/hq-db/src/write_tx.rs",
+        2,
+        "the helper itself: BEGIN IMMEDIATE, or a savepoint inside a transaction",
     ),
 ];
+
+/// A transaction or savepoint opened by hand rather than through `write_tx`.
+fn opens_by_hand(line: &str) -> bool {
+    line.contains(".unchecked_transaction()")
+        || (line.contains("execute_batch(")
+            && (line.contains("\"BEGIN") || line.contains("\"SAVEPOINT")))
+}
 
 fn rust_files(dir: &Path, out: &mut Vec<PathBuf>) {
     let Ok(entries) = std::fs::read_dir(dir) else {
@@ -111,7 +78,7 @@ fn a_deferred_transaction_is_reviewed_before_it_is_used() {
         let count = production_part(&source)
             .lines()
             .filter(|l| !l.trim_start().starts_with("//"))
-            .filter(|l| l.contains(".unchecked_transaction()"))
+            .filter(|l| opens_by_hand(l))
             .count();
         if count > 0 {
             let rel = file
@@ -134,17 +101,17 @@ fn a_deferred_transaction_is_reviewed_before_it_is_used() {
     for (file, n) in &found {
         match reviewed.get(file) {
             None => problems.push(format!(
-                "{file}: {n} new `unchecked_transaction()`; use `hq_db::write_tx::immediate` or `atomically` if it reads before it writes, otherwise add it to REVIEWED with the reason"
+                "{file}: {n} new transaction(s) opened by hand; use `hq_db::write_tx::immediate` or `atomically` if it reads before it writes, otherwise add it to REVIEWED with the reason"
             )),
             Some(r) if r != n => problems.push(format!(
-                "{file}: {n} deferred transaction(s), REVIEWED says {r}; review the change and update the list"
+                "{file}: {n} hand-opened transaction(s), REVIEWED says {r}; review the change and update the list"
             )),
             Some(_) => {}
         }
     }
     for file in reviewed.keys().filter(|f| !found.contains_key(*f)) {
         problems.push(format!(
-            "{file}: no deferred transaction left, remove it from REVIEWED"
+            "{file}: no hand-opened transaction left, remove it from REVIEWED"
         ));
     }
     assert!(problems.is_empty(), "{}", problems.join("\n"));

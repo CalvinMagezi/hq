@@ -37,8 +37,8 @@ fn read_note(vault: &Path, note: &Path) -> Result<NoteForRender> {
             .trim_end_matches(".md")
             .to_string()
     });
-    // Review comments never reach a rendered file.
-    let body = hq_suite_md::strip_comments(body_of(&text));
+    // Review comments never reach a rendered file, and `[[Projects/Kitende]]` reads as "Kitende".
+    let body = plain_links(vault, &rel, &hq_suite_md::strip_comments(body_of(&text)));
     let docx = hq_suite_docs::DocxOptions::from_frontmatter(doc.frontmatter());
     Ok(NoteForRender {
         rel,
@@ -46,6 +46,11 @@ fn read_note(vault: &Path, note: &Path) -> Result<NoteForRender> {
         body,
         docx,
     })
+}
+
+fn plain_links(vault: &Path, rel: &str, body: &str) -> String {
+    let dir = rel.rsplit_once('/').map_or("", |(d, _)| d);
+    hq_convert::note_pdf::plain_links(body, &vault.join(dir), vault)
 }
 
 /// Where a render goes: the path asked for, or beside the note with the extension changed. Never a
@@ -70,7 +75,14 @@ fn target_for(vault: &Path, rel: &str, out: Option<&Path>, extension: &str) -> R
 pub fn render(vault: &Path, note: &Path, out: Option<&Path>) -> Result<PathBuf> {
     let n = read_note(vault, note)?;
     let dir = n.rel.rsplit_once('/').map_or("", |(d, _)| d);
-    let rebased = hq_suite_docs::rebase_pictures_in(&n.body, dir, vault);
+    // Sheets, tiles and plots are written out as tables, numbers and charts, as the PDF does it.
+    let body = if n.body.contains("```") || n.body.contains("~~~") {
+        let shown = crate::snapshot::prepare(vault, &n.rel)?.text;
+        plain_links(vault, &n.rel, body_of(&shown))
+    } else {
+        n.body.clone()
+    };
+    let rebased = hq_suite_docs::rebase_pictures_in(&body, dir, vault);
     let bytes = hq_suite_docs::render_docx_with(&n.title, &rebased, Some(vault), &n.docx)?;
     let target = target_for(vault, &n.rel, out, "docx")?;
     fsx::atomic_write(&target, &bytes)?;
@@ -199,20 +211,20 @@ pub fn deck_warnings(vault: &Path, note: &Path) -> Result<Vec<String>> {
 
 pub fn slides_text(m: &SlidesMade) -> String {
     let mut out = format!(
-        "Wrote {} ({} card(s) after the title).\n",
+        "Wrote {} ({} after the title).\n",
         m.path.display(),
-        m.cards
+        crate::edit_plan::plural(m.cards, "card", "cards")
     );
     if m.pictures_placed > 0 {
         out.push_str(&format!(
-            "{} picture(s) are in the file.\n",
-            m.pictures_placed
+            "{} in the file.\n",
+            crate::edit_plan::plural(m.pictures_placed, "picture", "pictures")
         ));
     }
     if m.pictures_left_out > 0 {
         out.push_str(&format!(
-            "{} picture(s) could not be placed (not a picture inside the vault, too large, or damaged).\n",
-            m.pictures_left_out
+            "{} could not be placed (not a picture inside the vault, too large, or damaged).\n",
+            crate::edit_plan::plural(m.pictures_left_out, "picture", "pictures")
         ));
     }
     for name in &m.unknown_layouts {
@@ -327,8 +339,8 @@ mod slides_tests {
         );
         let text = slides_text(&made);
         assert!(
-            text.contains("1 picture(s) are in the file")
-                && text.contains("1 picture(s) could not")
+            text.contains("1 picture in the file")
+                && text.contains("1 picture could not")
                 && text.contains("carousel")
         );
     }

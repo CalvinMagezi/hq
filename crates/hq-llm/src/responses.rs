@@ -13,18 +13,11 @@ use anyhow::Result;
 use hq_core::types::{ChatMessage, MessageRole, ToolCall};
 use serde_json::{Value, json};
 
-use crate::provider::{ChatRequest, ChatResponse, LlmError, StreamChunk};
+use crate::provider::{ChatRequest, ChatResponse, LlmError, StreamChunk, tool_arguments};
+use crate::stream::Decoder;
 
 /// The Responses API rejects a `call_id` longer than this.
 const MAX_CALL_ID_LEN: usize = 64;
-
-/// Error codes meaning "this backend can't serve this model", which should
-/// fail over to the next backend instead of failing the turn.
-const MODEL_UNAVAILABLE_CODES: [&str; 3] = [
-    "unsupported_api_for_model",
-    "model_not_supported",
-    "model_not_available_for_integrator",
-];
 
 /// Keep a `call_id` within the API cap. Deterministic, so a replayed
 /// `function_call` and its `function_call_output` still agree.
@@ -99,7 +92,7 @@ pub fn build_body(request: &ChatRequest, stream: bool) -> Value {
     if !instructions.is_empty() {
         body["instructions"] = json!(instructions.join("\n\n"));
     }
-    if let Some(max) = request.max_tokens {
+    if let Some(max) = crate::output_cap::on_wire(&request.model, request.max_tokens) {
         body["max_output_tokens"] = json!(max);
     }
     if !request.tools.is_empty() {
@@ -123,36 +116,6 @@ pub fn build_body(request: &ChatRequest, stream: bool) -> Value {
     body
 }
 
-/// Classify an error body from a non-2xx response or an `error` event.
-pub fn classify_error(status: u16, body: &str) -> LlmError {
-    let parsed: Value = serde_json::from_str(body).unwrap_or(Value::Null);
-    let err = parsed.get("error").unwrap_or(&parsed);
-    let code = err.get("code").and_then(Value::as_str).unwrap_or_default();
-    let message = err
-        .get("message")
-        .and_then(Value::as_str)
-        .unwrap_or(body)
-        .chars()
-        .take(300)
-        .collect::<String>();
-    if MODEL_UNAVAILABLE_CODES.contains(&code) {
-        return LlmError::Auth {
-            status,
-            message: format!("{code}: {message}"),
-        };
-    }
-    match status {
-        400 if code == "context_length_exceeded" => LlmError::ContextOverflow { message },
-        // Any other 4xx from this path is most likely a wire-format problem on
-        // our side; fail over rather than hard-failing every turn.
-        400..=499 if status != 429 => LlmError::ServerError {
-            status,
-            message: format!("{code}: {message}"),
-        },
-        _ => LlmError::from_http(status, &message),
-    }
-}
-
 fn usage_of(response: &Value) -> (u32, u32, u32, u32) {
     let usage = &response["usage"];
     let n = |v: &Value| v.as_u64().unwrap_or(0) as u32;
@@ -164,11 +127,17 @@ fn usage_of(response: &Value) -> (u32, u32, u32, u32) {
     )
 }
 
-/// Parse a buffered (non-streaming) Responses reply.
-pub fn parse_response(json: &Value, fallback_model: &str) -> Result<ChatResponse> {
-    if let Some(err) = json.get("error").filter(|e| !e.is_null()) {
-        return Err(classify_error(400, &json!({ "error": err }).to_string()).into());
+/// Whether an answer stopped at its output limit. One the content filter stopped is an error.
+fn stopped_early(response: &Value) -> Result<bool, LlmError> {
+    if response["incomplete_details"]["reason"] == "content_filter" {
+        return Err(crate::provider_error::filtered());
     }
+    Ok(response["status"] == "incomplete")
+}
+
+/// Parse a buffered (non-streaming) Responses reply that carries no error.
+pub fn parse_response(json: &Value, fallback_model: &str) -> Result<ChatResponse> {
+    let cut_short = stopped_early(json)?;
     let mut text = String::new();
     let mut tool_calls = Vec::new();
     for item in json["output"].as_array().into_iter().flatten() {
@@ -183,14 +152,14 @@ pub fn parse_response(json: &Value, fallback_model: &str) -> Result<ChatResponse
             Some("function_call") => tool_calls.push(ToolCall {
                 id: item["call_id"].as_str().unwrap_or_default().to_string(),
                 name: item["name"].as_str().unwrap_or_default().to_string(),
-                arguments: serde_json::from_str(item["arguments"].as_str().unwrap_or("{}"))
-                    .unwrap_or_else(|_| json!({})),
+                arguments: tool_arguments(item["arguments"].as_str().unwrap_or_default()),
             }),
             _ => {}
         }
     }
     let (input_tokens, output_tokens, cache_read_tokens, cache_write_tokens) = usage_of(json);
     Ok(ChatResponse {
+        cut_short,
         message: ChatMessage {
             role: MessageRole::Assistant,
             content: text,
@@ -220,10 +189,6 @@ pub struct StreamState {
 }
 
 impl StreamState {
-    pub fn completed(&self) -> bool {
-        self.completed
-    }
-
     fn tool_delta(&self, event: &Value) -> Option<StreamChunk> {
         let output_index = event["output_index"].as_u64()?;
         let index = *self.tool_index_by_output.get(&output_index)?;
@@ -253,7 +218,8 @@ impl StreamState {
         })
     }
 
-    fn finish(&mut self, response: &Value) -> Vec<StreamChunk> {
+    fn finish(&mut self, response: &Value) -> Result<Vec<StreamChunk>> {
+        let cut_short = stopped_early(response)?;
         self.completed = true;
         let (input_tokens, output_tokens, cache_read_tokens, cache_write_tokens) =
             usage_of(response);
@@ -267,15 +233,22 @@ impl StreamState {
             cache_read_tokens,
             cache_write_tokens,
         });
+        if cut_short {
+            chunks.push(StreamChunk::CutShort);
+        }
         chunks.push(StreamChunk::Done);
-        chunks
+        Ok(chunks)
     }
+}
 
-    /// Handle one SSE `data:` payload.
-    pub fn on_event(&mut self, payload: &str) -> Result<Vec<StreamChunk>> {
-        let event: Value = serde_json::from_str(payload)
+impl Decoder for StreamState {
+    fn payload(&mut self, data: &str) -> Result<Vec<StreamChunk>> {
+        let event: Value = serde_json::from_str(data)
             .map_err(|e| LlmError::Network(format!("bad Responses SSE frame: {e}")))?;
         let text = |key: &str| event[key].as_str().unwrap_or_default().to_string();
+        let failed = |body: &Value| {
+            Err(crate::provider_error::classify(None, None, &body.to_string()).into())
+        };
         let chunk = match event["type"].as_str().unwrap_or_default() {
             "response.output_text.delta" => Some(StreamChunk::Text(text("delta"))),
             "response.reasoning_summary_text.delta" | "response.reasoning_text.delta" => {
@@ -284,16 +257,27 @@ impl StreamState {
             "response.output_item.added" => self.item_added(&event),
             "response.function_call_arguments.delta" => self.tool_delta(&event),
             "response.completed" | "response.incomplete" => {
-                return Ok(self.finish(&event["response"]));
+                return self.finish(&event["response"]);
             }
-            "response.failed" => {
-                let err = json!({ "error": event["response"]["error"] }).to_string();
-                return Err(classify_error(500, &err).into());
-            }
-            "error" => return Err(classify_error(500, &event.to_string()).into()),
+            "response.failed" => return failed(&json!({ "error": event["response"]["error"] })),
+            "error" => return failed(&event),
             _ => None,
         };
         Ok(chunk.into_iter().collect())
+    }
+
+    fn finished(&self) -> bool {
+        self.completed
+    }
+
+    fn closed(&mut self, cause: Option<LlmError>) -> Result<Vec<StreamChunk>> {
+        Err(cause
+            .unwrap_or_else(|| {
+                LlmError::Network(
+                    "Responses stream ended before response.completed (truncated)".into(),
+                )
+            })
+            .into())
     }
 }
 
@@ -312,10 +296,10 @@ mod tests {
         let mut chunks = Vec::new();
         for line in sse.lines() {
             if let Some(payload) = line.strip_prefix("data:") {
-                chunks.extend(state.on_event(payload.trim()).unwrap());
+                chunks.extend(state.payload(payload.trim()).unwrap());
             }
         }
-        (chunks, state.completed())
+        (chunks, state.finished())
     }
 
     fn msg(role: MessageRole, content: &str) -> ChatMessage {
@@ -419,7 +403,7 @@ mod tests {
         };
         let body = build_body(&request, true);
         assert_eq!(body["instructions"], "be terse");
-        assert_eq!(body["max_output_tokens"], 100);
+        assert_eq!(body["max_output_tokens"], 8_100, "with room to think");
         assert!(body.get("temperature").is_none());
         assert_eq!(body["tools"][0]["name"], "get_weather");
         assert_eq!(body["tools"][0]["strict"], false);
@@ -432,14 +416,6 @@ mod tests {
         let call_id = input[1]["call_id"].as_str().unwrap();
         assert!(call_id.len() <= MAX_CALL_ID_LEN);
         assert_eq!(call_id, input[2]["call_id"].as_str().unwrap());
-    }
-
-    #[test]
-    fn unsupported_model_errors_fail_over() {
-        let body = r#"{"error":{"message":"model \"gpt-6-luna\" is not accessible via the /chat/completions endpoint","code":"unsupported_api_for_model"}}"#;
-        assert!(matches!(classify_error(400, body), LlmError::Auth { .. }));
-        let other = r#"{"error":{"message":"bad input","code":"invalid_value"}}"#;
-        assert!(classify_error(400, other).is_transient());
     }
 
     #[test]

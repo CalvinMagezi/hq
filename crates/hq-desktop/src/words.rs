@@ -20,7 +20,6 @@ mod tests {
 
     #[test]
     fn a_key_is_read_whole() {
-        assert_eq!(word("hub_title"), "HQ Hub");
-        assert_eq!(word("hub_window_phone"), "HQ · HQ on your phone");
+        assert_eq!(word("hub_title"), "HQ on this computer");
     }
 }

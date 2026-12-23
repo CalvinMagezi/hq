@@ -16,6 +16,7 @@ use anyhow::{Result, bail};
 use async_trait::async_trait;
 use chrono::{NaiveDate, Utc};
 use chrono_tz::Tz;
+use hq_core::types::{ValidationBehavior, ValidationResult};
 use hq_db::Database;
 use hq_db::routines::{self, NewRoutine, Patch, Routine};
 use serde_json::{Value, json};
@@ -68,6 +69,24 @@ fn schedule_words(args: &Value) -> String {
     }
 }
 
+/// When an edited routine will run. The card is written from the call alone, so a part the call
+/// leaves out is said to stay, not filled in with a guess.
+fn changed_schedule_words(args: &Value) -> String {
+    match (text(args, "at"), text(args, "days")) {
+        (Some(at), None) => match schedule::parse_times(at) {
+            Ok(times) => format!("at {}, on the days it runs now", times.join(" and ")),
+            Err(_) => schedule_words(args),
+        },
+        (None, Some(days)) if args.get("every_minutes").is_none() => {
+            match schedule::parse_days(days) {
+                Ok(days) => format!("{}, at the time it has now", schedule::describe_days(&days)),
+                Err(_) => schedule_words(args),
+            }
+        }
+        _ => schedule_words(args),
+    }
+}
+
 /// What the owner sees on the approval card.
 pub fn describe(args: &Value) -> Option<String> {
     let action = text(args, "action")?;
@@ -87,7 +106,7 @@ pub fn describe(args: &Value) -> Option<String> {
                 || args.get("every_minutes").is_some()
                 || text(args, "days").is_some()
             {
-                format!(" It will run {}{zone}.", schedule_words(args))
+                format!(" It will run {}{zone}.", changed_schedule_words(args))
             } else {
                 String::new()
             }
@@ -139,6 +158,15 @@ fn until_epoch(tz: Tz, date: &str) -> Result<i64> {
     Ok(crate::reminders::schedule::resolve_wall_clock(tz, end))
 }
 
+/// The end a call names, refused when it has already passed: the routine would stop at once.
+fn until_ahead(tz: Tz, date: &str, now: i64) -> Result<i64> {
+    let end = until_epoch(tz, date)?;
+    if end <= now {
+        bail!("until is already in the past");
+    }
+    Ok(end)
+}
+
 fn create_notes_page(vault: &std::path::Path, title: &str, when: &str) -> Result<String> {
     let rel = prompt::notes_path_for(title, vault);
     let path = vault.join(&rel);
@@ -185,6 +213,20 @@ pub fn routine_json(r: &Routine, now: i64) -> Value {
     })
 }
 
+fn can_resume(r: &Routine, now: i64) -> Result<()> {
+    if r.status == routines::STATUS_ENDED {
+        bail!(
+            "this routine ended on its until date; update it with a later until to bring it back"
+        );
+    }
+    if r.expires_at.is_some_and(|end| end <= now) {
+        bail!(
+            "its until date has passed, so it would stop at once; update it with a later until (or none) first"
+        );
+    }
+    Ok(())
+}
+
 pub struct RoutineTool {
     db: Arc<Database>,
     vault: PathBuf,
@@ -202,6 +244,57 @@ pub fn create_routine_tools(
 }
 
 impl RoutineTool {
+    /// Why a call would fail, worked out before the owner is shown a card for it. Changes nothing.
+    fn problem(&self, args: &Value) -> Result<()> {
+        if !changes_hq(args) {
+            return Ok(());
+        }
+        let checked = hq_tool_api::arg_check::check(&self.parameters(), args.clone());
+        if !checked.problems.is_empty() {
+            bail!(checked.problems.join("; "));
+        }
+        let now = Utc::now().timestamp();
+        let every = args.get("every_minutes").and_then(Value::as_i64);
+        match text(args, "action") {
+            Some("create") => {
+                let tz = zone(&self.db, args)?;
+                for key in ["title", "prompt"] {
+                    if text(args, key).is_none() {
+                        bail!("{key} is required");
+                    }
+                }
+                Schedule::from_words(text(args, "at"), text(args, "days"), every)?;
+                if let Some(d) = text(args, "until") {
+                    until_ahead(tz, d, now)?;
+                }
+            }
+            Some("update") => {
+                let r = routines::find(&self.db, text(args, "id").unwrap_or_default())?;
+                let tz = match text(args, "tz") {
+                    Some(_) => zone(&self.db, args)?,
+                    None => r.tz.parse().unwrap_or(chrono_tz::UTC),
+                };
+                if let Some(at) = text(args, "at") {
+                    schedule::parse_times(at)?;
+                }
+                if let Some(days) = text(args, "days") {
+                    schedule::parse_days(days)?;
+                }
+                if every.is_some() {
+                    Schedule::from_words(text(args, "at"), text(args, "days"), every)?;
+                }
+                if let Some(d) = text(args, "until").filter(|d| *d != "none") {
+                    until_ahead(tz, d, now)?;
+                }
+            }
+            _ => {
+                let r = routines::find(&self.db, text(args, "id").unwrap_or_default())?;
+                can_resume(&r, now)?;
+            }
+        }
+        Ok(())
+    }
+
     fn create(&self, args: &Value) -> Result<Value> {
         let tz = zone(&self.db, args)?;
         let title = text(args, "title").ok_or_else(|| anyhow::anyhow!("title is required"))?;
@@ -215,11 +308,8 @@ impl RoutineTool {
         )?;
         let now = Utc::now().timestamp();
         let expires = text(args, "until")
-            .map(|d| until_epoch(tz, d))
+            .map(|d| until_ahead(tz, d, now))
             .transpose()?;
-        if expires.is_some_and(|e| e <= now) {
-            bail!("until is already in the past");
-        }
         let notes = args.get("notes").and_then(Value::as_bool).unwrap_or(false);
         let notes_path = notes
             .then(|| create_notes_page(&self.vault, title, &rule.describe()))
@@ -274,20 +364,25 @@ impl RoutineTool {
             || text(args, "days").is_some()
             || args.get("every_minutes").is_some();
         let new_schedule = if words_given {
-            // Days alone keep the times the rule already had.
-            let current = Schedule::parse(&existing.schedule).ok();
-            let at_owned = match (&current, text(args, "at")) {
-                (Some(Schedule::Clock { times, .. }), None)
-                    if args.get("every_minutes").is_none() =>
-                {
-                    Some(times.join(","))
-                }
-                (_, at) => at.map(str::to_string),
-            };
+            // Days alone keep the times the rule already had, and a time alone keeps its days.
+            let mut at = text(args, "at").map(str::to_string);
+            let mut days = text(args, "days").map(str::to_string);
+            if args.get("every_minutes").is_none()
+                && let Ok(Schedule::Clock {
+                    times,
+                    days: on_days,
+                }) = Schedule::parse(&existing.schedule)
+            {
+                at.get_or_insert_with(|| times.join(","));
+                days.get_or_insert_with(|| {
+                    let numbers: Vec<String> = on_days.iter().map(u8::to_string).collect();
+                    numbers.join(",")
+                });
+            }
             Some(
                 Schedule::from_words(
-                    at_owned.as_deref(),
-                    text(args, "days"),
+                    at.as_deref(),
+                    days.as_deref(),
                     args.get("every_minutes").and_then(Value::as_i64),
                 )?
                 .to_json(),
@@ -297,7 +392,7 @@ impl RoutineTool {
         };
         let until = match text(args, "until") {
             Some("none") => Some(None),
-            Some(d) => Some(Some(until_epoch(eff_tz, d)?)),
+            Some(d) => Some(Some(until_ahead(eff_tz, d, now)?)),
             None => None,
         };
         let notes_path = match args.get("notes").and_then(Value::as_bool) {
@@ -382,6 +477,16 @@ impl HqTool for RoutineTool {
     fn tool_policy(&self) -> ToolPolicy {
         ToolPolicy::Weak
     }
+    async fn validate(&self, args: &Value) -> ValidationResult {
+        match self.problem(args) {
+            Ok(()) => ValidationResult::ok(),
+            Err(e) => ValidationResult::Err {
+                message: e.to_string(),
+                error_code: 0,
+                behavior: ValidationBehavior::Block,
+            },
+        }
+    }
     async fn execute(&self, args: Value) -> Result<Value> {
         let action = text(&args, "action").unwrap_or_default();
         let now = Utc::now().timestamp();
@@ -393,11 +498,7 @@ impl HqTool for RoutineTool {
                     "update" => self.update(&args),
                     _ => {
                         let r = routines::find(&self.db, text(&args, "id").unwrap_or_default())?;
-                        if r.status == routines::STATUS_ENDED {
-                            bail!(
-                                "this routine ended on its until date; update it with a later until to bring it back"
-                            );
-                        }
+                        can_resume(&r, now)?;
                         routines::resume(&self.db, &r.id, now)?;
                         Ok(routine_json(&routines::find(&self.db, &r.id)?, now))
                     }

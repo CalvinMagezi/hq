@@ -83,7 +83,7 @@ async-openai = "0.27"
 rmcp = { version = "3", features = ["server", "transport-io"] }
 
 # SQLite
-rusqlite = { version = "0.41", features = ["bundled", "vtab", "fallible_uint"] }
+rusqlite = { version = "0.41", features = ["bundled", "backup", "vtab", "fallible_uint"] }
 r2d2 = "0.8"
 
 # Serialization
@@ -203,7 +203,6 @@ hq-bridge = { path = "crates/hq-bridge" }
 hq-net = { path = "crates/hq-net" }
 hq-mods = { path = "crates/hq-mods" }
 hq-tunnel = { path = "crates/hq-tunnel" }
-hq-desktop = { path = "crates/hq-desktop" }
 hq-edge = { path = "crates/hq-edge" }
 hq-suite-md = { path = "crates/suite/hq-suite-md" }
 hq-suite-ingest = { path = "crates/suite/hq-suite-ingest" }
@@ -238,6 +237,11 @@ debug = 0
 
 # Debug builds run the Mojeek proof of work (thousands of PBKDF2 tries) too slowly otherwise.
 [profile.dev.package.ring]
+opt-level = 3
+
+# Nearly every test opens a database and runs all the migrations. SQLite's C code built without
+# optimisation made each open several times slower than it has to be.
+[profile.dev.package.libsqlite3-sys]
 opt-level = 3
 
 [profile.release-small]

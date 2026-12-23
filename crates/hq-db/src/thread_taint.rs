@@ -37,8 +37,7 @@ mod tests {
     use crate::chat::create_thread;
 
     fn setup() -> (Connection, String, String) {
-        let conn = Connection::open_in_memory().unwrap();
-        crate::migrations::run(&conn).unwrap();
+        let conn = crate::test_template::memory();
         let a = create_thread(&conn, "a", "user", "user").unwrap().thread_id;
         let b = create_thread(&conn, "b", "user", "user").unwrap().thread_id;
         (conn, a, b)

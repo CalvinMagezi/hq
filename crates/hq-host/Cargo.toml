@@ -14,7 +14,7 @@ chrono = { workspace = true }
 # Blocking client: the host is threads, not async. No new crates, the workspace already links reqwest.
 reqwest = { workspace = true, features = ["blocking"] }
 portable-pty = "0.9"
-vt100 = "0.16"
+vt100 = "0.18.1"
 glob = "0.3"
 # The one-use browser challenge (already in the lock file).
 rand = { workspace = true }

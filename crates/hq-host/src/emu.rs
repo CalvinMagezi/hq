@@ -2,6 +2,7 @@
 //! without touching the host.
 
 use std::collections::BTreeMap;
+use std::num::NonZeroU16;
 use std::sync::{Arc, Mutex};
 
 /// One screen row. `wrapped` means its text continues on the next row.
@@ -79,6 +80,11 @@ impl vt100::Callbacks for TitleCapture {
     }
 }
 
+/// A viewer that is still being laid out can ask for an empty screen; the emulator has none.
+fn at_least_one(n: u16) -> NonZeroU16 {
+    NonZeroU16::new(n).unwrap_or(NonZeroU16::MIN)
+}
+
 pub struct VtEmulator {
     parser: vt100::Parser<TitleCapture>,
     title: TitleCapture,
@@ -87,13 +93,14 @@ pub struct VtEmulator {
 impl VtEmulator {
     pub fn new(rows: u16, cols: u16, scrollback_rows: usize) -> Self {
         let title = TitleCapture::default();
+        let (rows, cols) = (at_least_one(rows), at_least_one(cols));
         let parser = vt100::Parser::new_with_callbacks(rows, cols, scrollback_rows, title.clone());
         Self { parser, title }
     }
 
     fn page_rows(&self) -> Vec<Row> {
         let screen = self.parser.screen();
-        let (rows, cols) = screen.size();
+        let (rows, cols) = (screen.size().0.get(), screen.size().1.get());
         let ghost_row = ghost_text_start(screen);
         screen
             .rows(0, cols)
@@ -127,7 +134,7 @@ fn ghost_text_start(screen: &vt100::Screen) -> Option<(u16, u16)> {
         return None;
     }
     let (row, col) = screen.cursor_position();
-    let (_, cols) = screen.size();
+    let cols = screen.size().1.get();
     let mut seen = false;
     for c in col..cols {
         let Some(cell) = screen.cell(row, c) else {
@@ -204,11 +211,14 @@ impl Emulator for VtEmulator {
     }
 
     fn resize(&mut self, rows: u16, cols: u16) {
-        self.parser.screen_mut().set_size(rows, cols);
+        self.parser
+            .screen_mut()
+            .set_size(at_least_one(rows), at_least_one(cols));
     }
 
     fn size(&self) -> (u16, u16) {
-        self.parser.screen().size()
+        let (rows, cols) = self.parser.screen().size();
+        (rows.get(), cols.get())
     }
 
     fn visible(&mut self) -> Vec<Row> {
@@ -219,7 +229,7 @@ impl Emulator for VtEmulator {
     }
 
     fn history(&mut self) -> Vec<Row> {
-        let (page, _) = self.parser.screen().size();
+        let (page, _) = self.size();
         let page = page as usize;
         // The scrollback offset clamps to the real history length.
         self.parser.screen_mut().set_scrollback(usize::MAX);
@@ -242,7 +252,7 @@ impl Emulator for VtEmulator {
     }
 
     fn recent(&mut self, limit: usize) -> Vec<Row> {
-        let (page, _) = self.parser.screen().size();
+        let (page, _) = self.size();
         let page = page as usize;
         self.parser.screen_mut().set_scrollback(usize::MAX);
         let history_len = self.parser.screen().scrollback();
@@ -269,7 +279,7 @@ impl Emulator for VtEmulator {
     }
 
     fn styled_history(&mut self, limit: usize) -> Vec<String> {
-        let (page, cols) = self.parser.screen().size();
+        let (page, cols) = self.size();
         let page = page as usize;
         self.parser.screen_mut().set_scrollback(usize::MAX);
         let history_len = self.parser.screen().scrollback();
@@ -289,7 +299,7 @@ impl Emulator for VtEmulator {
                 .parser
                 .screen()
                 .rows_formatted(0, cols)
-                .map(|r| expand_cursor_forward(&String::from_utf8_lossy(&r)));
+                .map(|r| expand_cursor_forward(&r));
             for (i, (row, styled)) in self.page_rows().into_iter().zip(styled).enumerate() {
                 by_index.entry(first_index + i).or_insert((row, styled));
             }
@@ -338,14 +348,14 @@ impl Emulator for VtEmulator {
     }
 
     fn first_paint(&mut self, scrollback_limit: usize) -> FirstPaint {
-        let (rows, cols) = self.parser.screen().size();
+        let (rows, cols) = self.size();
         let mut scrollback = Vec::new();
         if scrollback_limit > 0 && !self.parser.screen().alternate_screen() {
             let page = (rows as usize).max(1);
             self.parser.screen_mut().set_scrollback(usize::MAX);
             let history_len = self.parser.screen().scrollback();
             // Newest page first, so a long scrollback is read only as far back as asked.
-            let mut by_index: BTreeMap<usize, (Vec<u8>, bool)> = BTreeMap::new();
+            let mut by_index: BTreeMap<usize, (String, bool)> = BTreeMap::new();
             let mut back = 0;
             loop {
                 if history_len == 0 {
@@ -354,12 +364,12 @@ impl Emulator for VtEmulator {
                 let offset = back.min(history_len);
                 self.parser.screen_mut().set_scrollback(offset);
                 let first_index = history_len - offset;
-                let rows_here: Vec<(Vec<u8>, bool)> = self
+                let rows_here: Vec<(String, bool)> = self
                     .parser
                     .screen()
                     .rows_formatted(0, cols)
                     .enumerate()
-                    .map(|(i, bytes)| (bytes, self.parser.screen().row_wrapped(i as u16)))
+                    .map(|(i, text)| (text, self.parser.screen().row_wrapped(i as u16)))
                     .collect();
                 for (i, row) in rows_here.into_iter().enumerate() {
                     if first_index + i < history_len {
@@ -374,8 +384,8 @@ impl Emulator for VtEmulator {
             self.parser.screen_mut().set_scrollback(0);
             let skip = by_index.len().saturating_sub(scrollback_limit);
             let mut joining = false;
-            for (bytes, wrapped) in by_index.into_values().skip(skip) {
-                scrollback.extend_from_slice(&bytes);
+            for (text, wrapped) in by_index.into_values().skip(skip) {
+                scrollback.extend_from_slice(text.as_bytes());
                 // A wrapped row continues on the next one, so the viewer wraps it again by itself.
                 if !wrapped {
                     scrollback.extend_from_slice(b"\x1b[0m\r\n");
@@ -389,7 +399,7 @@ impl Emulator for VtEmulator {
         self.parser.screen_mut().set_scrollback(0);
         FirstPaint {
             scrollback,
-            screen: self.parser.screen().state_formatted(),
+            screen: self.parser.screen().state_formatted().into_bytes(),
             rows,
             cols,
         }
@@ -404,6 +414,23 @@ mod tests {
         let mut e = VtEmulator::new(rows, cols, 1000);
         e.process(text.as_bytes());
         e
+    }
+
+    #[test]
+    fn a_window_made_narrower_through_a_wide_character_keeps_working() {
+        // The last column of the new width holds the first half of the emoji. Writing over it used
+        // to end the host, and every terminal with it.
+        let mut e = fed(3, 40, &format!("{}\u{1f680} done", "a".repeat(19)));
+        e.resize(3, 20);
+        e.process(b"\x1b[1;20Hb");
+        assert_eq!(e.visible()[0].text, format!("{}b", "a".repeat(19)));
+        // The same with a cursor saved in the wider window, and with a window of no size at all.
+        let mut e = fed(3, 40, "\x1b[1;39H\x1b7");
+        e.resize(3, 20);
+        e.process("\x1b8e\u{301}".as_bytes());
+        e.resize(0, 0);
+        e.process("\u{1f680}x\r\n".as_bytes());
+        assert_eq!(e.size(), (1, 1));
     }
 
     #[test]

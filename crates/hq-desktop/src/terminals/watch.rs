@@ -8,31 +8,35 @@ use std::time::{Duration, Instant};
 
 #[derive(Default)]
 pub struct Watch {
-    /// The kind each pane's host was last told to read it as; absent means none.
-    told: HashMap<String, &'static str>,
+    /// The kind each pane's host was last told to read it as, and the shell that was running in the
+    /// pane then; absent means none. A pane started again (the host restarted) keeps its name but
+    /// not its shell, and the new host was told nothing.
+    told: HashMap<String, (Option<u32>, &'static str)>,
     state: HashMap<String, (Need, Instant)>,
 }
 
 impl Watch {
     /// The panes whose kind differs from what the host was last told, as `(pane, new kind)`, for
-    /// the panes in `live`. Panes that no longer exist are forgotten.
+    /// the panes in `live`, each with the process of its shell. Panes that no longer exist are
+    /// forgotten.
     pub fn changes(
         &mut self,
-        live: &[String],
+        live: &BTreeMap<String, Option<u32>>,
         kinds: &BTreeMap<String, &'static str>,
     ) -> Vec<(String, Option<&'static str>)> {
-        self.told.retain(|pane, _| live.contains(pane));
-        self.state.retain(|pane, _| live.contains(pane));
-        live.iter()
-            .filter(|pane| self.told.get(*pane) != kinds.get(*pane))
+        self.told
+            .retain(|pane, (shell, _)| live.get(pane) == Some(shell));
+        self.state.retain(|pane, _| live.contains_key(pane));
+        live.keys()
+            .filter(|pane| self.told.get(*pane).map(|(_, k)| k) != kinds.get(*pane))
             .map(|pane| (pane.clone(), kinds.get(pane).copied()))
             .collect()
     }
 
-    /// The host accepted the change; do not send it again.
-    pub fn told(&mut self, pane: &str, kind: Option<&'static str>) {
+    /// The host accepted the change for `pane`, whose shell is `shell`; do not send it again.
+    pub fn told(&mut self, pane: &str, shell: Option<u32>, kind: Option<&'static str>) {
         match kind {
-            Some(k) => self.told.insert(pane.to_string(), k),
+            Some(k) => self.told.insert(pane.to_string(), (shell, k)),
             None => self.told.remove(pane),
         };
     }
@@ -64,8 +68,8 @@ impl Watch {
 mod tests {
     use super::*;
 
-    fn panes(names: &[&str]) -> Vec<String> {
-        names.iter().map(|n| n.to_string()).collect()
+    fn panes(names: &[&str]) -> BTreeMap<String, Option<u32>> {
+        names.iter().map(|n| (n.to_string(), Some(7))).collect()
     }
 
     #[test]
@@ -79,14 +83,14 @@ mod tests {
         );
         // Not confirmed yet, so it is offered again.
         assert_eq!(w.changes(&live, &kinds).len(), 1);
-        w.told("t1", Some("claude"));
+        w.told("t1", Some(7), Some("claude"));
         assert!(w.changes(&live, &kinds).is_empty());
         // The agent ended.
         assert_eq!(
             w.changes(&live, &BTreeMap::new()),
             [("t1".to_string(), None)]
         );
-        w.told("t1", None);
+        w.told("t1", Some(7), None);
         assert!(w.changes(&live, &BTreeMap::new()).is_empty());
     }
 
@@ -94,10 +98,22 @@ mod tests {
     fn a_pane_that_is_gone_is_forgotten_and_told_again_if_its_name_returns() {
         let mut w = Watch::default();
         let kinds = BTreeMap::from([("t1".to_string(), "claude")]);
-        w.told("t1", Some("claude"));
+        w.told("t1", Some(7), Some("claude"));
         assert!(w.changes(&panes(&["t1"]), &kinds).is_empty());
         w.changes(&panes(&[]), &kinds);
         assert_eq!(w.changes(&panes(&["t1"]), &kinds).len(), 1);
+    }
+
+    #[test]
+    fn a_pane_whose_shell_was_started_again_is_told_again() {
+        let mut w = Watch::default();
+        let kinds = BTreeMap::from([("t1".to_string(), "claude")]);
+        w.told("t1", Some(7), Some("claude"));
+        let again = BTreeMap::from([("t1".to_string(), Some(8))]);
+        assert_eq!(
+            w.changes(&again, &kinds),
+            [("t1".to_string(), Some("claude"))]
+        );
     }
 
     #[test]

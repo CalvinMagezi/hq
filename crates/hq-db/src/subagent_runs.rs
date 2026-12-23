@@ -295,7 +295,7 @@ pub fn settle(
     now: i64,
     wake: bool,
 ) -> Result<bool> {
-    let tx = conn.unchecked_transaction()?;
+    let tx = crate::write_tx::immediate(conn)?;
     let changed = tx.execute(
         "UPDATE subagent_runs SET exec_status = ?2, accept_status = ?3, missing_deliverables = ?4, blocker_reason = ?5, next_action = ?6, output_full = ?7, output_preview = ?8, error = ?9, resolved_backend = ?10, settled_at = ?11, last_activity_at = ?11
          WHERE run_id = ?1 AND settled_at IS NULL",
@@ -566,7 +566,7 @@ pub fn close_consumed(conn: &Connection, run_id: &str, now: i64) -> Result<()> {
 /// Cancel an open run. Later settle calls become no-ops and any unsent event
 /// is suppressed, so cancelled work is never resumed or reported as done.
 pub fn cancel(conn: &Connection, run_id: &str, now: i64) -> Result<bool> {
-    let tx = conn.unchecked_transaction()?;
+    let tx = crate::write_tx::immediate(conn)?;
     let changed = tx.execute(
         "UPDATE subagent_runs SET exec_status = ?2, accept_status = ?3, blocker_reason = 'cancelled', settled_at = ?4, last_activity_at = ?4
          WHERE run_id = ?1 AND settled_at IS NULL",
@@ -583,6 +583,18 @@ pub fn cancel(conn: &Connection, run_id: &str, now: i64) -> Result<bool> {
     Ok(changed == 1)
 }
 
+/// [`cancel`] for every open run. Each run's own watch sees it within a second or two and stops
+/// before its next step. Returns how many were open.
+pub fn cancel_every_open(conn: &Connection, now: i64) -> Result<usize> {
+    let mut cancelled = 0;
+    for run in open_runs_oldest_first(conn)? {
+        if cancel(conn, &run.run_id, now)? {
+            cancelled += 1;
+        }
+    }
+    Ok(cancelled)
+}
+
 fn open_runs_oldest_first(conn: &Connection) -> Result<Vec<RunRow>> {
     let mut stmt = conn.prepare(&format!(
         "SELECT {RUN_COLS} FROM subagent_runs WHERE settled_at IS NULL ORDER BY started_at LIMIT 1000"
@@ -597,7 +609,7 @@ fn open_runs_oldest_first(conn: &Connection) -> Result<Vec<RunRow>> {
 /// call actually closed gets an event, so a run that settled in the meantime
 /// is not reported as interrupted.
 fn interrupt(conn: &Connection, ids: &[String], reason: &str, now: i64) -> Result<Vec<String>> {
-    let tx = conn.unchecked_transaction()?;
+    let tx = crate::write_tx::immediate(conn)?;
     let mut closed = Vec::new();
     for id in ids {
         let changed = tx.execute(

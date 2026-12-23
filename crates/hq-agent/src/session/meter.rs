@@ -176,6 +176,7 @@ mod tests {
                 .pop_front()
                 .expect("scripted reply");
             Ok(ChatResponse {
+                cut_short: false,
                 message,
                 input_tokens: 100,
                 output_tokens: 20,

@@ -69,7 +69,10 @@ impl Planned {
 pub fn req_str<'a>(args: &'a Value, key: &str) -> Result<&'a str> {
     args.get(key)
         .and_then(Value::as_str)
-        .with_context(|| format!("`{key}` is needed for this action"))
+        .with_context(|| match key {
+            "action" => "say which `action` to do".to_string(),
+            _ => format!("`{key}` is needed for this action"),
+        })
 }
 
 pub fn opt_str<'a>(args: &'a Value, key: &str) -> Option<&'a str> {

@@ -86,12 +86,14 @@ in an hour and tomorrow morning. The notification has the same **Done** and **Sn
 They work without turning on notification details and without unlocking the phone, because they change
 nothing you would regret.
 
-The phone keeps one exact alarm for the next reminder it knows of (read from its own HQ and from your server
-HQ every five minutes, and at once when you change one on the phone). It goes off 35 seconds after the
-reminder's time, just after HQ's half-minute pass has rung it, asks both HQs straight away, and posts the
+The phone keeps one exact alarm for the next reminder it knows of. It reads its own HQ's list whenever that HQ
+says something changed (a reminder set in the chat is in the phone's copy before you put it down), and your
+server HQ's every five minutes; changing one on the phone reads both at once. The alarm goes off two seconds
+after a reminder's time (35 for one on the server HQ). A sleeping phone stops HQ's own timer too, so the alarm
+first reads HQ's list, which makes HQ ring whatever came due meanwhile, then asks both HQs and posts the
 notification. If an HQ cannot be reached then, the phone shows the reminder from its own copy, with no Done
-or Snooze, and HQ's own ping still follows when it is reachable again. A reminder set from another place in
-the last five minutes is not in the phone's copy yet, so it relies on the phone's ordinary check.
+or Snooze, and HQ's own ping still follows when it is reachable again. A reminder set on the server HQ in the
+last five minutes is not in the phone's copy yet, so it relies on the phone's ordinary check.
 
 The notification shows what you asked to be reminded of, even on the lock screen. If you would rather
 it said only that a reminder is due, turn off **Show reminder text on the lock screen** in Settings,

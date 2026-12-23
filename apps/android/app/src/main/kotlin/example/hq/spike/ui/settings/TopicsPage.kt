@@ -79,7 +79,7 @@ internal fun TopicsPage(onChanged: () -> Unit) {
         } else if (asked && !failed) {
             Text(stringResource(R.string.topic_set_unavailable), style = HqType.BodySm, color = Mts.InkMuted, modifier = Modifier.padding(start = 16.dp, top = 12.dp, end = 16.dp))
         }
-        if (failed) Text(stringResource(R.string.topic_set_failed), style = HqType.BodySm, color = Mts.Amber, modifier = Modifier.padding(start = 16.dp, top = 12.dp, end = 16.dp).semantics { liveRegion = LiveRegionMode.Polite })
+        if (failed) Text(stringResource(if (config == null) R.string.topic_set_load_failed else R.string.topic_set_failed), style = HqType.BodySm, color = Mts.Amber, modifier = Modifier.padding(start = 16.dp, top = 12.dp, end = 16.dp).semantics { liveRegion = LiveRegionMode.Polite })
         // A read that failed has no values to show: Try again.
         if (asked && config == null && failed) TryAgain { asked = false; reload++ }
     }

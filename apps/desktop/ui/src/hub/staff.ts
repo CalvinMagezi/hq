@@ -3,8 +3,8 @@ import { invoke } from '@tauri-apps/api/core'
 import { t, type StringKey } from '../../../../hq-web/src/strings'
 import { agoText, clock as clockOf } from '../thisComputer'
 import { ACTION_KEY, afterTry, grouped, minutesLeft, nothingFound, rowAction, rowLine, shortHome, stateLabel, tone as stateTone, type HelperView } from '../helpers'
-import { $, button, card, confirmDialog, copy, el, groupHead, guarded, message, shortPath, show, toast } from './dom'
-import { currentReport, hubName } from './host'
+import { $, button, card, confirmDialog, copy, el, groupHead, guarded, message, onPress, redraw, setNeeds, shortPath, show, toast } from './dom'
+import { currentReport, pairedHub } from './host'
 
 interface ClaudeHub {
   name: string
@@ -72,7 +72,7 @@ function agentRow(a: Agent): HTMLElement {
   const main = el('div', '', 'a-li-main')
   main.append(
     el('b', a.name),
-    el('span', `${a.agent ?? ''} ${a.title || shortPath(a.cwd)}`.trim()),
+    el('span', a.title || shortPath(a.cwd)),
     el('span', t('hh_started', { name: a.agent ?? a.name, ago: agoText(a.age_secs) }), 'muted'),
   )
   row.append(main, el('span', NEED_LABEL[a.need], a.need === 'blocked' ? 'a-state needs' : 'a-state'))
@@ -80,32 +80,33 @@ function agentRow(a: Agent): HTMLElement {
   row.classList.add('hub-hit')
   row.tabIndex = 0
   row.setAttribute('role', 'link')
-  const go = () => void guarded('host-error', () => invoke('open_main_window', { path: '/helpers' }))
+  const go = () => void guarded('helpers-error', () => invoke('open_main_window', { path: '/helpers' }))
   row.addEventListener('click', go)
   row.addEventListener('keydown', (e) => (e.key === 'Enter' || e.key === ' ') && (e.preventDefault(), go()))
   return row
 }
 
-export async function refreshAgents() {
+async function refreshAgents() {
   const view = await invoke<Agents>('host_agents')
-  const box = $('hh-work')
-  box.replaceChildren()
-  if (!view.reachable) {
-    box.append(el('p', t('hh_hq_off'), 'hub-why'))
-    return
-  }
-  if (currentReport()?.serves_hub) {
-    const phone = card(t('hh_phone_title'))
-    phone.append(el('p', t('hh_phone_body', { who: (await hubName()) ?? t('hub_lockdown_who_phone') }), 'hub-why'))
-    box.append(phone)
-  }
-  if (view.agents.length === 0) {
-    box.append(el('p', t('hh_none_work'), 'hub-why'))
-    return
-  }
-  const set = el('div', '', 'a-set hub-set')
-  set.append(...view.agents.map(agentRow))
-  box.append(groupHead(t('hh_group_work')), set)
+  const servesHub = view.reachable && currentReport()?.serves_hub === true
+  const who = servesHub ? ((await pairedHub()).name ?? t('hub_lockdown_who_phone')) : null
+  setNeeds('terminals', view.agents.filter((a) => a.need === 'blocked').length)
+  const rows = view.agents.map((a) => [a.name, a.agent, a.title, a.cwd, a.need, agoText(a.age_secs)])
+  redraw('hh-work', [view.reachable, who, rows], () => {
+    if (!view.reachable) return [el('p', t('hh_hq_off'), 'hub-why')]
+    const parts: HTMLElement[] = []
+    if (who !== null) {
+      const phone = card(t('hh_phone_title'))
+      phone.append(el('p', t('hh_phone_body', { who }), 'hub-why'))
+      parts.push(phone)
+    }
+    if (view.agents.length === 0) return [...parts, el('p', t('hh_none_work'), 'hub-why')]
+    const set = el('div', '', 'a-set hub-set')
+    set.append(...view.agents.map(agentRow))
+    const group = el('div')
+    group.append(groupHead(t('hh_group_work')), set)
+    return [...parts, group]
+  })
 }
 
 function helperRow(h: HelperView): HTMLElement {
@@ -136,22 +137,24 @@ function renderHelpersList(r: HelpersReport) {
   const pending = r.helpers.filter((h) => h.state === 'checking').length
   const total = r.helpers.filter((h) => h.group !== 'app').length
   $('hh-checking').textContent = pending > 0 ? `${t('hh_checking_head', { n: total, done: total - pending })} ${t('hh_checking_note')}` : ''
-  const groups = $('hh-groups')
-  groups.replaceChildren()
-  if (needsFirst) return
+  redraw('hh-groups', [needsFirst, r.helpers], () => (needsFirst ? [] : helperGroupsOf(r)))
+}
+
+function helperGroupsOf(r: HelpersReport): HTMLElement[] {
   const g = grouped(r.helpers)
-  const addGroup = (title: string, note: string, rows: HelperView[]) => {
-    if (!rows.length) return
+  const group = (title: string, note: string, rows: HelperView[]): HTMLElement[] => {
+    if (!rows.length) return []
     const box = el('div')
-    box.append(groupHead(title, note))
     const list = el('div', '', 'a-set hub-set')
     list.append(...rows.map(helperRow))
-    box.append(list)
-    groups.append(box)
+    box.append(groupHead(title, note), list)
+    return [box]
   }
-  addGroup(t('hh_group_coding'), '', g.coding)
-  addGroup(t('hh_group_general'), t('hh_group_general_note'), g.general)
-  addGroup(t('hh_group_apps'), t('hh_group_apps_note'), g.app)
+  return [
+    ...group(t('hh_group_coding'), '', g.coding),
+    ...group(t('hh_group_general'), t('hh_group_general_note'), g.general),
+    ...group(t('hh_group_apps'), t('hh_group_apps_note'), g.app),
+  ]
 }
 
 function labelHelpers() {
@@ -178,7 +181,15 @@ function labelHelpers() {
 async function runCheck(id: string | null, again: boolean) {
   checking = true
   localStorage.setItem('hh-checked', '1')
-  const poll = window.setInterval(() => void refreshHelpers(), CHECK_POLL_MS)
+  // Each look waits for the one before it, so a slow answer never has the next pile up behind it.
+  let asking = false
+  const poll = window.setInterval(() => {
+    if (asking) return
+    asking = true
+    void refreshHelpers()
+      .catch(() => undefined)
+      .finally(() => (asking = false))
+  }, CHECK_POLL_MS)
   try {
     await invoke<HelpersReport>('helpers_check', { id, again })
     checkedAt = Date.now()
@@ -192,8 +203,7 @@ async function runCheck(id: string | null, again: boolean) {
 export async function refreshHelpers() {
   const r = await invoke<HelpersReport>('helpers_list')
   const needs = r.helpers.filter((h) => rowAction(h) !== null && ATTENTION_STATES.includes(h.state)).length
-  $('tab-need').textContent = String(needs)
-  show('tab-need', needs > 0)
+  setNeeds('programs', needs)
   if (detailId) renderDetail(r)
   else {
     renderHelpersList(r)
@@ -205,7 +215,9 @@ async function openDetail(id: string) {
   detailId = id
   show('helpers-list', false)
   show('helper-detail', true)
+  $('helpers-error').textContent = ''
   await refreshHelpers()
+  $('helper-detail').querySelector('button')?.focus()
   if (everChecked()) void guarded('helpers-error', () => runCheck(id, false))
 }
 
@@ -214,7 +226,8 @@ function closeDetail() {
   askedFor = null
   show('helper-detail', false)
   show('helpers-list', true)
-  void refreshHelpers()
+  $('helpers-error').textContent = ''
+  void guarded('helpers-error', refreshHelpers)
 }
 
 function copyLine(line: string): HTMLElement {
@@ -238,8 +251,7 @@ async function toggleHelperConnection(h: HelperView) {
   try {
     if (h.connected) {
       await invoke('helper_disconnect', { id: h.id, hub: null })
-      toast(t('hd_conn_toast'), t('hd_undo'), () => void guarded('helpers-error', () => restoreHelper(h.id)))
-      $('helpers-error').textContent = t('hd_conn_removed', { time: clockOf(Math.floor(Date.now() / MS_PER_SECOND)), name: h.name })
+      toast(t('hd_conn_toast', { name: h.name }), t('hd_undo'), () => void guarded('helpers-error', () => restoreHelper(h.id)))
     } else {
       await invoke('helper_connect', { id: h.id, hub: null })
       toast(t('hd_conn_added', { name: h.name }))
@@ -329,7 +341,7 @@ function tryCard(h: HelperView, r: HelpersReport): HTMLElement {
   const last = lastTry && lastTry.id === h.id ? lastTry : undefined
   const time = last ? clockOf(Math.floor(last.at / MS_PER_SECOND)) : ''
   c.append(el('p', trySummary(h, r, last, time), 'hub-why'))
-  c.append(el('p', `${t('hd_try_last')}: ${last ? time : t('hd_try_never')}`, 'hub-why'))
+  if (last) c.append(el('p', `${t('hd_try_last')}: ${time}`, 'hub-why'))
   if (h.group === 'general') c.append(el('p', t('hd_try_general_note', { name: h.name }), 'hub-why'))
   if (h.id === 'antigravity') c.append(el('p', t('hd_try_antigravity'), 'hub-why'))
   c.append(el('p', t('hd_try_no_prompt', { name: h.name }), 'hub-why'))
@@ -350,6 +362,7 @@ function tryCard(h: HelperView, r: HelpersReport): HTMLElement {
     act.append(stop)
   } else {
     const go = button(last ? t('hd_try_again') : t('hd_try_title'), () => void guarded('helpers-error', () => startTry(h)))
+    go.className = 'a-btn'
     go.disabled = r.locked || !TRYABLE_STATES.includes(h.state)
     act.append(go)
   }
@@ -406,10 +419,14 @@ function installCard(h: HelperView): HTMLElement {
 
 function renderDetail(r: HelpersReport) {
   const h = r.helpers.find((x) => x.id === detailId)
-  const box = $('helper-detail')
   if (!h) return closeDetail()
-  if (box.dataset.busy === '1') return
-  box.replaceChildren()
+  const last = lastTry?.id === h.id ? lastTry : undefined
+  const signature = [h, r.hubs, r.locked, last, askedFor, currentReport()?.state, signinSince && minutesLeft(signinSince, Date.now())]
+  redraw('helper-detail', signature, () => detailOf(h, r))
+}
+
+function detailOf(h: HelperView, r: HelpersReport): HTMLElement[] {
+  const box = el('div', '', 'hub-stack')
   const back = button(`‹ ${t('hd_back')}`, closeDetail)
   back.className = 'a-btn compact quiet'
   const kind = t(h.group === 'coding' ? 'hd_kind_coding' : h.group === 'general' ? 'hd_kind_general' : 'hd_kind_app')
@@ -447,12 +464,13 @@ function renderDetail(r: HelpersReport) {
   if (h.path) tech.append(el('p', t('hd_tech_program', { program: h.name, path: shortHome(h.path, home) }), 'hub-why'))
   for (const key of ['hd_try_rule', 'hd_check_rule', 'hd_connect_rule', 'hd_signin_rule'] as const) tech.append(el('p', t(key), 'hub-why'))
   box.append(tech)
+  return [box]
 }
 
 export function wireStaff(onOpenComputer: () => void) {
-  $('hh-first-act').addEventListener('click', () => void guarded('helpers-error', () => runCheck(null, false)))
-  $('hh-check-all').addEventListener('click', () => void guarded('helpers-error', () => runCheck(null, true)))
+  onPress('hh-first-act', 'helpers-error', () => runCheck(null, false))
+  onPress('hh-check-all', 'helpers-error', () => runCheck(null, true))
   $('hh-lock-go').addEventListener('click', onOpenComputer)
-  $('hh-none-copy').addEventListener('click', () => void copy($('hh-none-line').textContent ?? ''))
+  onPress('hh-none-copy', 'helpers-error', () => copy($('hh-none-line').textContent ?? ''))
   labelHelpers()
 }

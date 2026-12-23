@@ -100,7 +100,8 @@ pub const FALLBACK_DONE: &str = "The work the task describes is finished, the re
 /// started with thin or missing text is never left unsteered: a failing field is replaced by
 /// `previous` (the text the session already had) when that passes, otherwise by words made from
 /// `topic` (the helper's label, task title or the first line of its prompt). Text that already
-/// passes is returned as it is. The replacement states what it is, so nobody mistakes it for
+/// passes is returned as it is, and a goal that says something but too little keeps its words inside
+/// the replacement. The replacement states what it is, so nobody mistakes it for
 /// words the owner wrote.
 pub fn repaired(
     goal: Option<&str>,
@@ -116,6 +117,8 @@ pub fn repaired(
     if passes(goal, done) {
         return (goal.to_string(), done.to_string());
     }
+    // What was asked for says more than a label, however short it is.
+    let topic = if is_placeholder(goal) { topic } else { goal };
     let topic = topic.split_whitespace().collect::<Vec<_>>().join(" ");
     let topic: String = topic.chars().take(160).collect();
     let made_goal = if topic.is_empty() {
@@ -146,6 +149,12 @@ mod tests {
         let (g, d) = repaired(Some("fix it"), None, (None, None), "Add login rate limits");
         assert!(gaps(Some(&g), Some(&d)).is_empty(), "{g} / {d}");
         assert!(g.contains("Add login rate limits"));
+        // A goal that is only too short keeps its words, with or without a label beside it.
+        for label in ["", "a helper"] {
+            let (g, d) = repaired(Some("Add a line to a.txt"), Some(DONE), (None, None), label);
+            assert!(g.ends_with("Add a line to a.txt"), "{g}");
+            assert_eq!(d, DONE);
+        }
         // Good text stays as written.
         let (g, d) = repaired(Some(GOAL), Some(DONE), (None, None), "x");
         assert_eq!((g.as_str(), d.as_str()), (GOAL, DONE));

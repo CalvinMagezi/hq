@@ -163,7 +163,8 @@ export function BackupView({ status, canStart, version }: { status: BackupStatus
   const look = backupNeedsLook(status)
   const amber = look && canStart
   let body: string
-  if (!known) body = t('settings_backup_unknown_body')
+  if (!status) body = t('settings_backup_unknown_body')
+  else if (!known) body = t('settings_backup_none_body')
   else if (status?.failed) body = t('settings_backup_failed')
   else if (status?.overdue && age) body = t('settings_backup_overdue', { age })
   else body = age ? t('settings_backup_on_body', { age }) : t('settings_backup_on')
@@ -172,7 +173,7 @@ export function BackupView({ status, canStart, version }: { status: BackupStatus
       <div className="a-set">
         <div className="a-li">
           <div className="a-li-main">
-            <b>{known ? t('settings_backup_on') : t('settings_backup_unknown_title')}</b>
+            <b>{known ? t('settings_backup_on') : t(status ? 'settings_backup_none_title' : 'settings_backup_unknown_title')}</b>
             <span className={amber ? 'a-warn-t' : undefined}>{body}</span>
             {version && <span>{t('ver_hq_line', { version })}</span>}
           </div>
