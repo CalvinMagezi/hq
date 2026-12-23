@@ -6,6 +6,7 @@
 //! become a note or a task the owner has not yet accepted, never an action.
 
 pub mod finance;
+pub mod notes;
 
 use chrono::NaiveDate;
 use sha2::{Digest, Sha256};
