@@ -34,6 +34,7 @@ import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.rememberCoroutineScope
@@ -47,6 +48,7 @@ import androidx.compose.ui.res.stringResource
 import kotlinx.coroutines.launch
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -129,7 +131,7 @@ fun ChatScreen(
                 val topicPage = state.topics.page
                 // An open topic is a page over the chat. The chat stays composed under it (so Back lands on the same place) and is hidden from a screen reader.
                 Box(if (topicPage != null) Modifier.fillMaxSize().clearAndSetSemantics {} else Modifier.fillMaxSize()) {
-                    if (state.messages.isEmpty() && state.topics.items.isEmpty() && state.live == null) EmptyChat(Suggestions.visible(state.suggestions, state.pillsCleared), actions.onDraft, state.pillChoices, actions.onFewer, actions.onNever) else Conversation(state, actions, onMarkReviewed, onRefreshThread)
+                    if (state.messages.isEmpty() && state.topics.items.isEmpty() && state.live == null) EmptyChat(Suggestions.visible(state.suggestions, state.pillsCleared), actions.onDraft, state.pillChoices, actions.onFewer, actions.onNever) else key(state.threadId) { Conversation(state, actions, onMarkReviewed, onRefreshThread) }
                 }
                 if (topicPage != null) TopicPageView(state, topicPage, actions, rememberBlockActions(state, actions))
             }
@@ -283,15 +285,26 @@ private fun Conversation(state: ChatUiState, actions: ChatActions, onMarkReviewe
     val ctx = remember(state.messages, state.editing, state.offline, state.running, state.threadId, onMarkReviewed, onRefreshThread) {
         MessageContext(state.messages, state.editing, state.offline, state.running, state.threadId, onMarkReviewed, onRefreshThread)
     }
-    val list = rememberLazyListState()
+    // The rows below the newest message: those waiting on the phone, and a reply that failed or is being written.
+    val below = waitingFirst.size + if (state.failed || state.live != null) 1 else 0
+    val chat = state.threadId.orEmpty()
+    val back = remember { ReadingPlace.of(chat, newestFirst) }
+    val list = rememberLazyListState(back?.let { it.first + below } ?: 0, back?.second ?: 0)
     example.hq.spike.ui.shell.ReselectEffect(Place.Chat, list, readsAgain = false)
     val away by remember { derivedStateOf { list.firstVisibleItemIndex > LATEST_AFTER } }
     // Where the reader is, kept for the resume point: the message at the top edge once they have read back, nothing at the latest.
     val itemsNow by androidx.compose.runtime.rememberUpdatedState(newestFirst)
-    val queuedNow by androidx.compose.runtime.rememberUpdatedState(waitingFirst.size)
+    val belowNow by androidx.compose.runtime.rememberUpdatedState(below)
     LaunchedEffect(list) {
         snapshotFlow { list.firstVisibleItemIndex to list.isScrollInProgress }.collect { (at, moving) ->
-            if (!moving) example.hq.spike.ui.shell.ResumePoint.chatAnchor = if (at > LATEST_AFTER) anchorOf(itemsNow.getOrNull(at - queuedNow)) else null
+            if (!moving) example.hq.spike.ui.shell.ResumePoint.chatAnchor = if (at > LATEST_AFTER) anchorOf(itemsNow.getOrNull(at - belowNow)) else null
+        }
+    }
+    DisposableEffect(list) {
+        onDispose {
+            val at = list.firstVisibleItemIndex
+            val row = itemsNow.getOrNull(at - belowNow)
+            ReadingPlace.leave(chat, row?.let { ReadingPlace.At(it.key, list.firstVisibleItemScrollOffset, near = at <= LATEST_AFTER, newest = itemsNow.firstOrNull()?.key) })
         }
     }
     val foldPick = state.topics.pick?.takeIf { it.mode == PickMode.Fold }
@@ -303,11 +316,11 @@ private fun Conversation(state: ChatUiState, actions: ChatActions, onMarkReviewe
         // A message a card or marker hides is found by the item that stands for it.
         val byItem = state.focus.itemId?.let { TopicItems.indexOfItem(newestFirst, it) } ?: -1
         val at = if (byItem >= 0) byItem else WorkRows.indexOfMessage(newestFirst, id)
-        if (at < 0) return@LaunchedEffect
+        if (at < 0 || !ReadingPlace.takeFocus(state.focus)) return@LaunchedEffect
         // A result inside a folded row opens the row, so the message it found is the one on screen.
         (newestFirst[at] as? ChatItem.Work)?.let { opened[it.key] = true }
         // The list runs from the bottom: a negative offset lifts the message off the bottom edge so what came after it shows too.
-        list.scrollToItem(waitingFirst.size + at, -list.layoutInfo.viewportSize.height / 3)
+        list.scrollToItem(below + at, -list.layoutInfo.viewportSize.height / 3)
         lit = (newestFirst[at] as? ChatItem.Topic)?.item?.itemId ?: id
         delay(LIT_MS)
         lit = null
