@@ -57,3 +57,17 @@ class ControlStopReceiver : BroadcastReceiver() {
         PhoneControl.stop(context)
     }
 }
+
+/**
+ * The Stop on the HQ home screen's "HQ is acting" chip. Exported, behind the same signature permission as answering an
+ * approval, so only an app signed with our key can send it. It can only take authority away.
+ */
+class HomeStopReceiver : BroadcastReceiver() {
+    override fun onReceive(context: Context, intent: Intent) {
+        if (intent.action != ACTION) return
+        PhoneControl.attach(context)
+        PhoneControl.stop(context)
+    }
+
+    private companion object { const val ACTION = "online.agenthq.app.action.CONTROL_STOP" }
+}

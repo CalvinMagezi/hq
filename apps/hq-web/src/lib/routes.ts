@@ -28,6 +28,7 @@ export const ROUTE_TABLE: RouteRow[] = [
   { web: '/tasks?view=board', phone: 'hq://web/board', replaces: [] },
   { web: '/tasks?view=timeline', phone: 'hq://web/timeline', replaces: [] },
   { web: '/reminders', phone: 'hq://settings/reminders', replaces: [] },
+  { web: '/activity', phone: 'hq://web/activity', replaces: [] },
   { web: '/helpers', phone: 'hq://helpers', replaces: ['/sessions'] },
   { web: '/helpers/:id', phone: 'hq://helpers/{id}', replaces: ['/sessions?id={id}'] },
   { web: '/inbox', phone: 'hq://inbox', replaces: ['/notifications'] },
@@ -195,7 +196,7 @@ export function liteRedirect(pathname: string): LiteRedirect | null {
   const path = trimPath(pathname)
   const to = (p: string): Target => ({ to: p, search: {}, hash: '' })
   if (path === '/chat' || path.startsWith('/chat/')) return { target: to('/notes'), notice: { key: 'lite_no_place', place: 'chat' } }
-  if (path === '/helpers' || path.startsWith('/helpers/') || path === '/sessions' || path.startsWith('/sessions/')) {
+  if (path === '/activity' || path === '/helpers' || path.startsWith('/helpers/') || path === '/sessions' || path.startsWith('/sessions/')) {
     return { target: to('/notes'), notice: { key: 'lite_no_place', place: 'helpers' } }
   }
   if (path === '/settings/spending') return { target: to('/settings/browser'), notice: { key: 'lite_no_spending' } }

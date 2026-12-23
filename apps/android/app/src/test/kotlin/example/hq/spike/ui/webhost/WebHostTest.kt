@@ -10,6 +10,7 @@ class WebHostTest {
     @Test fun everyPageIsLoadedWithTheEmbedFlagAndOnlyThePagesTheHostKnows() {
         assertEquals("http://127.0.0.1:5678/settings/spending?embed=1", WebHost.url(WebPage.Usage))
         assertEquals("http://127.0.0.1:5678/tasks?view=board&embed=1", WebHost.url(WebPage.Board))
+        assertEquals("http://127.0.0.1:5678/activity?embed=1", WebHost.url(WebPage.Activity))
         assertEquals("http://127.0.0.1:5678/tasks?view=timeline&embed=1", WebHost.url(WebPage.Timeline))
         assertNull(WebPage.fromSlug("home"))
         assertEquals(WebPage.Timeline, WebPage.fromSlug("TimeLine"))

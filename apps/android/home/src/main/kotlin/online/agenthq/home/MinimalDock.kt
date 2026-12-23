@@ -242,7 +242,7 @@ private fun DockIcon(app: LaunchableApp, modifier: Modifier) {
         contentAlignment = Alignment.Center,
     ) {
         if (bitmap != null) {
-            Image(bitmap, app.label, Modifier.size(Tokens.DockIcon))
+            Image(bitmap, app.label, Modifier.size(Tokens.DockIcon).notifiedDot(app.packageName))
         } else {
             BasicText(
                 app.label,

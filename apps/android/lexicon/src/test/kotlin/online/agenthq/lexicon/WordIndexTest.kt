@@ -1,4 +1,4 @@
-package online.agenthq.keys
+package online.agenthq.lexicon
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse

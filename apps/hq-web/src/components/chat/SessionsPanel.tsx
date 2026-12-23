@@ -24,7 +24,7 @@ const ago = (when: string | null) => (when ? relTime(parseSqliteUtc(when)) : '')
 
 interface Props {
   sessions: WatchedSession[]
-  /** Running coding sessions across desks, shown under "At their desks". */
+  /** Running coding sessions across desks, shown under "Helpers at work". */
   desks?: HarnessSession[]
   busy: Set<string>
   onUnwatch: (id: string) => void

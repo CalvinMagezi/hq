@@ -23,7 +23,7 @@ export interface SettingsRowDef {
   id: string
   label: StringKey
   /** Null for a row that acts instead of opening a page (Sign out this browser). */
-  path: SettingsPath | '/helpers' | '/tasks' | '/reminders' | null
+  path: SettingsPath | '/activity' | '/helpers' | '/tasks' | '/reminders' | null
 }
 
 export interface SettingsGroupDef {
@@ -92,6 +92,7 @@ export function allSettingsGroups({ lite, hub }: WhereHqRuns): SettingsGroupDef[
         { id: 'safety', label: 'row_safety', path: '/settings/safety' },
         { id: 'folders', label: 'row_folders', path: '/settings/folders' },
         { id: 'access', label: 'row_access', path: '/settings/access' },
+        { id: 'activity', label: 'row_activity', path: '/activity' },
         { id: 'memory', label: 'row_memory', path: '/settings/memory' },
       ],
     },
@@ -112,10 +113,10 @@ export function allSettingsGroups({ lite, hub }: WhereHqRuns): SettingsGroupDef[
 }
 
 /** The rows Home lists: the short screen. The rest hang off these pages (see `relatedRows`) or are found by search. */
-const SHOWN = new Set(['devices', 'keys', 'notifications', 'time', 'version', 'data', 'signout', 'safety', 'folders', 'access', 'backup'])
+const SHOWN = new Set(['work_tasks', 'work_helpers', 'devices', 'keys', 'notifications', 'time', 'version', 'data', 'signout', 'safety', 'folders', 'access', 'activity', 'backup'])
 
 /** Lite has no other door to its tasks and reminders, so Lite keeps both on Home. */
-const LITE_SHOWN = new Set(['work_tasks', 'work_reminders'])
+const LITE_SHOWN = new Set(['work_reminders'])
 
 /** The groups on Home, in the phone's order, with the web's own group among them. Lite and the HQ window drop what does not apply. */
 export function settingsGroups(where: WhereHqRuns): SettingsGroupDef[] {

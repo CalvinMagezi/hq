@@ -37,6 +37,58 @@ class HomeSearchTest {
         assertEquals(labels.take(8), rankApps(labels, "app") { it })
     }
 
+    @Test fun theLikelierAppComesFirstAmongEqualMatches() {
+        val labels = listOf("Calculator", "Calendar", "Camera")
+        val order = mapOf("Camera" to 0, "Calendar" to 1)
+        val ranked = rankApps(labels, "ca", { order[it] ?: Int.MAX_VALUE }) { it }
+        assertEquals(listOf("Camera", "Calendar", "Calculator"), ranked)
+    }
+
+    @Test fun useNeverLiftsAMatchInsideAWordOverAWordStart() {
+        val labels = listOf("Podcasts", "Castbox")
+        val ranked = rankApps(labels, "cast", { if (it == "Podcasts") 0 else 1 }) { it }
+        assertEquals(listOf("Castbox", "Podcasts"), ranked)
+    }
+
+    @Test fun initialsFindAppsByWordsAndCapitals() {
+        val labels = listOf("Google Maps", "WhatsApp", "YouTube", "Gmail")
+        assertEquals(listOf("Google Maps", "Gmail"), rankApps(labels, "gm") { it })
+        assertEquals("WhatsApp", rankApps(labels, "wa") { it }.first())
+        assertEquals("YouTube", rankApps(labels, "yt") { it }.first())
+    }
+
+    @Test fun oneSlipStillFindsTheApp() {
+        val labels = listOf("Chrome", "Calendar", "Spotify", "WhatsApp")
+        for (slip in listOf("chrme", "chromr", "chrmoe", "chromee")) {
+            assertEquals(slip, listOf("Chrome"), rankApps(labels, slip) { it })
+        }
+        assertEquals(listOf("Calendar"), rankApps(labels, "calnd") { it })
+        assertTrue(rankApps(labels, "chmre") { it }.isEmpty())
+        assertTrue(rankApps(labels, "xpt") { it }.isEmpty())
+    }
+
+    @Test fun slipsAreOnlyARescueWhenNothingMatchesAsTyped() {
+        val labels = listOf("Mail", "Main menu")
+        assertEquals(listOf("Mail"), rankApps(labels, "mail") { it })
+    }
+
+    @Test fun notesAndEventsAreFoundByAnyWordOrderAndHiddenWhenLocked() {
+        val phone = state.copy(
+            recentNotes = listOf(
+                HqRecentNote("Notebooks/Projects/Phone theme plan.md", "", "Projects", 2),
+                HqRecentNote("Notebooks/Inbox/Groceries.md", "Groceries", "Inbox", 1),
+            ),
+            calendarEvents = listOf(
+                HqCalendarEvent(2_000, 3_000, false, "Plan review"),
+                HqCalendarEvent(1_000, 1_500, false, "Phone plan"),
+            ),
+        )
+        assertEquals(listOf("Phone theme plan"), noteSearchRows(phone, false, "plan phone").map(::noteTitle))
+        assertEquals(listOf("Phone plan", "Plan review"), eventSearchRows(phone, false, "plan").map { it.title })
+        assertTrue(noteSearchRows(phone, true, "plan").isEmpty())
+        assertTrue(eventSearchRows(phone, true, "plan").isEmpty())
+    }
+
     @Test fun lockedHidesAllHqRows() {
         assertTrue(hqSearchRows(state, locked = true, query = "review").isEmpty())
     }
