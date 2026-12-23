@@ -28,9 +28,9 @@ import org.json.JSONObject;
  * the app asks its own hq over loopback instead. The first poll after install only records what is
  * already there, so a backlog never arrives as a flood.
  *
- * When the owner has signed the phone in to their HQ on a server (ServerHq), that HQ is asked too, once
- * a minute and with the ETag of its last answer, so a list that has not changed costs a bodiless 304 on
- * mobile data. Its items keep their own seen list and carry ServerHq.ID_PREFIX, so a notification and its
+ * When the owner has signed the phone in to their HQ on a server (ServerHq), that HQ is asked too, with
+ * the ETag of its last answer, so a list that has not changed costs a bodiless 304 on mobile data. A socket
+ * to it ({@link ServerLink}) says when to ask; while the socket is down it is asked once a minute. Its items keep their own seen list and carry ServerHq.ID_PREFIX, so a notification and its
  * answer go back to the HQ that asked.
  */
 final class Alerts {
@@ -45,6 +45,8 @@ final class Alerts {
     private static final String SERVER_SEEN = "server_seen";
     private static final String SERVER_ETAG = "server_etag";
     private static final long SERVER_POLL_MS = 60_000;
+    /** The look at a server HQ while its socket is up: only a backstop, the socket says when to look. */
+    private static final long SERVER_LINKED_POLL_MS = 300_000;
     private static final String SEP = "\n";
     private static long lastServerPoll;
     /** One poll at a time: the loop and a reminder's alarm both ask, and two at once would post the same notice twice. */
@@ -90,7 +92,7 @@ final class Alerts {
         try {
             boolean linked = example.hq.spike.data.HqServices.Companion.get(c).getConnection().getConnected().getValue();
             if (!linked) return POLL_MS;
-            if (ServerHq.current(c) != null) return SERVER_POLL_MS;
+            if (ServerHq.current(c) != null && !ServerLink.up()) return SERVER_POLL_MS;
             if (!example.hq.spike.capture.Outbox.Companion.of(c).all().isEmpty()) return POLL_MS;
             if (example.hq.spike.modes.ModeRunner.needsClock(c)) return POLL_MS;
             return LINKED_POLL_MS;
@@ -104,6 +106,7 @@ final class Alerts {
         AlertPoster.migrate(c);
         for (NotificationChannel ch : AlertPoster.channels(c)) nm.createNotificationChannel(ch);
         nm.deleteNotificationChannel("alerts");
+        ServerLink.start(c, alive);
         String lastProblem = "";
         while (alive.getAsBoolean()) {
             try {
@@ -172,6 +175,18 @@ final class Alerts {
             Log.w(HubService.TAG, "alarm server poll failed: " + e.getClass().getSimpleName());
         }
         return answered;
+    }
+
+    /** The server HQ's socket says what waits there may have changed: look now, on the caller's thread. */
+    static void serverMoved(Context c) {
+        try {
+            synchronized (POLLING) {
+                lastServerPoll = 0;
+                pollServerLocked(c);
+            }
+        } catch (IOException | JSONException | RuntimeException e) {
+            Log.w(HubService.TAG, "server alert poll failed: " + e.getClass().getSimpleName());
+        }
     }
 
     private static void poll(Context c) throws IOException, JSONException {
@@ -362,7 +377,7 @@ final class Alerts {
         lastServerPoll = 0;
     }
 
-    /** The owner's HQ on a server, at most once a minute; nothing when the phone is not signed in to one. */
+    /** The owner's HQ on a server, at most once a minute (five with its socket up); nothing when the phone is not signed in to one. */
     private static void pollServer(Context c) throws IOException, JSONException {
         synchronized (POLLING) {
             pollServerLocked(c);
@@ -371,7 +386,8 @@ final class Alerts {
 
     private static void pollServerLocked(Context c) throws IOException, JSONException {
         long now = android.os.SystemClock.elapsedRealtime();
-        if (lastServerPoll != 0 && now - lastServerPoll < SERVER_POLL_MS) return;
+        long gap = ServerLink.up() ? SERVER_LINKED_POLL_MS : SERVER_POLL_MS;
+        if (lastServerPoll != 0 && now - lastServerPoll < gap) return;
         lastServerPoll = now;
         ServerHq.Server server = ServerHq.current(c);
         if (server == null) return;

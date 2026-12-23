@@ -74,4 +74,11 @@ class HelperStoryRowTest {
         rule.onNodeWithContentDescription("Stop watching Fix the build").performClick()
         assertEquals(listOf("a"), stopped)
     }
+
+    @Test fun theDetailsOpenTheHelperToAnswerOrStopIt() {
+        val opened = mutableListOf<String>()
+        rule.setContent { HqTheme { HelperDetailSheet(SessionsUi(sessions = listOf(session("a", "Fix the build")), openId = "a"), ChatActions()) { opened += it } } }
+        rule.onNodeWithText("Answer, steer or stop").performClick()
+        assertEquals(listOf("a"), opened)
+    }
 }

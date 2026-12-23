@@ -1,0 +1,1 @@
+**What waits on your server HQ reaches the phone in seconds.** The phone keeps a socket to it that carries only "something changed", in place of asking once a minute. The HQ on the server needs this update too; with an older one the phone keeps asking by the clock.

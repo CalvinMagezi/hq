@@ -95,6 +95,11 @@ suspend fun HqClient.taskComments(id: String): List<HqClient.TaskComment> =
         JSONObject(text).optJSONArray("comments").objects().map { HqClient.TaskComment(it.optString("id"), it.optString("author", ""), it.optString("body", ""), it.optString("created_at", "")) }
     }
 
+suspend fun HqClient.taskCheckpoint(id: String): HqClient.TaskCheckpoint? =
+    send(authed("/api/tasks/${java.net.URLEncoder.encode(id, "UTF-8")}/checkpoint").build()) { text ->
+        JSONObject(text).optJSONObject("checkpoint")?.let { HqClient.TaskCheckpoint(it.optString("summary", ""), it.optString("next_step", ""), it.optString("open_questions", "")) }
+    }
+
 suspend fun HqClient.addTaskComment(id: String, body: String) {
     send(authed("/api/tasks/${java.net.URLEncoder.encode(id, "UTF-8")}/comments").post(json(JSONObject().put("body", body).put("author", "operator"))).build()) { }
 }

@@ -192,7 +192,7 @@ private fun rememberBlockActions(state: ChatUiState, actions: ChatActions): Bloc
 
 /** What sits over the whole shell, bars included: pages, the note sheet and the line at the bottom. */
 @Composable
-fun ChatOverlays(state: ChatUiState, actions: ChatActions, onOpenInNotes: (String) -> Unit = {}) {
+fun ChatOverlays(state: ChatUiState, actions: ChatActions, onOpenHelper: (String) -> Unit = {}, onOpenInNotes: (String) -> Unit = {}) {
     val go = LocalGoTo.current
     val blocks = rememberBlockActions(state, actions)
     val pickers = rememberSystemPickers(actions.onFiles, actions.onNotice)
@@ -221,7 +221,7 @@ fun ChatOverlays(state: ChatUiState, actions: ChatActions, onOpenInNotes: (Strin
             ))
         }
         state.export?.let { ExportOverlay(it, ExportActions(actions.onExportFormat, actions.onExportClose, actions.onExportAgain, actions.onNotice)) }
-        if (state.sessions.open) HelperDetailSheet(state.sessions, actions)
+        if (state.sessions.open) HelperDetailSheet(state.sessions, actions, onOpenHelper)
         if (state.sessions.openedTeam != null) TeamSheet(state.sessions, actions)
         if (state.addOpen) AddSheet(actions, pickers)
         state.picker?.let { PickerSheet(it, actions) }

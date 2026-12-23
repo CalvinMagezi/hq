@@ -1,3 +1,4 @@
+import { peekOnClick } from '~/lib/peek'
 import { Link } from '@tanstack/react-router'
 import { activityWord } from '~/lib/helperView'
 import { agentName } from '~/lib/names'
@@ -100,7 +101,7 @@ export function DeskTray({ sessions, nowMs }: DeskTrayProps) {
             const age = shortAge(parseSqliteUtc(activityAt(session)), nowMs)
             return (
               <li key={session.id}>
-                <Link to="/helpers/$id" params={{ id: session.id }} className="hq-desk-row" data-desk-state={state}>
+                <Link to="/helpers/$id" params={{ id: session.id }} className="hq-desk-row" data-desk-state={state} onClick={peekOnClick({ kind: 'helper', id: session.id })}>
                   <span className={`hq-desk-bar is-${state}`} aria-hidden="true" />
                   <span className="hq-desk-agent a-cap a-muted">{shortAgentName(session.harness)}</span>
                   <b className="hq-desk-label a-body-sm-b">{sessionTitle(session)}</b>

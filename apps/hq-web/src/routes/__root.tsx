@@ -36,6 +36,7 @@ import { ToastHost } from '~/components/ui/Toast'
 import { listenForDesktopDownloads } from '~/lib/desktopDownload'
 import { AppRail } from '~/components/AppRail'
 import { NeedsTray } from '~/components/notifications/NeedsTray'
+import { PeekHost } from '~/components/peek/PeekHost'
 import { BottomNav } from '~/components/BottomNav'
 import { useNeedsYouCount } from '~/components/sessions/useNeedsYouCount'
 import alignedCss from '~/styles/aligned-ui.css?url'
@@ -483,6 +484,7 @@ function VaultShell({ embedded }: { embedded: boolean }) {
         {!embedded && !signedOut && !signInNeeded && <AppLockGate />}
         <main className="a-main" id="hq-main">
           {!embedded && !signedOut && !signInNeeded && <NeedsTray pathname={pathname} />}
+          {!signedOut && !signInNeeded && <PeekHost />}
           {!embedded && <SavedStrip state={connection.state} pathname={pathname} />}
           <div className="hq-place">
             <TopBarSlotContext.Provider value={embedded || signedOut ? null : chatSlot}>

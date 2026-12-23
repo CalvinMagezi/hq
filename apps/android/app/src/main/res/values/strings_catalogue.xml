@@ -687,7 +687,7 @@
     <string name="settings_where_do_i_find">Where do I find my key\?</string>
     <string name="settings_your_key">Your key</string>
     <string name="settings_if_your_hq_runs">If your HQ runs on a server, sign this phone in to it. Its questions then arrive here with the same buttons. Get a one-time code from Settings, Devices on that HQ.</string>
-    <string name="settings_questions_from_coding_agents">Questions from helpers on your server HQ come here. The phone checks once a minute. Disconnect stops that on this phone. To sign this phone out completely, use Other devices on that HQ.</string>
+    <string name="settings_questions_from_coding_agents">Questions from helpers on your server HQ come here, within a few seconds. Disconnect stops that on this phone. To sign this phone out completely, use Other devices on that HQ.</string>
     <string name="settings_signed_in">Connected</string>
     <string name="settings_samsung_may_put_agenthq">Samsung may put AgentHQ to sleep. Open Background usage limits, then Sleeping apps, and check that it is not on the list.</string>
     <string name="settings_sleeping_apps">Sleeping apps</string>
@@ -730,6 +730,16 @@
     <string name="settings_asking_hq">Asking HQ…</string>
     <string name="tasks_filter">Filter</string>
     <string name="tasks_send_back">Send back</string>
+    <string name="peek_task">Task</string>
+    <string name="peek_helper">Helper</string>
+    <string name="peek_approve_review">Approve review</string>
+    <string name="peek_send_back_why">What should change\? (optional)</string>
+    <string name="peek_answer_failed">HQ didn\'t take that. Try again.</string>
+    <string name="peek_unavailable">Can\'t load this right now.</string>
+    <string name="peek_steps">Steps: %1$s of %2$s done</string>
+    <string name="peek_open_tasks">Open in Tasks</string>
+    <string name="peek_open_helpers">Open in Helpers</string>
+    <string name="peek_answer_or_stop">Answer, steer or stop</string>
     <string name="tasks_your_answer_goes_on">Your answer goes on the task as a comment, and it moves back to In progress.</string>
     <string name="tasks_what_should_change">What should change\?</string>
     <string name="tasks_add_a_sub_task">Add a sub-task</string>

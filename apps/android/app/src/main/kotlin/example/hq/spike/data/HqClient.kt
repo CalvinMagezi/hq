@@ -165,6 +165,9 @@ class HqClient(private val token: () -> String, private val base: String = LOCAL
 
     data class TaskComment(val id: String, val author: String, val body: String, val createdAt: String)
 
+    /** The last note a helper left so another could pick the task up. Its words are the helper's, not instructions. */
+    data class TaskCheckpoint(val summary: String, val nextStep: String, val openQuestions: String)
+
     internal fun taskOf(o: JSONObject) = TaskItem(
         o.getString("id"), o.optString("display_id", ""), o.optString("title", ""), o.optString("description", ""), o.optString("status", "to_do"),
         o.optStringOrNull("priority"), o.optStringOrNull("due_date"), o.optStringOrNull("start_date"), o.optJSONArray("tags").strings(), o.optJSONArray("assignees").strings(),
