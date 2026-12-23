@@ -24,6 +24,8 @@ class SecretGuardTest {
             "OPENAI_API_KEY" + "=abc123def456ghi789",
             "-----BEGIN " + "RSA PRIVATE KEY-----\nMIIE",
             "here it is $bare",
+            "here it is " + "hqw_" + "0123456789abcdef".repeat(4),
+            "use " + "MTIzNDU2Nzg5MDEyMzQ1Njc4" + ".AAAAAA." + "FakeToken0ForRedaction1Test2FakeToken3X",
         ).forEach { assertNotNull(it, SecretGuard.find(it)) }
     }
 

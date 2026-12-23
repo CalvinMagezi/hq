@@ -21,6 +21,8 @@ describe('findSecret', () => {
     ['an assignment', 'OPENAI_API_KEY' + '=abc123def456ghi789'],
     ['a private key block', '-----BEGIN ' + 'RSA PRIVATE KEY-----\nMIIE'],
     ['a bare random token', `here it is ${BARE}`],
+    ['an HQ device token', `here it is ${join('hqw_', '0123456789abcdef'.repeat(4))}`],
+    ['a chat bot token', `use ${join('MTIzNDU2Nzg5MDEyMzQ1Njc4', '.AAAAAA.', 'FakeToken0ForRedaction1Test2FakeToken3X')}`],
   ])('flags %s', (_name, text) => {
     expect(findSecret(text)).not.toBeNull()
   })
