@@ -2,15 +2,17 @@
 audience: owner
 order: 15
 summary: "One long chat, kept tidy: how HQ files your chat into topics, and how to fold, fix or undo them."
-updated: 2026-12-08
+updated: 2026-12-22
 ---
 
 # Topics
 
-HQ has one chat. There is no list of chats, no New chat and no chat switcher, on the phone, the web,
-the desktop app, Telegram or Discord. Everything you say lands in the same place, and topics keep it
-readable: HQ files stretches of the chat under a name, folds them behind a card, and brings them back
-when you return to them.
+HQ has one main chat. There is no New chat and no list of old chats, on the phone, the web, the
+desktop app, Telegram or Discord. Topics keep it readable: HQ files stretches of the chat under a
+name, folds them behind a card, and brings them back when you return to them.
+
+A topic can also have a chat of its own, so a long piece of work runs beside the main chat instead
+of queuing behind it. The server supports this now. The apps do not show a topic's chat yet.
 
 Topics are on unless you turn them off. Your own answer in the app wins over the config file.
 

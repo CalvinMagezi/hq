@@ -147,6 +147,11 @@ fn order_by(sort: TaskSort) -> String {
         TaskSort::Updated => {
             "t.updated_at DESC, t.created_at DESC, t.display_id DESC, t.id DESC".to_string()
         }
+        TaskSort::Activity => {
+            "COALESCE((SELECT a.at FROM task_last_activity a WHERE a.task_id = t.id), \
+             datetime(t.created_at)) DESC, t.created_at DESC, t.display_id DESC, t.id DESC"
+                .to_string()
+        }
         TaskSort::Created => "t.created_at DESC, t.display_id DESC, t.id DESC".to_string(),
         TaskSort::Priority => {
             format!("{PRIORITY_RANK_SQL}, t.due_date IS NULL, t.due_date, t.created_at, t.id")

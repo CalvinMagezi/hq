@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use anyhow::{Context, Result, bail};
 use clap::Subcommand;
 use hq_core::config::HqConfig;
-use hq_finance::{export::drafts_from_export, ledger, validate};
+use hq_finance::{export::export_with_payees, ledger, validate};
 
 /// Where the ledger lives. Under `_data/`, which agent read tools refuse and the vault listing skips.
 const LEDGER_REL: &str = "_data/finance/ledger.md";
@@ -32,10 +32,14 @@ pub enum FinanceCommand {
     },
 }
 
-fn read_drafts(messages: &Path) -> Result<Vec<hq_finance::parse::Draft>> {
+/// A run that writes nothing passes no coder, so it does not create the key either.
+fn read_drafts(
+    messages: &Path,
+    code: &dyn Fn(&str) -> String,
+) -> Result<Vec<hq_finance::parse::Draft>> {
     let json = std::fs::read_to_string(messages)
         .with_context(|| format!("{} cannot be read", messages.display()))?;
-    drafts_from_export(&json).context("the export is not a list of { sender, date, body }")
+    export_with_payees(&json, code).context("the export is not a list of { sender, date, body }")
 }
 
 pub fn run(config: &HqConfig, command: FinanceCommand) -> Result<()> {
@@ -46,7 +50,11 @@ pub fn run(config: &HqConfig, command: FinanceCommand) -> Result<()> {
 }
 
 fn import(config: &HqConfig, messages: &Path, dry_run: bool) -> Result<()> {
-    let drafts = read_drafts(messages)?;
+    let drafts = if dry_run {
+        read_drafts(messages, &|_| String::new())?
+    } else {
+        read_drafts(messages, &hq_tools::finance::payee_coder())?
+    };
     let path = config.vault_path.join(LEDGER_REL);
     let existing = match std::fs::read_to_string(&path) {
         Ok(text) => Some(text),
@@ -59,7 +67,7 @@ fn import(config: &HqConfig, messages: &Path, dry_run: bool) -> Result<()> {
         println!("dry run: nothing written");
         return Ok(());
     }
-    if added == 0 {
+    if existing.as_deref() == Some(note.as_str()) {
         println!("the ledger is up to date");
         return Ok(());
     }
@@ -72,7 +80,7 @@ fn import(config: &HqConfig, messages: &Path, dry_run: bool) -> Result<()> {
 }
 
 fn check(messages: &Path) -> Result<()> {
-    let report = validate::replay(&read_drafts(messages)?);
+    let report = validate::replay(&read_drafts(messages, &|_| String::new())?);
     println!("{}", serde_json::to_string_pretty(&report)?);
     match report.explained_share() {
         Some(s) => println!(

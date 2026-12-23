@@ -63,6 +63,9 @@ pub struct Draft {
     pub confidence: Confidence,
     pub review: ReviewState,
     pub parser_version: u32,
+    /// An opaque code for who was paid or paid. Never the name or number itself.
+    #[serde(default)]
+    pub payee_code: Option<String>,
 }
 
 impl Draft {
@@ -94,6 +97,7 @@ impl Draft {
             .take()
             .or_else(|| other.received_on.clone());
         self.confidence = confidence_of(&self.txn_id, &self.occurred_at);
+        self.payee_code = self.payee_code.take().or_else(|| other.payee_code.clone());
     }
 }
 
@@ -233,6 +237,46 @@ fn classify(body: &str) -> Option<(Kind, i64)> {
     Some((kind, amount))
 }
 
+static PAID_NAME_FIRST: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"(?i)you have paid\s+(\D.*?)\s+UGX\b").unwrap());
+static AFTER_AMOUNT: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(&format!(r"(?i){NUM}\s+(?:to|from|for)\s+(.+)")).unwrap());
+static PARTY_END: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"(?i)\s+on \d{4}-|[\s.]+(?:fee|charge|new balance|balance|reason|id|your|at a fee)\b|\s\.|\.\s*$")
+        .unwrap()
+});
+static PHONE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"[0-9]{9,}").unwrap());
+const PHONE_DIGITS: usize = 9;
+
+/// Who the money went to or came from, normalised so the same party reads the same twice. Personal
+/// data: the caller turns it into a code at once and never stores or prints it.
+pub fn counterparty(kind: Kind, body: &str) -> Option<String> {
+    if !matches!(
+        kind,
+        Kind::Sent | Kind::Paid | Kind::Received | Kind::Purchase
+    ) {
+        return None;
+    }
+    let party = PAID_NAME_FIRST
+        .captures(body)
+        .map(|c| c[1].to_string())
+        // "paid UGX 900 to X ... UGX 0" is an amount first, not a name first.
+        .filter(|p| !p.to_ascii_lowercase().starts_with("ugx"))
+        .or_else(|| AFTER_AMOUNT.captures(body).map(|c| c[2].to_string()))?;
+    let party = PARTY_END.split(&party).next().unwrap_or_default();
+    // A number outlives a renamed contact; its last digits match with or without the country code.
+    if let Some(number) = PHONE.find(party) {
+        let n = number.as_str();
+        return Some(n[n.len() - PHONE_DIGITS..].to_string());
+    }
+    let name = party
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+        .to_lowercase();
+    (!name.is_empty()).then_some(name)
+}
+
 /// One-time-code messages are never parsed or stored. Only the `<#>` app-hash marker at the very
 /// start of the message is recognised, as the SMS Retriever format requires: a transaction that
 /// carries the marker in text a sender controls is not a code. A code message without the marker is
@@ -285,6 +329,7 @@ pub fn parse(sender: &str, body: &str) -> Option<Draft> {
         confidence,
         review: ReviewState::Draft,
         parser_version: PARSER_VERSION,
+        payee_code: None,
     })
 }
 
@@ -336,6 +381,57 @@ mod tests {
         assert!(parse_at("MTNMobMoney", b, 0).is_some());
         assert!(is_one_time_code("  \n<#> code 1"));
         assert!(parse_at("MTNMobMoney", &format!("<#> {b}"), 0).is_none());
+    }
+
+    #[test]
+    fn the_same_party_reads_the_same_whatever_the_message_shape() {
+        let party = |b: &str| parse("MTNMobMoney", b).and_then(|d| counterparty(d.kind, b));
+        let number = Some("700000000".to_string());
+        assert_eq!(
+            party(
+                "You have sent UGX 32,000 to PAT DOE, 0700000000 on 2026-03-04 10:11:12, fee: 218. ID :47152250553."
+            ),
+            number
+        );
+        assert_eq!(
+            party(
+                "You have received UGX 5,000 from PAT DOE, 256700000000 on 2026-03-05 09:00:00. ID: 1000000002."
+            ),
+            number
+        );
+        assert_eq!(
+            party("You have paid Corner Shop 901368 UGX 25,771.  Fee: UGX 0. ID: 19702351163."),
+            Some("corner shop 901368".into())
+        );
+        assert_eq!(
+            party(
+                "You have paid UGX 900 to  CORNER  SHOP . on 2026-03-05 09:00:00. ID: 1000000003."
+            ),
+            Some("corner shop".into())
+        );
+        assert_eq!(
+            party(
+                "You have received UGX 5,000 from PAT DOE  on 2026-03-05 09:00:00. ID: 1000000004."
+            ),
+            Some("pat doe".into())
+        );
+        assert_eq!(
+            counterparty(
+                Kind::Paid,
+                "PAID.TID 100. UGX 9,000 to CORNER SHOP Charge UGX 100. Bal UGX 9."
+            ),
+            Some("corner shop".into())
+        );
+    }
+
+    #[test]
+    fn an_amount_is_never_taken_for_the_payee() {
+        let b = "You have paid UGX 123456789 to CORNER SHOP. Fee: UGX 0. New balance: UGX 9. ID: 1000000003.";
+        assert_eq!(counterparty(Kind::Paid, b), Some("corner shop".into()));
+        counterparty(
+            Kind::Sent,
+            "You have sent UGX 1,000 to PAT, ٠٧٠٠٠٠٠٠٠٠ on 2026-03-04 09:00:00.",
+        );
     }
 
     #[test]

@@ -286,6 +286,8 @@ pub struct AgentSession {
     /// text an outsider could have written. `None` (a session not built by `SessionBuilder`)
     /// counts as tainted.
     pub(super) taint: Option<crate::governance::TaintTracker>,
+    /// The folder rules the governed tools obey, so memory capture can skip what they cover.
+    pub(super) egress_gate: Option<std::sync::Arc<hq_tools::egress_gate::Gate>>,
     /// Wall-clock start time; set when the session is created.
     pub(crate) start_time: Instant,
     /// Set to true by relay !cancel command; loop checks this each turn.
@@ -362,6 +364,7 @@ impl AgentSession {
             vault_path: None,
             drop_tool_output: false,
             taint: None,
+            egress_gate: None,
             start_time: Instant::now(),
             cancel: Arc::new(AtomicBool::new(false)),
             pending_steer: Arc::new(std::sync::Mutex::new(None)),
@@ -398,6 +401,10 @@ impl AgentSession {
 
     pub fn set_telemetry_db(&mut self, db: Arc<hq_db::Database>) {
         self.telemetry_db = Some(db);
+    }
+
+    pub fn set_egress_gate(&mut self, gate: Option<std::sync::Arc<hq_tools::egress_gate::Gate>>) {
+        self.egress_gate = gate;
     }
 
     /// Share the governed tools' taint tracker with the session's own hooks.

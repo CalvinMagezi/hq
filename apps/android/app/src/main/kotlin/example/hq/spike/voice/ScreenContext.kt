@@ -68,9 +68,15 @@ object ScreenContextRules {
         return ScreenContext(address, host, title(structuredData), now)
     }
 
-    /** The question as it is sent: the owner's words, then one visible line. HQ may fetch the address; the owner reads the same line in the chat. */
-    fun withReference(question: String, ctx: ScreenContext?, textApp: String? = null): String {
-        val lines = listOfNotNull(ctx?.let { "(on my screen: ${it.address})" }, textApp?.let(ScreenTextRules::reference))
+    /**
+     * The question as it is sent: the owner's words, then one visible line. HQ may fetch the address; the owner reads the same line in the chat.
+     * [textWithheld] leaves out the line saying screen text went along, because it looked like a money message.
+     */
+    fun withReference(question: String, ctx: ScreenContext?, textApp: String? = null, textWithheld: Boolean = false): String {
+        val lines = listOfNotNull(
+            ctx?.let { "(on my screen: ${it.address})" },
+            if (textWithheld) null else textApp?.let(ScreenTextRules::reference),
+        )
         return if (lines.isEmpty()) question else question + "\n\n" + lines.joinToString("\n")
     }
 }

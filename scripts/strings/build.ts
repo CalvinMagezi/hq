@@ -44,13 +44,14 @@ export function placeholders(s: string): string[] {
 }
 
 /** Where the web app and HQ Hub read their words; the web file carries only the keys these name. */
-const WEB_SOURCES = [join(ROOT, 'apps/hq-web/src'), join(ROOT, 'apps/desktop/ui/src')]
-const SOURCE_FILE = /\.(ts|tsx)$/
+const WEB_SOURCES = [join(ROOT, 'apps/hq-web/src'), join(ROOT, 'apps/desktop/ui/src'), join(ROOT, 'apps/desktop/ui/terminals.html')]
+const SOURCE_FILE = /\.(ts|tsx|html)$/
 
 function sourceText(dirs: string[]): string {
   const out: string[] = []
   const walk = (dir: string) => {
     if (!existsSync(dir)) return
+    if (statSync(dir).isFile()) return void out.push(readFileSync(dir, 'utf8'))
     for (const name of readdirSync(dir)) {
       const path = join(dir, name)
       if (statSync(path).isDirectory()) walk(path)

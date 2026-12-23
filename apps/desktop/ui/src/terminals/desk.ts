@@ -1,11 +1,12 @@
 // Pure text and state helpers for the floor header, pane headers and end-desk dialog.
+import { t, tn } from '../../../../hq-web/src/strings'
 import { agentLook } from './agents'
 import { tabLabel, type AgentRow } from './format'
 import { panesOf } from './tree'
 import type { DeskChanges, FileChange, Need, Node, Tab, View } from './types'
 
-const SPLIT_KEYS = 'Cmd D splits right, Shift Cmd D splits down'
-const NEXT_PANE_KEY = 'Option Cmd Right next pane'
+const SPLIT_KEYS = t('term_split_keys')
+const NEXT_PANE_KEY = t('term_next_pane_key')
 /** Most changed-file rows shown inside the End desk dialog before collapsing the rest. */
 export const MAX_CHANGE_ROWS = 6
 
@@ -15,10 +16,10 @@ export type PaneEdge = 'working' | 'waiting' | 'idle'
  * that actually exist in the Terminals menu. */
 export function floorLine(root: Node): string {
   const count = panesOf(root).length
-  if (count <= 1) return `1 helper. ${SPLIT_KEYS}`
-  let desks = `${count} helpers`
+  if (count <= 1) return `${tn('term_helpers', 1)}. ${SPLIT_KEYS}`
+  let desks = tn('term_helpers', count)
   if (count === 2 && root.kind === 'split') {
-    desks = root.dir === 'right' ? '2 helpers side by side' : '2 helpers stacked'
+    desks = root.dir === 'right' ? t('term_two_side') : t('term_two_stacked')
   }
   return `${desks}. ${SPLIT_KEYS}, ${NEXT_PANE_KEY}`
 }
@@ -52,8 +53,8 @@ export function paneHeaderData(view: View, tab: Tab, paneId: string, rows: Agent
 export function endDeskCopy(label: string, agentKind: string | null | undefined): { title: string; body: string } {
   const name = agentLook(agentKind).name
   return {
-    title: `End ${label}?`,
-    body: `${name} stops now. What it changed on disk stays.`,
+    title: t('term_end_named_q', { label }),
+    body: t('term_end_body', { name }),
   }
 }
 
@@ -67,14 +68,13 @@ export interface ChangesPresentation {
 export function formatDeskChanges(changes: DeskChanges): ChangesPresentation {
   const total = Math.max(changes.total, changes.files.length)
   if (total === 0) {
-    return { summary: 'Nothing in its folder is uncommitted.', rows: [], more: null }
+    return { summary: t('term_folder_clean'), rows: [], more: null }
   }
-  const noun = total === 1 ? 'changed file' : 'changed files'
   const rows = changes.files.slice(0, MAX_CHANGE_ROWS)
   const hidden = total - rows.length
   return {
-    summary: `Its folder keeps ${total} ${noun} that are not committed.`,
+    summary: tn('term_folder_keeps', total),
     rows,
-    more: hidden > 0 ? `and ${hidden} more` : null,
+    more: hidden > 0 ? t('term_and_more', { n: hidden }) : null,
   }
 }

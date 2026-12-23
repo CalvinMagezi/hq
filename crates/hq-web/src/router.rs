@@ -318,6 +318,7 @@ fn chat_routes(router: Router<Arc<WsState>>) -> Router<Arc<WsState>> {
             post(topics_api::undo_handler),
         )
         .route("/api/topics/{id}", get(topics_api::detail_handler))
+        .route("/api/topics/{id}/chat", post(topic_chat_api::open_handler))
         .route(
             "/api/topics/{id}/messages",
             get(topics_api::messages_handler),

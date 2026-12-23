@@ -49,6 +49,7 @@ pub(crate) const CATALOGUE: &[ToolSpec] = &[
     spec("night", Surfaces::Chat, night).db(),
     spec("approvals_census", Surfaces::Mcp, approvals_census).db(),
     spec("trace", Surfaces::Mcp, trace).db(),
+    spec("egress_report", Surfaces::Both, egress_report).db(),
     spec("browser", Surfaces::Chat, browser).db(),
     spec("helper_browser", Surfaces::Mcp, helper_browser),
     spec("background_turns", Surfaces::Both, background_turns).db(),
@@ -244,6 +245,13 @@ fn trace(s: &ToolServices) -> Tools {
     ]
 }
 
+/// What left this machine, to whom, and what the folder rules held back.
+fn egress_report(s: &ToolServices) -> Tools {
+    vec![Box::new(hq_tools::egress_report::EgressReportTool::new(
+        s.db(),
+    ))]
+}
+
 /// The owner's own Chrome: native chat only, never the MCP registry, where any local client
 /// could read their logged-in pages outside a chat's taint tracking.
 fn browser(_: &ToolServices) -> Tools {
@@ -389,7 +397,10 @@ fn settings_show(_: &ToolServices) -> Tools {
 }
 
 fn routines(s: &ToolServices) -> Tools {
-    hq_tools::routines::create_routine_tools(s.db(), s.vault_path.clone())
+    let thread = s.identity().and_then(|id| {
+        hq_tools::reminders::tools::ReminderOrigin::from_identity(&s.db(), id).thread_id
+    });
+    hq_tools::routines::create_routine_tools(s.db(), s.vault_path.clone(), thread)
 }
 
 /// Remote MCP servers from `remote_mcp:`. The guardian drops the ones marked

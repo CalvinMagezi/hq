@@ -2,7 +2,7 @@
 //! CLI, the phone route and any later caller share one set of rules: the same file, a private
 //! mode, an atomic replace and a single lock against two imports at once.
 
-use crate::export::drafts_from_messages;
+use crate::export::drafts_with_payees;
 use crate::ledger::{self, STATUS_DRAFT};
 use crate::parse::is_one_time_code;
 use serde::{Deserialize, Serialize};
@@ -49,11 +49,13 @@ pub fn ledger_path(vault: &Path) -> PathBuf {
 }
 
 /// Parses `messages` from `senders` only and adds the new transactions to the vault's ledger.
-/// A sender not in the list is dropped before its text is looked at.
+/// A sender not in the list is dropped before its text is looked at. `payee_code` turns a name or
+/// number into the opaque code the ledger keeps.
 pub fn import_messages(
     vault: &Path,
     messages: &[Message],
     senders: &[&str],
+    payee_code: &dyn Fn(&str) -> String,
 ) -> std::io::Result<Receipt> {
     let kept: Vec<&Message> = messages
         .iter()
@@ -61,12 +63,13 @@ pub fn import_messages(
         .collect();
     let (codes, readable): (Vec<&Message>, Vec<&Message>) =
         kept.iter().partition(|m| is_one_time_code(&m.body));
-    let drafts = drafts_from_messages(
+    let drafts = drafts_with_payees(
         readable
             .iter()
             .map(|m| (m.sender.as_str(), m.date, m.body.as_str())),
+        payee_code,
     );
-    // drafts_from_messages never dedupes or adds, so this cannot underflow.
+    // drafts_with_payees never dedupes or adds, so this cannot underflow.
     let unreadable = readable.len() - drafts.len();
     let _guard = WRITE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let path = ledger_path(vault);
@@ -76,7 +79,7 @@ pub fn import_messages(
         Err(e) => return Err(e),
     };
     let (note, added) = ledger::import(existing.as_deref(), &drafts);
-    if added > 0 || existing.is_none() {
+    if existing.as_deref() != Some(note.as_str()) {
         write_private_atomic(&path, &note)?;
     }
     Ok(Receipt {
@@ -145,6 +148,10 @@ mod tests {
 
     const SENT: &str = "You have sent UGX 32,000 to <NAME>, 0700000000 on 2026-03-04 10:11:12, fee: 218. Reason: . New balance: 80,455. ID :47152250553.";
 
+    fn code(s: &str) -> String {
+        format!("c{}", s.len())
+    }
+
     fn msg(sender: &str, body: &str) -> Message {
         Message {
             sender: sender.into(),
@@ -160,6 +167,7 @@ mod tests {
             dir.path(),
             &[msg("MTNMobMoney", SENT), msg("SOMEBANK", SENT)],
             &["MTNMobMoney"],
+            &code,
         )
         .unwrap();
         assert_eq!((r.seen, r.ignored, r.transactions, r.added), (2, 1, 1, 1));
@@ -169,8 +177,13 @@ mod tests {
     fn a_one_time_code_message_is_dropped_before_parsing() {
         let dir = tempfile::tempdir().unwrap();
         let coded = format!("<#> {SENT}");
-        let r =
-            import_messages(dir.path(), &[msg("MTNMobMoney", &coded)], &["MTNMobMoney"]).unwrap();
+        let r = import_messages(
+            dir.path(),
+            &[msg("MTNMobMoney", &coded)],
+            &["MTNMobMoney"],
+            &code,
+        )
+        .unwrap();
         assert_eq!(
             (r.transactions, r.one_time_codes, r.unreadable, r.added),
             (0, 1, 0, 0)
@@ -181,15 +194,26 @@ mod tests {
     fn a_transaction_with_the_marker_inside_it_is_imported() {
         let dir = tempfile::tempdir().unwrap();
         let body = SENT.replace("Reason: .", "Reason: <#> rent.");
-        let r =
-            import_messages(dir.path(), &[msg("MTNMobMoney", &body)], &["MTNMobMoney"]).unwrap();
+        let r = import_messages(
+            dir.path(),
+            &[msg("MTNMobMoney", &body)],
+            &["MTNMobMoney"],
+            &code,
+        )
+        .unwrap();
         assert_eq!((r.transactions, r.one_time_codes, r.added), (1, 0, 1));
     }
 
     #[test]
     fn an_unparsable_allowlisted_message_is_counted_unreadable_and_adds_no_row() {
         let dir = tempfile::tempdir().unwrap();
-        import_messages(dir.path(), &[msg("MTNMobMoney", SENT)], &["MTNMobMoney"]).unwrap();
+        import_messages(
+            dir.path(),
+            &[msg("MTNMobMoney", SENT)],
+            &["MTNMobMoney"],
+            &code,
+        )
+        .unwrap();
         let before = std::fs::read(ledger_path(dir.path())).unwrap();
         let r = import_messages(
             dir.path(),
@@ -198,6 +222,7 @@ mod tests {
                 msg("MTNMobMoney", "Dial *165#"),
             ],
             &["MTNMobMoney"],
+            &code,
         )
         .unwrap();
         assert_eq!(
@@ -210,7 +235,7 @@ mod tests {
     #[test]
     fn counts_balance_for_duplicates_failed_requested_codes_and_empty_input() {
         let dir = tempfile::tempdir().unwrap();
-        let empty = import_messages(dir.path(), &[], &["MTNMobMoney"]).unwrap();
+        let empty = import_messages(dir.path(), &[], &["MTNMobMoney"], &code).unwrap();
         assert_eq!(
             (
                 empty.seen,
@@ -233,7 +258,7 @@ mod tests {
             msg("MTNMobMoney", "Pay with MoMo! Dial *677#"),
             msg("SOMEBANK", SENT),
         ];
-        let r = import_messages(dir.path(), &batch, &["MTNMobMoney"]).unwrap();
+        let r = import_messages(dir.path(), &batch, &["MTNMobMoney"], &code).unwrap();
         assert_eq!((r.seen, r.ignored, r.one_time_codes), (7, 1, 1));
         assert_eq!((r.transactions, r.unreadable), (4, 1));
         assert_eq!(
@@ -248,8 +273,8 @@ mod tests {
     fn importing_the_same_batch_twice_adds_nothing_and_counts_the_drafts() {
         let dir = tempfile::tempdir().unwrap();
         let batch = [msg("MTNMobMoney", SENT)];
-        import_messages(dir.path(), &batch, &["MTNMobMoney"]).unwrap();
-        let again = import_messages(dir.path(), &batch, &["MTNMobMoney"]).unwrap();
+        import_messages(dir.path(), &batch, &["MTNMobMoney"], &code).unwrap();
+        let again = import_messages(dir.path(), &batch, &["MTNMobMoney"], &code).unwrap();
         assert_eq!((again.added, again.waiting_for_review), (0, 1));
     }
 
@@ -258,7 +283,13 @@ mod tests {
     fn the_ledger_is_private_and_no_temp_file_is_left() {
         use std::os::unix::fs::PermissionsExt;
         let dir = tempfile::tempdir().unwrap();
-        import_messages(dir.path(), &[msg("MTNMobMoney", SENT)], &["MTNMobMoney"]).unwrap();
+        import_messages(
+            dir.path(),
+            &[msg("MTNMobMoney", SENT)],
+            &["MTNMobMoney"],
+            &code,
+        )
+        .unwrap();
         let mode = std::fs::metadata(ledger_path(dir.path()))
             .unwrap()
             .permissions()
@@ -271,7 +302,13 @@ mod tests {
     fn a_summary_is_counts_and_a_date_and_none_before_the_first_import() {
         let dir = tempfile::tempdir().unwrap();
         assert!(summary(dir.path()).is_none());
-        import_messages(dir.path(), &[msg("MTNMobMoney", SENT)], &["MTNMobMoney"]).unwrap();
+        import_messages(
+            dir.path(),
+            &[msg("MTNMobMoney", SENT)],
+            &["MTNMobMoney"],
+            &code,
+        )
+        .unwrap();
         let s = summary(dir.path()).unwrap();
         assert_eq!((s.rows, s.waiting_for_review), (1, 1));
         assert_eq!(s.latest_date.as_deref(), Some("2026-03-04"));

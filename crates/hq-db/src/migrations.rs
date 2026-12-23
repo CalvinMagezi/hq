@@ -1489,7 +1489,8 @@ mod tests {
 
         // The rollback documented in docs/plans/native-tasks.md.
         conn.execute_batch(
-            "DROP TABLE task_work_sessions;
+            "DROP TRIGGER IF EXISTS task_activity_on_status;
+             DROP TABLE task_work_sessions;
              DROP INDEX IF EXISTS idx_task_events_actor;
              ALTER TABLE task_events DROP COLUMN actor;
              ALTER TABLE task_events DROP COLUMN work_session_id;",
