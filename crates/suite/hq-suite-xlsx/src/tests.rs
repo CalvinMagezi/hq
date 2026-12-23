@@ -580,3 +580,20 @@ fn a_clean_sheet_has_no_warnings_and_a_flood_is_capped() {
     );
     assert!(report.warnings.last().unwrap().contains("14 more"));
 }
+
+#[test]
+fn charts_start_under_the_header_and_only_a_long_table_beside_them_repeats_it() {
+    let chart = [stock_chart(ChartKind::Bar, 1)];
+    let (bytes, _) = write_xlsx_with_charts(&[stock_sheet()], &chart).unwrap();
+    let drawing = part(&bytes, "xl/drawings/drawing1.xml");
+    assert!(
+        drawing.contains("<xdr:row>1</xdr:row>") && !drawing.contains("<xdr:row>0</xdr:row>"),
+        "{drawing}"
+    );
+    assert!(!part(&bytes, "xl/workbook.xml").contains("Print_Titles"));
+
+    let mut long = stock_sheet();
+    long.rows = (0..40).map(|_| long.rows[0].clone()).collect();
+    let (bytes, _) = write_xlsx_with_charts(&[long], &chart).unwrap();
+    assert!(part(&bytes, "xl/workbook.xml").contains("Print_Titles"));
+}

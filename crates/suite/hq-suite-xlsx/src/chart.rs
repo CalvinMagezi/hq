@@ -259,14 +259,16 @@ pub(crate) fn chart_xml(spec: &ChartSpec, sheet: &str) -> String {
 }
 
 /// The drawing part for one sheet: each chart is placed to the right of the data, stacked down.
-/// `columns` is how many columns the sheet's data uses; `ids` are the relationship ids, one per chart.
-pub(crate) fn drawing_xml(columns: usize, count: usize) -> String {
+/// `columns` is how many columns the sheet's data uses. The first chart starts at row `first_row`,
+/// which must be below the header: a header row repeated on every printed page takes with it a strip
+/// of whatever lies across it.
+pub(crate) fn drawing_xml(columns: usize, first_row: usize, count: usize) -> String {
     let mut s = format!(
         r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><xdr:wsDr xmlns:xdr="{SPREAD_DRAW_NS}" xmlns:a="{DRAW_NS}">"#
     );
     let left = columns + 1;
     for i in 0..count {
-        let top = i * 20;
+        let top = first_row + i * 20;
         s.push_str(&format!(
             r#"<xdr:twoCellAnchor><xdr:from><xdr:col>{left}</xdr:col><xdr:colOff>0</xdr:colOff><xdr:row>{top}</xdr:row><xdr:rowOff>0</xdr:rowOff></xdr:from><xdr:to><xdr:col>{}</xdr:col><xdr:colOff>0</xdr:colOff><xdr:row>{}</xdr:row><xdr:rowOff>0</xdr:rowOff></xdr:to><xdr:graphicFrame macro=""><xdr:nvGraphicFramePr><xdr:cNvPr id="{}" name="Chart {}"/><xdr:cNvGraphicFramePr/></xdr:nvGraphicFramePr><xdr:xfrm><a:off x="0" y="0"/><a:ext cx="0" cy="0"/></xdr:xfrm><a:graphic><a:graphicData uri="{CHART_NS}"><c:chart xmlns:c="{CHART_NS}" xmlns:r="{REL_NS}" r:id="rId{}"/></a:graphicData></a:graphic></xdr:graphicFrame><xdr:clientData/></xdr:twoCellAnchor>"#,
             left + 8,

@@ -30,7 +30,7 @@ pub(crate) fn pack(built: &Built, charts: &[ChartSpec]) -> Result<Vec<u8>, XlsxE
             content_types(built.sheets.len(), charts, built.sheets.len()),
         ),
         ("_rels/.rels".into(), root_rels()),
-        ("xl/workbook.xml".into(), workbook(&built.sheets)),
+        ("xl/workbook.xml".into(), workbook(&built.sheets, charts)),
         (
             "xl/_rels/workbook.xml.rels".into(),
             workbook_rels(built.sheets.len()),
@@ -61,7 +61,7 @@ pub(crate) fn pack(built: &Built, charts: &[ChartSpec]) -> Result<Vec<u8>, XlsxE
             ));
             parts.push((
                 format!("xl/drawings/drawing{n}.xml"),
-                drawing_xml(sheet.widths.len(), mine.len()),
+                drawing_xml(sheet.widths.len(), sheet.heading_rows + 1, mine.len()),
             ));
             parts.push((
                 format!("xl/drawings/_rels/drawing{n}.xml.rels"),
@@ -131,7 +131,10 @@ fn root_rels() -> String {
     )
 }
 
-fn workbook(sheets: &[BuiltSheet]) -> String {
+/// Rows that fit on one printed page, whatever the scale.
+const ONE_PAGE_ROWS: usize = 25;
+
+fn workbook(sheets: &[BuiltSheet], charts: &[ChartSpec]) -> String {
     let mut s = format!(
         r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><workbook xmlns="{MAIN_NS}" xmlns:r="{REL_NS}"><sheets>"#
     );
@@ -144,11 +147,15 @@ fn workbook(sheets: &[BuiltSheet]) -> String {
         ));
     }
     s.push_str("</sheets>");
-    // A long table prints its header row at the top of every page.
+    // A long table prints its header row at the top of every page. Not a short one beside charts:
+    // the charts run on to pages the table never reaches, and its header would stand there alone.
     let titled: String = sheets
         .iter()
         .enumerate()
         .filter(|(_, sh)| sh.layout.is_none() && sh.rows.len() > sh.heading_rows + 1)
+        .filter(|(i, sh)| {
+            sh.rows.len() > ONE_PAGE_ROWS || !charts.iter().any(|c| c.sheet == *i)
+        })
         .map(|(i, sh)| {
             format!(
                 r#"<definedName name="_xlnm.Print_Titles" localSheetId="{i}">'{}'!$1:${}</definedName>"#,
