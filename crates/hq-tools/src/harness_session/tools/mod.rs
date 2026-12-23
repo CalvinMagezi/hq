@@ -30,6 +30,7 @@ pub use inspect::{
     HarnessSessionStatusTool, HarnessSessionWaitTool,
 };
 pub use spawn::HarnessSessionSpawnTool;
+pub(super) use spawn::run_waiting_start;
 
 /// Most sessions one wait may cover.
 const MAX_FAN_IN: usize = 10;

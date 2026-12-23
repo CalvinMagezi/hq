@@ -87,6 +87,8 @@ impl AskTurn {
         };
         scoped
             .into_iter()
+            // Another program's question never passes work to a topic chat.
+            .chain([hq_tools::send_to_topic::TOOL.to_string()])
             .chain(
                 // An ask turn is not the owner typing: it loses every tool that changes HQ itself
                 // (one table).
@@ -425,8 +427,10 @@ mod tests {
         ] {
             assert_eq!(
                 turn(scope, mode).denied_tool_prefixes(),
-                hq_core::self_management::withheld_names(hq_core::self_management::Provenance::Ask)
-                    .into_iter()
+                std::iter::once(hq_tools::send_to_topic::TOOL)
+                    .chain(hq_core::self_management::withheld_names(
+                        hq_core::self_management::Provenance::Ask
+                    ))
                     .map(String::from)
                     .collect::<Vec<_>>()
             );

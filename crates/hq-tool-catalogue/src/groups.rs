@@ -188,8 +188,33 @@ fn topics(s: &ToolServices) -> Tools {
         return Vec::new();
     }
     let mut tools = topic_read(s);
-    tools.push(Box::new(hq_tools::topic_manage::TopicManageTool::new(db)));
+    tools.push(Box::new(hq_tools::topic_manage::TopicManageTool::new(
+        db.clone(),
+    )));
+    if let Some(main) = typed_in_main(s, &db) {
+        tools.push(Box::new(hq_tools::send_to_topic::SendToTopicTool::new(
+            db,
+            main,
+            hq_tools::send_to_topic::shared_sender_cell(),
+        )));
+    }
     tools
+}
+
+/// The main chat's id, when this is a turn the owner typed there. A topic chat, a helper, a
+/// routine and another program's question do not pass work to a topic.
+fn typed_in_main(s: &ToolServices, db: &hq_db::Database) -> Option<String> {
+    let chat = s.chat.as_ref()?;
+    if chat.provenance != hq_core::self_management::Provenance::OwnerTyped {
+        return None;
+    }
+    let identity = chat.identity.as_ref()?;
+    let thread =
+        hq_tools::reminders::tools::ReminderOrigin::from_identity(db, identity).thread_id?;
+    db.with_conn(|c| Ok(hq_db::chat::find_main_thread(c)?.map(|t| t.thread_id)))
+        .ok()
+        .flatten()
+        .filter(|main| *main == thread)
 }
 
 /// Reading a topic is also for outside agents (changing topics stays with the owner's chat). The

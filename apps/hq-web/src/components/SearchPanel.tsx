@@ -1,7 +1,7 @@
 import './search.css'
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useNavigate, useRouterState } from '@tanstack/react-router'
-import { useQuery } from '@tanstack/react-query'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Search, X } from 'lucide-react'
 import { t, tn } from '~/strings'
 import { useHQStore } from '~/store/hqStore'
@@ -10,6 +10,7 @@ import { useVaultNoteStore } from '~/store/vaultNoteStore'
 import { useThreadStore } from '~/store/threadStore'
 import { useSharedConnection } from '~/lib/connection'
 import { useEdition } from '~/lib/edition'
+import { openNewMeeting } from '~/lib/newMeeting'
 import { globalSessionsApi } from '~/lib/sessionsApi'
 import { searchHelperRuns } from '~/lib/helperRunsApi'
 import { fromHelperRun, helperStatusLabel } from '~/lib/subagentHelpers'
@@ -116,6 +117,7 @@ export function SearchPanel({ start, close }: { start: OpenDetail; close: () => 
   const lite = useEdition() === 'lite'
   const scopes = lite ? LITE_SCOPES : SCOPES
   const navigate = useNavigate()
+  const queryClient = useQueryClient()
   const connection = useSharedConnection()
   const inputRef = useRef<HTMLInputElement>(null)
   const [scope, setScope] = useState<SearchScope>(start.folder ? 'notes' : (start.scope ?? 'all'))
@@ -228,6 +230,9 @@ export function SearchPanel({ start, close }: { start: OpenDetail; close: () => 
           // The capture box takes focus when it opens; wait for this panel to hand focus back first.
           window.setTimeout(() => window.dispatchEvent(new CustomEvent('hq:open-quick-note')), 60)
           break
+        case 'new-meeting':
+          void openNewMeeting(navigate, queryClient)
+          break
         case 'new-chat':
           void navigate({ to: '/chat', search: { compose: '1' } })
           break
@@ -248,7 +253,7 @@ export function SearchPanel({ start, close }: { start: OpenDetail; close: () => 
           break
       }
     },
-    [navigate, activeThreadId],
+    [navigate, activeThreadId, queryClient],
   )
 
   /** Nothing matched well, or the person wants HQ's answer: a new chat opens with the words ready to send. */

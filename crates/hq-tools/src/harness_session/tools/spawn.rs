@@ -271,7 +271,31 @@ impl HqTool for HarnessSessionSpawnTool {
             None => hq_core::types::ValidationResult::ok(),
         }
     }
-    async fn execute(&self, mut args: Value) -> Result<Value> {
+    async fn execute(&self, args: Value) -> Result<Value> {
+        // Kept as asked: a start that finds every slot taken is run again from these words.
+        let asked = args.clone();
+        let thread = self.chat.as_ref().map(|c| c.thread.as_str());
+        self.run(args)
+            .await
+            .map_err(|e| crate::harness_session::helper_wait::queue(&self.db, thread, &asked, e))
+    }
+}
+
+/// Runs a start that waited in line for a slot, as `chat`. It passes every check a start passes.
+pub(in crate::harness_session) async fn run_waiting_start(
+    db: Arc<Database>,
+    chat: crate::harness_session::WatchingChat,
+    args: Value,
+) -> Result<Value> {
+    let tool = HarnessSessionSpawnTool {
+        db,
+        chat: Some(chat),
+    };
+    tool.run(args).await
+}
+
+impl HarnessSessionSpawnTool {
+    async fn run(&self, mut args: Value) -> Result<Value> {
         if crate::harness_session::job_card::requested(&args) {
             let (card, branch) = crate::harness_session::job_card::admit(
                 &self.db,

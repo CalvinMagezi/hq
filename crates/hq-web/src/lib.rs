@@ -52,6 +52,7 @@ mod lane_quotas_api;
 mod list_etag;
 mod lock_guard;
 mod mcp_http;
+mod meeting_new;
 mod memory_api;
 mod model_api;
 mod note_ids;
@@ -389,6 +390,11 @@ pub fn install_ask_runner(state: &Arc<WsState>) {
     }
     if !hq_tools::ask::install_runner(Arc::new(ws::WebAskRunner::new(state))) {
         tracing::warn!("an hq_ask runner was already installed; keeping it");
+    }
+    // The same server answers `send_to_topic`.
+    ws::report_after_restart(state);
+    if !hq_tools::send_to_topic::install_sender(Arc::new(ws::WebTopicSender::new(state))) {
+        tracing::warn!("a topic sender was already installed; keeping it");
     }
     // The advisor behind the pre-PR review in `harness_session_publish`.
     hq_tools::advisor::install_for_publish();

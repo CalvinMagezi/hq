@@ -10,6 +10,7 @@ import { keepBoth as keepBothNote, liveNoteApi, saveNote, seeTheirVersion, type 
 import type { NoteConflict } from '~/lib/vaultApi'
 import '~/components/vault/notes.css'
 import { keepUnsaved, onBeforeReload, takeUnsaved } from '~/lib/version'
+import { caretUnder } from '~/lib/newMeeting'
 
 interface NoteEditorProps {
     content: string
@@ -19,6 +20,8 @@ interface NoteEditorProps {
     /** The page asks here before it leaves the editor: unsaved text gets the Save your changes? question. */
     leaveRef?: MutableRefObject<((go: () => void) => void) | null>
     api?: NoteApi
+    /** A heading to put the cursor under when the editor opens. */
+    cursorUnder?: string
 }
 
 interface Asking {
@@ -59,7 +62,7 @@ export function applyFormat(text: string, start: number, end: number, format: Fo
     return lead('- [ ] ')
 }
 
-export function NoteEditor({ content, filePath, base, onSaved, leaveRef, api = liveNoteApi }: NoteEditorProps) {
+export function NoteEditor({ content, filePath, base, onSaved, leaveRef, api = liveNoteApi, cursorUnder }: NoteEditorProps) {
     const [mode, setMode] = useState<'edit' | 'preview'>('edit')
     const [saving, setSaving] = useState(false)
     const [dirty, setDirty] = useState(false)
@@ -92,6 +95,13 @@ export function NoteEditor({ content, filePath, base, onSaved, leaveRef, api = l
     }, [dirty, filePath, editContent])
 
     const areaRef = useRef<HTMLTextAreaElement | null>(null)
+    useEffect(() => {
+        const area = areaRef.current
+        const at = cursorUnder && area ? caretUnder(area.value, cursorUnder) : -1
+        if (!area || at < 0) return
+        area.focus()
+        area.setSelectionRange(at, at)
+    }, [cursorUnder])
     const format = (kind: Format) => {
         const area = areaRef.current
         if (!area) return
