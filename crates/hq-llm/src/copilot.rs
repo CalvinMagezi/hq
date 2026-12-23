@@ -106,6 +106,18 @@ const MIN_SESSION_TTL: Duration = Duration::from_secs(30);
 /// (`hermes_cli/models.py`), same cadence.
 const CONTEXT_CACHE_TTL: Duration = Duration::from_secs(3600);
 
+/// Longest a turn waits for the catalog when it has never been read. A phone on a weak link must
+/// not hold the owner's message for it: past this the static table answers and the read goes on.
+const CATALOG_WAIT: Duration = Duration::from_secs(5);
+
+/// How long one read of the catalog may take, and how long to leave it after one failed.
+const CATALOG_TIMEOUT: Duration = Duration::from_secs(30);
+const CATALOG_RETRY: Duration = Duration::from_secs(60);
+
+/// Longest a token exchange may take before the fallback is used. The shared client would wait
+/// five minutes.
+const EXCHANGE_TIMEOUT: Duration = Duration::from_secs(15);
+
 /// What the live catalog says one model takes and gives.
 #[derive(Debug, Clone, Copy, PartialEq)]
 struct ModelLimits {
@@ -135,21 +147,62 @@ fn context_cache() -> &'static ContextCache {
 /// `None` if the model isn't listed there or the fetch/auth fails — callers
 /// fall back to their own static table in that case, same as Hermes's own
 /// `get_copilot_model_context` returning `None`.
+///
+/// A catalog that is out of date answers at once and is read again behind the turn, so only the
+/// first turn after HQ starts can wait for it, and not longer than [`CATALOG_WAIT`].
 pub async fn live_context_window(model: &str) -> Option<u32> {
-    {
-        let cache = context_cache().read().await;
-        if let Some((fetched_at, limits)) = cache.as_ref()
-            && fetched_at.elapsed() < CONTEXT_CACHE_TTL
-        {
-            return limits.get(model).map(|l| l.prompt);
-        }
+    window_from(model, context_cache(), CATALOG_WAIT, read_catalog()).await
+}
+
+/// [`live_context_window`] over a given cache and the read that fills it.
+async fn window_from(
+    model: &str,
+    cache: &ContextCache,
+    wait: Duration,
+    read: impl Future<Output = ()> + Send + 'static,
+) -> Option<u32> {
+    let known = || async {
+        let cache = cache.read().await;
+        cache.as_ref().map(|(at, limits)| {
+            let fresh = at.elapsed() < CONTEXT_CACHE_TTL;
+            (fresh, limits.get(model).map(|l| l.prompt))
+        })
+    };
+    let before = known().await;
+    if let Some((true, window)) = before {
+        return window;
     }
-    let session = cached_session_token(false).await.ok()?;
-    let limits = fetch_context_limits(&session).await?;
-    let value = limits.get(model).map(|l| l.prompt);
-    let mut cache = context_cache().write().await;
-    *cache = Some((Instant::now(), limits));
-    value
+    let reading = tokio::spawn(read);
+    if let Some((_, window)) = before {
+        return window;
+    }
+    let _ = tokio::time::timeout(wait, reading).await;
+    known().await.and_then(|(_, window)| window)
+}
+
+/// Reads the catalog into the cache, one read at a time, unless it is fresh or just failed.
+async fn read_catalog() {
+    static LAST_FAILURE: tokio::sync::Mutex<Option<Instant>> = tokio::sync::Mutex::const_new(None);
+    let mut last_failure = LAST_FAILURE.lock().await;
+    let fresh = context_cache()
+        .read()
+        .await
+        .as_ref()
+        .is_some_and(|(at, _)| at.elapsed() < CONTEXT_CACHE_TTL);
+    if fresh || last_failure.is_some_and(|at| at.elapsed() < CATALOG_RETRY) {
+        return;
+    }
+    let read = async {
+        let session = cached_session_token(false).await.ok()?;
+        fetch_context_limits(&session).await
+    };
+    match read.await {
+        Some(limits) => {
+            *context_cache().write().await = Some((Instant::now(), limits));
+            *last_failure = None;
+        }
+        None => *last_failure = Some(Instant::now()),
+    }
 }
 
 /// The most `model` may write in one answer, from the catalog when it was read. It is read when a
@@ -173,6 +226,7 @@ async fn fetch_context_limits(session: &SessionToken) -> Option<HashMap<String, 
         .header("Authorization", format!("Bearer {}", session.jwt))
         .header("Editor-Version", EDITOR_VERSION)
         .header("Copilot-Integration-Id", COPILOT_INTEGRATION_ID)
+        .timeout(CATALOG_TIMEOUT)
         .send()
         .await
         .ok()?;
@@ -447,6 +501,8 @@ pub(crate) struct SessionToken {
     /// The `tid=...;exp=...;...` value sent as `Authorization: Bearer <jwt>`.
     pub(crate) jwt: String,
     pub(crate) api_base: Option<String>,
+    /// From here on a new token is fetched while this one is still used.
+    refresh_at: SystemTime,
     /// Wall clock, because the token runs out while a phone or laptop sleeps and `Instant` stands
     /// still then.
     expires_at: SystemTime,
@@ -509,13 +565,17 @@ pub(crate) async fn cached_session_token_at(
     raw_token: &str,
     force: bool,
 ) -> Result<SessionToken, LlmError> {
-    if !force {
-        let cache = session_cache().read().await;
-        if let Some(session) = cache.get(raw_token)
-            && session.expires_at > SystemTime::now()
-        {
-            return Ok(session.clone());
+    if !force && let Some(session) = live_session(raw_token).await {
+        if session.refresh_at <= SystemTime::now() {
+            renew_behind(ep.clone(), raw_token.to_string());
         }
+        return Ok(session);
+    }
+    // One exchange at a time for a token: whoever comes second takes what the first one got.
+    let gate = exchange_gate(raw_token);
+    let _turn = gate.lock().await;
+    if !force && let Some(session) = live_session(raw_token).await {
+        return Ok(session);
     }
     let session = match exchange_session_token(ep, raw_token).await {
         Ok(session) => session,
@@ -524,16 +584,56 @@ pub(crate) async fn cached_session_token_at(
                 error = %e,
                 "Copilot token exchange failed, falling back to the raw token"
             );
+            let until = SystemTime::now() + EXCHANGE_FAILURE_FALLBACK_TTL;
             SessionToken {
                 jwt: raw_token.to_string(),
                 api_base: None,
-                expires_at: SystemTime::now() + EXCHANGE_FAILURE_FALLBACK_TTL,
+                refresh_at: until,
+                expires_at: until,
             }
         }
     };
     let mut cache = session_cache().write().await;
     cache.insert(raw_token.to_string(), session.clone());
     Ok(session)
+}
+
+/// The cached session for `raw_token`, while GitHub still takes it.
+async fn live_session(raw_token: &str) -> Option<SessionToken> {
+    let cache = session_cache().read().await;
+    cache
+        .get(raw_token)
+        .filter(|s| s.expires_at > SystemTime::now())
+        .cloned()
+}
+
+/// The lock that lets one exchange run at a time for `raw_token`.
+fn exchange_gate(raw_token: &str) -> Arc<tokio::sync::Mutex<()>> {
+    static GATES: std::sync::Mutex<Option<HashMap<String, Arc<tokio::sync::Mutex<()>>>>> =
+        std::sync::Mutex::new(None);
+    let mut gates = GATES.lock().unwrap_or_else(|e| e.into_inner());
+    gates
+        .get_or_insert_default()
+        .entry(raw_token.to_string())
+        .or_default()
+        .clone()
+}
+
+/// Fetches the next session token while the present one is still good, so no message waits for it.
+/// A failure keeps the present one, and the next request tries again.
+fn renew_behind(ep: crate::copilot_signin::Endpoints, raw_token: String) {
+    tokio::spawn(async move {
+        let gate = exchange_gate(&raw_token);
+        let Ok(_turn) = gate.try_lock() else {
+            return;
+        };
+        match exchange_session_token(&ep, &raw_token).await {
+            Ok(session) => {
+                session_cache().write().await.insert(raw_token, session);
+            }
+            Err(e) => tracing::debug!(error = %e, "Copilot token not renewed yet"),
+        }
+    });
 }
 
 /// `GET /copilot_internal/v2/token`: trade the raw GitHub OAuth token for a
@@ -551,6 +651,7 @@ async fn exchange_session_token(
         .header("Editor-Version", EDITOR_VERSION)
         .header("User-Agent", EXCHANGE_USER_AGENT)
         .header("Accept", "application/json")
+        .timeout(EXCHANGE_TIMEOUT)
         .send()
         .await
         .map_err(|e| LlmError::from_request_error(&e))?;
@@ -622,10 +723,22 @@ pub(crate) fn parse_session_token(json: &serde_json::Value) -> Result<SessionTok
         .filter(|s| !s.is_empty())
         .map(|s| s.trim_end_matches('/').to_string())
         .or_else(|| derive_base_url_from_proxy_ep(&jwt));
+    let now = SystemTime::now();
+    let refresh_at = now + session_ttl(json);
+    // GitHub asks for a new token some minutes before the old one ends.
+    let ends = json
+        .get("expires_at")
+        .and_then(|v| v.as_u64())
+        .and_then(|secs| {
+            SystemTime::UNIX_EPOCH
+                .checked_add(Duration::from_secs(secs))?
+                .checked_sub(SESSION_REFRESH_SAFETY_MARGIN)
+        });
     Ok(SessionToken {
         jwt,
         api_base,
-        expires_at: SystemTime::now() + session_ttl(json),
+        refresh_at,
+        expires_at: ends.map_or(refresh_at, |ends| ends.max(refresh_at)),
     })
 }
 
@@ -679,6 +792,7 @@ impl CopilotProvider {
             session_override: Some(SessionToken {
                 jwt: token.to_string(),
                 api_base: Some(base_url.to_string()),
+                refresh_at: SystemTime::now() + Duration::from_secs(3600),
                 expires_at: SystemTime::now() + Duration::from_secs(3600),
             }),
         }
@@ -820,6 +934,13 @@ impl LlmProvider for CopilotProvider {
         "copilot"
     }
 
+    async fn warm(&self) {
+        if let Ok(session) = self.get_session_token(false).await {
+            let base = session.api_base.as_deref().unwrap_or(COPILOT_BASE_URL);
+            crate::http::open_connection(&self.http, base).await;
+        }
+    }
+
     async fn chat(&self, request: &ChatRequest) -> Result<ChatResponse> {
         let body = build_messages_body(request, output_limit(&request.model, false).await, false);
         let json =
@@ -843,6 +964,112 @@ impl LlmProvider for CopilotProvider {
             })
         }))
         .await
+    }
+}
+
+#[cfg(test)]
+mod waiting_tests {
+    use super::*;
+    use wiremock::matchers::{method, path};
+    use wiremock::{Mock, MockServer, ResponseTemplate};
+
+    fn catalog(age: Duration) -> ContextCache {
+        let limits = ModelLimits {
+            prompt: 200_000,
+            output: None,
+        };
+        RwLock::new(Some((
+            Instant::now().checked_sub(age).unwrap(),
+            HashMap::from([("m".to_string(), limits)]),
+        )))
+    }
+
+    #[tokio::test]
+    async fn an_old_catalog_answers_at_once_and_is_read_again_behind_the_turn() {
+        let (started, read) = tokio::sync::oneshot::channel();
+        let never_ends = async move {
+            let _ = started.send(());
+            std::future::pending::<()>().await;
+        };
+        let old = catalog(CONTEXT_CACHE_TTL);
+        let waited = tokio::time::timeout(
+            Duration::from_secs(5),
+            window_from("m", &old, Duration::from_secs(600), never_ends),
+        );
+        assert_eq!(waited.await.expect("no wait"), Some(200_000));
+        read.await.expect("the read was started");
+    }
+
+    #[tokio::test]
+    async fn with_no_catalog_the_wait_has_an_end() {
+        let empty = RwLock::new(None);
+        let read = std::future::pending::<()>();
+        assert_eq!(
+            window_from("m", &empty, Duration::from_millis(20), read).await,
+            None
+        );
+    }
+
+    async fn github(answers: &MockServer) -> crate::copilot_signin::Endpoints {
+        let soon = SystemTime::now()
+            .duration_since(SystemTime::UNIX_EPOCH)
+            .unwrap()
+            .as_secs()
+            + 1_800;
+        Mock::given(method("GET"))
+            .and(path("/copilot_internal/v2/token"))
+            .respond_with(
+                ResponseTemplate::new(200)
+                    .set_delay(Duration::from_millis(50))
+                    .set_body_json(serde_json::json!({
+                        "token": "tid=new", "refresh_in": 1500, "expires_at": soon,
+                    })),
+            )
+            .expect(1)
+            .mount(answers)
+            .await;
+        crate::copilot_signin::Endpoints {
+            web: answers.uri(),
+            api: answers.uri(),
+            host: None,
+        }
+    }
+
+    #[tokio::test]
+    async fn two_requests_that_need_a_token_share_one_exchange() {
+        let server = MockServer::start().await;
+        let ep = github(&server).await;
+        let raw = "raw-shared";
+        let (a, b) = tokio::join!(
+            cached_session_token_at(&ep, raw, false),
+            cached_session_token_at(&ep, raw, false),
+        );
+        assert_eq!(a.unwrap().jwt, "tid=new");
+        assert_eq!(b.unwrap().jwt, "tid=new");
+    }
+
+    #[tokio::test]
+    async fn a_token_due_for_renewal_is_used_while_the_next_one_is_fetched() {
+        let server = MockServer::start().await;
+        let ep = github(&server).await;
+        let raw = "raw-renewed";
+        let now = SystemTime::now();
+        let old = SessionToken {
+            jwt: "tid=old".into(),
+            api_base: None,
+            refresh_at: now,
+            expires_at: now + Duration::from_secs(240),
+        };
+        session_cache().write().await.insert(raw.into(), old);
+        let used = cached_session_token_at(&ep, raw, false).await.unwrap();
+        assert_eq!(used.jwt, "tid=old", "no waiting for the new one");
+        for _ in 0..200 {
+            if live_session(raw).await.unwrap().jwt == "tid=new" {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        panic!("the token was not renewed");
     }
 }
 

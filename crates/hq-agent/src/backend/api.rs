@@ -187,6 +187,10 @@ impl LlmProvider for ModelOverrideProvider {
         self.inner.name()
     }
 
+    async fn warm(&self) {
+        self.inner.warm().await;
+    }
+
     async fn chat(
         &self,
         request: &hq_llm::provider::ChatRequest,

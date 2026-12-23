@@ -560,6 +560,24 @@ impl AgentSession {
         self.turn_context = (!context.trim().is_empty()).then_some(context);
     }
 
+    /// Puts `text` before what the next prompt's note already says.
+    pub(crate) fn prepend_turn_context(&mut self, text: String) {
+        let note = match self.turn_context.take() {
+            Some(existing) => format!("{text}\n{existing}"),
+            None => text,
+        };
+        self.set_turn_context(note);
+    }
+
+    /// Puts `text` after what the next prompt's note already says.
+    pub(crate) fn append_turn_context(&mut self, text: String) {
+        let note = match self.turn_context.take() {
+            Some(existing) => format!("{existing}\n{text}"),
+            None => text,
+        };
+        self.set_turn_context(note);
+    }
+
     /// Keep the deferred-tool list out of the system message; see the `catalog_in_note` field.
     pub fn set_catalog_in_note(&mut self, on: bool) {
         self.catalog_in_note = on;

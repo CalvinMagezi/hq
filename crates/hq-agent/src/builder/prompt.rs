@@ -166,12 +166,7 @@ impl SessionBuilder {
             // What changes between turns goes in the per-turn note, after the cached prefix.
             let per_turn: Vec<String> = [budget_note, host_lines].into_iter().flatten().collect();
             if !per_turn.is_empty() {
-                let extra = per_turn.join("\n");
-                let note = match session.turn_context() {
-                    Some(existing) => format!("{existing}\n{extra}"),
-                    None => extra,
-                };
-                session.set_turn_context(note);
+                session.append_turn_context(per_turn.join("\n"));
             }
         }
     }
@@ -236,7 +231,7 @@ fn machine_block(vault_path: &Path) -> (Option<String>, bool) {
     // Read from the daemon's cache, never probed inline: a prompt
     // build must not block on a subprocess fan-out, and a per-build
     // probe would also make the cached prefix shift mid-session.
-    match hq_core::machine::load_cached(vault_path, MACHINE_PROFILE_MAX_AGE) {
+    match hq_core::machine::load_cached(vault_path, hq_core::machine::STALE_AFTER) {
         Some(block) => {
             let can_build_self = hq_core::machine::load_cached_profile(vault_path)
                 .map(|p| p.can_build_self)
@@ -292,9 +287,6 @@ pub(super) fn build_memory_context(
     parts.join("\n\n")
 }
 
-/// How stale a cached machine profile may be before the injected block is
-/// flagged. The daemon refreshes every 30 minutes; six hours means a daemon
-/// that has been down a while is visibly untrusted rather than silently wrong.
 /// The web app only draws charts from this block; ASCII bars and Mermaid are shown as plain text.
 const WEB_CHART_GUIDANCE: &str = "\n\nThe web app draws charts. To chart data, put a fenced code block tagged `chart` \
 in the reply, whose body is one JSON object: {\"type\": \"line\"|\"bar\"|\"pie\"|\"donut\", \"title\": string, \
@@ -319,9 +311,6 @@ whatever does not depend on it. When all of it is clear from their words, the ta
 without asking about each step. When a detail is small, reversible and ambiguous, take the obvious reading and say what \
 you assumed. Never ask what the vault, the task, git or a tool can tell you, and never ask the same thing twice. Use \
 `ask_owner` too to propose next steps when helpers finish.";
-
-pub(super) const MACHINE_PROFILE_MAX_AGE: std::time::Duration =
-    std::time::Duration::from_secs(6 * 3600);
 
 /// Ceiling on auto-loaded skill content injected into the system prompt.
 pub(crate) const MAX_SKILL_TOKENS: usize = 3000;

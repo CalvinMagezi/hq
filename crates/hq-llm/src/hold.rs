@@ -163,6 +163,10 @@ impl LlmProvider for HoldProvider {
         self.inner.name()
     }
 
+    async fn warm(&self) {
+        self.inner.warm().await;
+    }
+
     async fn chat(&self, request: &ChatRequest) -> Result<ChatResponse> {
         let answer = self.inner.chat(request).await;
         if answer.is_ok() {

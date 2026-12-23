@@ -189,6 +189,12 @@ pub trait LlmProvider: Send + Sync {
     /// Provider name (e.g., "openrouter", "anthropic")
     fn name(&self) -> &str;
 
+    /// Get ready for a request that is about to come: renew the sign-in and open the connection, so
+    /// the work done to build the request and the handshakes happen side by side. Sends nothing of
+    /// the chat, and a failure is for the request itself to meet. Does nothing unless a provider
+    /// has something to prepare.
+    async fn warm(&self) {}
+
     /// Non-streaming chat completion.
     async fn chat(&self, request: &ChatRequest) -> Result<ChatResponse>;
 

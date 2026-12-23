@@ -40,6 +40,11 @@ impl LlmProvider for OpenRouterProvider {
         "openrouter"
     }
 
+    async fn warm(&self) {
+        let (base, _) = self.copilot_aware_credential(false).await;
+        crate::http::open_connection(&self.http, &base).await;
+    }
+
     async fn chat(&self, request: &ChatRequest) -> Result<ChatResponse> {
         let out = self.outgoing(request, false)?;
         let json = retried(|| self.post_buffered(&out)).await?;

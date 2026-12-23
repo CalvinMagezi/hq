@@ -675,6 +675,7 @@ impl SessionBuilder {
             shared_db.as_ref(),
             turn,
         )?;
+        backends.warm();
         // Sub-agents report to a parent whose own review covers the work.
         if self.subagent_depth > 0 {
             session_config.background_review = false;

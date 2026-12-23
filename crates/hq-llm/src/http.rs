@@ -103,6 +103,19 @@ pub async fn send_within(
         .map_err(|_| Stalled(wait))
 }
 
+/// Open a connection to `base_url` and leave it in `client`'s pool for the request that follows.
+/// The request it takes to do that carries no key and nothing of the chat, and its answer is not
+/// looked at. Only for servers across the internet: a local one is reached at once.
+pub(crate) async fn open_connection(client: &reqwest::Client, base_url: &str) {
+    if is_remote_host(base_url) {
+        let _ = client
+            .head(base_url)
+            .timeout(Duration::from_secs(15))
+            .send()
+            .await;
+    }
+}
+
 /// Whether `base_url` names a server across the internet, as opposed to this machine or a
 /// private network. A local model can take minutes to read a long prompt before its first word,
 /// so the idle guard is only for servers a weak mobile link sits in front of.

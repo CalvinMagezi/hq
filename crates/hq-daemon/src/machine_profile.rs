@@ -10,8 +10,7 @@ use tracing::{info, warn};
 const REFRESH_INTERVAL: Duration = Duration::from_secs(30 * 60);
 
 /// How often a phone is re-probed: about 30 subprocesses for tools a phone does not have, so a
-/// day is plenty. A prompt build calls the profile stale after six hours, so an unchanged probe
-/// renews the file's age instead of leaving it to age out (`hq_core::machine::refresh`).
+/// day is plenty. An unchanged probe only renews the file's age (`hq_core::machine::refresh`).
 const MOBILE_REFRESH_INTERVAL: Duration = Duration::from_secs(24 * 3600);
 
 /// How often the host is re-probed on a given edition.
@@ -54,6 +53,13 @@ pub fn spawn_machine_profile_loop(vault_path: PathBuf, every: Duration) {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_profile_is_not_called_stale_before_the_next_probe_is_due() {
+        for mobile in [true, false] {
+            assert!(super::refresh_interval(mobile) < hq_core::machine::STALE_AFTER);
+        }
+    }
+
     #[tokio::test]
     async fn refresh_once_writes_the_profile() {
         let dir = tempfile::tempdir().unwrap();
