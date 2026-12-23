@@ -342,6 +342,7 @@ mod unix_impl {
             let next_conn_id = Arc::new(AtomicU64::new(1));
             let paused = Arc::new(AtomicBool::new(false));
             let paused_bg = Arc::clone(&paused);
+            let meet_dir = crate::meet_journal::dir_for(&socket_path);
 
             let stop_bg = Arc::clone(&stop);
             let profiles_bg = Arc::clone(&profiles);
@@ -361,8 +362,9 @@ mod unix_impl {
                             let pend = Arc::clone(&pending_bg);
                             let s = Arc::clone(&stop_bg);
                             let paused = Arc::clone(&paused_bg);
+                            let meet = meet_dir.clone();
                             let handle = thread::spawn(move || {
-                                handle_connection(conn_id, stream, p, pend, s, paused)
+                                handle_connection(conn_id, stream, p, pend, s, paused, meet)
                             });
                             let mut guard = conns_bg.lock().expect("conns lock poisoned");
                             guard.retain(|c| !c.handle.is_finished());
@@ -646,6 +648,7 @@ mod unix_impl {
         pending: PendingMap,
         stop: Arc<AtomicBool>,
         paused: Arc<AtomicBool>,
+        meet_dir: PathBuf,
     ) {
         let Ok(writer_stream) = reader.try_clone() else {
             return;
@@ -767,6 +770,23 @@ mod unix_impl {
                     }
                 }
                 "cmd_chunk" => buffer_chunk(&mut chunks, &msg),
+                // Captions of a meeting the owner is taking notes of. Acknowledged only once
+                // written, so the extension keeps what did not land.
+                "meet_lines" if registered_profile.is_some() => {
+                    match crate::meet_journal::append(&meet_dir, &msg, SystemTime::now()) {
+                        Ok(()) => {
+                            let _ = write_reply(
+                                &writer,
+                                &json!({
+                                    "type": "meet_ack",
+                                    "session": msg["session"],
+                                    "batch": msg["batch"],
+                                }),
+                            );
+                        }
+                        Err(e) => eprintln!("hq host: meeting captions not kept: {e}"),
+                    }
+                }
                 "pong" | "cdp_probe_result" | "tabs" | "cmd_result" => {
                     let msg = if msg_type == "cmd_result" {
                         join_chunks(&mut chunks, msg)
@@ -1283,6 +1303,30 @@ mod tests {
     }
 
     #[cfg(unix)]
+    #[test]
+    fn meeting_captions_are_written_before_they_are_acknowledged() {
+        let tmp = short_tempdir();
+        let socket = tmp.path().join("b.sock");
+        let _server = ProbeServer::bind(socket.clone()).unwrap();
+        let mut stream = std::os::unix::net::UnixStream::connect(&socket).unwrap();
+        hello(&mut stream, "p1");
+        let session = "m-0123456789abcdef";
+        write_json_frame(
+            &mut stream,
+            &json!({
+                "type": "meet_lines", "session": session, "batch": "b1", "ended": true,
+                "meeting": {"title": "Weekly sync"},
+                "lines": [{"id": 1, "who": "Sam", "text": "hi", "at": 1}],
+            }),
+        )
+        .unwrap();
+        let ack = read_json_frame(&mut stream).unwrap().unwrap();
+        assert_eq!(ack["type"], "meet_ack");
+        assert_eq!(ack["batch"], "b1");
+        let kept = crate::meet_journal::read(&tmp.path().join("meet"), session).unwrap();
+        assert_eq!(kept["lines"][0]["text"], "hi");
+    }
+
     #[test]
     fn bind_replaces_a_stale_socket_but_refuses_other_files() {
         use std::os::unix::net::UnixListener;

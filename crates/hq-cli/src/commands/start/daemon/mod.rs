@@ -561,6 +561,12 @@ fn default_tasks() -> Vec<DaemonTask> {
             Duration::from_secs(1800),
             Duration::from_secs(420),
         ),
+        // Meetings the owner pressed "Take notes" on, so their minutes are there soon after.
+        DaemonTask::delayed(
+            "meet-captions",
+            Duration::from_secs(300),
+            Duration::from_secs(240),
+        ),
         // Every 30 minutes — Ollama-heavy tasks staggered to avoid simultaneous model loading at startup
         DaemonTask::delayed(
             "memory-consolidation",
@@ -803,6 +809,7 @@ async fn dispatch_task(
         "email-poll" => tasks_periodic::run_email_poll(vault_path, config).await,
         "calendar-pull" => tasks_periodic::run_calendar_pull(db, config).await,
         "meeting-notes" => tasks_periodic::run_meeting_notes(vault_path, db, config).await,
+        "meet-captions" => tasks_periodic::run_meet_captions(vault_path, db, config).await,
         "memory-consolidation" => {
             if memory_consolidation_allowed(config, db) {
                 tasks_periodic::run_memory_consolidation(vault_path, db).await
