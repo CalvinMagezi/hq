@@ -54,7 +54,18 @@ data class TaskDetail(
     val busy: Boolean = false,
     /** Goes with a new sub-task, so sending it again after a lost answer cannot add it twice. */
     val subKey: String = newKey(),
+    /** HQ did not say what its sub-tasks are, so the page counts none. */
+    val subsUnread: Boolean = false,
 ) {
+    /** The rest of the page once HQ answered. A part it did not answer for (null) is said to be missing, never shown as empty. */
+    fun read(subs: List<TaskItem>?, said: List<TaskComment>?, checkpoint: HqClient.TaskCheckpoint?, missing: String): TaskDetail = copy(
+        subtasks = subs ?: subtasks, comments = said ?: comments, checkpoint = checkpoint, loading = false, subsUnread = subs == null,
+        error = if (subs == null || said == null) missing else error,
+    )
+
+    /** Whether the sub-task count is known. */
+    val subsKnown: Boolean get() = subtasks.isNotEmpty() || (!loading && !subsUnread)
+
     val draft: String get() = drafts[prompt ?: COMMENT_DRAFT] ?: ""
 
     /** The draft kept for [place] once [sent] has gone out, unless more was typed meanwhile. */
@@ -621,10 +632,10 @@ class TasksViewModel(app: Application) : AndroidViewModel(app) {
         _state.update { it.copy(detail = TaskDetail(t, drafts = keptDrafts.of(t.id))) }
         if (t.archivedAt != null) { detailOf(t.id) { it.copy(loading = false) }; return }
         viewModelScope.launch {
-            val subs = try { client.tasks(parentId = t.id) } catch (e: HqUnavailable) { emptyList() }
-            val comments = try { client.taskComments(t.id) } catch (e: HqUnavailable) { emptyList() }
+            val subs = try { client.tasks(parentId = t.id) } catch (e: HqUnavailable) { null }
+            val comments = try { client.taskComments(t.id) } catch (e: HqUnavailable) { null }
             val checkpoint = try { client.taskCheckpoint(t.id) } catch (e: HqUnavailable) { null }
-            detailOf(t.id) { it.copy(subtasks = subs, comments = comments, checkpoint = checkpoint, loading = false) }
+            detailOf(t.id) { it.read(subs, comments, checkpoint, w().s(R.string.tasks_detail_no_reply)) }
         }
     }
 

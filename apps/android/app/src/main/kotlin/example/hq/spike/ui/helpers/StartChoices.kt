@@ -95,7 +95,7 @@ private fun AttachPicker(kind: AttachKind, form: StartForm, actions: HelpersActi
             if (form.pickQuery.isEmpty()) Text(stringResource(hintWords(kind)), style = HqType.Body, color = Mts.InkMuted)
             BasicTextField(form.pickQuery, actions.onAttachQuery, Modifier.fillMaxWidth(), textStyle = HqType.Body.copy(color = Mts.Ink), cursorBrush = SolidColor(Mts.Ink), singleLine = true, keyboardOptions = HqKeyboard.Search, keyboardActions = HqKeyboard.searchActions())
         }
-        if (form.pickQuery.isNotBlank() && form.pickResults.isEmpty()) Text(stringResource(R.string.helpers_attach_none), style = HqType.BodySm, color = Mts.InkMuted)
+        form.pickSays?.let { Text(stringResource(it), style = HqType.BodySm, color = Mts.InkMuted) }
         form.pickResults.forEach { found ->
             Text(
                 found.title, style = HqType.BodySmBold, color = Mts.Ink, maxLines = CHIP_NAME_LINES, overflow = TextOverflow.Ellipsis,

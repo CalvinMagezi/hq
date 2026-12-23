@@ -4127,6 +4127,7 @@
     <string name="tasks_undo_no_reply">Couldn\'t undo that, HQ didn\'t answer.</string>
     <string name="tasks_not_found_ref">Could not find %1$s in your tasks.</string>
     <string name="tasks_not_found">Could not find that task.</string>
+    <string name="tasks_detail_no_reply">Couldn\'t load all of this task.</string>
     <string name="tasks_save_no_reply">Couldn\'t save. HQ didn\'t answer in time. Try again.</string>
     <string name="tasks_send_back_no_reply">Couldn\'t send it back. HQ didn\'t answer in time. Try again.</string>
     <string name="tasks_sent_back">Sent back to hq</string>
@@ -4736,6 +4737,7 @@
     <string name="helpers_attach_search_notes">Search your Vault</string>
     <string name="helpers_attach_search_tasks">Search your tasks</string>
     <string name="helpers_attach_none">Nothing matches</string>
+    <string name="helpers_attach_no_reply">Couldn\'t search, HQ didn\'t answer.</string>
     <string name="helpers_attach_remove">Remove %1$s</string>
     <string name="helpers_attach_repo_hint">owner/name</string>
     <string name="helpers_agents_none">None of the helpers HQ knows are installed on this computer.</string>

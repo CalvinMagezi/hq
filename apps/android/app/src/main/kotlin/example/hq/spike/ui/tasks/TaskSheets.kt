@@ -351,7 +351,7 @@ internal fun SubTasks(d: TaskDetail, actions: TasksActions) {
     if (subs.isEmpty() && d.prompt != "sub" && d.task.parentId != null) return
     Row(Modifier.fillMaxWidth().semantics(mergeDescendants = true) {}, horizontalArrangement = Arrangement.SpaceBetween) {
         Label(w.s(R.string.tasks_sub_tasks))
-        Text(TasksLogic.subtaskLabel(w, subs.count { it.status == "complete" }, subs.size), style = HqType.BodySm, color = Mts.InkMuted)
+        if (d.subsKnown) Text(TasksLogic.subtaskLabel(w, subs.count { it.status == "complete" }, subs.size), style = HqType.BodySm, color = Mts.InkMuted)
     }
     if (subs.isNotEmpty()) {
         val done = subs.count { it.status == "complete" }.toFloat() / subs.size
