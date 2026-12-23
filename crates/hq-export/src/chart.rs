@@ -239,6 +239,23 @@ impl Chart {
         })
     }
 
+    /// [`Chart::svg`] with the first series (the only one, in most charts) in the document's own
+    /// accent, six hex digits with or without `#`. The house accent, or anything that is not a
+    /// colour, leaves the house palette.
+    pub fn svg_in(&self, accent: &str) -> Option<String> {
+        let hex = accent.trim_start_matches('#');
+        let svg = self.svg()?;
+        let house = crate::theme::DEFAULT_ACCENT.trim_start_matches('#');
+        if hex.len() == 6
+            && hex.bytes().all(|b| b.is_ascii_hexdigit())
+            && !hex.eq_ignore_ascii_case(house)
+        {
+            Some(svg.replace(PALETTE[0], &format!("#{hex}")))
+        } else {
+            Some(svg)
+        }
+    }
+
     fn header(&self, svg: &mut String, width: f64) -> f64 {
         let mut y = 8.0;
         if let Some(t) = &self.title {

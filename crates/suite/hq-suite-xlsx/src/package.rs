@@ -315,8 +315,11 @@ fn sheet_xml(sheet: &BuiltSheet, styles: &StyleTable, drawing: bool) -> String {
     } else {
         ""
     };
+    let head = sheet.heading_rows;
     let mut s = format!(
-        r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><worksheet xmlns="{MAIN_NS}" xmlns:r="{REL_NS}">{fit}<sheetViews><sheetView workbookViewId="0"><pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" state="frozen"/></sheetView></sheetViews><sheetFormatPr defaultRowHeight="15"/>"#
+        r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><worksheet xmlns="{MAIN_NS}" xmlns:r="{REL_NS}">{fit}<sheetViews><sheetView workbookViewId="0"><pane ySplit="{split}" topLeftCell="A{below}" activePane="bottomLeft" state="frozen"/></sheetView></sheetViews><sheetFormatPr defaultRowHeight="15"/>"#,
+        split = head + 1,
+        below = head + 2,
     );
     if !sheet.widths.is_empty() {
         s.push_str("<cols>");
@@ -349,25 +352,26 @@ fn sheet_xml(sheet: &BuiltSheet, styles: &StyleTable, drawing: bool) -> String {
             continue;
         }
         let total = sheet.total_rows.contains(&r);
-        let height = if r == 0 && sheet.layout.is_none() {
+        let header = r <= head;
+        let height = if header && sheet.layout.is_none() {
             r#" ht="22" customHeight="1""#
         } else {
             ""
         };
         s.push_str(&format!(r#"<row r="{}"{height}>"#, r + 1));
         // A header or total row is filled right across, so a blank cell in it is written styled.
-        let filled = (r == 0 || total) && sheet.layout.is_none();
+        let filled = (header || total) && sheet.layout.is_none();
         let mut next = 0u32;
         for (c, cell) in row {
             if filled {
                 for blank in next..*c {
-                    s.push_str(&blank_xml(&cell_ref(blank, r), r == 0, total, styles));
+                    s.push_str(&blank_xml(&cell_ref(blank, r), header, total, styles));
                 }
                 next = c + 1;
             }
             let unlocked = r > 0 && sheet.is_unlocked(*c);
             let kind = RowKind {
-                header: r == 0,
+                header,
                 total,
                 numeric: sheet.numeric_cols.contains(c),
             };
@@ -375,7 +379,7 @@ fn sheet_xml(sheet: &BuiltSheet, styles: &StyleTable, drawing: bool) -> String {
         }
         if filled {
             for blank in next..sheet.widths.len() as u32 {
-                s.push_str(&blank_xml(&cell_ref(blank, r), r == 0, total, styles));
+                s.push_str(&blank_xml(&cell_ref(blank, r), header, total, styles));
             }
         }
         s.push_str("</row>");
@@ -393,9 +397,10 @@ fn sheet_xml(sheet: &BuiltSheet, styles: &StyleTable, drawing: bool) -> String {
         } else {
             last_row
         };
-        if last >= 1 {
+        if last > head {
             s.push_str(&format!(
-                r#"<autoFilter ref="A1:{}"/>"#,
+                r#"<autoFilter ref="A{}:{}"/>"#,
+                head + 1,
                 cell_ref(sheet.widths.len() as u32 - 1, last)
             ));
         }

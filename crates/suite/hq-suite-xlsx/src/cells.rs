@@ -60,6 +60,9 @@ pub(crate) struct BuiltSheet {
     /// Rows of (column, cell), header first. Blank cells are absent.
     pub rows: Vec<Vec<(u32, Cell)>>,
     pub widths: Vec<usize>,
+    /// Rows under the first one that are headings too, so the header the filter and the frozen
+    /// line sit under is row `heading_rows`.
+    pub heading_rows: usize,
     /// Zero-based row indexes (header is row 0) that are total rows: they get their own look.
     pub total_rows: Vec<usize>,
     /// Columns whose header is right-aligned over numbers.
@@ -72,14 +75,20 @@ pub(crate) struct Built {
     pub style: crate::XlsxStyle,
 }
 
-pub(crate) fn build(specs: &[SheetSpec]) -> Built {
-    build_with(specs, true)
+pub(crate) fn build(specs: &[SheetSpec], today: Option<f64>) -> Built {
+    build_with(specs, true, today)
 }
 
 /// With `formulas` off no cell is a formula: text that starts with `=` stays text.
-pub(crate) fn build_with(specs: &[SheetSpec], formulas: bool) -> Built {
+pub(crate) fn build_with(specs: &[SheetSpec], formulas: bool, today: Option<f64>) -> Built {
     let names = unique_names(specs);
     let mut book = Workbook::new();
+    // `TODAY()` works out only where the engine is told the date; without it every formula that
+    // uses it, or reads one that does, would be reported as broken. The formula itself is still
+    // saved with no value, so the program that opens the file works out its own date.
+    if let Some(days) = today {
+        book.set_clock(days);
+    }
     let indices: Vec<usize> = names
         .iter()
         .map(|n| book.add_sheet(n).unwrap_or(0))
@@ -95,6 +104,11 @@ pub(crate) fn build_with(specs: &[SheetSpec], formulas: bool) -> Built {
         let mut sheet_kinds = Vec::new();
         for (r, row) in spec.rows.iter().enumerate() {
             let mut row_kinds = Vec::new();
+            let types: &[ColType] = if r < spec.heading_rows {
+                &[]
+            } else {
+                &spec.types
+            };
             for (c, text) in row.iter().enumerate() {
                 let formula = formula_body(text).filter(|f| {
                     if !formulas {
@@ -112,7 +126,7 @@ pub(crate) fn build_with(specs: &[SheetSpec], formulas: bool) -> Built {
                 };
                 if formula.is_some() {
                     book.set(si, c as u32, r as u32 + 1, &input);
-                } else if let Some(v) = literal_value(text, spec.types.get(c)) {
+                } else if let Some(v) = literal_value(text, types.get(c)) {
                     book.set_value(si, c as u32, r as u32 + 1, v);
                 }
                 row_kinds.push(formula);
@@ -140,11 +154,16 @@ pub(crate) fn build_with(specs: &[SheetSpec], formulas: bool) -> Built {
         );
         for (r, row) in spec.rows.iter().enumerate() {
             let mut out = Vec::new();
+            let types: &[ColType] = if r < spec.heading_rows {
+                &[]
+            } else {
+                &spec.types
+            };
             if is_total_row(row) {
                 total_rows.push(r + 1);
             }
             for (c, text) in row.iter().enumerate() {
-                let style = style_for(spec.types.get(c));
+                let style = style_for(types.get(c));
                 let cell = match &sheet_kinds[r][c] {
                     Some(f) => {
                         report.formulas += 1;
@@ -159,7 +178,7 @@ pub(crate) fn build_with(specs: &[SheetSpec], formulas: bool) -> Built {
                                 ),
                             );
                         }
-                        let value = cached(shown);
+                        let value = cached(shown).filter(|_| !reads_the_clock(f));
                         if value.is_none() {
                             report.formulas_without_value += 1;
                         }
@@ -171,7 +190,7 @@ pub(crate) fn build_with(specs: &[SheetSpec], formulas: bool) -> Built {
                     }
                     None => {
                         // The label of a total row ("Total") sits in whatever column comes first.
-                        if let Some(ty) = spec.types.get(c)
+                        if let Some(ty) = types.get(c)
                             && is_numeric_type(ty)
                             && !text.trim().is_empty()
                             && !is_total_row(row)
@@ -187,7 +206,7 @@ pub(crate) fn build_with(specs: &[SheetSpec], formulas: bool) -> Built {
                                 ),
                             );
                         }
-                        plain_cell(text, spec.types.get(c), style)
+                        plain_cell(text, types.get(c), style)
                     }
                 };
                 if let Some(cell) = cell {
@@ -204,6 +223,7 @@ pub(crate) fn build_with(specs: &[SheetSpec], formulas: bool) -> Built {
             name,
             hidden: false,
             layout: None,
+            heading_rows: spec.heading_rows.min(spec.rows.len()),
             rows,
             widths: widths
                 .into_iter()
@@ -370,6 +390,12 @@ fn is_function(name: &str) -> bool {
         .iter()
         .chain(["TODAY", "NOW"].iter())
         .any(|f| f.eq_ignore_ascii_case(name))
+}
+
+/// Whether the formula itself calls `TODAY` or `NOW`: its answer is the reader's, never ours.
+fn reads_the_clock(formula: &str) -> bool {
+    let upper = formula.to_ascii_uppercase();
+    upper.contains("TODAY(") || upper.contains("NOW(")
 }
 
 fn style_for(ty: Option<&ColType>) -> Style {

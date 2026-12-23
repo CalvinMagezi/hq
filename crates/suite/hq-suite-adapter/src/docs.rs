@@ -70,7 +70,7 @@ fn target_for(vault: &Path, rel: &str, out: Option<&Path>, extension: &str) -> R
 pub fn render(vault: &Path, note: &Path, out: Option<&Path>) -> Result<PathBuf> {
     let n = read_note(vault, note)?;
     let dir = n.rel.rsplit_once('/').map_or("", |(d, _)| d);
-    let rebased = hq_suite_docs::rebase_pictures(&n.body, dir);
+    let rebased = hq_suite_docs::rebase_pictures_in(&n.body, dir, vault);
     let bytes = hq_suite_docs::render_docx_with(&n.title, &rebased, Some(vault), &n.docx)?;
     let target = target_for(vault, &n.rel, out, "docx")?;
     fsx::atomic_write(&target, &bytes)?;
@@ -90,7 +90,7 @@ fn load_picture(vault: &Path, note_dir: &str, src: &str) -> Option<hq_suite_slid
         return None;
     }
     let root = vault.canonicalize().ok()?;
-    let rebased = hq_suite_docs::rebase_pictures(&format!("![]({src})"), note_dir);
+    let rebased = hq_suite_docs::rebase_pictures_in(&format!("![]({src})"), note_dir, &root);
     let rel = rebased.strip_prefix("![](")?.strip_suffix(')')?;
     let path = root.join(rel).canonicalize().ok()?;
     if !hq_convert::vault_guard::readable_in_vault(&root, &path) {

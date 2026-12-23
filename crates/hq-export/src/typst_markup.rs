@@ -36,6 +36,7 @@ pub fn build(doc: &Document, theme: &Theme, mode: PageMode, asset_root: Option<&
     let mut w = Writer {
         assets: AssetLoader::new(asset_root),
         charts: Vec::new(),
+        accent: theme.accent.clone(),
     };
     let body = w.blocks(&doc.blocks);
     let mut source = preamble(doc, theme, mode);
@@ -134,6 +135,8 @@ struct Writer {
     assets: AssetLoader,
     /// Drawn charts, as SVG files under generated names (`chart0.svg`).
     charts: Vec<(String, Vec<u8>)>,
+    /// The theme's accent, which the charts are drawn in too.
+    accent: String,
 }
 
 impl Writer {
@@ -192,7 +195,7 @@ impl Writer {
             }
             Block::Table(t) => self.table(t),
             Block::Svg(_) => String::new(),
-            Block::Chart(c) => match c.svg() {
+            Block::Chart(c) => match c.svg_in(&self.accent) {
                 Some(svg) => {
                     let name = format!("chart{}.svg", self.charts.len());
                     let alt = c.title.as_deref().unwrap_or("Chart");

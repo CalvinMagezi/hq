@@ -24,3 +24,4 @@ hq-suite-md = { workspace = true }
 serde_json = { workspace = true }
 zip = { version = "9", default-features = false, features = ["deflate"] }
 tempfile = { workspace = true }
+image = { version = "0.25", default-features = false, features = ["png"] }

@@ -30,6 +30,10 @@ pub struct SheetSpec {
     pub header: Vec<String>,
     pub types: Vec<ColType>,
     pub rows: Vec<Vec<String>>,
+    /// Rows at the top of `rows` that are still headings (a tab with a title above its column
+    /// names). They are written as text whatever their column's type, and the frozen line and the
+    /// filter go under the last of them. 0 for a sheet whose first row is its header.
+    pub heading_rows: usize,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -155,10 +159,21 @@ pub fn write_xlsx_styled(
     charts: &[ChartSpec],
     style: &XlsxStyle,
 ) -> Result<(Vec<u8>, XlsxReport), XlsxError> {
+    write_xlsx_dated(sheets, charts, style, None)
+}
+
+/// As [`write_xlsx_styled`], told today's date (days since 1970-01-01) so a formula that reads it,
+/// or reads one that does, is not reported as broken. This crate never reads a clock itself.
+pub fn write_xlsx_dated(
+    sheets: &[SheetSpec],
+    charts: &[ChartSpec],
+    style: &XlsxStyle,
+    today: Option<f64>,
+) -> Result<(Vec<u8>, XlsxReport), XlsxError> {
     if sheets.is_empty() {
         return Err(XlsxError::NoSheets);
     }
-    let mut built = cells::build(sheets);
+    let mut built = cells::build(sheets, today);
     built.style = XlsxStyle::new(&style.accent, &style.tint);
     let drawable: Vec<ChartSpec> = charts
         .iter()
