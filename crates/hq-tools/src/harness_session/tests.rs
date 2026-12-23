@@ -2963,7 +2963,8 @@ async fn a_spawn_from_inside_a_session_is_a_delegation_and_a_handoff_is_refused(
     assert!(err.contains("a chat starts sessions without it"), "{err}");
 }
 
-#[tokio::test]
+// The clock is paused: a real one waits 30 seconds for an owner who never answers.
+#[tokio::test(start_paused = true)]
 async fn a_connector_claiming_a_session_still_meets_its_own_folder_fence() {
     let db = Arc::new(Database::open_memory().unwrap());
     db.with_conn(|c| {

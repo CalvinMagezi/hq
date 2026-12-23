@@ -1220,7 +1220,7 @@ mod folder_bound_tests {
         .await
     }
 
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn a_connector_starts_a_helper_in_a_work_folder_with_no_card_and_asks_everywhere_else() {
         let db = Database::open_memory().unwrap();
         let mut cfg = hq_core::config::HqConfig::default();

@@ -189,6 +189,15 @@ pub(crate) fn apply_before(conn: &Connection, version: &str) -> Result<()> {
     apply(conn, &MIGRATIONS[..idx])
 }
 
+/// A number that changes with any migration's name or text.
+#[cfg(debug_assertions)]
+pub(crate) fn fingerprint() -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut hasher = std::hash::DefaultHasher::new();
+    MIGRATIONS.hash(&mut hasher);
+    hasher.finish()
+}
+
 pub fn run(conn: &Connection) -> Result<()> {
     apply(conn, MIGRATIONS)?;
 

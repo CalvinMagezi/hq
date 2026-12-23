@@ -72,6 +72,7 @@ hq-gate = { workspace = true }
 libc = "0.2"
 
 [dev-dependencies]
+tokio = { workspace = true, features = ["test-util"] }
 toml = { workspace = true }
 filetime = "0.2"
 zip = { version = "9", default-features = false, features = ["deflate"] }

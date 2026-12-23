@@ -248,6 +248,7 @@ impl Database {
     }
 
     fn open_uncached(db_path: &Path) -> Result<Self> {
+        let is_new = !db_path.exists();
         if let Some(parent) = db_path.parent().filter(|p| !p.as_os_str().is_empty()) {
             hq_core::fs_private::create_private_dir_all(parent)?;
         }
@@ -270,7 +271,10 @@ impl Database {
 
         // Run migrations on one connection. Migrations take a write lock, so
         // they get the same backoff treatment as connection setup.
-        let conn = pool.get()?;
+        let mut conn = pool.get()?;
+        if is_new {
+            crate::test_template::load_in_a_test_run(&mut conn);
+        }
         retry_busy("migrations", || {
             migrations::run(&conn).map_err(|e| {
                 // Preserve a genuine rusqlite error so is_busy() can classify it;
@@ -317,10 +321,15 @@ impl Database {
         });
         let pool = Pool::builder()
             .max_size(8) // The named memdb is one database for every connection in the pool
+            .min_idle(Some(1)) // One stays open, since the database goes with its last connection
             .build(manager)?;
 
-        let conn = pool.get()?;
+        let mut conn = pool.get()?;
+        let copied = crate::test_template::load(&mut conn);
         migrations::run(&conn)?;
+        if !copied {
+            crate::test_template::keep(&conn);
+        }
 
         Ok(Self {
             pool,
