@@ -49,6 +49,21 @@ fn a_deck_slide_loses_its_number_and_its_notes_become_a_comment() {
 }
 
 #[test]
+fn an_untitled_slide_is_named_by_its_first_line_of_words_not_by_its_number() {
+    let md = "## Slide 1\n\n**Milk that reaches town**\n\nThree farms, one cooler\n\n## Slide 2\n\n42%\n\nof it spoils\n\n## Slide 3\n\n1. first\n";
+    let (cards, _) = deck_cards(md);
+    assert!(cards.contains("## Milk that reaches town\n"), "{cards}");
+    assert_eq!(
+        cards.matches("Milk that reaches town").count(),
+        1,
+        "{cards}"
+    );
+    // A bare figure and a list item are content, not a headline.
+    assert!(cards.contains("## Slide 2\n\n42%"), "{cards}");
+    assert!(cards.contains("## Slide 3\n\n1. first"), "{cards}");
+}
+
+#[test]
 fn a_note_that_ends_a_comment_cannot_break_out_of_it() {
     let (cards, _) = deck_cards("## Slide 1: A\n\n- x\n\n### Notes\n\nsay --> then more\n");
     assert!(!cards.contains("say -->"), "{cards}");

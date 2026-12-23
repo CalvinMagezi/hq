@@ -12,6 +12,9 @@
 // Deterministic extension ID derived from manifest.json "key":
 //   chrome-extension://jddbookhelkaogbnogonmockhfhafpbn/
 
+// Meeting notes from Meet's captions. Its listeners must be set as the worker starts.
+importScripts("meet-bg.js");
+
 const NATIVE_HOST = "online.agenthq.browser";
 const KEEPALIVE_ALARM = "hq-bridge-keepalive";
 const RECONNECT_ALARM = "hq-bridge-reconnect";
@@ -121,6 +124,7 @@ async function isPaused() {
 }
 
 async function setPaused(paused) {
+  if (paused) await meetStop();
   await chrome.storage.local.set({ paused });
   if (paused) {
     await detachAll();
@@ -179,6 +183,7 @@ async function popupState() {
     connected: nativePort !== null,
     profile_label,
     last_command,
+    meet: await meetPopupState(),
     version: chrome.runtime.getManifest().version,
   };
 }
@@ -1253,6 +1258,10 @@ async function handleNativeMessage(msg) {
     case "hello_ack":
       await setReconnectAttempt(0);
       await reloadIfStale(msg.expected_version);
+      await meetFlush();
+      break;
+    case "meet_ack":
+      await meetAck(msg);
       break;
     case "ping": {
       const { profile_id } = await getProfileIdentity();
@@ -1403,12 +1412,24 @@ chrome.alarms.onAlarm.addListener((alarm) => {
 });
 
 chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
-  if (sender.id !== chrome.runtime.id || !msg?.hq_popup) {
+  if (sender.id !== chrome.runtime.id) {
+    return false;
+  }
+  if (msg?.hq_meet === "lines" && sender.tab) {
+    void meetLines(msg, sender).then(sendResponse);
+    return true;
+  }
+  // The popup is the only page of ours that asks; a content script has a tab.
+  if (!msg?.hq_popup || sender.tab) {
     return false;
   }
   void (async () => {
     if (msg.hq_popup === "toggle") {
       await setPaused(!(await isPaused()));
+    } else if (msg.hq_popup === "meet_start") {
+      await meetStart();
+    } else if (msg.hq_popup === "meet_stop") {
+      await meetStop();
     }
     sendResponse(await popupState());
   })();

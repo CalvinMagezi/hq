@@ -12,8 +12,9 @@ desktop app, Telegram or Discord. Topics keep it readable: HQ files stretches of
 name, folds them behind a card, and brings them back when you return to them.
 
 A topic can also have a chat of its own, so a long piece of work runs beside the main chat instead
-of queuing behind it. On the web and the Mac, open a topic and write in the box at the bottom: that
-is its chat. The phone app does not show a topic's chat yet.
+of queuing behind it. Open a topic and write in the box at the bottom: that is its chat. On the
+phone the chat then takes the screen, with **History** for everything said about the topic and Back
+for the main chat.
 
 Topics are on unless you turn them off. Your own answer in the app wins over the config file.
 
@@ -23,7 +24,8 @@ Topics are on unless you turn them off. Your own answer in the app wins over the
   with the topic's name, where it stands, when it happened and how many messages it holds. Tap it to
   read the whole topic beside the chat (on the phone, as its own page) and write inside it.
 - **"5 topics".** Quiet neighbouring cards collapse into one row so a busy day stays short.
-- **A strip under the chat header** (web and Mac): Main, then your topic chats. A dot means a reply
+- **A strip under the chat header**: Main, then your topic chats (on the phone it appears once you
+  have one). A dot means a reply
   is running there, `!` means it is waiting for you. The list button shows every topic, running ones
   first, with search.
 - **A day label** above the first message of each day.

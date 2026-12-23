@@ -63,12 +63,14 @@ pub fn write_exchange(spec: &ExchangeSheet) -> Result<(Vec<u8>, XlsxReport), Xls
         })
         .collect();
     let data = SheetSpec {
+        heading_rows: 0,
         name: spec.name.clone(),
         header,
         types,
         rows,
     };
     let marker = SheetSpec {
+        heading_rows: 0,
         name: spec.marker_sheet.clone(),
         header: vec![spec.marker_lines[0].clone()],
         types: vec![ColType::Text],
@@ -77,7 +79,7 @@ pub fn write_exchange(spec: &ExchangeSheet) -> Result<(Vec<u8>, XlsxReport), Xls
             .map(|l| vec![l.clone()])
             .collect(),
     };
-    let mut built = build_with(&[data, marker], false);
+    let mut built = build_with(&[data, marker], false, None);
     built.sheets[0].layout = Some(Layout {
         hidden_cols: vec![0],
         unlocked_cols: spec

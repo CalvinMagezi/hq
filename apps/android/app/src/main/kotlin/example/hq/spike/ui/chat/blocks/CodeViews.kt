@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
@@ -78,25 +79,6 @@ fun QuoteView(content: @Composable () -> Unit) {
     }
 }
 
-/** A read-only checklist: ticked boxes are green with a black tick, unticked ones have a line border. */
-@Composable
-fun ChecklistView(items: List<Pair<Boolean, String>>, onOpenNote: (String) -> Unit, onOpenId: ((String) -> Unit)? = null) {
-    Column {
-        items.forEach { (done, label) ->
-            Row(Modifier.heightIn(min = 44.dp), verticalAlignment = Alignment.CenterVertically) {
-                Box(Modifier.size(width = 40.dp, height = 44.dp), contentAlignment = Alignment.Center) {
-                    val shape = RoundedCornerShape(6.dp)
-                    Box(
-                        Modifier.size(22.dp).then(if (done) Modifier.background(Mts.BrandGreen, shape).border(2.dp, Mts.BrandGreen, shape) else Modifier.border(2.dp, Mts.Line, shape)),
-                        contentAlignment = Alignment.Center,
-                    ) { if (done) Icon(HqIcons.CheckSmall, null, Modifier.size(16.dp), tint = Mts.OnGreen) }
-                }
-                RichText(label, HqType.Body, Mts.Ink, onOpenNote, Modifier.weight(1f), onOpenId)
-            }
-        }
-    }
-}
-
 /** Pictures are not loaded from the internet inside chats; the block says so and offers nothing to tap. */
 @Composable
 fun BlockedImageView() {
@@ -111,13 +93,29 @@ fun BlockedImageView() {
     }
 }
 
+/** Bullets, numbers and read-only tick boxes (green with a black tick when done), each indented by its depth. */
 @Composable
-fun ListView(ordered: Boolean, items: List<String>, onOpenNote: (String) -> Unit, onOpenId: ((String) -> Unit)? = null) {
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        items.forEachIndexed { i, text ->
-            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                Text(if (ordered) "${i + 1}" else "•", style = HqType.BodyBold, color = Mts.InkMuted, modifier = Modifier.width(20.dp))
-                RichText(text, HqType.Body, Mts.Ink, onOpenNote, Modifier.weight(1f), onOpenId)
+fun ListView(items: List<ListItem>, onOpenNote: (String) -> Unit, onOpenId: ((String) -> Unit)? = null) {
+    Column {
+        items.forEachIndexed { i, item ->
+            val indent = 24.dp * item.depth.coerceAtMost(3)
+            val done = item.checked
+            if (done == null) {
+                Row(Modifier.padding(start = indent, top = if (i == 0) 0.dp else 8.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Text(item.number?.toString() ?: "•", style = HqType.BodyBold, color = Mts.InkMuted, modifier = Modifier.widthIn(min = 20.dp))
+                    RichText(item.text, HqType.Body, Mts.Ink, onOpenNote, Modifier.weight(1f), onOpenId)
+                }
+            } else {
+                Row(Modifier.padding(start = indent).heightIn(min = 44.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Box(Modifier.size(width = 40.dp, height = 44.dp), contentAlignment = Alignment.Center) {
+                        val shape = RoundedCornerShape(6.dp)
+                        Box(
+                            Modifier.size(22.dp).then(if (done) Modifier.background(Mts.BrandGreen, shape).border(2.dp, Mts.BrandGreen, shape) else Modifier.border(2.dp, Mts.Line, shape)),
+                            contentAlignment = Alignment.Center,
+                        ) { if (done) Icon(HqIcons.CheckSmall, null, Modifier.size(16.dp), tint = Mts.OnGreen) }
+                    }
+                    RichText(item.text, HqType.Body, Mts.Ink, onOpenNote, Modifier.weight(1f), onOpenId)
+                }
             }
         }
     }

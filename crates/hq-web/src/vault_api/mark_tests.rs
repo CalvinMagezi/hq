@@ -235,7 +235,7 @@ fn tags_match_whole_case_folded_and_survive_a_long_front_matter() {
     assert!(has_tag(&tags, "#RUST"));
     assert!(!has_tag(&tags, "learning"));
     // Tags after more than 4096 bytes of other front matter are still read.
-    let padding = "note: ".to_string() + &"x".repeat(6000);
+    let padding = format!("note: {}", "x".repeat(6000));
     let long = write("l.md", &format!("---\n{padding}\ntags: [late]\n---\nx"));
     assert_eq!(tags_of_file(&long), ["late"]);
     // The list view reads them the same way.

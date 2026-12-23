@@ -50,7 +50,7 @@ const BROWSER_CALL_TIMEOUT: Duration = Duration::from_secs(40);
 /// the phone, the file check, the install itself), and it answers when it is done or has failed.
 const PHONE_CALL_TIMEOUT: Duration = Duration::from_secs(300);
 const PHONE_LOOK_TIMEOUT: Duration = Duration::from_secs(60);
-const BROWSER_METHODS: [&str; 21] = [
+const BROWSER_METHODS: [&str; 24] = [
     "browser.challenge",
     "browser.logins",
     "browser.describe",
@@ -73,6 +73,10 @@ const BROWSER_METHODS: [&str; 21] = [
     "browser.revoke",
     // The owner's stop-all. The `browser` tool's actions never name it (`browser::ACTIONS`).
     "browser.revoke_all",
+    // Caption journals, read by the daemon's meeting pass. No tool action names them.
+    "browser.meet_list",
+    "browser.meet_read",
+    "browser.meet_done",
 ];
 const DEFAULT_LAUNCH_BOUND: Duration = Duration::from_secs(60);
 /// Silence after the first output that counts as "finished drawing".

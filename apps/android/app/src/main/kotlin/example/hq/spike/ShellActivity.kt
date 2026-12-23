@@ -874,7 +874,8 @@ class ShellActivity : ComponentActivity() {
         when {
             card.kind == CardKind.TaskReview && card.taskRef != null -> tasks.openRef(card.taskRef) { go(Place.Tasks) }
             card.kind == CardKind.TaskReview -> go(Place.Tasks)
-            card.sessionId != null -> { go(Place.Helpers); helpers.openSession(card.sessionId) }
+            // The helper's page lies over the Inbox, so Back returns to what was being read.
+            card.sessionId != null -> helpers.openSession(card.sessionId) { go(Place.Helpers) }
             else -> go(Place.Helpers)
         }
     }
@@ -904,7 +905,7 @@ class ShellActivity : ComponentActivity() {
                 go(Place.Chat)
             }
         }
-        ChatOverlays(chatState, chat.actions) { path -> notes.openFromChat(path) }
+        ChatOverlays(chatState, chat.actions, onOpenHelper = { id -> chat.actions.onCloseSessions(); helpers.openSession(id) { go(Place.Helpers) } }) { path -> notes.openFromChat(path) }
         inboxState.details?.let { InboxDetails(it, inboxState.answering[it.id], inboxState.offline, inbox.actions, starters = inboxState.sandboxStarters) { card -> inbox.actions.onDetails(null); openFromInbox(card, go) } }
         SignOutAsk(inboxState, inbox.actions)
         inboxState.allowed?.let { a -> AllowedPage(a, inbox.actions) { thread -> inbox.actions.onAllowedDone(); chat.actions.onOpenChat(thread); go(Place.Chat) } }

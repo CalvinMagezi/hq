@@ -141,7 +141,8 @@ jobs:
     if: github.ref == 'refs/heads/main'
     needs: [version]
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 120
+    # Room for a cold hq build and then, on a Mac, the app step's own limit.
+    timeout-minutes: 210
     permissions:
       contents: read # checkout only
     # One output per platform, written only by that platform's leg (a matrix
@@ -152,6 +153,11 @@ jobs:
       sha256_linux_aarch64: ${{ steps.hash.outputs.sha256_linux_aarch64 }}
       sha256_darwin_aarch64: ${{ steps.hash.outputs.sha256_darwin_aarch64 }}
       sha256_darwin_x86_64: ${{ steps.hash.outputs.sha256_darwin_x86_64 }}
+      # The Mac app's tarball hash, and "built" or "failed". Empty when the leg never ran.
+      app_sha256_darwin_aarch64: ${{ steps.app.outputs.app_sha256_darwin_aarch64 }}
+      app_sha256_darwin_x86_64: ${{ steps.app.outputs.app_sha256_darwin_x86_64 }}
+      app_result_darwin_aarch64: ${{ steps.app_result.outputs.app_result_darwin_aarch64 }}
+      app_result_darwin_x86_64: ${{ steps.app_result.outputs.app_result_darwin_x86_64 }}
     strategy:
       # A Mac leg GitHub cannot give a runner must not cancel the Linux legs: `package` decides what to do about it.
       fail-fast: false
@@ -159,15 +165,25 @@ jobs:
         include:
           - platform: linux-x86_64
             runner: ubuntu-22.04
+            workspaces: ". -> target"
           - platform: linux-aarch64
             runner: ubuntu-22.04-arm
+            workspaces: ". -> target"
           - platform: darwin-aarch64
             runner: macos-15
+            app_artifact: hq-desktop-app
+            workspaces: |
+              . -> target
+              apps/desktop/src-tauri -> target
           # Intel Macs, on GitHub's Intel runners. They queue apart from the Apple Silicon ones, which
           # were refusing jobs for hours on 2026-12-23 while every Mac leg waited on them.
           - platform: darwin-x86_64
             runner: macos-15-intel
             target: x86_64-apple-darwin
+            app_artifact: hq-desktop-app-x86_64
+            workspaces: |
+              . -> target
+              apps/desktop/src-tauri -> target
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -184,6 +200,7 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           prefix-key: release-build-${{ matrix.platform }}
+          workspaces: ${{ matrix.workspaces }}
           save-if: ${{ github.ref == 'refs/heads/main' }}
 
       - name: Build hq
@@ -246,6 +263,77 @@ jobs:
           path: target/release/hq
           if-no-files-found: error
           retention-days: 7
+
+      # The Mac app, for the app's own Update control (docs/DESKTOP.md, "Updates"). It is built on the
+      # runner that just built this chip's hq, so it needs no runner of its own: GitHub has given the
+      # hq leg one and refused the app's. These steps come after the hq upload and never fail the leg,
+      # so they cannot cost the release its hq. `desktop-publish` goes red for an app that did not
+      # build. Signed ad hoc here; the app signs the copy it installs again on the Mac.
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        if: runner.os == 'macOS'
+        continue-on-error: true
+        with:
+          bun-version: ${{ env.BUN_VERSION }}
+
+      - name: Build and pack the Mac app
+        id: app
+        if: runner.os == 'macOS'
+        continue-on-error: true
+        timeout-minutes: 90
+        working-directory: apps/desktop
+        # The app reads the first two at build time to know which release it is (the Update control).
+        env:
+          HQ_GIT_SHA: ${{ github.sha }}
+          HQ_BUILD_VERSION: ${{ needs.version.outputs.version }}
+          VERSION: ${{ needs.version.outputs.version }}
+          PLATFORM: ${{ matrix.platform }}
+          TARGET: ${{ matrix.target }}
+        run: |
+          set -euo pipefail
+          bun install --frozen-lockfile
+          SOURCE_DATE_EPOCH=$(git log -1 --format=%ct)
+          export SOURCE_DATE_EPOCH
+          if [ -n "$TARGET" ]; then
+            export CARGO_ENCODED_RUSTFLAGS="--remap-path-prefix=$HOME=/build"
+            export CFLAGS_x86_64_apple_darwin="-ffile-prefix-map=$HOME=/build"
+            export CXXFLAGS_x86_64_apple_darwin="$CFLAGS_x86_64_apple_darwin"
+            bun run build --target "$TARGET" --no-sign
+            app=src-tauri/target/$TARGET/release/bundle/macos/AgentHQ.app
+          else
+            bun run build
+            app=src-tauri/target/release/bundle/macos/AgentHQ.app
+          fi
+          test -x "$app/Contents/MacOS/hq-desktop"
+          if [ "$TARGET" = "x86_64-apple-darwin" ]; then
+            [ "$(lipo -archs "$app/Contents/MacOS/hq-desktop")" = x86_64 ]
+          fi
+          codesign --force --deep --sign - "$app"
+          codesign --verify --strict "$app"
+          # A tarball keeps the bundle's symlinks and permissions through the artifact upload.
+          tar -C "$(dirname "$app")" -czf "$RUNNER_TEMP/hq-desktop-$VERSION-$PLATFORM.tar.gz" AgentHQ.app
+          sum=$(shasum -a 256 "$RUNNER_TEMP/hq-desktop-$VERSION-$PLATFORM.tar.gz")
+          echo "app_sha256_${PLATFORM//-/_}=${sum%% *}" >> "$GITHUB_OUTPUT"
+
+      - name: Upload the Mac app
+        id: app_upload
+        if: runner.os == 'macOS' && steps.app.outcome == 'success'
+        continue-on-error: true
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ matrix.app_artifact }}
+          path: ${{ runner.temp }}/hq-desktop-${{ needs.version.outputs.version }}-${{ matrix.platform }}.tar.gz
+          if-no-files-found: error
+          retention-days: 7
+
+      - name: Say whether the Mac app built
+        id: app_result
+        if: runner.os == 'macOS'
+        env:
+          PLATFORM: ${{ matrix.platform }}
+          UPLOADED: ${{ steps.app_upload.outcome == 'success' }}
+        run: |
+          if [ "$UPLOADED" = true ]; then result=built; else result=failed; fi
+          echo "app_result_${PLATFORM//-/_}=$result" >> "$GITHUB_OUTPUT"
 
   web:
     name: Build web
@@ -798,166 +886,15 @@ jobs:
             android-out/android-channel.json android-out/android-channel.json.minisig
           gh release upload channel-main android-out/android-channel.json android-out/android-channel.json.minisig --clobber
 
-  # The Mac app, for the app's own Update control (docs/DESKTOP.md, "Updates"). Runs repository build
-  # code, so no secrets and no environment, like the `build` legs. Signed ad hoc here; the app signs
-  # the copy it installs again on the Mac. A run where GitHub has no macOS runner carries no app:
-  # `completeness` says so on the release and starts another run.
-  desktop-app:
-    name: Mac app (build)
-    if: github.ref == 'refs/heads/main'
-    needs: [version]
-    runs-on: macos-15
-    timeout-minutes: 60
-    permissions:
-      contents: read # checkout only
-    outputs:
-      app_sha256: ${{ steps.hash.outputs.app_sha256 }}
-    defaults:
-      run:
-        working-directory: apps/desktop
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
-      - name: Install Rust toolchain
-        run: |
-          rustup toolchain install "$RUST_TOOLCHAIN" --profile minimal
-          rustup default "$RUST_TOOLCHAIN"
-
-      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
-        with:
-          bun-version: ${{ env.BUN_VERSION }}
-
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-        with:
-          prefix-key: release-desktop
-          workspaces: apps/desktop/src-tauri
-          save-if: ${{ github.ref == 'refs/heads/main' }}
-
-      - run: bun install --frozen-lockfile
-
-      - name: Build the app
-        # The app reads these at build time to know which release it is (the Update control).
-        env:
-          HQ_GIT_SHA: ${{ github.sha }}
-          HQ_BUILD_VERSION: ${{ needs.version.outputs.version }}
-        run: |
-          SOURCE_DATE_EPOCH=$(git log -1 --format=%ct)
-          export SOURCE_DATE_EPOCH
-          bun run build
-
-      - name: Sign ad hoc and pack
-        env:
-          VERSION: ${{ needs.version.outputs.version }}
-        run: |
-          app=src-tauri/target/release/bundle/macos/AgentHQ.app
-          test -x "$app/Contents/MacOS/hq-desktop"
-          codesign --force --deep --sign - "$app"
-          codesign --verify --strict "$app"
-          # A tarball keeps the bundle's symlinks and permissions through the artifact upload.
-          tar -C "$(dirname "$app")" -czf "$RUNNER_TEMP/hq-desktop-$VERSION-darwin-aarch64.tar.gz" AgentHQ.app
-
-      - name: Hash the tarball
-        id: hash
-        env:
-          VERSION: ${{ needs.version.outputs.version }}
-        run: |
-          sum=$(shasum -a 256 "$RUNNER_TEMP/hq-desktop-$VERSION-darwin-aarch64.tar.gz")
-          echo "app_sha256=${sum%% *}" >> "$GITHUB_OUTPUT"
-
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: hq-desktop-app
-          path: ${{ runner.temp }}/hq-desktop-${{ needs.version.outputs.version }}-darwin-aarch64.tar.gz
-          if-no-files-found: error
-          retention-days: 7
-
-  desktop-app-intel:
-    name: Mac app (build Intel)
-    if: github.ref == 'refs/heads/main'
-    needs: [version]
-    runs-on: macos-15-intel
-    timeout-minutes: 90
-    permissions:
-      contents: read # checkout only
-    outputs:
-      app_sha256: ${{ steps.hash.outputs.app_sha256 }}
-    defaults:
-      run:
-        working-directory: apps/desktop
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
-      - name: Install Rust toolchain
-        run: |
-          rustup toolchain install "$RUST_TOOLCHAIN" --profile minimal
-          rustup target add x86_64-apple-darwin --toolchain "$RUST_TOOLCHAIN"
-          rustup default "$RUST_TOOLCHAIN"
-
-      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
-        with:
-          bun-version: ${{ env.BUN_VERSION }}
-
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-        with:
-          prefix-key: release-desktop-intel
-          workspaces: apps/desktop/src-tauri
-          save-if: ${{ github.ref == 'refs/heads/main' }}
-
-      - run: bun install --frozen-lockfile
-
-      - name: Build the app
-        # The app reads these at build time to know which release it is (the Update control).
-        env:
-          HQ_GIT_SHA: ${{ github.sha }}
-          HQ_BUILD_VERSION: ${{ needs.version.outputs.version }}
-        run: |
-          SOURCE_DATE_EPOCH=$(git log -1 --format=%ct)
-          export SOURCE_DATE_EPOCH
-          export CARGO_ENCODED_RUSTFLAGS="--remap-path-prefix=$HOME=/build"
-          export CFLAGS_x86_64_apple_darwin="-ffile-prefix-map=$HOME=/build"
-          export CXXFLAGS_x86_64_apple_darwin="$CFLAGS_x86_64_apple_darwin"
-          bun run build --target x86_64-apple-darwin --no-sign
-
-      - name: Sign ad hoc and pack
-        env:
-          VERSION: ${{ needs.version.outputs.version }}
-        run: |
-          app=src-tauri/target/x86_64-apple-darwin/release/bundle/macos/AgentHQ.app
-          test -x "$app/Contents/MacOS/hq-desktop"
-          [ "$(lipo -archs "$app/Contents/MacOS/hq-desktop")" = x86_64 ]
-          codesign --force --deep --sign - "$app"
-          codesign --verify --strict "$app"
-          # A tarball keeps the bundle's symlinks and permissions through the artifact upload.
-          tar -C "$(dirname "$app")" -czf "$RUNNER_TEMP/hq-desktop-$VERSION-darwin-x86_64.tar.gz" AgentHQ.app
-
-      - name: Hash the tarball
-        id: hash
-        env:
-          VERSION: ${{ needs.version.outputs.version }}
-        run: |
-          sum=$(shasum -a 256 "$RUNNER_TEMP/hq-desktop-$VERSION-darwin-x86_64.tar.gz")
-          echo "app_sha256=${sum%% *}" >> "$GITHUB_OUTPUT"
-
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: hq-desktop-app-x86_64
-          path: ${{ runner.temp }}/hq-desktop-${{ needs.version.outputs.version }}-darwin-x86_64.tar.gz
-          if-no-files-found: error
-          retention-days: 7
-
   # Runs no build code: checks the app tarball against the hash its job published, takes the Mac `hq`
   # entry from the release's own signed manifest, describes both in desktop-channel.json, signs that
   # with the minisign key and attaches it to the release and the main channel.
   desktop-publish:
     name: Mac app (sign and publish)
-    needs: [version, package, sign, desktop-app]
+    needs: [version, package, sign, build]
     # The app is described together with the Mac `hq` from the release manifest, so a release without
     # that build has nothing to describe: skipped, not failed, and `completeness` names it.
-    if: ${{ !cancelled() && github.ref == 'refs/heads/main' && needs.version.result == 'success' && needs.sign.result == 'success' && needs.desktop-app.result == 'success' && contains(needs.package.outputs.platforms, 'darwin-aarch64') }}
+    if: ${{ !cancelled() && github.ref == 'refs/heads/main' && needs.version.result == 'success' && needs.sign.result == 'success' && needs.build.outputs.app_result_darwin_aarch64 != '' && contains(needs.package.outputs.platforms, 'darwin-aarch64') }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
     environment: release
@@ -967,7 +904,8 @@ jobs:
       DESKTOP_ARCH: aarch64
       DESKTOP_ARTIFACT: hq-desktop-app
       DESKTOP_CHANNEL: desktop-channel.json
-      APP_SHA256: ${{ needs.desktop-app.outputs.app_sha256 }}
+      APP_RESULT: ${{ needs.build.outputs.app_result_darwin_aarch64 }}
+      APP_SHA256: ${{ needs.build.outputs.app_sha256_darwin_aarch64 }}
       GH_TOKEN: ${{ github.token }}
       GH_REPO: ${{ github.repository }}
       VERSION: ${{ needs.version.outputs.version }}
@@ -977,6 +915,11 @@ jobs:
         env:
           REF: ${{ github.ref }}
         run: '[ "$REF" = "refs/heads/main" ] || { echo "release runs from main only" >&2; exit 1; }'
+
+      # The build leg stays green when only the app fails, so this is where a broken app turns red.
+      - name: Refuse an app that did not build
+        run: |
+          [ "$APP_RESULT" = built ] || { echo "the Mac app did not build: see the app steps of this run's Mac build job" >&2; exit 1; }
 
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -1003,7 +946,7 @@ jobs:
         run: |
           name="hq-desktop-$VERSION-darwin-$DESKTOP_ARCH.tar.gz"
           [ "$(ls -A desktop-out)" = "$name" ] || { echo "desktop-out holds more than the app tarball" >&2; exit 1; }
-          [[ "$APP_SHA256" =~ ^[0-9a-f]{64}$ ]] || { echo "desktop-app did not publish the tarball hash" >&2; exit 1; }
+          [[ "$APP_SHA256" =~ ^[0-9a-f]{64}$ ]] || { echo "the build job did not publish the app tarball hash" >&2; exit 1; }
           echo "$APP_SHA256  desktop-out/$name" | sha256sum --check --strict -
           # The Mac hq entry comes from the manifest `sign` published, checked against the release key.
           gh release download "$TAG" --pattern manifest.json --pattern manifest.json.minisig --dir release-in
@@ -1030,8 +973,8 @@ jobs:
 
   desktop-publish-intel:
     name: Mac app (sign and publish Intel)
-    needs: [version, package, sign, desktop-app-intel]
-    if: ${{ !cancelled() && github.ref == 'refs/heads/main' && needs.version.result == 'success' && needs.sign.result == 'success' && needs.desktop-app-intel.result == 'success' && contains(needs.package.outputs.platforms, 'darwin-x86_64') }}
+    needs: [version, package, sign, build]
+    if: ${{ !cancelled() && github.ref == 'refs/heads/main' && needs.version.result == 'success' && needs.sign.result == 'success' && needs.build.outputs.app_result_darwin_x86_64 != '' && contains(needs.package.outputs.platforms, 'darwin-x86_64') }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
     environment: release
@@ -1041,7 +984,8 @@ jobs:
       DESKTOP_ARCH: x86_64
       DESKTOP_ARTIFACT: hq-desktop-app-x86_64
       DESKTOP_CHANNEL: desktop-channel-x86_64.json
-      APP_SHA256: ${{ needs.desktop-app-intel.outputs.app_sha256 }}
+      APP_RESULT: ${{ needs.build.outputs.app_result_darwin_x86_64 }}
+      APP_SHA256: ${{ needs.build.outputs.app_sha256_darwin_x86_64 }}
       GH_TOKEN: ${{ github.token }}
       GH_REPO: ${{ github.repository }}
       VERSION: ${{ needs.version.outputs.version }}

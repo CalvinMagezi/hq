@@ -90,15 +90,21 @@ while IFS= read -r f; do
         # CODEOWNERS, issue and PR templates: no job reads them.
         .github/*) ;;
 
+        # Test data the web and phone tests read too.
+        crates/hq-web/tests/fixtures/*) rust=true web_app=true android=true ;;
         # The Rust workspace and everything that feeds a Rust build or test.
         crates/* | third_party/* | Cargo.toml | Cargo.lock) rust=true android=true ;;
         .cargo/* | deny.toml | .config/*) rust=true ;;
+        # Key shapes generated from hq-core; a Rust test catches a hand edit.
+        apps/android/*/SecretShapes.gen.kt) rust=true android=true ;;
         # hq-web embeds the built app; hq-desktop tests read apps/desktop.
         apps/hq-web/*) rust=true web_app=true ;;
         apps/strings/*) rust=true web_app=true android=true ;;
         # Colour tokens, written into the web, Mac and phone sources.
         apps/tokens/*) web_app=true android=true rust=true ;;
         apps/desktop/*) rust=true ;;
+        # Chat frames generated from hq-core; a Rust test catches a hand edit.
+        apps/android/*/ServerFrame.gen.kt) rust=true android=true ;;
         apps/android/*) android=true ;;
         apps/site/* | apps/deploy/*) site=true ;;
         packages/*) installer=true ;;

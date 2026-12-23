@@ -233,14 +233,14 @@ async fn act(state: &Arc<WsState>, thread: &str, ep: Episode, step: pulse::Step,
                 // A reply that proposed something: the one place that decides about reply
                 // notices hears the saved message again; nothing new is written to the chat.
                 state.broadcast(
-                    &json!({
-                        "type": "turn_end",
-                        "thread_id": thread,
-                        "message_id": ep.ask_ref,
-                        "needs_owner": true,
-                        "pulse_try": try_n,
-                    })
-                    .to_string(),
+                    &hq_core::frames::TurnEnd {
+                        thread_id: Some(thread.to_string()),
+                        message_id: ep.ask_ref.clone(),
+                        needs_owner: Some(true),
+                        pulse_try: Some(*try_n),
+                        ..Default::default()
+                    }
+                    .wire(),
                 );
             }
             let dormant = next.state == State::Dormant;

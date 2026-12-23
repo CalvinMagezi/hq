@@ -4,8 +4,8 @@
 //!
 //! A tag scan is enough: only counts are wanted, and a sheet can hold millions of cells.
 
-use super::package::Package;
-use super::report::{LossKind, Losses};
+use super::package::{Limits, Package};
+use super::report::{LossKind, Losses, Warning};
 
 /// A sheet part bigger than this is not scanned; a formula count would not be worth the time.
 const MAX_SHEET_BYTES: usize = 24 * 1024 * 1024;
@@ -43,6 +43,26 @@ pub fn scan(pkg: &mut Package<'_>, losses: &mut Losses) {
         }
     }
     losses.hit_n(LossKind::FormulasShownAsValues, formulas);
+}
+
+/// What a workbook holds besides values and formulas that a reader of its cells will not keep:
+/// merged ranges, conditional formats and validation rules (dropdowns), one line for each.
+pub fn workbook_losses(bytes: &[u8], limits: &Limits) -> Vec<Warning> {
+    let Ok(mut pkg) = Package::open(bytes, limits) else {
+        return Vec::new();
+    };
+    let mut losses = Losses::default();
+    scan(&mut pkg, &mut losses);
+    let mut out = losses.into_warnings();
+    out.retain(|w| {
+        matches!(
+            w.kind,
+            LossKind::MergedRangesUnmerged
+                | LossKind::ConditionalFormatsDropped
+                | LossKind::ValidationRulesDropped
+        )
+    });
+    out
 }
 
 /// How many `<name ...>` or `<ns:name ...>` start tags the XML holds. A longer name that merely

@@ -16,6 +16,7 @@ pub mod discord_access;
 pub mod disk;
 pub mod disk_reserve;
 pub mod envelope;
+pub mod frames;
 pub mod frontmatter_utils;
 pub mod fs_atomic;
 pub mod fs_private;

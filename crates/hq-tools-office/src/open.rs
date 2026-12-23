@@ -159,6 +159,25 @@ fn title_slide_first(cards: &str) -> String {
     text
 }
 
+/// The headline a line of a slide reads as, its bold marks taken off: a short line of words, not
+/// a list item, a table row, a picture or a block of code.
+fn headline(line: &str) -> Option<&str> {
+    let t = line.trim();
+    let t = t
+        .strip_prefix("**")
+        .and_then(|t| t.strip_suffix("**"))
+        .unwrap_or(t)
+        .trim();
+    let numbered = t
+        .split_once(['.', ')'])
+        .is_some_and(|(n, _)| !n.is_empty() && n.chars().all(|c| c.is_ascii_digit()));
+    (t.chars().count() <= 80
+        && t.chars().any(char::is_alphabetic)
+        && !numbered
+        && !t.starts_with(['-', '*', '+', '|', '!', '#', '`', '>', '<', '[']))
+    .then_some(t)
+}
+
 /// A converted deck as hqmd cards: `## Slide 2: Title` becomes `## Title`, and the `### Notes`
 /// section becomes the card's `<!-- notes: -->` comment. Returns the text and how many slides
 /// were hidden in the original (a card has no hidden state, so they are shown).
@@ -181,6 +200,7 @@ fn deck_cards(md: &str) -> (String, usize) {
             continue;
         }
         let mut title = head[3..].trim().to_string();
+        let mut unnamed = false;
         if let Some(t) = title.strip_suffix(" (hidden)") {
             hidden += 1;
             title = t.to_string();
@@ -191,6 +211,7 @@ fn deck_cards(md: &str) -> (String, usize) {
                 let rest_title = after[digits..].trim_start_matches(':').trim();
                 // A slide with no title keeps a number so the card is not empty.
                 title = if rest_title.is_empty() {
+                    unnamed = true;
                     format!("Slide {}", &after[..digits])
                 } else {
                     rest_title.to_string()
@@ -202,6 +223,16 @@ fn deck_cards(md: &str) -> (String, usize) {
             Some(i) => (&rest[..i], rest[i + 1..].join("\n").trim().to_string()),
             None => (rest, String::new()),
         };
+        // A designed slide often has no title placeholder, only text boxes: its first short line
+        // is the headline the person sees.
+        let mut body: Vec<&str> = body.to_vec();
+        if unnamed
+            && let Some(i) = body.iter().position(|l| !l.trim().is_empty())
+            && let Some(headline) = headline(body[i])
+        {
+            title = headline.to_string();
+            body.remove(i);
+        }
         out.push(format!("## {title}"));
         if !notes.is_empty() {
             // A comment cannot hold its own closer.
@@ -306,8 +337,18 @@ pub async fn open_file(
                     .into(),
             );
         } else {
+            if let Ok(bytes) = std::fs::read(&file) {
+                warnings.extend(
+                    hq_convert::ingest::workbook_losses(
+                        &bytes,
+                        &hq_convert::ingest::Limits::default(),
+                    )
+                    .into_iter()
+                    .map(|w| w.detail),
+                );
+            }
             warnings.push(
-                "cell colours, fonts and pictures in the workbook are not carried (percent and currency formats are kept as column types); the note holds the cells and the charts named above"
+                "cell colours, fonts, column widths and pictures in the workbook are not carried (percent and currency formats are kept as column types); the note holds the cells and the charts named above"
                     .into(),
             );
         }
@@ -349,6 +390,15 @@ pub async fn open_file(
     )?;
     let (text, pic_warnings) = drop_pictures(&carried.markdown);
     warnings.extend(pic_warnings);
+    warnings.extend(hq_convert::ingest::look_losses(
+        &package,
+        if kind == "slides" {
+            hq_convert::ingest::sniff::Kind::Pptx
+        } else {
+            hq_convert::ingest::sniff::Kind::Docx
+        },
+        &hq_convert::ingest::Limits::default(),
+    ));
     let (kind_enum, text) = if kind == "slides" {
         let (cards, hidden) = deck_cards(&text);
         if hidden > 0 {

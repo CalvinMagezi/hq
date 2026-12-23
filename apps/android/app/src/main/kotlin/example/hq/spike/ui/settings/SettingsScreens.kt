@@ -192,6 +192,7 @@ internal fun title(page: SettingsPage) = when (page) {
     SettingsPage.Calendar -> stringResource(R.string.cal_row_title)
     SettingsPage.Contacts -> stringResource(R.string.contacts_row_title)
     SettingsPage.Finance -> stringResource(R.string.finance_row_title)
+    SettingsPage.FinanceReview -> stringResource(R.string.finance_review_title)
     SettingsPage.Suggests -> stringResource(R.string.row_suggests)
     SettingsPage.Memory -> stringResource(R.string.row_memory)
     SettingsPage.Reminders -> stringResource(R.string.reminders_title)
@@ -207,8 +208,9 @@ fun SettingsHost(ui: SettingsUi, actions: SettingsActions, onTopicsChanged: () -
     val scope = rememberCoroutineScope()
     val retry = remember(actions) { { scope.launch { actions.onRefresh() }; Unit } }
     // One loop for as long as Settings is open and the app is in front: closing Settings ends it, and opening it again starts one.
-    LaunchedEffect(ui.open) {
-        if (ui.open) owner.lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+    val refreshSettings = ui.open && ui.page !in setOf(SettingsPage.Finance, SettingsPage.FinanceReview)
+    LaunchedEffect(refreshSettings) {
+        if (refreshSettings) owner.lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
             while (true) { actions.onRefresh(); delay(REFRESH_MS) }
         }
     }
@@ -239,7 +241,8 @@ fun SettingsHost(ui: SettingsUi, actions: SettingsActions, onTopicsChanged: () -
                 SettingsPage.Assistant -> AssistantPage(ui, actions)
                 SettingsPage.Calendar -> CalendarPage()
                 SettingsPage.Contacts -> ContactsPage()
-                SettingsPage.Finance -> FinancePage()
+                SettingsPage.Finance -> FinancePage { actions.onPage(SettingsPage.FinanceReview) }
+                SettingsPage.FinanceReview -> FinanceReviewPage()
                 SettingsPage.Suggests -> SuggestsPage()
                 SettingsPage.Memory -> MemoryPage()
                 SettingsPage.Reminders -> RemindersPage()

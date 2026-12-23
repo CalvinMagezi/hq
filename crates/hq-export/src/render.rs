@@ -247,8 +247,8 @@ pub fn pages_png(
 /// A drawable chart as a PNG, for writers that carry pictures but no drawing (Word, PowerPoint).
 /// `None` for a chart this crate cannot draw, or when the engine fails: the caller then writes the
 /// chart's table, so nothing is dropped. The picture is 960 pixels wide (twice a 480 pt page).
-pub fn chart_png(chart: &crate::chart::Chart) -> Option<Vec<u8>> {
-    let svg = chart.svg()?;
+pub fn chart_png(chart: &crate::chart::Chart, accent: &str) -> Option<Vec<u8>> {
+    let svg = chart.svg_in(accent)?;
     let source = "#set page(width: auto, height: auto, margin: 0pt, fill: white)\n#image(\"chart.svg\", width: 480pt)\n";
     let assets: Vec<(&str, &[u8])> = vec![("chart.svg", svg.as_bytes())];
     let engine = TypstEngine::builder()

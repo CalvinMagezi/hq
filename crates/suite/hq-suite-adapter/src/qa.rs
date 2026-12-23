@@ -128,6 +128,7 @@ pub fn check(vault: &Path, note_rel: &str, max_pages: usize) -> Result<Qa> {
     qa.warnings
         .extend(crate::slots::lint(vault, note_rel, &Document::parse(&text)));
     qa.warnings.extend(crate::quality::placeholders(&text));
+    qa.warnings.extend(crate::quality::diagrams(&text));
     qa.warnings.extend(crate::quality::accent(&text));
 
     match crate::look::render(vault, note_rel, max_pages) {

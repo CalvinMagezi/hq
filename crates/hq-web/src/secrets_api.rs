@@ -89,7 +89,7 @@ impl Drop for FulfillRequest {
     }
 }
 
-const NO_WEB_TOKEN: &str = "Secret intake requires web authentication (set web_auth_token or sign in a device) so only the owner can fulfill or cancel secret requests.";
+const NO_WEB_TOKEN: &str = "This requires web authentication (set web_auth_token or sign in a device) so only the owner can use it.";
 
 /// Ensures secret values in `SecretDeliverAsk` are zeroized on drop, including on unwind/panic.
 struct ZeroizingAsk(SecretDeliverAsk);
@@ -144,8 +144,7 @@ pub(crate) async fn require_owner(
 ) -> Option<Response> {
     if headers.contains_key("x-api-key") {
         return Some(
-            ApiError::Forbidden("secret intake is owner-only; API keys are not permitted".into())
-                .into_response(),
+            ApiError::Forbidden("owner-only; API keys are not permitted".into()).into_response(),
         );
     }
     if !state.web_auth_enabled_async().await {

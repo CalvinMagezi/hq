@@ -3,13 +3,18 @@
 use crate::WsState;
 use crate::chat_uploads::{self, ChatAttachment, ResolvedAttachment};
 use axum::extract::{
-    State,
+    Query, State,
     ws::{Message, WebSocket, WebSocketUpgrade},
 };
 use axum::response::IntoResponse;
 use event_json::session_event_json;
 use futures::{SinkExt, StreamExt};
+use hq_core::frames::{
+    ChatRejected, Failed, ReplySoFar, ServerFrame, StreamLag, TextDelta, ThreadTitle, TurnEnd,
+    TurnStart,
+};
 use hq_core::types::SessionEvent;
+use intake::{claim_message, reject};
 use serde_json::json;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -18,8 +23,10 @@ use tracing::info;
 mod ask;
 mod event_json;
 mod helpers;
+mod intake;
 #[cfg(test)]
 mod main_chat_tests;
+mod only;
 mod record;
 #[cfg(test)]
 use record::RESTART_NOTE;
@@ -149,12 +156,14 @@ enum ClientMsg {
 
 pub async fn ws_handler(
     ws: WebSocketUpgrade,
+    Query(query): Query<only::SocketQuery>,
     State(state): State<Arc<WsState>>,
 ) -> impl IntoResponse {
-    ws.on_upgrade(move |socket| handle_ws(socket, state))
+    let waiting_only = query.waiting_only();
+    ws.on_upgrade(move |socket| handle_ws(socket, state, waiting_only))
 }
 
-async fn handle_ws(socket: WebSocket, state: Arc<WsState>) {
+async fn handle_ws(socket: WebSocket, state: Arc<WsState>, waiting_only: bool) {
     // While a client is connected, another process's writes (the `hq` command line) are looked for
     // every couple of seconds, so its screen follows them. With none connected it is every 30 s.
     let _live = state.db.hold_fast_checks();
@@ -166,8 +175,10 @@ async fn handle_ws(socket: WebSocket, state: Arc<WsState>) {
     // Frames for this socket alone, such as the refusal of a message sent into a locked chat.
     let (own_tx, mut own_rx) = tokio::sync::mpsc::unbounded_channel::<String>();
     // Push any active hq-edge progress snapshots immediately so clients never need to poll.
-    for frame in crate::edge_api::active_progress_frames(&state) {
-        let _ = own_tx.send(frame);
+    if !waiting_only {
+        for frame in crate::edge_api::active_progress_frames(&state) {
+            let _ = own_tx.send(frame);
+        }
     }
 
     let send_state = state.clone();
@@ -176,6 +187,7 @@ async fn handle_ws(socket: WebSocket, state: Arc<WsState>) {
         loop {
             let frame = tokio::select! {
                 f = next_frame(&mut rx) => match f {
+                    Some(f) if waiting_only && !only::is_waiting(&f) => continue,
                     Some(f) if send_lock.may_send(&send_state, &f) => f,
                     Some(_) => continue,
                     None => break,
@@ -199,8 +211,15 @@ async fn handle_ws(socket: WebSocket, state: Arc<WsState>) {
                         client_id,
                     } => {
                         let _ = own_tx.send(
-                            json!({"type": "chat_rejected", "thread_id": thread_id, "client_id": client_id, "reason": LOCKED_REASON, "running": false, "locked": true})
-                                .to_string(),
+                            ChatRejected {
+                                thread_id: Some(thread_id),
+                                client_id,
+                                reason: LOCKED_REASON.into(),
+                                running: false,
+                                locked: Some(true),
+                                affected: Default::default(),
+                            }
+                            .wire(),
                         );
                     }
                 },
@@ -231,7 +250,7 @@ async fn next_frame(rx: &mut tokio::sync::broadcast::Receiver<String>) -> Option
         Ok(frame) => Some(frame),
         Err(RecvError::Lagged(skipped)) => {
             tracing::warn!(skipped, "ws client lagged behind broadcast");
-            Some(json!({"type": "stream_lag", "skipped": skipped}).to_string())
+            Some(StreamLag { skipped }.wire())
         }
         Err(RecvError::Closed) => None,
     }
@@ -340,13 +359,8 @@ pub(crate) async fn resume_reply(state: &Arc<WsState>, thread_id: &str) {
             let record = slot.record.lock().unwrap_or_else(|e| e.into_inner());
             record.content_so_far().to_string()
         });
-    let frame = match running {
-        Some(content) => json!({
-            "type": "reply_so_far",
-            "thread_id": thread_id,
-            "running": true,
-            "content": content,
-        }),
+    let (content, message_id) = match running {
+        Some(content) => (Some(content), None),
         None => {
             let last = state
                 .db
@@ -354,15 +368,16 @@ pub(crate) async fn resume_reply(state: &Arc<WsState>, thread_id: &str) {
                 .ok()
                 .and_then(|m| m.into_iter().last())
                 .map(|m| m.message_id);
-            json!({
-                "type": "reply_so_far",
-                "thread_id": thread_id,
-                "running": false,
-                "message_id": last,
-            })
+            (None, last)
         }
     };
-    state.broadcast(&frame.to_string());
+    let frame = ReplySoFar {
+        thread_id: Some(thread_id.into()),
+        running: content.is_some(),
+        content,
+        message_id,
+    };
+    state.broadcast(&frame.wire());
 }
 
 /// Abort the in-flight turn for a thread (if any), keep what it produced so
@@ -429,7 +444,14 @@ async fn end_chat_turn(state: &Arc<WsState>, thread_id: &str, after: AfterEnd) {
         );
     }
     state.broadcast(
-        &topic_chat::tag(&state.db, Some(thread_id), json!({"type": "turn_end", "thread_id": thread_id, "stopped": true, "message_id": message_id})).to_string(),
+        &TurnEnd {
+            thread_id: Some(thread_id.into()),
+            message_id,
+            stopped: Some(true),
+            topic_chat: topic_chat::of(&state.db, Some(thread_id)),
+            ..Default::default()
+        }
+        .wire(),
     );
     if stopped {
         // A start that waited for a slot must not begin after the owner said stop.
@@ -515,14 +537,6 @@ fn save_reply_message(
         crate::topic_send::note_seen(db, topic, &notes_used);
     }
     Some(saved)
-}
-
-/// Tells every tab a send was refused; only the sender has the local copy to drop.
-fn reject(state: &WsState, thread_id: &str, client_id: Option<&str>, reason: &str, running: bool) {
-    state.broadcast(
-        &json!({"type": "chat_rejected", "thread_id": thread_id, "client_id": client_id, "reason": reason, "running": running})
-            .to_string(),
-    );
 }
 
 /// Starts a reply. The busy check, an edit's delete, the save and the
@@ -666,37 +680,6 @@ pub(crate) fn waiting_for_owner(db: &hq_db::Database, thread_id: &str) -> bool {
     hq_db::value_items::count_waiting_with_prefix(db, &prefix).is_ok_and(|n| n > 0)
 }
 
-/// A resend from a browser's outbox: HQ already has this message (same client id), so no second
-/// copy and no second reply. Tells the tabs which message it was and returns `None`; otherwise the
-/// client id this send claimed, if it had one.
-fn claim_message(state: &WsState, req: &ChatRequest) -> Option<Option<String>> {
-    use hq_db::client_ids::{Claim, KIND_MESSAGE, claim, usable};
-    let Some(id) = usable(req.client_id.as_deref()) else {
-        return Some(None);
-    };
-    let claimed = state.db.with_conn(|c| claim(c, KIND_MESSAGE, id));
-    match claimed {
-        Ok(Claim::New) => Some(Some(id.to_string())),
-        Ok(Claim::Seen { item_id }) => {
-            state.broadcast(
-                &json!({
-                    "type": "chat_duplicate",
-                    "thread_id": req.thread_id,
-                    "client_id": id,
-                    "message_id": (!item_id.is_empty()).then_some(item_id),
-                })
-                .to_string(),
-            );
-            None
-        }
-        // The dedup table is a safety net; a send it cannot check still goes through.
-        Err(e) => {
-            tracing::warn!("chat: could not check the client id: {e:#}");
-            Some(None)
-        }
-    }
-}
-
 /// Starts a reply the user did not type: the session driver's turn in a chat
 /// that drives a harness session. It streams and saves like any reply, the
 /// prompt itself is not stored. `Busy` while the chat already has a reply
@@ -753,8 +736,12 @@ pub(crate) async fn start_driver_turn_if(
         .unwrap_or_else(|e| e.into_inner())
         .set_vault(state.vault_path.clone());
     steer::bind(&record, state);
-    let started = json!({"type": "turn_start", "thread_id": thread_id});
-    state.broadcast(&topic_chat::tag(&state.db, Some(thread_id), started).to_string());
+    let started = TurnStart {
+        thread_id: Some(thread_id.into()),
+        topic_chat: topic_chat::of(&state.db, Some(thread_id)),
+        ..Default::default()
+    };
+    state.broadcast(&started.wire());
     let turn = ChatTurn {
         db: state.db.clone(),
         tx: state.tx.clone(),
@@ -817,18 +804,21 @@ pub(crate) fn post_assistant_message(
         .get("for_owner")
         .and_then(|v| v.as_bool())
         .unwrap_or(false);
-    let ended = json!({
-        "type": "turn_end",
-        "thread_id": thread_id,
-        "message_id": saved.message_id,
-        "for_owner": for_owner,
-        "needs_owner": crate::reply_notice::proposes_to_owner(content)
-            || meta
-                .get("quick_replies")
-                .and_then(|q| q.as_array())
-                .is_some_and(|q| !q.is_empty()),
-    });
-    state.broadcast(&topic_chat::tag(&state.db, Some(thread_id), ended).to_string());
+    let ended = TurnEnd {
+        thread_id: Some(thread_id.into()),
+        message_id: Some(saved.message_id.clone()),
+        for_owner: Some(for_owner),
+        needs_owner: Some(
+            crate::reply_notice::proposes_to_owner(content)
+                || meta
+                    .get("quick_replies")
+                    .and_then(|q| q.as_array())
+                    .is_some_and(|q| !q.is_empty()),
+        ),
+        topic_chat: topic_chat::of(&state.db, Some(thread_id)),
+        ..Default::default()
+    };
+    state.broadcast(&ended.wire());
     Some(saved.message_id)
 }
 
@@ -842,10 +832,20 @@ fn load_config(state: &WsState, tid: &Option<String>) -> Option<Arc<hq_core::con
         return Some(c.clone());
     }
     state.broadcast(
-        &json!({"type": "text_delta", "thread_id": tid, "content": "Config unavailable"})
-            .to_string(),
+        &TextDelta {
+            thread_id: tid.clone(),
+            content: "Config unavailable".into(),
+            thinking: false,
+        }
+        .wire(),
     );
-    state.broadcast(&json!({"type": "turn_end", "thread_id": tid}).to_string());
+    state.broadcast(
+        &TurnEnd {
+            thread_id: tid.clone(),
+            ..Default::default()
+        }
+        .wire(),
+    );
     None
 }
 
@@ -894,13 +894,17 @@ impl ChatTurn {
             return;
         }
         tracing::error!(thread_id = ?self.tid, "chat turn panicked: {err}");
-        self.send(json!({"type": "error", "thread_id": self.tid, "content": "The reply stopped unexpectedly. What was written so far is kept; try again."}));
+        self.send(Failed {
+            thread_id: self.tid.clone(),
+            content: "The reply stopped unexpectedly. What was written so far is kept; try again."
+                .into(),
+        });
         self.finish("", true, err.id(), Some(ask::PANIC_REASON))
             .await;
     }
 
-    fn send(&self, v: serde_json::Value) {
-        let _ = self.tx.send(v.to_string());
+    fn send(&self, frame: impl Into<ServerFrame>) {
+        let _ = self.tx.send(frame.into().wire());
     }
 
     /// The reply answers what the owner typed (or said), not an `hq_ask` and not a helper's
@@ -1126,7 +1130,10 @@ impl ChatTurn {
                 (!r.success).then(|| ask::failure_reason(&r.text)),
             ),
             Err(e) => {
-                self.send(json!({"type": "error", "thread_id": self.tid, "content": hq_agent::failure_words::plain(&format!("{e:#}"), false)}));
+                self.send(Failed {
+                    thread_id: self.tid.clone(),
+                    content: hq_agent::failure_words::plain(&format!("{e:#}"), false),
+                });
                 (
                     String::new(),
                     Some(ask::failure_reason(&format!("Session error: {e}"))),
@@ -1333,7 +1340,15 @@ impl ChatTurn {
             });
             match saved {
                 Ok(m) => {
-                    let _ = tx.send(json!({"type": "turn_end", "thread_id": thread, "message_id": m.message_id, "for_owner": false}).to_string());
+                    let _ = tx.send(
+                        TurnEnd {
+                            thread_id: Some(thread.to_string()),
+                            message_id: Some(m.message_id),
+                            for_owner: Some(false),
+                            ..Default::default()
+                        }
+                        .wire(),
+                    );
                 }
                 Err(e) => tracing::warn!(thread, "could not save sub-agent notice: {e}"),
             }
@@ -1362,7 +1377,14 @@ impl ChatTurn {
             }
             let note = hq_agent::native_hq::render_progress_note("", &event);
             let content = format!("\n\n> {note}\n\n");
-            let _ = tx.send(json!({"type": "text_delta", "thread_id": tid, "content": content, "thinking": false}).to_string());
+            let _ = tx.send(
+                TextDelta {
+                    thread_id: tid.clone(),
+                    content,
+                    thinking: false,
+                }
+                .wire(),
+            );
         })
     }
 
@@ -1396,7 +1418,11 @@ impl ChatTurn {
         }
         // A turn that never streamed (timeout, buffered failure) still needs its text shown.
         if !content.is_empty() && !streamed {
-            self.send(json!({"type": "text_delta", "thread_id": self.tid, "content": content}));
+            self.send(TextDelta {
+                thread_id: self.tid.clone(),
+                content: content.to_string(),
+                thinking: false,
+            });
         }
         let waiting = self
             .tid
@@ -1408,18 +1434,20 @@ impl ChatTurn {
         // A routine's answer is what the owner asked for in writing, so it notifies like a reply.
         let for_owner = self.is_owner_reply()
             || (failure.is_none() && !content.trim().is_empty() && self.routine_run().is_some());
-        let ended = json!({
-            "type": "turn_end",
-            "thread_id": self.tid,
-            "message_id": message_id,
-            "waiting_for_owner": waiting,
-            "for_owner": for_owner,
-            "needs_owner": !for_owner
-                && failure.is_none()
-                && self.ask.is_none()
-                && crate::reply_notice::proposes_to_owner(content),
+        self.send(TurnEnd {
+            thread_id: self.tid.clone(),
+            message_id,
+            waiting_for_owner: Some(waiting),
+            for_owner: Some(for_owner),
+            needs_owner: Some(
+                !for_owner
+                    && failure.is_none()
+                    && self.ask.is_none()
+                    && crate::reply_notice::proposes_to_owner(content),
+            ),
+            topic_chat: topic_chat::of(&self.db, self.tid.as_deref()),
+            ..Default::default()
         });
-        self.send(topic_chat::tag(&self.db, self.tid.as_deref(), ended));
         let Some(t) = &self.tid else { return };
         let mut guard = self.turns.write().await;
         let removed = guard.get(t).is_some_and(|slot| slot.abort.id() == task_id)
@@ -1464,7 +1492,11 @@ impl ChatTurn {
             .await;
             if let Some(title) = named {
                 let _ = tx.send(
-                    json!({"type": "thread_title", "thread_id": tid, "title": title}).to_string(),
+                    ThreadTitle {
+                        thread_id: Some(tid),
+                        title,
+                    }
+                    .wire(),
                 );
             }
         });

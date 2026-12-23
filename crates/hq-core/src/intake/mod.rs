@@ -20,6 +20,8 @@ pub enum Source {
     GeminiNotes,
     Otter,
     Todoist,
+    /// Captions of a Meet call the owner pressed "Take notes" on.
+    MeetCaptions,
 }
 
 impl Source {
@@ -31,6 +33,7 @@ impl Source {
             Source::GeminiNotes => "gemini_notes",
             Source::Otter => "otter",
             Source::Todoist => "todoist",
+            Source::MeetCaptions => "meet_captions",
         }
     }
 }

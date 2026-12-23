@@ -38,6 +38,20 @@ What the host and the tool enforce around those tiers (`browser_approval.rs`, `b
 
 The `browser` action `lend` (a card: `helper`, `origins`, `minutes` up to 480) lets one helper HQ started use those sites through its own tool, `helper_browser`. The host holds the lend (`crates/hq-host/src/browser/lend.rs`): the helper reaches only tabs it opened (and popups from them), only on the lent sites, and cannot upload, type a saved login or take a step marked sensitive. Every command to the extension carries `allowed_origins`, and the extension checks the page and each frame against it when it runs. The helper's tabs sit in a tab group named `HQ <helper>`. `revoke` from the chat that lent, and Stop everything, end it.
 
+## Meeting notes from Meet captions
+
+On a Google Meet call the popup shows "Take notes". `meet.js` turns captions on, reads them and shows
+a badge with a Stop button; `meet-bg.js` keeps each line until the host answers `meet_ack`.
+
+- Extension to host: `{type:"meet_lines", session, batch, meeting:{code,title,started_at}, lines:[{id,who,text,at}], ended}`.
+  A line keeps its `id` while Meet rewrites it.
+- Host to extension: `{type:"meet_ack", session, batch}`, sent once the lines are on disk in `~/.hq/meet/`.
+- The hub reads finished meetings with `browser.meet_list`, `browser.meet_read` and `browser.meet_done`
+  (`crates/hq-tools/src/intake/captions.rs`).
+
+No audio is recorded and nobody else in the call is told. `meet.js` reads the page by label and shape,
+not by Meet's class names; if Meet changes, the badge says it sees no captions.
+
 ## Slice 0 notes
 
 Minimal prototype notes below.

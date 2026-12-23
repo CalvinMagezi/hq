@@ -27,6 +27,33 @@ export function lastCommandLine(last, now = Date.now()) {
   return `${last.op}${outcome}, ${ago(last.at, now)}`;
 }
 
+// The meeting notes button: there only on a Meet call, or while notes are running.
+export function notesView(meet, paused) {
+  const show = Boolean(meet) && !paused && (meet.here || meet.recording);
+  const waiting = meet?.waiting ?? 0;
+  return {
+    show,
+    label: meet?.recording ? "Stop taking notes" : "Take notes",
+    action: meet?.recording ? "meet_stop" : "meet_start",
+    line: waiting ? `${waiting} caption lines are waiting for Agent HQ.` : "",
+  };
+}
+
+let notesAction = "meet_start";
+
+function paintNotes(state) {
+  const view = notesView(state.meet, state.paused);
+  const button = $("notes");
+  const line = $("notes-line");
+  if (!button || !line) return;
+  notesAction = view.action;
+  button.hidden = !view.show;
+  button.textContent = view.label;
+  button.disabled = false;
+  line.hidden = !view.line;
+  line.textContent = view.line;
+}
+
 function paint(kind, text, detail) {
   $("dot").className = kind;
   $("status-text").textContent = text;
@@ -42,6 +69,7 @@ export function render(state) {
     return;
   }
   toggleEl.disabled = false;
+  paintNotes(state);
   $("profile").textContent = state.profile_label;
   $("last").textContent = lastCommandLine(state.last_command);
   $("version").textContent = state.version ? `Extension ${state.version}` : "";
@@ -69,6 +97,10 @@ if (typeof document !== "undefined" && toggleEl) {
   toggleEl.addEventListener("click", async () => {
     toggleEl.disabled = true;
     render(await ask({ hq_popup: "toggle" }));
+  });
+  $("notes")?.addEventListener("click", async () => {
+    $("notes").disabled = true;
+    render(await ask({ hq_popup: notesAction }));
   });
   const refresh = async () => render(await ask({ hq_popup: "status" }));
   void refresh();

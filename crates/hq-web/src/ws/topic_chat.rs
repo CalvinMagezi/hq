@@ -27,16 +27,13 @@ pub(super) fn brief(
     .flatten()
 }
 
-/// Adds `topic_chat {id, tag, name}` to a `turn_start` or `turn_end` frame of a topic chat. Its own
-/// key: `topic` on `turn_start` already means the topic a sent message was filed in.
-pub(super) fn tag(db: &Database, thread_id: Option<&str>, mut frame: Value) -> Value {
+/// The topic whose own chat `thread_id` is, sent on `turn_start` and `turn_end` so a client
+/// files the frame under it.
+pub(super) fn of(db: &Database, thread_id: Option<&str>) -> Value {
     let topic = thread_id.and_then(|t| {
         db.with_conn(|c| hq_db::topics::chat::topic_of(c, t))
             .ok()
             .flatten()
     });
-    if let Some(topic) = topic {
-        frame["topic_chat"] = json!(topic.as_ref());
-    }
-    frame
+    topic.map_or(Value::Null, |t| json!(t.as_ref()))
 }

@@ -8,6 +8,7 @@ use hq_suite_xlsx::{ChartKind, ChartSeries, ChartSpec, SheetSpec, write_xlsx_wit
 
 fn stock() -> SheetSpec {
     SheetSpec {
+        heading_rows: 0,
         name: "Stock".into(),
         header: vec!["item".into(), "qty".into(), "price".into()],
         types: vec![ColType::Text, ColType::Int, ColType::Int],
@@ -21,6 +22,7 @@ fn stock() -> SheetSpec {
 
 fn sales() -> SheetSpec {
     SheetSpec {
+        heading_rows: 0,
         name: "Q1 sales".into(),
         header: vec!["month".into(), "amount".into()],
         types: vec![ColType::Text, ColType::Int],

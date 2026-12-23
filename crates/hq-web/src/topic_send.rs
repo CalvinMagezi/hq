@@ -78,17 +78,15 @@ pub(crate) fn refuse(state: &WsState, thread_id: &str, client_id: Option<&str>, 
             Some(json!({"messages": i.messages, "topics": i.topics})),
         ),
     };
-    let mut frame = json!({
-        "type": "chat_rejected",
-        "thread_id": thread_id,
-        "client_id": client_id,
-        "reason": reason,
-        "running": false,
-    });
-    if let Some(a) = affected {
-        frame["affected"] = a;
-    }
-    state.broadcast(&frame.to_string());
+    let frame = hq_core::frames::ChatRejected {
+        thread_id: Some(thread_id.into()),
+        client_id: client_id.map(str::to_string),
+        reason: reason.into(),
+        running: false,
+        locked: None,
+        affected: affected.unwrap_or_default(),
+    };
+    state.broadcast(&frame.wire());
 }
 
 /// Files a message just saved: in the topic it was sent from, or else the topic of the message it

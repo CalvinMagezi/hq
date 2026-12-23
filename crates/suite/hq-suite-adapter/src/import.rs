@@ -356,11 +356,14 @@ pub fn import_workbook(vault: &Path, file: &Path, opts: &ImportOptions) -> Resul
         .iter()
         .enumerate()
         .map(|(si, t)| {
+            // A title above the column names: the rows down to the names are headings, and the
+            // column types come from the rows under them.
+            let head = header_row(t, &texts[si]);
             let types: Vec<String> = (0..t.cols)
                 .map(|c| {
                     let (mut dates, mut numbers, mut others) = (0usize, 0usize, 0usize);
                     let (mut formulas, mut fractions) = (0usize, 0usize);
-                    for (r, row) in texts[si].iter().enumerate().skip(1) {
+                    for (r, row) in texts[si].iter().enumerate().skip(head + 1) {
                         if kept_cells[si].contains(&(r as u32, c as u32)) {
                             formulas += 1;
                         } else if let Some(&i) = t.at.get(&(r as u32, c as u32)) {
@@ -383,7 +386,7 @@ pub fn import_workbook(vault: &Path, file: &Path, opts: &ImportOptions) -> Resul
                     } else if numbers + formulas > 0 && dates == 0 && others == 0 {
                         // The workbook's number formats: a column shown as percentages or as an
                         // amount in a currency is typed so, and the cells keep their raw numbers.
-                        let codes: Vec<Option<&String>> = (1..t.rows)
+                        let codes: Vec<Option<&String>> = (head + 1..t.rows)
                             .filter(|&r| !texts[si][r][c].trim().is_empty())
                             .map(|r| {
                                 crate::import_formats::code_at(
@@ -411,12 +414,12 @@ pub fn import_workbook(vault: &Path, file: &Path, opts: &ImportOptions) -> Resul
                 rows: texts[si][1..].to_vec(),
             };
             let types = types.join(",");
-            TypedBlock::new(
-                BlockType::Sheet,
-                &[("name", t.sheet.name.as_str()), ("types", types.as_str())],
-                &grid.render("\n"),
-            )
-            .render("\n")
+            let head_attr = (head + 1).to_string();
+            let mut attrs = vec![("name", t.sheet.name.as_str()), ("types", types.as_str())];
+            if head > 0 {
+                attrs.push(("head", head_attr.as_str()));
+            }
+            TypedBlock::new(BlockType::Sheet, &attrs, &grid.render("\n")).render("\n")
         })
         .collect();
 
@@ -460,6 +463,39 @@ pub fn import_workbook(vault: &Path, file: &Path, opts: &ImportOptions) -> Resul
         report.bytes = again.len();
     }
     Ok(report)
+}
+
+/// How far down the column names can be for the rows above them to count as a title.
+const MAX_TITLE_ROWS: usize = 5;
+
+/// The row that names the columns: 0, unless the tab opens with a title (a first row with at
+/// most one filled cell). Then it is the last row of text, with two or more cells, above the
+/// first row that holds a number, a date or a formula, within the first few rows.
+fn header_row(tab: &Tab, grid: &[Vec<String>]) -> usize {
+    let filled = |row: &[String]| row.iter().filter(|c| !c.trim().is_empty()).count();
+    if grid.first().is_none_or(|row| filled(row) > 1) {
+        return 0;
+    }
+    let is_data = |r: usize| {
+        (0..tab.cols).any(|c| {
+            tab.at.get(&(r as u32, c as u32)).is_some_and(|&i| {
+                let cell = &tab.sheet.cells[i];
+                cell.formula.is_some() || matches!(cell.kind, ValueKind::Number | ValueKind::Date)
+            })
+        })
+    };
+    let mut names = 0;
+    for (r, row) in grid.iter().enumerate().take(MAX_TITLE_ROWS + 1).skip(1) {
+        if filled(row) < 2 {
+            continue;
+        }
+        if is_data(r) {
+            return names;
+        }
+        names = r;
+    }
+    // No data row in reach: nothing says where a title ends.
+    0
 }
 
 /// Local date and time as days since 1970-01-01.

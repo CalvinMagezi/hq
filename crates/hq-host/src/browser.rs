@@ -781,6 +781,14 @@ pub(crate) fn call(method: &str, params: &Value) -> Result<Value, Fail> {
         "browser.revoke" => return revoke(params),
         "browser.revoke_all" => return Ok(revoke_all()),
         "browser.logins" => return fill::list(&fill::Store::system),
+        // Meetings the owner took notes of are on disk, so Chrome need not be open.
+        m if m.starts_with("browser.meet_") => {
+            return meetings(
+                &crate::meet_journal::dir_for(&default_socket_path()),
+                m,
+                params,
+            );
+        }
         _ => {}
     }
     let server = BRIDGE.lock().expect("bridge lock poisoned").clone();
@@ -788,6 +796,23 @@ pub(crate) fn call(method: &str, params: &Value) -> Result<Value, Fail> {
         return Err(bridge_fail(&ChromeBridgeError::ChromeNotRunning));
     };
     answer(&server, method, params)
+}
+
+/// `browser.meet_list`, `meet_read` and `meet_done`: the caption journals in `dir`.
+fn meetings(dir: &std::path::Path, method: &str, params: &Value) -> Result<Value, Fail> {
+    let session = || params["session"].as_str().unwrap_or("");
+    let failed = |e: std::io::Error| fail("meeting_unavailable", e.to_string());
+    match method {
+        "browser.meet_list" => Ok(json!({
+            "meetings": crate::meet_journal::list(dir, std::time::SystemTime::now()),
+        })),
+        "browser.meet_read" => crate::meet_journal::read(dir, session()).map_err(failed),
+        "browser.meet_done" => {
+            crate::meet_journal::remove(dir, session()).map_err(failed)?;
+            Ok(json!({}))
+        }
+        _ => Err(fail("unknown_method", "no such meeting method")),
+    }
 }
 
 /// How long a profile has to say how many tabs it has open now.

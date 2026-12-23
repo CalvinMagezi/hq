@@ -6,6 +6,7 @@ use super::{ChatTurn, ChatTurnSlot, SharedRecord, TurnRecord, spawn_supervised, 
 use crate::WsState;
 use anyhow::{Result, anyhow, bail};
 use async_trait::async_trait;
+use hq_core::frames::TurnStart;
 use hq_core::types::PermissionPreset;
 use hq_db::ask_requests as asks;
 use hq_tools::ask::{AskMode, AskRunner, AskScope, AskStart};
@@ -191,8 +192,12 @@ async fn start_ask_turn(state: &Arc<WsState>, req: &AskStart<'_>) -> Result<Stri
         marks: Default::default(),
     };
     state.broadcast(
-        &json!({"type": "turn_start", "thread_id": req.thread_id, "user_message": saved, "client_id": null, "replace_from": null})
-            .to_string(),
+        &TurnStart {
+            thread_id: Some(req.thread_id.to_string()),
+            user_message: serde_json::json!(saved),
+            ..Default::default()
+        }
+        .wire(),
     );
 
     let record: SharedRecord = Arc::new(std::sync::Mutex::new(TurnRecord::default()));

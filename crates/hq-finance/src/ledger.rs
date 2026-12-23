@@ -6,7 +6,7 @@
 //! The owner edits the note in Sheets (category, flow, status), so import never overwrites a row
 //! that is already there.
 
-use crate::parse::{Draft, Kind, ReviewState};
+use crate::parse::{Draft, Kind, ReviewState, preferred_balance};
 use std::collections::{HashMap, HashSet};
 
 pub const SHEET_NAME: &str = "Ledger";
@@ -18,12 +18,88 @@ const TYPES: &str = "date,text,text,text,text,text,text,text,ugx,ugx,ugx,text";
 pub const STATUS_DRAFT: &str = "draft";
 pub const STATUS_CONFIRMED: &str = "confirmed";
 pub const CATEGORY_UNKNOWN: &str = "unknown";
+/// The fixed word callers return when a ledger exists but has no readable sheet.
+pub const LEDGER_UNREADABLE: &str = "ledger_unreadable";
+/// Flows the owner may set in a review edit. Transfers between own wallets are not in the ledger
+/// yet, so they are not accepted here.
+pub const EDIT_FLOWS: [&str; 5] = ["inflow", "outflow", "cashout", "loan_in", "loan_out"];
+pub const MAX_CATEGORY_CHARS: usize = 40;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum LedgerError {
+    Unreadable,
+    Invalid(&'static str),
+}
+
+impl std::fmt::Display for LedgerError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Unreadable => f.write_str(LEDGER_UNREADABLE),
+            Self::Invalid(reason) => f.write_str(reason),
+        }
+    }
+}
+
+impl std::error::Error for LedgerError {}
+
+/// One owner review edit: the row's current key, the revision of the row the owner saw, and which
+/// cells to change.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
+pub struct Edit {
+    pub key: String,
+    pub rev: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub category: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub flow: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub status: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum EditOutcome {
+    Applied,
+    Stale,
+    Missing,
+    Ambiguous,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct EditResult {
+    pub key: String,
+    pub result: EditOutcome,
+}
+
+/// One draft row as the owner's review screen reads it.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct ReviewRow {
+    pub key: String,
+    /// Changes when any cell of the row does.
+    pub rev: String,
+    pub date: String,
+    pub time: String,
+    pub provider: String,
+    pub kind: String,
+    pub txn_id: String,
+    pub category: String,
+    pub flow: String,
+    pub status: String,
+    pub amount: String,
+    pub fee: String,
+    pub balance: String,
+    pub payee: String,
+}
 const CENTS: i64 = 100;
 const PAYEE: &str = "payee";
 const CATEGORY_CELL: usize = 5;
 const STATUS_CELL: usize = 6;
 const FLOW_CELL: usize = 7;
+const FEE_CELL: usize = 9;
+const BALANCE_CELL: usize = 10;
 const PAYEE_CELL: usize = 11;
+const AMOUNT_DETAIL_CELLS: [usize; 2] = [FEE_CELL, BALANCE_CELL];
+type AmountDetails = HashMap<String, [Option<i64>; 2]>;
 /// Marks the tiles and chart this module wrote, so a re-import stretches those and no other.
 const OWN_ID_PREFIX: &str = "fin_";
 const FIRST_STATUS_COL: char = 'G';
@@ -95,7 +171,7 @@ pub fn row_from(d: &Draft) -> Option<Row> {
 }
 
 /// The same transaction by its id and kind; a message with no id by when it happened and how much.
-fn key_of(r: &Row) -> String {
+pub fn key_of(r: &Row) -> String {
     let c = &r.cells;
     if c[4].is_empty() {
         format!("noid|{}|{}|{}|{}|{}", c[0], c[1], c[3], c[8], c[2])
@@ -155,6 +231,14 @@ fn find_sheet(lines: &[&str]) -> Option<SheetBlock> {
             Some(_) => {}
         }
     }
+    // Another table, or a damaged one, is not the ledger and is never written to.
+    let has = |name: &&str| header.as_ref().is_some_and(|h| h.iter().any(|c| c == name));
+    if !["date", "txn_id", "category", "status", "flow", "amount"]
+        .iter()
+        .all(has)
+    {
+        return None;
+    }
     Some(SheetBlock {
         header_at,
         close_at: close,
@@ -184,6 +268,196 @@ pub fn parse_rows(note: &str) -> Vec<Row> {
     find_sheet(&lines).map(|b| b.rows).unwrap_or_default()
 }
 
+fn rev_of(r: &Row) -> String {
+    let mut hasher = std::hash::DefaultHasher::new();
+    std::hash::Hash::hash(&r.cells, &mut hasher);
+    format!("{:016x}", std::hash::Hasher::finish(&hasher))
+}
+
+fn review_row(r: &Row) -> ReviewRow {
+    ReviewRow {
+        key: key_of(r),
+        rev: rev_of(r),
+        date: r.cells[0].clone(),
+        time: r.cells[1].clone(),
+        provider: r.cells[2].clone(),
+        kind: r.cells[3].clone(),
+        txn_id: r.cells[4].clone(),
+        category: r.cells[CATEGORY_CELL].clone(),
+        flow: r.cells[FLOW_CELL].clone(),
+        status: r.cells[STATUS_CELL].clone(),
+        amount: r.cells[8].clone(),
+        fee: r.cells[FEE_CELL].clone(),
+        balance: r.cells[BALANCE_CELL].clone(),
+        payee: r.cells[PAYEE_CELL].clone(),
+    }
+}
+
+/// Draft rows of the ledger, or `Unreadable` when a non-blank note has no readable sheet.
+pub fn draft_rows(note: &str) -> Result<Vec<ReviewRow>, LedgerError> {
+    if note.trim().is_empty() {
+        return Ok(Vec::new());
+    }
+    let lines: Vec<&str> = note.lines().collect();
+    let sheet = find_sheet(&lines).ok_or(LedgerError::Unreadable)?;
+    Ok(sheet
+        .rows
+        .iter()
+        .filter(|r| r.cells[STATUS_CELL] == STATUS_DRAFT)
+        .map(review_row)
+        .collect())
+}
+
+fn valid_status(status: &str) -> bool {
+    matches!(status, STATUS_DRAFT | STATUS_CONFIRMED)
+}
+
+fn valid_flow(flow: &str) -> bool {
+    EDIT_FLOWS.contains(&flow)
+}
+
+fn valid_category(category: &str) -> bool {
+    let len = category.chars().count();
+    (1..=MAX_CATEGORY_CHARS).contains(&len)
+        && !category.chars().any(char::is_control)
+        && category == category.trim()
+        && !category.starts_with('=')
+}
+
+/// Rejects an edit whose key or new cells break the review rules.
+pub fn validate_edits(edits: &[Edit]) -> Result<(), LedgerError> {
+    for edit in edits {
+        if edit.key.is_empty() || edit.key.chars().any(char::is_control) {
+            return Err(LedgerError::Invalid("edit key is invalid"));
+        }
+        if let Some(status) = &edit.status
+            && !valid_status(status)
+        {
+            return Err(LedgerError::Invalid("status must be draft or confirmed"));
+        }
+        if let Some(flow) = &edit.flow
+            && !valid_flow(flow)
+        {
+            return Err(LedgerError::Invalid("flow is not a known flow"));
+        }
+        if let Some(category) = &edit.category
+            && !valid_category(category)
+        {
+            return Err(LedgerError::Invalid(
+                "category must be 1 to 40 characters without control characters or a leading =",
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// Every line with its own ending, so only an edited cell's bytes change.
+fn split_lines_keep_ends(note: &str) -> Vec<(String, String)> {
+    let mut out = Vec::new();
+    let mut start = 0;
+    for (at, ch) in note.char_indices() {
+        if ch != '\n' {
+            continue;
+        }
+        let end = if at > start && note.as_bytes()[at - 1] == b'\r' {
+            at - 1
+        } else {
+            at
+        };
+        out.push((note[start..end].to_string(), note[end..=at].to_string()));
+        start = at + 1;
+    }
+    if start < note.len() {
+        out.push((note[start..].to_string(), String::new()));
+    }
+    out
+}
+
+/// Applies review edits to the note's sheet without touching any other byte. Each edit changes
+/// only category, flow and status, and only when the row still holds what the edit expected.
+/// Invalid edits fail the whole call; a row that is stale, missing or ambiguous is only reported.
+pub fn apply_edits(note: &str, edits: &[Edit]) -> Result<(String, Vec<EditResult>), LedgerError> {
+    validate_edits(edits)?;
+    if edits.is_empty() {
+        return Ok((note.to_string(), Vec::new()));
+    }
+    if note.trim().is_empty() {
+        let missing = edits
+            .iter()
+            .map(|e| EditResult {
+                key: e.key.clone(),
+                result: EditOutcome::Missing,
+            })
+            .collect();
+        return Ok((note.to_string(), missing));
+    }
+    let mut lines = split_lines_keep_ends(note);
+    let contents: Vec<&str> = lines.iter().map(|(content, _)| content.as_str()).collect();
+    let mut sheet = find_sheet(&contents).ok_or(LedgerError::Unreadable)?;
+    let category_col = sheet.header.iter().position(|h| h == "category");
+    let status_col = sheet.header.iter().position(|h| h == "status");
+    let flow_col = sheet.header.iter().position(|h| h == "flow");
+    let mut results = Vec::with_capacity(edits.len());
+    let mut changed = false;
+    for edit in edits {
+        let matches: Vec<usize> = sheet
+            .rows
+            .iter()
+            .enumerate()
+            .filter(|(_, row)| key_of(row) == edit.key)
+            .map(|(at, _)| at)
+            .collect();
+        let result = match matches.as_slice() {
+            [] => EditOutcome::Missing,
+            [_, _, ..] => EditOutcome::Ambiguous,
+            [at] => {
+                let at = *at;
+                let line_index = sheet.row_at[at];
+                let row = &mut sheet.rows[at];
+                if rev_of(row) != edit.rev {
+                    EditOutcome::Stale
+                } else {
+                    if let Some(status) = &edit.status {
+                        row.cells[STATUS_CELL] = status.clone();
+                        if let Some(col) = status_col {
+                            set_cell(&mut lines[line_index].0, col, status);
+                            changed = true;
+                        }
+                    }
+                    if let Some(category) = &edit.category {
+                        row.cells[CATEGORY_CELL] = category.clone();
+                        if let Some(col) = category_col {
+                            set_cell(&mut lines[line_index].0, col, category);
+                            changed = true;
+                        }
+                    }
+                    if let Some(flow) = &edit.flow {
+                        row.cells[FLOW_CELL] = flow.clone();
+                        if let Some(col) = flow_col {
+                            set_cell(&mut lines[line_index].0, col, flow);
+                            changed = true;
+                        }
+                    }
+                    EditOutcome::Applied
+                }
+            }
+        };
+        results.push(EditResult {
+            key: edit.key.clone(),
+            result,
+        });
+    }
+    if !changed {
+        return Ok((note.to_string(), results));
+    }
+    let mut out = String::with_capacity(note.len());
+    for (content, ending) in lines {
+        out.push_str(&content);
+        out.push_str(&ending);
+    }
+    Ok((out, results))
+}
+
 fn split_cells(line: &str) -> Vec<String> {
     let inner = line.trim().trim_start_matches('|');
     let inner = inner.strip_suffix('|').unwrap_or(inner);
@@ -205,21 +479,33 @@ fn split_cells(line: &str) -> Vec<String> {
 
 /// Adds the drafts that are not in the note yet. A note that exists is edited, never rewritten: new
 /// rows go in before the sheet's closing fence and the ranges of the tiles are stretched to cover
-/// them. In rows already there only two cells are ever filled: a blank payee, and the category of a
-/// draft still `unknown`. Returns the note and how many rows were added.
-pub fn import(existing: Option<&str>, drafts: &[Draft]) -> (String, usize) {
+/// them. Existing rows can gain a blank payee. Drafts can also gain an unknown category or missing
+/// fee and balance amounts. Returns the note and how many rows were added. A non-blank note with no
+/// readable sheet is an error, so an unreadable file is never replaced by a fresh note.
+pub fn import(existing: Option<&str>, drafts: &[Draft]) -> Result<(String, usize), LedgerError> {
+    let details = amount_details_by_key(drafts);
     let fresh_rows = |seen: &mut HashSet<String>| -> Vec<Row> {
         drafts
             .iter()
             .filter_map(row_from)
             .filter(|r| seen.insert(key_of(r)))
+            .map(|mut row| {
+                fill_amount_details(&mut row, &details);
+                row
+            })
             .collect()
     };
     let lines: Vec<&str> = existing.map(|n| n.lines().collect()).unwrap_or_default();
-    let (Some(note), Some(sheet)) = (existing, find_sheet(&lines)) else {
+    let sheet = find_sheet(&lines);
+    if let (Some(note), None) = (existing, &sheet)
+        && !note.trim().is_empty()
+    {
+        return Err(LedgerError::Unreadable);
+    }
+    let (Some(note), Some(sheet)) = (existing, sheet) else {
         let rows = fresh_rows(&mut HashSet::new());
         let added = rows.len();
-        return (render(&rows), added);
+        return Ok((render(&rows), added));
     };
     let mut seen: HashSet<String> = sheet.rows.iter().map(key_of).collect();
     let mut fresh = fresh_rows(&mut seen);
@@ -237,7 +523,7 @@ pub fn import(existing: Option<&str>, drafts: &[Draft]) -> (String, usize) {
         suggest_category(r, &known);
     }
     let mut out: Vec<String> = lines.iter().map(|l| l.to_string()).collect();
-    fill_existing(&mut out, &sheet, &codes, &known);
+    fill_existing(&mut out, &sheet, &codes, &known, &details);
     let last = sheet.rows.len() + fresh.len() + 1;
     let mut header = sheet.header.clone();
     if !header.iter().any(|h| h == PAYEE) {
@@ -258,15 +544,16 @@ pub fn import(existing: Option<&str>, drafts: &[Draft]) -> (String, usize) {
     if note.ends_with('\n') {
         text.push_str(eol);
     }
-    (text, fresh.len())
+    Ok((text, fresh.len()))
 }
 
-/// Adds the payee column to a ledger written before it, then fills the two cells import may fill.
+/// Migrates the payee column and fills only the cells import can update.
 fn fill_existing(
     out: &mut [String],
     sheet: &SheetBlock,
     codes: &HashMap<String, &str>,
     known: &HashMap<(String, String), String>,
+    details: &AmountDetails,
 ) {
     let mut header = sheet.header.clone();
     if !header.iter().any(|h| h == PAYEE) {
@@ -274,8 +561,8 @@ fn fill_existing(
         header.push(PAYEE.to_string());
     }
     let column = |name: &str| header.iter().position(|h| h == name);
-    for (row, &at) in sheet.rows.iter().zip(&sheet.row_at) {
-        let mut row = row.clone();
+    for (original, &at) in sheet.rows.iter().zip(&sheet.row_at) {
+        let mut row = original.clone();
         if row.cells[PAYEE_CELL].is_empty()
             && let (Some(code), Some(col)) = (codes.get(&key_of(&row)), column(PAYEE))
         {
@@ -288,6 +575,46 @@ fn fill_existing(
             && let Some(col) = column("category")
         {
             set_cell(&mut out[at], col, &row.cells[CATEGORY_CELL]);
+        }
+        fill_amount_details(&mut row, details);
+        for cell in AMOUNT_DETAIL_CELLS {
+            if row.cells[cell] != original.cells[cell]
+                && let Some(col) = column(COLUMNS[cell])
+            {
+                set_cell(&mut out[at], col, &row.cells[cell]);
+            }
+        }
+    }
+}
+
+fn amount_details_by_key(drafts: &[Draft]) -> AmountDetails {
+    let mut details = AmountDetails::new();
+    for draft in drafts {
+        if draft.fee_cents.is_none() && draft.balance_cents.is_none() {
+            continue;
+        }
+        let Some(row) = row_from(draft) else {
+            continue;
+        };
+        let [fee, balance] = details.entry(key_of(&row)).or_default();
+        *fee = fee.or(draft.fee_cents);
+        *balance = preferred_balance(*balance, draft.balance_cents);
+    }
+    details
+}
+
+fn fill_amount_details(row: &mut Row, details: &AmountDetails) {
+    if row.cells[STATUS_CELL] != STATUS_DRAFT {
+        return;
+    }
+    let Some(amounts) = details.get(&key_of(row)) else {
+        return;
+    };
+    for (cell, cents) in AMOUNT_DETAIL_CELLS.into_iter().zip(amounts) {
+        if row.cells[cell].is_empty()
+            && let Some(cents) = cents
+        {
+            row.cells[cell] = money(*cents);
         }
     }
 }
@@ -396,9 +723,16 @@ fn set_cell(line: &mut String, col: usize, value: &str) {
             _ => escaped = false,
         }
     }
-    if let (Some(&open), Some(&close)) = (pipes.get(col), pipes.get(col + 1)) {
-        line.replace_range(open + 1..close, &format!(" {} ", cell_text(value)));
+    let Some(&open) = pipes.get(col) else {
+        append_cell(line, col, &cell_text(value));
+        return;
+    };
+    let close = pipes.get(col + 1).copied().unwrap_or(line.len());
+    if open + 1 >= line.len() {
+        append_cell(line, col, &cell_text(value));
+        return;
     }
+    line.replace_range(open + 1..close, &format!(" {} ", cell_text(value)));
 }
 
 /// An ungrouped bar draws one bar per row. Grouping by flow adds up each category.
@@ -514,7 +848,7 @@ mod tests {
 
     #[test]
     fn an_older_ledger_gains_the_payee_column_without_touching_the_owners_cells() {
-        let (note, _) = import(None, &sent(1000000001, "2026-03-04"));
+        let (note, _) = import(None, &sent(1000000001, "2026-03-04")).unwrap();
         let old = note
             .replace(" | payee |", " |")
             .replace(" | p1 |", " |")
@@ -523,19 +857,24 @@ mod tests {
             .replace("| unknown | draft |", "|   rent | confirmed |")
             .replace(" group=flow", "");
         assert!(!old.contains("payee") && !old.contains("p1"), "{old}");
-        let (new, added) = import(Some(&old), &sent(1000000001, "2026-03-04"));
+        let (new, added) = import(Some(&old), &sent(1000000001, "2026-03-04")).unwrap();
         assert_eq!(added, 0);
         assert!(new.contains("| balance | payee |"), "{new}");
         assert!(new.contains("|   rent | confirmed |"), "{new}");
         assert!(new.contains("group=flow x=category"));
         assert_eq!(parse_rows(&new)[0].cells[PAYEE_CELL], "p1");
-        assert_eq!(import(Some(&new), &sent(1000000001, "2026-03-04")).0, new);
+        assert_eq!(
+            import(Some(&new), &sent(1000000001, "2026-03-04"))
+                .unwrap()
+                .0,
+            new
+        );
     }
 
     #[test]
     fn an_odd_but_valid_table_gains_the_column_in_the_right_sheet() {
         let old = "```sheet name=Notes id=notes\n| a |\n|---|\n| 1 |\n```\n\n```sheet name=Ledger id=ledger types=\"date,text,text,text,text,text,text,text,ugx,ugx,ugx,text\"\n| date | time | provider | kind | txn_id | category | status | flow | amount | fee | balance | note\n|:--|:--|:--|:--|:--|:--|:--|:--|--:|--:|--:|:--|\n| 2026-03-04 | 09:00 | MTN | sent | 1000000001 | rent | confirmed | outflow | 1000\n| | | | | | | | | | | |\n```\n";
-        let (new, _) = import(Some(old), &sent(1000000001, "2026-03-04"));
+        let (new, _) = import(Some(old), &sent(1000000001, "2026-03-04")).unwrap();
         assert!(new.contains("| note | payee |"), "{new}");
         assert!(new.contains("|:--| --- |"), "{new}");
         assert!(new.contains("ugx,ugx,ugx,text,text\""), "{new}");
@@ -552,9 +891,9 @@ mod tests {
 
     #[test]
     fn a_new_draft_takes_the_category_last_confirmed_for_that_payee() {
-        let (note, _) = import(None, &sent(1000000001, "2026-03-04"));
+        let (note, _) = import(None, &sent(1000000001, "2026-03-04")).unwrap();
         let confirmed = note.replace("| unknown | draft |", "| rent | confirmed |");
-        let (next, added) = import(Some(&confirmed), &sent(1000000002, "2026-04-04"));
+        let (next, added) = import(Some(&confirmed), &sent(1000000002, "2026-04-04")).unwrap();
         assert_eq!(added, 1);
         let row = &parse_rows(&next)[1];
         assert_eq!(
@@ -582,7 +921,7 @@ mod tests {
 
     #[test]
     fn rows_round_trip_through_the_note() {
-        let (note, added) = import(None, &[draft()]);
+        let (note, added) = import(None, &[draft()]).unwrap();
         assert_eq!(added, 1);
         let rows = parse_rows(&note);
         assert_eq!(rows.len(), 1);
@@ -593,17 +932,70 @@ mod tests {
 
     #[test]
     fn import_twice_adds_nothing_and_keeps_the_owners_edits() {
-        let (note, _) = import(None, &[draft()]);
+        let (note, _) = import(None, &[draft()]).unwrap();
         let edited = note
             .replace("| unknown |", "| transport |")
             .replace("| draft |", "| confirmed |");
-        let (again, added) = import(Some(&edited), &[draft()]);
+        let (again, added) = import(Some(&edited), &[draft()]).unwrap();
         assert_eq!(added, 0);
         let row = &parse_rows(&again)[0];
         assert_eq!(
             (row.cells[5].as_str(), row.cells[6].as_str()),
             ("transport", "confirmed")
         );
+    }
+
+    #[test]
+    fn later_messages_fill_only_missing_draft_amounts_and_reimport_is_idempotent() {
+        let mut receipt = draft();
+        receipt.fee_cents = None;
+        receipt.balance_cents = None;
+        let mut fee_statement = draft();
+        fee_statement.balance_cents = None;
+        let mut balance_statement = draft();
+        balance_statement.fee_cents = None;
+        let batch = [receipt.clone(), fee_statement, balance_statement];
+
+        let (note, _) = import(None, &[receipt]).unwrap();
+        let (updated, added) = import(Some(&note), &batch).unwrap();
+        assert_eq!(added, 0);
+        let row = &draft_rows(&updated).unwrap()[0];
+        assert_eq!((row.fee.as_str(), row.balance.as_str()), ("218", "80455"));
+        assert_eq!(
+            import(Some(&updated), &batch).unwrap(),
+            (updated.clone(), 0)
+        );
+
+        let (fresh, _) = import(None, &batch).unwrap();
+        assert_eq!(fresh, updated);
+
+        let mut owner_draft = parse_rows(&note).remove(0);
+        owner_draft.cells[FEE_CELL] = "0".into();
+        let with_fee = render(&[owner_draft.clone()]);
+        let (backfilled, _) = import(Some(&with_fee), &batch).unwrap();
+        let row = &draft_rows(&backfilled).unwrap()[0];
+        assert_eq!((row.fee.as_str(), row.balance.as_str()), ("0", "80455"));
+
+        owner_draft.cells[STATUS_CELL] = STATUS_CONFIRMED.into();
+        let confirmed = render(&[owner_draft]);
+        assert_eq!(import(Some(&confirmed), &batch).unwrap(), (confirmed, 0));
+    }
+
+    #[test]
+    fn balance_backfill_prefers_cents_in_either_message_order() {
+        let mut rounded = draft();
+        rounded.balance_cents = Some(8_045_500);
+        let mut precise = rounded.clone();
+        precise.balance_cents = Some(8_045_543);
+        let mut receipt = rounded.clone();
+        receipt.balance_cents = None;
+        let (note, _) = import(None, &[receipt]).unwrap();
+
+        for batch in [[rounded.clone(), precise.clone()], [precise, rounded]] {
+            let (updated, added) = import(Some(&note), &batch).unwrap();
+            assert_eq!(added, 0);
+            assert_eq!(draft_rows(&updated).unwrap()[0].balance, "80455.43");
+        }
     }
 
     #[test]
@@ -616,7 +1008,7 @@ mod tests {
 
     #[test]
     fn a_column_a_note_and_a_tile_the_owner_added_survive_an_import() {
-        let (note, _) = import(None, &[draft()]);
+        let (note, _) = import(None, &[draft()]).unwrap();
         let edited = note
             .replacen("| date |", "| mood | date |", 1)
             .replacen("|---|", "|---|---|", 1)
@@ -624,7 +1016,7 @@ mod tests {
             .replace("# Ledger\n", "# Ledger\n\nMy own note about March.\n")
             + "\n```tile from=A1:A2 fn=count label=\"Mine\"\n```\n";
         let second = parse_at("MTNMobMoney", SECOND, RECEIVED_MS).unwrap();
-        let (after, added) = import(Some(&edited), &[draft(), second]);
+        let (after, added) = import(Some(&edited), &[draft(), second]).unwrap();
         assert_eq!(added, 1);
         assert!(
             after.contains("My own note about March.") && after.contains("| happy | 2026-03-04 |")
@@ -642,9 +1034,9 @@ mod tests {
 
     #[test]
     fn tiles_stretch_to_cover_appended_rows_and_nothing_else_moves() {
-        let (note, _) = import(None, &[draft()]);
+        let (note, _) = import(None, &[draft()]).unwrap();
         let second = parse_at("MTNMobMoney", SECOND, RECEIVED_MS).unwrap();
-        let (after, _) = import(Some(&note), &[second]);
+        let (after, _) = import(Some(&note), &[second]).unwrap();
         assert!(
             after.contains("from=G1:I3 fn=sum"),
             "range now ends at row 3"
@@ -654,10 +1046,10 @@ mod tests {
 
     #[test]
     fn crlf_notes_keep_their_line_endings() {
-        let (note, _) = import(None, &[draft()]);
+        let (note, _) = import(None, &[draft()]).unwrap();
         let crlf = note.replace('\n', "\r\n");
         let second = parse_at("MTNMobMoney", SECOND, RECEIVED_MS).unwrap();
-        let (after, _) = import(Some(&crlf), &[second]);
+        let (after, _) = import(Some(&crlf), &[second]).unwrap();
         assert!(
             !after.replace("\r\n", "").contains('\n'),
             "no bare line feed was introduced"
@@ -667,5 +1059,162 @@ mod tests {
     #[test]
     fn failed_and_requested_messages_are_not_ledger_rows() {
         assert!(flow_of(Kind::Failed).is_none() && flow_of(Kind::WithdrawalRequested).is_none());
+    }
+
+    fn edit_for(r: &Row) -> Edit {
+        Edit {
+            key: key_of(r),
+            rev: rev_of(r),
+            category: None,
+            flow: None,
+            status: None,
+        }
+    }
+
+    #[test]
+    fn a_non_blank_unreadable_note_is_never_replaced() {
+        assert_eq!(
+            import(Some("# Notes\n\nNot a ledger.\n"), &[draft()]),
+            Err(LedgerError::Unreadable)
+        );
+        assert!(import(Some("  \n"), &[draft()]).is_ok());
+    }
+
+    #[test]
+    fn an_edit_changes_only_its_cells_and_keeps_crlf() {
+        let (note, _) = import(None, &[draft()]).unwrap();
+        let row = parse_rows(&note)[0].clone();
+        let mut edit = edit_for(&row);
+        edit.category = Some("Food | Drink".into());
+        edit.status = Some(STATUS_CONFIRMED.into());
+        let (edited, results) = apply_edits(&note, &[edit.clone()]).unwrap();
+        assert_eq!(
+            results,
+            vec![EditResult {
+                key: key_of(&row),
+                result: EditOutcome::Applied,
+            }]
+        );
+        let after = &parse_rows(&edited)[0];
+        assert_eq!(
+            (
+                after.cells[CATEGORY_CELL].as_str(),
+                after.cells[STATUS_CELL].as_str()
+            ),
+            ("Food | Drink", STATUS_CONFIRMED)
+        );
+        assert!(edited.contains("Food \\| Drink"));
+
+        let crlf = note.replace('\n', "\r\n");
+        let row = parse_rows(&crlf)[0].clone();
+        let mut edit = edit_for(&row);
+        edit.category = Some("Food | Drink".into());
+        edit.status = Some(STATUS_CONFIRMED.into());
+        let (edited_crlf, _) = apply_edits(&crlf, &[edit]).unwrap();
+        assert_eq!(edited_crlf, edited.replace('\n', "\r\n"));
+        assert!(!edited_crlf.replace("\r\n", "").contains('\n'));
+    }
+
+    #[test]
+    fn stale_missing_and_ambiguous_rows_are_reported_without_failing_the_batch() {
+        let (note, _) = import(None, &[draft()]).unwrap();
+        let row = parse_rows(&note)[0].clone();
+        let mut stale = edit_for(&row);
+        stale.rev = "0".into();
+        stale.category = Some("rent".into());
+        let mut good = edit_for(&row);
+        good.category = Some("rent".into());
+        let missing = Edit {
+            key: "missing|key".into(),
+            ..edit_for(&row)
+        };
+        let (out, results) = apply_edits(&note, &[stale, good, missing]).unwrap();
+        let outcomes: Vec<EditOutcome> = results.iter().map(|r| r.result).collect();
+        assert_eq!(
+            outcomes,
+            vec![
+                EditOutcome::Stale,
+                EditOutcome::Applied,
+                EditOutcome::Missing
+            ]
+        );
+        assert_eq!(parse_rows(&out)[0].cells[CATEGORY_CELL], "rent");
+
+        let doubled = render(&[row.clone(), row.clone()]);
+        let edit = edit_for(&row);
+        let (same, results) = apply_edits(&doubled, &[edit]).unwrap();
+        assert_eq!(same, doubled);
+        assert_eq!(results[0].result, EditOutcome::Ambiguous);
+    }
+
+    #[test]
+    fn invalid_edits_reject_the_whole_request() {
+        let (note, _) = import(None, &[draft()]).unwrap();
+        let row = parse_rows(&note)[0].clone();
+        let good = edit_for(&row);
+        let mut bad_category = edit_for(&row);
+        bad_category.category = Some("x".repeat(MAX_CATEGORY_CHARS + 1));
+        let mut empty_category = edit_for(&row);
+        empty_category.category = Some(String::new());
+        let mut formula = edit_for(&row);
+        formula.category = Some("=1+1".into());
+        let mut control = edit_for(&row);
+        control.category = Some("a\nb".into());
+        let mut bad_status = edit_for(&row);
+        bad_status.status = Some("maybe".into());
+        let mut bad_flow = edit_for(&row);
+        bad_flow.flow = Some("transfer".into());
+        for bad in [
+            bad_category,
+            empty_category,
+            formula,
+            control,
+            bad_status,
+            bad_flow,
+        ] {
+            assert!(
+                apply_edits(&note, &[good.clone(), bad]).is_err(),
+                "an invalid edit rejects the batch"
+            );
+        }
+    }
+
+    #[test]
+    fn a_row_changed_in_sheets_is_stale_and_another_table_is_not_the_ledger() {
+        let (note, _) = import(None, &[draft()]).unwrap();
+        let row = parse_rows(&note)[0].clone();
+        let mut edit = edit_for(&row);
+        edit.status = Some(STATUS_CONFIRMED.into());
+        let repriced = note.replace("| 32000 |", "| 99000 |");
+        assert_ne!(repriced, note);
+        let (same, results) = apply_edits(&repriced, &[edit]).unwrap();
+        assert_eq!((same, results[0].result), (repriced, EditOutcome::Stale));
+
+        let other = "```sheet name=Shopping\n| item |\n|---|\n| bread |\n```\n";
+        assert_eq!(
+            import(Some(other), &[draft()]),
+            Err(LedgerError::Unreadable)
+        );
+        let mut padded = edit_for(&row);
+        padded.category = Some(" =1+1".into());
+        assert!(apply_edits(&note, &[padded]).is_err());
+    }
+
+    #[test]
+    fn draft_rows_are_only_the_rows_waiting_for_review() {
+        let (note, _) = import(None, &[draft()]).unwrap();
+        let confirmed = note.replace("| draft |", "| confirmed |");
+        assert!(draft_rows(&note).unwrap().len() == 1);
+        assert!(draft_rows(&confirmed).unwrap().is_empty());
+        let row = &draft_rows(&note).unwrap()[0];
+        assert_eq!(
+            (row.status.as_str(), row.amount.as_str()),
+            ("draft", "32000")
+        );
+        assert_eq!(row.key, key_of(&parse_rows(&note)[0]));
+        assert_eq!(
+            draft_rows("# no sheet here\n"),
+            Err(LedgerError::Unreadable)
+        );
     }
 }

@@ -9,6 +9,9 @@
 pub mod calendar;
 #[cfg(test)]
 mod calendar_tests;
+pub mod captions;
+#[cfg(test)]
+mod captions_tests;
 pub mod gws;
 pub mod meetings;
 #[cfg(test)]

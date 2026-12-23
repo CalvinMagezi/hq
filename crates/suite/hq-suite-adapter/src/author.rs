@@ -323,7 +323,15 @@ fn sheets_of(text: &str) -> Result<Vec<SheetSpec>> {
             .get("types")
             .map(|t| hq_suite_md::sheet::parse_types(t).unwrap_or_default())
             .unwrap_or_default();
+        // `head="3"` says the table's first three rows are headings (a title above the column
+        // names); the first of them is the block's own header.
+        let heading_rows = block
+            .info
+            .get("head")
+            .and_then(|h| h.trim().parse::<usize>().ok())
+            .map_or(0, |h| h.saturating_sub(1));
         out.push(SheetSpec {
+            heading_rows,
             name: block.info.get("name").unwrap_or("Sheet").to_string(),
             header: grid.header,
             types,
@@ -400,7 +408,12 @@ fn xlsx_with_charts(
 ) -> Result<(Vec<u8>, String, Vec<String>)> {
     let native = crate::charts::native_charts(text, note);
     let style = xlsx_style(text);
-    let (bytes, report) = hq_suite_xlsx::write_xlsx_styled(specs, &native.charts, &style)?;
+    let (bytes, report) = hq_suite_xlsx::write_xlsx_dated(
+        specs,
+        &native.charts,
+        &style,
+        Some(crate::sheets::unix_days_now()),
+    )?;
     let mut line = report.fidelity_line();
     if native.left_out > 0 {
         line.push_str(&format!(
@@ -475,6 +488,7 @@ pub fn export_note(vault: &Path, note_rel: &str, format: &str, out: &Path) -> Re
             let mut warnings =
                 crate::quality::doc(&note_title(&text).unwrap_or_default(), docs::body_of(&text));
             warnings.extend(crate::quality::placeholders(&text));
+            warnings.extend(crate::quality::diagrams(&text));
             warnings.extend(crate::quality::accent(&text));
             Ok(Exported {
                 fidelity: "Headings, text, tables, pictures and charts were kept. Sheets appear as plain text.".into(),
@@ -492,6 +506,7 @@ pub fn export_note(vault: &Path, note_rel: &str, format: &str, out: &Path) -> Re
             }
             let mut warnings = made.warnings;
             warnings.extend(crate::quality::placeholders(&text));
+            warnings.extend(crate::quality::diagrams(&text));
             warnings.extend(crate::quality::accent(&text));
             Ok(Exported {
                 fidelity: line,

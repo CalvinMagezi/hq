@@ -1,10 +1,7 @@
 // Run: node --test packages/chrome-extension/test
 import test from "node:test";
 import assert from "node:assert/strict";
-import fs from "node:fs";
-import vm from "node:vm";
-
-const source = fs.readFileSync(new URL("../background.js", import.meta.url), "utf8");
+import { runWorker } from "./worker.mjs";
 
 function boot() {
   const store = {};
@@ -55,7 +52,7 @@ function boot() {
     debugger: { onDetach: event("detach") },
     tabs: { query: async () => { queries.count += 1; return []; }, onCreated: event("created") },
   };
-  vm.runInNewContext(source, { chrome, console, setTimeout, clearTimeout, crypto, TextEncoder });
+  runWorker({ chrome, console, setTimeout, clearTimeout, crypto, TextEncoder });
   const popup = (msg) =>
     new Promise((resolve) => listeners.popup(msg, { id: "ext" }, resolve));
   return { ports, sent, popup, queries, reloads, icons };

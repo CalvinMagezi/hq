@@ -51,6 +51,8 @@ export function Sheet({ title, onClose, children, placement = 'center', footer, 
       className={sheetClass(placement, className)}
       aria-labelledby={titleId}
       onCancel={(e) => {
+        // Esc in a confirmation inside this sheet is that dialog's to answer.
+        if (e.target !== e.currentTarget) return
         e.preventDefault()
         if (!busyRef.current) closeRef.current()
       }}

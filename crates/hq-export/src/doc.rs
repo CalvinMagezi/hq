@@ -202,6 +202,7 @@ enum Frame {
         row: Vec<Vec<Inline>>,
     },
     Cell(Vec<Inline>),
+    Footnote(String, Vec<Block>),
     Span(Span, Vec<Inline>),
     Link {
         url: String,
@@ -231,7 +232,9 @@ fn flush_item_inlines(blocks: &mut Vec<Block>, inlines: &mut Vec<Inline>) {
 
 fn push_block(stack: &mut [Frame], block: Block) {
     match stack.last_mut() {
-        Some(Frame::Root(blocks)) | Some(Frame::Quote(blocks)) => blocks.push(block),
+        Some(Frame::Root(blocks))
+        | Some(Frame::Quote(blocks))
+        | Some(Frame::Footnote(_, blocks)) => blocks.push(block),
         Some(Frame::Item {
             blocks, inlines, ..
         }) => {
@@ -268,6 +271,10 @@ fn parse_blocks(markdown: &str) -> Vec<Block> {
     options.insert(Options::ENABLE_TABLES);
     options.insert(Options::ENABLE_STRIKETHROUGH);
     options.insert(Options::ENABLE_TASKLISTS);
+    options.insert(Options::ENABLE_FOOTNOTES);
+    // Footnotes are numbered in the order they are first pointed at and listed at the end.
+    let mut numbered: Vec<String> = Vec::new();
+    let mut notes: Vec<(String, Vec<Block>)> = Vec::new();
 
     let mut stack = vec![Frame::Root(Vec::new())];
     // Raw HTML is dropped, except that inline `<svg>` charts are rebuilt from
@@ -311,6 +318,11 @@ fn parse_blocks(markdown: &str) -> Vec<Block> {
                 }
             }
             Event::Start(tag) => start(&mut stack, tag),
+            Event::End(TagEnd::FootnoteDefinition) => {
+                if let Some(Frame::Footnote(label, blocks)) = stack.pop() {
+                    notes.push((label, blocks));
+                }
+            }
             Event::End(end) => {
                 finish(&mut stack, end);
                 drain_charts(&mut stack, &mut charts);
@@ -329,7 +341,14 @@ fn parse_blocks(markdown: &str) -> Vec<Block> {
                 }
             }
             Event::FootnoteReference(label) => {
-                push_inline(&mut stack, Inline::Text(format!("[{label}]")))
+                let n = match numbered.iter().position(|l| l == label.as_ref()) {
+                    Some(i) => i + 1,
+                    None => {
+                        numbered.push(label.into_string());
+                        numbered.len()
+                    }
+                };
+                push_inline(&mut stack, Inline::Text(format!("[{n}]")))
             }
             // Other raw HTML never reaches a shareable document.
             _ => {}
@@ -338,10 +357,45 @@ fn parse_blocks(markdown: &str) -> Vec<Block> {
     }
     charts.extend(crate::svg::extract_svgs(&html));
     drain_charts(&mut stack, &mut charts);
-    match stack.pop() {
+    let mut blocks = match stack.pop() {
         Some(Frame::Root(blocks)) => blocks,
         _ => Vec::new(),
+    };
+    append_notes(&mut blocks, &numbered, notes);
+    blocks
+}
+
+/// The footnotes as a numbered list under a "Notes" heading, in the order the text points at them.
+fn append_notes(
+    blocks: &mut Vec<Block>,
+    numbered: &[String],
+    mut notes: Vec<(String, Vec<Block>)>,
+) {
+    if notes.is_empty() {
+        return;
     }
+    // A note nothing points at goes last: its words are still the writer's.
+    notes.sort_by_key(|(label, _)| {
+        numbered
+            .iter()
+            .position(|l| l == label)
+            .unwrap_or(usize::MAX)
+    });
+    blocks.push(Block::Heading {
+        level: 2,
+        content: vec![Inline::Text("Notes".into())],
+    });
+    blocks.push(Block::List {
+        ordered: true,
+        start: 1,
+        items: notes
+            .into_iter()
+            .map(|(_, blocks)| ListItem {
+                checked: None,
+                blocks,
+            })
+            .collect(),
+    });
 }
 
 /// Put gathered charts into the document once the top frame can hold blocks.
@@ -361,6 +415,7 @@ fn drain_charts(stack: &mut [Frame], charts: &mut Vec<String>) {
 
 fn start(stack: &mut Vec<Frame>, tag: Tag<'_>) {
     let frame = match tag {
+        Tag::FootnoteDefinition(label) => Frame::Footnote(label.into_string(), Vec::new()),
         Tag::Paragraph => Frame::Para(Vec::new()),
         Tag::Heading { level, .. } => Frame::Heading(level as u8, Vec::new()),
         Tag::BlockQuote(_) => Frame::Quote(Vec::new()),
@@ -504,7 +559,7 @@ fn finish(stack: &mut Vec<Frame>, end: TagEnd) {
         ),
         Frame::Link { url, content } => push_inline(stack, Inline::Link { url, content }),
         Frame::Image { src, alt } => push_inline(stack, Inline::Image { alt, src }),
-        Frame::Root(_) | Frame::Ignore => {}
+        Frame::Root(_) | Frame::Footnote(..) | Frame::Ignore => {}
     }
 }
 
@@ -565,6 +620,31 @@ mod tests {
 
     fn parse(md: &str) -> Vec<Block> {
         Document::from_markdown("t", md).blocks
+    }
+
+    #[test]
+    fn footnotes_are_numbered_and_listed_at_the_end_not_printed_as_markup() {
+        let md = "Rain fell[^src] and again[^two], see[^src].\n\n[^two]: A second note.\n\n[^src]: Weather office, **2026**.\n\nAfter.\n";
+        let doc = Document::from_markdown("T", md);
+        let text = |b: &Block| match b {
+            Block::Paragraph(i) => plain_text(i),
+            _ => String::new(),
+        };
+        assert_eq!(text(&doc.blocks[0]), "Rain fell[1] and again[2], see[1].");
+        assert_eq!(text(&doc.blocks[1]), "After.");
+        assert!(
+            matches!(&doc.blocks[2], Block::Heading { content, .. } if plain_text(content) == "Notes")
+        );
+        let Block::List {
+            ordered: true,
+            items,
+            ..
+        } = &doc.blocks[3]
+        else {
+            panic!("{:?}", doc.blocks);
+        };
+        assert_eq!(text(&items[0].blocks[0]), "Weather office, 2026.");
+        assert_eq!(text(&items[1].blocks[0]), "A second note.");
     }
 
     #[test]

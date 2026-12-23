@@ -1,3 +1,4 @@
+import { peekOnClick } from '~/lib/peek'
 import { type ReactNode, useState } from 'react'
 import { Link } from '@tanstack/react-router'
 import { useQuery } from '@tanstack/react-query'
@@ -130,7 +131,7 @@ function TasksTab() {
         </div>
       )}
       {open.map((task) => (
-        <Link key={task.id} to="/tasks" search={{ task: task.id }} className="a-li">
+        <Link key={task.id} to="/tasks" search={{ task: task.id }} className="a-li" onClick={peekOnClick({ kind: 'task', id: task.id })}>
           <span className="a-li-main">
             <b>{task.title}</b>
             <span>{t(STATUS_WORD[task.status as keyof typeof STATUS_WORD] ?? 'tasks_status_to_do')}</span>

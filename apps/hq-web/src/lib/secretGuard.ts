@@ -1,6 +1,7 @@
-// The paste guard: spots something shaped like a credential in the text about to be sent. Mirrors
-// `SecretGuard.kt` on Android (keep the two lists in step) and, loosely, `hq_core::redact` on the server.
-// It looks only at this text, on this device; nothing it finds is sent anywhere.
+// The paste guard: spots something shaped like a credential in the text about to be sent. The key
+// shapes are generated from `hq_core::redact`; the judgement calls below are kept in step with
+// `SecretGuard.kt` on Android. It looks only at this text, on this device; nothing it finds is sent anywhere.
+import { BOT_TOKEN_SHAPE, KEY_SHAPES } from './secretShapes.gen'
 
 export interface SecretFinding {
   /** Which shape matched, for the banner: never the secret itself. */
@@ -9,16 +10,6 @@ export interface SecretFinding {
   end: number
 }
 
-const PREFIXED: RegExp[] = [
-  /\bsk-[A-Za-z0-9_-]{20,}/,
-  /\b[spr]k_(?:live|test)_[A-Za-z0-9]{16,}/,
-  /\bgh[pousr]_[A-Za-z0-9]{30,}/,
-  /\bgithub_pat_[A-Za-z0-9_]{30,}/,
-  /\bxox[abprs]-[A-Za-z0-9-]{10,}/,
-  /\bAKIA[0-9A-Z]{16}\b/,
-  /\bAIza[0-9A-Za-z_-]{35}\b/,
-]
-const JWT = /\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}/
 /** The whole PEM block, or the header and its base64 lines when the paste was cut before the END line. */
 const PRIVATE_KEY = /-----BEGIN [A-Z ]*PRIVATE KEY-----(?:[\s\S]*?-----END [A-Z ]*PRIVATE KEY-----|(?:\r?\n[A-Za-z0-9+/=]+)*)/
 const ASSIGNMENT = /\b[A-Z0-9_]*(?:API_?KEY|TOKEN|SECRET|PASSWORD|PASSWD)\b["']?\s*[:=]\s*["']?([^\s"']{8,})/gi
@@ -71,10 +62,13 @@ function globally(re: RegExp): RegExp {
 /** Every credential-shaped piece of `text`, in order, with overlapping spans merged. */
 export function findAllSecrets(text: string): SecretFinding[] {
   const found: SecretFinding[] = []
-  for (const re of PREFIXED) {
+  for (const re of KEY_SHAPES) {
     for (const m of text.matchAll(globally(re))) found.push({ kind: 'api_key', start: m.index, end: m.index + m[0].length })
   }
-  for (const m of text.matchAll(globally(JWT))) found.push({ kind: 'token', start: m.index, end: m.index + m[0].length })
+  for (const m of text.matchAll(globally(BOT_TOKEN_SHAPE))) {
+    const looksIssued = (part: string) => /\d/.test(part) && /[A-Z]/.test(part)
+    if (looksIssued(m[1]) && looksIssued(m[3])) found.push({ kind: 'token', start: m.index, end: m.index + m[0].length })
+  }
   for (const m of text.matchAll(globally(PRIVATE_KEY))) {
     found.push({ kind: 'private_key', start: m.index, end: m.index + m[0].length })
   }

@@ -86,18 +86,22 @@ impl Draft {
             .occurred_at
             .take()
             .or_else(|| other.occurred_at.clone());
-        let has_cents = |b: Option<i64>| b.is_some_and(|c| c % CENTS_PER_UNIT != 0);
-        let take_other = self.balance_cents.is_none()
-            || (!has_cents(self.balance_cents) && has_cents(other.balance_cents));
-        if take_other {
-            self.balance_cents = other.balance_cents;
-        }
+        self.balance_cents = preferred_balance(self.balance_cents, other.balance_cents);
         self.received_on = self
             .received_on
             .take()
             .or_else(|| other.received_on.clone());
         self.confidence = confidence_of(&self.txn_id, &self.occurred_at);
         self.payee_code = self.payee_code.take().or_else(|| other.payee_code.clone());
+    }
+}
+
+pub(crate) fn preferred_balance(current: Option<i64>, other: Option<i64>) -> Option<i64> {
+    let has_cents = |balance: Option<i64>| balance.is_some_and(|c| c % CENTS_PER_UNIT != 0);
+    if current.is_none() || (!has_cents(current) && has_cents(other)) {
+        other
+    } else {
+        current
     }
 }
 

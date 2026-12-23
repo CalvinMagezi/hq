@@ -32,6 +32,9 @@
   button:hover:not(:disabled) { border-color: var(--blue); }
   button:disabled { opacity: 0.5; cursor: default; }
   button.resume { background: var(--blue); border-color: var(--blue); color: #04141c; }
+  [hidden] { display: none; }
+  #notes { margin-bottom: 8px; background: var(--blue); border-color: var(--blue); color: #04141c; }
+  #notes-line { margin: 0 0 8px; color: var(--muted); }
   footer { margin-top: 10px; color: var(--muted); font-size: 11px; }
 </style>
 </head>
@@ -49,6 +52,8 @@
   <div><dt>Host</dt><dd id="host">-</dd></div>
   <div><dt>Last command</dt><dd id="last">-</dd></div>
 </dl>
+<button id="notes" type="button" hidden>Take notes</button>
+<p id="notes-line" hidden></p>
 <button id="toggle" type="button" disabled>...</button>
 <footer id="version"></footer>
 <script type="module" src="popup.js"></script>

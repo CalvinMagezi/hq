@@ -98,7 +98,12 @@ fn announce(state: &WsState, session_id: &str) {
 }
 
 pub(crate) fn broadcast_sync(state: &WsState, thread_id: &str) {
-    state.broadcast(&json!({"type": "sessions:sync", "thread_id": thread_id}).to_string());
+    state.broadcast(
+        &hq_core::frames::SessionsSync {
+            thread_id: Some(thread_id.into()),
+        }
+        .wire(),
+    );
     state.announce_change(crate::CHANGE_HELPERS);
 }
 

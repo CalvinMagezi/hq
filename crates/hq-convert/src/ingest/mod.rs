@@ -14,6 +14,7 @@ mod html;
 pub mod ir;
 mod keep;
 mod legacy;
+mod look;
 mod numfmt;
 mod odf;
 mod ods;
@@ -42,6 +43,7 @@ use sha2::{Digest, Sha256};
 
 pub use docx_header::{HeaderFooter, read_header_footer};
 pub use ir::CommentCodec;
+pub use look::look_losses;
 pub use package::Limits;
 pub use report::{ConversionReport, LossKind, Losses, Outcome, Stats, Warning};
 pub use sheet_formulas::{
@@ -49,6 +51,7 @@ pub use sheet_formulas::{
 };
 pub use sniff::{By, Kind, Sniffed, sniff};
 pub use xlsx_charts::{CellRange, SeriesRefs, WorkbookChart, read_charts};
+pub use xlsx_features::workbook_losses;
 pub use xlsx_formats::number_codes;
 
 use crate::types::ConvertError;

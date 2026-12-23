@@ -53,7 +53,7 @@ fn stamp(t: DateTime<Utc>) -> String {
     t.to_rfc3339_opts(SecondsFormat::Secs, true)
 }
 
-fn local_date(db: &Database, at: DateTime<Utc>) -> NaiveDate {
+pub(super) fn local_date(db: &Database, at: DateTime<Utc>) -> NaiveDate {
     match owner_prefs::timezone(db) {
         Some(tz) => at.with_timezone(&tz).date_naive(),
         None => at.with_timezone(&chrono::Local).date_naive(),
@@ -227,9 +227,19 @@ impl<G: Gws + ?Sized> Adapter for Notes<'_, G> {
             return Ok(if old { skipped("no notes") } else { None });
         }
         let event = self.event_of(&title, date)?;
+        let origin = Origin {
+            source: Source::GeminiNotes,
+            account: &self.account.label,
+            id: reference,
+            tag: "gemini",
+            footer: format!(
+                "From the meeting's notes document: https://docs.google.com/document/d/{reference}"
+            ),
+            link: Some((hq_db::tasks::LINK_DOC.to_string(), reference.to_string())),
+            money: false,
+        };
         Ok(Some(item(
-            &self.account.label,
-            reference,
+            &origin,
             &title,
             date,
             &read,
@@ -258,17 +268,34 @@ fn action_id(doc: &str, text: &str) -> String {
     format!("meet:{doc}:{}", hex::encode(&hash[..6]))
 }
 
+/// Where a meeting's notes came from, as its note and tasks record it.
+pub(super) struct Origin<'a> {
+    pub source: Source,
+    pub account: &'a str,
+    /// The source's own id of the notes.
+    pub id: &'a str,
+    /// The note's `source` field.
+    pub tag: &'a str,
+    /// The note's last line.
+    pub footer: String,
+    /// A `task_links` kind and ref for each proposed task.
+    pub link: Option<(String, String)>,
+    /// Already known to be about money.
+    pub money: bool,
+}
+
 /// The note and proposals of one meeting.
-fn item(
-    account: &str,
-    doc: &str,
+pub(super) fn item(
+    origin: &Origin<'_>,
     title: &str,
     date: NaiveDate,
     read: &MeetingNotes,
     event: Option<&Event>,
     owner_names: &[String],
 ) -> Item {
-    let money = finance::is_finance(&[title])
+    let (account, doc) = (origin.account, origin.id);
+    let money = origin.money
+        || finance::is_finance(&[title])
         || read
             .summary
             .iter()
@@ -279,7 +306,6 @@ fn item(
         .actions
         .iter()
         .partition(|a| notes::is_owners(&a.owners, owner_names));
-    let link = format!("https://docs.google.com/document/d/{doc}");
 
     let mut body = String::new();
     let mut section = |heading: &str, lines: Vec<String>| {
@@ -309,13 +335,13 @@ fn item(
         "Other actions",
         unassigned.iter().map(|a| format!("- {}", a.text)).collect(),
     );
-    body.push_str(&format!("From the meeting's notes document: {link}\n"));
+    body.push_str(&format!("{}\n", origin.footer));
 
     let attendees = event.map_or_else(|| read.invited.clone(), |e| e.attendees.clone());
     let mut frontmatter = vec![
         ("type".to_string(), json!("meeting")),
         ("date".to_string(), json!(date.to_string())),
-        ("source".to_string(), json!("gemini")),
+        ("source".to_string(), json!(origin.tag)),
         ("account".to_string(), json!(account)),
         ("attendees".to_string(), json!(attendees)),
     ];
@@ -340,13 +366,13 @@ fn item(
                     start: when.start,
                     initiative_hint: Some(title.to_string()),
                     external_id: action_id(doc, &a.text),
-                    link: Some((hq_db::tasks::LINK_DOC.to_string(), doc.to_string())),
+                    link: origin.link.clone(),
                 }
             })
             .collect()
     };
     Item {
-        source: Source::GeminiNotes,
+        source: origin.source,
         account: account.to_string(),
         external_id: doc.to_string(),
         fingerprint: Some(fingerprint(title, date)),

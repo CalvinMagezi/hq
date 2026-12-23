@@ -102,6 +102,11 @@ const ALLOWED: &[&str] = &[
     "browser.grant",
     "browser.revoke",
     "browser.revoke_all",
+    // Captions of meetings the owner took notes of. Read and forgotten like his tabs are read: the
+    // same key that reads a tab could read the call's page.
+    "browser.meet_list",
+    "browser.meet_read",
+    "browser.meet_done",
     "phone.status",
     "phone.start",
     "phone.stop",

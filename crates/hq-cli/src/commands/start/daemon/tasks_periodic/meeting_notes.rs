@@ -27,7 +27,7 @@ fn accounts(config: &HqConfig) -> Vec<IntakeAccount> {
 }
 
 /// The names meeting notes may call the owner by.
-fn owner_names(config: &HqConfig) -> Vec<String> {
+pub(super) fn owner_names(config: &HqConfig) -> Vec<String> {
     let mut names = config.intake.owner_names.clone();
     if names.is_empty() {
         names.extend(

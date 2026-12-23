@@ -2,6 +2,7 @@ package example.hq.spike.finance
 
 import android.Manifest
 import android.content.Context
+import android.content.SharedPreferences
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.util.Log
@@ -11,34 +12,41 @@ import kotlinx.coroutines.runBlocking
 import org.json.JSONObject
 
 /** Reads only allowlisted SMS inbox rows via ContentResolver; callers run on a background thread. */
-class AndroidSmsReader(context: Context) : SmsReader {
+class AndroidSmsReader(context: Context) : SmsInbox {
     private val app = context.applicationContext
 
     override fun hasPermission(): Boolean = hasPermission(app)
 
-    override fun read(senders: List<String>, sinceMs: Long, maxMessages: Int): List<FinanceMessage> {
+    override fun read(senders: List<String>, sinceMs: Long, maxMessages: Int): List<FinanceMessage> =
+        scan(senders, sinceMs) { it.take(maxMessages).toList() }
+
+    override fun <T> scan(senders: List<String>, sinceMs: Long, consume: (Sequence<FinanceMessage>) -> T): T {
         val selection = FinanceSelection.build(senders, sinceMs)
-        val out = ArrayList<FinanceMessage>()
-        try {
+        val cursor = try {
             app.contentResolver.query(
-                SMS_INBOX_URI,
-                PROJECTION,
-                selection.where,
-                selection.args.toTypedArray(),
-                SORT_ORDER,
-            )?.use { c ->
-                while (c.moveToNext() && out.size < maxMessages) {
-                    out += FinanceMessage(c.getString(COL_ADDRESS).orEmpty(), c.getLong(COL_DATE), c.getString(COL_BODY).orEmpty())
-                }
-            }
-        } catch (e: RuntimeException) {
-            // Never propagate platform exception messages because they can quote query data.
-            throw FinanceReadException(FinanceLimits.REASON_SMS_READ_FAILED)
+                SMS_INBOX_URI, PROJECTION, selection.where, selection.args.toTypedArray(), SORT_ORDER,
+            ) ?: throw FinanceReadException()
+        } catch (_: RuntimeException) {
+            throw FinanceReadException()
         }
-        return out
+        return cursor.use { c ->
+            consume(sequence {
+                try {
+                    c.moveToPosition(-1)
+                    while (c.moveToNext()) {
+                        yield(FinanceMessage(
+                            c.getString(COL_ADDRESS).orEmpty(), c.getLong(COL_DATE), c.getString(COL_BODY).orEmpty(),
+                        ))
+                    }
+                } catch (_: RuntimeException) {
+                    throw FinanceReadException()
+                }
+            })
+        }
     }
 
     companion object {
+        internal val SMS_STORE_URI: Uri = Uri.parse("content://sms")
         private val SMS_INBOX_URI: Uri = Uri.parse("content://sms/inbox")
         private val PROJECTION = arrayOf("address", "date", "body")
         private const val SORT_ORDER = "date DESC"
@@ -60,16 +68,44 @@ class HqFinancePoster(private val client: HqClient) : FinancePoster {
     }
 }
 
+internal enum class FinanceProblem {
+    UnreadableLedger, SignIn, Offline, RequestFailed;
+
+    companion object {
+        fun from(error: HqUnavailable): FinanceProblem = when {
+            error.status == 409 && error.serverMessage == "ledger_unreadable" -> UnreadableLedger
+            error.status == 401 || error.status == 403 -> SignIn
+            error.status == 0 -> Offline
+            else -> RequestFailed
+        }
+    }
+}
+
 /** App-private preferences for the Finance switch, last import mark, counts, and recent request_id ledger. */
 class FinancePrefs(context: Context) : FinancePrefsStore {
     private val prefs = context.applicationContext.getSharedPreferences(FILE, Context.MODE_PRIVATE)
 
     override fun isEnabled(): Boolean = prefs.getBoolean(KEY_ENABLED, false)
 
-    fun setEnabled(enabled: Boolean) {
+    override fun isAutoImportEnabled(): Boolean = prefs.getBoolean(KEY_AUTO_IMPORT, false)
+
+    fun setAutoImportEnabled(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_AUTO_IMPORT, enabled).apply()
+    }
+
+    fun observe(listener: SharedPreferences.OnSharedPreferenceChangeListener) {
+        prefs.registerOnSharedPreferenceChangeListener(listener)
+    }
+
+    fun stopObserving(listener: SharedPreferences.OnSharedPreferenceChangeListener) {
+        prefs.unregisterOnSharedPreferenceChangeListener(listener)
+    }
+
+    fun setEnabled(enabled: Boolean) = synchronized(prefs) {
         val edit = prefs.edit().putBoolean(KEY_ENABLED, enabled)
         if (!enabled) {
-            edit.remove(KEY_LAST_MARK)
+            edit.remove(KEY_AUTO_IMPORT)
+                .remove(KEY_LAST_MARK)
                 .remove(KEY_LAST_AT)
                 .remove(KEY_HAS_LAST)
                 .remove(KEY_SEEN)
@@ -96,6 +132,12 @@ class FinancePrefs(context: Context) : FinancePrefsStore {
     }
 
     override fun recordImport(markMs: Long?, importedAtMs: Long, counts: FinanceCounts) {
+        synchronized(prefs) {
+            if (isEnabled()) saveImport(markMs, importedAtMs, counts)
+        }
+    }
+
+    private fun saveImport(markMs: Long?, importedAtMs: Long, counts: FinanceCounts) {
         val edit = prefs.edit()
             .putBoolean(KEY_HAS_LAST, true)
             .putLong(KEY_LAST_AT, importedAtMs)
@@ -129,6 +171,7 @@ class FinancePrefs(context: Context) : FinancePrefsStore {
 
     companion object {
         private const val FILE = "finance_actions"
+        private const val KEY_AUTO_IMPORT = "auto_import"
         private const val KEY_ENABLED = "enabled"
         private const val KEY_LAST_MARK = "last_mark_ms"
         private const val KEY_LAST_AT = "last_import_at_ms"

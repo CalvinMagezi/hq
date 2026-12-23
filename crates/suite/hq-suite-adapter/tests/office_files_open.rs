@@ -135,6 +135,7 @@ fn libreoffice_opens_a_deck() {
 
 fn stock() -> SheetSpec {
     SheetSpec {
+        heading_rows: 0,
         name: "Stock".into(),
         header: vec!["item".into(), "qty".into(), "price".into()],
         types: vec![ColType::Text, ColType::Int, ColType::Int],
@@ -149,6 +150,7 @@ fn stock() -> SheetSpec {
 
 fn points() -> SheetSpec {
     SheetSpec {
+        heading_rows: 0,
         name: "Points".into(),
         header: vec!["x".into(), "y".into()],
         types: vec![ColType::Num, ColType::Num],

@@ -3,15 +3,36 @@
 use regex::Regex;
 use std::sync::LazyLock;
 
-/// Backstop redaction for common secret shapes, applied to anything pulled
-/// from a transcript before it's written to `_pending/`. FR-008: this module
-/// stores raw transcript slices, and a live Discord bot token was captured
-/// verbatim (mode 0644) via this exact path. Not a substitute for not
-/// copying transcripts at all — a pattern-based backstop, not a guarantee.
-/// ponytail: known shapes only (Discord/Slack-style bot tokens, `sk-`/`ghp_`/
-/// `AKIA`-prefixed keys, Bearer/Authorization headers, PEM blocks); a novel
-/// secret shape slips through. Upgrade to entropy-based detection if that
-/// proves insufficient in practice.
+/// Key shapes recognised by a fixed prefix. One list for this redaction and for the paste guard on
+/// web and phone, which get it generated (`tests/secret_shapes_generated.rs`). Keep to syntax that
+/// Rust, JavaScript and Java read the same way: no inline flags, no `/`.
+///
+/// In order: `sk-` keys (OpenRouter `sk-or-v1-` and Anthropic `sk-ant-api03-` carry dashes), GitHub
+/// classic and fine-grained tokens, AWS access keys, HQ's own secrets (a prefix and 64 hex: web
+/// device tokens `hqw_`, paired devices' MCP keys `hqd_`, launched agents' session tokens `hqs_`,
+/// the connector's `hqo_`, `hqr_`, `hqc_` and task lease tokens `hql_`), Stripe live secret keys,
+/// Google API keys, Slack tokens, and Telegram bot tokens (`<bot id>:<35 characters>`, also inside
+/// `api.telegram.org/bot<token>/`, so no word boundary in front).
+pub const KEY_SHAPES: [&str; 10] = [
+    r"\bsk-[A-Za-z0-9][A-Za-z0-9_-]{15,}",
+    r"ghp_[A-Za-z0-9]{20,}",
+    r"gh[oprsu]_[A-Za-z0-9]{20,}",
+    r"AKIA[0-9A-Z]{16}",
+    r"github_pat_[A-Za-z0-9_]{22,}",
+    r"\bhq[cdlorsw]_[0-9a-f]{64}",
+    r"\b[sr]k_live_[A-Za-z0-9]{16,}",
+    r"\bAIza[0-9A-Za-z_-]{35}",
+    r"\bxox[abprs]-[A-Za-z0-9-]{10,}",
+    r"[0-9]{8,10}:[A-Za-z0-9_-]{35}",
+];
+
+/// Shapes only the paste guard stops: a signed web token, and Stripe test and publishable keys.
+/// Server redaction leaves them alone.
+pub const PASTE_SHAPES: [&str; 2] = [
+    r"\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}",
+    r"\b[spr]k_(?:live|test)_[A-Za-z0-9]{16,}",
+];
+
 /// Discord-bot-token shape: base64.base64.base64 with a short middle segment
 /// (this is the pattern that leaked in FR-008). Captures the outer two
 /// segments so `redact_secrets` can additionally require each to contain a
@@ -22,41 +43,33 @@ use std::sync::LazyLock;
 /// run is expressible without lookahead (unsupported by this crate's
 /// non-backtracking engine) by checking the captured groups in Rust instead
 /// of in the pattern.
-static BOT_TOKEN_PATTERN: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"([A-Za-z0-9_-]{20,})\.([A-Za-z0-9_-]{6})\.([A-Za-z0-9_-]{20,})")
-        .expect("static secret pattern must compile")
+pub const BOT_TOKEN_SHAPE: &str = r"([A-Za-z0-9_-]{20,})\.([A-Za-z0-9_-]{6})\.([A-Za-z0-9_-]{20,})";
+
+static BOT_TOKEN_PATTERN: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(BOT_TOKEN_SHAPE).expect("static secret pattern must compile"));
+
+/// [`KEY_SHAPES`] plus the Bearer header and PEM key blocks, which the paste guards handle their own
+/// way. The Bearer pattern sits at [`BEARER_AT`].
+static SECRET_PATTERNS: LazyLock<Vec<Regex>> = LazyLock::new(|| {
+    let mut shapes: Vec<&str> = KEY_SHAPES.to_vec();
+    shapes.insert(
+        BEARER_AT,
+        r"(?i)(?:bearer|authorization:\s*bearer)\s+[A-Za-z0-9._~+/-]{16,}=*",
+    );
+    shapes.insert(
+        BEARER_AT + 1,
+        r"(?s)-----BEGIN [A-Z ]*PRIVATE KEY-----.*?-----END [A-Z ]*PRIVATE KEY-----",
+    );
+    // A private key header whose block was cut short (the full-block pattern needs both ends).
+    shapes.push(r"-----BEGIN [A-Z ]*PRIVATE KEY-----");
+    shapes
+        .into_iter()
+        .map(|p| Regex::new(p).expect("static secret pattern must compile"))
+        .collect()
 });
 
-static SECRET_PATTERNS: LazyLock<Vec<Regex>> = LazyLock::new(|| {
-    [
-        // OpenRouter (sk-or-v1-...) and Anthropic (sk-ant-api03-...) keys carry dashes.
-        r"\bsk-[A-Za-z0-9][A-Za-z0-9_-]{15,}",
-        r"ghp_[A-Za-z0-9]{20,}",
-        r"gh[oprsu]_[A-Za-z0-9]{20,}",
-        r"AKIA[0-9A-Z]{16}",
-        r"(?i)(?:bearer|authorization:\s*bearer)\s+[A-Za-z0-9._~+/-]{16,}=*",
-        r"(?s)-----BEGIN [A-Z ]*PRIVATE KEY-----.*?-----END [A-Z ]*PRIVATE KEY-----",
-        // GitHub fine-grained personal access tokens.
-        r"github_pat_[A-Za-z0-9_]{22,}",
-        // HQ's own secrets, a prefix and 64 hex: web device tokens (`hqw_`), paired devices' MCP
-        // keys (`hqd_`), launched agents' session tokens (`hqs_`), the connector's access, refresh
-        // and code values (`hqo_`, `hqr_`, `hqc_`) and task lease tokens (`hql_`). After the
-        // Bearer pattern, whose index is fixed.
-        r"\bhq[cdlorsw]_[0-9a-f]{64}",
-        // Stripe secret keys, Google API keys, Slack tokens, and a private key header whose block
-        // was cut short (the full-block pattern above needs both ends).
-        r"\b[sr]k_live_[A-Za-z0-9]{16,}",
-        r"\bAIza[0-9A-Za-z_-]{35}",
-        r"\bxox[abprs]-[A-Za-z0-9-]{10,}",
-        r"-----BEGIN [A-Z ]*PRIVATE KEY-----",
-        // Telegram bot tokens, `<bot id>:<35 characters>`, also inside `api.telegram.org/bot<token>/`
-        // (so no word boundary in front).
-        r"[0-9]{8,10}:[A-Za-z0-9_-]{35}",
-    ]
-    .iter()
-    .map(|p| Regex::new(p).expect("static secret pattern must compile"))
-    .collect()
-});
+/// After `sk-`, the two GitHub classic shapes and AWS, so those leave the word `Bearer` in place.
+const BEARER_AT: usize = 4;
 
 /// `NAME_API_KEY=value` or `name_token: value`: the name stays so the line is
 /// still readable, the value goes. The separator must follow the name directly,
@@ -68,9 +81,13 @@ static SECRET_ASSIGNMENT: LazyLock<Regex> = LazyLock::new(|| {
     .expect("static assignment pattern must compile")
 });
 
-/// Replace anything matching a known secret shape with a placeholder. Best
-/// effort — see [`SECRET_PATTERNS`]'s and [`BOT_TOKEN_PATTERN`]'s doc
-/// comments for what this does and does not catch.
+/// Replace anything matching a known secret shape with a placeholder, applied to anything pulled
+/// from a transcript before it is written to `_pending/`. FR-008: this module stores raw transcript
+/// slices, and a live Discord bot token was captured verbatim (mode 0644) via this exact path. Not a
+/// substitute for not copying transcripts at all: a pattern-based backstop, not a guarantee.
+/// ponytail: known shapes only ([`KEY_SHAPES`], [`BOT_TOKEN_SHAPE`], Bearer headers, PEM blocks and
+/// secret assignments); a novel secret shape slips through. Upgrade to entropy-based detection if
+/// that proves insufficient in practice.
 pub fn redact_secrets(text: &str) -> String {
     let mut out = BOT_TOKEN_PATTERN
         .replace_all(text, |caps: &regex::Captures| {
@@ -119,8 +136,8 @@ pub fn credential_spans(text: &str) -> Vec<String> {
     let mut spans: Vec<String> = SECRET_PATTERNS
         .iter()
         .enumerate()
-        // Index 4 is the Bearer pattern, which also matches ordinary words after "bearer".
-        .filter(|(i, _)| *i != 4)
+        // The Bearer pattern also matches ordinary words after "bearer".
+        .filter(|(i, _)| *i != BEARER_AT)
         .flat_map(|(_, p)| p.find_iter(text).map(|m| m.as_str().to_string()))
         .collect();
     let bot_tokens = BOT_TOKEN_PATTERN

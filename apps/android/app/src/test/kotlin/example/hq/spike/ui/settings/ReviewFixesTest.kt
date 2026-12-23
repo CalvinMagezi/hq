@@ -128,7 +128,7 @@ class ReviewFixesTest {
     }
 
     @Test fun everyParentPageShowsARowForEachOfItsChildren() {
-        assertEquals(setOf(SettingsPage.Background, SettingsPage.Safety, SettingsPage.Technical, SettingsPage.Messaging, SettingsPage.Privacy, SettingsPage.Keys, SettingsPage.Devices), SettingsRoutes.CHILDREN.keys)
+        assertEquals(setOf(SettingsPage.Background, SettingsPage.Safety, SettingsPage.Technical, SettingsPage.Messaging, SettingsPage.Privacy, SettingsPage.Keys, SettingsPage.Devices, SettingsPage.Finance), SettingsRoutes.CHILDREN.keys)
         val settings = JSONObject("""{"safety":{"web_allowed_origins":["https://hq.example.ts.net"]}}""")
         fun shows(parent: SettingsPage, text: String, ui: SettingsUi = SettingsUi(open = true, stack = listOf(parent), loaded = true)) {
             rule.setContent { HqTheme { SettingsHost(ui, SettingsActions()) } }
