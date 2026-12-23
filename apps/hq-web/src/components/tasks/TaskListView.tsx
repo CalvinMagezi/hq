@@ -5,6 +5,8 @@ import type { Initiative, TaskItem } from '~/lib/tasksApi'
 import { t, tn } from '~/strings'
 import { TaskCard } from './TaskCard'
 import { groupByInitiative, nestRows } from './hierarchy'
+import { MoreRows } from '~/components/ui/MoreRows'
+import { shareOut, useGrowing } from '~/lib/useGrowing'
 
 /** Which initiative sections are folded away, and how to change that. */
 export interface ListSections {
@@ -33,7 +35,12 @@ interface Props {
   onToggleDone?: (task: TaskItem) => void
   onCheck?: (task: TaskItem) => void
   selectedId?: string | null
+  /** Which list this is (tab, filters, words searched): another one is drawn from its top again. */
+  listKey?: string
 }
+
+/** Rows drawn at first, and added each time the end comes near. Hundreds at once made every tap and key slow. */
+const ROWS_STEP = 60
 
 /** The Today tab's four groups, in the order the owner acts on them; empty ones are left out. */
 export function todayGroups(tasks: TaskItem[]): Array<[string, TaskItem[]]> {
@@ -50,7 +57,7 @@ export function todayGroups(tasks: TaskItem[]): Array<[string, TaskItem[]]> {
 }
 
 
-export function TaskListView({ tasks, allById, initiativeById, onSelect, sections, selection, grouping = 'list', onToggleDone, onCheck, selectedId }: Props) {
+export function TaskListView({ tasks, allById, initiativeById, onSelect, sections, selection, grouping = 'list', onToggleDone, onCheck, selectedId, listKey = '' }: Props) {
   // Parents whose sub-tasks are folded away (not to be confused with the folded sections below).
   const ids = useId()
   const [foldedParents, setFoldedParents] = useState<Set<string>>(new Set())
@@ -72,6 +79,20 @@ export function TaskListView({ tasks, allById, initiativeById, onSelect, section
       return next
     })
 
+  // While picking, every sub-task shows, so what is ticked is always what is listed.
+  const parentsFolded = selection ? undefined : foldedParents
+  const rowsOf = useMemo(
+    () => new Map(grouped.map(([name, items]) => [name, nestRows(items, allById, parentsFolded)])),
+    [grouped, allById, parentsFolded],
+  )
+  const { limit, grow } = useGrowing(ROWS_STEP, listKey)
+  const sizes = grouped.map(([name]) => (isFolded(name) ? 0 : (rowsOf.get(name)?.length ?? 0)))
+  const shares = shareOut(sizes, limit)
+  const left = sizes.reduce((a, n) => a + n, 0) - shares.reduce((a, n) => a + n, 0)
+  // Sections after the one that is cut wait for it, so the end of the list is one place.
+  const cut = shares.findIndex((n, i) => n < sizes[i])
+  const drawn = cut < 0 ? grouped : grouped.slice(0, cut + 1)
+
   const names = grouped.map(([name]) => name)
   const foldedCount = names.filter((n) => sections.collapsed.has(n)).length
 
@@ -87,7 +108,7 @@ export function TaskListView({ tasks, allById, initiativeById, onSelect, section
           </button>
         </div>
       )}
-      {grouped.map(([groupName, items], index) => {
+      {drawn.map(([groupName, items], index) => {
         const folded = isFolded(groupName)
         const bodyId = `${ids}-${index}`
         return (
@@ -103,8 +124,7 @@ export function TaskListView({ tasks, allById, initiativeById, onSelect, section
             </h2>
             {!folded && (
               <div id={bodyId}>
-                {/* While picking, every sub-task shows, so what is ticked is always what is on screen. */}
-                {nestRows(items, allById, selection ? undefined : foldedParents).map(({ task, depth, parentLabel }) => (
+                {rowsOf.get(groupName)?.slice(0, shares[index]).map(({ task, depth, parentLabel }) => (
                   <div key={task.id} className={depth === 1 ? 'tk-in1' : undefined}>
                     <TaskCard
                       task={task}
@@ -129,6 +149,7 @@ export function TaskListView({ tasks, allById, initiativeById, onSelect, section
           </section>
         )
       })}
+      {left > 0 && <MoreRows left={left} onMore={grow} />}
     </div>
   )
 }

@@ -9,12 +9,16 @@ import { usePointerDrag, type DragPoint } from './usePointerDrag'
 import { boardKey, moveTargets, visibleDone } from './boardMoves'
 import { calendarDay } from '~/lib/time'
 import { Menu } from '~/components/ui/Menu'
+import { MoreRows } from '~/components/ui/MoreRows'
+import { useGrowing } from '~/lib/useGrowing'
 
 interface Props {
   tasks: TaskItem[]
   allById: Map<string, TaskItem>
   onSelect: (task: TaskItem) => void
   onMove: (task: TaskItem, status: TaskStatus) => void
+  /** Which filters are on: other ones are drawn from the top again. */
+  listKey?: string
 }
 
 // Keeps the floating card slightly offset so the pointer stays over the column below it.
@@ -32,9 +36,13 @@ function statusUnderPointer(x: number, y: number): TaskStatus | null {
   return (column?.dataset.boardStatus as TaskStatus | undefined) ?? null
 }
 
-export function TaskBoardView({ tasks, allById, onSelect, onMove }: Props) {
+/** Cards drawn in each column at first, and added each time the end of one comes near. */
+const CARDS_STEP = 30
+
+export function TaskBoardView({ tasks, allById, onSelect, onMove, listKey = '' }: Props) {
   const [drag, setDrag] = useState<DragState | null>(null)
   const [showAllDone, setShowAllDone] = useState(false)
+  const { limit, grow } = useGrowing(CARDS_STEP, listKey)
   const justDragged = useRef(false)
   const boardRef = useRef<HTMLDivElement>(null)
 
@@ -112,6 +120,8 @@ export function TaskBoardView({ tasks, allById, onSelect, onMove }: Props) {
         {STATUS_ORDER.map((status) => {
           const all = columns.get(status) ?? []
           const items = status === 'complete' ? visibleDone(all, showAllDone) : all
+          const left = Math.max(0, items.length - limit)
+          const doneFolded = status === 'complete' && left === 0 && items.length < all.length
           const isTarget = drag !== null && drag.overStatus === status && drag.task.status !== status
           const needs = status === 'blocked' || status === 'ready_for_review'
           return (
@@ -121,7 +131,7 @@ export function TaskBoardView({ tasks, allById, onSelect, onMove }: Props) {
                   {STATUS_LABELS[status]} ({all.length})
                 </h3>
               </div>
-              {items.map((task) => (
+              {items.slice(0, limit).map((task) => (
                 <div
                   key={task.id}
                   onPointerDown={(e) => {
@@ -170,7 +180,8 @@ export function TaskBoardView({ tasks, allById, onSelect, onMove }: Props) {
                   </Menu>
                 </div>
               ))}
-              {status === 'complete' && items.length < all.length && (
+              {left !== 0 && <MoreRows left={left} onMore={grow} />}
+              {doneFolded && (
                 <button type="button" onClick={() => setShowAllDone(true)} className="a-btn compact quiet">
                   {t('board_show_all', { n: all.length })}
                 </button>

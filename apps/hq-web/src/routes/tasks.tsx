@@ -70,6 +70,7 @@ import { shelveNotice, withoutShelved } from '~/components/tasks/shelf'
 import { failWords } from '~/lib/failWords'
 import { LoadFailed } from '~/components/ui/LoadFailed'
 import { Menu } from '~/components/ui/Menu'
+import { dayNumber } from '~/lib/time'
 
 type TasksView = 'list' | 'board' | 'timeline'
 const VIEW_KEY = 'hq.tasks.view'
@@ -145,6 +146,8 @@ function matchesSelection(t: TaskItem, selection: TaskSelection, initiativeById:
 }
 
 function filterTasks(tasks: TaskItem[], f: TaskFilters, initiativeById: Map<string, Initiative>): TaskItem[] {
+  const today = todayDay()
+  const todayStr = formatDay(today)
   return tasks.filter((t) => {
     // A specific status is more precise than the coarse Active/All/Complete
     // tab, so it takes over entirely rather than being ANDed with the tab
@@ -153,11 +156,11 @@ function filterTasks(tasks: TaskItem[], f: TaskFilters, initiativeById: Map<stri
     if (f.statusFilter !== 'all') {
       if (t.status !== f.statusFilter) return false
     } else if (f.view !== 'board') {
-      if (f.tab === 'today' && f.statusTab === 'active' && isDoneToday(t)) return matchesFilters(t, f, initiativeById)
+      if (f.tab === 'today' && f.statusTab === 'active' && isDoneToday(t, today)) return matchesFilters(t, f, initiativeById)
       // The board shows every status as a column, so the coarse tab is ignored there.
       if (f.statusTab === 'active' && t.status === 'complete') return false
       if (f.statusTab === 'complete' && t.status !== 'complete') return false
-      if (!matchesTab(t, f.tab, formatDay(todayDay()))) return false
+      if (!matchesTab(t, f.tab, todayStr)) return false
     }
     return matchesFilters(t, f, initiativeById)
   })
@@ -170,8 +173,8 @@ function matchesFilters(t: TaskItem, f: TaskFilters, initiativeById: Map<string,
 }
 
 /** The Today tab keeps what was finished today, in its own folded group. */
-function isDoneToday(t: TaskItem): boolean {
-  return t.status === 'complete' && t.completed_at !== null && parseSqliteUtc(t.completed_at).toDateString() === new Date().toDateString()
+function isDoneToday(t: TaskItem, today: number): boolean {
+  return t.status === 'complete' && t.completed_at !== null && dayNumber(parseSqliteUtc(t.completed_at).getTime()) === today
 }
 
 function TasksPage() {
@@ -340,6 +343,8 @@ function TasksPage() {
       ),
     [everyday, archivedTasks, deletedTasks, statusTab, statusFilter, tab, tagFilter, selection, initiativeById, searchQuery, view]
   )
+
+  const listKey = [view, tab, chip, tagFilter, selection.spaceId, selection.initiativeId, searchQuery.trim()].join('|')
 
   // A list archived elsewhere while it is open would leave an empty page behind.
   useEffect(() => {
@@ -874,6 +879,7 @@ function TasksPage() {
         onToggleDone={markDone}
         onCheck={checkIt}
         selectedId={selectedTaskId}
+        listKey={listKey}
         selection={
           picking.active
             ? { ticked: picking.selectedIds, onToggle: afterPick(picking.toggle), onToggleMany: afterPick(picking.setMany) }
@@ -992,7 +998,7 @@ function TasksPage() {
 
   const viewBody =
     view === 'board' ? (
-      <TaskBoardView tasks={filtered} allById={taskById} onSelect={(task) => openTask(task.id)} onMove={handleStatusMove} />
+      <TaskBoardView tasks={filtered} listKey={listKey} allById={taskById} onSelect={(task) => openTask(task.id)} onMove={handleStatusMove} />
     ) : (
       <TaskGanttView
         tasks={filtered}
