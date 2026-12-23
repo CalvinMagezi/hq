@@ -42,13 +42,12 @@ fn document(pkg: &mut Package<'_>) -> Vec<String> {
                 styled |= value("val").is_some_and(|v| v != "auto" && v != "000000");
             }
             "rFonts" | "highlight" => styled = true,
-            "extent" => {
+            "extent"
                 if value("cx")
                     .and_then(|v| v.parse::<u64>().ok())
-                    .is_some_and(|cx| cx < FULL_WIDTH_EMU)
-                {
-                    narrow += 1;
-                }
+                    .is_some_and(|cx| cx < FULL_WIDTH_EMU) =>
+            {
+                narrow += 1;
             }
             _ => {}
         }
