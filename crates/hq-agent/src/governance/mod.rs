@@ -190,6 +190,8 @@ pub struct ToolGuardian {
     files_read: Arc<Mutex<HashSet<PathBuf>>>,
     /// Session taint, shared with sub-agents via `set_taint`.
     taint: TaintTracker,
+    /// The owner's folder rules and the ledger of notes that leave (`hq_tools::egress_gate`).
+    egress_gate: Option<Arc<hq_tools::egress_gate::Gate>>,
     /// Where note authorship is recorded, so a read of notes only the owner wrote leaves the chat
     /// clean (`owner_notes`). None: every note read taints.
     note_provenance: Option<Arc<hq_db::Database>>,
@@ -276,6 +278,7 @@ impl ToolGuardian {
             notified_denials: Arc::new(Mutex::new(HashSet::new())),
             files_read: Arc::new(Mutex::new(HashSet::new())),
             taint: TaintTracker::new(),
+            egress_gate: None,
             note_provenance: None,
             allowed_repos: None,
             auto_fix_rounds: AutoFixRoundTracker::new(),
@@ -293,6 +296,11 @@ impl ToolGuardian {
     /// the same taint in both directions.
     pub fn set_taint(&mut self, taint: TaintTracker) {
         self.taint = taint;
+    }
+
+    /// Apply the owner's folder rules to what these tools read.
+    pub fn set_egress_gate(&mut self, gate: Option<Arc<hq_tools::egress_gate::Gate>>) {
+        self.egress_gate = gate;
     }
 
     /// The session's taint tracker.
@@ -380,6 +388,7 @@ impl ToolGuardian {
             notified_denials: self.notified_denials.clone(),
             files_read: self.files_read.clone(),
             taint: self.taint.clone(),
+            egress_gate: self.egress_gate.clone(),
             note_provenance: self.note_provenance.clone(),
             allowed_repos: self.allowed_repos.clone(),
             auto_fix_rounds: self.auto_fix_rounds.clone(),

@@ -166,6 +166,8 @@ data class NotesUi(
     val reader: ReaderPhase = ReaderPhase.Loading,
     val write: WriteState? = null,
     val menu: Boolean = false,
+    /** The About this note sheet, when open. */
+    val about: AboutView? = null,
     val export: ExportState? = null,
     val notice: Notice? = null,
     val trash: TrashView = TrashView(),

@@ -1,4 +1,5 @@
 // The small words and numbers of the sidebar and the status line.
+import { t as say, tn as sayN } from '../../../../hq-web/src/strings'
 import type { GitInfo, PaneInfo, Space, Tab, View } from './types'
 
 /** `<1m`, `2m`, `41m`, `1h`, `3d`: how long an agent has been at it. */
@@ -48,12 +49,12 @@ export function distance(git: GitInfo | undefined): string {
 export function branchTip(git: GitInfo | undefined): string {
   if (!git?.branch) return ''
   const up = git.upstream
-  if (git.gone) return `Branch ${git.branch}: ${up ?? 'its upstream'} was deleted (usually a merged pull request)`
-  if (!up) return `Branch ${git.branch} (no upstream)`
-  const behind = git.behind > 0 ? `${git.behind} behind ${up}` : ''
-  const ahead = git.ahead > 0 ? `${git.ahead} ahead of ${up}` : ''
-  if (!behind && !ahead) return `Branch ${git.branch}, level with ${up}`
-  return `Branch ${git.branch}: ${[behind, ahead].filter(Boolean).join(', ')} (as of the last fetch)`
+  if (git.gone) return say('term_branch_gone', { branch: git.branch, upstream: up ?? say('term_its_upstream') })
+  if (!up) return say('term_branch_no_upstream', { branch: git.branch })
+  const behind = git.behind > 0 ? say('term_behind', { n: git.behind, upstream: up }) : ''
+  const ahead = git.ahead > 0 ? say('term_ahead', { n: git.ahead, upstream: up }) : ''
+  if (!behind && !ahead) return say('term_branch_level', { branch: git.branch, upstream: up })
+  return say('term_branch_apart', { branch: git.branch, apart: [behind, ahead].filter(Boolean).join(', ') })
 }
 
 const DOTS = ['#83b3ba', '#d0b880', '#8ea7cf', '#ad97c6', '#9bb588', '#d5848b']
@@ -84,7 +85,7 @@ export interface AgentRow {
 }
 
 /** `1 agent`, `3 agents`. */
-export const agentsText = (n: number): string => `${n} agent${n === 1 ? '' : 's'}`
+export const agentsText = (n: number): string => sayN('term_agents', n)
 
 /** The panes with an agent in them, with where each lives, ready for the Agents list. */
 export function agentRows(view: View): AgentRow[] {
@@ -169,7 +170,7 @@ export function listsKey(rows: AgentRow[], helpers: PaneInfo[]): string {
 /** `6 working`, or nothing when none is. */
 export function workingText(rows: AgentRow[]): string {
   const n = rows.filter((r) => r.need === 'working').length
-  return n > 0 ? `${n} working` : ''
+  return n > 0 ? say('term_n_working', { n }) : ''
 }
 
 /** The new-space field starts as `~/`. A whole path typed or pasted after it (`~/~/code`, `~//Users/me/code`)
@@ -201,14 +202,14 @@ export interface HelperGroup {
 /** Who started a helper, by the host's `spawned_by_kind`. Nobody types helpers into existence any more, so
  * there is no "you": what HQ starts for the owner (chat, a question, its own task work) is HQ's. */
 const STARTERS: Record<string, string> = {
-  user: 'Started by HQ',
-  ask: 'Started by HQ',
-  stack: 'Started by HQ',
-  mcp: 'Started by another coding session',
-  connector: 'Started from a Claude connector',
+  user: say('term_by_hq'),
+  ask: say('term_by_hq'),
+  stack: say('term_by_hq'),
+  mcp: say('term_by_session'),
+  connector: say('term_by_connector'),
 }
 
-const UNKNOWN_STARTER = 'Unknown starter'
+const UNKNOWN_STARTER = say('term_unknown_starter')
 
 function helperLabel(h: PaneInfo): string {
   return h.meta?.label?.trim() || h.title.trim() || h.name
@@ -226,7 +227,7 @@ export function helperGroups(helpers: PaneInfo[]): HelperGroup[] {
     let title: string
     if (parent) {
       const p = byName.get(parent)
-      title = `Started by ${p ? helperLabel(p) : parent.slice(0, 8)}`
+      title = say('term_by_named', { name: p ? helperLabel(p) : parent.slice(0, 8) })
     } else if (kind) {
       title = STARTERS[kind] ?? UNKNOWN_STARTER
     } else {

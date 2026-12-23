@@ -22,7 +22,7 @@ pub struct InstalledAgent {
 pub enum DeskError {
     #[error("branch name is not valid: {0}")]
     InvalidBranch(&'static str),
-    #[error("describe the job before opening the desk")]
+    #[error("describe the job before starting the helper")]
     EmptyJob,
     #[error("unknown coding agent: {0}")]
     UnknownAgent(String),
@@ -32,9 +32,9 @@ pub enum DeskError {
     AgentUnsafe(String),
     #[error("could not place a worktree beside this folder")]
     NoParentFolder,
-    #[error("a desk already exists at {0}")]
+    #[error("a helper already works at {0}")]
     PathExists(PathBuf),
-    #[error("could not create the desks folder: {0}")]
+    #[error("could not create the helpers folder: {0}")]
     CreateDir(String),
     #[error("{0}")]
     Git(String),

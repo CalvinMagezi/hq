@@ -152,8 +152,13 @@ impl AgentSession {
         self.end_run(&result);
 
         // Once per prompt, on the exchange the user actually saw. A tainted turn is skipped:
-        // its reply may repeat text from outside, and memory outlives the session.
-        let tainted = self.taint.as_ref().is_some_and(|t| t.is_tainted());
+        // its reply may repeat text from outside, and memory outlives the session. So is a turn
+        // that read a ruled folder: a memory reaches whichever model the next chat runs on.
+        let tainted = self.taint.as_ref().is_some_and(|t| t.is_tainted())
+            || self
+                .egress_gate
+                .as_ref()
+                .is_some_and(|g| g.holds_ruled_notes());
         if let (Some(callback), Ok(done)) = (&self.post_turn_callback, &result)
             && !tainted
             && !done.text().trim().is_empty()

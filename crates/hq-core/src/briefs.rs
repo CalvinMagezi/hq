@@ -13,6 +13,10 @@ use std::collections::BTreeSet;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
+mod meetings;
+pub use meetings::{MAX_MEETINGS, MeetingRef};
+use meetings::{meetings, proposals_row};
+
 /// Source of a brief's inbox item. Device-only (`types::DEVICE_ONLY_SOURCES`), and not part of the
 /// shared nudge budget: the briefs have their own cap, [`max_per_day`].
 pub const BRIEF_SOURCE: &str = "brief";
@@ -140,6 +144,7 @@ pub fn slot_minute(pref: Option<&str>, slot: Slot) -> Option<u32> {
 pub enum Section {
     NeedsYou,
     Due,
+    Meetings,
     Helpers,
     Done,
     Stuck,
@@ -157,6 +162,7 @@ impl Section {
         match self {
             Section::NeedsYou => "Needs you",
             Section::Due => "Due",
+            Section::Meetings => "Meetings",
             Section::Helpers => "Helpers",
             Section::Done => "Done today",
             Section::Stuck => "Stuck",
@@ -177,8 +183,8 @@ pub struct Row {
     /// Stable identity, so "already shown" can be told from "new": it changes when the fact does.
     pub key: String,
     pub text: String,
-    /// Where a tap on the row goes: `inbox`, `tasks`, `helpers`, `task:<id>`, `helper:<id>` or
-    /// `topic:<id>`. The apps map it to a screen.
+    /// Where a tap on the row goes: `inbox`, `tasks`, `helpers`, `task:<id>`, `helper:<id>`,
+    /// `topic:<id>` or `note:<path>`. The apps map it to a screen.
     pub open: Option<String>,
     /// A task the row offers to start. Only rows that passed every check in the design carry one.
     pub start: Option<String>,
@@ -409,6 +415,10 @@ pub struct Signals {
     pub waiting: Vec<TaskRef>,
     pub in_review: i64,
     pub due: Vec<DueRef>,
+    /// Today's calendar events with a time, earliest first, for the morning brief.
+    pub meetings: Vec<MeetingRef>,
+    /// Tasks proposed from meeting notes that the owner has not kept or dropped.
+    pub meeting_proposals: usize,
     pub helpers: HelperCounts,
     pub running_helpers: usize,
     pub awaiting: Vec<HelperRef>,
@@ -677,6 +687,10 @@ fn visible(s: &Signals, groups: &[Group]) -> Signals {
     if !has(Section::Due) {
         v.due.clear();
     }
+    if !has(Section::Meetings) {
+        v.meetings.clear();
+        v.meeting_proposals = 0;
+    }
     if !has(Section::Helpers) {
         v.helpers = HelperCounts::default();
         v.awaiting.clear();
@@ -713,6 +727,8 @@ fn morning(s: &Signals) -> Vec<Group> {
     let mut g = Vec::new();
     push(&mut g, needs_you(s));
     push(&mut g, due(s));
+    push(&mut g, meetings(s));
+    add_row(&mut g, Section::Meetings, proposals_row(s));
     push(&mut g, helpers(s));
     push(&mut g, stuck(s));
     add_row(&mut g, Section::Stuck, held_row(s));
@@ -808,6 +824,8 @@ fn evening(ctx: &Context, s: &Signals) -> Vec<Group> {
     push(&mut g, done(s));
     push(&mut g, ci(s));
     push(&mut g, stuck(s));
+    // The day's meetings are over: what they proposed is waiting.
+    add_row(&mut g, Section::Meetings, proposals_row(s));
     push(&mut g, open_line(s));
     if ctx.suggest_work {
         push(&mut g, tonight(s));
@@ -1269,6 +1287,10 @@ fn headline(slot: Slot, s: &Signals, suggestions: usize) -> String {
     }
     if !s.due.is_empty() && slot == Slot::Morning {
         counts.push((s.due.len(), format!("{} due", s.due.len())));
+    }
+    if !s.meetings.is_empty() {
+        let n = s.meetings.len();
+        counts.push((n, plural(n, "meeting", "meetings")));
     }
     if helpers_done > 0 {
         counts.push((

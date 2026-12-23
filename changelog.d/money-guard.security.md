@@ -1,0 +1,1 @@
+**Money messages stay out of notes and chat.** Sharing a mobile-money SMS to HQ, or screen text that looks like one, now stops at a Cancel or Save anyway dialog instead of saving it into a note, task or chat. The check runs on the phone and never reads or parses SMS into the ledger.

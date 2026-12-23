@@ -280,7 +280,10 @@ fn age(vault: &Vault, rel: &str, secs_ago: u64) {
         .write(true)
         .open(vault.root().join(rel))
         .unwrap();
-    let when = std::time::SystemTime::now() - std::time::Duration::from_secs(secs_ago);
+    // One base per process, so the same `secs_ago` always gives the same modification time.
+    static BASE: std::sync::LazyLock<std::time::SystemTime> =
+        std::sync::LazyLock::new(std::time::SystemTime::now);
+    let when = *BASE - std::time::Duration::from_secs(secs_ago);
     file.set_modified(when).unwrap();
 }
 

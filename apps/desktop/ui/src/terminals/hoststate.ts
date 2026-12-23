@@ -2,6 +2,8 @@
 // One missed look is not shown: the host can be restarting, and a line that blinks on and off
 // is worse than none. Two in a row are.
 
+import { t as say } from '../../../../hq-web/src/strings'
+
 export const MISSES_BEFORE_SHOWN = 2
 
 export interface HostState {
@@ -16,6 +18,6 @@ export function nextHostState(prev: HostState, reachable: boolean, settled: bool
   return { misses, shown: misses >= MISSES_BEFORE_SHOWN }
 }
 
-export const HOST_DOWN_WORDS = 'The terminal host is not running. Terminals that were open are kept if it comes back.'
-export const HOST_DOWN_ACTION = 'Start it'
-export const HOST_STARTING = 'Starting it…'
+export const HOST_DOWN_WORDS = say('term_host_down')
+export const HOST_DOWN_ACTION = say('term_start_it')
+export const HOST_STARTING = say('term_starting_it')

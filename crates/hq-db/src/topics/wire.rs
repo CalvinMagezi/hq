@@ -10,7 +10,7 @@ use serde::{Deserialize, Serialize};
 use crate::chat::StoredMessage;
 
 /// The version `GET /api/topics/config` reports as `contract`.
-pub const CONTRACT_VERSION: u32 = 1;
+pub const CONTRACT_VERSION: u32 = 2;
 
 /// `meta.work` on a chat message: which piece of work wrote it. Absent on messages that are not
 /// about work (a plain exchange with the owner).
@@ -267,6 +267,22 @@ pub struct TopicDetail {
     /// Folders the owner bound to the topic (Vault V3).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub folders: Vec<String>,
+    /// The topic's own chat, when it has one (section 11). The server adds it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub chat: Option<TopicChat>,
+}
+
+/// A topic's own chat: where to send, and whether anything is happening in it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TopicChat {
+    pub thread_id: String,
+    /// A reply is being written in it now.
+    pub running: bool,
+    /// An approval or a question raised in it waits for the owner.
+    pub needs_owner: bool,
+    /// When HQ last wrote in it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_reply_at: Option<String>,
 }
 
 /// One note of a topic: how it is in, and the file's own time.
@@ -616,7 +632,7 @@ mod tests {
         };
         assert_eq!(
             serde_json::to_value(view).unwrap(),
-            json!({"contract": 1, "view": "flat", "rev": 0, "items": []})
+            json!({"contract": 2, "view": "flat", "rev": 0, "items": []})
         );
     }
 

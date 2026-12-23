@@ -6,6 +6,7 @@ fn tool() -> (RoutineTool, tempfile::TempDir) {
     let db = Arc::new(Database::open_memory().unwrap());
     (
         RoutineTool {
+            thread: None,
             db,
             vault: dir.path().to_path_buf(),
         },

@@ -51,6 +51,7 @@ pub(crate) const CATALOGUE: &[ToolSpec] = &[
     // Outside agents only: HQ's own chat has its own `run_steps` (`hq-agent`).
     spec("run_steps", Surfaces::Mcp, run_steps),
     spec("trace", Surfaces::Mcp, trace).db(),
+    spec("egress_report", Surfaces::Both, egress_report).db(),
     spec("browser", Surfaces::Chat, browser).db(),
     spec("helper_browser", Surfaces::Mcp, helper_browser),
     spec("background_turns", Surfaces::Both, background_turns).db(),
@@ -189,8 +190,33 @@ fn topics(s: &ToolServices) -> Tools {
         return Vec::new();
     }
     let mut tools = topic_read(s);
-    tools.push(Box::new(hq_tools::topic_manage::TopicManageTool::new(db)));
+    tools.push(Box::new(hq_tools::topic_manage::TopicManageTool::new(
+        db.clone(),
+    )));
+    if let Some(main) = typed_in_main(s, &db) {
+        tools.push(Box::new(hq_tools::send_to_topic::SendToTopicTool::new(
+            db,
+            main,
+            hq_tools::send_to_topic::shared_sender_cell(),
+        )));
+    }
     tools
+}
+
+/// The main chat's id, when this is a turn the owner typed there. A topic chat, a helper, a
+/// routine and another program's question do not pass work to a topic.
+fn typed_in_main(s: &ToolServices, db: &hq_db::Database) -> Option<String> {
+    let chat = s.chat.as_ref()?;
+    if chat.provenance != hq_core::self_management::Provenance::OwnerTyped {
+        return None;
+    }
+    let identity = chat.identity.as_ref()?;
+    let thread =
+        hq_tools::reminders::tools::ReminderOrigin::from_identity(db, identity).thread_id?;
+    db.with_conn(|c| Ok(hq_db::chat::find_main_thread(c)?.map(|t| t.thread_id)))
+        .ok()
+        .flatten()
+        .filter(|main| *main == thread)
 }
 
 /// Reading a topic is also for outside agents (changing topics stays with the owner's chat). The
@@ -248,6 +274,13 @@ fn trace(s: &ToolServices) -> Tools {
             s.vault_path.clone(),
         )),
     ]
+}
+
+/// What left this machine, to whom, and what the folder rules held back.
+fn egress_report(s: &ToolServices) -> Tools {
+    vec![Box::new(hq_tools::egress_report::EgressReportTool::new(
+        s.db(),
+    ))]
 }
 
 /// The owner's own Chrome: native chat only, never the MCP registry, where any local client
@@ -395,7 +428,10 @@ fn settings_show(_: &ToolServices) -> Tools {
 }
 
 fn routines(s: &ToolServices) -> Tools {
-    hq_tools::routines::create_routine_tools(s.db(), s.vault_path.clone())
+    let thread = s.identity().and_then(|id| {
+        hq_tools::reminders::tools::ReminderOrigin::from_identity(&s.db(), id).thread_id
+    });
+    hq_tools::routines::create_routine_tools(s.db(), s.vault_path.clone(), thread)
 }
 
 /// Remote MCP servers from `remote_mcp:`. The guardian drops the ones marked

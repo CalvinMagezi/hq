@@ -11,6 +11,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use tracing::debug;
 
+use crate::egress;
 use crate::ledger;
 
 /// Parameters for the `hq_discover` tool.
@@ -539,6 +540,7 @@ pub async fn dispatch_as(
         principal,
         actor: None,
         origin: None,
+        client_name: None,
         read_only: false,
     };
     dispatch_for(registry, name, arguments, db, allowed, caller).await
@@ -638,6 +640,9 @@ pub struct Caller<'a> {
     pub actor: Option<&'a str>,
     /// What the call said about itself in `_meta`: agent session, client, trace id.
     pub origin: Option<&'a hq_db::actors::Origin>,
+    /// The name the client gave when it connected (stdio, which sends no `origin`). Read only by
+    /// the folder rules.
+    pub client_name: Option<&'a str>,
     /// The call came in through `hq_read`: only tools that change nothing run (see
     /// [`Trait::ReadOnly`]). Set by [`dispatch_for`], never by a transport.
     pub read_only: bool,
@@ -776,7 +781,15 @@ pub(crate) async fn handle_call_as(
     }
     let ledger_args = ledger::digest(&call_args);
     let call_started = std::time::Instant::now();
-    let call_result = hq_tool_api::registry::validate_and_execute(tool, call_args).await;
+    let mut door = egress::Door::new(&caller);
+    let call_result = match door.refuse(tool.is_read_only(), &call_args) {
+        Some(why) => Err(anyhow::anyhow!(why)),
+        None => hq_tool_api::registry::validate_and_execute(tool, call_args).await,
+    }
+    .map(|mut result| {
+        door.screen(tool.is_read_only(), &mut result);
+        result
+    });
     let call_duration_ms = call_started.elapsed().as_millis() as i64;
 
     if args.tool == PRESENCE_TOOL {
@@ -836,6 +849,14 @@ pub(crate) async fn handle_call_as(
             outcome,
         ) {
             debug!(tool = args.tool, error = %e, "gateway: failed to record ledger row");
+        }
+        let read = hq_tools::egress_gate::Who {
+            actor: who.actor,
+            trace_id: &trace_id,
+            tool: &args.tool,
+        };
+        if let Err(e) = door.record(conn, &read, tool.category()) {
+            debug!(tool = args.tool, error = %e, "gateway: failed to record egress rows");
         }
         Ok(())
     });

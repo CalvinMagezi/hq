@@ -11,8 +11,8 @@ team slice reads them.
   `agent_delegate` and a spawn made from inside a session do.
 - A reviewer still sees the writer's history. "A checker gets only the contract and the deliverable"
   needs the verifier to start from the sub-task description and the deliverable path.
-- `context_ask_hq` (the helper's "ask HQ" call) is neither renamed nor routed to the lead; it is not
-  on the helper allowlist, so no helper reaches it.
+- The helper's "ask HQ" call is renamed `context_find` and is on the helper allowlist, but it is not
+  routed to the lead.
 - The team folder `Notebooks/Teams/<team id>` is derived from the team id, not stored. The
   supervisor sweep now writes `team.md` there for a team that asked to hear once, and a settled team
   gets `rollup.md` (T6, `team-settle-slice-one.md`); other teams get no folder note.

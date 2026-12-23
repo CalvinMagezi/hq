@@ -167,7 +167,8 @@ impl SessionBuilder {
                 .with_bash_settings(self.bash_settings(vault_path))
                 .with_permission_mode(self.permission_mode.clone())
                 .with_owner_approval(self.owner_approval.clone())
-                .with_taint(taint.clone()),
+                .with_taint(taint.clone())
+                .with_egress_gate(self.egress_gate.clone()),
             );
 
             let child_ctx = crate::agents::ChildExecContext {
@@ -239,6 +240,7 @@ impl SessionBuilder {
             guardian.set_job_scope(Some(format!("web:{thread}")));
         }
         guardian.set_taint(taint);
+        guardian.set_egress_gate(self.egress_gate.clone());
 
         // Apply session profile: drop tools whose policy exceeds the profile tier.
         // This ensures Weak sessions see only shortcut tools, Standard sessions see

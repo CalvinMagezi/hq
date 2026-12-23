@@ -2,6 +2,7 @@
 // keys of its actions, and the one line that asks before a new mod turns on. Everything a mod says
 // goes into the page with textContent; the colors go in as CSS custom properties, which the
 // window's style sheet already reads, and only after the checker in hq-mods accepted them.
+import { t as say } from '../../../../hq-web/src/strings'
 import type { ITheme } from '@xterm/xterm'
 import type { ModAction, ModsView, ModTheme, Space, View } from './types'
 
@@ -90,7 +91,7 @@ export function drawMods(doc: Document, el: HTMLElement, mods: ModsView, on: { s
     box.className = 'mod-ask'
     const head = doc.createElement('p')
     head.className = 'mod-head'
-    head.textContent = r.standing === 'new' ? `New mod: ${r.name}` : `${r.name} changed a command`
+    head.textContent = r.standing === 'new' ? say('term_mod_new', { name: r.name }) : say('term_mod_changed', { name: r.name })
     const list = doc.createElement('ul')
     for (const line of r.summary) {
       const li = doc.createElement('li')
@@ -100,12 +101,12 @@ export function drawMods(doc: Document, el: HTMLElement, mods: ModsView, on: { s
     const yes = doc.createElement('button')
     yes.type = 'button'
     yes.className = 'mod-yes'
-    yes.textContent = 'Turn on'
+    yes.textContent = say('term_turn_on')
     yes.addEventListener('click', () => on.set(r.id, true))
     const no = doc.createElement('button')
     no.type = 'button'
     no.className = 'mod-no'
-    no.textContent = r.standing === 'new' ? 'Not now' : 'Turn off'
+    no.textContent = r.standing === 'new' ? say('term_not_now') : say('term_turn_off')
     no.addEventListener('click', () => on.set(r.id, false))
     const buttons = doc.createElement('div')
     buttons.className = 'mod-buttons'
@@ -116,14 +117,14 @@ export function drawMods(doc: Document, el: HTMLElement, mods: ModsView, on: { s
   for (const r of broken) {
     const p = doc.createElement('p')
     p.className = 'mod-broken'
-    p.textContent = `${r.id}.json is not a mod: ${r.problems[0] ?? 'unreadable'}`
+    p.textContent = say('term_not_a_mod', { file: r.id, why: r.problems[0] ?? say('term_unreadable') })
     p.title = r.problems.join('\n')
     el.append(p)
   }
   if (mods.too_many) {
     const p = doc.createElement('p')
     p.className = 'mod-broken'
-    p.textContent = 'The mods folder holds more than 32 files; only the first 32 are read.'
+    p.textContent = say('term_mods_too_many')
     el.append(p)
   }
   if (mods.actions.length) {

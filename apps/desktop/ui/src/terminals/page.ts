@@ -1,6 +1,8 @@
 // The Terminals window. Everything the host, a folder or a terminal says goes into the page with
 // textContent, never as markup.
+import { t as say, tn as sayN } from '../../../../hq-web/src/strings'
 import { plainError } from '../plainError'
+import { fillStrings } from '../htmlStrings'
 import type { Backend } from './api'
 import { crowded } from './crowd'
 import { agentLook, needWords } from './agents'
@@ -76,6 +78,7 @@ function h<K extends keyof HTMLElementTagNameMap>(doc: Document, tag: K, classNa
 }
 
 export function startPage(backend: Backend, doc: Document = document): { stop(): void } {
+  fillStrings(doc)
   const $ = <T extends HTMLElement>(id: string) => doc.getElementById(id) as T
   const hqEl = $('hq-views')
   const sideEl = $('side')
@@ -165,7 +168,7 @@ export function startPage(backend: Backend, doc: Document = document): { stop():
   /** Swaps `label` for a text field. Enter keeps what was typed (empty goes back to the automatic
    * name), Escape and leaving the field keep the old name. */
   function renameIn(label: HTMLElement, current: string, commit: (name: string | null) => void): void {
-    const input = h(doc, 'input', 'rename', '', { type: 'text', spellcheck: 'false', autocomplete: 'off', 'aria-label': 'Name' })
+    const input = h(doc, 'input', 'rename', '', { type: 'text', spellcheck: 'false', autocomplete: 'off', 'aria-label': say('term_name') })
     input.value = current
     let done = false
     const finish = (save: boolean) => {
@@ -201,12 +204,12 @@ export function startPage(backend: Backend, doc: Document = document): { stop():
     return agentRows(v).filter((r) => r.need === 'blocked').length + (v.helpers ?? []).filter((h) => h.need === 'blocked').length
   }
 
-  /** The amber count in the signal bar: everything waiting, the desks here and what HQ holds. It opens Sign-off. */
+  /** The amber count in the signal bar: everything waiting, the helpers here and what HQ holds. It opens the Inbox. */
   function drawWaiting(): void {
     const n = Math.max(webWaiting, view ? waiting(view) : 0)
     waitingEl.hidden = n === 0
-    waitingEl.textContent = `${n} waiting for you`
-    waitingEl.title = 'Open Sign-off (Option Cmd 3)'
+    waitingEl.textContent = say('term_waiting_n', { n })
+    waitingEl.title = say('term_open_inbox_key')
   }
 
   /** What follows from another place being on show: the spine lights it. */
@@ -379,7 +382,7 @@ export function startPage(backend: Backend, doc: Document = document): { stop():
     const name = (lane.pane ?? '').replace(/^h:/, '')
     const row: FleetRow | undefined = fleetOf(v).rows.find((r) => r.pane === name)
     if (row) return openRun(row, v)
-    footEl.textContent = 'That lane’s terminal or helper is not running on this computer now.'
+    footEl.textContent = say('term_lane_gone')
   }
 
   /** Copies the request and opens Chat, where it is pasted: this window has no way to type into HQ's
@@ -387,9 +390,9 @@ export function startPage(backend: Backend, doc: Document = document): { stop():
   async function askAboutTests(runs: TestRun[]): Promise<void> {
     try {
       await navigator.clipboard.writeText(askText(runs))
-      footEl.textContent = 'Copied. Paste it into your message to HQ.'
+      footEl.textContent = say('term_copied_for_hq')
     } catch {
-      footEl.textContent = 'Could not copy the request. Ask HQ to run the browser tests.'
+      footEl.textContent = say('term_copy_request_failed')
     }
     await backend.show('web:/chat').catch((e) => (footEl.textContent = plainError(e)))
   }
@@ -422,7 +425,7 @@ export function startPage(backend: Backend, doc: Document = document): { stop():
     watched = { name, term }
     $('hv-title').textContent = r.label
     $('hv-mark').replaceChildren(agentMark(r.agent, true))
-    $('hv-state').textContent = `Watching. ${starter}`
+    $('hv-state').textContent = say('term_watching', { starter })
     hvTake.hidden = false
     hvTake.disabled = false
     hvBody.append(term.el)
@@ -434,7 +437,7 @@ export function startPage(backend: Backend, doc: Document = document): { stop():
   hvTake.addEventListener('click', () => {
     if (!watched) return
     hvTake.hidden = true
-    $('hv-state').textContent = 'You are driving this helper. HQ may still send it input.'
+    $('hv-state').textContent = say('term_driving_helper')
     watched.term.takeOver()
   })
   $('hv-close').addEventListener('click', closeHelper)
@@ -622,7 +625,7 @@ export function startPage(backend: Backend, doc: Document = document): { stop():
       }
       const pane = focused()
       const t = pane ? terms.get(pane) : undefined
-      if (!t) throw new Error(`${a.label}: there is no terminal to type in`)
+      if (!t) throw new Error(say('term_no_terminal', { label: a.label }))
       t.typeIn(line)
       t.focus()
     } catch (e) {
@@ -690,7 +693,7 @@ export function startPage(backend: Backend, doc: Document = document): { stop():
     const here = rows.filter((r) => r.space === space.id).length
     const git = v.git[space.id]
     const title = spaceTitle(space)
-    const tip = [title === folderName(space.folder) ? space.folder : `${title}: ${space.folder}`, branchTip(git), shared ? `${shared.length} agents work in this folder now: ${shared.join(', ')}` : '', 'Double-click the name to rename'].filter(Boolean).join('\n')
+    const tip = [title === folderName(space.folder) ? space.folder : `${title}: ${space.folder}`, branchTip(git), shared ? say('term_shared_folder', { n: shared.length, names: shared.join(', ') }) : '', say('term_rename_hint_name')].filter(Boolean).join('\n')
     const row = h(doc, 'div', on ? 'row on' : 'row', '', { role: 'button', tabindex: '0', 'data-space': space.id, title: tip })
     const dot = h(doc, 'span', 'dot', initial(title))
     dot.style.background = dotColor(space.id)
@@ -704,7 +707,7 @@ export function startPage(backend: Backend, doc: Document = document): { stop():
     const dist = distance(git)
     if (dist) line.append(h(doc, 'span', 'dist', dist))
     // Only a hint: two agents in one folder is often on purpose. The tooltip says who.
-    if (shared) line.append(h(doc, 'span', 'crowd', `${shared.length} agents`))
+    if (shared) line.append(h(doc, 'span', 'crowd', sayN('term_agents', shared.length)))
     if (shared) row.classList.add('crowded')
     const stack = h(doc, 'span', 'stack')
     stack.append(line)
@@ -715,28 +718,28 @@ export function startPage(backend: Backend, doc: Document = document): { stop():
     }
     row.append(dot, stack)
     if (need) {
-      const mark = h(doc, 'span', 'mark space', '', { title: need === 'working' ? 'An agent here is working' : 'An agent here needs you' })
+      const mark = h(doc, 'span', 'mark space', '', { title: need === 'working' ? say('term_agent_here_working') : say('term_agent_here_needs') })
       mark.append(need === 'working' ? h(doc, 'span', 'spin') : h(doc, 'span', 'alert', '!'))
       row.append(mark)
     }
-    const addDesk = h(doc, 'button', 'add-desk', '', { type: 'button', title: 'New desk on this floor', 'aria-label': `New desk on ${title}` })
+    const addDesk = h(doc, 'button', 'add-desk', '', { type: 'button', title: say('term_new_helper_floor'), 'aria-label': say('term_new_helper_on', { title }) })
     addDesk.append(icon(doc, 'plus', 11))
     addDesk.addEventListener('click', (e) => {
       e.stopPropagation()
       openDesk(space)
     })
     row.append(addDesk)
-    const close = h(doc, 'button', 'close', '', { title: 'Close space', 'aria-label': 'Close space' })
+    const close = h(doc, 'button', 'close', '', { title: say('term_close_space'), 'aria-label': say('term_close_space') })
     close.append(icon(doc, 'close', 11))
     guardedClose(close, here, () => void act({ type: 'close_space', space: space.id }))
     row.append(close)
     row.addEventListener('contextmenu', (e) => {
       e.preventDefault()
       openMenu(e.clientX, e.clientY, [
-        { label: 'Rename', run: () => nameEl.dispatchEvent(new MouseEvent('dblclick')) },
-        { label: 'Copy path', run: () => void copy(space.folder) },
-        { label: 'Show in Finder', run: () => void backend.reveal(space.id).catch((err) => (footEl.textContent = plainError(err))) },
-        { label: here > 0 ? `Close space (ends ${agentsText(here)})` : 'Close space', run: () => void act({ type: 'close_space', space: space.id }) },
+        { label: say('term_rename'), run: () => nameEl.dispatchEvent(new MouseEvent('dblclick')) },
+        { label: say('term_copy_path'), run: () => void copy(space.folder) },
+        { label: say('term_show_in_finder'), run: () => void backend.reveal(space.id).catch((err) => (footEl.textContent = plainError(err))) },
+        { label: here > 0 ? say('term_close_space_ends', { agents: agentsText(here) }) : say('term_close_space'), run: () => void act({ type: 'close_space', space: space.id }) },
       ])
     })
     row.addEventListener('click', () => {
@@ -773,8 +776,8 @@ export function startPage(backend: Backend, doc: Document = document): { stop():
       }
       const was = [...btn.childNodes]
       btn.classList.add('armed')
-      btn.replaceChildren(`End ${agentsText(agents)}?`)
-      btn.title = 'Click again to close'
+      btn.replaceChildren(say('term_end_agents_q', { agents: agentsText(agents) }))
+      btn.title = say('term_click_again')
       lapse = setTimeout(() => {
         btn.classList.remove('armed')
         btn.replaceChildren(...was)
@@ -808,19 +811,19 @@ export function startPage(backend: Backend, doc: Document = document): { stop():
   }
   /** The right-click menu of a terminal in the strip: rename, move along it, combine it with another, close. */
   function tabMenu(space: Space, t: Tab, label: string, labelEl: HTMLElement, labels: string[]): Array<{ label: string; run: () => void }> {
-    const items: Array<{ label: string; run: () => void }> = [{ label: 'Rename', run: () => labelEl.dispatchEvent(new MouseEvent('dblclick')) }]
+    const items: Array<{ label: string; run: () => void }> = [{ label: say('term_rename'), run: () => labelEl.dispatchEvent(new MouseEvent('dblclick')) }]
     const left = tabStep(space, t.id, false)
     const right = tabStep(space, t.id, true)
-    if (left !== undefined) items.push({ label: 'Move left', run: () => void act({ type: 'move_tab', tab: t.id, to: left }) })
-    if (right !== undefined) items.push({ label: 'Move right', run: () => void act({ type: 'move_tab', tab: t.id, to: right }) })
+    if (left !== undefined) items.push({ label: say('term_move_left'), run: () => void act({ type: 'move_tab', tab: t.id, to: left }) })
+    if (right !== undefined) items.push({ label: say('term_move_right'), run: () => void act({ type: 'move_tab', tab: t.id, to: right }) })
     // Combining puts every pane of this terminal into the other one; the shells keep running.
     space.tabs.forEach((other, at) => {
       if (other.id === t.id || at >= 8) return
       const name = labels[at]
-      items.push({ label: `Combine with ${name}, side by side`, run: () => void act({ type: 'merge_tab', tab: t.id, into: other.id, dir: 'right' }) })
-      items.push({ label: `Combine with ${name}, stacked`, run: () => void act({ type: 'merge_tab', tab: t.id, into: other.id, dir: 'down' }) })
+      items.push({ label: say('term_combine_side', { name }), run: () => void act({ type: 'merge_tab', tab: t.id, into: other.id, dir: 'right' }) })
+      items.push({ label: say('term_combine_stacked', { name }), run: () => void act({ type: 'merge_tab', tab: t.id, into: other.id, dir: 'down' }) })
     })
-    items.push({ label: `Close ${label}`, run: () => void act({ type: 'close_tab', tab: t.id }) })
+    items.push({ label: say('term_close_named', { label }), run: () => void act({ type: 'close_tab', tab: t.id }) })
     return items
   }
 
@@ -829,13 +832,13 @@ export function startPage(backend: Backend, doc: Document = document): { stop():
     const tab = view?.layout.spaces.flatMap((s) => s.tabs).find((x) => panesOf(x.root).includes(id))
     if (!tab) return []
     const items: Array<{ label: string; run: () => void }> = [
-      { label: 'Split right', run: () => void act({ type: 'split', pane: id, dir: 'right' }) },
-      { label: 'Split down', run: () => void act({ type: 'split', pane: id, dir: 'down' }) },
+      { label: say('term_split_right'), run: () => void act({ type: 'split', pane: id, dir: 'right' }) },
+      { label: say('term_split_down'), run: () => void act({ type: 'split', pane: id, dir: 'down' }) },
     ]
     for (const side of sidesWithNeighbour(tab.root, id)) {
-      items.push({ label: `Move ${side}`, run: () => void act({ type: 'move_pane', pane: id, side }) })
+      items.push({ label: say(`term_move_${side}`), run: () => void act({ type: 'move_pane', pane: id, side }) })
     }
-    if (panesOf(tab.root).length > 1) items.push({ label: 'Move to its own terminal', run: () => void act({ type: 'break_pane', pane: id }) })
+    if (panesOf(tab.root).length > 1) items.push({ label: say('term_move_own'), run: () => void act({ type: 'break_pane', pane: id }) })
     return items
   }
 
@@ -848,10 +851,10 @@ export function startPage(backend: Backend, doc: Document = document): { stop():
     if (!t) return
     const selected = t.selection()
     openMenu(e.clientX, e.clientY, [
-      ...(selected ? [{ label: 'Copy', run: () => void copy(selected) }] : []),
-      { label: 'Select all', run: () => t.selectAll() },
-      { label: 'Find…', run: () => t.openFind() },
-      { label: 'Clear scrollback', run: () => t.clearScrollback() },
+      ...(selected ? [{ label: say('term_copy'), run: () => void copy(selected) }] : []),
+      { label: say('term_select_all'), run: () => t.selectAll() },
+      { label: say('term_find_more'), run: () => t.openFind() },
+      { label: say('term_clear_scrollback'), run: () => t.clearScrollback() },
       ...paneArrangeItems(box?.dataset.pane ?? ''),
     ])
   })
@@ -888,12 +891,12 @@ export function startPage(backend: Backend, doc: Document = document): { stop():
   async function copy(text: string): Promise<void> {
     try {
       await navigator.clipboard.writeText(text)
-      footEl.textContent = `Copied ${text}`
+      footEl.textContent = say('term_copied_text', { text })
       setTimeout(() => {
-        if (footEl.textContent === `Copied ${text}`) footEl.textContent = ''
+        if (footEl.textContent === say('term_copied_text', { text })) footEl.textContent = ''
       }, 2500)
     } catch (e) {
-      footEl.textContent = `Could not copy: ${plainError(e)}`
+      footEl.textContent = say('term_copy_failed', { why: plainError(e) })
     }
   }
 
@@ -905,7 +908,7 @@ export function startPage(backend: Backend, doc: Document = document): { stop():
     const count = spine.rowBadge(entry, webWaiting)
     if (count) {
       row.append(h(doc, 'span', 'badge', count))
-      row.title = `${entry.title}. ${webWaiting} waiting for you`
+      row.title = say('term_entry_waiting', { title: entry.title, n: webWaiting })
     }
     row.addEventListener('click', () => void goTo(entry.view))
     return row
@@ -916,7 +919,7 @@ export function startPage(backend: Backend, doc: Document = document): { stop():
     const on = spine.placeOf(where()) === spine.HQ
     const row = h(doc, 'div', on ? 'hq-desk on' : 'hq-desk', '', { role: 'button', tabindex: '0', title: spine.HQ.title })
     const words = h(doc, 'span', 'hq-words')
-    words.append(h(doc, 'b', '', 'HQ'), h(doc, 'span', 'hq-line', reachable ? 'Chief of staff' : 'Out of reach'))
+    words.append(h(doc, 'b', '', 'HQ'), h(doc, 'span', 'hq-line', reachable ? say('term_chief_of_staff') : say('term_out_of_reach')))
     row.append(h(doc, 'span', 'hq-av'), words)
     row.addEventListener('click', () => void goTo(spine.HQ.view))
     return row
@@ -947,7 +950,7 @@ export function startPage(backend: Backend, doc: Document = document): { stop():
 
   function agentRow(r: AgentRow, on: boolean): HTMLElement {
     const row = h(doc, 'div', on ? 'row on' : 'row', '', { role: 'button', tabindex: '0' })
-    row.title = `${agentLook(r.agent).name} in ${r.label}: ${needWords(r.need)} for ${elapsed(r.secs)}`
+    row.title = say('term_agent_row_title', { agent: agentLook(r.agent).name, label: r.label, state: needWords(r.need), time: elapsed(r.secs) })
     // The state is a drawing (spinner, ring, !): a screen reader gets it in words.
     row.setAttribute('aria-label', row.title)
     row.append(agentMark(r.agent, false), h(doc, 'span', 'name', r.label), h(doc, 'span', 'age', elapsed(r.secs)), stateMark(r.need))
@@ -963,8 +966,8 @@ export function startPage(backend: Backend, doc: Document = document): { stop():
     const row = h(doc, 'div', watched?.name === r.name ? 'row on' : 'row', '', { role: 'button', tabindex: '0' })
     row.addEventListener('click', () => void watchHelper(r, starter))
     const state = needWords(r.need)
-    row.title = [`${agentLook(r.agent).name}: ${r.label}`, `${state}, started ${elapsed(r.secs)} ago`, r.harness ? `Runs on: ${r.harness}` : '', r.purpose ? `For: ${r.purpose}` : '', r.cwd].filter(Boolean).join('\n')
-    row.setAttribute('aria-label', `${agentLook(r.agent).name}: ${r.label}. ${state}, started ${elapsed(r.secs)} ago`)
+    row.title = [`${agentLook(r.agent).name}: ${r.label}`, say('term_started_ago', { state, time: elapsed(r.secs) }), r.harness ? say('term_runs_on', { name: r.harness }) : '', r.purpose ? say('term_for_purpose', { purpose: r.purpose }) : '', r.cwd].filter(Boolean).join('\n')
+    row.setAttribute('aria-label', say('term_helper_row_label', { agent: agentLook(r.agent).name, label: r.label, state, time: elapsed(r.secs) }))
     row.append(agentMark(r.agent, true), h(doc, 'span', 'name', r.label), h(doc, 'span', 'age', [r.harness, spendLabel(spend.get(r.name)), elapsed(r.secs)].filter(Boolean).join(' · ')), stateMark(r.need))
     return row
   }
@@ -1009,7 +1012,7 @@ export function startPage(backend: Backend, doc: Document = document): { stop():
       if (foldable) {
         head.setAttribute('role', 'button')
         head.setAttribute('tabindex', '0')
-        head.title = idleFolded ? 'Show these agents' : 'Hide these agents'
+        head.title = idleFolded ? say('term_show_agents') : say('term_hide_agents')
         head.prepend(icon(doc, idleFolded ? 'right' : 'down', 10))
         head.addEventListener('click', () => {
           idleFolded = !idleFolded
@@ -1022,11 +1025,11 @@ export function startPage(backend: Backend, doc: Document = document): { stop():
       if (foldable && idleFolded) return
       for (const r of items) parts.push(agentRow(r, onTerminals && r.pane === focusedPane))
     }
-    section('Needs you', 'blocked', g.blocked)
-    section('Working', 'working', g.working)
-    section('Idle', 'idle', g.idle, true)
-    section('Running, state not read', 'idle', g.unread)
-    if (parts.length === 0) parts.push(h(doc, 'div', 'none', 'No agents running'))
+    section(say('term_needs_you'), 'blocked', g.blocked)
+    section(say('term_working'), 'working', g.working)
+    section(say('term_idle'), 'idle', g.idle, true)
+    section(say('term_unread'), 'idle', g.unread)
+    if (parts.length === 0) parts.push(h(doc, 'div', 'none', say('term_no_agents')))
     agentsEl.replaceChildren(...parts)
     drawHelpers(v)
     keep()
@@ -1077,7 +1080,7 @@ export function startPage(backend: Backend, doc: Document = document): { stop():
       lastTabs = key
       const items: HTMLElement[] = (space?.tabs ?? []).map((t, i) => {
         const el = h(doc, 'div', t.id === tab?.id ? 'tab on' : 'tab', '', { role: 'tab', 'data-tab': t.id })
-        const labelEl = h(doc, 'span', 'label', labels[i], { title: `${labels[i]}\nDouble-click to rename` })
+        const labelEl = h(doc, 'span', 'label', labels[i], { title: `${labels[i]}\n${say('term_double_click_rename')}` })
         labelEl.addEventListener('dblclick', (e) => {
           e.stopPropagation()
           renameIn(labelEl, t.name ?? labels[i], (name) => void act({ type: 'rename_tab', tab: t.id, name }))
@@ -1086,11 +1089,11 @@ export function startPage(backend: Backend, doc: Document = document): { stop():
         if (need) {
           const mark = h(doc, 'span', 'mark')
           mark.append(need === 'working' ? h(doc, 'span', 'spin') : h(doc, 'span', 'alert', '!'))
-          mark.title = need === 'working' ? 'An agent here is working' : 'An agent here needs you'
+          mark.title = need === 'working' ? say('term_agent_here_working') : say('term_agent_here_needs')
           el.append(mark)
         }
         el.append(labelEl)
-        const close = h(doc, 'button', 'close', '×', { title: 'Close terminal', 'aria-label': 'Close terminal' })
+        const close = h(doc, 'button', 'close', '×', { title: say('term_close_terminal'), 'aria-label': say('term_close_terminal') })
         const tabAgents = rows.filter((r) => r.tab === t.id)
         const soloAgent = panesOf(t.root).length === 1 ? tabAgents[0] : undefined
         if (soloAgent) {
@@ -1112,7 +1115,7 @@ export function startPage(backend: Backend, doc: Document = document): { stop():
         return el
       })
       if (space) {
-        const add = h(doc, 'button', '', '+', { id: 'add-tab', title: 'New terminal (Cmd T)', 'aria-label': 'New terminal' })
+        const add = h(doc, 'button', '', '+', { id: 'add-tab', title: say('term_new_terminal_key'), 'aria-label': say('term_new_terminal') })
         add.addEventListener('click', () => run('new_tab'))
         items.push(add)
       }
@@ -1391,7 +1394,7 @@ export function startPage(backend: Backend, doc: Document = document): { stop():
       })
       return row
     })
-    const lead = previous.length > 0 ? [h(doc, 'div', 'group', 'Recent'), ...previous, ...(rows.length > 0 ? [h(doc, 'div', 'group', 'Folders')] : [])] : []
+    const lead = previous.length > 0 ? [h(doc, 'div', 'group', say('term_recent')), ...previous, ...(rows.length > 0 ? [h(doc, 'div', 'group', say('term_folders'))] : [])] : []
     newSpaceList.replaceChildren(...lead, ...rows)
   }
 
@@ -1538,8 +1541,8 @@ export function startPage(backend: Backend, doc: Document = document): { stop():
     appEl.style.setProperty('--side-w', `${px}px`)
     appEl.classList.toggle('rail', next.collapsed)
     applySections()
-    toggle.title = next.collapsed ? 'Show sidebar (Cmd B)' : 'Hide sidebar (Cmd B)'
-    toggle.setAttribute('aria-label', next.collapsed ? 'Show sidebar' : 'Hide sidebar')
+    toggle.title = next.collapsed ? say('term_show_sidebar_key') : say('term_hide_sidebar_key')
+    toggle.setAttribute('aria-label', next.collapsed ? say('term_show_sidebar') : say('term_hide_sidebar'))
     wanted = px
     void tell()
     if (keep) {
@@ -1574,7 +1577,7 @@ export function startPage(backend: Backend, doc: Document = document): { stop():
   })
   setSide(sidebar, false)
   drawRooms()
-  stepOutBtn.append(icon(doc, 'stepout', 14), h(doc, 'span', '', 'Step out'), h(doc, 'kbd', '', 'Cmd Esc'))
+  stepOutBtn.append(icon(doc, 'stepout', 14), h(doc, 'span', '', say('term_step_out')), h(doc, 'kbd', '', 'Cmd Esc'))
   stepOutBtn.addEventListener('click', () => run('step_out'))
   waitingEl.addEventListener('click', () => void goTo('web:/inbox'))
   clockEl.addEventListener('click', () => void openShift())

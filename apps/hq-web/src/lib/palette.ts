@@ -3,18 +3,19 @@
 import type { NoteTreeNode } from './vaultApi'
 import { matchWords } from './search'
 
-export type DoId = 'new-note' | 'new-chat' | 'pane' | 'go-vault' | 'go-chat' | 'go-inbox' | 'go-settings'
+export type DoId = 'new-note' | 'new-meeting' | 'new-chat' | 'pane' | 'go-vault' | 'go-chat' | 'go-inbox' | 'go-settings'
 
 export interface DoAction {
   id: DoId
   /** The catalogue key of its name. */
-  label: 'palette_new_note' | 'palette_new_chat' | 'palette_pane' | 'palette_go_vault' | 'palette_go_chat' | 'palette_go_inbox' | 'palette_go_settings'
+  label: 'palette_new_note' | 'palette_new_meeting' | 'palette_new_chat' | 'palette_pane' | 'palette_go_vault' | 'palette_go_chat' | 'palette_go_inbox' | 'palette_go_settings'
   /** The chord that does it without the palette; every action shows its key, so nobody needs a tutorial. */
   keys?: string
 }
 
 const ALL: DoAction[] = [
   { id: 'new-note', label: 'palette_new_note', keys: 'Ctrl Alt N' },
+  { id: 'new-meeting', label: 'palette_new_meeting' },
   { id: 'new-chat', label: 'palette_new_chat', keys: 'Ctrl Shift O' },
   { id: 'pane', label: 'palette_pane', keys: 'Ctrl .' },
   { id: 'go-vault', label: 'palette_go_vault' },
@@ -33,7 +34,7 @@ interface Where {
 /** The actions that make sense here: the pane only in a chat, and no chat actions on Lite. */
 export function doActions({ inChat, lite }: Where): DoAction[] {
   return ALL.filter((a) => {
-    if (lite && (a.id === 'new-chat' || a.id === 'pane' || a.id === 'go-chat')) return false
+    if (lite && (a.id === 'new-meeting' || a.id === 'new-chat' || a.id === 'pane' || a.id === 'go-chat')) return false
     return a.id !== 'pane' || inChat
   })
 }

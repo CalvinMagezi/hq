@@ -71,6 +71,8 @@ pub struct AgentService {
     bash_settings: crate::bash_sandbox::BashSettings,
     /// The parent session's taint, shared so delegation cannot launder it.
     taint: crate::governance::TaintTracker,
+    /// The parent session's folder rules.
+    egress_gate: Option<Arc<hq_tools::egress_gate::Gate>>,
 }
 
 /// How a child's backend resolved after governance + policy.
@@ -150,6 +152,7 @@ impl AgentService {
             db: None,
             bash_settings: crate::bash_sandbox::BashSettings::default(),
             taint: crate::governance::TaintTracker::new(),
+            egress_gate: None,
         }
     }
 
@@ -186,6 +189,12 @@ impl AgentService {
     /// Share the parent session's taint tracker with every child.
     pub fn with_taint(mut self, taint: crate::governance::TaintTracker) -> Self {
         self.taint = taint;
+        self
+    }
+
+    /// Children obey the parent session's folder rules.
+    pub fn with_egress_gate(mut self, gate: Option<Arc<hq_tools::egress_gate::Gate>>) -> Self {
+        self.egress_gate = gate;
         self
     }
 
@@ -715,6 +724,7 @@ impl AgentService {
             self.vault_path.clone(),
         ));
         guardian.set_taint(self.taint.clone());
+        guardian.set_egress_gate(self.egress_gate.clone());
         let mut tools = if external {
             Vec::new()
         } else {

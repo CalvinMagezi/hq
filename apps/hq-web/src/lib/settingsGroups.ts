@@ -113,10 +113,10 @@ export function allSettingsGroups({ lite, hub }: WhereHqRuns): SettingsGroupDef[
 }
 
 /** The rows Home lists: the short screen. The rest hang off these pages (see `relatedRows`) or are found by search. */
-const SHOWN = new Set(['devices', 'keys', 'notifications', 'time', 'version', 'data', 'signout', 'safety', 'folders', 'access', 'activity', 'backup'])
+const SHOWN = new Set(['work_tasks', 'work_helpers', 'devices', 'keys', 'notifications', 'time', 'version', 'data', 'signout', 'safety', 'folders', 'access', 'activity', 'backup'])
 
 /** Lite has no other door to its tasks and reminders, so Lite keeps both on Home. */
-const LITE_SHOWN = new Set(['work_tasks', 'work_reminders'])
+const LITE_SHOWN = new Set(['work_reminders'])
 
 /** The groups on Home, in the phone's order, with the web's own group among them. Lite and the HQ window drop what does not apply. */
 export function settingsGroups(where: WhereHqRuns): SettingsGroupDef[] {

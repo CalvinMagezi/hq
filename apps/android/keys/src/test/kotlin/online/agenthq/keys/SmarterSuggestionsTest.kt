@@ -1,6 +1,7 @@
 package online.agenthq.keys
 
 import java.io.File
+import online.agenthq.lexicon.WordIndex
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -67,7 +68,7 @@ class SmarterSuggestionsTest {
 
     private companion object {
         val words: List<String> by lazy {
-            listOf("src/main/res/raw/words_en.txt", "keys/src/main/res/raw/words_en.txt").map(::File).first { it.exists() }
+            listOf("../lexicon/src/main/res/raw/words_en.txt", "lexicon/src/main/res/raw/words_en.txt").map(::File).first { it.exists() }
                 .readLines().filter { it.isNotEmpty() }
         }
         val index by lazy { WordIndex(words) }

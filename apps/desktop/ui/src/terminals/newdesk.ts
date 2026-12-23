@@ -1,6 +1,7 @@
 // The "New desk" modal over the Terminals stage: picks an installed coding agent, takes the job
 // description, prefills a safe hq/<slug> branch name, and asks Rust to create a git worktree and
 // open a new tab running that agent. Everything is built with DOM nodes and textContent.
+import { t as say } from '../../../../hq-web/src/strings'
 import { plainError } from '../plainError'
 import { agentMark } from './agentmark'
 import { spaceTitle } from './format'
@@ -51,24 +52,24 @@ export function branchFromJob(job: string): string {
 
 /** Client-side check before calling Rust; Rust runs the authoritative validation. */
 export function validateDeskDraft(draft: DeskDraft): string | null {
-  if (!draft.agent.trim()) return 'Pick an agent to work at this desk.'
-  if (!draft.job.trim()) return 'Describe the job before opening the desk.'
+  if (!draft.agent.trim()) return say('term_pick_agent')
+  if (!draft.job.trim()) return say('term_describe_first')
   return validateBranchName(draft.branch.trim())
 }
 
 /** Checks that a branch name has no spaces, option prefix, traversal, or forbidden git characters. */
 export function validateBranchName(branch: string): string | null {
-  if (!branch) return 'Enter a branch name.'
-  if (branch.startsWith('-')) return 'Branch name cannot start with a dash.'
-  if (branch.includes('..')) return 'Branch name cannot contain "..".'
-  if (branch.endsWith('.lock')) return 'Branch name cannot end with ".lock".'
+  if (!branch) return say('term_branch_enter')
+  if (branch.startsWith('-')) return say('term_branch_dash')
+  if (branch.includes('..')) return say('term_branch_dots')
+  if (branch.endsWith('.lock')) return say('term_branch_lock')
   if (branch.startsWith('/') || branch.endsWith('/') || branch.includes('//')) {
-    return 'Branch name cannot start, end, or repeat slashes.'
+    return say('term_branch_slashes')
   }
   if (branch.startsWith('.') || branch.endsWith('.') || branch === '@' || branch.includes('@{')) {
-    return 'Use letters, numbers, dashes or slashes in the branch name.'
+    return say('term_branch_chars')
   }
-  if (FORBIDDEN_BRANCH.test(branch)) return 'Branch name cannot contain spaces or special git characters.'
+  if (FORBIDDEN_BRANCH.test(branch)) return say('term_branch_special')
   return null
 }
 
@@ -99,7 +100,7 @@ export function openNewDesk(doc: Document, opts: NewDeskOptions): { close(): voi
     doc,
     'p',
     'nd-note',
-    `Starts from ${opts.branch || 'HEAD'} in its own worktree.`,
+    say('term_starts_from', { branch: opts.branch || 'HEAD' }),
   )
   const errorEl = el(doc, 'p', 'nd-error error')
   errorEl.setAttribute('role', 'alert')
@@ -183,12 +184,12 @@ function el<K extends keyof HTMLElementTagNameMap>(
 function buildHeader(doc: Document, floorName: string, onClose: () => void): HTMLElement {
   const head = el(doc, 'div', 'nd-head')
   const titleWrap = el(doc, 'div', 'nd-title-wrap')
-  const title = el(doc, 'h2', 'nd-title', `New desk on ${floorName}`)
+  const title = el(doc, 'h2', 'nd-title', say('term_new_helper_on', { title: floorName }))
   title.id = 'nd-title'
   titleWrap.append(icon(doc, 'desk', 18), title)
   const esc = el(doc, 'button', 'nd-esc', 'esc')
   esc.type = 'button'
-  esc.setAttribute('aria-label', 'Cancel')
+  esc.setAttribute('aria-label', say('term_cancel'))
   esc.addEventListener('click', onClose)
   head.append(titleWrap, esc)
   return head
@@ -201,14 +202,14 @@ function buildAgentChips(
   onPick: (id: string) => void,
 ): { wrap: HTMLElement } {
   const wrap = el(doc, 'div', 'nd-field')
-  wrap.append(el(doc, 'div', 'nd-label', 'Who works here'))
+  wrap.append(el(doc, 'div', 'nd-label', say('term_who_works')))
   if (agents.length === 0) {
-    wrap.append(el(doc, 'p', 'nd-empty', 'No coding agents were found on this computer.'))
+    wrap.append(el(doc, 'p', 'nd-empty', say('term_no_coding_agents')))
     return { wrap }
   }
   const row = el(doc, 'div', 'nd-chips')
   row.setAttribute('role', 'radiogroup')
-  row.setAttribute('aria-label', 'Who works here')
+  row.setAttribute('aria-label', say('term_who_works'))
   const buttons: HTMLButtonElement[] = []
   for (const agent of agents) {
     const btn = el(doc, 'button', agent.id === initialId ? 'nd-chip on' : 'nd-chip')
@@ -233,18 +234,18 @@ function buildAgentChips(
 
 function buildJobField(doc: Document): { wrap: HTMLElement; input: HTMLTextAreaElement } {
   const wrap = el(doc, 'label', 'nd-field')
-  wrap.append(el(doc, 'span', 'nd-label', 'The job'))
+  wrap.append(el(doc, 'span', 'nd-label', say('term_the_job')))
   const input = el(doc, 'textarea', 'nd-textarea')
   input.rows = 3
   input.required = true
-  input.placeholder = 'Describe what this desk should do'
+  input.placeholder = say('term_describe_job')
   wrap.append(input)
   return { wrap, input }
 }
 
 function buildBranchField(doc: Document): { wrap: HTMLElement; input: HTMLInputElement } {
   const wrap = el(doc, 'label', 'nd-field')
-  wrap.append(el(doc, 'span', 'nd-label', 'Branch'))
+  wrap.append(el(doc, 'span', 'nd-label', say('term_branch')))
   const box = el(doc, 'span', 'nd-input-wrap')
   const input = el(doc, 'input', 'nd-input')
   input.type = 'text'
@@ -263,13 +264,13 @@ function buildFooter(
   onSubmit: () => void,
 ): { wrap: HTMLElement; submit: HTMLButtonElement } {
   const wrap = el(doc, 'div', 'nd-foot')
-  const cancel = el(doc, 'button', 'nd-cancel', 'Cancel')
+  const cancel = el(doc, 'button', 'nd-cancel', say('term_cancel'))
   cancel.type = 'button'
   cancel.addEventListener('click', onCancel)
   const submit = el(doc, 'button', 'nd-submit')
   submit.type = 'button'
   submit.disabled = disabled
-  submit.append(el(doc, 'span', '', 'Open the desk'), el(doc, 'kbd', 'nd-kbd', '⌘↵'))
+  submit.append(el(doc, 'span', '', say('term_start_helper')), el(doc, 'kbd', 'nd-kbd', '⌘↵'))
   submit.addEventListener('click', onSubmit)
   wrap.append(cancel, submit)
   return { wrap, submit }
