@@ -206,7 +206,7 @@ async fn start(config: &HqConfig, mut args: StartArgs) -> Result<()> {
     let state =
         super::start::build_web_state(&served, &vault, &db, Some(static_dir.clone()), token, &bind);
     starting.progress.at(STEP_ALMOST_READY);
-    starting.ready(hq_web::create_router(state));
+    starting.ready(hq_web::create_router(state.clone()));
     if rings_reminders_here(config) {
         spawn_reminder_ringer(db.clone(), config.clone());
     }
@@ -224,7 +224,10 @@ async fn start(config: &HqConfig, mut args: StartArgs) -> Result<()> {
             Ok(r) => r.context("web server stopped"),
             Err(e) => Err(anyhow::anyhow!("web server stopped: {e}")),
         },
-        () = hq_agent::shutdown::wait_for_shutdown_signal() => Ok(()),
+        () = hq_agent::shutdown::wait_for_shutdown_signal() => {
+            hq_web::save_running_replies(&state).await;
+            Ok(())
+        }
     };
     let _ = std::fs::remove_file(state_path());
     served
