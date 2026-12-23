@@ -170,3 +170,28 @@ fn the_writers_have_exactly_the_owners_callers() {
         "these files write rules and are not the owner's paths: {strangers:?}"
     );
 }
+
+/// `approval_rules_api::make_rule` is the store's `create` for the owner's answer, one step
+/// removed. So its callers are held too: the wider answers on a card, which only the route the
+/// owner answers through may grant.
+#[test]
+fn a_rule_is_made_only_by_the_route_the_owner_answers_through() {
+    let callers = |call: &str| {
+        let mut names: Vec<String> = files_of("hq-web")
+            .into_iter()
+            .filter(|(_, text)| {
+                text.split("#[cfg(test)]")
+                    .next()
+                    .is_some_and(|t| t.contains(call))
+            })
+            .map(|(p, _)| p.file_name().unwrap().to_string_lossy().into_owned())
+            .collect();
+        names.sort();
+        names
+    };
+    assert_eq!(
+        callers("approval_rules_api::make_rule("),
+        ["standing_allow.rs"]
+    );
+    assert_eq!(callers("standing_allow::grant("), ["notifications_api.rs"]);
+}

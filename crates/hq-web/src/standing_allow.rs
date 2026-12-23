@@ -88,9 +88,7 @@ pub(crate) fn grant(db: &hq_db::Database, standing: &Standing) -> anyhow::Result
             kind,
             hq_db::owner_command_grants::DEFAULT_TTL_SECS,
         ),
-        Standing::Rule(key) => {
-            hq_db::approval_rules::create(db, key, chrono::Utc::now().timestamp())
-        }
+        Standing::Rule(key) => crate::approval_rules_api::make_rule(db, key),
     }
 }
 

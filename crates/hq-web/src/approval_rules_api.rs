@@ -15,6 +15,12 @@ use serde_json::json;
 use crate::WsState;
 use crate::error::ApiError;
 
+/// Makes the rule an owner's answer asked for. The one call to the store's `create` outside the
+/// store: the callers are held by `hq-tools/tests/approval_rules_stay_with_the_owner.rs`.
+pub(crate) fn make_rule(db: &hq_db::Database, key: &RuleKey) -> anyhow::Result<()> {
+    approval_rules::create(db, key, chrono::Utc::now().timestamp())
+}
+
 /// The rule the owner's "always allow this here" on request `val_id` would make, or the reason it
 /// cannot: this very card must have offered it, which the governance layer decided from the
 /// computer's own reading and the count of the owner's earlier approvals when it made the card.
