@@ -152,24 +152,27 @@ impl AgentSession {
         let result = self.run_turns(stream).await;
         self.end_run(&result);
 
-        // Once per prompt, on the exchange the user actually saw. A tainted turn is skipped:
-        // its reply may repeat text from outside, and memory outlives the session. So is a turn
-        // that read a ruled folder: a memory reaches whichever model the next chat runs on.
-        let tainted = self.taint.as_ref().is_some_and(|t| t.is_tainted())
-            || self
-                .egress_gate
-                .as_ref()
-                .is_some_and(|g| g.holds_ruled_notes());
+        // Once per prompt, on the exchange the user actually saw. A tainted turn says so: its
+        // reply may repeat text from outside, and memory outlives the session. A turn that read a
+        // ruled folder is skipped: a memory reaches whichever model the next chat runs on.
+        let tainted = self.taint.as_ref().is_some_and(|t| t.is_tainted());
+        let ruled = self
+            .egress_gate
+            .as_ref()
+            .is_some_and(|g| g.holds_ruled_notes());
         if let (Some(callback), Ok(done)) = (&self.post_turn_callback, &result)
-            && !tainted
+            && !ruled
             && !done.text().trim().is_empty()
         {
-            let exchange = vec![
-                ("user".to_string(), text.to_string()),
-                ("assistant".to_string(), done.text().to_string()),
-            ];
+            let turn = super::PostTurn {
+                exchange: vec![
+                    ("user".to_string(), text.to_string()),
+                    ("assistant".to_string(), done.text().to_string()),
+                ],
+                tainted,
+            };
             let cb = callback.clone();
-            tokio::spawn(async move { cb(exchange) });
+            tokio::spawn(async move { cb(turn) });
         }
 
         if let Some(handle) = self.preemptive_handle.take() {

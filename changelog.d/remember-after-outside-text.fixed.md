@@ -1,0 +1,1 @@
+HQ keeps learning from what you type, "Remember that ..." included, in a chat that has read a web page, a mail or a document. It learns only from your own words there, never from what it read or what it answered. Before, it learned nothing and did not say so.

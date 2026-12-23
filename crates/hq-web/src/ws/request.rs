@@ -215,3 +215,22 @@ pub(super) fn stored_text(req: &ChatRequest) -> String {
         .trim_start()
         .to_string()
 }
+
+/// The message as the owner typed it: the saved text without its attachment marker. `None` when it
+/// came through the share sheet, since the passage they shared is saved with it, or when it cannot
+/// be read.
+pub(super) fn typed_text(
+    db: &hq_db::Database,
+    thread_id: &str,
+    message_id: &str,
+    shared: bool,
+) -> Option<String> {
+    if shared {
+        return None;
+    }
+    let saved = db
+        .with_conn(|c| hq_db::chat::get_stored(c, thread_id, message_id))
+        .ok()
+        .flatten()?;
+    Some(chat_uploads::strip_marker(&saved.message.content))
+}

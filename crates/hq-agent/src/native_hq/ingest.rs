@@ -3,7 +3,7 @@
 use std::path::Path;
 use std::sync::Arc;
 
-use crate::session::AgentSession;
+use crate::session::{AgentSession, PostTurn};
 
 pub(super) fn estimate_tokens(text: &str) -> u32 {
     (text.len() as f32 / 4.0) as u32
@@ -49,6 +49,38 @@ pub(super) fn worth_a_note(reply_chars: usize, asked_to_remember: bool) -> bool 
     asked_to_remember || reply_chars >= MIN_REPLY_CHARS_FOR_MEMORY
 }
 
+/// The only part of a tainted turn HQ may learn from: what the owner typed. The reply is always
+/// left out, because it may repeat what was read.
+///
+/// `typed` is the message as the owner wrote it, when the surface knows it apart from the files,
+/// quotes and screen text the prompt also carries. Lines they quoted in it (`> ...`) are not
+/// theirs. Without it only the request that opens the prompt counts ("Remember that ..."), since
+/// the lines under the first may come from somewhere else.
+pub(super) fn owners_part_of_tainted_turn(
+    exchange: &[(String, String)],
+    owner_typed: bool,
+    typed: Option<&str>,
+) -> Option<String> {
+    if !owner_typed {
+        return None;
+    }
+    let own = match typed {
+        Some(typed) => typed
+            .lines()
+            .filter(|line| !line.trim_start().starts_with('>'))
+            .collect::<Vec<_>>()
+            .join("\n"),
+        None => {
+            let (_, prompt) = exchange.iter().find(|(role, _)| role == "user")?;
+            let opening = prompt.trim_start().lines().next()?;
+            let sentence = hq_memory::remember::explicit_request(opening)?;
+            format!("Remember that {sentence}")
+        }
+    };
+    let own = own.trim();
+    (!own.is_empty()).then(|| format!("user: {own}"))
+}
+
 /// Where a turn came from, kept with the memory learned from it.
 #[derive(Debug, Clone)]
 pub struct TurnSource {
@@ -62,6 +94,9 @@ pub struct TurnSource {
     /// turn, a watch). Only a typed turn is read for standing rules. The runtime sets it, never a
     /// model.
     pub owner_typed: bool,
+    /// The message exactly as the owner typed it, when the surface knows it apart from what else
+    /// the prompt carries (files, a quoted reply, screen text).
+    pub typed: Option<String>,
 }
 
 impl TurnSource {
@@ -72,6 +107,7 @@ impl TurnSource {
             user_id: None,
             thread_id: None,
             owner_typed: true,
+            typed: None,
         }
     }
 
@@ -91,6 +127,7 @@ impl TurnSource {
             user_id: Some(id.user_id.clone()),
             thread_id,
             owner_typed,
+            typed: None,
         }
     }
 
@@ -98,6 +135,12 @@ impl TurnSource {
     /// (`hq_core::self_management::Provenance`).
     pub fn typed_by_owner(mut self, typed: bool) -> Self {
         self.owner_typed &= typed;
+        self
+    }
+
+    /// Adds the message as the owner typed it.
+    pub fn with_typed(mut self, typed: Option<String>) -> Self {
+        self.typed = typed;
         self
     }
 }
@@ -169,7 +212,8 @@ pub fn wire_post_turn_ingestion(
             hq_memory::ingester::INGEST_MODEL_ALIAS.to_string(),
         )
     });
-    session.set_post_turn_callback(Arc::new(move |exchange| {
+    session.set_post_turn_callback(Arc::new(move |turn| {
+        let PostTurn { exchange, tainted } = turn;
         // Paused from Settings, What HQ remembers: nothing new is saved. Read every turn so a
         // change applies to a chat that is already open.
         if !hq_db::owner_prefs::memory_learning_on(&db) {
@@ -187,7 +231,7 @@ pub fn wire_post_turn_ingestion(
         {
             return;
         }
-        if source.owner_typed {
+        if source.owner_typed && !tainted {
             learn_standing_rules(&db, &exchange);
         }
         let reply_chars: usize = exchange
@@ -195,11 +239,20 @@ pub fn wire_post_turn_ingestion(
             .filter(|(role, _)| role == "assistant")
             .map(|(_, content)| content.len())
             .sum();
-        let text = exchange
-            .iter()
-            .map(|(role, content)| format!("{role}: {content}"))
-            .collect::<Vec<_>>()
-            .join("\n---\n");
+        let text = if tainted {
+            let Some(own) =
+                owners_part_of_tainted_turn(&exchange, source.owner_typed, source.typed.as_deref())
+            else {
+                return;
+            };
+            own
+        } else {
+            exchange
+                .iter()
+                .map(|(role, content)| format!("{role}: {content}"))
+                .collect::<Vec<_>>()
+                .join("\n---\n")
+        };
         // A short answer is not worth a note, except when the owner asked for one: "Remember
         // that ..." is answered with "Noted." and must still be kept.
         let asked_to_remember = asks_to_remember(&text);

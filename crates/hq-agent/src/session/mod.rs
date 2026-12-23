@@ -166,9 +166,18 @@ pub struct SessionStats {
     pub message_count: u32,
 }
 
-/// Called once per completed prompt with the user message and the final
-/// reply, as `(role, content)` pairs. Used for memory extraction.
-pub type PostTurnCallback = Arc<dyn Fn(Vec<(String, String)>) + Send + Sync>;
+/// One completed prompt, as memory extraction sees it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PostTurn {
+    /// The user message and the final reply, as `(role, content)` pairs.
+    pub exchange: Vec<(String, String)>,
+    /// Text from outside was in the model's view. The reply may repeat it, so only what the owner
+    /// typed may be learned from this turn.
+    pub tainted: bool,
+}
+
+/// Called once per completed prompt. Used for memory extraction.
+pub type PostTurnCallback = Arc<dyn Fn(PostTurn) + Send + Sync>;
 
 /// Brings up what HQ remembers that fits one message. Called once per prompt, before the message
 /// is sent, and must be cheap and never fail: it answers `None` when nothing fits, when it ran
