@@ -50,6 +50,8 @@ import { lookupMessages } from '~/lib/topicsFeed'
 import { useTopicsChat } from './useTopicsChat'
 import { useOpenTopicFromRoute } from './useOpenTopicFromRoute'
 import { TopicPane } from './TopicPane'
+import { TopicStrip } from './TopicStrip'
+import { TopicList } from './TopicList'
 import { newestSaved } from './useTopicsFeed'
 import { useChatOpen } from './useChatOpen'
 import { loadMessages } from '~/lib/threadApi'
@@ -214,6 +216,10 @@ export function ChatView({ active, threadId, openTopic }: Props) {
   )
 
   const activeThread = threads.find((t) => t.threadId === activeThreadId)
+  const topicOpen = !!topics.opened || topics.browsing
+  const strip = topics.on ? (
+    <TopicStrip chats={topics.chats} current={topics.browsing ? undefined : topics.opened?.topic} onMain={topics.close} onOpen={topics.open} onAll={topics.browse} />
+  ) : undefined
   const renderedMessages = useMemo(
     () => (topics.list ? lookupMessages(topics.list.feed.items, topics.list.tail) : messages),
     [messages, topics.list],
@@ -267,10 +273,10 @@ export function ChatView({ active, threadId, openTopic }: Props) {
         type="button"
         className="a-ib sm"
         aria-label={t('chat_pane_toggle')}
-        aria-pressed={pane.open || !!topics.opened}
+        aria-pressed={pane.open || topicOpen}
         aria-controls={pane.open ? 'hq-pane-panel' : undefined}
         disabled={!activeThreadId}
-        onClick={() => (topics.opened ? topics.close() : activeThreadId && panes().toggle(activeThreadId))}
+        onClick={() => (topicOpen ? topics.close() : activeThreadId && panes().toggle(activeThreadId))}
       >
         <PanelRight className="a-ic sm" aria-hidden="true" />
       </button>
@@ -313,14 +319,15 @@ export function ChatView({ active, threadId, openTopic }: Props) {
           type="button"
           className="a-ib sm"
           aria-label={t('chat_pane_toggle')}
-          aria-pressed={pane.open || !!topics.opened}
+          aria-pressed={pane.open || topicOpen}
           aria-controls={pane.open ? 'hq-pane-panel' : undefined}
           disabled={!activeThreadId}
-          onClick={() => (topics.opened ? topics.close() : activeThreadId && panes().toggle(activeThreadId))}
+          onClick={() => (topicOpen ? topics.close() : activeThreadId && panes().toggle(activeThreadId))}
         >
           <PanelRight className="a-ic sm" aria-hidden="true" />
         </button>
       </div>
+      {strip}
       <WalkAwayStrip walk={walk} />
       {walkOpen && <WalkAwaySheet walk={walk} onClose={() => setWalkOpen(false)} />}
       {inEarlierChat && (
@@ -468,23 +475,24 @@ export function ChatView({ active, threadId, openTopic }: Props) {
     </div>
   )
 
-  // A topic opened from a card, a chip or a search hit takes the side pane; closing it gives the pane back.
-  const topicSide = topics.opened ? (
+  // A topic opened from the strip, a card, a chip or a search hit takes the side pane; closing it gives the pane back.
+  const topicList = topics.browsing ? <TopicList chats={topics.chats} onOpen={topics.open} onClose={topics.close} /> : undefined
+  const topicPage = topics.opened ? (
     <TopicPane
+      key={topics.opened.topic.id}
       opened={topics.opened}
-      mainThreadId={mainThreadId}
-      stored={messages}
       sessions={watched.sessions}
       connected={connected}
-      replying={!!liveTurn}
       connState={connState}
       send={send}
       outbox={outboxChat}
       latestSaved={newestSaved(messages)}
+      strip={<div className="hq-strip-covered">{strip}</div>}
       onClose={topics.close}
       onOpen={topics.open}
     />
   ) : undefined
+  const topicSide = topicList ?? topicPage
   const side = activeThreadId ? (
     <WorkPane
       pane={pane}

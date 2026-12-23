@@ -321,13 +321,8 @@ mod tests {
         .await;
     }
 
-    // The in-memory test database is shared-cache, where a reader's table lock makes a writer
-    // fail at once with "table is locked" (busy_timeout does not cover it). A file database is
-    // not shared-cache, so production has no such failure. Pollers read uncommitted so that
-    // watching for the write cannot be what breaks it.
     fn logged(db: &hq_db::Database) -> (i64, i64) {
         db.with_conn(|c| {
-            c.execute_batch("PRAGMA read_uncommitted=1")?;
             Ok(c.query_row(
                 "SELECT COUNT(*), COALESCE(SUM(items), 0) FROM memory_recall_log",
                 [],
@@ -339,7 +334,6 @@ mod tests {
 
     fn uses(db: &hq_db::Database, id: i64) -> i64 {
         db.with_conn(|c| {
-            c.execute_batch("PRAGMA read_uncommitted=1")?;
             Ok(c.query_row(
                 "SELECT access_count FROM memories WHERE id = ?1",
                 [id],
@@ -362,8 +356,7 @@ mod tests {
         );
         assert_eq!(recall.last_shown(), vec![id], "says which note was shown");
 
-        // Let the first turn's use count land before the second turn reads the same tables: in
-        // this shared-cache test database a read during that write would make it fail.
+        // Let the first turn's use count land before the second turn reads the same tables.
         wait_for_log_rows(&db, 1).await;
         wait_for("the use count to reach 1", || uses(&db, id) >= 1).await;
 

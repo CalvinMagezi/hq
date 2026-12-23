@@ -1,4 +1,4 @@
-// The Topics wire (docs/TOPICS_CONTRACT.md, version 1), read defensively: an unknown field is ignored, an unknown item kind
+// The Topics wire (docs/TOPICS_CONTRACT.md), read defensively: an unknown field is ignored, an unknown item kind
 // is skipped, and a malformed item never takes the list down. Messages keep the flat chat's shape (`ApiMessage`).
 
 import { hqJson, HqHttpError } from './hqAuth'
@@ -29,6 +29,16 @@ export interface Topic extends TopicRef {
   folded: boolean
   needsOwner: boolean
   running: boolean
+  /** The topic's own chat, when it has one (contract section 11). */
+  chat?: TopicChat
+}
+
+/** A topic's own chat: an ordinary thread whose replies run beside the main chat's. */
+export interface TopicChat {
+  threadId: string
+  running: boolean
+  needsOwner: boolean
+  lastReplyAt?: string
 }
 
 export interface TopicDetail {
@@ -116,6 +126,13 @@ const obj = (v: unknown): Record<string, unknown> | null => (v && typeof v === '
 const str = (v: unknown): string | undefined => (typeof v === 'string' && v !== '' ? v : undefined)
 const num = (v: unknown, fallback = 0): number => (typeof v === 'number' && Number.isFinite(v) ? v : fallback)
 
+export function parseChat(raw: unknown): TopicChat | undefined {
+  const r = obj(raw)
+  const threadId = str(r?.thread_id)
+  if (!r || !threadId) return undefined
+  return { threadId, running: r.running === true, needsOwner: r.needs_owner === true, lastReplyAt: str(r.last_reply_at) }
+}
+
 export function parseTopic(raw: unknown): Topic | null {
   const r = obj(raw)
   const ref = parseRef(raw)
@@ -132,6 +149,7 @@ export function parseTopic(raw: unknown): Topic | null {
     folded: r.folded === true,
     needsOwner: r.needs_owner === true,
     running: r.running === true,
+    chat: parseChat(r.chat),
   }
 }
 
@@ -211,8 +229,10 @@ export function parseConfig(raw: unknown): TopicsConfig | null {
 
 export function parseDetail(raw: unknown): TopicDetail | null {
   const r = obj(raw)
-  const topic = parseTopic(r?.topic)
-  if (!r || !topic) return null
+  const parsed = parseTopic(r?.topic)
+  if (!r || !parsed) return null
+  // A topic's page carries its chat beside the topic, the list carries it inside each row.
+  const topic = { ...parsed, chat: parseChat(r.chat) }
   const list = (v: unknown): Record<string, unknown>[] => (Array.isArray(v) ? v.flatMap((x): Record<string, unknown>[] => { const o = obj(x); return o ? [o] : [] }) : [])
   return {
     topic,
@@ -323,6 +343,20 @@ export const topicsApi = {
     if (opts.q) q.set('q', opts.q)
     const raw = obj(await hqJson<unknown>(`/api/topics?${q.toString()}`))
     return Array.isArray(raw?.topics) ? raw.topics.flatMap((t) => parseTopic(t) ?? []) : []
+  },
+
+  /** The open topics that have a chat of their own, for the strip over the chat. */
+  chats: async (limit = 30): Promise<Topic[]> => {
+    const raw = obj(await hqJson<unknown>(`/api/topics?state=open&has_chat=1&limit=${limit}`))
+    return Array.isArray(raw?.topics) ? raw.topics.flatMap((t) => parseTopic(t) ?? []) : []
+  },
+
+  /** The topic's chat, made on first use. */
+  openChat: async (topicId: string): Promise<string> => {
+    const r = obj(await hqJson<unknown>(`/api/topics/${enc(topicId)}/chat`, 'POST'))
+    const threadId = str(r?.thread_id)
+    if (!threadId) throw new HqHttpError('bad_answer', 502)
+    return threadId
   },
 
   /** What to open for a deep link to one message. */

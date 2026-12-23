@@ -15,7 +15,9 @@ tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 
 fetch_verified() { # url sha256 file
-    curl --fail --silent --show-error --location --proto '=https' --tlsv1.2 --output "$3" "$1"
+    # Retried: one 504 here once left a tested, built release unpublished.
+    curl --fail --silent --show-error --location --proto '=https' --tlsv1.2 \
+        --retry 5 --retry-delay 10 --retry-all-errors --output "$3" "$1"
     echo "$2  $3" | sha256sum -c - > /dev/null || { echo "install-tools: checksum mismatch for $1" >&2; exit 1; }
 }
 

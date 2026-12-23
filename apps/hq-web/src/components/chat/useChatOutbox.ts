@@ -169,6 +169,8 @@ export function useChatOutbox(threadId: string | null) {
 
   return {
     entries: entries.filter((e) => e.thread_id === threadId),
+    /** Everything waiting for any chat: a topic's chat lists its own from here. */
+    all: entries,
     state: lineState(state),
     sending,
     queue,

@@ -304,7 +304,7 @@ dialog.hq-sheet.a-sheet.hq-table-full .a-scroll-x{overflow:auto;max-height:calc(
 .hq-topic{display:flex;flex-direction:column;flex:1 1 auto;min-height:0}
 .hq-topic-head{gap:8px}
 .hq-topic-title{flex:1 1 0;min-width:0;display:flex;flex-direction:column}
-.hq-topic-title b{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.hq-topic-title b,.hq-topic-title span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 /* A phone has the arrow back; a wide screen has the words "Return to main". */
 .hq-topic-return{display:none}
 @container app (min-width:768px){.hq-topic-return{display:inline-flex}.hq-topic-back{display:none}}
@@ -317,6 +317,14 @@ dialog.hq-sheet.a-sheet.hq-table-full .a-scroll-x{overflow:auto;max-height:calc(
 .hq-topic-wait{display:flex;flex-direction:column;gap:4px}
 .hq-topic-mid{display:flex;flex-direction:column;gap:12px}
 .hq-topic-state{display:flex;flex-direction:column;align-items:flex-start;gap:8px;padding:24px 0}
+
+/* Topics: the strip over the chat (main, then the topic chats). It scrolls sideways and never wraps. */
+.hq-strip{display:flex;flex:none;align-items:center;gap:8px;overflow-x:auto;padding:4px 16px 8px;scrollbar-width:none}
+.hq-strip .a-chip{height:32px}
+.hq-strip .a-chip[aria-current="page"]{background:var(--surface-200);border-color:var(--ink)}
+.hq-strip-dot{width:8px;height:8px;border-radius:4px;background:var(--ink)}
+/* The open topic repeats the strip only where it lies over the chat (below the docked width). */
+@container app (min-width:1400px){.hq-strip-covered{display:none}}
 
 /* Topics: picking messages to fold or move (T-Phone-Fold). The whole row is one checkbox; what is inside cannot be tapped. */
 .hq-pick{position:relative;display:flex;align-items:stretch;gap:8px;border-radius:var(--radius-md,12px)}
