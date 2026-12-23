@@ -79,8 +79,9 @@ fn table_rows(body: &str) -> Vec<Vec<String>> {
 
 /// `1234567` as `1,234,567`.
 fn grouped(n: f64) -> String {
-    let neg = n < 0.0;
     let digits = format!("{:.0}", n.abs());
+    // What rounds to nothing has no sign: "0", never "-0".
+    let neg = n < 0.0 && digits != "0";
     let mut out = String::new();
     for (i, c) in digits.chars().enumerate() {
         if i > 0 && (digits.len() - i).is_multiple_of(3) {
@@ -117,6 +118,27 @@ fn is_currency_code(kind: &str) -> bool {
     kind.len() == 3
         && kind.chars().all(|c| c.is_ascii_lowercase())
         && !matches!(kind, "int" | "num" | "pct" | "ugx")
+}
+
+/// Whether a typed cell is a code and not an amount, so it must be shown exactly as written: a
+/// phone number (`0772...`, `+256...`), an account number longer than a spreadsheet counts, or
+/// letters that happen to read as a number (`12E4`).
+pub(crate) fn is_code(raw: &str) -> bool {
+    let t = raw.trim();
+    let digits = t.chars().filter(char::is_ascii_digit).count();
+    let leading_zero = t.len() > 1 && t.starts_with('0') && !t.starts_with("0.");
+    digits > 0
+        && t.parse::<f64>().is_ok()
+        && (leading_zero
+            || t.starts_with('+')
+            || digits > 15
+            || t.contains(|c: char| c.is_ascii_alphabetic()))
+}
+
+/// Whether the cell is shown as it was typed: words by the column's own type, or a code in a
+/// column nobody typed.
+fn shown_as_typed(raw: &str, kind: &str) -> bool {
+    !raw.trim_start().starts_with('=') && (kind == "text" || (kind.is_empty() && is_code(raw)))
 }
 
 fn show(value: &Value, kind: &str, print: bool) -> String {
@@ -263,11 +285,14 @@ fn view_in(
                 .map(|c| {
                     let raw = rows.get(r as usize).and_then(|row| row.get(c as usize));
                     let value = note_book.book.get(index, c, r);
+                    let kind = kind_of(c);
+                    let typed = raw.filter(|t| shown_as_typed(t, &kind));
                     CellView {
-                        text: show(&value, &kind_of(c), print),
+                        text: typed
+                            .map_or_else(|| show(&value, &kind, print), |t| t.trim().to_string()),
                         raw: raw.cloned().unwrap_or_default(),
                         formula: raw.is_some_and(|t| t.trim_start().starts_with('=')),
-                        number: matches!(value, Value::Num(_)),
+                        number: typed.is_none() && matches!(value, Value::Num(_)),
                         error: matches!(value, Value::Err(_)),
                     }
                 })
@@ -824,6 +849,34 @@ fn tile_with(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_code_is_told_from_an_amount() {
+        for code in [
+            "0772000001",
+            "+256772000001",
+            "12345678901234567",
+            "12E4",
+            " 007 ",
+        ] {
+            assert!(is_code(code), "{code}");
+        }
+        for amount in [
+            "0",
+            "0.5",
+            "12",
+            "-3",
+            "1.10",
+            "",
+            "n/a",
+            "2026-12-01",
+            "Kitende",
+        ] {
+            assert!(!is_code(amount), "{amount}");
+        }
+        assert_eq!(grouped(-0.3), "0");
+        assert_eq!(grouped(-1200.0), "-1,200");
+    }
 
     #[test]
     fn a_share_reads_as_a_percentage_and_another_currency_keeps_its_cents() {

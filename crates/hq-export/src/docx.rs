@@ -53,6 +53,7 @@ struct Fmt {
     bold: bool,
     italic: bool,
     strike: bool,
+    mark: bool,
     code: bool,
     underline: bool,
     color: Option<String>,
@@ -140,6 +141,19 @@ pub fn to_docx(
         )]
     };
     if theme.toc {
+        // Not a heading style, so the contents do not list themselves.
+        children.push(Child::p(
+            d::Paragraph::new()
+                .keep_next(true)
+                .line_spacing(d::LineSpacing::new().before(240).after(100))
+                .add_run(
+                    d::Run::new()
+                        .add_text("Contents")
+                        .bold()
+                        .size(28)
+                        .color(&accent),
+                ),
+        ));
         children.push(Child::Toc(Box::new(contents(&doc.blocks))));
     }
     children.extend(w.blocks(&doc.blocks, Ctx::default()));
@@ -204,23 +218,22 @@ pub fn to_docx(
     }
     footer = footer.add_page_num(d::PageNum::new());
     docx = docx.footer(d::Footer::new().add_paragraph(footer));
-    let header_text: String = theme
-        .header
-        .chars()
-        .filter(|c| !c.is_control())
-        .take(200)
-        .collect();
-    if !header_text.trim().is_empty() {
+    if let Some(header_text) = theme.header_line() {
         docx = docx.header(
             d::Header::new().add_paragraph(
-                d::Paragraph::new().align(d::AlignmentType::Left).add_run(
-                    d::Run::new()
-                        .add_text(header_text.trim())
-                        .size(16)
-                        .color("777777"),
-                ),
+                d::Paragraph::new()
+                    .align(d::AlignmentType::Left)
+                    .add_run(d::Run::new().add_text(header_text).size(16).color("777777")),
             ),
         );
+    }
+    if theme.cover.is_some() {
+        // The cover carries no header and no page number. The library numbers header files with
+        // the ordinary one first, so this one is added after it or the two change places.
+        docx = docx
+            .title_pg()
+            .first_header(d::Header::new().add_paragraph(d::Paragraph::new()))
+            .first_footer(d::Footer::new().add_paragraph(d::Paragraph::new()));
     }
 
     for child in children {
@@ -238,10 +251,25 @@ pub fn to_docx(
     }
 
     let mut out = Cursor::new(Vec::new());
-    docx.build()
+    let mut parts = docx.build();
+    parts.document = with_repeating_headers(parts.document);
+    parts
         .pack(&mut out)
         .map_err(|e| ExportError::Render(e.to_string()))?;
     Ok(out.into_inner())
+}
+
+/// docx-rs cannot say "repeat this row at the top of each page", so a table's header row is given
+/// this height, which nothing else uses, and [`with_repeating_headers`] turns it into that.
+const HEADER_ROW_MARK: f32 = 7.0;
+
+/// Text in a document is escaped, so the mark can only be the row property written above.
+fn with_repeating_headers(document: Vec<u8>) -> Vec<u8> {
+    let mark = format!(r#"<w:trHeight w:val="{HEADER_ROW_MARK}" w:hRule="atLeast" />"#);
+    match String::from_utf8(document) {
+        Ok(xml) => xml.replace(&mark, "<w:tblHeader />").into_bytes(),
+        Err(e) => e.into_bytes(),
+    }
 }
 
 impl Writer {
@@ -471,7 +499,11 @@ impl Writer {
                     .add_paragraph(p)
             })
             .collect();
-        rows.push(d::TableRow::new(header).cant_split());
+        rows.push(
+            d::TableRow::new(header)
+                .cant_split()
+                .row_height(HEADER_ROW_MARK),
+        );
         for row in &t.rows {
             let cells: Vec<d::TableCell> = (0..n)
                 .map(|i| {
@@ -547,6 +579,14 @@ impl Writer {
                     c,
                     &Fmt {
                         strike: true,
+                        ..fmt.clone()
+                    },
+                    out,
+                ),
+                Inline::Mark(c) => self.pieces(
+                    c,
+                    &Fmt {
+                        mark: true,
                         ..fmt.clone()
                     },
                     out,
@@ -709,25 +749,24 @@ fn column_widths(t: &Table, available: usize) -> (Vec<usize>, usize) {
     } else {
         let spare = available - need_sum;
         let room: Vec<usize> = want.iter().zip(&need).map(|(w, n)| w - n).collect();
-        let room_sum: usize = room.iter().sum();
-        let mut w: Vec<usize> = if room_sum == 0 {
-            need.iter()
-                .map(|n| n + spare / n_or_one(need.len()))
-                .collect()
-        } else {
-            need.iter()
-                .zip(&room)
-                .map(|(n, r)| n + spare * r / room_sum)
-                .collect()
-        };
+        let mut w = need.clone();
+        let mut spare = spare;
+        // The columns that want little get all of it, so only the wordy ones wrap.
+        let mut order: Vec<usize> = (0..n).collect();
+        order.sort_by_key(|i| room[*i]);
+        for (at, i) in order.into_iter().enumerate() {
+            let give = room[i].min(spare / (n - at));
+            w[i] += give;
+            spare -= give;
+        }
+        let total: usize = w.iter().sum();
+        for x in &mut w {
+            *x += spare * *x / total;
+        }
         fix_total(&mut w, available);
         w
     };
     (widths, size)
-}
-
-fn n_or_one(n: usize) -> usize {
-    n.max(1)
 }
 
 /// Rounding leaves a few twips over or under: the last column takes the difference.
@@ -759,6 +798,9 @@ fn run(text: &str, fmt: &Fmt) -> d::Run {
     }
     if fmt.strike {
         r = r.strike();
+    }
+    if fmt.mark {
+        r = r.highlight("yellow");
     }
     if fmt.underline {
         r = r.underline("single");
@@ -938,6 +980,42 @@ mod tests {
             .unwrap()
             .by_name(name)
             .is_ok()
+    }
+
+    #[test]
+    fn a_table_repeats_its_header_row_and_only_that_row() {
+        let b = docx("| a | b |\n|---|---|\n| 1 | ==2== |\n| 3 | 4 |\n");
+        let xml = part(&b, "word/document.xml");
+        assert_eq!(xml.matches("<w:tblHeader").count(), 1, "{xml}");
+        assert!(!xml.contains("w:trHeight"), "{xml}");
+        assert!(
+            xml.contains("w:highlight") && !xml.contains("==2=="),
+            "{xml}"
+        );
+    }
+
+    #[test]
+    fn a_cover_has_no_header_or_page_number_and_the_contents_have_a_heading() {
+        let theme = Theme {
+            cover: Some("For X".into()),
+            header: "Draft".into(),
+            toc: true,
+            ..Theme::default()
+        };
+        let doc = Document::from_markdown("Title", "## One\n\nBody\n");
+        let b = to_docx(&doc, &theme, None).unwrap();
+        let xml = part(&b, "word/document.xml");
+        assert!(xml.contains("<w:titlePg"), "{xml}");
+        assert!(xml.contains(">Contents<"), "{xml}");
+        let named = |kind: &str| {
+            let tag = format!("w:type=\"{kind}\" r:id=\"rIdHeader");
+            let id = xml.split(&tag).nth(1).unwrap().chars().next().unwrap();
+            part(&b, &format!("word/header{id}.xml"))
+        };
+        assert!(named("default").contains(">Draft<"));
+        assert!(!named("first").contains(">Draft<"));
+        let plain = part(&docx("Body\n"), "word/document.xml");
+        assert!(!plain.contains("<w:titlePg") && !plain.contains(">Contents<"));
     }
 
     #[test]
@@ -1255,6 +1333,21 @@ mod tests {
             xml.contains("w:fill=\"1f4e79\""),
             "header is filled with the accent"
         );
+    }
+
+    #[test]
+    fn short_columns_stay_on_one_line_when_a_long_one_wraps_anyway() {
+        let md = format!(
+            "| Task | Who | Notes |\n|---|---|---|\n| Task number 12 with a name | Dana | {} |\n",
+            "words ".repeat(20)
+        );
+        let doc = Document::from_markdown("T", &md);
+        let Block::Table(t) = &doc.blocks[0] else {
+            panic!("{:?}", doc.blocks)
+        };
+        let (w, _) = column_widths(t, TEXT_WIDTH);
+        assert_eq!(w.iter().sum::<usize>(), TEXT_WIDTH);
+        assert!(w[0] >= 26 * 108 + CELL_PAD && w[1] < 1_000, "{w:?}");
     }
 
     #[test]

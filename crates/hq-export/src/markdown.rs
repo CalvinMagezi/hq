@@ -153,6 +153,7 @@ fn inlines(content: &[Inline]) -> String {
             Inline::Emph(c) => out.push_str(&format!("*{}*", inlines(c))),
             Inline::Strong(c) => out.push_str(&format!("**{}**", inlines(c))),
             Inline::Strike(c) => out.push_str(&format!("~~{}~~", inlines(c))),
+            Inline::Mark(c) => out.push_str(&format!("=={}==", inlines(c))),
             Inline::Code(c) => out.push_str(&code_span(c)),
             Inline::Link { url, content } => out.push_str(&format!(
                 "[{}](<{}>)",

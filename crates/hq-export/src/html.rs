@@ -187,6 +187,7 @@ impl Writer {
                 Inline::Emph(c) => out.push_str(&format!("<em>{}</em>", self.inlines(c))),
                 Inline::Strong(c) => out.push_str(&format!("<strong>{}</strong>", self.inlines(c))),
                 Inline::Strike(c) => out.push_str(&format!("<del>{}</del>", self.inlines(c))),
+                Inline::Mark(c) => out.push_str(&format!("<mark>{}</mark>", self.inlines(c))),
                 Inline::Code(c) => out.push_str(&format!("<code>{}</code>", escape(c))),
                 Inline::Link { url, content } => {
                     if safe_url(url) {

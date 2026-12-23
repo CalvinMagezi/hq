@@ -37,6 +37,7 @@ pub fn build(doc: &Document, theme: &Theme, mode: PageMode, asset_root: Option<&
         assets: AssetLoader::new(asset_root),
         charts: Vec::new(),
         accent: theme.accent.clone(),
+        landscape: theme.landscape && matches!(mode, PageMode::Paged),
     };
     let body = w.blocks(&doc.blocks);
     let mut source = preamble(doc, theme, mode);
@@ -44,7 +45,7 @@ pub fn build(doc: &Document, theme: &Theme, mode: PageMode, asset_root: Option<&
         // A page of its own: the title low in the upper half, a short rule, the cover lines.
         let _ = write!(
             source,
-            "#page(footer: none)[\n  #v(1fr)\n  #text(size: 34pt, weight: \"bold\", fill: accent, {})\n  #v(10pt)\n  #line(length: 35%, stroke: 2pt + accent)\n  #v(10pt)\n",
+            "#page(header: none, footer: none)[\n  #v(1fr)\n  #text(size: 34pt, weight: \"bold\", fill: accent, {})\n  #v(10pt)\n  #line(length: 35%, stroke: 2pt + accent)\n  #v(10pt)\n",
             literal(&doc.title)
         );
         for line in theme.cover_lines() {
@@ -60,6 +61,11 @@ pub fn build(doc: &Document, theme: &Theme, mode: PageMode, asset_root: Option<&
             source,
             "#block(below: 1.3em)[#text(size: 22pt, weight: \"bold\", fill: accent, {})\n#v(3pt)\n#line(length: 100%, stroke: 1.2pt + accent)]\n\n",
             literal(&doc.title)
+        );
+    }
+    if theme.toc && matches!(mode, PageMode::Paged) {
+        source.push_str(
+            "#block(below: 0.8em, text(size: 14pt, weight: \"bold\", fill: accent)[Contents])\n#[#show link: set text(fill: luma(25))\n#show link: it => it.body\n#outline(title: none, depth: 3, indent: 1.2em)]\n#v(1em)\n\n",
         );
     }
     source.push_str(&body);
@@ -86,7 +92,11 @@ fn preamble(doc: &Document, theme: &Theme, mode: PageMode) -> String {
     }
     let page = match mode {
         PageMode::Paged => format!(
-            "#set page(paper: \"a4\", flipped: {flipped}, margin: (x: {x}mm, top: 22mm, bottom: 24mm), footer: context {{\n  set text(size: 8pt, fill: luma(120))\n  [{footer} #h(1fr) #counter(page).display() / #counter(page).final().first()]\n}})\n",
+            "#set page(paper: \"a4\", flipped: {flipped}, margin: (x: {x}mm, top: 22mm, bottom: 24mm), {header}footer: context {{\n  set text(size: 8pt, fill: luma(120))\n  [{footer} #h(1fr) #counter(page).display() / #counter(page).final().first()]\n}})\n",
+            header = theme.header_line().map_or_else(String::new, |h| format!(
+                "header: text(size: 8pt, fill: luma(120), {}), ",
+                literal(&h)
+            )),
             footer = format_args!("#{}", literal(&theme.footer)),
             flipped = theme.landscape,
             x = if theme.landscape { 15 } else { 20 }
@@ -120,6 +130,8 @@ fn preamble(doc: &Document, theme: &Theme, mode: PageMode) -> String {
   #text(weight: "bold", fill: color)[#label]
   #if body != none [#v(-0.2em) #body]
 ]
+#let mark(body) = highlight(fill: rgb("#fff2a8"), extent: 1pt, body)
+#let todo(done) = box(width: 0.8em, height: 0.8em, baseline: 0.08em, radius: 1.5pt, stroke: 0.8pt + if done {{ accent }} else {{ luma(120) }}, fill: if done {{ accent }})[#if done {{ place(top + left, curve(stroke: 1.2pt + white, curve.move((0.17em, 0.42em)), curve.line((0.33em, 0.58em)), curve.line((0.63em, 0.22em)))) }}]
 #let fit-image(path, alt) = layout(size => {{
   let natural = image(path, alt: alt)
   if measure(natural).width > size.width {{ image(path, width: 100%, alt: alt) }} else {{ natural }}
@@ -137,6 +149,8 @@ struct Writer {
     charts: Vec<(String, Vec<u8>)>,
     /// The theme's accent, which the charts are drawn in too.
     accent: String,
+    /// Pages on their side: a chart as wide as the page would be as tall as one too.
+    landscape: bool,
 }
 
 impl Writer {
@@ -199,8 +213,9 @@ impl Writer {
                 Some(svg) => {
                     let name = format!("chart{}.svg", self.charts.len());
                     let alt = c.title.as_deref().unwrap_or("Chart");
+                    let width = if self.landscape { 62 } else { 100 };
                     let out = format!(
-                        "#block(width: 100%, breakable: false, above: 0.8em, below: 1.2em)[#image({}, width: 100%, alt: {})]\n\n",
+                        "#block(width: 100%, breakable: false, above: 0.8em, below: 1.2em)[#align(center, image({}, width: {width}%, alt: {}))]\n\n",
                         literal(&name),
                         literal(alt)
                     );
@@ -221,14 +236,14 @@ impl Writer {
                 .count()
                 <= 1
         });
+        // A list of tasks has boxes in the place of bullets, and its text lines up beside them.
+        let tasks = !ordered && !items.is_empty() && items.iter().all(|i| i.checked.is_some());
         let rendered: Vec<String> = items
             .iter()
             .map(|item| {
                 let mut body = String::new();
-                match item.checked {
-                    Some(true) => body.push_str("#raw(\"[x]\") "),
-                    Some(false) => body.push_str("#raw(\"[ ]\") "),
-                    None => {}
+                if let Some(done) = item.checked.filter(|_| !tasks) {
+                    let _ = write!(body, "#todo({done}) ");
                 }
                 // Lists put a paragraph break between sibling blocks, which would
                 // push the first line of a nested list far from its parent.
@@ -241,7 +256,12 @@ impl Writer {
                     body.push('\n');
                     first = false;
                 }
-                format!("[{body}]")
+                match item.checked.filter(|_| tasks) {
+                    Some(done) => {
+                        format!("grid(columns: (1.35em, 1fr), todo({done}), [{body}])")
+                    }
+                    None => format!("[{body}]"),
+                }
             })
             .collect();
         let tight = format!("tight: {tight}");
@@ -251,7 +271,12 @@ impl Writer {
                 rendered.join(", ")
             )
         } else {
-            format!("#list({tight}, {})\n\n", rendered.join(", "))
+            let marker = if tasks {
+                "marker: none, body-indent: 0em, "
+            } else {
+                ""
+            };
+            format!("#list({marker}{tight}, {})\n\n", rendered.join(", "))
         }
     }
 
@@ -303,6 +328,9 @@ impl Writer {
                 }
                 Inline::Strike(c) => {
                     let _ = write!(out, "#strike[{}]", self.inlines(c));
+                }
+                Inline::Mark(c) => {
+                    let _ = write!(out, "#mark[{}]", self.inlines(c));
                 }
                 Inline::Code(c) => {
                     let _ = write!(out, "#raw({})", literal(c));
@@ -463,7 +491,10 @@ mod tests {
             ..Theme::default()
         };
         let paged = build(&doc, &theme, PageMode::Paged, None).source;
-        assert!(paged.contains("#page(footer: none)["), "{paged}");
+        assert!(
+            paged.contains("#page(header: none, footer: none)["),
+            "{paged}"
+        );
         assert!(
             paged.contains("\"Prepared for X\"") && paged.contains("\"December 2026\""),
             "{paged}"
@@ -474,9 +505,54 @@ mod tests {
             "set document title and the cover, no second title"
         );
         let single = build(&doc, &theme, PageMode::Single, None).source;
-        assert!(!single.contains("#page(footer: none)["), "{single}");
+        assert!(!single.contains("footer: none)["), "{single}");
         let plain = build(&doc, &Theme::default(), PageMode::Paged, None).source;
-        assert!(!plain.contains("#page(footer: none)["));
+        assert!(!plain.contains("footer: none)["));
+    }
+
+    #[test]
+    fn a_header_and_contents_reach_the_pages_and_a_task_list_has_boxes() {
+        let doc = Document::from_markdown(
+            "Plan",
+            "## Steps\n\n- [x] Paid\n\n- [ ] ==Roof== next\n\nMixed\n\n- [x] done\n- plain\n\nif a == b == c\n",
+        );
+        let theme = Theme {
+            toc: true,
+            header: "Draft \"one\"".into(),
+            ..Theme::default()
+        };
+        let paged = build(&doc, &theme, PageMode::Paged, None).source;
+        assert!(paged.contains("#outline("), "{paged}");
+        assert!(paged.contains(r#"header: text(size: 8pt, fill: luma(120), "Draft \"one\""), "#));
+        assert!(paged.contains("1fr), todo(true)") && paged.contains("1fr), todo(false)"));
+        assert!(paged.contains("[#todo(true) done"), "{paged}");
+        assert!(paged.contains("#mark[Roof]"), "{paged}");
+        assert!(
+            !paged.contains("[x]") && !paged.contains("#mark[ b"),
+            "{paged}"
+        );
+        let single = build(&doc, &theme, PageMode::Single, None).source;
+        assert!(!single.contains("#outline(") && !single.contains("header: text"));
+        let opts = crate::render::RenderOptions {
+            theme,
+            ..Default::default()
+        };
+        let pdf = crate::render::pdf(&doc, &opts).unwrap();
+        assert!(pdf.starts_with(b"%PDF"));
+    }
+
+    #[test]
+    fn a_chart_leaves_room_for_its_table_on_a_page_on_its_side() {
+        let chart = "```chart\n{\"type\":\"bar\",\"labels\":[\"a\"],\"series\":[{\"name\":\"n\",\"values\":[1]}]}\n```\n";
+        let doc = Document::from_markdown("T", chart);
+        let side = Theme {
+            landscape: true,
+            ..Theme::default()
+        };
+        let width = |t: &Theme, m| build(&doc, t, m, None).source.contains("width: 62%");
+        assert!(width(&side, PageMode::Paged));
+        assert!(!width(&side, PageMode::Single));
+        assert!(!width(&Theme::default(), PageMode::Paged));
     }
 
     #[test]

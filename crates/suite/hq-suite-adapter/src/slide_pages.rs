@@ -308,14 +308,29 @@ fn table(rows: &[Vec<String>], size: f64, accent: &str, band: &str) -> String {
         font,
         widths.join(", ")
     );
+    let numeric = |cell: &str| {
+        cell.chars().any(|ch| ch.is_ascii_digit())
+            && cell
+                .chars()
+                .all(|ch| ch.is_ascii_digit() || " ,.%-+UGXSDEURKshA\u{a0}".contains(ch))
+    };
+    // A header sits over its column: to the right when every cell under it is a figure.
+    let figures: Vec<bool> = (0..cols)
+        .map(|c| {
+            let mut cells = rows
+                .iter()
+                .skip(1)
+                .filter_map(|r| r.get(c))
+                .filter(|s| !s.trim().is_empty())
+                .peekable();
+            cells.peek().is_some() && cells.all(|s| numeric(s))
+        })
+        .collect();
     for (r, row) in rows.iter().enumerate() {
-        for c in 0..cols {
+        for (c, figures) in figures.iter().enumerate() {
             let cell = row.get(c).map_or("", String::as_str);
-            let numeric = cell.chars().any(|ch| ch.is_ascii_digit())
-                && cell
-                    .chars()
-                    .all(|ch| ch.is_ascii_digit() || " ,.%-+UGXSDEURKshA\u{a0}".contains(ch));
-            let align = if numeric && r > 0 { "right" } else { "left" };
+            let right = if r == 0 { *figures } else { numeric(cell) };
+            let align = if right { "right" } else { "left" };
             let body = if r == 0 {
                 format!("text(fill: white, weight: \"bold\")[{}]", text(cell))
             } else {

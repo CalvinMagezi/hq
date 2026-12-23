@@ -533,3 +533,30 @@ fn only_a_typed_turn_in_the_main_chat_can_pass_work_to_a_topic() {
         assert!(!listed(&main, provenance), "{provenance:?}");
     }
 }
+
+/// A `\` at the end of a line that is itself escaped sends the model a backslash, a newline and the
+/// indent of the source, on every turn.
+#[test]
+fn no_tool_text_carries_the_layout_of_the_source() {
+    fn texts(v: &serde_json::Value, out: &mut Vec<String>) {
+        match v {
+            serde_json::Value::String(s) => out.push(s.clone()),
+            serde_json::Value::Array(a) => a.iter().for_each(|v| texts(v, out)),
+            serde_json::Value::Object(o) => o.values().for_each(|v| texts(v, out)),
+            _ => {}
+        }
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let config = rich_config(dir.path());
+    let mut bad = Vec::new();
+    for tool in build_tools(&mcp_services(dir.path(), &config)) {
+        let mut all = vec![tool.description().to_string()];
+        texts(&tool.parameters(), &mut all);
+        for text in all {
+            if text.contains("\\\n") || text.contains("     ") {
+                bad.push(format!("{}: {text:.80}", tool.name()));
+            }
+        }
+    }
+    assert!(bad.is_empty(), "{bad:#?}");
+}
