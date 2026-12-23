@@ -124,10 +124,11 @@ fun NotesOverlays(ui: NotesUi, actions: NotesActions, ask: NoteAskHooks = NoteAs
             NoteMenuActions(
                 onClose = { actions.onMenu(false) }, onTogglePin = actions.onTogglePin, onAsk = null, onMakeTask = actions.onMakeTask,
                 onExplain = if (ui.canExplain) { { actions.onMenu(false); onExplainNote(ready.note.path, ready.note.title) } } else null,
-                onExport = actions.onExport, onNotice = actions.onNotice, onDelete = actions.onDelete,
+                onExport = actions.onExport, onNotice = actions.onNotice, onDelete = actions.onDelete, onAbout = actions.onAbout,
             ),
         )
     }
+    ui.about?.takeIf { top is NotesRoute.Reader }?.let { NoteAboutSheet(it, actions) }
     ui.export?.let { ExportOverlay(it, ExportActions(actions.onExportFormat, actions.onExportClose, actions.onExportAgain, actions.onNotice)) }
     val undoLine = when (ui.pending) {
         PendingUndo.None -> null
@@ -276,7 +277,7 @@ private fun ReaderReady(phase: ReaderPhase.Ready, actions: NotesActions, ask: No
             GreenPill(stringResource(R.string.note_editor_edit), Modifier.padding(end = 4.dp), onClick = actions.onEdit)
             IconAction(HqIcons.MoreVertical, stringResource(R.string.tasks_more), iconSize = 24.dp) { actions.onMenu(true) }
         }
-        if (VaultRules.markOf(note.review) == ReviewMark.Changed) ChangedBar(actions.onKeep)
+        if (VaultRules.markOf(note.review) == ReviewMark.Changed) ChangedBar(actions.onAbout, actions.onKeep)
         suiteSourceOf(note.body)?.let { SuiteBar(it, actions.onNotice, actions.onReload) }
         if (blocksOpen) {
             HoldReload(actions.onHoldReload)
@@ -302,16 +303,19 @@ private fun ReaderReady(phase: ReaderPhase.Ready, actions: NotesActions, ask: No
 }
 
 /**
- * HQ changed this note and the owner has not looked: one thin bar, one answer. Keep accepts it. There is no Undo here:
- * HQ keeps no earlier text a phone can ask for, so a button that does nothing would only mislead.
+ * HQ changed this note and the owner has not looked: one thin bar. Keep accepts it. See before opens About this note, which
+ * shows the earlier text with Put it back when HQ kept it.
  */
 @Composable
-private fun ChangedBar(onKeep: () -> Unit) {
+private fun ChangedBar(onSeeBefore: () -> Unit, onKeep: () -> Unit) {
     Row(
         Modifier.fillMaxWidth().background(Mts.Surface100).padding(start = 16.dp, end = 4.dp),
         horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(stringResource(R.string.vault_hq_changed), style = HqType.BodySm, color = Mts.Ink, modifier = Modifier.weight(1f).padding(vertical = 8.dp))
+        Box(Modifier.heightIn(min = 48.dp).clickable(role = Role.Button, onClick = onSeeBefore).padding(horizontal = 8.dp), contentAlignment = Alignment.Center) {
+            Text(stringResource(R.string.note_see_before), style = HqType.BodySmBold, color = Mts.BrandBlue)
+        }
         Box(Modifier.heightIn(min = 48.dp).clickable(role = Role.Button, onClick = onKeep).padding(horizontal = 16.dp), contentAlignment = Alignment.Center) {
             Text(stringResource(R.string.vault_keep), style = HqType.BodySmBold, color = Mts.BrandBlue)
         }
