@@ -3295,6 +3295,7 @@
     <string name="notes_see_theirs">See their version</string>
     <string name="notes_keep_both">Keep both</string>
     <string name="notes_their_version_empty">Their version is empty.</string>
+    <string name="notes_their_version_failed">Couldn\'t read their version, HQ didn\'t answer.</string>
     <string name="notes_your_version">%1$s, your version</string>
     <string name="search_helper_server">on your server HQ</string>
     <string name="search_helper_saved">saved at %1$s</string>
@@ -6149,8 +6150,8 @@
     <string name="vault_area_gone">That topic is gone. Its notes are still in the Vault.</string>
     <string name="vault_area_remove">Remove</string>
     <string name="vault_area_remove_note">Remove %1$s from this topic</string>
-    <string name="vault_area_unbind">Stop</string>
-    <string name="vault_area_unbind_folder">Stop %1$s belonging to this topic</string>
+    <string name="vault_area_unbind">Remove</string>
+    <string name="vault_area_unbind_folder">Remove the folder %1$s from this topic</string>
     <string name="vault_area_source_task">From a task</string>
     <string name="vault_area_source_folder">From a folder</string>
     <string name="vault_area_source_owner">Added by you</string>
