@@ -1,6 +1,6 @@
 //! `task_lifecycle_set`: the owner switching on how HQ closes tasks, from the chat.
 //!
-//! It sets four keys and nothing else: `tasks.stale_pass`, `tasks.verification.mode`,
+//! It sets five keys and nothing else: `tasks.stale_pass`, `tasks.tidy.mode`, `tasks.verification.mode`,
 //! `tasks.verification.enforce_tiers` and `tasks.verification.local_pass`. `config_edit` cannot
 //! reach them (it sets only the keys in its own list), and sending the owner to a YAML file for a switch
 //! they asked HQ for is the wrong shape for a phone.
@@ -54,6 +54,14 @@ fn requested_changes(args: &Value) -> Result<Vec<Change>> {
             value: s.into(),
         });
     }
+    if let Some(v) = args.get("tidy") {
+        let s = one_of(v, STALE_PASS_VALUES, "tidy")?;
+        out.push(Change {
+            path: &["tasks", "tidy", "mode"],
+            rendered: s.to_string(),
+            value: s.into(),
+        });
+    }
     if let Some(v) = args.get("verification_mode") {
         let s = one_of(v, MODE_VALUES, "verification_mode")?;
         out.push(Change {
@@ -99,7 +107,9 @@ fn requested_changes(args: &Value) -> Result<Vec<Change>> {
         });
     }
     if out.is_empty() {
-        bail!("set needs at least one of stale_pass, verification_mode, enforce_tiers, local_pass");
+        bail!(
+            "set needs at least one of stale_pass, tidy, verification_mode, enforce_tiers, local_pass"
+        );
     }
     Ok(out)
 }
@@ -312,6 +322,7 @@ fn current_values(tasks: &TasksConfig) -> Value {
     let v = &tasks.verification;
     json!({
         "stale_pass": serde_json::to_value(tasks.stale_pass).unwrap_or(Value::Null),
+        "tidy": serde_json::to_value(tasks.tidy.mode).unwrap_or(Value::Null),
         "verification_mode": serde_json::to_value(v.mode).unwrap_or(Value::Null),
         "enforce_tiers": v.enforce_tiers,
         "local_pass": v.local_pass,
@@ -363,6 +374,8 @@ impl HqTool for TaskLifecycleSetTool {
                 "action": {"type": "string", "enum": ["get", "set"]},
                 "stale_pass": {"type": "string", "enum": STALE_PASS_VALUES,
                     "description": "tasks.stale_pass: report only notes idle in-progress tasks, apply releases them"},
+                "tidy": {"type": "string", "enum": STALE_PASS_VALUES,
+                    "description": "tasks.tidy.mode: apply shelves quiet to-dos, releases stuck blocks and sends finished parents to review"},
                 "verification_mode": {"type": "string", "enum": MODE_VALUES,
                     "description": "tasks.verification.mode"},
                 "enforce_tiers": {"type": "array", "items": {"type": "integer", "enum": [0, 1, 2]},

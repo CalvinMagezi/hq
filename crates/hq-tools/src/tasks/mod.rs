@@ -247,6 +247,7 @@ pub(crate) fn build_task_tools(
         Box::new(FolderCreateTool { db: db.clone() }),
         Box::new(InitiativeListTool { db: db.clone() }),
         Box::new(InitiativeCreateTool { db: db.clone() }),
+        Box::new(InitiativeMergeTool { db: db.clone() }),
         Box::new(TaskActivityTool {
             vault: vault.clone(),
             db: db.clone(),
@@ -261,6 +262,8 @@ mod board_tests;
 mod compact_tests;
 #[cfg(test)]
 mod field_ledger_tests;
+#[cfg(test)]
+mod org_tests;
 #[cfg(test)]
 mod team_tests;
 #[cfg(test)]
