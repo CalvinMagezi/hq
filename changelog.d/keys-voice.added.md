@@ -1,0 +1,1 @@
+**Speak instead of typing in HQ Keys.** The mic key writes what you say into the box as you say it, using the HQ app's speech model on the phone. The keyboard still has no network access. It needs Android 12 or newer, the speech model downloaded in HQ, and the mic allowed for both.

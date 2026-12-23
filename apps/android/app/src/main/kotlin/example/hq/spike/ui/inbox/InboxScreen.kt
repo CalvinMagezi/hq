@@ -638,7 +638,7 @@ private fun AnswerRow(card: InboxCard, answer: Answer?, offline: Boolean, action
     } else if (card.kind == CardKind.DeskCap || card.kind == CardKind.PausedHelper) {
         val no = stringResource(if (card.kind == CardKind.DeskCap) R.string.desk_cap_stop else R.string.paused_helper_stop)
         val yes = stringResource(if (card.kind == CardKind.DeskCap) R.string.desk_cap_raise else R.string.paused_helper_resume)
-        // One button per line: "Stop the desk" and "Raise the cap" do not fit side by side at a large text size.
+        // One button per line: "Stop the helper" and "Raise the cap" do not fit side by side at a large text size.
         example.hq.spike.ui.helpers.OutlineButton(no, Modifier.fillMaxWidth(), enabled = !sending && !offline, maxLines = Int.MAX_VALUE) { actions.onNotNow(card) }
         PrimaryButton(if (sending) "Answering…" else yes, Modifier.fillMaxWidth(), enabled = !sending && !offline, maxLines = Int.MAX_VALUE, busy = sending) { actions.onAllow(card) }
     } else if (pair && AnswerLayout.stacked(androidx.compose.ui.platform.LocalDensity.current.fontScale)) {

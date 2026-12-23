@@ -10,6 +10,7 @@ import androidx.core.content.ContextCompat
 import example.hq.spike.control.PhoneControl
 import example.hq.spike.data.HqServices
 import example.hq.spike.safe.CrashMarker
+import example.hq.spike.voice.VoiceEngines
 import java.io.File
 
 /**
@@ -38,6 +39,19 @@ class HqApplication : Application() {
             for (name in EARLY_PREFS) runCatching { app.getSharedPreferences(name, Context.MODE_PRIVATE).all }
             runCatching { HqServices.get(app) }
         }, "hq-warm").start()
+    }
+
+    // A short phone gets the speech model's memory back (about 70 MB); the next tap loads it again.
+    @Suppress("DEPRECATION")
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        if (VoiceEngines.memoryShort(level) && isMainProcess()) VoiceEngines.speechReady(this).memoryLow()
+    }
+
+    @Deprecated("Deprecated in Java")
+    override fun onLowMemory() {
+        super.onLowMemory()
+        if (isMainProcess()) VoiceEngines.speechReady(this).memoryLow()
     }
 
     private fun isMainProcess(): Boolean {

@@ -61,6 +61,10 @@ pub enum ListKind {
     Path,
     /// A GitHub repository, `<owner>/<repo>` and nothing else.
     Repo,
+    /// A Google account intake reads: `label[@computer[:folder]]`.
+    IntakeAccount,
+    /// A person's name.
+    Name,
     /// An `egress.rules` line, `<folder> = <name>, <name>`.
     FolderRule,
 }
@@ -201,6 +205,16 @@ pub const KEYS: &[Key] = &[
         what: "repositories where HQ merges a green pull request of its own pipeline with no card (an hq/ branch whose latest independent review approved, every check passed, no CI, security, migration or app release file changed; at most a few a day). Empty: every merge waits for your card",
     },
     Key {
+        path: "intake.accounts",
+        ty: Ty::List(ListKind::IntakeAccount),
+        what: "the Google accounts HQ reads meetings and calendars from, each as label, label@computer or label@computer:gws-folder. Empty: nothing is read",
+    },
+    Key {
+        path: "intake.owner_names",
+        ty: Ty::List(ListKind::Name),
+        what: "the names meeting notes call you by, so your actions can be told from other people's",
+    },
+    Key {
         path: "github_write.repos",
         ty: Ty::List(ListKind::Repo),
         what: "repositories HQ may push commits and open pull requests to with its own GitHub login (github_write). A repository not listed is refused",
@@ -297,6 +311,8 @@ fn check_item(kind: ListKind, s: &str) -> std::result::Result<(), &'static str> 
         ListKind::FolderRule if !valid_folder_rule(s) => {
             Err("is not `<folder> = <name>, <name>` (or `<folder> = local`)")
         }
+        ListKind::IntakeAccount => hq_core::config::parse_intake_account(s).map(|_| ()),
+        ListKind::Name if s.chars().count() > 80 => Err("is too long for a name"),
         ListKind::Repo
             if !hq_core::publish_check::repo_slug_of_url(s)
                 .is_some_and(|slug| slug.eq_ignore_ascii_case(s)) =>
@@ -497,6 +513,8 @@ fn run_config(path: &Path, args: &Value) -> Result<Value> {
                         Ty::List(ListKind::FolderRule) => {
                             json!("list of \"<folder> = <provider or agent>, ...\" lines (local: this machine only)")
                         }
+                        Ty::List(ListKind::IntakeAccount) => json!("list of label, label@computer or label@computer:folder"),
+                        Ty::List(ListKind::Name) => json!("list of names"),
                     };
                     json!({"key": k.path, "value": current(path, k.path), "accepts": ty, "what": k.what})
                 })
@@ -583,6 +601,11 @@ fn sandbox_warning(key: &Key, rendered: &str) -> Option<&'static str> {
              security, migration or app release file, HQ merges it by itself, at most a few in 24 \
              hours, and logs each one. Your card is no longer asked for those. Everything else \
              still waits for you. Remove the repository to turn it off.",
+        ),
+        ("intake.accounts", list) if list != "[]" => Some(
+            "This lets HQ read the calendar and meeting notes of each account listed, by running \
+             fixed read-only gws calls on the named computer, with no further card. Remove an \
+             entry to stop.",
         ),
         ("github_write.repos", list) if list != "[]" => Some(
             "This lets HQ push commits and open pull requests to each repository listed, with your \

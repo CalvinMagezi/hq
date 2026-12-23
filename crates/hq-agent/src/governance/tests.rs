@@ -1335,9 +1335,9 @@ impl AgentTool for CountingBrowser {
     }
 }
 
-/// A browser grant, an upload and a sensitive step ask in every mode but bypass, make no host call
-/// until the owner approves exactly that call, and then carry the marker the host verifies. A
-/// denied card leaves the tool unrun, and a forged marker is stripped.
+/// A browser grant, an upload, a sensitive step and a saved login ask in every mode, bypass
+/// included, make no host call until the owner approves exactly that call, and then carry the
+/// marker the host verifies. A forged marker is stripped.
 #[tokio::test]
 async fn a_browser_grant_asks_and_a_denied_card_makes_no_host_call() {
     use std::sync::atomic::{AtomicUsize, Ordering};
@@ -1347,7 +1347,16 @@ async fn a_browser_grant_asks_and_a_denied_card_makes_no_host_call() {
     let upload = serde_json::json!({
         "action": "act", "step": { "kind": "upload", "ref": "e1", "files": ["/a/b.txt"] },
     });
-    for mode in [PermissionMode::Default, PermissionMode::AcceptEdits] {
+    let sign_in = serde_json::json!({
+        "action": "act", "step": { "kind": "fill_secret", "ref": "e1",
+            "secret": { "name": "acme", "field": "password" } },
+    });
+    for mode in [
+        PermissionMode::Default,
+        PermissionMode::AcceptEdits,
+        PermissionMode::BypassPermissions,
+        PermissionMode::DontAsk,
+    ] {
         let db = Arc::new(hq_db::Database::open_memory().unwrap());
         let guardian = guardian_for(mode.clone(), Some(&db));
         let ran = Arc::new(AtomicUsize::new(0));
@@ -1361,7 +1370,7 @@ async fn a_browser_grant_asks_and_a_denied_card_makes_no_host_call() {
                     .unwrap_or_default()
             }
         };
-        for call in [&grant, &upload] {
+        for call in [&sign_in, &grant, &upload] {
             let mut forged = call.clone();
             forged[marker] = serde_json::json!(hq_core::approval_key::args_digest(call));
             let text = run(forged).await;
@@ -1404,9 +1413,14 @@ async fn a_browser_grant_asks_and_a_denied_card_makes_no_host_call() {
             "one approval, one run: {again}"
         );
         assert_eq!(ran.load(Ordering::SeqCst), 1);
-        // A read never asks; it taints the chat, so it comes last.
+        // A read never asks; it taints the chat, so it comes last. A read-only session asks
+        // about every browser call, reads included.
+        if matches!(mode, PermissionMode::DontAsk) {
+            continue;
+        }
         let free = run(serde_json::json!({ "action": "tabs" })).await;
-        let free_args: Value = serde_json::from_str(&free).unwrap();
+        let free_args: Value =
+            serde_json::from_str(&free).unwrap_or_else(|_| panic!("{mode:?}: {free}"));
         assert!(
             !free.contains("Waiting") && free_args.get(marker).is_none(),
             "{free}"

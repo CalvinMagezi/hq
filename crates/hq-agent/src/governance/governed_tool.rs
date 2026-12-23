@@ -680,6 +680,15 @@ impl GovernedTool {
             && hq_tools::owner_attestation::attested_tools().contains(&self.inner.name())
     }
 
+    /// A browser call that types a saved login, starts a grant, uploads or is marked sensitive
+    /// asks on its card in every permission mode: no mode can stand in for the owner there, and
+    /// the host would refuse the call without one.
+    fn browser_card_asks(&self, args: &Value) -> bool {
+        self.can_ask()
+            && self.inner.name() == hq_tools::browser::TOOL
+            && hq_tools::browser::needs_owner_card(args)
+    }
+
     fn needs_owner(&self, args: &Value) -> bool {
         !self.inner.is_read_only()
             && super::needs_owner(self.inner.name(), self.inner.category(), args)
@@ -1143,6 +1152,7 @@ impl GovernedTool {
 
         if matches!(self.permission_mode, PermissionMode::BypassPermissions)
             && !self.attested_asks()
+            && !self.browser_card_asks(&args)
         {
             return self.execute_bypassed(id, args).await;
         }

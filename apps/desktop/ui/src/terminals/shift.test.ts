@@ -122,7 +122,7 @@ describe('formatting helpers', () => {
     expect(formatWaitingSince('not-a-date')).toBe('')
     expect(formatWaitingSince(undefined)).toBe('')
 
-    expect(formatSpend(1.7)).toBe('These desks have spent $1.70 in all.')
+    expect(formatSpend(1.7)).toBe('These helpers have spent $1.70 in all.')
     expect(formatSpend(null)).toBe('')
     expect(formatSpend(0)).toBe('')
   })

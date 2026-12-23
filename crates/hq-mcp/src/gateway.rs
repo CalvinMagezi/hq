@@ -471,6 +471,20 @@ pub fn server_instructions(registry: &ToolRegistry) -> String {
          - `hq_discover(category?, query?)` lists categories; a category or query lists tools; a tool's exact name gives its schema and usage notes.\n\n",
         registry.len(),
     ));
+    let core = [
+        "vault_search",
+        "vault_read",
+        "vault_note",
+        "web_search",
+        "web_fetch",
+        "harness_session_status",
+        "harness_session_spawn",
+    ];
+    if core.iter().all(|name| registry.get(name).is_some()) {
+        instructions.push_str(
+            "Use `hq_read` for read-only tools such as `vault_search`, `vault_read` and `harness_session_status`. Use `hq_write` for the rest, such as `vault_note`, `web_search`, `web_fetch` and `harness_session_spawn`.\n\n",
+        );
+    }
     if registry.get("task_claim").is_some() {
         instructions.push_str(TASK_PROTOCOL_STEPS);
         instructions.push_str(TASK_PROTOCOL_LINKS);
@@ -1162,6 +1176,7 @@ fn compact_output(text: String, tool: &str) -> String {
 mod tests {
     use super::*;
     use hq_tool_api::registry::HqTool;
+    use std::sync::Arc;
 
     struct DummyTool {
         name: &'static str,
@@ -2259,6 +2274,44 @@ mod tests {
         serde_json::from_str(&r.content[0].as_text().unwrap().text).unwrap()
     }
 
+    fn search_registry(vault: &tempfile::TempDir) -> ToolRegistry {
+        let path = vault.path();
+        let mut config = hq_core::config::HqConfig {
+            vault_path: path.to_path_buf(),
+            ..Default::default()
+        };
+        config.self_update.enabled = true;
+        config.topics.enabled = true;
+        crate::registry::create_default_registry(
+            Arc::new(hq_vault::VaultClient::new(path.to_path_buf()).unwrap()),
+            Arc::new(hq_db::Database::open_memory().unwrap()),
+            path.join("skills"),
+            path.join("Agents"),
+            Some(&config),
+        )
+    }
+
+    #[test]
+    fn every_registered_tool_name_returns_its_full_schema_first() {
+        let vault = tempfile::tempdir().unwrap();
+        let registry = search_registry(&vault);
+        let mut failures = Vec::new();
+        for tool in registry.list() {
+            let found = discover_json(&registry, json!({"query": tool.name}), None);
+            let tools = found["tools"].as_array().unwrap();
+            if tools.len() != 1
+                || tools[0]["name"] != tool.name
+                || tools[0]["parameters"] != tool.parameters
+            {
+                failures.push(tool.name);
+            }
+        }
+        assert!(
+            failures.is_empty(),
+            "exact discovery failed for {failures:?}"
+        );
+    }
+
     #[test]
     fn a_multi_word_query_finds_tools_the_old_phrase_match_missed() {
         let registry = registry_of(&["vault_search", "vault_write_note", "web_fetch"]);
@@ -2987,6 +3040,8 @@ mod tests {
             "harness_session_subscribe",
             "harness_session_unsubscribe",
             "harness_session_wait",
+            // Reviewed: only the sites the owner lent this helper on a card, in tabs it opened.
+            "helper_browser",
             // Reviewed: reaches only the part a helper holds a lease on, in a note HQ opened.
             "office_part",
             "report_blocked",
