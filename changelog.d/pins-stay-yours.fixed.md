@@ -1,0 +1,1 @@
+**Your pins stay yours.** An assistant could remove a pin, or make one that counted as yours, by editing the note's properties. Pins now go only through the pin tool, where an assistant's pin is a suggestion until you accept it.
