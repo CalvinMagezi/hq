@@ -41,3 +41,9 @@ describe('an ask that runs no tool', () => {
 test('two cards on a page have two names', () => {
   expect(card({ title: 'HQ asks to host run' })).toContain('aria-label="HQ needs your OK: HQ asks to host run"')
 })
+
+test("HQ's words are left out when they only say the command again", () => {
+  const words = 'words</p>'
+  expect(card({ command: 'cargo test  --workspace', inWords: 'cargo test --workspace' })).not.toContain(words)
+  expect(card({ command: 'cargo test', inWords: 'Runs the tests before the pull request.' })).toContain(words)
+})

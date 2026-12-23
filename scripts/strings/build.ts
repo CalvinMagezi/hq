@@ -20,6 +20,10 @@ export type Catalogue = Record<string, Entry>
 
 /** Reads and checks the catalogue: snake_case keys, plurals with an `other` form, no fragments. */
 export function load(text = readFileSync(CATALOGUE, 'utf8')): Catalogue {
+  // YAML keeps the last of two lines with one name, so the first person's words would vanish without a sound.
+  const names = [...text.matchAll(/^([a-z0-9_]+):/gim)].map((m) => m[1])
+  const twice = names.filter((name, i) => names.indexOf(name) !== i)
+  if (twice.length > 0) throw new Error(`en.yaml has these names twice: ${twice.join(', ')}`)
   const raw = Bun.YAML.parse(text) as Record<string, unknown>
   const out: Catalogue = {}
   for (const [key, value] of Object.entries(raw ?? {})) {

@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import { Link } from '@tanstack/react-router'
 import { isSharedComputer } from '~/lib/sharedComputer'
 import { readClock, deviceTimeZone, useClockZone } from '~/lib/clock'
@@ -14,6 +14,7 @@ import {
 } from '~/lib/webPush'
 import { t, type StringKey } from '~/strings'
 import { SilenceSection } from './SilenceSection'
+import { LoadFailed } from '~/components/ui/LoadFailed'
 
 export type NotificationsMode = PushState | 'shared' | 'hub' | null
 
@@ -147,12 +148,17 @@ export function NotificationsPage() {
   const [testLine, setTestLine] = useState<string | null>(null)
   const [failed, setFailed] = useState(false)
 
-  useEffect(() => {
-    setPrefs(readPushPrefs())
+  const [loadFailed, setLoadFailed] = useState(false)
+  const look = useCallback(() => {
+    setLoadFailed(false)
     getPushState()
       .then(setState)
-      .catch(() => setState('server-off'))
+      .catch(() => setLoadFailed(true))
   }, [])
+  useEffect(() => {
+    setPrefs(readPushPrefs())
+    look()
+  }, [look])
 
   const toggle = async (key: keyof PushPrefs) => {
     const base = state === 'on' ? prefs : { needs: false, updates: false, details: prefs.details }
@@ -185,6 +191,7 @@ export function NotificationsPage() {
   return (
     <>
       <NotificationsView mode={mode} phone={phone} prefs={prefs} busy={busy} host={typeof location === 'undefined' ? '' : location.host} testLine={testLine} onToggle={(k) => void toggle(k)} onTest={() => void test()} />
+      {loadFailed && mode === null && <LoadFailed text={t('notif_load_failed')} onRetry={look} />}
       {failed && <p className="a-muted a-body-sm" role="alert">{t('notif_failed')}</p>}
       <div className="mt-6">
         <SilenceSection />

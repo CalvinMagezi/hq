@@ -7,6 +7,8 @@ import { t } from '~/strings'
 import { SectionLabel } from './taskFields'
 import { MarkdownViewer } from '../MarkdownViewer'
 import { dayAndTime } from '~/lib/time'
+import { failWords } from '~/lib/failWords'
+import { LoadFailed } from '~/components/ui/LoadFailed'
 import './leaf.css'
 
 /** A task's comment thread: loads, follows other tabs' comments live, and posts new ones. */
@@ -18,14 +20,18 @@ export function TaskComments({ taskId }: { taskId: string }) {
 
   // One post can set off several reloads; only the newest request may set the list.
   const latestLoad = useRef(0)
+  const [loadState, setLoadState] = useState<'loading' | 'ready' | 'failed'>('loading')
+  const [failure, setFailure] = useState<string | null>(null)
 
   const loadComments = useCallback(async () => {
     const load = ++latestLoad.current
     try {
       const res = await fetchCommentsClient(taskId)
-      if (load === latestLoad.current) setComments(res.comments)
-    } catch (e) {
-      console.error('Failed to load comments:', e)
+      if (load !== latestLoad.current) return
+      setComments(res.comments)
+      setLoadState('ready')
+    } catch {
+      if (load === latestLoad.current) setLoadState((was) => (was === 'ready' ? was : 'failed'))
     }
   }, [taskId])
 
@@ -41,12 +47,13 @@ export function TaskComments({ taskId }: { taskId: string }) {
     const body = commentText.trim()
     if (!body) return
     setPostingComment(true)
+    setFailure(null)
     try {
       await addCommentClient(taskId, body)
       setCommentText('')
       await loadComments()
     } catch (e) {
-      console.error('Failed to add comment:', e)
+      setFailure(failWords(e))
     } finally {
       setPostingComment(false)
     }
@@ -69,7 +76,8 @@ export function TaskComments({ taskId }: { taskId: string }) {
             </div>
           </div>
         ))}
-        {comments.length === 0 && <p className="a-body-sm a-muted l-pad">No comments yet</p>}
+        {loadState === 'failed' && <LoadFailed text={t('tasks_comments_failed')} onRetry={() => void loadComments()} />}
+        {loadState === 'ready' && comments.length === 0 && <p className="a-body-sm a-muted l-pad">{t('tasks_no_comments')}</p>}
       </div>
       <div className="flex items-center gap-2">
         <input
@@ -78,7 +86,8 @@ export function TaskComments({ taskId }: { taskId: string }) {
           onKeyDown={(e) => {
             if (e.key === 'Enter') handlePostComment()
           }}
-          placeholder="Add a comment..."
+          placeholder={t('tasks_add_comment')}
+          aria-label={t('tasks_add_comment')}
           className="a-input flex-1"
         />
         <button
@@ -91,6 +100,7 @@ export function TaskComments({ taskId }: { taskId: string }) {
           {postingComment ? <Loader2 className="a-ic sm animate-spin" aria-hidden="true" /> : <Send className="a-ic sm" aria-hidden="true" />}
         </button>
       </div>
+      {failure && <p role="alert" className="a-body-sm a-warn-t l-pad">{t('tasks_comment_failed', { reason: failure })}</p>}
     </div>
   )
 }

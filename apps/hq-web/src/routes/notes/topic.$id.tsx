@@ -6,7 +6,7 @@ import { TopicNotesSection } from '~/components/vault/TopicNotesSection'
 import { useTopicPage } from '~/components/vault/useTopicPage'
 import { relTime } from '~/lib/time'
 import type { TopicDetail } from '~/lib/topicsApi'
-import { useVaultTopicsOn } from '~/lib/vaultTopics'
+import { LoadFailed } from '~/components/ui/LoadFailed'
 import '~/components/vault/notes.css'
 
 export const Route = createFileRoute('/notes/topic/$id')({
@@ -36,7 +36,6 @@ const back = (
  */
 function TopicPage() {
     const { id } = Route.useParams()
-    const on = useVaultTopicsOn()
     const { load, refresh } = useTopicPage(id)
     const detail = load.status === 'ready' ? load.detail : null
     const topic = detail?.topic
@@ -60,9 +59,10 @@ function TopicPage() {
                             </p>
                         )}
                         {load.status === 'failed' && (
-                            <p className="a-body-sm" role="alert">
-                                {load.code === 'unknown_topic' ? t('vault_topic_gone') : load.code === 'topics_off' || !on ? t('vault_topic_off') : t('vault_topic_failed')}
-                            </p>
+                            <LoadFailed
+                                text={load.code === 'unknown_topic' ? t('vault_topic_gone') : load.code === 'topics_off' ? t('vault_topic_off') : t('vault_topic_failed')}
+                                onRetry={load.code === 'unknown_topic' || load.code === 'topics_off' ? undefined : () => void refresh()}
+                            />
                         )}
                         {detail && topic && (
                             <>

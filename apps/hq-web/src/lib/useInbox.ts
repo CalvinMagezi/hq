@@ -77,7 +77,10 @@ export function useInbox({ tab, linkedId, closeDetail = () => undefined, openLin
   const [searchQuery, setSearchQuery] = useState('')
   const [loadingAction, setLoadingAction] = useState<string | null>(null)
   const [isRefreshing, setIsRefreshing] = useState(false)
-  const [checkedAt, setCheckedAt] = useState<Date | null>(null)
+  // When HQ last answered, and for which list: Done is a list of its own, and until it comes an empty page means nothing.
+  const [checked, setChecked] = useState<{ at: Date; done: boolean } | null>(null)
+  const checkedAt = checked && checked.done === (tab === 'resolved') ? checked.at : null
+  const [loadFailed, setLoadFailed] = useState(false)
   // "Later" on an update keeps it out of the list for a few hours, in this browser only.
   const [later, setLater] = useState<LaterMap>(() => readLater())
   const [clock, setClock] = useState(() => Date.now())
@@ -107,9 +110,11 @@ export function useInbox({ tab, linkedId, closeDetail = () => undefined, openLin
       setNotifications(res.notifications)
       // The Done list has nothing pending in it, so its counts would zero the badge.
       if (!done) setNotificationCounts(res.unread_count, res.pending_approvals_count, res.unread_updates_count)
-      setCheckedAt(new Date())
+      setChecked({ at: new Date(), done })
+      setLoadFailed(false)
     } catch (e) {
       console.error('Failed to load notifications:', e)
+      if (seq === loadSeq.current) setLoadFailed(true)
     } finally {
       setIsRefreshing(false)
     }
@@ -304,6 +309,7 @@ export function useInbox({ tab, linkedId, closeDetail = () => undefined, openLin
     selected: selectedNotification,
     checkedAt,
     refreshing: isRefreshing,
+    loadFailed,
     onRefresh: loadData,
     onClearAll: canClearAll ? handleClearUpdates : undefined,
     onReadAll: tab === 'all' && notifications.some((n) => inInboxTab(n, 'all') && n.read === false) ? handleReadAll : undefined,

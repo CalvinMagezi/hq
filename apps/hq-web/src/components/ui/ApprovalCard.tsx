@@ -143,6 +143,9 @@ export function ApprovalCard(p: ApprovalCardProps) {
   // HQ quotes the message when the request is about sending words; the call itself sits under "Show the exact request".
   const message = p.command ? null : p.message
   const wordsOnly = p.runs === false && !p.tool && !raw && Boolean(p.inWords)
+  const plain = (text: string) => text.replace(/\s+/g, ' ').trim()
+  // Words that only say the quoted command again tell the person nothing new.
+  const repeats = raw !== '' && plain(raw).includes(plain(p.inWords ?? ''))
   const quote = (text: string, testId: string, more: boolean) => (
     <blockquote className="a-quote" data-testid={testId}>
       {p.tool && <code data-testid="approval-tool">{p.tool}</code>}
@@ -253,7 +256,7 @@ export function ApprovalCard(p: ApprovalCardProps) {
           {t(p.readReason === 'outside_text' ? 'approval_read_outside' : 'approval_read_long')}
         </p>
       )}
-      {p.inWords && !wordsOnly && (!summary || open) && (
+      {p.inWords && !wordsOnly && !repeats && (!summary || open) && (
         <>
           <p className="text-xs font-semibold">{t('approval_in_words')}</p>
           <p className="text-xs">{p.inWords}</p>

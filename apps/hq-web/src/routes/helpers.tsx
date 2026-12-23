@@ -29,6 +29,7 @@ import { savedLine } from '~/components/SavedStrip'
 import { inLane, laneName } from '~/lib/lanes'
 import { useInHub } from '~/lib/hubWindow'
 import { offWhyUnreachable } from '~/lib/failureWords'
+import { LoadFailed } from '~/components/ui/LoadFailed'
 
 const HELPER_EVENTS = ['helpers:change', 'sessions:sync'] as const
 const LIST_POLL_MS = 8_000
@@ -253,7 +254,11 @@ function AgentList({ away, offWhy, list, hosts, selectedId, showArchived, onShow
     )
   }
   if (!list.data && !away) {
-    return <ErrorText className="p-4">{list.error ?? t('helpers_load_failed')}</ErrorText>
+    return (
+      <div className="a-pad">
+        <LoadFailed text={[t('helpers_load_failed'), list.error].filter(Boolean).join(' ')} onRetry={() => void list.refresh()} />
+      </div>
+    )
   }
 
   const shown = sessions.filter((s) => !s.archived).length

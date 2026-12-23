@@ -67,6 +67,8 @@ import { SweepSheet } from '~/components/tasks/verification/SweepSheet'
 import { AuditSheet } from '~/components/tasks/verification/AuditSheet'
 import { ArchiveSweep } from '~/components/tasks/ArchiveSweep'
 import { shelveNotice, withoutShelved } from '~/components/tasks/shelf'
+import { failWords } from '~/lib/failWords'
+import { LoadFailed } from '~/components/ui/LoadFailed'
 
 type TasksView = 'list' | 'board' | 'timeline'
 const VIEW_KEY = 'hq.tasks.view'
@@ -113,7 +115,6 @@ interface Undo {
 const FOLDED_SECTIONS_KEY = 'hq-tasks-collapsed-sections'
 const isStringArray = (v: unknown) => Array.isArray(v) && v.every((x) => typeof x === 'string')
 
-const errorMessage = (e: unknown, fallback: string) => (e instanceof Error ? e.message : fallback)
 
 interface TaskFilters {
   statusTab: StatusTab
@@ -207,6 +208,7 @@ function TasksPage() {
     selectedTaskId,
     setSelectedTaskId,
     isRefreshing,
+    loadFailed,
     loadTaxonomy,
     loadTasks,
   } = useTasksData()
@@ -396,7 +398,7 @@ function TasksPage() {
     }
     if (grant_profile && grant_profile !== NO_PROFILE) {
       await bindSandboxProfile({ scope: 'task', id: created.id, name: grant_profile }).catch((e) => {
-        setNotice(errorMessage(e, t('grants_profile_failed')))
+        setNotice(failWords(e, t('grants_profile_failed')))
       })
     }
     await loadTaxonomy()
@@ -411,7 +413,7 @@ function TasksPage() {
       await fn()
     } catch (e) {
       console.error(`${fallback}:`, e)
-      setNotice(errorMessage(e, fallback))
+      setNotice(failWords(e, fallback))
     } finally {
       setBusy(false)
     }
@@ -458,7 +460,7 @@ function TasksPage() {
     } catch (e) {
       upsertTask(task)
       const conflict = e instanceof HqHttpError && e.status === HTTP_CONFLICT
-      setNotice(conflict ? conflictMessage : errorMessage(e, t('tasks_update_failed')))
+      setNotice(conflict ? conflictMessage : failWords(e, t('tasks_update_failed')))
       if (conflict) loadTasks()
     }
   }
@@ -482,7 +484,7 @@ function TasksPage() {
       const task = await createTaskClient({ title, parent_task_id: parent.id, created_by: 'operator' })
       upsertTask(task)
     } catch (e) {
-      setNotice(errorMessage(e, t('tasks_sub_add_failed')))
+      setNotice(failWords(e, t('tasks_sub_add_failed')))
     }
   }
 
@@ -784,6 +786,8 @@ function TasksPage() {
     </div>
   )
 
+  // A count before the first answer, or after a failed one, would say there is nothing to do.
+  const counted = tasks.length !== 0 || !(loadFailed || isRefreshing)
   const tabs = picking.active ? (
     <BulkActionBar
       total={onScreen.length}
@@ -802,7 +806,7 @@ function TasksPage() {
     <div className="a-tabs fit" role="tablist" aria-label={t('place_tasks')}>
       {TABS.map((id) => (
         <button key={id} type="button" role="tab" aria-selected={tab === id} className="a-tab" onClick={() => setTab(id)}>
-          {t(`tasks_tab_${id}` as const)} <em>{tabCounts[id]}</em>
+          {t(`tasks_tab_${id}` as const)} {counted && <em>{tabCounts[id]}</em>}
         </button>
       ))}
     </div>
@@ -826,6 +830,7 @@ function TasksPage() {
       </div>
     ) : null
 
+  const reload = () => Promise.all([loadTasks(), loadTaxonomy()])
   const emptyText =
     tasks.length === 0
       ? t('tasks_none_yet_body')
@@ -837,7 +842,12 @@ function TasksPage() {
             ? t('tasks_none_match')
             : t(`tasks_empty_${chip === 'ready' ? 'review' : chip}` as const)
 
-  const rows =
+  const notLoaded = (
+    <div className="a-pad">
+      <LoadFailed text={t('tasks_load_failed')} onRetry={() => void reload()} />
+    </div>
+  )
+  const loadedRows =
     isRefreshing && tasks.length === 0 ? (
       <div aria-busy="true" aria-label={t('tasks_getting')}>
         {[0, 1].map((n) => (
@@ -878,6 +888,7 @@ function TasksPage() {
         }
       />
     )
+  const rows = loadFailed && !isRefreshing && tasks.length === 0 ? notLoaded : loadedRows
 
   const noticeNode = notice && (
     <div className="a-stale" role="status">
@@ -1028,7 +1039,7 @@ function TasksPage() {
     detail = (
       <>
         {viewHead}
-        <div className="tk-view">{isRefreshing && tasks.length === 0 ? rows : viewBody}</div>
+        <div className="tk-view">{(isRefreshing || loadFailed) && tasks.length === 0 ? rows : viewBody}</div>
       </>
     )
   } else {

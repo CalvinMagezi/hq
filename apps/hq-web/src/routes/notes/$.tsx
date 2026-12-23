@@ -59,6 +59,9 @@ export const Route = createFileRoute('/notes/$')({
     ssr: false,
 })
 
+/** Files carry an extension; a folder's last part has none. */
+const isFolderPath = (path: string) => !/\.[^./]+$/.test(path)
+
 /** Shows the saved copy of a note at once; mounts the view only once data exists. */
 function VaultFileRoute() {
     const filePath = Route.useParams()._splat || ''
@@ -70,7 +73,8 @@ function VaultFileRoute() {
                 {note.isError ? (
                     <div role="alert" className="a-empty">
                         <span className="a-empty-ic"><FileQuestion className="a-ic" aria-hidden="true" /></span>
-                        <p>{t('notes_load_failed')}</p>
+                        <p>{t(isFolderPath(filePath) ? 'notes_folder_load_failed' : 'notes_load_failed')}</p>
+                        <button type="button" className="a-btn compact secondary" onClick={() => void note.refetch()}>{t('settings_try_again')}</button>
                         <BackLink path={filePath} />
                     </div>
                 ) : (

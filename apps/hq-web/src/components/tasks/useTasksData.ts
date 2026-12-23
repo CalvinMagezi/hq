@@ -23,7 +23,9 @@ export function useTasksData() {
     })),
   )
   const { setTasks, setSpaces, setFolders, setInitiatives } = store
-  const [isRefreshing, setIsRefreshing] = useState(false)
+  // True from the first draw: nothing has been asked yet, so an empty list means nothing.
+  const [isRefreshing, setIsRefreshing] = useState(true)
+  const [loadFailed, setLoadFailed] = useState(false)
   const { subscribe } = useWS()
 
   const loadTaxonomy = useCallback(async () => {
@@ -56,8 +58,10 @@ export function useTasksData() {
     try {
       const res = await fetchTasksClient()
       setTasks(res.tasks)
+      setLoadFailed(false)
     } catch (e) {
       console.error('Failed to load tasks:', e)
+      setLoadFailed(true)
     } finally {
       setIsRefreshing(false)
     }
@@ -80,5 +84,5 @@ export function useTasksData() {
     })
   }, [subscribe, loadTasks, loadInitiatives])
 
-  return { ...store, isRefreshing, loadTaxonomy, loadTasks }
+  return { ...store, isRefreshing, loadFailed, loadTaxonomy, loadTasks }
 }

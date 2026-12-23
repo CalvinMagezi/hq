@@ -32,6 +32,8 @@ function PinsPage() {
                         hqReads={q.data?.hqReads}
                         hqReadsCap={q.data?.hqReadsCap}
                         failed={q.isError && !q.data}
+                        loading={q.isPending}
+                        onRetry={() => void q.refetch()}
                         onUnpin={(path) => change(path, false)}
                         onKeepPin={(path) => change(path, true)}
                         onNotNow={(path) => change(path, false)}

@@ -26,6 +26,7 @@ import { displayZone } from '~/lib/time'
 import { toastNotice } from '~/lib/toast'
 import { t, type StringKey } from '~/strings'
 import { SNOOZE_LABEL } from './ReminderActions'
+import { LoadFailed } from '~/components/ui/LoadFailed'
 
 const POLL_MS = 20_000
 const CLOCK_MS = 30_000
@@ -115,8 +116,9 @@ export function RemindersPage() {
                   }}
                 />
               )}
-              <p className="a-cap a-muted">{list.data?.time_zone ? t('reminders_in_zone', { zone: list.data.time_zone }) : t('reminders_no_zone')}</p>
-              {list.isError && <p role="alert" className="a-cap a-muted">{t('reminders_load_failed')}</p>}
+              {list.data && <p className="a-cap a-muted">{list.data.time_zone ? t('reminders_in_zone', { zone: list.data.time_zone }) : t('reminders_no_zone')}</p>}
+              {list.isPending && <p role="status" className="a-body-sm a-muted">{t('reminders_loading')}</p>}
+              {list.isError && <LoadFailed text={t('reminders_load_failed')} onRetry={() => void list.refetch()} />}
               {!list.isError && list.data && items.length === 0 && (
                 <div className="a-empty">
                   <span className="a-empty-ic">
