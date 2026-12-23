@@ -1,23 +1,22 @@
 package online.agenthq.home
 
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 
 internal object Tokens {
-    val Ground = Color(0xFF000000)
-    val Panel = Color(0xFF231F20)
-    val Ink = Color(0xFFFFFFFF)
-    val Muted = Color(0xFFD0D2D3)
-    val Hairline = Color(0xFF4A4647)
-    val BrandBlue = Color(0xFF00ADEE)
-    val BrandGreen = Color(0xFF22FF37)
-    val MarkGround = Color(0xFF0A0A0F)
-    val Waiting = Color(0xFFFFB300)
-    val Indigo = Color(0xFF2E3191)
-    val Green = Color(0xFF22FF37)
+    val Ground = Palette.surface000
+    val Panel = Palette.surface100
+    val Ink = Palette.ink
+    val Muted = Palette.inkMuted
+    val Hairline = Palette.hairline
+    val BrandBlue = Palette.brandBlue
+    val BrandGreen = Palette.brandGreen
+    val MarkGround = Palette.markGround
+    val Waiting = Palette.warn
+    val Indigo = Palette.brandIndigo
+    val Green = Palette.brandGreen
 
     /** Clear Sans, the website font: the one family for all launcher text. */
     val Font = FontFamily(

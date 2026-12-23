@@ -159,6 +159,12 @@ suspend fun HqClient.createNote(folder: String, title: String, content: String, 
         JSONObject(it).getString("path")
     }
 
+/** The owner's note for the meeting on now, made from the calendar, or the one already there; returns its vault path. */
+suspend fun HqClient.newMeetingNote(): String =
+    send(authed("/api/meetings/new").post("{}".toRequestBody("application/json".toMediaType())).build()) {
+        JSONObject(it).getString("path")
+    }
+
 suspend fun HqClient.deleteNote(path: String): String =
     send(authed("/api/note?path=${java.net.URLEncoder.encode(path, "UTF-8")}").delete().build()) {
         JSONObject(it).getString("trash_path")
