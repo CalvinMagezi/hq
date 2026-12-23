@@ -67,8 +67,8 @@ class TypistTest {
 
     private lateinit var box: Box
     private var now = 10_000L
-    private val personal = Personal { words.index.contains(it) }
-    private val typist: Typist = Typist({ box }, { box.key(it) }, { words }, { personal })
+    private val personal = Personal { shippedWords.index.contains(it) }
+    private val typist: Typist = Typist({ box }, { box.key(it) }, { shippedWords }, { personal })
 
     private fun open(
         text: String = "",
@@ -249,13 +249,5 @@ class TypistTest {
         box.text.replace(3, 6, "abc")
         type(" ")
         assertEquals("So abc ", box.toString())
-    }
-
-    private companion object {
-        val words by lazy {
-            val list = listOf("../lexicon/src/main/res/raw/words_en.txt", "lexicon/src/main/res/raw/words_en.txt").map(::File)
-                .first { it.exists() }.readLines().filter { it.isNotEmpty() }
-            WordDictionary.Loaded(WordIndex(list), Completions(list))
-        }
     }
 }
