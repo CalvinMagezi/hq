@@ -40,6 +40,30 @@ fn a_plain_turn_ends_done_with_text_and_usage() {
 }
 
 #[test]
+fn a_waker_ends_a_wait_and_an_ended_agent_stays_ended() {
+    let mut c = start("turn");
+    c.new_session("/work", serde_json::json!([]), WAIT)
+        .expect("session");
+    while c.pump(TICK).expect("agent alive") {}
+    let waker = c.waker();
+    let started = std::time::Instant::now();
+    let other = std::thread::spawn(move || {
+        std::thread::sleep(TICK);
+        waker.wake();
+    });
+    assert!(!c.pump(WAIT).expect("agent alive"));
+    assert!(started.elapsed() < WAIT / 2, "the wait was not ended");
+    other.join().unwrap();
+
+    // The waker still holds the channel open: the end of the agent is told all the same, each time.
+    let _held = c.waker();
+    c.kill_group();
+    while c.pump(WAIT).is_ok() {}
+    assert!(started.elapsed() < WAIT / 2);
+    assert!(matches!(c.pump(WAIT), Err(ClientError::Exited)));
+}
+
+#[test]
 fn a_dialog_blocks_until_answered_then_the_edit_counts() {
     let mut c = start("permission");
     c.new_session("/work", serde_json::json!([]), WAIT)

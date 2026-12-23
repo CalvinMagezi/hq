@@ -15,7 +15,7 @@ use crate::turn_changes::Gauge;
 use crate::turn_record::TurnChanges;
 use hq_acp::{
     AgentState as WireState, Choice, ClientError, Connection, FailureKind, OptionKind, StopReason,
-    ToolKind, TurnEnd,
+    ToolKind, TurnEnd, Waker,
 };
 use serde_json::json;
 use std::collections::VecDeque;
@@ -25,7 +25,9 @@ use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
-const TICK: Duration = Duration::from_millis(50);
+/// Longest the driver sleeps with nothing to do. A message from the agent, its end and a command
+/// each end the sleep at once, so this is only a safety net.
+const IDLE_WAIT: Duration = Duration::from_secs(5);
 const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(30);
 const COMMAND_ACK_TIMEOUT: Duration = Duration::from_secs(5);
 const STOP_GRACE: Duration = Duration::from_secs(2);
@@ -115,6 +117,8 @@ pub(crate) struct AcpPane {
     pub model: Option<String>,
     view: Arc<Mutex<View>>,
     cmds: Sender<Cmd>,
+    /// Ends the driver's sleep, so a command is taken at once.
+    waker: Waker,
 }
 
 impl AcpPane {
@@ -217,6 +221,7 @@ impl AcpPane {
             facts: AcpFacts::default(),
         }));
         let (tx, rx) = channel();
+        let waker = conn.waker();
         let driver = Driver {
             conn,
             cmds: rx,
@@ -247,6 +252,7 @@ impl AcpPane {
             model,
             view,
             cmds: tx,
+            waker,
         };
         Ok((pane, driver))
     }
@@ -365,6 +371,7 @@ impl AcpPane {
     pub(crate) fn kill(&self) {
         self.stopping.store(true, Ordering::SeqCst);
         let _ = self.cmds.send(Cmd::Stop);
+        self.waker.wake();
     }
 
     /// Asked to stop, though the process may not have ended yet.
@@ -388,6 +395,7 @@ impl AcpPane {
         self.cmds
             .send(make(ack))
             .map_err(|_| HostError::Exited(name.to_string()))?;
+        self.waker.wake();
         match done.recv_timeout(COMMAND_ACK_TIMEOUT) {
             Ok(Ok(())) => Ok(()),
             Ok(Err(why)) => Err(HostError::Io(why)),
@@ -490,11 +498,17 @@ impl Driver {
         self.measured = self.conn.tracker.state_seq();
         let mut queue: VecDeque<String> = VecDeque::new();
         let mut synced = std::mem::take(&mut self.synced);
+        let mut first = true;
         let code = loop {
-            if !self.take_commands(&mut queue) {
+            let Some(took) = self.take_commands(&mut queue) else {
                 break self.stop();
-            }
-            let heard = match self.conn.pump(TICK) {
+            };
+            // What a command changed, and the state the agent starts in, are shown before sleeping.
+            let wait = match took || std::mem::take(&mut first) {
+                true => Duration::ZERO,
+                false => IDLE_WAIT,
+            };
+            let heard = match self.conn.pump(wait) {
                 Ok(heard) => heard,
                 Err(_) => break self.conn.kill_group() as u32,
             };
@@ -505,10 +519,13 @@ impl Driver {
         self.finish(code);
     }
 
-    /// Runs the commands waiting. `false` means stop.
-    fn take_commands(&mut self, queue: &mut VecDeque<String>) -> bool {
+    /// Runs the commands waiting and says whether there were any. `None` means stop.
+    fn take_commands(&mut self, queue: &mut VecDeque<String>) -> Option<bool> {
+        let mut took = false;
         loop {
-            match self.cmds.try_recv() {
+            let cmd = self.cmds.try_recv();
+            took |= cmd.is_ok();
+            match cmd {
                 Ok(Cmd::Prompt(text, ack)) if queue.len() >= MAX_QUEUED_PROMPTS => {
                     let _ = ack.send(Err("too many prompts are waiting for this agent".into()));
                     drop(text);
@@ -525,9 +542,9 @@ impl Driver {
                     queue.clear();
                     let _ = ack.send(self.conn.cancel().map_err(|e| e.to_string()));
                 }
-                Ok(Cmd::Stop) => return false,
-                Err(std::sync::mpsc::TryRecvError::Empty) => return true,
-                Err(std::sync::mpsc::TryRecvError::Disconnected) => return false,
+                Ok(Cmd::Stop) => return None,
+                Err(std::sync::mpsc::TryRecvError::Empty) => return Some(took),
+                Err(std::sync::mpsc::TryRecvError::Disconnected) => return None,
             }
         }
     }
