@@ -103,6 +103,24 @@ pub(crate) fn yaml_quoted(s: &str) -> String {
     )
 }
 
+/// The type of a column that names none: numbers when every cell given is a number or a formula
+/// beside one, words otherwise. Left as words, a column of numbers would add up to 0 in Excel.
+fn type_from_cells(input: &SheetInput, column: usize) -> &'static str {
+    let mut numbers = false;
+    for cell in input.rows.iter().filter_map(|row| row.get(column)) {
+        match cell {
+            serde_json::Value::Number(_) => numbers = true,
+            serde_json::Value::Null => {}
+            serde_json::Value::String(s) if s.trim().is_empty() || s.trim().starts_with('=') => {}
+            _ => return "text",
+        }
+    }
+    if numbers { "num" } else { "text" }
+}
+
+/// Uneven rows named in one refusal.
+const FAULTS_SHOWN: usize = 8;
+
 fn sheet_block(input: &SheetInput, index: usize) -> Result<String> {
     let name = input
         .name
@@ -111,27 +129,59 @@ fn sheet_block(input: &SheetInput, index: usize) -> Result<String> {
     let types: Vec<String> = input
         .columns
         .iter()
-        .map(|c| c.ty.clone().unwrap_or_else(|| "text".into()).to_lowercase())
+        .enumerate()
+        .map(|(i, c)| match &c.ty {
+            Some(ty) => ty.to_lowercase(),
+            None => type_from_cells(input, i).into(),
+        })
         .collect();
-    for t in &types {
+    // Every fault at once, so a long sheet is put right in one go.
+    let mut faults = Vec::new();
+    for (t, c) in types.iter().zip(&input.columns) {
         if ColType::parse(t).is_none() {
-            bail!(
-                "column type `{t}` is not one of text, int, num, bool, date, pct or a three-letter currency code"
-            );
+            faults.push(format!(
+                "column type `{t}` (column \"{}\") is not one of text, int, num, bool, date, pct or a three-letter currency code",
+                c.name
+            ));
+        }
+    }
+    let mut seen = std::collections::BTreeSet::new();
+    for c in &input.columns {
+        if !seen.insert(c.name.trim()) {
+            faults.push(format!(
+                "two columns are called \"{}\": give each its own name",
+                c.name.trim()
+            ));
         }
     }
     let width = input.columns.len();
-    let mut rows = Vec::new();
-    for (i, row) in input.rows.iter().enumerate() {
-        if row.len() != width {
-            bail!(
-                "row {} has {} cells but there are {width} columns",
-                i + 1,
-                row.len()
-            );
-        }
-        rows.push(row.iter().map(cell_text).collect::<Vec<_>>());
+    let uneven: Vec<String> = input
+        .rows
+        .iter()
+        .enumerate()
+        .filter(|(_, row)| row.len() != width)
+        .map(|(i, row)| format!("row {} has {}", i + 1, row.len()))
+        .collect();
+    if !uneven.is_empty() {
+        let more = uneven.len().saturating_sub(FAULTS_SHOWN);
+        let shown = uneven[..uneven.len().min(FAULTS_SHOWN)].join(", ");
+        let more = if more > 0 {
+            format!(" and {more} more like it")
+        } else {
+            String::new()
+        };
+        faults.push(format!(
+            "every row needs {width} cells, one for each column, with null for a blank one: {shown}{more}"
+        ));
     }
+    if !faults.is_empty() {
+        bail!("sheet \"{name}\": {}", faults.join("; "));
+    }
+    let rows = input
+        .rows
+        .iter()
+        .map(|row| row.iter().map(cell_text).collect::<Vec<_>>())
+        .collect();
     let grid = Grid {
         header: input.columns.iter().map(|c| c.name.clone()).collect(),
         rows,
@@ -374,7 +424,9 @@ fn csv_of(spec: &SheetSpec) -> String {
     for (r, row) in spec.rows.iter().enumerate() {
         for (c, text) in row.iter().enumerate() {
             if !text.trim().is_empty() {
-                book.set(si, c as u32, r as u32 + 1, text);
+                let at = (c as u32, r as u32 + 1);
+                let ty = spec.types.get(c).filter(|_| r >= spec.heading_rows);
+                crate::sheets::set_typed(&mut book, si, at, text, ty);
             }
         }
     }
@@ -605,5 +657,35 @@ mod style_tests {
         };
         let err = style_note(v.path(), &rel, &bad).unwrap_err().to_string();
         assert!(err.contains("#0B6E4F"), "{err}");
+    }
+
+    #[test]
+    fn every_fault_in_a_sheet_is_named_in_one_refusal() {
+        let input: SheetInput = serde_json::from_value(serde_json::json!({
+            "name": "Stock",
+            "columns": [{"name": "Item"}, {"name": "Item"}, {"name": "Qty", "type": "percent"}],
+            "rows": [["a", "b", 1], ["c"], ["d", "e", 2, "f"]]
+        }))
+        .unwrap();
+        let e = sheet_block(&input, 0).unwrap_err().to_string();
+        for part in [
+            "sheet \"Stock\"",
+            "`percent` (column \"Qty\")",
+            "two columns are called \"Item\"",
+            "row 2 has 1, row 3 has 4",
+        ] {
+            assert!(e.contains(part), "{part}: {e}");
+        }
+    }
+
+    #[test]
+    fn a_column_of_numbers_with_no_type_is_a_column_of_numbers() {
+        let input: SheetInput = serde_json::from_value(serde_json::json!({
+            "columns": [{"name": "Item"}, {"name": "Qty"}, {"name": "Twice"}, {"name": "Code"}],
+            "rows": [["a", 2, "=B2*2", "007"], ["b", 3.5, "=B3*2", null], ["Total", "=SUM(B2:B3)", null, null]]
+        }))
+        .unwrap();
+        let block = sheet_block(&input, 0).unwrap();
+        assert!(block.contains("types=\"text,num,text,text\""), "{block}");
     }
 }
