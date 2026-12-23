@@ -454,10 +454,13 @@ impl Writer {
                     ..Fmt::default()
                 };
                 let content = t.header.get(i).map(Vec::as_slice).unwrap_or(&[]);
+                // Kept with the first row under it, so a header is never left alone at the
+                // foot of a page.
                 let p = self.fill(
                     d::Paragraph::new()
                         .align(align(i))
-                        .line_spacing(tight.clone()),
+                        .line_spacing(tight.clone())
+                        .keep_next(true),
                     content,
                     &fmt,
                 );
@@ -776,8 +779,9 @@ fn run(text: &str, fmt: &Fmt) -> d::Run {
 }
 
 /// A real Word table-of-contents field over heading levels 1 to 3. The entries are a preview of
-/// the headings (no page numbers); the field is marked dirty, so Word offers to refresh it with
-/// real page numbers when the file is opened. docx-rs has no `updateFields` setting.
+/// the headings with no page numbers (the library's own default is a `1` on every line, which
+/// reads as true); the field is marked dirty, so Word offers to refresh it with real page numbers
+/// when the file is opened. docx-rs has no `updateFields` setting.
 fn contents(blocks: &[Block]) -> d::TableOfContents {
     let mut toc = d::TableOfContents::new()
         .heading_styles_range(1, 3)
@@ -796,6 +800,7 @@ fn contents(blocks: &[Block]) -> d::TableOfContents {
                     d::TableOfContentsItem::new()
                         .text(text.trim())
                         .toc_key(format!("_Toc{n:08}"))
+                        .page_ref("")
                         .level(usize::from(*level)),
                 );
             }
@@ -1157,6 +1162,18 @@ mod tests {
         assert!(xml.contains("TOC \\o"), "a TOC field instruction: {xml}");
         assert!(xml.contains("1-3"), "levels 1 to 3");
         assert!(xml.contains("Three"));
+        assert!(
+            !xml.contains(">1</w:t>"),
+            "no made-up page number on a contents line: {xml}"
+        );
+        let table = part(
+            &docx("| a | b |\n|---|---|\n| 1 | 2 |\n"),
+            "word/document.xml",
+        );
+        assert!(
+            table.contains("<w:keepNext"),
+            "the header row stays with the next"
+        );
         assert!(
             xml.find("TOC \\o").unwrap() < xml.find("text").unwrap(),
             "the contents come before the body"

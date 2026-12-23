@@ -488,6 +488,7 @@ pub fn export_note(vault: &Path, note_rel: &str, format: &str, out: &Path) -> Re
             let mut warnings =
                 crate::quality::doc(&note_title(&text).unwrap_or_default(), docs::body_of(&text));
             warnings.extend(crate::quality::placeholders(&text));
+            warnings.extend(crate::quality::diagrams(&text));
             warnings.extend(crate::quality::accent(&text));
             Ok(Exported {
                 fidelity: "Headings, text, tables, pictures and charts were kept. Sheets appear as plain text.".into(),
@@ -505,6 +506,7 @@ pub fn export_note(vault: &Path, note_rel: &str, format: &str, out: &Path) -> Re
             }
             let mut warnings = made.warnings;
             warnings.extend(crate::quality::placeholders(&text));
+            warnings.extend(crate::quality::diagrams(&text));
             warnings.extend(crate::quality::accent(&text));
             Ok(Exported {
                 fidelity: line,

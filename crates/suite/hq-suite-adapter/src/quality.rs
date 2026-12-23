@@ -90,6 +90,21 @@ pub fn placeholders(text: &str) -> Option<String> {
     None
 }
 
+/// A diagram written as code (a `mermaid` block and its kind), which no exporter draws: the file
+/// would show the source to whoever opens it.
+pub fn diagrams(text: &str) -> Option<String> {
+    let kind = text.lines().find_map(|line| {
+        let lang = line.trim_start().strip_prefix("```")?.trim();
+        let lang = lang.split_whitespace().next()?;
+        ["mermaid", "plantuml", "graphviz", "dot"]
+            .into_iter()
+            .find(|k| lang.eq_ignore_ascii_case(k))
+    })?;
+    Some(format!(
+        "A `{kind}` diagram is not drawn: the file shows its code. Replace it with a `chart` block, a table, a list of steps or a picture."
+    ))
+}
+
 /// The note's brand colour when white text would be hard to read on it: headings, table headers
 /// and the title slide all put white on the accent.
 pub fn accent(text: &str) -> Option<String> {
@@ -291,6 +306,14 @@ mod tests {
         assert!(doc("T", wide)[0].contains("9 columns"));
         let long = format!("{}\n", "word ".repeat(400));
         assert!(doc("T", &long)[0].contains("no headings"));
+    }
+
+    #[test]
+    fn a_diagram_written_as_code_is_named_and_ordinary_code_is_not() {
+        let found = diagrams("## Flow\n\n```mermaid\ngraph TD; A-->B\n```\n").unwrap();
+        assert!(found.contains("`mermaid` diagram"), "{found}");
+        assert!(diagrams("```rust\nlet dot = 1;\n```\n").is_none());
+        assert!(diagrams("Mermaid is a tool.\n").is_none());
     }
 
     #[test]
