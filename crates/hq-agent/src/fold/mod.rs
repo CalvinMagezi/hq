@@ -116,22 +116,12 @@ pub fn hide_ended_off_record(tail: &mut Vec<StoredMessage>, next_on_record: bool
     });
 }
 
-/// Drops the owner-facing notices ([`hq_db::chat::NOTICE_KEY`]) from messages about to become a
-/// model's history or a summary: a line HQ posted for the owner is not something HQ said in a turn.
-fn without_notices(mut messages: Vec<StoredMessage>) -> Vec<StoredMessage> {
-    messages.retain(|m| !m.is_notice());
-    messages
-}
-
+/// The owner-facing notices ([`hq_db::chat::NOTICE_KEY`]) are left out (`history_after`): a line HQ
+/// posted for the owner is not something HQ said in a turn.
 fn load_raw_view(db: &Database, thread_id: &str, cfg: &ContextFoldConfig) -> Result<ThreadView> {
     db.with_conn(|conn| {
         if !cfg.enabled {
-            let tail = without_notices(hq_db::chat::get_messages_page(
-                conn,
-                thread_id,
-                UNFOLDED_WINDOW,
-                None,
-            )?);
+            let tail = thread_folds::history_after(conn, thread_id, None, UNFOLDED_WINDOW)?;
             return Ok(ThreadView {
                 blocks: Vec::new(),
                 tail,
@@ -140,14 +130,8 @@ fn load_raw_view(db: &Database, thread_id: &str, cfg: &ContextFoldConfig) -> Res
         let blocks = thread_folds::active(conn, thread_id)?;
         let after = blocks.last().map(|b| b.last_msg_id.as_str());
         let cap = (cfg.target_messages() * 3) as i64;
-        let tail = match after {
-            Some(_) => thread_folds::messages_after(conn, thread_id, after, cap)?,
-            None => hq_db::chat::get_messages_page(conn, thread_id, cap, None)?,
-        };
-        Ok(ThreadView {
-            blocks,
-            tail: without_notices(tail),
-        })
+        let tail = thread_folds::history_after(conn, thread_id, after, cap)?;
+        Ok(ThreadView { blocks, tail })
     })
 }
 
@@ -548,7 +532,10 @@ fn tokens_of(m: &StoredMessage) -> usize {
 
 /// How many of the tail's oldest messages to fold now, or `None` when the tail is within its
 /// trigger. The kept part reaches the tail target; the cut is moved back until it ends on a
-/// reply that the owner's next message follows.
+/// reply that the owner's next message follows. A stretch without such a place (HQ's own turns
+/// save a reply and no question) is cut between two replies, and one with no reply at all between
+/// two messages: with no cut, nothing after that stretch would ever be folded, and what falls out
+/// of the view would be neither in it nor in a summary.
 pub fn plan_cut(tail: &[StoredMessage], cfg: &ContextFoldConfig) -> Option<usize> {
     let total: usize = tail.iter().map(tokens_of).sum();
     let over = tail.len() > cfg.target_messages() * 2 || total > cfg.target_tokens() * 2;
@@ -570,11 +557,16 @@ pub fn plan_cut(tail: &[StoredMessage], cfg: &ContextFoldConfig) -> Option<usize
         input += tokens_of(&tail[limit]).min(MAX_MESSAGE_TOKENS);
         limit += 1;
     }
-    let mut cut = cut.min(limit.max(MIN_FOLD_MESSAGES));
-    while cut >= MIN_FOLD_MESSAGES && !turn_boundary(tail, cut) {
-        cut -= 1;
-    }
-    (cut >= MIN_FOLD_MESSAGES).then_some(cut)
+    let cut = cut.min(limit.max(MIN_FOLD_MESSAGES));
+    let last_where = |fits: &dyn Fn(usize) -> bool| {
+        (MIN_FOLD_MESSAGES..=cut)
+            .rev()
+            .find(|&at| at < tail.len() && fits(at))
+    };
+    let is = |at: usize, role: &str| tail[at].message.role == role;
+    last_where(&|at| turn_boundary(tail, at))
+        .or_else(|| last_where(&|at| is(at - 1, "assistant")))
+        .or_else(|| last_where(&|at| !(is(at - 1, "user") && is(at, "assistant"))))
 }
 
 /// Whether a fold of `tail[..cut]` ends on a reply and leaves the owner's next message first.
@@ -670,7 +662,7 @@ pub async fn fold_thread(
         let tail = db.with_conn(|conn| {
             let blocks = thread_folds::active(conn, thread_id)?;
             let after = blocks.last().map(|b| b.last_msg_id.as_str());
-            thread_folds::messages_after(conn, thread_id, after, 5_000).map(without_notices)
+            thread_folds::history_after(conn, thread_id, after, 5_000)
         })?;
         let Some(cut) = plan_cut(&tail, cfg) else {
             break;
@@ -831,7 +823,7 @@ pub fn needs_fold(db: &Database, thread_id: &str, cfg: &ContextFoldConfig) -> Re
             return Ok(true);
         }
         let after = blocks.last().map(|b| b.last_msg_id.as_str());
-        let tail = without_notices(thread_folds::messages_after(conn, thread_id, after, 5_000)?);
+        let tail = thread_folds::history_after(conn, thread_id, after, 5_000)?;
         Ok(plan_cut(&tail, cfg).is_some())
     })
 }

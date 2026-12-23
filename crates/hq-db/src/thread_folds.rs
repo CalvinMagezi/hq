@@ -173,6 +173,31 @@ pub fn messages_after(
     after: Option<&str>,
     limit: i64,
 ) -> Result<Vec<StoredMessage>> {
+    newest_after(conn, thread_id, after, limit, "1")
+}
+
+/// [`messages_after`] as a model's history: owner-facing notices are left out before the newest
+/// `limit` are taken, so a busy day of notices cannot push the owner's own words out of it.
+pub fn history_after(
+    conn: &Connection,
+    thread_id: &str,
+    after: Option<&str>,
+    limit: i64,
+) -> Result<Vec<StoredMessage>> {
+    newest_after(conn, thread_id, after, limit, NOT_A_NOTICE)
+}
+
+/// `chat::StoredMessage::is_notice`, in SQL.
+const NOT_A_NOTICE: &str =
+    "CASE WHEN json_valid(meta) THEN json_type(meta, '$.notice') IS NULL ELSE 1 END";
+
+fn newest_after(
+    conn: &Connection,
+    thread_id: &str,
+    after: Option<&str>,
+    limit: i64,
+    only: &'static str,
+) -> Result<Vec<StoredMessage>> {
     let cursor = match after {
         Some(id) => match position(conn, thread_id, id)? {
             Some(pos) => Some(pos),
@@ -186,6 +211,7 @@ pub fn messages_after(
             SELECT rowid AS rid, {STORED_COLUMNS}
               FROM chat_messages
              WHERE thread_id = ?1 AND (?2 IS NULL OR (created_at, rowid) > (?2, ?3))
+               AND {only}
              ORDER BY created_at DESC, rowid DESC
              LIMIT ?4
          ) ORDER BY created_at ASC, rid ASC"
@@ -356,6 +382,36 @@ mod tests {
             })
             .collect();
         (conn, t, ids)
+    }
+
+    #[test]
+    fn notices_take_no_room_in_the_history_a_model_gets() {
+        let (conn, t, ids) = setup();
+        for i in 0..6 {
+            crate::chat::add_notice(
+                &conn,
+                &t,
+                &format!("helper {i} finished"),
+                &serde_json::json!({"kind": "helper"}),
+            )
+            .unwrap();
+        }
+        conn.execute(
+            "UPDATE chat_messages SET meta = 'not json' WHERE message_id = ?1",
+            [&ids[9]],
+        )
+        .unwrap();
+        let got = |after: Option<&str>, n| -> Vec<String> {
+            history_after(&conn, &t, after, n)
+                .unwrap()
+                .into_iter()
+                .map(|m| m.message.message_id)
+                .collect()
+        };
+        assert_eq!(got(None, 4), ids[6..]);
+        assert_eq!(got(Some(&ids[7]), 100), ids[8..]);
+        assert_eq!(messages_after(&conn, &t, None, 4).unwrap().len(), 4);
+        assert!(messages_after(&conn, &t, None, 4).unwrap()[0].is_notice());
     }
 
     fn new<'a>(t: &'a str, first: &'a str, last: &'a str) -> NewFold<'a> {

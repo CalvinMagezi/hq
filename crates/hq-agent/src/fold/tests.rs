@@ -119,6 +119,51 @@ fn a_cut_never_splits_two_owner_messages_from_their_reply() {
 }
 
 #[test]
+fn a_long_run_of_one_side_is_still_folded() {
+    // One question, then only replies: the turns HQ starts itself save no question.
+    let mut tail: Vec<_> = (0..40).map(|_| stored("assistant", "report")).collect();
+    tail[0] = stored("user", "keep me posted");
+    assert_eq!(plan_cut(&tail, &cfg(4)), Some(36));
+    // A run longer than one fold may read, with the owner's next message far behind it.
+    let long = "word ".repeat(3_000);
+    let mut tail: Vec<_> = (0..40).map(|_| stored("assistant", &long)).collect();
+    tail.push(stored("user", "what happened?"));
+    tail.push(stored("assistant", "a lot"));
+    assert!(plan_cut(&tail, &cfg(4)).is_some());
+    // Only questions (every reply failed).
+    let tail: Vec<_> = (0..12).map(|_| stored("user", "hello?")).collect();
+    assert_eq!(plan_cut(&tail, &cfg(4)), Some(8));
+}
+
+/// On a day of many helpers the chat fills with notices. They are not part of the model's history,
+/// so they must not take the place of messages that are.
+#[tokio::test]
+async fn notices_never_push_a_message_out_of_the_view() {
+    let db = Database::open_memory().unwrap();
+    let (t, ids) = thread_with(&db, 12);
+    db.with_conn(|c| {
+        for i in 0..40 {
+            hq_db::chat::add_notice(
+                c,
+                &t,
+                &format!("helper {i} finished"),
+                &serde_json::json!({"kind": "helper"}),
+            )?;
+        }
+        Ok(())
+    })
+    .unwrap();
+    let cfg = cfg(6);
+    assert!(
+        !needs_fold(&db, &t, &cfg).unwrap(),
+        "12 is not over twice 6"
+    );
+    let view = load_view(&db, &t, &cfg).unwrap();
+    let seen: Vec<_> = view.tail.iter().map(|m| &m.message.message_id).collect();
+    assert_eq!(seen, ids.iter().collect::<Vec<_>>());
+}
+
+#[test]
 fn a_huge_backlog_folds_in_bounded_pieces() {
     let big = "word ".repeat(3_000);
     let tail: Vec<_> = (0..60)
