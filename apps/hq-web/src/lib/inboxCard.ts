@@ -14,6 +14,13 @@ export function taskCheckId(n: NotificationItem): string | null {
   return new URLSearchParams(link.slice('/tasks?'.length)).get('task')
 }
 
+/** The helper an item is about: the one whose question it holds, else the page it links to, else the session its text opens with. */
+export function helperIdOf(n: NotificationItem): string | null {
+  const linked = /^\/helpers\/([^/?#]+)/.exec(n.metadata.link ?? '')
+  const named = /^Session (hs-\S+) on /.exec(n.description)
+  return n.metadata.dialog?.session_id ?? n.metadata.extra?.session_id ?? (linked ? decodeURIComponent(linked[1]) : null) ?? named?.[1] ?? null
+}
+
 /** A request waits 24 hours for its answer, then lapses (resolutions.md C-7). */
 export const REQUEST_LIFETIME_MS = 24 * 60 * 60 * 1000
 export const NOTIFY_HIDE_MS = 7 * 24 * 60 * 60 * 1000

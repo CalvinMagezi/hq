@@ -5,6 +5,7 @@ import { serverHqLine } from '~/lib/inboxCard'
 import { t } from '~/strings'
 import { updateKind, type UpdateKind } from './updateKind'
 import { clockTime } from '~/lib/time'
+import { noticeWords } from '~/lib/noticeWords'
 
 const KIND_ICON = { tasks: ClipboardCheck, helpers: Bot, hq: Check } as const satisfies Record<UpdateKind, unknown>
 
@@ -27,6 +28,7 @@ export function UpdateRow({ notification: n, selected, onClear, busy }: Props) {
   const unread = n.read === false && n.state === 'pending'
   // A request HQ cleared says why, in HQ's own words, where its description would be.
   const note = clearedNote(n.expired_reason)
+  const said = noticeWords(n.description, true)
   return (
     <div className="a-msg" data-testid="inbox-update" data-unread={unread || undefined}>
       <span className="a-av">
@@ -43,7 +45,7 @@ export function UpdateRow({ notification: n, selected, onClear, busy }: Props) {
           {unread && <span className="a-sr">{t('inbox_new_update')}: </span>}
           {title}
         </b>
-        <span>{note ? t('inbox_cleared_by_hq', { note }) : from ? `${from}. ${n.description}` : n.description}</span>
+        <span>{note ? t('inbox_cleared_by_hq', { note }) : from ? `${from}. ${said}` : said}</span>
       </Link>
       <span className="a-msg-time">
         {n.silenced && n.state === 'pending' && <BellOff className="a-ic sm" role="img" aria-label={t('inbox_silenced')} />}

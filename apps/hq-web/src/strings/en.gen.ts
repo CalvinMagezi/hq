@@ -392,6 +392,8 @@ export const en = {
   inbox_details: "Details",
   inbox_clear: "Clear",
   inbox_no_updates: "No updates.",
+  notice_from_helper: "On {computer}, it",
+  notice_then_continue: "then continue the helper",
   inbox_loading: "Opening the Inbox",
   inbox_load_failed: "The Inbox could not be loaded.",
   inbox_stale: "HQ did not answer, so this list may be old.",

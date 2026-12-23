@@ -1007,6 +1007,8 @@
     <string name="inbox_details">Details</string>
     <string name="inbox_clear">Clear</string>
     <string name="inbox_no_updates">No updates.</string>
+    <string name="notice_from_helper">On %1$s, it</string>
+    <string name="notice_then_continue">then continue the helper</string>
     <string name="inbox_loading">Opening the Inbox</string>
     <string name="inbox_load_failed">The Inbox could not be loaded.</string>
     <string name="inbox_stale">HQ did not answer, so this list may be old.</string>

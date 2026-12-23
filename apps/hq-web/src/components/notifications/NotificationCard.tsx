@@ -5,7 +5,7 @@ import { t } from '~/strings'
 import { useState, type ComponentType, type ReactNode } from 'react'
 import { Link } from '@tanstack/react-router'
 import { mustReadFirst, runsSomething } from '~/lib/chatApprovals'
-import { answerErrorLine, cardKind, lapsed, serverHqLine, taskCheckId, type CardKind } from '~/lib/inboxCard'
+import { answerErrorLine, cardKind, helperIdOf, lapsed, serverHqLine, type CardKind } from '~/lib/inboxCard'
 import { ClipboardCheck, LifeBuoy, ShieldAlert, Sparkles, TriangleAlert } from 'lucide-react'
 import type { NotificationItem } from '~/lib/notificationsApi'
 import {
@@ -20,11 +20,11 @@ import { clockTime, relTime } from '~/lib/time'
 import { AskAnswer, openAsk } from './AskAnswer'
 import { DialogAnswer, openDialog } from './DialogAnswer'
 import { SignInActions, SignInBody } from './SignInItem'
-import { SignOffActions, signOffKind } from './SignOffItem'
-import { WaitingButtons } from './WaitingButtons'
+import { OwnAnswer, hasOwnAnswer } from './OwnAnswer'
 import { useQuery } from '@tanstack/react-query'
 import { listDevices, signOutDevice } from '~/lib/deviceSignIn'
 import { toastAlert } from '~/lib/toast'
+import { noticeWords } from '~/lib/noticeWords'
 
 interface Props {
   notification: NotificationItem
@@ -52,9 +52,7 @@ export function NotificationCard({ notification, selected, onAction, onAnswered,
   const [sent, setSent] = useState<{ answer: string; at: Date } | null>(null)
   const kind = cardKind(notification)
   const ranOut = lapsed(notification)
-  const stuckOpen = kind === 'stuck' && isPending && !ranOut
   const sandboxGrant = isSandboxGrantNotification(notification)
-  const signOff = signOffKind(notification)
   const act = async (id: string, action: string, opts?: { starter?: string }) => {
     setFailure(null)
     setRefused(false)
@@ -87,17 +85,13 @@ export function NotificationCard({ notification, selected, onAction, onAnswered,
     retry: false,
   })
   const device = devices.data?.devices.find((d) => d.id === signInId)?.label ?? null
-  const helperId = notification.metadata.extra?.session_id ?? notification.id
+  const helperId = helperIdOf(notification)
   const Icon = KIND_ICON[kind]
   const where = [serverHqLine(notification), relTime(notification.created_at)].filter(Boolean).join(' · ')
   // A task to check is looked over on its own page, never approved from the card.
   const taskCheck = kind === 'task_check'
-  // A helper stopped at its limits, or a desk at its cap, is resumed or stopped by name, never "allowed".
-  const paused = notification.waiting?.kind === 'paused_helper' ? notification.waiting : null
-  // Approving a secret request's notice hands over no secret: it is typed on its own card in the chat.
-  const secret = notification.waiting?.kind === 'secret' ? notification.waiting.buttons[0] : null
-  const approvable = !taskCheck && !paused && !signOff && !secret && notification.actions.includes('approve')
-  const checkTaskId = taskCheck ? taskCheckId(notification) : null
+  const own = hasOwnAnswer(notification)
+  const approvable = !own && notification.actions.includes('approve')
 
   const signInActions =
     isPending && signInId ? (
@@ -114,9 +108,9 @@ export function NotificationCard({ notification, selected, onAction, onAnswered,
     ) : null
 
   const parsedGrant = sandboxGrant ? parseSandboxGrantNotification(notification, sandboxGrants.data?.grants) : null
-  const quoted = !ranOut && !stuckOpen && !dialog && !ask && !signInActions && (sandboxGrant || approvable)
+  const quoted = !ranOut && !dialog && !ask && !signInActions && (sandboxGrant || approvable)
   let answer: ReactNode = null
-  if (!ranOut && !stuckOpen) {
+  if (!ranOut) {
     if (ask) {
       answer = <AskAnswer notification={notification} ask={ask} onAnswered={onAnswered} onDismiss={() => void act(notification.id, 'dismiss')} />
     } else if (dialog) {
@@ -140,44 +134,8 @@ export function NotificationCard({ notification, selected, onAction, onAnswered,
           }
         />
       )
-    } else if (taskCheck && isPending) {
-      // Clearing the notice is HQ's "Not now"; the task itself is judged on its own page.
-      const later = notification.waiting?.buttons.find((b) => b.call.type === 'action')
-      answer = (
-        <div className="a-card-actions">
-          {later && (
-            <button type="button" className="a-btn secondary" disabled={loadingAction !== null} onClick={() => void act(notification.id, 'reject')}>
-              {later.label}
-            </button>
-          )}
-          <Link
-            to="/tasks"
-            search={checkTaskId ? { task: checkTaskId } : {}}
-            className="a-btn"
-            onClick={checkTaskId ? peekOnClick({ kind: 'task', id: checkTaskId }) : undefined}
-          >
-            {t('tasks_check_it')}
-          </Link>
-        </div>
-      )
-    } else if (paused && isPending) {
-      answer = (
-        <WaitingButtons
-          buttons={paused.buttons}
-          disabled={loadingAction !== null}
-          onCall={(call) => call.type === 'action' && void act(notification.id, call.action)}
-        />
-      )
-    } else if (secret && isPending) {
-      answer = (
-        <div className="a-card-actions">
-          <Link to="/chat" className="a-btn">
-            {secret.label}
-          </Link>
-        </div>
-      )
-    } else if (signOff && isPending) {
-      answer = <SignOffActions notification={notification} kind={signOff} busy={loadingAction !== null} onAction={(a) => void act(notification.id, a)} />
+    } else if (own && isPending) {
+      answer = <OwnAnswer notification={notification} busy={loadingAction !== null} onAction={(a) => void act(notification.id, a)} />
     } else if (approvable) {
       answer = (
         <ApprovalCard
@@ -227,14 +185,14 @@ export function NotificationCard({ notification, selected, onAction, onAnswered,
         </span>
       </div>
       {signInId && <SignInBody device={device} createdAt={notification.created_at} />}
-      {!signInId && !quoted && !dialog && !ask && <p className="a-body-sm">{taskCheck ? t('tasks_finished_plain') : notification.description}</p>}
+      {!signInId && !quoted && !dialog && !ask && <p className="a-body-sm">{taskCheck ? t('tasks_finished_plain') : noticeWords(notification.description, true)}</p>}
       {failure && !approvable && (
         <p role="alert" className="a-stale">
           <TriangleAlert className="a-ic" aria-hidden="true" />
           <span>{failure}</span>
         </p>
       )}
-      {refused && (
+      {refused && helperId && (
         <Link to="/helpers/$id" params={{ id: helperId }} className="a-btn secondary" onClick={peekOnClick({ kind: 'helper', id: helperId })}>
           {t('inbox_open_helper')}
         </Link>
@@ -245,13 +203,6 @@ export function NotificationCard({ notification, selected, onAction, onAnswered,
         </p>
       )}
       {ranOut && <p className="a-cap a-muted">{t('inbox_request_ran_out')}</p>}
-      {stuckOpen && (
-        <div className="a-card-actions">
-          <Link to="/helpers/$id" params={{ id: helperId }} className="a-btn" onClick={peekOnClick({ kind: 'helper', id: helperId })}>
-            {t('inbox_open_it_to_see')}
-          </Link>
-        </div>
-      )}
       {answer}
     </article>
   )
