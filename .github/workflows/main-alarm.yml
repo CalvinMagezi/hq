@@ -36,7 +36,7 @@ jobs:
     env:
       GH_TOKEN: ${{ github.token }}
       REPO: ${{ github.repository }}
-      WATCHED: "android.yml android-app.yml ci.yml release.yml windows-lite.yml"
+      WATCHED: "android.yml android-app.yml ci.yml release.yml release-mac.yml windows-lite.yml"
     steps:
       - name: Open, update or close an issue per watched workflow
         run: |
