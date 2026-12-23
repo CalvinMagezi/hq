@@ -201,12 +201,12 @@ export function startPage(backend: Backend, doc: Document = document): { stop():
     return agentRows(v).filter((r) => r.need === 'blocked').length + (v.helpers ?? []).filter((h) => h.need === 'blocked').length
   }
 
-  /** The amber count in the signal bar: everything waiting, the desks here and what HQ holds. It opens Sign-off. */
+  /** The amber count in the signal bar: everything waiting, the helpers here and what HQ holds. It opens the Inbox. */
   function drawWaiting(): void {
     const n = Math.max(webWaiting, view ? waiting(view) : 0)
     waitingEl.hidden = n === 0
     waitingEl.textContent = `${n} waiting for you`
-    waitingEl.title = 'Open Sign-off (Option Cmd 3)'
+    waitingEl.title = 'Open the Inbox (Option Cmd 3)'
   }
 
   /** What follows from another place being on show: the spine lights it. */
@@ -719,7 +719,7 @@ export function startPage(backend: Backend, doc: Document = document): { stop():
       mark.append(need === 'working' ? h(doc, 'span', 'spin') : h(doc, 'span', 'alert', '!'))
       row.append(mark)
     }
-    const addDesk = h(doc, 'button', 'add-desk', '', { type: 'button', title: 'New desk on this floor', 'aria-label': `New desk on ${title}` })
+    const addDesk = h(doc, 'button', 'add-desk', '', { type: 'button', title: 'New helper on this floor', 'aria-label': `New helper on ${title}` })
     addDesk.append(icon(doc, 'plus', 11))
     addDesk.addEventListener('click', (e) => {
       e.stopPropagation()

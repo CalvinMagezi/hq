@@ -4,6 +4,8 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+# A document export is a file: it lands in a folder of its own that is removed with it.
+tempfile = "3"
 hq-host = { workspace = true }
 hq-lease = { workspace = true }
 hq-mods = { workspace = true }
@@ -70,7 +72,6 @@ hq-gate = { workspace = true }
 libc = "0.2"
 
 [dev-dependencies]
-tempfile = "3"
 toml = { workspace = true }
 filetime = "0.2"
 zip = { version = "9", default-features = false, features = ["deflate"] }

@@ -571,7 +571,7 @@
             "action": "stop_desk",
             "type": "action"
           },
-          "label": "Stop the desk",
+          "label": "Stop the helper",
           "tone": "danger"
         },
         {

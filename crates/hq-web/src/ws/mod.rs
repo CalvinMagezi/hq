@@ -29,6 +29,9 @@ mod screen_tests;
 mod shared_tests;
 mod steer;
 mod thread;
+mod topic_chat;
+#[cfg(test)]
+mod topic_chat_tests;
 #[cfg(test)]
 mod topic_tests;
 use record::SharedRecord;
@@ -423,7 +426,7 @@ async fn end_chat_turn(state: &Arc<WsState>, thread_id: &str, after: AfterEnd) {
         );
     }
     state.broadcast(
-        &json!({"type": "turn_end", "thread_id": thread_id, "stopped": true, "message_id": message_id}).to_string(),
+        &topic_chat::tag(&state.db, Some(thread_id), json!({"type": "turn_end", "thread_id": thread_id, "stopped": true, "message_id": message_id})).to_string(),
     );
     // After `turn_end`, so every tab shows the old reply as over before the new one starts.
     if let Some(record) = resend {
@@ -731,7 +734,8 @@ pub(crate) async fn start_driver_turn_if(
         .unwrap_or_else(|e| e.into_inner())
         .set_vault(state.vault_path.clone());
     steer::bind(&record, state);
-    state.broadcast(&json!({"type": "turn_start", "thread_id": thread_id}).to_string());
+    let started = json!({"type": "turn_start", "thread_id": thread_id});
+    state.broadcast(&topic_chat::tag(&state.db, Some(thread_id), started).to_string());
     let turn = ChatTurn {
         db: state.db.clone(),
         tx: state.tx.clone(),
@@ -794,20 +798,18 @@ pub(crate) fn post_assistant_message(
         .get("for_owner")
         .and_then(|v| v.as_bool())
         .unwrap_or(false);
-    state.broadcast(
-        &json!({
-            "type": "turn_end",
-            "thread_id": thread_id,
-            "message_id": saved.message_id,
-            "for_owner": for_owner,
-            "needs_owner": crate::reply_notice::proposes_to_owner(content)
-                || meta
-                    .get("quick_replies")
-                    .and_then(|q| q.as_array())
-                    .is_some_and(|q| !q.is_empty()),
-        })
-        .to_string(),
-    );
+    let ended = json!({
+        "type": "turn_end",
+        "thread_id": thread_id,
+        "message_id": saved.message_id,
+        "for_owner": for_owner,
+        "needs_owner": crate::reply_notice::proposes_to_owner(content)
+            || meta
+                .get("quick_replies")
+                .and_then(|q| q.as_array())
+                .is_some_and(|q| !q.is_empty()),
+    });
+    state.broadcast(&topic_chat::tag(&state.db, Some(thread_id), ended).to_string());
     Some(saved.message_id)
 }
 
@@ -961,6 +963,11 @@ impl ChatTurn {
             }
             _ => None,
         };
+        // A topic chat's turns, the owner's and HQ's own, are told which topic they are in.
+        let topic_card = topic_card.or_else(|| {
+            let thread = self.tid.as_deref()?;
+            topic_chat::brief(&self.db, thread)
+        });
         if let Some(card) = &topic_card {
             self.record
                 .lock()
@@ -1370,7 +1377,7 @@ impl ChatTurn {
         // A routine's answer is what the owner asked for in writing, so it notifies like a reply.
         let for_owner = self.is_owner_reply()
             || (failure.is_none() && !content.trim().is_empty() && self.routine_run().is_some());
-        self.send(json!({
+        let ended = json!({
             "type": "turn_end",
             "thread_id": self.tid,
             "message_id": message_id,
@@ -1380,7 +1387,8 @@ impl ChatTurn {
                 && failure.is_none()
                 && self.ask.is_none()
                 && crate::reply_notice::proposes_to_owner(content),
-        }));
+        });
+        self.send(topic_chat::tag(&self.db, self.tid.as_deref(), ended));
         let Some(t) = &self.tid else { return };
         let mut guard = self.turns.write().await;
         let removed = guard.get(t).is_some_and(|slot| slot.abort.id() == task_id)

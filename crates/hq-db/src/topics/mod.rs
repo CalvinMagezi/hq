@@ -24,11 +24,13 @@
 //! * [`filing`]: what is sent from inside a topic, and the guard on edits.
 //! * [`cascade`]: what deleting messages (an edit or a regenerate) leaves behind.
 //! * [`trust`]: which topic names a model may ever be shown.
+//! * [`chat`]: a topic's own chat thread, beside the main chat.
 
 pub mod actions;
 pub mod auto_fold;
 pub mod card;
 pub mod cascade;
+pub mod chat;
 pub mod detail;
 pub mod edges;
 pub mod filing;

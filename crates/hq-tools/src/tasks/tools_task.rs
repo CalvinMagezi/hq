@@ -322,8 +322,8 @@ impl HqTool for TaskListTool {
     fn description(&self) -> &str {
         "List tasks, filtered by space, initiative, status, tag or priority. `tag` also finds an \
          agent's queue: agents are routed by tag, so `{\"tag\": \"reviewer\"}` returns every task \
-         tagged for \"reviewer\". Rows leave out `description` unless include_description is true; \
-         task_get returns one task in full. Replies are paged: check `has_more` and pass `offset` for \
+         tagged for \"reviewer\". `compact` gives short rows, for reading many; other rows omit \
+         `description` unless include_description. task_get returns one in full. Replies are paged: check `has_more` and pass `offset` for \
          the rest, never assume one reply is the whole list."
     }
     fn parameters(&self) -> Value {
@@ -342,7 +342,8 @@ impl HqTool for TaskListTool {
                 "topic": { "type": "string", "description": "Only this topic's tasks: its tag from the topic list" },
                 "search": { "type": "string", "description": "Words that must all appear in the title, description or id" },
                 "updated_since": { "type": "string", "description": "Only tasks changed after this UTC time or date. Pass the previous reply's `as_of` to poll." },
-                "sort": { "type": "string", "enum": ["updated", "created", "priority"], "description": "Latest activity (default), newest or most urgent first" },
+                "sort": { "type": "string", "enum": ["activity", "updated", "created", "priority"], "description": "Default: activity, the latest real work" },
+                "compact": { "type": "boolean" },
                 "archived": { "type": "boolean", "description": "List deleted tasks instead of the rest" },
                 "shelf": { "type": "string", "enum": ["include", "exclude", "only"], "description": "Shelved tasks (task_shelve): include (default), leave out or list only them" },
                 "stale": { "type": "boolean", "description": "Only in-progress tasks nobody holds that look abandoned (see task_stale)" },
@@ -358,7 +359,7 @@ impl HqTool for TaskListTool {
         true
     }
     fn search_hint(&self) -> Option<&str> {
-        Some("list/filter tasks by space, initiative, status, tag, priority; find my queue by tag")
+        Some("List open tasks or find my queue by tag, space, initiative, status or priority")
     }
     async fn execute(&self, args: Value) -> Result<Value> {
         let mut filter = t::TaskFilter {
@@ -390,7 +391,10 @@ impl HqTool for TaskListTool {
             updated_since: opt_str(&args, "updated_since")
                 .map(|s| t::normalize_since(&s))
                 .transpose()?,
-            sort: t::TaskSort::parse(&arg_str(&args, "sort"))?,
+            sort: match arg_str(&args, "sort").as_str() {
+                "" => t::TaskSort::Activity,
+                named => t::TaskSort::parse(named)?,
+            },
             ..Default::default()
         };
         // The server's clock a second before the read: the next `updated_since` for a poll. A change
@@ -407,8 +411,14 @@ impl HqTool for TaskListTool {
             .get("include_description")
             .and_then(|v| v.as_bool())
             .unwrap_or(false);
+        let compact = bool_arg(&args, "compact")?.unwrap_or(false);
+        // A compact page ends where the reply is full, so ask for as many as there may be.
         let limit = arg_usize(&args, "limit")
-            .unwrap_or(DEFAULT_LIST_PAGE)
+            .unwrap_or(if compact {
+                t::MAX_LIST_LIMIT
+            } else {
+                DEFAULT_LIST_PAGE
+            })
             .clamp(1, t::MAX_LIST_LIMIT);
         let offset = arg_usize(&args, "offset").unwrap_or(0);
         let caller = crate::harness_session::caller_session(&args).map(str::to_string);
@@ -424,7 +434,7 @@ impl HqTool for TaskListTool {
         let want_stale = args.get("stale").and_then(Value::as_bool).unwrap_or(false);
         let stale_hours = i64::try_from(self.settings.stale_hours()).unwrap_or(i64::MAX);
         let ttl = super::tools_lease::ttl_secs(&self.settings);
-        let (tasks, total) = self
+        let (tasks, total, short_rows) = self
             .db
             .call_waiting(hq_db::pool::INTERACTIVE_WAIT, move |c| {
                 let scope = match &caller {
@@ -471,9 +481,29 @@ impl HqTool for TaskListTool {
                 }
                 filter.limit = Some(limit);
                 filter.offset = offset;
-                Ok((t::list_tasks(c, &filter)?, t::count_tasks(c, &filter)?))
+                let tasks = t::list_tasks(c, &filter)?;
+                let short_rows = compact
+                    .then(|| super::compact::rows(c, &tasks))
+                    .transpose()?;
+                Ok((tasks, t::count_tasks(c, &filter)?, short_rows))
             })
             .await?;
+        if let Some(rows) = short_rows {
+            let next_offset = offset + rows.len();
+            return Ok(with_onboarding(
+                &args,
+                json!({
+                    "count": rows.len(),
+                    "total": total,
+                    "offset": offset,
+                    "has_more": (next_offset as i64) < total,
+                    "next_offset": next_offset,
+                    "as_of": as_of,
+                    "columns": super::compact::COLUMNS,
+                    "rows": rows
+                }),
+            ));
+        }
         // Full descriptions push a list past the MCP gateway's size cap, which cuts
         // the middle out of the JSON and silently drops tasks.
         let rows = tasks.iter().map(|task| {
@@ -584,6 +614,10 @@ impl HqTool for TaskGetTool {
     fn name(&self) -> &str {
         "task_get"
     }
+    fn search_hint(&self) -> Option<&str> {
+        Some("Show task details by internal or display ID, including subtasks and dependencies")
+    }
+
     fn description(&self) -> &str {
         "Get a single task by its internal id or display id (e.g. \"AGENT-HQ-027\"), with its \
          sub-tasks and the tasks it is blocking. blocked_by lists open dependencies."

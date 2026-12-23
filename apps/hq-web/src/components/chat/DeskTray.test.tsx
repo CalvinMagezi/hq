@@ -90,7 +90,7 @@ describe('DeskTray', () => {
     expect(summary.overflowState).toBe('working')
 
     const html = await renderTray(sessions)
-    expect(html).toContain('At their desks')
+    expect(html).toContain('Helpers at work')
     expect(html).toContain('Deploy check')
     expect(html).toContain('2 more working')
     expect(html.match(/class="hq-desk-row"/g)).toHaveLength(MAX_DESK_ROWS)
@@ -127,7 +127,7 @@ describe('DeskTray', () => {
     expect(html).toContain('>1h<')
   })
 
-  test('renders inside SessionsPanel under At their desks when desks are running, and hides when empty', async () => {
+  test('renders inside SessionsPanel under Helpers at work when desks are running, and hides when empty', async () => {
     const renderPanel = async (desks: HarnessSession[]) => {
       const view = createElement(
         QueryClientProvider,
@@ -148,11 +148,11 @@ describe('DeskTray', () => {
     }
 
     const emptyHtml = await renderPanel([])
-    expect(emptyHtml).not.toContain('At their desks')
+    expect(emptyHtml).not.toContain('Helpers at work')
     expect(emptyHtml).not.toContain('data-testid="desk-tray"')
 
     const withDesksHtml = await renderPanel([makeSession('d1', { label: 'Build fix', agent_status: 'working' })])
-    expect(withDesksHtml).toContain('At their desks')
+    expect(withDesksHtml).toContain('Helpers at work')
     expect(withDesksHtml).toContain('Build fix')
     expect(withDesksHtml).toContain('data-testid="desk-tray"')
   })

@@ -29,7 +29,7 @@ pub fn refuse_if_paused(db: &Database, session_id: &str) -> Result<()> {
     let id = session_id.to_string();
     if db.with_conn(move |c| desk_caps::is_paused(c, &id))? {
         bail!(
-            "session {session_id} is paused: it reached the spending cap its owner set. The owner can raise the cap or stop it in Sign-off."
+            "session {session_id} is paused: it reached the spending cap its owner set. The owner can raise the cap or stop it in the Inbox."
         );
     }
     Ok(())
@@ -55,7 +55,7 @@ pub fn enforce(db: &Database) -> Result<usize> {
             format!("{label} reached its spending cap"),
             format!(
                 "{label} has spent ${spent:.2} of its ${cap:.2} cap. HQ sends it no more work until \
-                 you answer. Raise the cap by the same amount again, or stop the desk."
+                 you answer. Raise the cap by the same amount again, or stop the helper."
             ),
         )
         .with_dedup_key(format!(

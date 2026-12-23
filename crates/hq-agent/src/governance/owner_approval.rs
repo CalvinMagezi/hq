@@ -449,6 +449,60 @@ impl OwnerApproval {
         owner_approval_prefix(&self.scope)
     }
 
+    /// The request prefixes that share this chat's waiting cap, this chat's first. The main chat
+    /// and the topic chats have one cap between them; any other chat has its own.
+    fn cap_prefixes(&self) -> anyhow::Result<Vec<String>> {
+        let mut prefixes = vec![self.prefix()];
+        let thread = self
+            .scope
+            .strip_prefix(WEB_SCOPE_PREFIX)
+            .unwrap_or_default();
+        let others = self.db.with_conn(|c| {
+            if hq_db::chat::is_owner_thread(c, thread)? {
+                hq_db::chat::owner_thread_ids(c)
+            } else {
+                Ok(Vec::new())
+            }
+        })?;
+        prefixes.extend(
+            others
+                .iter()
+                .filter(|t| t.as_str() != thread)
+                .map(|t| owner_approval_prefix(&format!("{WEB_SCOPE_PREFIX}{t}"))),
+        );
+        Ok(prefixes)
+    }
+
+    /// Requests waiting against this chat's cap, raised since `since`.
+    pub(super) fn waiting_since(
+        &self,
+        since: chrono::DateTime<chrono::Utc>,
+    ) -> anyhow::Result<i64> {
+        let mut waiting = 0;
+        for prefix in self.cap_prefixes()? {
+            waiting += value_items::count_waiting_since_with_prefix(&self.db, &prefix, since)?;
+        }
+        Ok(waiting)
+    }
+
+    /// Retires one request at least `stale_minutes` old that counts against this chat's cap, this
+    /// chat's own first. True if one was retired.
+    fn retire_stale(
+        &self,
+        since: chrono::DateTime<chrono::Utc>,
+        stale_minutes: i64,
+    ) -> anyhow::Result<bool> {
+        let older_than = chrono::Utc::now() - chrono::Duration::minutes(stale_minutes);
+        for prefix in self.cap_prefixes()? {
+            if value_items::retire_oldest_waiting_since_with_prefix(
+                &self.db, &prefix, since, older_than,
+            )? {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
     /// Bound to the arguments and to any stored text the call acts on (a handoff's task text).
     pub(super) fn key(&self, tool: &str, args: &Value, stored: Option<&str>) -> String {
         let digest = hq_core::approval_key::args_digest(args);
@@ -635,19 +689,14 @@ impl OwnerApproval {
         why_here: Option<&str>,
     ) -> Result<(), String> {
         let since = chrono::Utc::now() - chrono::Duration::hours(WAITING_COUNT_HOURS);
-        let waiting = value_items::count_waiting_since_with_prefix(&self.db, &self.prefix(), since)
-            .map_err(|_| lookup_failed())?;
+        let waiting = self.waiting_since(since).map_err(|_| lookup_failed())?;
         // A card left waiting a while is stale: the model has moved on to another wording, and the
         // owner should find the newest five, not be told to answer them before anything else can
         // be asked. Only a tight loop (every card minutes old) still reaches the refusal.
         let replaced = waiting >= MAX_WAITING_APPROVALS
-            && value_items::retire_oldest_waiting_since_with_prefix(
-                &self.db,
-                &self.prefix(),
-                since,
-                chrono::Utc::now() - chrono::Duration::minutes(STALE_CARD_MINUTES),
-            )
-            .map_err(|_| lookup_failed())?;
+            && self
+                .retire_stale(since, STALE_CARD_MINUTES)
+                .map_err(|_| lookup_failed())?;
         if waiting >= MAX_WAITING_APPROVALS && !replaced {
             return Err(format!(
                 "{MAX_WAITING_APPROVALS} approval requests from this chat are already waiting for \
@@ -689,6 +738,12 @@ impl OwnerApproval {
         let taint = taint.or_else(|| {
             (because.tainted && tool == hq_tools::e2e::TOOL)
                 .then(|| hq_tools::e2e::TAINT_NOTE.to_string())
+        });
+        let taint = taint.or_else(|| {
+            (because.tainted
+                && tool == hq_tools::browser::TOOL
+                && hq_tools::browser::sign_in::types_a_login(&held))
+            .then(|| hq_tools::browser::sign_in::TAINT_NOTE.to_string())
         });
         let taint = taint.or_else(|| {
             (because.tainted && tool == hq_tools::phone_adb::TOOL)

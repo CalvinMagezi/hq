@@ -50,6 +50,7 @@ pub(crate) const CATALOGUE: &[ToolSpec] = &[
     spec("approvals_census", Surfaces::Mcp, approvals_census).db(),
     spec("trace", Surfaces::Mcp, trace).db(),
     spec("browser", Surfaces::Chat, browser).db(),
+    spec("helper_browser", Surfaces::Mcp, helper_browser),
     spec("background_turns", Surfaces::Both, background_turns).db(),
     spec("subagent_runs", Surfaces::Both, subagent_runs).db(),
     spec("watches", Surfaces::Chat, watches).db(),
@@ -249,6 +250,12 @@ fn browser(_: &ToolServices) -> Tools {
     vec![Box::new(hq_tools::browser::BrowserTool::new())]
 }
 
+/// The sites the owner lent a helper. Over MCP, where it answers only a helper's own session:
+/// the gateway names the caller, and the computer holds the lend.
+fn helper_browser(_: &ToolServices) -> Tools {
+    vec![Box::new(hq_tools::browser::HelperBrowserTool::new())]
+}
+
 fn watch_origin(s: &ToolServices) -> Option<hq_tools::background_turns::WatchOrigin> {
     s.identity()
         .and_then(hq_tools::background_turns::WatchOrigin::from_identity)
@@ -382,7 +389,10 @@ fn settings_show(_: &ToolServices) -> Tools {
 }
 
 fn routines(s: &ToolServices) -> Tools {
-    hq_tools::routines::create_routine_tools(s.db(), s.vault_path.clone())
+    let thread = s.identity().and_then(|id| {
+        hq_tools::reminders::tools::ReminderOrigin::from_identity(&s.db(), id).thread_id
+    });
+    hq_tools::routines::create_routine_tools(s.db(), s.vault_path.clone(), thread)
 }
 
 /// Remote MCP servers from `remote_mcp:`. The guardian drops the ones marked

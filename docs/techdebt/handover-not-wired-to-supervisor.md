@@ -1,6 +1,6 @@
-# Nothing calls the automatic handover yet
+# Only one trigger raises the automatic handover
 
-**Reason skipped:** The handover engine and its internal command landed first; wiring the session supervisor to raise a handover is a separate step.
+**Reason skipped:** The handover engine and its internal command landed first; wiring the session supervisor to raise a handover for the other causes is a separate step.
 **Date:** 2026-12-15
 **Where:** `crates/hq-tools/src/harness_session/handover/`, the session supervisor
 **Remove when:** The supervisor also calls `supervisor_command` on a declined lane failure and an unreachable host, and writes the heartbeat on every sweep.
