@@ -49,6 +49,7 @@ pub(crate) const CATALOGUE: &[ToolSpec] = &[
     spec("night", Surfaces::Chat, night).db(),
     spec("approvals_census", Surfaces::Mcp, approvals_census).db(),
     spec("trace", Surfaces::Mcp, trace).db(),
+    spec("egress_report", Surfaces::Both, egress_report).db(),
     spec("browser", Surfaces::Chat, browser).db(),
     spec("helper_browser", Surfaces::Mcp, helper_browser),
     spec("background_turns", Surfaces::Both, background_turns).db(),
@@ -242,6 +243,13 @@ fn trace(s: &ToolServices) -> Tools {
             s.vault_path.clone(),
         )),
     ]
+}
+
+/// What left this machine, to whom, and what the folder rules held back.
+fn egress_report(s: &ToolServices) -> Tools {
+    vec![Box::new(hq_tools::egress_report::EgressReportTool::new(
+        s.db(),
+    ))]
 }
 
 /// The owner's own Chrome: native chat only, never the MCP registry, where any local client
