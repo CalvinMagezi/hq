@@ -2227,6 +2227,9 @@
     <string name="voice_nothing_heard">I did not catch that. Tap and try again.</string>
     <string name="voice_engine_failed">Voice could not start on this phone. The details are in the app log.</string>
     <string name="speech_title">Speech model</string>
+    <string name="speech_word_fix">%1$s → %2$s</string>
+    <string name="speech_word_fix_change">Change %1$s to %2$s</string>
+    <string name="speech_word_fix_keep">Keep %1$s</string>
     <string name="speech_on_phone">On this phone</string>
     <string name="speech_language">Language</string>
     <string name="speech_keep_ready">Keep speech ready</string>

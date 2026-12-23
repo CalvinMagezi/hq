@@ -81,6 +81,9 @@ fun Composer(state: ChatUiState, actions: ChatActions, onVoice: (Int, Int) -> Un
         if (state.offRecord) OffRecordLine()
         if (state.dictation.active) DictationLine(state.dictation)
         if (state.contexts.isNotEmpty() || state.editing != null) ItemChips(state, actions)
+        // Words that may have been misheard, only while they are still in the box.
+        val fixes = remember(state.draft, state.wordFixes) { state.wordFixes.filter { it.placeIn(state.draft) != null } }
+        if (fixes.isNotEmpty() && !state.dictation.active) WordFixRow(fixes, actions.onAcceptFix, actions.onRejectFix, Modifier.padding(horizontal = 8.dp))
         MessageRow(state, actions, onVoice, sendHeld = guarded)
     }
 }
@@ -198,6 +201,7 @@ private fun MessageRow(state: ChatUiState, actions: ChatActions, onVoice: (Int, 
                 }
             },
             keyboardOptions = HqKeyboard.Sentences,
+            visualTransformation = remember(state.wordFixes) { underlineFixes(state.wordFixes) },
         )
         // Off the record sits by the send button; an edit keeps the edited message's marks, so it is not offered then.
         if (state.editing == null) OffRecordToggle(state.offRecord, actions.onToggleOffRecord)

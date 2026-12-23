@@ -1,4 +1,4 @@
-package online.agenthq.keys
+package online.agenthq.lexicon
 
 import java.util.Arrays
 
@@ -15,7 +15,7 @@ import java.util.Arrays
  * Not thread safe: a lookup reuses scratch buffers so it allocates nothing but its result. Use it from
  * one thread (the keyboard's main thread).
  */
-internal class WordIndex(words: List<String>) {
+class WordIndex(words: List<String>) {
     private val count = words.size
     private val bytes: ByteArray
     private val starts = IntArray(count + 1)
