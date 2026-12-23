@@ -1,8 +1,8 @@
-# Changing a workbook in place leaves some edits to a spreadsheet program
+# Changing a file in place leaves some edits to an office program
 
-**Reason skipped:** the first version covers cell changes, which is what the daily trackers need.
+**Reason skipped:** the first version covers cell changes, which is what the daily trackers, quotes and decks need.
 **Date:** 2026-12-23
-**Where:** `crates/suite/hq-suite-patch/src/xlsx.rs`, `crates/suite/hq-suite-patch/src/recalc.rs`
+**Where:** `crates/suite/hq-suite-patch/src/xlsx.rs`, `crates/suite/hq-suite-patch/src/text.rs`, `crates/suite/hq-suite-patch/src/runs.rs`
 **Remove when:** each limit below is either built or judged not worth building.
 
 Left out of the first version of `office_open` `set` (`hq-suite-xlsx` `patch.rs`, `recalc.rs`):
@@ -15,4 +15,9 @@ Left out of the first version of `office_open` `set` (`hq-suite-xlsx` `patch.rs`
 - A workbook with macros, links to other files or embedded objects is refused by the capped reader,
   even though the patcher would copy those parts untouched.
 
-Not checked: a file saved by Microsoft Excel itself, and opening a changed copy in Excel.
+- Word and PowerPoint: no new table rows or slides, nothing inside a Word text box, and no check
+  that longer words still fit a slide's box.
+- SmartArt, chart titles and Word comments and footnotes are not listed, so they cannot be changed.
+
+Not checked: files saved by Microsoft Office itself, and opening a changed copy in Office or on a
+phone. The check was LibreOffice on files made with openpyxl, python-docx and python-pptx.

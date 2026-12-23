@@ -1,12 +1,15 @@
-//! Changing cells of a workbook from elsewhere and keeping the rest of the file as it was
-//! (`office_open` with `set`). The original is never written: the changed copy is returned.
+//! Changing a workbook, document or deck from elsewhere and keeping the rest of the file as it
+//! was (`office_open` with `look` and `set`): cells of a workbook, words of the other two. The
+//! original is never written: the changed copy is returned.
 
 use std::path::Path;
 
 use anyhow::{Context, Result, anyhow, bail};
 use hq_convert::ingest::{FormulaCaps, FormulaSheet, Limits, read_formulas};
-use hq_suite_patch::{CellChange, NewValue, parse_cell, patch_workbook};
+use hq_suite_patch::{CellChange, NewValue, TextFile, parse_cell, patch_workbook};
 use serde_json::{Value, json};
+
+use crate::in_place_text;
 
 /// Most cells one look returns.
 const MAX_LOOK: usize = 300;
@@ -17,22 +20,36 @@ fn read(bytes: &[u8]) -> Result<Vec<FormulaSheet>> {
     read_formulas(bytes, &Limits::default(), &FormulaCaps::default()).map_err(|e| anyhow!("{e}"))
 }
 
-fn load(file: &Path) -> Result<Vec<u8>> {
-    let is_xlsx = file
-        .extension()
-        .and_then(|e| e.to_str())
-        .is_some_and(|e| e.eq_ignore_ascii_case("xlsx"));
-    if !is_xlsx {
-        bail!("only an .xlsx workbook can be read or changed where it is");
-    }
-    let size = std::fs::metadata(file)?.len();
-    if size > Limits::default().max_input_bytes {
-        bail!("that workbook is too large to change here");
-    }
-    std::fs::read(file).with_context(|| format!("{} cannot be read", file.display()))
+/// What a file is changed as.
+#[derive(Debug, Clone, Copy)]
+enum Kind {
+    Cells,
+    Words(TextFile),
 }
 
-fn short(text: &str) -> String {
+/// The file's bytes and how it is changed, by its extension.
+fn load(file: &Path) -> Result<(Vec<u8>, Kind)> {
+    let kind = match file
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(str::to_ascii_lowercase)
+        .as_deref()
+    {
+        Some("xlsx") => Kind::Cells,
+        Some("docx") => Kind::Words(TextFile::Docx),
+        Some("pptx") => Kind::Words(TextFile::Pptx),
+        _ => bail!("only an .xlsx, .docx or .pptx file can be read or changed where it is"),
+    };
+    let size = std::fs::metadata(file)?.len();
+    if size > Limits::default().max_input_bytes {
+        bail!("that file is too large to change here");
+    }
+    let bytes =
+        std::fs::read(file).with_context(|| format!("{} cannot be read", file.display()))?;
+    Ok((bytes, kind))
+}
+
+pub(crate) fn short(text: &str) -> String {
     if text.chars().count() <= MAX_SHOWN {
         text.to_string()
     } else {
@@ -52,10 +69,18 @@ fn holds(sheet: &FormulaSheet, col: u32, row: u32) -> String {
         })
 }
 
-/// The tabs of the workbook, and the filled cells of `tab` (the first visible one when empty),
-/// from row `from` (1-based).
+/// What the file holds, from `from` (1-based): a workbook's tabs and the filled cells of `tab`
+/// (the first visible one when empty) from that row, or the paragraphs from that number.
 pub fn look(file: &Path, tab: &str, from: u32) -> Result<Value> {
-    let sheets = read(&load(file)?)?;
+    let (bytes, kind) = load(file)?;
+    match kind {
+        Kind::Cells => look_cells(&bytes, tab, from),
+        Kind::Words(words) => in_place_text::look(&bytes, words, from),
+    }
+}
+
+fn look_cells(bytes: &[u8], tab: &str, from: u32) -> Result<Value> {
+    let sheets = read(bytes)?;
     let wanted = tab.trim();
     let sheet = if wanted.is_empty() {
         sheets.iter().find(|s| s.visible)
@@ -90,7 +115,7 @@ pub fn look(file: &Path, tab: &str, from: u32) -> Result<Value> {
         "cells": shown,
     });
     if let Some(row) = more_from {
-        out["more_from_row"] = json!(row);
+        out["more_from"] = json!(row);
     }
     Ok(out)
 }
@@ -123,11 +148,19 @@ pub struct Edited {
     pub warnings: Vec<String>,
 }
 
-/// Applies `set`: a list of `{sheet?, cell, value, expected?}`. A cell that no longer holds
-/// `expected` stops the whole change.
-pub fn set_cells(file: &Path, set: &[Value]) -> Result<Edited> {
-    let bytes = load(file)?;
-    let sheets = read(&bytes)?;
+/// Applies `set`, all of it or nothing.
+pub fn set(file: &Path, items: &[Value]) -> Result<Edited> {
+    let (bytes, kind) = load(file)?;
+    match kind {
+        Kind::Cells => set_cells(&bytes, items),
+        Kind::Words(words) => in_place_text::set(&bytes, words, items),
+    }
+}
+
+/// A list of `{sheet?, cell, value, expected?}`. A cell that no longer holds `expected` stops
+/// the whole change.
+fn set_cells(bytes: &[u8], set: &[Value]) -> Result<Edited> {
+    let sheets = read(bytes)?;
     let first = sheets
         .iter()
         .find(|s| s.visible)
@@ -189,7 +222,7 @@ pub fn set_cells(file: &Path, set: &[Value]) -> Result<Edited> {
             value: new,
         });
     }
-    let done = patch_workbook(&bytes, &changes).map_err(|e| anyhow!("{e}"))?;
+    let done = patch_workbook(bytes, &changes).map_err(|e| anyhow!("{e}"))?;
     // The file that comes out must still read, or it is not handed over.
     read(&done.bytes).context("the changed workbook did not read back, so it was not saved")?;
     let mut warnings = done.notes;

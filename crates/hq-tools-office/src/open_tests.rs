@@ -570,7 +570,7 @@ async fn a_cell_is_changed_in_a_copy_of_the_workbook_and_the_original_stays() {
 }
 
 #[tokio::test]
-async fn only_a_workbook_is_changed_where_it_is() {
+async fn only_office_files_are_changed_where_they_are() {
     let vault = tempfile::tempdir().unwrap();
     std::fs::create_dir_all(vault.path().join("_media")).unwrap();
     std::fs::write(vault.path().join("_media/list.csv"), "a,b\n1,2\n").unwrap();
@@ -585,5 +585,70 @@ async fn only_a_workbook_is_changed_where_it_is() {
             err.contains(".xlsx") || err.contains("list of changes"),
             "{err}"
         );
+    }
+}
+
+#[tokio::test]
+async fn words_are_changed_in_a_copy_of_a_document_and_a_deck() {
+    for (kind, format, args) in [
+        (
+            "doc",
+            "docx",
+            json!({"content": "# Quote\n\nThe price is **1,800** a litre.\n\n| Item | Litres |\n|---|---|\n| Milk | 40 |\n"}),
+        ),
+        (
+            "slides",
+            "pptx",
+            json!({"content": "## Quote\n\nThe price is **1,800** a litre.\n\n| Item | Litres |\n|---|---|\n| Milk | 40 |\n"}),
+        ),
+    ] {
+        let vault = tempfile::tempdir().unwrap();
+        let mut make = args.clone();
+        make["kind"] = json!(kind);
+        make["title"] = json!("Quote");
+        let file = arrive(vault.path(), make, format, &format!("quote.{format}")).await;
+        let before = std::fs::read(vault.path().join(&file)).unwrap();
+        let tool = open_tool(vault.path());
+
+        let seen = tool
+            .execute(json!({"file": file, "look": true}))
+            .await
+            .unwrap();
+        let all = seen["paragraphs"].as_array().unwrap();
+        let price = all
+            .iter()
+            .find(|p| p[1] == "The price is 1,800 a litre.")
+            .unwrap_or_else(|| panic!("{kind}: {seen}"))[0]
+            .clone();
+
+        let done = tool
+            .execute(json!({"file": file, "set": [
+                {"paragraph": price, "text": "The price is 2,000 a litre.", "expected": "The price is 1,800 a litre."},
+                {"find": "40", "replace": "55"},
+                {"after": price, "text": "Delivery is daily."},
+            ]}))
+            .await
+            .unwrap();
+        assert_eq!(std::fs::read(vault.path().join(&file)).unwrap(), before);
+        let copy = done["files"][0]["path"].as_str().unwrap().to_string();
+        assert!(copy.ends_with(&format!("quote.{format}")), "{copy}");
+        std::fs::copy(
+            vault.path().join(&copy),
+            vault.path().join(format!("_media/again.{format}")),
+        )
+        .unwrap();
+        let again = tool
+            .execute(json!({"file": format!("_media/again.{format}"), "look": true}))
+            .await
+            .unwrap()["paragraphs"]
+            .to_string();
+        for want in [
+            "The price is 2,000 a litre.",
+            "Delivery is daily.",
+            "\"55\"",
+        ] {
+            assert!(again.contains(want), "{kind}: {want} in {again}");
+        }
+        assert!(!again.contains("1,800"), "{again}");
     }
 }

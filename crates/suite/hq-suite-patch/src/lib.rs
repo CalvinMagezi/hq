@@ -4,8 +4,13 @@
 
 mod opc;
 mod recalc;
+mod runs;
+mod text;
 mod xlsx;
 
+pub use text::{
+    MAX_TEXT_CHANGES, PatchedText, TextBlock, TextChange, TextFile, patch_text, read_text,
+};
 pub use xlsx::{CellChange, MAX_CHANGES, NewValue, Patched, parse_cell, patch_workbook};
 
 /// Why a change was not made. Nothing is written when one is returned.

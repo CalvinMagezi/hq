@@ -10,9 +10,9 @@
 //! `warnings`, so the agent tells the owner before the file goes back out. The original is never
 //! changed.
 //!
-//! A workbook can also be changed where it is (`look`, then `set`): no note is made, and only the
-//! named cells differ in the copy, so styles, merges, dropdowns and charts stay
-//! (`hq-suite-adapter::workbook_edit`).
+//! A workbook, document or deck can also be changed where it is (`look`, then `set`): no note is
+//! made, and only the named cells or words differ in the copy, so the look of the file stays
+//! (`hq-suite-adapter::in_place`).
 
 use std::path::{Path, PathBuf};
 
@@ -21,7 +21,7 @@ use async_trait::async_trait;
 use hq_convert::ingest::{ConvertOptions, convert_file};
 use hq_suite_adapter::author::{Kind, create_note};
 use hq_suite_adapter::import::{self, ImportOptions};
-use hq_suite_adapter::workbook_edit;
+use hq_suite_adapter::in_place;
 use serde_json::{Value, json};
 
 use hq_tool_api::registry::HqTool;
@@ -499,12 +499,12 @@ pub async fn open_file(
     })
 }
 
-/// Writes a copy of the workbook at `rel` with the cells of `set` changed, into Exports.
-pub async fn change_cells(vault: &Path, rel: &str, set: Vec<Value>) -> Result<Value> {
+/// Writes a copy of the file at `rel` with the cells or words of `set` changed, into Exports.
+pub async fn change_in_place(vault: &Path, rel: &str, set: Vec<Value>) -> Result<Value> {
     let file = resolve(vault, rel)?;
     let done = tokio::task::spawn_blocking({
         let file = file.clone();
-        move || workbook_edit::set_cells(&file, &set)
+        move || in_place::set(&file, &set)
     })
     .await??;
     let dir = vault.join(hq_tool_api::files::exports_month_dir());
@@ -512,9 +512,14 @@ pub async fn change_cells(vault: &Path, rel: &str, set: Vec<Value>) -> Result<Va
     let stem = hq_tool_api::files::clean_stem(
         file.file_stem()
             .and_then(|s| s.to_str())
-            .unwrap_or("workbook"),
+            .unwrap_or("changed"),
     );
-    let out = hq_tool_api::files::unique_path(&dir, &stem, "xlsx");
+    let ext = file
+        .extension()
+        .and_then(|e| e.to_str())
+        .unwrap_or_default()
+        .to_ascii_lowercase();
+    let out = hq_tool_api::files::unique_path(&dir, &stem, &ext);
     std::fs::write(&out, &done.bytes)?;
     let out_rel = out
         .strip_prefix(vault)
@@ -543,12 +548,11 @@ impl HqTool for OfficeOpenTool {
 
     fn description(&self) -> &str {
         "Open an .xlsx, .csv, .docx or .pptx that HQ did not make (an upload, an attachment). `file` is its vault path. \
-         To change cells of an .xlsx and keep its styles, merges, dropdowns and charts: `look: true` shows tabs and \
-         cells, then `set` writes a changed copy to Exports (no note is made). Without those it becomes a note you \
-         change with `office_edit` and send back with `office_export`: a workbook keeps formulas and tabs, a Word file \
-         headings, lists, tables, bold and italic, a deck one card per slide with its speaker notes and pictures; \
-         optional `folder` and `title`. `warnings` says what was left out or may not hold: tell the owner. The \
-         original is never changed."
+         To change one and keep how it looks: `look: true` shows its cells or numbered paragraphs, then `set` writes a \
+         changed copy to Exports (no note is made). Use that for edits to a form, quote, tracker or deck someone made. \
+         Without them it becomes a note you rework with `office_edit` and send back with `office_export`, in HQ's own \
+         look: formulas, tabs, headings, lists, tables, one card per slide with notes and pictures; optional `folder` \
+         and `title`. `warnings` says what was left out or may not hold: tell the owner. The original is never changed."
     }
 
     fn parameters(&self) -> Value {
@@ -557,19 +561,25 @@ impl HqTool for OfficeOpenTool {
             "required": ["file"],
             "properties": {
                 "file": {"type": "string", "description": "Vault-relative path of the .xlsx, .csv, .docx or .pptx file, such as `_media/budget.xlsx`."},
-                "look": {"type": "boolean", "description": ".xlsx only: return tabs and filled cells as [cell, value, formula] instead of making a note."},
-                "tab": {"type": "string", "description": "With `look`: the tab, default the first."},
-                "from_row": {"type": "integer", "description": "With `look`: start at this row (see `more_from_row`)."},
+                "look": {"type": "boolean", "description": ".xlsx: tabs and filled cells as [cell, value, formula]. .docx/.pptx: paragraphs as [n, text, style or place]. No note is made."},
+                "tab": {"type": "string", "description": "With `look` on .xlsx: the tab, default the first."},
+                "from": {"type": "integer", "description": "With `look`: start at this row or paragraph (see `more_from`)."},
                 "set": {
                     "type": "array",
-                    "description": ".xlsx only: cells to change. `value` is a number, text, true/false, a formula starting with =, or null to empty it. `expected` (what `look` showed) stops the change if the cell differs. All or nothing.",
+                    "description": "All or nothing. .xlsx: {sheet?, cell, value}, value a number, text, true/false, a formula starting with =, or null to empty. .docx/.pptx: {paragraph, text} rewrites one (only what differs loses nothing), {find, replace, paragraph?, all?}, {after, text} adds paragraphs looking like that one, {paragraph, delete: true}. `expected` (what `look` showed) stops the change if it differs.",
                     "items": {
                         "type": "object",
-                        "required": ["cell", "value"],
                         "properties": {
                             "sheet": {"type": "string"},
                             "cell": {"type": "string"},
                             "value": {},
+                            "paragraph": {"type": "integer"},
+                            "text": {"type": "string"},
+                            "find": {"type": "string"},
+                            "replace": {"type": "string"},
+                            "all": {"type": "boolean"},
+                            "after": {"type": "integer"},
+                            "delete": {"type": "boolean"},
                             "expected": {}
                         }
                     }
@@ -589,7 +599,7 @@ impl HqTool for OfficeOpenTool {
         match args.get("set") {
             None | Some(Value::Null) => {}
             Some(Value::Array(set)) if !set.is_empty() => {
-                return change_cells(&self.vault, &file, set.clone()).await;
+                return change_in_place(&self.vault, &file, set.clone()).await;
             }
             Some(_) => {
                 bail!("`set` is a list of changes, such as [{{\"cell\": \"B7\", \"value\": 12}}]")
@@ -599,11 +609,10 @@ impl HqTool for OfficeOpenTool {
             let path = resolve(&self.vault, &file)?;
             let tab = hq_tool_api::util::arg_str(&args, "tab");
             let from = args
-                .get("from_row")
+                .get("from")
                 .and_then(Value::as_u64)
                 .map_or(1, |n| u32::try_from(n).unwrap_or(u32::MAX));
-            return tokio::task::spawn_blocking(move || workbook_edit::look(&path, &tab, from))
-                .await?;
+            return tokio::task::spawn_blocking(move || in_place::look(&path, &tab, from)).await?;
         }
         let folder = hq_tool_api::util::arg_str(&args, "folder");
         let title = hq_tool_api::util::arg_str(&args, "title");
