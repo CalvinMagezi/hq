@@ -56,6 +56,20 @@ pub struct Reminder {
     pub acked_at: Option<i64>,
 }
 
+impl Reminder {
+    /// Its latest ping rang and the owner has not said Done to it. A snooze is not an answer: the
+    /// same ping comes back. True of a one-time reminder that rang, whose status is already `done`.
+    pub fn unanswered(&self) -> bool {
+        self.last_fired_at
+            .is_some_and(|rang| self.acked_at.is_none_or(|acked| acked < rang))
+    }
+}
+
+/// Rows the owner can still answer: active, or ended by their own last ping with no answer yet.
+/// Not one they cancelled or already marked done.
+const ANSWERABLE: &str = "(status = 'active' OR (status IN ('done', 'lapsed') \
+     AND last_fired_at IS NOT NULL AND (acked_at IS NULL OR acked_at < last_fired_at)))";
+
 const COLS: &str = "id, title, note, status, due_at, occurrence_at, tz, repeat_rule, nudge, nudge_step, fire_seq, last_item_id, task_id, thread_id, tainted, source, created_at, updated_at, last_fired_at, acked_at, file";
 
 fn map(r: &Row<'_>) -> rusqlite::Result<Reminder> {
@@ -312,7 +326,7 @@ fn set_latest_outcome(c: &rusqlite::Connection, id: &str, outcome: &str) -> Resu
 }
 
 /// The owner is done with this occurrence. `next_occurrence` is the next time a repeating reminder
-/// is due; None ends the reminder. False when the reminder is not active.
+/// is due; None ends the reminder. False when there is nothing left to answer.
 pub fn acknowledge(
     db: &Database,
     id: &str,
@@ -327,8 +341,10 @@ pub fn acknowledge(
                 params![id, next, now],
             )?,
             None => c.execute(
-                "UPDATE reminders SET status = 'done', acked_at = ?2, updated_at = ?2 \
-                 WHERE id = ?1 AND status = 'active'",
+                &format!(
+                    "UPDATE reminders SET status = 'done', acked_at = ?2, updated_at = ?2 \
+                     WHERE id = ?1 AND {ANSWERABLE}"
+                ),
                 params![id, now],
             )?,
         };
@@ -339,12 +355,15 @@ pub fn acknowledge(
     })
 }
 
-/// Moves the next ping to `until`. A nudge starts its ladder over from there.
+/// Moves the next ping to `until`. A nudge starts its ladder over from there. A one-time reminder
+/// that has just rung is over as far as its status goes, so a snooze brings it back.
 pub fn snooze(db: &Database, id: &str, until: i64, now: i64) -> Result<bool> {
     db.with_conn(|c| {
         let n = c.execute(
-            "UPDATE reminders SET due_at = ?2, nudge_step = 0, updated_at = ?3 \
-             WHERE id = ?1 AND status = 'active'",
+            &format!(
+                "UPDATE reminders SET status = 'active', due_at = ?2, nudge_step = 0, \
+                 updated_at = ?3 WHERE id = ?1 AND {ANSWERABLE}"
+            ),
             params![id, until, now],
         )?;
         if n > 0 {
@@ -375,6 +394,8 @@ pub struct Patch<'a> {
     pub title: Option<&'a str>,
     pub note: Option<Option<&'a str>>,
     pub due_at: Option<i64>,
+    /// The zone the new time was given in, when it is not the reminder's own.
+    pub tz: Option<&'a str>,
     pub repeat_rule: Option<Option<&'a str>>,
     pub nudge: Option<bool>,
 }
@@ -412,8 +433,20 @@ pub fn update(db: &Database, id: &str, patch: &Patch<'_>, now: i64) -> Result<bo
     db.with_conn(|c| {
         c.execute(
             "UPDATE reminders SET title = ?2, note = ?3, due_at = ?4, occurrence_at = ?5, nudge_step = ?6, \
-             repeat_rule = ?7, nudge = ?8, updated_at = ?9 WHERE id = ?1 AND status = 'active'",
-            params![id, title, note, due_at, occurrence_at, step, repeat, nudge, now],
+             repeat_rule = ?7, nudge = ?8, updated_at = ?9, tz = ?10 \
+             WHERE id = ?1 AND status = 'active'",
+            params![
+                id,
+                title,
+                note,
+                due_at,
+                occurrence_at,
+                step,
+                repeat,
+                nudge,
+                now,
+                patch.tz.unwrap_or(&current.tz)
+            ],
         )?;
         Ok(true)
     })
