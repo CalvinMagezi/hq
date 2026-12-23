@@ -694,6 +694,7 @@ mod tests {
         let said = tool
             .call(&json!({
                 "title": "Next step",
+                "wait_seconds": 0,
                 "questions": [{
                     "id": "next",
                     "question": "What should HQ do next?",
