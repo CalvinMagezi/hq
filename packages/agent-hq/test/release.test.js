@@ -32,7 +32,7 @@ test("a different key does not verify", () => {
 function fakeFetch(files) {
   return async (url) => {
     const bytes = files[url];
-    if (!bytes) throw new Error(`unexpected fetch ${url}`);
+    if (!bytes) throw Object.assign(new Error(`unexpected fetch ${url}`), { status: 404 });
     return Buffer.from(bytes);
   };
 }
@@ -60,6 +60,27 @@ test("resolveRelease refuses a pointer whose manifest hash does not match", asyn
   // main.5's pointer hash does not match main.6's manifest fixture, which is exactly the tampering case.
   const { repo, files } = releaseFiles();
   await assert.rejects(resolveRelease({ repo, channel: "stable", fetchFile: fakeFetch(files) }), /does not match the channel pointer|version differs/);
+});
+
+test("a Mac asks for its own pointer first, and reads the usual one only where there is none", async () => {
+  const base = `${RELEASE_BASE}/a/b/releases/download/channel-main/channel-main`;
+  const asked = [];
+  const fetchFile = (status) => async (url) => {
+    asked.push(url);
+    throw Object.assign(new Error(`GET ${url}`), { status });
+  };
+  const resolve = (platform, status) => resolveRelease({ repo: "a/b", channel: "main", platform, fetchFile: fetchFile(status) });
+
+  await assert.rejects(resolve("darwin-aarch64", 404));
+  assert.deepEqual(asked, [`${base}-darwin-aarch64.json`, `${base}.json`]);
+
+  asked.length = 0;
+  await assert.rejects(resolve("darwin-aarch64", 500));
+  assert.deepEqual(asked, [`${base}-darwin-aarch64.json`]);
+
+  asked.length = 0;
+  await assert.rejects(resolve("linux-x86_64", 404));
+  assert.deepEqual(asked, [`${base}.json`]);
 });
 
 test("resolveRelease rejects bad repo and channel names", async () => {

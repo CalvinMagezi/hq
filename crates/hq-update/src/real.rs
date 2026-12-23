@@ -67,6 +67,9 @@ impl ReqwestHttp {
             .send()
             .await
             .map_err(|e| download_err(format!("{url}: {e}")))?;
+        if resp.status() == reqwest::StatusCode::NOT_FOUND {
+            return Err(UpdateError::NotFound(url.to_string()));
+        }
         if !resp.status().is_success() {
             return Err(download_err(format!("{url}: HTTP {}", resp.status())));
         }
