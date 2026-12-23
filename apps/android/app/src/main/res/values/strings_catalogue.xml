@@ -2937,6 +2937,12 @@
     <string name="note_history_before">Before</string>
     <string name="note_history_first">First</string>
     <string name="note_history_line">%1$s · %2$s · %3$s</string>
+    <string name="note_history_earlier">Before HQ changed it</string>
+    <string name="note_see_before">See before</string>
+    <string name="note_put_back">Put it back</string>
+    <string name="note_put_back_done">Put back.</string>
+    <string name="note_put_back_stale">The note changed since, so nothing was put back.</string>
+    <string name="note_put_back_failed">Couldn\'t put it back. HQ didn\'t answer in time. Try again.</string>
     <string name="note_drawer_copy_path">Copy path</string>
     <string name="note_drawer_copy_failed">Couldn\'t copy the path. Select it and copy by hand.</string>
     <string name="note_drawer_loading">Getting the note</string>
