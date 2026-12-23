@@ -52,6 +52,7 @@ close this and replace the local certificate; the project has no Apple developer
 hq host serve            # run the host in this terminal (Ctrl-C stops it)
 hq host status           # protocol and host version, pid, number of agents, lockdown
 hq host stop             # ask a running host to exit
+hq host reload           # move the running host to the build now on disk, terminals kept
 hq host lockdown "why"   # emergency stop: stop every agent, start none (see Lockdown)
 hq host unlock           # lift a lockdown; only works on this machine
 hq host sign <path>     # macOS: give an hq binary the stable local signature (see above)
@@ -89,6 +90,7 @@ version gets `protocol_mismatch`.
 | `host.dirs` | optional `path` (the HQ folder when absent) | `path`, `parent`, `dirs` (`name`, `path`), `truncated`; only folders inside the HQ folder, symlinks out of it refused |
 | `host.mkdir` | `name`, optional `parent` | `{"path"}`; one folder name (no slashes, colons, `~`, `$` or backticks), idempotent |
 | `host.stop` | none | `{}` |
+| `host.reload` | none | `{reloading, kept, restarted}`: the host becomes the build now on disk; `kept` terminals keep running, `restarted` agents are stopped and resumed (see Reloading) |
 | `worktree.add` | `repo` (a folder in the repository), `session` (names the worktree's folder), and `branch` (with an optional `from` ref the new branch starts at; send no `from` key when there is none) or `detached` (a commit or ref) | `path`, `repo` (the repository's main folder), `branch`, `head`, `created`, and `copied` and `not_copied` (the gitignored paths a `.worktreeinclude`, or the host's `default.worktreeinclude` in its HQ folder, brought in, and those it could not) when not empty; a git worktree at `<HQ folder>/worktrees/<repository>/<session>`. A branch that does not exist is made at `from`, else at the repository folder's current commit; one checked out in another worktree is refused with `branch_in_use`. Names that could be read as options are refused. Called again for the same session and branch, it returns the existing worktree. |
 | `worktree.status` | `path` (a worktree under `<HQ folder>/worktrees/`), and optionally `against` (a commit or ref) | `{branch, head, changed, ahead, behind}`: the count of paths with uncommitted changes, and the commits ahead of and behind `against`; both null without `against` or when it names no commit. HQ passes the commit the session started at. Allowed over the gate. |
 | `worktree.integrate` | `path` (a team's integration worktree under `<HQ folder>/worktrees/`, on a branch `hq/...`), `from` (the member's branch, `hq/...`) | `{result: "merged", commit, files, commits}`, `{result: "already"}` or `{result: "conflict", files}`. Adds the member's work to the integration branch as one commit with one parent (never a merge commit, so the branch can be published), computed with `git merge-tree` and taken in with a fast-forward. The member's author is kept. Refused (`refused`) for an integration worktree with uncommitted changes, a branch that is not `hq/*`, or a branch folded into itself. A conflict moves nothing. Merge drivers the repository names never run: each is turned into one that fails. Allowed over the gate; an older host refuses it. |
@@ -729,6 +731,26 @@ regular file owned by you with mode 0600 inside a directory you own; otherwise i
 is ignored and reported. A file that does not parse is moved to
 `session.json.unreadable`.
 
+### Reloading without stopping terminals
+
+`hq host reload` (and a host update from chat, and the desktop app's update) moves the host to the
+build now on disk without ending what runs in its terminals. The host replaces its own program in
+place (`exec`), so it is the same process: the programs in the terminals are still its children,
+launchd or systemd see nothing happen, and macOS keeps the permissions and Keychain access it had.
+The open terminals stay open across the step; the new build is told each one's screen, scrollback
+and what the agent reported (`crates/hq-host/src/handoff.rs`). Agents get a size change so they
+draw themselves again.
+
+What this does not cover:
+
+- A host that crashes or is killed (`launchctl kickstart -k`, `systemctl restart`, `hq host stop`)
+  still takes its terminals with it, and resumable agents start again as described above.
+- Agents driven over ACP, and agents in a Linux (bubblewrap) sandbox, are stopped and resumed.
+- A sandboxed agent's network connections open at that moment are cut; its proxy port is the same.
+- Attached windows lose the stream for a moment and attach again.
+- A host started from a build older than this needs one ordinary restart first. A new file that
+  cannot take over (an older build put back) also gets an ordinary restart.
+
 `host.status` has `binary_stale`: true when the executable the host started from
 has been replaced on disk (a new build was installed). A running host keeps
 working after its binary is replaced; restart it when `agents_working` and
@@ -856,6 +878,8 @@ the chat inbox says it is done, rolled back or failed.
    ordinary calls. More than three unconfirmed starts, or no confirmation inside
    `agent_host.update.confirm_secs` (300 by default), and the host puts the old build back and
    restarts itself. This runs in the host, so a phone that goes offline mid-update changes nothing.
+   Where the new build can take over, the host reloads instead of exiting and its terminals keep
+   running (see Reloading). The busy check in step 3 still applies.
 6. HQ resumes the helpers the restart stopped (the same path as any host restart) and leaves an inbox
    note: updated, went back (with the reason), not updated (with the reason), or no answer.
 

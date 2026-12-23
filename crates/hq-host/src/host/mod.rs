@@ -17,9 +17,10 @@ use crate::state::{PaneRecord, StateFile};
 use crate::token;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::sync::{Arc, Mutex, MutexGuard, RwLock};
 use std::time::{Duration, Instant};
 
+pub(crate) mod handoff;
 mod io;
 mod restore;
 
@@ -336,6 +337,9 @@ pub struct Host {
     /// Most starts allowed within a window before the host locks itself.
     burst_limit: Option<BurstLimit>,
     recent_starts: Mutex<VecDeque<Instant>>,
+    /// Read by every start while it runs; a handover takes it, so no agent is started that the
+    /// new image would not be told about.
+    starts: RwLock<()>,
 }
 
 /// The start-rate breaker: more than `max` starts within `window` locks the host.
@@ -405,6 +409,7 @@ impl Host {
             memory_lockdown: Mutex::new(None),
             burst_limit: None,
             recent_starts: Mutex::new(VecDeque::new()),
+            starts: RwLock::new(()),
         }
     }
 
@@ -622,6 +627,7 @@ impl Host {
     }
 
     fn start(&self, spec: SpawnSpec) -> Result<PaneInfo, HostError> {
+        let _starting = self.starts.read().unwrap_or_else(|p| p.into_inner());
         if spec.transport == Transport::Acp {
             return self.start_acp(spec);
         }
@@ -723,6 +729,9 @@ impl Host {
         };
         let pane = Pane::spawn(
             LaunchArgs {
+                egress_port,
+                staged: staged.clone(),
+                scrollback_rows,
                 argv: spec.argv,
                 exec,
                 sandbox: spec.sandbox,

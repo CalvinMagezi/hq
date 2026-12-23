@@ -33,6 +33,8 @@ zeroize = "1"
 hq-gate = { path = "../hq-gate" }
 hq-lease = { path = "../hq-lease" }
 nix = { version = "0.28", default-features = false, features = ["signal", "user", "poll"] }
+# Safe calls for a terminal's size, a child's exit and descriptor flags (already in the lock file).
+rustix = { version = "1", features = ["termios", "process"] }
 
 which = "7"
 # The private index a turn gauge keeps (already in the lock file: a dev-dependency here before).

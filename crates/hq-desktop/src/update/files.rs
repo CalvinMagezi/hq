@@ -13,6 +13,9 @@ use serde::{Deserialize, Serialize};
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
+/// The launchd job of the helper host.
+pub(crate) const HOST_LABEL: &str = "com.hq.host";
+
 /// The bundle's name inside the app tarball.
 pub const PACKED_APP: &str = "AgentHQ.app";
 /// Where the app's own program sits inside the bundle.
@@ -23,7 +26,7 @@ pub const APP_EXE: &str = "Contents/MacOS/hq-desktop";
 pub const HQ_COPIES: &[(&str, Option<&str>)] = &[
     ("bin/hq", Some("com.agent-hq.hq-all")),
     ("bin/hq-bridge", Some("com.agent-hq.bridge")),
-    (".local/bin/hq", Some("com.hq.host")),
+    (".local/bin/hq", Some(HOST_LABEL)),
 ];
 
 /// Runs a program and returns its standard output, or why it failed. Faked in tests.
