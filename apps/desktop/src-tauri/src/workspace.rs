@@ -265,6 +265,25 @@ pub fn remember_place(app: &AppHandle) {
     });
 }
 
+/// macOS ended a view's page process (it does so when memory runs out), which leaves the view blank.
+/// Loads it again; the shells and HQ itself never noticed.
+#[cfg(target_os = "macos")]
+pub fn revive(view: &Webview) {
+    static REVIVALS: Mutex<Option<model::Revivals>> = Mutex::new(None);
+    let label = view.label();
+    let may = REVIVALS.lock().is_ok_and(|mut kept| {
+        kept.get_or_insert_default()
+            .allow(label, std::time::Instant::now())
+    });
+    if !may {
+        eprintln!("the {label} page keeps ending; not loading it again");
+        return;
+    }
+    if let Err(e) = view.reload() {
+        eprintln!("could not load the {label} page again: {e}");
+    }
+}
+
 /// Gives the keyboard to the view that is in front, for when the window becomes active again.
 pub fn refocus(app: &AppHandle) {
     let label = match current(app) {

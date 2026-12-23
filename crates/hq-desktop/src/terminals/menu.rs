@@ -3,8 +3,7 @@
 //! window only hears which command was chosen (`terminals-command`, the id's `command` string).
 //!
 //! Cmd 1 to 9 pick a terminal, always. HQ's own places (Vault, Chat, Inbox) are Option Cmd 1 to 3.
-//! Cmd W closes the pane while the Terminals view is showing, and the view otherwise:
-//! [`for_hub_item`] says which command the HQ menu's Close becomes.
+//! Cmd W closes the pane while the Terminals view is showing, and the view otherwise.
 
 use super::layout::Side;
 
@@ -110,8 +109,7 @@ pub struct Item {
     pub command: Command,
 }
 
-/// The Terminals menu. Cmd W is not here: it is the Close item of the File menu (see
-/// [`for_hub_item`]).
+/// The Terminals menu. Cmd W is not here: it is the Close item of the File menu ([`CLOSE_ID`]).
 pub fn items() -> Vec<Item> {
     let item = |id, label, accelerator, command| Item {
         id,
@@ -292,14 +290,6 @@ pub fn find(id: &str) -> Option<Item> {
     items().into_iter().find(|i| i.id == id)
 }
 
-/// The command an item of the HQ menu stands for while the Terminals view is showing.
-pub fn for_hub_item(id: &str) -> Option<Command> {
-    match id {
-        "close" => Some(Command::ClosePane),
-        _ => None,
-    }
-}
-
 /// The Window menu item that brings the Terminals window forward.
 pub const SHOW_ID: &str = "show-terminals";
 pub const SHOW_LABEL: &str = "Terminals";
@@ -362,7 +352,5 @@ mod tests {
         assert_eq!(Command::MoveTab { forward: false }.name(), "move_tab_left");
         assert!(Command::StepOut.stays_in_view());
         assert_eq!(find("term-new-tab").unwrap().command, Command::NewTab);
-        assert_eq!(for_hub_item("close"), Some(Command::ClosePane));
-        assert_eq!(for_hub_item("reload"), None);
     }
 }

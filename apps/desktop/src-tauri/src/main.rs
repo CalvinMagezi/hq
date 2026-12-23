@@ -163,7 +163,10 @@ fn main() {
     let terminals_for_setup = terminals.clone();
     let phase = Arc::new(AtomicU8::new(RUNNING));
     let phase_for_setup = phase.clone();
-    let app = tauri::Builder::default()
+    let builder = tauri::Builder::default();
+    #[cfg(target_os = "macos")]
+    let builder = builder.on_web_content_process_terminate(workspace::revive);
+    let app = builder
         .manage(desktop.clone())
         .manage(terminals.clone())
         .manage(mods)
@@ -193,19 +196,7 @@ fn main() {
             );
             // Otherwise the page that was in front when the app last closed comes back (Chat,
             // Needs you, Notes), so a relaunch after an update lands where you were.
-            let first = if terminals_for_setup.has_spaces() {
-                workspace::saved_view()
-            } else {
-                Some(hq_desktop::workspace::View::Hub)
-            };
-            if let Some(view) = first {
-                let (handle, desktop) = (app.handle().clone(), for_setup.clone());
-                tauri::async_runtime::spawn(async move {
-                    if let Err(e) = workspace::show_view(&handle, &desktop, view).await {
-                        eprintln!("could not open the page shown last: {e}");
-                    }
-                });
-            }
+            show_first_page(app.handle(), &for_setup, &terminals_for_setup);
             let handle = app.handle().clone();
             let mut changed = for_setup.pairing.subscribe();
             tauri::async_runtime::spawn(async move {
@@ -294,6 +285,7 @@ fn main() {
             if let Err(e) = workspace::build(app) {
                 eprintln!("could not reopen the window: {e}");
             }
+            show_first_page(app, &desktop, &terminals);
         }
         // Closing the last window does not end the app: it stays for the phone and the shells.
         // Quitting does (Cmd-Q reaches `Exit` below, and the menu's Quit asks with a code).
@@ -318,6 +310,23 @@ fn main() {
             tauri::async_runtime::block_on(close_all(desktop.clone()));
         }
         _ => {}
+    });
+}
+
+/// Brings back the page that was in front when the window last closed, or the control page while
+/// there is no terminal yet. The Terminals page is there already.
+fn show_first_page(app: &tauri::AppHandle, desktop: &Arc<Desktop>, terminals: &Terminals) {
+    let first = if terminals.has_spaces() {
+        workspace::saved_view()
+    } else {
+        Some(hq_desktop::workspace::View::Hub)
+    };
+    let Some(view) = first else { return };
+    let (app, desktop) = (app.clone(), desktop.clone());
+    tauri::async_runtime::spawn(async move {
+        if let Err(e) = workspace::show_view(&app, &desktop, view).await {
+            eprintln!("could not open the page shown last: {e}");
+        }
     });
 }
 

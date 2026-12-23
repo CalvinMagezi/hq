@@ -582,6 +582,11 @@ export function startPage(backend: Backend, doc: Document = document): { stop():
     if (command === 'split_right') return go({ type: 'split', pane, dir: 'right' })
     if (command === 'split_down') return go({ type: 'split', pane, dir: 'down' })
     if (command === 'close_pane') return closePaneKey(pane)
+    if (command === 'clear_scrollback') {
+      // Cmd K, which the menu takes before the terminal can. A terminal under a panel or a helper's view is left alone.
+      if (!tests && (!watched || helperView.hidden)) terms.get(pane)?.clearScrollback()
+      return
+    }
     if (command.startsWith('move_pane:')) return go({ type: 'move_pane', pane, side: command.slice(10) as Side })
     if (command === 'break_pane') return panesOf(tab.root).length > 1 ? go({ type: 'break_pane', pane }) : undefined
     if (command === 'move_tab_left' || command === 'move_tab_right') {
