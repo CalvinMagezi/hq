@@ -1,0 +1,1 @@
+**The phone's message box takes the whole width once you need it.** When a message reaches a second line, the box spreads over the screen with the buttons under it. Beside the buttons it had about a third of the screen, so one sentence took six lines.

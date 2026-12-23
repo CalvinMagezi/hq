@@ -3,14 +3,13 @@ package example.hq.spike.ui.chat
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -28,13 +27,15 @@ import example.hq.spike.ui.theme.HqType
 import example.hq.spike.ui.theme.Mts
 
 /** Shown while the draft holds something shaped like a key: ask HQ for a secret card instead, edit, or send anyway. */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun SecretGuardBanner(draft: String, found: SecretGuard.Finding, onDraft: (String) -> Unit, onSendAnyway: () -> Unit) {
     val removed = stringResource(R.string.secret_guard_removed)
     val request = stringResource(R.string.secret_guard_card_request)
     Column(Modifier.padding(horizontal = 16.dp).semantics { liveRegion = LiveRegionMode.Polite }, verticalArrangement = Arrangement.spacedBy(4.dp)) {
         Text(stringResource(R.string.secret_guard_warning), style = HqType.Caption, color = Mts.DangerText)
-        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+        // Two lines when they do not fit beside each other: a choice cut at the edge reads as one that is not there.
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             GuardAction(stringResource(R.string.secret_guard_use_card)) { onDraft(SecretGuard.withCardRequest(draft, removed, request)) }
             GuardAction(stringResource(R.string.secret_guard_send_anyway), onClick = onSendAnyway)
         }

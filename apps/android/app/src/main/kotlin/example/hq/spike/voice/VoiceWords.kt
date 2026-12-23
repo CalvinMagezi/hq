@@ -38,6 +38,9 @@ object VoiceWords {
     fun action(w: Words, state: VoiceState): String =
         if (state.draft.isNotBlank() && state.phase in ADDING) w.s(R.string.voice_act_more) else action(w, state.phase)
 
+    /** What a screen reader says a tap does: the same word, except where the circle only has room for the short one. */
+    fun actionSpoken(w: Words, state: VoiceState): String = if (state.phase == VoicePhase.MicNeeded) w.s(R.string.voice_mic_allow_cd) else action(w, state)
+
     private val ADDING = setOf(VoicePhase.Checking, VoicePhase.Idle)
 
     fun action(w: Words, phase: VoicePhase): String = w.s(
@@ -47,7 +50,7 @@ object VoiceWords {
             VoicePhase.Checking -> R.string.voice_act_more
             VoicePhase.Thinking, VoicePhase.LookingUp, VoicePhase.Answering -> R.string.voice_act_stop
             VoicePhase.Idle, VoicePhase.ModelReady -> R.string.voice_act_ask
-            VoicePhase.MicNeeded -> R.string.voice_mic_allow_cd
+            VoicePhase.MicNeeded -> R.string.inbox_allow
             VoicePhase.MicBlocked -> R.string.voice_ask_again
             VoicePhase.Stopped -> R.string.voice_act_ask
             VoicePhase.WaitingForHq -> R.string.voice_act_wait
