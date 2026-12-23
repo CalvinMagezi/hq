@@ -98,10 +98,6 @@ fn take_unreadable(tool_calls: &mut [ToolCall], cut_short: bool) -> HashMap<Stri
 
 pub(crate) use hq_core::types::TURN_CONTEXT_HEADER;
 
-/// Why a run that kept getting the same answer was ended.
-const STUCK: &str =
-    "HQ stopped here: it kept asking for the same thing and getting the same answer.";
-
 /// What was written, then why HQ stopped, in the owner's words.
 fn stopped(text: &str, why: &str) -> String {
     if text.trim().is_empty() {
@@ -432,9 +428,9 @@ impl AgentSession {
             {
                 return Ok(cancelled);
             }
-            if repeats.stuck() {
-                warn!("the same call got the same answer too often, stopping the run");
-                return Ok(SessionResult::TimeLimitReached(stopped(&content, STUCK)));
+            if let Some(why) = repeats.stuck() {
+                warn!(why, "the run is stuck, stopping it");
+                return Ok(SessionResult::TimeLimitReached(stopped(&content, why)));
             }
             reply.wrote(&content);
 
