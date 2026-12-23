@@ -22,7 +22,7 @@
 //! no way to carry anything out. A workspace command (`git add`, `commit`, `fetch`, building,
 //! testing) runs the same way inside one of the owner's work folders (`work_folder`); in another
 //! folder it asks, and the owner may allow that kind there for one chat for eight hours. A turn
-//! with nobody to ask runs nothing. Governance (`hq-agent`) sets the same marker for what it lets
+//! with nobody to ask runs only the looks in `background`: inside a work folder, never `gh`. Governance (`hq-agent`) sets the same marker for what it lets
 //! through. What always asks is what can carry something out or destroy something: a push outside
 //! `hq/` (or any push once the tripwire is set), a pull request, a URL, a shell, an install, a delete, a path outside the folder, anything that shows
 //! logins.
@@ -30,8 +30,8 @@
 //! The command runs with no shell around it (a shell is something the owner reads on the card if
 //! the command starts one), without a sandbox, with the host's logins and a short environment of its
 //! own, under a time limit, with its output capped and secrets in it replaced (`hq-host`'s `exec`).
-//! A helper, a connector, a team or an unattended turn never reaches it: each of those either sets
-//! a caller key this tool refuses, or has no owner to ask. One approval covers one run; nothing is
+//! A helper, a connector or a team never reaches it: each sets a caller key this tool refuses. An
+//! unattended turn reaches only `background`, having no owner to ask. One approval covers one run; nothing is
 //! remembered for later.
 
 use anyhow::{Result, bail};
@@ -43,6 +43,7 @@ use crate::agent_host::{AgentHostError, ExecAsk, Host, blocking};
 use hq_tool_api::registry::HqTool;
 use hq_tool_api::util::arg_str;
 
+mod background;
 mod class;
 mod cloud;
 pub mod jobs;
@@ -52,6 +53,7 @@ pub mod restore;
 pub mod rule;
 pub mod walk_away;
 mod work_folder;
+pub use background::background_look;
 pub use class::Kind as WorkspaceKind;
 pub use class::Setting as RunSetting;
 pub use probe::Kind as ProbeKind;
@@ -108,7 +110,7 @@ pub fn grantable_kind(args: &Value) -> Option<WorkspaceKind> {
 /// owner must approve it. Only the shapes in [`probe`] (`which`, `--version`, `--help`, `ls`, `cat`
 /// and `head` inside the folder, `git status|log|diff`, `gh ... view|list|status`) do not.
 /// Governance asks for the ones that read files, history or GitHub in a chat that read outside
-/// text, and never runs any on a turn with nobody to ask.
+/// text, and on a turn with nobody to ask runs only those [`background_look`] takes.
 pub fn changes_computer(args: &Value) -> bool {
     shape(args).is_none()
 }

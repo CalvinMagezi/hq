@@ -77,23 +77,41 @@ pub(super) fn always_ask_reason(tool: &str, args: &Value) -> Option<String> {
 }
 
 /// Whether this is a look at files, history or GitHub on a computer (`host_run`'s read shapes)
-/// that runs with no card. Only a turn with nobody to ask never runs one. What the chat read
-/// earlier does not matter: there is one long chat, so a web page in the last few messages (or any
+/// that runs with no card. A turn with nobody to ask runs only those inside the owner's work
+/// folders (never `gh`). What the chat read earlier does not matter: there is one long chat, so a web page in the last few messages (or any
 /// command the owner approved, whose output counts as outside text) would otherwise put a card in
 /// front of every `ls` and `git status`. A read shape has no way to carry anything out: no network,
 /// no write, no program that runs another, nothing outside the project folders (`probe.rs`), and
 /// what it prints is taken in as outside text (softly for a local look, `SOFT_SOURCE`, and hard
 /// for GitHub text), which keeps every tool that can send something out behind its own card.
 pub(super) fn host_probe_unasked(tool: &str, args: &Value, taint: &TaintTracker) -> bool {
-    tool == hq_tools::host_run::TOOL
-        && !taint.is_unattended()
-        && hq_tools::host_run::runs_unasked(
-            args,
-            hq_tools::host_run::RunSetting {
-                attended: true,
-                work_folder: false,
-            },
-        )
+    if tool != hq_tools::host_run::TOOL {
+        return false;
+    }
+    if taint.is_unattended() {
+        // Nobody sees this call, so only the narrower set: `host_run/background.rs`.
+        let (on, roots) = work_folder_setting();
+        return on && hq_tools::host_run::background_look(args, &roots);
+    }
+    hq_tools::host_run::runs_unasked(
+        args,
+        hq_tools::host_run::RunSetting {
+            attended: true,
+            work_folder: false,
+        },
+    )
+}
+
+/// `agent_host.host_run_unasked_in_work_folders` and the owner's own work folders.
+fn work_folder_setting() -> (bool, Vec<String>) {
+    hq_core::config::HqConfig::load_cached()
+        .map(|c| {
+            (
+                c.agent_host.host_run_unasked_in_work_folders,
+                c.agent_host.host_run_work_roots.clone(),
+            )
+        })
+        .unwrap_or((true, Vec::new()))
 }
 
 /// Whether this is a command that works inside a project (git, building, testing) in one of the
@@ -107,12 +125,7 @@ pub(super) fn host_workspace_unasked(tool: &str, args: &Value, taint: &TaintTrac
     if tool != hq_tools::host_run::TOOL || taint.is_unattended() {
         return false;
     }
-    let cfg = hq_core::config::HqConfig::load_cached()
-        .map(|c| c.agent_host)
-        .ok();
-    let (on, roots) = cfg
-        .map(|c| (c.host_run_unasked_in_work_folders, c.host_run_work_roots))
-        .unwrap_or((true, Vec::new()));
+    let (on, roots) = work_folder_setting();
     let cwd = args.get("cwd").and_then(Value::as_str).unwrap_or_default();
     on && hq_tools::host_run::runs_unasked(
         args,
@@ -123,8 +136,8 @@ pub(super) fn host_workspace_unasked(tool: &str, args: &Value, taint: &TaintTrac
     )
 }
 
-/// A probe that must ask after all: the same shape, but nobody is here to ask (such a turn never
-/// runs it). What the chat read earlier no longer matters.
+/// A probe that must ask after all: the same shape, but nobody is here to ask and it is not one of
+/// the few such a turn may run. What the chat read earlier no longer matters.
 pub(super) fn host_probe_asks(tool: &str, args: &Value, taint: &TaintTracker) -> bool {
     tool == hq_tools::host_run::TOOL
         && hq_tools::host_run::read_only_probe(args).is_some()
