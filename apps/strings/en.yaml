@@ -4919,6 +4919,7 @@ vault_paste: "Paste"
 vault_paste_hint: "Make a note from what you copied"
 vault_paste_empty: "Nothing copied to paste."
 vault_paste_failed: "Could not make the note, try again."
+vault_ask_hq_draft: "Write me a note about"
 vault_import_draft: "Add this to my Vault as a note"
 vault_more_folders: "More"
 vault_more_folders_label:
