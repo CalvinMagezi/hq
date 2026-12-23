@@ -124,9 +124,9 @@ pub(super) fn declined_line(why: &str) -> String {
     format!(" HQ tried to move the work to another lane first and could not: {why}.")
 }
 
-/// How long a move may be under way before a sweep looks at it again: 120 seconds, twice the
-/// sweep's 60-second timeout. The sweep that began it is cut off at 60 seconds, and a launch that
-/// outlived it can still land after that, so a retry any sooner could meet it half way.
+/// How long a move may be under way before a sweep looks at it again. The move runs to its end even
+/// when its sweep is cut off, so one this old and not `in_flight` was dropped with the daemon; a
+/// launch it had begun can still land on the host, and a retry any sooner could meet it half way.
 const RECOVER_AFTER_SECS: i64 = 120;
 /// A move that is still not done after this long is reported, not retried.
 const GIVE_UP_AFTER_SECS: i64 = 15 * 60;
@@ -135,7 +135,7 @@ const MAX_TRIES: i64 = 3;
 /// Moves one sweep looks at, so recovery cannot use up the sweep it runs in.
 const MAX_PER_SWEEP: usize = 2;
 
-/// Finds moves the 60-second sweep timeout cut off (`failover_attempts` rows still `started`) and
+/// Finds moves that were cut off (`failover_attempts` rows still `started`: a daemon that stopped) and
 /// finishes each: the replacement that landed is adopted, otherwise the move is tried again, and
 /// when it cannot be finished the owner is told. A retry names the same replacement session, so it
 /// never starts a second one for the same failed helper.

@@ -192,6 +192,47 @@ async fn dead_session_puts_its_final_output_in_the_inbox() {
     assert!(msg.contains(OUTPUT_CLOSE));
 }
 
+/// The scheduler drops a sweep at its timeout. The exit was claimed by then, so no later sweep
+/// would tell it.
+#[tokio::test]
+async fn an_exit_is_told_even_when_its_sweep_is_cut_off() {
+    let tmp = tempfile::tempdir().unwrap();
+    let db = Database::open_memory().unwrap();
+    seed(&db, "hs-cut");
+    store_snapshot(&db, "hs-cut", "raw output");
+    let (reached, go_on) = (
+        Arc::new(tokio::sync::Notify::new()),
+        Arc::new(tokio::sync::Notify::new()),
+    );
+    let slow: Summarizer = {
+        let (reached, go_on) = (reached.clone(), go_on.clone());
+        Arc::new(move |_| -> SummaryFuture {
+            let (reached, go_on) = (reached.clone(), go_on.clone());
+            Box::pin(async move {
+                reached.notify_one();
+                go_on.notified().await;
+                Ok("THE SUMMARY".to_string())
+            })
+        })
+    };
+
+    let host = gone_host(tmp.path());
+    tokio::select! {
+        () = sweep(&db, &host, Some(&slow)) => panic!("the sweep ended before it was cut off"),
+        () = reached.notified() => {}
+    }
+    assert_eq!(status_of(&db, "hs-cut"), registry::STATUS_EXITED);
+    assert!(notices(&db).is_empty());
+    go_on.notify_one();
+    for _ in 0..200 {
+        if !notices(&db).is_empty() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    assert!(only_body(&db).contains("THE SUMMARY"));
+}
+
 #[tokio::test]
 async fn second_sweep_sends_nothing_more() {
     let tmp = tempfile::tempdir().unwrap();

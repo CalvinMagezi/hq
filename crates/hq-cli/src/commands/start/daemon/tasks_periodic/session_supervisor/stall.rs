@@ -105,6 +105,15 @@ fn observe(
     Look::Quiet
 }
 
+/// Starts the clock again on the same screen: it was spoken to, and if it still does not move the
+/// next look that finds it still is told.
+fn give_time(id: &str) {
+    if let Some(watch) = WATCHES.lock().ok().as_mut().and_then(|m| m.get_mut(id)) {
+        watch.since = Instant::now();
+        watch.told = false;
+    }
+}
+
 /// Forget a session that is gone.
 pub(super) fn forget(id: &str) {
     if let Ok(mut map) = WATCHES.lock() {
@@ -225,7 +234,7 @@ pub(super) async fn check(
                 && redirects_sent(db, &row.id) < MAX_REDIRECTS
                 && redirect(db, row, still, resolve).await
             {
-                // It has been spoken to; the clock runs again before anyone else hears.
+                give_time(&row.id);
                 return;
             }
             tell(db, row, agent, screen, still, tried.as_deref());
