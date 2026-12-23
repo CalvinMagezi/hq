@@ -1,4 +1,4 @@
-use anyhow::Result;
+use anyhow::{Context, Result};
 use clap::Parser;
 use cli::{Cli, Commands};
 #[cfg(test)]
@@ -132,7 +132,13 @@ async fn async_main() -> Result<()> {
     if matches!(cli.command, Some(Commands::Start { .. } | Commands::Web(_))) {
         restore_broken_config();
     }
-    let mut config = HqConfig::load()?;
+    let mut config = HqConfig::load().with_context(|| {
+        format!(
+            "HQ cannot use its config, {}. Fix what is named below; `hq start` goes back to the \
+             last copy that worked, if there is one",
+            HqConfig::config_read_path().display()
+        )
+    })?;
     if let Some(vault) = cli.vault {
         config.vault_path = vault.into();
     }
