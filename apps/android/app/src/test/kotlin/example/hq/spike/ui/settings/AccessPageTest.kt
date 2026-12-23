@@ -75,7 +75,7 @@ class AccessPageTest {
     @Test fun aFailedReadSaysSoAndOffersToTryAgain() {
         var again = 0
         show(AccessData(loaded = true, failed = true), onRetry = { again++ })
-        rule.onNodeWithText("Could not load access grants.").assertIsDisplayed()
+        rule.onNodeWithText("Couldn't load access grants.").assertIsDisplayed()
         rule.onNodeWithText("Try again").performClick()
         assertEquals(1, again)
     }
@@ -141,7 +141,7 @@ class AccessPageTest {
 
     @Test fun aFailedRevokeSaysSo() {
         show(revokeFailed = true)
-        rule.onNodeWithText("Could not revoke grant.").assertIsDisplayed()
+        rule.onNodeWithText("Couldn't revoke grant.").assertIsDisplayed()
     }
 
     @Test fun theSafetyPageHasOneRowThatOpensAccess() {
