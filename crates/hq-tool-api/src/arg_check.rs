@@ -18,8 +18,15 @@ use crate::tool_rank::nearest;
 /// model's and are never checked.
 const RESERVED_PREFIX: &str = "_hq_";
 
-/// The one name without that prefix the MCP gateway adds, to calls that act on many things.
-const RUNTIME_BATCH: &str = "batch_id";
+/// The names without that prefix HQ itself sets on a call: the gateway's batch id, what governance
+/// says of the turn, what the browser card was approved for, and a search passed on by a peer.
+const SET_BY_HQ: [&str; 5] = [
+    "batch_id",
+    "expect_url_origin",
+    "peer_hop",
+    "sign_in",
+    "untrusted_turn",
+];
 
 /// The arguments with safe type slips fixed, and what is still wrong with them.
 #[derive(Debug, Clone, PartialEq)]
@@ -130,7 +137,9 @@ pub fn likely_ignored(parameters: &Value, args: &Value) -> Vec<String> {
         .collect();
     map.iter()
         .filter(|(key, value)| {
-            !value.is_null() && !key.starts_with(RESERVED_PREFIX) && key.as_str() != RUNTIME_BATCH
+            !value.is_null()
+                && !key.starts_with(RESERVED_PREFIX)
+                && !(SET_BY_HQ.contains(&key.as_str()) && !props.contains_key(*key))
         })
         .filter_map(|(key, value)| {
             let Some(schema) = props.get(key) else {
@@ -306,7 +315,7 @@ mod tests {
         for quiet in [
             json!({"path": "a.md", "limit": 5, "mode": "nonsense"}),
             json!({"limit": null}),
-            json!({"path": "a.md", "_hq_trace_id": 1, "batch_id": "b"}),
+            json!({"path": "a.md", "_hq_trace_id": 1, "batch_id": "b", "untrusted_turn": true}),
             json!("a.md"),
         ] {
             assert!(said(quiet.clone()).is_empty(), "{quiet}");
