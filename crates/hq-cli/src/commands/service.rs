@@ -258,6 +258,12 @@ async fn status(target: &str) -> Result<()> {
             {
                 Ok(output) => {
                     let state = String::from_utf8_lossy(&output.stdout).trim().to_string();
+                    // Without a user session systemd answers on standard error only.
+                    let state = if state.is_empty() {
+                        "not known (systemd did not answer)"
+                    } else {
+                        &state
+                    };
                     println!("  {unit_name}: {state}");
                 }
                 Err(_) => println!("  {unit_name}: unknown"),
