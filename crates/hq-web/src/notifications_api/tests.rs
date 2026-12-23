@@ -620,12 +620,12 @@ fn allowing_a_folder_reads_it_from_the_call_and_refuses_a_call_with_no_folder() 
         "bash",
         serde_json::json!({"command": format!("cd {} && make", root.display())}),
     );
-    let (scope, folder) = folder_to_allow(&db, &named).unwrap();
+    let (scope, folder) = crate::standing_allow::folder_to_allow(&db, &named).unwrap();
     assert_eq!(scope, "web:t1");
     assert_eq!(folder, root.to_string_lossy());
     let bare = chat_request(&db, "t1", "bash", serde_json::json!({"command": "ls"}));
-    assert!(folder_to_allow(&db, &bare).is_err());
-    assert!(folder_to_allow(&db, "no-such-item").is_err());
+    assert!(crate::standing_allow::folder_to_allow(&db, &bare).is_err());
+    assert!(crate::standing_allow::folder_to_allow(&db, "no-such-item").is_err());
     // A folder that covers too much is never offered, whatever the command says.
     let high = chat_request(
         &db,
@@ -633,7 +633,7 @@ fn allowing_a_folder_reads_it_from_the_call_and_refuses_a_call_with_no_folder() 
         "bash",
         serde_json::json!({"command": "cd /usr && ls"}),
     );
-    assert!(folder_to_allow(&db, &high).is_err());
+    assert!(crate::standing_allow::folder_to_allow(&db, &high).is_err());
 }
 
 fn site_approvals_of(db: &hq_db::Database, id: &str) -> Option<i64> {
@@ -978,9 +978,10 @@ async fn approving_by_id_approves_exactly_that_item_and_signs_it() {
         "the same answer again changes nothing"
     );
 
-    // Spent by the one call it approved, it cannot be approved back into a second run.
+    // Spent by the one call it approved, it cannot be approved back into a second run. The late
+    // yes agrees with the first, so it is no error either.
     assert!(vi::consume_approval(&state.db, "owner:a").unwrap());
-    assert_eq!(act("val_feed0001-aaaa", "approve").await.status(), 409);
+    assert_eq!(act("val_feed0001-aaaa", "approve").await.status(), 200);
     assert!(!vi::consume_approval(&state.db, "owner:a").unwrap());
     assert_eq!(act("val_feed0001-aaaa", "dismiss").await.status(), 409);
 
@@ -1671,4 +1672,122 @@ fn a_waiting_approval_carries_a_label_a_tier_and_a_wrist_line_with_no_arguments(
             .get("notice_words")
             .is_none()
     );
+}
+
+async fn press(state: &Arc<WsState>, id: &str, action: &str) -> axum::http::StatusCode {
+    let body = NotificationActionRequest {
+        action: action.into(),
+        starter: None,
+        minutes: None,
+        until: None,
+        from: None,
+    };
+    notification_action_handler(
+        State(state.clone()),
+        AxumPath(format!("val_{id}")),
+        Json(body),
+    )
+    .await
+    .status()
+}
+
+/// Two surfaces answer the same card a moment apart: Allow on one, "allow this folder" on the
+/// other. Both are the owner's yes, so the folder stands too.
+#[tokio::test]
+async fn allow_this_folder_stands_when_another_surface_allowed_first() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = Arc::new(WsState::new(dir.path().to_path_buf(), None));
+    let (_dir, root) = project_folder();
+    let id = chat_request(
+        &state.db,
+        "t1",
+        "bash",
+        serde_json::json!({"command": format!("cd {} && make", root.display())}),
+    );
+    assert_eq!(press(&state, &id, "approve").await, 200);
+    let folders = || hq_db::owner_folder_grants::live_roots(&state.db, "web:t1").unwrap();
+    assert!(folders().is_empty());
+    assert_eq!(press(&state, &id, "approve_folder").await, 200);
+    assert_eq!(folders(), [root.to_string_lossy().to_string()]);
+}
+
+/// A wider yes never overturns a No given on another surface.
+#[tokio::test]
+async fn allow_this_folder_after_a_decline_grants_nothing() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = Arc::new(WsState::new(dir.path().to_path_buf(), None));
+    let (_dir, root) = project_folder();
+    let id = chat_request(
+        &state.db,
+        "t1",
+        "bash",
+        serde_json::json!({"command": format!("cd {} && make", root.display())}),
+    );
+    assert_eq!(press(&state, &id, "reject").await, 200);
+    assert_eq!(press(&state, &id, "approve_folder").await, 409);
+    let folders = hq_db::owner_folder_grants::live_roots(&state.db, "web:t1").unwrap();
+    assert!(folders.is_empty());
+}
+
+/// The second Approve arrives after the first one's call has run. The answers agree, so it is not
+/// an error, and the spent approval is not armed again.
+#[tokio::test]
+async fn a_second_approve_after_the_call_ran_agrees_and_arms_nothing() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = Arc::new(WsState::new(dir.path().to_path_buf(), None));
+    let args = serde_json::json!({"command": "ls"});
+    let id = chat_request(&state.db, "t1", "bash", args.clone());
+    let key = format!(
+        "owner-approval:web:t1:bash:{}",
+        hq_core::approval_key::args_digest(&args)
+    );
+    assert_eq!(press(&state, &id, "approve").await, 200);
+    assert!(hq_db::value_items::consume_approval(&state.db, &key).unwrap());
+    assert_eq!(press(&state, &id, "approve").await, 200);
+    assert!(!hq_db::value_items::consume_approval(&state.db, &key).unwrap());
+    assert_eq!(
+        press(&state, &id, "reject").await,
+        409,
+        "a No came too late"
+    );
+}
+
+/// An answer whose work failed puts the card back, so "Try again" can work.
+#[tokio::test]
+async fn an_answer_that_could_not_be_carried_out_brings_the_card_back() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = Arc::new(WsState::new(dir.path().to_path_buf(), None));
+    let item = hq_core::types::ValueItem::new(
+        "reminders",
+        hq_core::types::ValueKind::ActionNeeded,
+        "Call the supplier",
+        "Due now.",
+    );
+    hq_db::value_items::insert(&state.db, &item).unwrap();
+    record_action(&state.db, &item.id, ENGAGEMENT_APPROVED).unwrap();
+    let res = answer_undone(
+        &state,
+        &item.id,
+        "the reminder was not updated",
+        "disk full",
+    );
+    assert_eq!(res.status(), 500);
+    let waiting = scan_value_items(&state.db, Some("pending")).unwrap();
+    assert!(waiting.iter().any(|n| n.id == format!("val_{}", item.id)));
+}
+
+#[test]
+fn a_routine_card_does_not_say_it_runs_once() {
+    let once = hq_tools::approval_note::closing("bash");
+    let goes_on = hq_tools::approval_note::closing(hq_tools::routines::TOOL);
+    assert!(once.contains("run once"));
+    assert!(!goes_on.contains("run once"));
+    // The app's card leaves both out, since it has its own buttons.
+    for closing in [once, goes_on] {
+        let text = format!("What it does.\n\n{closing}");
+        assert_eq!(
+            hq_words(&text, &serde_json::json!({})).as_deref(),
+            Some("What it does.")
+        );
+    }
 }

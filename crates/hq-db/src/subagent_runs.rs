@@ -583,6 +583,18 @@ pub fn cancel(conn: &Connection, run_id: &str, now: i64) -> Result<bool> {
     Ok(changed == 1)
 }
 
+/// [`cancel`] for every open run. Each run's own watch sees it within a second or two and stops
+/// before its next step. Returns how many were open.
+pub fn cancel_every_open(conn: &Connection, now: i64) -> Result<usize> {
+    let mut cancelled = 0;
+    for run in open_runs_oldest_first(conn)? {
+        if cancel(conn, &run.run_id, now)? {
+            cancelled += 1;
+        }
+    }
+    Ok(cancelled)
+}
+
 fn open_runs_oldest_first(conn: &Connection) -> Result<Vec<RunRow>> {
     let mut stmt = conn.prepare(&format!(
         "SELECT {RUN_COLS} FROM subagent_runs WHERE settled_at IS NULL ORDER BY started_at LIMIT 1000"

@@ -14,6 +14,7 @@ use tracing::{info, warn};
 
 use crate::WsState;
 use crate::error::ApiError;
+use crate::standing_allow::{ALLOW_FOLDER_ACTION, ALLOW_PATTERN_ACTION, ALLOW_RULE_ACTION};
 #[cfg(test)]
 use hq_db::notification_chat::web_chat_of;
 
@@ -151,15 +152,10 @@ pub(crate) fn hq_words(description: &str, args: &serde_json::Value) -> Option<St
     let kept: Vec<&str> = text
         .lines()
         .map(str::trim)
-        .filter(|l| {
-            !l.starts_with("Your chat with HQ asks to run")
-                && !l.starts_with("You said:")
-                && *l != "Approve to let it run once. Dismiss to refuse."
-        })
+        .filter(|l| !l.starts_with("Your chat with HQ asks to run") && !l.starts_with("You said:"))
         .collect();
     let joined = kept.join("\n");
-    let joined = joined
-        .replace("Approve to let it run once. Dismiss to refuse.", "")
+    let joined = hq_tools::approval_note::without_closing(&joined)
         .split("\n\n\n")
         .collect::<Vec<_>>()
         .join("\n\n");
@@ -450,7 +446,7 @@ fn notification_from_row(
         (true, false) if source_task == crate::pairing_pending::PAIRING_SOURCE => &["dismiss"],
         (true, true) if notice => &["dismiss"],
         (true, true) => &["approve", "reject"],
-        (true, false) => &["dismiss", "acknowledge"],
+        (true, false) => &["dismiss"],
     };
     let (title, description) =
         owner_wording(&source_task, dedup_key.as_deref(), row.get(3)?, row.get(4)?);
@@ -735,13 +731,6 @@ fn restorable_expired_count(db: &hq_db::Database) -> Result<usize, anyhow::Error
 }
 
 const ALLOW_SITE_ACTION: &str = "approve_site";
-/// Allow this call and the folder it works in, for this chat (eight hours).
-const ALLOW_FOLDER_ACTION: &str = "approve_folder";
-/// Allow this call and this kind of command on that computer and folder, for this chat (eight hours).
-const ALLOW_PATTERN_ACTION: &str = "approve_pattern";
-/// Allow this call and make the rule the card offered: this shape to this destination in this
-/// project, until nobody uses it for a month (`approval_rules_api`).
-const ALLOW_RULE_ACTION: &str = "approve_rule";
 /// The action on a Later offer's inbox item that brings the offer back to its chat.
 const OPEN_ACTION: &str = "open";
 /// What the apps write on that action's button.
@@ -783,47 +772,6 @@ fn note_site_answer(
         }
     }
     Ok(())
-}
-
-/// The chat and canonical folder an "allow this folder" answer to request `val_id` would allow,
-/// or the reason it cannot.
-fn folder_to_allow(db: &hq_db::Database, val_id: &str) -> Result<(String, String), String> {
-    use hq_agent::governance::{approval_scope, folder_scope};
-    let (tool, args, key) = hq_db::owner_approvals::call_of(db, val_id)
-        .map_err(|_| "the request could not be read".to_string())?
-        .ok_or_else(|| "that request is not an approval".to_string())?;
-    let scope =
-        approval_scope(&key).ok_or_else(|| "that request does not belong to a chat".to_string())?;
-    let folder = folder_scope::candidate_folder(&tool, &args, None)
-        .ok_or_else(|| "this call does not name a folder that can be allowed".to_string())?;
-    Ok((scope.to_string(), folder.to_string_lossy().into_owned()))
-}
-
-/// The chat, computer, folder and kind an "allow this kind here" answer to request `val_id` would
-/// allow, read from the call itself, or the reason it cannot be allowed (only a workspace command or a listed cloud command can).
-fn pattern_to_allow(
-    db: &hq_db::Database,
-    val_id: &str,
-) -> Result<(String, String, String, String), String> {
-    use hq_agent::governance::approval_scope;
-    let (tool, args, key) = hq_db::owner_approvals::call_of(db, val_id)
-        .map_err(|_| "the request could not be read".to_string())?
-        .ok_or_else(|| "that request is not an approval".to_string())?;
-    let scope =
-        approval_scope(&key).ok_or_else(|| "that request does not belong to a chat".to_string())?;
-    let kind = (tool == hq_tools::host_run::TOOL)
-        .then(|| hq_tools::host_run::grantable_kind(&args))
-        .flatten()
-        .ok_or_else(|| "this command is not one that can be allowed for a chat".to_string())?;
-    let text = |k: &str| {
-        args.get(k)
-            .and_then(|v| v.as_str())
-            .map(|v| v.trim().to_string())
-    };
-    let (host, cwd) = text("host")
-        .zip(text("cwd"))
-        .ok_or_else(|| "this command names no computer and folder".to_string())?;
-    Ok((scope.to_string(), host, cwd, kind.label))
 }
 
 /// The owner approving the first-run offer to set up helpers: the setup starts on the computer
@@ -982,6 +930,35 @@ pub(crate) fn record_action(
     hq_db::value_items::answer_by_id(db, val_id, engagement)
 }
 
+/// The reply when what an answer was for could not be done: the card goes back to waiting, so
+/// answering again tries again. Recorded as answered, the second try would have done nothing.
+fn answer_undone(state: &WsState, val_id: &str, what: &str, why: &str) -> Response {
+    let reopened = hq_db::value_items::reopen_answer(&state.db, val_id).unwrap_or_else(|e| {
+        warn!(id = %val_id, error = %e, "putting an answer back failed");
+        false
+    });
+    let next = if reopened {
+        "The card is back. Try again."
+    } else {
+        "Your answer was recorded."
+    };
+    ApiError::internal(format!("HQ got your answer, but {what}: {why}. {next}")).into_response()
+}
+
+/// Whether the owner's yes to this request was already spent on its call.
+fn already_ran(db: &hq_db::Database, val_id: &str) -> bool {
+    db.with_conn(|c| {
+        Ok(c.query_row(
+            "SELECT engagement = ?2 FROM value_items WHERE id = ?1",
+            [val_id, hq_db::value_items::ENGAGEMENT_USED],
+            |r| r.get::<_, Option<bool>>(0),
+        )?)
+    })
+    .ok()
+    .flatten()
+    .unwrap_or(false)
+}
+
 /// What the person sees when the item was settled before their answer arrived.
 fn settled_message(state: hq_core::types::ValueState) -> String {
     use hq_core::types::ValueState;
@@ -1097,31 +1074,12 @@ pub(crate) async fn notification_action_handler(
     {
         return ApiError::bad_request(e.to_string()).into_response();
     }
-    // The folder is read from the call itself, never from the request, and checked before the
-    // answer is recorded, so a request that names no folder is refused instead of half-answered.
-    let folder_grant = if body.action == ALLOW_FOLDER_ACTION {
-        match folder_to_allow(&state.db, val_id) {
-            Ok(grant) => Some(grant),
-            Err(refusal) => return ApiError::bad_request(refusal).into_response(),
-        }
-    } else {
-        None
+    // What a wider answer allows is read from the call itself, never from the request, and checked
+    // before the answer is recorded, so one that cannot be granted is refused, not half-answered.
+    let standing = match crate::standing_allow::wanted(&state.db, val_id, &body.action) {
+        Ok(standing) => standing,
+        Err(refusal) => return ApiError::bad_request(refusal).into_response(),
     };
-    let pattern_grant = if body.action == ALLOW_PATTERN_ACTION {
-        match pattern_to_allow(&state.db, val_id) {
-            Ok(grant) => Some(grant),
-            Err(refusal) => return ApiError::bad_request(refusal).into_response(),
-        }
-    } else {
-        None
-    };
-    // The rule the owner chose is read from what the card offered, never from the request, and
-    // checked before the answer is recorded, so a card that offered none is refused.
-    if body.action == ALLOW_RULE_ACTION
-        && let Err(refusal) = crate::approval_rules_api::rule_to_make(&state.db, val_id)
-    {
-        return ApiError::bad_request(refusal).into_response();
-    }
     // A staged handoff's Approve does what the handoff's tap does, and Reject discards it, before
     // the answer is recorded: a tap that fails leaves the item open to try again.
     if let Err(e) = crate::handoff_api::before_answer(&state, val_id, &body.action).await {
@@ -1142,6 +1100,16 @@ pub(crate) async fn notification_action_handler(
             return ApiError::internal(e).into_response();
         }
         Ok(Answered::NotFound) => return ApiError::not_found().into_response(),
+        // The other screen's yes already ran the call. The two answers agree, so this one is not an
+        // error; nothing runs again.
+        Ok(Answered::Settled(_)) if body.action == "approve" && already_ran(&state.db, val_id) => {
+            return Json(NotificationActionResponse {
+                success: true,
+                new_state: engagement.to_string(),
+                message: "You already approved this, and it went ahead.".into(),
+            })
+            .into_response();
+        }
         Ok(Answered::Settled(s)) => {
             return ApiError::Conflict(settled_message(s)).into_response();
         }
@@ -1204,41 +1172,15 @@ pub(crate) async fn notification_action_handler(
         ))
         .into_response();
     }
+    let whole_site = body.action == ALLOW_SITE_ACTION;
     if first_answer {
-        let whole_site = body.action == ALLOW_SITE_ACTION;
-        if let Err(e) = note_site_answer(&state.db, val_id, engagement, whole_site) {
+        if !whole_site && let Err(e) = note_site_answer(&state.db, val_id, engagement, false) {
             warn!(id = %id, error = %e, "recording a site's approval failed");
         }
         if engagement == ENGAGEMENT_APPROVED
-            && let Err(e) = crate::approval_rules_api::note_answer(
-                &state.db,
-                val_id,
-                body.action == ALLOW_RULE_ACTION,
-            )
+            && let Err(e) = crate::approval_rules_api::note_answer(&state.db, val_id)
         {
             warn!(id = %id, error = %e, "recording an approval toward a rule failed");
-        }
-        if let Some((scope, root)) = &folder_grant
-            && let Err(e) = hq_db::owner_folder_grants::grant(
-                &state.db,
-                scope,
-                root,
-                hq_db::owner_folder_grants::DEFAULT_TTL_SECS,
-            )
-        {
-            warn!(id = %id, error = %e, "recording a folder allow failed");
-        }
-        if let Some((scope, host, cwd, kind)) = &pattern_grant
-            && let Err(e) = hq_db::owner_command_grants::grant(
-                &state.db,
-                scope,
-                host,
-                cwd,
-                kind,
-                hq_db::owner_command_grants::DEFAULT_TTL_SECS,
-            )
-        {
-            warn!(id = %id, error = %e, "recording a command allow failed");
         }
         if let Err(e) = note_helper_offer_answer(&state.db, val_id, engagement) {
             warn!(id = %id, error = %e, "starting the offered helper setup failed");
@@ -1261,31 +1203,46 @@ pub(crate) async fn notification_action_handler(
             Err(e) => warn!(id = %id, error = %e, "fixing the notes from the Inbox did not finish"),
         }
     }
+    // On a repeat too: a plain Allow on one screen and "allow this folder" on another a moment
+    // later both stand, and one whose write failed can be tried again.
+    if answered {
+        let (what, saved) = match &standing {
+            Some(s) => (s.what(), crate::standing_allow::grant(&state.db, s)),
+            None if whole_site => (
+                "the allow for this site",
+                note_site_answer(&state.db, val_id, engagement, true),
+            ),
+            None => ("", Ok(())),
+        };
+        if let Err(e) = saved {
+            warn!(id = %id, action = %body.action, error = %e, "recording a wider allow failed");
+            return ApiError::internal(format!(
+                "HQ allowed this once, but {what} was not saved: {e}. Try again."
+            ))
+            .into_response();
+        }
+    }
     if first_answer && reminder_ping {
         let now = chrono::Utc::now().timestamp();
         if let Err(e) =
             crate::reminder_actions::apply(&state.db, val_id, &body.action, snooze_at, now)
         {
             warn!(id = %id, action = %body.action, error = %e, "moving a reminder failed");
-            return ApiError::internal(format!(
-                "Your answer was recorded, but the reminder was not updated: {e}. Try again."
-            ))
-            .into_response();
+            return answer_undone(
+                &state,
+                val_id,
+                "the reminder was not updated",
+                &e.to_string(),
+            );
         }
     }
     if first_answer && let Err(e) = crate::desk_cap_api::apply(&state, val_id, &body.action).await {
         warn!(id = %id, action = %body.action, error = %e, "applying a desk cap answer failed");
-        return ApiError::internal(format!(
-            "Your answer was recorded, but the desk was not updated: {e}. Try again."
-        ))
-        .into_response();
+        return answer_undone(&state, val_id, "the desk was not updated", &e.to_string());
     }
     if first_answer && let Err(e) = crate::envelope_api::apply(&state, val_id, &body.action).await {
         warn!(id = %id, action = %body.action, error = %e, "applying a paused helper answer failed");
-        return ApiError::internal(format!(
-            "Your answer was recorded, but the helper was not updated: {e}. Try again."
-        ))
-        .into_response();
+        return answer_undone(&state, val_id, "the helper was not updated", &e.to_string());
     }
     if first_answer && body.action == OPEN_ACTION {
         // Bring the offer back now; the daemon pass would find nothing left to do.
@@ -1327,7 +1284,6 @@ pub(crate) fn announce_inbox(state: &WsState) {
                 "type": "notification:badge_count",
                 "unread_count": res.unread_count,
                 "pending_approvals_count": res.pending_approvals_count,
-                        "unread_updates_count": res.unread_updates_count,
                 "unread_updates_count": res.unread_updates_count,
             })
             .to_string(),

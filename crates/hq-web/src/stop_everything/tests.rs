@@ -54,6 +54,12 @@ fn it_takes_back_every_permission_of_every_chat_and_declines_what_waits() {
     // Permissions from two different chats: nothing is kept for being in another one.
     hq_db::owner_command_grants::grant(&db, "web:a", "mac", "/w", "git add", 3600).unwrap();
     hq_db::owner_command_grants::grant(&db, "web:b", "mac", "/w", "cargo test", 3600).unwrap();
+    let policy = hq_core::command_policy::resolve("builder", &Default::default())
+        .unwrap()
+        .unwrap()
+        .with_approved("git push origin x");
+    db.with_conn(|c| hq_db::session_policies::record(c, "s1", &policy))
+        .unwrap();
     hq_db::owner_folder_grants::grant(&db, "web:a", "/w", 3600).unwrap();
     hq_db::folder_grants::grant(&db, "mac", "/work", "connector").unwrap();
     db.with_conn(|c| hq_db::helper_waits::note(c, "web:a", Some("{}"), false, false, now))
@@ -83,7 +89,7 @@ fn it_takes_back_every_permission_of_every_chat_and_declines_what_waits() {
     let report = run(&db);
     assert_eq!(report.waiting_starts, 1);
 
-    assert_eq!(report.commands, 2);
+    assert_eq!(report.commands, 3);
     assert_eq!(report.folders, 2);
     assert_eq!(
         report.sandbox_grants, 2,
@@ -238,6 +244,71 @@ fn it_leaves_one_inbox_line_with_the_counts_and_no_names() {
 }
 
 #[test]
+fn a_press_with_nothing_open_leaves_no_inbox_line() {
+    let db = db();
+    let report = run(&db);
+    assert!(report.nothing_was_open());
+    leave_inbox_line(&db, &report);
+    let items =
+        hq_db::value_items::list_by_state(&db, hq_core::types::ValueState::Pending).unwrap();
+    assert!(items.is_empty());
+}
+
+#[test]
+fn it_cancels_the_work_hq_started_inside_itself() {
+    use hq_db::subagent_runs as runs;
+    let db = db();
+    let now = chrono::Utc::now().timestamp();
+    let new = runs::NewRun {
+        run_id: "run-1".into(),
+        parent_run_id: None,
+        parent_turn_id: None,
+        origin: None,
+        task_id: None,
+        child_id: "c1".into(),
+        role: "researcher".into(),
+        goal: "read the docs".into(),
+        success_criteria: Vec::new(),
+        required_tools: Vec::new(),
+        detached: true,
+        owner_pid: None,
+        followup_depth: 0,
+    };
+    db.with_conn(|c| runs::insert_run(c, &new, now)).unwrap();
+
+    let report = run(&db);
+    assert_eq!(report.runs_cancelled, 1);
+    assert_eq!(report.summary(), "HQ ended 1 piece of work of its own.");
+    let row = db.with_conn(|c| runs::get(c, "run-1")).unwrap().unwrap();
+    assert_eq!(row.exec_status, runs::EXEC_CANCELLED);
+    assert_eq!(run(&db).runs_cancelled, 0);
+}
+
+/// A reply carries on calling tools that need no card, so a press that left it running would not
+/// have stopped everything.
+#[tokio::test]
+async fn it_stops_every_reply_in_progress_and_says_how_many() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = Arc::new(WsState::new(dir.path().to_path_buf(), None));
+    for thread in ["main", "topic"] {
+        state
+            .active_chat_turns
+            .write()
+            .await
+            .insert(thread.into(), crate::ws::ChatTurnSlot::never_ending());
+    }
+    let res = stop_handler(State(state.clone())).await;
+    assert_eq!(res.status(), 200);
+    assert!(state.active_chat_turns.read().await.is_empty());
+    let body = axum::body::to_bytes(res.into_body(), usize::MAX)
+        .await
+        .unwrap();
+    let body: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(body["report"]["replies_stopped"], 2);
+    assert_eq!(body["summary"], "HQ stopped 2 replies it was writing.");
+}
+
+#[test]
 fn lite_does_not_serve_it() {
     assert!(!crate::profile_gate::lite_allows("/api/stop-everything"));
 }
@@ -381,4 +452,33 @@ fn it_ends_an_outside_agents_leave_to_read_a_machine_and_voids_an_unused_yes() {
         "an approval nobody used is void"
     );
     assert_eq!(run(&db).machine_reads, 0);
+}
+
+#[test]
+fn it_declines_and_voids_every_kind_of_permission_request() {
+    let db = db();
+    for source in hq_db::approval_requests::SOURCES {
+        let yes = waiting_item(
+            &db,
+            source,
+            ValueKind::ActionNeeded,
+            &format!("{source}:yes"),
+        );
+        assert!(hq_db::value_items::approve_by_id(&db, &yes).unwrap());
+        waiting_item(
+            &db,
+            source,
+            ValueKind::ActionNeeded,
+            &format!("{source}:open"),
+        );
+    }
+    let report = run(&db);
+    let kinds = hq_db::approval_requests::SOURCES.len();
+    assert_eq!((report.declined, report.approvals_voided), (kinds, kinds));
+    for source in hq_db::approval_requests::SOURCES {
+        assert!(
+            !hq_db::value_items::consume_approval(&db, &format!("{source}:yes")).unwrap(),
+            "{source}"
+        );
+    }
 }

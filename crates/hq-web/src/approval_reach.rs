@@ -136,11 +136,10 @@ fn collapse(text: &str) -> String {
 /// note HQ added after them. `None` when the text is not in the shape HQ wrote it, so nothing is guessed.
 fn connector_line(item: &NotificationItem) -> Option<String> {
     const LEAD: &str = "with exactly these arguments:\n\n";
-    const TAIL: &str = "Approve to let it run once.";
     let after = item.description.split_once(LEAD)?.1;
     let (args_text, rest) = after.split_once("\n\n")?;
     let args: Value = serde_json::from_str(args_text).ok()?;
-    let note = collapse(rest.split_once(TAIL)?.0);
+    let note = collapse(hq_tools::approval_note::before_closing(rest)?);
     let head = collapse(&item.title);
     let mut line = format!("{head} {args}");
     if !note.is_empty() {
