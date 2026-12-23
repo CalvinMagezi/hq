@@ -127,7 +127,7 @@ pub use suite::{
 pub use tasks::{
     ALL_TIERS, AutonomyGate, DEFAULT_LEASE_TTL_SECS, DEFAULT_STALE_AFTER_HOURS, LeaseMode,
     MAX_AUTO_ARCHIVE_DAYS, MIN_AUTO_ARCHIVE_DAYS, MIN_LEASE_TTL_SECS, ReleaseCheck, StalePassMode,
-    TasksConfig, VerificationConfig, VerificationMode,
+    TasksConfig, TidyConfig, VerificationConfig, VerificationMode,
 };
 pub use tiny_models::TinyModelsConfig;
 pub use topics::{TopicRoute, TopicsConfig};

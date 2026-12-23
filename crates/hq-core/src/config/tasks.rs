@@ -269,6 +269,47 @@ pub enum StalePassMode {
     Apply,
 }
 
+/// Days a `to_do` task goes without real activity before the tidy pass shelves it.
+pub const DEFAULT_SHELVE_AFTER_DAYS: u32 = 60;
+/// Days a task the pass shelved stays quiet before it is archived.
+pub const DEFAULT_ARCHIVE_AFTER_DAYS: u32 = 90;
+/// Hours a task may stay blocked with no reason, or blocked because a helper never started.
+pub const DEFAULT_BLOCKED_AFTER_HOURS: u64 = 24;
+/// Days a task may wait on the owner before the pass shelves it with a `needs-you` tag.
+pub const DEFAULT_WAITING_PARK_DAYS: u32 = 30;
+
+/// The daily queue tidy (`tasks.tidy:`): quiet to-dos, stuck blocked tasks, parents whose
+/// sub-tasks are all done, and the weekly list of what waits on the owner.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct TidyConfig {
+    /// `off`, `report` (the default: says what it would do) or `apply`. Nothing is deleted or
+    /// completed, and everything it does can be undone.
+    pub mode: StalePassMode,
+    /// Quiet days before a `to_do` task is shelved. 0 turns this rule off.
+    pub shelve_after_days: u32,
+    /// Quiet days after that before a task the pass shelved is archived. 0 turns it off.
+    pub archive_after_days: u32,
+    /// Hours before a blocked task with no reason, or with a failed helper start, goes back to
+    /// `to_do`. 0 turns it off.
+    pub blocked_after_hours: u64,
+    /// Days a task may wait on the owner before it is shelved and tagged `needs-you`. 0 turns
+    /// it off.
+    pub waiting_park_days: u32,
+}
+
+impl Default for TidyConfig {
+    fn default() -> Self {
+        Self {
+            mode: StalePassMode::Report,
+            shelve_after_days: DEFAULT_SHELVE_AFTER_DAYS,
+            archive_after_days: DEFAULT_ARCHIVE_AFTER_DAYS,
+            blocked_after_hours: DEFAULT_BLOCKED_AFTER_HOURS,
+            waiting_park_days: DEFAULT_WAITING_PARK_DAYS,
+        }
+    }
+}
+
 /// Task system settings (`tasks:` in the config).
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct TasksConfig {
@@ -301,6 +342,10 @@ pub struct TasksConfig {
     /// It never deletes or completes anything.
     #[serde(default)]
     pub stale_pass: StalePassMode,
+
+    /// Keeping the queue from refilling with work nobody will do.
+    #[serde(default)]
+    pub tidy: TidyConfig,
 }
 
 impl TasksConfig {
@@ -340,6 +385,7 @@ impl Default for TasksConfig {
             verification: VerificationConfig::default(),
             auto_archive_after_days: None,
             stale_pass: StalePassMode::default(),
+            tidy: TidyConfig::default(),
         }
     }
 }

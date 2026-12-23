@@ -93,7 +93,8 @@ impl HqTool for TaskCreateTool {
                 "tags": { "type": "array", "items": { "type": "string" }, "description": "What it is about. Use assignees to hand work over." },
                 "created_by": { "type": "string", "description": "Who is filing; ignored with a valid `lease`", "default": "unknown" },
                 "lease": { "type": "string", "description": "Your lease token from task_claim" },
-                "external_id": { "type": "string", "description": "Idempotency key, unique per space (max 200 chars): the same key returns the existing task with deduplicated=true" }
+                "external_id": { "type": "string", "description": "Idempotency key, unique per space (max 200 chars): same key, same task" },
+                "allow_duplicate": { "type": "boolean" }
             },
             "required": ["title"]
         })
@@ -160,6 +161,7 @@ impl HqTool for TaskCreateTool {
         let external_id = opt_str(&args, "external_id");
         let estimate_minutes = estimate_arg(&args)?.flatten();
         let long_horizon = bool_arg(&args, "long_horizon")?.unwrap_or(false);
+        let allow_duplicate = bool_arg(&args, "allow_duplicate")?.unwrap_or(false);
         let id = generate_id("tk");
         let requests = link_requests(&args)?;
         if scoped && requests.iter().any(|r| r.kind == t::LINK_VAULT_NOTE) {
@@ -170,7 +172,7 @@ impl HqTool for TaskCreateTool {
         let origin_thread = self.origin_thread.clone();
         let caller_session = crate::harness_session::caller_session(&args).map(str::to_string);
         let tainted_write = from_tainted_session(&args);
-        let (task, created) = self
+        let filed = self
             .db
             .call_waiting(hq_db::pool::INTERACTIVE_WAIT, move |c| {
                 t::in_write_tx(c, |c| {
@@ -205,6 +207,20 @@ impl HqTool for TaskCreateTool {
                     if !created {
                         return Ok((task, false));
                     }
+                    // Refusing here rolls the whole insert back, a list made for it included.
+                    // A caller with its own key says which item this is, so a shared title is fine.
+                    if !allow_duplicate
+                        && external_id.is_none()
+                        && let Some(existing) = t::open_duplicate_of(
+                            c,
+                            &task.initiative_id,
+                            task.parent_task_id.as_deref(),
+                            &task.title,
+                            Some(&task.id),
+                        )?
+                    {
+                        return Err(AlreadyFiled(Box::new(existing)).into());
+                    }
                     if tainted_write {
                         t::mark_origin_tainted(c, &task.id)?;
                     }
@@ -235,7 +251,21 @@ impl HqTool for TaskCreateTool {
                     Ok((task, true))
                 })
             })
-            .await?;
+            .await;
+        let (task, created) = match filed {
+            Ok(filed) => filed,
+            Err(e) => {
+                let Some(AlreadyFiled(existing)) = e.downcast_ref::<AlreadyFiled>() else {
+                    return Err(e);
+                };
+                let mut out = task_json(existing);
+                out["already_filed"] = json!(true);
+                out["note"] = json!(
+                    "Nothing was filed: this open task has the same title. Add to it, or pass allow_duplicate: true if it is different work."
+                );
+                return Ok(with_onboarding(&args, out));
+            }
+        };
 
         if !created {
             let mut out = task_json(&task);
@@ -268,6 +298,19 @@ impl HqTool for TaskCreateTool {
         Ok(with_onboarding(&args, out))
     }
 }
+
+/// A create that found the work already on file. Carried as an error so the transaction that
+/// inserted the second copy is rolled back.
+#[derive(Debug)]
+struct AlreadyFiled(Box<t::Task>);
+
+impl std::fmt::Display for AlreadyFiled {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "already filed as {}", self.0.display_id)
+    }
+}
+
+impl std::error::Error for AlreadyFiled {}
 
 /// Where a task came from, recorded without the agent doing anything: the web
 /// chat that asked for it and the launched session that called. A failure here
