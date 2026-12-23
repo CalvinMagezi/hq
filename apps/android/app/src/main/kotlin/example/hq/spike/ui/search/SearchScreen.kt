@@ -130,7 +130,7 @@ private fun FieldRow(ui: SearchUi, actions: SearchActions, focus: FocusRequester
             BasicTextField(
                 value = ui.query, onValueChange = actions.onQuery, singleLine = true, textStyle = HqType.Body.copy(color = Mts.Ink), cursorBrush = SolidColor(Mts.Ink),
                 modifier = Modifier.weight(1f).focusRequester(focus),
-                decorationBox = { inner -> Box { if (ui.query.isEmpty()) Text(SearchWords.field(w, ui.scope, ui.topicsOn), style = HqType.Body, color = Mts.InkMuted); inner() } },
+                decorationBox = { inner -> Box { if (ui.query.isEmpty()) Text(SearchWords.field(w, ui.scope, ui.topicsOn), style = HqType.Body, color = Mts.InkMuted, maxLines = 1, overflow = TextOverflow.Ellipsis); inner() } },
                 keyboardOptions = HqKeyboard.Search,
                 keyboardActions = HqKeyboard.searchActions(),
             )

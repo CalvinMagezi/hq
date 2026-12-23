@@ -69,7 +69,15 @@ class AccessPageTest {
     @Test fun noAnswerYetMeansNoTiles() {
         show(AccessData(loaded = false))
         assertEquals(0, rule.onAllNodesWithText("Allowed for you").fetchSemanticsNodes().size)
-        rule.onNodeWithText("No standing rules yet.").assertIsDisplayed()
+        assertEquals(3, rule.onAllNodesWithText("Loading access...").fetchSemanticsNodes().size)
+        assertEquals(0, rule.onAllNodesWithText("No standing rules yet.").fetchSemanticsNodes().size)
+    }
+
+    @Test fun aListHqCouldNotGiveIsNeverCalledEmpty() {
+        show(AccessData(rules = null, grants = emptyList(), loaded = true, failed = true))
+        rule.onNodeWithText("Not known. HQ could not say.").assertIsDisplayed()
+        assertEquals(0, rule.onAllNodesWithText("No standing rules yet.").fetchSemanticsNodes().size)
+        rule.onNodeWithText("No active grants right now.").assertIsDisplayed()
     }
 
     @Test fun aFailedReadSaysSoAndOffersToTryAgain() {
@@ -123,7 +131,7 @@ class AccessPageTest {
     }
 
     @Test fun anEmptyPageSaysThereIsNothingTakenOnTrust() {
-        show(AccessData(loaded = true, summary = data.summary))
+        show(AccessData(loaded = true, summary = data.summary, rules = emptyList(), grants = emptyList()))
         rule.onNodeWithText("No standing rules yet.").assertIsDisplayed()
         rule.onNodeWithText("No active grants right now.").assertIsDisplayed()
         rule.onNodeWithText("No past access requests yet.").assertIsDisplayed()
