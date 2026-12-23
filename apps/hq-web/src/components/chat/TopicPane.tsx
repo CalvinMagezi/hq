@@ -1,7 +1,6 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
-import { ArrowLeft, GitBranch, Loader2, Send, Settings2, X } from 'lucide-react'
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { ArrowLeft, GitBranch, Loader2, Settings2, X } from 'lucide-react'
 import { t, tn } from '~/strings'
-import type { ThreadMessage } from '~/store/threadStore'
 import { feedMessages, feedRows, pendingTail } from '~/lib/topicsFeed'
 import { WorkRow } from './WorkRow'
 import { ChatBubble } from './ChatBubble'
@@ -19,48 +18,61 @@ import { TopicFixSheet } from './TopicFixSheet'
 import { TopicNotesSection } from '../vault/TopicNotesSection'
 import { usePicking } from './usePicking'
 import { useTopicView } from './useTopicView'
-import { useTopicSend, type WsSend } from './useTopicSend'
+import { useTopicChat, type WsSend } from './useTopicChat'
+import { ChatApprovals } from './ChatApprovals'
+import { ChatComposer } from './ChatComposer'
+import { LiveTurnView } from './LiveTurnView'
+import { newestSaved } from './useTopicsFeed'
+import { loadMessages } from '~/lib/threadApi'
 import type { useChatOutbox } from './useChatOutbox'
 import type { useSharedConnection } from '~/lib/connection'
 
 interface Props {
   opened: OpenedTopic
-  mainThreadId: string | null
-  /** Messages of the main chat in the store: the pending ones sent from here show in this pane too. */
-  stored: ThreadMessage[]
   sessions: WatchedSession[]
   connected: boolean
-  replying: boolean
   connState: ReturnType<typeof useSharedConnection>
   send: WsSend
   outbox: ReturnType<typeof useChatOutbox>
+  /** Changes when the main chat saves a message, so the topic's page is read again. */
   latestSaved: string
+  /** The topic strip, shown here too where this pane covers the chat. */
+  strip?: ReactNode
   onClose: () => void
   /** Opens another topic here (after a merge). */
   onOpen: (topic: TopicRef) => void
 }
 
 const messageId = (id: string) => ({ 'data-mid': id })
+/** How near the end a reader must be for new words to pull the view along. */
+const FOLLOW_PX = 160
+const atEnd = (body: HTMLElement) => FOLLOW_PX > body.scrollHeight - body.scrollTop - body.clientHeight
 
 /**
- * One topic beside the chat: where it stands, its own messages across every stretch, and a box that files what is
- * written there under the topic. It is a view over the one chat: nothing is copied, and edit and regenerate are off here.
+ * One topic beside the chat: where it stands, everything said about it, and its own chat at the bottom. Replies here run
+ * beside the main chat's, so neither waits for the other. Edit and regenerate are off here.
  */
-export function TopicPane({ opened, mainThreadId, stored, sessions, connected, replying, connState, send, outbox, latestSaved, onClose, onOpen }: Props) {
+export function TopicPane({ opened, sessions, connected, connState, send, outbox, latestSaved, strip, onClose, onOpen }: Props) {
   const { topic } = opened
-  const view = useTopicView(topic.id, opened.messageId, latestSaved)
-  const sendBox = useTopicSend({ mainThreadId, topicId: topic.id, connected, replying, connState, send, outbox })
+  // The chat's newest saved message: a reply ending there reads the topic's page again.
+  const [chatSaved, setChatSaved] = useState('')
+  const view = useTopicView(topic.id, opened.messageId, `${latestSaved}|${chatSaved}`)
+  const chat = useTopicChat({ topicId: topic.id, known: view.detail?.topic.id === topic.id ? view.detail.topic.chat?.threadId : undefined, connected, connState, send, outbox })
   const bodyRef = useRef<HTMLDivElement>(null)
+  const liveRef = useRef<HTMLDivElement>(null)
   const inputRef = useRef<HTMLTextAreaElement>(null)
   const placed = useRef(false)
   const picking = usePicking()
   const [fixing, setFixing] = useState(false)
 
-  const mineStored = useMemo(() => stored.filter((m) => sendBox.mine.current.has(m.messageId)), [stored, sendBox.mine])
-  const tail = useMemo(() => pendingTail(view.feed.items, mineStored), [view.feed.items, mineStored])
+  const newest = newestSaved(chat.messages)
+  useEffect(() => setChatSaved(String(newest ?? '')), [newest])
+  // What this chat holds that the topic's page has not listed yet. A page opened in the middle stays as it is.
+  const tail = useMemo(() => (view.hasNewer ? [] : pendingTail(view.feed.items, chat.messages)), [view.feed.items, view.hasNewer, chat.messages])
   const rows = useMemo(() => feedRows(view.feed.items, tail), [view.feed.items, tail])
   const lookup = useMemo(() => [...feedMessages(view.feed.items), ...tail], [view.feed.items, tail])
   const count = view.detail?.topic.messageCount ?? lookup.length
+  const waiting = outbox.all.filter((e) => e.thread_id === chat.threadId || (e.payload as { topic?: string }).topic === topic.id)
 
   // Opened at a message: show it. Otherwise the newest is at the bottom, as in the chat.
   useEffect(() => {
@@ -74,12 +86,24 @@ export function TopicPane({ opened, mainThreadId, stored, sessions, connected, r
       if (opened.focus) inputRef.current?.focus({ preventScroll: true })
       return
     }
-    // New words at the end follow the reader only when they were already at the end.
-    if (body.scrollHeight - body.scrollTop - body.clientHeight < 120) body.scrollTop = body.scrollHeight
+    // New words at the end follow the reader only when they were already at the end, or wrote them.
+    const own = tail.length > 0 && tail[tail.length - 1].messageId.startsWith('local-')
+    if (own || atEnd(body)) body.scrollTop = body.scrollHeight
   }, [view.load.status, rows.length, opened.messageId, opened.focus])
   useEffect(() => {
     placed.current = false
   }, [topic.id, opened.messageId])
+  // A streaming reply grows without redrawing this pane: watch its size instead.
+  useEffect(() => {
+    const body = bodyRef.current
+    const live = liveRef.current
+    if (!body || !live || typeof ResizeObserver === 'undefined') return
+    const watch = new ResizeObserver(() => {
+      if (atEnd(body)) body.scrollTop = body.scrollHeight
+    })
+    watch.observe(live)
+    return () => watch.disconnect()
+  }, [view.load.status])
 
   const d = view.detail
   const chips = [
@@ -97,7 +121,7 @@ export function TopicPane({ opened, mainThreadId, stored, sessions, connected, r
         <GitBranch className="a-ic sm hq-topic-icon" aria-hidden="true" />
         <div className="hq-topic-title">
           <b className="a-body-sm-b">{topic.name}</b>
-          <span className="a-cap a-muted">{tn('topic_head_meta', count)}</span>
+          <span className="a-cap a-muted">{`#${topic.tag} · ${tn('topic_head_meta', count)}`}</span>
         </div>
         {view.detail?.topic.state === 'settled' && (
           <button
@@ -121,6 +145,7 @@ export function TopicPane({ opened, mainThreadId, stored, sessions, connected, r
         </button>
       </div>
 
+      {strip}
       <div ref={bodyRef} className="hq-topic-body">
         {view.load.status === 'loading' && (
           <p className="a-body-sm a-muted hq-topic-state" role="status">
@@ -181,6 +206,9 @@ export function TopicPane({ opened, mainThreadId, stored, sessions, connected, r
                 <div key={m.messageId} className="hq-topic-mid" {...messageId(m.messageId)}>
                   <PickRow id={m.messageId} picking={picking} pickable={pickable(m)}>
                   <ChatBubble
+                    quick={chat.quick?.messageId === m.messageId ? chat.quick.state : undefined}
+                    onQuickPick={chat.quick?.messageId === m.messageId ? chat.pickQuick : undefined}
+                    onQuickOther={chat.quick?.messageId === m.messageId ? () => inputRef.current?.focus() : undefined}
                     message={{ id: m.messageId, role: m.role, content: m.content, timestamp: m.createdAt, toolSteps: m.toolSteps, stepCredits: m.stepCredits, attachments: m.attachments, stopped: m.stopped, driver: m.driver, offRecord: m.offRecord, notice: m.notice, fromTopics: m.fromTopics, changedNotes: m.changedNotes, settingsCards: m.settingsCards, recordedVia: m.recordedVia, viaMcp: m.viaMcp, spoken: m.spoken, starred: m.starred }}
                     quoted={quotedFor(lookup, m.replyTo)}
                   />
@@ -193,10 +221,13 @@ export function TopicPane({ opened, mainThreadId, stored, sessions, connected, r
                 {t('topic_load_newer')}
               </button>
             )}
-            {sendBox.waiting.length > 0 && (
+            <div ref={liveRef}>
+              <LiveTurnView threadId={chat.threadId} onStop={chat.stop} />
+            </div>
+            {waiting.length > 0 && (
               <section className="hq-topic-wait" aria-label={t('topic_waiting_heading')}>
                 <span className="a-grp">{t('topic_waiting_heading')}</span>
-                {sendBox.waiting.map((e) => (
+                {waiting.map((e) => (
                   <p key={e.client_id} className="a-body-sm">
                     <IdText text={(e.payload as { content: string }).content} />
                   </p>
@@ -207,40 +238,38 @@ export function TopicPane({ opened, mainThreadId, stored, sessions, connected, r
         )}
       </div>
 
-      {sendBox.queueNote && (
-        <p className="a-cap a-muted hq-topic-note" role="status">
-          {t('topic_queue_note')}
-        </p>
-      )}
       {picking.active && <MoveBar topicId={topic.id} picking={picking} messages={lookup} onDone={() => void view.retry()} />}
-      <div className="hq-comp" hidden={picking.active}>
-        <div className="a-comp">
-          <div className="a-comp-in">
-            <div className="a-comp-field">
-              <label className="a-sr" htmlFor="hq-topic-composer">
-                {t('topic_composer_label', { name: topic.name })}
-              </label>
-              <textarea
-                id="hq-topic-composer"
-                ref={inputRef}
-                value={sendBox.text}
-                rows={1}
-                placeholder={t('topic_composer_label', { name: topic.name })}
-                onChange={(e) => sendBox.setText(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing && !window.matchMedia('(pointer:coarse)').matches) {
-                    e.preventDefault()
-                    void sendBox.submit()
-                  }
-                }}
-              />
-            </div>
-            <button type="button" className="a-send" disabled={sendBox.text.trim() === ''} aria-label={t('chat_send')} onClick={() => void sendBox.submit()}>
-              <Send className="a-ic sm" aria-hidden="true" />
-            </button>
-          </div>
-        </div>
-      </div>
+      {chat.threadId && (
+        <ChatApprovals
+          threadId={chat.threadId}
+          waiting={chat.waitingForOwner}
+          onKeepGoing={() => void chat.submit(t('chat_keep_going'))}
+          reviewedThrough={newest || undefined}
+          streaming={chat.running}
+          onRefreshThread={async () => {
+            await loadMessages(chat.threadId as string)
+            await view.retry()
+          }}
+        />
+      )}
+      {!picking.active && (
+        <ChatComposer
+          ref={inputRef}
+          id="hq-topic-composer"
+          label={t('topic_chat_composer', { tag: topic.tag })}
+          value={chat.draft.text}
+          onChange={chat.draft.setText}
+          onSend={(content) => void chat.submit(content)}
+          onStop={chat.stop}
+          running={chat.running}
+          canQueue={outbox.enabled && !!chat.threadId}
+          attachments={chat.draft.attachments}
+          onAddFiles={chat.draft.addFiles}
+          onRemoveAttachment={chat.draft.removeAttachment}
+          onRetryAttachment={chat.draft.retryAttachment}
+          connected={connected}
+        />
+      )}
       {fixing && view.detail && (
         <TopicFixSheet
           topic={view.detail.topic}

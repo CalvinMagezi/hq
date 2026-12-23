@@ -126,6 +126,10 @@ class ChatActions(
     /** A group row's sheet of topics, by the row's item id. */
     val onOpenGroup: (String) -> Unit = {},
     val onCloseGroup: () -> Unit = {},
+    /** A topic's own chat, from the strip or the list of topics. */
+    val onOpenTopicChat: (example.hq.spike.data.TopicRef) -> Unit = {},
+    val onTopicsAll: () -> Unit = {},
+    val onCloseTopicsAll: () -> Unit = {},
     /** Undo on the fold line: puts back every fold of this return. */
     val onUndoFolds: () -> Unit = {},
     /** Folding, moving and fixing topics by hand, and HQ's fold suggestion. */
