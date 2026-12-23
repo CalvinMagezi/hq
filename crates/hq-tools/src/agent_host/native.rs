@@ -1019,6 +1019,8 @@ impl HostBackend for NativeBackend {
         if let Some(argv) = &req.acp_argv {
             return self.launch_acp(req, argv);
         }
+        // First, so the restart command below carries the same hooks and isolation as the start.
+        let req = &self.with_hooks(req)?;
         let env: serde_json::Map<String, Value> = req
             .env
             .iter()
@@ -1029,7 +1031,6 @@ impl HostBackend for NativeBackend {
                 .chain(args.clone())
                 .collect::<Vec<_>>()
         });
-        let req = &self.with_hooks(req)?;
         let mut params = json!({
             "name": req.name, "argv": argv_for(req), "cwd": req.cwd,
             "agent": req.kind, "resume_argv": resume, "env": env,
