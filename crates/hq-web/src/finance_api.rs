@@ -12,6 +12,7 @@
 use std::sync::Arc;
 
 use axum::Json;
+use axum::extract::rejection::JsonRejection;
 use axum::extract::{DefaultBodyLimit, Path, State};
 use axum::http::{HeaderMap, StatusCode, header};
 use axum::response::{IntoResponse, Response};
@@ -116,7 +117,9 @@ async fn import_handler(
         import_messages(&vault, &messages, &sender_refs, &code)
     })
     .await;
-    announce(&state);
+    if matches!(result, Ok(Ok(_))) {
+        announce(&state);
+    }
     let body = match result {
         Ok(Ok(receipt)) => settle_body(&receipt),
         // The reason is a fixed word: an I/O error can quote a path.
@@ -175,11 +178,15 @@ async fn auto_import_handler(
     State(state): State<Arc<WsState>>,
     headers: HeaderMap,
     credential: Option<axum::Extension<WebCredential>>,
-    Json(upload): Json<Upload>,
+    upload: Result<Json<Upload>, JsonRejection>,
 ) -> Response {
     if let Some(resp) = require_owner(&state, &headers, credential.as_ref().map(|e| &e.0)).await {
         return resp;
     }
+    // The extractor's own message can quote the body, so it is replaced with a fixed word.
+    let Ok(Json(upload)) = upload else {
+        return refusal(StatusCode::BAD_REQUEST, "bad_body");
+    };
     if upload.messages.len() > MAX_MESSAGES {
         return refusal(StatusCode::PAYLOAD_TOO_LARGE, "too_many_messages");
     }
@@ -229,11 +236,14 @@ async fn edits_handler(
     State(state): State<Arc<WsState>>,
     headers: HeaderMap,
     credential: Option<axum::Extension<WebCredential>>,
-    Json(body): Json<Edits>,
+    body: Result<Json<Edits>, JsonRejection>,
 ) -> Response {
     if let Some(resp) = require_owner(&state, &headers, credential.as_ref().map(|e| &e.0)).await {
         return resp;
     }
+    let Ok(Json(body)) = body else {
+        return refusal(StatusCode::BAD_REQUEST, "bad_body");
+    };
     if body.edits.len() > MAX_MESSAGES {
         return refusal(StatusCode::PAYLOAD_TOO_LARGE, "too_many_edits");
     }

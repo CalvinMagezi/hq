@@ -58,8 +58,8 @@ call them, and all three refuse API keys (the MCP key included) and a server wit
   the server; the request cannot name more.
 - `GET /api/finance/review` returns the draft rows: date, amount, ids, category, flow and the payee
   code, never a name, number or message. The answer is marked `no-store`.
-- `POST /api/finance/review` changes category, flow or status, row by row. A row that changed since
-  it was shown is reported `stale` and left alone. Row keys hold transaction ids, so they travel in
+- `POST /api/finance/review` changes category, flow or status, row by row. A row in which any cell
+  changed since it was shown is reported `stale` and left alone. Row keys hold transaction ids, so they travel in
   the body, never in a URL.
 
 Every ledger write, these and the Sheets routes alike, holds the same note lock. A ledger whose
@@ -82,7 +82,7 @@ carries it. A person who never imported is never reminded.
 | The export file | Raw messages | You made it and you delete it. HQ never copies it |
 | `hq-finance` | Parsed drafts in memory | The crate has no dependency on a model, vault, database or network crate (`tests/boundary.rs`) |
 | `_data/finance/ledger.md` | Amounts, dates, ids, and a keyed code per payee. No names or phone numbers: they are turned into the code in memory and dropped | `_data` is a private vault folder: `vault_read`, `vault_list` and the other read tools refuse it, and the vault listing skips it |
-| Search and embeddings | Nothing | The index reconcile walks `Notebooks/` only (`hq-db/src/search/reconcile.rs`), the vault note walker skips `_data` (`hq-vault/src/notes.rs`) and the vault watcher's scan skips it (`SCAN_SKIP`) |
+| Search and embeddings | Nothing | The full-text index refuses any `_data` path, even one saved in the note editor, and the index reconcile walks `Notebooks/` only (`hq-db/src/search/reconcile.rs`), the vault note walker skips `_data` (`hq-vault/src/notes.rs`) and the vault watcher's scan skips it (`SCAN_SKIP`) |
 | Chat and model context | Nothing | Agents reach notes through the vault tools, which refuse `_data` |
 | Backups | The ledger, inside the archive | `hq backup` seals the archive with a passphrase or key file (`docs/BACKUP.md`). Copies you make by hand are not covered |
 | The review answer | Draft rows without names or messages | Owner's sign-in only, `Cache-Control: no-store` |

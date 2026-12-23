@@ -241,7 +241,7 @@ async fn auto_import_reads_only_the_fixed_senders_and_review_confirms_a_row() {
     let row = &rows["rows"][0];
     let edit = json!({"edits": [{
         "key": row["key"],
-        "expect": {"status": row["status"], "category": row["category"], "flow": row["flow"]},
+        "rev": row["rev"],
         "category": "rent",
         "status": "confirmed",
     }]});

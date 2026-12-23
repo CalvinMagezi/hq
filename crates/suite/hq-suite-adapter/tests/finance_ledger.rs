@@ -2,9 +2,7 @@
 //! exactly what `hq-finance` writes, that the figures are right, and that the note sits where agents
 //! cannot read it. Synthetic messages only.
 
-use hq_finance::ledger::{
-    Edit, Expect, STATUS_CONFIRMED, STATUS_DRAFT, apply_edits, draft_rows, import,
-};
+use hq_finance::ledger::{Edit, STATUS_CONFIRMED, STATUS_DRAFT, apply_edits, draft_rows, import};
 use hq_finance::parse::parse_at;
 use hq_suite_adapter::sheets;
 
@@ -83,11 +81,7 @@ fn the_suite_reads_a_row_the_owner_confirmed_in_review() {
     let row = draft_rows(&note).unwrap().remove(0);
     let edit = Edit {
         key: row.key,
-        expect: Expect {
-            status: row.status,
-            category: row.category,
-            flow: row.flow,
-        },
+        rev: row.rev,
         category: Some("Food | Drink".into()),
         flow: None,
         status: Some(STATUS_CONFIRMED.into()),

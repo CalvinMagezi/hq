@@ -72,10 +72,7 @@ fn import(config: &HqConfig, messages: &Path, dry_run: bool) -> Result<()> {
         println!("the ledger is up to date");
         return Ok(());
     }
-    if let Some(parent) = path.parent() {
-        hq_core::fs_private::create_private_dir_all(parent)?;
-    }
-    hq_core::fs_private::write_private(&path, note)?;
+    hq_finance::store::write_private_atomic(&path, &note)?;
     println!("written to {LEDGER_REL} in the vault; open it in Sheets and confirm each row");
     Ok(())
 }

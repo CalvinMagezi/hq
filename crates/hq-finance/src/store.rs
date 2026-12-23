@@ -169,16 +169,21 @@ fn count_waiting(note: &str) -> usize {
 
 /// Writes next to the target and renames over it, so a reader never sees half a file and a crash
 /// leaves the old ledger. The file is readable by its owner only.
-fn write_private_atomic(path: &Path, text: &str) -> std::io::Result<()> {
+pub fn write_private_atomic(path: &Path, text: &str) -> std::io::Result<()> {
     let dir = path
         .parent()
         .ok_or_else(|| std::io::Error::other("ledger path has no folder"))?;
     std::fs::create_dir_all(dir)?;
     let tmp = dir.join(".ledger.md.tmp");
     let mut opts = std::fs::OpenOptions::new();
-    opts.write(true).create(true).truncate(true);
+    opts.write(true).create_new(true);
     #[cfg(unix)]
     std::os::unix::fs::OpenOptionsExt::mode(&mut opts, 0o600);
+    // A leftover or a planted link is removed, never followed.
+    match std::fs::remove_file(&tmp) {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e),
+        _ => {}
+    }
     let mut file = opts.open(&tmp)?;
     file.write_all(text.as_bytes())?;
     file.sync_all()?;
@@ -385,11 +390,7 @@ mod tests {
 
         let edit = Edit {
             key: "key".into(),
-            expect: ledger::Expect {
-                status: "draft".into(),
-                category: "unknown".into(),
-                flow: "outflow".into(),
-            },
+            rev: "0".into(),
             category: Some("rent".into()),
             flow: None,
             status: None,
@@ -415,22 +416,14 @@ mod tests {
         let row = &rows[0];
         let stale = Edit {
             key: "missing".into(),
-            expect: ledger::Expect {
-                status: row.status.clone(),
-                category: row.category.clone(),
-                flow: row.flow.clone(),
-            },
+            rev: row.rev.clone(),
             category: Some("rent".into()),
             flow: None,
             status: None,
         };
         let good = Edit {
             key: row.key.clone(),
-            expect: ledger::Expect {
-                status: row.status.clone(),
-                category: row.category.clone(),
-                flow: row.flow.clone(),
-            },
+            rev: row.rev.clone(),
             category: Some("Food | Drink".into()),
             flow: Some("outflow".into()),
             status: Some("confirmed".into()),

@@ -42,19 +42,12 @@ impl std::fmt::Display for LedgerError {
 
 impl std::error::Error for LedgerError {}
 
-#[derive(Debug, Clone, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
-pub struct Expect {
-    pub status: String,
-    pub category: String,
-    pub flow: String,
-}
-
-/// One owner review edit: the row's current key, what the owner saw in those three cells, and
-/// which of those cells to change.
+/// One owner review edit: the row's current key, the revision of the row the owner saw, and which
+/// cells to change.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
 pub struct Edit {
     pub key: String,
-    pub expect: Expect,
+    pub rev: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub category: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -82,6 +75,8 @@ pub struct EditResult {
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 pub struct ReviewRow {
     pub key: String,
+    /// Changes when any cell of the row does.
+    pub rev: String,
     pub date: String,
     pub time: String,
     pub provider: String,
@@ -232,6 +227,14 @@ fn find_sheet(lines: &[&str]) -> Option<SheetBlock> {
             Some(_) => {}
         }
     }
+    // Another table, or a damaged one, is not the ledger and is never written to.
+    let has = |name: &&str| header.as_ref().is_some_and(|h| h.iter().any(|c| c == name));
+    if !["date", "txn_id", "category", "status", "flow", "amount"]
+        .iter()
+        .all(has)
+    {
+        return None;
+    }
     Some(SheetBlock {
         header_at,
         close_at: close,
@@ -261,9 +264,16 @@ pub fn parse_rows(note: &str) -> Vec<Row> {
     find_sheet(&lines).map(|b| b.rows).unwrap_or_default()
 }
 
+fn rev_of(r: &Row) -> String {
+    let mut hasher = std::hash::DefaultHasher::new();
+    std::hash::Hash::hash(&r.cells, &mut hasher);
+    format!("{:016x}", std::hash::Hasher::finish(&hasher))
+}
+
 fn review_row(r: &Row) -> ReviewRow {
     ReviewRow {
         key: key_of(r),
+        rev: rev_of(r),
         date: r.cells[0].clone(),
         time: r.cells[1].clone(),
         provider: r.cells[2].clone(),
@@ -306,11 +316,11 @@ fn valid_category(category: &str) -> bool {
     let len = category.chars().count();
     (1..=MAX_CATEGORY_CHARS).contains(&len)
         && !category.chars().any(char::is_control)
+        && category == category.trim()
         && !category.starts_with('=')
 }
 
-/// Rejects an edit whose key or new cells break the review rules. What the owner saw is only
-/// compared, so a cell typed by hand in Sheets cannot fail the whole batch.
+/// Rejects an edit whose key or new cells break the review rules.
 pub fn validate_edits(edits: &[Edit]) -> Result<(), LedgerError> {
     for edit in edits {
         if edit.key.is_empty() || edit.key.chars().any(char::is_control) {
@@ -400,10 +410,7 @@ pub fn apply_edits(note: &str, edits: &[Edit]) -> Result<(String, Vec<EditResult
                 let at = *at;
                 let line_index = sheet.row_at[at];
                 let row = &mut sheet.rows[at];
-                if row.cells[STATUS_CELL] != edit.expect.status
-                    || row.cells[CATEGORY_CELL] != edit.expect.category
-                    || row.cells[FLOW_CELL] != edit.expect.flow
-                {
+                if rev_of(row) != edit.rev {
                     EditOutcome::Stale
                 } else {
                     if let Some(status) = &edit.status {
@@ -666,9 +673,16 @@ fn set_cell(line: &mut String, col: usize, value: &str) {
             _ => escaped = false,
         }
     }
-    if let (Some(&open), Some(&close)) = (pipes.get(col), pipes.get(col + 1)) {
-        line.replace_range(open + 1..close, &format!(" {} ", cell_text(value)));
+    let Some(&open) = pipes.get(col) else {
+        append_cell(line, col, &cell_text(value));
+        return;
+    };
+    let close = pipes.get(col + 1).copied().unwrap_or(line.len());
+    if open + 1 >= line.len() {
+        append_cell(line, col, &cell_text(value));
+        return;
     }
+    line.replace_range(open + 1..close, &format!(" {} ", cell_text(value)));
 }
 
 /// An ungrouped bar draws one bar per row. Grouping by flow adds up each category.
@@ -944,18 +958,10 @@ mod tests {
         assert!(flow_of(Kind::Failed).is_none() && flow_of(Kind::WithdrawalRequested).is_none());
     }
 
-    fn expect_of(r: &Row) -> Expect {
-        Expect {
-            status: r.cells[STATUS_CELL].clone(),
-            category: r.cells[CATEGORY_CELL].clone(),
-            flow: r.cells[FLOW_CELL].clone(),
-        }
-    }
-
     fn edit_for(r: &Row) -> Edit {
         Edit {
             key: key_of(r),
-            expect: expect_of(r),
+            rev: rev_of(r),
             category: None,
             flow: None,
             status: None,
@@ -1011,7 +1017,7 @@ mod tests {
         let (note, _) = import(None, &[draft()]).unwrap();
         let row = parse_rows(&note)[0].clone();
         let mut stale = edit_for(&row);
-        stale.expect.category = "another".into();
+        stale.rev = "0".into();
         stale.category = Some("rent".into());
         let mut good = edit_for(&row);
         good.category = Some("rent".into());
@@ -1068,6 +1074,27 @@ mod tests {
                 "an invalid edit rejects the batch"
             );
         }
+    }
+
+    #[test]
+    fn a_row_changed_in_sheets_is_stale_and_another_table_is_not_the_ledger() {
+        let (note, _) = import(None, &[draft()]).unwrap();
+        let row = parse_rows(&note)[0].clone();
+        let mut edit = edit_for(&row);
+        edit.status = Some(STATUS_CONFIRMED.into());
+        let repriced = note.replace("| 32000 |", "| 99000 |");
+        assert_ne!(repriced, note);
+        let (same, results) = apply_edits(&repriced, &[edit]).unwrap();
+        assert_eq!((same, results[0].result), (repriced, EditOutcome::Stale));
+
+        let other = "```sheet name=Shopping\n| item |\n|---|\n| bread |\n```\n";
+        assert_eq!(
+            import(Some(other), &[draft()]),
+            Err(LedgerError::Unreadable)
+        );
+        let mut padded = edit_for(&row);
+        padded.category = Some(" =1+1".into());
+        assert!(apply_edits(&note, &[padded]).is_err());
     }
 
     #[test]
