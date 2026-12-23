@@ -9,6 +9,11 @@ pub const LOCAL_HOST: &str = "local";
 /// the host they were started on.
 pub const NATIVE_HOST: &str = "native";
 
+/// Whether `host` is the machine HQ itself runs on, under either of its reserved names.
+pub fn is_own_host(host: &str) -> bool {
+    host == LOCAL_HOST || host == NATIVE_HOST
+}
+
 /// Where the owner keeps agent state rule files that replace or add to the
 /// built-in ones (`<id>.toml`, the same format). The host reads them at start, so
 /// a CLI that changes its screens is fixed with a file instead of a release.

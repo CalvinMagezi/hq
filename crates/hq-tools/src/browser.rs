@@ -427,11 +427,6 @@ fn resolve_act_target(host: &Host, args: &Value) -> Result<(String, i64, String)
     Ok((profile, tab, origin))
 }
 
-/// Whether `host` is the computer HQ itself runs on.
-fn is_this_computer(host: &str) -> bool {
-    host == hq_core::config::NATIVE_HOST || host == hq_core::config::LOCAL_HOST
-}
-
 /// How the approval and the session proof a call carries are signed, which depends on who checks
 /// them. The host on this computer shares this install's approval key. A host on another computer
 /// cannot, so it checks an Ed25519 signature by the gate key this server already calls it with,
@@ -447,7 +442,7 @@ impl Signing {
     /// `hq host gate-key <name>` and listed on that computer; without one nothing is signed, so
     /// the owner is not asked a question the host would then refuse.
     fn for_host(name: &str) -> Result<Self> {
-        if is_this_computer(name) {
+        if hq_core::config::is_own_host(name) {
             return Ok(Self::Install);
         }
         #[cfg(unix)]
