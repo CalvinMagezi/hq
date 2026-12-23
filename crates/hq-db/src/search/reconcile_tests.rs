@@ -6,9 +6,7 @@ use super::*;
 /// The real, fully migrated schema. A hand-picked subset of migrations once hid a table that a
 /// later migration had dropped, so these tests use exactly what production runs.
 fn db() -> Connection {
-    let conn = Connection::open_in_memory().unwrap();
-    crate::migrations::run(&conn).unwrap();
-    conn
+    crate::test_template::memory()
 }
 
 struct Vault {

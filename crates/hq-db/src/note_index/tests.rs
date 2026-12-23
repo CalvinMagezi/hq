@@ -10,9 +10,7 @@ const B: Buckets = Buckets {
 };
 
 fn db() -> Connection {
-    let conn = Connection::open_in_memory().unwrap();
-    crate::migrations::run(&conn).unwrap();
-    conn
+    crate::test_template::memory()
 }
 
 fn put(conn: &Connection, rel: &str, raw: &str, mtime: i64) {

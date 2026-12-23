@@ -87,8 +87,7 @@ mod tests {
 
     #[test]
     fn each_source_reads_only_its_own_messages_newest_first() {
-        let conn = Connection::open_in_memory().unwrap();
-        crate::migrations::run(&conn).unwrap();
+        let conn = crate::test_template::memory();
         let t = create_thread(&conn, "School", "user", "web")
             .unwrap()
             .thread_id;
@@ -128,8 +127,7 @@ mod tests {
 
     #[test]
     fn starred_messages_join_the_shelf_and_off_the_record_ones_never_do() {
-        let conn = Connection::open_in_memory().unwrap();
-        crate::migrations::run(&conn).unwrap();
+        let conn = crate::test_template::memory();
         let t = create_thread(&conn, "School", "user", "web")
             .unwrap()
             .thread_id;
@@ -171,8 +169,7 @@ mod tests {
 
     #[test]
     fn other_platforms_are_left_off_the_shelf() {
-        let conn = Connection::open_in_memory().unwrap();
-        crate::migrations::run(&conn).unwrap();
+        let conn = crate::test_template::memory();
         let tg = crate::chat::find_or_create_platform_thread(&conn, "telegram", "9", "Telegram")
             .unwrap();
         add_message(&conn, &tg.thread_id, "user", "https://example.com/tg").unwrap();
@@ -181,8 +178,7 @@ mod tests {
 
     #[test]
     fn private_chats_stay_off_the_shelf_until_unlocked() {
-        let conn = Connection::open_in_memory().unwrap();
-        crate::migrations::run(&conn).unwrap();
+        let conn = crate::test_template::memory();
         let t = create_thread(&conn, "Clinic", "user", "web")
             .unwrap()
             .thread_id;
