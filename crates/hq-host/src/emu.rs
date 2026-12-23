@@ -88,6 +88,7 @@ fn at_least_one(n: u16) -> NonZeroU16 {
 pub struct VtEmulator {
     parser: vt100::Parser<TitleCapture>,
     title: TitleCapture,
+    scrollback_rows: usize,
 }
 
 impl VtEmulator {
@@ -95,7 +96,22 @@ impl VtEmulator {
         let title = TitleCapture::default();
         let (rows, cols) = (at_least_one(rows), at_least_one(cols));
         let parser = vt100::Parser::new_with_callbacks(rows, cols, scrollback_rows, title.clone());
-        Self { parser, title }
+        Self {
+            parser,
+            title,
+            scrollback_rows,
+        }
+    }
+
+    /// Programs print anything. Output that trips the parser leaves this screen blank until the
+    /// program draws again; the program, and every other terminal of the host, goes on.
+    fn or_start_over(&mut self, work: impl FnOnce(&mut vt100::Parser<TitleCapture>)) {
+        if hq_panics::catch(|| work(&mut self.parser)).is_err() {
+            let (rows, cols) = self.size();
+            let title = self.title();
+            *self = Self::new(rows, cols, self.scrollback_rows);
+            *self.title.0.lock().unwrap_or_else(|p| p.into_inner()) = title;
+        }
     }
 
     fn page_rows(&self) -> Vec<Row> {
@@ -207,13 +223,12 @@ fn trim_trailing_blank(rows: &mut Vec<Row>) {
 
 impl Emulator for VtEmulator {
     fn process(&mut self, bytes: &[u8]) {
-        self.parser.process(bytes);
+        self.or_start_over(|p| p.process(bytes));
     }
 
     fn resize(&mut self, rows: u16, cols: u16) {
-        self.parser
-            .screen_mut()
-            .set_size(at_least_one(rows), at_least_one(cols));
+        let (rows, cols) = (at_least_one(rows), at_least_one(cols));
+        self.or_start_over(|p| p.screen_mut().set_size(rows, cols));
     }
 
     fn size(&self) -> (u16, u16) {
@@ -431,6 +446,16 @@ mod tests {
         e.resize(0, 0);
         e.process("\u{1f680}x\r\n".as_bytes());
         assert_eq!(e.size(), (1, 1));
+    }
+
+    #[test]
+    fn output_that_trips_the_parser_costs_the_picture_and_nothing_else() {
+        let mut e = fed(3, 40, "\x1b]2;my title\x07before");
+        e.or_start_over(|_| panic!("on purpose"));
+        assert!(e.visible().is_empty());
+        assert_eq!((e.size(), e.title().as_str()), ((3, 40), "my title"));
+        e.process(b"after");
+        assert_eq!(e.visible()[0].text, "after");
     }
 
     #[test]

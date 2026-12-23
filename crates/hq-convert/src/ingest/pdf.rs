@@ -14,8 +14,18 @@ use crate::types::ConvertError;
 /// Below this many characters a PDF is treated as having no text layer.
 pub const MIN_TEXT_CHARS: usize = 50;
 
-/// The text layer of a PDF as Markdown. `Err` when there is none.
+/// The text layer of a PDF as Markdown. `Err` when there is none, or the file trips the parser.
 pub async fn text_layer(pdf: &Path) -> Result<String, ConvertError> {
+    let pdf = pdf.to_path_buf();
+    // Its own task: the parser runs as it is polled, and a panic in it is about this file only.
+    tokio::spawn(hq_panics::guarded_task(async move {
+        read_text_layer(&pdf).await
+    }))
+    .await
+    .map_err(|e| ConvertError::Other(format!("reader stopped: {e}")))?
+}
+
+async fn read_text_layer(pdf: &Path) -> Result<String, ConvertError> {
     let converter = Converter::new().map_err(|e| ConvertError::InboundFailed(e.to_string()))?;
     let opts = ConversionOptions {
         optimize_for_llm: true,

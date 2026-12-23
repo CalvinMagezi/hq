@@ -9,6 +9,7 @@ discord = ["dep:serenity"]
 telegram = ["dep:teloxide"]
 
 [dependencies]
+hq-panics = { workspace = true }
 serenity = { workspace = true, optional = true }
 teloxide = { workspace = true, optional = true }
 hq-core = { workspace = true }

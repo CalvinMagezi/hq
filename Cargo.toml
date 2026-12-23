@@ -4,6 +4,7 @@ members = [
     "crates/hq-cli",
     "crates/hq-gate",
     "crates/hq-lease",
+    "crates/hq-panics",
     "crates/hq-bridge",
     "crates/hq-net",
     "crates/hq-mods",
@@ -199,6 +200,7 @@ hq-books = { path = "crates/hq-books" }
 hq-host = { path = "crates/hq-host" }
 hq-gate = { path = "crates/hq-gate" }
 hq-lease = { path = "crates/hq-lease" }
+hq-panics = { path = "crates/hq-panics" }
 hq-bridge = { path = "crates/hq-bridge" }
 hq-net = { path = "crates/hq-net" }
 hq-mods = { path = "crates/hq-mods" }
@@ -222,7 +224,8 @@ hq-suite-adapter = { path = "crates/suite/hq-suite-adapter" }
 lto = "thin"
 codegen-units = 1
 strip = true
-panic = "abort"
+# Not `panic = "abort"`: a panic still ends the process, but `hq-panics` lets the few places that
+# run guarded catch theirs (a chat reply, the Telegram relay, a file somebody sent).
 
 # Debug and test builds (the test profile inherits dev) keep only line tables for workspace crates
 # and no debug info for dependencies. Full debug info in each of the ~100 integration test binaries
