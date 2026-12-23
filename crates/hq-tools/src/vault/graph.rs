@@ -137,8 +137,8 @@ impl HqTool for VaultSearchTool {
             .and_then(|v| serde_json::from_value(v.clone()).ok())
             .unwrap_or_default();
 
-        // A tag filter runs after the search, so it needs a deeper pool to fill the limit.
-        let fetch = if tag_filters.is_empty() {
+        // Both filters run after the search, so they need a deeper pool to fill the limit.
+        let fetch = if tag_filters.is_empty() && notebook_filter.is_none() {
             limit * 2
         } else {
             limit
