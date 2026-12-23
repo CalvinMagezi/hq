@@ -13,6 +13,7 @@ import {
 } from '~/lib/helperSetup'
 import { relTime } from '~/lib/time'
 import { t } from '~/strings'
+import { isThisComputer } from '~/lib/names'
 
 const IDLE_POLL_MS = 30_000
 const RUNNING_POLL_MS = 3_000
@@ -77,9 +78,10 @@ function HelperRow({ helper: h, busy, onAct }: RowProps) {
 function HostBlock({ host, onRun, busy }: { host: SetupHost; onRun: (a: SetupAction, ids: string[]) => void; busy: boolean }) {
   const missing = host.helpers.filter((h) => helperState(h) !== 'ready').map((h) => h.id)
   const checkedAt = Math.max(0, ...host.helpers.map((h) => h.checked_at ?? 0))
+  const heading = isThisComputer(host.host) ? t('helper_setup_here') : t('helper_setup_computer', { host: host.host })
   return (
-    <section aria-label={t('helper_setup_computer', { host: host.host })}>
-      <p className="a-grp">{t('helper_setup_computer', { host: host.host })}</p>
+    <section aria-label={heading}>
+      <p className="a-grp">{heading}</p>
       <ul className="hq-chat-side" style={{ padding: 0 }}>
         {host.helpers.map((h) => (
           <HelperRow key={h.id} helper={h} busy={busy} onAct={(a) => onRun(a, [h.id])} />

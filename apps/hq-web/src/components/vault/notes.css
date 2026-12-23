@@ -27,20 +27,22 @@
 .a-row-main .an-trail,.an-trail{color:var(--text-blue)}
 .an-crumbs{display:flex;flex-wrap:wrap;align-items:center;gap:4px;font:400 14px/20px var(--font-sans);color:var(--ink-muted)}
 .an-crumbs a{color:var(--text-blue);min-height:44px;display:inline-flex;align-items:center}
-.an-md{width:100%;max-width:var(--note-w,720px);margin:0 auto;padding:8px 16px 96px;display:flex;flex-direction:column;gap:14px;font:400 16px/26px var(--font-sans);color:var(--ink)}
+.an-md{flex:1 0 auto;width:100%;max-width:var(--note-w,720px);margin:0 auto;padding:8px 16px 96px;display:flex;flex-direction:column;gap:14px;font:400 16px/26px var(--font-sans);color:var(--ink)}
 .an-md h1{font:700 28px/34px var(--font-sans)}
 .an-md h2{font:700 22px/28px var(--font-sans);margin-top:10px}
 .an-md ul{list-style:disc;padding-left:24px}
 .an-md ol{list-style:decimal;padding-left:24px}
 .an-md li+li{margin-top:4px}
-.an-md blockquote{display:flex;gap:12px;margin:0;color:var(--ink-muted)}
-.an-md blockquote::before{content:"";width:3px;border-radius:2px;background:var(--line);flex:none}
-.an-md code{font:400 14px/20px var(--font-mono);padding:1px 6px;border-radius:6px;background:var(--surface-200)}
+.an-md :not(pre)>code{font:400 14px/20px var(--font-mono);padding:1px 6px;border-radius:6px;background:var(--surface-200)}
 .an-meta{display:flex;flex-wrap:wrap;align-items:center;gap:4px 8px;padding:8px 16px 0;font:400 14px/20px var(--font-sans);color:var(--ink-muted)}
 .an-bar{border-bottom:1px solid var(--hairline)}
 /* On a wide page the actions wrap, so a narrow note column never hides Move or Delete behind a sideways scroll. */
 @container app (min-width:768px){.an-bar{flex-wrap:wrap;overflow-x:visible}}
-.an-bar .a-btn{flex:none}
+.an-md .an-meta:empty{display:none}
+.an-md .an-meta{padding:0}
+/* Edit is the first of a row of chips, so it stands as tall as they do and keeps their reach. */
+.an-bar .a-btn{position:relative;flex:none;min-height:36px}
+.an-bar .a-btn::after{content:"";position:absolute;inset:-4px 0}
 .an-topic-chips{padding:8px 16px 0}
 .an-home .an-topic-chips,.an-md .an-topic-chips{padding:8px 0 0}.an-home .an-topic-chips{padding:0}
 .an-topic-acts{display:flex;gap:8px;padding:4px 0}
@@ -154,8 +156,13 @@ a.vn-crumb:hover,.vn-crumb-btn:hover{background:var(--surface-200);color:var(--i
   .vn-crumbs li.is-current:not(:first-child){display:none}
   .vn-crumb-more{display:none}
 }
-.vn-chev-btn{display:inline-flex;align-items:center;justify-content:center;width:22px;height:32px;border-radius:var(--radius-pill);color:var(--ink-muted);opacity:0}
+.vn-chev-btn{display:inline-flex;align-items:center;justify-content:center;width:18px;height:32px;border-radius:var(--radius-pill);color:var(--ink-muted);opacity:0}
 .vn-crumbs li:hover .vn-chev-btn,.vn-crumbs li:focus-within .vn-chev-btn,.vn-crumbs li.is-current .vn-chev-btn,.vn-chev-btn[aria-expanded="true"]{opacity:1}
+/* With a mouse, a crumb's menu takes the place of the arrow after it, so the trail keeps an even step. */
+@media (hover:hover){
+  .vn-crumbs li:not(.is-current){position:relative}
+  .vn-crumbs li:not(.is-current)>.vn-chev-btn{position:absolute;right:-17px;z-index:1;background:var(--surface-000)}
+}
 .vn-chev-btn:hover{background:var(--surface-200);color:var(--ink)}
 @media (hover:none){.vn-chev-btn{opacity:1}}
 .vn-menu{min-width:260px;max-width:340px;max-height:60vh;overflow-y:auto}
@@ -171,12 +178,13 @@ a.vn-crumb:hover,.vn-crumb-btn:hover{background:var(--surface-200);color:var(--i
 .vn-row.is-system{opacity:.65}
 .vn-lock{color:var(--ink-muted);flex:none}
 .vn-missing{margin-top:24px}
+.vn-missing .a-btns{justify-content:center}
 
 /* Dragging a note or folder onto a folder in the tree. */
 .vn-row.is-drop,.vn-tree-body.is-drop{outline:2px solid var(--brand-green);outline-offset:-2px;background:var(--surface-200)}
 .vn-row[draggable="true"]{cursor:grab}
 /* Ask HQ docked in a note: the field stays at the foot of the page, the reply card sits above it. */
-.hq-ask-dock{position:sticky;bottom:0;display:flex;flex-direction:column;gap:8px;width:100%;max-width:var(--note-w,720px);margin:0 auto;padding:8px 16px calc(8px + env(safe-area-inset-bottom,0px));background:var(--surface-000)}
+.hq-ask-dock{position:sticky;bottom:0;z-index:3;display:flex;flex-direction:column;gap:8px;width:100%;max-width:var(--note-w,720px);margin:0 auto;padding:8px 16px calc(8px + env(safe-area-inset-bottom,0px));background:var(--surface-000)}
 .hq-ask-field{display:flex;gap:8px}
 .hq-ask-field .a-input{flex:1 1 0;min-width:0}
 .hq-ask-reply-head{display:flex;align-items:center;justify-content:space-between;gap:8px}
@@ -194,6 +202,12 @@ a.vn-crumb:hover,.vn-crumb-btn:hover{background:var(--surface-200);color:var(--i
 .an-pin-group{display:flex;flex-direction:column}
 .an-pin-row{display:flex;align-items:center;gap:8px;border-top:1px solid var(--hairline)}
 .an-pin-row .a-row{flex:1 1 auto;min-width:0}
-.an-pin-row .a-btn{flex:0 0 auto}
+.an-pin-row .a-btn{flex:0 0 auto;margin-right:16px}
 .an-pin-row.an-sug{border-style:solid;border-color:var(--hairline);border-width:1px 0 0;flex-wrap:wrap}
 .an-pin-row .an-sug-foot{flex:1 1 100%;padding:0 16px 12px}
+/* A file shown as text: its name and Copy, then the text at the height it needs, scrolled sideways on its own. */
+.cv{border:1px solid var(--hairline);border-radius:var(--radius-md);overflow:hidden;background:var(--surface-100)}
+.cv-head{display:flex;align-items:center;justify-content:space-between;gap:8px;min-height:52px;padding:4px 8px 4px 16px;border-bottom:1px solid var(--hairline);font:700 14px/20px var(--font-sans)}
+.cv-head>span{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.cv-cut{margin:0;padding:8px 16px}
+.cv-code pre{margin:0;padding:12px 16px;overflow-x:auto;background:none !important;font:400 13px/20px var(--font-mono)}

@@ -69,6 +69,7 @@ import { fetchSetupStatus, isSetupExempt, shouldRedirectToSetup, showsNoSignIn }
 import { EMBED_HEAD_SCRIPT, readEmbedFlag } from '~/lib/embedHost'
 import { EARLY_HELLO_SCRIPT } from '~/lib/earlyHello'
 import { TopBarSlotContext } from '~/lib/topBarSlot'
+import { useHydrated } from '~/lib/useHydrated'
 
 
 export function NotFoundPage() {
@@ -282,12 +283,9 @@ function VaultShell({ embedded }: { embedded: boolean }) {
   usePrintInLight()
   const signInNeeded = useSyncExternalStore(onSignInChange, needsSignIn, () => false)
   const pathname = useRouterState({ select: (r) => r.location.pathname })
-  // The page shell is made once, for the home address, and shipped as the first paint. Hydrating a
-  // deep link (/notes, /settings) with its own title makes the text differ from that shell, which
-  // React reports as error 418 and answers by redrawing the whole page. So the title and its fact
-  // use the shell's address until the page has hydrated (the server snapshot is only used then).
-  const hydrated = useSyncExternalStore(noSubscribe, () => true, () => false)
-  const titlePath = hydrated ? pathname : '/'
+  // The frame is drawn for the shell's address until the page has hydrated: its title, whether it is a
+  // bare page and whether it has a bottom bar all follow the address (see useHydrated).
+  const framePath = useHydrated() ? pathname : '/'
   // Where the person was, kept for the Vault: a page that mounts reads it during render, before this effect moves it on.
   useEffect(() => {
     routeTrail.current = pathname
@@ -303,7 +301,7 @@ function VaultShell({ embedded }: { embedded: boolean }) {
   const activeTasks = useHQStore((s) => s.tasks.filter((x) => x.status !== 'complete').length)
   const workingHelpers = useHQStore((s) => s.workingHelpersCount)
   const statusLineRef = useRef<HTMLButtonElement>(null)
-  const cover = isCover(pathname)
+  const cover = isCover(framePath)
   const signInPage = needsSignInPage({ signInNeeded, hadSignIn: hasWebToken() || wasSignedOut() })
 
   // A browser that never signed in opens the full page; once signed in, /signin returns to the start place.
@@ -454,9 +452,9 @@ function VaultShell({ embedded }: { embedded: boolean }) {
         {!embedded && (
           <header className="a-top">
             <HeaderTitle
-              title={placeTitle(titlePath)}
+              title={placeTitle(framePath)}
               connection={connection}
-              fact={placeFact(titlePath, { activeTasks, workingHelpers })}
+              fact={placeFact(framePath, { activeTasks, workingHelpers })}
               onClick={() => setSheetOpen(true)}
               buttonRef={statusLineRef}
             />
@@ -492,13 +490,11 @@ function VaultShell({ embedded }: { embedded: boolean }) {
             </TopBarSlotContext.Provider>
           </div>
         </main>
-        {!embedded && !signedOut && !inNote(pathname) && <BottomNav />}
+        {!embedded && !signedOut && !inNote(framePath) && <BottomNav />}
       </div>
     </div>
   )
 }
-
-const noSubscribe = () => () => {}
 
 // Lets the first route's lazy chunks finish loading before they are reported to the worker.
 const ROUTE_CHUNKS_SETTLE_MS = 3000

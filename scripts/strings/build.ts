@@ -24,6 +24,10 @@ export function load(text = readFileSync(CATALOGUE, 'utf8')): Catalogue {
   const out: Catalogue = {}
   for (const [key, value] of Object.entries(raw ?? {})) {
     if (!KEY.test(key)) throw new Error(`${key}: keys are snake_case`)
+    // A name the apps would not fill in would show on screen as written, braces and all.
+    for (const [whole] of JSON.stringify(value).matchAll(/\{[A-Za-z][A-Za-z0-9_]*\}/g)) {
+      if (whole !== whole.toLowerCase()) throw new Error(`${key}: ${whole} must be snake_case`)
+    }
     if (typeof value === 'string') {
       out[key] = value
       continue

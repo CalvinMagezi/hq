@@ -61,6 +61,9 @@ const REMEMBER = 200
 /** A crumb menu with more folders than this gets a filter field. */
 const FILTER_FROM = 8
 
+/** What the location bar calls the Vault's own pages. */
+const SPECIAL_NAME = { trash: 'notes_trash', topic: 'vault_topics_hd', pins: 'notes_pins_page', health: 'notes_health_page' } as const
+
 type PathSet = ReadonlySet<string>
 
 /** One part of the location bar as a link to the folder or note it opens; Vault home is `/notes`. */
@@ -827,7 +830,7 @@ export function VaultShell({ children }: { children?: ReactNode }) {
       <LocationBar
         path={path}
         isFile={isFile}
-        extra={special === 'trash' ? t('notes_trash') : special === 'topic' ? t('vault_topics_hd') : undefined}
+        extra={special === null || special === 'id' ? undefined : t(SPECIAL_NAME[special])}
         root={root}
         treeOpen={treeMode === 'sheet' ? sheetOpen : treeOpen}
         treeMode={treeMode}

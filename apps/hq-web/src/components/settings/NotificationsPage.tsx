@@ -114,7 +114,7 @@ export function NotificationsView({ mode, prefs, busy, host, testLine, onToggle,
         <span className="a-cap a-muted">{t('notif_specimen_head')}</span>
         <b>{t('notif_specimen_title')}</b>
         <span>{t('notif_specimen_body')}</span>
-        <span className="a-kind sm">{t('notif_specimen_open')}</span>
+        <span className="a-kind sm st-self">{t('notif_specimen_open')}</span>
       </div>
       <p className="a-muted a-body-sm">{t('notif_specimen_note')}</p>
       <h2 className="a-label">{t('notif_good_title')}</h2>

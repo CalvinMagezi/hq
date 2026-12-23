@@ -1496,11 +1496,11 @@
     <string name="data_idle_over">More than HQ aims for.</string>
     <string name="tz_hq_title">HQ\'s time zone</string>
     <string name="tz_hq_body">HQ sends exact times. This setting only changes how they show here.</string>
-    <string name="tz_now_two">Now · %1$s %2$s · {hqTime} {hqCity}</string>
+    <string name="tz_now_two">Now · %1$s %2$s · %3$s %4$s</string>
     <string name="tz_differ_title">The zones differ, so HQ names them</string>
     <string name="tz_differ_body">Times show in %1$s time. Where HQ\'s own zone matters, it is named: “Daily summary at 07:00 Nairobi time”. Spending limits name theirs: “resets at 00:00 UTC”.</string>
     <string name="tz_row_same">%1$s, same as HQ</string>
-    <string name="tz_row_differ">%1$s · HQ is in {hqCity}</string>
+    <string name="tz_row_differ">%1$s · HQ is in %2$s</string>
     <string name="tz_named_time">%1$s %2$s time</string>
     <string name="spend_reset_line">Limits reset at midnight UTC, which is %1$s in %2$s. Weeks start on Monday.</string>
     <string name="signout_browser_title">Sign out this browser\?</string>
@@ -2962,6 +2962,11 @@
     <string name="note_drawer_failed">Couldn\'t load the note. HQ didn\'t answer in time. Try again.</string>
     <string name="note_drawer_try_again">Try again</string>
     <string name="note_drawer_empty">This note is empty.</string>
+    <string name="note_box_ticked">Done</string>
+    <string name="note_box_empty">Not done</string>
+    <string name="note_properties">Properties</string>
+    <string name="code_viewer_cut">This file is larger than 500 KB. Only the first 500 KB is shown.</string>
+    <string name="code_viewer_copy_failed">Could not copy the file.</string>
     <string name="note_drawer_folder">In this folder</string>
     <string name="note_drawer_folder_empty">Nothing in this folder yet.</string>
     <string name="note_drawer_gone_title">This note is not here any more</string>
@@ -4781,6 +4786,7 @@
     <string name="chat_folders_revoke">Stop allowing</string>
     <string name="helper_setup_title">Set up your coding programs</string>
     <string name="helper_setup_intro">Coding programs do coding work for you. HQ installs the ones you pick with each vendor\'s own installer. Sign-in pages open on that computer, and you only sign in.</string>
+    <string name="helper_setup_here">On this computer</string>
     <string name="helper_setup_computer">On %1$s</string>
     <string name="helper_setup_state_ready">Ready</string>
     <string name="helper_setup_state_signed_out">Installed, not signed in</string>

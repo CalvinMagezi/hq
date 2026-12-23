@@ -1,5 +1,7 @@
 import { useEffect, useState } from 'react'
 import { highlightCode, loadHighlighter } from '~/lib/highlighter'
+import { toastAlert } from '~/lib/toast'
+import { t } from '~/strings'
 
 export function CodeViewer({ content, path }: { content: string; path: string }) {
     const [html, setHtml] = useState<string>('')
@@ -43,45 +45,25 @@ export function CodeViewer({ content, path }: { content: string; path: string })
     }, [cleanContent, path])
 
     const copyToClipboard = () => {
-        navigator.clipboard.writeText(cleanContent)
-        setCopied(true)
-        setTimeout(() => setCopied(false), 2000)
+        navigator.clipboard.writeText(cleanContent).then(
+            () => {
+                setCopied(true)
+                setTimeout(() => setCopied(false), 2000)
+            },
+            () => toastAlert(t('code_viewer_copy_failed')),
+        )
     }
 
     return (
-        <div className="flex flex-col h-full w-full rounded-lg overflow-hidden border" style={{ background: 'var(--surface-200)', border: '1px solid var(--hairline)' }}>
-            <div className="flex justify-between items-center p-2 border-b flex-shrink-0" style={{ borderColor: 'var(--hairline)', background: 'var(--surface-100)' }}>
-                <span className="text-xs font-mono" style={{ color: 'var(--ink-muted)' }}>
-                    {path.split('/').pop()}
-                </span>
-                <button
-                    onClick={copyToClipboard}
-                    className="px-3 py-1 text-[10px] font-mono rounded uppercase tracking-wider transition-colors"
-                    style={{
-                        background: copied ? 'var(--surface-200)' : 'var(--surface-000)',
-                        color: copied ? 'var(--text-green)' : 'var(--ink-muted)',
-                        border: '1px solid var(--hairline)'
-                    }}
-                >
-                    {copied ? 'Copied' : 'Copy'}
+        <div className="cv">
+            <div className="cv-head">
+                <span>{path.split('/').pop()}</span>
+                <button type="button" className="a-btn compact secondary" onClick={copyToClipboard}>
+                    {t(copied ? 'chat_copied' : 'chat_copy')}
                 </button>
             </div>
-
-            {isTruncated && (
-                <div className="px-3 py-1 text-[10px] text-center font-mono" style={{ background: 'var(--surface-100)', color: 'var(--warn)' }}>
-                    File exceeds 500KB. Showing first 500KB only.
-                </div>
-            )}
-
-            <div className="flex-1 overflow-auto bg-[#121212] p-4 text-xs font-mono leading-relaxed code-content">
-                {html ? (
-                    <div dangerouslySetInnerHTML={{ __html: html }} />
-                ) : (
-                    <div className="flex items-center justify-center h-full">
-                        <span className="text-xs font-mono animate-pulse" style={{ color: 'var(--ink-muted)' }}>Loading snippet...</span>
-                    </div>
-                )}
-            </div>
+            {isTruncated && <p className="a-body-sm a-warn-t cv-cut">{t('code_viewer_cut')}</p>}
+            {html ? <div className="cv-code" dangerouslySetInnerHTML={{ __html: html }} /> : <span role="status" className="a-skel t" aria-label={t('notes_viewer_loading')} />}
         </div>
     )
 }

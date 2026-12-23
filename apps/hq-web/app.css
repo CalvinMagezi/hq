@@ -12,12 +12,6 @@
   touch-action: manipulation;
 }
 
-@media (max-width: 768px) {
-  input, textarea, select {
-    font-size: 16px;
-  }
-}
-
 html,
 body {
   height: 100%;
@@ -41,31 +35,7 @@ body {
   overflow: hidden;
 }
 
-/* Dot grid */
-
-/* Glass inner shine — top edge highlight */
-
-/* ─── Panel ────────────────────────────────────────────────────────────────── */
-
-/* Section headers */
-
-/* ─── Status dots ──────────────────────────────────────────────────────────── */
-
-/* ─── Agent sprite states ──────────────────────────────────────────────────── */
-
 /* ─── Badges ───────────────────────────────────────────────────────────────── */
-
-.badge {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  padding: 2px 8px;
-  border-radius: 6px;
-  font-size: 12px;
-  font-weight: 600;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
-}
 
 /* Prevent iOS Safari auto-zoom on input focus */
 @media screen and (max-width: 768px) {
@@ -94,8 +64,6 @@ body {
   background: var(--line);
 }
 
-/* ─── Usage ring animation ─────────────────────────────────────────────────── */
-
 /* ─── Markdown Viewer Styles ───────────────────────────────────────────────── */
 
 .markdown-viewer {
@@ -116,8 +84,7 @@ body {
 }
 
 .md-blockquote {
-  border-left: 3px solid var(--warn);
-  padding-left: 1em;
+  border-left: 3px solid var(--line);
   margin-left: 0;
   color: var(--ink-muted);
   background: var(--surface-100);
@@ -136,13 +103,16 @@ body {
 }
 .md-cmt-mark.is-open { border-color: var(--brand-green); color: var(--ink); }
 
+/* Underlined, faintly: inside a sentence colour alone does not mark a link for everyone. */
 .md-link {
   color: var(--text-blue);
-  text-decoration: none;
+  text-decoration: underline;
+  text-decoration-color: color-mix(in srgb, currentColor 40%, transparent);
+  text-underline-offset: 3px;
 }
 
 .md-link:hover {
-  text-decoration: underline;
+  text-decoration-color: currentColor;
 }
 
 .md-wikilink {
@@ -208,6 +178,16 @@ body {
   outline: none;
 }
 
+/* A note's frontmatter, folded away above its text. */
+.md-props { margin-bottom: 16px; border: 1px solid var(--hairline); border-radius: var(--radius-md); font: 400 14px/20px var(--font-sans); }
+.md-props summary { display: flex; align-items: center; gap: 8px; min-height: 40px; padding: 0 12px; color: var(--ink-muted); font-weight: 700; cursor: pointer; list-style: none; }
+.md-props summary::-webkit-details-marker { display: none; }
+.md-props[open] summary .a-ic { transform: rotate(90deg); }
+.md-props dl { margin: 0; padding: 4px 12px 12px; display: grid; gap: 4px; }
+.md-props dl > div { display: grid; grid-template-columns: minmax(80px, 140px) minmax(0, 1fr); gap: 12px; }
+.md-props dt { color: var(--ink-muted); }
+.md-props dd { margin: 0; overflow-wrap: anywhere; }
+
 .markdown-viewer ul {
   list-style-type: disc;
   padding-left: 2em;
@@ -220,45 +200,54 @@ body {
   margin-bottom: 1em;
 }
 
-/* Code block copy button */
+/* A code block: its language and Copy sit on a line of their own above the code. */
 .code-block-wrapper {
   position: relative;
   margin: 0.5em 0 1em;
 }
 
-.code-block-wrapper:hover .code-copy-btn {
-  opacity: 1;
+.code-block-wrapper > .code-block-header ~ pre {
+  padding-top: 40px;
 }
 
 .code-block-header {
   position: absolute;
   top: 0;
   left: 0;
-  padding: 2px 10px;
-  font-size: 12px;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
+  right: 72px;
+  padding: 10px 1em 0;
+  font: 400 12px/16px var(--font-mono);
   color: var(--ink-muted);
-  font-family: var(--font-mono);
   z-index: 1;
   pointer-events: none;
 }
 
 .code-copy-btn {
   position: absolute;
-  top: 4px;
+  top: 6px;
   right: 6px;
-  padding: 2px 8px;
-  font-size: 12px;
-  font-family: var(--font-mono);
+  min-height: 28px;
+  padding: 0 10px;
+  font: 700 12px/16px var(--font-sans);
   background: var(--surface-100);
-  border: 1px solid var(--hairline);
+  border: 1px solid var(--line);
   color: var(--ink-muted);
-  border-radius: 6px;
+  border-radius: var(--radius-pill);
   cursor: pointer;
   opacity: 0;
   transition: opacity 0.15s, color 0.15s;
   z-index: 2;
+}
+
+.code-block-wrapper:hover .code-copy-btn,
+.code-copy-btn:focus-visible {
+  opacity: 1;
+}
+
+/* A finger has no hover, so the button stays in view there, with room around it to hit. */
+@media (hover: none) {
+  .code-copy-btn { opacity: 1; }
+  .code-copy-btn::after { content: ""; position: absolute; inset: -8px; }
 }
 
 .code-copy-btn:hover {
@@ -266,32 +255,12 @@ body {
   border-color: var(--line);
 }
 
-/* ─── Animations ───────────────────────────────────────────────────────────── */
-
-/* Staggered fade-in for list items */
-
-/* Glow ring for active elements — brand green */
-
-/* Glass input focus ring */
-
-/* Glass skeleton shimmer */
-
 /* ─── Note editor textarea glass focus ──────────────────────────────────────── */
 
 textarea:focus {
   outline: none;
   border-color: var(--focus-ring) !important;
 }
-
-/* ─── Room Desktop ─────────────────────────────────────────────────────────── */
-
-/* ── Window chrome ────────────────────────────────────────────────────────── */
-
-/* ── Resize handle ────────────────────────────────────────────────────────── */
-
-/* ── Taskbar ──────────────────────────────────────────────────────────────── */
-
-/* ── Mobile: full-screen tab mode ─────────────────────────────────────────── */
 
 /* Inside the phone app's screen or any `?embed=1` page (see lib/embedHost.ts): no bars, so no room kept for them.
    The head script sets data-embed before first paint, so the bars never show even for a frame. */

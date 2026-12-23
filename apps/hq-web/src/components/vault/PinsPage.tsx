@@ -34,7 +34,12 @@ function PinRow({ note, onUnpin }: { note: PinnedNote; onUnpin: (path: string) =
           <b>{note.title || noteName(note.path)}</b>
           <span className="a-body-sm a-muted">
             {[trail, note.updatedAt ? shortAge(note.updatedAt) : ''].filter(Boolean).join(' · ')}
-            {note.hqReads && <span className="an-reads"> · {t('notes_pins_reads_tag')}</span>}
+            {note.hqReads && (
+              <>
+                {' · '}
+                <span className="an-reads">{t('notes_pins_reads_tag')}</span>
+              </>
+            )}
           </span>
         </span>
       </Link>
