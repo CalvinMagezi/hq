@@ -332,9 +332,9 @@ pub(super) fn build_provider_from_config(
 
     if router.is_empty() {
         anyhow::bail!(
-            "No LLM providers available. Configure at least one API key (openrouter_api_key, \
-             anthropic_api_key, deepseek_api_key, etc. — via config.yaml or its HQ_* env var) \
-             or run a local Ollama instance (ollama serve)."
+            "HQ has no model to answer with yet. `hq env` sets one up (an API key such as \
+             openrouter_api_key or anthropic_api_key), or run a model on this machine with Ollama \
+             (`ollama serve`)."
         );
     }
 
