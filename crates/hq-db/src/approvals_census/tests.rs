@@ -360,3 +360,30 @@ fn the_load_rates_come_from_the_whole_census() {
     assert_eq!(c.load.counts.asks, 4);
     assert_eq!(c.load.asks_per_helper_hour, Some(2.0));
 }
+
+#[test]
+fn connector_cards_are_counted_by_the_tool_they_asked_to_run() {
+    let db = Database::open_memory().unwrap();
+    let now = Utc::now();
+    let at = now - Duration::hours(1);
+    for (id, key) in [
+        ("a", "connector:grant-1:git_log:aaaa"),
+        ("b", "connector:grant-1:git_log:bbbb"),
+        ("c", "connector:grant-2:list_dir:cccc"),
+    ] {
+        item(&db, id, "mcp-connector", "engaged", at);
+        db.with_conn(|c| {
+            c.execute(
+                "UPDATE value_items SET dedup_key = ?2 WHERE id = ?1",
+                params![id, key],
+            )?;
+            Ok(())
+        })
+        .unwrap();
+    }
+    let c = census(&db, 7, now).unwrap();
+    assert_eq!(
+        c.connector_tools,
+        [("git_log".to_string(), 2), ("list_dir".to_string(), 1)]
+    );
+}

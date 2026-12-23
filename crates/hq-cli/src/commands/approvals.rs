@@ -193,6 +193,18 @@ fn render_sources(c: &SourceCensus, out: &mut dyn Write) -> Result<()> {
             )?;
         }
     }
+    if !c.connector_tools.is_empty() {
+        let list: Vec<String> = c
+            .connector_tools
+            .iter()
+            .map(|(tool, n)| format!("{n} {tool}"))
+            .collect();
+        writeln!(
+            out,
+            "\nWhat connected agents asked to run: {}",
+            list.join(", ")
+        )?;
+    }
     if !c.escalations.is_empty() {
         let list: Vec<String> = c
             .escalations

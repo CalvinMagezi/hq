@@ -23,7 +23,7 @@ a path or a message.
 
 | How | What it gives you |
 |-----|-------------------|
-| `hq approvals census --days 7` | The class view (commands, outward, HQ settings), then the same window **by source**: exact-call approvals by tool, helper dialogs by kind, sandbox grants you had to decide, `ask_owner` questions by risk, other gates (merge, publish, sign-in) by producer; the `host_run` command shapes that asked; helper policy escalations; and the load line |
+| `hq approvals census --days 7` | The class view (commands, outward, HQ settings), then the same window **by source**: exact-call approvals by tool, helper dialogs by kind, sandbox grants you had to decide, `ask_owner` questions by risk, other gates (merge, publish, sign-in) by producer; every `host_run` command shape that asked; the tools a connected agent's cards were for; helper policy escalations; and the load line |
 | `approvals_census` over MCP | The same by-source view as JSON, for a remote session or the claude.ai connector. Read-only. Not in the phone chat's tool list. The one MCP read of the approval log, and a flagged exception in `docs/security/ADOPTION_DATA.md` |
 | The morning brief | One row in the Allowance group, "Past 24 h: 14 asks over 6.5 helper-hours (2.2 an hour), 3 pings in 9 hours away (0.3 an hour)". Never the reason for a brief, and no row on a quiet day |
 | `hq approvals stats` | The command shapes that cost the most waiting |

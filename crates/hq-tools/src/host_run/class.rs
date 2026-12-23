@@ -215,10 +215,21 @@ fn git(rest: &[&str]) -> Option<String> {
             _ => false,
         },
         "fetch" => {
-            rest.len() <= 2
-                && rest
-                    .iter()
-                    .all(|w| matches!(*w, "--prune" | "--all" | "--tags") || ref_word(w))
+            let named: Vec<&str> = rest
+                .iter()
+                .copied()
+                .filter(|w| !matches!(*w, "--prune" | "--all" | "--tags"))
+                .collect();
+            rest.len() <= 3
+                && match named.as_slice() {
+                    [] => true,
+                    [remote] => ref_word(remote),
+                    // A branch may hold a slash. Never a refspec (`:`) or a force (`+`).
+                    [remote, branch] => {
+                        ref_word(remote) && branch_name(branch) && !branch.contains('+')
+                    }
+                    _ => false,
+                }
         }
         "pull" => {
             rest.first() == Some(&"--ff-only")
