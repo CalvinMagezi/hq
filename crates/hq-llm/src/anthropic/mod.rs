@@ -36,17 +36,13 @@ mod stream;
 mod wire;
 
 pub(crate) use stream::AnthropicStreamState;
-pub(crate) use wire::{add_prompt_caching, build_messages_body, parse_answer};
+pub(crate) use wire::{add_prompt_caching, build_messages_body, output_limit, parse_answer};
 
 /// Canonical base URL for the public Anthropic Messages API.
 pub const ANTHROPIC_BASE_URL: &str = "https://api.anthropic.com/v1";
 
 /// Default `anthropic-version` header. Pinned to the stable Messages release.
 pub const ANTHROPIC_VERSION: &str = "2023-06-01";
-
-/// The Messages API requires an explicit `max_tokens`; used when a caller omits
-/// one so requests never fail validation for a missing field.
-pub const DEFAULT_MAX_TOKENS: u32 = 4096;
 
 /// Native Anthropic Messages API provider.
 ///
@@ -60,7 +56,6 @@ pub struct AnthropicProvider {
     /// Base URL without a trailing slash. `/messages` is appended per request.
     api_base: String,
     version: String,
-    default_max_tokens: u32,
 }
 
 impl AnthropicProvider {
@@ -77,7 +72,6 @@ impl AnthropicProvider {
             api_key: api_key.to_string(),
             api_base: base_url.trim_end_matches('/').to_string(),
             version: ANTHROPIC_VERSION.to_string(),
-            default_max_tokens: DEFAULT_MAX_TOKENS,
         }
     }
 
@@ -89,7 +83,7 @@ impl AnthropicProvider {
     /// gateways and Copilot's Messages endpoint may reject `cache_control`.
     fn body_for(&self, request: &ChatRequest, stream: bool) -> serde_json::Value {
         let request = self.for_api(request);
-        let mut body = build_messages_body(&request, self.default_max_tokens, stream);
+        let mut body = build_messages_body(&request, output_limit(&request.model, stream), stream);
         if self.api_base == ANTHROPIC_BASE_URL {
             add_prompt_caching(&mut body);
         }

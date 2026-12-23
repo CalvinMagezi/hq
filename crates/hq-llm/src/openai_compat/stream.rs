@@ -67,6 +67,9 @@ impl ChatDecoder {
             }
             if !choice["finish_reason"].is_null() {
                 self.finish_seen = true;
+                if choice["finish_reason"] == "length" {
+                    out.push(StreamChunk::CutShort);
+                }
                 if !self.model.is_empty() {
                     out.push(StreamChunk::ModelInfo(self.model.clone()));
                 }
@@ -101,6 +104,9 @@ impl Decoder for ChatDecoder {
         // A provider that fails after the headers went out says so inside the stream.
         if frame.get("error").is_some_and(|e| !e.is_null()) && !self.finish_seen {
             return Err(crate::provider_error::classify(None, None, data).into());
+        }
+        if frame["choices"][0]["finish_reason"] == "content_filter" {
+            return Err(crate::provider_error::filtered().into());
         }
         let mut out = Vec::new();
         self.frame(&frame, &mut out);
@@ -195,6 +201,7 @@ mod tests {
                 StreamChunk::ModelInfo(_) => "model",
                 StreamChunk::Usage { .. } => "usage",
                 StreamChunk::Billing { .. } => "billing",
+                StreamChunk::CutShort => "cut",
                 StreamChunk::Done => "done",
             })
             .collect()
@@ -206,6 +213,22 @@ mod tests {
 
     fn say(text: &str) -> Value {
         json!({"choices": [{"index": 0, "delta": {"content": text}, "finish_reason": null}]})
+    }
+
+    #[test]
+    fn a_reply_that_reached_the_output_limit_says_so() {
+        let cut = json!({"choices": [{"index": 0, "delta": {}, "finish_reason": "length"}]});
+        let (chunks, error) = run(decoder(), &[say("half an ans"), cut]);
+        assert!(error.is_none());
+        assert_eq!(kinds(&chunks), ["text", "cut", "model", "done"]);
+    }
+
+    #[test]
+    fn a_reply_the_filter_stopped_is_a_refusal_not_an_answer() {
+        let stop =
+            json!({"choices": [{"index": 0, "delta": {}, "finish_reason": "content_filter"}]});
+        let (_, error) = run(decoder(), &[stop]);
+        assert!(matches!(error, Some(LlmError::Refused { .. })), "{error:?}");
     }
 
     /// Two parallel calls in one frame are two calls, not one.

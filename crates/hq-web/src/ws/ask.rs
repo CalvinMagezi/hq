@@ -201,6 +201,7 @@ async fn start_ask_turn(state: &Arc<WsState>, req: &AskStart<'_>) -> Result<Stri
     );
 
     let record: SharedRecord = Arc::new(std::sync::Mutex::new(TurnRecord::default()));
+    super::journal::keep(state, req.thread_id, &record);
     let turn = ChatTurn {
         db: state.db.clone(),
         tx: state.tx.clone(),

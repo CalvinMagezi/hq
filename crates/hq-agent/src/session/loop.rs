@@ -13,6 +13,7 @@ use hq_core::types::{
     ChatMessage, EventSource, MessageRole, SessionEvent, SessionResult, ToolCall,
 };
 use hq_llm::provider::ChatRequest;
+use std::collections::HashMap;
 use std::sync::atomic::Ordering;
 use tracing::{debug, warn};
 
@@ -20,6 +21,7 @@ use super::AgentSession;
 use super::catalog::catalog_section;
 use super::context::estimate_token_count;
 use super::credits::StepUsage;
+use super::repeats::RepeatWatch;
 use super::steered_reply::SteeredReply;
 use super::stream::{TurnOutput, wait_for_cancel};
 use crate::backend::BackendError;
@@ -32,13 +34,19 @@ enum StreamErrorStep {
     Retry,
 }
 
-/// Turns before this one retry a blank reply once, since it is usually a hiccup.
-const EMPTY_REPLY_RETRY_TURNS: u32 = 2;
+/// How often a run asks again when the model answers with nothing at all, usually a hiccup.
+const MAX_BLANK_RETRIES: u32 = 2;
 
-/// A reply with no text and no tool calls early in the run.
-fn is_early_blank_turn(turn: u32, content: &str, tool_calls: &[ToolCall]) -> bool {
-    tool_calls.is_empty() && content.trim().is_empty() && turn < EMPTY_REPLY_RETRY_TURNS
-}
+/// How often a run asks for the rest of a reply that was cut off.
+const MAX_CARRY_ONS: u32 = 4;
+
+/// The wait before asking for the rest after a dropped connection; it doubles each time. Opening
+/// the call has its own quick retries, so this one gives a phone time to find its signal.
+const CARRY_ON_DELAY: std::time::Duration = std::time::Duration::from_secs(2);
+
+/// Said to the model when it answers with nothing twice. The owner never sees it.
+const BLANK_NUDGE: &str = "[HQ] Your last answer was empty. If the work is done, tell the owner the \
+    result in a sentence or two. If it is not, carry on.";
 
 /// Whether an `anyhow` error lifted from a backend is a context overflow.
 ///
@@ -53,7 +61,55 @@ fn is_backend_context_overflow(err: &anyhow::Error) -> bool {
     )
 }
 
+/// Whether the connection or the service broke, rather than turned the request down.
+fn is_backend_drop(err: &anyhow::Error) -> bool {
+    matches!(
+        err.downcast_ref::<BackendError>(),
+        Some(BackendError::Transient(_) | BackendError::Truncated(_))
+    )
+}
+
+/// Turns back the calls whose arguments are not a JSON object, instead of running them as if they
+/// had none. Returns what to tell the model, by call id. The calls themselves get empty arguments:
+/// they are sent back as history, where only an object is valid.
+fn take_unreadable(tool_calls: &mut [ToolCall], cut_short: bool) -> HashMap<String, String> {
+    let mut unreadable = HashMap::new();
+    for call in tool_calls {
+        // Some models write the object as a JSON string.
+        if let serde_json::Value::String(text) = &call.arguments
+            && let Ok(inner @ serde_json::Value::Object(_)) = serde_json::from_str(text)
+        {
+            call.arguments = inner;
+        }
+        if call.arguments.is_object() {
+            continue;
+        }
+        let why = if cut_short {
+            "Not run: you reached your output limit in the middle of these arguments. Send the call \
+             again with less in it, for example a long file in several parts."
+        } else {
+            "Not run: these arguments are not a JSON object. Send the call again with one."
+        };
+        unreadable.insert(call.id.clone(), why.to_string());
+        call.arguments = serde_json::json!({});
+    }
+    unreadable
+}
+
 pub(crate) use hq_core::types::TURN_CONTEXT_HEADER;
+
+/// Why a run that kept getting the same answer was ended.
+const STUCK: &str =
+    "HQ stopped here: it kept asking for the same thing and getting the same answer.";
+
+/// What was written, then why HQ stopped, in the owner's words.
+fn stopped(text: &str, why: &str) -> String {
+    if text.trim().is_empty() {
+        format!("_{why}_")
+    } else {
+        format!("{}\n\n_{why}_", text.trim_end())
+    }
+}
 
 impl AgentSession {
     /// Run the prompt loop, collecting the run into a [`SessionResult`].
@@ -129,14 +185,7 @@ impl AgentSession {
             .collect();
         let context = (!parts.is_empty()).then(|| parts.join("\n"));
         if let Some(context) = context {
-            self.push_message(ChatMessage {
-                image_parts: Vec::new(),
-                role: MessageRole::User,
-                content: format!("{TURN_CONTEXT_HEADER}\n{context}"),
-                tool_calls: Vec::new(),
-                tool_call_id: None,
-                reasoning_content: None,
-            });
+            self.push_user_note(format!("{TURN_CONTEXT_HEADER}\n{context}"));
         }
 
         self.push_message(ChatMessage {
@@ -214,6 +263,9 @@ impl AgentSession {
         // recovered by compaction, so the retry doesn't loop forever if a single
         // compaction pass doesn't free enough room.
         let mut reactive_compacted_turn: Option<u32> = None;
+        let mut blank_retries = 0;
+        let mut carry_ons = 0;
+        let mut repeats = RepeatWatch::default();
         self.begin_credit_baseline();
 
         loop {
@@ -287,12 +339,36 @@ impl AgentSession {
                 // path, so any dangling tool_call id here would have no
                 // paired tool-result message, and a provider that enforces
                 // that pairing would reject the next request outright.
-                if !out.content.is_empty() {
-                    reply.wrote(&out.content);
-                    self.push_assistant(out.content.clone(), Vec::new());
+                let whole = reply.finish_step(&out.content);
+                reply.wrote(&whole);
+                if !out.content.trim().is_empty() {
+                    self.push_assistant(std::mem::take(&mut out.content), Vec::new());
                 }
                 self.take_steer(&steer_text, reply);
                 last_text.clear();
+                continue;
+            }
+
+            // The reply broke off after part of it was written: ask for the rest, instead of leaving
+            // the owner with half an answer.
+            let dropped = out.produced_output && out.error.as_ref().is_some_and(is_backend_drop);
+            let out_of_room = out.error.is_none()
+                && out.cut_short
+                && out.tool_calls.is_empty()
+                && !out.content.trim().is_empty();
+            if hq_managed_tools && (dropped || out_of_room) && carry_ons < MAX_CARRY_ONS {
+                warn!(dropped, error = ?out.error, "reply cut off, asking for the rest");
+                self.account_turn_usage(&out);
+                self.carry_on(&out.content, reply);
+                last_text = reply.begun().to_string();
+                if dropped {
+                    tokio::select! {
+                        biased;
+                        _ = wait_for_cancel(&self.cancel) => {}
+                        _ = tokio::time::sleep(CARRY_ON_DELAY * 2u32.pow(carry_ons)) => {}
+                    }
+                }
+                carry_ons += 1;
                 continue;
             }
 
@@ -308,44 +384,56 @@ impl AgentSession {
             let usage = self.account_turn_usage(&out);
             let credits_after = self.begin_credit_read(&out.active_backend);
             let TurnOutput {
-                content,
-                tool_calls,
+                content: rest,
+                mut tool_calls,
                 active_backend,
+                cut_short,
                 ..
             } = out;
             self.turn_backend = active_backend.clone();
+            let content = reply.finish_step(&rest);
+            let blank = content.trim().is_empty() && tool_calls.is_empty();
+
+            // Nothing at all is usually a hiccup: ask again, the second time in words.
+            if hq_managed_tools && !had_stream_error && blank && blank_retries < MAX_BLANK_RETRIES {
+                blank_retries += 1;
+                warn!(
+                    turn,
+                    blank_retries, "empty answer from the model, asking again"
+                );
+                if blank_retries == MAX_BLANK_RETRIES {
+                    self.push_user_note(BLANK_NUDGE.to_string());
+                }
+                continue;
+            }
 
             if !content.is_empty() {
                 last_text = content.clone();
             }
-
-            self.push_assistant(content.clone(), tool_calls.clone());
+            let unreadable = take_unreadable(&mut tool_calls, cut_short);
+            if !blank {
+                self.push_assistant(rest, tool_calls.clone());
+            }
 
             // Terminal when: the model asked for no tools, the backend does not
             // drive our tool loop (CLI), or the turn ended in a post-output error.
             let terminal = tool_calls.is_empty() || !hq_managed_tools || had_stream_error;
             if terminal {
-                // Empty-response retry guard — HQ-managed turns only. A blank
-                // answer with no tools early in the run is usually a hiccup.
-                if hq_managed_tools
-                    && !had_stream_error
-                    && is_early_blank_turn(turn, &content, &tool_calls)
-                {
-                    warn!("empty response from model on turn {}, retrying", turn);
-                    self.emit(SessionEvent::Error(
-                        "Empty response — retrying with a different provider...".into(),
-                    ));
-                    turn += 1;
-                    continue;
-                }
                 let result =
                     self.finish_terminal_turn(turn, &active_backend, content, stream_error);
                 self.emit_step_credits(turn, usage, credits_after).await;
                 return Ok(result);
             }
 
-            if let Some(cancelled) = self.run_tool_calls(&tool_calls).await {
+            if let Some(cancelled) = self
+                .run_tool_calls(&tool_calls, unreadable, &mut repeats)
+                .await
+            {
                 return Ok(cancelled);
+            }
+            if repeats.stuck() {
+                warn!("the same call got the same answer too often, stopping the run");
+                return Ok(SessionResult::TimeLimitReached(stopped(&content, STUCK)));
             }
             reply.wrote(&content);
 
@@ -401,19 +489,57 @@ impl AgentSession {
     /// Dropping the tool future on cancel drops whatever the tool is doing;
     /// whether an OS process dies depends on its spawn setting
     /// `kill_on_drop(true)`. Steer does not race here: a call in flight finishes.
-    async fn run_tool_calls(&mut self, tool_calls: &[ToolCall]) -> Option<SessionResult> {
-        let tool_results = tokio::select! {
+    async fn run_tool_calls(
+        &mut self,
+        tool_calls: &[ToolCall],
+        mut unreadable: HashMap<String, String>,
+        repeats: &mut RepeatWatch,
+    ) -> Option<SessionResult> {
+        let readable: Vec<ToolCall> = tool_calls
+            .iter()
+            .filter(|c| !unreadable.contains_key(&c.id))
+            .cloned()
+            .collect();
+        let ran = tokio::select! {
             biased;
             _ = wait_for_cancel(&self.cancel) => {
                 return Some(SessionResult::Cancelled(self.build_cancel_summary()));
             }
-            r = self.execute_tools_parallel(tool_calls) => r,
+            r = self.execute_tools_parallel(&readable) => r,
         };
-        self.process_tool_results(tool_calls, tool_results);
+        let mut ran = ran.into_iter();
+        let mut results: Vec<(String, Option<String>)> = tool_calls
+            .iter()
+            .filter_map(|c| match unreadable.remove(&c.id) {
+                Some(why) => {
+                    self.emit(SessionEvent::ToolStart {
+                        tool_name: c.name.clone(),
+                        tool_call_id: c.id.clone(),
+                        arguments: c.arguments.clone(),
+                    });
+                    Some((why, None))
+                }
+                None => ran.next(),
+            })
+            .collect();
+        repeats.note(tool_calls, &mut results);
+        self.process_tool_results(tool_calls, results);
         None
     }
 
-    fn push_assistant(&mut self, content: String, tool_calls: Vec<ToolCall>) {
+    /// A line from HQ to the model, in the middle of a run.
+    pub(super) fn push_user_note(&mut self, content: String) {
+        self.push_message(ChatMessage {
+            image_parts: Vec::new(),
+            role: MessageRole::User,
+            content,
+            tool_calls: Vec::new(),
+            tool_call_id: None,
+            reasoning_content: None,
+        });
+    }
+
+    pub(super) fn push_assistant(&mut self, content: String, tool_calls: Vec<ToolCall>) {
         self.push_message(ChatMessage {
             image_parts: Vec::new(),
             role: MessageRole::Assistant,
@@ -546,8 +672,10 @@ impl AgentSession {
             let used = self.total_input_tokens + self.total_output_tokens;
             if used >= max_tokens {
                 warn!(used, max_tokens, "runaway token guard reached");
-                return Some(SessionResult::TimeLimitReached(format!(
-                    "{last_text}\n\n[Session stopped: runaway guard reached after {used} tokens]"
+                return Some(SessionResult::TimeLimitReached(stopped(
+                    last_text,
+                    "HQ stopped here: this run had read and written more than its safety limit. \
+                     Say \"carry on\" to let it continue.",
                 )));
             }
         }
@@ -556,15 +684,12 @@ impl AgentSession {
         if let Some(max_secs) = self.config.max_duration_secs
             && self.start_time.elapsed().as_secs() >= max_secs
         {
-            let elapsed = self.start_time.elapsed();
-            let secs = elapsed.as_secs();
-            let msg = format!(
-                "{last_text}\n\n[Session stopped: time limit reached after {}h {}m {}s]",
-                secs / 3600,
-                (secs % 3600) / 60,
-                secs % 60
+            let why = format!(
+                "HQ stopped here: this had been running for {}, its time limit. Say \"carry on\" to \
+                 let it continue.",
+                super::spell_duration(self.start_time.elapsed())
             );
-            return Some(SessionResult::TimeLimitReached(msg));
+            return Some(SessionResult::TimeLimitReached(stopped(last_text, &why)));
         }
 
         None

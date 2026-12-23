@@ -286,6 +286,7 @@ mod tests {
                 bail!("down");
             }
             Ok(ChatResponse {
+                cut_short: false,
                 message: hq_core::types::ChatMessage {
                     role: hq_core::types::MessageRole::Assistant,
                     content: "Hello.".into(),

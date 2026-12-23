@@ -46,8 +46,13 @@ impl LlmProvider for OpenRouterProvider {
         if self.responses_api {
             return crate::responses::parse_response(&json, &request.model);
         }
+        let finish = &json["choices"][0]["finish_reason"];
+        if finish == "content_filter" {
+            return Err(crate::provider_error::filtered().into());
+        }
         let usage = Usage::read(&json["usage"], self.is_openrouter_endpoint());
         Ok(ChatResponse {
+            cut_short: finish == "length",
             message: parse_flexible_response(&json)?,
             input_tokens: usage.input,
             output_tokens: usage.output,

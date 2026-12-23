@@ -131,26 +131,6 @@ pub fn is_remote_host(base_url: &str) -> bool {
         || !d.contains('.'))
 }
 
-/// `inner` with a [`Stalled`] error in place of waiting for ever when it goes quiet for `idle`.
-/// After that error it ends.
-pub fn guard_idle<S, T>(
-    inner: S,
-    idle: Duration,
-) -> impl futures::Stream<Item = Result<T, Stalled>> + Send
-where
-    S: futures::Stream<Item = T> + Unpin + Send + 'static,
-    T: Send + 'static,
-{
-    futures::stream::unfold(Some(inner), move |state| async move {
-        let mut inner = state?;
-        match next_within(&mut inner, idle).await {
-            Ok(Some(item)) => Some((Ok(item), Some(inner))),
-            Ok(None) => None,
-            Err(stalled) => Some((Err(stalled), None)),
-        }
-    })
-}
-
 #[cfg(test)]
 mod stall_tests {
     use super::*;
@@ -174,20 +154,6 @@ mod stall_tests {
             Ok(Some(2))
         );
         assert_eq!(next_within(&mut s, Duration::from_secs(1)).await, Ok(None));
-    }
-
-    #[tokio::test]
-    async fn a_guarded_stream_passes_items_then_reports_one_stall_and_ends() {
-        use futures::StreamExt;
-        let inner = futures::stream::iter([1u8, 2]).chain(futures::stream::pending());
-        let mut g = Box::pin(guard_idle(Box::pin(inner), Duration::from_millis(30)));
-        assert_eq!(g.next().await, Some(Ok(1)));
-        assert_eq!(g.next().await, Some(Ok(2)));
-        assert_eq!(
-            g.next().await,
-            Some(Err(Stalled(Duration::from_millis(30))))
-        );
-        assert_eq!(g.next().await, None);
     }
 
     #[test]

@@ -30,9 +30,7 @@ use anyhow::Result;
 use async_trait::async_trait;
 use tokio::sync::RwLock;
 
-use crate::anthropic::{
-    AnthropicStreamState, DEFAULT_MAX_TOKENS, build_messages_body, parse_answer, read_answer,
-};
+use crate::anthropic::{AnthropicStreamState, build_messages_body, parse_answer, read_answer};
 use crate::provider::{ChatRequest, ChatResponse, ChunkStream, LlmError, LlmProvider};
 use crate::stream::{open_retried, pump, retried};
 
@@ -108,12 +106,25 @@ const MIN_SESSION_TTL: Duration = Duration::from_secs(30);
 /// (`hermes_cli/models.py`), same cadence.
 const CONTEXT_CACHE_TTL: Duration = Duration::from_secs(3600);
 
-/// Process-wide cache of `max_prompt_tokens` per model id from the live
+/// What the live catalog says one model takes and gives.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct ModelLimits {
+    /// `max_prompt_tokens`
+    prompt: u32,
+    /// `max_output_tokens`
+    output: Option<u32>,
+}
+
+/// The output limit used for a Claude model until the catalog has been read. No Claude model
+/// Copilot serves allows less.
+const OUTPUT_LIMIT: u32 = 16_000;
+
+/// Process-wide cache of the limits per model id from the live
 /// catalog. Global rather than per-`CopilotProvider` instance: the registry
 /// reconstructs providers frequently (every backend-chain rebuild), but the
 /// catalog itself changes rarely and belongs to the account, not the
 /// instance.
-type ContextCache = RwLock<Option<(Instant, HashMap<String, u32>)>>;
+type ContextCache = RwLock<Option<(Instant, HashMap<String, ModelLimits>)>>;
 static CONTEXT_CACHE: OnceLock<ContextCache> = OnceLock::new();
 
 fn context_cache() -> &'static ContextCache {
@@ -130,21 +141,32 @@ pub async fn live_context_window(model: &str) -> Option<u32> {
         if let Some((fetched_at, limits)) = cache.as_ref()
             && fetched_at.elapsed() < CONTEXT_CACHE_TTL
         {
-            return limits.get(model).copied();
+            return limits.get(model).map(|l| l.prompt);
         }
     }
     let session = cached_session_token(false).await.ok()?;
     let limits = fetch_context_limits(&session).await?;
-    let value = limits.get(model).copied();
+    let value = limits.get(model).map(|l| l.prompt);
     let mut cache = context_cache().write().await;
     *cache = Some((Instant::now(), limits));
     value
 }
 
-/// One-shot `GET /models`, parsed into `{model id -> max_prompt_tokens}`.
+/// The most `model` may write in one answer, from the catalog when it was read. It is read when a
+/// chat session is built ([`live_context_window`]), so a request never waits for it.
+async fn output_limit(model: &str, stream: bool) -> u32 {
+    let cache = context_cache().read().await;
+    let limit = cache
+        .as_ref()
+        .and_then(|(_, limits)| limits.get(model)?.output)
+        .unwrap_or(OUTPUT_LIMIT);
+    limit.min(crate::anthropic::output_limit(model, stream))
+}
+
+/// One-shot `GET /models`, parsed into `{model id -> limits}`.
 /// Entries missing either field are skipped rather than failing the whole
 /// fetch — a partial catalog is still useful.
-async fn fetch_context_limits(session: &SessionToken) -> Option<HashMap<String, u32>> {
+async fn fetch_context_limits(session: &SessionToken) -> Option<HashMap<String, ModelLimits>> {
     let api_base = session.api_base.as_deref().unwrap_or(COPILOT_BASE_URL);
     let resp = crate::http::SHARED_HTTP_CLIENT
         .get(format!("{api_base}/models"))
@@ -162,11 +184,11 @@ async fn fetch_context_limits(session: &SessionToken) -> Option<HashMap<String, 
 }
 
 /// Pure parse of a `GET /models` response body into `{model id ->
-/// max_prompt_tokens}`. Entries missing either field are skipped rather than
+/// limits}`. Entries without an id or a prompt limit are skipped rather than
 /// failing the whole catalog — a partial catalog is still useful. Split out
 /// from [`fetch_context_limits`] so the parsing logic is testable without a
 /// live request.
-fn parse_context_limits(json: &serde_json::Value) -> HashMap<String, u32> {
+fn parse_context_limits(json: &serde_json::Value) -> HashMap<String, ModelLimits> {
     let mut out = HashMap::new();
     let Some(items) = json.get("data").and_then(|d| d.as_array()) else {
         return out;
@@ -175,15 +197,16 @@ fn parse_context_limits(json: &serde_json::Value) -> HashMap<String, u32> {
         let Some(id) = item.get("id").and_then(|v| v.as_str()) else {
             continue;
         };
-        let Some(max_prompt) = item
-            .get("capabilities")
-            .and_then(|c| c.get("limits"))
-            .and_then(|l| l.get("max_prompt_tokens"))
-            .and_then(|v| v.as_u64())
-        else {
+        let limit = |name: &str| {
+            item["capabilities"]["limits"][name]
+                .as_u64()
+                .map(|n| n as u32)
+        };
+        let Some(prompt) = limit("max_prompt_tokens") else {
             continue;
         };
-        out.insert(id.to_string(), max_prompt as u32);
+        let output = limit("max_output_tokens");
+        out.insert(id.to_string(), ModelLimits { prompt, output });
     }
     out
 }
@@ -245,7 +268,7 @@ mod token_selection_tests {
 
 #[cfg(test)]
 mod context_catalog_tests {
-    use super::parse_context_limits;
+    use super::{ModelLimits, parse_context_limits};
 
     /// Trimmed but structurally exact live catalog entry (captured 2026-09-17
     /// against a real Copilot work-seat subscription's `GET /models`):
@@ -286,8 +309,20 @@ mod context_catalog_tests {
     #[test]
     fn extracts_max_prompt_tokens_per_model_from_the_live_shape() {
         let limits = parse_context_limits(&live_catalog_fixture());
-        assert_eq!(limits.get("gemini-3.8-flash"), Some(&200_000));
-        assert_eq!(limits.get("claude-haiku-4.5"), Some(&176_000));
+        assert_eq!(
+            limits.get("gemini-3.8-flash"),
+            Some(&ModelLimits {
+                prompt: 200_000,
+                output: Some(65_536)
+            })
+        );
+        assert_eq!(
+            limits.get("claude-haiku-4.5"),
+            Some(&ModelLimits {
+                prompt: 176_000,
+                output: Some(16_384)
+            })
+        );
     }
 
     #[test]
@@ -786,7 +821,7 @@ impl LlmProvider for CopilotProvider {
     }
 
     async fn chat(&self, request: &ChatRequest) -> Result<ChatResponse> {
-        let body = build_messages_body(request, DEFAULT_MAX_TOKENS, false);
+        let body = build_messages_body(request, output_limit(&request.model, false).await, false);
         let json =
             retried(|| async { read_answer(self.send_with_retry(&body, false).await?).await })
                 .await?;
@@ -794,7 +829,8 @@ impl LlmProvider for CopilotProvider {
     }
 
     async fn chat_stream(&self, request: &ChatRequest) -> Result<ChunkStream> {
-        let body = Arc::new(build_messages_body(request, DEFAULT_MAX_TOKENS, true));
+        let limit = output_limit(&request.model, true).await;
+        let body = Arc::new(build_messages_body(request, limit, true));
         let provider = self.clone();
         open_retried(Arc::new(move || {
             let (provider, body) = (provider.clone(), body.clone());

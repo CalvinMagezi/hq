@@ -10,6 +10,7 @@ mod drop_output;
 pub mod r#loop;
 mod meter;
 mod read_script;
+mod repeats;
 pub mod routing;
 mod run_steps;
 mod skills;
@@ -777,26 +778,27 @@ impl AgentSession {
 
     /// Builds a human-readable summary of what the session accomplished before cancellation.
     pub fn build_cancel_summary(&self) -> String {
-        let elapsed = self.start_time.elapsed();
-        let secs = elapsed.as_secs();
-        let (h, m, s) = (secs / 3600, (secs % 3600) / 60, secs % 60);
-        let time_str = if h > 0 {
-            format!("{h}h {m}m {s}s")
+        let after = spell_duration(self.start_time.elapsed());
+        if self.files_touched.is_empty() {
+            format!("Stopped after {after}. No files were changed.")
         } else {
-            format!("{m}m {s}s")
-        };
-
-        let files = if self.files_touched.is_empty() {
-            "none".to_string()
-        } else {
-            self.files_touched.join(", ")
-        };
-
-        format!(
-            "Cancelled after {time_str} / {} tool calls.\nFiles modified: {files}",
-            self.tool_call_count
-        )
+            format!(
+                "Stopped after {after}. Files changed: {}",
+                self.files_touched.join(", ")
+            )
+        }
     }
+}
+
+/// A length of time in words, as long as it needs to be: "45 seconds", "3 minutes", "5 hours".
+fn spell_duration(d: Duration) -> String {
+    let secs = d.as_secs();
+    let (n, unit) = match secs {
+        0..60 => (secs, "second"),
+        60..3600 => (secs / 60, "minute"),
+        _ => (secs / 3600, "hour"),
+    };
+    format!("{n} {unit}{}", if n == 1 { "" } else { "s" })
 }
 
 #[cfg(test)]

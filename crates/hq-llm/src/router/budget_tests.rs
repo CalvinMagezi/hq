@@ -27,6 +27,7 @@ impl LlmProvider for Answers {
 
     async fn chat(&self, request: &ChatRequest) -> anyhow::Result<ChatResponse> {
         Ok(ChatResponse {
+            cut_short: false,
             message: ChatMessage {
                 image_parts: Vec::new(),
                 role: MessageRole::Assistant,

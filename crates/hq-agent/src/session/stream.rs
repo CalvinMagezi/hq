@@ -33,6 +33,8 @@ pub(super) struct TurnOutput {
     /// The backend the chain committed to (the primary's name, or a fallback's).
     /// Backend-origin events are tagged with this identity.
     pub(super) active_backend: String,
+    /// The model reached its output limit, so this is not all it had to say.
+    pub(super) cut_short: bool,
     /// Whether any committed output event was seen (text/reasoning/tool call).
     pub(super) produced_output: bool,
     /// A terminal error delivered inside the stream (post-`start`).
@@ -48,21 +50,21 @@ pub(super) struct TurnOutput {
     pub(super) is_fallback: bool,
 }
 
-/// Reconstruct concrete [`ToolCall`]s from accumulated streaming deltas.
+/// The [`ToolCall`]s the streamed pieces add up to. Arguments that are not JSON stay the text they
+/// came as, for `take_unreadable` to turn back. A call whose service gave it no id gets one here:
+/// without it the call would be dropped and the reply would just end.
 pub(super) fn builders_into_tool_calls(builders: Vec<ToolCallBuilder>) -> Vec<ToolCall> {
     builders
         .into_iter()
-        .filter(|b| !b.id.is_empty())
+        .filter(|b| !b.name.is_empty())
         .map(|b| ToolCall {
-            id: b.id,
+            id: if b.id.is_empty() {
+                format!("call_{}", uuid::Uuid::new_v4().simple())
+            } else {
+                b.id
+            },
             name: b.name,
-            // A no-argument tool call accumulates an empty string (no
-            // input_json_delta frames ever arrive for it); malformed/truncated
-            // JSON is the other failure mode. Either way, `arguments` always
-            // becomes `tool_use.input` on the wire — every consumer (the
-            // Anthropic Messages API in particular) requires that to be a JSON
-            // object, so the fallback must be `{}`, never a bare string.
-            arguments: serde_json::from_str(&b.arguments).unwrap_or_else(|_| serde_json::json!({})),
+            arguments: hq_llm::provider::tool_arguments(&b.arguments),
         })
         .collect()
 }
@@ -227,6 +229,7 @@ impl AgentSession {
         // the actually-selected backend via a `BackendSelected` event so fallback
         // identity is observable on backend-origin envelopes.
         let mut active_backend = self.backend.name().to_string();
+        let mut cut_short = false;
         let mut produced_output = false;
         let mut error: Option<anyhow::Error> = None;
         let mut cancelled = false;
@@ -358,6 +361,7 @@ impl AgentSession {
                     debug!(backend = %failed_backend, "provider chain failed over this turn");
                     had_failover = true;
                 }
+                Ok(BackendEvent::CutShort) => cut_short = true,
                 Ok(BackendEvent::Done) => {
                     saw_done = true;
                     break;
@@ -386,9 +390,19 @@ impl AgentSession {
             )));
         }
 
+        let mut tool_calls = builders_into_tool_calls(tool_call_builders);
+        // Cut right after a tool's name, a call looks like one without arguments.
+        if cut_short
+            && let Some(last) = tool_calls.last_mut()
+            && last.arguments.as_object().is_some_and(|a| a.is_empty())
+        {
+            last.arguments = serde_json::Value::String(String::new());
+        }
+
         TurnOutput {
             content,
-            tool_calls: builders_into_tool_calls(tool_call_builders),
+            tool_calls,
+            cut_short,
             input_tokens,
             output_tokens,
             cache_read_tokens,

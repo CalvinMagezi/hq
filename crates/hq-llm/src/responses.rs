@@ -13,7 +13,7 @@ use anyhow::Result;
 use hq_core::types::{ChatMessage, MessageRole, ToolCall};
 use serde_json::{Value, json};
 
-use crate::provider::{ChatRequest, ChatResponse, LlmError, StreamChunk};
+use crate::provider::{ChatRequest, ChatResponse, LlmError, StreamChunk, tool_arguments};
 use crate::stream::Decoder;
 
 /// The Responses API rejects a `call_id` longer than this.
@@ -127,8 +127,17 @@ fn usage_of(response: &Value) -> (u32, u32, u32, u32) {
     )
 }
 
+/// Whether an answer stopped at its output limit. One the content filter stopped is an error.
+fn stopped_early(response: &Value) -> Result<bool, LlmError> {
+    if response["incomplete_details"]["reason"] == "content_filter" {
+        return Err(crate::provider_error::filtered());
+    }
+    Ok(response["status"] == "incomplete")
+}
+
 /// Parse a buffered (non-streaming) Responses reply that carries no error.
 pub fn parse_response(json: &Value, fallback_model: &str) -> Result<ChatResponse> {
+    let cut_short = stopped_early(json)?;
     let mut text = String::new();
     let mut tool_calls = Vec::new();
     for item in json["output"].as_array().into_iter().flatten() {
@@ -143,14 +152,14 @@ pub fn parse_response(json: &Value, fallback_model: &str) -> Result<ChatResponse
             Some("function_call") => tool_calls.push(ToolCall {
                 id: item["call_id"].as_str().unwrap_or_default().to_string(),
                 name: item["name"].as_str().unwrap_or_default().to_string(),
-                arguments: serde_json::from_str(item["arguments"].as_str().unwrap_or("{}"))
-                    .unwrap_or_else(|_| json!({})),
+                arguments: tool_arguments(item["arguments"].as_str().unwrap_or_default()),
             }),
             _ => {}
         }
     }
     let (input_tokens, output_tokens, cache_read_tokens, cache_write_tokens) = usage_of(json);
     Ok(ChatResponse {
+        cut_short,
         message: ChatMessage {
             role: MessageRole::Assistant,
             content: text,
@@ -209,7 +218,8 @@ impl StreamState {
         })
     }
 
-    fn finish(&mut self, response: &Value) -> Vec<StreamChunk> {
+    fn finish(&mut self, response: &Value) -> Result<Vec<StreamChunk>> {
+        let cut_short = stopped_early(response)?;
         self.completed = true;
         let (input_tokens, output_tokens, cache_read_tokens, cache_write_tokens) =
             usage_of(response);
@@ -223,8 +233,11 @@ impl StreamState {
             cache_read_tokens,
             cache_write_tokens,
         });
+        if cut_short {
+            chunks.push(StreamChunk::CutShort);
+        }
         chunks.push(StreamChunk::Done);
-        chunks
+        Ok(chunks)
     }
 }
 
@@ -244,7 +257,7 @@ impl Decoder for StreamState {
             "response.output_item.added" => self.item_added(&event),
             "response.function_call_arguments.delta" => self.tool_delta(&event),
             "response.completed" | "response.incomplete" => {
-                return Ok(self.finish(&event["response"]));
+                return self.finish(&event["response"]);
             }
             "response.failed" => return failed(&json!({ "error": event["response"]["error"] })),
             "error" => return failed(&event),

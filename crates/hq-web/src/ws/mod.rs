@@ -24,6 +24,7 @@ mod ask;
 mod event_json;
 mod helpers;
 mod intake;
+mod journal;
 #[cfg(test)]
 mod main_chat_tests;
 mod only;
@@ -32,11 +33,13 @@ mod record;
 use record::RESTART_NOTE;
 mod request;
 mod restart;
+pub(crate) use journal::ReplyJournal;
 pub use restart::save_running_replies;
 #[cfg(test)]
 mod screen_tests;
 #[cfg(test)]
 mod shared_tests;
+mod sinks;
 mod steer;
 mod thread;
 mod topic_chat;
@@ -528,6 +531,13 @@ fn save_reply_message(
         })
         .inspect_err(|e| tracing::warn!(thread_id, "could not save chat reply: {e}"))
         .ok()?;
+    let journal = record
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .take_journal();
+    if let Some(path) = journal {
+        journal::remove(&path);
+    }
     if let Some(kind) = reply.offer_kind {
         crate::offers_api::record_shown(db, &saved.message_id, kind);
     }
@@ -609,6 +619,9 @@ async fn handle_chat(state: &Arc<WsState>, mut req: ChatRequest) {
         r.set_user_message(user_message);
     }
     steer::bind(&record, state);
+    if let Some(t) = tid.as_deref() {
+        journal::keep(state, t, &record);
+    }
     let message = with_quote(state, tid.as_deref(), &req);
     let message = match &req.screen {
         Some(screen) => screen.append_to(&message),
@@ -736,6 +749,7 @@ pub(crate) async fn start_driver_turn_if(
         .unwrap_or_else(|e| e.into_inner())
         .set_vault(state.vault_path.clone());
     steer::bind(&record, state);
+    journal::keep(state, thread_id, &record);
     let started = TurnStart {
         thread_id: Some(thread_id.into()),
         topic_chat: topic_chat::of(&state.db, Some(thread_id)),
@@ -1253,141 +1267,6 @@ impl ChatTurn {
         session
     }
 
-    fn event_sink(
-        &self,
-        streamed: Arc<AtomicBool>,
-    ) -> Box<dyn Fn(SessionEvent) + Send + Sync + 'static> {
-        let (tx, tid, record) = (self.tx.clone(), self.tid.clone(), self.record.clone());
-        let db = self.db.clone();
-        Box::new(move |event| {
-            if matches!(event, SessionEvent::TextDelta(_)) {
-                streamed.store(true, Ordering::Relaxed);
-            }
-            record
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .observe(&event);
-            if let SessionEvent::Steered { text } = &event {
-                steer::applied(&record, text);
-            }
-            // A delegation names its runs: the step carries them structured, and each gets its
-            // own start (and end, when it already settled) so the client need not read text.
-            let runs = match &event {
-                SessionEvent::ToolEnd {
-                    tool_name, result, ..
-                } if tool_name == helpers::SPAWN_TOOL => helpers::runs_in_result(&db, result),
-                _ => Vec::new(),
-            };
-            if let Some(msg) = session_event_json(&event, &tid, &runs) {
-                let _ = tx.send(msg);
-            }
-            if let SessionEvent::ToolEnd {
-                tool_name, result, ..
-            } = &event
-                && let Some(frame) = crate::topic_send::sync_after_tool(
-                    &db,
-                    tid.as_deref().unwrap_or_default(),
-                    tool_name,
-                    result,
-                )
-            {
-                let _ = tx.send(frame);
-            }
-            for msg in helpers::start_messages(&tid, &runs) {
-                let _ = tx.send(msg);
-            }
-        })
-    }
-
-    /// A background child settled. With automatic follow-up on, the follow-up
-    /// turn speaks for it; otherwise a plain notice lands in the chat so the
-    /// result is not lost. The notice never claims HQ will act on it.
-    fn child_sink(&self) -> hq_agent::agents::CompletionSink {
-        let (db, tx, tid) = (self.db.clone(), self.tx.clone(), self.tid.clone());
-        Arc::new(move |event| {
-            // The socket hears every settled child, follow-up or not.
-            if let Some(msg) = event
-                .run_id
-                .as_deref()
-                .and_then(|id| helpers::settled_message(&db, &tid, id))
-            {
-                let _ = tx.send(msg);
-            }
-            let followup_on = hq_core::config::HqConfig::load_cached()
-                .map(|c| c.collaboration.supervision_followup)
-                .unwrap_or(true);
-            let Some(thread) = tid.as_deref().filter(|_| !followup_on) else {
-                return;
-            };
-            let state = if event.success {
-                "finished"
-            } else {
-                "did not finish cleanly"
-            };
-            let run = event.run_id.as_deref().unwrap_or("-");
-            let content = format!(
-                "Sub-agent `{}` ({}) {state} (run `{run}`). This is a notice only: ask me to review it, or check `subagent_run_list`.",
-                event.task_id, event.role
-            );
-            let saved = db.with_conn(|c| {
-                hq_db::chat::add_message_with_meta(
-                    c,
-                    thread,
-                    "assistant",
-                    &content,
-                    Some(&json!({"subagent_notice": event.run_id})),
-                )
-            });
-            match saved {
-                Ok(m) => {
-                    let _ = tx.send(
-                        TurnEnd {
-                            thread_id: Some(thread.to_string()),
-                            message_id: Some(m.message_id),
-                            for_owner: Some(false),
-                            ..Default::default()
-                        }
-                        .wire(),
-                    );
-                }
-                Err(e) => tracing::warn!(thread, "could not save sub-agent notice: {e}"),
-            }
-        })
-    }
-
-    /// Stamps this turn's reply with the source that first tainted the turn, so a later turn
-    /// that has the reply in view starts tainted (`hq_agent::fold::view_taint`).
-    fn taint_sink(&self) -> hq_agent::governance::TaintSink {
-        let record = self.record.clone();
-        Arc::new(move |source| {
-            record
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .set_taint(source);
-        })
-    }
-
-    /// report_progress notes stream into the reply bubble; web has no
-    /// background_turns row, so there is nothing else to update.
-    fn progress_sink(&self) -> hq_agent::native_hq::ProgressSink {
-        let (tx, tid) = (self.tx.clone(), self.tid.clone());
-        Arc::new(move |event| {
-            if event.note.is_none() {
-                return;
-            }
-            let note = hq_agent::native_hq::render_progress_note("", &event);
-            let content = format!("\n\n> {note}\n\n");
-            let _ = tx.send(
-                TextDelta {
-                    thread_id: tid.clone(),
-                    content,
-                    thinking: false,
-                }
-                .wire(),
-            );
-        })
-    }
-
     /// Saves the reply (a tools-only turn too) and ends it for every tab.
     /// `failure` says why the run did not complete, which only an `hq_ask` cares about.
     async fn finish(
@@ -1406,7 +1285,13 @@ impl ChatTurn {
             }
             silent
         };
-        let content = if silent { "" } else { content };
+        let (content, unseen) = if silent {
+            Default::default()
+        } else {
+            let record = self.record.lock().unwrap_or_else(|e| e.into_inner());
+            record.closing(content, failure.is_some(), self.is_owner_reply())
+        };
+        let content = content.as_str();
         let saved = self
             .tid
             .as_deref()
@@ -1417,10 +1302,15 @@ impl ChatTurn {
             ask::settle_finished(&self.db, &turn.ask_id, saved.as_ref(), failure);
         }
         // A turn that never streamed (timeout, buffered failure) still needs its text shown.
-        if !content.is_empty() && !streamed {
+        let unseen = if streamed {
+            unseen
+        } else {
+            content.to_string()
+        };
+        if !unseen.is_empty() {
             self.send(TextDelta {
                 thread_id: self.tid.clone(),
-                content: content.to_string(),
+                content: unseen,
                 thinking: false,
             });
         }

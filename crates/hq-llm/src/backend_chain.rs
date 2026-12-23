@@ -599,6 +599,7 @@ mod tests {
                 return Err(make().into());
             }
             Ok(ChatResponse {
+                cut_short: false,
                 message: ChatMessage {
                     role: MessageRole::Assistant,
                     content: "ok".into(),

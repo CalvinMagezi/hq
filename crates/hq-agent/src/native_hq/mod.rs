@@ -518,7 +518,7 @@ pub async fn run_native_hq(
             {
                 Ok(inner) => inner,
                 Err(_) => {
-                    let text = "Request timed out. Try breaking it into smaller steps.".to_string();
+                    let text = "_This took longer than HQ lets a reply run, so it was stopped. Try asking for one part of it at a time._".to_string();
                     return Ok(NativeHqResult {
                         text,
                         success: false,
