@@ -587,6 +587,8 @@ public class HubService extends Service {
         BridgeSupervisor.INSTANCE.stop();
         example.hq.spike.WorkWake.release();
         example.hq.spike.WorkWake.poke();
+        example.hq.spike.bridge.DeviceFactsWatch.wake();
+        example.hq.spike.bridge.DeviceAppsWatch.wake();
         if (lockReceiver != null) {
             unregisterReceiver(lockReceiver);
             lockReceiver = null;
