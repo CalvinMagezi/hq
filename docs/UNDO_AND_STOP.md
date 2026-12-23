@@ -38,8 +38,8 @@ terminal). One press, and HQ:
 - stops what it is doing: every reply it is in the middle of, in any chat, and the work it started
   inside itself. What a reply had written so far stays (from a terminal, a reply in progress goes on;
   stop it in the app);
-- takes back every command and folder you allowed on a computer, every folder allowed for helpers,
-  every sandbox grant and every standing rule;
+- takes back every command and folder you allowed on a computer, every command and folder allowed for
+  helpers, every sandbox grant and every standing rule;
 - declines every request still waiting for your yes or no;
 - ends every approval to run a helper without its sandbox;
 - stops every running helper. Helpers keep their work and can be resumed.

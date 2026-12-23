@@ -46,7 +46,7 @@ pub struct Report {
     pub replies_stopped: usize,
     /// Runs HQ had started inside itself (not on a computer), now cancelled.
     pub runs_cancelled: usize,
-    /// Commands the owner allowed on a computer, for any chat.
+    /// Commands the owner allowed on a computer, for any chat or for one helper.
     pub commands: usize,
     /// Folders the owner allowed, for a chat or for helpers.
     pub folders: usize,
@@ -254,6 +254,12 @@ pub fn run(db: &Database) -> Report {
     // that does not answer.
     step(&mut report, "the command permissions", |r| {
         r.commands = hq_db::owner_command_grants::revoke_every(db)?;
+        Ok(())
+    });
+    // A command line allowed to one helper lives in that helper's own policy, and a resume would
+    // bring it back.
+    step(&mut report, "the commands allowed to helpers", |r| {
+        r.commands += db.with_conn(hq_db::session_policies::forget_approved_commands)?;
         Ok(())
     });
     step(&mut report, "the folder permissions", |r| {

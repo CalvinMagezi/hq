@@ -54,6 +54,12 @@ fn it_takes_back_every_permission_of_every_chat_and_declines_what_waits() {
     // Permissions from two different chats: nothing is kept for being in another one.
     hq_db::owner_command_grants::grant(&db, "web:a", "mac", "/w", "git add", 3600).unwrap();
     hq_db::owner_command_grants::grant(&db, "web:b", "mac", "/w", "cargo test", 3600).unwrap();
+    let policy = hq_core::command_policy::resolve("builder", &Default::default())
+        .unwrap()
+        .unwrap()
+        .with_approved("git push origin x");
+    db.with_conn(|c| hq_db::session_policies::record(c, "s1", &policy))
+        .unwrap();
     hq_db::owner_folder_grants::grant(&db, "web:a", "/w", 3600).unwrap();
     hq_db::folder_grants::grant(&db, "mac", "/work", "connector").unwrap();
     db.with_conn(|c| hq_db::helper_waits::note(c, "web:a", Some("{}"), false, false, now))
@@ -83,7 +89,7 @@ fn it_takes_back_every_permission_of_every_chat_and_declines_what_waits() {
     let report = run(&db);
     assert_eq!(report.waiting_starts, 1);
 
-    assert_eq!(report.commands, 2);
+    assert_eq!(report.commands, 3);
     assert_eq!(report.folders, 2);
     assert_eq!(
         report.sandbox_grants, 2,
