@@ -251,12 +251,11 @@ turned on until you run these steps.
    and disconnects everything it was granted. `hq connector revoke <grant id>` ends one connection.
 
 **When HQ runs on a phone** there is no shell for `hq connector`, and Settings has no screen for
-adding clients yet. Do steps 2 and 4 through HQ's own API from a signed-in web page:
-`POST /api/oauth/clients` with `{"name", "redirect_uris", "with_secret"}` adds the client (the
-reply is the only time the secret is shown), and `POST /api/oauth/connector/arm`, sent with no
-JSON content type, opens the window. The approval page answers only on the phone. To approve from
-a computer instead, connect the phone by USB, stop any HQ on that computer that holds the same
-port, and run `adb forward tcp:5678 tcp:5678`. Remove the forward afterwards.
+adding clients yet. Add the client with `POST /api/oauth/clients` (`{"name", "redirect_uris",
+"with_secret"}`) from a signed-in web page; the reply is the only time the secret is shown. Then
+choose Allow a new connection in the app instead of running `hq connector arm`. The approval page
+answers only on the phone. To approve from a computer over USB, stop any HQ on that computer that
+holds the same port, run `adb forward tcp:5678 tcp:5678`, and remove the forward afterwards.
 
 If your public edge is `deploy/Caddyfile.connector`, it is a second gate: it admits only
 Anthropic's address range, so a Gemini or ChatGPT call is turned away there before HQ sees it.
