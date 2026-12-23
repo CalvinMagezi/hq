@@ -245,7 +245,7 @@ fn verify(
     println!("{}: all of it checks out.", archive.display());
     println!(
         "  made {} by HQ {}: {} files, {}{}",
-        manifest.created,
+        made_at(&manifest.created),
         manifest.hq_version,
         manifest.file_count(),
         megabytes(manifest.total_bytes()),
@@ -257,6 +257,19 @@ fn verify(
     );
     print_skipped(&manifest.skipped);
     Ok(())
+}
+
+/// When a backup was made, in this machine's time. A backup is untrusted, so what is not a time is
+/// not shown.
+fn made_at(created: &str) -> String {
+    chrono::DateTime::parse_from_rfc3339(created).map_or_else(
+        |_| "at an unknown time".to_string(),
+        |at| {
+            at.with_timezone(&chrono::Local)
+                .format("%Y-%m-%d %H:%M")
+                .to_string()
+        },
+    )
 }
 
 /// Exit code for a restore whose key or phrase did not open the backup.
@@ -299,7 +312,8 @@ fn restore_with(secret: &Secret, args: &RestoreArgs) -> Result<()> {
     );
     println!(
         "  made {} by HQ {}",
-        report.manifest.created, report.manifest.hq_version
+        made_at(&report.manifest.created),
+        report.manifest.hq_version
     );
     if let Some(path) = &report.config_restored {
         println!("  config written to {}", path.display());

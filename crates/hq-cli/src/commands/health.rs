@@ -3,8 +3,8 @@ use crate::render::Theme;
 use anyhow::Result;
 use hq_core::config::HqConfig;
 use hq_vault::VaultClient;
-#[cfg(unix)]
-use std::process::Command;
+
+const PORT_WAIT: std::time::Duration = std::time::Duration::from_millis(300);
 
 /// System health check — diagnose common issues.
 pub async fn run(config: &HqConfig) -> Result<()> {
@@ -38,13 +38,13 @@ pub async fn check(config: &HqConfig) -> usize {
         ok(&format!("Vault scaffolded at {}", vault_path.display()));
     } else if vault_path.exists() {
         fail(&format!(
-            "Vault exists at {} but not scaffolded — run: hq setup",
+            "Vault exists at {} but not scaffolded. Run `hq setup`",
             vault_path.display()
         ));
         issues += 1;
     } else {
         fail(&format!(
-            "No vault found at {} — run: hq setup",
+            "No vault found at {}. Run `hq setup`",
             vault_path.display()
         ));
         issues += 1;
@@ -55,7 +55,7 @@ pub async fn check(config: &HqConfig) -> usize {
     if config_path.exists() {
         ok(&format!("Config: {}", config_path.display()));
     } else {
-        fail("Config file not found — run: hq setup");
+        fail("Config file not found. Run `hq setup`");
         issues += 1;
     }
 
@@ -91,7 +91,7 @@ pub async fn check(config: &HqConfig) -> usize {
     } else if config.has_model() {
         ok("A model is set up through the backend chain (no provider key needed)");
     } else {
-        warn("No LLM API keys set — configure in ~/.hq/config.yaml or set HQ_OPENROUTER_API_KEY");
+        warn("No LLM API keys set. Run `hq env`, or set HQ_OPENROUTER_API_KEY");
     }
 
     // 4. Database
@@ -127,7 +127,7 @@ pub async fn check(config: &HqConfig) -> usize {
     for (port, label) in [(5678, "Agent WS + web UI"), (18900, "Relay Server")] {
         if is_port_in_use(port) {
             ok(&format!(
-                "Port {} ({}) in use — service likely running",
+                "Port {} ({}) in use, so HQ is likely running",
                 port, label
             ));
         } else {
@@ -153,20 +153,10 @@ pub async fn check(config: &HqConfig) -> usize {
     issues
 }
 
+/// Whether something answers on this machine's `port`.
 fn is_port_in_use(port: u16) -> bool {
-    #[cfg(unix)]
-    {
-        Command::new("lsof")
-            .args(["-i", &format!(":{}", port), "-sTCP:LISTEN", "-t"])
-            .output()
-            .map(|o| o.status.success())
-            .unwrap_or(false)
-    }
-    #[cfg(not(unix))]
-    {
-        // A port nobody can bind is in use.
-        std::net::TcpListener::bind(("127.0.0.1", port)).is_err()
-    }
+    let here = std::net::SocketAddr::from(([127, 0, 0, 1], port));
+    std::net::TcpStream::connect_timeout(&here, PORT_WAIT).is_ok()
 }
 
 fn ok(msg: &str) {

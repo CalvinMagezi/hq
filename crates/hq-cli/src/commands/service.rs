@@ -15,6 +15,98 @@ pub async fn run(_config: &HqConfig, sub: &str, target: &str) -> Result<()> {
     }
 }
 
+/// Stops what the service manager runs of `component`, so it does not start it again at once.
+/// Returns how many services that was.
+pub(crate) fn stop_running(component: &str) -> Result<u32> {
+    #[cfg(target_os = "linux")]
+    return linux::stop(component);
+    #[cfg(target_os = "macos")]
+    return macos::stop(component);
+    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+    {
+        let _ = component;
+        Ok(0)
+    }
+}
+
+/// Restarts `component` through the service manager, if that is what runs it here. A copy started
+/// beside a managed one would fight it for the port and the vault.
+pub(crate) async fn restart_running(component: &str) -> Result<bool> {
+    #[cfg(target_os = "linux")]
+    return linux::restart(component);
+    #[cfg(target_os = "macos")]
+    return macos::restart(component).await;
+    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+    {
+        let _ = component;
+        Ok(false)
+    }
+}
+
+#[cfg(target_os = "linux")]
+mod linux {
+    use anyhow::{Context, Result, bail};
+    use std::process::Command;
+
+    /// The unit a server install runs everything under, and the user units `hq service install`
+    /// writes, each with the component it runs.
+    const UNITS: [(&[&str], &str, &str); 3] = [
+        (&[], "hq.service", "all"),
+        (&["--user"], "agent-hq-daemon.service", "daemon"),
+        (&["--user"], "agent-hq-relay.service", "relay"),
+    ];
+
+    type Unit = (&'static [&'static str], &'static str);
+
+    fn active(component: &str) -> Vec<Unit> {
+        UNITS
+            .into_iter()
+            .filter(|(_, _, runs)| component == "all" || component == *runs)
+            .filter(|(scope, unit, _)| {
+                Command::new("systemctl")
+                    .args(*scope)
+                    .args(["is-active", "--quiet", unit])
+                    .output()
+                    .is_ok_and(|o| o.status.success())
+            })
+            .map(|(scope, unit, _)| (scope, unit))
+            .collect()
+    }
+
+    fn systemctl((scope, unit): Unit, verb: &str) -> Result<()> {
+        let status = Command::new("systemctl")
+            .args(scope)
+            .args(["--no-ask-password", verb, unit])
+            .status()
+            .context("running systemctl")?;
+        if !status.success() {
+            let sudo = if scope.is_empty() { "sudo " } else { "" };
+            let scope = scope.join(" ");
+            let scope = if scope.is_empty() { scope } else { scope + " " };
+            bail!("systemd runs HQ here and refused; run `{sudo}systemctl {scope}{verb} {unit}`");
+        }
+        Ok(())
+    }
+
+    pub(super) fn stop(component: &str) -> Result<u32> {
+        let units = active(component);
+        for unit in &units {
+            systemctl(*unit, "stop")?;
+            println!("Stopped {} (systemd)", unit.1);
+        }
+        Ok(units.len() as u32)
+    }
+
+    pub(super) fn restart(component: &str) -> Result<bool> {
+        let units = active(component);
+        for unit in &units {
+            systemctl(*unit, "restart")?;
+            println!("Restarted {} (systemd)", unit.1);
+        }
+        Ok(!units.is_empty())
+    }
+}
+
 async fn install(target: &str) -> Result<()> {
     // The standalone agent worker is retired; uninstall still accepts it to clean up old units.
     if target == "agent" {
@@ -166,15 +258,16 @@ mod macos {
 
     use anyhow::{Result, bail};
 
-    use crate::commands::host_install::{LaunchAgent, user_domain};
+    use crate::commands::host_install::{
+        LaunchAgent, home, reload_launch_agent, unload_launch_agent, user_domain,
+    };
+    use crate::commands::{processes, stop::PATIENCE};
 
     const LABEL: &str = "com.agent-hq.hq-all";
     /// Plists older releases named per component.
     const LEGACY_TARGETS: &[&str] = &["agent", "daemon", "relay"];
     const HEALTH_WAIT: Duration = Duration::from_secs(30);
     const HEALTH_POLL: Duration = Duration::from_secs(1);
-    /// How long a daemon gets to shut down cleanly before it is killed.
-    const STOP_WAIT: Duration = Duration::from_secs(10);
 
     fn logs() -> PathBuf {
         dirs::home_dir().unwrap_or_default().join("Library/Logs")
@@ -184,7 +277,7 @@ mod macos {
         LaunchAgent {
             label: LABEL,
             args: &["start", "all"],
-            stdout: logs().join("hq-agent.log"),
+            stdout: crate::commands::logs::daemon_log(),
             stderr: logs().join("hq-agent.error.log"),
             interval_secs: None,
         }
@@ -209,15 +302,48 @@ mod macos {
                 "on macOS the daemon and relays run as one LaunchAgent (`hq start all`); run `hq service install`"
             );
         }
-        stop_unmanaged_daemons().await;
+        stop_unmanaged_daemons();
         let plist = agent().install()?;
         println!("  Installed: {}", plist.display());
+        wait_until_up().await;
+        Ok(())
+    }
+
+    /// The one job runs every component, so it is what stops for `all` and for the daemon.
+    fn is_the_job(component: &str) -> bool {
+        matches!(component, "all" | "daemon")
+    }
+
+    pub(super) fn stop(component: &str) -> Result<u32> {
+        if !is_the_job(component) || launchd_state().is_none() {
+            return Ok(0);
+        }
+        unload_launch_agent(&user_domain()?, LABEL);
+        println!(
+            "Stopped {LABEL} (launchd). It starts again when you sign in, or with `hq restart`."
+        );
+        Ok(1)
+    }
+
+    pub(super) async fn restart(component: &str) -> Result<bool> {
+        let plist = agent().plist_path(&home()?);
+        if !is_the_job(component) || !plist.exists() {
+            return Ok(false);
+        }
+        stop_unmanaged_daemons();
+        reload_launch_agent(&user_domain()?, LABEL, &plist)?;
+        println!("Restarted {LABEL} (launchd)");
+        wait_until_up().await;
+        Ok(true)
+    }
+
+    async fn wait_until_up() {
         let deadline = std::time::Instant::now() + HEALTH_WAIT;
         while std::time::Instant::now() < deadline {
             if healthy().await {
                 println!("  Daemon up at {}", health_url());
-                println!("  Logs: {}", logs().join("hq-agent.log").display());
-                return Ok(());
+                println!("  Logs: {}", crate::commands::logs::daemon_log().display());
+                return;
             }
             tokio::time::sleep(HEALTH_POLL).await;
         }
@@ -227,54 +353,21 @@ mod macos {
             HEALTH_WAIT.as_secs(),
             logs().join("hq-agent.error.log").display()
         );
-        Ok(())
     }
 
     /// Stop every `hq start all` launchd does not own, so the job is not left fighting a
     /// hand-started daemon for the port.
-    async fn stop_unmanaged_daemons() {
+    fn stop_unmanaged_daemons() {
         let managed = launchd_state().and_then(|(_, pid)| pid);
-        let pids: Vec<String> = std::process::Command::new("pgrep")
-            .args(["-f", "hq start all"])
-            .output()
-            .map(|o| {
-                String::from_utf8_lossy(&o.stdout)
-                    .lines()
-                    .map(str::to_string)
-                    .collect()
-            })
-            .unwrap_or_default();
-        let others: Vec<String> = pids
-            .into_iter()
-            .filter(|p| Some(p) != managed.as_ref())
-            .collect();
-        if others.is_empty() {
-            return;
-        }
-        println!(
-            "  Stopping hq started outside launchd (pid {})",
-            others.join(", ")
-        );
-        let signal = |sig: &str| {
-            for pid in &others {
-                let _ = std::process::Command::new("kill").args([sig, pid]).status();
+        for process in processes::running() {
+            let ours = Some(process.pid.to_string()) == managed;
+            if process.component() == Some("all") && !ours {
+                println!(
+                    "  Stopping hq started outside launchd (pid {})",
+                    process.pid
+                );
+                processes::end(process.pid, PATIENCE);
             }
-        };
-        signal("-TERM");
-        let alive = || {
-            others.iter().any(|pid| {
-                std::process::Command::new("kill")
-                    .args(["-0", pid])
-                    .status()
-                    .is_ok_and(|s| s.success())
-            })
-        };
-        let deadline = std::time::Instant::now() + STOP_WAIT;
-        while alive() && std::time::Instant::now() < deadline {
-            tokio::time::sleep(HEALTH_POLL).await;
-        }
-        if alive() {
-            signal("-KILL");
         }
     }
 

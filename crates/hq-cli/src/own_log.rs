@@ -9,13 +9,34 @@
 /// standard output: a person may append anything else (`hq search x >> found.log`) to a file of
 /// their own.
 pub fn is_service(args: &[String]) -> bool {
-    let word = |n: usize| args.get(n).map(String::as_str);
-    match (word(1), word(2)) {
+    let words = words(args);
+    let word = |n: usize| words.get(n).copied();
+    match (word(0), word(1)) {
         (Some("bridge" | "host"), Some("serve")) | (Some("start"), _) => true,
-        // `hq web` alone or with options serves; `hq web status` prints.
-        (Some("web"), next) => next.is_none_or(|a| a.starts_with('-')),
+        // `hq web` alone or with options serves; `hq web status` prints, and so does a start that
+        // leaves the serving to another process.
+        (Some("web"), next) => {
+            let hands_over = words.iter().any(|w| matches!(*w, "--detach" | "--json"));
+            next.is_none_or(|a| a.starts_with('-')) && !hands_over
+        }
         _ => false,
     }
+}
+
+/// The command and what follows it: the arguments after `hq` and its global options.
+pub fn words(args: &[String]) -> Vec<&str> {
+    let mut rest = args.iter().skip(1).map(String::as_str).peekable();
+    while let Some(word) = rest.peek() {
+        match *word {
+            "--config" | "--vault" => {
+                rest.next();
+            }
+            word if word.starts_with("--config=") || word.starts_with("--vault=") => {}
+            _ => break,
+        }
+        rest.next();
+    }
+    rest.collect()
 }
 
 /// Sets aside the logs on standard output and standard error when they are large. Any failure
@@ -124,10 +145,19 @@ mod tests {
             "hq start all",
             "hq web",
             "hq web --port 5678",
+            "hq --config /a/b.yaml start all",
+            "hq --vault=/v web",
         ] {
             assert!(is_service(&args(yes)), "{yes}");
         }
-        for no in ["hq", "hq search x", "hq bridge peers", "hq web status"] {
+        for no in [
+            "hq",
+            "hq search x",
+            "hq bridge peers",
+            "hq web status",
+            "hq web --detach",
+            "hq web --json",
+        ] {
             assert!(!is_service(&args(no)), "{no}");
         }
     }

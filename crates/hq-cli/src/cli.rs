@@ -479,7 +479,7 @@ pub(crate) enum Commands {
     /// View recent log lines (journald under systemd, log files otherwise)
     #[command(alias = "l")]
     Logs {
-        /// Service target: relay, daemon, all
+        /// Which log: daemon (with the chat relays), host, bridge, web, all
         #[arg(default_value = "daemon")]
         target: String,
         /// Number of lines
