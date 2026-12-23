@@ -38,7 +38,6 @@ import androidx.compose.ui.window.SecureFlagPolicy
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import example.hq.spike.R
-import example.hq.spike.data.HqClient
 import example.hq.spike.data.HqServices
 import example.hq.spike.data.HqUnavailable
 import example.hq.spike.finance.AndroidSmsReader
@@ -60,12 +59,15 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 
-private class ReviewDraft(val row: FinanceReviewRow) {
+internal class ReviewDraft(val row: FinanceReviewRow) {
     var fields by mutableStateOf(FinanceReviewFields(row.category, row.flow))
     var selected by mutableStateOf(false)
 }
 
-private class ReviewState(private val client: HqClient) {
+internal class ReviewState(
+    private val loadRows: suspend () -> List<FinanceReviewRow>,
+    private val submitEdits: suspend (JSONArray) -> List<FinanceReviewResult>,
+) {
     var drafts by mutableStateOf(emptyList<ReviewDraft>())
         private set
     var unresolved by mutableStateOf(emptyList<Pair<FinanceReviewRow, FinanceReviewResult>>())
@@ -81,22 +83,30 @@ private class ReviewState(private val client: HqClient) {
         if (busy || selected.isEmpty()) return
         request {
             val edits = JSONArray(selected.map { it.row.confirmation(it.fields) })
-            val results = withContext(Dispatchers.IO) { client.postFinanceReview(edits) }
-            unresolved = selected.zip(results).mapNotNull { (draft, result) ->
+            val results = withContext(Dispatchers.IO) { submitEdits(edits) }
+            val outcomes = selected.zip(results)
+            unresolved = outcomes.mapNotNull { (draft, result) ->
                 if (result == FinanceReviewResult.Applied) null else draft.row to result
             }
-            drafts = drafts - selected.toSet()
+            drafts = drafts - outcomes.filter { it.second == FinanceReviewResult.Applied }.map { it.first }.toSet()
             reload()
         }
     }
 
     private suspend fun reload() {
-        val previous = drafts.groupBy { it.row }
-        val rows = withContext(Dispatchers.IO) { client.financeReview() }
+        val previous = drafts.groupBy { it.row.key }
+        val rows = withContext(Dispatchers.IO) { loadRows() }
+        val keyCounts = rows.groupingBy { it.key }.eachCount()
         drafts = rows.map { row ->
-            previous[row]?.singleOrNull()?.let { old ->
-                ReviewDraft(row).also { it.fields = old.fields }
-            } ?: ReviewDraft(row)
+            val draft = ReviewDraft(row)
+            val old = previous[row.key]?.singleOrNull()
+            if (old != null && keyCounts[row.key] == 1) {
+                draft.fields = FinanceReviewFields(
+                    category = old.fields.category.takeIf { it != old.row.category } ?: row.category,
+                    flow = old.fields.flow.takeIf { it != old.row.flow } ?: row.flow,
+                )
+            }
+            draft
         }
     }
 
@@ -116,7 +126,10 @@ private class ReviewState(private val client: HqClient) {
 @Composable
 internal fun FinanceReviewPage() {
     val context = LocalContext.current.applicationContext
-    val state = remember(context) { ReviewState(HqServices.get(context).background) }
+    val state = remember(context) {
+        val client = HqServices.get(context).background
+        ReviewState(client::financeReview, client::postFinanceReview)
+    }
     val scope = rememberCoroutineScope()
     var opened by remember { mutableStateOf<ReviewDraft?>(null) }
     LaunchedEffect(state) { state.load() }

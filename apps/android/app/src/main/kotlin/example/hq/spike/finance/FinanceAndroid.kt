@@ -30,11 +30,14 @@ class AndroidSmsReader(context: Context) : SmsInbox {
             throw FinanceReadException()
         }
         return cursor.use { c ->
-            consume(generateSequence {
+            consume(sequence {
                 try {
-                    if (!c.moveToNext()) null else FinanceMessage(
-                        c.getString(COL_ADDRESS).orEmpty(), c.getLong(COL_DATE), c.getString(COL_BODY).orEmpty(),
-                    )
+                    c.moveToPosition(-1)
+                    while (c.moveToNext()) {
+                        yield(FinanceMessage(
+                            c.getString(COL_ADDRESS).orEmpty(), c.getLong(COL_DATE), c.getString(COL_BODY).orEmpty(),
+                        ))
+                    }
                 } catch (_: RuntimeException) {
                     throw FinanceReadException()
                 }

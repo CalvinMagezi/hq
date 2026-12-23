@@ -26,7 +26,10 @@ internal class FinanceObserver(
             if (importer.enabled()) schedule() else refresh()
         }
     }
-    private val listener = SharedPreferences.OnSharedPreferenceChangeListener { _, _ -> refresh() }
+    private val listener = SharedPreferences.OnSharedPreferenceChangeListener { _, _ ->
+        if (!prefs.isAutoImportEnabled()) importer.clearPostedWindows()
+        refresh()
+    }
 
     init {
         prefs.observe(listener)
@@ -40,7 +43,10 @@ internal class FinanceObserver(
 
     private fun reconcile(catchUp: Boolean) {
         if (!importer.enabled()) {
-            if (observing) resolver.unregisterContentObserver(observer)
+            if (observing) {
+                importer.clearPostedWindows()
+                resolver.unregisterContentObserver(observer)
+            }
             observing = false
             main.removeCallbacks(submit)
             pending.tryReceive()

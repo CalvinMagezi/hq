@@ -6,7 +6,7 @@
 //! The owner edits the note in Sheets (category, flow, status), so import never overwrites a row
 //! that is already there.
 
-use crate::parse::{Draft, Kind, ReviewState};
+use crate::parse::{Draft, Kind, ReviewState, preferred_balance};
 use std::collections::{HashMap, HashSet};
 
 pub const SHEET_NAME: &str = "Ledger";
@@ -598,7 +598,7 @@ fn amount_details_by_key(drafts: &[Draft]) -> AmountDetails {
         };
         let [fee, balance] = details.entry(key_of(&row)).or_default();
         *fee = fee.or(draft.fee_cents);
-        *balance = balance.or(draft.balance_cents);
+        *balance = preferred_balance(*balance, draft.balance_cents);
     }
     details
 }
@@ -979,6 +979,23 @@ mod tests {
         owner_draft.cells[STATUS_CELL] = STATUS_CONFIRMED.into();
         let confirmed = render(&[owner_draft]);
         assert_eq!(import(Some(&confirmed), &batch).unwrap(), (confirmed, 0));
+    }
+
+    #[test]
+    fn balance_backfill_prefers_cents_in_either_message_order() {
+        let mut rounded = draft();
+        rounded.balance_cents = Some(8_045_500);
+        let mut precise = rounded.clone();
+        precise.balance_cents = Some(8_045_543);
+        let mut receipt = rounded.clone();
+        receipt.balance_cents = None;
+        let (note, _) = import(None, &[receipt]).unwrap();
+
+        for batch in [[rounded.clone(), precise.clone()], [precise, rounded]] {
+            let (updated, added) = import(Some(&note), &batch).unwrap();
+            assert_eq!(added, 0);
+            assert_eq!(draft_rows(&updated).unwrap()[0].balance, "80455.43");
+        }
     }
 
     #[test]

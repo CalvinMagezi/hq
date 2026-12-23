@@ -54,6 +54,7 @@ class FinanceImportTest {
     ) : SmsInbox {
         var readCalls = 0
         var scannedRows = 0
+        var onRead: () -> Unit = {}
         var lastSenders: List<String> = emptyList()
         var lastSinceMs: Long = -1L
         var lastMax: Int = -1
@@ -69,6 +70,7 @@ class FinanceImportTest {
             lastSinceMs = sinceMs
             lastMax = maxMessages
             if (fail) throw FinanceReadException(FinanceLimits.REASON_SMS_READ_FAILED)
+            onRead()
             return messages
         }
     }
@@ -316,36 +318,56 @@ class FinanceImportTest {
         assertEquals(nowMs - 1, prefs.markMs)
     }
 
-    @Test fun automaticImportSkipsOverlapUntilAnAllowlistedMessageIsNewer() {
+    @Test fun automaticImportSkipsKnownWindowsAndUploadsLateOrSameTimestampMessages() {
         val mark = nowMs - 1000L
         val prefs = FakePrefs(markMs = mark).apply { automatic = true }
-        val reader = FakeReader(messages = listOf(
-            FinanceMessage("OtherSender", nowMs, "synthetic"),
-            FinanceMessage("MTNMoMo", mark, "synthetic"),
-            FinanceMessage("MTNMoMo", mark - 1, "synthetic"),
-        ))
-        val uploads = mutableListOf<List<Long>>()
+        val receipt = FinanceMessage("MTNMoMo", mark, "synthetic receipt")
+        val sameTimestamp = receipt.copy(body = "synthetic statement")
+        val late = sameTimestamp.copy(dateMs = mark - 1)
+        val otherSender = late.copy(sender = "AirtelMoney")
+        val reader = FakeReader(messages = listOf(receipt))
+        val uploads = mutableListOf<List<String>>()
         val importer = AutomaticFinanceImport(prefs, reader, { payload ->
             val messages = payload.getJSONArray("messages")
-            val dates = List(messages.length()) { messages.getJSONObject(it).getLong("date") }
-            uploads += dates
-            FinanceCounts(dates.size, 0, dates.size, dates.size, dates.size)
+            val bodies = List(messages.length()) { messages.getJSONObject(it).getString("body") }
+            uploads += bodies
+            FinanceCounts(bodies.size, 0, bodies.size, bodies.size, bodies.size)
         }, Any(), { nowMs })
 
         importer.run()
-        assertTrue(uploads.isEmpty())
-        assertEquals(0, prefs.recordCalls)
-        assertEquals(mark, prefs.markMs)
-
-        reader.messages = reader.messages + FinanceMessage("AirtelMoney", nowMs, "synthetic")
-        importer.run()
-        assertEquals(listOf(listOf(nowMs, mark, mark - 1)), uploads)
-        assertEquals(nowMs, prefs.markMs)
-        assertEquals(1, prefs.recordCalls)
-
+        reader.messages += FinanceMessage("OtherSender", nowMs, "unrelated synthetic SMS")
         importer.run()
         assertEquals(1, uploads.size)
         assertEquals(1, prefs.recordCalls)
+
+        for (message in listOf(sameTimestamp, late, otherSender)) {
+            reader.messages += message
+            importer.run()
+        }
+        assertEquals(listOf(1, 2, 3, 4), uploads.map { it.size })
+        assertEquals(listOf(receipt.body, sameTimestamp.body, late.body, otherSender.body), uploads.last())
+        assertEquals(mark, prefs.markMs)
+
+        importer.run()
+        assertEquals(4, uploads.size)
+        assertEquals(4, prefs.recordCalls)
+
+        importer.clearPostedWindows()
+        importer.run()
+        assertEquals(5, uploads.size)
+    }
+
+    @Test fun manualImportDoesNotPostOrRememberAnActionWhenFinanceIsDisabledDuringRead() {
+        val prefs = FakePrefs()
+        val reader = FakeReader().apply { onRead = { prefs.enabled = false } }
+        val poster = FakePoster()
+        val importer = FinanceImporter(prefs, reader, poster)
+
+        assertEquals(FinanceOutcome.NotSetUp, importer.import("synthetic-action", validRequest()))
+        assertEquals(1, reader.readCalls)
+        assertEquals(0, poster.postCalls)
+        assertTrue(prefs.seenRequests.isEmpty())
+        assertEquals(0, prefs.recordCalls)
     }
 
     @Test fun failedAutomaticBatchLeavesTheWholeWindowRetryable() {

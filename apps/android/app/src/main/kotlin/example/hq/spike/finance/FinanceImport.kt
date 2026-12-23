@@ -2,6 +2,9 @@ package example.hq.spike.finance
 
 import example.hq.spike.calendar.CalendarRequests
 import example.hq.spike.deviceactions.DeviceOutcome
+import java.security.MessageDigest
+import java.util.Base64
+import java.util.concurrent.atomic.AtomicReference
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -107,7 +110,7 @@ interface SmsReader {
     fun read(senders: List<String>, sinceMs: Long, maxMessages: Int): List<FinanceMessage>
 }
 
-/** A newest-first scan that keeps the provider cursor open only for the callback. */
+/** A replayable, newest-first scan valid only during the callback. */
 interface SmsInbox : SmsReader {
     fun <T> scan(senders: List<String>, sinceMs: Long, consume: (Sequence<FinanceMessage>) -> T): T
 }
@@ -119,14 +122,25 @@ class AutomaticFinanceImport(
     private val importLock: Any,
     private val nowMs: () -> Long = System::currentTimeMillis,
 ) {
+    private data class Fingerprint(val dateMs: Long, val digest: String)
+
+    private val postedWindows = AtomicReference<Set<Fingerprint>>(HashSet())
+
     fun enabled(): Boolean = prefs.isEnabled() && prefs.isAutoImportEnabled() && inbox.hasPermission()
 
+    fun clearPostedWindows() {
+        // An in-flight upload must not restore the cache after the switch was turned off.
+        postedWindows.set(HashSet())
+    }
+
     fun run() = synchronized(importLock) {
-        if (!enabled()) return@synchronized
-        val lastMark = prefs.lastMarkMs()
-        val since = FinanceWindow.startMs(nowMs(), null, lastMark)
+        val previous = postedWindows.get()
+        if (!active(previous)) return@synchronized
+        val since = FinanceWindow.startMs(nowMs(), null, prefs.lastMarkMs())
         try {
-            inbox.scan(FinanceLimits.ALLOWED_SENDERS, since) { upload(it, lastMark) }
+            inbox.scan(FinanceLimits.ALLOWED_SENDERS, since) { messages ->
+                upload(messages, since, previous)
+            }
         } catch (_: FinanceReadException) {
             // The next inbox event or startup retries from the last committed mark.
         } catch (_: FinanceUploadException) {
@@ -134,29 +148,42 @@ class AutomaticFinanceImport(
         }
     }
 
-    private fun upload(messages: Sequence<FinanceMessage>, lastMark: Long?) {
-        val allowed = messages.filter { it.sender.lowercase() in FinanceLimits.ALLOWED_SENDERS_LOWER }.iterator()
-        if (!enabled() || !allowed.hasNext()) return
-        val newest = allowed.next()
-        if (lastMark != null && newest.dateMs <= lastMark) return
+    private fun active(previous: Set<Fingerprint>): Boolean = enabled() && postedWindows.get() === previous
 
-        // A new message can complete an older one, so HQ still gets the whole overlap.
-        val batches = (sequenceOf(newest) + allowed.asSequence()).chunked(BATCH_SIZE).iterator()
+    private fun upload(messages: Sequence<FinanceMessage>, since: Long, previous: Set<Fingerprint>) {
+        val allowed = messages.filter { it.sender.lowercase() in FinanceLimits.ALLOWED_SENDERS_LOWER }
+        val digest = MessageDigest.getInstance("SHA-256")
+        val fingerprints = allowed.takeWhile { active(previous) }
+        if (previous.isNotEmpty() && fingerprints.none { fingerprint(it, digest) !in previous }) return
+
+        // Replay the entire window in batches without retaining its message bodies.
+        val batches = allowed.chunked(BATCH_SIZE).iterator()
+        val uploaded = HashSet<Fingerprint>()
         var total: FinanceCounts? = null
-        while (enabled() && batches.hasNext()) {
+        while (active(previous) && batches.hasNext()) {
             val batch = batches.next()
-            if (!enabled()) return
+            if (!active(previous)) return
             val counts = post(FinanceUploadBody.toJson(batch))
-            val previous = total
-            total = if (previous == null) counts else FinanceCounts(
-                seen = previous.seen + counts.seen,
-                ignored = previous.ignored + counts.ignored,
-                transactions = previous.transactions + counts.transactions,
-                added = previous.added + counts.added,
+            batch.mapTo(uploaded) { fingerprint(it, digest) }
+            val earlier = total
+            total = if (earlier == null) counts else FinanceCounts(
+                seen = earlier.seen + counts.seen,
+                ignored = earlier.ignored + counts.ignored,
+                transactions = earlier.transactions + counts.transactions,
+                added = earlier.added + counts.added,
                 waitingForReview = counts.waitingForReview,
             )
         }
-        if (total != null && enabled()) prefs.recordImport(newest.dateMs, nowMs(), total)
+        if (total == null || !active(previous)) return
+        val mark = uploaded.maxOf { it.dateMs }
+        previous.filterTo(uploaded) { it.dateMs > since }
+        if (postedWindows.compareAndSet(previous, uploaded)) prefs.recordImport(mark, nowMs(), total)
+    }
+
+    private fun fingerprint(message: FinanceMessage, digest: MessageDigest): Fingerprint {
+        // The sender is allowlisted and the timestamp is numeric, so their separators are unambiguous.
+        val bytes = "${message.sender}\u0000${message.dateMs}\u0000${message.body}".toByteArray()
+        return Fingerprint(message.dateMs, Base64.getEncoder().encodeToString(digest.digest(bytes)))
     }
 
     private companion object {
@@ -308,7 +335,9 @@ class FinanceImporter(
         }
         val sinceMs = FinanceWindow.startMs(nowMs(), request.sinceDays, prefs.lastMarkMs())
         val messages = readMessages(request, sinceMs) ?: return FinanceOutcome.ReadFailed(FinanceLimits.REASON_SMS_READ_FAILED)
-        val counts = uploadMessages(actionId, messages) ?: return FinanceOutcome.ReadFailed(FinanceLimits.REASON_UPLOAD_FAILED)
+        val payload = FinanceUploadBody.toJson(messages)
+        if (!prefs.isEnabled()) return FinanceOutcome.NotSetUp
+        val counts = uploadMessages(actionId, payload) ?: return FinanceOutcome.ReadFailed(FinanceLimits.REASON_UPLOAD_FAILED)
         val maxDate = messages.maxOfOrNull { it.dateMs }
         prefs.rememberRequestId(request.requestId)
         prefs.recordImport(maxDate, nowMs(), counts)
@@ -327,8 +356,8 @@ class FinanceImporter(
         null
     }
 
-    private fun uploadMessages(actionId: String, messages: List<FinanceMessage>): FinanceCounts? = try {
-        poster.postImport(actionId, FinanceUploadBody.toJson(messages))
+    private fun uploadMessages(actionId: String, payload: JSONObject): FinanceCounts? = try {
+        poster.postImport(actionId, payload)
     } catch (e: FinanceUploadException) {
         log("finance_import phase=upload_failed")
         null
