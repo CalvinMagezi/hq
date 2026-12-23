@@ -3,6 +3,7 @@ package example.hq.spike.ui.connection
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
@@ -143,9 +144,10 @@ private fun Amber(icon: androidx.compose.ui.graphics.vector.ImageVector, text: S
 
 @Composable
 private fun Fact(label: Int, value: String) {
-    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-        Text(stringResource(label), style = HqType.BodySm, color = Mts.InkMuted, modifier = Modifier.weight(1f, fill = false))
-        Text(value, style = HqType.BodySmBold, color = Mts.Ink, modifier = Modifier.padding(start = 12.dp).weight(1f, fill = false))
+    // The name keeps to its own width where both fit, and the value goes under it where they do not: neither is squeezed to half the line.
+    FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+        Text(stringResource(label), style = HqType.BodySm, color = Mts.InkMuted, modifier = Modifier.padding(end = 12.dp))
+        Text(value, style = HqType.BodySmBold, color = Mts.Ink)
     }
 }
 
