@@ -1,5 +1,6 @@
 package online.agenthq.keys
 
+import online.agenthq.lexicon.WordIndex
 import android.text.InputType
 import kotlin.math.ln
 

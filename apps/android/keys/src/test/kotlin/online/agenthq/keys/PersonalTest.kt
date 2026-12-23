@@ -1,5 +1,6 @@
 package online.agenthq.keys
 
+import online.agenthq.lexicon.WordIndex
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
