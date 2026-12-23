@@ -5,7 +5,7 @@ import { startPage } from '../src/terminals/page'
 import type { PaneEvent } from '../src/terminals/types'
 
 async function call<T>(name: string, args: Record<string, unknown> = {}): Promise<T> {
-  const res = await fetch(`/api/${name}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(args) })
+  const res = await fetch(`/api/${name}`, { method: 'POST', headers: { 'content-type': 'application/json', 'x-hq-client': 'desktop-dev' }, body: JSON.stringify(args) })
   const body = await res.json()
   if (!res.ok) throw new Error(String(body))
   return body as T

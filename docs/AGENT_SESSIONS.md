@@ -1168,9 +1168,8 @@ answer a dialog, an Adopt button, and the command that lists the agents on that 
 (`hq host status`, or `ssh <host> hq host status` for a remote host; the page notes that this
 assumes the host name is an ssh alias on your machine). `ctrl+c` sits apart from the other keys and needs a
 second tap. A task's drawer lists its sessions and links here. All of it sits behind the same
-web auth as the rest of `/api`, and `send` and `adopt` under `/api/harness-sessions/` must
-also carry `X-HQ-Client` (the web app sends it; scripts must add it, or get a 403). `drive`, `goal` and
-`unwatch` predate the header and stay open to cached PWAs that do not send it yet. Errors the
+web auth as the rest of `/api`, and a request that changes a session must also carry `X-HQ-Client`
+(the web app sends it; scripts must add it, or get a 403). Errors the
 endpoints do not recognise are logged and answered generically, never with ssh or the host stderr.
 
 - `POST /api/harness-sessions` starts an agent: `{harness, host?, folder?, new_folder?, prompt?, label?,
