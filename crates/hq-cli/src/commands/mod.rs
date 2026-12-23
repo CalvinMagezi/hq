@@ -148,3 +148,25 @@ pub mod vault_freshness;
 pub mod vault_health;
 pub mod vault_import;
 pub mod verify;
+
+/// How a command ends after printing its list of words. Asked for (nothing typed, or "help") that
+/// is the answer; a word it does not know is a mistake, so a script or a typo does not pass for
+/// work done.
+pub(crate) fn unknown_unless_help(word: &str) -> anyhow::Result<()> {
+    if matches!(word, "" | "help") {
+        return Ok(());
+    }
+    anyhow::bail!("'{word}' is not one of them")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::unknown_unless_help;
+
+    #[test]
+    fn only_asking_for_the_list_counts_as_success() {
+        assert!(unknown_unless_help("").is_ok());
+        assert!(unknown_unless_help("help").is_ok());
+        assert!(unknown_unless_help("instal").is_err());
+    }
+}

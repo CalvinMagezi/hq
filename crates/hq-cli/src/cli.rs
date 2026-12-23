@@ -29,6 +29,10 @@ Run it on a public machine you control, off by default. Set in config.yaml:
 
 Then: `hq edge id` (give this id to each device), `hq edge allow <device id>`, `hq edge run`. Full guide: docs/EDGE.md. Threats and limits: docs/security/EDGE.md.";
 
+/// The parts of HQ that `hq start`, `stop` and `restart` know. A name with a typing mistake is
+/// refused before anything is stopped.
+const COMPONENTS: [&str; 5] = ["all", "daemon", "relay", "discord", "telegram"];
+
 /// Shown last in `hq --help`, so it is what a terminal still shows after the long list.
 const EVERYDAY: &str = "\
 Every day:
@@ -471,23 +475,23 @@ pub(crate) enum Commands {
 
     /// Start HQ components
     Start {
-        /// Component: all, daemon, relay, telegram
-        #[arg(default_value = "all")]
+        /// Which part
+        #[arg(default_value = "all", value_parser = COMPONENTS)]
         component: String,
     },
 
     /// Stop HQ components
     Stop {
-        /// Component: all, daemon, relay, telegram
-        #[arg(default_value = "all")]
+        /// Which part
+        #[arg(default_value = "all", value_parser = COMPONENTS)]
         component: String,
     },
 
     /// Restart HQ components (stop + start)
     #[command(alias = "r")]
     Restart {
-        /// Component: all, agent, daemon, relay
-        #[arg(default_value = "all")]
+        /// Which part
+        #[arg(default_value = "all", value_parser = COMPONENTS)]
         component: String,
     },
 

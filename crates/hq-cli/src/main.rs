@@ -498,6 +498,23 @@ mod mcp_args_tests {
         assert_eq!(sub_of(&["hq", "mcp"]), "status");
         assert_eq!(sub_of(&["hq", "mcp", "install"]), "install");
     }
+
+    #[test]
+    fn a_part_of_hq_that_does_not_exist_is_refused_before_anything_stops() {
+        for verb in ["start", "stop", "restart"] {
+            for part in ["all", "daemon", "relay", "discord", "telegram"] {
+                assert!(
+                    Cli::try_parse_from(["hq", verb, part]).is_ok(),
+                    "{verb} {part}"
+                );
+            }
+            assert!(Cli::try_parse_from(["hq", verb]).is_ok(), "{verb}");
+            assert!(
+                Cli::try_parse_from(["hq", verb, "deamon"]).is_err(),
+                "{verb}"
+            );
+        }
+    }
 }
 
 #[cfg(test)]

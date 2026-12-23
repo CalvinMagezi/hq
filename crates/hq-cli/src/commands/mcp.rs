@@ -30,11 +30,11 @@ pub async fn run(config: &HqConfig, sub: &str, scope: Scope) -> Result<()> {
         "status" | "" => status(config, &scope),
         "remove" => remove(&scope),
         "doctor" => doctor(config).await,
-        _ => {
+        other => {
             println!(
                 "Usage: hq mcp [status|install|remove|doctor] [path] [--target <client>] [--global]"
             );
-            Ok(())
+            super::unknown_unless_help(other)
         }
     }
 }

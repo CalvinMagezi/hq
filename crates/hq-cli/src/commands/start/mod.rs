@@ -60,9 +60,9 @@ pub async fn run(config: &HqConfig, component: &str) -> Result<()> {
             start_telegram(config, vault, db).await
         }
         other => {
-            println!("Unknown component: {other}");
-            println!("Options: all, daemon, relay, discord, telegram");
-            Ok(())
+            anyhow::bail!(
+                "no part of HQ is called '{other}': use all, daemon, relay, discord or telegram"
+            )
         }
     }
 }

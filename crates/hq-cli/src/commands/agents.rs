@@ -83,17 +83,17 @@ pub async fn run(config: &HqConfig, sub: &str, args: &[String]) -> Result<()> {
                 println!("Agent: {}\n", note.title);
                 println!("{}", note.content);
             } else {
-                println!("Agent not found: {}", name);
-                println!("Available agents: hq agents list");
+                anyhow::bail!("no agent is called '{name}'; `hq agents list` shows them");
             }
         }
-        _ => {
+        other => {
             println!("Usage: hq agents <subcommand>");
             println!();
             println!("Subcommands:");
             println!("  list              List all agent definitions & CLI targets");
             println!("  show <name>       Show agent details");
             println!("  (MCP config moved to `hq mcp install`)");
+            return super::unknown_unless_help(other);
         }
     }
 

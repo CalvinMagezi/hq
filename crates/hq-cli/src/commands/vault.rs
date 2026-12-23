@@ -81,7 +81,10 @@ pub async fn run(config: &HqConfig, sub: &str, args: &[String]) -> Result<()> {
         "health" => super::vault_health::run(cx.config, args, cx.json)?,
         "repairs" => super::vault_health::repairs(cx.config, cx.json)?,
         "freshness" => super::vault_freshness::run(cx.config, args, cx.json)?,
-        _ => usage()?,
+        other => {
+            usage();
+            super::unknown_unless_help(other)?;
+        }
     }
 
     Ok(())
@@ -604,7 +607,7 @@ fn repair(cx: &Cx<'_>, args: &[String]) -> Result<()> {
 }
 
 /// Lists the subcommands.
-fn usage() -> Result<()> {
+fn usage() {
     println!("Usage: hq vault <subcommand>");
     println!();
     println!("Subcommands:");
@@ -644,5 +647,4 @@ fn usage() -> Result<()> {
     println!("  repair --undo <run>  Put the notes of one of those back");
     println!("  stats                Show vault statistics");
     println!("  context              Show system context");
-    Ok(())
 }

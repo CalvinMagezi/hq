@@ -27,7 +27,10 @@ pub async fn run(config: &HqConfig, sub: &str, args: &[String]) -> Result<()> {
         "outdated" => standing_cmd(config, args, Standing::OutOfDate)?,
         "forget" => forget_cmd(config, args)?,
         "export" => export_cmd(config)?,
-        _ => usage()?,
+        other => {
+            usage();
+            super::unknown_unless_help(other)?;
+        }
     }
 
     Ok(())
@@ -681,7 +684,7 @@ fn stats(config: &HqConfig) -> Result<()> {
 }
 
 /// Lists the subcommands.
-fn usage() -> Result<()> {
+fn usage() {
     println!("Usage: hq memory <subcommand>");
     println!();
     println!("Subcommands:");
@@ -706,7 +709,6 @@ fn usage() -> Result<()> {
     println!("  outdated <number>  It is no longer true: keep it, never bring it up");
     println!("  forget <number> --yes   Delete it and everything HQ made from it");
     println!("  export           Everything, as JSON");
-    Ok(())
 }
 
 #[cfg(test)]

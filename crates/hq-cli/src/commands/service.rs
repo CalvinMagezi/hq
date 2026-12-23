@@ -7,10 +7,10 @@ pub async fn run(_config: &HqConfig, sub: &str, target: &str) -> Result<()> {
         "install" => install(target).await,
         "uninstall" => uninstall(target).await,
         "status" => status(target).await,
-        _ => {
+        other => {
             println!("Usage: hq service <install|uninstall|status> [target]");
             println!("  Targets: all, relay, daemon");
-            Ok(())
+            super::unknown_unless_help(other)
         }
     }
 }
