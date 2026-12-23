@@ -5083,6 +5083,7 @@
     <string name="docblocks_fmt_quote">Quote</string>
     <string name="docblocks_delete">Delete</string>
     <string name="docblocks_cancel">Cancel</string>
+    <string name="notes_edit_offline">Can\'t get to HQ right now. What you typed is still here.</string>
     <string name="docblocks_failed">That change was refused. The block may have changed since you opened this, or what you wrote is more than one block.</string>
     <string name="docblocks_table_open">Insert table</string>
     <string name="docblocks_table_title">Insert a table</string>
@@ -5098,6 +5099,8 @@
     <string name="docblocks_replace_with">Replace with</string>
     <string name="docblocks_replace_go">Replace all</string>
     <string name="docblocks_replace_done">Blocks changed: %1$s. Blocks refused: %2$s.</string>
+    <string name="docblocks_replace_none">Nothing in this note matches that.</string>
+    <string name="docblocks_replace_cut">HQ stopped answering part way. Some blocks may already have changed.</string>
     <string name="slides_loading">Loading the slides…</string>
     <string name="slides_load_failed">Couldn\'t load the slides. Check that HQ is running.</string>
     <string name="slides_empty">This deck has no cards yet.</string>

@@ -30,7 +30,7 @@ enum class DocTool { Table, FindReplace }
 
 /** Asks for the table's size and hands back its column names and row count. The names are generic ("Column 1") and are edited in the note. */
 @Composable
-fun InsertTableDialog(onDismiss: () -> Unit, onInsert: (headers: List<String>, rows: Int) -> Unit) {
+fun InsertTableDialog(busy: Boolean, message: String?, onDismiss: () -> Unit, onInsert: (headers: List<String>, rows: Int) -> Unit) {
     val context = LocalContext.current
     var cols by remember { mutableStateOf("3") }
     var rows by remember { mutableStateOf("2") }
@@ -46,12 +46,13 @@ fun InsertTableDialog(onDismiss: () -> Unit, onInsert: (headers: List<String>, r
                     OutlinedTextField(cols, { cols = it.filter(Char::isDigit).take(2) }, label = { Text(stringResource(R.string.docblocks_table_columns)) }, singleLine = true, keyboardOptions = HqKeyboard.Number, modifier = Modifier.weight(1f))
                     OutlinedTextField(rows, { rows = it.filter(Char::isDigit).take(2) }, label = { Text(stringResource(R.string.docblocks_table_rows)) }, singleLine = true, keyboardOptions = HqKeyboard.Number, modifier = Modifier.weight(1f))
                 }
+                if (message != null) Text(message, style = HqType.BodySm, color = Mts.Amber)
             }
         },
         confirmButton = {
             TextButton(
                 onClick = { if (c != null && r != null) onInsert((1..c).map { context.getString(R.string.docblocks_table_column, it) }, r) },
-                enabled = c != null && r != null,
+                enabled = !busy && c != null && r != null,
                 modifier = Modifier.heightIn(min = 48.dp),
             ) { Text(stringResource(R.string.docblocks_table_add), style = HqType.BodyBold, color = Mts.BrandBlue) }
         },

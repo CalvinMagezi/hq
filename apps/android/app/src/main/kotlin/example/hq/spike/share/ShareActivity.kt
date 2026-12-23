@@ -60,7 +60,6 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.lifecycleScope
 import example.hq.spike.R
 import example.hq.spike.ShellActivity
-import example.hq.spike.capture.LeaveDialog
 import example.hq.spike.data.ChatOutbox
 import example.hq.spike.data.HqServices
 import example.hq.spike.ui.chat.ComposerController
@@ -83,6 +82,7 @@ import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import example.hq.spike.ui.theme.HqKeyboard
+import example.hq.spike.ui.shell.LeaveTypedDialog
 
 /**
  * Hand HQ something from another app: pictures, PDFs and other files shared to HQ, or a passage selected in any app and sent with
@@ -295,7 +295,7 @@ private fun ShareSheet(
                 )
             }
         }
-        if (leaving) LeaveDialog(onKeep = { leaving = false }, onDiscard = onClose)
+        if (leaving) LeaveTypedDialog(onKeep = { leaving = false }, onDiscard = onClose)
     }
 }
 

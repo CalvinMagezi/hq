@@ -76,6 +76,7 @@ import java.util.UUID
 import kotlinx.coroutines.runBlocking
 import example.hq.spike.data.folders
 import example.hq.spike.ui.theme.HqKeyboard
+import example.hq.spike.ui.shell.LeaveTypedDialog
 
 /**
  * Save a thought, a link or a task from anywhere in Android in one step: a small sheet over the app the owner came from.
@@ -301,19 +302,9 @@ internal fun CaptureSheet(start: CaptureMode, subject: String?, text: String?, f
                 ) { Text(stringResource(R.string.capture_save_and_open), style = HqType.BodySmBold, color = if (canSave) Mts.Ink else Mts.InkMuted) }
             }
         }
-        if (leaving) LeaveDialog(onKeep = { leaving = false }, onDiscard = onClose)
+        if (leaving) LeaveTypedDialog(onKeep = { leaving = false }, onDiscard = onClose)
     }
 }
-
-/** The question before typed words are thrown away, the same one the note editor asks. */
-@Composable
-internal fun LeaveDialog(onKeep: () -> Unit, onDiscard: () -> Unit) = ConfirmDialog(
-    ConfirmWords(
-        title = stringResource(R.string.capture_leave_title), body = stringResource(R.string.capture_leave_body),
-        keep = stringResource(R.string.notes_keep_editing), act = stringResource(R.string.capture_leave_act), busy = stringResource(R.string.capture_leave_act), kind = ConfirmKind.Red,
-    ),
-    onKeep, onDiscard,
-)
 
 private fun dueChoices(): List<Pair<String?, String>> {
     val today = LocalDate.now()
