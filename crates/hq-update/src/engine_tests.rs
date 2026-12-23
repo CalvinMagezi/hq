@@ -1828,3 +1828,110 @@ async fn a_release_without_this_platforms_binary_is_reported_not_staged() {
     );
     assert!(f.engine().check(None).await.unwrap().platform_published);
 }
+
+/// A Mac engine on a release channel whose Mac builds are published apart from the release.
+fn mac(f: &Fixture) -> crate::engine::Engine<'_> {
+    let mut engine = f.engine();
+    engine.platform = "darwin-aarch64".into();
+    engine
+}
+
+fn publish_mac(f: &Fixture, spec: &ReleaseSpec, seq: u64) {
+    f.http
+        .publish_apart(&f.signer, spec, "darwin-aarch64", "main", seq, &f.scratch());
+}
+
+#[tokio::test]
+async fn a_mac_follows_its_own_pointer_while_the_release_has_moved_on() {
+    let mut f = Fixture::new();
+    f.cfg.allow_darwin = true;
+    let built = ReleaseSpec::new("0.9.1", NEW_SHA);
+    f.publish_and_point(&built);
+    publish_mac(&f, &built, 1001);
+    // A newer release is out whose Mac build is not ready (or never got a runner).
+    f.publish_and_point(&ReleaseSpec::new("0.9.2", "ddddddd4444"));
+
+    let report = mac(&f).check(None).await.unwrap();
+    assert_eq!(report.available.as_deref(), Some("0.9.1"));
+    assert!(report.update_available && report.platform_published);
+    // Everyone else does not wait for it.
+    let linux = f.engine().check(None).await.unwrap();
+    assert_eq!(linux.available.as_deref(), Some("0.9.2"));
+
+    let outcome = mac(&f).apply(&ApplyOptions::default()).await.unwrap();
+    assert!(applied(&outcome), "{outcome:?}");
+    assert!(f.installed_binary().contains("platform=darwin-aarch64"));
+    let state = State::load(&Layout::from_config(&f.cfg)).unwrap();
+    assert_eq!(
+        state.seen_pointer("main-darwin-aarch64").map(|p| p.seq),
+        Some(1001)
+    );
+    assert!(state.seen_pointer("main").is_none());
+}
+
+#[tokio::test]
+async fn a_mac_accepts_its_own_pointer_whatever_it_saw_on_the_shared_one() {
+    let mut f = Fixture::new();
+    f.cfg.allow_darwin = true;
+    let mut old = ReleaseSpec::new("0.9.1", NEW_SHA);
+    old.extra_platforms = vec!["darwin-aarch64"];
+    f.publish(&old);
+    point_seq(&f, "0.9.1", Some(5000), None);
+    assert!(applied(
+        &mac(&f).apply(&ApplyOptions::default()).await.unwrap()
+    ));
+
+    let next = ReleaseSpec::new("0.9.2", "ddddddd4444");
+    f.publish(&next);
+    publish_mac(&f, &next, 3000);
+    let report = mac(&f).check(None).await.unwrap();
+    assert_eq!(report.available.as_deref(), Some("0.9.2"));
+}
+
+#[tokio::test]
+async fn a_replayed_mac_pointer_is_refused() {
+    let mut f = Fixture::new();
+    f.cfg.allow_darwin = true;
+    let first = ReleaseSpec::new("0.9.1", NEW_SHA);
+    f.publish_and_point(&first);
+    publish_mac(&f, &first, 2001);
+    assert!(applied(
+        &mac(&f).apply(&ApplyOptions::default()).await.unwrap()
+    ));
+
+    let older = ReleaseSpec::new("0.9.2", "ddddddd4444");
+    f.publish_and_point(&older);
+    publish_mac(&f, &older, 1001);
+    let err = mac(&f).check(None).await.unwrap_err();
+    assert!(matches!(err, UpdateError::Invalid { .. }), "{err}");
+}
+
+#[tokio::test]
+async fn a_bad_mac_pointer_is_not_passed_over_for_the_shared_one() {
+    let mut f = Fixture::new();
+    f.cfg.allow_darwin = true;
+    let spec = ReleaseSpec::new("0.9.1", NEW_SHA);
+    f.publish_and_point(&spec);
+    let url = format!("{REPO_BASE}/channel-main/channel-main-darwin-aarch64.json");
+    f.http.put(url, b"{}".to_vec());
+    let err = mac(&f).check(None).await.unwrap_err();
+    assert!(matches!(err, UpdateError::Signature { .. }), "{err}");
+}
+
+#[tokio::test]
+async fn a_pinned_mac_version_reads_the_mac_manifest() {
+    let mut f = Fixture::new();
+    f.cfg.allow_darwin = true;
+    let spec = ReleaseSpec::new("0.9.1", NEW_SHA);
+    f.publish_and_point(&spec);
+    publish_mac(&f, &spec, 1001);
+    let outcome = mac(&f)
+        .apply(&ApplyOptions {
+            pin: Some("0.9.1".into()),
+            ..ApplyOptions::default()
+        })
+        .await
+        .unwrap();
+    assert!(applied(&outcome), "{outcome:?}");
+    assert!(f.installed_binary().contains("platform=darwin-aarch64"));
+}

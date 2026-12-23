@@ -12,6 +12,10 @@ desktop-channel-x86_64.json
 desktop-channel-x86_64.json.minisig
 hq-$v-darwin-aarch64.tar.gz
 hq-$v-darwin-x86_64.tar.gz
+manifest-darwin-aarch64.json
+manifest-darwin-aarch64.json.minisig
+manifest-darwin-x86_64.json
+manifest-darwin-x86_64.json.minisig
 agent-hq-android.apk
 agent-hq-home-android.apk
 agent-hq-keys-android.apk
@@ -30,6 +34,9 @@ check "an app with no description is missing" "$(without desktop-channel.json)" 
 check "one architecture is named alone" "$(without "hq-desktop-$v-darwin-x86_64.tar.gz")" "Mac app for Intel"
 check "the Mac hq is its own piece" "$(without "hq-$v-darwin-aarch64.tar.gz")" "hq for Apple Silicon Macs"
 check "a missing APK" "$(without agent-hq-keys-android.apk)" "Android apps"
+check "a Mac hq no updater can find is missing" "$(without manifest-darwin-x86_64.json)" "hq for Intel Macs"
+got=$(printf 'agent-hq-android.apk\n' | bash "$here/completeness.sh" --version "$v" --without-mac)
+[ "$got" = "Android apps" ] || { echo "completeness-test: --without-mac named a Mac piece: $got" >&2; exit 1; }
 check "nothing attached" "" "Mac app for Apple Silicon
 Mac app for Intel
 hq for Apple Silicon Macs
