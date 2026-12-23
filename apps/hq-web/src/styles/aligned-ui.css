@@ -74,7 +74,8 @@
 /* ---------- base ---------- */
 .a-app{container:app/inline-size;position:relative;box-sizing:border-box;background:var(--surface-000);color:var(--ink);font:400 16px/24px var(--font-sans);-webkit-font-smoothing:antialiased;overflow:hidden}
 .a-app *,.a-app *::before,.a-app *::after{box-sizing:border-box}
-.a-app :where(ul,ol){padding:0;list-style:none}
+/* In a layer, so a list that sets its own padding or bullets keeps them. */
+@layer base{.a-app :where(ul,ol){padding:0;list-style:none}}
 .a-app :where(button){appearance:none;background:none;border:0;padding:0;margin:0;font:inherit;color:inherit;text-align:inherit;cursor:pointer}
 .a-app :where(input,textarea,select){font:inherit;color:inherit}
 .a-app :where(a){color:inherit;text-decoration:none}
@@ -84,6 +85,13 @@
 .a-skip:focus{top:8px}
 .a-ic{width:24px;height:24px;flex:none;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
 .a-ic.solid{fill:currentColor}
+.hq-helper-task{display:grid;min-width:0;max-width:100%;text-decoration:none}
+.hq-helper-task>span{text-decoration:underline;text-underline-offset:3px;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.a-fold>summary{display:flex;align-items:center;gap:8px;min-height:32px;cursor:pointer;list-style:none}
+.a-fold>summary::-webkit-details-marker{display:none}
+.a-fold>summary>b{flex:1 1 0;min-width:0}
+.a-fold:not([open]){gap:0}
+.a-fold[open]>summary>.a-ic{transform:rotate(90deg)}
 .a-ic.sm{width:20px;height:20px}.a-ic.xs{width:16px;height:16px}
 
 /* ---------- type: MTS scale; HqType names in comments ---------- */
@@ -178,7 +186,7 @@
   .a-clock{display:flex}
 }
 @container app (min-width:1024px){
-  .a-find{width:min(360px,32cqi);justify-content:flex-start;padding:0 12px 0 16px;border:1px solid var(--line);margin-right:8px;color:var(--ink-muted)}
+  .a-find{width:min(400px,34cqi);justify-content:flex-start;padding:0 12px 0 16px;border:1px solid var(--line);margin-right:8px;color:var(--ink-muted)}
   .a-find span{display:block;flex:1 1 0;text-align:left;font:400 14px/20px var(--font-sans);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
   .a-find .a-kbd{display:inline-flex}
   .a-find .a-ic{color:var(--ink)}
@@ -430,7 +438,7 @@ textarea.a-input{min-height:96px;resize:vertical}
 .a-banner>.a-ic{color:var(--warn)}
 .hq-needs-tray{flex-wrap:wrap}
 .hq-needs-tray>span{display:flex;flex-direction:column;gap:2px}
-.hq-needs-tray-line{overflow:hidden;text-overflow:ellipsis;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;word-break:break-all}
+.hq-needs-tray-line{overflow:hidden;text-overflow:ellipsis;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow-wrap:anywhere}
 .hq-needs-tray .a-card-actions{flex:1 0 100%;flex-wrap:nowrap;margin:0;padding:0 8px 4px 0}
 .hq-needs-tray .a-card-actions .a-btn{flex:1 1 0;min-width:0;min-height:44px;padding:0 12px}
 .hq-needs-tray-more{padding:0 8px}

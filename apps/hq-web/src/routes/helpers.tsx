@@ -308,9 +308,9 @@ function AgentList({ away, offWhy, list, hosts, selectedId, showArchived, onShow
           </div>
         )}
         <LockdownBanner hosts={hosts} />
-        <HelperSetup />
+        {(list.data || away) && <HelperSetup inUse={everyone.length > 0} />}
         <div className="mx-4 mb-3 empty:hidden">
-          <GithubConnect />
+          <GithubConnect folded={everyone.length > 0} />
         </div>
         {!away && <TeamsStrip />}
         {!away && <LanesStrip sessions={everyone} picked={lane} onPick={setLane} onShowNeeds={() => { setLane(null); setChip('needs') }} />}

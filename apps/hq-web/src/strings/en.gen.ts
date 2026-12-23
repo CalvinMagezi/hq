@@ -2804,6 +2804,7 @@ export const en = {
   chat_folders_revoke: "Stop allowing",
   helper_setup_title: "Set up your coding programs",
   helper_setup_intro: "Coding programs do coding work for you. HQ installs the ones you pick with each vendor's own installer. Sign-in pages open on that computer, and you only sign in.",
+  helper_setup_ready_of: "{ready} of {all} ready",
   helper_setup_here: "On this computer",
   helper_setup_computer: "On {host}",
   helper_setup_state_ready: "Ready",

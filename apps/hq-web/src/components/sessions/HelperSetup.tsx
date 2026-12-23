@@ -14,6 +14,7 @@ import {
 import { relTime } from '~/lib/time'
 import { t } from '~/strings'
 import { isThisComputer } from '~/lib/names'
+import { FoldCard } from '~/components/ui/FoldCard'
 
 const IDLE_POLL_MS = 30_000
 const RUNNING_POLL_MS = 3_000
@@ -102,8 +103,11 @@ function HostBlock({ host, onRun, busy }: { host: SetupHost; onRun: (a: SetupAct
   )
 }
 
-/** First-run setup of the free coding helpers on each computer HQ has a host on. */
-export function HelperSetup() {
+/**
+ * Setup of the coding programs on each computer HQ has a host on. It is open on a first run; once there are helpers
+ * or a program is ready, it is one line, so the page starts with the work.
+ */
+export function HelperSetup({ inUse }: { inUse: boolean }) {
   const client = useQueryClient()
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -130,15 +134,17 @@ export function HelperSetup() {
   if (list.isLoading) return null
   // Everything is ready: nothing to set up, so the page stays about the work.
   if (hosts.length > 0 && hosts.every((h) => h.helpers.every((x) => helperState(x) === 'ready'))) return null
+  const all = hosts.flatMap((h) => h.helpers)
+  const ready = all.filter((h) => helperState(h) === 'ready').length
+  const note = all.length > 0 ? t('helper_setup_ready_of', { ready, all: all.length }) : undefined
   return (
-    <div className="a-card mx-4 mb-3" aria-label={t('helper_setup_title')}>
-      <b className="a-body-b">{t('helper_setup_title')}</b>
+    <FoldCard title={t('helper_setup_title')} note={note} open={(!inUse && ready === 0) || anyRunning(hosts)} className="mx-4 my-3">
       <p className="a-body-sm">{t('helper_setup_intro')}</p>
       {hosts.length === 0 && <p className="a-body-sm a-muted">{t('helper_setup_none_connected')}</p>}
       {hosts.map((host) => (
         <HostBlock key={host.host} host={host} busy={busy} onRun={(a, ids) => void run(host.host, a, ids)} />
       ))}
       {error && <ErrorText>{error}</ErrorText>}
-    </div>
+    </FoldCard>
   )
 }

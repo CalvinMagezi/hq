@@ -4819,6 +4819,7 @@
     <string name="chat_folders_revoke">Stop allowing</string>
     <string name="helper_setup_title">Set up your coding programs</string>
     <string name="helper_setup_intro">Coding programs do coding work for you. HQ installs the ones you pick with each vendor\'s own installer. Sign-in pages open on that computer, and you only sign in.</string>
+    <string name="helper_setup_ready_of">%1$s of %2$s ready</string>
     <string name="helper_setup_here">On this computer</string>
     <string name="helper_setup_computer">On %1$s</string>
     <string name="helper_setup_state_ready">Ready</string>
