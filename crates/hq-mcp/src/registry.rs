@@ -254,6 +254,24 @@ mod tests {
         }
     }
 
+    /// `hq_read` goes by the tool's trait, and the folder rules (`egress.rules`), the ledger and a
+    /// read-only turn go by what the tool says of itself. A tool the two disagree on would be
+    /// handed out by one and not held to the rules of the other.
+    #[test]
+    fn the_read_only_trait_and_the_tools_own_word_agree() {
+        use hq_tool_api::traits::{Trait, names};
+        let vault = tempfile::TempDir::new().unwrap();
+        let registry = real_registry(&vault);
+        let wrong: Vec<_> = names(Trait::ReadOnly)
+            .iter()
+            .filter(|name| registry.get(name).is_some_and(|t| !t.is_read_only()))
+            .collect();
+        assert!(
+            wrong.is_empty(),
+            "read-only by trait, not by their own word: {wrong:?}"
+        );
+    }
+
     /// An allowlist entry that names no tool is a scope that silently grants less
     /// than documented, and a typo can hide a tool that was meant to stay out.
     #[test]

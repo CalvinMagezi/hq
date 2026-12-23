@@ -960,6 +960,11 @@ fn touches_system_folder(tool: &str, args: &Value) -> bool {
 /// people, money or family folders (`hq_vault::rel_path::OWNER_ONLY_FOLDERS`). A path that does
 /// not parse counts as inside, as for the system folders.
 fn touches_owner_only_folder(tool: &str, args: &Value) -> bool {
+    // `vault_note` names a folder and not a path, and always writes under `Notebooks/`.
+    if tool == "vault_note" {
+        let folder = hq_tools::shortcuts::vault::vault_note_folder(args);
+        return !matches!(hq_vault::rel_path::owner_only_folder(&folder), Ok(None));
+    }
     traits::has(tool, Trait::VaultWrite)
         && VAULT_PATH_ARGS
             .iter()
