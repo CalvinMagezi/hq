@@ -33,7 +33,7 @@ fn notebook_from_path(path: &str) -> String {
 }
 
 /// Extract a title from a file path (basename without .md extension).
-fn title_from_path(path: &str) -> String {
+pub fn title_from_path(path: &str) -> String {
     let basename = path.rsplit('/').next().unwrap_or(path);
     basename.strip_suffix(".md").unwrap_or(basename).to_string()
 }
