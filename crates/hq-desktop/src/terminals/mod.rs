@@ -4,6 +4,7 @@
 
 pub mod app;
 pub mod batch;
+pub mod branches;
 pub mod chooser;
 pub mod desk;
 pub mod git;
