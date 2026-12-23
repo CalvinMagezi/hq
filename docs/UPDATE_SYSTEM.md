@@ -2,7 +2,7 @@
 audience: owner
 order: 20
 summary: "How HQ updates itself from signed releases, and how to update by hand."
-updated: 2026-12-18
+updated: 2026-12-23
 ---
 
 # Update system
@@ -248,14 +248,17 @@ Every build publishes a GitHub release with tag `v<version>` containing:
 | `manifest.json` | Described below. |
 | `manifest.json.minisig` | `minisign -S -m manifest.json` signature (prehashed). |
 
+The release is published with the Linux, web and Android files only. The Mac files are added to it
+afterwards (see "Mac builds").
+
 Binary artifacts and the runners that build them:
 
 | Platform | Artifact | Built on | Notes |
 |---|---|---|---|
 | linux-x86_64 | `hq-<version>-linux-x86_64.tar.gz` | `ubuntu-22.04` | glibc 2.35 floor. Required in every manifest. The name is frozen: updaters released before multi-platform builds look for exactly this name. |
 | linux-aarch64 | `hq-<version>-linux-aarch64.tar.gz` | `ubuntu-22.04-arm` | Same glibc floor. |
-| darwin-aarch64 | `hq-<version>-darwin-aarch64.tar.gz` | `macos-14` | Apple Silicon. The CLI only; servers use Linux. |
-| darwin-x86_64 | `hq-<version>-darwin-x86_64.tar.gz` | `macos-14`, cross-compiled for `x86_64-apple-darwin` | Intel Macs. Checked under Rosetta before it is packaged; CI cross-builds it on every PR. Releases before it was added have no such artifact. |
+| darwin-aarch64 | `hq-<version>-darwin-aarch64.tar.gz` | `macos-15` | Apple Silicon. Added after the release is published. |
+| darwin-x86_64 | `hq-<version>-darwin-x86_64.tar.gz` | `macos-15-intel` | Intel Macs. Added after the release is published. |
 
 `<os>` is `linux` or `darwin` and `<arch>` is `x86_64` or `aarch64`. The updater picks the artifact for the platform it was
 compiled for (`std::env::consts::OS` and `ARCH`, with `macos` written as
@@ -346,12 +349,40 @@ signature and checksum checks are the same as a manual promotion. Set the reposi
 `--pin` skips the pointer and reads
 `<base_url>/<owner>/<repo>/releases/download/v<version>/manifest.json`.
 
+### Mac builds
+
+A Release builds Linux, web and Android, publishes them, and then starts the **Release (Mac)**
+workflow (`release-mac.yml`) with the tag. Nothing in a Release waits for a Mac runner, and a Mac
+build that fails or never starts changes nothing about what servers and the phone install.
+
+Each Mac processor is built and published on its own. It adds to the existing release:
+
+| Asset | Content |
+|---|---|
+| `hq-<version>-darwin-<arch>.tar.gz` | The Mac `hq`. |
+| `manifest-darwin-<arch>.json` (`.minisig`, `.ecdsa`) | The release's signed `manifest.json` plus this one artifact. `manifest.json` itself is never edited. |
+| `hq-desktop-<version>-darwin-<arch>.tar.gz` | The Mac app, when it built. |
+
+and on `channel-<name>` a pointer of its own, `channel-<name>-darwin-<arch>.json` (+`.minisig`),
+with the same schema as `channel-<name>.json` and a `manifest_url` that names
+`manifest-darwin-<arch>.json`. It only moves forward. `promote.yml` points the `stable` Mac
+pointers at the newest release up to the promoted tag that has that build.
+
+A Mac `hq`, `install.sh` and the npm package read the Mac pointer first, and use the shared one
+only when there is no Mac pointer at all (HTTP 404). `--pin` on a Mac reads the Mac manifest the
+same way. The replay mark is kept per pointer. A Mac `hq` from before this change reads only the
+shared pointer, which no longer lists a Mac build, so it needs one update through the desktop app
+(or a re-run of `install.sh`).
+
+To build one tag again by hand: `gh workflow run release-mac.yml --ref main -f tag=v<version>`.
+Nothing already published is replaced.
+
 ### macOS desktop channels
 
 The app reads a signed schema 1 description on `channel-main`. Apple Silicon uses
 `desktop-channel.json` and Intel uses `desktop-channel-x86_64.json`. An Intel build running under
 Rosetta uses the Apple Silicon channel. Each signed description pins the app tarball and the
-matching Mac CLI tarball from the signed release manifest. The Intel publisher runs independently
+matching Mac CLI tarball from that processor's signed manifest. The Intel publisher runs independently
 of the Apple Silicon publisher. See [Desktop updates](DESKTOP.md#updates).
 
 ### What a build must embed

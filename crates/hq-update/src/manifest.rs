@@ -59,6 +59,23 @@ pub fn channel_file_name(channel: &str) -> String {
     format!("channel-{channel}.json")
 }
 
+/// Whether this platform's build is published on its own, after the release, with its own
+/// pointer and manifest. Mac runners are slow and often unavailable, so the release does not
+/// wait for them (docs/UPDATE_SYSTEM.md, "Mac builds").
+pub fn published_apart(platform: &str) -> bool {
+    is_darwin(platform)
+}
+
+/// The pointer of a platform published apart, beside the channel's usual one.
+pub fn platform_channel_file_name(channel: &str, platform: &str) -> String {
+    format!("channel-{channel}-{platform}.json")
+}
+
+/// The manifest of a platform published apart, beside the release's usual one.
+pub fn platform_manifest_name(platform: &str) -> String {
+    format!("manifest-{platform}.json")
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Artifact {
     pub name: String,

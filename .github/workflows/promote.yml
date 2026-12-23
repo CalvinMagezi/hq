@@ -87,6 +87,17 @@ jobs:
           [ ! -f promote-dl/channel-stable.json.ecdsa ] || pointer+=(promote-dl/channel-stable.json.ecdsa)
           gh release upload channel-stable "${pointer[@]}" --clobber
 
+      # Macs follow pointers of their own: their builds are published after the release, so the one
+      # being promoted may not have them. Each moves to the newest release up to it that does.
+      - name: Publish the Mac pointers of channel-stable
+        env:
+          MINISIGN_KEY: ${{ secrets.MINISIGN_KEY }}
+          MINISIGN_PASSWORD: ${{ secrets.MINISIGN_PASSWORD }}
+          FALLBACK_SIGNING_KEY: ${{ secrets.FALLBACK_SIGNING_KEY }}
+          RUN_NUMBER: ${{ github.run_number }}
+          ATTEMPT: ${{ github.run_attempt }}
+        run: bash scripts/release/promote-mac.sh --tag "$TAG" --seq "$((RUN_NUMBER * 1000 + ATTEMPT))" --work promote-mac
+
       # The app's updater reads the stable channel from the latest release, so the Android manifest
       # the tag was published with moves to channel-stable too, and channel-stable is the latest release.
       - name: Promote the Android update manifest

@@ -258,6 +258,22 @@ impl UpdateConfig {
         )
     }
 
+    pub fn platform_channel_url(&self, channel: &str, platform: &str) -> String {
+        format!(
+            "{}/channel-{channel}/{}",
+            self.download_base(),
+            crate::manifest::platform_channel_file_name(channel, platform)
+        )
+    }
+
+    pub fn platform_manifest_url(&self, version: &str, platform: &str) -> String {
+        format!(
+            "{}/v{version}/{}",
+            self.download_base(),
+            crate::manifest::platform_manifest_name(platform)
+        )
+    }
+
     pub fn release_manifest_url(&self, version: &str) -> String {
         format!(
             "{}/v{version}/{}",

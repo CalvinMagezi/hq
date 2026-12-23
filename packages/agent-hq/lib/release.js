@@ -43,7 +43,7 @@ const sha256 = (buffer) => createHash("sha256").update(buffer).digest("hex");
 
 async function fetchBytes(url, limit) {
   const response = await fetch(url, { redirect: "follow" });
-  if (!response.ok) throw new Error(`GET ${url} failed: HTTP ${response.status}`);
+  if (!response.ok) throw Object.assign(new Error(`GET ${url} failed: HTTP ${response.status}`), { status: response.status });
   const bytes = Buffer.from(await response.arrayBuffer());
   if (bytes.length > limit) throw new Error(`${url} is larger than ${limit} bytes`);
   return bytes;
@@ -55,9 +55,19 @@ export async function resolveRelease({ repo, channel, platform = platformKey(), 
   if (!/^[A-Za-z0-9_.-]+$/.test(channel)) throw new Error("channel must be a plain name");
   const key = parsePublicKey(publicKeyText);
   const base = `${RELEASE_BASE}/${repo}/releases/download`;
-  const pointerUrl = `${base}/channel-${channel}/channel-${channel}.json`;
-
-  const pointerBytes = await fetchFile(pointerUrl, MAX_MANIFEST_BYTES);
+  // Mac builds are published after the release, with a pointer of their own. The usual one is read
+  // only where the Mac's does not exist (a release from before the split).
+  let pointerUrl = `${base}/channel-${channel}/channel-${channel}.json`;
+  let pointerBytes;
+  if (platform?.startsWith("darwin-")) {
+    const own = `${base}/channel-${channel}/channel-${channel}-${platform}.json`;
+    pointerBytes = await fetchFile(own, MAX_MANIFEST_BYTES).catch((error) => {
+      if (error.status === 404) return undefined;
+      throw error;
+    });
+    if (pointerBytes) pointerUrl = own;
+  }
+  pointerBytes ??= await fetchFile(pointerUrl, MAX_MANIFEST_BYTES);
   const pointerSig = (await fetchFile(`${pointerUrl}.minisig`, MAX_MANIFEST_BYTES)).toString();
   if (!verifyMinisign(pointerBytes, pointerSig, key)) throw new Error("channel pointer signature does not verify");
   const pointer = JSON.parse(pointerBytes.toString());

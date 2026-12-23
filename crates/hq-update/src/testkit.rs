@@ -193,6 +193,53 @@ impl FakeHttp {
         body
     }
 
+    /// Publishes `platform` apart from an already published release, the way the Mac release run
+    /// does: its binary, a manifest that is the release's plus that one artifact, and the
+    /// platform's own pointer for `channel`.
+    pub fn publish_apart(
+        &self,
+        signer: &Signer,
+        spec: &ReleaseSpec,
+        platform: &str,
+        channel: &str,
+        seq: u64,
+        scratch: &Path,
+    ) {
+        let v = &spec.version;
+        let dir = format!("{}/v{v}", self.base);
+        let name = manifest::binary_artifact_name_for(v, platform);
+        let content = [
+            binary_content(v, &spec.git_sha),
+            format!(" platform={platform}\n").into_bytes(),
+        ]
+        .concat();
+        let path = scratch.join(&name);
+        make_tgz(&path, &[Item::File("hq", &content)]);
+        let bytes = std::fs::read(&path).unwrap();
+        let mut own: serde_json::Value = serde_json::from_slice(
+            &self
+                .get_raw(&format!("{dir}/manifest.json"))
+                .expect("release published first"),
+        )
+        .unwrap();
+        own["artifacts"].as_array_mut().unwrap().push(
+            serde_json::json!({"name": name, "sha256": sha256_hex(&bytes), "size": bytes.len()}),
+        );
+        self.put(format!("{dir}/{name}"), bytes);
+        let manifest_url = format!("{dir}/{}", manifest::platform_manifest_name(platform));
+        let own = self.put_signed(signer, &manifest_url, serde_json::to_vec(&own).unwrap());
+        let pointer = serde_json::json!({
+            "schema": SCHEMA_VERSION, "channel": channel, "version": v, "manifest_url": manifest_url,
+            "manifest_sha256": sha256_hex(&own), "seq": seq,
+        });
+        let url = format!(
+            "{}/channel-{channel}/{}",
+            self.base,
+            manifest::platform_channel_file_name(channel, platform)
+        );
+        self.put_signed(signer, &url, serde_json::to_vec(&pointer).unwrap());
+    }
+
     /// Points `channel` at an already published release.
     pub fn point_channel(&self, signer: &Signer, channel: &str, version: &str) {
         self.point_channel_with(signer, channel, version, None, None);
@@ -230,7 +277,7 @@ impl Http for FakeHttp {
     async fn get(&self, url: &str, max_bytes: u64) -> Result<Vec<u8>> {
         let body = self
             .get_raw(url)
-            .ok_or_else(|| UpdateError::Download(format!("{url}: HTTP 404")))?;
+            .ok_or_else(|| UpdateError::NotFound(url.to_string()))?;
         if body.len() as u64 > max_bytes {
             return Err(UpdateError::SizeLimit {
                 name: url.into(),
