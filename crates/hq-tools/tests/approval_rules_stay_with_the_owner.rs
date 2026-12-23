@@ -58,10 +58,14 @@ fn files_of(name: &str) -> Vec<(PathBuf, String)> {
         .collect()
 }
 
-/// The file up to its test module. A `#[cfg(test)]` on one item further up does not end it, or
-/// everything after that item would go unread.
-fn production(text: &str) -> &str {
-    text.split("#[cfg(test)]\nmod ").next().unwrap()
+/// The file's code up to its test module, without comment lines. A `#[cfg(test)]` on one item
+/// further up does not end it, or everything after that item would go unread.
+fn production(text: &str) -> String {
+    let code = text.split("#[cfg(test)]\nmod ").next().unwrap();
+    code.lines()
+        .filter(|l| !l.trim_start().starts_with("//"))
+        .collect::<Vec<_>>()
+        .join("\n")
 }
 
 #[test]
