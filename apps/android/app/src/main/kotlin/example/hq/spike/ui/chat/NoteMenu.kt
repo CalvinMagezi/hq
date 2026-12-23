@@ -37,6 +37,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
@@ -249,7 +250,7 @@ private fun ReadySheet(state: ExportState.Ready, actions: ExportActions) {
         Row(Modifier.padding(start = 16.dp, end = 16.dp, bottom = 8.dp), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
             Box(Modifier.size(48.dp).background(Mts.Surface200, RoundedCornerShape(10.dp)), contentAlignment = Alignment.Center) { Icon(HqIcons.File, null, Modifier.size(26.dp), tint = Mts.Ink) }
             Column {
-                Text(state.name, style = HqType.ScreenTitle, color = Mts.Ink, maxLines = 1)
+                Text(state.name, style = HqType.ScreenTitle, color = Mts.Ink, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 Text("${kind.kind} · ${kind.sizeWords}", style = Small, color = Mts.InkMuted)
             }
         }
