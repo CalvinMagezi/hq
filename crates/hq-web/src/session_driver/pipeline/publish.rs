@@ -84,6 +84,33 @@ pub(super) fn classify(error: &str) -> Fault {
     Fault::Transient(why)
 }
 
+/// What a publish answer that is not `published` says. A review that wants changes will say the
+/// same again for an unchanged branch, so it parks the task instead of being retried.
+pub(super) fn fault_of(v: &Value) -> Fault {
+    let said = v["message"]
+        .as_str()
+        .unwrap_or("The push is waiting for your approval.");
+    match v["status"].as_str() {
+        Some("pending_owner_approval") => Fault::Owner(settle::one_line(said, WHY_CHARS)),
+        Some("review_changes_needed" | "review_escalated") => {
+            let findings = v["findings"]
+                .as_array()
+                .map(|f| {
+                    f.iter()
+                        .filter_map(Value::as_str)
+                        .collect::<Vec<_>>()
+                        .join("; ")
+                })
+                .unwrap_or_default();
+            Fault::Park(settle::one_line(
+                &format!("The pre-PR review wants changes: {findings}. {said}"),
+                WHY_CHARS,
+            ))
+        }
+        _ => classify(said),
+    }
+}
+
 pub(super) fn waiting(db: &hq_db::Database, reviewer: &str) -> Option<Waiting> {
     serde_json::from_str(&event_detail(db, reviewer, EVENT_PUBLISH_DEFERRED)?).ok()
 }
@@ -149,16 +176,7 @@ pub(super) async fn publish(
         Ok(v) if v["status"] == "published" => {
             return published(ctx, task, scope, (builder, reviewer), &v).await;
         }
-        Ok(v) => {
-            let said = v["message"]
-                .as_str()
-                .unwrap_or("The push is waiting for your approval.");
-            if v["status"] == "pending_owner_approval" {
-                Fault::Owner(settle::one_line(said, WHY_CHARS))
-            } else {
-                classify(said)
-            }
-        }
+        Ok(v) => fault_of(&v),
         Err(e) => classify(&e.to_string()),
     };
     match fault {

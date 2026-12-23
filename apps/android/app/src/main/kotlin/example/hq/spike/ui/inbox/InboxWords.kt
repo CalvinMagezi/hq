@@ -12,7 +12,8 @@ import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.time.format.DateTimeParseException
 
-enum class CardKind { HelperAsks, TaskReview, Approval, SandboxGrant, HelperStuck, Update, SignIn, Reminder, Ask }
+/** [DeskCap] and [PausedHelper] are a helper HQ stopped on a limit: answered with their own two words, never Allow or Not now. */
+enum class CardKind { HelperAsks, TaskReview, Approval, SandboxGrant, HelperStuck, Update, SignIn, Reminder, Ask, DeskCap, PausedHelper }
 
 enum class CardIcon { Sparkle, Info, Pause, Check, Task, Warning }
 
@@ -102,6 +103,8 @@ data class InboxCard(
     val notice: example.hq.spike.data.NoticeFacts? = null,
     /** For a structured question HQ asked (`ask_owner`): its questions and options. Such a card is never answered with Allow. */
     val ask: example.hq.spike.data.AskFacts? = null,
+    /** Work is held until this is answered, so it raises the tray. */
+    val blocks: Boolean = false,
 ) {
     /** The file's name, for the button. */
     val fileName: String? get() = file?.substringAfterLast('/')?.ifBlank { null }
@@ -157,12 +160,16 @@ object InboxWords {
     const val REMINDER_SOURCE = "reminder"
     private val RUN_TITLE = Regex("^HQ wants to run (\\S+)$")
 
+    /** What holds work up, for an HQ that does not say so itself. */
+    private val OLDER_BLOCKING = setOf(CardKind.SignIn, CardKind.Ask, CardKind.HelperAsks, CardKind.SandboxGrant, CardKind.Approval, CardKind.DeskCap, CardKind.PausedHelper)
+
     fun card(item: InboxItem): InboxCard = worded(item).let { c ->
         c.copy(
             title = plainTitle(c.title), silenced = item.silenced, group = item.sourceGroup, ownerOnly = item.ownerOnly,
             expiredReason = item.expiredReason, siteApprovals = item.siteApprovals, digest = item.sourceTask == DIGEST_SOURCE,
             openLabel = bringBackLabel(item), read = item.read, sourceTask = item.sourceTask, fromHelper = item.dialog != null, file = item.file,
             chat = item.chat, hasChat = item.hasChat, notice = item.notice, ask = item.ask,
+            blocks = item.waiting?.blocks ?: (c.kind in OLDER_BLOCKING),
         )
     }
 
@@ -212,7 +219,13 @@ object InboxWords {
                 item.id, CardKind.Reminder, Plain.strip(item.title.trim()), Plain.strip(item.description.trim()), "Reminder", item.createdAt, CardIcon.Info,
                 null, false, "", item.link, "Reminder", item.state,
             )
+            // A desk at its spend cap, or a helper HQ paused: a plain "no" to these would stop the helper, so each has its own buttons.
+            RAISE_CAP in item.actions -> stopped(item, CardKind.DeskCap, "Raise the cap")
+            RESUME_HELPER in item.actions -> stopped(item, CardKind.PausedHelper, "Resume")
             helper != null -> helperCard(item, helper.groupValues[1], helper.groupValues[2], session?.groupValues?.get(1), session?.groupValues?.get(2))
+            // HQ says this is a helper's prompt it read, whatever its title says.
+            item.waiting?.kind == example.hq.spike.data.WaitingFacts.HELPER_PROMPT && item.dialog != null ->
+                dialogCard(item, "A helper", item.dialog, session?.groupValues?.get(2))
             item.kind == "action_needed" && item.sourceTask == TASK_REVIEW_SOURCE -> {
                 // Saying yes here only clears the notice, so it is not offered as "Allow": the owner is asked to look at the task.
                 val body = Plain.strip(item.description.trim()).let { if (it.length > APPROVAL_BODY) it.take(APPROVAL_BODY).trimEnd() + "…" else it }
@@ -231,7 +244,8 @@ object InboxWords {
                 val hasTaintInfo = taintedOpt != null
                 // HQ now decides this once for web and phone (`read_first`); an older HQ keeps the rule the card had.
                 val ruled = item.approval?.ruled == true
-                val inline = if (item.reach != null) {
+                // HQ's one word on the closed card; the rules under it are for an HQ that does not say.
+                val inline = item.waiting?.quick ?: if (item.reach != null) {
                     item.reach.at(example.hq.spike.data.ReachFacts.APP) == example.hq.spike.data.ReachFacts.ALLOW
                 } else if (ruled) {
                     item.approval?.readFirst == null
@@ -241,10 +255,28 @@ object InboxWords {
                             (hasTaintInfo && !tainted && full.length <= APPROVAL_BODY)
                         )
                 }
-                InboxCard(item.id, CardKind.Approval, Plain.strip(item.title.trim()), body, whereOf(item, null), item.createdAt, CardIcon.Info, null, inline, "Allow", item.link, askedBy(item, null), item.state, fullBody = full, loses = item.approval?.loses == true, verb = item.approval?.verb, readFirst = item.approval?.readFirst, tool = item.approval?.tool?.ifBlank { null }, toolArgs = item.approval?.args?.ifBlank { null }, site = item.approval?.site, pattern = item.approval?.pattern, quote = quote, threadId = item.approval?.threadId, sends = MessageQuotes.of(item.approval?.tool, item.approval?.args), summary = summary, rule = item.approval?.rule, tainted = tainted, reach = item.reach)
+                InboxCard(item.id, CardKind.Approval, Plain.strip(item.title.trim()), body, whereOf(item, null), item.createdAt, CardIcon.Info, null, inline, "Allow", item.link, askedBy(item, null), item.state, fullBody = full, loses = item.approval?.loses == true, verb = item.approval?.verb, readFirst = item.approval?.readFirst, tool = item.approval?.tool?.ifBlank { null }, toolArgs = item.approval?.args?.ifBlank { null }, site = item.approval?.site, pattern = item.approval?.pattern, quote = quote, threadId = item.approval?.threadId, sends = item.waiting?.let { w -> w.quoteLines.takeIf { it.isNotEmpty() }?.let { MessageQuote(w.quoteTo, it, w.quoteMore) } }, summary = summary, rule = item.approval?.rule, tainted = tainted, reach = item.reach)
             }
             else -> InboxCard(item.id, CardKind.Update, Plain.strip(item.title.trim()), Plain.strip(item.description.trim()), whereOf(item, null), item.createdAt, updateIcon(item), null, false, "", item.link, askedBy(item, null), item.state)
         }
+    }
+
+    private const val RAISE_CAP = "raise_cap"
+    private const val STOP_DESK = "stop_desk"
+    private const val RESUME_HELPER = "resume_helper"
+    private const val STOP_HELPER = "stop_helper"
+
+    private fun stopped(item: InboxItem, kind: CardKind, yes: String): InboxCard {
+        val full = Plain.strip(item.description.trim())
+        val body = if (full.length > APPROVAL_BODY) full.take(APPROVAL_BODY).trimEnd() + "…" else full
+        return InboxCard(item.id, kind, Plain.strip(item.title.trim()), body, "A helper", item.createdAt, CardIcon.Pause, null, false, yes, item.link, "A helper", item.state, fullBody = full)
+    }
+
+    /** What HQ is sent for a yes or no on [kind]'s own buttons. */
+    fun actionFor(kind: CardKind, allow: Boolean): String = when (kind) {
+        CardKind.DeskCap -> if (allow) RAISE_CAP else STOP_DESK
+        CardKind.PausedHelper -> if (allow) RESUME_HELPER else STOP_HELPER
+        else -> if (allow) "approve" else "reject"
     }
 
     private fun helperCard(item: InboxItem, label: String, what: String, sessionId: String?, host: String?): InboxCard {

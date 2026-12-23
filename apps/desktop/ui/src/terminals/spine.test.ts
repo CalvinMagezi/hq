@@ -2,14 +2,14 @@ import { describe, expect, test } from 'bun:test'
 import { HQ, PLACES, ROOMS, badge, hqToggle, placeOf, rowBadge, whereIs } from './spine'
 
 describe('the spine', () => {
-  test('HQ first, the floors, then the rooms with Sign-off first and Building last', () => {
+  test('HQ first, the floors, then the rooms with Inbox first and Building last', () => {
     expect(new Set(PLACES.map((p) => p.view)).size).toBe(PLACES.length)
     expect(HQ.view).toBe('web:/chat')
-    expect(ROOMS.map((p) => p.label)).toEqual(['Sign-off', 'Map', 'Ops board', 'Vault', 'Test lab', 'Building'])
+    expect(ROOMS.map((p) => p.label)).toEqual(['Inbox', 'Map', 'Tasks', 'Vault', 'Test lab', 'Building'])
   })
 
   test('a deep page is still its place', () => {
-    expect(placeOf('web:/inbox/abc-1')?.label).toBe('Sign-off')
+    expect(placeOf('web:/inbox/abc-1')?.label).toBe('Inbox')
     expect(placeOf('web:/helpers/h-1')?.view).toBe('terminals')
     expect(placeOf('web:/nowhere')).toBeUndefined()
     expect(placeOf('web:/')).toBe(HQ)
@@ -41,7 +41,7 @@ describe('going to HQ', () => {
 
 describe('the number on a row', () => {
   const signoff = PLACES.find((p) => p.view === 'web:/inbox')!
-  test('only Sign-off carries what waits, nothing shows when nothing waits, 9+ past nine', () => {
+  test('only Inbox carries what waits, nothing shows when nothing waits, 9+ past nine', () => {
     expect(rowBadge(signoff, 3)).toBe('3')
     expect(rowBadge(signoff, 12)).toBe('9+')
     expect(rowBadge(signoff, 0)).toBe('')

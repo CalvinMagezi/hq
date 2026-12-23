@@ -1,0 +1,1 @@
+A new Activity page shows what helpers and connections did, by day and by name, and lets you pause a key or disconnect a connection. Open it from Settings, or from the Helpers menu. On the phone it is under Settings, What HQ may do.

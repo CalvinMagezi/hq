@@ -196,6 +196,9 @@ fn show(app: &AppHandle, view: View) {
 /// Runs one of the model's items. Ids the model does not know (the system items) are not ours.
 pub fn handle(app: &AppHandle, event: MenuEvent) {
     let id = event.id().0.as_str();
+    if crate::tray::handle(app, id) {
+        return;
+    }
     if id == CHECK_UPDATES_ID {
         app.state::<Arc<hq_desktop::update::Updater>>().check_now();
         let _ = app.emit_to(TERMINALS, "update-check", ());

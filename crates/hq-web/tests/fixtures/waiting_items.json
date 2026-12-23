@@ -1,0 +1,995 @@
+{
+  "approval": {
+    "actions": [
+      "approve",
+      "reject"
+    ],
+    "alert": true,
+    "audience": "owner",
+    "category": "value",
+    "chat": null,
+    "created_at": "2026-01-02T03:04:05Z",
+    "description": "A body",
+    "id": "val_approval",
+    "kind": "action_needed",
+    "metadata": {
+      "approval": {
+        "args": {
+          "calendar": "primary"
+        },
+        "consequence": null,
+        "folder": null,
+        "loses": false,
+        "pattern": null,
+        "read_first": null,
+        "rule": null,
+        "scope": null,
+        "site": null,
+        "summary": [
+          {
+            "label": "Calendar",
+            "value": "primary"
+          }
+        ],
+        "summary_complete": true,
+        "tainted": false,
+        "thread_id": null,
+        "tool": "calendar_list_events",
+        "verb": null,
+        "words": "A body"
+      },
+      "extra": {
+        "source_task": "owner-approval",
+        "val_kind": "action_needed"
+      },
+      "score": 0.9
+    },
+    "notice_words": {
+      "batch": true,
+      "label": "Look at your calendar",
+      "lock": {
+        "allow": true
+      },
+      "tier": "R0",
+      "wrist": {
+        "approve": true,
+        "line": "Look at your calendar. Low risk"
+      }
+    },
+    "owner_only": false,
+    "reach": {
+      "line": "Look at your calendar. Calendar: primary",
+      "places": {
+        "app": "allow",
+        "bar": "allow",
+        "desktop": "allow",
+        "home": "allow",
+        "lock": "allow",
+        "shade": "allow",
+        "wrist": "allow"
+      }
+    },
+    "read": false,
+    "silenced": false,
+    "source_group": "you",
+    "state": "pending",
+    "title": "A title",
+    "topic": "hq",
+    "waiting": {
+      "blocks": true,
+      "buttons": [
+        {
+          "call": {
+            "action": "reject",
+            "type": "action"
+          },
+          "label": "Decline",
+          "tone": "secondary"
+        },
+        {
+          "call": {
+            "action": "approve",
+            "type": "action"
+          },
+          "label": "Allow once",
+          "tone": "primary"
+        }
+      ],
+      "expires_at": "2026-01-02T03:04:05Z",
+      "kind": "approval",
+      "quick": true,
+      "topic_id": null
+    }
+  },
+  "approval_loses": {
+    "actions": [
+      "approve",
+      "reject"
+    ],
+    "alert": true,
+    "audience": "owner",
+    "category": "value",
+    "chat": null,
+    "created_at": "2026-01-02T03:04:05Z",
+    "description": "A body",
+    "id": "val_approval_loses",
+    "kind": "action_needed",
+    "metadata": {
+      "approval": {
+        "args": {
+          "id": "tk-1"
+        },
+        "consequence": "HQ will delete a task. This cannot be undone.",
+        "folder": null,
+        "loses": true,
+        "pattern": null,
+        "read_first": null,
+        "rule": null,
+        "scope": null,
+        "site": null,
+        "summary": [
+          {
+            "label": "Id",
+            "value": "tk-1"
+          }
+        ],
+        "summary_complete": true,
+        "tainted": false,
+        "thread_id": null,
+        "tool": "task_delete",
+        "verb": "delete",
+        "words": "A body"
+      },
+      "extra": {
+        "source_task": "owner-approval",
+        "val_kind": "action_needed"
+      },
+      "score": 0.9
+    },
+    "notice_words": {
+      "batch": false,
+      "label": "Delete a task",
+      "lock": {
+        "allow": false
+      },
+      "tier": "R2",
+      "wrist": {
+        "approve": false,
+        "line": "Delete a task. High risk, open on phone"
+      }
+    },
+    "owner_only": false,
+    "reach": {
+      "line": "Delete a task. Id: tk-1",
+      "places": {
+        "app": "allow",
+        "bar": "allow",
+        "desktop": "open",
+        "home": "allow",
+        "lock": "open",
+        "shade": "allow",
+        "wrist": "decline"
+      }
+    },
+    "read": false,
+    "silenced": false,
+    "source_group": "you",
+    "state": "pending",
+    "title": "A title",
+    "topic": "hq",
+    "waiting": {
+      "blocks": true,
+      "buttons": [
+        {
+          "call": {
+            "action": "reject",
+            "type": "action"
+          },
+          "label": "Decline",
+          "tone": "secondary"
+        },
+        {
+          "call": {
+            "action": "approve",
+            "type": "action"
+          },
+          "label": "Allow delete",
+          "tone": "danger"
+        }
+      ],
+      "expires_at": "2026-01-02T03:04:05Z",
+      "kind": "approval",
+      "quick": true,
+      "topic_id": null
+    }
+  },
+  "approval_read_first": {
+    "actions": [
+      "approve",
+      "reject"
+    ],
+    "alert": true,
+    "audience": "owner",
+    "category": "value",
+    "chat": null,
+    "created_at": "2026-01-02T03:04:05Z",
+    "description": "A body",
+    "id": "val_approval_read_first",
+    "kind": "action_needed",
+    "metadata": {
+      "approval": {
+        "args": {
+          "command": "echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word "
+        },
+        "consequence": null,
+        "folder": null,
+        "loses": false,
+        "pattern": null,
+        "read_first": "long_request",
+        "rule": null,
+        "scope": null,
+        "site": null,
+        "summary": [
+          {
+            "label": "Command",
+            "value": "echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word echo word…"
+          }
+        ],
+        "summary_complete": false,
+        "tainted": false,
+        "thread_id": null,
+        "tool": "bash",
+        "verb": null,
+        "words": "A body"
+      },
+      "extra": {
+        "source_task": "owner-approval",
+        "val_kind": "action_needed"
+      },
+      "score": 0.9
+    },
+    "notice_words": {
+      "batch": false,
+      "label": "Run a command",
+      "lock": {
+        "allow": false
+      },
+      "tier": "R2",
+      "wrist": {
+        "approve": false,
+        "line": "Run a command. High risk, open on phone"
+      }
+    },
+    "owner_only": false,
+    "reach": {
+      "places": {
+        "app": "decline",
+        "bar": "decline",
+        "desktop": "open",
+        "home": "decline",
+        "lock": "open",
+        "shade": "decline",
+        "wrist": "decline"
+      }
+    },
+    "read": false,
+    "silenced": false,
+    "source_group": "you",
+    "state": "pending",
+    "title": "A title",
+    "topic": "hq",
+    "waiting": {
+      "blocks": true,
+      "buttons": [
+        {
+          "call": {
+            "action": "reject",
+            "type": "action"
+          },
+          "label": "Decline",
+          "tone": "secondary"
+        },
+        {
+          "call": {
+            "type": "open"
+          },
+          "label": "Review, then allow",
+          "tone": "primary"
+        }
+      ],
+      "expires_at": "2026-01-02T03:04:05Z",
+      "kind": "approval",
+      "quick": false,
+      "topic_id": null
+    }
+  },
+  "approval_send": {
+    "actions": [
+      "approve",
+      "reject"
+    ],
+    "alert": true,
+    "audience": "owner",
+    "category": "value",
+    "chat": null,
+    "created_at": "2026-01-02T03:04:05Z",
+    "description": "A body",
+    "id": "val_approval_send",
+    "kind": "action_needed",
+    "metadata": {
+      "approval": {
+        "args": {
+          "body": "Hello\n\nSee you at 3.\nBring the file.",
+          "to": "a@example.com"
+        },
+        "consequence": null,
+        "folder": null,
+        "loses": false,
+        "pattern": null,
+        "read_first": null,
+        "rule": null,
+        "scope": null,
+        "site": null,
+        "summary": [
+          {
+            "label": "To",
+            "value": "a@example.com"
+          },
+          {
+            "label": "Body",
+            "value": "Hello\n\nSee you at 3.\nBring the file."
+          }
+        ],
+        "summary_complete": true,
+        "tainted": false,
+        "thread_id": null,
+        "tool": "gmail_send",
+        "verb": null,
+        "words": "A body"
+      },
+      "extra": {
+        "source_task": "owner-approval",
+        "val_kind": "action_needed"
+      },
+      "score": 0.9
+    },
+    "notice_words": {
+      "batch": false,
+      "label": "A tool call",
+      "lock": {
+        "allow": false
+      },
+      "tier": "R2",
+      "wrist": {
+        "approve": false,
+        "line": "A tool call. High risk, open on phone"
+      }
+    },
+    "owner_only": false,
+    "reach": {
+      "line": "A tool call. To: a@example.com · Body: Hello See you at 3. Bring the file.",
+      "places": {
+        "app": "allow",
+        "bar": "allow",
+        "desktop": "open",
+        "home": "allow",
+        "lock": "open",
+        "shade": "allow",
+        "wrist": "decline"
+      }
+    },
+    "read": false,
+    "silenced": false,
+    "source_group": "you",
+    "state": "pending",
+    "title": "A title",
+    "topic": "hq",
+    "waiting": {
+      "blocks": true,
+      "buttons": [
+        {
+          "call": {
+            "action": "reject",
+            "type": "action"
+          },
+          "label": "Decline",
+          "tone": "secondary"
+        },
+        {
+          "call": {
+            "action": "approve",
+            "type": "action"
+          },
+          "label": "Allow once",
+          "tone": "primary"
+        }
+      ],
+      "expires_at": "2026-01-02T03:04:05Z",
+      "kind": "approval",
+      "quick": true,
+      "quote": {
+        "lines": [
+          "Hello",
+          "See you at 3."
+        ],
+        "more": true,
+        "to": "a@example.com"
+      },
+      "topic_id": null
+    }
+  },
+  "ask": {
+    "actions": [
+      "ask_answer",
+      "snooze",
+      "dismiss"
+    ],
+    "alert": true,
+    "audience": "owner",
+    "category": "value",
+    "chat": "t1",
+    "created_at": "2026-01-02T03:04:05Z",
+    "description": "",
+    "id": "val_ask",
+    "kind": "action_needed",
+    "metadata": {
+      "ask": {
+        "ask_id": "ask_1",
+        "context": "",
+        "questions": [
+          {
+            "header": "Next step",
+            "id": "next",
+            "multi": false,
+            "options": [
+              {
+                "id": "a",
+                "label": "Review 019 first"
+              },
+              {
+                "id": "b",
+                "label": "Start 023 and 024",
+                "recommended": true
+              }
+            ],
+            "question": "What should HQ do next?"
+          }
+        ],
+        "quick": {
+          "options": [
+            {
+              "id": "b",
+              "label": "Start 023 and 024"
+            },
+            {
+              "id": "a",
+              "label": "Review 019 first"
+            }
+          ],
+          "question_id": "next"
+        },
+        "risk": "R1",
+        "status": "parked",
+        "title": "Next for the launcher",
+        "urgency": "today"
+      },
+      "extra": {
+        "source_task": "owner-ask",
+        "val_kind": "action_needed"
+      },
+      "score": 0.9
+    },
+    "notice_words": {
+      "label": "HQ has a question",
+      "tier": "R1",
+      "wrist": {
+        "approve": false,
+        "line": "HQ has a question. Open HQ to answer."
+      }
+    },
+    "owner_only": true,
+    "read": false,
+    "silenced": false,
+    "source_group": "you",
+    "state": "pending",
+    "title": "Next for the launcher",
+    "topic": "hq",
+    "waiting": {
+      "blocks": true,
+      "buttons": [
+        {
+          "call": {
+            "answers": {
+              "next": {
+                "options": [
+                  "b"
+                ]
+              }
+            },
+            "ask_id": "ask_1",
+            "type": "ask"
+          },
+          "label": "Start 023 and 024",
+          "tone": "primary"
+        },
+        {
+          "call": {
+            "answers": {
+              "next": {
+                "options": [
+                  "a"
+                ]
+              }
+            },
+            "ask_id": "ask_1",
+            "type": "ask"
+          },
+          "label": "Review 019 first",
+          "tone": "secondary"
+        }
+      ],
+      "expires_at": "2026-01-02T03:04:05Z",
+      "kind": "ask",
+      "quick": true,
+      "topic_id": null
+    }
+  },
+  "desk_cap": {
+    "actions": [
+      "raise_cap",
+      "stop_desk",
+      "approve",
+      "reject"
+    ],
+    "alert": true,
+    "audience": "owner",
+    "category": "value",
+    "chat": null,
+    "created_at": "2026-01-02T03:04:05Z",
+    "description": "A body",
+    "id": "val_desk_cap",
+    "kind": "action_needed",
+    "metadata": {
+      "extra": {
+        "source_task": "desk-cap",
+        "val_kind": "action_needed"
+      },
+      "score": 0.9
+    },
+    "owner_only": false,
+    "read": false,
+    "silenced": false,
+    "source_group": "you",
+    "state": "pending",
+    "title": "A title",
+    "topic": "hq",
+    "waiting": {
+      "blocks": true,
+      "buttons": [
+        {
+          "call": {
+            "action": "stop_desk",
+            "type": "action"
+          },
+          "label": "Stop the helper",
+          "tone": "danger"
+        },
+        {
+          "call": {
+            "action": "raise_cap",
+            "type": "action"
+          },
+          "label": "Raise the cap",
+          "tone": "primary"
+        }
+      ],
+      "expires_at": "2026-01-02T03:04:05Z",
+      "kind": "desk_cap",
+      "quick": true,
+      "topic_id": null
+    }
+  },
+  "handoff": {
+    "actions": [
+      "approve",
+      "reject"
+    ],
+    "alert": false,
+    "audience": "owner",
+    "category": "value",
+    "chat": null,
+    "created_at": "2026-01-02T03:04:05Z",
+    "description": "A body",
+    "id": "val_handoff",
+    "kind": "action_needed",
+    "metadata": {
+      "extra": {
+        "source_task": "handoff",
+        "val_kind": "action_needed"
+      },
+      "score": 0.9
+    },
+    "owner_only": false,
+    "read": false,
+    "silenced": false,
+    "source_group": "you",
+    "state": "pending",
+    "title": "A title",
+    "topic": "hq",
+    "waiting": {
+      "blocks": false,
+      "buttons": [
+        {
+          "call": {
+            "action": "reject",
+            "type": "action"
+          },
+          "label": "Decline",
+          "tone": "secondary"
+        },
+        {
+          "call": {
+            "type": "open"
+          },
+          "label": "Review, then allow",
+          "tone": "primary"
+        }
+      ],
+      "expires_at": "2026-01-02T03:04:05Z",
+      "kind": "handoff",
+      "quick": false,
+      "topic_id": null
+    }
+  },
+  "helper_prompt": {
+    "actions": [
+      "dismiss"
+    ],
+    "alert": false,
+    "audience": "owner",
+    "category": "value",
+    "chat": null,
+    "created_at": "2026-01-02T03:04:05Z",
+    "description": "A body",
+    "id": "val_helper_prompt",
+    "kind": "action_needed",
+    "metadata": {
+      "dialog": {
+        "answered": false,
+        "approve": {
+          "id": 1,
+          "label": "Yes"
+        },
+        "command": "ls",
+        "kind": "command",
+        "loses": false,
+        "options": [
+          {
+            "id": 1,
+            "label": "Yes",
+            "remember": false,
+            "typed": false
+          },
+          {
+            "id": 2,
+            "label": "No",
+            "remember": false,
+            "typed": false
+          }
+        ],
+        "question": "May I?",
+        "seq": 1,
+        "session_id": "s1",
+        "verb": null
+      },
+      "extra": {
+        "source_task": "session-supervisor",
+        "val_kind": "action_needed"
+      },
+      "score": 0.9
+    },
+    "notice_words": {
+      "label": "A helper wants to run a command",
+      "lock": {
+        "allow": false
+      },
+      "tier": "R1",
+      "wrist": {
+        "approve": true,
+        "line": "A helper wants to run a command. Medium risk"
+      }
+    },
+    "owner_only": false,
+    "read": false,
+    "silenced": false,
+    "source_group": "helpers",
+    "state": "pending",
+    "title": "A title",
+    "topic": "helpers",
+    "waiting": {
+      "blocks": true,
+      "buttons": [
+        {
+          "call": {
+            "choice": "decline",
+            "type": "dialog"
+          },
+          "label": "Decline",
+          "tone": "secondary"
+        },
+        {
+          "call": {
+            "choice": "approve",
+            "type": "dialog"
+          },
+          "label": "Allow once",
+          "tone": "primary"
+        }
+      ],
+      "expires_at": "2026-01-02T03:04:05Z",
+      "kind": "helper_prompt",
+      "quick": true,
+      "topic_id": null
+    }
+  },
+  "paused_helper": {
+    "actions": [
+      "resume_helper",
+      "stop_helper",
+      "approve",
+      "reject"
+    ],
+    "alert": true,
+    "audience": "owner",
+    "category": "value",
+    "chat": null,
+    "created_at": "2026-01-02T03:04:05Z",
+    "description": "A body",
+    "id": "val_paused_helper",
+    "kind": "action_needed",
+    "metadata": {
+      "extra": {
+        "source_task": "job-envelope",
+        "val_kind": "action_needed"
+      },
+      "score": 0.9
+    },
+    "owner_only": false,
+    "read": false,
+    "silenced": false,
+    "source_group": "you",
+    "state": "pending",
+    "title": "A title",
+    "topic": "hq",
+    "waiting": {
+      "blocks": true,
+      "buttons": [
+        {
+          "call": {
+            "action": "stop_helper",
+            "type": "action"
+          },
+          "label": "Stop the helper",
+          "tone": "danger"
+        },
+        {
+          "call": {
+            "action": "resume_helper",
+            "type": "action"
+          },
+          "label": "Resume",
+          "tone": "primary"
+        }
+      ],
+      "expires_at": "2026-01-02T03:04:05Z",
+      "kind": "paused_helper",
+      "quick": true,
+      "topic_id": null
+    }
+  },
+  "sandbox_grant": {
+    "actions": [
+      "approve",
+      "reject"
+    ],
+    "alert": true,
+    "audience": "owner",
+    "category": "value",
+    "chat": null,
+    "created_at": "2026-01-02T03:04:05Z",
+    "description": "A body",
+    "id": "val_sandbox_grant",
+    "kind": "action_needed",
+    "metadata": {
+      "extra": {
+        "source_task": "sandbox-grants",
+        "val_kind": "action_needed"
+      },
+      "score": 0.9
+    },
+    "owner_only": false,
+    "read": false,
+    "silenced": false,
+    "source_group": "you",
+    "state": "pending",
+    "title": "A title",
+    "topic": "hq",
+    "waiting": {
+      "blocks": true,
+      "buttons": [
+        {
+          "call": {
+            "action": "dismiss",
+            "type": "action"
+          },
+          "label": "Decline",
+          "tone": "secondary"
+        },
+        {
+          "call": {
+            "action": "approve",
+            "type": "action"
+          },
+          "label": "Allow once",
+          "tone": "primary"
+        }
+      ],
+      "expires_at": "2026-01-02T03:04:05Z",
+      "kind": "sandbox_grant",
+      "quick": true,
+      "topic_id": null
+    }
+  },
+  "secret": {
+    "actions": [
+      "approve",
+      "reject"
+    ],
+    "alert": true,
+    "audience": "owner",
+    "category": "value",
+    "chat": null,
+    "created_at": "2026-01-02T03:04:05Z",
+    "description": "A body",
+    "id": "val_secret",
+    "kind": "action_needed",
+    "metadata": {
+      "extra": {
+        "source_task": "secret-request",
+        "val_kind": "action_needed"
+      },
+      "score": 0.9
+    },
+    "owner_only": false,
+    "read": false,
+    "silenced": false,
+    "source_group": "you",
+    "state": "pending",
+    "title": "A title",
+    "topic": "hq",
+    "waiting": {
+      "blocks": true,
+      "buttons": [
+        {
+          "call": {
+            "type": "open"
+          },
+          "label": "Open",
+          "tone": "primary"
+        }
+      ],
+      "expires_at": "2026-01-02T03:04:05Z",
+      "kind": "secret",
+      "quick": false,
+      "topic_id": null
+    }
+  },
+  "sign_in": {
+    "actions": [
+      "approve",
+      "reject"
+    ],
+    "alert": true,
+    "audience": "owner",
+    "category": "value",
+    "chat": null,
+    "created_at": "2026-01-02T03:04:05Z",
+    "description": "A body",
+    "id": "val_sign_in",
+    "kind": "action_needed",
+    "metadata": {
+      "extra": {
+        "source_task": "device-sign-in",
+        "val_kind": "action_needed"
+      },
+      "score": 0.9,
+      "sign_in": {
+        "device_id": "dev-1"
+      }
+    },
+    "owner_only": false,
+    "read": false,
+    "silenced": false,
+    "source_group": "you",
+    "state": "pending",
+    "title": "A title",
+    "topic": "hq",
+    "waiting": {
+      "blocks": true,
+      "buttons": [
+        {
+          "call": {
+            "action": "approve",
+            "type": "action"
+          },
+          "label": "It was me",
+          "tone": "secondary"
+        },
+        {
+          "call": {
+            "device_id": "dev-1",
+            "type": "sign_out"
+          },
+          "label": "Sign it out",
+          "tone": "danger"
+        }
+      ],
+      "expires_at": "2026-01-02T03:04:05Z",
+      "kind": "sign_in",
+      "quick": true,
+      "topic_id": null
+    }
+  },
+  "task_review": {
+    "actions": [
+      "approve",
+      "reject"
+    ],
+    "alert": true,
+    "audience": "owner",
+    "category": "value",
+    "chat": null,
+    "created_at": "2026-01-02T03:04:05Z",
+    "description": "A body",
+    "id": "val_task_review",
+    "kind": "action_needed",
+    "metadata": {
+      "extra": {
+        "source_task": "task_ready_for_review",
+        "val_kind": "action_needed"
+      },
+      "score": 0.9
+    },
+    "owner_only": false,
+    "read": false,
+    "silenced": false,
+    "source_group": "you",
+    "state": "pending",
+    "title": "A title",
+    "topic": "tasks",
+    "waiting": {
+      "blocks": false,
+      "buttons": [
+        {
+          "call": {
+            "action": "reject",
+            "type": "action"
+          },
+          "label": "Not now",
+          "tone": "secondary"
+        },
+        {
+          "call": {
+            "type": "open"
+          },
+          "label": "Check it",
+          "tone": "primary"
+        }
+      ],
+      "expires_at": "2026-01-02T03:04:05Z",
+      "kind": "task_review",
+      "quick": false,
+      "topic_id": null
+    }
+  }
+}

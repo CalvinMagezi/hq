@@ -6,15 +6,18 @@
 //! to `osascript` there. Nothing leaves the computer.
 
 use block2::RcBlock;
+use hq_desktop::approval_notices::Buttons;
+use hq_desktop::waiting::Answer;
 use objc2::rc::Retained;
 use objc2::runtime::{Bool, NSObject, NSObjectProtocol, ProtocolObject};
 use objc2::{AnyThread, MainThreadMarker, define_class, msg_send};
 use objc2_app_kit::NSApplication;
-use objc2_foundation::{NSArray, NSError, NSString};
+use objc2_foundation::{NSArray, NSError, NSSet, NSString};
 use objc2_user_notifications::{
     UNAuthorizationOptions, UNAuthorizationStatus, UNMutableNotificationContent, UNNotification,
-    UNNotificationPresentationOptions, UNNotificationRequest, UNNotificationResponse,
-    UNNotificationSettings, UNNotificationSound, UNUserNotificationCenter,
+    UNNotificationAction, UNNotificationActionOptions, UNNotificationCategory,
+    UNNotificationCategoryOptions, UNNotificationPresentationOptions, UNNotificationRequest,
+    UNNotificationResponse, UNNotificationSettings, UNNotificationSound, UNUserNotificationCenter,
     UNUserNotificationCenterDelegate,
 };
 use std::collections::HashMap;
@@ -22,9 +25,15 @@ use std::ptr::NonNull;
 use std::sync::atomic::{AtomicI64, Ordering};
 use std::sync::{Mutex, OnceLock};
 
-/// Runs when a notice is clicked, with the pane it was about (none for a notice from before the
-/// app last started).
-type Clicked = Box<dyn Fn(Option<String>) + Send + Sync>;
+/// The names of the two buttons and of the two sets of them a notice can carry.
+const ALLOW: &str = "hq.allow";
+const DECLINE: &str = "hq.decline";
+const WITH_BOTH: &str = "hq.allow-decline";
+const WITH_DECLINE: &str = "hq.decline-only";
+
+/// Runs when a notice or one of its buttons is clicked, with the pane it was about (none for a
+/// notice from before the app last started) and the button's answer.
+type Clicked = Box<dyn Fn(Option<String>, Option<Answer>) + Send + Sync>;
 static ON_CLICK: OnceLock<Clicked> = OnceLock::new();
 /// Which pane each notice that is up is about, by the notice's id.
 static PANES: Mutex<Option<HashMap<String, String>>> = Mutex::new(None);
@@ -82,8 +91,14 @@ define_class!(
                 .lock()
                 .ok()
                 .and_then(|p| p.as_ref().and_then(|m| m.get(&id).cloned()));
+            let pressed = response.actionIdentifier().to_string();
+            let answer = match pressed.as_str() {
+                ALLOW => Some(Answer::Allow),
+                DECLINE => Some(Answer::Decline),
+                _ => None,
+            };
             if let Some(on_click) = ON_CLICK.get() {
-                on_click(pane);
+                on_click(pane, answer);
             }
             handler.call(());
         }
@@ -92,8 +107,12 @@ define_class!(
 
 /// Takes HQ as the notice's owner and asks, once, for permission to show them. Call it on the main
 /// thread, early. The person's answer is remembered by macOS; "Don't allow" is respected.
-pub fn install(on_click: impl Fn(Option<String>) + Send + Sync + 'static) {
+pub fn install(
+    on_click: impl Fn(Option<String>, Option<Answer>) + Send + Sync + 'static,
+    button_words: [String; 2],
+) {
     let _ = ON_CLICK.set(Box::new(on_click));
+    register_buttons(button_words);
     let center = UNUserNotificationCenter::currentNotificationCenter();
     let delegate: Retained<Delegate> = unsafe { msg_send![Delegate::alloc(), init] };
     center.setDelegate(Some(ProtocolObject::from_ref(&*delegate)));
@@ -104,6 +123,35 @@ pub fn install(on_click: impl Fn(Option<String>) + Send + Sync + 'static) {
         UNAuthorizationOptions::Alert | UNAuthorizationOptions::Sound,
         &done,
     );
+}
+
+/// Tells macOS the button sets a notice can name. Allow asks for the Mac to be unlocked first.
+fn register_buttons([allow, decline]: [String; 2]) {
+    let button = |id: &str, title: &str, options| {
+        UNNotificationAction::actionWithIdentifier_title_options(
+            &NSString::from_str(id),
+            &NSString::from_str(title),
+            options,
+        )
+    };
+    let allow = button(
+        ALLOW,
+        &allow,
+        UNNotificationActionOptions::AuthenticationRequired,
+    );
+    let decline = button(DECLINE, &decline, UNNotificationActionOptions::empty());
+    let set = |id: &str, actions: &[Retained<UNNotificationAction>]| {
+        UNNotificationCategory::categoryWithIdentifier_actions_intentIdentifiers_options(
+            &NSString::from_str(id),
+            &NSArray::from_retained_slice(actions),
+            &NSArray::from_retained_slice(&[]),
+            UNNotificationCategoryOptions::empty(),
+        )
+    };
+    let both = set(WITH_BOTH, &[allow, decline.clone()]);
+    let one = set(WITH_DECLINE, &[decline]);
+    UNUserNotificationCenter::currentNotificationCenter()
+        .setNotificationCategories(&NSSet::from_retained_slice(&[both, one]));
 }
 
 /// Asks macOS again whether notices may be shown; the answer lands in `permission` a moment later.
@@ -163,9 +211,9 @@ pub fn withdraw(ids: &[String]) {
 pub fn post(
     id: &str,
     pane: Option<&str>,
-    title: &str,
-    body: &str,
+    (title, body): (&str, &str),
     sound: bool,
+    buttons: Option<Buttons>,
     failed: impl Fn() + Send + Sync + 'static,
 ) {
     let content = UNMutableNotificationContent::new();
@@ -173,6 +221,12 @@ pub fn post(
     content.setBody(&NSString::from_str(body));
     // One stack in Notification Center for everything HQ says about agents.
     content.setThreadIdentifier(&NSString::from_str("hq-agents"));
+    if let Some(buttons) = buttons {
+        content.setCategoryIdentifier(&NSString::from_str(match buttons {
+            Buttons::AllowDecline => WITH_BOTH,
+            Buttons::Decline => WITH_DECLINE,
+        }));
+    }
     if sound {
         content.setSound(Some(&UNNotificationSound::defaultSound()));
     }

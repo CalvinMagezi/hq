@@ -44,6 +44,18 @@ enum class Counter(val key: String, val slots: Int = 1) {
 
     /** Slot 0 under an hour, slot 1 up to a day, slot 2 older. */
     SavedCopyAge("saved_copy.age", 3),
+
+    /** From the tap on the message box's microphone until it records: under 0.3 s, under 1 s, under 3 s, longer. */
+    MicTapToOpen("mic.tap_to_open", 4),
+
+    /** From the same tap until the speech model can show words, in the same four steps. */
+    MicTapToReady("mic.tap_to_ready", 4),
+
+    /** Slot 0 the speech model was already in memory at the tap, slot 1 taps. */
+    SpeechReadyOnTap("speech.ready_on_tap", 2),
+
+    /** Times the model was let go because the phone was short of memory. */
+    SpeechLetGoLowMemory("speech.let_go_low_memory"),
 }
 
 /** Where a download's bytes are counted. */

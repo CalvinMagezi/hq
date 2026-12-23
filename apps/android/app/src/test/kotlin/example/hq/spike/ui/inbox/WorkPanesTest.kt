@@ -125,7 +125,7 @@ class WorkPanesTest {
         showTasks(TasksUi(loaded = true), doors = WorkDoors(onTasks = { tasks++ }, onHelpers = { helpers++ }))
         rule.onNodeWithText("Where HQ and its helpers work").assertIsDisplayed()
         rule.onNodeWithText("Tasks").performClick()
-        rule.onNodeWithText("Coding tools").performClick()
+        rule.onNodeWithText("Helpers").performClick()
         assertEquals(1, tasks)
         assertEquals(1, helpers)
     }
@@ -147,7 +147,7 @@ class WorkPanesTest {
     @Test fun withNoAgentsTheHelpersPaneSaysSoAndKeepsTheDoors() {
         showHelpers(SessionsUi())
         rule.onNodeWithText("This chat isn't watching any agents.").assertIsDisplayed()
-        rule.onNodeWithText("Coding tools").assertIsDisplayed()
+        rule.onNodeWithText("Helpers").assertIsDisplayed()
     }
 
     @Test fun showingTheHelpersPaneReadsTheAgentsOnce() {

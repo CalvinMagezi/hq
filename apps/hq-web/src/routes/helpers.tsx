@@ -1,6 +1,6 @@
 import { t } from '~/strings'
 import { useNameTheTab } from '~/lib/docTitle'
-import { createFileRoute, useParams } from '@tanstack/react-router'
+import { createFileRoute, useNavigate, useParams } from '@tanstack/react-router'
 import { MoreHorizontal, PanelLeftClose, Plus, Terminal, TriangleAlert } from 'lucide-react'
 import { useEffect, useMemo, useState } from 'react'
 import { NewAgentDialog } from '~/components/sessions/NewAgentDialog'
@@ -193,6 +193,7 @@ function SectionTitle({ children, count }: { children: string; count: number }) 
 }
 
 function AgentList({ away, offWhy, list, hosts, selectedId, showArchived, onShowArchived, onNew, onStopAll, onStopEverything, onCollapse, task, onShowAll }: ListProps) {
+  const go = useNavigate()
   const inHub = useInHub()
   const [archiveError, setArchiveError] = useState<string | null>(null)
   const [busyId, setBusyId] = useState<string | null>(null)
@@ -301,6 +302,7 @@ function AgentList({ away, offWhy, list, hosts, selectedId, showArchived, onShow
             <div role="menu" className="a-menu absolute right-0 top-full z-10">
               {menuItem(showArchived ? t('helpers_hide_archived') : t('helpers_show_archived'), () => onShowArchived(!showArchived))}
               {menuItem(t('helpers_archive_finished'), () => void archiveFinished(), busyId !== null || toArchive.length === 0)}
+              {menuItem(t('act_from_helpers'), () => void go({ to: '/activity' }))}
               <div className="a-menu-sep" />
               {menuItem(t('stop_all_act'), onStopAll, offWhy !== null)}
             </div>

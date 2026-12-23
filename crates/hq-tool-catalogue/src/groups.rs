@@ -42,6 +42,7 @@ pub(crate) const CATALOGUE: &[ToolSpec] = &[
     // Sessions, hosts and helpers.
     spec("session_history", Surfaces::Both, session_history).db(),
     spec("topics", Surfaces::Chat, topics).db(),
+    spec("topic_read", Surfaces::Mcp, topic_read).db(),
     spec("self_update", Surfaces::Both, self_update).db(),
     spec("harness_session", Surfaces::Both, harness_session).db(),
     spec("host", Surfaces::Both, host).db(),
@@ -49,6 +50,7 @@ pub(crate) const CATALOGUE: &[ToolSpec] = &[
     spec("approvals_census", Surfaces::Mcp, approvals_census).db(),
     spec("trace", Surfaces::Mcp, trace).db(),
     spec("browser", Surfaces::Chat, browser).db(),
+    spec("helper_browser", Surfaces::Mcp, helper_browser),
     spec("background_turns", Surfaces::Both, background_turns).db(),
     spec("subagent_runs", Surfaces::Both, subagent_runs).db(),
     spec("watches", Surfaces::Chat, watches).db(),
@@ -184,10 +186,10 @@ fn topics(s: &ToolServices) -> Tools {
     if !hq_db::owner_prefs::topics_on(&db, on) {
         return Vec::new();
     }
-    let mut tools: Tools = vec![
-        Box::new(hq_tools::topic_read::TopicReadTool::new(db.clone())),
-        Box::new(hq_tools::topic_manage::TopicManageTool::new(db.clone())),
-    ];
+    let mut tools = topic_read(s);
+    tools.push(Box::new(hq_tools::topic_manage::TopicManageTool::new(
+        db.clone(),
+    )));
     if let Some(main) = typed_in_main(s, &db) {
         tools.push(Box::new(hq_tools::send_to_topic::SendToTopicTool::new(
             db,
@@ -212,6 +214,12 @@ fn typed_in_main(s: &ToolServices, db: &hq_db::Database) -> Option<String> {
         .ok()
         .flatten()
         .filter(|main| *main == thread)
+}
+
+/// Reading a topic is also for outside agents (changing topics stays with the owner's chat). The
+/// server lists it always and the tool itself says when Topics is off.
+fn topic_read(s: &ToolServices) -> Tools {
+    vec![Box::new(hq_tools::topic_read::TopicReadTool::new(s.db()))]
 }
 
 /// Self-update lifecycle: branch, test and reinstall of HQ's own binary.
@@ -252,13 +260,25 @@ fn approvals_census(s: &ToolServices) -> Tools {
 
 /// What agents did, from the append-only ledger: over MCP, on the owner's full key.
 fn trace(s: &ToolServices) -> Tools {
-    vec![Box::new(hq_tools::trace::TraceTool::new(s.db()))]
+    vec![
+        Box::new(hq_tools::trace::TraceTool::new(s.db())),
+        Box::new(hq_tools::trace_export::TraceExportTool::new(
+            s.db(),
+            s.vault_path.clone(),
+        )),
+    ]
 }
 
 /// The owner's own Chrome: native chat only, never the MCP registry, where any local client
 /// could read their logged-in pages outside a chat's taint tracking.
 fn browser(_: &ToolServices) -> Tools {
     vec![Box::new(hq_tools::browser::BrowserTool::new())]
+}
+
+/// The sites the owner lent a helper. Over MCP, where it answers only a helper's own session:
+/// the gateway names the caller, and the computer holds the lend.
+fn helper_browser(_: &ToolServices) -> Tools {
+    vec![Box::new(hq_tools::browser::HelperBrowserTool::new())]
 }
 
 fn watch_origin(s: &ToolServices) -> Option<hq_tools::background_turns::WatchOrigin> {

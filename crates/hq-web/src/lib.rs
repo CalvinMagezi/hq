@@ -7,6 +7,7 @@ pub use api::HEALTH_SERVICE;
 pub use router::create_router;
 pub use vault_api::{lite_hides, lite_hides_resolved};
 mod adoption_api;
+mod agent_activity_api;
 mod app_lock_api;
 mod app_lock_gate;
 mod app_lock_reset;
@@ -115,6 +116,7 @@ mod usage_providers_api;
 mod vault_api;
 mod vault_health_api;
 mod verification_api;
+mod waiting;
 mod walk_away_api;
 mod web_push;
 mod workbench_api;
@@ -393,6 +395,8 @@ pub fn install_ask_runner(state: &Arc<WsState>) {
     if !hq_tools::send_to_topic::install_sender(Arc::new(ws::WebTopicSender::new(state))) {
         tracing::warn!("a topic sender was already installed; keeping it");
     }
+    // The advisor behind the pre-PR review in `harness_session_publish`.
+    hq_tools::advisor::install_for_publish();
     // The coder loop behind `harness: "hq-edge"`, on this server's own provider router.
     if let Some(config) = state.hq_config.clone() {
         hq_tools::github::edge::install(Arc::new(hq_agent::edge_coder::AgentCoder::new(

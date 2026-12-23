@@ -2,6 +2,7 @@
 // Pure parsing, wording, and away-time logic live here so `bun test` covers them without a DOM;
 // `drawShift` only paints what those functions produce, using `textContent` for every field from HQ.
 import { clock } from './format'
+import { t } from '../../../../hq-web/src/strings'
 import { icon } from './icons'
 
 /** How long the window must be unattended before coming back opens the Shift report automatically. */
@@ -175,10 +176,10 @@ export function formatWaitingSince(iso: string | undefined): string {
   return `since ${clock(new Date(ms))}`
 }
 
-/** `These desks have spent $1.70 in all.`, or empty when spend is unknown. */
+/** `These helpers have spent $1.70 in all.`, or empty when spend is unknown. */
 export function formatSpend(usd: number | null): string {
   if (usd === null || !Number.isFinite(usd) || usd <= 0) return ''
-  return `These desks have spent $${usd.toFixed(2)} in all.`
+  return `These helpers have spent $${usd.toFixed(2)} in all.`
 }
 
 /** Whether coming back to the window should open the Shift report automatically. */
@@ -271,12 +272,12 @@ function cardSubline(kind: 'done' | 'failed' | 'waiting', desk: ShiftDesk): stri
 export function drawShift(doc: Document, root: HTMLElement, state: ShiftViewState, handlers: ShiftHandlers): void {
   const head = el(doc, 'div', 'shift-head')
   const headText = el(doc, 'div', 'shift-head-text')
-  headText.append(el(doc, 'b', '', 'Shift report'), el(doc, 'span', '', formatShiftRange(state.sinceMs, state.nowMs)))
+  headText.append(el(doc, 'b', '', t('away_card_title')), el(doc, 'span', '', formatShiftRange(state.sinceMs, state.nowMs)))
   head.append(headText)
 
   const body = el(doc, 'div', 'shift-body')
   if (state.loading) {
-    body.append(el(doc, 'p', 'shift-empty', 'Loading shift report...'))
+    body.append(el(doc, 'p', 'shift-empty', 'Loading...'))
     root.replaceChildren(head, body)
     return
   }
