@@ -173,34 +173,35 @@ pub fn create_thread(
     get_thread(conn, &thread_id)?.ok_or_else(|| anyhow::anyhow!("thread not found after create"))
 }
 
+const THREAD_COLS: &str = "thread_id, title, thread_type, initiated_by, status, created_at, \
+     updated_at, last_message_preview, unread_count, note_path, platform, external_id, private";
+
+fn row_to_thread(row: &rusqlite::Row) -> rusqlite::Result<ChatThread> {
+    Ok(ChatThread {
+        thread_id: row.get(0)?,
+        title: row.get(1)?,
+        thread_type: row.get(2)?,
+        initiated_by: row.get(3)?,
+        status: row.get(4)?,
+        created_at: row.get(5)?,
+        updated_at: row.get(6)?,
+        last_message_preview: row.get(7)?,
+        unread_count: row.get(8)?,
+        note_path: row.get(9)?,
+        platform: row.get(10)?,
+        external_id: row.get(11)?,
+        private: row.get::<_, i64>(12)? != 0,
+    })
+}
+
 pub fn get_thread(conn: &Connection, thread_id: &str) -> Result<Option<ChatThread>> {
-    let result = conn
+    Ok(conn
         .query_row(
-            "SELECT thread_id, title, thread_type, initiated_by, status,
-                    created_at, updated_at, last_message_preview, unread_count, note_path,
-                    platform, external_id, private
-               FROM chat_threads WHERE thread_id = ?1",
+            &format!("SELECT {THREAD_COLS} FROM chat_threads WHERE thread_id = ?1"),
             params![thread_id],
-            |row| {
-                Ok(ChatThread {
-                    thread_id: row.get(0)?,
-                    title: row.get(1)?,
-                    thread_type: row.get(2)?,
-                    initiated_by: row.get(3)?,
-                    status: row.get(4)?,
-                    created_at: row.get(5)?,
-                    updated_at: row.get(6)?,
-                    last_message_preview: row.get(7)?,
-                    unread_count: row.get(8)?,
-                    note_path: row.get(9)?,
-                    platform: row.get(10)?,
-                    external_id: row.get(11)?,
-                    private: row.get::<_, i64>(12)? != 0,
-                })
-            },
+            row_to_thread,
         )
-        .optional()?;
-    Ok(result)
+        .optional()?)
 }
 
 /// The thread a chat platform conversation is mirrored into, if it has one.
@@ -302,51 +303,15 @@ pub fn list_threads(
     offset: i64,
     platform: Option<&str>,
 ) -> Result<Vec<ChatThread>> {
-    let base = "SELECT thread_id, title, thread_type, initiated_by, status,
-                created_at, updated_at, last_message_preview, unread_count, note_path,
-                platform, external_id, private
-           FROM chat_threads
-          WHERE status = 'active' AND thread_type NOT IN ('machine', 'topic')";
-
-    let map_row = |row: &rusqlite::Row| -> rusqlite::Result<ChatThread> {
-        Ok(ChatThread {
-            thread_id: row.get(0)?,
-            title: row.get(1)?,
-            thread_type: row.get(2)?,
-            initiated_by: row.get(3)?,
-            status: row.get(4)?,
-            created_at: row.get(5)?,
-            updated_at: row.get(6)?,
-            last_message_preview: row.get(7)?,
-            unread_count: row.get(8)?,
-            note_path: row.get(9)?,
-            platform: row.get(10)?,
-            external_id: row.get(11)?,
-            private: row.get::<_, i64>(12)? != 0,
-        })
-    };
-
-    let mut out = Vec::new();
-    if let Some(platform) = platform {
-        let sql = format!(
-            "{base} AND platform = ?1 ORDER BY updated_at DESC, created_at DESC, thread_id DESC LIMIT ?2 OFFSET ?3"
-        );
-        let mut stmt = conn.prepare(&sql)?;
-        let rows = stmt.query_map(params![platform, limit, offset], map_row)?;
-        for row in rows {
-            out.push(row?);
-        }
-    } else {
-        let sql = format!(
-            "{base} ORDER BY updated_at DESC, created_at DESC, thread_id DESC LIMIT ?1 OFFSET ?2"
-        );
-        let mut stmt = conn.prepare(&sql)?;
-        let rows = stmt.query_map(params![limit, offset], map_row)?;
-        for row in rows {
-            out.push(row?);
-        }
-    }
-    Ok(out)
+    let sql = format!(
+        "SELECT {THREAD_COLS} FROM chat_threads
+          WHERE status = 'active' AND thread_type NOT IN ('machine', 'topic')
+            AND (?1 IS NULL OR platform = ?1)
+          ORDER BY updated_at DESC, created_at DESC, thread_id DESC LIMIT ?2 OFFSET ?3"
+    );
+    let mut stmt = conn.prepare(&sql)?;
+    let rows = stmt.query_map(params![platform, limit, offset], row_to_thread)?;
+    Ok(rows.collect::<rusqlite::Result<_>>()?)
 }
 
 /// The `meta` key of a line HQ posts into a chat for the owner to read (a task finished). Such a
