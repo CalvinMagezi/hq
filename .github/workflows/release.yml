@@ -1094,7 +1094,7 @@ jobs:
             echo "$TAG carries everything." >> "$GITHUB_STEP_SUMMARY"
           else
             echo "complete=false" >> "$GITHUB_OUTPUT"
-            list=$(sed 's/^/- /' <<< "$missing")
+            list="- ${missing//$'\n'/$'\n'- }"
             notes+=$'\n\n'"**Not in this build:**"$'\n'"$list"$'\n\n'"These did not build or publish in [this run]($RUN_URL). Devices that need them stay on the last build that had them."
             printf '%s is missing:\n%s\n' "$TAG" "$list" >> "$GITHUB_STEP_SUMMARY"
             echo "::warning title=Incomplete release::$TAG is missing: $(paste -sd, <<< "$missing")"
