@@ -597,3 +597,8 @@ textarea.a-input{min-height:96px;resize:vertical}
 .lanes-next{display:flex;align-items:center;justify-content:space-between;gap:8px;margin:8px 16px 0;min-height:36px}
 .lanes-note{margin:0 16px 8px}
 @media (max-width:420px){.lanes-fact{text-align:left;margin-left:0;flex-basis:100%}}
+
+/* ---------- paper: the page's words, without the buttons around them ---------- */
+@media print{
+  .a-top,.a-rail,.a-nav,.a-fab,.a-back,.hq-needs-tray,.hq-ask-dock,.vn-bar,.vn-tree,.an-bar,.a-pane-head button{display:none!important}
+}
