@@ -10,8 +10,12 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextClearance
 import androidx.compose.ui.test.performTextInput
+import androidx.core.graphics.Insets
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
 import example.hq.spike.ui.theme.HqTheme
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -69,5 +73,15 @@ class CaptureSheetTest {
         assertEquals(2, Widgets.rowsThatFit(130, 1f))
         assertEquals(1, Widgets.rowsThatFit(130, 1.6f))
         assertEquals(1, Widgets.rowsThatFit(40, 1f))
+    }
+
+    @Test fun aSheetFullOfWordsStopsBelowTheStatusBar() {
+        sheet(CaptureMode.Note, "Dairy books", List(200) { "A line of the page that was shared." }.joinToString("\n"))
+        val bar = 96
+        rule.runOnUiThread {
+            ViewCompat.dispatchApplyWindowInsets(rule.activity.window.decorView, WindowInsetsCompat.Builder().setInsets(WindowInsetsCompat.Type.statusBars(), Insets.of(0, bar, 0, 0)).build())
+        }
+        rule.waitForIdle()
+        assertTrue(rule.onNodeWithText("Capture").fetchSemanticsNode().boundsInRoot.top >= bar)
     }
 }
