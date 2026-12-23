@@ -954,6 +954,28 @@ stop after a time budget, so a very large folder shows "at least". The first rel
 `host.clean_*` must be installed on the computer once (`host_update`): an older host answers
 `unknown_method` and the tool says so.
 
+### Fixing a computer from chat
+
+"Restart the bridge on my MacBook", "that dev server is still running, stop it", "put it to sleep": each is one tool call and, for anything that changes the computer, one card. The tool is `host_fix` (`crates/hq-tools/src/host_fix/`); the host side is `crates/hq-host/src/ops/`; the shape both share is `crates/hq-core/src/machine_ops.rs`.
+
+**A look (`host.ops_look`) changes nothing and needs no card.** It runs fixed argument lists, reads no caller text, and says:
+
+| Part | What is in it |
+|------|---------------|
+| Services | HQ's own only, by a fixed id: `host`, `bridge`, `daemon`, `relay`. Whether each runs and whether it can be restarted from here |
+| Processes | Only what HQ started and is still running: work under a helper's pane (never the helper itself or its sandbox wrapper), a `host_run` command still going, and left-overs that carry HQ's mark after their pane closed. Program names only, no command lines |
+| Power | Whether the computer lets HQ's user sleep or restart it, and whether HQ could reach it again after a restart |
+
+**A change (`host.ops_apply`) always asks.** `restart_service`, `stop_process`, `sleep` and `restart_computer` are in the always-ask class: the card names the computer and says in plain words what happens and what it costs, bound to the exact arguments (`_hq_native_host_fix`). A helper, a team, a connector and a turn with nobody to ask cannot ask at all. The host works its list out again and acts only on what is still on it. `host.ops_apply` is a fenced method, so a stale hub is refused, and a locked-down host refuses it.
+
+- **Restarting a service.** The other services restart two seconds after the reply, so a restart of the bridge does not cut off its own answer. The host restarts itself only when its service manager started it, and only when no helper is working or waiting, unless the card says it cuts them off. A host started by hand, and a system service that needs an administrator, are reported and left.
+- **Stopping a process.** Ids are `<name>:<pid>:<start>`, so a number that was reused since the look matches nothing. It gets `SIGTERM`, then `SIGKILL` after three seconds.
+- **Restarting the computer.** A Mac with FileVault on, or without automatic login, stops at the login screen where HQ cannot reach it. So does a Linux machine with an encrypted disk or without lingering. The restart is refused there unless the call says `ok_if_it_stays_off`, and then the card says so.
+
+`hq machines fix [host]` shows the same look on the computer itself. The host must be on a build that has `host.ops_*` (`host_update`); an older one answers `unknown_method` and the tool says so.
+
+**Limits, said plainly.** Walk-away and charters do not lift these cards yet (`docs/techdebt/host-fix-always-asks.md`). The Mac commands have not been run on a real Mac (`docs/techdebt/host-fix-not-run-on-a-mac.md`). Moving files between machines is not built.
+
 ### Restore points: the way back from a command
 
 A command that deletes, moves, copies or resets files used to ask the owner every time, because

@@ -51,6 +51,15 @@ pub enum MachinesAction {
         #[arg(long)]
         json: bool,
     },
+    /// Show what could be fixed on a computer: HQ's services, programs HQ started that still run,
+    /// and whether it can sleep or restart. It changes nothing: ask HQ in chat to fix it
+    Fix {
+        /// The computer, as `hq machines list` names it (default: the only one that answers)
+        host: Option<String>,
+        /// Print JSON
+        #[arg(long)]
+        json: bool,
+    },
     /// Remove a machine you no longer have
     Forget { id: String },
     /// Who asked how a machine is: every read an outside agent tried, newest first, allowed or not
@@ -115,6 +124,19 @@ pub fn run(config: &HqConfig, action: MachinesAction) -> Result<()> {
             }
             Ok(())
         }
+        MachinesAction::Fix { host, json } => {
+            let host = match host {
+                Some(name) => hq_tools::agent_host::host(Some(&name))?,
+                None => hq_tools::helper_setup::only_reachable_host()?,
+            };
+            let reply = hq_tools::host_fix::look(&host)?;
+            if json {
+                writeln!(out, "{}", serde_json::to_string_pretty(&reply)?)?;
+            } else {
+                render_fix(&reply, &mut out)?;
+            }
+            Ok(())
+        }
         MachinesAction::Audit { limit, json } => {
             let rows = hq_db::machine_grants::audit_list(&db, limit.clamp(1, 500))?;
             if json {
@@ -168,6 +190,54 @@ fn render_audit(rows: &[hq_db::machine_grants::Audit], out: &mut impl Write) -> 
             if a.fresh { ", asked it now" } else { "" }
         )?;
     }
+    Ok(())
+}
+
+fn render_fix(reply: &Value, out: &mut impl Write) -> Result<()> {
+    writeln!(out, "{}", reply["summary"].as_str().unwrap_or("?"))?;
+    for s in reply["services"].as_array().into_iter().flatten() {
+        let why = s["why_not"].as_str().filter(|w| !w.is_empty());
+        writeln!(
+            out,
+            "  {:8} {}{}",
+            s["service"].as_str().unwrap_or("?"),
+            if s["running"] == true {
+                "running"
+            } else {
+                "DOWN"
+            },
+            why.map(|w| format!(" (cannot restart it from here: {w})"))
+                .unwrap_or_default()
+        )?;
+    }
+    for p in reply["processes_hq_started"]
+        .as_array()
+        .into_iter()
+        .flatten()
+    {
+        writeln!(
+            out,
+            "  {:>4}% {:>6} MB  {}  [{}] {}{}",
+            p["cpu_percent"].as_f64().unwrap_or(0.0),
+            p["memory_mb"].as_u64().unwrap_or(0),
+            p["program"].as_str().unwrap_or("?"),
+            p["id"].as_str().unwrap_or("?"),
+            if p["left_over"] == true {
+                "left over "
+            } else {
+                ""
+            },
+            p["from"].as_str().unwrap_or("")
+        )?;
+    }
+    let back = match reply["why_not_come_back"]
+        .as_str()
+        .filter(|w| !w.is_empty())
+    {
+        Some(why) => format!("would not come back after a restart: {why}"),
+        None => "would come back after a restart".into(),
+    };
+    writeln!(out, "  {back}")?;
     Ok(())
 }
 

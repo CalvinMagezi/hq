@@ -1189,6 +1189,11 @@ impl Host {
 
     /// Tells the host where its control socket is, so panes can be given the
     /// way to reach it. Called by the server when it binds.
+    /// Where this host keeps its socket and hook files, once it serves.
+    pub(crate) fn run_dir(&self) -> Option<PathBuf> {
+        lock(&self.run_dir).clone()
+    }
+
     pub fn set_run_dir(&self, dir: &Path) {
         *lock(&self.run_dir) = Some(dir.to_path_buf());
     }

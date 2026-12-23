@@ -122,6 +122,7 @@ mod walk_away_api;
 mod web_push;
 mod workbench_api;
 mod ws;
+pub use ws::save_running_replies;
 
 #[cfg(test)]
 use axum::Router;
