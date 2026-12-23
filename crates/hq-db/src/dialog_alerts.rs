@@ -169,7 +169,7 @@ pub fn get(db: &Database, item_id: &str) -> Result<Option<DialogAlert>> {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct OpenDecision {
     pub item_id: String,
-    /// The alert's title ("Harness session '...' is waiting for you").
+    /// The alert's title ("Helper '...' is waiting for you").
     pub title: String,
     #[serde(serialize_with = "crate::wire_time::utc")]
     pub asked_at: String,

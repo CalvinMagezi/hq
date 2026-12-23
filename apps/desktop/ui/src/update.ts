@@ -179,7 +179,7 @@ export function pillFor(s: Status, local: Local): Pill | null {
   if (s.phase === 'checking') return { text: 'Checking for updates…', title: '', kind: 'busy', action: 'none' }
   if (local.upToDate) {
     if (s.phase === 'off') return { text: 'Updates are off', title: s.reason, kind: 'note', action: 'none' }
-    if (s.error) return { text: 'Could not check', title: s.error, kind: 'warn', action: 'none' }
+    if (s.error) return { text: "Couldn't check", title: s.error, kind: 'warn', action: 'none' }
     return { text: `Up to date (${s.build})`, title: 'Click to see what each piece on this Mac runs', kind: 'note', action: 'versions' }
   }
   return null
@@ -305,7 +305,7 @@ export function startUpdateControl(doc: Document, backend: UpdateBackend): void 
       try {
         message = movedText(await backend.restartHost())
       } catch (e) {
-        message = `Could not move it: ${String(e)}. Nothing was lost; your terminals are still where they were.`
+        message = `Couldn't move it: ${String(e)}. Nothing was lost; your terminals are still where they were.`
       }
       void loadVersions()
     })

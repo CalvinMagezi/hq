@@ -102,25 +102,25 @@ class InboxWordsTest {
         (listOf("Bash command") + command + listOf("Do you want to proceed?", "❯ 1. Yes", "  2. No")).joinToString("\n") + "\n----- end session output -----\nRead it with x"
 
     @Test fun aShortCommandIsShownOnTheCardAndCanBeAnsweredThere() {
-        val c = InboxWords.card(item("Harness session 'claude in x' is waiting for you", bashNotice("ls -la"), source = "session-supervisor"))
+        val c = InboxWords.card(item("Helper 'claude in x' is waiting for you", bashNotice("ls -la"), source = "session-supervisor"))
         assertTrue(c.canAllow)
         assertEquals("Allow once", c.allowLabel)
         assertTrue(c.body.contains("ls -la"))
     }
 
     @Test fun aLongCommandOrAPlanIsNotAnsweredFromTheCardOrTheShade() {
-        val long = InboxWords.card(item("Harness session 'claude in x' is waiting for you", bashNotice("rm -rf build", "--flag-one --flag-two", "--flag-three --flag-four", "> /tmp/out.log"), source = "session-supervisor"))
+        val long = InboxWords.card(item("Helper 'claude in x' is waiting for you", bashNotice("rm -rf build", "--flag-one --flag-two", "--flag-three --flag-four", "> /tmp/out.log"), source = "session-supervisor"))
         assertFalse(long.canAllow)
         assertEquals("Open helper", long.allowLabel)
         assertEquals("s-7", long.sessionId)
         val plan = "Session s-8 on mac is blocked on a prompt or approval:\n----- session output -----\nWould you like to proceed?\n❯ 1. Yes, and auto-accept edits\n  2. No\n----- end session output -----"
-        val p = InboxWords.card(item("Harness session 'claude in x' is waiting for you", plan, source = "session-supervisor"))
+        val p = InboxWords.card(item("Helper 'claude in x' is waiting for you", plan, source = "session-supervisor"))
         assertFalse(p.canAllow)
         assertEquals("Open helper", p.allowLabel)
     }
 
     @Test fun aNoticeThatQuotesNoQuestionCannotBeAnsweredFromTheCard() {
-        val c = InboxWords.card(item("Harness session 'claude in x' is waiting for you", "Session s-9 on mac is blocked on a prompt or approval:\nRead it with x", source = "session-supervisor"))
+        val c = InboxWords.card(item("Helper 'claude in x' is waiting for you", "Session s-9 on mac is blocked on a prompt or approval:\nRead it with x", source = "session-supervisor"))
         assertFalse(c.canAllow)
         assertEquals("Open helper", c.allowLabel)
         assertEquals(emptyList<String>(), c.excerpt)
@@ -221,7 +221,7 @@ class InboxWordsTest {
         val pending = listOf(
             item("Delete 3 old backups?", "The nightly backup wants to remove them.", source = "backup"),
             item("FR-1: Check me", "done", source = "task_ready_for_review"),
-            item("Harness session 'claude in x' is waiting for you", blocked, source = "session-supervisor"),
+            item("Helper 'claude in x' is waiting for you", blocked, source = "session-supervisor"),
             item("Backup finished", "ok", actions = emptyList(), kind = "fyi"),
         )
         val lists = inboxLists(pending, emptyList())
@@ -262,7 +262,7 @@ class InboxWordsTest {
         example.hq.spike.data.HqClient.AlertDialog("hs-9", 7, "path", "Do you want to allow this?", "/tmp -> /private/tmp", approve, answered)
 
     @Test fun aDialogTheServerReadIsAnsweredThroughItNotByKeys() {
-        val c = InboxWords.card(item("Harness session 'copilot' is waiting for you", blocked, source = "session-supervisor").copy(dialog = dialog("Yes")))
+        val c = InboxWords.card(item("Helper 'copilot' is waiting for you", blocked, source = "session-supervisor").copy(dialog = dialog("Yes")))
         assertEquals(CardKind.HelperAsks, c.kind)
         assertEquals("Copilot needs your OK", c.title)
         assertEquals("Do you want to allow this?\n/tmp -> /private/tmp", c.body)
@@ -273,7 +273,7 @@ class InboxWordsTest {
     }
 
     @Test fun aDialogWithNoYesOnceAnswerOffersNoAllow() {
-        val c = InboxWords.card(item("Harness session 'copilot' is waiting for you", blocked, source = "session-supervisor").copy(dialog = dialog(null)))
+        val c = InboxWords.card(item("Helper 'copilot' is waiting for you", blocked, source = "session-supervisor").copy(dialog = dialog(null)))
         assertFalse(c.canAllow)
         assertEquals("Open helper", c.allowLabel)
         assertEquals(dialog(null), c.dialog)
