@@ -325,7 +325,7 @@ private fun rememberVaultPickers(onImport: (List<Uri>) -> Unit, onNotice: (Strin
     }
 }
 
-/** New: four rows. Import and Take a photo hand the file to the chat, where HQ reads it and writes the note. */
+/** New: five rows. Import and Take a photo hand the file to the chat, where HQ reads it and writes the note. */
 @Composable
 private fun NewSheet(actions: NotesActions, pickers: VaultPickers) {
     val close = { actions.onNewSheet(false) }
@@ -333,6 +333,7 @@ private fun NewSheet(actions: NotesActions, pickers: VaultPickers) {
     example.hq.spike.ui.chat.SheetFrame(close, top = null) {
         Text(stringResource(R.string.vault_new_in), style = HqType.H2, color = Mts.Ink, modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 8.dp))
         example.hq.spike.ui.chat.ActionRow(HqIcons.Edit, stringResource(R.string.quick_note_title), stringResource(R.string.vault_new_note_hint), { close(); actions.onNew(INBOX) })
+        example.hq.spike.ui.chat.ActionRow(HqIcons.Clock, stringResource(R.string.notes_new_meeting), null, { close(); actions.onNewMeeting() })
         example.hq.spike.ui.chat.ActionRow(HqIcons.File, stringResource(R.string.vault_import_file), stringResource(R.string.vault_import_file_hint), { close(); pickers.file() })
         example.hq.spike.ui.chat.ActionRow(HqIcons.Camera, stringResource(R.string.vault_take_photo), stringResource(R.string.vault_take_photo_hint), { close(); pickers.photo() })
         example.hq.spike.ui.chat.ActionRow(HqIcons.Paste, stringResource(R.string.vault_paste), stringResource(R.string.vault_paste_hint), { actions.onPasteNew(clipboard.getText()?.text.orEmpty()) })

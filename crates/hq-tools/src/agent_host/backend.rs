@@ -627,6 +627,26 @@ pub trait HostBackend: Send + Sync + std::fmt::Debug {
         })
     }
 
+    /// HQ's own services, the processes HQ started, and whether this machine can sleep or
+    /// restart (`host.ops_look`). It changes nothing and needs no approval.
+    fn ops_look(&self) -> Result<serde_json::Value, AgentHostError> {
+        Err(AgentHostError::Api {
+            code: "unsupported".into(),
+            message: format!(
+                "host '{}' cannot say what could be fixed there",
+                self.name()
+            ),
+        })
+    }
+
+    /// One change the owner approved on a card (`host.ops_apply`, an `hq_core::machine_ops::Op`).
+    fn ops_apply(&self, _op: &serde_json::Value) -> Result<serde_json::Value, AgentHostError> {
+        Err(AgentHostError::Api {
+            code: "unsupported".into(),
+            message: format!("host '{}' cannot be fixed from here", self.name()),
+        })
+    }
+
     /// One of the four restore point methods (`host.restore_begin`, `_seal`, `_undo`, `_list`):
     /// the way back from a command that changed files in a git repository on this machine. They
     /// run no command line. Only the built-in host can, and only a build that knows them.

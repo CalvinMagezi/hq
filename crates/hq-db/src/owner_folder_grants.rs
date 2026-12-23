@@ -30,6 +30,7 @@ pub fn grant(db: &Database, scope: &str, root: &str, ttl_secs: i64) -> Result<()
 
 fn grant_at(db: &Database, scope: &str, root: &str, ttl_secs: i64, now: i64) -> Result<()> {
     db.with_conn(|c| {
+        let scope = &crate::chat::allow_scope(c, scope);
         // A lapsed grant still holds the unique slot until it is revoked: retire it first.
         c.execute(
             "UPDATE owner_folder_grants SET revoked_at = ?3
@@ -54,6 +55,7 @@ pub fn live_roots(db: &Database, scope: &str) -> Result<Vec<String>> {
 
 fn live_roots_at(db: &Database, scope: &str, now: i64) -> Result<Vec<String>> {
     db.with_conn(|c| {
+        let scope = &crate::chat::allow_scope(c, scope);
         let mut stmt = c.prepare(
             "SELECT root FROM owner_folder_grants
              WHERE scope = ?1 AND revoked_at IS NULL AND expires_at > ?2 ORDER BY root",
@@ -67,6 +69,7 @@ fn live_roots_at(db: &Database, scope: &str, now: i64) -> Result<Vec<String>> {
 pub fn list(db: &Database, scope: &str) -> Result<Vec<OwnerFolderGrant>> {
     let now = Utc::now().timestamp();
     db.with_conn(|c| {
+        let scope = &crate::chat::allow_scope(c, scope);
         let mut stmt = c.prepare(
             "SELECT id, root, created_at, expires_at, uses, last_used_at FROM owner_folder_grants
              WHERE scope = ?1 AND revoked_at IS NULL AND expires_at > ?2 ORDER BY root",
@@ -88,6 +91,7 @@ pub fn list(db: &Database, scope: &str) -> Result<Vec<OwnerFolderGrant>> {
 /// Revokes grant `id`, but only if it belongs to `scope`. True when one was revoked.
 pub fn revoke(db: &Database, scope: &str, id: i64) -> Result<bool> {
     db.with_conn(|c| {
+        let scope = &crate::chat::allow_scope(c, scope);
         let n = c.execute(
             "UPDATE owner_folder_grants SET revoked_at = ?3
              WHERE id = ?1 AND scope = ?2 AND revoked_at IS NULL",
@@ -120,6 +124,7 @@ pub fn revoke_every(db: &Database) -> Result<usize> {
 /// Counts one call a grant of `scope` covering `root` let through.
 pub fn record_use(db: &Database, scope: &str, root: &str) -> Result<()> {
     db.with_conn(|c| {
+        let scope = &crate::chat::allow_scope(c, scope);
         c.execute(
             "UPDATE owner_folder_grants SET uses = uses + 1, last_used_at = ?3
              WHERE scope = ?1 AND root = ?2 AND revoked_at IS NULL",

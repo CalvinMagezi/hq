@@ -48,6 +48,9 @@ const SECRET_KEY_HINTS: &[&str] = &[
 
 pub(super) type SharedRecord = Arc<Mutex<TurnRecord>>;
 
+/// The line under a reply that HQ stopped in the middle of.
+pub(super) const RESTART_NOTE: &str = "_HQ restarted before this reply was finished._";
+
 #[derive(Default)]
 pub(crate) struct TurnRecord {
     content: String,
@@ -103,6 +106,8 @@ pub(crate) struct TurnRecord {
     /// Settings cards this reply asked for (`settings_show`), by id, in order. Saved as
     /// `meta.settings_cards`; the app asks the server for each card's rows when it draws it.
     settings_cards: Vec<String>,
+    /// HQ wrote this turn's message, passing on what the owner asked for in the main chat.
+    dispatched: bool,
     /// Where messages the owner sends while this reply runs are taken in (`steer`).
     steer: Arc<super::steer::SteerPort>,
 }
@@ -166,6 +171,18 @@ impl TurnRecord {
             via,
             ..Self::default()
         }
+    }
+
+    /// Marks a turn started by a prompt from the main chat (`topic_dispatch`).
+    pub(super) fn dispatched() -> Self {
+        Self {
+            dispatched: true,
+            ..Self::default()
+        }
+    }
+
+    pub(super) fn is_dispatched(&self) -> bool {
+        self.dispatched
     }
 
     /// Marks the reply off the record, as its question was.
@@ -497,6 +514,21 @@ impl TurnRecord {
         }
         self.credited_steps = self.steps.len();
         self.credits.push(entry);
+    }
+
+    /// HQ is stopping mid-reply: says so under what was written. A turn HQ started itself that
+    /// wrote nothing yet leaves nothing behind.
+    pub(super) fn cut_by_restart(&mut self) {
+        let did_work = !self.content.trim().is_empty() || !self.steps.is_empty();
+        if !did_work && self.driver.is_some() {
+            return;
+        }
+        let written = self.content.trim_end().len();
+        self.content.truncate(written);
+        if written > 0 {
+            self.content.push_str("\n\n");
+        }
+        self.content.push_str(RESTART_NOTE);
     }
 
     /// Takes the reply for saving, once. `final_text` replaces the streamed text

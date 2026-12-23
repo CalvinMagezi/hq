@@ -3,7 +3,6 @@ package example.hq.spike.ui.theme
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
@@ -12,27 +11,27 @@ import androidx.compose.ui.text.style.LineHeightStyle
 import androidx.compose.ui.unit.sp
 import example.hq.spike.R
 
-/** The MTS dark tokens from the design (hq-ui.css), by the design's own names. */
+/** The MTS dark tokens from the design (hq-ui.css), by the design's own names. The values are in apps/tokens/tokens.yaml. */
 object Mts {
-    val Surface000 = Color(0xFF000000)
-    val Surface100 = Color(0xFF231F20)
-    val Surface200 = Color(0xFF322E2F)
-    val Ink = Color(0xFFFFFFFF)
-    val InkMuted = Color(0xFFD0D2D3)
-    val Line = Color(0xFF8A8687)
-    val Hairline = Color(0xFF4A4647)
-    val BrandBlue = Color(0xFF00ADEE)
-    val BrandGreen = Color(0xFF22FF37)
-    val OnGreen = Color(0xFF000000)
-    val Amber = Color(0xFFFFB300)
-    val Danger = Color(0xFFFF6B6B)
-    val DangerHover = Color(0xFFFF8F8F)
-    val OnDanger = Color(0xFF000000)
+    val Surface000 = Palette.surface000
+    val Surface100 = Palette.surface100
+    val Surface200 = Palette.surface200
+    val Ink = Palette.ink
+    val InkMuted = Palette.inkMuted
+    val Line = Palette.line
+    val Hairline = Palette.hairline
+    val BrandBlue = Palette.brandBlue
+    val BrandGreen = Palette.brandGreen
+    val OnGreen = Palette.onGreen
+    val Amber = Palette.warn
+    val Danger = Palette.danger
+    val DangerHover = Palette.dangerHover
+    val OnDanger = Palette.onDanger
     val DangerText = Danger
-    val LauncherGround = Color(0xFF0A0A0F)
-    val BrandIndigo = Color(0xFF2E3191)
+    val LauncherGround = Palette.markGround
+    val BrandIndigo = Palette.brandIndigo
     /** Undo on the snackbar; the design uses it outside the MTS set. */
-    val UndoBlue = Color(0xFF00668F)
+    val UndoBlue = Palette.snackAction
 }
 
 val ClearSans = FontFamily(

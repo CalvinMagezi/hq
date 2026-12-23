@@ -57,6 +57,11 @@ pub(super) fn always_ask_reason(tool: &str, args: &Value) -> Option<String> {
     if tool == hq_tools::host_clean::TOOL && hq_tools::host_clean::changes_computer(args) {
         return Some("would remove files from a computer's disk".into());
     }
+    // Restarting a service, stopping a program, sleeping or restarting a computer interrupts work
+    // there, and a restart can leave it out of reach: never silent, and no charter lifts it.
+    if tool == hq_tools::host_fix::TOOL && hq_tools::host_fix::changes_computer(args) {
+        return Some("would change what is running on a computer".into());
+    }
     // Putting files back is never silent either: it overwrites what is on the disk now with what a
     // command removed, and a charter does not lift the card.
     if tool == hq_tools::host_undo::TOOL && hq_tools::host_undo::changes_computer(args) {
@@ -269,6 +274,12 @@ pub(super) fn topic_refusal(
     taint: &TaintTracker,
     can_ask: bool,
 ) -> Option<String> {
+    // What is handed to a topic chat is its instruction there, so no card: the chat must be clean.
+    if tool == hq_tools::send_to_topic::TOOL {
+        return (taint.is_tainted() || taint.is_not_typed()).then(|| {
+            "Not sent: HQ passes work to a topic only from a chat the owner is typing in that has not read outside text (a web page, a file, an email or another agent). Tell the owner what you would send, so they can say it in the topic's chat.".to_string()
+        });
+    }
     if tool != hq_tools::topic_manage::TOOL || !hq_tools::topic_manage::needs_clean_chat(args) {
         return None;
     }
@@ -651,6 +662,22 @@ mod tests {
         assert_eq!(q("tokio release notes".into()), None);
         assert_eq!(q("note ".repeat(40)), None, "200 characters is fine");
         assert!(q("note ".repeat(70)).is_some());
+    }
+
+    /// What is passed to a topic chat is its instruction there, so it needs a clean typed turn,
+    /// card or no card.
+    #[test]
+    fn work_goes_to_a_topic_only_from_a_clean_typed_turn() {
+        let tool = hq_tools::send_to_topic::TOOL;
+        let args = json!({"topic": "website", "prompt": "fix the form"});
+        let clean = TaintTracker::new();
+        assert_eq!(topic_refusal(tool, &args, &clean, true), None);
+        for can_ask in [true, false] {
+            assert!(topic_refusal(tool, &args, &tainted(), can_ask).is_some());
+        }
+        let routine = TaintTracker::new();
+        routine.set_unattended();
+        assert!(topic_refusal(tool, &args, &routine, true).is_some());
     }
 
     #[test]

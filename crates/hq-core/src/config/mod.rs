@@ -16,6 +16,7 @@ mod decisions;
 mod disk_reserve;
 mod disk_watchdog;
 mod edge_cache;
+mod egress;
 mod github_write;
 mod governance;
 mod harness;
@@ -86,6 +87,10 @@ pub use decisions::{
 pub use disk_reserve::DiskReserveConfig;
 pub use disk_watchdog::DiskWatchdogConfig;
 pub use edge_cache::EdgeCacheConfig;
+pub use egress::{
+    Audience, EgressConfig, LOCAL as EGRESS_LOCAL, Recipient, Refusal, agent_audience,
+    backend_recipient, model_audience, split_rule as split_egress_rule,
+};
 pub use github_write::GithubWriteConfig;
 pub use governance::*;
 pub use harness::*;
@@ -391,6 +396,10 @@ pub struct HqConfig {
     #[serde(default)]
     pub advisor: AdvisorConfig,
 
+    /// Which model providers and outside agents may read which vault folders. Empty: no limits.
+    #[serde(default)]
+    pub egress: EgressConfig,
+
     /// claude.ai custom connector over OAuth. Off by default.
     #[serde(default)]
     pub mcp_connector: McpConnectorConfig,
@@ -640,6 +649,7 @@ impl Default for HqConfig {
             usage_ledger: UsageLedgerConfig::default(),
             edge_cache: EdgeCacheConfig::default(),
             advisor: AdvisorConfig::default(),
+            egress: EgressConfig::default(),
             mcp_connector: McpConnectorConfig::default(),
             web_push: WebPushConfig::default(),
             bridge: BridgeServicesConfig::default(),

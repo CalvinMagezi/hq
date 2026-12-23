@@ -16,14 +16,14 @@ export interface Place {
 }
 
 export const PLACES: Place[] = [
-  { view: 'web:/chat', label: 'HQ', title: 'Talk to HQ (Option Cmd 0)', icon: 'hq', kind: 'hq' },
-  { view: 'terminals', label: 'Floors', title: 'Your folders and the helpers working in them', icon: 'floor', kind: 'floors' },
-  { view: 'web:/inbox', label: t('place_inbox'), title: 'Everything waiting for your answer (Option Cmd 3)', icon: 'approve', kind: 'room' },
-  { view: 'fleet', label: 'Map', title: 'Every helper on this computer', icon: 'map', kind: 'room' },
-  { view: 'web:/tasks', label: t('place_tasks'), title: 'The tasks HQ and its helpers are working through', icon: 'ops', kind: 'room' },
-  { view: 'web:/notes', label: 'Vault', title: 'Notes and topics (Option Cmd 1)', icon: 'vault', kind: 'room' },
-  { view: 'tests', label: 'Test lab', title: 'Browser test runs on this computer', icon: 'testlab', kind: 'room' },
-  { view: 'hub', label: 'Building', title: 'This computer, devices, helpers and settings', icon: 'building', kind: 'room' },
+  { view: 'web:/chat', label: 'HQ', title: t('term_spine_hq_hint'), icon: 'hq', kind: 'hq' },
+  { view: 'terminals', label: t('term_floors'), title: t('term_spine_floors_hint'), icon: 'floor', kind: 'floors' },
+  { view: 'web:/inbox', label: t('place_inbox'), title: t('term_spine_inbox_hint'), icon: 'approve', kind: 'room' },
+  { view: 'fleet', label: t('term_map'), title: t('term_spine_map_hint'), icon: 'map', kind: 'room' },
+  { view: 'web:/tasks', label: t('place_tasks'), title: t('term_spine_tasks_hint'), icon: 'ops', kind: 'room' },
+  { view: 'web:/notes', label: t('term_vault'), title: t('term_spine_vault_hint'), icon: 'vault', kind: 'room' },
+  { view: 'tests', label: t('term_test_lab'), title: t('term_spine_tests_hint'), icon: 'testlab', kind: 'room' },
+  { view: 'hub', label: t('term_building'), title: t('term_spine_building_hint'), icon: 'building', kind: 'room' },
 ]
 
 export const HQ: Place = PLACES[0]

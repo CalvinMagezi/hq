@@ -214,6 +214,19 @@ fn render_turns(db: &Database, now: i64, out: &mut dyn Write) -> Result<()> {
     let since = now - DAILY_WINDOW_DAYS * SECS_PER_DAY;
     let shapes = db.with_conn(|conn| hq_db::turn_shape::chat_turn_shapes(conn, since))?;
     writeln!(out, "Chat turns by call, last {DAILY_WINDOW_DAYS} days\n")?;
+    let reads = db.with_conn(|conn| hq_tools::read_runs::since(conn, since))?;
+    if reads.replies > 0 {
+        writeln!(
+            out,
+            "  {} of {} replies read 3 or more things in a row, {} of them over several model calls",
+            reads.replies_with_run, reads.replies, reads.replies_with_chain
+        )?;
+        writeln!(
+            out,
+            "  one script per run would save at most {} of {} model calls; the runs sent {} of {} tool result bytes\n",
+            reads.calls_saved_at_most, reads.model_calls, reads.run_bytes, reads.tool_bytes
+        )?;
+    }
     if shapes.is_empty() {
         return write_no_data(out);
     }
@@ -668,6 +681,35 @@ mod tests {
         assert!(text.contains("first call of a turn"), "{text}");
         assert!(text.contains("later calls of a turn"), "{text}");
         assert!(text.contains("95% cached"), "{text}");
+    }
+
+    #[test]
+    fn turns_view_counts_reads_made_one_model_call_at_a_time() {
+        let db = Database::open_memory().unwrap();
+        let spans = serde_json::json!([
+            {"kind": "model"}, {"kind": "tool", "name": "vault_search", "bytes_out": 10},
+            {"kind": "model"}, {"kind": "tool", "name": "vault_read", "bytes_out": 20},
+            {"kind": "model"}, {"kind": "tool", "name": "vault_read", "bytes_out": 30},
+            {"kind": "model"},
+        ]);
+        db.with_conn(|conn| {
+            let thread = hq_db::chat::create_thread(conn, "t", "owner", "chat")?;
+            let meta = serde_json::json!({"timings": {"spans": spans}});
+            hq_db::chat::add_message_with_meta(
+                conn,
+                &thread.thread_id,
+                "assistant",
+                "done",
+                Some(&meta),
+            )
+        })
+        .unwrap();
+        let mut out = Vec::new();
+        render(&db, "turns", chrono::Utc::now().timestamp(), &mut out).unwrap();
+        let text = String::from_utf8(out).unwrap();
+        assert!(text.contains("1 of 1 replies read 3 or more"), "{text}");
+        assert!(text.contains("at most 2 of 4 model calls"), "{text}");
+        assert!(text.contains("60 of 60 tool result bytes"), "{text}");
     }
 
     #[test]

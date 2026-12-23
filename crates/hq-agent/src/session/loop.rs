@@ -20,6 +20,7 @@ use super::AgentSession;
 use super::catalog::catalog_section;
 use super::context::estimate_token_count;
 use super::credits::StepUsage;
+use super::steered_reply::SteeredReply;
 use super::stream::{TurnOutput, wait_for_cancel};
 use crate::backend::BackendError;
 
@@ -152,8 +153,13 @@ impl AgentSession {
         self.end_run(&result);
 
         // Once per prompt, on the exchange the user actually saw. A tainted turn is skipped:
-        // its reply may repeat text from outside, and memory outlives the session.
-        let tainted = self.taint.as_ref().is_some_and(|t| t.is_tainted());
+        // its reply may repeat text from outside, and memory outlives the session. So is a turn
+        // that read a ruled folder: a memory reaches whichever model the next chat runs on.
+        let tainted = self.taint.as_ref().is_some_and(|t| t.is_tainted())
+            || self
+                .egress_gate
+                .as_ref()
+                .is_some_and(|g| g.holds_ruled_notes());
         if let (Some(callback), Ok(done)) = (&self.post_turn_callback, &result)
             && !tainted
             && !done.text().trim().is_empty()
@@ -189,6 +195,12 @@ impl AgentSession {
     /// [`ProviderChain`](crate::backend::ProviderChain). This loop owns only
     /// context compaction/overflow recovery and session-level limits.
     async fn run_turns(&mut self, stream: bool) -> Result<SessionResult> {
+        let mut reply = SteeredReply::default();
+        let result = self.turn_loop(stream, &mut reply).await;
+        reply.whole(result)
+    }
+
+    async fn turn_loop(&mut self, stream: bool, reply: &mut SteeredReply) -> Result<SessionResult> {
         let root_caps = self.backend.root_capabilities();
         let hq_managed_tools = root_caps.tools;
         // A streaming request only makes sense when the primary streams; a
@@ -220,7 +232,8 @@ impl AgentSession {
                 .unwrap_or_else(std::sync::PoisonError::into_inner)
                 .take();
             if let Some(text) = steer_text {
-                self.steer(&text);
+                self.take_steer(&text, reply);
+                last_text.clear();
                 continue;
             }
 
@@ -275,9 +288,11 @@ impl AgentSession {
                 // paired tool-result message, and a provider that enforces
                 // that pairing would reject the next request outright.
                 if !out.content.is_empty() {
+                    reply.wrote(&out.content);
                     self.push_assistant(out.content.clone(), Vec::new());
                 }
-                self.steer(&steer_text);
+                self.take_steer(&steer_text, reply);
+                last_text.clear();
                 continue;
             }
 
@@ -332,6 +347,7 @@ impl AgentSession {
             if let Some(cancelled) = self.run_tool_calls(&tool_calls).await {
                 return Ok(cancelled);
             }
+            reply.wrote(&content);
 
             turn += 1;
             self.emit(SessionEvent::TurnEnd { turn });

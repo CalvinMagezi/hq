@@ -1,6 +1,7 @@
 // Find in a terminal's scrollback: Cmd F opens a small bar in the top right of the pane, typing marks
 // every match and jumps to the nearest, Enter and Shift Enter (or Cmd G and Shift Cmd G) step through
 // them, Escape closes it and gives the keyboard back to the terminal. xterm.js does the searching.
+import { t as say } from '../../../../hq-web/src/strings'
 import { SearchAddon } from '@xterm/addon-search'
 import type { Terminal } from '@xterm/xterm'
 
@@ -14,8 +15,8 @@ const DECORATIONS = {
 /** The words under the box once a search has run. */
 export function resultText(count: number, index: number, typed: boolean): string {
   if (!typed) return ''
-  if (count === 0) return 'No results'
-  return index < 0 ? `${count}+` : `${index + 1} of ${count}`
+  if (count === 0) return say('term_no_results')
+  return index < 0 ? `${count}+` : say('term_x_of_y', { done: index + 1, total: count })
 }
 
 export class FindBar {
@@ -36,8 +37,8 @@ export class FindBar {
     this.input.type = 'text'
     this.input.spellcheck = false
     this.input.autocomplete = 'off'
-    this.input.placeholder = 'Find'
-    this.input.setAttribute('aria-label', 'Find in this terminal')
+    this.input.placeholder = say('term_find')
+    this.input.setAttribute('aria-label', say('term_find_here'))
     this.count = doc.createElement('span')
     this.count.className = 'find-count'
     const button = (label: string, title: string, run: () => void): HTMLButtonElement => {
@@ -53,9 +54,9 @@ export class FindBar {
     this.bar.append(
       this.input,
       this.count,
-      button('↑', 'Previous match (Shift Enter)', () => this.step(false)),
-      button('↓', 'Next match (Enter)', () => this.step(true)),
-      button('×', 'Close (Escape)', () => this.close()),
+      button('↑', say('term_find_prev'), () => this.step(false)),
+      button('↓', say('term_find_next'), () => this.step(true)),
+      button('×', say('term_close_escape'), () => this.close()),
     )
     host.append(this.bar)
     this.addon.onDidChangeResults(({ resultIndex, resultCount }) => {

@@ -298,6 +298,7 @@ internal fun VoiceSheet(state: VoiceState, dl: DlState, item: Item, onOp: (Op) -
                 }
             }
             if (state.textLeftOut) Text(w.s(R.string.voice_text_left_out), style = HqType.BodySm, color = Mts.InkMuted)
+            if (state.moneyTextLeftOut) Text(w.s(R.string.voice_text_money_left_out), style = HqType.BodySm, color = Mts.InkMuted)
             if (state.screenHint && !needsModel) {
                 Text(w.s(R.string.voice_screen_hint), style = HqType.BodySm, color = Mts.InkMuted)
                 SheetButton(w.s(R.string.assist_open_android), onClick = onScreenHint)

@@ -409,3 +409,23 @@ fn a_plain_github_clone_is_workspace_and_nothing_else_is() {
         assert_eq!(class_of(&call(argv)), Class::Sensitive, "{argv:?}");
     }
 }
+
+#[test]
+fn a_fetch_may_name_a_branch_with_a_slash_and_nothing_that_writes_elsewhere() {
+    for argv in [
+        &["git", "fetch", "origin", "fix/some-branch"][..],
+        &["git", "fetch", "--prune", "origin", "hq/x"],
+        &["git", "fetch", "origin", "main"],
+    ] {
+        assert_eq!(label(argv).as_deref(), Some("git fetch"), "{argv:?}");
+    }
+    for argv in [
+        &["git", "fetch", "origin", "main:other"][..],
+        &["git", "fetch", "origin", "+fix/x"],
+        &["git", "fetch", "origin", "../x"],
+        &["git", "fetch", "fix/x", "main"],
+        &["git", "fetch", "origin", "main", "other"],
+    ] {
+        assert_eq!(label(argv), None, "{argv:?}");
+    }
+}

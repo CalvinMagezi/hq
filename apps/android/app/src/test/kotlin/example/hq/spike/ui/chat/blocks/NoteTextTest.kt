@@ -40,4 +40,13 @@ class NoteTextTest {
         val long = (1..40).joinToString("\n") { "k$it: v" }
         assertEquals("---\n$long\n---\nbody", NoteText.withoutFrontmatter("---\ntitle: x\n---\n---\n$long\n---\nbody"))
     }
+
+    @Test
+    fun theCursorLandsOnTheEmptyLineUnderAHeading() {
+        val body = "## Agenda\n\n\n## Notes\n\n\n## Actions\n"
+        assertEquals("## Agenda\n\n\n## Notes\n\n", body.take(NoteText.caretUnder(body, "## Notes")))
+        assertEquals(9, NoteText.caretUnder("## Notes\nx", "## Notes"))
+        assertEquals(8, NoteText.caretUnder("## Notes", "## Notes"))
+        assertEquals(11, NoteText.caretUnder("no headings", "## Notes"))
+    }
 }

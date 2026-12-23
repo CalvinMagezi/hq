@@ -448,7 +448,7 @@ async fn every_listed_tool_name() -> std::collections::BTreeSet<String> {
         dir.path().join("Agents"),
         Some(&config),
     );
-    let chat = ToolServices::chat(
+    let mut chat = ToolServices::chat(
         dir.path(),
         Some(std::sync::Arc::new(hq_db::Database::open_memory().unwrap())),
         &config,
@@ -462,6 +462,16 @@ async fn every_listed_tool_name() -> std::collections::BTreeSet<String> {
             cache: FileStateCache::default(),
             history: FileHistory::default(),
         },
+    );
+    // The main chat, which is where `send_to_topic` is listed.
+    let main = chat
+        .db
+        .as_ref()
+        .unwrap()
+        .with_conn(|c| Ok(hq_db::chat::main_thread(c)?.thread_id))
+        .unwrap();
+    chat.chat.as_mut().unwrap().identity = Some(
+        hq_core::identity::RequestIdentity::from_web_thread(&main, false, false),
     );
     let mut names: std::collections::BTreeSet<String> =
         web_chat_tool_names().await.into_iter().collect();

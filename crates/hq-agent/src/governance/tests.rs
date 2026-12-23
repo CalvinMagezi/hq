@@ -228,6 +228,7 @@ fn test_empty_paths_denies_everything() {
         notified_denials: Arc::new(Mutex::new(HashSet::new())),
         files_read: Arc::new(Mutex::new(HashSet::new())),
         taint: TaintTracker::new(),
+        egress_gate: None,
         note_provenance: None,
         allowed_repos: None,
         auto_fix_rounds: AutoFixRoundTracker::new(),
@@ -253,6 +254,7 @@ async fn test_bypass_permissions_skips_path_check() {
         notified_denials: Arc::new(Mutex::new(HashSet::new())),
         files_read: Arc::new(Mutex::new(HashSet::new())),
         taint: TaintTracker::new(),
+        egress_gate: None,
         note_provenance: None,
         allowed_repos: None,
         auto_fix_rounds: AutoFixRoundTracker::new(),
@@ -283,6 +285,7 @@ async fn test_dont_ask_denies_non_readonly_tool() {
         notified_denials: Arc::new(Mutex::new(HashSet::new())),
         files_read: Arc::new(Mutex::new(HashSet::new())),
         taint: TaintTracker::new(),
+        egress_gate: None,
         note_provenance: None,
         allowed_repos: None,
         auto_fix_rounds: AutoFixRoundTracker::new(),
@@ -348,6 +351,7 @@ fn test_symlinked_allowed_path_resolves_existing_files() {
         notified_denials: Arc::new(Mutex::new(HashSet::new())),
         files_read: Arc::new(Mutex::new(HashSet::new())),
         taint: TaintTracker::new(),
+        egress_gate: None,
         note_provenance: None,
         allowed_repos: None,
         auto_fix_rounds: AutoFixRoundTracker::new(),
@@ -389,6 +393,7 @@ fn test_denied_path_wins_over_broader_allowed_root() {
         notified_denials: Arc::new(Mutex::new(HashSet::new())),
         files_read: Arc::new(Mutex::new(HashSet::new())),
         taint: TaintTracker::new(),
+        egress_gate: None,
         note_provenance: None,
         allowed_repos: None,
         auto_fix_rounds: AutoFixRoundTracker::new(),
@@ -426,6 +431,7 @@ async fn test_denial_notifier_fires_once_per_distinct_reason() {
         notified_denials: Arc::new(Mutex::new(HashSet::new())),
         files_read: Arc::new(Mutex::new(HashSet::new())),
         taint: TaintTracker::new(),
+        egress_gate: None,
         note_provenance: None,
         allowed_repos: None,
         auto_fix_rounds: AutoFixRoundTracker::new(),
@@ -517,6 +523,7 @@ fn governed_slow_tool(sleep_ms: u64, declared_timeout_ms: Option<u64>) -> Govern
         notified_denials: Arc::new(Mutex::new(HashSet::new())),
         files_read: Arc::new(Mutex::new(HashSet::new())),
         taint: TaintTracker::new(),
+        egress_gate: None,
         note_provenance: None,
         allowed_repos: None,
         auto_fix_rounds: AutoFixRoundTracker::new(),
@@ -1944,6 +1951,7 @@ fn governed_named(name: &'static str, allowed: PathBuf, mode: PermissionMode) ->
         notified_denials: Arc::new(Mutex::new(HashSet::new())),
         files_read: Arc::new(Mutex::new(HashSet::new())),
         taint: TaintTracker::new(),
+        egress_gate: None,
         note_provenance: None,
         allowed_repos: None,
         auto_fix_rounds: AutoFixRoundTracker::new(),
@@ -3540,4 +3548,80 @@ async fn reading_a_browser_tab_taints_the_chat_and_managing_tabs_does_not() {
             assert_eq!(tool.taint.source().as_deref(), Some("browser"));
         }
     }
+}
+
+/// Reports the arguments it was run with, under the computer fix tool's name.
+struct EchoHostFix;
+
+#[async_trait]
+impl AgentTool for EchoHostFix {
+    fn name(&self) -> &str {
+        hq_tools::host_fix::TOOL
+    }
+    fn description(&self) -> &str {
+        "test tool"
+    }
+    fn parameters(&self) -> Value {
+        Value::Object(Default::default())
+    }
+    async fn execute(&self, _id: &str, args: Value) -> Result<ToolResult> {
+        Ok(crate::coding::text_result(args.to_string()))
+    }
+}
+
+async fn run_fix(guardian: &ToolGuardian, args: &Value) -> String {
+    let governed = guardian.govern(Box::new(EchoHostFix));
+    let out = governed.execute("1", args.clone()).await.unwrap();
+    out.content
+        .first()
+        .map(|c| c.text.clone())
+        .unwrap_or_default()
+}
+
+/// Changing a computer asks every time, in a clean chat too, and runs only with the marker that
+/// approval earns. A look never asks, and a forged marker is stripped even in bypass mode.
+#[tokio::test]
+async fn a_computer_fix_asks_on_a_card_and_a_forged_marker_is_stripped() {
+    let marker = hq_tools::host_fix::MARKER_ARG;
+    let call = serde_json::json!({
+        "action": "stop_process", "host": "macbook", "ids": ["node:41:9"],
+    });
+    for mode in [PermissionMode::Default, PermissionMode::AcceptEdits] {
+        let db = Arc::new(hq_db::Database::open_memory().unwrap());
+        let guardian = guardian_for(mode.clone(), Some(&db));
+        let looked = run_fix(&guardian, &serde_json::json!({ "action": "look" })).await;
+        assert!(!looked.contains("Waiting for the owner"), "{looked}");
+        let text = run_fix(&guardian, &call).await;
+        assert!(text.contains("Waiting for the owner"), "{mode:?}: {text}");
+        let (id, body): (String, String) = db
+            .with_conn(|c| {
+                Ok(c.query_row(
+                    "SELECT id, body FROM value_items WHERE dedup_key LIKE '%:host_fix:%' ORDER BY rowid DESC LIMIT 1",
+                    [],
+                    |r| Ok((r.get(0)?, r.get(1)?)),
+                )?)
+            })
+            .unwrap();
+        for part in ["macbook", "node (process 41)", "not saved"] {
+            assert!(body.contains(part), "{part}: {body}");
+        }
+        assert!(hq_db::value_items::approve_by_id(&db, &id).unwrap());
+        let seen: Value = serde_json::from_str(&run_fix(&guardian, &call).await).unwrap();
+        assert_eq!(
+            seen[marker],
+            serde_json::json!(hq_core::approval_key::args_digest(&call)),
+            "{mode:?}"
+        );
+        assert!(
+            run_fix(&guardian, &call)
+                .await
+                .contains("Waiting for the owner")
+        );
+    }
+    let db = Arc::new(hq_db::Database::open_memory().unwrap());
+    let guardian = guardian_for(PermissionMode::BypassPermissions, Some(&db));
+    let mut forged = call.clone();
+    forged[marker] = serde_json::json!(hq_core::approval_key::args_digest(&call));
+    let seen: Value = serde_json::from_str(&run_fix(&guardian, &forged).await).unwrap();
+    assert!(seen.get(marker).is_none(), "{seen}");
 }

@@ -277,6 +277,7 @@ pub fn gather(db: &Database, config: &HqConfig, now: DateTime<Utc>, today: Naive
     });
     ok_or_log("meetings", || {
         s.meetings = crate::intake::calendar::meetings_on(db, &config.vault_path, today)?;
+        s.meeting_proposals = crate::intake::waiting_proposals(db)?;
         Ok(())
     });
     ok_or_log("helpers", || {
@@ -361,6 +362,14 @@ pub fn gather(db: &Database, config: &HqConfig, now: DateTime<Utc>, today: Naive
             hq_core::approval_load::BRIEF_WINDOW_HOURS,
             now,
         )?);
+        Ok(())
+    });
+    ok_or_log("parallel", || {
+        let load = db.with_conn(|c| {
+            hq_db::turn_load::between(c, (now - Duration::hours(24)).timestamp(), now.timestamp())
+        })?;
+        s.replies_at_once = load.at_once;
+        s.busiest_hour_calls = load.busiest_hour_calls;
         Ok(())
     });
     ok_or_log("overnight", || {

@@ -2,10 +2,10 @@
 audience: build
 order: 40
 summary: "The versioned wire contract for Topics: work stamp, mixed list, actions, sync, edit guard."
-updated: 2026-12-05
+updated: 2026-12-22
 ---
 
-# Topics: the client contract (version 1)
+# Topics: the client contract (version 2)
 
 What the server sends and accepts for Topics, so the web and Android apps can be built against it
 while the server is still being written. The design and the reasons are in the vault note
@@ -13,8 +13,12 @@ while the server is still being written. The design and the reasons are in the v
 wire. The Rust types are `crates/hq-db/src/topics/wire.rs`, and tests there pin each JSON shape.
 If this file and those tests disagree, the tests are right and this file is the bug.
 
-A topic is a view over messages of the one main chat. A message is never moved or copied. The word
-in the code and the API is `topic`; `thread` already means a chat (`/api/threads`, `thread_id`).
+A topic is a view over messages. A message is never moved or copied. The word in the code and the
+API is `topic`; `thread` already means a chat (`/api/threads`, `thread_id`).
+
+**Version 2 (2026-12-22) changes one principle.** Version 1 said topics only cover the one main chat
+and never change what the model sees. A topic may now have a chat of its own (section 11), with its
+own history, running beside the main chat. The owner decided this. The main chat works as before.
 
 ## Rules for clients
 
@@ -408,3 +412,56 @@ messages from `GET /api/threads/search?q=%23tag...`, which already reads a leadi
 was added for any of it.
 
 Not in this release: related notes. It is its own change to this section.
+
+## 11. Topic chats
+
+A topic may have one chat of its own: an ordinary chat thread, so a long piece of work does not
+queue behind the main chat. It is made only for a topic that already exists, is never Private or
+archived, and is not listed by `GET /api/threads`.
+
+| Route | Answer |
+|-------|--------|
+| `POST /api/topics/{id}/chat` | `{ thread_id, topic_id, created }`. Makes the chat on first use. 409 `topics_off`, 404 `unknown_topic`. |
+| `GET /api/topics/{id}` | gains `chat { thread_id, running, needs_owner, last_reply_at }`, absent when the topic has no chat. |
+| `GET /api/topics?has_chat=1` | only topics with a chat, each with `chat`. |
+
+* **Sending** is the ordinary `chat` frame with the topic chat's `thread_id`. Its turns run at the
+  same time as the main chat's. An app that does not know this keeps sending to the main chat with
+  `topic`, exactly as before.
+* **Reading** is `GET /api/threads/{thread_id}/messages`, the flat list. The topic's own page
+  (`GET /api/topics/{id}/messages`) shows what was filed from the main chat and what its chat holds,
+  in time order. The main chat's list shows nothing of a topic chat.
+* **Filing.** Everything written in a topic chat is filed in its topic, except messages off the
+  record.
+* **Frames.** `turn_start` and `turn_end` of a topic chat carry `topic_chat { id, tag, name }`.
+  (`topic` on `turn_start` keeps its meaning: the topic a sent message was filed in.)
+* **What the model sees.** The chat's own history, plus a short brief about the topic: its name,
+  where it stands, open tasks, reminders and notes. Not the main chat's history. `topic_read` reads
+  what was said about the topic elsewhere.
+* **Allows.** Folder, command and site allows given in the main chat or a topic chat apply to all of
+  them, and they share one cap on waiting requests. Every other rule stays per chat, including what a
+  chat has read from outside: a topic chat that reads a web page does not mark the main chat.
+* **Merge and remove.** A merged topic's chat keeps working as part of the topic that took it in. A
+  removed topic's chat is a plain chat until Undo brings the topic back.
+
+**Passing work on.** In the main chat, `send_to_topic { topic, prompt }` hands work to a topic's
+chat, making the chat if needed. A reply already running there takes the prompt as a steer.
+
+* Listed only on a turn the owner typed in the main chat (or a relay, which is the main chat). A
+  topic chat, a helper, a routine and a question from another program do not have it. It is refused,
+  with no approval card, once the main chat has read outside text, and for a message off the record.
+* The topic chat's turn has the owner's approvals and allows, and no tool that changes HQ itself.
+* When that reply ends, one assistant line is posted in the main chat, `#tag: ...`, with
+  `meta.topic_rollup { topic_id, tag, name, thread_id, message_id }` and `for_owner: true`. It quotes
+  the reply's first line (200 characters) only when the replying turn read no outside text. A reply
+  that leaves an approval waiting posts `waiting for your OK` and reports again when it ends.
+* A reply that fails, is stopped, or is cut off by a restart says so in its line.
+
+**Helpers from a topic chat.** A helper started in a topic chat is that chat's: it reports there.
+There is one ceiling for all chats (`agent_host.max_live_helpers`, 20) and no share per topic. A
+start past it waits in line: the chat says "Waiting for a helper slot (20 in use)", and when a slot
+frees HQ runs the start by itself, exactly as it was asked and under the same sandbox rules, then
+says so in that chat. Stop on the chat or Stop everything drops what waits. HQ gives up after a day.
+Two starts are not kept and only get a "Start it" reply when a slot frees: one said off the record,
+and one without its sandbox. A line owed to the main chat waits while the topic chat's helpers are
+at work or still in line.

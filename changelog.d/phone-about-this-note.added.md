@@ -1,0 +1,1 @@
+**About this note on the phone, and putting back what HQ changed.** A note's menu now shows who wrote each version and whether you checked it. When HQ or a helper changed a note, See before shows what it said, and Put it back restores it. Only the last change can be put back, and never over a newer edit.

@@ -44,6 +44,10 @@ impl Fake {
 
 #[async_trait]
 impl Gws for Fake {
+    async fn export(&self, _: &IntakeAccount, _: &str) -> Result<String> {
+        bail!("no documents here")
+    }
+
     async fn run(&self, account: &IntakeAccount, args: &[String]) -> Result<Output> {
         *self.calls.lock().unwrap() += 1;
         if self.broken == Some(account.label.as_str()) {

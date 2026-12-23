@@ -21,13 +21,23 @@ mod helpers;
 #[cfg(test)]
 mod main_chat_tests;
 mod record;
+#[cfg(test)]
+use record::RESTART_NOTE;
 mod request;
+mod restart;
+pub use restart::save_running_replies;
 #[cfg(test)]
 mod screen_tests;
 #[cfg(test)]
 mod shared_tests;
 mod steer;
 mod thread;
+mod topic_chat;
+#[cfg(test)]
+mod topic_chat_tests;
+mod topic_dispatch;
+#[cfg(test)]
+mod topic_dispatch_tests;
 #[cfg(test)]
 mod topic_tests;
 use record::SharedRecord;
@@ -40,6 +50,7 @@ pub(crate) use thread::{fold_config, thread_title};
 use thread::{open_thread, thread_history, with_quote};
 
 pub(crate) use ask::{WebAskRunner, reconcile_asks_after_restart};
+pub(crate) use topic_dispatch::{WebTopicSender, report_after_restart, sweep as sweep_topic_work};
 
 /// The reply running in a chat: how to stop it, and what it has done so far.
 pub(crate) struct ChatTurnSlot {
@@ -403,6 +414,7 @@ async fn end_chat_turn(state: &Arc<WsState>, thread_id: &str, after: AfterEnd) {
     crate::session_driver::turn_ended();
     let mut message_id = None;
     let mut resend = None;
+    let stopped = slot.is_some() && matches!(after, AfterEnd::KeepWaiting);
     if let Some(slot) = slot {
         slot.abort.abort();
         message_id = save_reply(&state.db, thread_id, &slot.record, None, true);
@@ -417,8 +429,24 @@ async fn end_chat_turn(state: &Arc<WsState>, thread_id: &str, after: AfterEnd) {
         );
     }
     state.broadcast(
-        &json!({"type": "turn_end", "thread_id": thread_id, "stopped": true, "message_id": message_id}).to_string(),
+        &topic_chat::tag(&state.db, Some(thread_id), json!({"type": "turn_end", "thread_id": thread_id, "stopped": true, "message_id": message_id})).to_string(),
     );
+    if stopped {
+        // A start that waited for a slot must not begin after the owner said stop.
+        if let Err(e) = state
+            .db
+            .with_conn(|c| hq_db::helper_waits::clear_thread(c, thread_id))
+        {
+            tracing::warn!(thread_id, "could not drop waiting helper starts: {e:#}");
+        }
+        topic_dispatch::report(
+            &state.db,
+            &state.tx,
+            thread_id,
+            None,
+            topic_dispatch::End::Stopped,
+        );
+    }
     // After `turn_end`, so every tab shows the old reply as over before the new one starts.
     if let Some(record) = resend {
         steer::requeue_unapplied(&record);
@@ -725,7 +753,8 @@ pub(crate) async fn start_driver_turn_if(
         .unwrap_or_else(|e| e.into_inner())
         .set_vault(state.vault_path.clone());
     steer::bind(&record, state);
-    state.broadcast(&json!({"type": "turn_start", "thread_id": thread_id}).to_string());
+    let started = json!({"type": "turn_start", "thread_id": thread_id});
+    state.broadcast(&topic_chat::tag(&state.db, Some(thread_id), started).to_string());
     let turn = ChatTurn {
         db: state.db.clone(),
         tx: state.tx.clone(),
@@ -788,20 +817,18 @@ pub(crate) fn post_assistant_message(
         .get("for_owner")
         .and_then(|v| v.as_bool())
         .unwrap_or(false);
-    state.broadcast(
-        &json!({
-            "type": "turn_end",
-            "thread_id": thread_id,
-            "message_id": saved.message_id,
-            "for_owner": for_owner,
-            "needs_owner": crate::reply_notice::proposes_to_owner(content)
-                || meta
-                    .get("quick_replies")
-                    .and_then(|q| q.as_array())
-                    .is_some_and(|q| !q.is_empty()),
-        })
-        .to_string(),
-    );
+    let ended = json!({
+        "type": "turn_end",
+        "thread_id": thread_id,
+        "message_id": saved.message_id,
+        "for_owner": for_owner,
+        "needs_owner": crate::reply_notice::proposes_to_owner(content)
+            || meta
+                .get("quick_replies")
+                .and_then(|q| q.as_array())
+                .is_some_and(|q| !q.is_empty()),
+    });
+    state.broadcast(&topic_chat::tag(&state.db, Some(thread_id), ended).to_string());
     Some(saved.message_id)
 }
 
@@ -926,6 +953,7 @@ impl ChatTurn {
             owner_resume,
             resume_allowed_tools,
             internal_repo_event,
+            dispatched,
         ) = {
             let record = self.record.lock().unwrap_or_else(|e| e.into_inner());
             (
@@ -937,8 +965,17 @@ impl ChatTurn {
                 record.is_owner_resume_turn(),
                 record.resume_allowed_tools(),
                 record.internal_repo_event(),
+                record.is_dispatched(),
             )
         };
+        // How many replies run beside each other, for the morning brief's count.
+        let running = self.turns.read().await.len().max(1) as i64;
+        if let Err(e) = self
+            .db
+            .with_conn(|c| hq_db::turn_load::note(c, running, chrono::Utc::now().timestamp()))
+        {
+            tracing::warn!("could not count the replies running: {e:#}");
+        }
         // The topic card for the owner's own message (`topics.route: card`): a few lines the turn
         // note carries in place of the topic list, built on the device and bounded in time.
         let user_message_id = user_message.clone();
@@ -955,6 +992,11 @@ impl ChatTurn {
             }
             _ => None,
         };
+        // A topic chat's turns, the owner's and HQ's own, are told which topic they are in.
+        let topic_card = topic_card.or_else(|| {
+            let thread = self.tid.as_deref()?;
+            topic_chat::brief(&self.db, thread)
+        });
         if let Some(card) = &topic_card {
             self.record
                 .lock()
@@ -1009,6 +1051,8 @@ impl ChatTurn {
                         .into_iter()
                         .flatten(),
                 )
+                // HQ wrote a passed-on prompt, so its turn has nothing that changes HQ itself.
+                .chain(topic_dispatch::denied_tools(dispatched))
                 .collect(),
             ask_turn: self.ask.is_some(),
             permission_preset: self.ask.as_ref().and_then(ask::AskTurn::permission_preset),
@@ -1040,7 +1084,7 @@ impl ChatTurn {
             unattended: automated && !owner_resume,
             resumed_by_answer: owner_resume,
             resume_allowed_tools: resume_allowed_tools.clone(),
-            prompt_by_hq: automated,
+            prompt_by_hq: automated || dispatched,
             identity: Some(match self.tid.as_deref() {
                 Some(t) => hq_core::identity::RequestIdentity::from_web_thread(
                     t,
@@ -1364,7 +1408,7 @@ impl ChatTurn {
         // A routine's answer is what the owner asked for in writing, so it notifies like a reply.
         let for_owner = self.is_owner_reply()
             || (failure.is_none() && !content.trim().is_empty() && self.routine_run().is_some());
-        self.send(json!({
+        let ended = json!({
             "type": "turn_end",
             "thread_id": self.tid,
             "message_id": message_id,
@@ -1374,12 +1418,21 @@ impl ChatTurn {
                 && failure.is_none()
                 && self.ask.is_none()
                 && crate::reply_notice::proposes_to_owner(content),
-        }));
+        });
+        self.send(topic_chat::tag(&self.db, self.tid.as_deref(), ended));
         let Some(t) = &self.tid else { return };
         let mut guard = self.turns.write().await;
         let removed = guard.get(t).is_some_and(|slot| slot.abort.id() == task_id)
             && guard.remove(t).is_some();
         drop(guard);
+        // A prompt from the main chat is reported once nothing more is queued for this reply.
+        if removed && !steer::has_waiting(&self.record) {
+            let end = match failure {
+                Some(_) => topic_dispatch::End::Failed,
+                None => topic_dispatch::End::Finished { waiting },
+            };
+            topic_dispatch::report(&self.db, &self.tx, t, saved.as_ref(), end);
+        }
         // A message the reply never took is sent again, so a reply answers it.
         if removed {
             steer::requeue_unapplied(&self.record);
