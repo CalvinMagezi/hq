@@ -270,7 +270,7 @@ for sessions HQ spawns. Migration `081_task_work_sessions` adds the table and `a
 Rollback of 081 (SQLite 3.35+), then delete the `081_task_work_sessions` row from
 `schema_version`:
 
-The last-activity trigger of 257 reads `actor`, so it goes first.
+The last-activity trigger of 258 reads `actor`, so it goes first.
 
 ```sql
 DROP TRIGGER IF EXISTS task_activity_on_status;
