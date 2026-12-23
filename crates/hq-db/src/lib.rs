@@ -100,6 +100,7 @@ pub mod principals;
 pub mod provenance;
 pub mod pulse;
 pub mod push_subscriptions;
+pub mod read_runs;
 pub mod refill_waits;
 pub mod reminders;
 pub mod review_outcomes;

@@ -82,6 +82,7 @@ pub mod pr_merge;
 pub mod pr_watch;
 pub mod prose_lint;
 pub mod provenance;
+pub mod read_runs;
 pub mod reminders;
 pub mod roles;
 pub mod routines;
