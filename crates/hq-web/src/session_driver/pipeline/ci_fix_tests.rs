@@ -357,6 +357,33 @@ async fn a_failure_that_is_also_red_on_the_default_branch_starts_nothing() {
 }
 
 #[tokio::test]
+async fn a_fix_nobody_can_run_now_comes_back_later_with_its_round_unused() {
+    let (db, ops, task) = published().await;
+    settle_red(&db);
+    *ops.spawn_error.lock().unwrap() =
+        Some("no agent can take code work right now: codex (resting).".into());
+    let mut wake = wake_for(&db, HEAD);
+    wake.created_at = crate::session_driver::pipeline::tests::NOW;
+    for _ in 0..3 {
+        let got = react(&ctx(&db, &ops, 3), &ci(), &wake, &tail("error: x")).await;
+        assert_eq!(got, Reaction::Later);
+        assert_eq!(guards::rounds_used(&db, ORIGIN, 7), 0);
+        assert_ne!(status_of(&db, &task), t::STATUS_BLOCKED);
+    }
+    *ops.spawn_error.lock().unwrap() = None;
+    let got = react(&ctx(&db, &ops, 3), &ci(), &wake, &tail("error: x")).await;
+    assert_eq!(
+        got,
+        Reaction::Handled {
+            done_as: "ci_fix",
+            say: None
+        },
+        "the same failure is not taken for one a fix did not cure"
+    );
+    assert_eq!(guards::rounds_used(&db, ORIGIN, 7), 1);
+}
+
+#[tokio::test]
 async fn a_fix_that_cannot_start_blocks_the_task_and_says_so_once() {
     let (db, _ops, task) = published().await;
     settle_red(&db);
