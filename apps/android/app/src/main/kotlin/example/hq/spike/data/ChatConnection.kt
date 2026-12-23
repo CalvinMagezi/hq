@@ -1,5 +1,6 @@
 package example.hq.spike.data
 
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.channels.Channel
@@ -74,7 +75,7 @@ object RestartNotice {
  * One web socket to the local hq that stays up: a fresh single-use ticket for every connection and a
  * growing wait between attempts. Every chat's events arrive here, so readers filter by thread.
  */
-class ChatConnection(private val client: HqClient, scope: CoroutineScope) {
+class ChatConnection(private val client: HqClient, private val scope: CoroutineScope) {
     private val _events = MutableSharedFlow<ChatEvent>(extraBufferCapacity = EVENT_BUFFER)
     val events: SharedFlow<ChatEvent> = _events
     private val _connected = MutableStateFlow(false)
@@ -180,6 +181,20 @@ class ChatConnection(private val client: HqClient, scope: CoroutineScope) {
         }
     }
 
+    private val missed = AtomicBoolean(false)
+
+    /**
+     * Hands an event to whoever listens. When a reader is so far behind that there is no room, the event is lost to it: it is then told so once,
+     * as HQ tells a slow socket, and reads the chat again instead of keeping a reply with a hole in it.
+     */
+    private fun deliver(event: ChatEvent) {
+        if (_events.tryEmit(event)) return
+        if (missed.compareAndSet(false, true)) scope.launch {
+            _events.emit(ChatEvent.Lagged(0))
+            missed.set(false)
+        }
+    }
+
     private fun listener(closed: CompletableDeferred<Boolean>) = object : WebSocketListener() {
         override fun onOpen(webSocket: WebSocket, response: Response) {
             opened = true
@@ -192,7 +207,7 @@ class ChatConnection(private val client: HqClient, scope: CoroutineScope) {
         override fun onMessage(webSocket: WebSocket, text: String) {
             RestartNotice.until(text, System.currentTimeMillis())?.let { restartingUntil = it }
             onFrame?.invoke(text)
-            ChatEvent.parse(text)?.let { _events.tryEmit(it) }
+            ChatEvent.parse(text)?.let { deliver(it) }
             if (AppLock.isLockedRefusal(text)) AppLock.locked()
         }
 

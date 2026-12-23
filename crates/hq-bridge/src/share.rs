@@ -287,7 +287,7 @@ pub fn spawn_announcer(dialer: Dialer, source: ShareSource, also: Vec<String>) -
                 };
                 told.insert(hub, next);
             }
-            tokio::time::sleep(TICK).await;
+            crate::beat::beat(TICK).await;
         }
     })
 }
@@ -352,7 +352,7 @@ pub fn spawn_shared_forwards(dialer: Dialer, bridge_dir: PathBuf) -> JoinHandle<
                     }
                 }
             }
-            tokio::time::sleep(TICK).await;
+            crate::beat::beat(TICK).await;
         }
     })
 }

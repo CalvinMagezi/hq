@@ -3,7 +3,6 @@ package example.hq.spike.share
 import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
-import android.provider.OpenableColumns
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
@@ -63,6 +62,7 @@ import example.hq.spike.R
 import example.hq.spike.ShellActivity
 import example.hq.spike.data.ChatOutbox
 import example.hq.spike.data.HqServices
+import example.hq.spike.data.describeFile
 import example.hq.spike.ui.chat.ComposerController
 import example.hq.spike.ui.chat.blocks.Attachment
 import example.hq.spike.ui.shell.HqIcons
@@ -77,6 +77,7 @@ import example.hq.spike.ui.theme.Mts
 import example.hq.spike.voice.MainChat
 import java.util.UUID
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
@@ -144,12 +145,15 @@ class ShareActivity : ComponentActivity() {
     }
 
     private fun begin(uri: Uri) {
-        val (name, size) = describe(uri)
-        val mime = contentResolver.getType(uri).orEmpty()
-        val reject = when { size == 0L -> SharedStatus.Empty; size > ComposerController.MAX_BYTES -> SharedStatus.TooBig; else -> null }
-        val file = SharedFile(UUID.randomUUID().toString(), uri, name, size, mime, reject ?: SharedStatus.Uploading)
-        files.value = files.value + file
-        if (reject == null) upload(file.id)
+        // The row is there at once and gets its name when the other app answers, so the sheet never waits on a slow one to open.
+        val id = UUID.randomUUID().toString()
+        files.value = files.value + SharedFile(id, uri, "", -1L, "", SharedStatus.Uploading)
+        lifecycleScope.launch {
+            val about = contentResolver.describeFile(uri)
+            val reject = when { about.size == 0L -> SharedStatus.Empty; about.size > ComposerController.MAX_BYTES -> SharedStatus.TooBig; else -> null }
+            change(id) { it.copy(name = about.name, size = about.size, mime = about.mime, status = reject ?: SharedStatus.Uploading) }
+            if (reject == null) upload(id)
+        }
     }
 
     private fun retry(id: String) {
@@ -183,15 +187,6 @@ class ShareActivity : ComponentActivity() {
         files.value = files.value.map { if (it.id == id) edit(it) else it }
     }
 
-    private fun describe(uri: Uri): Pair<String, Long> {
-        runCatching {
-            contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE), null, null, null)?.use { c ->
-                if (c.moveToFirst()) return (c.getString(0) ?: "file") to (if (c.isNull(1)) -1L else c.getLong(1))
-            }
-        }
-        return (uri.lastPathSegment ?: "file") to -1L
-    }
-
     private fun send(question: String, selected: String?) {
         if (sending.value) return
         sending.value = true
@@ -202,7 +197,8 @@ class ShareActivity : ComponentActivity() {
         } else {
             ShareRules.fileMessage(question, getString(R.string.share_default_files))
         }
-        lifecycleScope.launch {
+        // Send was pressed, so the message goes even when the sheet is closed while the main chat is being looked up.
+        lifecycleScope.launch(NonCancellable) {
             val services = HqServices.get(app)
             val where = withTimeoutOrNull(MAIN_LOOKUP_MS) { MainChat.lookup(app, services.client) } ?: MainChat.cached(app)
             val entry = ChatOutbox.Entry("local-" + UUID.randomUUID(), where, text, text, ready, System.currentTimeMillis(), shared = fromApp)
@@ -213,6 +209,7 @@ class ShareActivity : ComponentActivity() {
             }
             services.chatSender.pump()
             Toast.makeText(app, app.getString(R.string.share_sent_toast), Toast.LENGTH_SHORT).show()
+            if (isFinishing || isDestroyed) return@launch
             startActivity(Intent(this@ShareActivity, ShellActivity::class.java).putExtra(Links.EXTRA, "hq://chat").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP))
             finish()
         }
@@ -240,6 +237,7 @@ internal data class SharedFile(
 )
 
 private const val SCRIM_ALPHA = 0.62f
+private const val QUESTION_LINES = 6
 
 @Composable
 private fun ShareSheet(
@@ -345,6 +343,8 @@ private fun QuestionField(value: String, onChange: (String) -> Unit, hint: Strin
         if (value.isEmpty()) Text(hint, style = HqType.Body, color = Mts.InkMuted)
         BasicTextField(
             value, onChange, Modifier.fillMaxWidth().focusRequester(focus).onFocusChanged { focused = it.isFocused }, textStyle = HqType.Body.copy(color = Mts.Ink), cursorBrush = SolidColor(Mts.Ink),
+            // A long shared text scrolls inside the box, so the files above and Send below stay in sight.
+            maxLines = QUESTION_LINES,
             // The keyboard's own Send key sends, as it does in the voice sheet.
             keyboardOptions = HqKeyboard.Sentences.copy(imeAction = ImeAction.Send),
             keyboardActions = KeyboardActions(onSend = { if (canSend) onSend() }),

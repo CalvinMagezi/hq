@@ -1,0 +1,1 @@
+**The phone's small sheets keep their words whole at large text.** Buttons under a topic's bars go below each other instead of being cut, "Spending" stays readable in the More menu, and a note under "What HQ used" keeps the room for its title. Removing a topic, or later messages with an edit, now has a red button instead of a green one.

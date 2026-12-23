@@ -60,7 +60,7 @@ fun UsedSheet(usage: ReplyUsage, onOpenNote: (String) -> Unit, onOpenPage: (Stri
             }
             Heading(stringResource(R.string.chat_ctx_used))
             if (usage.notes.isEmpty()) Text(stringResource(R.string.chat_used_none_notes), style = HqType.BodySm, color = Mts.InkMuted)
-            usage.notes.forEach { n -> UsedRow(HqIcons.Notes, n.title, stringResource(R.string.chat_used_note), stringResource(R.string.chat_pane_open_vault)) { onOpenNote(n.path) } }
+            usage.notes.forEach { n -> UsedRow(HqIcons.Notes, n.title, stringResource(R.string.chat_used_note), stringResource(R.string.chat_saved_open)) { onOpenNote(n.path) } }
             Heading(stringResource(R.string.chat_ctx_sources))
             if (usage.pages.isEmpty()) Text(stringResource(R.string.chat_used_none_pages), style = HqType.BodySm, color = Mts.InkMuted)
             usage.pages.forEach { p -> UsedRow(HqIcons.Link, p.label, stringResource(R.string.chat_used_page), stringResource(R.string.chat_saved_open)) { onOpenPage(p.url) } }

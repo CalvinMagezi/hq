@@ -48,6 +48,8 @@ class ChatHeadTest {
         assertTrue(ChatHead.shortPill(360, 1.15f))
         assertTrue(ChatHead.shortPill(411, 1.3f))
         assertTrue(ChatHead.shortPill(340, 1f))
+        // Not connected: the status is the longer and the more urgent of the two.
+        assertTrue(ChatHead.shortPill(411, 1f, connected = false))
     }
 
     @Test fun thePillSaysOneNeedsYouAndManyNeedYou() {
