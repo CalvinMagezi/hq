@@ -126,6 +126,18 @@ warn_other_installs() {
 
 fetch() { curl --proto '=https' --tlsv1.2 -fsSL --max-time 600 -o "$2" "$1" || die "could not download $1"; }
 
+# Whether the file exists. Only the server saying it does not counts as no: any other trouble
+# stops the install rather than quietly reading a different file.
+published() {
+    local code
+    code="$(curl --proto '=https' --tlsv1.2 -sSL --max-time 600 -o /dev/null -w '%{http_code}' "$1")" || die "could not reach $1"
+    case "$code" in
+        200) return 0 ;;
+        404) return 1 ;;
+        *) die "could not download $1 (HTTP $code)" ;;
+    esac
+}
+
 sha256_of() {
     if command -v sha256sum >/dev/null 2>&1; then sha256sum "$1" | cut -d' ' -f1
     else shasum -a 256 "$1" | cut -d' ' -f1; fi
@@ -281,9 +293,18 @@ main() {
     trap cleanup EXIT
 
     say "Looking up the $CHANNEL release for $plat"
-    fetch "$release/channel-$CHANNEL/channel-$CHANNEL.json" "$WORK/channel.json"
-    fetch "$release/channel-$CHANNEL/channel-$CHANNEL.json.minisig" "$WORK/channel.json.minisig"
-    [ "$USE_FALLBACK" -eq 0 ] || fetch_fallback_signature "$release/channel-$CHANNEL/channel-$CHANNEL.json.ecdsa" "$WORK/channel.json.ecdsa"
+    local pointer="$release/channel-$CHANNEL/channel-$CHANNEL.json"
+    # Mac builds are published after the release, with a pointer of their own.
+    case "$plat" in
+        darwin-*)
+            if published "$release/channel-$CHANNEL/channel-$CHANNEL-$plat.json"; then
+                pointer="$release/channel-$CHANNEL/channel-$CHANNEL-$plat.json"
+            fi
+            ;;
+    esac
+    fetch "$pointer" "$WORK/channel.json"
+    fetch "$pointer.minisig" "$WORK/channel.json.minisig"
+    [ "$USE_FALLBACK" -eq 0 ] || fetch_fallback_signature "$pointer.ecdsa" "$WORK/channel.json.ecdsa"
     verify_signature "$WORK/channel.json" "$WORK/channel.json.minisig" || die "the channel pointer signature does not verify"
     [ "$(json_string channel "$WORK/channel.json")" = "$CHANNEL" ] || die "the channel pointer is for a different channel"
 

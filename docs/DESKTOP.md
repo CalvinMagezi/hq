@@ -511,7 +511,8 @@ once more.
 
 ## Updates
 
-The Release workflow builds separate Apple Silicon and Intel bundles on macOS runners, signs
+The Release (Mac) workflow (`release-mac.yml`, started after each Release publishes) builds separate
+Apple Silicon and Intel bundles on macOS runners, signs
 them ad hoc and packs them as `hq-desktop-<version>-darwin-<arch>.tar.gz`. Each build has its own
 publish job, which runs with the release signing key. The jobs attach the app tarballs to the
 versioned release and publish their signed descriptions on both the versioned release and
@@ -533,7 +534,7 @@ Both descriptions use schema 1 and have a matching `.minisig`. Here is the Apple
 }
 ```
 
-The `hq` entry is copied from the release's signed `manifest.json`, so one signature pins both
+The `hq` entry is copied from the signed `manifest-darwin-<arch>.json`, so one signature pins both
 downloads. `seq` is the signing time and only rises, so the app refuses a replayed older description.
 This is the same trust as the phone's `android-channel.json`; there is no second key and no Tauri
 updater. Each architecture publishes independently. A build failure leaves that architecture's

@@ -7,8 +7,10 @@ updated: 2026-12-23
 
 # Running and unsticking a Release
 
-Every push to `main` runs the **Release** workflow: test, build, sign, publish, then the Android APK.
-It is serialized (one at a time, a newer waiting run replaces an older waiting one) and takes about
+Every push to `main` runs the **Release** workflow: test, build Linux and web, sign, publish, then the
+Android APK. When that is out it starts **Release (Mac)**, which adds the Mac `hq` and app to the same
+release (`docs/UPDATE_SYSTEM.md`, "Mac builds"). Servers and the phone never wait for a Mac.
+Release is serialized (one at a time, a newer waiting run replaces an older waiting one) and takes about
 40 to 60 minutes. Start here when a merge has not produced a build.
 
 ## Run a Release by hand
@@ -43,33 +45,25 @@ main's head and, if it has no Release run after 15 minutes, starts one. It never
 for a commit that already has one, so a red Release is not retried in a loop. It cannot help if
 Actions itself is down.
 
-**One retry for a missing Mac runner.** GitHub sometimes cannot give a build leg a runner ("The job
+**One retry for a missing runner.** GitHub sometimes cannot give a build job a runner ("The job
 was not acquired by Runner of type hosted even after multiple attempts"; a capacity notice sits next
-to it). The watchdog re-runs the failed jobs of the newest Release once, first attempt only, when
-that run published nothing and a failed or cancelled job carries that message, or its log shows a
-package download refused with 429 or a 5xx (Maven Central did that to the Android APK build). Every
-other red run waits for a person.
+to it). The watchdog re-runs the failed jobs of the newest Release, and of the newest Release (Mac),
+once, first attempt only, when a failed or cancelled job carries that message, or its log shows a
+package download refused with 429 or a 5xx (Maven Central did that to the Android APK build). A
+Release that already published something is left alone. Every other red run waits for a person.
 
-**Mac builds that never start do not hold a release back.** The Package job looks at why a build leg
-is not green. A Mac leg that GitHub never gave a runner (the same "not acquired by Runner" message)
-is left out: the release carries the other platforms and the manifest lists only what is in it, so
-the phone and servers still get their build. Macs on the main channel simply have nothing new from
-that release (the updater says the platform is not published, and does not treat it as an error).
-Both Linux builds are always required. A Mac build that ran and failed, or any other red job, still
-stops the release.
+**An incomplete release says so.** The last job of Release, "Say what the release lacks, start the
+Mac builds", compares the release's files with `scripts/release/completeness.sh` (Mac files are not
+counted there) and writes anything missing into the release notes. If the commit is still main's head
+and no other Release run is waiting, it starts one. A commit gets at most three runs. Release (Mac)
+rewrites the notes again when it finishes, this time counting the Mac files. A published release is
+never edited apart from its notes and the Mac files added to it.
 
-**An incomplete release says so and is built again.** The last job, "Say what the release lacks",
-compares the release's files with `scripts/release/completeness.sh`: the Mac app and `hq` for both
-Mac processors, and the Android apps. Anything missing is listed in the release notes, and if the
-commit is still main's head and no other Release run is waiting, the job starts one. A commit gets
-at most three runs. A published release is never edited apart from its notes, so the pieces arrive
-in the newer release. To check the newest build, read its notes.
-
-The Mac app for a processor is built in the same job as its `hq`, so one runner gives both: a
-release that has `hq` for a processor has its app, unless the app itself failed to build. That
-failure leaves the build job green and the release published, and turns "Mac app (sign and publish)"
-red; the error is in the app steps of the Mac build job. The Intel leg runs on `macos-15-intel` and
-the Apple Silicon one on `macos-15`, so a shortage of one kind does not stop both.
+**Mac builds run on their own.** Each processor has its own build and publish job, so a shortage of
+one kind of runner does not stop the other. A newer waiting build replaces an older waiting one, so
+some releases get no Mac files and Macs move to the next one that has them. A failed Mac `hq` build
+leaves that processor's Mac pointer where it was. A Mac app that fails to build still publishes `hq`
+and turns the publish job red; the error is in the app steps of the build job.
 
 ## A Release went red
 
