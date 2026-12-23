@@ -1,6 +1,7 @@
 package example.hq.spike.voice
 
 import androidx.activity.ComponentActivity
+import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.assertCountEquals
@@ -32,6 +33,26 @@ class VoiceSheetTest {
 
     private fun show(phase: VoicePhase, dl: DlState = DlState.Ready, onMic: () -> Unit = {}, onClose: () -> Unit = {}) {
         rule.setContent { HqTheme { VoiceSheet(VoiceState(phase), dl, item, {}, { null }, onMic, onClose) } }
+    }
+
+    private val long = "Look at the backup first and tell me what failed last night, then check the release. ".repeat(12)
+
+    @Test fun aLongDictationLeavesDoneOnTheSheet() {
+        rule.setContent { HqTheme { VoiceSheet(VoiceState(VoicePhase.Listening, draft = long), DlState.Ready, item, {}, { null }, {}, {}) } }
+        rule.onNodeWithText("Listening").assertIsDisplayed()
+        rule.onNodeWithText("Done").assertIsDisplayed()
+    }
+
+    @Test fun aLongQuestionLeavesItsAnswerAndStopOnTheSheet() {
+        rule.setContent { HqTheme { VoiceSheet(VoiceState(VoicePhase.Answering, heard = long, reply = "One moment", threadId = "t1"), DlState.Ready, item, {}, { null }, {}, {}) } }
+        rule.onNodeWithText("One moment").assertIsDisplayed()
+        rule.onNodeWithText("Stop").assertIsDisplayed()
+    }
+
+    @Test fun theMicrophoneButtonSaysAllowAndIsReadOutInFull() {
+        show(VoicePhase.MicNeeded)
+        rule.onNodeWithText("Allow").assertIsDisplayed()
+        rule.onNode(androidx.compose.ui.test.SemanticsMatcher("says Allow microphone") { it.config.getOrNull(androidx.compose.ui.semantics.SemanticsActions.OnClick)?.label == "Allow microphone" }).assertIsDisplayed()
     }
 
     @Test fun withoutAModelTheDownloadRowAndNotNowTakeThePlaceOfTheMic() {
