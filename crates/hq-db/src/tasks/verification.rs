@@ -215,12 +215,12 @@ pub fn task_tier(conn: &Connection, task: &Task, cfg: &VerificationConfig) -> Re
     }
     // Code, however it was found: linked to a commit or pull request, or worked on a branch (the
     // lease records it), so a change nobody linked is not read as a note.
-    let has_code_link: bool = conn.query_row(
-        "SELECT EXISTS(SELECT 1 FROM task_links WHERE task_id = ?1 AND kind IN ('commit', 'pr')) \
-             OR EXISTS(SELECT 1 FROM task_work_sessions WHERE task_id = ?1 AND branch <> '')",
-        params![task.id],
-        |r| r.get(0),
-    )?;
+    let has_code_link: bool = conn
+        .prepare_cached(
+            "SELECT EXISTS(SELECT 1 FROM task_links WHERE task_id = ?1 AND kind IN ('commit', 'pr')) \
+                 OR EXISTS(SELECT 1 FROM task_work_sessions WHERE task_id = ?1 AND branch <> '')",
+        )?
+        .query_row(params![task.id], |r| r.get(0))?;
     Ok(u8::from(tags.contains(CODE_TAG) || has_code_link))
 }
 
@@ -655,11 +655,11 @@ pub(super) fn record_owner_completion(
 /// Id of the task's latest move into review. It names one submission: a verdict is about the
 /// submission it was made on, and is void if the task has been submitted again since.
 pub fn review_marker(conn: &Connection, task_id: &str) -> Result<Option<i64>> {
-    Ok(conn.query_row(
-        "SELECT MAX(id) FROM task_events WHERE task_id = ?1 AND event_type = 'entered_ready_for_review'",
-        params![task_id],
-        |r| r.get(0),
-    )?)
+    Ok(conn
+        .prepare_cached(
+            "SELECT MAX(id) FROM task_events WHERE task_id = ?1 AND event_type = 'entered_ready_for_review'",
+        )?
+        .query_row(params![task_id], |r| r.get(0))?)
 }
 
 /// A task waiting for review and the facts that decide when it is verified.

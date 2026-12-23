@@ -1,0 +1,1 @@
+Deleting a task and changing task housekeeping check the request before asking for approval, so a task that does not exist, has sub-tasks or a wrong setting is refused at once instead of failing after the tap.

@@ -109,6 +109,7 @@ fn inlines(content: &[Inline]) -> String {
             Inline::Emph(c) => out.push_str(&format!("_{}_", inlines(c))),
             Inline::Strong(c) => out.push_str(&format!("*{}*", inlines(c))),
             Inline::Strike(c) => out.push_str(&format!("-{}-", inlines(c))),
+            Inline::Mark(c) => out.push_str(&inlines(c)),
             Inline::Code(c) => out.push_str(&format!("{{{{{}}}}}", c.replace(['{', '}'], ""))),
             Inline::Link { url, content } => {
                 let text = inlines(content);

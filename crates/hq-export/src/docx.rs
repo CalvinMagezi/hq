@@ -53,6 +53,7 @@ struct Fmt {
     bold: bool,
     italic: bool,
     strike: bool,
+    mark: bool,
     code: bool,
     underline: bool,
     color: Option<String>,
@@ -140,6 +141,19 @@ pub fn to_docx(
         )]
     };
     if theme.toc {
+        // Not a heading style, so the contents do not list themselves.
+        children.push(Child::p(
+            d::Paragraph::new()
+                .keep_next(true)
+                .line_spacing(d::LineSpacing::new().before(240).after(100))
+                .add_run(
+                    d::Run::new()
+                        .add_text("Contents")
+                        .bold()
+                        .size(28)
+                        .color(&accent),
+                ),
+        ));
         children.push(Child::Toc(Box::new(contents(&doc.blocks))));
     }
     children.extend(w.blocks(&doc.blocks, Ctx::default()));
@@ -204,23 +218,22 @@ pub fn to_docx(
     }
     footer = footer.add_page_num(d::PageNum::new());
     docx = docx.footer(d::Footer::new().add_paragraph(footer));
-    let header_text: String = theme
-        .header
-        .chars()
-        .filter(|c| !c.is_control())
-        .take(200)
-        .collect();
-    if !header_text.trim().is_empty() {
+    if let Some(header_text) = theme.header_line() {
         docx = docx.header(
             d::Header::new().add_paragraph(
-                d::Paragraph::new().align(d::AlignmentType::Left).add_run(
-                    d::Run::new()
-                        .add_text(header_text.trim())
-                        .size(16)
-                        .color("777777"),
-                ),
+                d::Paragraph::new()
+                    .align(d::AlignmentType::Left)
+                    .add_run(d::Run::new().add_text(header_text).size(16).color("777777")),
             ),
         );
+    }
+    if theme.cover.is_some() {
+        // The cover carries no header and no page number. The library numbers header files with
+        // the ordinary one first, so this one is added after it or the two change places.
+        docx = docx
+            .title_pg()
+            .first_header(d::Header::new().add_paragraph(d::Paragraph::new()))
+            .first_footer(d::Footer::new().add_paragraph(d::Paragraph::new()));
     }
 
     for child in children {
@@ -238,10 +251,25 @@ pub fn to_docx(
     }
 
     let mut out = Cursor::new(Vec::new());
-    docx.build()
+    let mut parts = docx.build();
+    parts.document = with_repeating_headers(parts.document);
+    parts
         .pack(&mut out)
         .map_err(|e| ExportError::Render(e.to_string()))?;
     Ok(out.into_inner())
+}
+
+/// docx-rs cannot say "repeat this row at the top of each page", so a table's header row is given
+/// this height, which nothing else uses, and [`with_repeating_headers`] turns it into that.
+const HEADER_ROW_MARK: f32 = 7.0;
+
+/// Text in a document is escaped, so the mark can only be the row property written above.
+fn with_repeating_headers(document: Vec<u8>) -> Vec<u8> {
+    let mark = format!(r#"<w:trHeight w:val="{HEADER_ROW_MARK}" w:hRule="atLeast" />"#);
+    match String::from_utf8(document) {
+        Ok(xml) => xml.replace(&mark, "<w:tblHeader />").into_bytes(),
+        Err(e) => e.into_bytes(),
+    }
 }
 
 impl Writer {
@@ -271,7 +299,10 @@ impl Writer {
                 self.nested += 1;
                 let inner = self.blocks(body, Ctx::default());
                 self.nested -= 1;
-                out.push(Child::t(boxed(&self.accent.clone(), "F7F7F7", None, inner)));
+                out.push(Child::t(across(
+                    boxed(&self.accent.clone(), "F7F7F7", None, inner),
+                    ctx.indent,
+                )));
                 out.push(Child::p(spacer()));
             }
             Block::Callout { kind, title, body } => {
@@ -280,12 +311,9 @@ impl Writer {
                 self.nested += 1;
                 let inner = self.blocks(body, Ctx::default());
                 self.nested -= 1;
-                out.push(Child::t(boxed(
-                    &color,
-                    &tint(&color),
-                    Some((label, color.clone())),
-                    inner,
-                )));
+                let label = Some((label, color.clone()));
+                let table = boxed(&color, &tint(&color), label, inner);
+                out.push(Child::t(across(table, ctx.indent)));
                 out.push(Child::p(spacer()));
             }
             Block::List {
@@ -305,11 +333,8 @@ impl Writer {
                 for l in lines {
                     cell = cell.add_paragraph(l);
                 }
-                out.push(Child::t(
-                    d::Table::new(vec![d::TableRow::new(vec![cell])])
-                        .width(5000, d::WidthType::Pct)
-                        .clear_all_border(),
-                ));
+                let table = d::Table::new(vec![d::TableRow::new(vec![cell])]).clear_all_border();
+                out.push(Child::t(across(table, ctx.indent)));
                 out.push(Child::p(spacer()));
             }
             Block::Table(t) => {
@@ -379,7 +404,7 @@ impl Writer {
         );
         self.numberings.push(d::Numbering::new(id, id));
 
-        for item in items {
+        for (at, item) in items.iter().enumerate() {
             let mut rest: &[Block] = &item.blocks;
             let mut lead = match rest.first() {
                 Some(Block::Paragraph(_)) => {
@@ -403,9 +428,11 @@ impl Writer {
                 // needs its marker, so give it an empty first line.
                 _ => d::Paragraph::new().numbering(d::NumberingId::new(id), d::IndentLevel::new(0)),
             };
+            // Items sit close together, and what follows the list does not sit close to it.
+            let ends_the_list = ctx.indent == 0 && at + 1 == items.len() && rest.is_empty();
             lead = lead
                 .keep_lines(false)
-                .line_spacing(d::LineSpacing::new().after(60));
+                .line_spacing(d::LineSpacing::new().after(if ends_the_list { 160 } else { 60 }));
             out.push(Child::p(lead));
             for block in rest {
                 match block {
@@ -471,7 +498,11 @@ impl Writer {
                     .add_paragraph(p)
             })
             .collect();
-        rows.push(d::TableRow::new(header).cant_split());
+        rows.push(
+            d::TableRow::new(header)
+                .cant_split()
+                .row_height(HEADER_ROW_MARK),
+        );
         for row in &t.rows {
             let cells: Vec<d::TableCell> = (0..n)
                 .map(|i| {
@@ -500,6 +531,7 @@ impl Writer {
                 .set_grid(widths.clone())
                 .layout(d::TableLayoutType::Fixed)
                 .width(widths.iter().sum(), d::WidthType::Dxa)
+                .indent(indent.max(0))
                 .margins(d::TableCellMargins::new().margin(70, 110, 70, 110))
                 .set_borders(
                     d::TableBorders::with_empty()
@@ -551,6 +583,14 @@ impl Writer {
                     },
                     out,
                 ),
+                Inline::Mark(c) => self.pieces(
+                    c,
+                    &Fmt {
+                        mark: true,
+                        ..fmt.clone()
+                    },
+                    out,
+                ),
                 Inline::Code(c) => out.push(Piece::run(run(
                     c,
                     &Fmt {
@@ -582,9 +622,8 @@ impl Writer {
                 Inline::Image { alt, src } => match self.picture(src) {
                     Some(pic) => out.push(Piece::run(d::Run::new().add_image(pic))),
                     None => {
-                        let label = if alt.is_empty() { "image" } else { alt };
                         out.push(Piece::run(run(
-                            &format!("[{label} unavailable]"),
+                            &crate::util::picture_missing(alt),
                             &Fmt {
                                 italic: true,
                                 ..fmt.clone()
@@ -659,83 +698,19 @@ const TABLE_TEXT_SMALL: usize = 17;
 const CHAR_TWIPS: f64 = 108.0;
 const CELL_PAD: usize = 220;
 
-/// Column widths for `t` that fit `available` and keep every word, number included, on one line
-/// where there is room, plus the text size to use. A column is first given what its longest word
-/// needs, then the rest in proportion to how much more text it holds. When the words alone do not
-/// fit, the text steps down to 8.5 pt before the columns are squeezed.
+/// Column widths for `t` that fit `available`, and the text size to use.
 fn column_widths(t: &Table, available: usize) -> (Vec<usize>, usize) {
-    let n = t.columns();
-    let mut word = vec![0usize; n];
-    let mut text = vec![0usize; n];
-    let mut see = |i: usize, cell: &[Inline], bold: bool| {
-        let s = crate::doc::plain_text(cell);
-        let longest = s
-            .split_whitespace()
-            .map(|w| w.chars().count())
-            .max()
-            .unwrap_or(0);
-        let extra = if bold { 1.1 } else { 1.0 };
-        word[i] = word[i].max((longest as f64 * extra).ceil() as usize);
-        text[i] = text[i].max((s.chars().count() as f64 * extra).ceil() as usize);
-    };
-    for i in 0..n {
-        see(i, t.header.get(i).map(Vec::as_slice).unwrap_or(&[]), true);
-    }
-    for row in &t.rows {
-        for i in 0..n {
-            see(i, row.get(i).map(Vec::as_slice).unwrap_or(&[]), false);
-        }
-    }
-    let twips = |chars: usize, scale: f64| (chars as f64 * CHAR_TWIPS * scale) as usize + CELL_PAD;
-    let mut size = TABLE_TEXT;
-    let mut scale = 1.0;
-    let mut need: Vec<usize> = word.iter().map(|w| twips((*w).max(2), scale)).collect();
-    if need.iter().sum::<usize>() > available {
-        size = TABLE_TEXT_SMALL;
-        scale = 0.85;
-        need = word.iter().map(|w| twips((*w).max(2), scale)).collect();
-    }
-    let want: Vec<usize> = text
-        .iter()
-        .zip(&need)
-        .map(|(t, n)| twips((*t).min(60), scale).max(*n))
-        .collect();
-    let need_sum: usize = need.iter().sum();
-    let widths = if need_sum >= available {
-        // Squeeze in proportion; a number may wrap in the narrowest columns.
-        let mut w: Vec<usize> = need.iter().map(|n| n * available / need_sum).collect();
-        fix_total(&mut w, available);
-        w
-    } else {
-        let spare = available - need_sum;
-        let room: Vec<usize> = want.iter().zip(&need).map(|(w, n)| w - n).collect();
-        let room_sum: usize = room.iter().sum();
-        let mut w: Vec<usize> = if room_sum == 0 {
-            need.iter()
-                .map(|n| n + spare / n_or_one(need.len()))
-                .collect()
-        } else {
-            need.iter()
-                .zip(&room)
-                .map(|(n, r)| n + spare * r / room_sum)
-                .collect()
-        };
-        fix_total(&mut w, available);
-        w
-    };
-    (widths, size)
-}
-
-fn n_or_one(n: usize) -> usize {
-    n.max(1)
-}
-
-/// Rounding leaves a few twips over or under: the last column takes the difference.
-fn fix_total(w: &mut [usize], total: usize) {
-    let sum: usize = w.iter().sum();
-    if let Some(last) = w.last_mut() {
-        *last = (*last + total).saturating_sub(sum).max(200);
-    }
+    let fit = crate::table_fit::fit(
+        t,
+        available,
+        &crate::table_fit::Type {
+            char: CHAR_TWIPS,
+            pad: CELL_PAD,
+            scales: &[1.0, 0.85],
+        },
+    );
+    let size = [TABLE_TEXT, TABLE_TEXT_SMALL][fit.scale];
+    (fit.widths, size)
 }
 
 /// The small gap left after a table or box: an empty line 6 pt tall.
@@ -743,7 +718,7 @@ fn spacer() -> d::Paragraph {
     d::Paragraph::new().line_spacing(
         d::LineSpacing::new()
             .line_rule(d::LineSpacingType::Exact)
-            .line(120)
+            .line(160)
             .before(0)
             .after(0),
     )
@@ -759,6 +734,9 @@ fn run(text: &str, fmt: &Fmt) -> d::Run {
     }
     if fmt.strike {
         r = r.strike();
+    }
+    if fmt.mark {
+        r = r.highlight("yellow");
     }
     if fmt.underline {
         r = r.underline("single");
@@ -865,9 +843,20 @@ fn boxed(
     if !has_paragraph || last_was_table {
         cell = cell.add_paragraph(d::Paragraph::new());
     }
-    d::Table::new(vec![d::TableRow::new(vec![cell])])
-        .width(5000, d::WidthType::Pct)
-        .clear_all_border()
+    d::Table::new(vec![d::TableRow::new(vec![cell])]).clear_all_border()
+}
+
+/// A box as wide as the text around it: the whole page, or what a list item leaves.
+fn across(table: d::Table, indent: i32) -> d::Table {
+    if indent <= 0 {
+        return table.width(5000, d::WidthType::Pct);
+    }
+    table
+        .width(
+            TEXT_WIDTH.saturating_sub(indent as usize).max(2000),
+            d::WidthType::Dxa,
+        )
+        .indent(indent)
 }
 
 /// A light version of `hex` for a callout background.
@@ -938,6 +927,42 @@ mod tests {
             .unwrap()
             .by_name(name)
             .is_ok()
+    }
+
+    #[test]
+    fn a_table_repeats_its_header_row_and_only_that_row() {
+        let b = docx("| a | b |\n|---|---|\n| 1 | ==2== |\n| 3 | 4 |\n");
+        let xml = part(&b, "word/document.xml");
+        assert_eq!(xml.matches("<w:tblHeader").count(), 1, "{xml}");
+        assert!(!xml.contains("w:trHeight"), "{xml}");
+        assert!(
+            xml.contains("w:highlight") && !xml.contains("==2=="),
+            "{xml}"
+        );
+    }
+
+    #[test]
+    fn a_cover_has_no_header_or_page_number_and_the_contents_have_a_heading() {
+        let theme = Theme {
+            cover: Some("For X".into()),
+            header: "Draft".into(),
+            toc: true,
+            ..Theme::default()
+        };
+        let doc = Document::from_markdown("Title", "## One\n\nBody\n");
+        let b = to_docx(&doc, &theme, None).unwrap();
+        let xml = part(&b, "word/document.xml");
+        assert!(xml.contains("<w:titlePg"), "{xml}");
+        assert!(xml.contains(">Contents<"), "{xml}");
+        let named = |kind: &str| {
+            let tag = format!("w:type=\"{kind}\" r:id=\"rIdHeader");
+            let id = xml.split(&tag).nth(1).unwrap().chars().next().unwrap();
+            part(&b, &format!("word/header{id}.xml"))
+        };
+        assert!(named("default").contains(">Draft<"));
+        assert!(!named("first").contains(">Draft<"));
+        let plain = part(&docx("Body\n"), "word/document.xml");
+        assert!(!plain.contains("<w:titlePg") && !plain.contains(">Contents<"));
     }
 
     #[test]
@@ -1102,7 +1127,7 @@ mod tests {
         );
         let b = docx_with_root(&md, root.path());
         let xml = part(&b, "word/document.xml");
-        assert_eq!(xml.matches("unavailable]").count(), 3, "{xml}");
+        assert_eq!(xml.matches("[image unavailable").count(), 3, "{xml}");
     }
 
     #[test]
@@ -1258,6 +1283,21 @@ mod tests {
     }
 
     #[test]
+    fn short_columns_stay_on_one_line_when_a_long_one_wraps_anyway() {
+        let md = format!(
+            "| Task | Who | Notes |\n|---|---|---|\n| Task number 12 with a name | Dana | {} |\n",
+            "words ".repeat(20)
+        );
+        let doc = Document::from_markdown("T", &md);
+        let Block::Table(t) = &doc.blocks[0] else {
+            panic!("{:?}", doc.blocks)
+        };
+        let (w, _) = column_widths(t, TEXT_WIDTH);
+        assert_eq!(w.iter().sum::<usize>(), TEXT_WIDTH);
+        assert!(w[0] >= 26 * 108 + CELL_PAD && w[1] < 1_000, "{w:?}");
+    }
+
+    #[test]
     fn a_table_too_wide_for_its_words_steps_the_text_down() {
         let cells = |v: &str| (0..10).map(|_| v).collect::<Vec<_>>().join(" | ");
         let md = format!(
@@ -1285,5 +1325,33 @@ mod tests {
     fn paragraphs_have_air_between_them() {
         let xml = part(&docx("One.\n\nTwo.\n"), "word/styles.xml");
         assert!(xml.contains("w:after=\"120\""), "{xml}");
+    }
+
+    #[test]
+    fn a_code_block_or_table_in_a_list_lines_up_with_the_item() {
+        let md = "1. One\n\n   ```sh\n   echo hi\n   ```\n\n   | A | B |\n   |---|---|\n   | 1 | 2 |\n\n2. Two\n";
+        let xml = part(&docx(md), "word/document.xml");
+        assert_eq!(xml.matches("<w:tblInd w:w=\"720\"").count(), 2, "{xml}");
+        assert_eq!(
+            xml.matches(&format!("<w:tblW w:w=\"{}\"", TEXT_WIDTH - 720))
+                .count(),
+            2,
+            "as wide as what the item leaves: {xml}"
+        );
+        let top = part(&docx("```\nx\n```\n"), "word/document.xml");
+        assert!(top.contains("<w:tblW w:w=\"5000\" w:type=\"pct\""), "{top}");
+    }
+
+    #[test]
+    fn a_line_break_in_a_table_cell_is_kept() {
+        let xml = part(
+            &docx("| A | B |\n|---|---|\n| one<br>two | x<BR/>y |\n"),
+            "word/document.xml",
+        );
+        assert_eq!(
+            xml.matches("<w:br w:type=\"textWrapping\"").count(),
+            2,
+            "{xml}"
+        );
     }
 }

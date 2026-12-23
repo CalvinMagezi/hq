@@ -181,11 +181,21 @@ fn series_xml(spec: &ChartSpec, sheet: &str, i: usize) -> String {
     )
 }
 
+/// How an axis writes its numbers: `5,000,000` once they reach the thousands, plain below that.
+fn axis_format(values: impl Iterator<Item = f64>) -> &'static str {
+    if values.fold(0.0f64, |m, v| m.max(v.abs())) >= 1000.0 {
+        "#,##0"
+    } else {
+        "General"
+    }
+}
+
 fn axis_xml(spec: &ChartSpec) -> String {
     let cat_title = spec.x_title.as_deref().map(title_xml).unwrap_or_default();
     let val_title = spec.y_title.as_deref().map(title_xml).unwrap_or_default();
     format!(
-        r#"<c:catAx><c:axId val="111"/><c:scaling><c:orientation val="minMax"/></c:scaling><c:delete val="0"/><c:axPos val="b"/>{cat_title}<c:numFmt formatCode="General" sourceLinked="0"/><c:tickLblPos val="nextTo"/><c:crossAx val="222"/><c:crosses val="autoZero"/><c:auto val="1"/><c:lblAlgn val="ctr"/><c:lblOffset val="100"/></c:catAx><c:valAx><c:axId val="222"/><c:scaling><c:orientation val="minMax"/></c:scaling><c:delete val="0"/><c:axPos val="l"/><c:majorGridlines/>{val_title}<c:numFmt formatCode="General" sourceLinked="1"/><c:tickLblPos val="nextTo"/><c:crossAx val="111"/><c:crosses val="autoZero"/></c:valAx>"#
+        r#"<c:catAx><c:axId val="111"/><c:scaling><c:orientation val="minMax"/></c:scaling><c:delete val="0"/><c:axPos val="b"/>{cat_title}<c:numFmt formatCode="General" sourceLinked="0"/><c:tickLblPos val="nextTo"/><c:crossAx val="222"/><c:crosses val="autoZero"/><c:auto val="1"/><c:lblAlgn val="ctr"/><c:lblOffset val="100"/></c:catAx><c:valAx><c:axId val="222"/><c:scaling><c:orientation val="minMax"/></c:scaling><c:delete val="0"/><c:axPos val="l"/><c:majorGridlines/>{val_title}<c:numFmt formatCode="{}" sourceLinked="0"/><c:tickLblPos val="nextTo"/><c:crossAx val="111"/><c:crosses val="autoZero"/></c:valAx>"#,
+        axis_format(spec.series.iter().flat_map(|s| s.values.iter().copied()))
     )
 }
 
@@ -193,8 +203,10 @@ fn axis_xml(spec: &ChartSpec) -> String {
 fn scatter_axes(spec: &ChartSpec) -> String {
     let x_title = spec.x_title.as_deref().map(title_xml).unwrap_or_default();
     let y_title = spec.y_title.as_deref().map(title_xml).unwrap_or_default();
+    let x_fmt = axis_format(spec.x_numbers().unwrap_or_default().into_iter());
+    let y_fmt = axis_format(spec.series.iter().flat_map(|s| s.values.iter().copied()));
     format!(
-        r#"<c:valAx><c:axId val="111"/><c:scaling><c:orientation val="minMax"/></c:scaling><c:delete val="0"/><c:axPos val="b"/>{x_title}<c:numFmt formatCode="General" sourceLinked="0"/><c:tickLblPos val="nextTo"/><c:crossAx val="222"/><c:crosses val="autoZero"/><c:crossBetween val="midCat"/></c:valAx><c:valAx><c:axId val="222"/><c:scaling><c:orientation val="minMax"/></c:scaling><c:delete val="0"/><c:axPos val="l"/><c:majorGridlines/>{y_title}<c:numFmt formatCode="General" sourceLinked="0"/><c:tickLblPos val="nextTo"/><c:crossAx val="111"/><c:crosses val="autoZero"/><c:crossBetween val="midCat"/></c:valAx>"#
+        r#"<c:valAx><c:axId val="111"/><c:scaling><c:orientation val="minMax"/></c:scaling><c:delete val="0"/><c:axPos val="b"/>{x_title}<c:numFmt formatCode="{x_fmt}" sourceLinked="0"/><c:tickLblPos val="nextTo"/><c:crossAx val="222"/><c:crosses val="autoZero"/><c:crossBetween val="midCat"/></c:valAx><c:valAx><c:axId val="222"/><c:scaling><c:orientation val="minMax"/></c:scaling><c:delete val="0"/><c:axPos val="l"/><c:majorGridlines/>{y_title}<c:numFmt formatCode="{y_fmt}" sourceLinked="0"/><c:tickLblPos val="nextTo"/><c:crossAx val="111"/><c:crosses val="autoZero"/><c:crossBetween val="midCat"/></c:valAx>"#
     )
 }
 

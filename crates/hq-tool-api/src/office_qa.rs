@@ -155,7 +155,10 @@ pub fn refusal(task_label: &str, held: &[Held]) -> String {
         let why = match &h.hold {
             Hold::Unchecked => "was never checked".to_string(),
             Hold::Changed => "changed after its last check".to_string(),
-            Hold::Faults(n) => format!("still has {n} fault(s) from its last check"),
+            Hold::Faults(n) => format!(
+                "still has {n} {} from its last check",
+                if *n == 1 { "fault" } else { "faults" }
+            ),
         };
         lines.push(format!("`{}` ({}) {why}", h.note, h.kind));
     }

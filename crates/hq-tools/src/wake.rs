@@ -80,7 +80,7 @@ impl HqTool for WaitForHostTool {
 
     fn description(&self) -> &str {
         "Park work that needs a connected computer (not just this phone) until that computer is back. \
-         action add: name the host , say what to start in purpose, and keep \
+         action add: name the host, say what to start in purpose, and keep \
          what is needed to restart in payload (JSON, such as a task id). If the host answers now it \
          says so and nothing is parked: start the work. Otherwise the owner gets ONE reminder the \
          moment the host connects, driven by events, not polling. action list shows parked waits; \
