@@ -15,7 +15,7 @@ import { WaitingButtons } from '~/components/notifications/WaitingButtons'
 import { SignOffActions, signOffKind } from '~/components/notifications/SignOffItem'
 import { ReviewedSafeButton } from './ReviewedSafeButton'
 import { HqHttpError } from '~/lib/hqAuth'
-import { approvalsForThread, liveAndStubs, mustReadFirst, otherChatApprovals, runsSomething, splitSaid } from '~/lib/chatApprovals'
+import { approvalsForThread, foldOthers, liveAndStubs, mustReadFirst, otherChatApprovals, runsSomething, splitSaid } from '~/lib/chatApprovals'
 import { executeNotificationAction, fetchNotificationsClient, type NotificationItem, type ThreadRefresh } from '~/lib/notificationsApi'
 import {
   SANDBOX_GRANTS_QUERY_KEY,
@@ -155,6 +155,8 @@ export function ChatApprovals({ threadId, sessionIds = [], waiting, onKeepGoing,
   const pane = usePane(threadId)
   const paneOpen = paneShowsRequests(pane)
   const { live, stubs: waitingStubs } = liveAndStubs(pending, paneOpen)
+  const others = foldOthers(otherPending, paneOpen, live.length > 0)
+  const showNeeds = () => threadId && useWorkPane.getState().showTab(threadId, 'needs')
   const hasSandboxGrant = pending.some(isSandboxGrantNotification) || otherPending.some(isSandboxGrantNotification)
   const grants = useQuery({
     queryKey: SANDBOX_GRANTS_QUERY_KEY,
@@ -308,60 +310,35 @@ export function ChatApprovals({ threadId, sessionIds = [], waiting, onKeepGoing,
           />
         ))}
         {waitingStubs.map((item) => (
-          <button
-            key={item.id}
-            type="button"
-            className="hq-stub"
-            aria-label={t('chat_stub_open', { title: item.title })}
-            onClick={() => threadId && useWorkPane.getState().showTab(threadId, 'needs')}
-          >
-            <span className="a-dot warn" aria-hidden="true" />
-            <span className="hq-stub-main">
-              <b>{item.title}</b>
-              <span className="a-body-sm a-muted">{t('chat_stub_waiting')}</span>
-            </span>
-            <ChevronRight className="a-ic sm a-muted" aria-hidden="true" />
-          </button>
+          <Stub key={item.id} title={item.title} line={t('chat_stub_waiting')} onOpen={showNeeds} />
         ))}
-        {otherPending.length > 0 && (
+        {others.live && (
           <>
             <p className="text-xs a-muted px-1 pt-1" data-testid="chat-other-approvals-header">
               {t('chat_approval_other_header')}
             </p>
-            {paneOpen
-              ? otherPending.map((item) => (
-                  <button
-                    key={item.id}
-                    type="button"
-                    className="hq-stub"
-                    aria-label={t('chat_stub_open', { title: item.title })}
-                    onClick={() => threadId && useWorkPane.getState().showTab(threadId, 'needs')}
-                  >
-                    <span className="a-dot warn" aria-hidden="true" />
-                    <span className="hq-stub-main">
-                      <b>{item.title}</b>
-                      <span className="a-body-sm a-muted">{t('chat_stub_waiting')}</span>
-                    </span>
-                    <ChevronRight className="a-ic sm a-muted" aria-hidden="true" />
-                  </button>
-                ))
-              : otherPending.map((item) => (
-                  <ApprovalEntry
-                    key={item.id}
-                    item={item}
-                    threadId={threadId}
-                    canReview={false}
-                    grants={grants.data?.grants}
-                    starters={starters.data?.starters}
-                    busy={busy === item.id}
-                    error={errors[item.id] ?? null}
-                    onAnswer={(a, opts) => void answer(item, a, opts)}
-                    onDialogAnswered={onDialogAnswered}
-                    onAskAnswered={onAskAnswered}
-                    onReviewed={() => void client.invalidateQueries({ queryKey: key })}
-                  />
-                ))}
+            <ApprovalEntry
+              key={others.live.id}
+              item={others.live}
+              threadId={threadId}
+              canReview={false}
+              grants={grants.data?.grants}
+              starters={starters.data?.starters}
+              busy={busy === others.live.id}
+              error={errors[others.live.id] ?? null}
+              onAnswer={(a, opts) => others.live && void answer(others.live, a, opts)}
+              onDialogAnswered={onDialogAnswered}
+              onAskAnswered={onAskAnswered}
+              onReviewed={() => void client.invalidateQueries({ queryKey: key })}
+            />
           </>
+        )}
+        {others.behind.length > 0 && (
+          <Stub
+            title={others.behind.length === 1 ? others.behind[0].title : t('approval_banner_more', { n: others.behind.length })}
+            line={t('chat_approval_other_header')}
+            onOpen={showNeeds}
+          />
         )}
         {pending.length === 0 && waiting && answered === 0 && (
           <section className="a-card" aria-label={t('chat_approval_head')}>
@@ -382,6 +359,20 @@ export function ChatApprovals({ threadId, sessionIds = [], waiting, onKeepGoing,
         {showSummary && <p className="text-xs a-muted px-1">{tn('chat_approval_summary', answered)}</p>}
       </div>
     </div>
+  )
+}
+
+/** A request that waits its turn: one line that opens Needs you beside the chat. */
+function Stub({ title, line, onOpen }: { title: string; line: string; onOpen: () => void }) {
+  return (
+    <button type="button" className="hq-stub" aria-label={t('chat_stub_open', { title })} onClick={onOpen}>
+      <span className="a-dot warn" aria-hidden="true" />
+      <span className="hq-stub-main">
+        <b>{title}</b>
+        <span className="a-body-sm a-muted">{line}</span>
+      </span>
+      <ChevronRight className="a-ic sm a-muted" aria-hidden="true" />
+    </button>
   )
 }
 
