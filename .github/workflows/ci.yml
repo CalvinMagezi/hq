@@ -520,6 +520,8 @@ jobs:
         run: bash scripts/release/desktop-channel-test.sh
       - name: An incomplete release names what it lacks
         run: bash scripts/release/completeness-test.sh
+      - name: Mac builds attach to a release and their pointers only move forward (fake gh)
+        run: bash scripts/release/mac-release-test.sh
       - name: Changed-areas script fails open and skips only what it should
         run: bash scripts/ci/changed-areas-test.sh
       - name: File size ratchet catches a 1,501 line file and leaves tests alone
