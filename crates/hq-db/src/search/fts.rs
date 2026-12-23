@@ -71,6 +71,13 @@ pub fn is_background(path: &str) -> bool {
 
 // ─── Index Operations ────────────────────────────────────────────────────────
 
+/// `_data` holds the money ledgers, which agent search must never return, whoever saved them.
+fn is_private_data(path: &str) -> bool {
+    path.split(['/', '\\'])
+        .find(|part| !matches!(*part, "" | "."))
+        .is_some_and(|part| part.eq_ignore_ascii_case("_data"))
+}
+
 /// Index a note into FTS5 for full-text search.
 /// Performs DELETE + INSERT (FTS5 doesn't support UPSERT).
 pub fn index_note(
@@ -81,6 +88,9 @@ pub fn index_note(
     tags: &str,
 ) -> Result<()> {
     delete_fts_row(conn, path)?;
+    if is_private_data(path) {
+        return Ok(());
+    }
     conn.execute(
         "INSERT INTO notes_fts (path, title, content, tags) VALUES (?1, ?2, ?3, ?4)",
         rusqlite::params![path, title, content, tags],
@@ -509,5 +519,22 @@ mod folder_tests {
             Ok(())
         })
         .unwrap();
+    }
+}
+
+#[cfg(test)]
+mod private_data_tests {
+    use super::is_private_data;
+
+    #[test]
+    fn the_private_data_folder_is_never_indexed() {
+        for path in [
+            "_data/finance/ledger.md",
+            "./_DATA/books/ledger.md",
+            "/_data/x.md",
+        ] {
+            assert!(is_private_data(path), "{path}");
+        }
+        assert!(!is_private_data("Notebooks/_data/x.md") && !is_private_data("Notebooks/a.md"));
     }
 }

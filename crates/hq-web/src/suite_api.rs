@@ -406,6 +406,7 @@ pub(crate) async fn sheet_cell_handler(
     let vault = state.vault_path.clone();
     let path = b.path.clone();
     let view = blocking(move || {
+        let _held = hq_vault::note_lock::lock_note(&b.path);
         hq_suite_adapter::sheets::edit_cell(
             &vault,
             &b.path,
@@ -520,9 +521,11 @@ pub(crate) async fn block_edit_handler(
         ));
     };
     let path = b.path.clone();
-    let view =
-        blocking(move || hq_suite_adapter::blocks::edit(&vault, &b.path, index, &hash, &markdown))
-            .await?;
+    let view = blocking(move || {
+        let _held = hq_vault::note_lock::lock_note(&b.path);
+        hq_suite_adapter::blocks::edit(&vault, &b.path, index, &hash, &markdown)
+    })
+    .await?;
     announce_written(&state, &path);
     Ok(Json(view))
 }
@@ -537,6 +540,7 @@ pub(crate) async fn block_insert_handler(
     let path = b.path.clone();
     let announced = b.path.clone();
     let view = blocking(move || {
+        let _held = hq_vault::note_lock::lock_note(&path);
         hq_suite_adapter::blocks::insert(
             &vault,
             &path,
@@ -560,14 +564,17 @@ pub(crate) async fn block_delete_handler(
         ));
     };
     let path = b.path.clone();
-    let view =
-        blocking(move || hq_suite_adapter::blocks::delete(&vault, &b.path, index, &hash)).await?;
+    let view = blocking(move || {
+        let _held = hq_vault::note_lock::lock_note(&b.path);
+        hq_suite_adapter::blocks::delete(&vault, &b.path, index, &hash)
+    })
+    .await?;
     announce_written(&state, &path);
     Ok(Json(view))
 }
 
 /// Tells open pages the note at `path` was just written, with the revision it is at now.
-fn announce_written(state: &WsState, path: &str) {
+pub(crate) fn announce_written(state: &WsState, path: &str) {
     if let Some(revision) = hq_suite_adapter::edit::note_revision(&state.vault_path, path) {
         state.announce_note(path, &revision);
     }
@@ -615,7 +622,9 @@ pub(crate) async fn edit_handler(
         o.insert("note".into(), serde_json::Value::String(path.clone()));
     }
     let vault = state.vault_path.clone();
+    let locked = path.clone();
     let out = blocking(move || {
+        let _held = hq_vault::note_lock::lock_note(&locked);
         hq_suite_adapter::edit::run(&vault, &body, hq_suite_adapter::edit::Gate::Owner)
     })
     .await?;

@@ -3,7 +3,7 @@
 //! mode, an atomic replace and a single lock against two imports at once.
 
 use crate::export::drafts_with_payees;
-use crate::ledger::{self, STATUS_DRAFT};
+use crate::ledger::{self, Edit, EditOutcome, EditResult, LedgerError, ReviewRow, STATUS_DRAFT};
 use crate::parse::is_one_time_code;
 use serde::{Deserialize, Serialize};
 use std::io::Write;
@@ -78,7 +78,7 @@ pub fn import_messages(
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
         Err(e) => return Err(e),
     };
-    let (note, added) = ledger::import(existing.as_deref(), &drafts);
+    let (note, added) = ledger::import(existing.as_deref(), &drafts).map_err(store_error)?;
     if existing.as_deref() != Some(note.as_str()) {
         write_private_atomic(&path, &note)?;
     }
@@ -91,6 +91,49 @@ pub fn import_messages(
         one_time_codes: codes.len(),
         unreadable,
     })
+}
+
+fn store_error(err: LedgerError) -> std::io::Error {
+    std::io::Error::other(err)
+}
+
+/// The draft rows of the ledger, or `ledger_unreadable` for a non-blank note with no readable
+/// sheet. A vault with no ledger yet has no drafts.
+pub fn list_drafts(vault: &Path) -> std::io::Result<Vec<ReviewRow>> {
+    let path = ledger_path(vault);
+    let note = match std::fs::read_to_string(&path) {
+        Ok(text) => text,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(e) => return Err(e),
+    };
+    ledger::draft_rows(&note).map_err(store_error)
+}
+
+/// Applies a batch of review edits with one read and at most one atomic write. Invalid edits are
+/// refused before anything is read or written.
+pub fn apply_edits(vault: &Path, edits: &[Edit]) -> std::io::Result<Vec<EditResult>> {
+    ledger::validate_edits(edits).map_err(store_error)?;
+    let _guard = WRITE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let path = ledger_path(vault);
+    let existing = match std::fs::read_to_string(&path) {
+        Ok(text) => Some(text),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+        Err(e) => return Err(e),
+    };
+    let Some(text) = existing.as_deref() else {
+        return Ok(edits
+            .iter()
+            .map(|edit| EditResult {
+                key: edit.key.clone(),
+                result: EditOutcome::Missing,
+            })
+            .collect());
+    };
+    let (note, results) = ledger::apply_edits(text, edits).map_err(store_error)?;
+    if text != note {
+        write_private_atomic(&path, &note)?;
+    }
+    Ok(results)
 }
 
 /// What the owner may be reminded of: numbers and a date, never an amount, a name or an id.
@@ -126,16 +169,21 @@ fn count_waiting(note: &str) -> usize {
 
 /// Writes next to the target and renames over it, so a reader never sees half a file and a crash
 /// leaves the old ledger. The file is readable by its owner only.
-fn write_private_atomic(path: &Path, text: &str) -> std::io::Result<()> {
+pub fn write_private_atomic(path: &Path, text: &str) -> std::io::Result<()> {
     let dir = path
         .parent()
         .ok_or_else(|| std::io::Error::other("ledger path has no folder"))?;
     std::fs::create_dir_all(dir)?;
     let tmp = dir.join(".ledger.md.tmp");
     let mut opts = std::fs::OpenOptions::new();
-    opts.write(true).create(true).truncate(true);
+    opts.write(true).create_new(true);
     #[cfg(unix)]
     std::os::unix::fs::OpenOptionsExt::mode(&mut opts, 0o600);
+    // A leftover or a planted link is removed, never followed.
+    match std::fs::remove_file(&tmp) {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e),
+        _ => {}
+    }
     let mut file = opts.open(&tmp)?;
     file.write_all(text.as_bytes())?;
     file.sync_all()?;
@@ -321,5 +369,73 @@ mod tests {
             !json.contains('"') || json.matches('"').count() == 14,
             "only seven numeric fields: {json}"
         );
+    }
+
+    #[test]
+    fn a_non_blank_unreadable_ledger_fails_without_changing_a_byte() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = ledger_path(dir.path());
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let original = b"# My notes\r\n\r\nNot a ledger table.\r\n";
+        std::fs::write(&path, original).unwrap();
+        let err = import_messages(
+            dir.path(),
+            &[msg("MTNMobMoney", SENT)],
+            &["MTNMobMoney"],
+            &code,
+        )
+        .unwrap_err();
+        assert_eq!(err.to_string(), ledger::LEDGER_UNREADABLE);
+        assert_eq!(std::fs::read(&path).unwrap(), original);
+
+        let edit = Edit {
+            key: "key".into(),
+            rev: "0".into(),
+            category: Some("rent".into()),
+            flow: None,
+            status: None,
+        };
+        let err = apply_edits(dir.path(), &[edit]).unwrap_err();
+        assert_eq!(err.to_string(), ledger::LEDGER_UNREADABLE);
+        assert_eq!(std::fs::read(&path).unwrap(), original);
+        assert!(list_drafts(dir.path()).is_err());
+    }
+
+    #[test]
+    fn drafts_are_listed_and_a_batch_of_edits_writes_once() {
+        let dir = tempfile::tempdir().unwrap();
+        import_messages(
+            dir.path(),
+            &[msg("MTNMobMoney", SENT)],
+            &["MTNMobMoney"],
+            &code,
+        )
+        .unwrap();
+        let rows = list_drafts(dir.path()).unwrap();
+        assert_eq!(rows.len(), 1);
+        let row = &rows[0];
+        let stale = Edit {
+            key: "missing".into(),
+            rev: row.rev.clone(),
+            category: Some("rent".into()),
+            flow: None,
+            status: None,
+        };
+        let good = Edit {
+            key: row.key.clone(),
+            rev: row.rev.clone(),
+            category: Some("Food | Drink".into()),
+            flow: Some("outflow".into()),
+            status: Some("confirmed".into()),
+        };
+        let results = apply_edits(dir.path(), &[stale, good]).unwrap();
+        assert_eq!(
+            results.iter().map(|r| r.result).collect::<Vec<_>>(),
+            vec![EditOutcome::Missing, EditOutcome::Applied]
+        );
+        assert!(list_drafts(dir.path()).unwrap().is_empty());
+        let note = std::fs::read_to_string(ledger_path(dir.path())).unwrap();
+        assert!(note.contains("Food \\| Drink"));
+        assert!(!dir.path().join("_data/finance/.ledger.md.tmp").exists());
     }
 }

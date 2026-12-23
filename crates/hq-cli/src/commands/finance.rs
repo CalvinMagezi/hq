@@ -56,27 +56,33 @@ fn import(config: &HqConfig, messages: &Path, dry_run: bool) -> Result<()> {
         read_drafts(messages, &hq_tools::finance::payee_coder())?
     };
     let path = config.vault_path.join(LEDGER_REL);
-    let existing = match std::fs::read_to_string(&path) {
-        Ok(text) => Some(text),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
-        Err(e) => bail!("the ledger cannot be read: {e}"),
-    };
-    let (note, added) = ledger::import(existing.as_deref(), &drafts);
-    println!("{} transaction messages found, {added} new", drafts.len());
     if dry_run {
+        let existing = read_existing(&path)?;
+        let (_note, added) = ledger::import(existing.as_deref(), &drafts)?;
+        println!("{} transaction messages found, {added} new", drafts.len());
         println!("dry run: nothing written");
         return Ok(());
     }
+    hq_vault::note_lock::bind_vault(&config.vault_path);
+    let _held = hq_vault::note_lock::lock_note(LEDGER_REL);
+    let existing = read_existing(&path)?;
+    let (note, added) = ledger::import(existing.as_deref(), &drafts)?;
+    println!("{} transaction messages found, {added} new", drafts.len());
     if existing.as_deref() == Some(note.as_str()) {
         println!("the ledger is up to date");
         return Ok(());
     }
-    if let Some(parent) = path.parent() {
-        hq_core::fs_private::create_private_dir_all(parent)?;
-    }
-    hq_core::fs_private::write_private(&path, note)?;
+    hq_finance::store::write_private_atomic(&path, &note)?;
     println!("written to {LEDGER_REL} in the vault; open it in Sheets and confirm each row");
     Ok(())
+}
+
+fn read_existing(path: &Path) -> Result<Option<String>> {
+    match std::fs::read_to_string(path) {
+        Ok(text) => Ok(Some(text)),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(e) => bail!("the ledger cannot be read: {e}"),
+    }
 }
 
 fn check(messages: &Path) -> Result<()> {

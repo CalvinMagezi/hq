@@ -1,0 +1,1 @@
+Owner-only routes for automatic mobile-money import and for reviewing and confirming ledger rows. A damaged ledger is now refused instead of replaced, and Sheets edits take the same note lock as imports.
