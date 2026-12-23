@@ -9,6 +9,7 @@ default = []
 suite = ["dep:hq-suite-adapter", "dep:hq-tools-office"]
 
 [dependencies]
+hq-panics = { workspace = true }
 hq-suite-adapter = { workspace = true, optional = true }
 hq-tools-office = { workspace = true, optional = true }
 axum = { workspace = true }

@@ -6,6 +6,7 @@ license.workspace = true
 description = "Agent HQ's built-in host for long-lived coding agents (pty hosting, state detection, control API)"
 
 [dependencies]
+hq-panics = { path = "../hq-panics" }
 hq-sandbox = { path = "../hq-sandbox" }
 hq-acp = { path = "../hq-acp" }
 hq-core = { path = "../hq-core" }

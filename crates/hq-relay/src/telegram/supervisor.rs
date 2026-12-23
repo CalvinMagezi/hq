@@ -189,9 +189,9 @@ pub async fn run_telegram_relay(
                 standing.clone(),
             );
             // Its own task, so a panic inside the bot is a failure here and not the end of this loop.
-            tokio::spawn(async move {
+            tokio::spawn(hq_panics::guarded_task(async move {
                 super::session::run_once(&token, vault, db, events, standing).await
-            })
+            }))
             .await
         };
         let reason = match pass {

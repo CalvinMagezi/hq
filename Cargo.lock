@@ -4751,6 +4751,7 @@ dependencies = [
  "hq-mcp",
  "hq-memory",
  "hq-net",
+ "hq-panics",
  "hq-relay",
  "hq-sandbox",
  "hq-suite-adapter",
@@ -4796,6 +4797,7 @@ dependencies = [
  "chrono",
  "dirs",
  "encoding_rs",
+ "hq-panics",
  "image",
  "quick-xml 0.42.0",
  "regex",
@@ -4993,6 +4995,7 @@ version = "0.9.2"
 dependencies = [
  "base64 0.22.1",
  "ed25519-dalek",
+ "hq-panics",
  "libc",
  "rand 0.8.8",
  "sha2 0.10.9",
@@ -5014,6 +5017,7 @@ dependencies = [
  "hq-gate",
  "hq-lease",
  "hq-mods",
+ "hq-panics",
  "hq-sandbox",
  "nix 0.28.0",
  "portable-pty",
@@ -5145,6 +5149,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "hq-panics"
+version = "0.9.2"
+dependencies = [
+ "tokio",
+]
+
+[[package]]
 name = "hq-relay"
 version = "0.9.2"
 dependencies = [
@@ -5156,6 +5167,7 @@ dependencies = [
  "hq-core",
  "hq-daemon",
  "hq-db",
+ "hq-panics",
  "hq-tools",
  "hq-vault",
  "reqwest 0.12.28",
@@ -5627,6 +5639,7 @@ dependencies = [
  "hq-llm",
  "hq-mcp",
  "hq-memory",
+ "hq-panics",
  "hq-suite-adapter",
  "hq-tool-api",
  "hq-tools",

@@ -1,0 +1,11 @@
+[package]
+name = "hq-panics"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "What a panic does: it ends the process, except in work that is run guarded"
+
+[dependencies]
+
+[dev-dependencies]
+tokio = { workspace = true }

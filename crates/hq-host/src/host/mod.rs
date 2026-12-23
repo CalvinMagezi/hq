@@ -1084,7 +1084,7 @@ impl Host {
                 let Some(host) = host.upgrade() else { return };
                 let names: Vec<String> = lock(&host.panes).keys().cloned().collect();
                 for name in &names {
-                    let _ = host.announce(name);
+                    let _ = hq_panics::catch(|| host.announce(name));
                 }
                 host.reap_idle(&names);
                 host.reap_idle_acp();

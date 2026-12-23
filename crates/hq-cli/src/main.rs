@@ -18,6 +18,7 @@ mod log_redact;
 mod render;
 
 fn main() -> Result<()> {
+    hq_panics::end_the_process_unless_guarded();
     // The engine worker comes first, before any env file, config, tracing or runtime: it reads web
     // pages, so it gets none of HQ's state, and its stdout carries protocol lines only.
     if std::env::args().nth(1).as_deref() == Some("e2e-worker") {
