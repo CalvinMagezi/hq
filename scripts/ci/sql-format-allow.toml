@@ -467,7 +467,7 @@ reason = "Builds sheet tile markup; labels, functions and cell ranges are consta
 
 [[allow]]
 file = "crates/hq-finance/src/ledger.rs"
-id = "1ce6832dbcc0"
+id = "a256aa4d2c96"
 kind = "not-sql"
 reason = "Builds sheet tile markup; labels, functions and cell ranges are constants of the ledger, no database involved."
 

@@ -735,6 +735,20 @@ pub(crate) enum Commands {
         sub: String,
     },
 
+    /// Show what left this machine: model calls per provider, notes sent to each, and what the
+    /// folder rules (`egress.rules`) held back
+    Egress {
+        /// How far back: 24h, 7d or a time (default 7d)
+        #[arg(long)]
+        since: Option<String>,
+        /// List the notes under this folder
+        #[arg(long)]
+        folder: Option<String>,
+        /// Print the report as JSON
+        #[arg(long)]
+        json: bool,
+    },
+
     // ─── Web Dashboard ───────────────────────────────────────────────
     /// Host the web UI: start it, open the browser (`hq web --help` for more)
     #[command(alias = "pwa", alias = "dashboard")]

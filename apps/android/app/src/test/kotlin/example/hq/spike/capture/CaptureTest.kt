@@ -2,7 +2,9 @@ package example.hq.spike.capture
 
 import java.io.File
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class CaptureTest {
@@ -84,6 +86,17 @@ class CaptureTest {
         assertEquals(0, Outbox(file).all().size)
         file.delete()
         assertEquals(0, Outbox(file).all().size)
+    }
+
+    @Test fun aMoneyMessageIsHeldBackForEveryCaptureMode() {
+        val money = "You have sent UGX 1,234 to <NAME>. New balance: UGX 9,000. ID: 000000001."
+        listOf(CaptureMode.Note, CaptureMode.Task, CaptureMode.Chat).forEach {
+            assertTrue("$it", CaptureWords.moneyMessage(it, "Title", money))
+        }
+        assertTrue(CaptureWords.moneyMessage(CaptureMode.Note, "A money note", money))
+        assertFalse(CaptureWords.moneyMessage(CaptureMode.Note, "Shopping list", "Milk costs UGX 5,000."))
+        assertFalse(CaptureWords.moneyMessage(CaptureMode.Task, "Call the plumber", "The quote is UGX 50,000."))
+        assertFalse(CaptureWords.moneyMessage(CaptureMode.Chat, "Lunch", "It was UGX 15,000."))
     }
 
     @Test fun aWidgetRowShowsTheLastPartOfTheDisplayId() {

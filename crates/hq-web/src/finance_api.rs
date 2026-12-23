@@ -96,7 +96,8 @@ async fn import_handler(
     let messages = upload.messages;
     let result = tokio::task::spawn_blocking(move || {
         let sender_refs: Vec<&str> = senders.iter().map(String::as_str).collect();
-        import_messages(&vault, &messages, &sender_refs)
+        let code = hq_tools::finance::payee_coder();
+        import_messages(&vault, &messages, &sender_refs, &code)
     })
     .await;
     let body = match result {

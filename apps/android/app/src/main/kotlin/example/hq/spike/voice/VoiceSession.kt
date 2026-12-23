@@ -64,6 +64,8 @@ data class VoiceState(
     val textShared: Boolean = false,
     /** The screen (its words or its picture) did not go with this question: it had to wait in the chat, or the picture could not be sent. */
     val textLeftOut: Boolean = false,
+    /** The screen's words look like a mobile-money message, so they are not offered or attached to a question. */
+    val moneyTextLeftOut: Boolean = false,
     /** The chip for the picture of the screen that goes with the question: the app's name. Null when no picture is attached. */
     val picture: String? = null,
     /** HQ needs more than a quick look, so the sheet hands the owner to the chat by itself instead of asking them to close it and open it. */
@@ -360,14 +362,14 @@ class VoiceSession(
         _state.update { it.copy(screen = null) }
     }
 
-    /** The picture of this press, unless the owner took its chip off. A new press brings a new picture, which puts the chip back. */
+    /** The picture of this press, unless the owner took its chip off or the screen's words look like a money message. */
     private fun pictureNow(): ScreenPicture? {
         val latest = ScreenContexts.latestPicture(now())
         if (latest !== seenPicture) {
             seenPicture = latest
             pictureDropped = false
         }
-        return if (pictureDropped) null else latest
+        return if (pictureDropped || moneyScreenNow()) null else latest
     }
 
     /** The chip's x: the picture stays on the phone for this question and the ones after it in this sheet. */
@@ -379,9 +381,16 @@ class VoiceSession(
     /** The words on screen that this press read, when this app may be read and they are still fresh. */
     private fun textNow(): ScreenText? = ScreenContexts.latestText(now())
 
-    /** The owner tapped Share: the next question carries the screen's words, and the sheet says how many. */
+    /** True when the screen's words look like a mobile-money message, whether or not the owner chose to share them. */
+    private fun moneyScreenNow(): Boolean = textNow()?.let { ScreenTextRules.moneyMessage(it.share.text) } == true
+
+    /** The owner tapped Share: the next question carries the screen's words, and the sheet says how many. Money messages stay out. */
     fun shareText() {
-        if (textNow() == null) return
+        val latest = textNow() ?: return
+        if (ScreenTextRules.moneyMessage(latest.share.text)) {
+            _state.update { it.copy(textOffer = null, textShared = false, moneyTextLeftOut = true, picture = null) }
+            return
+        }
         sharing = true
         _state.update { it.copy(textShared = true) }
     }
@@ -395,11 +404,19 @@ class VoiceSession(
     /** A new press brings a new screen, so its offer replaces the last one and a Share tap from before does not carry over. */
     private fun syncOffer() {
         val latest = textNow()
+        val money = latest != null && ScreenTextRules.moneyMessage(latest.share.text)
         if (latest !== seenText) {
             seenText = latest
             sharing = false
         }
-        _state.update { it.copy(textOffer = latest?.let { t -> TextOffer(t.share.app, t.chars) }, textShared = sharing && latest != null) }
+        _state.update {
+            it.copy(
+                textOffer = if (money) null else latest?.let { t -> TextOffer(t.share.app, t.chars) },
+                textShared = sharing && latest != null && !money,
+                moneyTextLeftOut = money,
+                picture = pictureNow()?.app,
+            )
+        }
     }
 
     private suspend fun hearThenAsk() {
@@ -468,14 +485,17 @@ class VoiceSession(
     /** HQ must be up before a question goes: wait for it while it starts, say so at once if it has stopped. */
     private suspend fun ask(question: String) {
         // The screen's words go with this one question if the owner tapped Share, and are not offered as shared again.
-        val text = if (sharing) textNow() else null
+        val offered = if (sharing) textNow() else null
         sharing = false
+        val moneyText = offered != null && ScreenTextRules.moneyMessage(offered.share.text)
+        val text = offered.takeUnless { moneyText }
         shared = text
+        val screenMoney = moneyText || moneyScreenNow()
         // A note, task or reminder said in plain words needs no picture; anything else is asked with it, unless the owner took it off.
-        val shot = if (LocalVerbs.parse(question, java.time.LocalDateTime.now()) == null) pictureNow() else null
+        val shot = if (!screenMoney && LocalVerbs.parse(question, java.time.LocalDateTime.now()) == null) pictureNow() else null
         pictureHeld = shot != null
         inChat = false
-        _state.update { it.copy(heard = question, reply = "", problem = null, needsOk = false, queued = false, textShared = false, textLeftOut = false, handover = false) }
+        _state.update { it.copy(heard = question, reply = "", problem = null, needsOk = false, queued = false, textShared = false, textLeftOut = false, moneyTextLeftOut = screenMoney, picture = if (screenMoney) null else it.picture, handover = false) }
         if (!connection.connected.value) {
             if (status.value is Connection.Stopped) return refuse(words.s(R.string.voice_fail_hq_stopped))
             _state.update { it.copy(phase = VoicePhase.WaitingForHq) }
@@ -503,7 +523,7 @@ class VoiceSession(
             _state.update { if (it.phase == VoicePhase.Thinking && it.reply.isBlank()) it.copy(handover = true) else it }
         }
         try {
-            turn.ask(ScreenContextRules.withReference(question, screenNow(), text?.share?.app), destination, clientId, share).collect(::onOutput)
+            turn.ask(ScreenContextRules.withReference(question, screenNow(), text?.share?.app, textWithheld = moneyText), destination, clientId, share).collect(::onOutput)
         } finally {
             patience.cancel()
         }

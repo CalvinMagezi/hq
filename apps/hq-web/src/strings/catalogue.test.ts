@@ -2,7 +2,7 @@ import { describe, expect, test } from 'bun:test'
 import { readFileSync } from 'node:fs'
 import { ANDROID_OUT, ANDROID_STEPS_OUT, androidFile, androidStepsFile, load, placeholders, WEB_OUT, webFile, webKeys } from '../../../../scripts/strings/build'
 import { t, tn } from '.'
-import { inlineCounts, inlineStrings } from '../../../../scripts/strings/inline'
+import { androidInlineStrings, desktopInlineStrings, inlineCounts, inlineStrings } from '../../../../scripts/strings/inline'
 import baseline from './inline-baseline.json'
 
 /** Reading every web source to pick the web's keys takes a few seconds on a busy machine. */
@@ -42,12 +42,22 @@ describe('the catalogue', () => {
   })
 })
 
-describe('inline strings (N20 on the web)', () => {
+describe('inline strings (N20, in all three apps)', () => {
   test('finds text a person reads', () => {
     expect(inlineStrings('<p>Hello there</p><input placeholder="Search notes" />')).toEqual(['Hello there', 'Search notes'])
     expect(inlineStrings('<p>{t("state_offline")}</p>')).toEqual([])
     expect(inlineStrings('`<button aria-label="${escapeHtml(t(\'chat_table_copy\'))}">`')).toEqual([])
     expect(inlineStrings('`<button aria-label="Copy ${name}">`')).toEqual(['Copy ${name}'])
+  })
+
+  test('finds text the Mac windows write in code', () => {
+    expect(desktopInlineStrings("el.textContent = 'Copy'\nfoot.textContent = `${n} waiting for you`")).toEqual(['Copy', '${n} waiting for you'])
+    expect(desktopInlineStrings("h(doc, 'div', 'row on', t('term_close'))\n// a comment about some words")).toEqual([])
+  })
+
+  test('finds text the phone writes in code', () => {
+    expect(androidInlineStrings('Text("Hello there")\nModifier.semantics { contentDescription = "Close it" }')).toEqual(['Hello there', 'Close it'])
+    expect(androidInlineStrings('Text("${past.size}")\nText("\\u2022 $line")\nText(stringResource(R.string.close))')).toEqual([])
   })
 
   test('no file has more inline strings than it had when the catalogue arrived', () => {

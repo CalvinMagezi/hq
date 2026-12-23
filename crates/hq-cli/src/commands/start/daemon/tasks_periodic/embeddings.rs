@@ -1,5 +1,5 @@
 use anyhow::Result;
-use hq_core::config::{EmbeddingProvider, HqConfig};
+use hq_core::config::{Audience, EmbeddingProvider, HqConfig, Recipient};
 use hq_core::frontmatter_utils::{split_frontmatter, strip_frontmatter};
 use hq_core::types::{ChatMessage, MessageRole};
 use hq_db::Database;
@@ -165,8 +165,19 @@ async fn triage_by_llm(api_key: &str, config: &HqConfig, untagged: &[PathBuf]) -
         hq_llm::Instruments::global(),
     );
     let mut triaged = 0u32;
+    // A note a folder rule keeps from this provider is left untagged.
+    let to = Audience::one(Recipient::new("openrouter"));
+    let held = |path: &Path| {
+        let relative = path
+            .strip_prefix(config.vault_path.as_path())
+            .unwrap_or(path);
+        config
+            .egress
+            .refusal(&relative.to_string_lossy(), &to)
+            .is_some()
+    };
 
-    for path in untagged {
+    for path in untagged.iter().filter(|p| !held(p)) {
         if let Ok(content) = std::fs::read_to_string(path) {
             let title = path
                 .file_stem()

@@ -2,6 +2,7 @@
 // own terminal host reads the agent's own login on this computer (`agent_usage`); nothing here
 // reaches HQ or any other service. Pure parsing, wording and caching so `bun test` covers it; page.ts
 // does the drawing. A reading's words are data: drawn with textContent.
+import { t } from '../../../../hq-web/src/strings'
 import { agentLook } from './agents'
 
 /** The agents the host has a reader for, by the id `agentLook` folds every spelling to. */
@@ -92,9 +93,9 @@ const toneOf = (pct: number): Tone => (pct >= BLOCK_PERCENT ? 'danger' : pct >= 
 /** `2 h 10 min`, `3 d`, `40 min`: a span in seconds. */
 export function spanText(secs: number): string {
   const mins = Math.max(1, Math.round(secs / 60))
-  if (mins < 60) return `${mins} min`
+  if (mins < 60) return t('term_mins', { m: mins })
   const hours = Math.floor(mins / 60)
-  if (hours < 48) return mins % 60 === 0 || hours >= 10 ? `${hours} h` : `${hours} h ${mins % 60} min`
+  if (hours < 48) return mins % 60 === 0 || hours >= 10 ? t('term_hours', { h: hours }) : t('term_hours_mins', { h: hours, m: mins % 60 })
   return `${Math.round(hours / 24)} d`
 }
 
@@ -127,11 +128,11 @@ export function planText(kind: string, account: string | null | undefined): stri
 
 function windowSentence(w: UsageWindow, nowMs: number): string {
   const name = w.label
-  if (w.used_percent === null) return `${name}: not read${w.remaining ? `, ${w.remaining}` : ''}`
-  if (expired(w, nowMs)) return `${name}: reset since it was read`
+  if (w.used_percent === null) return t('term_usage_not_read', { name, rest: w.remaining ? `, ${w.remaining}` : '' })
+  if (expired(w, nowMs)) return t('term_usage_reset', { name })
   const at = w.resets_at ? Date.parse(w.resets_at) : NaN
-  const resets = Number.isFinite(at) ? `, resets in ${spanText((at - nowMs) / 1000)}` : ''
-  return `${name}: ${Math.round(w.used_percent)}% used${resets}`
+  const resets = Number.isFinite(at) ? t('term_usage_resets_in', { time: spanText((at - nowMs) / 1000) }) : ''
+  return t('term_usage_used', { name, pct: `${Math.round(w.used_percent)}%`, resets })
 }
 
 /** What the bar says for one agent's reading. `null` when there is nothing honest to draw. */
@@ -140,24 +141,24 @@ export function chipFor(kind: string, reading: Reading, nowMs: number): Chip {
   const plan = planText(kind, reading.account)
   const bars: Bar[] = chosen(reading.windows).map((w) => {
     const name = SHORT[w.kind] ?? w.label.toLowerCase()
-    if (expired(w, nowMs)) return { name, value: 'reset', pct: 0, tone: 'ok' as Tone }
+    if (expired(w, nowMs)) return { name, value: t('term_usage_reset_word'), pct: 0, tone: 'ok' as Tone }
     const pct = Math.round(w.used_percent ?? 0)
     return { name, value: `${pct}%`, pct: Math.min(100, Math.max(0, pct)), tone: toneOf(pct) }
   })
   if (bars.length === 0) {
     const why = reading.reason ? `: ${reading.reason}` : ''
-    const who = reading.account ? ` Account: ${reading.account}.` : ''
+    const who = reading.account ? t('term_usage_account', { account: reading.account }) : ''
     // A plan with no figure to read (Cursor) is said so; anything else is "not read", and the hover says why.
-    const note = plan && reading.confidence === 'unknown' && !reading.windows.length && reading.reason?.toLowerCase().includes('no usage figure') ? 'no usage figure' : 'usage not read'
-    return { agent, plan, note, bars: [], tone: 'unknown', title: `${agent} usage is not known${why}${who ? `\n${who.trim()}` : ''}`, stale: false }
+    const note = plan && reading.confidence === 'unknown' && !reading.windows.length && reading.reason?.toLowerCase().includes('no usage figure') ? t('term_usage_no_figure') : t('term_usage_unread_note')
+    return { agent, plan, note, bars: [], tone: 'unknown', title: t('term_usage_unknown', { agent, why, who: who ? `\n${who.trim()}` : '' }), stale: false }
   }
   const order: Tone[] = ['ok', 'warn', 'danger']
   const tone = bars.reduce<Tone>((worst, b) => (order.indexOf(b.tone) > order.indexOf(worst) ? b.tone : worst), 'ok')
   const who = reading.account ? ` (${plan ?? reading.account})` : ''
   const stale = reading.confidence === 'stale'
   const lines = reading.windows.map((w) => windowSentence(w, nowMs))
-  if (stale) lines.push(`Could not refresh just now${reading.reason ? `: ${reading.reason}` : ''}. These are the last numbers read.`)
-  return { agent, plan, note: '', bars, tone, title: [`${agent}${who} usage`, ...lines].join('\n'), stale }
+  if (stale) lines.push(t('term_usage_stale', { why: reading.reason ? `: ${reading.reason}` : '' }))
+  return { agent, plan, note: '', bars, tone, title: [t('term_usage_title', { agent, who }), ...lines].join('\n'), stale }
 }
 
 interface Entry {
