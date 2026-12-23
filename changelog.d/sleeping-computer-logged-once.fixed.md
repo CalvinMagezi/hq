@@ -1,0 +1,1 @@
+**A sleeping computer no longer fills the log.** HQ wrote the same warning every five minutes for each computer that did not answer, and every minute while a vault had no notes folder. It now says each trouble once, and again only when it changes.
