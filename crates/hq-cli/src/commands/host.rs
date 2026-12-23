@@ -612,7 +612,10 @@ fn connect_with_grace(dir: &std::path::Path) -> Result<Client> {
         match Client::connect(dir) {
             Ok(client) => return Ok(client),
             Err(e) if std::time::Instant::now() >= deadline => {
-                anyhow::bail!("host not running in {}: {e}", dir.display())
+                anyhow::bail!(
+                    "{e}\nThe terminal host is not answering in {}. `hq host install` starts it and keeps it running.",
+                    dir.display()
+                )
             }
             Err(_) => std::thread::sleep(STATUS_CONNECT_POLL),
         }

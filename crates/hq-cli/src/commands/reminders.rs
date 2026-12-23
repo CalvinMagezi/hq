@@ -119,7 +119,11 @@ pub fn run(config: &HqConfig, action: RemindersAction) -> Result<()> {
         }
         RemindersAction::List { all } => {
             let statuses: &[&str] = if all { &[] } else { &[STATUS_ACTIVE] };
-            for r in reminders::list(&db, statuses, 200)? {
+            let found = reminders::list(&db, statuses, 200)?;
+            if found.is_empty() {
+                println!("No reminders. Set one with `hq reminders add`.");
+            }
+            for r in found {
                 let zone = zone_of(&r);
                 let repeat = r
                     .repeat_rule
