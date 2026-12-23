@@ -425,7 +425,8 @@ private fun FolderPage(ui: NotesUi, actions: NotesActions) {
         PathBar(view.path, lastIsCurrent = true, onOpen = actions.onOpenFolder, onSheet = { actions.onPathSheet(true) })
         FolderTopicChips(view.path, view.topics, actions)
         Box(Modifier.weight(1f)) {
-            LazyColumn(Modifier.fillMaxSize(), contentPadding = androidx.compose.foundation.layout.PaddingValues(bottom = 96.dp)) {
+            val list = androidx.compose.foundation.lazy.rememberLazyListState()
+            LazyColumn(Modifier.fillMaxSize(), state = list, contentPadding = androidx.compose.foundation.layout.PaddingValues(bottom = 96.dp)) {
                 item {
                     Row(
                         Modifier.fillMaxWidth().heightIn(min = 52.dp).clickable(role = Role.Button) { openSearch(example.hq.spike.ui.search.SearchStart(example.hq.spike.ui.search.SearchScope.Notes, view.path.removePrefix("Notebooks/"))) }.padding(horizontal = 16.dp),
@@ -445,7 +446,7 @@ private fun FolderPage(ui: NotesUi, actions: NotesActions) {
                 }
                 if (!view.loading && !view.failed && view.notes.isEmpty() && view.folders.isEmpty()) item { Text(stringResource(R.string.notes_nothing_in_this_folder), style = HqType.BodySm, color = Mts.InkMuted, modifier = Modifier.padding(16.dp)) }
             }
-            NewNoteButton(stringResource(R.string.notes_new_here), Modifier.align(Alignment.BottomEnd).padding(16.dp)) { actions.onNew(view.path) }
+            example.hq.spike.ui.shell.NewButton(stringResource(R.string.notes_new_here), list, Modifier.align(Alignment.BottomEnd).padding(16.dp)) { actions.onNew(view.path) }
         }
     }
 }
