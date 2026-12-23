@@ -6,6 +6,7 @@ import { useWS } from '~/context/WebSocketContext'
 import { t } from '~/strings'
 import { SectionLabel } from './taskFields'
 import { MarkdownViewer } from '../MarkdownViewer'
+import { dayAndTime } from '~/lib/time'
 import './leaf.css'
 
 /** A task's comment thread: loads, follows other tabs' comments live, and posts new ones. */
@@ -60,7 +61,7 @@ export function TaskComments({ taskId }: { taskId: string }) {
             <div className="l-row justify-between">
               <span className="a-body-sm-b">{c.author}</span>
               <span className="a-cap a-muted">
-                {parseSqliteUtc(c.created_at).toLocaleString()}
+                {dayAndTime(parseSqliteUtc(c.created_at))}
               </span>
             </div>
             <div className="a-body-sm">

@@ -1,5 +1,7 @@
 /* Notes classes from the Aligned Notes boards (`an-*`), beside the shared aligned-ui.css. */
 @container app (max-width:767px){.an-kbd{display:none} }
+/* On a phone the bar above already names the place, and a head's second action keeps its icon only. */
+@container app (max-width:767px){.an-head-lbl,.an-home-head .a-h3{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}.an-home-head{justify-content:flex-end}}
 .an-conf{display:flex;flex-direction:column;gap:10px;margin:0 16px;padding:12px 16px;border-radius:var(--radius-md);border:1px solid var(--warn);background:var(--surface-100)}
 .an-conf p{margin:0}
 .an-conf .a-btns{gap:8px}
@@ -144,12 +146,12 @@ a.vn-crumb:hover,.vn-crumb-btn:hover{background:var(--surface-200);color:var(--i
 
 .vn-crumb-more{display:flex;margin-inline-start:-4px;margin-inline-end:-2px}
 @container app (max-width:767px){
-  .vn-bar{flex-wrap:wrap;row-gap:0;padding-bottom:4px}
   .vn-hist{display:none}
   .vn-up-label{display:inline}
   .vn-bar .vn-up{order:1}
-  .vn-bar .vn-toggle{order:2;margin-left:auto}
-  .vn-crumbs{order:3;flex:1 0 100%;overflow-x:auto;scrollbar-width:none}
+  .vn-bar .vn-toggle{order:2}
+  /* The head under the bar carries this name, in full. */
+  .vn-crumbs li.is-current:not(:first-child){display:none}
   .vn-crumb-more{display:none}
 }
 .vn-chev-btn{display:inline-flex;align-items:center;justify-content:center;width:22px;height:32px;border-radius:var(--radius-pill);color:var(--ink-muted);opacity:0}

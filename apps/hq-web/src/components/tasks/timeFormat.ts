@@ -1,4 +1,5 @@
 import { parseSqliteUtc, type WorkSession } from '~/lib/tasksApi'
+import { dayAndTime } from '~/lib/time'
 
 const SECONDS_PER_MINUTE = 60
 const SECONDS_PER_HOUR = 3600
@@ -27,17 +28,8 @@ export function formatSignedMinutes(minutes: number): string {
   return minutes > 0 ? `+${text}` : minutes < 0 ? `-${text}` : text
 }
 
-/** A stored UTC timestamp in the viewer's timezone, with the offset so it is never ambiguous. */
-export function formatLocalTime(stored: string): string {
-  return parseSqliteUtc(stored).toLocaleString(undefined, {
-    year: 'numeric',
-    month: 'short',
-    day: 'numeric',
-    hour: '2-digit',
-    minute: '2-digit',
-    timeZoneName: 'short',
-  })
-}
+/** A stored UTC timestamp as a day and a time, in the zone times show in. */
+export const formatLocalTime = (stored: string): string => dayAndTime(parseSqliteUtc(stored))
 
 /** Inclusive UTC day numbers a lease covers, from its start to its last sign of life. */
 export interface ActualSpan {

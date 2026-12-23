@@ -25,8 +25,7 @@ import { AskAnswer, openAsk } from './AskAnswer'
 import { DialogAnswer, openDialog } from './DialogAnswer'
 import { SignInActions, SignInBody } from './SignInItem'
 import { SignOffActions, signOffKind } from './SignOffItem'
-
-const WHEN_FORMAT: Intl.DateTimeFormatOptions = { dateStyle: 'medium', timeStyle: 'short' }
+import { dayAndTime } from '~/lib/time'
 
 interface Props {
   notification: NotificationItem | null
@@ -50,8 +49,6 @@ const SILENCE_LABEL: Record<SilenceTopic, StringKey> = {
 }
 
 const fileNameOf = (path: string) => path.split('/').filter(Boolean).pop() ?? path
-
-const formatWhen = (ms: number) => new Intl.DateTimeFormat(undefined, WHEN_FORMAT).format(ms)
 
 /** The open item: its words, the quote of what it would run, the details, and the answers in a footer that stays put. */
 export function NotificationDetail({ notification, onAction, onAnswered, loadingAction, onOpenLink, onSilence, onLater }: Props) {
@@ -227,12 +224,12 @@ export function NotificationDetail({ notification, onAction, onAnswered, loading
             </div>
             <div className="a-drow">
               <span>{t('inbox_d_when')}</span>
-              <span>{Number.isFinite(made) ? formatWhen(made) : t('time_unknown')}</span>
+              <span>{Number.isFinite(made) ? dayAndTime(made) : t('time_unknown')}</span>
             </div>
             {isPending && isRequest && Number.isFinite(made) && (
               <div className="a-drow">
                 <span>{t('inbox_d_waits_until')}</span>
-                <span>{formatWhen(made + REQUEST_LIFETIME_MS)}</span>
+                <span>{dayAndTime(made + REQUEST_LIFETIME_MS)}</span>
               </div>
             )}
           </div>

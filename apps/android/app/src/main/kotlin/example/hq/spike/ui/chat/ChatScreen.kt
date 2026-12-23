@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
@@ -249,16 +250,18 @@ fun ChatOverlays(state: ChatUiState, actions: ChatActions, onOpenHelper: (String
 }
 
 /** The way back to the main chat, shown only while an earlier chat is open (from a search result or a link). */
+@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable
 private fun EarlierBar(onBack: () -> Unit, modifier: Modifier = Modifier) {
     val shape = RoundedCornerShape(24.dp)
-    Row(
-        modifier.padding(start = 16.dp, end = 16.dp).heightIn(min = 48.dp).clip(shape).background(Mts.Surface100).border(1.dp, Mts.Line, shape)
-            .clickable(role = Role.Button, onClickLabel = stringResource(R.string.chat_back_to_main), onClick = onBack).padding(horizontal = 16.dp),
-        horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically,
+    // Two lines when large text leaves no room beside each other, so neither half is cut.
+    FlowRow(
+        modifier.padding(start = 16.dp, end = 16.dp).fillMaxWidth().heightIn(min = 48.dp).clip(shape).background(Mts.Surface100).border(1.dp, Mts.Line, shape)
+            .clickable(role = Role.Button, onClickLabel = stringResource(R.string.chat_back_to_main), onClick = onBack).padding(horizontal = 16.dp, vertical = 10.dp),
+        horizontalArrangement = Arrangement.SpaceBetween, itemVerticalAlignment = Alignment.CenterVertically,
     ) {
-        Text(stringResource(R.string.chat_earlier_bar), style = HqType.BodySm, color = Mts.InkMuted, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
-        Text(stringResource(R.string.chat_back_to_main), style = HqType.BodyBold, color = Mts.Ink, maxLines = 1)
+        Text(stringResource(R.string.chat_earlier_bar), style = HqType.BodySm, color = Mts.InkMuted, modifier = Modifier.padding(end = 12.dp))
+        Text(stringResource(R.string.chat_back_to_main), style = HqType.BodyBold, color = Mts.Ink)
     }
 }
 

@@ -5,9 +5,6 @@ import { t, tn } from '.'
 import { androidInlineStrings, desktopInlineStrings, inlineCounts, inlineStrings } from '../../../../scripts/strings/inline'
 import baseline from './inline-baseline.json'
 
-/** Reading every web source to pick the web's keys takes a few seconds on a busy machine. */
-const SOURCE_SCAN_MS = 30_000
-
 describe('the catalogue', () => {
   const cat = load()
 
@@ -15,12 +12,12 @@ describe('the catalogue', () => {
     expect(readFileSync(WEB_OUT, 'utf8')).toBe(webFile(webKeys(cat)))
     expect(readFileSync(ANDROID_OUT, 'utf8')).toBe(androidFile(cat))
     expect(readFileSync(ANDROID_STEPS_OUT, 'utf8')).toBe(androidStepsFile(cat))
-  }, SOURCE_SCAN_MS)
+  })
 
   test("the web file leaves the phone's own sentences out, and keeps keys the code builds", () => {
-    const code = "t('settings_title') + t(`note_export_${kind}`)"
-    const kept = Object.keys(webKeys({ settings_title: 'Settings', note_export_pdf: 'PDF', voice_mic_needed: 'x' }, code))
-    expect(kept).toEqual(['settings_title', 'note_export_pdf'])
+    const code = "t('settings_title') + t(`note_export_${kind}`) + t('act_field_' + name) + [\"yes\",\"no\"]"
+    const kept = Object.keys(webKeys({ settings_title: 'Settings', note_export_pdf: 'PDF', act_field_due: 'Due', yes: 'Yes', no: 'No', act_fields: 'x', voice_mic_needed: 'x' }, code))
+    expect(kept).toEqual(['settings_title', 'note_export_pdf', 'act_field_due', 'yes', 'no'])
   })
 
   test('every plural form uses the same names', () => {

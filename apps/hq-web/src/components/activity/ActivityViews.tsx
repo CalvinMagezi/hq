@@ -3,7 +3,7 @@ import { useState } from 'react'
 import type { Activity, AgentKey, Connection, Reach, Thing, When, Working } from '~/lib/agentActivityApi'
 import { WHENS } from '~/lib/agentActivityApi'
 import { SCOPE_CHOICES, type GrantScope } from '~/lib/connectorApi'
-import { displayZone, relTime } from '~/lib/time'
+import { clockTime, daysAgo, relTime, weekday } from '~/lib/time'
 import { t, tn, type StringKey } from '~/strings'
 import { chipName, didLines, rowName } from './words'
 
@@ -11,11 +11,7 @@ const WHEN_LABEL: Record<When, StringKey> = { today: 'act_today', yesterday: 'ac
 
 /** The clock time, with the day when it was not today. */
 function at(when: string, nowMs: number): string {
-  const zone = displayZone()
-  const day = (ms: number) => new Intl.DateTimeFormat('en-CA', { timeZone: zone }).format(ms)
-  const ms = Date.parse(when)
-  const today = day(ms) === day(nowMs)
-  return new Intl.DateTimeFormat(undefined, { timeZone: zone, hour: '2-digit', minute: '2-digit', ...(today ? {} : { weekday: 'short' }) }).format(ms)
+  return daysAgo(when, nowMs) <= 0 ? clockTime(when) : `${weekday(when)} ${clockTime(when)}`
 }
 
 function Title({ kind, title, target }: { kind: Thing['kind']; title: string; target: string | null }) {

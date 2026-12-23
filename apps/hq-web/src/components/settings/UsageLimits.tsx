@@ -4,7 +4,7 @@ import { AlertCircle, MoreHorizontal, RefreshCw, TriangleAlert } from 'lucide-re
 import { toastAlert, toastUndo } from '~/lib/toast'
 import { failureLine } from '~/lib/version'
 import { useSharedConnection } from '~/lib/connection'
-import { spendResetLine } from '~/lib/time'
+import { dayAndTime, shortDay, spendResetLine } from '~/lib/time'
 import { copilotUsageQuery, formatCompact } from '~/lib/copilotUsageApi'
 import { t, tn } from '~/strings'
 import { LimitSheet } from './LimitSheet'
@@ -260,7 +260,7 @@ function ForecastPanel() {
                 <TriangleAlert className="a-ic" aria-hidden="true" />
                 {t('spend_forecast_reach', {
                   name: reaching.budget,
-                  date: new Intl.DateTimeFormat(undefined, { day: 'numeric', month: 'short' }).format(new Date(reaching.forecast.projected_exhaustion_at!)),
+                  date: shortDay(reaching.forecast.projected_exhaustion_at!),
                 })}
               </p>
             )}
@@ -301,7 +301,7 @@ function formatWindowReset(iso: string | null | undefined): string | null {
   if (!Number.isFinite(ms)) return null
   const hours = Math.max(0, (ms - Date.now()) / MS_PER_HOUR)
   if (hours < 24) return spanWords(hours)
-  return new Intl.DateTimeFormat(undefined, { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' }).format(new Date(ms))
+  return dayAndTime(ms)
 }
 
 function AllowanceWindows({ windows }: { windows: UsageWindow[] }) {

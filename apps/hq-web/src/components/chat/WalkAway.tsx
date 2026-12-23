@@ -17,6 +17,7 @@ import {
   type WalkAwayStatus,
 } from '~/lib/walkAwayApi'
 import { t } from '~/strings'
+import { clockTime } from '~/lib/time'
 
 const TICK_MS = 30_000
 const NOTE_MAX = 200
@@ -121,7 +122,7 @@ export function WalkAwayButton({ walk, onClick }: { walk: WalkAway; onClick: () 
 export function WalkAwayStrip({ walk }: { walk: WalkAway }) {
   const endsAt = walk.status?.active ? walk.status.ends_at : undefined
   if (endsAt === undefined) return null
-  const time = new Intl.DateTimeFormat(undefined, { hour: 'numeric', minute: '2-digit' }).format(new Date(endsAt * 1000))
+  const time = clockTime(endsAt * 1000)
   return (
     <div className="a-banner hq-walk-strip" role="status" data-testid="walk-away-strip">
       <span>

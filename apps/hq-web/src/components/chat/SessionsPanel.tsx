@@ -5,7 +5,7 @@ import { EyeOff } from 'lucide-react'
 import { useHQStore } from '~/store/hqStore'
 import './chat.css'
 import { STATUS_LABELS, parseSqliteUtc } from '~/lib/tasksApi'
-import { relTime } from '~/lib/time'
+import { clockTime, relTime } from '~/lib/time'
 import { agentName, computerName } from '~/lib/names'
 import { t, tn } from '~/strings'
 import { autoAnswers, type AutoAnswer } from '~/lib/autoAnswers'
@@ -17,8 +17,7 @@ import { chatFoldersKey, fetchChatFolders, revokeChatFolder } from '~/lib/chatFo
 // What the registry records as the answerer when HQ itself says yes toward the goal.
 const DRIVE_ANSWERER = 'a Drive turn'
 
-const clock = (when: string | null) =>
-  when ? parseSqliteUtc(when).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : ''
+const clock = (when: string | null) => (when ? clockTime(parseSqliteUtc(when)) : '')
 
 const ago = (when: string | null) => (when ? relTime(parseSqliteUtc(when)) : '')
 
@@ -85,7 +84,7 @@ function AllowedFolders({ threadId }: { threadId: string }) {
             <b title={f.root}>{f.root}</b>
             <p className="a-body-sm a-muted">
               {t('chat_folders_until', {
-                time: new Date(f.expires_at * 1000).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+                time: clockTime(f.expires_at * 1000),
               })}{' '}
               · {tn('chat_folders_used', f.uses)}
             </p>

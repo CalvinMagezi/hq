@@ -54,7 +54,7 @@ fun NowSlot(items: List<NowSuggestion>, onPick: (NowSuggestion) -> Unit, onAnswe
             items.forEach { s ->
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Row(
-                        Modifier.heightIn(min = 48.dp).clip(NowShape).background(Mts.Surface100).border(1.dp, Mts.Line, NowShape)
+                        Modifier.weight(1f, fill = false).heightIn(min = 48.dp).clip(NowShape).background(Mts.Surface100).border(1.dp, Mts.Line, NowShape)
                             .clickable(role = Role.Button) { onPick(s) }.padding(horizontal = 14.dp, vertical = 10.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) { Text(s.label, style = HqType.BodySm, color = Mts.Ink) }
