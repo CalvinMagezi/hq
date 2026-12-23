@@ -189,6 +189,8 @@ pub struct Initiative {
     /// UTC timestamp the owner shelved the list. `None` = shown. Display only: its tasks
     /// stay valid for agents, the queue and the graph. See `shelf.rs`.
     pub shelved_at: Option<String>,
+    /// The list this one was folded into. Its name, id and prefix resolve there. See `merge.rs`.
+    pub merged_into: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -490,6 +492,9 @@ mod inbox;
 mod inbox_tests;
 mod leases;
 mod links;
+mod merge;
+#[cfg(test)]
+mod merge_tests;
 mod messages;
 mod now;
 mod org;
@@ -518,6 +523,9 @@ mod sweeps;
 mod takeover_tests;
 #[cfg(test)]
 mod tests;
+mod tidy;
+#[cfg(test)]
+mod tidy_tests;
 mod time;
 mod verification;
 #[cfg(test)]
@@ -541,6 +549,7 @@ pub use hold::*;
 pub use inbox::*;
 pub use leases::*;
 pub use links::*;
+pub use merge::*;
 pub use messages::*;
 pub use now::*;
 pub use org::*;
@@ -560,6 +569,7 @@ pub use shelf::*;
 pub use stale::*;
 pub use stale_pass::*;
 pub use sweeps::*;
+pub use tidy::*;
 pub use time::*;
 pub use verification::*;
 pub use veto::*;

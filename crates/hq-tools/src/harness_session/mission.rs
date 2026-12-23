@@ -241,10 +241,10 @@ fn record_in(
                 true => Some(blocked_reason(conn, session, event, note)?),
                 false => None,
             };
-            // A dialog at launch is a decision only the owner can make: the task says so.
-            let waiting = (to == t::STATUS_BLOCKED
-                && matches!(event, Event::BlockedAtLaunch | Event::ReportedBlocked))
-            .then(|| WAITING_ON_OWNER.to_string());
+            // A helper that says it is stuck is asking the owner. One that never started is a
+            // lane failing, which `tasks.tidy` releases; it is not a decision to queue for anyone.
+            let waiting = (to == t::STATUS_BLOCKED && matches!(event, Event::ReportedBlocked))
+                .then(|| WAITING_ON_OWNER.to_string());
             advance(conn, &task, from, to, reason, waiting, &ctx)?
         }
         _ => None,
@@ -446,7 +446,7 @@ fn blocked_reason(
     let who = format!("session `{}` ({})", session.id, session.harness);
     let reason = match event {
         Event::RunFailed => {
-            let base = format!("stack run by {who} ended without finishing");
+            let base = format!("stack run by {who} {}", t::LANE_RUN_FAILED);
             let snapshot = registry::last_snapshot(conn, &session.id)?;
             let quoted = snapshot
                 .as_deref()
@@ -458,10 +458,13 @@ fn blocked_reason(
                 .unwrap_or(base)
         }
         Event::BlockedAtLaunch => {
-            format!("{who} stopped at a startup dialog before its prompt was typed")
+            format!(
+                "{who} {} before its prompt was typed",
+                t::LANE_BLOCKED_AT_LAUNCH
+            )
         }
         Event::ErrorScreen => {
-            let base = format!("{who} stopped at an authentication or API error, so nothing ran");
+            let base = format!("{who} {}, so nothing ran", t::LANE_ERROR_SCREEN);
             let quoted = note
                 .map(|line| format!("{base}; the agent's error line: \"{line}\""))
                 .filter(|r| r.chars().count() <= t::MAX_BLOCK_TEXT_CHARS);
@@ -469,19 +472,20 @@ fn blocked_reason(
         }
         Event::LoginRefreshFailed => {
             let base = format!(
-                "{who} could not save a refreshed login to the Keychain, so nothing ran. The owner's sign-in is not known to be invalid: the sandbox most likely blocked the write"
+                "{who} {} to the Keychain, so nothing ran. The owner's sign-in is not known to be invalid: the sandbox most likely blocked the write",
+                t::LANE_LOGIN_REFRESH
             );
             note.map(|line| format!("{base}; the agent's error line: \"{line}\""))
                 .filter(|r| r.chars().count() <= t::MAX_BLOCK_TEXT_CHARS)
                 .unwrap_or(base)
         }
         Event::ReportedBlocked => {
-            let base = format!("{who} reported it is blocked");
+            let base = format!("{who} {}", t::REPORTED_BLOCKED);
             note.map(|n| format!("{base}. {n}"))
                 .filter(|r| r.chars().count() <= t::MAX_BLOCK_TEXT_CHARS)
                 .unwrap_or(base)
         }
-        _ => format!("{who} exited and no other session is working on the task"),
+        _ => format!("{who} {} on the task", t::LANE_EXITED),
     };
     Ok(reason)
 }
@@ -1315,7 +1319,10 @@ mod tests {
         let blocked = db
             .with_conn(|c| Ok(t::get_task(c, &task)?.unwrap()))
             .unwrap();
-        assert_eq!(blocked.waiting_on.as_deref(), Some(WAITING_ON_OWNER));
+        assert_eq!(
+            blocked.waiting_on, None,
+            "a lane that never started asks nobody"
+        );
         let last = comments(&db, &task).pop().unwrap();
         assert!(
             last.contains("startup dialog") && last.contains("nothing is working"),
