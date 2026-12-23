@@ -1,0 +1,1 @@
+**Background work looks without asking.** Watches, routines and Drive or follow-up turns may now look at files and git history inside your work folders, and at basic facts about the computer, without leaving you a card. GitHub lookups, other folders and every other command are still left for you. Set `agent_host.host_run_unasked_in_work_folders: false` to turn this off.
