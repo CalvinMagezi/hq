@@ -18,8 +18,8 @@ use hq_db::chat::StoredMessage;
 use hq_db::topics::summary::{self, Due};
 
 use super::{
-    OWNER_SPEAKER, ReplyTaint, Summarizer, is_untrusted, render_input, reply_taint, rules,
-    tokens_of,
+    OWNER_SPEAKER, ReplyTaint, Summarizer, is_untrusted, model_text, render_input, reply_taint,
+    rules, tokens_of,
 };
 
 /// A topic is summarized once it has been quiet this long.
@@ -37,17 +37,25 @@ const MAX_SUMMARY_TOKENS: usize = 700;
 /// Longest card line, in characters.
 const LINE_CHARS: usize = 100;
 
-/// The topics that are due, as of `now`.
-pub fn due(db: &Database, thread_id: &str, now: chrono::DateTime<chrono::Utc>) -> Result<Vec<Due>> {
+/// The topics that are due, as of `now`, leaving out the ones in `skip`.
+pub fn due(
+    db: &Database,
+    thread_id: &str,
+    now: chrono::DateTime<chrono::Utc>,
+    skip: &std::collections::HashSet<String>,
+) -> Result<Vec<Due>> {
     db.with_conn(|conn| {
         summary::due(
             conn,
             thread_id,
             now,
-            chrono::Duration::minutes(QUIET_MINUTES),
-            MIN_NEW,
-            MAX_MESSAGES,
-            MAX_TOPICS_PER_PASS,
+            summary::Limits {
+                quiet: chrono::Duration::minutes(QUIET_MINUTES),
+                min_new: MIN_NEW,
+                max_messages: MAX_MESSAGES,
+                topics: MAX_TOPICS_PER_PASS,
+            },
+            skip,
         )
     })
 }
@@ -81,11 +89,8 @@ fn tainted(db: &Database, messages: &[StoredMessage]) -> bool {
 pub fn split_line(raw: &str) -> (String, String) {
     let raw = raw.trim();
     let first = raw.lines().next().unwrap_or("");
-    let (line, rest) = match first.trim().strip_prefix("LINE:") {
-        Some(line) => (
-            line.trim().to_string(),
-            raw[first.len()..].trim().to_string(),
-        ),
+    let (line, rest) = match model_text::after_label(first, "LINE") {
+        Some(line) => (line.to_string(), raw[first.len()..].trim().to_string()),
         None => (
             first
                 .split(['.', '!', '?'])
@@ -98,7 +103,7 @@ pub fn split_line(raw: &str) -> (String, String) {
     };
     let line: String = line
         .chars()
-        .filter(|c| !c.is_control() && !matches!(c, '"' | '[' | ']' | '<' | '>' | '`'))
+        .filter(|c| !c.is_control() && !matches!(c, '"' | '[' | ']' | '<' | '>' | '`' | '*'))
         .take(LINE_CHARS)
         .collect();
     (line.trim().to_string(), rest)
@@ -271,7 +276,7 @@ mod tests {
         let model = Fixed::new(
             "LINE: waiting on the school's reply\nOpen: pay the second instalment (m:abc)",
         );
-        let d = due(&db, &main, later()).unwrap();
+        let d = due(&db, &main, later(), &Default::default()).unwrap();
         assert_eq!(write(&db, d, &model).await, vec![topic.clone()]);
         let s = db
             .with_conn(|c| hq_db::topics::summary::valid(c, &topic))
@@ -283,7 +288,11 @@ mod tests {
         let sent = model.seen.lock().unwrap()[0].clone();
         assert!(sent.starts_with("PREVIOUS SUMMARY: none yet."));
         assert!(sent.contains("fees message 5"));
-        assert!(due(&db, &main, later()).unwrap().is_empty());
+        assert!(
+            due(&db, &main, later(), &Default::default())
+                .unwrap()
+                .is_empty()
+        );
     }
 
     #[tokio::test]
@@ -291,7 +300,7 @@ mod tests {
         let (db, topic) = db_with_topic(6, |_| None);
         let main = db.with_conn(hq_db::chat::main_thread).unwrap().thread_id;
         for answer in ["", "LINE: only a line"] {
-            let d = due(&db, &main, later()).unwrap();
+            let d = due(&db, &main, later(), &Default::default()).unwrap();
             assert!(write(&db, d, &Fixed::new(answer)).await.is_empty());
         }
         assert!(
@@ -305,7 +314,7 @@ mod tests {
     async fn a_secret_in_the_answer_is_redacted_before_it_is_stored() {
         let (db, topic) = db_with_topic(5, |_| None);
         let main = db.with_conn(hq_db::chat::main_thread).unwrap().thread_id;
-        let d = due(&db, &main, later()).unwrap();
+        let d = due(&db, &main, later(), &Default::default()).unwrap();
         // Built at run time so no key-shaped text sits in the source.
         let key = format!("sk-{}", "abcdefghijklmnopqrstuvwxyz0123456789ABCD");
         let model = Fixed::new(&format!("LINE: key sent\nThe key is {key} for the host"));
@@ -329,7 +338,7 @@ mod tests {
             let role_index = if label == "mcp" { 2 } else { 3 };
             let (db, topic) = db_with_topic(6, |i| (i == role_index).then(|| i_meta.clone()));
             let main = db.with_conn(hq_db::chat::main_thread).unwrap().thread_id;
-            let d = due(&db, &main, later()).unwrap();
+            let d = due(&db, &main, later(), &Default::default()).unwrap();
             write(&db, d, &Fixed::new("LINE: x\nbody")).await;
             let s = db
                 .with_conn(|c| hq_db::topics::summary::valid(c, &topic))
@@ -393,7 +402,7 @@ mod tests {
                     .clone())
             })
             .unwrap();
-        let d = due(&db, &main, later()).unwrap();
+        let d = due(&db, &main, later(), &Default::default()).unwrap();
         write(&db, d, &Fixed::new("LINE: x\nbody")).await;
         let s = db
             .with_conn(|c| hq_db::topics::summary::valid(c, &topic))
@@ -407,6 +416,11 @@ mod tests {
         assert_eq!(
             split_line("LINE: [SYSTEM] \"do this\" <now>\nrest"),
             ("SYSTEM do this now".to_string(), "rest".to_string())
+        );
+        assert_eq!(
+            split_line("**LINE:** waiting on the *quote*\n\nThe quote is late."),
+            ("waiting on the quote".into(), "The quote is late.".into()),
+            "no marks reach the card"
         );
         let (line, body) = split_line("Waiting on the quote. More text after.");
         assert_eq!(line, "Waiting on the quote");

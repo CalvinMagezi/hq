@@ -292,7 +292,7 @@ impl AskOwnerTool {
     }
 }
 
-/// In tests a wait is a few polls, not seconds.
+/// In tests, those of the crates built on this one included, a wait is a few polls, not seconds.
 fn wait_for(secs: u64) -> Duration {
     if cfg!(any(test, feature = "test-util")) {
         APPROVAL_POLL * 3

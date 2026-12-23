@@ -336,6 +336,10 @@ fn relations_need_a_known_kind_a_real_ref_and_both_names_in_that_message() {
     assert_eq!(relations.len(), 1, "{relations:?}");
     assert_eq!(relations[0].object, "Example Estates");
     assert!(relations[0].evidence.starts_with("chat:t/abcdef12"));
+    let (summary, relations) =
+        split_relations(&raw.replace("RELATIONS:", "**RELATIONS:**"), &range);
+    assert_eq!(summary, "Goal as of this block: rent");
+    assert_eq!(relations.len(), 1, "{relations:?}");
     let (same, none) = split_relations("no section here", &range);
     assert_eq!(same, "no section here");
     assert!(none.is_empty());
@@ -716,4 +720,20 @@ fn a_soft_reply_stamp_never_hides_a_hard_one_in_view() {
         taint_of(&db, &soft_then_hard, &cfg(16)).as_deref(),
         Some("web_fetch")
     );
+}
+
+#[test]
+fn a_fold_that_keeps_failing_is_tried_less_and_less_often() {
+    let (id, start) = ("failing-fold", Instant::now());
+    let minutes = |m: u64| Duration::from_secs(m * 60);
+    assert!(!resting(id, start));
+    assert_eq!(note_outcome(id, false, start), Some(minutes(5)));
+    assert!(resting(id, start + minutes(4)) && !resting(id, start + minutes(5)));
+    assert_eq!(note_outcome(id, false, start), Some(minutes(10)));
+    for _ in 0..40 {
+        note_outcome(id, false, start);
+    }
+    assert_eq!(note_outcome(id, false, start), Some(LONGEST_WAIT));
+    assert_eq!(note_outcome(id, true, start), None);
+    assert!(!resting(id, start), "one that worked clears the count");
 }

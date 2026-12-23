@@ -118,7 +118,8 @@ fn write_note(state: &WsState) -> Result<(), String> {
     if let Some(dir) = abs.parent() {
         std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
     }
-    std::fs::write(&abs, &raw).map_err(|e| format!("could not write the rules note: {e}"))?;
+    hq_core::fs_atomic::write_atomic(&abs, raw.as_bytes())
+        .map_err(|e| format!("could not write the rules note: {e}"))?;
     crate::vault_api::index_web_note(state, &abs, &raw);
     crate::vault_api::record_owner_write(state, &abs);
     Ok(())

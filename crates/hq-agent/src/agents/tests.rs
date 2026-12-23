@@ -115,6 +115,7 @@ impl LlmProvider for MarkerProvider {
         self.tracker.exit();
         self.completions.fetch_add(1, Ordering::SeqCst);
         Ok(ChatResponse {
+            cut_short: false,
             message: ChatMessage {
                 image_parts: Vec::new(),
                 role: MessageRole::Assistant,

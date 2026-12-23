@@ -138,6 +138,7 @@ pub(super) async fn send(state: &Arc<WsState>, topic: &str, prompt: &str) -> Res
         .unwrap_or_else(|e| e.into_inner())
         .set_vault(state.vault_path.clone());
     super::steer::bind(&record, state);
+    super::journal::keep(state, &thread_id, &record);
     let turn = ChatTurn {
         db: state.db.clone(),
         tx: state.tx.clone(),

@@ -175,6 +175,14 @@ pub(crate) async fn from_response(resp: reqwest::Response) -> LlmError {
     classify(Some(status), wait, &body)
 }
 
+/// A reply the service's own filter stopped. It comes with a 200, inside the answer.
+pub(crate) fn filtered() -> LlmError {
+    LlmError::Refused {
+        status: 200,
+        message: "stopped by the service's content filter".into(),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
