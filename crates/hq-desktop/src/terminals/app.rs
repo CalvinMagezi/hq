@@ -3,6 +3,7 @@
 //! into commands and carries pane output to the window; nothing here knows about a window.
 
 use super::desk::{self, DeskError, InstalledAgent};
+use super::draft::Drafts;
 use super::git::{self, GitInfo};
 use super::handover::{self, Gate, Moved};
 use super::layout::{Dir, Layout, LayoutError, Side};
@@ -174,6 +175,8 @@ pub struct App {
     /// ask, share one. An agent started by hand shows up at the next look after it expires.
     procs: Mutex<Option<(Instant, Vec<procs::Proc>)>>,
     presence: PresenceOut,
+    /// The panes with words of the person's in them that are not sent yet.
+    drafts: Mutex<Drafts>,
     /// Where the machine's helpers live, and what the last look found there.
     helper_dir: PathBuf,
     seen_helpers: Mutex<Vec<AgentView>>,
@@ -218,6 +221,7 @@ impl App {
             seen_at: Mutex::new(Instant::now() - Duration::from_secs(3600)),
             procs: Mutex::new(None),
             presence: PresenceOut::new(presence_dir),
+            drafts: Mutex::default(),
             helper_dir,
             seen_helpers: Mutex::default(),
             notices: Mutex::default(),
@@ -483,9 +487,14 @@ impl App {
         let hooked = crate::awareness::status_all(&self.home).agents;
         self.presence
             .set_hooked(hooked.iter().filter(|a| a.on).map(|a| a.agent).collect());
+        self.drafts
+            .lock()
+            .unwrap()
+            .keep(|pane| by_pane.contains_key(pane));
         self.presence
             .update_with_typer(&layout, &by_pane, now, |pane, line| {
-                self.sessions.prompt(pane, line).is_ok()
+                // Not into a prompt the person is still writing. It is said once that is sent.
+                !self.drafts.lock().unwrap().has(pane) && self.sessions.prompt(pane, line).is_ok()
             });
     }
 
@@ -587,7 +596,9 @@ impl App {
             self.may_type(helper)?;
             return Ok(self.helper_sessions.input(helper, bytes)?);
         }
-        Ok(self.sessions.input(pane, bytes)?)
+        self.sessions.input(pane, bytes)?;
+        self.drafts.lock().unwrap().typed(pane, bytes);
+        Ok(())
     }
 
     pub fn resize(&self, pane: &str, rows: u16, cols: u16) -> Result<(), AppError> {
