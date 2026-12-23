@@ -408,7 +408,7 @@ object BridgeSupervisor {
     }
 
     private fun launch(context: Context): Process {
-        val lib = File(context.applicationInfo.nativeLibraryDir, "libhq.so")
+        val lib = example.hq.spike.engine.HqBinary.current(context)
         val home = File(context.filesDir, "hqhome").apply { mkdirs() }
         val relay = relay(context)
         // With a relay, a ticket needs no addresses: the code is much smaller and shows no IP address.

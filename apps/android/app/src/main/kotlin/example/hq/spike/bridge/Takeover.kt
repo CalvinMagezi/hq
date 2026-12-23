@@ -61,7 +61,7 @@ object Takeover {
             secret.createNewFile()
             android.system.Os.chmod(secret.path, RestoreLogic.FILE_MODE)
             secret.writeText(RestoreLogic.wordsFileText(words))
-            val lib = File(app.applicationInfo.nativeLibraryDir, "libhq.so")
+            val lib = example.hq.spike.engine.HqBinary.current(app)
             val home = File(app.filesDir, "hqhome")
             val output = File(app.cacheDir, "words-check-output.txt")
             val pb = ProcessBuilder(listOf(lib.path, "backup", "verify", copy.path, "--phrase-file", secret.path)).redirectErrorStream(true).redirectOutput(output)
@@ -97,7 +97,7 @@ object Takeover {
     /** Keeps this phone's pairings in [restored] and claims the next term. Null when it worked, otherwise why not. */
     private fun claim(app: Context, restored: File, hub: String?): String? {
         val home = File(app.filesDir, "hqhome")
-        val lib = File(app.applicationInfo.nativeLibraryDir, "libhq.so")
+        val lib = example.hq.spike.engine.HqBinary.current(app)
         val output = File(app.cacheDir, "takeover-output.txt")
         val pb = ProcessBuilder(claimArgs(lib.path, File(home, ".vault").path, hub)).redirectErrorStream(true).redirectOutput(output)
         pb.environment().apply {

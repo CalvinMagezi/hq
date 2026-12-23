@@ -1,17 +1,20 @@
 #!/usr/bin/env bash
 # Writes the Android update manifest the in-app updater reads (signed afterwards with sign.sh):
 #   android-channel.sh --apk FILE --version V --tag TAG --repo OWNER/REPO --out FILE --seq N
-#                      [--home-apk FILE] [--keys-apk FILE] [--rollout 0-100] [--urgent true|false] [--withdrawn CODE,CODE]
+#                      [--home-apk FILE] [--keys-apk FILE] [--engine-apk FILE] [--plan FILE]
+#                      [--rollout 0-100] [--urgent true|false] [--withdrawn CODE,CODE]
 #                      [--notes LANG --note LINE [--note LINE [--note LINE]]]
 # The APK is checked first (release key, app id), then described by what it says about itself, so the
 # manifest cannot disagree with the file it names. Field shapes: docs/plans/ux-run/resolutions.md D-3.
+# --plan is what android-reuse.sh wrote: it records what each APK was built from, keeps the version of an app
+# that did not change, and names the oldest app the engine runs with. --engine-apk needs it.
 # --seq must rise with every signed manifest (release, promote, withdraw use the signing time).
 set -euo pipefail
 
 MAX_NOTES=3
 MAX_NOTE_CHARS=120
 
-apk="" home_apk="" keys_apk="" version="" tag="" repo="" out="" seq="" rollout=100 urgent=false withdrawn="" notes_lang="en"
+apk="" home_apk="" keys_apk="" engine_apk="" plan="" version="" tag="" repo="" out="" seq="" rollout=100 urgent=false withdrawn="" notes_lang="en"
 notes=()
 while [ $# -gt 0 ]; do
     [ $# -ge 2 ] || { echo "android-channel.sh: missing value for $1" >&2; exit 2; }
@@ -21,6 +24,12 @@ while [ $# -gt 0 ]; do
             [ -f "$2" ] || { echo "android-channel.sh: $1 must name an APK file" >&2; exit 2; }
             if [ "$1" = --home-apk ]; then home_apk=$2; else keys_apk=$2; fi
             ;;
+        --engine-apk)
+            [ -f "$2" ] || { echo "android-channel.sh: $1 must name an APK file" >&2; exit 2; }
+            engine_apk=$2 ;;
+        --plan)
+            [ -f "$2" ] || { echo "android-channel.sh: $1 must name a file" >&2; exit 2; }
+            plan=$2 ;;
         --version) version=$2 ;;
         --tag) tag=$2 ;;
         --repo) repo=$2 ;;
@@ -49,6 +58,8 @@ for line in ${notes[@]+"${notes[@]}"}; do
     [ "${#line}" -le "$MAX_NOTE_CHARS" ] || { echo "android-channel.sh: a note is longer than $MAX_NOTE_CHARS characters" >&2; exit 2; }
 done
 
+[ -z "$engine_apk" ] || [ -n "$plan" ] || { echo "android-channel.sh: --engine-apk needs --plan" >&2; exit 2; }
+
 here=$(cd "$(dirname "$0")" && pwd)
 base=${RELEASE_BASE_URL:-https://github.com}
 issued=$(date -u +%Y-%m-%dT%H:%M:%SZ)
@@ -70,10 +81,11 @@ describe_apk() {
 }
 
 entries=$(describe_apk "$apk" online.agenthq.app agent-hq-android.apk)
-for package in home keys; do
+for package in home keys engine; do
     case "$package" in
         home) file=$home_apk ;;
         keys) file=$keys_apk ;;
+        engine) file=$engine_apk ;;
     esac
     [ -n "$file" ] || continue
     entry=$(describe_apk "$file" "online.agenthq.$package" "agent-hq-$package-android.apk")
@@ -85,3 +97,17 @@ jq --arg version "$version" --argjson notes "$notes_json" --argjson seq "$seq" \
     --arg issued "$issued" --argjson rollout "$rollout" --argjson urgent "$urgent" --argjson withdrawn "$withdrawn_json" \
     '. + {version:$version, notes:$notes, seq:$seq, issued_at:$issued, rollout:$rollout, urgent:$urgent, withdrawn:$withdrawn}' \
     <<< "$entries" > "$out"
+
+if [ -n "$plan" ]; then
+    next=$(jq --slurpfile plan "$plan" '
+        $plan[0] as $p
+        | (if $p.app.inputs then .inputs = $p.app.inputs else . end)
+        | (if $p.app.version then .version = $p.app.version else . end)
+        | reduce ("home", "keys", "engine") as $k (.;
+            if .[$k] and $p[$k] then .[$k].inputs = $p[$k].inputs else . end)
+        | if .engine then .engine.minApp = $p.engine.minApp else . end
+    ' "$out")
+    jq -e 'if .engine then (.engine.minApp | type == "number" and . > 0) else true end' <<< "$next" >/dev/null ||
+        { echo "android-channel.sh: the plan does not say which app the engine needs" >&2; exit 1; }
+    printf '%s\n' "$next" > "$out"
+fi

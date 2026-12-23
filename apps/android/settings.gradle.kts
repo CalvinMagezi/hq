@@ -23,6 +23,7 @@ rootProject.name = "agenthq-android"
 include(":app")
 include(":home")
 include(":keys")
+include(":engine")
 include(":lexicon")
 include(":baselineprofile")
 include(":lint-checks")

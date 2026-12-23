@@ -29,7 +29,7 @@ public class MainActivity extends Activity {
     @Override
     protected void onCreate(Bundle b) {
         super.onCreate(b);
-        WebAssets.sync(this);
+        WebAssets.sync(this, example.hq.spike.engine.HqBinary.source(this));
         // Not again while it runs: that re-posts the running notice, and a paired watch buzzes for it.
         if (!HubService.hubUp()) startForegroundService(new Intent(this, HubService.class));
         path = HubConfig.safePath(getIntent().getStringExtra(EXTRA_PATH));

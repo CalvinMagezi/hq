@@ -86,6 +86,21 @@ manifest and the manifest's URL is a release asset of this repository. A build i
 Android itself then refuses an APK signed with any other key. The first install needs "Install unknown apps"
 turned on for the browser or file manager; the app asks once for its own updates.
 
+### The HQ engine package
+
+`online.agenthq.engine` (module `:engine`) holds `libhq.so` and the web files and nothing else: no code, no
+icon, signed with the same key. Updating it restarts only `hq`, so the app stays open. The app runs the
+engine's `hq` when the package is installed, is newer than the app, is allowed by the manifest
+(`engine.minApp`) and answers `--version`. In every other case it runs the copy inside its own APK.
+
+Android will not install an older version over a newer one, so going back is not an install. The app just
+runs its own copy again: by hand in Settings > Update, by itself after `hq` stops three times within a
+minute of starting, or for every phone when the manifest lists the engine under `withdrawn`. The app's
+own copy can always open the database because a change to the schema also rebuilds the app.
+
+`scripts/release/android-inputs.sh` and `android-reuse.sh` decide which APKs a release has to rebuild; an
+unchanged one is attached again with its old version code, so phones are not offered it.
+
 ## The native shell (in progress)
 
 `ShellActivity` is the Kotlin and Jetpack Compose app described by the mobile design (page 3): the same
@@ -267,7 +282,7 @@ token (no MCP key reaches them). `HQ_PHONE_URL` points the script elsewhere than
 
 `online.agenthq.home` (module `:home`) and `online.agenthq.keys` (module `:keys`) are separate apps built without network permissions and signed with the hub's release key. Each release includes `agent-hq-home-android.apk` and `agent-hq-keys-android.apk` with their SHA-256 files. Verify the signed `android-channel.json` and use its `home` and `keys` entries to check the APKs before installing them. Promotion verifies both APKs when present. The manifest's top-level withdrawal and rollout policies apply to each package.
 
-Settings > Update offers upgrades for installed secondary packages. Tap the package's update button to start the download, then confirm the installation in Android. The hub verifies the downloaded APK's size, hash, package ID and version code before handing it to Android.
+Settings > Update offers upgrades for installed secondary packages. With automatic updates on, Android 12 or later, and a package the hub installed before, the hub installs them itself while the screen is off. Otherwise tap the package's update button to start the download, then confirm the installation in Android. The hub verifies the downloaded APK's size, hash, package ID and version code before handing it to Android.
 
 HQ Keys capitalises the first letter in a text field and after sentence breaks by default. It follows the field's capitalisation settings and skips automatic capitalisation in password, email and URL fields. There is no hide key: the back gesture or back button puts the keyboard away, as does Send in chat and the Search key in search. The spacebar takes the room that key used, and the keys are 54 dp tall.
 

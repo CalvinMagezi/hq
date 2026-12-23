@@ -34,6 +34,9 @@ import example.hq.spike.update.ChannelManifest
 import example.hq.spike.update.SecondaryPackage
 import example.hq.spike.update.SecondaryState
 import example.hq.spike.update.SecondaryUpdater
+import example.hq.spike.engine.EngineStatus
+import example.hq.spike.engine.HqBinary
+import example.hq.spike.update.HqRestart
 import example.hq.spike.update.UpdateChannel
 import example.hq.spike.update.UpdateState
 import example.hq.spike.update.Updater
@@ -124,6 +127,8 @@ data class SettingsUi(
     val updateFacts: Updater.Facts = Updater.Facts(),
     /** The HQ home screen's own update, offered only when that app is installed and older than the release. */
     val secondaryUpdates: Map<SecondaryPackage, SecondaryState> = emptyMap(),
+    /** Which hq the app runs, for the Update page. */
+    val engine: EngineStatus = EngineStatus.None,
     /** Every large download's state, by id, and the Wi-Fi and unfinished-download figures the Mobile data and Storage groups show. */
     val downloads: Map<String, example.hq.spike.download.DlState> = emptyMap(),
     val wifiFree: Int = 0,
@@ -234,6 +239,8 @@ class SettingsActions(
     /** Android's installer is waiting for the owner's OK: show its screen again, or start the install afresh when Android no longer holds it. */
     val onConfirmInstall: () -> Unit = {},
     val onInstallSecondary: (SecondaryPackage) -> Unit = {},
+    /** True goes back to the app's own hq, false uses the engine again. */
+    val onEngineSetAside: (Boolean) -> Unit = {},
     /** The busy dialog: wait until HQ is free, stop what runs and install, or leave it offered. */
     val onWaitThenInstall: (ChannelManifest) -> Unit = {},
     val onStopAndInstall: (ChannelManifest) -> Unit = {},
@@ -324,6 +331,13 @@ class SettingsViewModel(app: Application) : AndroidViewModel(app) {
         onInstallUpdate = { m -> viewModelScope.launch(Dispatchers.IO) { Updater.install(ctx(), m) } },
         onConfirmInstall = { viewModelScope.launch(Dispatchers.IO) { Updater.confirm(ctx()) } },
         onInstallSecondary = { pkg -> viewModelScope.launch(Dispatchers.IO) { SecondaryUpdater.forPackage(pkg).install(ctx()) } },
+        onEngineSetAside = { aside ->
+            viewModelScope.launch(Dispatchers.IO) {
+                if (aside) HqBinary.setAside(ctx()) else HqBinary.useAgain(ctx())
+                HqRestart.now(ctx())
+                readEngine()
+            }
+        },
         onWaitThenInstall = { m -> viewModelScope.launch(Dispatchers.IO) { Updater.waitThenInstall(ctx(), m) } },
         onStopAndInstall = { m -> viewModelScope.launch(Dispatchers.IO) { Updater.install(ctx(), m, stopAndInstall = true) } },
         onBusyDismiss = { m -> Updater.dismissBusy(m) },
@@ -387,6 +401,7 @@ class SettingsViewModel(app: Application) : AndroidViewModel(app) {
             viewModelScope.launch {
                 SecondaryUpdater.forPackage(pkg).state.collect { state ->
                     _state.update { it.copy(secondaryUpdates = it.secondaryUpdates + (pkg to state)) }
+                    if (pkg == SecondaryPackage.Engine) viewModelScope.launch(Dispatchers.IO) { readEngine() }
                 }
             }
         }
@@ -395,6 +410,11 @@ class SettingsViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch { Updater.line.collect { l -> if (l != null) { _state.update { it.copy(line = ctx().getString(l.id, l.arg)) }; Updater.clearLine() } } }
         viewModelScope.launch { example.hq.spike.download.Downloads.states.collect { d -> _state.update { it.copy(downloads = d) } } }
         viewModelScope.launch { BackupCopy.state.collect { c -> _state.update { it.copy(copy = c).withFacts() } } }
+    }
+
+    private fun readEngine() {
+        val status = HqBinary.status(ctx())
+        _state.update { it.copy(engine = status) }
     }
 
     private var forgotten: Map<String, Boolean> = emptyMap()
