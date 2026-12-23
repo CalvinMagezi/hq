@@ -57,6 +57,9 @@ import androidx.compose.ui.unit.dp
 import example.hq.spike.R
 import example.hq.spike.ShellActivity
 import example.hq.spike.data.HqServices
+import example.hq.spike.ui.shell.ConfirmDialog
+import example.hq.spike.ui.shell.ConfirmKind
+import example.hq.spike.ui.shell.ConfirmWords
 import example.hq.spike.ui.shell.HqIcons
 import example.hq.spike.ui.shell.SheetBackHandler
 import example.hq.spike.ui.shell.SheetScrim
@@ -80,6 +83,8 @@ class CaptureActivity : ComponentActivity() {
     private val inbox = "Notebooks/Inbox"
     /** A save and open is waiting for HQ: the buttons are off so a second tap cannot queue another note. */
     private val sending = androidx.compose.runtime.mutableStateOf(false)
+    /** A save held at the money guard: nothing is written until the owner chooses. */
+    private val pendingSave = androidx.compose.runtime.mutableStateOf<PendingSave?>(null)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -94,7 +99,24 @@ class CaptureActivity : ComponentActivity() {
         setContent {
             HqTheme {
                 val folders by produceFolders { runCatching { client.folders() }.getOrDefault(emptyList()) }
-                CaptureSheet(start, subject, text, folders, sending.value, onClose = ::finish, onSave = ::save)
+                val pending = pendingSave.value
+                Box(Modifier.fillMaxSize()) {
+                    CaptureSheet(start, subject, text, folders, sending.value, onClose = ::finish, onSave = { draft, open -> save(draft, open) })
+                    pending?.let { held ->
+                        ConfirmDialog(
+                            ConfirmWords(
+                                title = stringResource(R.string.capture_money_title),
+                                body = stringResource(R.string.capture_money_body),
+                                keep = stringResource(R.string.capture_money_cancel),
+                                act = stringResource(R.string.capture_money_save),
+                                busy = stringResource(R.string.capture_money_busy),
+                                kind = ConfirmKind.Ask,
+                            ),
+                            onKeep = { pendingSave.value = null },
+                            onAct = { pendingSave.value = null; save(held.draft, held.andOpen, confirmed = true) },
+                        )
+                    }
+                }
             }
         }
     }
@@ -106,7 +128,11 @@ class CaptureActivity : ComponentActivity() {
         if (all.isNotEmpty()) value = (listOf(inbox) + all).distinct()
     }
 
-    private fun save(draft: CaptureDraft, andOpen: Boolean) {
+    private fun save(draft: CaptureDraft, andOpen: Boolean, confirmed: Boolean = false) {
+        if (!confirmed && CaptureWords.moneyMessage(draft.mode, draft.title, draft.body)) {
+            pendingSave.value = PendingSave(draft, andOpen)
+            return
+        }
         CapturePrefs.rememberMode(this, draft.mode)
         if (draft.mode == CaptureMode.Chat) {
             handedDraft = CaptureWords.chatDraft(draft.title, draft.body)
@@ -169,6 +195,8 @@ class CaptureActivity : ComponentActivity() {
         fun takeDraft(): String? = synchronized(this) { handedDraft.also { handedDraft = null } }
     }
 }
+
+private data class PendingSave(val draft: CaptureDraft, val andOpen: Boolean)
 
 /** What is typed in the sheet. */
 data class CaptureDraft(
