@@ -392,8 +392,7 @@ pub struct Retained {
 /// not touched. Safe to run again: it only ever moves rows that are still there.
 pub fn apply_retention(conn: &Connection, days: u32) -> Result<Retained> {
     let cutoff = format!("-{days} days");
-    conn.execute_batch("SAVEPOINT skill_retention")?;
-    let result = (|| -> Result<usize> {
+    let rolled_up = crate::write_tx::atomically(conn, "skill_retention", || -> Result<usize> {
         conn.execute(
             "INSERT INTO skill_invocation_rollups
                (skill_name, skill_hash, month, invocations, scored, score_sum,
@@ -425,17 +424,8 @@ pub fn apply_retention(conn: &Connection, days: u32) -> Result<Retained> {
             "DELETE FROM skill_invocations WHERE loaded_at < datetime('now', ?1)",
             params![cutoff],
         )?)
-    })();
-    match result {
-        Ok(rolled_up) => {
-            conn.execute_batch("RELEASE skill_retention")?;
-            Ok(Retained { rolled_up })
-        }
-        Err(e) => {
-            let _ = conn.execute_batch("ROLLBACK TO skill_retention; RELEASE skill_retention");
-            Err(e)
-        }
-    }
+    })?;
+    Ok(Retained { rolled_up })
 }
 
 /// What to remove when the owner asks for telemetry to be deleted.

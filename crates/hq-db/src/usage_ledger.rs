@@ -341,7 +341,7 @@ pub fn unpriced_models(conn: &Connection, since: i64) -> Result<Vec<(String, i64
 /// so a crash cannot count a day twice or drop one. Returns the number of raw rows folded.
 pub fn rollup_and_prune(conn: &Connection, now: i64, retain_days: i64) -> Result<usize> {
     let cutoff = now - retain_days * SECS_PER_DAY;
-    let tx = conn.unchecked_transaction()?;
+    let tx = crate::write_tx::immediate(conn)?;
     tx.execute(
         "INSERT INTO usage_daily
             (day, provider, model, origin, calls, failed_calls, unpriced_calls, input_tokens,
