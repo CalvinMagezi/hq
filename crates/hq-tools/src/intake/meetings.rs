@@ -25,7 +25,7 @@ use super::gws::Gws;
 use super::router::{Adapter, Changes, Report, Router, run};
 
 /// Where notes of a meeting about money go: a local-only folder.
-const MONEY_FOLDER: &str = "Notebooks/Finances/Meetings";
+pub(super) const MONEY_FOLDER: &str = "Notebooks/Finances/Meetings";
 const DOC_MIME: &str = "application/vnd.google-apps.document";
 const SHORTCUT_MIME: &str = "application/vnd.google-apps.shortcut";
 const PAGE: u32 = 50;

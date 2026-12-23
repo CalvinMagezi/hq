@@ -911,6 +911,8 @@
     <string name="notes_new_note">New note</string>
     <string name="notes_new_note_here">New note here</string>
     <string name="notes_new_note_key">Ctrl Alt N</string>
+    <string name="notes_new_meeting">New meeting</string>
+    <string name="notes_new_meeting_fail">Couldn\'t start the meeting note</string>
     <string name="notes_pinned_hd">Pinned</string>
     <string name="notes_recent">Recent</string>
     <string name="notes_see_all">See all %1$s</string>
@@ -3176,6 +3178,7 @@
     <string name="palette_ask">Ask HQ about “%1$s”</string>
     <string name="palette_ask_line">Puts this question in the chat box.</string>
     <string name="palette_new_note">New note</string>
+    <string name="palette_new_meeting">New meeting note</string>
     <string name="palette_new_chat">Message HQ</string>
     <string name="palette_pane">Work pane</string>
     <string name="palette_go_vault">Go to the Vault</string>

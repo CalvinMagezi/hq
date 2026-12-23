@@ -244,6 +244,11 @@ export function createNote(title: string, content: string, folder?: string, clie
   return hqJson('/api/note/create', 'POST', { title, content, folder, client_id: clientId })
 }
 
+/** The owner's note for the meeting on now, made from the calendar, or the one already there. */
+export function newMeetingNote(): Promise<{ success: boolean; path: string; created: boolean }> {
+  return hqJson('/api/meetings/new', 'POST', {})
+}
+
 /** Someone else saved the note since this page loaded it. */
 export interface NoteConflict {
   changed: true
