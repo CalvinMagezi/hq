@@ -33,13 +33,12 @@ pub(crate) async fn star_handler(
             let starred_at = m.marks.starred_at;
             // Every tab and the phone update the message in place.
             state.broadcast(
-                &serde_json::json!({
-                    "type": "message_starred",
-                    "thread_id": thread_id,
-                    "message_id": message_id,
-                    "starred_at": starred_at,
-                })
-                .to_string(),
+                &hq_core::frames::MessageStarred {
+                    thread_id: Some(thread_id.clone()),
+                    message_id: message_id.clone(),
+                    starred_at: starred_at.clone(),
+                }
+                .wire(),
             );
             Json(serde_json::json!({ "message_id": message_id, "starred_at": starred_at }))
                 .into_response()

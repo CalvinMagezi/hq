@@ -21,7 +21,7 @@ use super::request::ChatRequest;
 use super::{ChatTurnSlot, SharedRecord};
 use crate::WsState;
 use hq_agent::native_hq::SteerInbox;
-use serde_json::json;
+use hq_core::frames::{SteerAccepted, SteerApplied};
 use std::sync::{Arc, Mutex, MutexGuard, Weak};
 
 /// One accepted message, waiting for the session to take it.
@@ -183,14 +183,13 @@ pub(super) fn try_steer(
         return Ok(());
     };
     let text = super::with_quote(state, Some(&thread_id), &req);
-    let frame = json!({
-        "type": "steer_accepted",
-        "thread_id": thread_id,
-        "client_id": req.client_id,
-        "content": super::request::stored_text(&req),
-        "recorded_via": req.via,
-    })
-    .to_string();
+    let frame = SteerAccepted {
+        thread_id: Some(thread_id.clone()),
+        client_id: req.client_id.clone(),
+        content: super::request::stored_text(&req),
+        recorded_via: Some(req.via.into()),
+    }
+    .wire();
     port.offer(Pending { req, claimed, text }, || state.broadcast(&frame));
     Ok(())
 }
@@ -238,16 +237,15 @@ fn save_and_announce(state: &Arc<WsState>, p: Pending) {
     let Pending { req, claimed, .. } = p;
     let (saved, topic) = save_user_message(state, &req, claimed.as_deref());
     state.broadcast(
-        &json!({
-            "type": "steer_applied",
-            "thread_id": req.thread_id,
-            "user_message": saved,
-            "recorded_via": req.via,
-            "client_id": req.client_id,
-            "source": req.source,
-            "topic": topic,
-        })
-        .to_string(),
+        &SteerApplied {
+            thread_id: req.thread_id.clone(),
+            user_message: serde_json::json!(saved),
+            recorded_via: Some(req.via.into()),
+            client_id: req.client_id.clone(),
+            source: req.source.map(str::to_string),
+            topic,
+        }
+        .wire(),
     );
 }
 

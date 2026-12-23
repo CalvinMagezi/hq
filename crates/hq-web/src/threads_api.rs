@@ -279,8 +279,11 @@ pub(crate) async fn private_thread_handler(
     {
         Ok(true) => {
             state.broadcast(
-                &serde_json::json!({"type": "thread_private", "thread_id": thread_id, "private": private})
-                    .to_string(),
+                &hq_core::frames::ThreadPrivate {
+                    thread_id: Some(thread_id.clone()),
+                    private,
+                }
+                .wire(),
             );
             axum::Json(serde_json::json!({ "thread_id": thread_id, "private": private }))
                 .into_response()

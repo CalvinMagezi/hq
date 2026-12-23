@@ -21,8 +21,6 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use serde_json::json;
-
 use crate::WsState;
 
 /// A device's "I am showing the chat" is believed this long. Clients repeat it every
@@ -213,13 +211,12 @@ fn schedule(state: &Arc<WsState>, reply: &Reply) {
 
 async fn deliver(state: &Arc<WsState>, notice: Notice) {
     state.broadcast(
-        &json!({
-            "type": "reply_notice",
-            "thread_id": notice.thread_id,
-            "count": notice.count,
-            "needs": notice.needs,
-        })
-        .to_string(),
+        &hq_core::frames::ReplyNotice {
+            thread_id: notice.thread_id.clone(),
+            count: notice.count as u64,
+            needs: notice.needs,
+        }
+        .wire(),
     );
     if let Some(push) = state.web_push.clone() {
         match push.push_reply(&state.db, notice.count, notice.needs).await {

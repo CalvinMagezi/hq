@@ -2,8 +2,9 @@
 //! finishes (a background dispatch returns at once), so the socket also carries the registry's
 //! view: `subagent_start` when a run is registered and `subagent_end` when it settles.
 
+use hq_core::frames::{SubagentEnd, SubagentStart};
 use hq_db::Database;
-use serde_json::{Value, json};
+use serde_json::Value;
 
 use crate::helper_runs_api::{now_secs, run_json};
 
@@ -32,7 +33,13 @@ pub(super) fn runs_in_result(db: &Database, result: &str) -> Vec<Value> {
 pub(super) fn start_messages(tid: &Option<String>, runs: &[Value]) -> Vec<String> {
     let mut out = Vec::new();
     for run in runs {
-        out.push(json!({"type": "subagent_start", "thread_id": tid, "run": run}).to_string());
+        out.push(
+            SubagentStart {
+                thread_id: tid.clone(),
+                run: run.clone(),
+            }
+            .wire(),
+        );
         if run["settled_at"].is_number() {
             out.push(end_message(tid, run));
         }
@@ -41,8 +48,13 @@ pub(super) fn start_messages(tid: &Option<String>, runs: &[Value]) -> Vec<String
 }
 
 pub(super) fn end_message(tid: &Option<String>, run: &Value) -> String {
-    json!({"type": "subagent_end", "thread_id": tid, "run_id": run["id"], "state": run["state"], "run": run})
-        .to_string()
+    SubagentEnd {
+        thread_id: tid.clone(),
+        run_id: run["id"].as_str().map(str::to_string),
+        state: run["state"].as_str().map(str::to_string),
+        run: run.clone(),
+    }
+    .wire()
 }
 
 /// A settled background child, read back from the registry so the event carries the final state.
