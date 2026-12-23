@@ -39,6 +39,16 @@ pub enum Repeat {
     Monthly { day: u8 },
 }
 
+/// `Mon, Thu` for days numbered 1 (Monday) to 7 (Sunday).
+pub(crate) fn day_names(days: &[u8]) -> String {
+    const NAMES: [&str; 7] = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
+    let names: Vec<&str> = days
+        .iter()
+        .filter_map(|d| NAMES.get(usize::from(*d).checked_sub(1)?).copied())
+        .collect();
+    names.join(", ")
+}
+
 impl Repeat {
     pub fn parse(json: &str) -> Result<Self> {
         let rule: Self = serde_json::from_str(json)?;
@@ -110,21 +120,7 @@ impl Repeat {
             Self::Daily { every: 1 } => "every day".to_string(),
             Self::Daily { every } => format!("every {every} days"),
             Self::Weekdays => "every weekday".to_string(),
-            Self::Weekly { days } => {
-                let names: Vec<&str> = days
-                    .iter()
-                    .map(|d| match d {
-                        1 => "Mon",
-                        2 => "Tue",
-                        3 => "Wed",
-                        4 => "Thu",
-                        5 => "Fri",
-                        6 => "Sat",
-                        _ => "Sun",
-                    })
-                    .collect();
-                format!("every {}", names.join(", "))
-            }
+            Self::Weekly { days } => format!("every {}", day_names(days)),
             Self::Monthly { day } => format!("on day {day} of each month"),
         }
     }
@@ -193,6 +189,27 @@ pub fn next_occurrence(rule: &Repeat, after: i64, occurrence_at: i64, tz: Tz) ->
         let at = resolve_wall_clock(tz, date.and_time(time));
         (at > after && at > occurrence_at).then_some(at)
     })
+}
+
+/// `at` when its day fits `rule`, else the same time on the first later day that does. Someone who
+/// says "every Monday at 9" on a Thursday means the next Monday, not tomorrow.
+pub fn first_occurrence(rule: &Repeat, at: i64, tz: Tz) -> i64 {
+    let fits = rule.matches(local_date(tz, at), local_date(tz, at));
+    if fits {
+        at
+    } else {
+        next_occurrence(rule, at, at, tz).unwrap_or(at)
+    }
+}
+
+/// The occurrence that follows the ping being rung or answered at `now`. A repeat is moved on as
+/// soon as it rings, so `occurrence_at` may already be that next time: it must not move twice.
+fn following(rule: &Repeat, now: i64, occurrence_at: i64, tz: Tz) -> Option<i64> {
+    if occurrence_at > now {
+        Some(occurrence_at)
+    } else {
+        next_occurrence(rule, now, occurrence_at, tz)
+    }
 }
 
 /// The next `hour`:00 in `tz` strictly after `after`.
@@ -291,7 +308,7 @@ pub fn plan_fire(reminder: &Reminder, now: i64, cfg: &RemindersConfig) -> Plan {
         .repeat_rule
         .as_deref()
         .and_then(|json| Repeat::parse(json).ok())
-        .and_then(|rule| next_occurrence(&rule, now, reminder.occurrence_at, tz));
+        .and_then(|rule| following(&rule, now, reminder.occurrence_at, tz));
     let ping_no = reminder.nudge_step + 1;
     let roll = |next: i64, ping_no: i64, last_ping: bool| Plan {
         status: STATUS_ACTIVE,
@@ -347,10 +364,16 @@ pub fn plan_fire(reminder: &Reminder, now: i64, cfg: &RemindersConfig) -> Plan {
     }
 }
 
-/// The time to carry a repeating reminder to once the owner is done with this occurrence.
+/// The time to carry a repeating reminder to once the owner is done with this occurrence: the one
+/// that rang, or, when nothing is waiting for an answer, the coming one, ticked off early.
 pub fn after_done(reminder: &Reminder, now: i64) -> Option<i64> {
     let rule = Repeat::parse(reminder.repeat_rule.as_deref()?).ok()?;
-    next_occurrence(&rule, now, reminder.occurrence_at, zone_of(reminder))
+    let tz = zone_of(reminder);
+    if reminder.unanswered() {
+        following(&rule, now, reminder.occurrence_at, tz)
+    } else {
+        next_occurrence(&rule, now, reminder.occurrence_at, tz)
+    }
 }
 
 #[cfg(test)]
@@ -618,5 +641,56 @@ mod tests {
             Some(at(Kampala, 2026, 11, 27, 16, 0))
         );
         assert_eq!(after_done(&reminder(due, true, None), due), None);
+    }
+
+    #[test]
+    fn done_after_a_plain_repeat_rang_keeps_tomorrow_and_done_before_it_rings_skips_it() {
+        let due = at(Kampala, 2026, 11, 26, 8, 0);
+        let mut r = reminder(due, false, Some(Repeat::Daily { every: 1 }));
+        // Ticked off an hour early: today's is done, tomorrow's stands.
+        let tomorrow = at(Kampala, 2026, 11, 27, 8, 0);
+        assert_eq!(after_done(&r, due - 3600), Some(tomorrow));
+        // It rang, which already moved it to tomorrow. Answering today's ping leaves that alone.
+        let plan = plan_fire(&r, due, &cfg());
+        r.due_at = plan.next_due_at;
+        r.occurrence_at = plan.occurrence_at;
+        r.last_fired_at = Some(due);
+        assert_eq!(after_done(&r, due + 300), Some(tomorrow));
+        // Answered, then ticked off again before it rings: that one is tomorrow's.
+        r.acked_at = Some(due + 300);
+        assert_eq!(
+            after_done(&r, due + 600),
+            Some(at(Kampala, 2026, 11, 28, 8, 0))
+        );
+    }
+
+    #[test]
+    fn a_snoozed_repeat_still_rings_tomorrow_at_its_own_time() {
+        let due = at(Kampala, 2026, 11, 26, 8, 0);
+        let tomorrow = at(Kampala, 2026, 11, 27, 8, 0);
+        for nudge in [false, true] {
+            let mut r = reminder(due, nudge, Some(Repeat::Daily { every: 1 }));
+            r.occurrence_at = tomorrow;
+            r.due_at = due + 3600;
+            r.last_fired_at = Some(due);
+            let plan = plan_fire(&r, r.due_at, &cfg());
+            assert_eq!(plan.occurrence_at, tomorrow, "nudge {nudge}");
+        }
+    }
+
+    #[test]
+    fn a_first_time_on_a_day_the_repeat_never_rings_moves_to_one_it_does() {
+        // 26 November 2026 is a Thursday.
+        let thu = at(Kampala, 2026, 11, 26, 9, 0);
+        let monday = at(Kampala, 2026, 11, 30, 9, 0);
+        let first = |rule: &Repeat| first_occurrence(rule, thu, Kampala);
+        assert_eq!(first(&Repeat::Weekly { days: vec![1] }), monday);
+        assert_eq!(first(&Repeat::Weekly { days: vec![1, 4] }), thu);
+        assert_eq!(first(&Repeat::Weekdays), thu);
+        assert_eq!(first(&Repeat::Daily { every: 3 }), thu);
+        assert_eq!(
+            first(&Repeat::Monthly { day: 15 }),
+            at(Kampala, 2026, 12, 15, 9, 0)
+        );
     }
 }

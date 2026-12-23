@@ -351,15 +351,10 @@ pub fn sleep_window(
     default_spec: &str,
     now: chrono::DateTime<chrono::Utc>,
 ) -> Option<hq_core::pulse::Sleep> {
-    use chrono::{Offset, TimeZone};
     let spec = crate::owner_prefs::quiet_hours(db).unwrap_or_else(|| default_spec.to_string());
-    let offset = match crate::owner_prefs::timezone(db) {
-        Some(tz) => tz.offset_from_utc_datetime(&now.naive_utc()).fix(),
-        None => chrono::Local
-            .offset_from_utc_datetime(&now.naive_utc())
-            .fix(),
-    }
-    .local_minus_utc();
+    let offset = crate::owner_clock::local(db, now)
+        .offset()
+        .local_minus_utc();
     hq_core::pulse::Sleep::parse(&spec, i64::from(offset))
 }
 

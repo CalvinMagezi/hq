@@ -161,6 +161,17 @@ pub fn last_shown(db: &Database, today: &str, now: i64) -> Result<Option<LastSho
     }))
 }
 
+/// When the newest brief of `day` was shown, if one was.
+pub fn shown_at(db: &Database, day: &str) -> Result<Option<i64>> {
+    db.with_conn(|c| {
+        Ok(c.query_row(
+            "SELECT MAX(built_at) FROM briefs WHERE day = ?1 AND state <> 'held'",
+            params![day],
+            |r| r.get(0),
+        )?)
+    })
+}
+
 /// Row keys of every brief shown since the last one the owner opened or answered, newest first
 /// until that one. A brief from today counts: a midday card should carry what the morning card
 /// asked and nobody read. Empty when the newest brief was handled.

@@ -58,7 +58,15 @@ impl Detector {
     /// other ways to the same result (a list made into tasks one `task_create` at a time).
     pub fn done_by(self) -> Vec<String> {
         let also: &[&str] = match self {
-            Detector::PastedList | Detector::DatedTodo => &["task_create", "task_create_many"],
+            Detector::PastedList => &["task_create", "task_create_many"],
+            // A ring at the time or an entry on the calendar keeps the day just as well.
+            Detector::DatedTodo => &[
+                "task_create",
+                "task_create_many",
+                "remind_create",
+                "calendar_create_event",
+                "routine",
+            ],
             Detector::PhotoArrived => &["vault_import", "convert_to_markdown"],
             Detector::DocumentArrived => &["convert_to_markdown"],
             Detector::SendOrPrint => {
@@ -836,6 +844,9 @@ mod tests {
         for t in ["office_export", "vault_export", "vault_export_pdf"] {
             assert!(done.iter().any(|d| d == t), "{t} missing from {done:?}");
         }
+        // "Remind me on Friday" answered with a reminder needs no offer of a dated to-do.
+        let dated = Detector::DatedTodo.done_by();
+        assert!(dated.iter().any(|d| d == "remind_create"), "{dated:?}");
     }
 
     #[test]

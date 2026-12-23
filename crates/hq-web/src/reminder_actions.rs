@@ -176,7 +176,54 @@ mod tests {
         apply(&db, &item, DONE, 0, T0 + 30).unwrap();
         let r = reminders::get(&db, &id).unwrap().unwrap();
         assert_eq!(r.status, STATUS_ACTIVE);
-        assert!(r.due_at > T0);
+        assert_eq!(r.due_at, T0 + 86_400, "tomorrow, not the day after");
+    }
+
+    #[test]
+    fn a_plain_reminder_that_rang_rings_again_after_a_snooze() {
+        let (db, id, item) = ringing(false, None);
+        apply(&db, &item, SNOOZE, T0 + 3600, T0 + 30).unwrap();
+        assert_eq!(
+            fire_due(&db, &RemindersConfig::default(), T0 + 3600)
+                .unwrap()
+                .rang,
+            1
+        );
+        let item = reminders::get(&db, &id)
+            .unwrap()
+            .unwrap()
+            .last_item_id
+            .unwrap();
+        apply(&db, &item, DONE, 0, T0 + 3700).unwrap();
+        assert!(!reminders::get(&db, &id).unwrap().unwrap().unanswered());
+        assert!(
+            !reminders::snooze(&db, &id, T0 + 9000, T0 + 3800).unwrap(),
+            "one marked done stays done"
+        );
+    }
+
+    #[test]
+    fn a_snoozed_repeat_rings_again_and_then_the_next_day_as_usual() {
+        let (db, id, item) = ringing(false, Some(Repeat::Daily { every: 1 }));
+        apply(&db, &item, SNOOZE, T0 + 3600, T0 + 30).unwrap();
+        fire_due(&db, &RemindersConfig::default(), T0 + 3600).unwrap();
+        let r = reminders::get(&db, &id).unwrap().unwrap();
+        assert_eq!((r.fire_seq, r.due_at), (2, T0 + 86_400));
+    }
+
+    #[test]
+    fn the_last_ping_of_a_nudge_can_still_be_snoozed() {
+        let (db, id, _) = ringing(true, None);
+        for _ in 1..hq_tools::reminders::schedule::NUDGE_PINGS {
+            let due = reminders::get(&db, &id).unwrap().unwrap().due_at;
+            fire_due(&db, &RemindersConfig::default(), due).unwrap();
+        }
+        let r = reminders::get(&db, &id).unwrap().unwrap();
+        assert_eq!(r.status, "lapsed");
+        let now = r.last_fired_at.unwrap() + 60;
+        apply(&db, &r.last_item_id.unwrap(), SNOOZE, now + 3600, now).unwrap();
+        let r = reminders::get(&db, &id).unwrap().unwrap();
+        assert_eq!((r.status.as_str(), r.due_at), (STATUS_ACTIVE, now + 3600));
     }
 
     #[test]

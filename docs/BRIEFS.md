@@ -43,7 +43,7 @@ Every hit except those last three writes a `withheld` row to the nudge ledger wi
 The cards never buzz. The one exception is the morning brief: when it holds a decision (a request, a
 task waiting on you or in review, a helper ready to check) or a failure (a helper that failed, a
 computer that stopped answering), HQ raises one more inbox item, `brief_notice`, whose whole title is
-the counts: "Morning: 2 decisions, 1 failed overnight". That item is pushed once a day, held through
+the counts: "Morning: 2 decisions, 1 helper failed". That item is pushed once a day, held through
 quiet hours, and the owner can silence it with the Tips topic. It names no task and carries no text
 from the brief. Midday and evening never buzz, whatever they hold. A morning that only has something due,
 an offer to start, or news, stays a card.
@@ -87,8 +87,8 @@ their own. When pull requests are green and wait for your Merge, the Allowance g
 ## How much HQ asked
 
 The morning card carries one row in the Allowance group when something asked you or pinged you in the
-past 24 hours: "Past 24 h: 14 asks over 6.5 helper-hours (2.2 an hour), 3 pings in 9 hours away (0.3
-an hour)". It is a count read from the device (`hq_db::approvals_census::load`), never the reason a
+past 24 hours: "HQ asked you 14 things in the past day. 3 notices came while you were away". The rates
+behind it are in `hq approvals census`. It is a count read from the device (`hq_db::approvals_census::load`), never the reason a
 brief is made, and a quiet day has no row. What an ask, a helper-hour, an away-hour and a ping are:
 `docs/WALK_AWAY.md`.
 

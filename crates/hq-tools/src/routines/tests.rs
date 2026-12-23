@@ -125,6 +125,13 @@ async fn editing_the_days_keeps_the_times_and_until_none_clears_the_end() {
         .unwrap();
     assert_eq!(edited["runs"], "every Mon, Fri at 07:00 and 18:00");
     assert!(edited["until"].is_null());
+    let later = t
+        .execute(approved(
+            json!({ "action": "update", "id": id, "at": "08:30" }),
+        ))
+        .await
+        .unwrap();
+    assert_eq!(later["runs"], "every Mon, Fri at 08:30", "the days stay");
     let moved = t
         .execute(approved(
             json!({ "action": "update", "id": id, "every_minutes": 120 }),
@@ -146,6 +153,35 @@ async fn a_past_until_a_missing_zone_and_a_missing_prompt_are_refused_with_the_w
             .to_string()
             .contains("past")
     );
+    let made = t.execute(approved(weekday_args())).await.unwrap();
+    let id = made["id"].as_str().unwrap();
+    let ended = json!({ "action": "update", "id": id, "until": "2020-01-01" });
+    assert!(
+        t.execute(approved(ended))
+            .await
+            .unwrap_err()
+            .to_string()
+            .contains("past")
+    );
+    // Paused, and its last day went by meanwhile.
+    t.execute(json!({ "action": "pause", "id": id }))
+        .await
+        .unwrap();
+    routines::update(
+        &t.db,
+        id,
+        &Patch {
+            expires_at: Some(Some(1_000)),
+            ..Patch::default()
+        },
+        2_000,
+    )
+    .unwrap();
+    let resumed = t
+        .execute(approved(json!({ "action": "resume", "id": id })))
+        .await
+        .unwrap_err();
+    assert!(resumed.to_string().contains("later until"), "{resumed}");
     let mut no_zone = weekday_args();
     no_zone.as_object_mut().unwrap().remove("tz");
     assert!(
@@ -184,6 +220,14 @@ fn the_card_shows_the_owners_words_the_schedule_and_what_a_run_can_do() {
     assert!(card.contains("Look at the open pull requests."));
     assert!(card.contains("left for you") && card.contains("your own spend"));
     assert!(describe(&json!({ "action": "list" })).is_none());
+    let change = |args: Value| describe(&args).unwrap();
+    let card = change(json!({ "action": "update", "id": "abcdef", "at": "8:30" }));
+    assert!(card.contains("at 08:30, on the days it runs now"), "{card}");
+    let card = change(json!({ "action": "update", "id": "abcdef", "days": "weekdays" }));
+    assert!(
+        card.contains("every weekday, at the time it has now"),
+        "{card}"
+    );
 }
 
 #[test]
@@ -191,4 +235,35 @@ fn the_tool_is_for_a_live_turn_only() {
     let (t, _dir) = tool();
     assert!(t.requires_live_user_turn());
     assert!(!t.is_read_only());
+}
+
+#[tokio::test]
+async fn a_call_that_would_fail_is_refused_before_the_owner_sees_a_card() {
+    let (t, _dir) = tool();
+    let refusal = async |args: Value| match t.validate(&args).await {
+        ValidationResult::Ok => None,
+        ValidationResult::Err { message, .. } => Some(message),
+    };
+    let without = |key: &str| {
+        let mut args = weekday_args();
+        args.as_object_mut().unwrap().remove(key);
+        args
+    };
+    assert_eq!(refusal(weekday_args()).await, None);
+    assert_eq!(refusal(json!({ "action": "list" })).await, None);
+    assert!(refusal(without("tz")).await.unwrap().contains("time zone"));
+    let mut named = without("title");
+    named["name"] = json!("Build check");
+    assert!(refusal(named).await.unwrap().contains("name"));
+    for (key, bad) in [("at", "late"), ("until", "2001-01-01")] {
+        let mut args = weekday_args();
+        args[key] = json!(bad);
+        assert!(refusal(args).await.is_some(), "{key}");
+    }
+    let made = t.execute(approved(weekday_args())).await.unwrap();
+    let id = made["id"].as_str().unwrap();
+    let change = json!({ "action": "update", "id": id, "days": "mon" });
+    assert_eq!(refusal(change).await, None);
+    let missing = json!({ "action": "resume", "id": "zzzzzz" });
+    assert!(refusal(missing).await.unwrap().contains("no routine"));
 }

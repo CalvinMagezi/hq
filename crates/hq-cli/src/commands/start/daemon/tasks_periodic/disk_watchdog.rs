@@ -105,6 +105,16 @@ fn default_watch_root(vault_path: &Path) -> Option<PathBuf> {
 /// Inbox source of the breach report.
 const DISK_WATCHDOG_SOURCE: &str = "disk-watchdog";
 
+/// What the inbox line says: how full the disk is when that is the trouble, else how many folders
+/// have grown past their limit.
+fn breach_title(full: Option<(u8, f64)>, findings: usize) -> String {
+    match full {
+        Some((used, free)) => format!("The disk is {used}% full, {free:.1} GB left"),
+        None if findings == 1 => "A build folder has grown large".to_string(),
+        None => format!("{findings} build folders have grown large"),
+    }
+}
+
 pub async fn run_disk_watchdog(
     vault_path: &Path,
     db: &hq_db::Database,
@@ -163,7 +173,7 @@ pub async fn run_disk_watchdog(
             FIND_MAX_DEPTH_TARGET,
             "target",
             cfg.cargo_target_threshold_mb,
-            " — cargo-gc.sh may need a manual run",
+            "; run scripts/cargo-gc.sh to clear old builds",
             &mut report,
         )
         .await;
@@ -179,16 +189,18 @@ pub async fn run_disk_watchdog(
         "disk-watchdog: threshold(s) breached"
     );
 
+    let (_, today) = hq_db::owner_prefs::wall_clock(db, chrono::Utc::now());
+    let key = format!("disk-watchdog-{today}");
     let item = hq_core::types::ValueItem::new(
         DISK_WATCHDOG_SOURCE,
         hq_core::types::ValueKind::ActionNeeded,
-        "Disk watchdog: threshold(s) breached",
+        breach_title(disk.filter(|d| d.0 >= cfg.disk_pct_threshold), report.len()),
         report.join("\n"),
     )
-    .with_dedup_key(format!(
-        "disk-watchdog-{}",
-        chrono::Utc::now().format("%Y-%m-%d")
-    ));
+    .with_dedup_key(key.clone());
+    if let Err(e) = hq_db::value_items::expire_superseded(db, DISK_WATCHDOG_SOURCE, &key) {
+        tracing::warn!(error = %e, "disk-watchdog: could not clear yesterday's item");
+    }
     if let Err(e) = hq_db::value_items::emit(db, &item) {
         tracing::warn!(error = %e, "disk-watchdog: inbox item failed");
     }
@@ -204,6 +216,16 @@ mod tests {
         assert_eq!(human_mb(512), "512MB");
         assert_eq!(human_mb(1024), "1.0GB");
         assert_eq!(human_mb(10240), "10.0GB");
+    }
+
+    #[test]
+    fn the_title_says_what_is_wrong() {
+        assert_eq!(
+            breach_title(Some((92, 3.42)), 3),
+            "The disk is 92% full, 3.4 GB left"
+        );
+        assert_eq!(breach_title(None, 1), "A build folder has grown large");
+        assert_eq!(breach_title(None, 2), "2 build folders have grown large");
     }
 
     #[test]
