@@ -582,6 +582,12 @@ mod approval_scope_tests {
         assert_eq!(row(true).approval_scope(&db), format!("web:{main}"));
         assert_eq!(row(false).approval_scope(&db), "relay:telegram:42");
     }
+
+    /// No database once meant no approvals at all: every call ran unasked.
+    #[test]
+    fn a_turn_without_a_database_still_has_an_approval_gate() {
+        assert!(row(false).owner_approval(&HqConfig::default()).is_some());
+    }
 }
 
 #[cfg(test)]
@@ -630,11 +636,5 @@ mod topic_card_tests {
         let guest = mirror(&db, false);
         assert!(topic_card(Some(&db), &config, &guest).await.is_none());
         assert!(topic_card(None, &config, &owner).await.is_none());
-    }
-
-    /// No database once meant no approvals at all: every call ran unasked.
-    #[test]
-    fn a_turn_without_a_database_still_has_an_approval_gate() {
-        assert!(row(false).owner_approval(&HqConfig::default()).is_some());
     }
 }
