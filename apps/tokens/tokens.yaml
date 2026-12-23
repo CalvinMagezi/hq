@@ -1,0 +1,74 @@
+# The colours of the web app, the Mac app and the phone apps (MTS tokens).
+# `bun scripts/tokens/build.ts` writes them into the CSS and Kotlin that use them; `--check` fails when one is out of date.
+
+dark:
+  surface-000: "#000000" # app ground, top bar, lists
+  surface-100: "#231F20" # bars, cards, sheets, settings sets
+  surface-200: "#322E2F" # selected row, tonal button, dialog, user bubble
+  ink: "#FFFFFF"
+  ink-muted: "#D0D2D3"
+  line: "#8A8687" # control borders, 3:1 on 000 and 100
+  hairline: "#4A4647" # dividers and card outlines only
+  brand-green: "#22FF37"
+  brand-blue: "#00ADEE"
+  brand-indigo: "#2E3191"
+  brand-sky: "#00C6FA"
+  on-green: "#000000"
+  on-blue: "#000000"
+  on-indigo: "#FFFFFF"
+  text-blue: "#00ADEE"
+  text-green: "#22FF37"
+  action-border: "#22FF37"
+  action-hover: "#7DFF8B"
+  focus-ring: "#00ADEE"
+  danger: "#FF6B6B" # 7.6:1 on 000, 5.9 on 100, 4.8 on 200
+  danger-hover: "#FF8F8F"
+  on-danger: "#000000"
+  warn: "#FFB300" # needs you, starting, saved
+  mark-ground: "#0A0A0F" # behind the HQ mark only
+  snack-action: "#00668F" # Undo on the inverted toast
+  scrim: "rgba(0,0,0,.62)"
+
+# Drawn by the web under [data-theme="light"]; not used by default.
+light:
+  surface-000: "#F9F9F9"
+  surface-100: "#FFFFFF"
+  surface-200: "#F1F2F2"
+  ink: "#000000"
+  ink-muted: "#555555"
+  line: "#767676"
+  hairline: "#D0D2D3"
+  text-blue: "#00668F"
+  text-green: "#006B1A"
+  action-border: "#000000"
+  focus-ring: "#00668F"
+  danger: "#C4001A"
+  danger-hover: "#A30016"
+  warn: "#8A5A00"
+  scrim: "rgba(0,0,0,.4)"
+
+# The Mac Terminals window only. A value without "#" names a colour above.
+terminals:
+  bg: surface-100
+  side: surface-000
+  line: hairline
+  hair: hairline
+  line-strong: line
+  ink: ink
+  muted: ink-muted
+  dim: "#A9A6A7"
+  row: surface-200
+  hover: "#2C2829"
+  press: "#3A3536"
+  menu: surface-200
+  accent: brand-blue
+  sky: brand-sky
+  indigo: brand-indigo
+  warn: warn
+  warn-wash: "#3A2E10"
+  accent-wash: "#0B3445"
+  danger: "#FF7F7F" # lighter than danger above, so it still reads on a pressed row
+  danger-wash: "#3D1F22"
+  on-color: on-blue
+  crab: "#E0896A" # Claude Code's mark
+  brand: brand-green

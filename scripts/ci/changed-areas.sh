@@ -96,6 +96,8 @@ while IFS= read -r f; do
         # hq-web embeds the built app; hq-desktop tests read apps/desktop.
         apps/hq-web/*) rust=true web_app=true ;;
         apps/strings/*) rust=true web_app=true android=true ;;
+        # Colour tokens, written into the web, Mac and phone sources.
+        apps/tokens/*) web_app=true android=true rust=true ;;
         apps/desktop/*) rust=true ;;
         apps/android/*) android=true ;;
         apps/site/* | apps/deploy/*) site=true ;;
