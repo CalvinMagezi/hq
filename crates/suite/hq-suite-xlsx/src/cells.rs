@@ -83,6 +83,12 @@ pub(crate) fn build(specs: &[SheetSpec]) -> Built {
 pub(crate) fn build_with(specs: &[SheetSpec], formulas: bool) -> Built {
     let names = unique_names(specs);
     let mut book = Workbook::new();
+    // `TODAY()` works out only where the engine is told the date; without it every formula that
+    // uses it, or reads one that does, would be reported as broken. The formula itself is still
+    // saved with no value, so the program that opens the file works out its own date.
+    if let Ok(since) = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH) {
+        book.set_clock(since.as_secs_f64() / 86_400.0);
+    }
     let indices: Vec<usize> = names
         .iter()
         .map(|n| book.add_sheet(n).unwrap_or(0))
@@ -172,7 +178,7 @@ pub(crate) fn build_with(specs: &[SheetSpec], formulas: bool) -> Built {
                                 ),
                             );
                         }
-                        let value = cached(shown);
+                        let value = cached(shown).filter(|_| !reads_the_clock(f));
                         if value.is_none() {
                             report.formulas_without_value += 1;
                         }
@@ -384,6 +390,12 @@ fn is_function(name: &str) -> bool {
         .iter()
         .chain(["TODAY", "NOW"].iter())
         .any(|f| f.eq_ignore_ascii_case(name))
+}
+
+/// Whether the formula itself calls `TODAY` or `NOW`: its answer is the reader's, never ours.
+fn reads_the_clock(formula: &str) -> bool {
+    let upper = formula.to_ascii_uppercase();
+    upper.contains("TODAY(") || upper.contains("NOW(")
 }
 
 fn style_for(ty: Option<&ColType>) -> Style {

@@ -385,6 +385,8 @@ fn today_is_written_as_a_formula_with_no_saved_value() {
     };
     let (_, report) = write_xlsx(&[sheet]).unwrap();
     assert_eq!(report.formulas_as_text, 0, "TODAY is an Excel function");
+    assert_eq!(report.formulas_without_value, 1);
+    assert!(report.warnings.is_empty(), "{:?}", report.warnings);
 }
 
 #[test]
