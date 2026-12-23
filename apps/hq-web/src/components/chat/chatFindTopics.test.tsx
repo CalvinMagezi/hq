@@ -3,7 +3,6 @@ import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { parseTopic } from '~/lib/topicsApi'
 import { searchThreads, toMessageHit } from '~/lib/threadSearchApi'
-import { shortDateTime } from '~/lib/topicWords'
 import { ChatFind } from './ChatFind'
 import { TopicHit } from './ChatSearchResults'
 import { TopicsUiContext } from './TopicsContext'
@@ -29,7 +28,7 @@ describe('search across topics', () => {
   test('a settled topic offers Bring back and Show in chat; an active one only Show in chat', () => {
     const settled = renderToStaticMarkup(createElement(TopicHit, { topic: topic(), onShow: noop, onBroughtBack: noop }))
     expect(settled).toContain('Portfolio launch')
-    expect(settled).toMatch(/Settled (19 Nov|Nov 19) · 4 messages/)
+    expect(settled).toMatch(/Settled 19 Nov · 4 messages/)
     expect(settled).toContain('Bring back')
     expect(settled).toContain('Show in chat')
     const open = renderToStaticMarkup(createElement(TopicHit, { topic: topic({ state: 'open', settled_at: undefined }), onShow: noop, onBroughtBack: noop }))
@@ -41,7 +40,6 @@ describe('search across topics', () => {
     const base = { message_id: 'm1', thread_id: 'main', role: 'user', snippet: [], created_at: '2026-11-12T13:58:00Z', thread_title: 'HQ' }
     expect(toMessageHit({ ...base, topic: { id: 't1', tag: 'portfolio-launch', name: 'Portfolio launch' } }).topic?.tag).toBe('portfolio-launch')
     expect(toMessageHit(base).topic).toBeUndefined()
-    expect(shortDateTime('2026-11-12T13:58:00')).toMatch(/^(12 Nov|Nov 12) 13:58$/)
   })
 
   test('the search asks for one topic by id, and reads the topics group; an older server has none', async () => {

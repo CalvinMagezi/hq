@@ -5,6 +5,7 @@ import type { ConnectionState } from '~/lib/connection'
 import { useInHub } from '~/lib/hubWindow'
 import { placeSavedAt } from '~/lib/savedCopy'
 import { t } from '~/strings'
+import { clockTime, daysAgo, shortDay, weekday } from '~/lib/time'
 
 /** The first query-key parts each place saves; a place missing here keeps no strip. */
 const PLACE_KEYS: Record<string, string[]> = {
@@ -18,16 +19,11 @@ export const savedKeysFor = (pathname: string): string[] | null => PLACE_KEYS[pa
 /** Signed out wipes every store, so it has no copy to name; Connected needs no strip. */
 export const stripShown = (state: ConnectionState): boolean => state !== 'connected' && state !== 'signed_out'
 
-const sameDay = (a: Date, b: Date) => a.toDateString() === b.toDateString()
-
-/** "Saved in this browser at 14:32", or "on Tue 3 Nov" for a copy from before today. Uses the browser's own clock setting. */
-export function savedLine(savedAt: number | null, now: number = Date.now(), locale?: string, inHub = false): string {
+/** "Saved in this browser at 14:32", or "on Tue 3 Nov" for a copy from before today. */
+export function savedLine(savedAt: number | null, now: number = Date.now(), inHub = false): string {
   if (savedAt === null) return t('saved_nothing')
-  const when = new Date(savedAt)
-  if (sameDay(when, new Date(now))) {
-    return t(inHub ? 'saved_at_window' : 'saved_at', { time: new Intl.DateTimeFormat(locale, { hour: 'numeric', minute: '2-digit' }).format(when) })
-  }
-  return t(inHub ? 'saved_on_window' : 'saved_on', { date: new Intl.DateTimeFormat(locale, { weekday: 'short', day: 'numeric', month: 'short' }).format(when) })
+  if (daysAgo(savedAt, now) <= 0) return t(inHub ? 'saved_at_window' : 'saved_at', { time: clockTime(savedAt) })
+  return t(inHub ? 'saved_on_window' : 'saved_on', { date: `${weekday(savedAt)} ${shortDay(savedAt, now)}` })
 }
 
 /** The newest save across the place's query keys. */
@@ -56,7 +52,7 @@ export function SavedStrip({ state, pathname }: { state: ConnectionState; pathna
   return (
     <div className="a-stale" role="status">
       <TriangleAlert className="a-ic" aria-hidden="true" />
-      <span>{savedLine(savedAt, Date.now(), undefined, inHub)}</span>
+      <span>{savedLine(savedAt, Date.now(), inHub)}</span>
     </div>
   )
 }

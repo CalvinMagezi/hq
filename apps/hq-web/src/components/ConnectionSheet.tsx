@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type RefObject } from 'react'
 import type { UseConnectionResult } from '~/lib/connection'
-import { relTime } from '~/lib/time'
+import { clockTime, relTime } from '~/lib/time'
 import { t } from '~/strings'
 
 export interface ConnectionSheetProps {
@@ -12,12 +12,7 @@ export interface ConnectionSheetProps {
 
 function formatLastAnswer(timestamp: number | null): string {
   if (timestamp === null) return t('sheet_never')
-  const date = new Date(timestamp)
-  const timeStr = new Intl.DateTimeFormat(undefined, {
-    hour: '2-digit',
-    minute: '2-digit',
-    hour12: false,
-  }).format(date)
+  const timeStr = clockTime(timestamp)
   const ago = relTime(timestamp)
   return ago ? `${timeStr}, ${ago}` : timeStr
 }

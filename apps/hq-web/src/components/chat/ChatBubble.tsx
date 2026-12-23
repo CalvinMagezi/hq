@@ -36,6 +36,7 @@ import { QuickReplies } from './QuickReplies'
 import type { QuickState } from '~/lib/quickReplies'
 import { SettingsCard } from './SettingsCard'
 import { ReviewedSafeButton } from './ReviewedSafeButton'
+import { clockTime } from '~/lib/time'
 
 const COPIED_FLASH_MS = 1500
 export const HQ_MARK = '/icons/hq-mark-96.png'
@@ -211,7 +212,7 @@ export function ChatBubble({ message, live = false, startedAt, onEdit, onRegener
       {!live && (
         <div className="a-meta">
           <span>
-            {new Date(message.timestamp).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
+            {clockTime(message.timestamp)}
             {message.stopped && <span className="a-warn-t hq-meta-gap">{t('chat_stopped')}</span>}
             {replyCredits !== null && (
               <span className="hq-meta-gap" title={CREDITS_TOOLTIP}>

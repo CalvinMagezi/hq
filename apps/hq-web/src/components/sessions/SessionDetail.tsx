@@ -4,7 +4,7 @@ import { ArrowLeft, Loader2, PanelLeftOpen, PanelRight } from 'lucide-react'
 import { attachCommand, canSend, globalSessionsApi, isBlocked, type HarnessSession } from '~/lib/sessionsApi'
 import { autoAnswers, type AutoAnswer } from '~/lib/autoAnswers'
 import { parseSqliteUtc } from '~/lib/tasksApi'
-import { relTime } from '~/lib/time'
+import { clockTime, relTime } from '~/lib/time'
 import { computerName, screenPollMs, sessionTitle } from '~/lib/workbench'
 import { helperState } from './SessionRow'
 import { TechnicalDetails } from './TechnicalDetails'
@@ -22,7 +22,7 @@ import {
 } from '~/lib/sandboxGrantsApi'
 
 const DRIVE_ANSWERER = 'a Drive turn'
-const clock = (when: string | null) => (when ? parseSqliteUtc(when).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : '')
+const clock = (when: string | null) => (when ? clockTime(parseSqliteUtc(when)) : '')
 
 type Refresh = () => void | Promise<void>
 

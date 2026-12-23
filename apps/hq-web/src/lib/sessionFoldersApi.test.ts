@@ -1,9 +1,9 @@
 import { expect, test } from 'bun:test'
-import { clockTime } from './connectorApi'
 import {
   SESSION_FOLDERS_QUERY_KEY,
   formatApprovedText,
 } from './sessionFoldersApi'
+import { clockTime, shortDay } from './time'
 
 test('query key is session-folders', () => {
   expect(SESSION_FOLDERS_QUERY_KEY).toEqual(['session-folders'])
@@ -14,8 +14,8 @@ const secs = (ms: number) => Math.floor(ms / 1000)
 
 test('an approval older than today is a date, never a bare clock time', () => {
   const twelveDays = NOW - 12 * 86_400_000
-  const date = new Intl.DateTimeFormat(undefined, { day: 'numeric', month: 'short' }).format(twelveDays)
+  const date = shortDay(twelveDays, NOW)
   expect(formatApprovedText(secs(twelveDays), 'claude', NOW)).toBe(`approved ${date} for Claude`)
   expect(formatApprovedText(secs(NOW - 86_400_000), 'codex', NOW)).toBe('approved yesterday for Codex')
-  expect(formatApprovedText(secs(twelveDays), 'claude', NOW)).not.toContain(clockTime(secs(twelveDays)))
+  expect(formatApprovedText(secs(twelveDays), 'claude', NOW)).not.toContain(clockTime(twelveDays))
 })

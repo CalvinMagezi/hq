@@ -20,6 +20,7 @@ import {
   type RepeatChoice,
   type ReminderGroup,
   type TimeChoiceKey,
+  dueLine,
 } from '~/lib/reminderTimes'
 import { displayZone } from '~/lib/time'
 import { toastNotice } from '~/lib/toast'
@@ -109,7 +110,7 @@ export function RemindersPage() {
                   zone={zone}
                   onCreated={(r) => {
                     setAdding(false)
-                    toastNotice(t('reminders_set_notice', { when: r.due }))
+                    toastNotice(t('reminders_set_notice', { when: dueLine(r.due_epoch * 1000, Date.now(), zone) }))
                     void refresh()
                   }}
                 />
@@ -172,7 +173,7 @@ function ReminderRow({ reminder: r, zone, now, onChanged }: { reminder: Reminder
   return (
     <div className="a-card" data-testid="reminder-row">
       <b>{r.title}</b>
-      <span className="a-muted">{r.due}</span>
+      <span className="a-muted">{dueLine(r.due_epoch * 1000, now, zone)}</span>
       <Tags r={r} />
       {r.note && <span className="a-body-sm">{r.note}</span>}
       {failure && <p role="alert" className="a-cap a-muted">{failure}</p>}
