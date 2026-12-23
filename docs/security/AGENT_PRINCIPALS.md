@@ -117,8 +117,14 @@ in the database trigger, so a fault in the pruning code cannot remove a newer ro
 `trace_export` (same filters as `trace`) writes a filtered copy to `_data/ledger/exports/` and
 returns the path and a count.
 
-Not in it yet: approvals (the rest of workstream LG1). A call the gateway never sees (a native chat
-turn) is not in it.
+`trace(actor=...)` or `trace(session=...)` also lists, under `notes`, the notes that actor or session
+last wrote (path, time, review state, task), from note provenance, so "what did this agent do" and
+"what did it write" are one question.
+
+Not in it: approval decisions and topic events. They have no outside actor to record (topic changes
+are owner-only and approval cards are raised by the owner's own chat and helpers), so a stamp would
+only say `owner`; see `docs/techdebt/ledger-approvals-and-topic-events-unstamped.md`. A call the
+gateway never sees (a native chat turn) is not in it.
 A tool that does not declare itself read-only is recorded as a write.
 
 ## Two agents, one note
