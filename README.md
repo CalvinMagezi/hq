@@ -275,7 +275,7 @@ The `hq` binary ships the commands below. Run `hq help` for full usage.
 | `hq install` | Full install: scaffold vault, seed soul content, detect tools, write config (alias `hq setup`) |
 | `hq onboard` | Interactive onboarding walkthrough (API keys, tools, integrations) |
 | `hq health` | System health check |
-| `hq doctor` | Diagnose common issues |
+| `hq doctor` | Look for problems and say how to fix them |
 | `hq env` | Set up API keys interactively |
 | `hq env set <provider>` | Save one key from standard input or `--from-env VAR` (no terminal needed), then test the default model |
 | `hq version` | Show version and build info |
@@ -347,7 +347,7 @@ Tasks have no CLI command: they are MCP tools (`task_list`, `task_create` and fr
 
 | Command | Description |
 |---------|-------------|
-| `hq kill` | Force-kill all managed processes |
+| `hq kill` | End every HQ process at once, without a clean stop |
 | `hq clean` | Remove stale locks and orphaned files |
 | `hq service [install\|uninstall\|status] [target]` | Manage system services (launchd on macOS, systemd on Linux) |
 | `hq uninstall [target]` | Remove system services |
