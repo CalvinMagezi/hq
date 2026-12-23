@@ -623,7 +623,7 @@ pub(crate) fn spawn_forwards(state: Arc<SetupState>, dialer: Dialer) {
             loop {
                 reconcile(&state, &dialer, &mut open).await;
                 tokio::select! {
-                    _ = tokio::time::sleep(RECONCILE_EVERY) => {}
+                    () = crate::beat::beat(RECONCILE_EVERY) => {}
                     _ = state.wake.notified() => {}
                 }
             }
