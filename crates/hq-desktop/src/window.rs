@@ -4,6 +4,8 @@
 
 use reqwest::Url;
 
+use crate::links_gen::LINKS;
+
 /// The scheme and host Tauri serves the control window's own files from on macOS.
 const APP_SCHEME: &str = "tauri";
 const APP_HOST: &str = "localhost";
@@ -81,22 +83,25 @@ pub fn main_title(hub_web: bool) -> String {
 /// letters, digits, `-` and `_`. Anything else (a full address, `..`, a backslash) is refused, so a
 /// card can never steer the window elsewhere.
 pub fn main_path_allowed(path: &str) -> Option<String> {
+    let allowed = path == "/"
+        || LINKS.iter().any(|(_, web)| match_id(web, path).is_some())
+        || note_path_allowed(path);
+    allowed.then(|| path.to_string())
+}
+
+/// `value` against a row of the link table: the id it carries where the row ends in `{id}` (empty
+/// for a row without one), or none when it does not match or the id is not a plain one.
+fn match_id<'a>(pattern: &str, value: &'a str) -> Option<&'a str> {
     let id_ok = |id: &str| {
         (1..=64).contains(&id.len())
             && id
                 .chars()
                 .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
     };
-    let allowed = match path {
-        "/" | "/chat" | "/notes" | "/inbox" | "/tasks" | "/helpers" | "/settings/devices" => true,
-        _ => {
-            path.strip_prefix("/helpers/")
-                .or_else(|| path.strip_prefix("/inbox/"))
-                .is_some_and(id_ok)
-                || note_path_allowed(path)
-        }
-    };
-    allowed.then(|| path.to_string())
+    match pattern.strip_suffix("{id}") {
+        Some(prefix) => value.strip_prefix(prefix).filter(|id| id_ok(id)),
+        None => (value == pattern).then_some(""),
+    }
 }
 
 /// The longest note address a link may carry.
@@ -191,15 +196,24 @@ pub fn move_script(path: &str) -> Option<String> {
     ))
 }
 
-/// The page an `hq://` link opens, or none. A link comes from any program or web page, so only the
-/// chat, the inbox and one vault note (`hq://notes/n/<id>` or `hq://notes/<path>.md`) are accepted,
-/// with no query and no action; the scheme is the Android app's.
+/// The page an `hq://` link opens, or none. A link comes from any program or web page, so it only
+/// ever opens a page: the places of the web route table (`links_gen.rs`) and one vault note
+/// (`hq://notes/n/<id>` or `hq://notes/<path>.md`), with no action and no other query. The scheme is
+/// the Android app's, so a link copied on the phone lands on the same thing here.
 pub fn link_path(link: &str) -> Option<String> {
-    let path = format!("/{}", link.strip_prefix("hq://")?);
-    let linkable = matches!(path.as_str(), "/chat" | "/inbox")
-        || path.starts_with("/inbox/")
-        || path.starts_with("/notes/");
-    linkable.then(|| main_path_allowed(&path)).flatten()
+    let rest = link.strip_prefix("hq://")?;
+    // The phone writes `hq://vault/...` for a note; it means the same as `hq://notes/...`.
+    let rest = match rest.strip_prefix("vault") {
+        Some(tail) if tail.is_empty() || tail.starts_with('/') => format!("notes{tail}"),
+        _ => rest.to_string(),
+    };
+    if rest.starts_with("notes/") {
+        return main_path_allowed(&format!("/{rest}"));
+    }
+    LINKS.iter().find_map(|(phone, web)| {
+        let id = match_id(phone, &rest)?;
+        Some(web.replace("{id}", id))
+    })
 }
 
 /// The page of HQ's web app that its document title says is in front, or none. The web app titles
@@ -451,9 +465,27 @@ mod tests {
     }
 
     #[test]
-    fn a_link_opens_only_the_chat_the_inbox_and_one_note() {
+    fn a_link_opens_one_page_or_one_note_and_nothing_else() {
         for (link, path) in [
             ("hq://chat", "/chat"),
+            ("hq://chat/t-1", "/chat/t-1"),
+            ("hq://tasks", "/tasks"),
+            (
+                "hq://tasks/tk-1792633187805-071613",
+                "/tasks/tk-1792633187805-071613",
+            ),
+            ("hq://tasks/away", "/tasks/away"),
+            ("hq://helpers/s-42", "/helpers/s-42"),
+            ("hq://web/board", "/tasks?view=board"),
+            ("hq://web/usage", "/settings/spending"),
+            ("hq://settings/reminders", "/reminders"),
+            ("hq://settings/devices", "/settings/devices"),
+            ("hq://notes", "/notes"),
+            ("hq://vault", "/notes"),
+            (
+                "hq://vault/Notebooks/Projects/a%20b.md",
+                "/notes/Notebooks/Projects/a%20b.md",
+            ),
             ("hq://inbox", "/inbox"),
             ("hq://inbox/appr_1-X", "/inbox/appr_1-X"),
             (
@@ -474,7 +506,6 @@ mod tests {
         }
         for bad in [
             "hq://",
-            "hq://notes",
             "hq://notes/",
             "hq://notes/n/0123456789ABCDEF",
             "hq://notes/n/0123",
@@ -494,8 +525,15 @@ mod tests {
             "hq://notes/a b.md",
             "hq://notes/a.md?x=1",
             "hq://notes/a.md#h",
-            "hq://helpers/a",
-            "hq://settings/devices",
+            "hq://vaultx",
+            "hq://helpers/a/b",
+            "hq://helpers/a?diff=1",
+            "hq://helpers/github/x",
+            "hq://tasks/..",
+            "hq://tasks/a b",
+            "hq://settings",
+            "hq://settings/keys",
+            "hq://web/home",
             "hq://chat/",
             "hq://chat?q=x",
             "hq://chat#token=t",
@@ -525,6 +563,9 @@ mod tests {
             "/settings/devices",
             "/helpers/abc_12-X",
             "/inbox/9f3",
+            "/tasks/abc",
+            "/chat/t-1",
+            "/tasks?view=board",
         ] {
             assert_eq!(main_path_allowed(ok).as_deref(), Some(ok));
         }
@@ -540,7 +581,7 @@ mod tests {
             "/inbox/a\\b",
             "/settings",
             "/tasks/",
-            "/tasks/abc",
+            "/tasks?view=list",
             "/helpers/%2e%2e",
             "chat",
         ] {
