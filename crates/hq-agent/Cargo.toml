@@ -44,7 +44,6 @@ which = { workspace = true }
 libc = "0.2"
 tokio-stream = { workspace = true }
 url = { workspace = true }
-urlencoding = "2"
 
 [dev-dependencies]
 hq-core = { workspace = true, features = ["test-util"] }
