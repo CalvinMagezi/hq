@@ -1,0 +1,1 @@
+**Replies on the phone show their marks as marks.** Italic and struck-out words no longer come with stars and tildes around them, a web address written out in a reply can be tapped, a link inside bold words works, and so do links inside a table. Copying a table gives its words without Markdown signs.
