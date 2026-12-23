@@ -11,6 +11,8 @@ use hq_db::value_items;
 use serde_json::{Value, json};
 use std::time::Duration;
 
+mod batch;
+
 /// Calls one grant may make in a minute.
 pub(crate) const MAX_CALLS_PER_MINUTE: i64 = 120;
 /// Calls one launched session may make in a minute. Higher than a connector's: an agent loops
@@ -268,6 +270,9 @@ async fn confirmation(
     if !gated {
         return None;
     }
+    if let Some(stop) = batch::refusal(state, registry, call, allowed) {
+        return Some(stop);
+    }
     // A handoff of a stored task types the task's text: the approval shows it and is bound to it.
     let Some(stored) = stored_text(state, call) else {
         return Some(lookup_failed());
@@ -334,13 +339,14 @@ async fn wait_for_owner(db: &hq_db::Database, key: &str, tool: &str) -> Option<S
             _ => {}
         }
     }
+    let together = batch::hint(tool);
     Some(Stop {
         outcome: "pending",
         is_error: false,
         text: format!(
             "Waiting for the owner to approve this {tool} call in HQ (sent to their chat and the web inbox). \
              Once they say it is approved, call hq_call again with exactly the same tool and arguments; \
-             any change needs a new approval."
+             any change needs a new approval.{together}"
         ),
     })
 }
@@ -445,7 +451,7 @@ fn ask_owner(
     let mut item = ValueItem::new(
         SOURCE,
         ValueKind::ActionNeeded,
-        format!("{} wants to run {}", grant.label, call.tool),
+        batch::title(&grant.label, call),
         format!(
             "The connection \"{}\" asks to run {} with exactly these arguments:\n\n{shown}\n\n\
              {note}Approve to let it run once. Dismiss to refuse. If you did not ask for this, \
