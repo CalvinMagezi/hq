@@ -159,6 +159,54 @@ fn test_format_search_results_with_items() {
 }
 
 #[test]
+fn a_model_gets_the_hits_once_and_another_hq_gets_them_as_data() {
+    let results: WebSearchResults = serde_json::from_value(json!({
+        "query": "q",
+        "results": (0..10).map(|i| json!({
+            "title": format!("Result {i}"),
+            "url": format!("https://example.com/{i}"),
+            "snippet": "words ".repeat(40),
+        })).collect::<Vec<_>>(),
+    }))
+    .unwrap();
+    let (plain, peer) = (
+        super::tools::search_reply(&results, false),
+        super::tools::search_reply(&results, true),
+    );
+    assert!(plain.get("results").is_none());
+    assert!(
+        plain["text"]
+            .as_str()
+            .unwrap()
+            .contains("https://example.com/9")
+    );
+    assert_eq!(peer["results"].as_array().unwrap().len(), 10);
+    let (small, big) = (plain.to_string().len(), peer.to_string().len());
+    assert!(small * 100 < big * 60, "{small} bytes against {big}");
+}
+
+#[test]
+fn a_page_is_read_in_the_character_set_it_names() {
+    let curly = b"It\x92s caf\xe9";
+    assert_eq!(decode_text("text/html", curly), "It\u{2019}s caf\u{e9}");
+    assert_eq!(
+        decode_text("text/html; charset=iso-8859-1", curly),
+        "It\u{2019}s caf\u{e9}"
+    );
+    let meta = b"<meta charset=\"windows-1251\"><p>\xcf\xf0\xe8</p>";
+    assert!(decode_text("text/html", meta).contains("\u{41f}\u{440}\u{438}"));
+    assert_eq!(
+        decode_text("text/html; charset=utf-8", "Café".as_bytes()),
+        "Café"
+    );
+    assert_eq!(decode_text("", "\u{feff}Café".as_bytes()), "Café");
+    assert_eq!(
+        decode_text("text/plain; charset=nonsense", b"plain"),
+        "plain"
+    );
+}
+
+#[test]
 fn old_serialized_results_still_deserialize() {
     let old =
         json!({"query": "q", "results": [{"title": "t", "url": "https://a.com", "snippet": "s"}]});
@@ -392,7 +440,7 @@ fn fetched_page_reports_provenance_and_truncation() {
     ));
     assert!(text.contains("[Note: scanned PDF]"));
     assert!(
-        text.contains("[Content truncated at 1 chars (12 total)]"),
+        text.contains("cut at 1 of 12 characters; for the rest, call again with max_chars 12"),
         "{text}"
     );
 }
