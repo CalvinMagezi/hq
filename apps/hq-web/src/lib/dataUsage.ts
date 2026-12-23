@@ -11,8 +11,6 @@ const HOUR_MS = 3_600_000
 const MB = 1_000_000
 /** What HQ aims for while a tab sits open and idle. */
 export const IDLE_TARGET_BYTES = MB
-/** What a Chat first load should stay under. */
-export const FIRST_LOAD_TARGET_BYTES = 300_000
 const SAVER_SEARCH_DEBOUNCE_MS = 300
 
 interface HourBucket {

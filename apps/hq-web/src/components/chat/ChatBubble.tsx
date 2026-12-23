@@ -39,7 +39,6 @@ import { ReviewedSafeButton } from './ReviewedSafeButton'
 import { clockTime } from '~/lib/time'
 
 const COPIED_FLASH_MS = 1500
-export const HQ_MARK = '/icons/hq-mark-96.png'
 
 interface DisplayMessage {
   id: string

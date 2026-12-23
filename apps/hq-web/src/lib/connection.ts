@@ -54,7 +54,6 @@ export interface UseConnectionResult extends ConnectionView {
   tryNow: () => void
 }
 
-export const RETRY_SCHEDULE_SEC = [5, 10, 20] as const
 export const CONNECTED_POLL_MS = 20_000
 /** How often a signed-in page asks whether HQ's AI services answer (`/api/status/ai`). */
 export const AI_STATUS_POLL_MS = 60_000
