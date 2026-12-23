@@ -248,7 +248,7 @@ pub fn prune_total(conn: &Connection) -> Result<usize> {
 
 fn prune_to(conn: &Connection, cap: i64) -> Result<usize> {
     let mut total: i64 = conn.query_row(
-        "SELECT COALESCE(SUM(length(text)), 0) FROM note_versions",
+        "SELECT COALESCE(SUM(size_bytes), 0) FROM note_versions WHERE text IS NOT NULL",
         [],
         |r| r.get(0),
     )?;
@@ -257,7 +257,7 @@ fn prune_to(conn: &Connection, cap: i64) -> Result<usize> {
     }
     let mut dropped = 0;
     let mut stmt = conn.prepare(
-        "SELECT v.id, length(v.text) FROM note_versions v
+        "SELECT v.id, v.size_bytes FROM note_versions v
           WHERE v.text IS NOT NULL
             AND v.id != (SELECT MAX(id) FROM note_versions n WHERE n.path = v.path)
           ORDER BY v.id ASC",

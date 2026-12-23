@@ -172,97 +172,104 @@ pub fn get_embedding(conn: &Connection, path: &str) -> Result<Option<Vec<f32>>> 
 
 // ─── Semantic Search ─────────────────────────────────────────────────────────
 
-/// Semantic search: load ALL stored embeddings, compute cosine similarity against
-/// the query embedding, return the top `limit` results sorted by similarity desc.
+/// Most embeddings one search compares. When there are more, the most recently made are taken, the
+/// same ones every time.
+const MAX_COMPARED: i64 = 10_000;
+
+/// Cosine similarity of `query` (whose length is `query_norm`) and a stored vector, read straight
+/// from its bytes. `None` for a vector of another size, which cannot be compared.
+fn similarity_to_blob(query: &[f32], query_norm: f32, blob: &[u8]) -> Option<f32> {
+    let (chunks, rest) = blob.as_chunks::<4>();
+    if !rest.is_empty() || chunks.len() != query.len() {
+        return None;
+    }
+    let (mut dot, mut squares) = (0.0f32, 0.0f32);
+    for (q, chunk) in query.iter().zip(chunks) {
+        let v = f32::from_le_bytes(*chunk);
+        dot += q * v;
+        squares += v * v;
+    }
+    let norms = query_norm * squares.sqrt();
+    Some(if norms == 0.0 { 0.0 } else { dot / norms })
+}
+
+/// The path of every note but `skip` with a vector made by `model`, with its similarity to `query`.
 ///
 /// Only vectors made by `model` are compared: while notes are re-embedded with a new model the
 /// table holds vectors of different sizes and meanings, and mixing them gives meaningless scores.
+/// Only notes still in the index count, so a stale row cannot return a deleted note. One vector is
+/// in memory at a time.
+fn similarities(
+    conn: &Connection,
+    query: &[f32],
+    model: &str,
+    skip: Option<&str>,
+) -> Result<Vec<(String, f32)>> {
+    let query_norm = query.iter().map(|x| x * x).sum::<f32>().sqrt();
+    let mut stmt = conn.prepare(&format!(
+        "SELECT note_path, embedding FROM embeddings
+          WHERE rowid IN (SELECT rowid FROM embeddings
+                           WHERE model = ?1 AND note_path IS NOT ?2 AND {LIVE_NOTE}
+                           ORDER BY embedded_at DESC, note_path
+                           LIMIT ?3)"
+    ))?;
+    let mut rows = stmt.query(rusqlite::params![model, skip, MAX_COMPARED])?;
+    let mut out = Vec::new();
+    while let Some(row) = rows.next()? {
+        if let Ok(blob) = row.get_ref(1)?.as_blob()
+            && let Some(score) = similarity_to_blob(query, query_norm, blob)
+        {
+            out.push((row.get(0)?, score));
+        }
+    }
+    Ok(out)
+}
+
+/// Search hits for `scored`, in its order, with each note's title and tags from the index.
+fn hits(conn: &Connection, scored: Vec<(String, f32)>) -> Result<Vec<SearchResult>> {
+    let mut stmt = conn.prepare(
+        "SELECT title, tags FROM notes_fts
+          WHERE rowid = (SELECT fts_rowid FROM notes_fts_rows WHERE path = ?1)",
+    )?;
+    Ok(scored
+        .into_iter()
+        .map(|(path, score)| {
+            let (title, tags) = stmt
+                .query_row([&path], |r| {
+                    Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
+                })
+                .map(|(title, tags)| (title, tags.split_whitespace().map(String::from).collect()))
+                .unwrap_or_else(|_| (title_from_path(&path), Vec::new()));
+            SearchResult {
+                title,
+                notebook: notebook_from_path(&path),
+                note_path: path,
+                snippet: String::new(),
+                tags,
+                relevance: f64::from(score),
+                match_type: MatchType::Semantic,
+            }
+        })
+        .collect())
+}
+
+/// Semantic search: the `limit` notes whose embedding is closest to `query_embedding`, closest
+/// first. Background folders go last, before the cut, so they never crowd out a current note.
 pub fn semantic_search(
     conn: &Connection,
     query_embedding: &[f32],
     model: &str,
     limit: usize,
 ) -> Result<Vec<SearchResult>> {
-    // Cap the number of loaded embeddings to avoid OOM on very large vaults.
-    // 10 000 embeddings at 1536-dim f32 ≈ 60 MB, which is safe for in-memory scoring.
-    // Only notes still in the index count, so a stale row cannot return a deleted note; when the
-    // cap bites, the most recently embedded come first, the same every time.
-    let mut stmt = conn.prepare(&format!(
-        "SELECT note_path, embedding FROM embeddings
-          WHERE model = ?1 AND {LIVE_NOTE}
-          ORDER BY embedded_at DESC, note_path
-          LIMIT 10000"
-    ))?;
-    let rows: Vec<(String, Vec<u8>)> = stmt
-        .query_map([model], |row| {
-            Ok((row.get::<_, String>(0)?, row.get::<_, Vec<u8>>(1)?))
-        })?
-        .collect::<std::result::Result<Vec<_>, _>>()?;
-
-    if rows.is_empty() {
-        return Ok(Vec::new());
-    }
-
-    let dim = query_embedding.len();
-
-    // Pack all embeddings into a contiguous matrix for batch processing
-    let mut matrix = vec![0.0f32; rows.len() * dim];
-    for (i, (_path, blob)) in rows.iter().enumerate() {
-        let vec = bytes_to_embedding(blob);
-        let copy_len = dim.min(vec.len());
-        matrix[i * dim..i * dim + copy_len].copy_from_slice(&vec[..copy_len]);
-    }
-
-    let scores = batch_cosine_similarity(query_embedding, &matrix, dim);
-
-    // Pair paths with scores, sort descending
-    let mut scored: Vec<(usize, f32)> = scores.iter().copied().enumerate().collect();
-    // Background folders go last, before the cut, so they never crowd out a current note.
+    let mut scored = similarities(conn, query_embedding, model, None)?;
     scored.sort_by(|a, b| {
-        super::is_background(&rows[a.0].0)
-            .cmp(&super::is_background(&rows[b.0].0))
-            .then_with(|| b.1.partial_cmp(&a.1).unwrap_or(std::cmp::Ordering::Equal))
+        super::is_background(&a.0)
+            .cmp(&super::is_background(&b.0))
+            .then_with(|| b.1.total_cmp(&a.1))
+            .then_with(|| a.0.cmp(&b.0))
     });
     scored.truncate(limit);
-
-    let mut results = Vec::with_capacity(scored.len());
-    for (idx, score) in scored {
-        let path = &rows[idx].0;
-
-        // Look up title and tags from FTS table
-        let fts_info: Option<(String, String)> = conn
-            .prepare(
-                "SELECT title, tags FROM notes_fts
-                  WHERE rowid = (SELECT fts_rowid FROM notes_fts_rows WHERE path = ?1)",
-            )?
-            .query_row([path.as_str()], |row| {
-                Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
-            })
-            .ok();
-
-        let (title, tags) = match fts_info {
-            Some((t, tg)) => (
-                t,
-                tg.split_whitespace()
-                    .filter(|s| !s.is_empty())
-                    .map(|s| s.to_string())
-                    .collect(),
-            ),
-            None => (title_from_path(path), Vec::new()),
-        };
-
-        results.push(SearchResult {
-            note_path: path.clone(),
-            title,
-            notebook: notebook_from_path(path),
-            snippet: String::new(),
-            tags,
-            relevance: score as f64,
-            match_type: MatchType::Semantic,
-        });
-    }
-
-    Ok(results)
+    hits(conn, scored)
 }
 
 // ─── Similar Notes ───────────────────────────────────────────────────────────
@@ -275,86 +282,20 @@ pub fn find_similar_notes(
     limit: usize,
     threshold: f32,
 ) -> Result<Vec<SearchResult>> {
-    let source_emb = match get_embedding(conn, path)? {
-        Some(e) => e,
-        None => return Ok(Vec::new()),
-    };
-
-    // Cap loaded embeddings to avoid OOM on large vaults (see semantic_search for rationale).
-    let mut stmt = conn.prepare(&format!(
-        "SELECT note_path, embedding FROM embeddings
-          WHERE note_path != ?1 AND {LIVE_NOTE}
-            AND model = (SELECT model FROM embeddings WHERE note_path = ?1)
-          ORDER BY embedded_at DESC, note_path
-          LIMIT 10000"
-    ))?;
-    let rows: Vec<(String, Vec<u8>)> = stmt
-        .query_map([path], |row| {
-            Ok((row.get::<_, String>(0)?, row.get::<_, Vec<u8>>(1)?))
-        })?
-        .collect::<std::result::Result<Vec<_>, _>>()?;
-
-    if rows.is_empty() {
+    use rusqlite::OptionalExtension;
+    let source: Option<(Vec<u8>, String)> = conn
+        .query_row(
+            "SELECT embedding, model FROM embeddings WHERE note_path = ?1",
+            [path],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .optional()?;
+    let Some((source, model)) = source else {
         return Ok(Vec::new());
-    }
-
-    let dim = source_emb.len();
-
-    // Pack into matrix
-    let mut matrix = vec![0.0f32; rows.len() * dim];
-    for (i, (_path, blob)) in rows.iter().enumerate() {
-        let vec = bytes_to_embedding(blob);
-        let copy_len = dim.min(vec.len());
-        matrix[i * dim..i * dim + copy_len].copy_from_slice(&vec[..copy_len]);
-    }
-
-    let scores = batch_cosine_similarity(&source_emb, &matrix, dim);
-
-    // Filter by threshold, sort descending, truncate
-    let mut scored: Vec<(usize, f32)> = scores
-        .iter()
-        .copied()
-        .enumerate()
-        .filter(|(_, s)| *s >= threshold)
-        .collect();
-    scored.sort_by(|a, b| b.1.partial_cmp(&a.1).unwrap_or(std::cmp::Ordering::Equal));
+    };
+    let mut scored = similarities(conn, &bytes_to_embedding(&source), &model, Some(path))?;
+    scored.retain(|(_, score)| *score >= threshold);
+    scored.sort_by(|a, b| b.1.total_cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
     scored.truncate(limit);
-
-    let mut results = Vec::with_capacity(scored.len());
-    for (idx, score) in scored {
-        let note_path = &rows[idx].0;
-
-        let fts_info: Option<(String, String)> = conn
-            .prepare(
-                "SELECT title, tags FROM notes_fts
-                  WHERE rowid = (SELECT fts_rowid FROM notes_fts_rows WHERE path = ?1)",
-            )?
-            .query_row([note_path.as_str()], |row| {
-                Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
-            })
-            .ok();
-
-        let (title, tags) = match fts_info {
-            Some((t, tg)) => (
-                t,
-                tg.split_whitespace()
-                    .filter(|s| !s.is_empty())
-                    .map(|s| s.to_string())
-                    .collect(),
-            ),
-            None => (title_from_path(note_path), Vec::new()),
-        };
-
-        results.push(SearchResult {
-            note_path: note_path.clone(),
-            title,
-            notebook: notebook_from_path(note_path),
-            snippet: String::new(),
-            tags,
-            relevance: score as f64,
-            match_type: MatchType::Semantic,
-        });
-    }
-
-    Ok(results)
+    hits(conn, scored)
 }

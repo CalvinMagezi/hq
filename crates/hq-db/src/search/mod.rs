@@ -92,7 +92,7 @@ pub fn hybrid_search(
 /// Get search index statistics: FTS count + embedding count.
 pub fn get_stats(conn: &Connection) -> Result<SearchStats> {
     let fts_count: usize =
-        conn.query_row("SELECT COUNT(*) FROM notes_fts", [], |row| row.get(0))?;
+        conn.query_row("SELECT COUNT(*) FROM notes_fts_rows", [], |row| row.get(0))?;
     let embedding_count: usize =
         conn.query_row("SELECT COUNT(*) FROM embeddings", [], |row| row.get(0))?;
     Ok(SearchStats {
