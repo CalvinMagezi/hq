@@ -146,7 +146,7 @@ object InboxWords {
     fun ruleDestination(card: InboxCard, onDetailsPage: Boolean = false): String? =
         card.rule?.takeIf { card.kind == CardKind.Approval && card.dialog == null && (card.canAllow || onDetailsPage) }
 
-    private val HELPER_TITLE = Regex("^Harness session '(.*)' (is waiting for you|needs an answer|keeps showing a prompt)$")
+    private val HELPER_TITLE = Regex("^(?:Helper|Harness session) '(.*)' (is waiting for you|needs an answer|keeps showing a prompt)$")
     private val SESSION = Regex("Session (\\S+) on (\\S+) is (?:blocked on a prompt or approval|waiting at a prompt)")
     /** The source of a task that is ready to check; the Tasks chip counts it. */
     const val TASK_REVIEW_SOURCE = "task_ready_for_review"

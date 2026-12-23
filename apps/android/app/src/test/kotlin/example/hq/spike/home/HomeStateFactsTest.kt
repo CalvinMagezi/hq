@@ -36,7 +36,7 @@ class HomeStateFactsTest {
             approval = HqClient.ApprovalFacts("host_run", "{}", loses = false, verb = null),
         )
         val dialog = inbox(
-            "val_b", "Harness session 'reviewer' is waiting for you",
+            "val_b", "Helper 'reviewer' is waiting for you",
             actions = listOf("dismiss"), source = "session-supervisor",
             dialog = HqClient.AlertDialog("s-1", 4, "bash", "Run the tests?", "pytest", "Yes", false),
         )

@@ -107,7 +107,7 @@ fn a_blocked_sessions_alert_lists_its_dialog_and_its_one_button() {
     let item = hq_core::types::ValueItem::new(
         "session-supervisor",
         hq_core::types::ValueKind::ActionNeeded,
-        "Harness session 'copilot' is waiting for you",
+        "Helper 'copilot' is waiting for you",
         "Session hs-1 on laptop is blocked on a prompt or approval",
     );
     hq_db::value_items::insert(&db, &item).unwrap();
@@ -1009,7 +1009,7 @@ async fn an_open_dialog_is_not_approved_through_its_notice() {
     let item = hq_core::types::ValueItem::new(
         "session-supervisor",
         hq_core::types::ValueKind::ActionNeeded,
-        "Harness session 'claude' is waiting for you",
+        "Helper 'claude' is waiting for you",
         "Session hs-1 on laptop is blocked on a prompt or approval",
     );
     hq_db::value_items::insert(&state.db, &item).unwrap();

@@ -137,7 +137,7 @@ pub(super) fn notify_dismiss_cap(db: &Database, row: &registry::HarnessSessionRo
     let item = ValueItem::new(
         "session-supervisor",
         ValueKind::ActionNeeded,
-        format!("Harness session '{}' keeps showing a prompt", session_label(row)),
+        format!("Helper '{}' keeps showing a prompt", session_label(row)),
         format!(
             "Session {} on {} {why}. HQ stopped dismissing it automatically (at most {} keys per session). Read it with `harness_session_logs` and clear it by hand.",
             row.id,
@@ -261,7 +261,7 @@ pub(super) async fn alert_finished(
     let item = ValueItem::new(
         "session-supervisor",
         ValueKind::Fyi,
-        format!("Harness session '{label}' finished its task"),
+        format!("Helper '{label}' finished its task"),
         body,
     )
     .with_dedup_key(format!("session-finished-{}", row.id));
@@ -341,11 +341,11 @@ fn alert_error_screen(
     let (title, what) = match failure.keychain {
         // The sign-in is not known to be bad here, so the owner is not told to fix it.
         true => (
-            format!("Harness session '{label}' could not refresh its login"),
+            format!("Helper '{label}' could not refresh its login"),
             "could not save a refreshed login to the Keychain, so nothing ran. That is usually the helper's sandbox blocking the Keychain write, and the sign-in itself may still be valid. Allow Keychain access for helpers on that machine, or sign in there once, then resume it with `harness_session_resume`",
         ),
         false => (
-            format!("Harness session '{label}' cannot sign in"),
+            format!("Helper '{label}' cannot sign in"),
             "stopped at an authentication or API error, so nothing ran. Fix the login or key on that machine, then resume it with `harness_session_resume`",
         ),
     };
@@ -711,7 +711,7 @@ fn raise_to_owner(
     let item = ValueItem::new(
         "session-supervisor",
         ValueKind::ActionNeeded,
-        format!("Harness session '{label}' is waiting for you"),
+        format!("Helper '{label}' is waiting for you"),
         format!(
             "Session {} on {} is blocked on a prompt or approval:\n{OUTPUT_OPEN}\n{excerpt}\n{OUTPUT_CLOSE}{note_line}\nRead it with `harness_session_pending` and answer with `harness_session_answer`, or with `harness_session_send` keys when HQ cannot read it.{task_line}",
             row.id, row.host
@@ -818,7 +818,7 @@ pub(super) fn badge_web_inbox(
     let item = ValueItem::new(
         WEB_INBOX_SOURCE,
         ValueKind::ActionNeeded,
-        format!("Harness session '{}' needs an answer", session_label(row)),
+        format!("Helper '{}' needs an answer", session_label(row)),
         format!(
             "Session {} on {} is waiting at a prompt. Its chat has the details.",
             row.id, row.host

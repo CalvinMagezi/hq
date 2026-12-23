@@ -4088,7 +4088,7 @@ fn an_answer_from_the_agent_page_closes_the_dialog_notice() {
     let item = hq_core::types::ValueItem::new(
         "session-supervisor",
         hq_core::types::ValueKind::ActionNeeded,
-        "Harness session 'hs-a' is waiting for you",
+        "Helper 'hs-a' is waiting for you",
         "x",
     );
     hq_db::value_items::insert(&db, &item).unwrap();
@@ -5204,7 +5204,7 @@ fn a_task_lists_the_dialogs_its_agents_wait_on_you_for() {
     let item = hq_core::types::ValueItem::new(
         "session-supervisor",
         hq_core::types::ValueKind::ActionNeeded,
-        "Harness session 'hs-worker' is waiting for you",
+        "Helper 'hs-worker' is waiting for you",
         "x",
     );
     hq_db::value_items::insert(&db, &item).unwrap();
