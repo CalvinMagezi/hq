@@ -21,8 +21,9 @@ import { NotificationDetail } from './NotificationDetail'
 import { BatchApproveDesk } from './BatchApproveDesk'
 import { HandoffDesk } from './HandoffDesk'
 import { NotifyCard } from './NotifyCard'
-import { UpdateRow, clockTime } from './UpdateRow'
+import { UpdateRow } from './UpdateRow'
 import { UPDATE_FILTERS, countByKind, updateKind, type UpdateFilter } from './updateKind'
+import { clockTime } from '~/lib/time'
 
 const CHIP_LABEL: Record<UpdateFilter, StringKey> = {
   all: 'search_chip_all',

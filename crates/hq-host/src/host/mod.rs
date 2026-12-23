@@ -1374,14 +1374,6 @@ fn check_size(rows: u16, cols: u16) -> Result<(), HostError> {
     }
 }
 
-/// The screen as detection sees it: visible rows as text, plus the title.
-fn screen_of(pane: &Pane) -> (String, String) {
-    pane.with_emu(|e| {
-        let rows: Vec<String> = e.visible().into_iter().map(|r| r.text).collect();
-        (rows.join("\n"), e.title())
-    })
-}
-
 /// The dialog `rule` recognised: from the screen when it fits there, else from the screen and as
 /// much scrollback as a dialog may take.
 fn read_dialog(
@@ -1401,26 +1393,34 @@ fn read_dialog(
 
 fn info_of(name: &str, pane: &Pane, detector: &Detector) -> PaneInfo {
     let (rows, cols) = pane.size();
-    let detection = pane.detect_kind().as_deref().and_then(|agent| {
-        let (screen, title) = screen_of(pane);
-        detector.detect(
-            agent,
-            Input {
-                screen: &screen,
-                osc_title: &title,
-            },
-        )
+    let kind = pane.detect_kind();
+    let detection = kind.as_deref().and_then(|agent| {
+        pane.detection(agent, |emu| {
+            let rows: Vec<String> = emu.visible().into_iter().map(|r| r.text).collect();
+            detector.detect(
+                agent,
+                Input {
+                    screen: &rows.join("\n"),
+                    osc_title: &emu.title(),
+                },
+            )
+        })
     });
-    let screen = detection.as_ref().map(|d| d.state);
+    // A transcript viewer or a menu covers the screen and says nothing about the agent: what it
+    // was doing before still stands, or a turn that ends behind it is never seen to finish.
+    let screen = detection.as_ref().map(|d| {
+        let kept = d.skip_state_update.then(|| *pane.announced()).flatten();
+        kept.unwrap_or(d.state)
+    });
     let reported = pane.reported();
     let (state, from_hook) =
         report::combine(reported.as_ref().map(|r| r.state), screen, pane.quiet_for());
     // The dialog comes from the screen rule that saw it, even when a hook decided the state.
-    let pending = match (&detection, state, pane.detect_kind().as_deref()) {
+    let pending = match (&detection, state, kind.as_deref()) {
         (Some(d), Some(AgentState::Blocked), Some(agent)) if d.state == AgentState::Blocked => {
             d.rule.as_deref().and_then(|rule| {
                 detector.dialog_spec(agent, rule)?;
-                pane.dialog(rule, |emu| read_dialog(detector, agent, rule, emu))
+                pane.dialog(d, |emu| read_dialog(detector, agent, rule, emu))
             })
         }
         _ => None,

@@ -1,6 +1,8 @@
 // Task dates are plain `YYYY-MM-DD` calendar days. Working in whole UTC days
 // keeps a bar from shifting by one when the viewer's timezone is behind UTC.
 
+import { dayNumber } from '~/lib/time'
+
 const MS_PER_DAY = 86_400_000
 const DATE_PATTERN = /^\d{4}-\d{2}-\d{2}$/
 
@@ -19,8 +21,7 @@ export function formatDay(day: number): string {
 }
 
 export function todayDay(): number {
-  const now = new Date()
-  return Math.round(Date.UTC(now.getFullYear(), now.getMonth(), now.getDate()) / MS_PER_DAY)
+  return dayNumber(Date.now())
 }
 
 export function dayOfWeek(day: number): number {
@@ -37,6 +38,6 @@ export function isWeekend(day: number): boolean {
 }
 
 export function monthLabel(day: number): string {
-  return new Date(day * MS_PER_DAY).toLocaleDateString(undefined, { month: 'short', year: 'numeric', timeZone: 'UTC' })
+  return new Date(day * MS_PER_DAY).toLocaleDateString('en-GB', { month: 'short', year: 'numeric', timeZone: 'UTC' })
 }
 

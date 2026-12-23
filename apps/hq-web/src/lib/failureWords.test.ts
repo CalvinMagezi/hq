@@ -2,6 +2,7 @@ import { describe, expect, test } from 'bun:test'
 import { offWhyUnreachable, unreachableOr } from './failureWords'
 import { savedBannerLine } from './chatConnection'
 import { t } from '~/strings'
+import { clockTime } from './time'
 
 describe('failure words', () => {
   test('unreachable fallback', () => {
@@ -17,6 +18,6 @@ describe('failure words', () => {
   test('saved banner line', () => {
     expect(savedBannerLine('connected', false, false, 1)).toBeNull()
     expect(savedBannerLine('offline', true, false, 1)).toBeNull()
-    expect(savedBannerLine('offline', false, true, 1)).toBe(t('chat_banner_saved_window', { time: new Intl.DateTimeFormat(undefined, { hour: 'numeric', minute: '2-digit' }).format(new Date(1)) }))
+    expect(savedBannerLine('offline', false, true, 1)).toBe(t('chat_banner_saved_window', { time: clockTime(1) }))
   })
 })
