@@ -157,13 +157,41 @@ pub fn begin(conn: &Connection, id: &str) -> Result<bool> {
     Ok(n == 1)
 }
 
+/// HQ was just told about a settling helper: the interval to its next ask runs from here, not from
+/// when the helper finished. The first telling can come up to a minute later (another process saw
+/// the finish, or the chat was mid-turn), so it moves the whole clock.
+pub fn asked(conn: &Connection, id: &str) -> Result<()> {
+    conn.execute(
+        "UPDATE harness_sessions
+         SET settle_since = CASE WHEN settle_pings <= 1 AND settle_escalated_at IS NULL
+                                 THEN datetime('now') ELSE settle_since END,
+             settle_pinged_at = datetime('now')
+         WHERE id = ?1 AND settle_since IS NOT NULL",
+        params![id],
+    )?;
+    Ok(())
+}
+
+/// HQ is mid-turn in `thread`, perhaps deciding on this very helper: an ask that came due waits
+/// one more interval, so the next one never lands on top of the answer to the last.
+pub fn defer_pings(conn: &Connection, limits: &SettleLimits, thread: &str) -> Result<()> {
+    conn.execute(
+        "UPDATE harness_sessions SET settle_pinged_at = datetime('now')
+         WHERE settle_since IS NOT NULL AND owner_thread = ?1 AND pm_wake IS NULL
+           AND settle_pinged_at <= datetime('now', ?2)",
+        params![thread, format!("-{} seconds", limits.ping_secs)],
+    )?;
+    Ok(())
+}
+
 /// The helper is working again, or someone acted on it: drop the clock, the report and the keep
 /// mark, so its next finish starts fresh.
 pub fn clear(conn: &Connection, id: &str) -> Result<()> {
     let n = conn.execute(
         "UPDATE harness_sessions
          SET settle_since = NULL, settle_pings = 0, settle_pinged_at = NULL, settle_escalated_at = NULL,
-             keep_open = 0, done_report = NULL, done_reported_at = NULL
+             keep_open = 0, done_report = NULL, done_reported_at = NULL,
+             pm_wake = NULLIF(pm_wake, 'finish_ping')
          WHERE id = ?1 AND (settle_since IS NOT NULL OR keep_open = 1 OR done_report IS NOT NULL)",
         params![id],
     )?;
@@ -179,7 +207,7 @@ pub fn end(conn: &Connection, id: &str) -> Result<()> {
     let n = conn.execute(
         "UPDATE harness_sessions
          SET settle_since = NULL, settle_pings = 0, settle_pinged_at = NULL, settle_escalated_at = NULL,
-             keep_open = 0
+             keep_open = 0, pm_wake = NULLIF(pm_wake, 'finish_ping')
          WHERE id = ?1 AND (settle_since IS NOT NULL OR keep_open = 1)",
         params![id],
     )?;
@@ -195,7 +223,7 @@ pub fn keep(conn: &Connection, id: &str) -> Result<bool> {
     let n = conn.execute(
         "UPDATE harness_sessions
          SET keep_open = 1, settle_since = NULL, settle_pings = 0, settle_pinged_at = NULL,
-             settle_escalated_at = NULL
+             settle_escalated_at = NULL, pm_wake = NULLIF(pm_wake, 'finish_ping')
          WHERE id = ?1 AND status = 'running'",
         params![id],
     )?;
@@ -278,19 +306,24 @@ pub fn due_reported_done(conn: &Connection, grace_secs: i64) -> Result<Vec<Strin
     Ok(woken)
 }
 
-/// Settling helpers that HQ did not decide on after the last ping had its interval, and whose
-/// chat has not been told yet. The caller posts the line and calls [`mark_escalated`].
+/// Settling helpers that HQ did not decide on after every ask had its interval, and whose
+/// chat has not been told yet. One HQ no longer drives gets no more asks, so only its time counts. The caller posts the line and calls [`mark_escalated`].
 pub fn due_escalation(conn: &Connection, limits: &SettleLimits) -> Result<Vec<HarnessSessionRow>> {
     let mut stmt = conn.prepare(&format!(
         "SELECT {COLS} FROM harness_sessions
          WHERE settle_since IS NOT NULL AND settle_escalated_at IS NULL AND keep_open = 0
            AND status = 'running' AND owner_thread IS NOT NULL AND origin <> 'desktop'
            AND last_agent_status IN ('idle', 'done')
-           AND settle_since <= datetime('now', ?1)"
+           AND settle_since <= datetime('now', ?1)
+           AND (drive = 0 OR (settle_pings >= ?2 AND settle_pinged_at <= datetime('now', ?3)))"
     ))?;
     let rows = stmt
         .query_map(
-            params![format!("-{} seconds", limits.escalate_secs())],
+            params![
+                format!("-{} seconds", limits.escalate_secs()),
+                limits.pings.max(1),
+                format!("-{} seconds", limits.ping_secs)
+            ],
             row_to_session,
         )?
         .filter_map(|r| r.ok())
@@ -316,6 +349,18 @@ pub fn mark_escalated(conn: &Connection, id: &str) -> Result<bool> {
         changed(id);
     }
     Ok(n == 1)
+}
+
+/// The wakes no pass has taken yet, as `(session, reason)`: what the web driver compares to notice
+/// one another process left.
+pub fn pending_wakes(conn: &Connection) -> Result<std::collections::HashSet<(String, String)>> {
+    let mut stmt = conn.prepare_cached(
+        "SELECT id, pm_wake FROM harness_sessions
+         WHERE pm_wake IS NOT NULL AND owner_thread IS NOT NULL AND origin <> 'desktop'",
+    )?;
+    Ok(stmt
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
+        .collect::<rusqlite::Result<_>>()?)
 }
 
 /// Escalated helpers past the grace period and still done or idle: closed by the web driver,
@@ -562,6 +607,69 @@ mod tests {
             assert!(due_close(c, &LIMITS)?.is_empty());
             age(c, "hs-a", 601);
             assert_eq!(due_close(c, &LIMITS)?.len(), 1);
+            Ok(())
+        })
+        .unwrap();
+    }
+
+    #[test]
+    fn the_clock_runs_from_when_hq_was_told_and_waits_while_it_is_answering() {
+        let db = Database::open_memory().unwrap();
+        db.with_conn(|c| {
+            driven_helper(c, "hs-a");
+            assert!(begin(c, "hs-a")?);
+            // The chat heard 60 seconds after the finish: the second ask is 30 seconds from there.
+            age(c, "hs-a", 60);
+            asked(c, "hs-a")?;
+            assert!(wake_due_pings(c, &LIMITS)?.is_empty());
+            assert!(due_escalation(c, &LIMITS)?.is_empty());
+
+            // HQ is still in the turn that decides when the ask comes due.
+            age(c, "hs-a", 31);
+            defer_pings(c, &LIMITS, "another-thread")?;
+            assert_eq!(wake_due_pings(c, &LIMITS)?.len(), 1);
+            claim_wake(c, "hs-a", WAKE_FINISH_PING)?;
+            age(c, "hs-a", 31);
+            defer_pings(c, &LIMITS, "thread-1")?;
+            assert!(wake_due_pings(c, &LIMITS)?.is_empty());
+
+            // Asked twice in 91 seconds is not "asked three times": the chat is told after the third.
+            age(c, "hs-a", 91);
+            assert!(due_escalation(c, &LIMITS)?.is_empty());
+            // A helper HQ stopped driving gets no more asks, so its time alone decides.
+            c.execute(
+                "UPDATE harness_sessions SET drive = 0 WHERE id = 'hs-a'",
+                [],
+            )?;
+            assert_eq!(due_escalation(c, &LIMITS)?.len(), 1);
+            Ok(())
+        })
+        .unwrap();
+    }
+
+    #[test]
+    fn a_ping_nobody_took_goes_when_the_helper_works_again_is_kept_or_ends() {
+        let db = Database::open_memory().unwrap();
+        db.with_conn(|c| {
+            for (id, settle) in [
+                ("hs-1", clear as fn(&Connection, &str) -> Result<()>),
+                ("hs-2", |c, id| keep(c, id).map(drop)),
+                ("hs-3", end),
+            ] {
+                driven_helper(c, id);
+                assert!(begin(c, id)?);
+                age(c, id, 31);
+                assert_eq!(wake_due_pings(c, &LIMITS)?.len(), 1);
+                assert!(pending_wakes(c)?.contains(&(id.into(), WAKE_FINISH_PING.into())));
+                settle(c, id)?;
+                assert_eq!(wake(c, id), None);
+                // Another wake is news of its own and stays.
+                assert!(begin(c, id)? || keep(c, id)?);
+                set_wake(c, id, "blocked")?;
+                settle(c, id)?;
+                assert_eq!(wake(c, id).as_deref(), Some("blocked"));
+                assert!(claim_wake(c, id, "blocked")?);
+            }
             Ok(())
         })
         .unwrap();

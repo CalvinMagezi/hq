@@ -1366,6 +1366,10 @@ fn stop_on_with_checkout(
         registry::record_event(c, &id, "stopped", "hq", Some(&reason))
     })?;
     screen_changed(session_id);
+    // Nothing it was asking can be answered any more, so no device keeps asking it.
+    if let Err(e) = hq_db::dialog_alerts::end_session(db, session_id) {
+        tracing::warn!(session = %session_id, error = %e, "stop: could not clear the session's alerts");
+    }
     // Sessions started for this one stop with it.
     let stopped_children = stop_children(db, session_id);
     let mut report = json!({ "session_id": session_id, "status": "stopped" });
