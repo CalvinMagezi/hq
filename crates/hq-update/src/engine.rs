@@ -55,7 +55,7 @@ pub struct Prepared {
     pub to: Installed,
     pub staged: PathBuf,
     pub warnings: Vec<String>,
-    pointer_seq: Option<(u64, String)>,
+    pointer_seq: Option<PointerMark>,
     _lock: UpdateLock,
 }
 
@@ -108,11 +108,20 @@ pub struct Engine<'a> {
     pub platform: String,
 }
 
+/// What is remembered of an accepted pointer, so an older one is refused later. `key` is the
+/// channel, or channel and platform for a platform's own pointer: each counts its own `seq`.
+#[derive(Debug)]
+struct PointerMark {
+    key: String,
+    seq: u64,
+    manifest_sha256: String,
+}
+
 struct Resolved {
     manifest: Manifest,
     base_url: String,
-    /// `(seq, manifest_sha256)` of the accepted channel pointer, when it carried a seq.
-    pointer_seq: Option<(u64, String)>,
+    /// The accepted channel pointer, when it carried a seq.
+    pointer_seq: Option<PointerMark>,
     warnings: Vec<String>,
 }
 
@@ -199,20 +208,52 @@ impl Engine<'_> {
         Ok(body)
     }
 
+    /// Fetches `own`, this platform's file for a platform published apart, and falls back to
+    /// `shared` only where `own` does not exist: a release made before the split, or a publisher
+    /// that ships every platform together. The flag says which of the two it was.
+    async fn fetch_platform_or_shared(
+        &self,
+        own: Option<String>,
+        shared: String,
+        what: &str,
+    ) -> Result<(String, Vec<u8>, bool)> {
+        if let Some(url) = own {
+            match self.fetch_verified(&url, what).await {
+                Ok(bytes) => return Ok((url, bytes, true)),
+                Err(UpdateError::NotFound(_)) => {}
+                Err(e) => return Err(e),
+            }
+        }
+        let bytes = self.fetch_verified(&shared, what).await?;
+        Ok((shared, bytes, false))
+    }
+
     async fn resolve(&self, pin: Option<&str>) -> Result<Resolved> {
         let mut warnings = Vec::new();
         let mut pointer_seq = None;
+        let apart = manifest::published_apart(&self.platform);
+        let mut fetched = None;
         let (manifest_url, expect_sha, expect_version) = match pin {
             Some(pin) => {
                 tracing::warn!(
                     "--pin or a configured pin bypasses the channel pointer and its replay protection"
                 );
                 let version = manifest::parse_version("pin", pin)?.to_string();
-                (self.cfg.release_manifest_url(&version), None, version)
+                let own = apart.then(|| self.cfg.platform_manifest_url(&version, &self.platform));
+                let shared = self.cfg.release_manifest_url(&version);
+                let (url, bytes, _) = self
+                    .fetch_platform_or_shared(own, shared, "manifest")
+                    .await?;
+                fetched = Some(bytes);
+                (url, None, version)
             }
             None => {
-                let url = self.cfg.channel_url(&self.cfg.channel);
-                let bytes = self.fetch_verified(&url, "channel pointer").await?;
+                let channel = &self.cfg.channel;
+                let own = apart.then(|| self.cfg.platform_channel_url(channel, &self.platform));
+                let shared = self.cfg.channel_url(channel);
+                let (_, bytes, own_pointer) = self
+                    .fetch_platform_or_shared(own, shared, "channel pointer")
+                    .await?;
                 let pointer = ChannelPointer::parse(&bytes)?;
                 if pointer.channel != self.cfg.channel {
                     return Err(UpdateError::Invalid {
@@ -238,14 +279,26 @@ impl Engine<'_> {
                                 .into(),
                     });
                 }
-                self.check_pointer_freshness(&pointer, &mut warnings)?;
-                pointer_seq = pointer.seq.map(|s| (s, pointer.manifest_sha256.clone()));
+                let key = if own_pointer {
+                    format!("{channel}-{}", self.platform)
+                } else {
+                    channel.clone()
+                };
+                self.check_pointer_freshness(&key, &pointer, &mut warnings)?;
+                pointer_seq = pointer.seq.map(|seq| PointerMark {
+                    key,
+                    seq,
+                    manifest_sha256: pointer.manifest_sha256.clone(),
+                });
                 let version =
                     manifest::parse_version("channel pointer", &pointer.version)?.to_string();
                 (pointer.manifest_url, Some(pointer.manifest_sha256), version)
             }
         };
-        let bytes = self.fetch_verified(&manifest_url, "manifest").await?;
+        let bytes = match fetched {
+            Some(bytes) => bytes,
+            None => self.fetch_verified(&manifest_url, "manifest").await?,
+        };
         if let Some(expected) = expect_sha {
             let actual = sha256_bytes(&bytes);
             if actual != expected {
@@ -291,11 +344,12 @@ impl Engine<'_> {
     /// the high-water mark, which is the same as a first run.
     fn check_pointer_freshness(
         &self,
+        key: &str,
         pointer: &ChannelPointer,
         warnings: &mut Vec<String>,
     ) -> Result<()> {
         let state = State::load(&self.layout)?;
-        match (pointer.seq, state.seen_pointer(&pointer.channel)) {
+        match (pointer.seq, state.seen_pointer(key)) {
             (Some(seq), Some(seen)) if seq < seen.seq => {
                 return Err(UpdateError::Invalid {
                     what: "channel pointer",
@@ -339,8 +393,8 @@ impl Engine<'_> {
     }
 
     fn remember_pointer(&self, state: &mut State, resolved: &Resolved) {
-        if let Some((seq, sha)) = &resolved.pointer_seq
-            && state.record_pointer(&self.cfg.channel, *seq, sha)
+        if let Some(mark) = &resolved.pointer_seq
+            && state.record_pointer(&mark.key, mark.seq, &mark.manifest_sha256)
         {
             let _ = state.save(&self.layout);
         }
@@ -473,9 +527,9 @@ impl Engine<'_> {
     /// Remembers the channel pointer a swapped-in release came from, so an older one is refused
     /// from then on. Call it once the staged binary is in place.
     pub fn record_swapped(&self, prepared: &Prepared) {
-        if let Some((seq, sha)) = &prepared.pointer_seq
+        if let Some(mark) = &prepared.pointer_seq
             && let Ok(mut state) = State::load(&self.layout)
-            && state.record_pointer(&self.cfg.channel, *seq, sha)
+            && state.record_pointer(&mark.key, mark.seq, &mark.manifest_sha256)
         {
             let _ = state.save(&self.layout);
         }
