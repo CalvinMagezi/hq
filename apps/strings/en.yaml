@@ -4913,8 +4913,8 @@ work_tasks_none: "Nothing open"
 work_tasks_line: "{open} open · {waiting} waiting on you"
 work_tasks_line_clear: "{open} open · none waiting on you"
 work_helpers_none: "None working here"
-work_helpers_line: "{working} working here · {needs} waiting on you"
-work_helpers_line_clear: "{working} working here · none waiting on you"
+work_helpers_line: "{working} working · {needs} waiting on you"
+work_helpers_line_clear: "{working} working · none waiting on you"
 
 notes_dot_new: "New in your Vault"
 

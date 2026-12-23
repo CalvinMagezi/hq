@@ -4913,8 +4913,8 @@
     <string name="work_tasks_line">%1$s open · %2$s waiting on you</string>
     <string name="work_tasks_line_clear">%1$s open · none waiting on you</string>
     <string name="work_helpers_none">None working here</string>
-    <string name="work_helpers_line">%1$s working here · %2$s waiting on you</string>
-    <string name="work_helpers_line_clear">%1$s working here · none waiting on you</string>
+    <string name="work_helpers_line">%1$s working · %2$s waiting on you</string>
+    <string name="work_helpers_line_clear">%1$s working · none waiting on you</string>
     <string name="notes_dot_new">New in your Vault</string>
     <plurals name="inbox_catch_up_body">
         <item quantity="one">%1$s are waiting. %2$s is from a helper and more than a day old. Clear it\? It is cleared, not allowed.</item>
