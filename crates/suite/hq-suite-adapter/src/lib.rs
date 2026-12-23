@@ -46,3 +46,4 @@ pub mod slots;
 pub mod snapshot;
 pub mod templates;
 pub mod text;
+pub mod workbook_edit;

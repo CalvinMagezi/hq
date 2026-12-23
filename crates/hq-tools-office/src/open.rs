@@ -9,6 +9,10 @@
 //! cannot hold (pictures, charts, hidden tabs, formulas the engine does not know) is said in
 //! `warnings`, so the agent tells the owner before the file goes back out. The original is never
 //! changed.
+//!
+//! A workbook can also be changed where it is (`look`, then `set`): no note is made, and only the
+//! named cells differ in the copy, so styles, merges, dropdowns and charts stay
+//! (`hq-suite-adapter::workbook_edit`).
 
 use std::path::{Path, PathBuf};
 
@@ -17,6 +21,7 @@ use async_trait::async_trait;
 use hq_convert::ingest::{ConvertOptions, convert_file};
 use hq_suite_adapter::author::{Kind, create_note};
 use hq_suite_adapter::import::{self, ImportOptions};
+use hq_suite_adapter::workbook_edit;
 use serde_json::{Value, json};
 
 use hq_tool_api::registry::HqTool;
@@ -494,6 +499,36 @@ pub async fn open_file(
     })
 }
 
+/// Writes a copy of the workbook at `rel` with the cells of `set` changed, into Exports.
+pub async fn change_cells(vault: &Path, rel: &str, set: Vec<Value>) -> Result<Value> {
+    let file = resolve(vault, rel)?;
+    let done = tokio::task::spawn_blocking({
+        let file = file.clone();
+        move || workbook_edit::set_cells(&file, &set)
+    })
+    .await??;
+    let dir = vault.join(hq_tool_api::files::exports_month_dir());
+    std::fs::create_dir_all(&dir)?;
+    let stem = hq_tool_api::files::clean_stem(
+        file.file_stem()
+            .and_then(|s| s.to_str())
+            .unwrap_or("workbook"),
+    );
+    let out = hq_tool_api::files::unique_path(&dir, &stem, "xlsx");
+    std::fs::write(&out, &done.bytes)?;
+    let out_rel = out
+        .strip_prefix(vault)
+        .map(|p| p.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    Ok(json!({
+        "files": [hq_tool_api::files::file_entry(vault, &out_rel)],
+        "web_path": out_rel,
+        "source": rel,
+        "changed": done.changed,
+        "warnings": done.warnings,
+    }))
+}
+
 #[async_trait]
 impl HqTool for OfficeOpenTool {
     fn name(&self) -> &str {
@@ -507,13 +542,13 @@ impl HqTool for OfficeOpenTool {
     }
 
     fn description(&self) -> &str {
-        "Open an .xlsx, .csv, .docx or .pptx file that HQ did not make (an upload, an attachment) as a note you can change with \
-         `office_edit` and send back with `office_export`. `file` is its path in the vault. A workbook keeps its formulas \
-         and tabs; a Word file keeps headings, lists, tables, bold and italic; a deck becomes one card per slide with its \
-         speaker notes. Still pictures (png, jpeg, gif, webp) in a Word file or deck are kept where they sat, and the common charts in them come back as data-only `chart` blocks; other charts, \
-         other picture types and cell formatting are not carried, and `warnings` says what was left out: tell \
-         the owner before sending the new file. The original is never changed and a note is never replaced (a second open \
-         makes a second note). Optional `folder` (default Notebooks/Office) and `title`. Returns `note` and its `kind`."
+        "Open an .xlsx, .csv, .docx or .pptx that HQ did not make (an upload, an attachment). `file` is its vault path. \
+         To change cells of an .xlsx and keep its styles, merges, dropdowns and charts: `look: true` shows tabs and \
+         cells, then `set` writes a changed copy to Exports (no note is made). Without those it becomes a note you \
+         change with `office_edit` and send back with `office_export`: a workbook keeps formulas and tabs, a Word file \
+         headings, lists, tables, bold and italic, a deck one card per slide with its speaker notes and pictures; \
+         optional `folder` and `title`. `warnings` says what was left out or may not hold: tell the owner. The \
+         original is never changed."
     }
 
     fn parameters(&self) -> Value {
@@ -522,6 +557,23 @@ impl HqTool for OfficeOpenTool {
             "required": ["file"],
             "properties": {
                 "file": {"type": "string", "description": "Vault-relative path of the .xlsx, .csv, .docx or .pptx file, such as `_media/budget.xlsx`."},
+                "look": {"type": "boolean", "description": ".xlsx only: return tabs and filled cells as [cell, value, formula] instead of making a note."},
+                "tab": {"type": "string", "description": "With `look`: the tab, default the first."},
+                "from_row": {"type": "integer", "description": "With `look`: start at this row (see `more_from_row`)."},
+                "set": {
+                    "type": "array",
+                    "description": ".xlsx only: cells to change. `value` is a number, text, true/false, a formula starting with =, or null to empty it. `expected` (what `look` showed) stops the change if the cell differs. All or nothing.",
+                    "items": {
+                        "type": "object",
+                        "required": ["cell", "value"],
+                        "properties": {
+                            "sheet": {"type": "string"},
+                            "cell": {"type": "string"},
+                            "value": {},
+                            "expected": {}
+                        }
+                    }
+                },
                 "folder": {"type": "string", "description": "Vault-relative folder for the note, default Notebooks/Office."},
                 "title": {"type": "string", "description": "The note's title, default the file's own title or its name."}
             }
@@ -534,6 +586,25 @@ impl HqTool for OfficeOpenTool {
 
     async fn execute(&self, args: Value) -> Result<Value> {
         let file = hq_tool_api::util::arg_str(&args, "file");
+        match args.get("set") {
+            None | Some(Value::Null) => {}
+            Some(Value::Array(set)) if !set.is_empty() => {
+                return change_cells(&self.vault, &file, set.clone()).await;
+            }
+            Some(_) => {
+                bail!("`set` is a list of changes, such as [{{\"cell\": \"B7\", \"value\": 12}}]")
+            }
+        }
+        if args.get("look").and_then(Value::as_bool) == Some(true) {
+            let path = resolve(&self.vault, &file)?;
+            let tab = hq_tool_api::util::arg_str(&args, "tab");
+            let from = args
+                .get("from_row")
+                .and_then(Value::as_u64)
+                .map_or(1, |n| u32::try_from(n).unwrap_or(u32::MAX));
+            return tokio::task::spawn_blocking(move || workbook_edit::look(&path, &tab, from))
+                .await?;
+        }
         let folder = hq_tool_api::util::arg_str(&args, "folder");
         let title = hq_tool_api::util::arg_str(&args, "title");
         let opened = open_file(

@@ -30,6 +30,7 @@ hq-suite-md = { workspace = true }
 hq-suite-sinks = { workspace = true }
 hq-suite-slides = { workspace = true }
 hq-suite-xlsx = { workspace = true }
+hq-suite-patch = { workspace = true }
 rand = { workspace = true }
 serde = { workspace = true }
 sha2 = { workspace = true }

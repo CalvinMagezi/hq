@@ -486,3 +486,104 @@ async fn a_csv_statement_becomes_a_typed_sheet_that_exports_with_real_numbers_an
         "{sheet}"
     );
 }
+
+#[tokio::test]
+async fn a_cell_is_changed_in_a_copy_of_the_workbook_and_the_original_stays() {
+    let vault = tempfile::tempdir().unwrap();
+    let file = arrive(
+        vault.path(),
+        json!({"kind": "sheet", "title": "Stock", "sheets": [{
+            "name": "Stock",
+            "columns": [{"name": "Item"}, {"name": "Count", "type": "int"}, {"name": "Double", "type": "int"}],
+            "rows": [["Milk", 4, "=B2*2"], ["Eggs", 6, "=B3*2"]]
+        }]}),
+        "xlsx",
+        "stock.xlsx",
+    )
+    .await;
+    let before = std::fs::read(vault.path().join(&file)).unwrap();
+    let tool = open_tool(vault.path());
+
+    let seen = tool
+        .execute(json!({"file": file, "look": true}))
+        .await
+        .unwrap();
+    assert_eq!(seen["tab"], "Stock", "{seen}");
+    assert!(seen["cells"].to_string().contains(r#""=B2*2""#), "{seen}");
+    let notes = || std::fs::read_dir(vault.path().join(DEFAULT_FOLDER)).map_or(0, Iterator::count);
+    assert_eq!(notes(), 0, "no note made");
+
+    // A cell that changed since it was looked at stops everything.
+    let stale = tool
+        .execute(json!({"file": file, "set": [
+            {"cell": "B2", "value": 9},
+            {"cell": "B3", "value": 1, "expected": 5},
+        ]}))
+        .await
+        .unwrap_err()
+        .to_string();
+    assert!(stale.contains("nothing was changed"), "{stale}");
+
+    let done = tool
+        .execute(json!({"file": file, "set": [
+            {"cell": "B2", "value": 9, "expected": 4},
+            {"cell": "A4", "value": "Total"},
+            {"cell": "B4", "value": "=SUM(B2:B3)"},
+        ]}))
+        .await
+        .unwrap();
+    assert_eq!(done["changed"].as_array().unwrap().len(), 3, "{done}");
+    assert_eq!(
+        done["warnings"],
+        json!([]),
+        "every total was worked out: {done}"
+    );
+    assert_eq!(std::fs::read(vault.path().join(&file)).unwrap(), before);
+    let copy = done["files"][0]["path"].as_str().unwrap().to_string();
+    assert!(
+        copy.starts_with("Exports/") && copy.ends_with("stock.xlsx"),
+        "{copy}"
+    );
+
+    // The copy is read the same way, from where it was written.
+    std::fs::copy(
+        vault.path().join(&copy),
+        vault.path().join("_media/again.xlsx"),
+    )
+    .unwrap();
+    let again = tool
+        .execute(json!({"file": "_media/again.xlsx", "look": true}))
+        .await
+        .unwrap();
+    let cells = again["cells"].to_string();
+    // The saved results are the new ones, so a preview that works nothing out is right too.
+    for want in [
+        r#"["B2","9"]"#,
+        r#"["C2","18","=B2*2"]"#,
+        r#"["A4","Total"]"#,
+        r#"["B4","15","=SUM(B2:B3)"]"#,
+        r#""=B3*2""#,
+    ] {
+        assert!(cells.contains(want), "{want} in {cells}");
+    }
+    assert_eq!(notes(), 0, "no note made");
+}
+
+#[tokio::test]
+async fn only_a_workbook_is_changed_where_it_is() {
+    let vault = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(vault.path().join("_media")).unwrap();
+    std::fs::write(vault.path().join("_media/list.csv"), "a,b\n1,2\n").unwrap();
+    let tool = open_tool(vault.path());
+    for args in [
+        json!({"file": "_media/list.csv", "look": true}),
+        json!({"file": "_media/list.csv", "set": [{"cell": "A1", "value": 1}]}),
+        json!({"file": "_media/list.csv", "set": []}),
+    ] {
+        let err = tool.execute(args).await.unwrap_err().to_string();
+        assert!(
+            err.contains(".xlsx") || err.contains("list of changes"),
+            "{err}"
+        );
+    }
+}

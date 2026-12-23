@@ -175,6 +175,14 @@ The writer sets the look itself, so a sheet made in chat opens ready to send: th
 ## Charts in the `.xlsx`
 
 A `plot` block that reads a plain range (no `where`, no `group`) is written as a native chart: bar, line, pie, donut, area (`c:areaChart`), stacked bar (`c:barChart` with `grouping=stacked`, `overlap=100`) or scatter (`c:scatterChart` with a numeric x), with the chart reading the sheet's own cells (so changing a cell in Excel moves the chart) and carrying a cached copy so a viewer that does not recalculate still draws it. Series colours are written explicitly so every program draws the same chart. A plot that filters or groups has no single range, so it is left out and the export's one-line statement says how many. `hq-suite-xlsx::write_xlsx_with_charts` is the writer; `hq-suite-adapter::charts` maps a note's plots onto it. Checked in LibreOffice (`cargo test -p hq-suite-xlsx --test libreoffice -- --ignored`, set `XLSX_KEEP=<dir>` to keep the PDF); not yet opened in Excel.
+## Changing a workbook in place
+
+A workbook that came from somewhere else can be changed without becoming a note. `office_open` with `look: true` lists its tabs and cells; with `set` (a list of `{sheet?, cell, value, expected?}`, at most 500) it writes a changed copy to `Exports/`. The original is never written. Only the parts a change touches are rewritten (`hq-suite-patch`), so styles, merges, dropdowns, conditional colours, charts and pictures stay.
+
+Saved results matter because a phone preview, and LibreOffice as it comes, show them without working anything out. After a change, every formula that reads a changed cell gets HQ's own result where the engine agreed with the file before the change, and no saved result otherwise (`hq-suite-patch`, `recalc.rs`). Those cells are named in `warnings`, and the program that opens the file fills them in.
+
+Refused rather than guessed at: a cell inside an array formula, the first cell of a formula other cells copy, a cell covered by a merge, a table's column name, and any workbook the capped reader refuses (macros, links to other files, embedded objects, over 20,000 rows or 100 columns). Not supported: adding or removing rows, columns or tabs, and changing how a cell looks.
+
 ## Editing more than a cell: `office_edit` and `POST /api/suite/edit`
 
 The agent's `office_edit` tool and the apps' `POST /api/suite/edit` run the same code (`hq-suite-adapter::edit`). Every action reads the note, builds the note as it would be after the change, and writes it back as one hqmd patch, so a block that changed since it was read is refused and every other byte of the note stays as it was.
