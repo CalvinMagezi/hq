@@ -90,6 +90,8 @@ while IFS= read -r f; do
         # CODEOWNERS, issue and PR templates: no job reads them.
         .github/*) ;;
 
+        # Test data the web and phone tests read too.
+        crates/hq-web/tests/fixtures/*) rust=true web_app=true android=true ;;
         # The Rust workspace and everything that feeds a Rust build or test.
         crates/* | third_party/* | Cargo.toml | Cargo.lock) rust=true android=true ;;
         .cargo/* | deny.toml | .config/*) rust=true ;;

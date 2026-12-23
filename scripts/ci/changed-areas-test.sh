@@ -58,6 +58,7 @@ check "$T,$F,$F,$T,$F,$F,$F" docs/DESKTOP.md                           # a Rust 
 check "$F,$F,$F,$T,$F,$F,$F" docs/BACKUP.md docs/media/first-run-screen.png   # the site renders docs and their media
 check "$F,$F,$F,$F,$F,$F,$F" docs/plans/a-plan.md docs/security/EDGE.md        # nested docs are prose nobody builds
 check "$T,$F,$T,$F,$F,$F,$F" crates/hq-core/src/lib.rs                 # Rust, and the Android build
+check "$T,$T,$T,$F,$F,$F,$F" crates/hq-web/tests/fixtures/reply_blocks.json  # web and phone tests read it
 check "$T,$F,$T,$F,$F,$F,$T" Cargo.lock third_party/transmutation/src/lib.rs
 check "$T,$F,$F,$F,$F,$F,$T" deny.toml .cargo/config.toml .config/nextest.toml
 check "$T,$T,$F,$F,$F,$F,$F" apps/hq-web/src/app.tsx

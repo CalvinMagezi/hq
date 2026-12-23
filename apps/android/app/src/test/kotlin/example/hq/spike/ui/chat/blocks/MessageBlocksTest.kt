@@ -48,8 +48,8 @@ class MessageBlocksTest {
         val b = parseBlocks(md)
         assertEquals(Block.Code("bash", "adb devices", true), b[1])
         assertEquals(Block.Quote("Samsung may undo this."), b[2])
-        assertEquals(Block.Checklist(listOf(true to "Allow background activity", false to "Turn off automatic removal")), b[3])
-        assertEquals(Block.Bullets(true, listOf("Open Settings", "Find HQ")), b[4])
+        assertEquals(Block.Items(listOf(ListItem(0, "Allow background activity", checked = true), ListItem(0, "Turn off automatic removal", checked = false))), b[3])
+        assertEquals(Block.Items(listOf(ListItem(0, "Open Settings", number = 1), ListItem(0, "Find HQ", number = 2))), b[4])
         assertEquals(Block.Image("a diagram", "https://example.com/x.png"), b[5])
     }
 
