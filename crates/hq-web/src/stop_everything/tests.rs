@@ -238,6 +238,71 @@ fn it_leaves_one_inbox_line_with_the_counts_and_no_names() {
 }
 
 #[test]
+fn a_press_with_nothing_open_leaves_no_inbox_line() {
+    let db = db();
+    let report = run(&db);
+    assert!(report.nothing_was_open());
+    leave_inbox_line(&db, &report);
+    let items =
+        hq_db::value_items::list_by_state(&db, hq_core::types::ValueState::Pending).unwrap();
+    assert!(items.is_empty());
+}
+
+#[test]
+fn it_cancels_the_work_hq_started_inside_itself() {
+    use hq_db::subagent_runs as runs;
+    let db = db();
+    let now = chrono::Utc::now().timestamp();
+    let new = runs::NewRun {
+        run_id: "run-1".into(),
+        parent_run_id: None,
+        parent_turn_id: None,
+        origin: None,
+        task_id: None,
+        child_id: "c1".into(),
+        role: "researcher".into(),
+        goal: "read the docs".into(),
+        success_criteria: Vec::new(),
+        required_tools: Vec::new(),
+        detached: true,
+        owner_pid: None,
+        followup_depth: 0,
+    };
+    db.with_conn(|c| runs::insert_run(c, &new, now)).unwrap();
+
+    let report = run(&db);
+    assert_eq!(report.runs_cancelled, 1);
+    assert_eq!(report.summary(), "HQ ended 1 piece of work of its own.");
+    let row = db.with_conn(|c| runs::get(c, "run-1")).unwrap().unwrap();
+    assert_eq!(row.exec_status, runs::EXEC_CANCELLED);
+    assert_eq!(run(&db).runs_cancelled, 0);
+}
+
+/// A reply carries on calling tools that need no card, so a press that left it running would not
+/// have stopped everything.
+#[tokio::test]
+async fn it_stops_every_reply_in_progress_and_says_how_many() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = Arc::new(WsState::new(dir.path().to_path_buf(), None));
+    for thread in ["main", "topic"] {
+        state
+            .active_chat_turns
+            .write()
+            .await
+            .insert(thread.into(), crate::ws::ChatTurnSlot::never_ending());
+    }
+    let res = stop_handler(State(state.clone())).await;
+    assert_eq!(res.status(), 200);
+    assert!(state.active_chat_turns.read().await.is_empty());
+    let body = axum::body::to_bytes(res.into_body(), usize::MAX)
+        .await
+        .unwrap();
+    let body: serde_json::Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(body["report"]["replies_stopped"], 2);
+    assert_eq!(body["summary"], "HQ stopped 2 replies it was writing.");
+}
+
+#[test]
 fn lite_does_not_serve_it() {
     assert!(!crate::profile_gate::lite_allows("/api/stop-everything"));
 }

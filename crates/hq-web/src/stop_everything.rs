@@ -1,6 +1,7 @@
 //! "Stop everything": the owner's one control that takes back what HQ was allowed to do.
 //!
-//! One press ends, in this order: every permission to act on a computer (the commands and folders
+//! One press ends, in this order: every reply HQ is in the middle of (a chat, a topic chat, a turn
+//! it started on its own) and the runs it started inside itself, every permission to act on a computer (the commands and folders
 //! the owner allowed a chat, the folders allowed for helpers, every sandbox grant and standing
 //! rule), every request still waiting for a yes or no (declined), every approval to run a helper
 //! with its sandbox off, and every helper still running. It takes back everything each time. There
@@ -41,6 +42,10 @@ const STOP_THREADS: usize = 8;
 /// What one press took back, in counts. Nothing here names a path, a command or a helper's work.
 #[derive(Debug, Default, Clone, Serialize, PartialEq, Eq)]
 pub struct Report {
+    /// Replies HQ was in the middle of, now stopped. What they had written is kept.
+    pub replies_stopped: usize,
+    /// Runs HQ had started inside itself (not on a computer), now cancelled.
+    pub runs_cancelled: usize,
     /// Commands the owner allowed on a computer, for any chat.
     pub commands: usize,
     /// Folders the owner allowed, for a chat or for helpers.
@@ -81,6 +86,8 @@ impl Report {
     /// Whether anything was open at all.
     pub fn nothing_was_open(&self) -> bool {
         self.permissions() == 0
+            && self.replies_stopped == 0
+            && self.runs_cancelled == 0
             && self.unsandboxed == 0
             && self.job_cards == 0
             && self.charters == 0
@@ -107,10 +114,27 @@ impl Report {
     /// What was done, as one plain sentence for the Inbox line and the terminal.
     pub fn summary(&self) -> String {
         if self.nothing_was_open() && self.complete() {
-            return "Nothing was open: no permissions, no waiting requests and no helpers running."
+            return "Nothing was open: no reply in progress, no permissions, no waiting requests and no helpers running."
                 .to_string();
         }
         let mut done = Vec::new();
+        if self.replies_stopped > 0 {
+            done.push(if self.replies_stopped == 1 {
+                "stopped the reply it was writing".to_string()
+            } else {
+                format!("stopped {} replies it was writing", self.replies_stopped)
+            });
+        }
+        if self.runs_cancelled > 0 {
+            done.push(format!(
+                "ended {} of its own",
+                if self.runs_cancelled == 1 {
+                    "1 piece of work".to_string()
+                } else {
+                    format!("{} pieces of work", self.runs_cancelled)
+                }
+            ));
+        }
         if self.permissions() > 0 {
             done.push(format!(
                 "took back {}",
@@ -221,7 +245,12 @@ pub fn run(db: &Database) -> Report {
     let mut report = Report::default();
     let now = chrono::Utc::now().timestamp();
 
-    // Permissions first: they are only database rows, so they cannot be held up by a computer
+    // Work inside HQ stops first, so nothing it does next races the steps below.
+    step(&mut report, "the work inside HQ", |r| {
+        r.runs_cancelled = db.with_conn(|c| hq_db::subagent_runs::cancel_every_open(c, now))?;
+        Ok(())
+    });
+    // Then permissions: they are only database rows, so they cannot be held up by a computer
     // that does not answer.
     step(&mut report, "the command permissions", |r| {
         r.commands = hq_db::owner_command_grants::revoke_every(db)?;
@@ -382,7 +411,12 @@ pub(crate) fn stop_all(
 
 /// The Inbox line: one, saying what the press did. Never pushed as an alert of its own, since the
 /// owner pressed the button and is looking at the answer.
+///
+/// A press that found nothing open leaves none: there is nothing to look back at.
 pub fn leave_inbox_line(db: &Database, report: &Report) {
+    if report.nothing_was_open() && report.complete() {
+        return;
+    }
     let title = if report.complete() {
         "You stopped everything"
     } else {
@@ -396,15 +430,37 @@ pub fn leave_inbox_line(db: &Database, report: &Report) {
     }
 }
 
+/// Stops every reply in progress the way the chat's own Stop does: what was written is kept, the
+/// running tool call is dropped and every tab hears that it ended. Only the server can do this,
+/// since the replies live in its memory; the terminal twin says so.
+async fn stop_replies(state: &Arc<WsState>) -> usize {
+    let running: Vec<String> = state
+        .active_chat_turns
+        .read()
+        .await
+        .keys()
+        .cloned()
+        .collect();
+    for thread in &running {
+        crate::ws::stop_chat_turn(state, thread).await;
+    }
+    running.len()
+}
+
 /// `POST /api/stop-everything`. No body: there is nothing to choose.
 pub(crate) async fn stop_handler(State(state): State<Arc<WsState>>) -> Response {
+    let mut replies_stopped = stop_replies(&state).await;
     let db = state.db.clone();
-    let work = tokio::task::spawn_blocking(move || {
-        let report = run(&db);
+    let work = tokio::task::spawn_blocking(move || run(&db)).await;
+    // A reply that began while permissions were being taken back (a wake that was already on its
+    // way) is stopped as well.
+    replies_stopped += stop_replies(&state).await;
+    let db = state.db.clone();
+    let work = work.map(|mut report| {
+        report.replies_stopped = replies_stopped;
         leave_inbox_line(&db, &report);
         report
-    })
-    .await;
+    });
     match work {
         Ok(report) => {
             tracing::warn!(?report, "stop everything: pressed from the web app");

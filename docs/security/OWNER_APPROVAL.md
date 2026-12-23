@@ -590,7 +590,9 @@ keeps the rule it had. Tests: `crates/hq-web/src/approval_reach/tests.rs`.
 ## Stop everything
 
 The owner's one control that takes everything back (`crates/hq-web/src/stop_everything.rs`,
-`POST /api/stop-everything`, `hq stop-everything`). One press, in this order: it revokes every
+`POST /api/stop-everything`, `hq stop-everything`). One press, in this order: it stops every reply in
+progress (`stop_replies`, web server only, once before and once after the rest) and cancels every open
+in-process run; revokes every
 command allow, folder allow, helper folder grant, sandbox grant and standing rule (for every chat:
 there is one long chat, nothing is scoped to one); declines every request still waiting (each tool
 call that asked for approval, and a helper's access, folder, command, merge or publish request); ends every
