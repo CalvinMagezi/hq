@@ -395,15 +395,22 @@ impl HqTool for VaultReadSectionTool {
             .await??;
 
         match section {
-            Some(sec) => Ok(json!({
-                "found": true,
-                "path": path,
-                "heading": sec.heading,
-                "level": sec.level,
-                "start_line": sec.start_line,
-                "end_line": sec.end_line,
-                "content": sec.content,
-            })),
+            Some(sec) => {
+                let mut out = json!({
+                    "found": true,
+                    "path": path,
+                    "heading": sec.heading,
+                    "level": sec.level,
+                    "start_line": sec.start_line,
+                    "end_line": sec.end_line,
+                    "content": sec.content,
+                });
+                // The text stops at the next heading, so say what is below it.
+                if !sec.subsections.is_empty() {
+                    out["subsections_not_included"] = json!(sec.subsections);
+                }
+                Ok(out)
+            }
             None => Ok(json!({
                 "found": false,
                 "path": path,

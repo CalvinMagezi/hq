@@ -188,7 +188,7 @@ pub fn write_live(skills_dir: &Path, name: &str, text: &str) -> Result<()> {
     };
     let archived = archive_current(skills_dir, name)?;
     std::fs::create_dir_all(skills_dir.join(name))?;
-    std::fs::write(&live, text)?;
+    hq_core::fs_atomic::write_atomic(&live, text.as_bytes())?;
     let new_errors: Vec<String> = error_messages(skills_dir, name)
         .into_iter()
         .filter(|e| !before.contains(e))

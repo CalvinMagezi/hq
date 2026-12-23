@@ -76,22 +76,9 @@ pub(crate) fn read_note_with_raw(vault_path: &Path, rel_path: &str) -> Result<(N
         .map(chrono::DateTime::<Utc>::from)
         .unwrap_or_else(|_| Utc::now());
 
-    let tags: Vec<String> = fm
-        .get("tags")
-        .and_then(|v| {
-            if let serde_yaml::Value::Sequence(seq) = v {
-                Some(
-                    seq.iter()
-                        .filter_map(|v| v.as_str().map(|s| s.to_string()))
-                        .collect(),
-                )
-            } else {
-                None
-            }
-        })
-        .unwrap_or_default();
+    let tags = frontmatter::yaml_tags(fm.get("tags"));
 
-    let pinned = fm.get("pinned").and_then(|v| v.as_bool()).unwrap_or(false);
+    let pinned = frontmatter::is_pinned(&fm);
 
     let note = Note {
         path: rel_path.to_string(),
@@ -121,16 +108,25 @@ pub fn write_atomic(path: &Path, contents: &[u8]) -> Result<()> {
 
 /// Write a note to the vault.
 pub(crate) fn write_note(vault_path: &Path, rel_path: &str, note: &Note) -> Result<()> {
+    ensure_inside_vault(vault_path, rel_path)?;
     let full_path = vault_path.join(rel_path);
 
     if let Some(parent) = full_path.parent() {
         std::fs::create_dir_all(parent)?;
     }
 
-    // A note that exists keeps its key order, its comments and how its lists were written.
+    // A note that exists keeps its key order, its comments and how its lists were written. One
+    // that is there but cannot be read is left alone: it may hold text worth saving.
     let raw = match std::fs::read_to_string(&full_path) {
         Ok(original) => frontmatter::serialize_over(&original, &note.frontmatter, &note.content)?,
-        Err(_) => frontmatter::serialize(&note.frontmatter, &note.content)?,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            frontmatter::serialize(&note.frontmatter, &note.content)?
+        }
+        Err(e) => {
+            return Err(e).with_context(|| {
+                format!("not written: the note already at {rel_path} cannot be read")
+            });
+        }
     };
     write_atomic(&full_path, raw.as_bytes())?;
     debug!(path = %rel_path, "wrote note");
@@ -158,267 +154,52 @@ pub(crate) fn list_notes(vault_path: &Path, dir: &str) -> Result<Vec<String>> {
     Ok(paths)
 }
 
-/// List all markdown files recursively.
+/// List all markdown files recursively. Hidden folders, `_data` and the trash below `dir` are
+/// left out, and symlinks are not followed, so a link that points back up cannot loop.
 pub(crate) fn list_notes_recursive(vault_path: &Path, dir: &str) -> Result<Vec<String>> {
-    let full_path = vault_path.join(dir);
-    if !full_path.exists() {
-        return Ok(Vec::new());
-    }
-
     let mut paths = Vec::new();
-    walk_dir(&full_path, vault_path, &mut paths)?;
+    let mut stack = vec![vault_path.join(dir)];
+    while let Some(folder) = stack.pop() {
+        let entries = match std::fs::read_dir(&folder) {
+            Ok(entries) => entries,
+            // Not there, or gone since its parent was listed.
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(e) => {
+                return Err(e).with_context(|| format!("listing {}", folder.display()));
+            }
+        };
+        for entry in entries {
+            let entry = entry?;
+            let kind = entry.file_type()?;
+            let path = entry.path();
+            if kind.is_dir() {
+                let name = entry.file_name();
+                let name = name.to_string_lossy();
+                if !crate::walk::is_excluded_dir(&name) && name != "_data" {
+                    stack.push(path);
+                }
+            } else if kind.is_file()
+                && path.extension().is_some_and(|ext| ext == "md")
+                && let Ok(rel) = path.strip_prefix(vault_path)
+            {
+                paths.push(rel.to_string_lossy().to_string());
+            }
+        }
+    }
     paths.sort();
     Ok(paths)
 }
 
-fn walk_dir(dir: &Path, vault_root: &Path, out: &mut Vec<String>) -> Result<()> {
-    for entry in std::fs::read_dir(dir)? {
-        let entry = entry?;
-        let path = entry.path();
-        if path.is_dir() {
-            // Skip hidden directories and _data
-            let name = path.file_name().unwrap_or_default().to_string_lossy();
-            if !name.starts_with('.') && name != "_data" {
-                walk_dir(&path, vault_root, out)?;
-            }
-        } else if path.extension().is_some_and(|ext| ext == "md")
-            && let Ok(rel) = path.strip_prefix(vault_root)
-        {
-            out.push(rel.to_string_lossy().to_string());
-        }
-    }
-    Ok(())
-}
-
+/// The first top heading that is really a heading (a `# comment` in a code block is not), or the
+/// file name.
 fn extract_title_from_content(content: &str, rel_path: &str) -> String {
-    // Try to find first heading
-    for line in content.lines() {
-        let trimmed = line.trim();
-        if let Some(heading) = trimmed.strip_prefix("# ") {
-            return heading.trim().to_string();
-        }
+    if let Some(top) = crate::sections::headings(content).find(|h| h.level == 1) {
+        return top.title.to_string();
     }
-    // Fallback to filename without extension
     PathBuf::from(rel_path)
         .file_stem()
         .map(|s| s.to_string_lossy().to_string())
         .unwrap_or_else(|| rel_path.to_string())
-}
-
-// ─── Outline & Section Utilities ───────────────────────────
-
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq)]
-pub struct NoteHeading {
-    pub level: usize,
-    pub title: String,
-    pub start_line: usize,
-    pub end_line: usize,
-    pub line_count: usize,
-    pub char_count: usize,
-    pub snippet: String,
-}
-
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
-pub struct NoteSection {
-    pub heading: String,
-    pub level: usize,
-    pub start_line: usize,
-    pub end_line: usize,
-    pub content: String,
-}
-
-/// Extract structured heading outline from markdown content.
-pub(crate) fn extract_outline(content: &str) -> Vec<NoteHeading> {
-    let lines: Vec<&str> = content.lines().collect();
-    if lines.is_empty() {
-        return Vec::new();
-    }
-
-    struct RawHeading {
-        level: usize,
-        title: String,
-        line_idx: usize,
-    }
-
-    let mut raw_headings = Vec::new();
-    for (idx, line) in lines.iter().enumerate() {
-        let trimmed = line.trim_start();
-        if trimmed.starts_with('#') {
-            let hash_count = trimmed.chars().take_while(|c| *c == '#').count();
-            if (1..=6).contains(&hash_count) {
-                let rest = trimmed[hash_count..].trim();
-                if !rest.is_empty() {
-                    raw_headings.push(RawHeading {
-                        level: hash_count,
-                        title: rest.to_string(),
-                        line_idx: idx,
-                    });
-                }
-            }
-        }
-    }
-
-    if raw_headings.is_empty() {
-        return Vec::new();
-    }
-
-    let mut headings = Vec::new();
-    let total_lines = lines.len();
-
-    for (i, h) in raw_headings.iter().enumerate() {
-        let start_line = h.line_idx + 1;
-        let end_line = if i + 1 < raw_headings.len() {
-            raw_headings[i + 1].line_idx
-        } else {
-            total_lines
-        };
-
-        let section_lines = &lines[h.line_idx..end_line];
-        let line_count = section_lines.len();
-        let char_count: usize = section_lines.iter().map(|l| l.len() + 1).sum();
-
-        let snippet = section_lines
-            .iter()
-            .skip(1)
-            .find(|l| !l.trim().is_empty())
-            .copied()
-            .unwrap_or("")
-            .trim()
-            .to_string();
-
-        headings.push(NoteHeading {
-            level: h.level,
-            title: h.title.clone(),
-            start_line,
-            end_line,
-            line_count,
-            char_count,
-            snippet,
-        });
-    }
-
-    headings
-}
-
-/// Case-insensitive heading lookup that accepts the title with or without its `#` marks.
-fn find_heading<'a>(outline: &'a [NoteHeading], target: &str) -> Option<&'a NoteHeading> {
-    let normalized = target.trim().trim_start_matches('#').trim().to_lowercase();
-    outline
-        .iter()
-        .find(|h| h.title.to_lowercase() == normalized)
-}
-
-/// Read a specific section by heading title.
-pub(crate) fn read_section(content: &str, target_heading: &str) -> Option<NoteSection> {
-    let outline = extract_outline(content);
-    let target = find_heading(&outline, target_heading)?;
-    let lines: Vec<&str> = content.lines().collect();
-
-    let section_lines = &lines[(target.start_line - 1)..target.end_line];
-    let body = section_lines.join("\n");
-
-    Some(NoteSection {
-        heading: target.title.clone(),
-        level: target.level,
-        start_line: target.start_line,
-        end_line: target.end_line,
-        content: body,
-    })
-}
-
-/// Append content to note body, optionally targeted under a heading.
-pub(crate) fn append_to_note(content: &str, extra: &str, target_heading: Option<&str>) -> String {
-    let extra_trimmed = extra.trim();
-    if extra_trimmed.is_empty() {
-        return content.to_string();
-    }
-
-    let Some(target) = target_heading else {
-        let mut res = content.trim_end().to_string();
-        res.push_str("\n\n");
-        res.push_str(extra_trimmed);
-        res.push('\n');
-        return res;
-    };
-
-    let outline = extract_outline(content);
-    let found = find_heading(&outline, target);
-
-    let lines: Vec<&str> = content.lines().collect();
-
-    let insert_line_idx = match found {
-        Some(h) => {
-            // Find last non-empty line inside section (between start_line and end_line)
-            let end = h.end_line.min(lines.len());
-            let mut last_idx = h.start_line;
-            for idx in (h.start_line..end).rev() {
-                if !lines[idx].trim().is_empty() {
-                    last_idx = idx + 1;
-                    break;
-                }
-            }
-            last_idx
-        }
-        None => lines.len(),
-    };
-
-    let mut new_lines = Vec::new();
-    for (idx, line) in lines.iter().enumerate() {
-        if idx == insert_line_idx {
-            new_lines.push(extra_trimmed);
-        }
-        new_lines.push(*line);
-    }
-    if insert_line_idx >= lines.len() {
-        if !lines.is_empty() && !lines.last().unwrap().trim().is_empty() {
-            new_lines.push("");
-        }
-        new_lines.push(extra_trimmed);
-    }
-
-    let mut res = new_lines.join("\n");
-    if !res.ends_with('\n') {
-        res.push('\n');
-    }
-    res
-}
-
-/// Replace the body under a target heading without modifying other sections or YAML frontmatter.
-pub(crate) fn patch_section(
-    content: &str,
-    target_heading: &str,
-    new_body: &str,
-) -> anyhow::Result<String> {
-    let outline = extract_outline(content);
-    let target = find_heading(&outline, target_heading)
-        .ok_or_else(|| anyhow::anyhow!("Heading '{}' not found in note", target_heading))?;
-
-    let lines: Vec<&str> = content.lines().collect();
-    let mut new_lines = Vec::new();
-
-    // Copy lines up to heading line
-    for line in &lines[..target.start_line] {
-        new_lines.push(*line);
-    }
-
-    // Insert new body
-    let body_trimmed = new_body.trim();
-    if !body_trimmed.is_empty() {
-        new_lines.push(body_trimmed);
-    }
-
-    // Copy lines after target section
-    if target.end_line < lines.len() {
-        for line in &lines[target.end_line..] {
-            new_lines.push(*line);
-        }
-    }
-
-    let mut res = new_lines.join("\n");
-    if !res.ends_with('\n') {
-        res.push('\n');
-    }
-    Ok(res)
 }
 
 /// Everything a note links to, by the name the writer used (see [`crate::links::target_names`]).
@@ -520,49 +301,6 @@ mod atomic_write_tests {
 #[cfg(test)]
 mod section_and_link_tests {
     use super::*;
-
-    #[test]
-    fn test_extract_outline() {
-        let content = "# Title\nFirst paragraph.\n\n## Section 1\nSection 1 text.\n\n### Subsection A\nSub text.\n\n## Section 2\nSection 2 text.";
-        let outline = extract_outline(content);
-        assert_eq!(outline.len(), 4);
-        assert_eq!(outline[0].title, "Title");
-        assert_eq!(outline[0].level, 1);
-        assert_eq!(outline[1].title, "Section 1");
-        assert_eq!(outline[1].level, 2);
-        assert_eq!(outline[2].title, "Subsection A");
-        assert_eq!(outline[2].level, 3);
-        assert_eq!(outline[3].title, "Section 2");
-        assert_eq!(outline[3].level, 2);
-    }
-
-    #[test]
-    fn test_read_section() {
-        let content = "# Title\nIntro.\n\n## Key Decisions\n- Decision 1\n- Decision 2\n\n## Next Steps\nDo work.";
-        let section = read_section(content, "Key Decisions").unwrap();
-        assert_eq!(section.heading, "Key Decisions");
-        assert!(section.content.contains("Decision 1"));
-        assert!(!section.content.contains("Next Steps"));
-    }
-
-    #[test]
-    fn test_append_to_note() {
-        let content = "# Daily Log\n\n## Tasks\n- Task 1\n\n## Notes\nSome note.";
-        let updated = append_to_note(content, "- Task 2", Some("Tasks"));
-        assert!(updated.contains("- Task 1\n- Task 2"));
-
-        let appended_end = append_to_note(content, "End entry.", None);
-        assert!(appended_end.ends_with("End entry.\n"));
-    }
-
-    #[test]
-    fn test_patch_section() {
-        let content = "# Note\n\n## Status\nDrafting.\n\n## Content\nHello.";
-        let patched = patch_section(content, "Status", "Complete.").unwrap();
-        assert!(patched.contains("## Status\nComplete."));
-        assert!(patched.contains("## Content\nHello."));
-        assert!(!patched.contains("Drafting."));
-    }
 
     #[test]
     fn test_extract_links() {

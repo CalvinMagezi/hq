@@ -3,7 +3,7 @@ use hq_core::types::{Note, SystemContext};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
-use crate::{notes, system};
+use crate::{notes, sections, system};
 
 /// Main entry point for vault filesystem operations.
 #[derive(Debug, Clone)]
@@ -67,30 +67,39 @@ impl VaultClient {
 
     // --- Outline & Section Operations ---
 
-    pub fn extract_outline(&self, rel_path: &str) -> Result<Vec<notes::NoteHeading>> {
+    pub fn extract_outline(&self, rel_path: &str) -> Result<Vec<sections::NoteHeading>> {
         let note = self.read_note(rel_path)?;
-        Ok(notes::extract_outline(&note.content))
+        Ok(sections::extract_outline(&note.content))
     }
 
     pub fn read_section(
         &self,
         rel_path: &str,
         heading: &str,
-    ) -> Result<Option<notes::NoteSection>> {
+    ) -> Result<Option<sections::NoteSection>> {
         let note = self.read_note(rel_path)?;
-        Ok(notes::read_section(&note.content, heading))
+        Ok(sections::read_section(&note.content, heading))
     }
 
-    pub fn append_to_note(&self, rel_path: &str, extra: &str, heading: Option<&str>) -> Result<()> {
+    /// Append to a note, under `heading` when one is given. A heading the note does not have is
+    /// added at the end with the text under it; returns whether that happened.
+    pub fn append_to_note(
+        &self,
+        rel_path: &str,
+        extra: &str,
+        heading: Option<&str>,
+    ) -> Result<bool> {
         let mut note = self.read_note(rel_path)?;
-        note.content = notes::append_to_note(&note.content, extra, heading);
+        let appended = sections::append_to_note(&note.content, extra, heading);
+        note.content = appended.content;
         note.modified_at = chrono::Utc::now();
-        self.write_note(rel_path, &note)
+        self.write_note(rel_path, &note)?;
+        Ok(appended.heading_added)
     }
 
     pub fn patch_section(&self, rel_path: &str, heading: &str, new_body: &str) -> Result<()> {
         let mut note = self.read_note(rel_path)?;
-        note.content = notes::patch_section(&note.content, heading, new_body)?;
+        note.content = sections::patch_section(&note.content, heading, new_body)?;
         note.modified_at = chrono::Utc::now();
         self.write_note(rel_path, &note)
     }

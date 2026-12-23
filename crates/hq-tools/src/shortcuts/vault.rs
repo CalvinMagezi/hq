@@ -214,12 +214,14 @@ impl HqTool for VaultNoteShortcut {
             title
         };
 
-        // Strip path traversal sequences
-        let title: String = title.replace("..", "").replace(['/', '\\'], "");
-        let title = if title.trim().is_empty() {
+        // A slash cannot be in a file name. A hyphen in its place keeps the words apart:
+        // "Rent/water" is "Rent-water", not "Rentwater".
+        let title: String = title.replace("..", "").replace(['/', '\\'], "-");
+        let title = title.trim_matches(|c: char| c == '-' || c.is_whitespace());
+        let title = if title.is_empty() {
             "Untitled".to_string()
         } else {
-            title
+            title.to_string()
         };
 
         // A file name has a limit, and a pasted paragraph is not a name.
@@ -423,6 +425,23 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(result["path"], json!("Notebooks/Inbox/Untitled.md"));
+    }
+
+    #[tokio::test]
+    async fn a_slash_in_a_title_keeps_the_words_apart() {
+        let tmp = tempfile::tempdir().unwrap();
+        let tool = VaultNoteShortcut::new(tmp.path().to_path_buf());
+        for (title, path) in [
+            ("Rent/water bill", "Notebooks/Inbox/Rent-water bill.md"),
+            ("2026/27 budget", "Notebooks/Inbox/2026-27 budget.md"),
+            ("/", "Notebooks/Inbox/Untitled.md"),
+        ] {
+            let result = tool
+                .execute(json!({"content": "body", "title": title}))
+                .await
+                .unwrap();
+            assert_eq!(result["path"], json!(path));
+        }
     }
 
     #[tokio::test]

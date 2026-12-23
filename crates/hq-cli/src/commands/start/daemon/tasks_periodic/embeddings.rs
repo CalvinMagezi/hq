@@ -303,7 +303,7 @@ fn update_note_metadata(path: &Path, category: Option<&str>, tags: &[String]) ->
         (None, _) => format!("---\n{tag_yaml}\n---\n\n{content}"),
     };
 
-    std::fs::write(path, new_content)?;
+    hq_core::fs_atomic::write_atomic(path, new_content.as_bytes())?;
     Ok(())
 }
 

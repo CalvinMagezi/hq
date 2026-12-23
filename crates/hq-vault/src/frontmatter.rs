@@ -245,6 +245,17 @@ pub fn merge_leading_frontmatter(title: String, content: &str, tags: Vec<String>
     }
 }
 
+/// Whether the properties pin the note: `pinned: true`, or `yes`.
+pub fn is_pinned(fm: &HashMap<String, serde_yaml::Value>) -> bool {
+    match fm.get("pinned") {
+        Some(serde_yaml::Value::Bool(b)) => *b,
+        Some(serde_yaml::Value::String(s)) => {
+            s.eq_ignore_ascii_case("yes") || s.eq_ignore_ascii_case("true")
+        }
+        _ => false,
+    }
+}
+
 /// Tags from a frontmatter value: a list, or one comma-separated string.
 pub fn yaml_tags(value: Option<&serde_yaml::Value>) -> Vec<String> {
     match value {

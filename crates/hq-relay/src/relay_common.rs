@@ -158,7 +158,7 @@ impl ChannelState {
             };
         }
         if let Ok(json) = serde_json::to_string_pretty(&capped) {
-            let _ = std::fs::write(&path, json);
+            let _ = hq_core::fs_atomic::write_atomic(&path, json.as_bytes());
         }
     }
 
@@ -677,7 +677,7 @@ pub(crate) fn write_relay_status_fresh(
         "fresh_for_secs": fresh_for_secs,
     });
     if let Ok(json) = serde_json::to_string_pretty(&payload) {
-        let _ = std::fs::write(&path, json);
+        let _ = hq_core::fs_atomic::write_atomic(&path, json.as_bytes());
     }
 }
 

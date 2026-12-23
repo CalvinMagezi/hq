@@ -1,6 +1,7 @@
 use super::MachineProfile;
 use super::probe::probe_machine;
 use super::render::render_markdown;
+use crate::fs_atomic::write_atomic;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -30,11 +31,12 @@ pub(super) fn store(vault_path: &Path, profile: &MachineProfile) -> anyhow::Resu
         touch(&markdown_path(vault_path));
         return Ok(());
     }
-    std::fs::write(markdown_path(vault_path), markdown)?;
-    std::fs::write(
-        json_path(vault_path),
-        serde_json::to_string_pretty(profile)?,
+    // The markdown is compared above, so it goes last: a stop between the two writes both again.
+    write_atomic(
+        &json_path(vault_path),
+        serde_json::to_string_pretty(profile)?.as_bytes(),
     )?;
+    write_atomic(&markdown_path(vault_path), markdown.as_bytes())?;
     Ok(())
 }
 

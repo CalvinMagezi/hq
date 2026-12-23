@@ -62,12 +62,14 @@ pub async fn trash_and_forget(
     by_owner: bool,
 ) -> Result<String> {
     let client = vault.clone();
-    let p = path.to_string();
-    let trashed_to = tokio::task::spawn_blocking(move || client.trash_note(&p, false)).await??;
-    // `trash_note` accepted the path, so it parses.
-    let path = hq_vault::rel_path::RelPath::parse(path)
-        .map(|p| p.normalized())
-        .unwrap_or_else(|_| path.to_string());
+    let path = hq_vault::rel_path::RelPath::parse(path)?.normalized();
+    let p = path.clone();
+    let trashed_to = tokio::task::spawn_blocking(move || {
+        // A writer of this note finishes first, or it would write the note back after the delete.
+        let _held = hq_vault::note_lock::lock_note(&p);
+        client.trash_note(&p, false)
+    })
+    .await??;
     forget_trashed(
         vault.vault_path(),
         db.as_ref(),

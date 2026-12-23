@@ -175,10 +175,11 @@ fn refresh_memory_md(db: &Database, vault_path: &Path) -> Result<()> {
         return Ok(());
     }
     if crate::get_consolidation_history(db, 1)?.is_empty() {
+        let _held = hq_vault::note_lock::lock_note(crate::consolidator::MEMORY_NOTE);
         let text = std::fs::read_to_string(&memory_md)?;
         let without = without_insights_section(&text);
         if without != text {
-            std::fs::write(&memory_md, without)?;
+            hq_core::fs_atomic::write_atomic(&memory_md, without.as_bytes())?;
         }
         return Ok(());
     }
@@ -289,7 +290,7 @@ fn drop_from_archive(vault_path: &Path, id: i64) -> Result<usize> {
             if !out.is_empty() {
                 out.push('\n');
             }
-            std::fs::write(&path, out)?;
+            hq_core::fs_atomic::write_atomic(&path, out.as_bytes())?;
             removed += dropped;
         }
     }

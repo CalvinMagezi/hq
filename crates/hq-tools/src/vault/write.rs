@@ -267,14 +267,18 @@ impl HqTool for VaultAppendNoteTool {
         let content_owned = content.clone();
         let heading_owned = heading.clone();
 
-        tokio::task::spawn_blocking(move || {
+        let heading_added = tokio::task::spawn_blocking(move || {
             crate::provenance::locked_tool_write(
                 db.as_ref(),
                 vault.vault_path(),
                 &path_owned,
                 &args,
                 || {
-                    vault.append_to_note(&path_owned, &content_owned, heading_owned.as_deref())?;
+                    let heading_added = vault.append_to_note(
+                        &path_owned,
+                        &content_owned,
+                        heading_owned.as_deref(),
+                    )?;
                     let note = vault.read_note(&path_owned)?;
                     sync_note_index_and_cache(
                         db.as_ref(),
@@ -283,7 +287,7 @@ impl HqTool for VaultAppendNoteTool {
                         &note.title,
                         &note.tags,
                     );
-                    Ok(())
+                    Ok(heading_added)
                 },
             )
         })
@@ -291,10 +295,12 @@ impl HqTool for VaultAppendNoteTool {
 
         let warnings = link_warnings(self.vault.clone(), path.clone(), content).await;
         let content_hash = crate::provenance::note_hash(self.vault.vault_path(), &path);
-        Ok(with_warnings(
-            json!({ "ok": true, "path": path, "target_heading": heading, "content_hash": content_hash }),
-            warnings,
-        ))
+        let mut out = json!({ "ok": true, "path": path, "target_heading": heading, "content_hash": content_hash });
+        if heading_added {
+            out["heading_added"] =
+                json!("the note had no such heading, so it was added at the end");
+        }
+        Ok(with_warnings(out, warnings))
     }
 }
 

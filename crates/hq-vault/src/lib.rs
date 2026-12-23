@@ -14,8 +14,9 @@ pub mod relink;
 pub mod remediation;
 pub mod reorg;
 pub mod repair;
+pub mod sections;
 pub mod system;
 pub mod walk;
 
 pub use client::VaultClient;
-pub use notes::{NoteHeading, NoteSection};
+pub use sections::{NoteHeading, NoteSection};

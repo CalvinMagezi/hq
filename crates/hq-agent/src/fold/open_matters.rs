@@ -237,9 +237,7 @@ fn replace_note(path: &Path, empty: bool, text: &str) -> Result<()> {
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir)?;
     }
-    let tmp = path.with_extension("md.tmp");
-    std::fs::write(&tmp, text)?;
-    std::fs::rename(&tmp, path)?;
+    hq_core::fs_atomic::write_atomic(path, text.as_bytes())?;
     Ok(())
 }
 
