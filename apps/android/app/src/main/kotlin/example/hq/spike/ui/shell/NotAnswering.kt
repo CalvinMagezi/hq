@@ -25,8 +25,8 @@ import example.hq.spike.ui.theme.Mts
  * again. Without it the list is blank, and a blank list reads as "nothing here". Same look as the Vault's line.
  */
 @Composable
-fun NotAnsweringLine(text: String, onTryAgain: () -> Unit, modifier: Modifier = Modifier) {
-    Row(modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+fun NotAnsweringLine(text: String, onTryAgain: () -> Unit, modifier: Modifier = Modifier, inset: androidx.compose.ui.unit.Dp = 16.dp) {
+    Row(modifier.fillMaxWidth().padding(horizontal = inset, vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
         Text(text, style = HqType.BodySm, color = Mts.InkMuted, modifier = Modifier.weight(1f))
         Box(Modifier.heightIn(min = 48.dp).clip(CircleShape).clickable(role = Role.Button, onClick = onTryAgain).padding(horizontal = 12.dp), contentAlignment = Alignment.Center) {
             Text(stringResource(R.string.notice_action_try_again), style = HqType.BodySmBold, color = Mts.BrandBlue)

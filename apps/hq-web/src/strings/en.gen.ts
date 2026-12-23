@@ -3237,7 +3237,7 @@ export const en = {
   reminders_empty_done: "Nothing has finished yet.",
   reminders_load_failed: "Your reminders could not be loaded.",
   reminders_in_zone: "Times are in {zone}.",
-  reminders_no_zone: "HQ does not know your time zone yet. Times use this browser's zone.",
+  reminders_no_zone: "HQ does not know your time zone yet. Times use this device's zone.",
   reminders_keeps_asking: "Keeps reminding you",
   reminders_rang: "Rang {n}",
   reminders_mark_done: "Done",

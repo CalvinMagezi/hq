@@ -2,7 +2,6 @@ package example.hq.spike.ui.notes
 
 import android.app.Application
 import android.content.Context
-import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
@@ -26,6 +25,7 @@ import example.hq.spike.ui.shell.Undo
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.filterIsInstance
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -99,6 +99,7 @@ class NotesActions(
     val onDiscard: () -> Unit = {},
     val onDelete: () -> Unit = {},
     val onOpenTrash: () -> Unit = {},
+    val onRetryTrash: () -> Unit = {},
     val onToggleTrashed: (String) -> Unit = {},
     val onRestore: (String) -> Unit = {},
     val onUndoDelete: () -> Unit = {},
@@ -121,6 +122,7 @@ class NotesActions(
     val onOpenHealth: () -> Unit = {},
     /** Opens the page listing the messages starred in the chat. */
     val onOpenStarred: () -> Unit = {},
+    val onRetryStarred: () -> Unit = {},
     /** Shows or hides the whole text of one starred message (by message id). */
     val onToggleStarred: (String) -> Unit = {},
     /** Fixes these (by the ids the check named), or every certain fix when the list is empty. */
@@ -162,7 +164,7 @@ class NotesActions(
 class NotesViewModel(app: Application) : AndroidViewModel(app) {
     private val services = HqServices.get(app)
     private val client = services.client
-    private val drafts = app.getSharedPreferences("note_drafts", Context.MODE_PRIVATE)
+    private val drafts = NoteDrafts(app.getSharedPreferences("note_drafts", Context.MODE_PRIVATE))
     private val _state = MutableStateFlow(NotesUi())
     val state: StateFlow<NotesUi> = _state
     private val topics = NotesTopics(app, client, _state, viewModelScope, ::push, ::reloadTop)
@@ -184,18 +186,18 @@ class NotesViewModel(app: Application) : AndroidViewModel(app) {
         onExport = { (_state.value.reader as? ReaderPhase.Ready)?.note?.let { n -> _state.update { it.copy(menu = false) }; exporter.choose(n.path, n.title, n.body) } },
         onExportFormat = exporter::start, onExportClose = exporter::close, onExportAgain = exporter::again,
         onNotice = { text -> _state.update { it.copy(notice = Notice(text)) } }, onDismissNotice = { _state.update { it.copy(notice = null) } },
-        onTitle = { t -> edit { w -> w.copy(title = t, status = SaveStatus.Unsaved) } },
-        onText = { t -> edit { w -> w.copy(text = t, status = if (t.text != w.original) SaveStatus.Unsaved else w.status).also { keepDraft(it) } } },
+        onTitle = { t -> edit { w -> NoteDrafts.titled(w, t).also(drafts::keep) } },
+        onText = { t -> edit { w -> NoteDrafts.typed(w, t).also(drafts::keep) } },
         onPreview = { edit { it.copy(preview = !it.preview) } },
         onChooseFolder = { open -> edit { it.copy(chooser = open) } },
         onPickFolder = { f -> edit { it.copy(folder = f, chooser = false) } },
         onSave = ::save, onSeeTheirs = ::seeTheirs, onKeepBoth = ::keepBoth, onLeave = ::leave, onKeepEditing = { edit { it.copy(leaving = false) } }, onDiscard = ::discard,
-        onDelete = ::deleteNote, onOpenTrash = ::openTrash, onToggleTrashed = ::toggleTrashed, onRestore = ::restoreTrashed, onUndoDelete = ::undo, onUndoExpire = { _state.update(VaultReducer::expired) }, onPoll = ::pollSignals,
+        onDelete = ::deleteNote, onOpenTrash = ::openTrash, onRetryTrash = ::loadTrash, onToggleTrashed = ::toggleTrashed, onRestore = ::restoreTrashed, onUndoDelete = ::undo, onUndoExpire = { _state.update(VaultReducer::expired) }, onPoll = ::pollSignals,
         onKeep = ::keepChange, onMoreFolders = { open -> _state.update { it.copy(foldersOpen = open) } }, onNewSheet = { open -> _state.update { it.copy(newOpen = open) } }, onPasteNew = ::pasteNew, onShown = ::shown,
         onScrolled = scrolls::save, scrollOf = scrolls::restore,
         onReload = { (_state.value.top as? NotesRoute.Reader)?.let { loadReader(it.path) } },
         onHoldReload = ::holdReload,
-        onOpenStarred = ::openStarred, onToggleStarred = ::toggleStarred,
+        onOpenStarred = ::openStarred, onRetryStarred = ::loadStarred, onToggleStarred = ::toggleStarred,
         onOpenHealth = { push(NotesRoute.Health) }, onHealthFix = ::fixHealth, onHealthUndo = ::undoHealth,
         onHealthSetAside = ::setAsideHealth, onHealthCountAgain = ::countHealthAgain,
         onSort = ::setSort, onPathSheet = ::pathSheet, onMoveStart = ::moveStart, onMoveBack = ::moveBack, onMovePick = ::movePick, onMoveConfirm = ::moveConfirm,
@@ -214,6 +216,20 @@ class NotesViewModel(app: Application) : AndroidViewModel(app) {
         _state.update { it.copy(sort = FolderSort.entries.firstOrNull { s -> s.name == view.getString(SORT_KEY, null) } ?: FolderSort.Newest) }
         viewModelScope.launch { exporter.state.collect { e -> _state.update { it.copy(export = e) } } }
         viewModelScope.launch { services.connection.events.filterIsInstance<ChatEvent.NoteEdited>().collect { noteEdited(it.path) } }
+        viewModelScope.launch { services.status.filter { it == example.hq.spike.data.Connection.Connected }.collect { if (!frozen) hqIsBack() } }
+    }
+
+    /** The pages that could not be read say they will open when HQ is back. This is HQ being back: whatever is missing on screen is asked for again. */
+    private fun hqIsBack() {
+        val s = _state.value
+        when (val page = VaultReducer.unread(s)) {
+            is NotesRoute.Reader -> loadReader(page.path)
+            is NotesRoute.Folder -> loadFolder(page.path)
+            NotesRoute.Trash -> loadTrash()
+            NotesRoute.Starred -> loadStarred()
+            else -> Unit
+        }
+        if (s.offline || s.error) refresh()
     }
 
     private fun holdReload(on: Boolean) {
@@ -332,6 +348,10 @@ class NotesViewModel(app: Application) : AndroidViewModel(app) {
 
     private fun openStarred() {
         push(NotesRoute.Starred)
+        loadStarred()
+    }
+
+    private fun loadStarred() {
         viewModelScope.launch {
             val items = try { client.savedMessages() } catch (e: HqUnavailable) { null }
             _state.update { s ->
@@ -460,10 +480,7 @@ class NotesViewModel(app: Application) : AndroidViewModel(app) {
             val phase = try {
                 val body = client.note(path)
                 val pins = try { client.pinned() } catch (e: HqUnavailable) { emptySet() }
-                val sheet = NoteSheet(
-                    body.path, VaultRules.titleOf(body.content, body.path), NoteRefs.folderTrail(body.path), body.content, body.truncated, null, body.path in pins, body.hash,
-                    body.writtenBy, body.review, body.why, body.tags, body.topics, body.turn,
-                )
+                val sheet = sheetOf(body, body.path in pins)
                 if (body.review == "new") markSeen(body.path)
                 val edited = (_state.value.recent + _state.value.pinned).firstOrNull { it.path == body.path }?.let { NoteTime.edited(it.mtime) }.orEmpty()
                 ReaderPhase.Ready(sheet, edited)
@@ -818,6 +835,10 @@ class NotesViewModel(app: Application) : AndroidViewModel(app) {
 
     private fun openTrash() {
         push(NotesRoute.Trash)
+        loadTrash()
+    }
+
+    private fun loadTrash() {
         _state.update { it.copy(trash = TrashView(loaded = false, failed = false)) }
         viewModelScope.launch {
             try {
@@ -876,9 +897,7 @@ class NotesViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     private fun newNote(folder: String) {
-        val draft = drafts.getString(draftKey(null, folder), null)
-        val text = draft ?: ""
-        _state.update { it.copy(write = WriteState(null, folder, "", TextFieldValue(text, TextRange(text.length)), original = "", status = SaveStatus.Saved)) }
+        _state.update { it.copy(write = NoteDrafts.blank(folder, drafts.find(null, folder))) }
         push(NotesRoute.Write(null))
     }
 
@@ -890,11 +909,8 @@ class NotesViewModel(app: Application) : AndroidViewModel(app) {
                 val note = client.note(path)
                 openNote(path)
                 val body = NoteText.withoutFirstBlock(note.content)
-                val text = drafts.getString(draftKey(path, ""), null) ?: body
-                val at = NoteText.caretUnder(text, "## Notes")
-                _state.update {
-                    it.copy(write = WriteState(path, NoteRefs.folderTrail(path), VaultRules.titleOf(note.content, path), TextFieldValue(text, TextRange(at)), original = body, status = if (text != body) SaveStatus.Unsaved else SaveStatus.Saved, base = note.hash))
-                }
+                val editor = NoteDrafts.editor(path, NoteRefs.folderTrail(path), VaultRules.titleOf(note.content, path), body, note.hash, drafts.find(path)) { NoteText.caretUnder(it, "## Notes") }
+                _state.update { it.copy(write = editor) }
                 push(NotesRoute.Write(path))
             } catch (e: NoteNotFound) {
                 _state.update { it.copy(notice = Notice(getApplication<Application>().getString(example.hq.spike.R.string.notes_new_meeting_fail))) }
@@ -911,18 +927,23 @@ class NotesViewModel(app: Application) : AndroidViewModel(app) {
             return
         }
         val body = NoteText.withoutFirstBlock(ready.note.body)
-        val draft = drafts.getString(draftKey(ready.note.path, ""), null)
-        val text = draft ?: body
-        _state.update {
-            it.copy(write = WriteState(ready.note.path, NoteRefs.folderTrail(ready.note.path), ready.note.title, TextFieldValue(text, TextRange(text.length)), original = body, status = if (text != body) SaveStatus.Unsaved else SaveStatus.Saved, base = ready.note.hash))
-        }
+        val editor = NoteDrafts.editor(ready.note.path, NoteRefs.folderTrail(ready.note.path), ready.note.title, body, ready.note.hash, drafts.find(ready.note.path))
+        _state.update { it.copy(write = editor) }
         push(NotesRoute.Write(ready.note.path))
     }
 
     private fun edit(change: (WriteState) -> WriteState) = _state.update { s -> s.write?.let { s.copy(write = change(it)) } ?: s }
 
-    private fun keepDraft(w: WriteState) {
-        drafts.edit().putString(draftKey(w.path, w.folder), w.text.text).apply()
+    /** The same for an answer that took a while: it changes the editor it was asked from, never one opened since. */
+    private fun edit(from: WriteState, change: (WriteState) -> WriteState) = edit { if (it.session == from.session) change(it) else it }
+
+    /** Closes the editor [w] once HQ has its words, then runs [after]. An editor the owner already left stays left: no other page is closed for it. */
+    private fun written(w: WriteState, after: () -> Unit) {
+        val open = _state.value.write
+        if (open == null || open.session == w.session) drafts.forget(w)
+        if (open?.session != w.session) return
+        _state.update { it.copy(write = null, stack = it.stack.dropLast(1)) }
+        after()
     }
 
     private fun save() {
@@ -937,13 +958,11 @@ class NotesViewModel(app: Application) : AndroidViewModel(app) {
             try {
                 val path = w.path ?: client.createNote(w.folder, w.title.ifBlank { firstLine(w.text.text) }, w.text.text, clientId = NoteSaveKey.of(w.session, w.folder, w.title, w.text.text))
                 if (w.path != null) client.saveNote(path, w.text.text, w.base)
-                drafts.edit().remove(draftKey(w.path, w.folder)).apply()
-                _state.update { it.copy(write = null, stack = it.stack.dropLast(1)) }
-                if (w.path == null) openNote(path) else reloadReader(path)
+                written(w) { if (w.path == null) openNote(path) else reloadReader(path) }
             } catch (e: NoteChanged) {
-                edit { it.copy(status = SaveStatus.Unsaved, conflict = Conflict(e.by)) }
+                edit(w) { it.copy(status = SaveStatus.Unsaved, conflict = Conflict(e.by)) }
             } catch (e: HqUnavailable) {
-                edit { it.copy(status = SaveStatus.Failed) }
+                edit(w) { it.copy(status = SaveStatus.Failed) }
             }
         }
     }
@@ -956,7 +975,9 @@ class NotesViewModel(app: Application) : AndroidViewModel(app) {
         edit { it.copy(conflict = c.copy(busy = true)) }
         viewModelScope.launch {
             val theirs = try { NoteText.withoutFirstBlock(client.note(path).content) } catch (e: java.io.IOException) { null }
-            edit { it.copy(conflict = it.conflict?.copy(theirs = theirs ?: "", busy = false)) }
+            edit(w) { it.copy(conflict = it.conflict?.copy(theirs = theirs, busy = false)) }
+            // An unread note is not an empty one, and the button stays for another try.
+            if (theirs == null) _state.update { it.copy(notice = Notice(getApplication<Application>().getString(R.string.notes_their_version_failed))) }
         }
     }
 
@@ -965,19 +986,24 @@ class NotesViewModel(app: Application) : AndroidViewModel(app) {
         val w = _state.value.write ?: return
         val path = w.path ?: return
         val c = w.conflict ?: return
-        edit { it.copy(conflict = c.copy(busy = true)) }
+        edit { it.copy(status = SaveStatus.Saving, conflict = c.copy(busy = true)) }
         viewModelScope.launch {
             try {
                 val title = getApplication<Application>().getString(example.hq.spike.R.string.notes_your_version, w.title)
-                client.createNote(path.substringBeforeLast('/'), title, w.text.text)
-                drafts.edit().remove(draftKey(w.path, w.folder)).apply()
-                _state.update { it.copy(write = null, stack = it.stack.dropLast(1)) }
-                reloadReader(path)
+                val folder = path.substringBeforeLast('/')
+                // The same id on a second try, so an answer lost on the way does not leave two copies.
+                client.createNote(folder, title, w.text.text, clientId = NoteSaveKey.of(w.session, folder, title, w.text.text))
+                written(w) { reloadReader(path) }
             } catch (e: HqUnavailable) {
-                edit { it.copy(status = SaveStatus.Failed, conflict = it.conflict?.copy(busy = false)) }
+                edit(w) { it.copy(status = SaveStatus.Failed, conflict = it.conflict?.copy(busy = false)) }
             }
         }
     }
+
+    private fun sheetOf(body: example.hq.spike.data.NoteBody, pinned: Boolean) = NoteSheet(
+        body.path, VaultRules.titleOf(body.content, body.path), NoteRefs.folderTrail(body.path), body.content, body.truncated, null, pinned, body.hash,
+        body.writtenBy, body.review, body.why, body.tags, body.topics, body.turn,
+    )
 
     private fun reloadReader(path: String) {
         val pinned = (_state.value.reader as? ReaderPhase.Ready)?.note?.pinned ?: false
@@ -986,7 +1012,7 @@ class NotesViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch {
             val phase = try {
                 val body = client.note(path)
-                ReaderPhase.Ready(NoteSheet(body.path, VaultRules.titleOf(body.content, body.path), NoteRefs.folderTrail(body.path), body.content, body.truncated, null, pinned, body.hash, body.writtenBy, body.review, body.why, body.tags, body.topics, body.turn), "edited just now")
+                ReaderPhase.Ready(sheetOf(body, pinned), "edited just now")
             } catch (e: NoteNotFound) { ReaderPhase.Gone } catch (e: HqUnavailable) { ReaderPhase.Failed }
             _state.update { if (it.top == NotesRoute.Reader(path)) it.copy(reader = phase) else it }
         }
@@ -995,13 +1021,11 @@ class NotesViewModel(app: Application) : AndroidViewModel(app) {
     private fun leave() = back()
 
     private fun discard() {
-        _state.value.write?.let { drafts.edit().remove(draftKey(it.path, it.folder)).apply() }
+        _state.value.write?.let(drafts::forget)
         popNow()
     }
 
     private fun firstLine(text: String) = text.lineSequence().firstOrNull { it.isNotBlank() }?.trim('#', ' ')?.take(TITLE_MAX).orEmpty()
-
-    private fun draftKey(path: String?, folder: String) = path ?: "new:$folder"
 
     private fun checkExplainSkill() {
         if (frozen || _state.value.canExplain) return

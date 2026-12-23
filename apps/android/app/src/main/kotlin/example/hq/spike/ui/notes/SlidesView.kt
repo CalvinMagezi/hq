@@ -19,7 +19,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
@@ -39,6 +38,11 @@ import example.hq.spike.data.suiteBlocks
 import example.hq.spike.data.suiteCards
 import example.hq.spike.ui.theme.HqType
 import example.hq.spike.ui.theme.Mts
+import example.hq.spike.ui.shell.NotAnsweringLine
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.contentDescription
 
 /** The deck as the phone reads it: the cards hq lists, and the note's blocks the cards' words come from. */
 data class DeckData(val cards: List<CardRow>, val blocks: List<BlockRow>)
@@ -68,15 +72,14 @@ internal fun hexColor(text: String?): Color? {
 fun SlidesView(path: String, version: String?, onNotice: (String) -> Unit, onHold: (Boolean) -> Unit, modifier: Modifier = Modifier) {
     val client = HqServices.get(LocalContext.current).client
     var tick by remember(path) { mutableIntStateOf(0) }
-    val deck by produceState<Result<DeckData>?>(null, path, version, tick) {
-        value = runCatching { DeckData(client.suiteCards(path), client.suiteBlocks(path)) }
-    }
+    var deck by remember(path) { mutableStateOf<Result<DeckData>?>(null) }
+    LaunchedEffect(path, version, tick) { deck = keepShown(deck, runCatching { DeckData(client.suiteCards(path), client.suiteBlocks(path)) }) }
     var target by remember(path) { mutableStateOf<CardTarget?>(null) }
     val data = deck?.getOrNull()
     Column(modifier) {
         when {
             deck == null -> Text(stringResource(R.string.slides_loading), style = HqType.BodySm, color = Mts.InkMuted, modifier = Modifier.padding(16.dp))
-            data == null -> Text(stringResource(R.string.slides_load_failed), style = HqType.BodySm, color = Mts.InkMuted, modifier = Modifier.padding(16.dp))
+            data == null -> NotAnsweringLine(stringResource(R.string.slides_load_failed), onTryAgain = { deck = null; tick++ })
             else -> CardList(data, onOpen = { target = CardTarget.Existing(it) }, onAdd = { target = CardTarget.New })
         }
     }
@@ -136,8 +139,9 @@ internal fun <T> Choices(items: List<T>, picked: T, label: @Composable (T) -> St
     androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
         items.forEach { item ->
             val on = item == picked
-            TextButton({ onPick(item) }, Modifier.heightIn(min = 48.dp)) {
-                Text((if (on) "● " else "○ ") + label(item), style = if (on) HqType.BodySmBold else HqType.BodySm, color = if (on) Mts.BrandBlue else Mts.InkMuted)
+            val words = label(item)
+            TextButton({ onPick(item) }, Modifier.heightIn(min = 48.dp).semantics { selected = on }) {
+                Text((if (on) "● " else "○ ") + words, Modifier.semantics { contentDescription = words }, style = if (on) HqType.BodySmBold else HqType.BodySm, color = if (on) Mts.BrandBlue else Mts.InkMuted)
             }
         }
     }

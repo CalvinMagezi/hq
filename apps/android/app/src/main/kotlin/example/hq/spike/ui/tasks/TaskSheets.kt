@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
@@ -62,6 +63,8 @@ import example.hq.spike.ui.shell.consumeTouches
 import example.hq.spike.ui.shell.rememberWords
 import example.hq.spike.ui.theme.HqType
 import example.hq.spike.ui.theme.Mts
+import example.hq.spike.ui.theme.asHeading
+import example.hq.spike.ui.theme.rememberFieldText
 import java.time.LocalDate
 import example.hq.spike.ui.theme.HqKeyboard
 
@@ -84,6 +87,15 @@ private class Understood(private val w: Words, private val today: LocalDate) : V
     }
 }
 
+/** The one green button of a sheet, grey while there is nothing to send. */
+@Composable
+private fun MainButton(label: String, enabled: Boolean, onClick: () -> Unit) {
+    Box(
+        Modifier.fillMaxWidth().heightIn(min = 48.dp).clip(CircleShape).background(if (enabled) Mts.BrandGreen else Mts.Surface200).clickable(enabled = enabled, role = Role.Button, onClick = onClick).padding(horizontal = 16.dp),
+        contentAlignment = Alignment.Center,
+    ) { Text(label, style = HqType.BodySmBold, color = if (enabled) Mts.OnGreen else Mts.InkMuted) }
+}
+
 /** A new task in one line: the words HQ understood become chips, and Add task saves at once. */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -93,15 +105,16 @@ fun QuickAddSheet(q: QuickState, today: LocalDate, actions: TasksActions) {
     val focus = remember { FocusRequester() }
     LaunchedEffect(Unit) { focus.requestFocus() }
     val close = { actions.onQuick(null) }
-    SheetFrame(close, top = if (q.more) 150.dp else 200.dp) {
+    SheetFrame(close, top = if (q.more) 96.dp else 200.dp) {
         Column(Modifier.verticalScroll(rememberScrollState()).padding(start = 16.dp, end = 16.dp, bottom = 16.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(stringResource(R.string.tasks_new_task), style = HqType.H2, color = Mts.Ink, modifier = Modifier.weight(1f))
                 IconAction(HqIcons.Close, w.s(R.string.close), iconSize = 24.dp, onClick = close)
             }
             val shape = RoundedCornerShape(12.dp)
+            val field = rememberFieldText(q.text) { actions.onQuick(q.copy(text = it)) }
             BasicTextField(
-                value = q.text, onValueChange = { actions.onQuick(q.copy(text = it)) }, textStyle = HqType.Body.copy(color = Mts.Ink), cursorBrush = SolidColor(Mts.Ink),
+                value = field.value, onValueChange = field.onChange, textStyle = HqType.Body.copy(color = Mts.Ink), cursorBrush = SolidColor(Mts.Ink),
                 visualTransformation = remember(today) { Understood(w, today) },
                 modifier = Modifier.fillMaxWidth().heightIn(min = 80.dp).clip(shape).background(Mts.Surface000).border(2.dp, Mts.BrandBlue, shape).padding(horizontal = 16.dp, vertical = 12.dp).focusRequester(focus),
                 decorationBox = { inner -> Box { if (q.text.isEmpty()) Text(stringResource(R.string.tasks_what_needs_doing), style = HqType.Body, color = Mts.InkMuted); inner() } },
@@ -120,11 +133,26 @@ fun QuickAddSheet(q: QuickState, today: LocalDate, actions: TasksActions) {
             }
             if (q.more) MoreFields(q, today, actions) else QuickPills(q, actions)
             q.error?.let { Text(it, style = HqType.BodySm, color = Mts.Amber) }
-            Box(
-                Modifier.fillMaxWidth().heightIn(min = 48.dp).clip(CircleShape).background(Mts.BrandGreen).alpha(if (parsed.title.isBlank() || q.saving) 0.5f else 1f)
-                    .clickable(enabled = parsed.title.isNotBlank() && !q.saving, role = Role.Button, onClick = actions.onQuickSave),
-                contentAlignment = Alignment.Center,
-            ) { Text(w.s(if (q.saving) R.string.tasks_adding else if (q.more) R.string.quick_note_save else R.string.tasks_add_task), style = HqType.BodySmBold, color = Mts.OnGreen) }
+            val label = w.s(if (q.saving) R.string.tasks_adding else if (q.more) R.string.quick_note_save else R.string.tasks_add_task)
+            MainButton(label, enabled = parsed.title.isNotBlank() && !q.saving, onClick = actions.onQuickSave)
+        }
+    }
+}
+
+/** One pick from a short list: a heading, a row for each choice, and a tick on the one that is set. */
+@Composable
+internal fun <T> ChoiceSheet(title: String, choices: List<Pair<T, String>>, current: T?, onClose: () -> Unit, onPick: (T) -> Unit) {
+    SheetFrame(onClose, top = null) {
+        Text(title, style = HqType.H2, color = Mts.Ink, modifier = Modifier.asHeading().padding(start = 16.dp, end = 16.dp, bottom = 8.dp))
+        choices.forEach { (key, label) ->
+            val on = current != null && key == current
+            Row(
+                Modifier.fillMaxWidth().heightIn(min = 52.dp).selectable(selected = on, role = Role.RadioButton, onClick = { onPick(key) }).padding(horizontal = 16.dp, vertical = 8.dp),
+                horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(label, style = HqType.BodyBold, color = Mts.Ink, modifier = Modifier.weight(1f))
+                if (on) Icon(HqIcons.Check, null, Modifier.size(24.dp), tint = Mts.BrandGreen)
+            }
         }
     }
 }
@@ -172,8 +200,8 @@ private fun MoreFields(q: QuickState, today: LocalDate, actions: TasksActions) {
 @Composable
 private fun Pill(label: String, selected: Boolean, onClick: () -> Unit) {
     Box(
-        Modifier.heightIn(min = 36.dp).clip(CircleShape).then(if (selected) Modifier.background(Mts.Surface200).border(1.dp, Mts.BrandGreen, CircleShape) else Modifier.border(1.dp, Mts.Line, CircleShape))
-            .clickable(role = Role.Button, onClick = onClick).padding(horizontal = 14.dp),
+        Modifier.heightIn(min = 48.dp).clip(CircleShape).then(if (selected) Modifier.background(Mts.Surface200).border(1.dp, Mts.BrandGreen, CircleShape) else Modifier.border(1.dp, Mts.Line, CircleShape))
+            .selectable(selected = selected, role = Role.Button, onClick = onClick).padding(horizontal = 14.dp),
         contentAlignment = Alignment.Center,
     ) { Text(label, style = HqType.BodySmBold, color = Mts.Ink, maxLines = 1) }
 }
@@ -207,14 +235,10 @@ fun TaskPage(d: TaskDetail, today: LocalDate, actions: TasksActions) {
             if (ready) MoreAbout(open = more.value, onToggle = { more.value = !more.value }) { Details(d, today, actions) } else Details(d, today, actions)
         }
     }
-    if (menu.value) SheetFrame({ menu.value = false }, top = null) { ActionRow(HqIcons.Archive, w.s(R.string.chat_archive), w.s(R.string.tasks_archive_hint), { menu.value = false; actions.onArchive() }) }
+    if (menu.value) SheetFrame({ menu.value = false }, top = null) { ActionRow(HqIcons.Trash, w.s(R.string.tasks_delete_action), w.s(R.string.tasks_delete_hint), { menu.value = false; actions.onArchive() }) }
     when (d.prompt) {
-        "status" -> SheetFrame({ actions.onPrompt(null) }, top = null) {
-            listOf("to_do", "in_progress", "blocked", "ready_for_review", "complete").forEach { s -> ActionRow(HqIcons.Check, TasksLogic.statusWords(w, s), null, { actions.onStatus(s) }, tint = if (s == t.status) Mts.BrandGreen else Mts.Ink) }
-        }
-        "priority" -> SheetFrame({ actions.onPrompt(null) }, top = null) {
-            priorities(w).forEach { (key, label) -> ActionRow(HqIcons.Check, label, null, { actions.onPriority(key) }, tint = if (key == t.priority) Mts.BrandGreen else Mts.Ink) }
-        }
+        "status" -> ChoiceSheet(w.s(R.string.tasks_set_status), listOf("to_do", "in_progress", "blocked", "ready_for_review", "complete").map { it to TasksLogic.statusWords(w, it) }, t.status, { actions.onPrompt(null) }) { actions.onStatus(it) }
+        "priority" -> ChoiceSheet(w.s(R.string.tasks_set_priority), priorities(w).map { (key, label) -> key.orEmpty() to label }, t.priority.orEmpty(), { actions.onPrompt(null) }) { actions.onPriority(it.ifEmpty { null }) }
     }
     if (d.prompt == "sendback") SendBackDialog(d, actions)
 }
@@ -313,8 +337,7 @@ private fun StatusRow(t: TaskItem, actions: TasksActions) {
 @Composable
 private fun Facts(t: TaskItem, today: LocalDate) {
     val w = rememberWords()
-    val medium = java.time.format.DateTimeFormatter.ofLocalizedDate(java.time.format.FormatStyle.MEDIUM)
-    val facts = listOfNotNull(t.assignees.firstOrNull()?.let { if (it.equals("hq", ignoreCase = true)) w.s(R.string.tasks_for_hq) else w.s(R.string.tasks_for_who, it) }, t.tags.firstOrNull(), TasksLogic.parse(t.startDate)?.let { w.s(R.string.tasks_starts_date, it.format(medium)) }, TasksLogic.parse(t.dueDate)?.let { w.s(R.string.tasks_due_date, it.format(medium)) })
+    val facts = listOfNotNull(t.assignees.firstOrNull()?.let { if (it.equals("hq", ignoreCase = true)) w.s(R.string.tasks_for_hq) else w.s(R.string.tasks_for_who, it) }, t.tags.firstOrNull(), TasksLogic.parse(t.startDate)?.let { w.s(R.string.tasks_starts_date, TasksLogic.day(it, today)) }, TasksLogic.parse(t.dueDate)?.let { w.s(R.string.tasks_due_date, TasksLogic.day(it, today)) })
     if (facts.isEmpty()) return
     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         facts.forEach { Box(Modifier.heightIn(min = 32.dp).clip(CircleShape).border(1.dp, Mts.Hairline, CircleShape).padding(horizontal = 12.dp), contentAlignment = Alignment.Center) { Text(it, style = HqType.Caption.copy(fontSize = 13.sp), color = Mts.InkMuted) } }
@@ -328,7 +351,7 @@ internal fun SubTasks(d: TaskDetail, actions: TasksActions) {
     if (subs.isEmpty() && d.prompt != "sub" && d.task.parentId != null) return
     Row(Modifier.fillMaxWidth().semantics(mergeDescendants = true) {}, horizontalArrangement = Arrangement.SpaceBetween) {
         Label(w.s(R.string.tasks_sub_tasks))
-        Text(TasksLogic.subtaskLabel(w, subs.count { it.status == "complete" }, subs.size), style = HqType.BodySm, color = Mts.InkMuted)
+        if (d.subsKnown) Text(TasksLogic.subtaskLabel(w, subs.count { it.status == "complete" }, subs.size), style = HqType.BodySm, color = Mts.InkMuted)
     }
     if (subs.isNotEmpty()) {
         val done = subs.count { it.status == "complete" }.toFloat() / subs.size
@@ -387,7 +410,7 @@ private fun SendBackDialog(d: TaskDetail, actions: TasksActions) {
             Text(stringResource(R.string.tasks_your_answer_goes_on), style = HqType.BodySm, color = Mts.InkMuted)
             val shape = RoundedCornerShape(12.dp)
             BasicTextField(d.draft, actions.onDraft, Modifier.fillMaxWidth().heightIn(min = 96.dp).clip(shape).background(Mts.Surface000).border(1.dp, Mts.Line, shape).padding(12.dp), textStyle = HqType.Body.copy(color = Mts.Ink), cursorBrush = SolidColor(Mts.Ink), keyboardOptions = HqKeyboard.Sentences)
-            Box(Modifier.fillMaxWidth().heightIn(min = 48.dp).clip(CircleShape).background(Mts.BrandGreen).alpha(if (d.draft.isBlank() || d.busy) 0.5f else 1f).clickable(enabled = d.draft.isNotBlank() && !d.busy, role = Role.Button, onClick = actions.onSendBack), contentAlignment = Alignment.Center) { Text(stringResource(R.string.tasks_send_back), style = HqType.BodySmBold, color = Mts.OnGreen) }
+            MainButton(stringResource(R.string.tasks_send_back), enabled = d.draft.isNotBlank() && !d.busy, onClick = actions.onSendBack)
         }
     }
 }

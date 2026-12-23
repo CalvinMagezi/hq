@@ -185,6 +185,7 @@
         <item quantity="one">%1$s task</item>
         <item quantity="other">%1$s tasks</item>
     </plurals>
+    <string name="moved_checking">Checking what came across.</string>
     <string name="moved_count">%1$s and %2$s moved from your old phone.</string>
     <string name="moved_keys_title">Your keys did not come with you. Add them again.</string>
     <string name="moved_keys_body">Android locks keys to the phone that made them.</string>
@@ -214,7 +215,7 @@
     <string name="moved_db_notes_only">Start with the Vault only</string>
     <string name="moved_forget_failed">Couldn\'t clear the sign-ins that came with your Vault. Try again.</string>
     <string name="welcome_restore">Restore from a backup or a copy</string>
-    <string name="welcome_moving_hint">Moving from another phone\? On the old one, open Settings › Backup and about › Save a copy of my Vault.</string>
+    <string name="welcome_moving_hint">Moving from another phone\? On the old one, open Settings › Backup and moving phones › Save a copy now.</string>
     <string name="restore_title">Restore a backup or a copy</string>
     <string name="restore_body">Pick the file. A Vault copy ends in .zip and needs nothing else. A backup ends in .hqbak and needs its seven words, passphrase or key file.</string>
     <string name="restore_keys_again">Your Vault, tasks and chats come back as they were. Keys are added again after this.</string>
@@ -232,8 +233,7 @@
     <string name="server_new_phone_later">Not now</string>
     <string name="old_phone_title">Moving to a new phone</string>
     <string name="old_phone_body">Android 12 and newer can copy your Vault when you set up the new phone. Your keys stay here and must be added again.</string>
-    <string name="old_phone_older">From an older phone, or to be safe, save a copy and restore it on the new phone.</string>
-    <string name="old_phone_save_copy">Save a copy of my Vault</string>
+    <string name="old_phone_older">From an older phone, or to be safe, use Save a copy now and restore that file on the new phone.</string>
     <string name="old_phone_note">After the move, stop HQ here before you start it there.</string>
     <string name="notice_helper_ok_title">%1$s needs your OK</string>
     <string name="notice_open_to_see_body">Open HQ to see what it wants to do.</string>
@@ -893,7 +893,7 @@
     <string name="notes_health_skip_changed">It changed since the check</string>
     <string name="notes_health_skip_conflict">Two fixes wanted the same words</string>
     <string name="notes_write_one_yourself_or">Write one yourself, or ask HQ to write one for you.</string>
-    <string name="notes_your_notes_will_show">Your Vault will show up here</string>
+    <string name="notes_your_notes_will_show">Your notes will show up here</string>
     <string name="notes_search_your_notes">Search your Vault</string>
     <string name="notes_search_your_notes_tag">Search your Vault, or #tag</string>
     <string name="notes_discard_changes">Discard changes</string>
@@ -987,7 +987,7 @@
     <string name="helpers_start_on_task">Start a helper on this task</string>
     <string name="helpers_new_for_task">For this task: %1$s</string>
     <string name="helpers_rename_this_helper">Rename this helper</string>
-    <string name="helpers_terminal_read_only">Terminal · read only</string>
+    <string name="helpers_terminal_read_only">What is on its screen</string>
     <string name="helpers_nothing_on_its_screen">Nothing on its screen yet.</string>
     <string name="helpers_open_the_helper_instead">Open the helper instead</string>
     <string name="helpers_see_exactly_what_it">See exactly what it asked</string>
@@ -1010,7 +1010,6 @@
     <string name="chat_back_to_latest">Back to latest</string>
     <string name="chat_result_gone">That message is no longer there.</string>
     <string name="chat_result_failed">Couldn\'t open that message.</string>
-    <string name="chat_archive">Archive</string>
     <string name="chat_search_chats">Search chats</string>
     <string name="chat_search_matters">Matters</string>
     <string name="chat_search_messages">Messages</string>
@@ -2850,6 +2849,9 @@
     <string name="note_leave_title">Save your changes\?</string>
     <string name="note_leave_body">You edited %1$s and did not save. Your text stays in this browser unless you discard it.</string>
     <string name="note_leave_keep">Keep editing</string>
+    <string name="capture_leave_title">Discard what you wrote\?</string>
+    <string name="capture_leave_body">It has not been saved or sent.</string>
+    <string name="capture_leave_act">Discard</string>
     <string name="note_leave_discard">Discard changes</string>
     <string name="note_save_saved">Saved</string>
     <string name="note_save_unsaved">Unsaved changes</string>
@@ -3294,6 +3296,7 @@
     <string name="notes_see_theirs">See their version</string>
     <string name="notes_keep_both">Keep both</string>
     <string name="notes_their_version_empty">Their version is empty.</string>
+    <string name="notes_their_version_failed">Couldn\'t read their version, HQ didn\'t answer.</string>
     <string name="notes_your_version">%1$s, your version</string>
     <string name="search_helper_server">on your server HQ</string>
     <string name="search_helper_saved">saved at %1$s</string>
@@ -3425,6 +3428,7 @@
     <string name="lanes_left">%1$s left of %2$s</string>
     <string name="lanes_resets">resets in %1$s</string>
     <string name="lanes_unread">Allowance can\'t be read</string>
+    <string name="lanes_none_read">None of these allowances can be read right now.</string>
     <string name="lanes_pace">Heading for %1$s by the reset</string>
     <string name="lanes_old">last read %1$s ago</string>
     <plurals name="lanes_running">
@@ -3953,12 +3957,12 @@
     <string name="helpers_the_helper">The helper</string>
     <string name="helpers_answer_allowed_working">Allowed. %1$s is working again.</string>
     <string name="helpers_answer_sent_at">Sent at %1$s.</string>
-    <string name="helpers_answer_not_now_waiting">Not now. %1$s is waiting.</string>
+    <string name="helpers_answer_not_now_waiting">Declined. %1$s is waiting.</string>
     <string name="helpers_answer_sent_at_instead">Sent at %1$s. You can tell it what to do instead.</string>
     <string name="helpers_answer_allowed">Allowed.</string>
-    <string name="helpers_answer_not_now_nothing">Not now. Nothing was done.</string>
+    <string name="helpers_answer_not_now_nothing">Declined. Nothing was done.</string>
     <string name="helpers_allowed_once">Allowed once.</string>
-    <string name="helpers_not_now_waits">Not now, it waits.</string>
+    <string name="helpers_not_now_waits">Declined, it waits.</string>
     <string name="helpers_not_in_list">That helper is not in the list.</string>
     <string name="helpers_already_answered">Already answered.</string>
     <string name="helpers_no_longer_running">That helper is no longer running.</string>
@@ -3992,7 +3996,7 @@
     <string name="helpers_command">Command</string>
     <string name="helpers_it_asked">It asked</string>
     <string name="helpers_if_you_allow">If you allow it</string>
-    <string name="helpers_if_you_say_not_now">If you say not now</string>
+    <string name="helpers_if_you_say_not_now">If you decline</string>
     <string name="helpers_answering">Answering…</string>
     <string name="helpers_send_key">Send %1$s</string>
     <string name="helpers_follow_in_chat">Follow in chat</string>
@@ -4038,7 +4042,7 @@
     <string name="tasks_stuck_hours">%1$sh</string>
     <string name="tasks_stuck_under_hour">&lt;1h</string>
     <string name="tasks_for_who">for %1$s</string>
-    <string name="tasks_archived_ago">Archived %1$s</string>
+    <string name="tasks_deleted_ago">Deleted %1$s</string>
     <string name="tasks_done_ago">Done %1$s</string>
     <string name="tasks_earlier">earlier</string>
     <string name="tasks_waiting_on">Waiting on %1$s</string>
@@ -4057,7 +4061,6 @@
     <string name="tasks_priority_normal">Normal</string>
     <string name="tasks_priority_low">Low</string>
     <string name="tasks_priority_none">None</string>
-    <string name="tasks_hq_finished">HQ finished %1$s</string>
     <string name="tasks_today">Today</string>
     <string name="tasks_tomorrow">Tomorrow</string>
     <string name="tasks_next_week">Next week</string>
@@ -4085,11 +4088,11 @@
     <string name="tasks_remove_chip">Remove %1$s</string>
     <string name="tasks_add_details">Add details</string>
     <string name="tasks_what_was_done">What was done</string>
-    <string name="tasks_archive_hint">It can be brought back with Undo.</string>
+    <string name="tasks_delete_hint">You can restore it later, from All, then Deleted.</string>
     <string name="tasks_archived_notice">Deleted %1$s. Restore it to work on it again, with its comments and sub-tasks.</string>
     <string name="tasks_hide_details">Hide details</string>
     <string name="tasks_show_details">Show details</string>
-    <string name="tasks_finished_ago">HQ says this is finished, %1$s. Look it over, then mark it done.</string>
+    <string name="tasks_finished_ago">HQ said this was finished %1$s. Look it over, then mark it done.</string>
     <string name="tasks_finished_plain">HQ says this is finished. Look it over, then mark it done.</string>
     <string name="tasks_change_status">Change status</string>
     <string name="tasks_change_priority">Change priority</string>
@@ -4127,6 +4130,7 @@
     <string name="tasks_undo_no_reply">Couldn\'t undo that, HQ didn\'t answer.</string>
     <string name="tasks_not_found_ref">Could not find %1$s in your tasks.</string>
     <string name="tasks_not_found">Could not find that task.</string>
+    <string name="tasks_detail_no_reply">Couldn\'t load all of this task.</string>
     <string name="tasks_save_no_reply">Couldn\'t save. HQ didn\'t answer in time. Try again.</string>
     <string name="tasks_send_back_no_reply">Couldn\'t send it back. HQ didn\'t answer in time. Try again.</string>
     <string name="tasks_sent_back">Sent back to hq</string>
@@ -4134,9 +4138,8 @@
     <string name="tasks_note_added_not_moved">Note added, use Status to move the task.</string>
     <string name="tasks_add_sub_no_reply">Couldn\'t add it. HQ didn\'t answer in time. Try again.</string>
     <string name="tasks_comment_no_reply">Couldn\'t post the comment. HQ didn\'t answer in time. Try again.</string>
-    <string name="tasks_task_archived">Task archived</string>
-    <string name="tasks_archive_subs_first">Archive its sub-tasks first.</string>
-    <string name="tasks_archive_no_reply">Couldn\'t archive it, HQ didn\'t answer.</string>
+    <string name="tasks_delete_subs_first">Delete its sub-tasks first.</string>
+    <string name="tasks_delete_no_reply">Couldn\'t delete it, HQ didn\'t answer.</string>
     <string name="tasks_task_added">Task added</string>
     <string name="tasks_no_initiative">No initiative</string>
     <string name="tasks_old">Old</string>
@@ -4387,7 +4390,6 @@
     <string name="phone_settings_key_note">HQ keeps the key on this phone and never shows it again.</string>
     <string name="phone_settings_key_saved">%1$s key saved.</string>
     <string name="settings_first_choice">First choice</string>
-    <string name="settings_if_down">If the one before is down</string>
     <string name="settings_credits_left">%1$s credits left</string>
     <string name="settings_credits_left_of">%1$s of %2$s credits left</string>
     <string name="settings_not_metered">Not metered</string>
@@ -4663,6 +4665,13 @@
     <string name="helpers_hide_archived">Hide archived</string>
     <string name="inbox_chip_hq">HQ</string>
     <string name="inbox_back">Back to Inbox</string>
+    <string name="inbox_needs_offline_none">HQ has not answered yet, so what waits on you cannot be shown.</string>
+    <string name="inbox_needs_offline_last">Can\'t get to HQ right now. These are the last things it asked.</string>
+    <string name="inbox_take_a_look">Take a look</string>
+    <string name="inbox_decided_today">You decided today</string>
+    <string name="inbox_if_allowed">HQ records your yes. What asked then goes ahead.</string>
+    <string name="inbox_if_declined">Nothing is done.</string>
+    <string name="inbox_put_off">Not now. Nothing was done.</string>
     <string name="inbox_caught_up_body">Nothing is waiting on you. Checked at %1$s.</string>
     <string name="inbox_clear_one">Clear %1$s</string>
     <string name="inbox_d_asked_by">Asked by</string>
@@ -4731,6 +4740,7 @@
     <string name="helpers_attach_search_notes">Search your Vault</string>
     <string name="helpers_attach_search_tasks">Search your tasks</string>
     <string name="helpers_attach_none">Nothing matches</string>
+    <string name="helpers_attach_no_reply">Couldn\'t search, HQ didn\'t answer.</string>
     <string name="helpers_attach_remove">Remove %1$s</string>
     <string name="helpers_attach_repo_hint">owner/name</string>
     <string name="helpers_agents_none">None of the helpers HQ knows are installed on this computer.</string>
@@ -4934,7 +4944,7 @@
     <string name="vault_chat_starred">Starred messages</string>
     <string name="vault_starred_loading">Getting starred messages</string>
     <string name="vault_starred_empty">Nothing starred yet. Star a message in the chat to keep it here.</string>
-    <string name="vault_starred_failed">Starred messages did not load. Check your connection and try again.</string>
+    <string name="vault_starred_failed">Starred messages did not load.</string>
     <string name="vault_starred_open_failed">Could not open that message, try again.</string>
     <string name="vault_hq_changed">HQ changed this.</string>
     <string name="vault_keep">Keep</string>
@@ -5000,6 +5010,7 @@
     </plurals>
     <string name="settings_suggests_stays">These counts stay on your HQ. They are never sent to an AI service.</string>
     <string name="settings_suggests_unknown">HQ has not said yet</string>
+    <string name="settings_suggests_no_answer">HQ did not answer</string>
     <string name="settings_suggests_loading">Asking HQ</string>
     <plurals name="settings_suggests_empty">
         <item quantity="one">HQ has not suggested anything in the last %1$s day.</item>
@@ -5036,9 +5047,9 @@
     <string name="suite_bar_make_smaller">Make it smaller</string>
     <string name="suite_bar_move">Move the original to the trash</string>
     <string name="suite_bar_not_now">Not now</string>
-    <string name="suite_bar_keep">Keep the original in a sink</string>
-    <string name="suite_keep_title">Keep the original in a sink</string>
-    <string name="suite_keep_none">No sink is answering. Add one under Cold storage.</string>
+    <string name="suite_bar_keep">Keep the original in cold storage</string>
+    <string name="suite_keep_title">Keep the original in cold storage</string>
+    <string name="suite_keep_none">No store is answering. Add one in Settings, under Backup.</string>
     <string name="suite_keep_go">Keep it there</string>
     <string name="suite_undo_title">Bring the original back</string>
     <string name="suite_undo_go">Bring it back</string>
@@ -5075,6 +5086,7 @@
     <string name="docblocks_fmt_quote">Quote</string>
     <string name="docblocks_delete">Delete</string>
     <string name="docblocks_cancel">Cancel</string>
+    <string name="notes_edit_offline">Can\'t get to HQ right now. What you typed is still here.</string>
     <string name="docblocks_failed">That change was refused. The block may have changed since you opened this, or what you wrote is more than one block.</string>
     <string name="docblocks_table_open">Insert table</string>
     <string name="docblocks_table_title">Insert a table</string>
@@ -5090,6 +5102,8 @@
     <string name="docblocks_replace_with">Replace with</string>
     <string name="docblocks_replace_go">Replace all</string>
     <string name="docblocks_replace_done">Blocks changed: %1$s. Blocks refused: %2$s.</string>
+    <string name="docblocks_replace_none">Nothing in this note matches that.</string>
+    <string name="docblocks_replace_cut">HQ stopped answering part way. Some blocks may already have changed.</string>
     <string name="slides_loading">Loading the slides…</string>
     <string name="slides_load_failed">Couldn\'t load the slides. Check that HQ is running.</string>
     <string name="slides_empty">This deck has no cards yet.</string>
@@ -5140,10 +5154,10 @@
     <string name="comments_failed">HQ couldn\'t make that change. The note may have changed since you opened this.</string>
     <string name="comments_author">Phone</string>
     <string name="cold_title">Cold storage</string>
-    <string name="cold_explain">A sink keeps sealed copies of large originals away from this phone, so you can make space without losing them. A folder on a card or drive is made on a computer; here you can add one kept by a paired machine.</string>
-    <string name="cold_loading">Looking for your sinks…</string>
-    <string name="cold_unavailable">Couldn\'t ask HQ for your sinks just now.</string>
-    <string name="cold_empty">No sinks yet.</string>
+    <string name="cold_explain">A store keeps sealed copies of large originals away from this phone, so you can make space without losing them. A folder on a card or drive is set up on a computer. Here you can add one kept by a paired machine.</string>
+    <string name="cold_loading">Looking for your stores…</string>
+    <string name="cold_unavailable">Couldn\'t ask HQ for your stores just now.</string>
+    <string name="cold_empty">No stores yet.</string>
     <string name="cold_kind_peer">Paired machine</string>
     <string name="cold_kind_folder">Folder</string>
     <string name="cold_reachable">Answering now</string>
@@ -5154,11 +5168,11 @@
     <string name="cold_name">Name</string>
     <string name="cold_addr">Address on this phone</string>
     <string name="cold_addr_hint">The machine keeping the copies runs hq suite sink peer-serve, and its port is forwarded here. It looks like 127.0.0.1:5700.</string>
-    <string name="cold_make">Make the sink</string>
+    <string name="cold_make">Make the store</string>
     <string name="cold_cancel">Cancel</string>
     <string name="cold_failed">Couldn\'t make it. Check the name (lowercase letters, digits and dashes), the address, and that the machine is running.</string>
     <string name="cold_code_title">Write down the code for %1$s</string>
-    <string name="cold_code_body">This is the only time it is shown. HQ does not keep it, and without it nothing sealed into this sink can be opened, by you or by anyone.</string>
+    <string name="cold_code_body">This is the only time it is shown. HQ does not keep it, and without it nothing sealed into this store can be opened, by you or by anyone.</string>
     <string name="cold_code_done">I wrote it down</string>
     <string name="cold_check_title">Check %1$s</string>
     <string name="cold_code_label">Recovery code</string>
@@ -5320,6 +5334,7 @@
     <string name="grants_session_empty">No access grants for this helper yet.</string>
     <string name="grants_loading">Loading access...</string>
     <string name="grants_load_failed">Could not load access grants.</string>
+    <string name="grants_not_known">Not known. HQ could not say.</string>
     <string name="rules_learned_title">Pushes HQ may do without asking</string>
     <string name="rules_learned_body">You chose \"Always allow\" on these. HQ checks the commits first, a rule lapses after a month unused, and one No removes it.</string>
     <string name="rules_learned_empty">None yet. HQ offers one after you have approved the same push three times.</string>
@@ -5711,7 +5726,7 @@
     <string name="reminders_empty_done">Nothing has finished yet.</string>
     <string name="reminders_load_failed">Your reminders could not be loaded.</string>
     <string name="reminders_in_zone">Times are in %1$s.</string>
-    <string name="reminders_no_zone">HQ does not know your time zone yet. Times use this browser\'s zone.</string>
+    <string name="reminders_no_zone">HQ does not know your time zone yet. Times use this device\'s zone.</string>
     <string name="reminders_keeps_asking">Keeps reminding you</string>
     <string name="reminders_rang">Rang %1$s</string>
     <string name="reminders_mark_done">Done</string>
@@ -5721,6 +5736,7 @@
     <string name="reminders_snooze_tomorrow">Tomorrow morning</string>
     <string name="reminders_snooze_monday">Next Monday</string>
     <string name="reminders_stop">Stop this reminder</string>
+    <string name="reminders_stop_short">Stop</string>
     <string name="reminders_status_done">Done</string>
     <string name="reminders_status_cancelled">Stopped</string>
     <string name="reminders_status_lapsed">Never answered</string>
@@ -6059,6 +6075,7 @@
     <string name="topic_set_settle_after_line">Quiet, with nothing waiting on you</string>
     <string name="topic_set_note">Every fold can be undone, and a settled topic can be brought back.</string>
     <string name="topic_set_failed">Couldn\'t change this. Try again.</string>
+    <string name="topic_set_load_failed">HQ did not answer, so nothing is shown.</string>
     <string name="topic_set_unavailable">This HQ does not have topics yet.</string>
     <plurals name="topic_duration_minutes">
         <item quantity="one">%1$s minute</item>
@@ -6144,8 +6161,8 @@
     <string name="vault_area_gone">That topic is gone. Its notes are still in the Vault.</string>
     <string name="vault_area_remove">Remove</string>
     <string name="vault_area_remove_note">Remove %1$s from this topic</string>
-    <string name="vault_area_unbind">Stop</string>
-    <string name="vault_area_unbind_folder">Stop %1$s belonging to this topic</string>
+    <string name="vault_area_unbind">Remove</string>
+    <string name="vault_area_unbind_folder">Remove the folder %1$s from this topic</string>
     <string name="vault_area_source_task">From a task</string>
     <string name="vault_area_source_folder">From a folder</string>
     <string name="vault_area_source_owner">Added by you</string>

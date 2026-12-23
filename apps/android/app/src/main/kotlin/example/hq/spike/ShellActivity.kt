@@ -711,6 +711,7 @@ class ShellActivity : ComponentActivity() {
                         }
                     },
                     topActions = { place ->
+                        if (place == Place.Helpers) example.hq.spike.ui.helpers.StopEverythingButton { helpers.actions.onStopEverythingAsk(true) }
                         if (place == Place.Chat && shown is Connection.Connected) example.hq.spike.ui.walkaway.WalkAwayButton(walkAwayUi, walkAway::open)
                         if (place == Place.Tasks && tasksState.tab == TaskTab.All) IconButton({ tasks.actions.onFilter(true) }, Modifier.size(48.dp)) { Icon(HqIcons.Filter, "Filter", Modifier.size(24.dp), tint = if (tasksState.scope == TaskScope.Everything) Mts.Ink else Mts.BrandGreen) }
                     },

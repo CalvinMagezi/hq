@@ -8,13 +8,16 @@ import example.hq.spike.ui.inbox.SandboxGrantWords
 import example.hq.spike.ui.shell.Words
 import java.time.Instant
 
-/** What the Access page has read from HQ: the week's counts, the standing rules, and the grants of every helper. */
+/**
+ * What the Access page has read from HQ: the week's counts, the standing rules, and the grants of every helper. A list is null until HQ
+ * has given it, so the page never says "none" about a permission that may be in place.
+ */
 data class AccessData(
     val summary: SandboxSummaryResponse? = null,
-    val rules: List<SandboxGrant> = emptyList(),
-    val grants: List<SandboxGrant> = emptyList(),
+    val rules: List<SandboxGrant>? = null,
+    val grants: List<SandboxGrant>? = null,
     val loaded: Boolean = false,
-    /** None of the three reads got an answer. */
+    /** The last look got no answer for the rules or for the grants. */
     val failed: Boolean = false,
 )
 

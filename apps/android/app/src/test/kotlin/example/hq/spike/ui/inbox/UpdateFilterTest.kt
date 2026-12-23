@@ -77,6 +77,17 @@ class UpdateFilterTest {
         assertEquals("HQ", UpdateFilter.Hq.word(w))
     }
 
+    @Test fun aChipShowsOnlyWhileThereIsSomethingToChoose() {
+        fun counts(tasks: Int, helpers: Int, hq: Int) = mapOf(UpdateFilter.All to tasks + helpers + hq, UpdateFilter.Tasks to tasks, UpdateFilter.Helpers to helpers, UpdateFilter.Hq to hq)
+        assertEquals(listOf(UpdateFilter.All, UpdateFilter.Tasks, UpdateFilter.Hq), UpdateKinds.chips(counts(2, 0, 1), UpdateFilter.All))
+        assertEquals("one kind is the whole list", emptyList<UpdateFilter>(), UpdateKinds.chips(counts(0, 0, 3), UpdateFilter.All))
+        assertEquals(
+            "a chip that was just emptied stays, so there is a way back to All",
+            listOf(UpdateFilter.All, UpdateFilter.Tasks, UpdateFilter.Hq), UpdateKinds.chips(counts(0, 0, 3), UpdateFilter.Tasks),
+        )
+        assertEquals(listOf(UpdateFilter.All, UpdateFilter.Hq), UpdateKinds.chips(counts(0, 0, 3), UpdateFilter.Hq))
+    }
+
     // ---------------------------------------------------------------- from what HQ sends
 
     private fun item(source: String?, link: String? = null, dialog: AlertDialog? = null) =

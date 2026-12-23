@@ -115,7 +115,7 @@ class WaitingGroupsFrameTest {
 
     @Test fun oldRowWrapsAtTwoHundredPercentWithoutClipping() {
         val widthDp = 360
-        val task = oldTask("1")
+        val task = oldTask("1").copy(status = "to_do", readyAt = null)
         rule.setContent {
             val d = LocalDensity.current
             CompositionLocalProvider(LocalDensity provides Density(d.density, 2.0f)) {
@@ -127,7 +127,7 @@ class WaitingGroupsFrameTest {
             }
         }
         rule.waitForIdle()
-        assertFalse(cutOff("Old", widthDp))
+        assertFalse(cutOff("High · Old", widthDp))
         assertFalse(cutOff(task.title, widthDp))
     }
 

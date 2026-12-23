@@ -60,7 +60,7 @@ class BackupFactsTest {
         val c = card(f)
         assertEquals(BackupWords.Tone.Good, c.tone)
         assertEquals("Backup is not set up", c.title)
-        assertEquals(listOf(BackupWords.Action.SaveCopy, BackupWords.Action.TurnOn), c.actions)
+        assertEquals(listOf(BackupWords.Action.TurnOn, BackupWords.Action.SaveCopy), c.actions)
         assertFalse(BackupWords.warns(f, now))
     }
 
@@ -79,7 +79,7 @@ class BackupFactsTest {
         val f = BackupFacts(saveCopyOn = false)
         assertFalse(BackupWords.warns(f, now))
         assertEquals(BackupWords.Tone.Good, card(f).tone)
-        assertEquals(listOf(BackupWords.Action.GotIt, BackupWords.Action.TurnOn), card(f).actions)
+        assertEquals(listOf(BackupWords.Action.TurnOn, BackupWords.Action.GotIt), card(f).actions)
         assertEquals(2, card(f).sentences.size)
         val done = card(f.copy(gotItDismissed = true))
         assertEquals(1, done.sentences.size)
