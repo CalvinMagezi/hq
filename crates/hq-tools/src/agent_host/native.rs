@@ -559,6 +559,23 @@ impl NativeBackend {
         }
     }
 
+    /// Waits for typed text to land: the pane goes quiet, or the agent has already taken it. One
+    /// that shows a spinner is never quiet, so waiting only for quiet would cost the whole bound
+    /// on every message to a helper that starts at once.
+    fn echoed(&self, name: &str) -> Result<(), AgentHostError> {
+        let deadline = Instant::now() + SUBMIT_ECHO_WITHIN;
+        while Instant::now() < deadline {
+            let info = self.call("agent.get", json!({ "name": name }))?;
+            let quiet = info.get("quiet_ms").and_then(Value::as_u64).unwrap_or(0);
+            let took_it = parse_info(&info).is_some_and(|a| REACTED.contains(&a.status));
+            if took_it || quiet >= DRAWN_QUIET_MS {
+                break;
+            }
+            std::thread::sleep(DRAWN_POLL);
+        }
+        Ok(())
+    }
+
     /// Bytes the pane has printed since it started.
     fn bytes_seen(&self, name: &str) -> Result<u64, AgentHostError> {
         let info = self.call("agent.get", json!({ "name": name }))?;
@@ -1111,7 +1128,7 @@ impl HostBackend for NativeBackend {
             return Ok(PromptOutcome::Submitted);
         }
         // Let the echo of the typed text land, so only output after it counts as a reaction.
-        self.drawn(target, SUBMIT_ECHO_WITHIN)?;
+        self.echoed(target)?;
         let echoed = self.bytes_seen(target)?;
         if self.wait_for(target, &REACTED, SUBMIT_CONFIRM)?.is_some() {
             return Ok(PromptOutcome::Submitted);
