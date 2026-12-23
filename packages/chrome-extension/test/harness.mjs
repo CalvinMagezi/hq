@@ -1,8 +1,6 @@
 // A fake `chrome` for the service worker: scripted frames, a recording debugger, native messages.
-import fs from "node:fs";
-import vm from "node:vm";
+import { runWorker } from "./worker.mjs";
 
-const source = fs.readFileSync(new URL("../background.js", import.meta.url), "utf8");
 const clone = (v) => JSON.parse(JSON.stringify(v ?? null));
 export const settle = (ms = 20) => new Promise((r) => setTimeout(r, ms));
 
@@ -24,7 +22,10 @@ export function boot({ tab, frames, onFrame, onCdp, attachError } = {}) {
       return Object.fromEntries(list.filter((k) => k in store).map((k) => [k, store[k]]));
     },
     async set(obj) {
-      Object.assign(store, obj);
+      Object.assign(store, clone(obj));
+    },
+    async remove(key) {
+      delete store[key];
     },
   };
   const event = (name) => ({ addListener: (fn) => (listeners[name] = fn) });
@@ -52,6 +53,7 @@ export function boot({ tab, frames, onFrame, onCdp, attachError } = {}) {
       query: async () => [{ ...state.tab }],
       get: async () => ({ ...state.tab }),
       onCreated: event("created"),
+      onRemoved: event("removed"),
       sendMessage: async (_tabId, req, { frameId }) => {
         frameCalls.push(clone({ frameId, ...req }));
         if (req.hq === "hello") return { ok: true };
@@ -84,7 +86,7 @@ export function boot({ tab, frames, onFrame, onCdp, attachError } = {}) {
     },
   };
   const emit = (method, params) => debuggerListeners.forEach((fn) => fn({ tabId: state.tab.id }, method, params));
-  vm.runInNewContext(source, { chrome, console, setTimeout, clearTimeout, crypto, TextEncoder, URL });
+  runWorker({ chrome, console, setTimeout, clearTimeout, crypto, TextEncoder, URL });
   const created = (tab) => listeners.created(tab);
 
   async function run(msg, wait = 400) {
@@ -99,5 +101,5 @@ export function boot({ tab, frames, onFrame, onCdp, attachError } = {}) {
     }
     return sent.find((m) => m.type === "cmd_result");
   }
-  return { run, sent, frameCalls, cdpCalls, log, state, created, emit };
+  return { run, sent, frameCalls, cdpCalls, log, state, store, listeners, deliver: (m) => deliver(m), created, emit };
 }

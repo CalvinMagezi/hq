@@ -219,15 +219,36 @@ impl Router {
             path = format!("{}/{} - {name} ({n}).md", draft.folder, draft.date);
             n += 1;
         }
+        let mut frontmatter = draft.frontmatter.clone();
+        frontmatter.push(("source_ref".to_string(), draft.source_ref.clone().into()));
+        self.write_imported(&path, &draft.title, &frontmatter, body)?;
+        Ok(path)
+    }
+
+    pub(super) fn note_exists(&self, path: &str) -> bool {
+        self.vault.note_exists(path)
+    }
+
+    pub(super) fn read_note(&self, path: &str) -> Option<Note> {
+        self.vault.read_note(path).ok()
+    }
+
+    /// Writes a note made of outside text, and records it as such.
+    pub(super) fn write_imported(
+        &self,
+        path: &str,
+        title: &str,
+        fields: &[(String, serde_json::Value)],
+        body: String,
+    ) -> Result<()> {
         let mut frontmatter = std::collections::HashMap::new();
-        for (key, value) in &draft.frontmatter {
+        for (key, value) in fields {
             frontmatter.insert(key.clone(), serde_yaml::to_value(value)?);
         }
-        frontmatter.insert("source_ref".into(), draft.source_ref.clone().into());
         let note = Note {
-            title: draft.title.clone(),
+            title: title.to_string(),
             content: body,
-            path: path.clone(),
+            path: path.to_string(),
             frontmatter,
             note_type: None,
             tags: Vec::new(),
@@ -238,10 +259,10 @@ impl Router {
             updated_at: None,
             modified_at: Utc::now(),
         };
-        self.vault.write_note(&path, &note)?;
+        self.vault.write_note(path, &note)?;
         Recorder::new(self.db.clone(), self.vault.vault_path().to_path_buf())
-            .record(&path, &Writer::imported("intake"));
-        Ok(path)
+            .record(path, &Writer::imported("intake"));
+        Ok(())
     }
 
     /// A note in the draft's folder that names the document, or has the same date and title.

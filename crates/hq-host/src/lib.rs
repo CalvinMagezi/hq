@@ -36,6 +36,8 @@ mod browser;
 #[cfg(unix)]
 mod chrome_install;
 #[cfg(unix)]
+mod meet_journal;
+#[cfg(unix)]
 pub use chrome_install::{
     InstallPlan, InstallReport, default_hosts_dir, embedded_version as chrome_extension_version,
     install as install_chrome_host, refresh_extension as refresh_chrome_extension,
