@@ -1024,6 +1024,18 @@ pub fn set_wake(conn: &Connection, id: &str, reason: &str) -> Result<bool> {
     Ok(n == 1)
 }
 
+/// Give back a wake that was taken and could not be used yet, for the next pass. Nothing about the
+/// session changed, so no watcher is told: telling them would start that pass at once, and a wake
+/// nobody can use would go round without end. A newer wake set meanwhile is kept.
+pub fn hand_back_wake(conn: &Connection, id: &str, reason: &str) -> Result<bool> {
+    let n = conn.execute(
+        "UPDATE harness_sessions SET pm_wake = ?1
+         WHERE id = ?2 AND owner_thread IS NOT NULL AND pm_wake IS NULL",
+        params![reason, id],
+    )?;
+    Ok(n == 1)
+}
+
 /// Take a pending wake, returning whether this caller won it. The reason is
 /// part of the test, so a newer wake set meanwhile is not swallowed.
 pub fn claim_wake(conn: &Connection, id: &str, reason: &str) -> Result<bool> {

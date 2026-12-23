@@ -60,6 +60,18 @@ pub fn try_claim_round(
     })
 }
 
+/// Gives back the round claimed last for `round_key`, when the fix it was for never started.
+pub fn give_back_round(db: &Database, round_key: &str, now: i64) -> Result<()> {
+    db.with_conn(|c| {
+        c.execute(
+            "UPDATE auto_fix_rounds SET rounds = rounds - 1, updated_at = ?2
+             WHERE round_key = ?1 AND rounds > 0",
+            params![round_key, now],
+        )?;
+        Ok(())
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -81,6 +93,10 @@ mod tests {
             Err(3)
         );
         assert_eq!(count(&db, "pr:acme/app#42").unwrap(), 2);
+        give_back_round(&db, "pr:acme/app#42", 103).unwrap();
+        assert_eq!(count(&db, "pr:acme/app#42").unwrap(), 1);
+        give_back_round(&db, "never-claimed", 103).unwrap();
+        assert_eq!(count(&db, "never-claimed").unwrap(), 0);
         // Independent key has its own counter.
         assert_eq!(try_claim_round(&db, "task:HQ-1", 2, 103).unwrap(), Ok(1));
     }
