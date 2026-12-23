@@ -65,7 +65,8 @@ mod tests {
         config.daemon.inbox_tidy = true;
         // No sweep yet in this process: nothing is touched.
         if !hq_db::inbox_tidy::supervisor_swept() {
-            run_inbox_tidy(&db, &config).await.unwrap();
+            let waits = run_inbox_tidy(&db, &config).await.unwrap_err();
+            assert!(waits.is::<TaskUnconfigured>(), "not counted as a run");
             assert_eq!(state(&db, &id), "pending");
         }
         hq_db::inbox_tidy::mark_supervisor_swept();
