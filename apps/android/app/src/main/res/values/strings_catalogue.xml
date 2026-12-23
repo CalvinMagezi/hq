@@ -893,7 +893,7 @@
     <string name="notes_health_skip_changed">It changed since the check</string>
     <string name="notes_health_skip_conflict">Two fixes wanted the same words</string>
     <string name="notes_write_one_yourself_or">Write one yourself, or ask HQ to write one for you.</string>
-    <string name="notes_your_notes_will_show">Your Vault will show up here</string>
+    <string name="notes_your_notes_will_show">Your notes will show up here</string>
     <string name="notes_search_your_notes">Search your Vault</string>
     <string name="notes_search_your_notes_tag">Search your Vault, or #tag</string>
     <string name="notes_discard_changes">Discard changes</string>
@@ -4936,7 +4936,7 @@
     <string name="vault_chat_starred">Starred messages</string>
     <string name="vault_starred_loading">Getting starred messages</string>
     <string name="vault_starred_empty">Nothing starred yet. Star a message in the chat to keep it here.</string>
-    <string name="vault_starred_failed">Starred messages did not load. Check your connection and try again.</string>
+    <string name="vault_starred_failed">Starred messages did not load.</string>
     <string name="vault_starred_open_failed">Could not open that message, try again.</string>
     <string name="vault_hq_changed">HQ changed this.</string>
     <string name="vault_keep">Keep</string>

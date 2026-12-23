@@ -94,6 +94,17 @@ object VaultReducer {
     /** A new action takes the snackbar: whatever was pending is replaced, not kept beside it. */
     fun pend(ui: NotesUi, undo: PendingUndo): NotesUi = ui.copy(pending = undo)
 
+    /** The page on screen when it is one HQ did not answer for, so it can be asked for again; null when it has what it needs. */
+    fun unread(ui: NotesUi): NotesRoute? = ui.top?.takeIf {
+        when (it) {
+            is NotesRoute.Reader -> ui.reader == ReaderPhase.Failed
+            is NotesRoute.Folder -> ui.folder?.failed == true
+            NotesRoute.Trash -> ui.trash.failed
+            NotesRoute.Starred -> ui.starred.failed
+            else -> false
+        }
+    }
+
     /** Undo was tapped: what it takes back (or None), and the state with the snackbar cleared. */
     fun undone(ui: NotesUi): Pair<PendingUndo, NotesUi> = ui.pending to ui.copy(pending = PendingUndo.None)
 
