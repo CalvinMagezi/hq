@@ -38,6 +38,11 @@
     <string name="backspace">Backspace</string>
     <string name="space">Space</string>
     <string name="enter">Enter</string>
+    <string name="enter_go">Go</string>
+    <string name="enter_search">Search</string>
+    <string name="enter_send">Send</string>
+    <string name="enter_next">Next</string>
+    <string name="enter_done">Done</string>
     <string name="show_symbols">Numbers and symbols</string>
     <string name="show_letters">Letters</string>
     <string name="suggestions">Suggestions</string>

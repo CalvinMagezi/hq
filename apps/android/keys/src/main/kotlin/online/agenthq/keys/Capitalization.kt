@@ -16,7 +16,11 @@ internal fun requestedCapsMode(inputType: Int): Int {
     val capsFlags = InputType.TYPE_TEXT_FLAG_CAP_CHARACTERS or InputType.TYPE_TEXT_FLAG_CAP_WORDS or
         InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
     val requested = inputType and capsFlags
-    return if (requested != 0) requested else InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
+    if (requested != 0) return requested
+    // A browser names the capitals it wants, so none means none, and a box without suggestions holds code or a user name.
+    val plain = inputType and InputType.TYPE_MASK_VARIATION == InputType.TYPE_TEXT_VARIATION_WEB_EDIT_TEXT ||
+        inputType and InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS != 0
+    return if (plain) 0 else InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
 }
 
 internal fun isPassword(inputType: Int): Boolean {

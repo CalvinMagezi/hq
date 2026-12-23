@@ -12,6 +12,14 @@ class CapitalizationTest {
     }
 
     @Test
+    fun boxesForCodeAndWebBoxesThatAskForNoCapitalsGetNone() {
+        assertEquals(0, requestedCapsMode(InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS))
+        val web = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_WEB_EDIT_TEXT
+        assertEquals(0, requestedCapsMode(web))
+        assertEquals(InputType.TYPE_TEXT_FLAG_CAP_SENTENCES, requestedCapsMode(web or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES))
+    }
+
+    @Test
     fun editorCapsFlagsAreForwardedWithoutOtherFlags() {
         val sentence = InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
         val word = InputType.TYPE_TEXT_FLAG_CAP_WORDS
