@@ -14,6 +14,10 @@ internal class Personal(private val inDictionary: (String) -> Boolean) {
     private val pairs = LinkedHashMap<Pair<String, String>, Int>()
     private val followers = HashMap<String, HashMap<String, Int>>()
 
+    /** There is something here that has not been saved. */
+    var changed = false
+        private set
+
     /** True for a word of one's own: it is left alone, however unlike English it is. */
     fun knows(word: String): Boolean = (words[word.lowercase()]?.uses ?: 0) >= OWN_AFTER
 
@@ -64,6 +68,7 @@ internal class Personal(private val inDictionary: (String) -> Boolean) {
         entry.uses += uses
         if (midSentence) entry.shown = typed
         words[key] = entry
+        changed = true
         if (words.size > MAX_WORDS) words.remove(words.keys.first())
     }
 
@@ -71,6 +76,7 @@ internal class Personal(private val inDictionary: (String) -> Boolean) {
         val pair = before to after
         val total = (pairs.remove(pair) ?: 0) + times
         pairs[pair] = total
+        changed = true
         followers.getOrPut(before) { HashMap() }[after] = total
         if (pairs.size > MAX_PAIRS) {
             val oldest = pairs.keys.first()
@@ -80,6 +86,7 @@ internal class Personal(private val inDictionary: (String) -> Boolean) {
     }
 
     fun save(): String = buildString {
+        changed = false
         for ((key, word) in words) append("w ").append(key).append(' ').append(word.shown).append(' ').append(word.uses).append('\n')
         for ((pair, times) in pairs) append("p ").append(pair.first).append(' ').append(pair.second).append(' ').append(times).append('\n')
     }
@@ -93,6 +100,7 @@ internal class Personal(private val inDictionary: (String) -> Boolean) {
             if (parts[0] == "w") words[parts[1]] = Word(parts[2], number)
             if (parts[0] == "p") follow(parts[1], parts[2], number)
         }
+        changed = false
     }
 
     private companion object {

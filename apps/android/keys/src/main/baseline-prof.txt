@@ -1,0 +1,7 @@
+# Tells Android to compile the keyboard's own code ahead of time, so the first keys after an install or an update do not
+# run through the slow interpreter. Hand-written with wildcards, like the app's: Compose ships its own rules in its libraries.
+# H = hot, S = runs at startup, P = runs after startup. A line that names only a class has it loaded and verified ahead.
+HSPLonline/agenthq/keys/**;->**(**)**
+Lonline/agenthq/keys/**;
+HSPLonline/agenthq/lexicon/**;->**(**)**
+Lonline/agenthq/lexicon/**;
