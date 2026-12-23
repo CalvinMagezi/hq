@@ -163,9 +163,10 @@ jobs:
             runner: ubuntu-22.04-arm
           - platform: darwin-aarch64
             runner: macos-15
-          # Intel Macs, cross-compiled on the Apple Silicon runner and checked under Rosetta.
+          # Intel Macs, on GitHub's Intel runners. They queue apart from the Apple Silicon ones, which
+          # were refusing jobs for hours on 2026-12-23 while every Mac leg waited on them.
           - platform: darwin-x86_64
-            runner: macos-15
+            runner: macos-15-intel
             target: x86_64-apple-darwin
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -799,8 +800,8 @@ jobs:
 
   # The Mac app, for the app's own Update control (docs/DESKTOP.md, "Updates"). Runs repository build
   # code, so no secrets and no environment, like the `build` legs. Signed ad hoc here; the app signs
-  # the copy it installs again on the Mac. A run where GitHub has no macOS runner simply carries no
-  # app: nothing below waits on it except `desktop-publish`.
+  # the copy it installs again on the Mac. A run where GitHub has no macOS runner carries no app:
+  # `completeness` says so on the release and starts another run.
   desktop-app:
     name: Mac app (build)
     if: github.ref == 'refs/heads/main'
@@ -876,8 +877,8 @@ jobs:
     name: Mac app (build Intel)
     if: github.ref == 'refs/heads/main'
     needs: [version]
-    runs-on: macos-15
-    timeout-minutes: 60
+    runs-on: macos-15-intel
+    timeout-minutes: 90
     permissions:
       contents: read # checkout only
     outputs:
@@ -953,8 +954,10 @@ jobs:
   # with the minisign key and attaches it to the release and the main channel.
   desktop-publish:
     name: Mac app (sign and publish)
-    needs: [version, sign, desktop-app]
-    if: ${{ !cancelled() && github.ref == 'refs/heads/main' && needs.version.result == 'success' && needs.sign.result == 'success' && needs.desktop-app.result == 'success' }}
+    needs: [version, package, sign, desktop-app]
+    # The app is described together with the Mac `hq` from the release manifest, so a release without
+    # that build has nothing to describe: skipped, not failed, and `completeness` names it.
+    if: ${{ !cancelled() && github.ref == 'refs/heads/main' && needs.version.result == 'success' && needs.sign.result == 'success' && needs.desktop-app.result == 'success' && contains(needs.package.outputs.platforms, 'darwin-aarch64') }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
     environment: release
@@ -1027,8 +1030,8 @@ jobs:
 
   desktop-publish-intel:
     name: Mac app (sign and publish Intel)
-    needs: [version, sign, desktop-app-intel]
-    if: ${{ !cancelled() && github.ref == 'refs/heads/main' && needs.version.result == 'success' && needs.sign.result == 'success' && needs.desktop-app-intel.result == 'success' }}
+    needs: [version, package, sign, desktop-app-intel]
+    if: ${{ !cancelled() && github.ref == 'refs/heads/main' && needs.version.result == 'success' && needs.sign.result == 'success' && needs.desktop-app-intel.result == 'success' && contains(needs.package.outputs.platforms, 'darwin-x86_64') }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
     environment: release
@@ -1044,3 +1047,81 @@ jobs:
       VERSION: ${{ needs.version.outputs.version }}
       TAG: ${{ needs.version.outputs.tag }}
     steps: *desktop-publish-steps
+
+  # Says on the release what it does not carry, and starts another run of the same commit when
+  # something is missing, so the newest release ends up whole without anyone pressing anything.
+  # A published release is never changed apart from its notes. Runs no build code.
+  completeness:
+    name: Say what the release lacks
+    needs: [version, sign, android-publish, desktop-publish, desktop-publish-intel]
+    if: ${{ !cancelled() && github.ref == 'refs/heads/main' && needs.version.result == 'success' && needs.sign.result == 'success' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write # edit the release notes
+      actions: write # list this workflow's runs and start one
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      VERSION: ${{ needs.version.outputs.version }}
+      TAG: ${{ needs.version.outputs.tag }}
+      SHA: ${{ github.sha }}
+      RUN_ID: ${{ github.run_id }}
+      RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+      # Runs one commit may have: the first and two more. A Mac shortage that outlasts them waits for
+      # the next merge.
+      MAX_RUNS: "3"
+      # A run started by hand with these set must not lose them in the run that follows it.
+      REQUIRES_SNAPSHOT: ${{ inputs.requires_db_snapshot || 'false' }}
+      MIN_UPDATER: ${{ inputs.min_updater_version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          sparse-checkout: |
+            scripts/release
+          sparse-checkout-cone-mode: false
+
+      - name: Write what is missing on the release
+        id: check
+        run: |
+          set -euo pipefail
+          missing=$(gh release view "$TAG" --json assets --jq '.assets[].name' | bash scripts/release/completeness.sh --version "$VERSION")
+          notes="Build of ${SHA} from main. Promote with the Promote workflow."
+          if [ -z "$missing" ]; then
+            echo "complete=true" >> "$GITHUB_OUTPUT"
+            echo "$TAG carries everything." >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "complete=false" >> "$GITHUB_OUTPUT"
+            list=$(sed 's/^/- /' <<< "$missing")
+            notes+=$'\n\n'"**Not in this build:**"$'\n'"$list"$'\n\n'"These did not build or publish in [this run]($RUN_URL). Devices that need them stay on the last build that had them."
+            printf '%s is missing:\n%s\n' "$TAG" "$list" >> "$GITHUB_STEP_SUMMARY"
+            echo "::warning title=Incomplete release::$TAG is missing: $(paste -sd, <<< "$missing")"
+          fi
+          gh release edit "$TAG" --notes "$notes"
+
+      # Only while this commit is still main's head and nothing else is running or waiting: a newer
+      # commit brings its own run, and a second waiting run would replace that one.
+      - name: Start another run for what is missing
+        if: steps.check.outputs.complete == 'false'
+        run: |
+          set -euo pipefail
+          head=$(gh api "repos/$GH_REPO/commits/main" --jq .sha)
+          if [ "$head" != "$SHA" ]; then
+            echo "main has moved to ${head:0:7}; its run will carry the pieces."
+            exit 0
+          fi
+          runs=$(gh api "repos/$GH_REPO/actions/workflows/release.yml/runs?head_sha=$SHA&per_page=1" --jq .total_count)
+          if [ "$runs" -ge "$MAX_RUNS" ]; then
+            echo "::warning::${SHA:0:7} has had $runs Release runs; not starting another."
+            exit 0
+          fi
+          others=$(gh api "repos/$GH_REPO/actions/workflows/release.yml/runs?per_page=20" \
+            --jq "[.workflow_runs[] | select(.status != \"completed\" and .id != $RUN_ID)] | length")
+          if [ "$others" != "0" ]; then
+            echo "Another Release run is already running or waiting."
+            exit 0
+          fi
+          gh workflow run release.yml --ref main -f "requires_db_snapshot=$REQUIRES_SNAPSHOT" -f "min_updater_version=$MIN_UPDATER"
+          echo "Started another run for ${SHA:0:7}." >> "$GITHUB_STEP_SUMMARY"
