@@ -4416,6 +4416,22 @@ async fn a_writer_that_reported_done_frees_the_folder_for_the_next_stage() {
 }
 
 #[tokio::test]
+async fn a_writer_that_only_waits_is_refused_with_the_shorter_way_out() {
+    let db = Arc::new(Database::open_memory().unwrap());
+    let (_dir, host) = startable_host();
+    let first = spawn_on(&db, Arc::new(host), writer(&[])).await.unwrap();
+    let id = first["session_id"].as_str().unwrap();
+    for (status, waits) in [("working", false), ("done", true)] {
+        let list = live_list(id).replace("idle", status);
+        let (_dir, host) = fake_host(&[("agent list", list, None)]);
+        let err = spawn_on(&db, Arc::new(host), writer(&[])).await;
+        let err = err.unwrap_err().to_string();
+        assert!(err.contains("already writes in /t"), "{err}");
+        assert_eq!(err.contains("harness_session_send"), waits, "{err}");
+    }
+}
+
+#[tokio::test]
 async fn a_worker_may_not_be_given_paths_its_delegator_owns() {
     let db = Arc::new(Database::open_memory().unwrap());
     let start = |req: SpawnRequest<'static>| {
