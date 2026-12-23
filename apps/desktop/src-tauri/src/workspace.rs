@@ -162,6 +162,7 @@ pub async fn show_view(app: &AppHandle, desktop: &Desktop, view: View) -> Result
             // HQ can take a moment to answer. Somewhere else was asked for meanwhile: the page stays
             // out of sight, ready, instead of covering what the person went to.
             if ASKED.load(Ordering::SeqCst) != asked {
+                keep_main_behind(app, &window);
                 return Ok(());
             }
             if page == MainView::Ready {
@@ -330,6 +331,13 @@ pub async fn preload_main(app: &AppHandle, desktop: &Desktop) -> Result<(), Stri
         return Ok(());
     }
     show_main_page(app, &window, desktop, "/").await?;
+    keep_main_behind(app, &window);
+    Ok(())
+}
+
+/// Hides HQ's web view when another view is in front: a view just made is shown at once and takes
+/// the keyboard.
+fn keep_main_behind(app: &AppHandle, window: &Window) {
     if !matches!(current(app), View::Web(_))
         && let Some(view) = overlay(app, MAIN)
     {
@@ -338,7 +346,6 @@ pub async fn preload_main(app: &AppHandle, desktop: &Desktop) -> Result<(), Stri
             refocus(app);
         }
     }
-    Ok(())
 }
 
 /// Shows HQ's web app at one page, or brings its view forward and takes it there.
