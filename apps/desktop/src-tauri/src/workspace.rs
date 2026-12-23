@@ -127,9 +127,13 @@ fn overlay(app: &AppHandle, label: &str) -> Option<Webview> {
     app.get_webview(label)
 }
 
+/// How many times a view was asked for, so a slow one can tell that it is no longer the last.
+static ASKED: AtomicU64 = AtomicU64::new(0);
+
 /// Shows one view of the stage and hides the other covering view. Opens the window first when it
 /// is closed. A web page the app does not allow, and a proxy that is not up, come back as text.
 pub async fn show_view(app: &AppHandle, desktop: &Desktop, view: View) -> Result<(), String> {
+    let asked = ASKED.fetch_add(1, Ordering::SeqCst) + 1;
     if window(app).is_none() {
         build(app).map_err(|e| e.to_string())?;
     }
@@ -154,7 +158,14 @@ pub async fn show_view(app: &AppHandle, desktop: &Desktop, view: View) -> Result
         }
         View::Web(path) => {
             // A view just made is still blank; it reveals itself once its page has loaded.
-            if show_main_page(app, &window, desktop, path).await? == MainView::Ready {
+            let page = show_main_page(app, &window, desktop, path).await?;
+            // HQ can take a moment to answer. Somewhere else was asked for meanwhile: the page stays
+            // out of sight, ready, instead of covering what the person went to.
+            if ASKED.load(Ordering::SeqCst) != asked {
+                keep_main_behind(app, &window);
+                return Ok(());
+            }
+            if page == MainView::Ready {
                 reveal(app, MAIN, CONTROL);
             }
         }
@@ -254,6 +265,25 @@ pub fn remember_place(app: &AppHandle) {
     });
 }
 
+/// macOS ended a view's page process (it does so when memory runs out), which leaves the view blank.
+/// Loads it again; the shells and HQ itself never noticed.
+#[cfg(target_os = "macos")]
+pub fn revive(view: &Webview) {
+    static REVIVALS: Mutex<Option<model::Revivals>> = Mutex::new(None);
+    let label = view.label();
+    let may = REVIVALS.lock().is_ok_and(|mut kept| {
+        kept.get_or_insert_default()
+            .allow(label, std::time::Instant::now())
+    });
+    if !may {
+        eprintln!("the {label} page keeps ending; not loading it again");
+        return;
+    }
+    if let Err(e) = view.reload() {
+        eprintln!("could not load the {label} page again: {e}");
+    }
+}
+
 /// Gives the keyboard to the view that is in front, for when the window becomes active again.
 pub fn refocus(app: &AppHandle) {
     let label = match current(app) {
@@ -320,6 +350,13 @@ pub async fn preload_main(app: &AppHandle, desktop: &Desktop) -> Result<(), Stri
         return Ok(());
     }
     show_main_page(app, &window, desktop, "/").await?;
+    keep_main_behind(app, &window);
+    Ok(())
+}
+
+/// Hides HQ's web view when another view is in front: a view just made is shown at once and takes
+/// the keyboard.
+fn keep_main_behind(app: &AppHandle, window: &Window) {
     if !matches!(current(app), View::Web(_))
         && let Some(view) = overlay(app, MAIN)
     {
@@ -328,7 +365,6 @@ pub async fn preload_main(app: &AppHandle, desktop: &Desktop) -> Result<(), Stri
             refocus(app);
         }
     }
-    Ok(())
 }
 
 /// Shows HQ's web app at one page, or brings its view forward and takes it there.

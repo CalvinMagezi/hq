@@ -2,8 +2,8 @@
 import { invoke } from '@tauri-apps/api/core'
 import { t, type StringKey } from '../../../../hq-web/src/strings'
 import { forwardNote, forwardTitle, offeredWords } from '../services'
-import { hostStateWords, type HostRow } from './hostState'
-import { $, button, clock, confirmDialog, copy, el, guarded, show, toast, unchanged } from './dom'
+import { agoWords, hostStateWords, type HostRow } from './hostState'
+import { $, button, clock, confirmDialog, copy, el, guarded, message, onPress, redraw, show, toast, unchanged } from './dom'
 
 interface Qr {
   size: number
@@ -68,6 +68,7 @@ interface Awareness {
 }
 
 const QR_QUIET_CELLS = 2
+const QR_PIXELS = 256
 const DIGITS_MAX_LEN = 8
 
 // What the person last typed for each waiting device stays on screen until the device is gone.
@@ -79,11 +80,16 @@ let openStaffTab: () => void = () => {}
 let hostRows = new Map<string, HostRow>()
 let shownPeers: Peer[] = []
 let hostsAsked = 0
+let askingHosts = false
+// What the list of paired devices could not be read for, so the line goes once it can be.
+let peersError = ''
 const MS_PER_SECOND = 1000
+// A computer's state changes over minutes, and asking a sleeping one takes seconds.
+const HOSTS_EVERY_MS = 15_000
 
 function drawQr(canvas: HTMLCanvasElement, qr: Qr) {
   const cells = qr.size + QR_QUIET_CELLS * 2
-  const scale = Math.max(1, Math.floor(canvas.width / cells))
+  const scale = Math.max(1, Math.floor(QR_PIXELS / cells))
   canvas.width = cells * scale
   canvas.height = cells * scale
   const ctx = canvas.getContext('2d')
@@ -113,7 +119,7 @@ function pendingCard(p: Pending): HTMLElement {
   const box = el('div', '', 'a-card')
   box.append(el('b', t('dev_wants', { name: p.name, id: p.joiner_short })))
   box.append(el('p', t('dev_wants_note'), 'hub-why'))
-  const input = el('input', '', 'a-field')
+  const input = el('input', '', 'a-input hub-digits')
   input.type = 'text'
   input.inputMode = 'numeric'
   input.autocomplete = 'off'
@@ -148,9 +154,8 @@ function pendingCard(p: Pending): HTMLElement {
 }
 
 function renderPending(list: Pending[]) {
-  if (unchanged('pending', list.map((p) => [p.id, p.tries_left, outcomes.get(p.id)]))) return
-  const host = $('pending')
-  host.replaceChildren(...list.map(pendingCard))
+  const signature = list.map((p) => [p.id, p.tries_left, outcomes.get(p.id)])
+  redraw('pending', signature, () => list.map(pendingCard))
 }
 
 async function revokePeer(peer: Peer) {
@@ -167,21 +172,26 @@ async function revokePeer(peer: Peer) {
     justPaired = ''
     if (done.claude_warning) toast(t('dev_removed_warn', { name: peer.name, warning: done.claude_warning }), t('dev_open_helpers'), openStaffTab)
     else toast(t('dev_removed', { name: peer.name }))
-  } catch {
-    $('devices-error').textContent = t('dev_remove_off', { name: peer.name })
+  } catch (e) {
+    $('devices-error').textContent = t('dev_remove_failed', { name: peer.name, error: message(e) })
   }
   await refreshDevices()
+}
+
+const nowSeconds = () => Math.floor(Date.now() / MS_PER_SECOND)
+
+function seenWords(peer: Peer): string {
+  if (peer.last_seen_at === null) return t('dev_row_never', { id: peer.short_id })
+  return t('dev_row', { id: peer.short_id, seen: agoWords(peer.last_seen_at, nowSeconds()) })
 }
 
 function peerRow(peer: Peer): HTMLElement {
   const item = el('div', '', 'a-li')
   const label = el('div', '', 'a-li-main')
-  const subtitle = peer.last_seen_at === null
-    ? t('dev_row_never', { id: peer.short_id })
-    : t('dev_row', { id: peer.short_id, seen: clock(peer.last_seen_at) })
-  label.append(el('b', peer.name), el('span', subtitle))
   const known = hostRows.get(peer.name)
-  const words = known ? hostStateWords(known.state, known.last_seen, Math.floor(Date.now() / MS_PER_SECOND)) : null
+  const words = known ? hostStateWords(known.state, known.last_seen, nowSeconds()) : null
+  // The state says when it was seen, so the line under the name does not say it again.
+  label.append(el('b', peer.name), el('span', words ? peer.short_id : seenWords(peer)))
   const remove = button(t('dev_remove'), () => void guarded('devices-error', () => revokePeer(peer)))
   remove.className = 'a-btn compact quiet'
   if (words) item.append(label, el('span', words.text, `a-state ${words.tone}`), remove)
@@ -198,9 +208,12 @@ function renderPeers(peers: Peer[]) {
   shownPeers = peers
   $('just-paired').textContent = justPaired
   show('just-paired', justPaired !== '')
-  const states = peers.map((p) => [p.id, p.name, p.last_seen_at !== null, hostRows.get(p.name)?.state, hostRows.get(p.name)?.last_seen])
-  if (unchanged('peers', states)) return
-  $('peers').replaceChildren(...peers.map(peerRow))
+  // The words themselves, so a time that reads the same draws nothing.
+  const words = peers.map((p) => {
+    const known = hostRows.get(p.name)
+    return [p.id, p.name, known ? hostStateWords(known.state, known.last_seen, nowSeconds()) : seenWords(p)]
+  })
+  redraw('peers', words, () => peers.map(peerRow))
   $('peers-empty').hidden = peers.length > 0
 }
 
@@ -254,16 +267,19 @@ function labelDevices() {
 }
 
 // The hosts probe can take seconds (a sleeping computer times out), so it never holds the list:
-// the peers draw at once and are redrawn when the states arrive. Only the newest answer counts.
+// the peers draw at once and are redrawn when the states arrive. One question at a time.
 async function refreshHostStates() {
-  const asked = ++hostsAsked
+  if (askingHosts || Date.now() - hostsAsked < HOSTS_EVERY_MS) return
+  askingHosts = true
   try {
     const answer = await invoke<{ hosts?: HostRow[] }>('hub_read', { what: { kind: 'hosts' } })
-    if (asked !== hostsAsked) return
     hostRows = new Map((answer.hosts ?? []).map((h) => [h.host, h]))
     renderPeers(shownPeers)
   } catch {
     // HQ not answering leaves the peers as they were: no state is better than a wrong one.
+  } finally {
+    askingHosts = false
+    hostsAsked = Date.now()
   }
 }
 
@@ -277,12 +293,15 @@ export async function refreshDevices() {
   if (state.ticket) {
     $('ticket-link').textContent = state.ticket.link
     $('ticket-until').textContent = t('dev_code_until', { time: clock(state.ticket.expires_at) })
-    if (state.ticket.qr) drawQr($<HTMLCanvasElement>('qr'), state.ticket.qr)
+    if (state.ticket.qr && !unchanged('qr', state.ticket.link)) drawQr($<HTMLCanvasElement>('qr'), state.ticket.qr)
   }
   renderForwards(state)
   renderPending(state.pending)
   renderPeers(state.peers)
-  if (state.peers_error) $('devices-error').textContent = state.peers_error
+  const said = $('devices-error')
+  if (state.peers_error) said.textContent = state.peers_error
+  else if (peersError && said.textContent === peersError) said.textContent = ''
+  peersError = state.peers_error ?? ''
   void refreshHostStates()
 }
 
@@ -346,40 +365,28 @@ async function saveAwareness() {
 
 export function wireDevices(onOpenStaff: () => void) {
   openStaffTab = onOpenStaff
-  $('devices-on').addEventListener('click', () =>
-    guarded('devices-error', async () => {
-      try {
-        await invoke('pairing_start')
-      } catch {
-        $('devices-error').textContent = t('dev_port_taken')
-        return
-      }
+  const pairing = (id: string, command: string) =>
+    onPress(id, 'devices-error', async () => {
+      await invoke(command)
       await refreshDevices()
-    }),
-  )
-  $('devices-off-btn').addEventListener('click', () =>
-    guarded('devices-error', async () => {
-      await invoke('pairing_stop')
-      await refreshDevices()
-    }),
-  )
-  $('show-code').addEventListener('click', () =>
-    guarded('devices-error', async () => {
-      await invoke('pairing_begin')
-      await refreshDevices()
-    }),
-  )
-  $('cancel-ticket').addEventListener('click', () =>
-    guarded('devices-error', async () => {
-      await invoke('pairing_cancel')
-      await refreshDevices()
-    }),
-  )
-  $('copy-link').addEventListener('click', () => void copy($('ticket-link').textContent ?? ''))
-  $('aware-on').addEventListener('click', () => guarded('aware-warning', saveAwareness))
-  $('share-on').addEventListener('click', () => guarded('share-warning', () => saveShare(true)))
+    })
+  onPress('devices-on', 'devices-error', async () => {
+    try {
+      await invoke('pairing_start')
+    } catch (e) {
+      $('devices-error').textContent = t('dev_on_failed', { error: message(e) })
+      return
+    }
+    await refreshDevices()
+  })
+  pairing('devices-off-btn', 'pairing_stop')
+  pairing('show-code', 'pairing_begin')
+  pairing('cancel-ticket', 'pairing_cancel')
+  onPress('copy-link', 'devices-error', () => copy($('ticket-link').textContent ?? ''))
+  onPress('aware-on', 'aware-warning', saveAwareness)
+  onPress('share-on', 'share-warning', () => saveShare(true))
   $('share-model').addEventListener('change', () => guarded('share-warning', () => saveShare(false)))
-  $('share-check').addEventListener('click', () => guarded('share-warning', refreshShare))
+  onPress('share-check', 'share-warning', refreshShare)
   labelDevices()
   void guarded('aware-warning', refreshAwareness)
 }

@@ -70,6 +70,15 @@ export function clock(seconds: number): string {
   return new Date(seconds * 1000).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
 }
 
+/** When HQ last ran, with the day when that was not today. */
+export function lastRunText(run: { started_at: number; ended_at: number }, now: Date): string {
+  const times = { from: clock(run.started_at), to: clock(run.ended_at) }
+  const start = new Date(run.started_at * 1000)
+  if (start.toDateString() === now.toDateString()) return t('hub_log_last_run', times)
+  const date = start.toLocaleDateString([], { day: 'numeric', month: 'long' })
+  return t('hub_log_last_run_on', { date, ...times })
+}
+
 /** What the card says about an HQ this app did not start, naming the process when the OS could. */
 export function externalLines(r: Report): string[] {
   const lines = [t('hub_external_note'), t('hub_external_how')]

@@ -5,10 +5,10 @@ import { listen } from '@tauri-apps/api/event'
 import { t } from '../../../hq-web/src/strings'
 import { icon, type IconName } from './terminals/icons'
 import { onShown, visibleOnly } from './visible'
-import { $, guarded, initToast, message, toast } from './hub/dom'
+import { $, clearToast, guarded, initToast, message, toast } from './hub/dom'
 import { refreshHost, wireHost } from './hub/host'
 import { refreshDevices, refreshShare, wireDevices } from './hub/devices'
-import { refreshAgents, refreshHelpers, wireStaff } from './hub/staff'
+import { refreshHelpers, wireStaff } from './hub/staff'
 import { refreshNotices, wireNotices } from './hub/notices'
 
 const TABS = ['computer', 'devices', 'helpers', 'rules'] as const
@@ -41,38 +41,64 @@ function showTab(name: TabName) {
   void refresh()
 }
 
-async function refresh() {
-  const visible = TABS.find((tab) => !$(`tab-${tab}`).hidden) ?? 'computer'
-  const computer = async () => {
-    await refreshHost()
-    await refreshAgents()
+const LOOK: Record<TabName, () => Promise<void>> = {
+  computer: refreshHost,
+  devices: refreshDevices,
+  helpers: refreshHelpers,
+  rules: refreshNotices,
+}
+// A look under way, by tab, and whether something changed since it began. Two looks at once could draw the older
+// answer last, and a slow one would have the next pile up behind it.
+const looking = new Map<TabName, { again: boolean }>()
+// What the last look failed with. It is said once, not every three seconds, and goes when a look works again.
+let fault = ''
+
+async function refresh(tick = false) {
+  const tab = TABS.find((name) => !$(`tab-${name}`).hidden) ?? 'computer'
+  const running = looking.get(tab)
+  if (running) {
+    running.again ||= !tick
+    return
   }
-  const rules = () => guarded('notice-warning', refreshNotices)
-  const work: Record<TabName, () => Promise<void>> = {
-    computer,
-    devices: refreshDevices,
-    helpers: refreshHelpers,
-    rules,
-  }
+  const mine = { again: false }
+  looking.set(tab, mine)
   try {
-    await work[visible]()
+    await LOOK[tab]()
+    if (fault) clearToast(fault)
+    fault = ''
   } catch (e) {
-    toast(visible === 'helpers' ? t('hh_error', { error: message(e) }) : message(e))
+    const text = tab === 'helpers' ? t('hh_error', { error: message(e) }) : message(e)
+    if (text !== fault) toast(text)
+    fault = text
+  } finally {
+    looking.delete(tab)
+    if (mine.again) void refresh()
   }
 }
 
+/** The arrow keys move along the tabs, as in every other row of tabs. */
+function onTabKey(e: KeyboardEvent) {
+  const step = e.key === 'ArrowRight' ? 1 : e.key === 'ArrowLeft' ? -1 : 0
+  if (!step) return
+  const tabs = [...document.querySelectorAll<HTMLButtonElement>('nav [data-tab]')]
+  const next = tabs[(tabs.indexOf(e.currentTarget as HTMLButtonElement) + step + tabs.length) % tabs.length]
+  next.focus()
+  next.click()
+}
+
 initToast()
-document.querySelectorAll<HTMLButtonElement>('nav [data-tab]').forEach((b) =>
-  b.addEventListener('click', () => showTab(b.dataset.tab as TabName)),
-)
+document.querySelectorAll<HTMLButtonElement>('nav [data-tab]').forEach((b) => {
+  b.addEventListener('click', () => showTab(b.dataset.tab as TabName))
+  b.addEventListener('keydown', onTabKey)
+})
 renderTabIcons('computer')
-wireHost()
+wireHost(() => showTab('helpers'))
 wireDevices(() => showTab('helpers'))
 wireStaff(() => showTab('computer'))
 wireNotices()
 
 // A hidden window does not poll; it looks at once when it is shown again.
-window.setInterval(visibleOnly(document, () => void refresh()), POLL_MS)
+window.setInterval(visibleOnly(document, () => void refresh(true)), POLL_MS)
 onShown(document, () => void refresh())
 void listen('state-changed', () => void refresh())
 void listen<string[]>('claude-entries-moved', (e) => toast(t('hub_claude_moved', { names: e.payload.join(', ') })))
