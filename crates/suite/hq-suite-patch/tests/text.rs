@@ -255,3 +255,17 @@ fn a_deck_is_read_in_the_order_it_shows_and_changed_in_place() {
         assert_eq!(part(&done.bytes, name), part(&deck(), name));
     }
 }
+
+#[test]
+fn a_file_nested_deeper_than_any_office_file_is_refused_not_crashed_on() {
+    for tag in ["w:sdt", "w:p"] {
+        let deep = format!(
+            r#"<w:document xmlns:w="{W}"><w:body><w:p>{}<w:r><w:t>x</w:t></w:r>{}</w:p></w:body></w:document>"#,
+            format!("<{tag}>").repeat(200_000),
+            format!("</{tag}>").repeat(200_000),
+        );
+        let file = pack(&[("word/document.xml", deep)]);
+        let err = read_text(&file, TextFile::Docx).unwrap_err();
+        assert!(matches!(err, PatchError::Unreadable(_)), "{err}");
+    }
+}

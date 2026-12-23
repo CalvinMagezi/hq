@@ -13,6 +13,9 @@ use crate::PatchError::{self, Unreadable};
 const MAX_PART_BYTES: u64 = 64 * 1024 * 1024;
 /// Most parts a package may hold.
 const MAX_ENTRIES: usize = 20_000;
+/// Deepest nesting of elements. Office files stay far under this; reading deeper ones by
+/// recursion would run out of stack and stop the program.
+const MAX_DEPTH: usize = 256;
 
 pub(crate) type Zip<'a> = ZipArchive<Cursor<&'a [u8]>>;
 
@@ -47,7 +50,57 @@ pub(crate) fn need(zip: &mut Zip<'_>, name: &str) -> Result<String, PatchError> 
     read_part(zip, name)?.ok_or_else(|| Unreadable(format!("it has no `{name}`")))
 }
 
+/// Whether elements nest deeper than [`MAX_DEPTH`]. A plain scan, so it cannot itself overflow.
+fn too_deep(xml: &str) -> bool {
+    let b = xml.as_bytes();
+    let after = |from: usize, end: &str| {
+        xml[from..]
+            .find(end)
+            .map_or(b.len(), |i| from + i + end.len())
+    };
+    let mut depth = 0usize;
+    let mut i = 0;
+    while i < b.len() {
+        if b[i] != b'<' {
+            i += 1;
+        } else if xml[i..].starts_with("<!--") {
+            i = after(i + 4, "-->");
+        } else if xml[i..].starts_with("<![CDATA[") {
+            i = after(i + 9, "]]>");
+        } else if xml[i..].starts_with("<?") {
+            i = after(i + 2, "?>");
+        } else if xml[i..].starts_with("</") {
+            depth = depth.saturating_sub(1);
+            i = after(i + 2, ">");
+        } else {
+            // To the tag's `>`, which may also stand inside a quoted value.
+            let mut j = i + 1;
+            let mut quote = None;
+            while j < b.len() {
+                match (quote, b[j]) {
+                    (None, b'>') => break,
+                    (None, q @ (b'"' | b'\'')) => quote = Some(q),
+                    (Some(q), c) if q == c => quote = None,
+                    _ => {}
+                }
+                j += 1;
+            }
+            if b[j - 1] != b'/' {
+                depth += 1;
+                if depth > MAX_DEPTH {
+                    return true;
+                }
+            }
+            i = j + 1;
+        }
+    }
+    false
+}
+
 pub(crate) fn parse(xml: &str) -> Result<Document<'_>, PatchError> {
+    if too_deep(xml) {
+        return Err(Unreadable("its contents are nested too deeply".into()));
+    }
     let options = ParsingOptions {
         nodes_limit: 8_000_000,
         ..ParsingOptions::default()
@@ -148,4 +201,19 @@ pub(crate) fn rewrite(
         }
     }
     Ok(out.finish().map_err(|e| pack(&e))?.into_inner())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{MAX_DEPTH, too_deep};
+
+    #[test]
+    fn depth_counts_open_elements_only() {
+        let flat = "<a x='/>'><b/><!-- <c> --><![CDATA[<d>]]></a>".repeat(1000);
+        assert!(!too_deep(&format!("<r>{flat}</r>")));
+        assert!(!too_deep(&"<a>".repeat(MAX_DEPTH)));
+        assert!(too_deep(&"<a y=\">\">".repeat(MAX_DEPTH + 1)));
+        // Cut off mid-tag: nothing to count, and no panic.
+        assert!(!too_deep("<a"));
+    }
 }
