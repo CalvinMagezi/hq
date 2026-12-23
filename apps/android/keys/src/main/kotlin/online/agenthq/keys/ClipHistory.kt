@@ -14,10 +14,17 @@ internal class ClipHistory {
     /** The newest copy already looked at, so one that was removed does not come back from the system clipboard. */
     private var seenUpTo = 0L
 
+    /** Whether there is anything in [save] that was not there last time. */
+    var changed = false
+        private set
+
+    fun hasSeen(copiedAt: Long) = copiedAt <= seenUpTo
+
     /** Takes in a copy made at [copiedAt]. False when it was not kept. */
     fun offer(text: String, copiedAt: Long, now: Long): Boolean {
-        if (copiedAt <= seenUpTo) return false
+        if (hasSeen(copiedAt)) return false
         seenUpTo = copiedAt
+        changed = true
         if (text.isBlank() || text.length > MAX_LENGTH || now - copiedAt >= KEEP_MS || looksSecret(text)) return false
         val pinned = clips.any { it.text == text && it.pinned }
         clips.removeAll { it.text == text }
@@ -28,7 +35,9 @@ internal class ClipHistory {
 
     /** Marks a copy as looked at without keeping it. */
     fun skip(copiedAt: Long) {
-        if (copiedAt > seenUpTo) seenUpTo = copiedAt
+        if (hasSeen(copiedAt)) return
+        seenUpTo = copiedAt
+        changed = true
     }
 
     /** Pinned first, then newest first. */
@@ -45,27 +54,31 @@ internal class ClipHistory {
         if (i < 0) return
         // Unpinning starts the hour again, so the clip does not vanish under the finger.
         clips[i] = clips[i].let { if (it.pinned) it.copy(pinned = false, copiedAt = now) else it.copy(pinned = true) }
+        changed = true
         trim(now)
     }
 
     fun remove(text: String) {
-        clips.removeAll { it.text == text }
+        if (clips.removeAll { it.text == text }) changed = true
     }
 
     /** Removes everything that is not pinned. */
     fun clear() {
-        clips.removeAll { !it.pinned }
+        if (clips.removeAll { !it.pinned }) changed = true
     }
 
     private fun trim(now: Long) {
+        val before = clips.size
         clips.removeAll { !it.pinned && now - it.copiedAt >= KEEP_MS }
         var unpinned = 0
         var pinned = 0
         clips.sortByDescending { it.copiedAt }
         clips.removeAll { if (it.pinned) ++pinned > MAX_PINNED else ++unpinned > MAX_RECENT }
+        if (clips.size != before) changed = true
     }
 
     fun save(): String = buildString {
+        changed = false
         append(seenUpTo).append('\n')
         for (c in clips) {
             val text = Base64.getEncoder().encodeToString(c.text.toByteArray())
