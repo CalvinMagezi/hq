@@ -111,8 +111,10 @@ impl HqTool for BudgetStatusTool {
                     let turns = db.with_conn(|c| {
                         hq_db::turn_shape::chat_turn_shapes(c, now - days * 86_400)
                     })?;
+                    // Counts and bytes only, never which tools.
+                    let reads = db.with_conn(|c| crate::read_runs::since(c, now - days * 86_400))?;
                     Ok::<_, anyhow::Error>(
-                        json!({ "days": days, "groups": groups, "turns": turns }),
+                        json!({ "days": days, "groups": groups, "turns": turns, "reads": reads }),
                     )
                 })
                 .transpose()?;

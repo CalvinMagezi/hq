@@ -392,6 +392,7 @@ impl Server {
             stop_after_reply: Cell::new(false),
             reload: self.reload.clone(),
             reload_after_reply: Cell::new(false),
+            restart_after_reply: Cell::new(false),
         };
         let slot = Slot(open.clone());
         // A failed spawn drops the closure, and with it the slot, so the count
@@ -479,6 +480,7 @@ struct Conn {
     stop_after_reply: Cell<bool>,
     reload: Option<PathBuf>,
     reload_after_reply: Cell<bool>,
+    restart_after_reply: Cell<bool>,
 }
 
 impl Conn {
@@ -533,6 +535,10 @@ impl Conn {
                 Err(e) => Response::err(Value::Null, "bad_request", e.to_string()),
             };
             if send(&mut writer, &response).is_err() {
+                return;
+            }
+            if self.restart_after_reply.get() {
+                self.stop.restart();
                 return;
             }
             if self.stop_after_reply.get() {
@@ -689,6 +695,15 @@ impl Conn {
             // Giving disk back, by id from a fixed list of places (`crate::clean`). A look measures;
             // a clean removes what a look listed and the host still finds finished.
             m if m.starts_with("host.clean_") => crate::clean::call(&self.host, m, &params),
+            // HQ's own services, the processes HQ started, sleep and restart (`crate::ops`).
+            m if m.starts_with("host.ops_") => {
+                let busy = self.busy();
+                let busy =
+                    u32::try_from(busy.working + busy.blocked + busy.commands).unwrap_or(u32::MAX);
+                crate::ops::call(&self.host, m, &params, busy, &|| {
+                    self.restart_after_reply.set(true)
+                })
+            }
             // The way back from a command that changed files (`crate::restore`).
             m if m.starts_with("host.restore_") => crate::restore::call(m, &params, || {
                 self.host.lockdown_status().map(|l| l.reason.to_string())

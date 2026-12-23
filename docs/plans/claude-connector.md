@@ -227,7 +227,9 @@ tasks and handoff scopes (`HANDOFF_SCOPE_ARG`, `TASKS_SCOPE_ARG`, `mark_spawned_
    so this check is the second layer there. Every remote MCP server's tools count too (they act
    on the owner's accounts), and
    `hq_ask` in `full` mode, read by the tool's own parser (otherwise HQ's own agent is a way
-   around the list). Harness session tools are deliberately not on it: Claude driving coding
+   around the list). Several such calls can share one card through `run_steps`, which lists each
+   one and is bound to the exact list ("One card for several calls" in
+   `docs/security/OWNER_APPROVAL.md`). Harness session tools are deliberately not on it: Claude driving coding
    sessions is much of the point. The consequence, stated plainly: a spawned coding agent runs
    with permissions skipped and a shell on its host, so the list stops a single injected
    instruction from reaching mail or a system file directly, but it is not a wall. Items 2 and 5

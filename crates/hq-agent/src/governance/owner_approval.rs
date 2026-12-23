@@ -125,6 +125,9 @@ pub fn needs_owner(tool: &str, category: &str, args: &Value) -> bool {
     if tool == hq_tools::host_clean::TOOL {
         return hq_tools::host_clean::changes_computer(args);
     }
+    if tool == hq_tools::host_fix::TOOL {
+        return hq_tools::host_fix::changes_computer(args);
+    }
     if tool == hq_tools::host_undo::TOOL {
         return hq_tools::host_undo::changes_computer(args);
     }
@@ -510,7 +513,7 @@ impl OwnerApproval {
         format!("{}{tool}:{digest}", self.prefix())
     }
 
-    fn stored_text(&self, tool: &str, args: &Value) -> Result<Option<String>, String> {
+    pub(super) fn stored_text(&self, tool: &str, args: &Value) -> Result<Option<String>, String> {
         hq_tools::approval_note::stored_text(&self.db, tool, args).map_err(|e| {
             // A call that names something HQ has not looked at says so, in words for the model.
             if let Some(refusal) = e.downcast_ref::<hq_tools::pr_merge::Refusal>() {

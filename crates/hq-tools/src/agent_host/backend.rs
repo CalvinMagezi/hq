@@ -111,7 +111,7 @@ pub enum UpdateOp {
 }
 
 /// The sentence that goes beside a host whose running code is older than what is installed.
-pub const STALE_HOST_NOTE: &str = "A newer hq is installed on this machine than the one this host is running, so fixes made since it started (folder trust, sandbox, dialogs) are not in effect. Restart the host service when no agent is mid-task (rerun scripts/install-hq.sh with HQ_RESTART_HOST=1); that stops the agents it runs, and they stay resumable.";
+pub const STALE_HOST_NOTE: &str = "A newer hq is installed on this machine than the one this host is running, so fixes made since it started (folder trust, sandbox, dialogs) are not in effect. Move it over with `hq host reload` (or rerun scripts/install-hq.sh with HQ_RESTART_HOST=1), which keeps open terminals. A host too old to reload has to be restarted when no agent is mid-task; that stops the agents it runs, and they stay resumable.";
 
 /// A picture file a host read from an agent's folder.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -624,6 +624,26 @@ pub trait HostBackend: Send + Sync + std::fmt::Debug {
         Err(AgentHostError::Api {
             code: "unsupported".into(),
             message: format!("host '{}' cannot clean its disk", self.name()),
+        })
+    }
+
+    /// HQ's own services, the processes HQ started, and whether this machine can sleep or
+    /// restart (`host.ops_look`). It changes nothing and needs no approval.
+    fn ops_look(&self) -> Result<serde_json::Value, AgentHostError> {
+        Err(AgentHostError::Api {
+            code: "unsupported".into(),
+            message: format!(
+                "host '{}' cannot say what could be fixed there",
+                self.name()
+            ),
+        })
+    }
+
+    /// One change the owner approved on a card (`host.ops_apply`, an `hq_core::machine_ops::Op`).
+    fn ops_apply(&self, _op: &serde_json::Value) -> Result<serde_json::Value, AgentHostError> {
+        Err(AgentHostError::Api {
+            code: "unsupported".into(),
+            message: format!("host '{}' cannot be fixed from here", self.name()),
         })
     }
 
