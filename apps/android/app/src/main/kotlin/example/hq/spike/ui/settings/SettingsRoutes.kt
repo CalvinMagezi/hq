@@ -35,6 +35,7 @@ object SettingsRoutes {
         SettingsPage.Calendar to SettingsPage.Privacy,
         SettingsPage.Contacts to SettingsPage.Privacy,
         SettingsPage.Finance to SettingsPage.Privacy,
+        SettingsPage.FinanceReview to SettingsPage.Finance,
         SettingsPage.CaptureWidgets to SettingsPage.Privacy,
         // Money sits with the AI service it pays for; the page that reads it is one level down.
         SettingsPage.Spending to SettingsPage.Keys,
@@ -66,7 +67,7 @@ object SettingsRoutes {
     fun stack(name: String): List<SettingsPage>? {
         val page = page(name) ?: return null
         if (page == SettingsPage.Home) return emptyList()
-        return listOfNotNull(PARENT[page], page)
+        return generateSequence(page) { PARENT[it] }.toList().asReversed()
     }
 
     /** The section key an alias points to, or null when the name opens the top of the page. */

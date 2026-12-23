@@ -6,7 +6,7 @@
 //! The owner edits the note in Sheets (category, flow, status), so import never overwrites a row
 //! that is already there.
 
-use crate::parse::{Draft, Kind, ReviewState};
+use crate::parse::{Draft, Kind, ReviewState, preferred_balance};
 use std::collections::{HashMap, HashSet};
 
 pub const SHEET_NAME: &str = "Ledger";
@@ -95,7 +95,11 @@ const PAYEE: &str = "payee";
 const CATEGORY_CELL: usize = 5;
 const STATUS_CELL: usize = 6;
 const FLOW_CELL: usize = 7;
+const FEE_CELL: usize = 9;
+const BALANCE_CELL: usize = 10;
 const PAYEE_CELL: usize = 11;
+const AMOUNT_DETAIL_CELLS: [usize; 2] = [FEE_CELL, BALANCE_CELL];
+type AmountDetails = HashMap<String, [Option<i64>; 2]>;
 /// Marks the tiles and chart this module wrote, so a re-import stretches those and no other.
 const OWN_ID_PREFIX: &str = "fin_";
 const FIRST_STATUS_COL: char = 'G';
@@ -283,8 +287,8 @@ fn review_row(r: &Row) -> ReviewRow {
         flow: r.cells[FLOW_CELL].clone(),
         status: r.cells[STATUS_CELL].clone(),
         amount: r.cells[8].clone(),
-        fee: r.cells[9].clone(),
-        balance: r.cells[10].clone(),
+        fee: r.cells[FEE_CELL].clone(),
+        balance: r.cells[BALANCE_CELL].clone(),
         payee: r.cells[PAYEE_CELL].clone(),
     }
 }
@@ -475,15 +479,20 @@ fn split_cells(line: &str) -> Vec<String> {
 
 /// Adds the drafts that are not in the note yet. A note that exists is edited, never rewritten: new
 /// rows go in before the sheet's closing fence and the ranges of the tiles are stretched to cover
-/// them. In rows already there only two cells are ever filled: a blank payee, and the category of a
-/// draft still `unknown`. Returns the note and how many rows were added. A non-blank note with no
+/// them. Existing rows can gain a blank payee. Drafts can also gain an unknown category or missing
+/// fee and balance amounts. Returns the note and how many rows were added. A non-blank note with no
 /// readable sheet is an error, so an unreadable file is never replaced by a fresh note.
 pub fn import(existing: Option<&str>, drafts: &[Draft]) -> Result<(String, usize), LedgerError> {
+    let details = amount_details_by_key(drafts);
     let fresh_rows = |seen: &mut HashSet<String>| -> Vec<Row> {
         drafts
             .iter()
             .filter_map(row_from)
             .filter(|r| seen.insert(key_of(r)))
+            .map(|mut row| {
+                fill_amount_details(&mut row, &details);
+                row
+            })
             .collect()
     };
     let lines: Vec<&str> = existing.map(|n| n.lines().collect()).unwrap_or_default();
@@ -514,7 +523,7 @@ pub fn import(existing: Option<&str>, drafts: &[Draft]) -> Result<(String, usize
         suggest_category(r, &known);
     }
     let mut out: Vec<String> = lines.iter().map(|l| l.to_string()).collect();
-    fill_existing(&mut out, &sheet, &codes, &known);
+    fill_existing(&mut out, &sheet, &codes, &known, &details);
     let last = sheet.rows.len() + fresh.len() + 1;
     let mut header = sheet.header.clone();
     if !header.iter().any(|h| h == PAYEE) {
@@ -538,12 +547,13 @@ pub fn import(existing: Option<&str>, drafts: &[Draft]) -> Result<(String, usize
     Ok((text, fresh.len()))
 }
 
-/// Adds the payee column to a ledger written before it, then fills the two cells import may fill.
+/// Migrates the payee column and fills only the cells import can update.
 fn fill_existing(
     out: &mut [String],
     sheet: &SheetBlock,
     codes: &HashMap<String, &str>,
     known: &HashMap<(String, String), String>,
+    details: &AmountDetails,
 ) {
     let mut header = sheet.header.clone();
     if !header.iter().any(|h| h == PAYEE) {
@@ -551,8 +561,8 @@ fn fill_existing(
         header.push(PAYEE.to_string());
     }
     let column = |name: &str| header.iter().position(|h| h == name);
-    for (row, &at) in sheet.rows.iter().zip(&sheet.row_at) {
-        let mut row = row.clone();
+    for (original, &at) in sheet.rows.iter().zip(&sheet.row_at) {
+        let mut row = original.clone();
         if row.cells[PAYEE_CELL].is_empty()
             && let (Some(code), Some(col)) = (codes.get(&key_of(&row)), column(PAYEE))
         {
@@ -565,6 +575,46 @@ fn fill_existing(
             && let Some(col) = column("category")
         {
             set_cell(&mut out[at], col, &row.cells[CATEGORY_CELL]);
+        }
+        fill_amount_details(&mut row, details);
+        for cell in AMOUNT_DETAIL_CELLS {
+            if row.cells[cell] != original.cells[cell]
+                && let Some(col) = column(COLUMNS[cell])
+            {
+                set_cell(&mut out[at], col, &row.cells[cell]);
+            }
+        }
+    }
+}
+
+fn amount_details_by_key(drafts: &[Draft]) -> AmountDetails {
+    let mut details = AmountDetails::new();
+    for draft in drafts {
+        if draft.fee_cents.is_none() && draft.balance_cents.is_none() {
+            continue;
+        }
+        let Some(row) = row_from(draft) else {
+            continue;
+        };
+        let [fee, balance] = details.entry(key_of(&row)).or_default();
+        *fee = fee.or(draft.fee_cents);
+        *balance = preferred_balance(*balance, draft.balance_cents);
+    }
+    details
+}
+
+fn fill_amount_details(row: &mut Row, details: &AmountDetails) {
+    if row.cells[STATUS_CELL] != STATUS_DRAFT {
+        return;
+    }
+    let Some(amounts) = details.get(&key_of(row)) else {
+        return;
+    };
+    for (cell, cents) in AMOUNT_DETAIL_CELLS.into_iter().zip(amounts) {
+        if row.cells[cell].is_empty()
+            && let Some(cents) = cents
+        {
+            row.cells[cell] = money(*cents);
         }
     }
 }
@@ -893,6 +943,59 @@ mod tests {
             (row.cells[5].as_str(), row.cells[6].as_str()),
             ("transport", "confirmed")
         );
+    }
+
+    #[test]
+    fn later_messages_fill_only_missing_draft_amounts_and_reimport_is_idempotent() {
+        let mut receipt = draft();
+        receipt.fee_cents = None;
+        receipt.balance_cents = None;
+        let mut fee_statement = draft();
+        fee_statement.balance_cents = None;
+        let mut balance_statement = draft();
+        balance_statement.fee_cents = None;
+        let batch = [receipt.clone(), fee_statement, balance_statement];
+
+        let (note, _) = import(None, &[receipt]).unwrap();
+        let (updated, added) = import(Some(&note), &batch).unwrap();
+        assert_eq!(added, 0);
+        let row = &draft_rows(&updated).unwrap()[0];
+        assert_eq!((row.fee.as_str(), row.balance.as_str()), ("218", "80455"));
+        assert_eq!(
+            import(Some(&updated), &batch).unwrap(),
+            (updated.clone(), 0)
+        );
+
+        let (fresh, _) = import(None, &batch).unwrap();
+        assert_eq!(fresh, updated);
+
+        let mut owner_draft = parse_rows(&note).remove(0);
+        owner_draft.cells[FEE_CELL] = "0".into();
+        let with_fee = render(&[owner_draft.clone()]);
+        let (backfilled, _) = import(Some(&with_fee), &batch).unwrap();
+        let row = &draft_rows(&backfilled).unwrap()[0];
+        assert_eq!((row.fee.as_str(), row.balance.as_str()), ("0", "80455"));
+
+        owner_draft.cells[STATUS_CELL] = STATUS_CONFIRMED.into();
+        let confirmed = render(&[owner_draft]);
+        assert_eq!(import(Some(&confirmed), &batch).unwrap(), (confirmed, 0));
+    }
+
+    #[test]
+    fn balance_backfill_prefers_cents_in_either_message_order() {
+        let mut rounded = draft();
+        rounded.balance_cents = Some(8_045_500);
+        let mut precise = rounded.clone();
+        precise.balance_cents = Some(8_045_543);
+        let mut receipt = rounded.clone();
+        receipt.balance_cents = None;
+        let (note, _) = import(None, &[receipt]).unwrap();
+
+        for batch in [[rounded.clone(), precise.clone()], [precise, rounded]] {
+            let (updated, added) = import(Some(&note), &batch).unwrap();
+            assert_eq!(added, 0);
+            assert_eq!(draft_rows(&updated).unwrap()[0].balance, "80455.43");
+        }
     }
 
     #[test]

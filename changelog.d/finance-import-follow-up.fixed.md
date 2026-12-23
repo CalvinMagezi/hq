@@ -1,0 +1,1 @@
+**Mobile-money import respects your opt-in and fills in late details.** Later messages can fill missing fees and balances on drafts. Android skips automatic uploads when there are no new mobile-money messages. Turning Finance off clears the automatic import opt-in.

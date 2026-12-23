@@ -1,0 +1,1 @@
+**Finance catches late messages and keeps review edits.** Automatic import picks up newly seen messages that share a timestamp or arrive out of order within the import window. Draft balance backfill prefers values with cents, and review preserves the fields you edited when a draft refreshes.

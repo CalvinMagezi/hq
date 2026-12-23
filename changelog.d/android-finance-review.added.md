@@ -1,0 +1,1 @@
+**Review mobile-money drafts on Android.** Finance settings can import allowlisted SMS automatically after you opt in. Review drafts on your phone, check the original SMS, and confirm transactions individually or together.
