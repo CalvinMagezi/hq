@@ -210,6 +210,11 @@ mod tests {
             // Ids sort the ended ones first, so only the status can put the live one ahead.
             add(c, "aaa", reg::STATUS_STOPPED)?;
             add(c, "bbb", reg::STATUS_EXITED)?;
+            // Times are whole seconds: without this the second one is sometimes the newer.
+            c.execute(
+                "UPDATE harness_sessions SET created_at = '2026-01-01 00:00:00'",
+                [],
+            )?;
             assert_eq!(
                 landed_replacement(c, &nonce)?,
                 Some(format!("hs-aaa-{nonce}")),
