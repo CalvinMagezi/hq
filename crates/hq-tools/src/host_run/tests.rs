@@ -520,3 +520,77 @@ async fn a_rule_marker_alone_runs_nothing() {
     assert!(err.to_string().contains("approval"), "{err}");
     assert!(!dir.path().join("calls.log").exists());
 }
+
+/// Runs `args` against a computer whose home is `/home/alice` and whose paths resolve to
+/// `resolved` (the folder first, then each named path).
+fn run_resolving(args: &Value, resolved: &[&str]) -> (Result<Value>, String) {
+    let real = json!({"home": "/home/alice", "resolved": resolved}).to_string();
+    let (dir, host) = probe_host(OK, Some(&real));
+    let out = run(&host, args);
+    let asked = std::fs::read_to_string(dir.path().join("calls.log")).unwrap_or_default();
+    (out, asked)
+}
+
+#[test]
+fn a_path_named_in_full_is_judged_by_where_it_really_leads() {
+    let args = probe_call(json!(["cat", "/home/alice/other/notes.md"]));
+    let cwd = args["cwd"].as_str().unwrap().to_string();
+    let (out, asked) = run_resolving(&args, &[&cwd, "/home/alice/other/notes.md"]);
+    assert_eq!(out.unwrap()["ok"], true);
+    // It asked about the path as written, not glued to the folder.
+    assert!(!asked.contains(&format!("{cwd}//home")), "{asked}");
+    for leads_to in [
+        "/etc/passwd",
+        "/home/alice/.hq/approval",
+        "/home/alice/other/.ssh/x",
+        "/home/alice/notes.txt",
+        "/home/user/project/notes.md",
+    ] {
+        let (out, asked) = run_resolving(&args, &[&cwd, leads_to]);
+        assert!(out.is_err(), "{leads_to}");
+        assert!(!asked.contains("exec"), "{leads_to}: {asked}");
+    }
+}
+
+#[test]
+fn the_home_folder_itself_may_be_listed_and_nothing_else() {
+    let list = json!({"host": "laptop", "cwd": "/home/alice", "argv": ["ls", "-la"]});
+    let (out, _) = run_resolving(&list, &["/home/alice"]);
+    assert_eq!(out.unwrap()["ok"], true);
+    let hidden = json!({"host": "laptop", "cwd": "/home/alice", "argv": ["ls", ".hq"]});
+    let (out, _) = run_resolving(&hidden, &["/home/alice", "/home/alice/.hq"]);
+    assert!(out.is_err());
+    let walk = json!({"host": "laptop", "cwd": "/home/alice/p", "argv": ["ls", "-R"]});
+    let (out, _) = run_resolving(&walk, &["/home/alice"]);
+    assert!(
+        out.is_err(),
+        "a link to the home folder is not a way to walk it"
+    );
+    let read = json!({"host": "laptop", "cwd": "/home/alice", "argv": ["cat", "notes.txt"]});
+    let (out, asked) = run_resolving(&read, &["/home/alice", "/home/alice/notes.txt"]);
+    assert!(out.is_err());
+    assert!(!asked.contains("exec"), "{asked}");
+}
+
+#[test]
+fn gh_reads_github_so_the_folder_it_is_run_from_is_not_checked() {
+    let (dir, host) = probe_host(OK, None);
+    let args = json!({"host": "laptop", "cwd": "/home/alice", "argv": ["gh", "pr", "list"]});
+    assert_eq!(run(&host, &args).unwrap()["ok"], true);
+    let asked = std::fs::read_to_string(dir.path().join("calls.log")).unwrap();
+    assert!(!asked.contains("realpath"), "{asked}");
+}
+
+#[test]
+fn git_dash_c_runs_in_the_folder_it_names_with_the_same_guards() {
+    let args = json!({
+        "host": "laptop",
+        "cwd": "/tmp",
+        "argv": ["git", "-C", "/home/alice/project", "status"],
+    });
+    let (out, asked) = run_resolving(&args, &["/home/alice/project"]);
+    assert_eq!(out.unwrap()["ok"], true);
+    assert!(asked.contains("core.hooksPath=/dev/null"), "{asked}");
+    assert!(asked.contains("\"cwd\":\"/home/alice/project\""), "{asked}");
+    assert!(!asked.contains("\"-C\""), "{asked}");
+}

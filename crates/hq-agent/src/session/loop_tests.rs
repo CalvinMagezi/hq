@@ -3412,3 +3412,6 @@ fn the_runaway_token_guard_stops_a_run_at_its_line_and_never_before() {
     agent.config.max_total_tokens = None;
     assert!(agent.check_limits("so far").is_none());
 }
+
+#[path = "steered_reply_tests.rs"]
+mod steered_reply;

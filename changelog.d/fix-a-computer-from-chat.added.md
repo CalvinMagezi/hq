@@ -1,0 +1,1 @@
+**Fix a computer from chat.** Ask HQ what is running on one of your computers, then restart one of HQ's own services, stop a process HQ left behind, or put the computer to sleep or restart it, each after one card. A restart is refused where the computer would stop at a login screen or disk password, unless you accept that on the card. The computer needs the new host build first.

@@ -1,0 +1,1 @@
+`trace` with an actor or a session now also lists the notes that agent last wrote, so "what did this agent do" and "what did it write" come from one call. Approvals and topic events are not stamped: they have no outside actor today, and the reason is written down.

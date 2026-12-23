@@ -277,6 +277,8 @@ fn run_in(
     for (k, v) in FIXED_ENV {
         cmd.env(k, v);
     }
+    // So a program it leaves running can be found and stopped (`ops`).
+    cmd.env(crate::ops::STARTED_BY_ENV, "chat");
     // From here `supervise` owns the bytes and wipes them; before this, `input` wipes on drop.
     let input = input.as_mut().map(|z| std::mem::take(&mut **z));
     supervise_with(cmd, input, timeout_of(req), &program, redact)
