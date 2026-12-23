@@ -51,7 +51,7 @@ fn a_computer_that_answered_on_hqs_own_build_is_fine_and_its_keep_awake_is_unkno
 fn this_machines_own_keep_awake_setting_is_read_from_config() {
     let db = db();
     let now = at(19, 0);
-    answered(&db, NATIVE_HOST, now);
+    answered(&db, hq_core::config::NATIVE_HOST, now);
     let mut config = HqConfig::default();
     let off = readiness(&db, &config, now);
     assert!(line(&off, "awake").text.contains("keep-awake is off"));

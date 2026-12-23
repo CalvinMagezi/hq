@@ -57,7 +57,7 @@ pub use agent_host::{
     KeepAwake, LOCAL_HOST, MAX_LAUNCH_BOUND_SECS, MIN_LAUNCH_BOUND_SECS, MergeConfig, NATIVE_HOST,
     PrePrReviewConfig, PublishConfig, QuotaCommandConfig, RemoteHostConfig, SandboxConfig,
     SandboxMode, SandboxProfile, SpawnLimitsConfig, TEAM_MAX_LIVE_CHILDREN_CEILING, TeamsConfig,
-    desktop_terminals_dir, detect_overrides_dir, native_host_dir, valid_allow_domain,
+    desktop_terminals_dir, detect_overrides_dir, is_own_host, native_host_dir, valid_allow_domain,
 };
 pub use agent_routing::RoutingConfig;
 pub use autonomy::AutonomyConfig;

@@ -7,7 +7,7 @@
 //! `last_seen_at` for a paired machine (survives a restart, so a laptop that slept before the
 //! server came up is still "asleep" and not "offline").
 
-use hq_core::config::{LOCAL_HOST, NATIVE_HOST};
+use hq_core::config::is_own_host;
 use serde_json::{Value, json};
 use std::collections::HashMap;
 use std::sync::{Mutex, OnceLock};
@@ -54,10 +54,6 @@ pub(crate) fn classify(
     }
 }
 
-fn is_this_machine(name: &str) -> bool {
-    name == NATIVE_HOST || name == LOCAL_HOST
-}
-
 fn answered_at() -> &'static Mutex<HashMap<String, i64>> {
     static MAP: OnceLock<Mutex<HashMap<String, i64>>> = OnceLock::new();
     MAP.get_or_init(Default::default)
@@ -79,7 +75,7 @@ pub(crate) fn annotate(row: &mut Value, paired_seen: Option<i64>, now: i64) {
     };
     let answered = row["reachable"].as_bool().unwrap_or(false);
     let seen = remember(&name, answered, paired_seen, now);
-    let state = classify(is_this_machine(&name), answered, seen, now);
+    let state = classify(is_own_host(&name), answered, seen, now);
     row["state"] = json!(state.as_str());
     row["last_seen"] = json!(seen);
 }

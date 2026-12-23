@@ -234,9 +234,9 @@ fn nested_runtime_keys_a_model_sent_never_reach_the_host() {
 
 #[test]
 fn this_computer_signs_with_the_install_key_and_another_needs_its_gate_key() {
-    assert!(is_this_computer("native"));
-    assert!(is_this_computer("local"));
-    assert!(!is_this_computer("work-mac"));
+    assert!(hq_core::config::is_own_host("native"));
+    assert!(hq_core::config::is_own_host("local"));
+    assert!(!hq_core::config::is_own_host("work-mac"));
     assert!(matches!(Signing::for_host("native"), Ok(Signing::Install)));
     // No gate key for this name: nothing is signed, and the refusal says what to set up.
     #[cfg(unix)]

@@ -25,6 +25,9 @@ pub const TOOL: &str = "helper_setup";
 /// The actions that install software or open a sign-in, which wait for the owner's one yes.
 pub const CHANGING_ACTIONS: &[&str] = &["setup", "install", "login"];
 
+/// Source of the note that says how a setup ended.
+const RESULT_SOURCE: &str = "helper-setup";
+
 /// The longest step plus a grace, in seconds.
 const STALE_AFTER_SECS: i64 = service::INSTALL_TIMEOUT.as_secs() as i64 + 2 * 60;
 
@@ -154,10 +157,21 @@ pub fn start(db: Database, host: Host, action: &str, ids: &[String]) -> Result<V
     Ok(titles)
 }
 
-/// One inbox note saying how the setup ended.
+/// How a computer is named to the owner, who may be reading on their phone: "this computer" would
+/// be the wrong one there.
+fn place_of(host: &str) -> &str {
+    if hq_core::config::is_own_host(host) {
+        "the computer HQ runs on"
+    } else {
+        host
+    }
+}
+
+/// One inbox note saying how the setup ended. It takes the place of the last one for the computer.
 fn announce(db: &Database, host: &str, result: Result<Vec<Result<HelperReport>>>) {
+    let place = place_of(host);
     let (title, body) = match result {
-        Err(e) => (format!("Helper setup on {host} stopped"), e.to_string()),
+        Err(e) => (format!("Helper setup on {place} stopped"), e.to_string()),
         Ok(reports) => {
             let mut ready = Vec::new();
             let mut lines = Vec::new();
@@ -169,19 +183,26 @@ fn announce(db: &Database, host: &str, result: Result<Vec<Result<HelperReport>>>
                         }
                         lines.push(format!("{}: {}", r.title, r.message));
                     }
+                    // A computer that is off says the same for every helper: once is enough.
+                    Err(e) if lines.contains(&e.to_string()) => {}
                     Err(e) => lines.push(e.to_string()),
                 }
             }
             let title = if ready.is_empty() {
-                format!("Helper setup on {host} finished, none ready yet")
+                format!("Helper setup on {place} finished, none ready yet")
             } else {
-                format!("Ready on {host}: {}", ready.join(", "))
+                format!("Ready on {place}: {}", ready.join(", "))
             };
             (title, lines.join("\n"))
         }
     };
-    let item = ValueItem::new("helper-setup", ValueKind::Fyi, title, body);
-    if let Err(e) = hq_db::value_items::insert(db, &item) {
+    let key = format!("{RESULT_SOURCE}:{host}");
+    let item = ValueItem::new(RESULT_SOURCE, ValueKind::Fyi, title, body).with_dedup_key(&key);
+    let kept = db.with_conn(|c| {
+        hq_db::value_items::dismiss_open_by_dedup_on(c, RESULT_SOURCE, &key)?;
+        hq_db::value_items::insert_on(c, &item)
+    });
+    if let Err(e) = kept {
         tracing::warn!(error = %e, "could not leave the helper setup note");
     }
 }
@@ -579,5 +600,27 @@ esac
         );
         assert!(describe(&json!({"action": "status"})).is_none());
         assert!(describe(&json!({"action": "setup", "helpers": ["nope"]})).is_none());
+    }
+
+    #[test]
+    fn a_setup_leaves_one_note_that_names_the_computer_plainly() {
+        let db = Database::open_memory().unwrap();
+        let off = || Err(anyhow::anyhow!("That computer did not answer."));
+        for _ in 0..2 {
+            announce(&db, "native", Ok(vec![off(), off()]));
+        }
+        announce(&db, "laptop", Ok(vec![off()]));
+        let open =
+            hq_db::value_items::list_by_state(&db, hq_core::types::ValueState::Pending).unwrap();
+        assert_eq!(open.len(), 2, "{open:?}");
+        let here = open
+            .iter()
+            .find(|i| i.title.contains("HQ runs on"))
+            .unwrap();
+        assert_eq!(
+            here.title,
+            "Helper setup on the computer HQ runs on finished, none ready yet"
+        );
+        assert_eq!(here.body, "That computer did not answer.");
     }
 }
