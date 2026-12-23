@@ -1,5 +1,6 @@
 // Centred modal over the stage that asks before ending a desk with an agent. Traps keyboard focus
 // while open and stops Enter and Escape from reaching the terminal beneath it.
+import { t as say } from '../../../../hq-web/src/strings'
 import { formatDeskChanges } from './desk'
 import type { DeskChanges, FileChange } from './types'
 
@@ -48,8 +49,8 @@ export class EndDeskDialog {
 
     const actions = doc.createElement('div')
     actions.className = 'end-actions'
-    this.keepBtn = this.makeButton('Keep it working', 'end-keep', () => this.finish(false))
-    this.endBtn = this.makeButton('End the desk', 'end-confirm', () => this.finish(true))
+    this.keepBtn = this.makeButton(say('term_keep_working'), 'end-keep', () => this.finish(false))
+    this.endBtn = this.makeButton(say('term_end_helper'), 'end-confirm', () => this.finish(true))
     actions.append(this.keepBtn, this.endBtn)
 
     card.append(this.titleEl, this.bodyEl, this.changesEl, actions)
@@ -91,7 +92,7 @@ export class EndDeskDialog {
     this.backdrop.hidden = false
     this.keepBtn.focus()
     if (!loadChanges) return
-    this.renderStatus('Looking at its folder...')
+    this.renderStatus(say('term_looking_folder'))
     loadChanges()
       .then((changes) => {
         if (this.loadSeq !== seq || !this.active) return
@@ -99,7 +100,7 @@ export class EndDeskDialog {
       })
       .catch(() => {
         if (this.loadSeq !== seq || !this.active) return
-        this.renderStatus('Could not look at its folder.')
+        this.renderStatus(say('term_folder_unread'))
       })
   }
 

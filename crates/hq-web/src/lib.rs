@@ -7,6 +7,7 @@ pub use api::HEALTH_SERVICE;
 pub use router::create_router;
 pub use vault_api::{lite_hides, lite_hides_resolved};
 mod adoption_api;
+mod agent_activity_api;
 mod app_lock_api;
 mod app_lock_gate;
 mod app_lock_reset;
@@ -51,6 +52,7 @@ mod lane_quotas_api;
 mod list_etag;
 mod lock_guard;
 mod mcp_http;
+mod meeting_new;
 mod memory_api;
 mod model_api;
 mod note_ids;
@@ -103,6 +105,7 @@ mod teams_api;
 mod thread_search_api;
 mod threads_api;
 pub mod tls;
+mod topic_chat_api;
 mod topic_idle;
 mod topic_notes_api;
 mod topic_send;
@@ -387,6 +390,11 @@ pub fn install_ask_runner(state: &Arc<WsState>) {
     }
     if !hq_tools::ask::install_runner(Arc::new(ws::WebAskRunner::new(state))) {
         tracing::warn!("an hq_ask runner was already installed; keeping it");
+    }
+    // The same server answers `send_to_topic`.
+    ws::report_after_restart(state);
+    if !hq_tools::send_to_topic::install_sender(Arc::new(ws::WebTopicSender::new(state))) {
+        tracing::warn!("a topic sender was already installed; keeping it");
     }
     // The advisor behind the pre-PR review in `harness_session_publish`.
     hq_tools::advisor::install_for_publish();

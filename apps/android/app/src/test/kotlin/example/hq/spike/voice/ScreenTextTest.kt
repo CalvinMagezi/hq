@@ -84,6 +84,17 @@ class ScreenTextTest {
         assertFalse(ScreenContextRules.withReference("q", null, null).contains("screen"))
     }
 
+    @Test fun aMoneyMessageIsSpottedSoScreenTextCanStayOut() {
+        assertTrue(ScreenTextRules.moneyMessage("You have received UGX 1,234 from <NAME>. New balance: UGX 9,000. ID: 000000001."))
+        assertFalse(ScreenTextRules.moneyMessage("The phone costs UGX 1,200,000."))
+    }
+
+    @Test fun withholdingScreenTextLeavesTheTextLineOut() {
+        val ctx = ScreenContext("https://example.com/a", "example.com", null, 1L)
+        assertEquals("q\n\n(on my screen: https://example.com/a)", ScreenContextRules.withReference("q", ctx, "Chrome", textWithheld = true))
+        assertEquals("q", ScreenContextRules.withReference("q", null, "Chrome", textWithheld = true))
+    }
+
     @Test fun theAddressLineAndTheTextLineBothShowWhenBothGo() {
         val ctx = ScreenContext("https://example.com/a", "example.com", null, 1L)
         val ref = ScreenContextRules.withReference("q", ctx, "Chrome")

@@ -108,6 +108,7 @@ fn note_routes(router: Router<Arc<WsState>>) -> Router<Arc<WsState>> {
             get(turn_undo::turn_undo_status_handler).post(turn_undo::turn_undo_handler),
         )
         .route("/api/note/create", post(vault_api::note_create_handler))
+        .route("/api/meetings/new", post(meeting_new::new_meeting_handler))
         .route("/api/note/move", post(vault_api::note_move_handler))
         .route("/api/folder/move", post(vault_api::folder_move_handler))
         .route(
@@ -318,6 +319,7 @@ fn chat_routes(router: Router<Arc<WsState>>) -> Router<Arc<WsState>> {
             post(topics_api::undo_handler),
         )
         .route("/api/topics/{id}", get(topics_api::detail_handler))
+        .route("/api/topics/{id}/chat", post(topic_chat_api::open_handler))
         .route(
             "/api/topics/{id}/messages",
             get(topics_api::messages_handler),
@@ -725,6 +727,20 @@ fn session_routes(router: Router<Arc<WsState>>) -> Router<Arc<WsState>> {
         // Owner-only: teams of helpers, and one stop for a whole team. Lite does not serve them.
         .route("/api/teams", get(teams_api::list_handler))
         .route("/api/teams/{id}/stop", post(teams_api::stop_handler))
+        // Owner-only: what agents did, and the agents that can reach HQ. Lite does not serve them.
+        .route(
+            "/api/agent-activity",
+            get(agent_activity_api::activity_handler),
+        )
+        .route("/api/agents", get(agent_activity_api::agents_handler))
+        .route(
+            "/api/agents/{id}/pause",
+            post(agent_activity_api::pause_handler),
+        )
+        .route(
+            "/api/agents/{id}/resume",
+            post(agent_activity_api::resume_handler),
+        )
         // Owner-only: spend per desk and the owner's cap for one desk. Lite does not serve them.
         .route(
             "/api/harness-sessions/spend",

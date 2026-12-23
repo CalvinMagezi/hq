@@ -1,0 +1,1 @@
+**HQ Keys types the way fast thumbs do.** A tapped key flashes HQ green, overlapping thumbs keep their order, holding backspace keeps deleting, two spaces give a full stop, and tapping shift twice locks capitals. The keyboard's own screen shows how quickly it handles a key on that phone.

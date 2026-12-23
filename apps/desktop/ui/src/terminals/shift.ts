@@ -2,6 +2,7 @@
 // Pure parsing, wording, and away-time logic live here so `bun test` covers them without a DOM;
 // `drawShift` only paints what those functions produce, using `textContent` for every field from HQ.
 import { clock } from './format'
+import { t, tn } from '../../../../hq-web/src/strings'
 import { icon } from './icons'
 
 /** How long the window must be unattended before coming back opens the Shift report automatically. */
@@ -10,7 +11,7 @@ export const AWAY_MS = 30 * 60 * 1000
 export const TOUCH_THROTTLE_MS = 60 * 1000
 export const LAST_SEEN_KEY = 'hq.shift.last-seen'
 export const AWAY_SINCE_KEY = 'hq.shift.away-since'
-export const EMPTY_SHIFT_TEXT = 'Nothing happened while you were away.'
+export const EMPTY_SHIFT_TEXT = t('term_shift_empty')
 
 export interface ShiftDesk {
   sessionId: string
@@ -142,16 +143,16 @@ export function headlineParts(r: ShiftReport): HeadlinePart[] {
     if (parts.length > 0) parts.push({ text: ', ' })
   }
   if (r.finishedTotal > 0) {
-    parts.push({ text: r.finishedTotal === 1 ? '1 thing ' : `${r.finishedTotal} things ` })
-    parts.push({ text: 'finished', accent: true })
+    parts.push({ text: `${tn('term_shift_things', r.finishedTotal)} ` })
+    parts.push({ text: t('term_shift_finished'), accent: true })
   }
   if (r.failedTotal > 0) {
     pushSep()
-    parts.push({ text: `${r.failedTotal} failed` })
+    parts.push({ text: t('term_n_failed', { n: r.failedTotal }) })
   }
   if (r.waitingTotal > 0) {
     pushSep()
-    parts.push({ text: r.waitingTotal === 1 ? '1 needs you' : `${r.waitingTotal} need you` })
+    parts.push({ text: tn('term_need_you', r.waitingTotal) })
   }
   if (parts.length > 0) parts.push({ text: '.' })
   return parts
@@ -164,7 +165,7 @@ export function headlineText(r: ShiftReport): string {
 
 /** `While you were away · 18:40 to 08:10`, in 24-hour local time. */
 export function formatShiftRange(sinceMs: number, nowMs: number): string {
-  return `While you were away · ${clock(new Date(sinceMs))} to ${clock(new Date(nowMs))}`
+  return t('term_shift_range', { from: clock(new Date(sinceMs)), to: clock(new Date(nowMs)) })
 }
 
 /** `since 07:46` from an RFC 3339 timestamp, or empty if absent or invalid. */
@@ -172,13 +173,13 @@ export function formatWaitingSince(iso: string | undefined): string {
   if (!iso) return ''
   const ms = Date.parse(iso)
   if (!Number.isFinite(ms)) return ''
-  return `since ${clock(new Date(ms))}`
+  return t('term_since', { time: clock(new Date(ms)) })
 }
 
-/** `These desks have spent $1.70 in all.`, or empty when spend is unknown. */
+/** `These helpers have spent $1.70 in all.`, or empty when spend is unknown. */
 export function formatSpend(usd: number | null): string {
   if (usd === null || !Number.isFinite(usd) || usd <= 0) return ''
-  return `These desks have spent $${usd.toFixed(2)} in all.`
+  return t('term_shift_spend', { usd: usd.toFixed(2) })
 }
 
 /** Whether coming back to the window should open the Shift report automatically. */
@@ -242,13 +243,13 @@ function deskCard(doc: Document, kind: 'done' | 'failed' | 'waiting', desk: Shif
   icoWrap.append(icon(doc, icoName, 20))
 
   const meta = el(doc, 'div', 'shift-meta')
-  const title = kind === 'waiting' ? `${desk.label} is waiting for you` : desk.label
+  const title = kind === 'waiting' ? t('term_is_waiting', { label: desk.label }) : desk.label
   meta.append(el(doc, 'b', '', title))
   const subText = cardSubline(kind, desk)
   if (subText) meta.append(el(doc, 'span', 'shift-sub', subText))
 
   const isAnswer = kind === 'waiting'
-  const btn = el(doc, 'button', isAnswer ? 'shift-btn primary' : 'shift-btn', isAnswer ? 'Answer' : 'Open')
+  const btn = el(doc, 'button', isAnswer ? 'shift-btn primary' : 'shift-btn', isAnswer ? t('term_answer') : t('term_open'))
   btn.type = 'button'
   btn.addEventListener('click', () => (isAnswer ? handlers.answer() : handlers.openDesk(desk)))
 
@@ -271,12 +272,12 @@ function cardSubline(kind: 'done' | 'failed' | 'waiting', desk: ShiftDesk): stri
 export function drawShift(doc: Document, root: HTMLElement, state: ShiftViewState, handlers: ShiftHandlers): void {
   const head = el(doc, 'div', 'shift-head')
   const headText = el(doc, 'div', 'shift-head-text')
-  headText.append(el(doc, 'b', '', 'Shift report'), el(doc, 'span', '', formatShiftRange(state.sinceMs, state.nowMs)))
+  headText.append(el(doc, 'b', '', t('away_card_title')), el(doc, 'span', '', formatShiftRange(state.sinceMs, state.nowMs)))
   head.append(headText)
 
   const body = el(doc, 'div', 'shift-body')
   if (state.loading) {
-    body.append(el(doc, 'p', 'shift-empty', 'Loading shift report...'))
+    body.append(el(doc, 'p', 'shift-empty', t('term_loading')))
     root.replaceChildren(head, body)
     return
   }

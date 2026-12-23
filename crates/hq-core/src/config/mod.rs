@@ -16,12 +16,14 @@ mod decisions;
 mod disk_reserve;
 mod disk_watchdog;
 mod edge_cache;
+mod egress;
 mod github_write;
 mod governance;
 mod harness;
 mod host_update;
 mod inbox;
 mod instance;
+mod intake;
 mod live;
 mod llm;
 mod mcp_connector;
@@ -85,6 +87,10 @@ pub use decisions::{
 pub use disk_reserve::DiskReserveConfig;
 pub use disk_watchdog::DiskWatchdogConfig;
 pub use edge_cache::EdgeCacheConfig;
+pub use egress::{
+    Audience, EgressConfig, LOCAL as EGRESS_LOCAL, Recipient, Refusal, agent_audience,
+    backend_recipient, model_audience, split_rule as split_egress_rule,
+};
 pub use github_write::GithubWriteConfig;
 pub use governance::*;
 pub use harness::*;
@@ -94,6 +100,7 @@ pub use host_update::{
 };
 pub use inbox::{FleetInboxConfig, HelperPolicy, InboxConfig};
 pub use instance::*;
+pub use intake::{IntakeAccount, IntakeConfig, parse_account as parse_intake_account};
 pub use llm::*;
 pub use mcp_connector::{
     ACME_DIRECTORY_LETSENCRYPT, ACME_DIRECTORY_LETSENCRYPT_STAGING, CONNECTOR_SCOPES,
@@ -389,6 +396,10 @@ pub struct HqConfig {
     #[serde(default)]
     pub advisor: AdvisorConfig,
 
+    /// Which model providers and outside agents may read which vault folders. Empty: no limits.
+    #[serde(default)]
+    pub egress: EgressConfig,
+
     /// claude.ai custom connector over OAuth. Off by default.
     #[serde(default)]
     pub mcp_connector: McpConnectorConfig,
@@ -464,6 +475,10 @@ pub struct HqConfig {
     /// Company configurations for multi-tenant operation.
     #[serde(default)]
     pub companies: Vec<CompanyConfig>,
+
+    /// Meetings and calendars read from the owner's Google accounts. Off until one is listed.
+    #[serde(default)]
+    pub intake: IntakeConfig,
 
     /// Fallback company_id when a request carries no company context.
     #[serde(default)]
@@ -634,6 +649,7 @@ impl Default for HqConfig {
             usage_ledger: UsageLedgerConfig::default(),
             edge_cache: EdgeCacheConfig::default(),
             advisor: AdvisorConfig::default(),
+            egress: EgressConfig::default(),
             mcp_connector: McpConnectorConfig::default(),
             web_push: WebPushConfig::default(),
             bridge: BridgeServicesConfig::default(),
@@ -652,6 +668,7 @@ impl Default for HqConfig {
             skills: SkillsConfig::default(),
             decisions: DecisionsConfig::default(),
             companies: Vec::new(),
+            intake: IntakeConfig::default(),
             default_company: String::new(),
         }
     }

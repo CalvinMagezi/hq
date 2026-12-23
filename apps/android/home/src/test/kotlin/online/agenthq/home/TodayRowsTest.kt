@@ -72,9 +72,8 @@ class TodayRowsTest {
     @Test fun actingChipOnlyExposesStopWhenActive() = runBlocking {
         var stops = 0
         val stop = { stops++; Unit }
-        assertNull(actingChipStop(NotActing.acting.first(), stop))
-        assertNull(actingChipStop(FakeActingSource(false).acting.first(), stop))
-        actingChipStop(FakeActingSource(true).acting.first(), stop)?.invoke()
+        assertNull(actingChipStop(false, stop))
+        actingChipStop(true, stop)?.invoke()
         assertEquals(1, stops)
     }
 }

@@ -267,9 +267,9 @@ pub(crate) async fn private_thread_handler(
         return ApiError::bad_request("say whether it is private: {\"private\": true}")
             .into_response();
     };
-    if private && is_main(&state, &thread_id) {
+    if private && is_owner_thread(&state, &thread_id) {
         return ApiError::Conflict(
-            "the main chat cannot be made Private; start a Private chat for this instead".into(),
+            "the main chat and a topic's chat cannot be made Private; start a Private chat for this instead".into(),
         )
         .into_response();
     }
@@ -294,8 +294,9 @@ pub(crate) async fn archive_thread_handler(
     State(state): State<Arc<WsState>>,
     Path(thread_id): Path<String>,
 ) -> Response {
-    if is_main(&state, &thread_id) {
-        return ApiError::Conflict("the main chat cannot be archived".into()).into_response();
+    if is_owner_thread(&state, &thread_id) {
+        return ApiError::Conflict("the main chat and a topic's chat cannot be archived".into())
+            .into_response();
     }
     match state
         .db
@@ -319,12 +320,13 @@ pub(crate) async fn archive_thread_handler(
     }
 }
 
-/// Whether `thread_id` is the main thread. A failed read counts as not main: the refusals that use
-/// this guard a mistake, not a secret, and the database layer refuses on its own as well.
-fn is_main(state: &WsState, thread_id: &str) -> bool {
+/// Whether `thread_id` is the main thread or a topic's chat. A failed read counts as neither: the
+/// refusals that use this guard a mistake, not a secret, and the database layer refuses on its own
+/// as well.
+fn is_owner_thread(state: &WsState, thread_id: &str) -> bool {
     state
         .db
-        .with_conn(|c| hq_db::chat::is_main_thread(c, thread_id))
+        .with_conn(|c| hq_db::chat::is_owner_thread(c, thread_id))
         .unwrap_or(false)
 }
 

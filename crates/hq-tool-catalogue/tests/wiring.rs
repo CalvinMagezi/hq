@@ -8,6 +8,8 @@ use hq_core::config::{HqConfig, RemoteMcpServer, SelfUpdateConfig};
 use hq_core::identity::RequestIdentity;
 use hq_core::self_management::Provenance;
 use hq_db::Database;
+use hq_tool_api::registry::{HqTool, ToolRegistry};
+use hq_tool_api::tool_rank::{RankDoc, rank};
 use hq_tool_catalogue::{ChatTurn, FileState, ToolServices, build_tools, catalogue};
 use hq_tools_coding::file_edit::{FileHistory, FileStateCache};
 use hq_vault::VaultClient;
@@ -102,6 +104,86 @@ fn no_surface_builds_one_tool_twice() {
             assert!(seen.insert(name.clone()), "{label} builds {name} twice");
         }
     }
+}
+
+fn chat_rank_docs(tools: &[Box<dyn HqTool>]) -> Vec<RankDoc<'_>> {
+    tools
+        .iter()
+        .map(|tool| RankDoc {
+            name: tool.name(),
+            hint: tool.search_hint().unwrap_or_else(|| tool.description()),
+            description: "",
+            keywords: &[],
+        })
+        .collect()
+}
+
+#[test]
+fn every_chat_catalogue_name_is_its_own_top_search_result() {
+    let dir = tempfile::tempdir().unwrap();
+    let config = rich_config(dir.path());
+    let mut tools = build_tools(&chat_services(
+        dir.path(),
+        &config,
+        None,
+        Provenance::OwnerTyped,
+    ));
+    tools.sort_by(|a, b| a.name().cmp(b.name()));
+    let docs = chat_rank_docs(&tools);
+    let failures: Vec<_> = docs
+        .iter()
+        .enumerate()
+        .filter_map(|(i, doc)| (rank(&docs, doc.name, 1) != [i]).then_some(doc.name))
+        .collect();
+    assert!(
+        failures.is_empty(),
+        "exact chat search failed for {failures:?}"
+    );
+}
+
+#[test]
+fn plain_language_tool_search_benchmark() {
+    let dir = tempfile::tempdir().unwrap();
+    let config = rich_config(dir.path());
+    let mut mcp = ToolRegistry::new();
+    for tool in build_tools(&mcp_services(dir.path(), &config)) {
+        mcp.register(tool);
+    }
+    let mut chat = build_tools(&chat_services(
+        dir.path(),
+        &config,
+        None,
+        Provenance::OwnerTyped,
+    ));
+    chat.sort_by(|a, b| a.name().cmp(b.name()));
+    let docs = chat_rank_docs(&chat);
+    let cases = [
+        ("what did we talk about last week", "session_search"),
+        ("what is my helper doing", "harness_session_status"),
+        ("find notes about billing", "vault_search"),
+        (
+            "start a coding agent on my computer",
+            "harness_session_spawn",
+        ),
+        ("show me task details by id", "task_get"),
+        ("list open tasks", "task_list"),
+        ("merge my pull request", "pr_merge"),
+        ("run a command on my laptop", "host_run"),
+    ];
+    let mut failures = Vec::new();
+    for (query, expected) in cases {
+        let discovered = mcp.discover(None, Some(query));
+        let mcp_first = discovered.first().map(|tool| tool.name.as_str());
+        let chat_first = rank(&docs, query, 1).first().map(|&idx| docs[idx].name);
+        for (surface, first) in [("MCP", mcp_first), ("chat", chat_first)] {
+            if first != Some(expected) {
+                failures.push(format!(
+                    "{surface} {query:?}: expected {expected}, got {first:?}"
+                ));
+            }
+        }
+    }
+    assert!(failures.is_empty(), "\n{}", failures.join("\n"));
 }
 
 #[test]
@@ -234,15 +316,17 @@ fn every_tool_type_in_the_source_is_in_the_catalogue() {
     let dir = tempfile::tempdir().unwrap();
     let config = rich_config(dir.path());
     let mut built: BTreeSet<String> = BTreeSet::new();
-    let services = [
-        mcp_services(dir.path(), &config),
-        chat_services(
-            dir.path(),
-            &config,
-            Some(RequestIdentity::from_web_thread("th-1", false, false)),
-            Provenance::OwnerTyped,
-        ),
-    ];
+    let mut chat = chat_services(dir.path(), &config, None, Provenance::OwnerTyped);
+    // The main chat, which is where `send_to_topic` is listed.
+    let main = chat
+        .db
+        .as_ref()
+        .unwrap()
+        .with_conn(|c| Ok(hq_db::chat::main_thread(c)?.thread_id))
+        .unwrap();
+    chat.chat.as_mut().unwrap().identity =
+        Some(RequestIdentity::from_web_thread(&main, false, false));
+    let services = [mcp_services(dir.path(), &config), chat];
     for services in &services {
         for tool in build_tools(services) {
             built.insert(base_name(tool.type_label()));
@@ -423,4 +507,29 @@ async fn explain_tool_visibility_says_where_a_tool_is_built_and_who_reaches_it()
         .unwrap();
     assert_eq!(git["owner_approval"], "zone B: the owner's tap");
     assert_eq!(git["dropped_on_a_phone_install"], true);
+}
+
+#[test]
+fn only_a_typed_turn_in_the_main_chat_can_pass_work_to_a_topic() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut config = rich_config(dir.path());
+    config.topics.enabled = true;
+    let mut services = chat_services(dir.path(), &config, None, Provenance::OwnerTyped);
+    let main = services
+        .db
+        .as_ref()
+        .unwrap()
+        .with_conn(|c| Ok(hq_db::chat::main_thread(c)?.thread_id))
+        .unwrap();
+    let mut listed = |thread: &str, provenance| {
+        let chat = services.chat.as_mut().unwrap();
+        chat.identity = Some(RequestIdentity::from_web_thread(thread, false, false));
+        chat.provenance = provenance;
+        names(&services).iter().any(|n| n == "send_to_topic")
+    };
+    assert!(listed(&main, Provenance::OwnerTyped));
+    assert!(!listed("a-topic-chat", Provenance::OwnerTyped));
+    for provenance in [Provenance::Automated, Provenance::Ask, Provenance::SubAgent] {
+        assert!(!listed(&main, provenance), "{provenance:?}");
+    }
 }

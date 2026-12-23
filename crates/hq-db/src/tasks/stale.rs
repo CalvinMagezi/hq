@@ -26,7 +26,7 @@ pub fn stale_tasks(
     limit: usize,
 ) -> Result<Vec<StaleTask>> {
     expire_stale_leases(conn, ttl_secs)?;
-    stale_rows(conn, stale_after_hours, limit, None)
+    stale_rows(conn, stale_after_hours, limit, None, None)
 }
 
 /// SQL for the last sign of life on the task row aliased `alias`: its latest write, comment
@@ -49,6 +49,7 @@ fn stale_rows(
     stale_after_hours: i64,
     limit: usize,
     only: Option<&str>,
+    initiative: Option<&str>,
 ) -> Result<Vec<StaleTask>> {
     let activity = last_activity_sql("t");
     let mut stmt = conn.prepare(&format!(
@@ -59,21 +60,24 @@ fn stale_rows(
                     {activity} AS last_activity \
              FROM tasks t \
              WHERE t.status = 'in_progress' AND t.archived_at IS NULL AND t.hold IS NULL \
-               AND (?2 IS NULL OR t.id = ?2) \
+               AND (?2 IS NULL OR t.id = ?2) AND (?3 IS NULL OR t.initiative_id = ?3) \
                AND NOT EXISTS (SELECT 1 FROM task_work_sessions s WHERE s.task_id = t.id AND s.ended_at IS NULL) \
          ) WHERE last_activity < datetime('now', ?1) ORDER BY last_activity LIMIT {limit}"
     ))?;
     let rows = stmt
-        .query_map(params![format!("-{stale_after_hours} hours"), only], |r| {
-            Ok(StaleTask {
-                task_id: r.get(0)?,
-                display_id: r.get(1)?,
-                title: r.get(2)?,
-                initiative_id: r.get(3)?,
-                last_activity_at: r.get(4)?,
-                idle_hours: r.get(5)?,
-            })
-        })?
+        .query_map(
+            params![format!("-{stale_after_hours} hours"), only, initiative],
+            |r| {
+                Ok(StaleTask {
+                    task_id: r.get(0)?,
+                    display_id: r.get(1)?,
+                    title: r.get(2)?,
+                    initiative_id: r.get(3)?,
+                    last_activity_at: r.get(4)?,
+                    idle_hours: r.get(5)?,
+                })
+            },
+        )?
         .collect::<rusqlite::Result<Vec<_>>>()?;
     Ok(rows)
 }
@@ -91,7 +95,7 @@ pub fn is_stale(
 
 /// `is_stale` for a caller that has just expired silent leases itself, as `task_get` does.
 pub fn is_stale_now(conn: &Connection, task_id: &str, stale_after_hours: i64) -> Result<bool> {
-    Ok(!stale_rows(conn, stale_after_hours, 1, Some(task_id))?.is_empty())
+    Ok(!stale_rows(conn, stale_after_hours, 1, Some(task_id), None)?.is_empty())
 }
 
 /// How an initiative, an epic in this system, is going.
@@ -128,37 +132,46 @@ pub fn initiative_rollup(
         )
         .optional()?
         .ok_or_else(|| anyhow::anyhow!("no initiative '{initiative_ref}'"))?;
-    let count = |status: &str| -> Result<i64> {
-        Ok(conn.query_row(
-            "SELECT COUNT(*) FROM tasks WHERE initiative_id = ?1 AND status = ?2 AND archived_at IS NULL",
-            params![id, status],
-            |r| r.get(0),
-        )?)
-    };
-    let (to_do, in_progress, blocked, ready_for_review, complete) = (
-        count(STATUS_TO_DO)?,
-        count(STATUS_IN_PROGRESS)?,
-        count(STATUS_BLOCKED)?,
-        count(STATUS_READY_FOR_REVIEW)?,
-        count(STATUS_COMPLETE)?,
-    );
-    let total = to_do + in_progress + blocked + ready_for_review + complete;
-    let (estimate_minutes, tasks_with_estimate): (i64, i64) = conn.query_row(
-        "SELECT COALESCE(SUM(estimate_minutes), 0), COUNT(estimate_minutes) FROM tasks \
-         WHERE initiative_id = ?1 AND archived_at IS NULL AND parent_task_id IS NULL",
-        params![id],
-        |r| Ok((r.get(0)?, r.get(1)?)),
+    // One pass over the initiative's tasks, one over their leases.
+    let (
+        to_do,
+        in_progress,
+        blocked,
+        ready_for_review,
+        complete,
+        estimate_minutes,
+        tasks_with_estimate,
+    ): (i64, i64, i64, i64, i64, i64, i64) = conn.query_row(
+        "SELECT COALESCE(SUM(status = ?2), 0), COALESCE(SUM(status = ?3), 0), \
+                COALESCE(SUM(status = ?4), 0), COALESCE(SUM(status = ?5), 0), \
+                COALESCE(SUM(status = ?6), 0), \
+                COALESCE(SUM(CASE WHEN parent_task_id IS NULL THEN estimate_minutes END), 0), \
+                COUNT(CASE WHEN parent_task_id IS NULL THEN estimate_minutes END) \
+         FROM tasks WHERE initiative_id = ?1 AND archived_at IS NULL",
+        params![
+            id,
+            STATUS_TO_DO,
+            STATUS_IN_PROGRESS,
+            STATUS_BLOCKED,
+            STATUS_READY_FOR_REVIEW,
+            STATUS_COMPLETE
+        ],
+        |r| {
+            Ok((
+                r.get(0)?,
+                r.get(1)?,
+                r.get(2)?,
+                r.get(3)?,
+                r.get(4)?,
+                r.get(5)?,
+                r.get(6)?,
+            ))
+        },
     )?;
-    let mut leased_seconds = 0;
-    let mut stmt =
-        conn.prepare("SELECT id FROM tasks WHERE initiative_id = ?1 AND archived_at IS NULL")?;
-    for task in stmt.query_map(params![id], |r| r.get::<_, String>(0))? {
-        leased_seconds += leased_seconds_of(conn, &task?)?;
-    }
-    let stale = stale_tasks(conn, stale_after_hours, ttl_secs, usize::MAX >> 1)?
-        .iter()
-        .filter(|s| s.initiative_id == id)
-        .count() as i64;
+    let total = to_do + in_progress + blocked + ready_for_review + complete;
+    let leased_seconds = super::time::initiative_leased_seconds(conn, &id)?;
+    expire_stale_leases(conn, ttl_secs)?;
+    let stale = stale_rows(conn, stale_after_hours, usize::MAX >> 1, None, Some(&id))?.len() as i64;
     Ok(InitiativeRollup {
         initiative_id: id,
         name,
@@ -178,8 +191,4 @@ pub fn initiative_rollup(
         leased_seconds,
         stale,
     })
-}
-
-fn leased_seconds_of(conn: &Connection, task_id: &str) -> Result<i64> {
-    leased_seconds(conn, task_id)
 }

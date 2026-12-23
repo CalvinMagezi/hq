@@ -279,7 +279,7 @@ fn each_other_kind_says_its_own_buttons() {
             put(&state, asking(hq_tools::desk_cap::DESK_CAP_SOURCE)),
             Kind::DeskCap,
             vec![
-                "Stop the desk = action:stop_desk",
+                "Stop the helper = action:stop_desk",
                 "Raise the cap = action:raise_cap",
             ],
             true,

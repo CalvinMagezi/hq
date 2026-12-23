@@ -44,9 +44,15 @@ impl SessionBuilder {
             // Token-budgeted via priority knapsack, with reducer pipeline fallback.
             // A pin an agent wrote is only a suggestion until the owner makes it theirs.
             // SOUL.md and MEMORY.md are pinned too, but their own sections already carry them.
+            // A folder rule keeps a pinned note out too (asked last, so only a note that would
+            // go is recorded).
             let owner_pin = |path: &str, raw: &str| {
                 !hq_vault::system::pin_is_in_prompt_already(path)
                     && hq_db::provenance::pin_is_trusted(inputs.shared_db.as_deref(), path, raw)
+                    && self
+                        .egress_gate
+                        .as_ref()
+                        .is_none_or(|g| g.allows_pinned(path))
             };
             let sys_ctx = hq_vault::system::get_system_context_keeping(vault_path, &owner_pin)
                 .unwrap_or_default();

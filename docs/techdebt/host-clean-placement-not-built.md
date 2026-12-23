@@ -1,8 +1,11 @@
-# A machine under its disk target still gets helpers started on it
+# A computer short of disk can still get a helper when placement has no say
 
-**Reason skipped:** the placement score (walk-away brief M3, workstream B3) is a separate slice that depends on the machine registry and picks where every start goes. This slice only reads the disk and gives it back on the owner's word.
+**Reason skipped:** placement (walk-away brief M3) picks a computer only for a start that names none and only when two or more computers are set up. A check for every other start belongs in the start path and was not part of the disk slice.
 **Date:** 2026-12-20
-**Where:** `crates/hq-tools/src/harness_session/choose.rs`, `crates/hq-tools/src/harness_session/admit.rs`
-**Remove when:** B3 filters a start by `MachineFacts::breaches` (free disk above the job's need) and queues one that fits nowhere.
+**Where:** `crates/hq-tools/src/harness_session/placement.rs`, `crates/hq-tools/src/harness_session/placement_apply.rs`, `crates/hq-tools/src/harness_session/admit.rs`
+**Remove when:** a start that names its computer, or runs on the only one, is refused or queued when that computer is short of disk.
 
-The disk drill in the brief ("no helper starts there until it is back above target") is not met until then. `machines::any_breach` and the stored breaches are the input B3 needs.
+Where placement does choose, a computer with less free disk than `agent_host.placement.min_free_gib`
+(doubled for heavy work) is passed over, and a start that fits nowhere waits. That figure is the
+work's need, not the computer's disk target in `machines`, so a computer under its target but above
+the need still takes work.

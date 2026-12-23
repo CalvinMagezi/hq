@@ -49,6 +49,7 @@ SECRETS_WITHOUT_ENVIRONMENT = {
 NOT_IN_GATE = {
     "ci-gate": "it is the gate",
     "rust": "an aggregate of rust-lint and rust-test kept under its old check name",
+    "rust-macos": "an aggregate of rust-macos-cross and rust-macos-native kept under its required check name",
     "pr-size": "a report, not a check",
     "personal-data-denylist": "push to main only; pull requests get the scan from personal-data-pr.yml, which the gate awaits",
 }

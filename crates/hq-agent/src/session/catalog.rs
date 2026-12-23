@@ -54,10 +54,10 @@ pub(super) fn catalog_section(deferred: &[(String, String, bool)]) -> Option<Str
     let key = if written.is_empty() {
         ""
     } else {
-        " A line ending in `*` stands for several tools: the prefix with each word after it."
+        " A `*` line is several tools: the prefix plus each word."
     };
     Some(format!(
-        "## Deferred Tools\nUse tool_search to load full schemas.{key}\n{}",
+        "## Deferred Tools\nLoad a schema with tool_search.{key}\n{}",
         lines.join("\n")
     ))
 }

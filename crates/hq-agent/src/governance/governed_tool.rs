@@ -40,6 +40,8 @@ pub(super) struct GovernedTool {
     pub(super) files_read: Arc<Mutex<HashSet<PathBuf>>>,
     /// Session taint shared with every other tool and with sub-agents.
     pub(super) taint: TaintTracker,
+    /// The owner's folder rules, when this session has them.
+    pub(super) egress_gate: Option<Arc<hq_tools::egress_gate::Gate>>,
     /// Who wrote each version of a note, for `owner_notes_only`.
     pub(super) note_provenance: Option<Arc<hq_db::Database>>,
     /// Explicit allowlisted repositories (`owner/name`), when configured on the guardian.
@@ -504,13 +506,47 @@ impl GovernedTool {
         }
     }
 
+    /// Why the owner's folder rules keep this call from running: it would read a ruled folder
+    /// for a model not on its list, or send what was read to a second model.
+    fn egress_refusal(&self, args: &Value) -> Option<String> {
+        let gate = self.egress_gate.as_ref()?;
+        let name = self.inner.name();
+        if name == hq_tools::advisor::TOOL_NAME && gate.holds_ruled_notes() {
+            return Some(
+                "held back: this session read a folder the owner limits to certain providers, so \
+                 it asks no second model"
+                    .to_string(),
+            );
+        }
+        self.inner
+            .is_read_only()
+            .then(|| gate.refuse_read(name, args))
+            .flatten()
+    }
+
+    /// Take out of a read's result what the folder rules keep from this session's models.
+    fn egress_screen(&self, result: &mut Result<ToolResult>) {
+        let (Some(gate), Ok(tr)) = (&self.egress_gate, result) else {
+            return;
+        };
+        if !self.inner.is_read_only() {
+            return;
+        }
+        for content in tr.content.iter_mut().filter(|c| c.r#type == "text") {
+            gate.after_read(self.inner.name(), self.inner.category(), &mut content.text);
+        }
+    }
+
     /// Execute the inner tool, record success, and prepend the
     /// read-before-write warning when one applies.
     async fn run_tracked(&self, id: &str, args: Value) -> Result<ToolResult> {
+        if let Some(why) = self.egress_refusal(&args) {
+            return Ok(text_result(why));
+        }
         let warning = self.track_read_before_write(&args);
         let taint_source = self.taint_source_of_run(&args);
         // Here, where every allowed call ends up, so no permission mode starts a helper wide.
-        let result = if self.narrows_helper_start(&args) {
+        let mut result = if self.narrows_helper_start(&args) {
             hq_tools::harness_session::narrow::scoped(self.execute_with_timeout(id, args)).await
         } else if hq_tools::harness_session::tainted_launch::applies(self.inner.name())
             && hq_tools::harness_session::tainted_launch::authorised(&args)
@@ -521,6 +557,7 @@ impl GovernedTool {
         } else {
             self.execute_with_timeout(id, args).await
         };
+        self.egress_screen(&mut result);
         // Only a call that ran read anything: one that stopped at a rule or an owner card leaves the
         // chat as it was.
         if let Some((source, provenance)) = taint_source
@@ -641,6 +678,15 @@ impl GovernedTool {
         self.can_ask()
             && !matches!(self.permission_mode, PermissionMode::DontAsk)
             && hq_tools::owner_attestation::attested_tools().contains(&self.inner.name())
+    }
+
+    /// A browser call that types a saved login, starts a grant, uploads or is marked sensitive
+    /// asks on its card in every permission mode: no mode can stand in for the owner there, and
+    /// the host would refuse the call without one.
+    fn browser_card_asks(&self, args: &Value) -> bool {
+        self.can_ask()
+            && self.inner.name() == hq_tools::browser::TOOL
+            && hq_tools::browser::needs_owner_card(args)
     }
 
     fn needs_owner(&self, args: &Value) -> bool {
@@ -1106,6 +1152,7 @@ impl GovernedTool {
 
         if matches!(self.permission_mode, PermissionMode::BypassPermissions)
             && !self.attested_asks()
+            && !self.browser_card_asks(&args)
         {
             return self.execute_bypassed(id, args).await;
         }

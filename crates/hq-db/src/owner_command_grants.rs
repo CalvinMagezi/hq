@@ -47,6 +47,7 @@ fn grant_at(
     now: i64,
 ) -> Result<()> {
     db.with_conn(|c| {
+        let scope = &crate::chat::allow_scope(c, scope);
         // A lapsed grant still holds the unique slot until it is revoked: retire it first.
         c.execute(
             "UPDATE owner_command_grants SET revoked_at = ?5
@@ -79,6 +80,7 @@ fn allows_at(
     now: i64,
 ) -> Result<bool> {
     db.with_conn(|c| {
+        let scope = &crate::chat::allow_scope(c, scope);
         Ok(c.query_row(
             "SELECT EXISTS(SELECT 1 FROM owner_command_grants
              WHERE scope = ?1 AND host = ?2 AND cwd = ?3 AND kind = ?4
@@ -92,6 +94,7 @@ fn allows_at(
 /// Counts one call a grant let through.
 pub fn record_use(db: &Database, scope: &str, host: &str, cwd: &str, kind: &str) -> Result<()> {
     db.with_conn(|c| {
+        let scope = &crate::chat::allow_scope(c, scope);
         c.execute(
             "UPDATE owner_command_grants SET uses = uses + 1, last_used_at = ?5
              WHERE scope = ?1 AND host = ?2 AND cwd = ?3 AND kind = ?4 AND revoked_at IS NULL",
@@ -105,6 +108,7 @@ pub fn record_use(db: &Database, scope: &str, host: &str, cwd: &str, kind: &str)
 pub fn list(db: &Database, scope: &str) -> Result<Vec<OwnerCommandGrant>> {
     let now = Utc::now().timestamp();
     db.with_conn(|c| {
+        let scope = &crate::chat::allow_scope(c, scope);
         let mut stmt = c.prepare(
             "SELECT id, host, cwd, kind, created_at, expires_at, uses FROM owner_command_grants
              WHERE scope = ?1 AND revoked_at IS NULL AND expires_at > ?2 ORDER BY host, cwd, kind",
@@ -127,6 +131,7 @@ pub fn list(db: &Database, scope: &str) -> Result<Vec<OwnerCommandGrant>> {
 /// Revokes grant `id`, but only if it belongs to `scope`. True when one was revoked.
 pub fn revoke(db: &Database, scope: &str, id: i64) -> Result<bool> {
     db.with_conn(|c| {
+        let scope = &crate::chat::allow_scope(c, scope);
         let n = c.execute(
             "UPDATE owner_command_grants SET revoked_at = ?3
              WHERE id = ?1 AND scope = ?2 AND revoked_at IS NULL",

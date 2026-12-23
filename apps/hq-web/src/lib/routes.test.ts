@@ -1,6 +1,8 @@
 import { describe, expect, test } from 'bun:test'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { readFileSync } from 'node:fs'
+import { MAC_OUT, PHONE_OUT, macFile, phoneFile } from '../../../../scripts/routes/build'
 import { PLACES, ROUTE_TABLE, backToChatFrom, inNote, legacyRedirect, liteRedirect, phoneLink, placeOf, startPlace, targetHref } from './routes'
 import { placesFor, toEdition } from './edition'
 import { settingsGroups } from './settingsGroups'
@@ -153,4 +155,9 @@ describe('first load of an old address', () => {
     expect(currentHref({ pathname: '/tasks', search: '', hash: '' })).toBeNull()
     expect(currentHref({ pathname: '/chat', search: '', hash: '' })).toBeNull()
   })
+})
+
+test("the Mac's and the phone's copies of the table are current (bun scripts/routes/build.ts)", () => {
+  expect(readFileSync(MAC_OUT, 'utf8')).toBe(macFile())
+  expect(readFileSync(PHONE_OUT, 'utf8')).toBe(phoneFile())
 })

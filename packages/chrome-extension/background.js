@@ -1,7 +1,8 @@
 // Agent HQ Browser Bridge (MV3 Service Worker)
 //
 // Host to extension: {type:"cmd", id, op, ...params}, op = tabs | focus | open | close | look | changes |
-//                    act | act_batch | screenshot | console_errors | network_errors.
+//                    act | act_batch | screenshot | console_errors | network_errors |
+//                    describe | clear_filled.
 // A result too big for one native message goes out as {type:"cmd_chunk", id, seq, data} pieces first,
 // then the cmd_result carries result.chunks (the host puts them back as result.data_b64).
 // Extension to host: {type:"cmd_result", id, profile_id, ok:true, result} or
@@ -46,6 +47,11 @@ const MAX_WAIT_MS = 8000;
 const MAX_EVENTS = 30;
 const MAX_EVENT_TEXT = 300;
 const WHEEL_ORIGIN = { x: 200, y: 200 };
+const WAIT_DEFAULT_MS = 8000;
+const WAIT_MAX_MS = 15000;
+const WAIT_POLL_MS = 300;
+// A popup the step just before `wait` opened still counts.
+const POPUP_GRACE_MS = 10000;
 const KEY_CODES = {
   Enter: 13, Tab: 9, Escape: 27, Backspace: 8, Delete: 46, " ": 32, ArrowLeft: 37, ArrowUp: 38,
   ArrowRight: 39, ArrowDown: 40, Home: 36, End: 35, PageUp: 33, PageDown: 34,
@@ -63,6 +69,7 @@ const READ_KINDS = new Set([
 ]);
 const STEP_KINDS = new Set([
   "click", "hover", "focus", "fill", "select", "check", "uncheck", "press", "scroll", "upload",
+  "fill_secret",
 ]);
 
 const RESTRICTED_SCHEMES = [
@@ -122,6 +129,8 @@ async function setPaused(paused) {
       reconnectTimer = null;
     }
     await chrome.alarms.clear(RECONNECT_ALARM);
+    // Say why before going, so HQ can tell "paused" from "Chrome is closed".
+    sendNative({ type: "bye", reason: "paused" });
     const port = nativePort;
     nativePort = null;
     try {
@@ -421,6 +430,42 @@ async function ensureReader(tabId) {
   });
 }
 
+// A helper's command carries the sites the owner lent it (`allowed_origins`). The host checks the
+// tab before it sends; this checks the page again at the moment it is read or pressed.
+const lentSites = (msg) => (Array.isArray(msg.allowed_origins) ? new Set(msg.allowed_origins) : null);
+
+async function frameIsLent(tabId, frameId, sites) {
+  const doc = await frameCall(tabId, frameId, { hq: "origin" });
+  return doc?.ok === true && !doc.hq_app && sites.has(doc.origin);
+}
+
+async function assertLent(msg) {
+  const sites = lentSites(msg);
+  if (!sites) return;
+  const tab = await targetTab(msg.tab_id);
+  if (pageUrlOk(tab.url) && sites.has(originOf(tab.url))) {
+    await ensureReader(tab.id);
+    if (await frameIsLent(tab.id, FRAME_ID_TOP, sites)) return;
+  }
+  throw new CmdError("not_lent", "That tab is not on a site you were lent.");
+}
+
+// The tabs a helper opens sit in a group named for it, so the owner sees whose they are.
+const helperGroups = new Map();
+
+async function groupTab(tabId, title) {
+  if (!title || !chrome.tabs.group) return;
+  try {
+    const groupId = helperGroups.get(title);
+    const fresh = () => chrome.tabs.group({ tabIds: [tabId] });
+    const id = groupId === undefined ? await fresh() : await chrome.tabs.group({ tabIds: [tabId], groupId }).catch(fresh);
+    helperGroups.set(title, id);
+    await chrome.tabGroups?.update(id, { title });
+  } catch (_) {
+    // The group is only a label.
+  }
+}
+
 async function readFrame(tabId, frameId, kind, msg, budget) {
   const request = {
     hq: kind,
@@ -458,7 +503,11 @@ async function readPage(kind, msg) {
   let used = 0;
   let found = false;
   let truncated = false;
+  const sites = lentSites(msg);
   for (const frameId of ids) {
+    if (sites && !(await frameIsLent(tab.id, frameId, sites))) {
+      continue;
+    }
     const snap = await readFrame(tab.id, frameId, kind, msg, Math.max(budget - used, 0));
     if (!snap?.found) {
       continue;
@@ -608,47 +657,50 @@ async function frameOffset(tabId, frameId, point = null) {
   return offset;
 }
 
+// The debugger is handed the file input itself, as an object from this extension's own world in
+// the page (the reader holds it under a random token). Nothing is written on the document, so the
+// page has no marker to copy or move between the check and the choice of files.
 async function cdpUpload(tab, frameId, step, target) {
   const token = crypto.randomUUID();
-  const marked = await frameCall(tab.id, frameId, { hq: "mark_upload", ref: step.ref, token });
-  if (!marked?.ok) {
-    throw new CmdError(marked?.code ?? "not_found", marked?.message ?? "the frame did not answer");
+  const held = await frameCall(tab.id, frameId, { hq: "hold_upload", ref: step.ref, token });
+  if (!held?.ok) {
+    throw new CmdError(held?.code ?? "not_found", held?.message ?? "the frame did not answer");
   }
+  const worlds = [];
+  const ours = `chrome-extension://${chrome.runtime.id}`;
+  const onEvent = (source, method, params) => {
+    const context = params?.context;
+    if (source.tabId !== tab.id || method !== "Runtime.executionContextCreated") return;
+    if (context?.auxData?.type === "isolated" && context.origin === ours) worlds.push(context.id);
+  };
+  chrome.debugger.onEvent.addListener(onEvent);
   try {
-    await cdp(target, "DOM.getDocument", { depth: -1, pierce: true });
-    const search = await cdp(target, "DOM.performSearch", { query: `[data-hq-upload="${token}"]` });
-    try {
-      // Exactly one holder: a page that copied the marker onto its own input is not obeyed.
-      if (search.resultCount !== 1) {
-        throw new CmdError("marker_moved", "the page changed which input the upload is for");
+    await cdp(target, "Runtime.enable");
+    const expression = `globalThis.__hqUpload?.(${JSON.stringify(token)}) ?? null`;
+    let objectId = null;
+    // One world per frame; only the one holding the token answers with a node.
+    for (const contextId of worlds) {
+      const out = await cdp(target, "Runtime.evaluate", { contextId, expression }).catch(() => null);
+      if (out?.result?.subtype === "node") {
+        objectId = out.result.objectId;
+        break;
       }
-      const { nodeIds } = await cdp(target, "DOM.getSearchResults", {
-        searchId: search.searchId,
-        fromIndex: 0,
-        toIndex: 1,
-      });
-      if (nodeIds?.length !== 1) {
-        throw new CmdError("not_found", "the file input could not be found");
-      }
-      const markerHeld = async () => (await frameCall(tab.id, frameId, { hq: "verify_upload", ref: step.ref, token }))?.ok === true;
-      if (!(await markerHeld())) {
-        throw new CmdError("marker_moved", "the page changed which input the upload is for");
-      }
-      await cdp(target, "DOM.setFileInputFiles", { files: step.files, nodeId: nodeIds[0] });
-      if (!(await markerHeld())) {
-        throw new CmdError("marker_moved", "the page moved the upload marker while the files were chosen: check where they went");
-      }
-    } finally {
-      await cdp(target, "DOM.discardSearchResults", { searchId: search.searchId }).catch(() => {});
     }
+    if (!objectId) throw new CmdError("not_found", "the file input could not be found");
+    await cdp(target, "DOM.setFileInputFiles", { files: step.files, objectId });
   } finally {
-    await frameCall(tab.id, frameId, { hq: "unmark_upload", token });
+    chrome.debugger.onEvent.removeListener(onEvent);
+    await cdp(target, "Runtime.disable").catch(() => {});
+    await frameCall(tab.id, frameId, { hq: "drop_upload", token });
   }
 }
 
-async function cdpClickAt(target, x, y, kind) {
+// Moving the pointer runs the page's hover code, which can slide something else under it: the
+// control is looked at again (`stillThere`) before the button goes down.
+async function cdpClickAt(target, x, y, kind, stillThere) {
   await cdp(target, "Input.dispatchMouseEvent", { type: "mouseMoved", x, y });
   if (kind === "hover") return;
+  await stillThere();
   const button = { button: "left", clickCount: 1, x, y };
   await cdp(target, "Input.dispatchMouseEvent", { type: "mousePressed", ...button });
   await cdp(target, "Input.dispatchMouseEvent", { type: "mouseReleased", ...button });
@@ -672,7 +724,9 @@ async function focusAndConfirm(tabId, frameId, step, kind = "focus") {
 }
 
 async function confirmFocusOnly(tabId, frameId, step) {
-  const confirmed = await frameCall(tabId, frameId, { hq: "confirm_focus", ref: step.ref, sensitive: step.sensitive });
+  const confirmed = await frameCall(tabId, frameId, {
+    hq: "confirm_focus", ref: step.ref, sensitive: step.sensitive, typing: step.kind === "fill",
+  });
   if (!confirmed?.ok) throw new CmdError(confirmed?.code ?? "focus_mismatch", confirmed?.message ?? "the frame did not answer");
 }
 
@@ -711,19 +765,34 @@ async function cdpStep(tab, frameId, step) {
     let y = 0;
     if (POINT_KINDS.has(step.kind)) {
       if (spot.covered) {
-        throw new CmdError("target_covered", "another element covers that control, so a click on it would land elsewhere");
+        const what = spot.cover ? ` (${spot.cover})` : "";
+        const where = spot.href ? `. It is a link to ${spot.href}: use \`open\` with that address` : "";
+        throw new CmdError("target_covered", `another element${what} covers that control, so a click on it would land elsewhere${where}`);
       }
       const off = await frameOffset(tab.id, frameId, { x: spot.x, y: spot.y });
       x = spot.x + off.x;
       y = spot.y + off.y;
     }
+    const stillThere = async () => {
+      const now = await frameCall(tab.id, frameId, { hq: "locate", ref: step.ref });
+      if (!now?.ok || now.covered || now.x !== spot.x || now.y !== spot.y) {
+        throw new CmdError("target_covered", "the control moved or was covered as the pointer reached it");
+      }
+      if (now.sensitive && step.sensitive !== true) {
+        throw new CmdError("approval_required", `${now.sensitive} needs the owner's approval`);
+      }
+      const off = await frameOffset(tab.id, frameId, { x: now.x, y: now.y });
+      if (now.x + off.x !== x || now.y + off.y !== y) {
+        throw new CmdError("target_covered", "the frame moved as the pointer reached it");
+      }
+    };
     switch (step.kind) {
       case "click":
       case "hover":
-        return await cdpClickAt(target, x, y, step.kind);
+        return await cdpClickAt(target, x, y, step.kind, stillThere);
       case "check":
       case "uncheck":
-        if (spot.checked !== (step.kind === "check")) await cdpClickAt(target, x, y, "click");
+        if (spot.checked !== (step.kind === "check")) await cdpClickAt(target, x, y, "click", stillThere);
         return;
       case "scroll":
         return await cdp(target, "Input.dispatchMouseEvent", {
@@ -772,13 +841,21 @@ async function assertApprovedOrigin(tabId, expected) {
   if (!doc?.ok || doc.origin !== expected) {
     throw new CmdError("origin_mismatch", "The page in the tab is on a different site than the owner approved.");
   }
+  return doc;
 }
 
-async function actStep(tab, step, expectOrigin) {
+async function actStep(tab, step, expectOrigin, sites) {
   const { frameId, ref } = step.ref ? parseRef(step.ref) : { frameId: FRAME_ID_TOP, ref: undefined };
   const local = { ...step, ref };
   await ensureReader(tab.id);
-  await assertApprovedOrigin(tab.id, expectOrigin);
+  const doc = await assertApprovedOrigin(tab.id, expectOrigin);
+  if (sites && !(await frameIsLent(tab.id, frameId, sites))) {
+    throw new CmdError("not_lent", "That part of the page is from a site you were not lent.");
+  }
+  if (doc.hq_app && step.kind !== "scroll") {
+    throw new CmdError("hq_own_page", "This is HQ's own app. HQ reads it but never presses or types in it.");
+  }
+  if (step.kind === "fill_secret") return await secretStep(tab.id, frameId, local);
   await frameCall(tab.id, frameId, { hq: "act_begin" });
   let tier = "A";
   let res = null;
@@ -800,6 +877,39 @@ async function actStep(tab, step, expectOrigin) {
   return { tier, res, diff: diff?.ok ? diff : null };
 }
 
+// A saved login is typed by the page reader, which checks the field, the frame and the form's
+// target and writes in one go. There is no before and after read, so no page text travels with
+// a step that typed a secret, and the value is kept nowhere here.
+async function secretStep(tabId, frameId, step) {
+  const res = await frameCall(tabId, frameId, {
+    hq: "secret_fill", ref: step.ref, field: step.field, value: step.value, allow: step.allow_origins,
+  });
+  await sleep(ACT_SETTLE_MS);
+  return { tier: "A", res: res ?? { ok: false, code: "step_failed", message: "the frame did not answer" }, diff: null };
+}
+
+// The role and name of controls, for the owner's card.
+async function describeControls(msg) {
+  const tab = await targetTab(msg.tab_id);
+  if (!pageUrlOk(tab.url)) {
+    throw new CmdError("restricted_tab", `Cannot read this kind of page: ${tab.url}`);
+  }
+  await ensureReader(tab.id);
+  const controls = [];
+  for (const ref of (Array.isArray(msg.refs) ? msg.refs : []).slice(0, MAX_STEPS)) {
+    const at = parseRef(ref);
+    const found = await frameCall(tab.id, at.frameId, { hq: "describe", ref: at.ref });
+    if (found?.ok) controls.push({ ref, role: found.role, name: found.name });
+  }
+  return { tab_id: tab.id, controls };
+}
+
+async function clearFilled(msg) {
+  const tab = await targetTab(msg.tab_id);
+  await everyFrame(tab.id, { hq: "secret_clear" });
+  return { tab_id: tab.id };
+}
+
 async function runSteps(msg, steps) {
   const expectOrigin = typeof msg.expect_origin === "string" ? originOf(msg.expect_origin) : null;
   if (!expectOrigin || expectOrigin !== msg.expect_origin) {
@@ -809,6 +919,7 @@ async function runSteps(msg, steps) {
   if (!pageUrlOk(tab.url)) {
     throw new CmdError("restricted_tab", `Cannot act on this kind of page: ${tab.url}`);
   }
+  const sites = lentSites(msg);
   const mark = createdSeq;
   const diff = { added: [], removed: [], dialogs: [], more: 0 };
   const report = [];
@@ -817,9 +928,10 @@ async function runSteps(msg, steps) {
     if (await isPaused()) {
       throw new CmdError("paused", "The owner paused the Agent HQ extension.");
     }
-    const { tier, res, diff: piece } = await actStep(tab, step, expectOrigin);
+    const { tier, res, diff: piece } = await actStep(tab, step, expectOrigin, sites);
     mergeDiff(diff, piece);
     const entry = { kind: step.kind, ref: step.ref ?? null, tier, ok: res.ok === true };
+    if (res.note) entry.note = res.note;
     if (!entry.ok) {
       entry.code = res.code ?? "step_failed";
       entry.message = res.message ?? "the step did not run";
@@ -832,7 +944,15 @@ async function runSteps(msg, steps) {
   const popups = createdTabs
     .filter((c) => c.seq > mark && c.tab.openerTabId === tab.id)
     .map((c) => c.tab)
-    .map((t) => ({ tab_id: t.id, url: String(t.pendingUrl || t.url || "").slice(0, MAX_TAB_FIELD_CHARS) }));
+    .map((t) => ({ tab_id: t.id, url: String(t.pendingUrl || t.url || "").slice(0, MAX_TAB_FIELD_CHARS) }))
+    .map((p) => (sites && !sites.has(originOf(p.url)) ? { ...p, url: "" } : p));
+  // A step that led a helper's tab off the lent sites hands back nothing the new page said.
+  const strayed = Boolean(sites && after && !sites.has(originOf(after.url)));
+  if (strayed) {
+    diff.added = [];
+    diff.removed = [];
+    diff.dialogs = [];
+  }
   return {
     tab_id: tab.id,
     ok: failure === null,
@@ -840,7 +960,7 @@ async function runSteps(msg, steps) {
     steps: report,
     skipped: steps.length - report.length,
     diff: {
-      url: after && after.url !== tab.url ? { from: tab.url, to: after.url } : null,
+      url: after && !strayed && after.url !== tab.url ? { from: tab.url, to: after.url } : null,
       added: diff.added.slice(0, MAX_EVENTS),
       removed: diff.removed.slice(0, MAX_EVENTS),
       dialogs: diff.dialogs.slice(0, MAX_EVENTS),
@@ -990,6 +1110,63 @@ async function networkErrors(msg) {
   return { tab_id: tab.id, errors: [...seen, ...(earlier?.errors ?? [])].slice(0, MAX_EVENTS) };
 }
 
+// Waits for a page to reach a state, so a sign-in redirect or a popup is not guessed at with
+// repeated reads. Every condition given must hold; with none, the tab has finished loading.
+async function waitFor(msg) {
+  const tab = await targetTab(msg.tab_id);
+  const limit = Math.min(Number(msg.timeout_ms) || WAIT_DEFAULT_MS, WAIT_MAX_MS);
+  const started = Date.now();
+  const since = started - POPUP_GRACE_MS;
+  for (;;) {
+    if (await isPaused()) throw new CmdError("paused", "The owner paused the Agent HQ extension.");
+    const now = await targetTab(tab.id);
+    const popup = createdTabs.find((c) => c.at >= since && c.tab.openerTabId === tab.id);
+    const sites = lentSites(msg);
+    // A helper is told nothing about an address off its lent sites.
+    const url = !sites || sites.has(originOf(now.url)) ? String(now.url ?? "") : "";
+    let met = true;
+    if (msg.url_contains) met = url.includes(msg.url_contains);
+    if (met && msg.new_tab) met = Boolean(popup);
+    if (met && (msg.text || msg.gone_text)) {
+      met = false;
+      if (pageUrlOk(url)) {
+        await ensureReader(tab.id).catch(() => {});
+        if (sites && !(await frameIsLent(tab.id, FRAME_ID_TOP, sites))) {
+          await sleep(WAIT_POLL_MS);
+          if (Date.now() - started < limit) continue;
+          return { tab_id: tab.id, met: false, waited_ms: Date.now() - started, url: "" };
+        }
+        const has = async (text) => (await frameCall(tab.id, FRAME_ID_TOP, { hq: "has_text", text }));
+        const want = msg.text ? await has(msg.text) : { ok: true, found: true };
+        const gone = msg.gone_text ? await has(msg.gone_text) : { ok: true, found: false };
+        met = want?.ok === true && want.found && gone?.ok === true && !gone.found;
+      }
+    }
+    if (met && !msg.url_contains && !msg.new_tab && !msg.text && !msg.gone_text) {
+      met = now.status !== "loading";
+    }
+    const waited = Date.now() - started;
+    if (met || waited >= limit) {
+      return {
+        tab_id: tab.id,
+        met,
+        waited_ms: waited,
+        url: url.slice(0, MAX_TAB_FIELD_CHARS),
+        new_tab_id: popup?.tab.id,
+      };
+    }
+    await sleep(WAIT_POLL_MS);
+  }
+}
+
+// For a helper, a read is checked before it starts and again before its result leaves.
+async function whileLent(msg, read) {
+  await assertLent(msg);
+  const out = await read();
+  await assertLent(msg);
+  return out;
+}
+
 async function runCommand(msg) {
   assertAllowed(msg);
   switch (msg.op) {
@@ -1006,6 +1183,7 @@ async function runCommand(msg) {
         throw new CmdError("invalid_url", "only http(s) addresses can be opened");
       }
       const tab = await chrome.tabs.create({ url: msg.url, active: false });
+      await groupTab(tab.id, msg.group);
       return { tab_id: tab.id, url: msg.url };
     }
     case "close": {
@@ -1015,16 +1193,22 @@ async function runCommand(msg) {
     }
     case "look":
     case "changes":
-      return await readPage(msg.op, msg);
+      return await whileLent(msg, () => readPage(msg.op, msg));
     case "act":
     case "act_batch":
       return await actCommand(msg);
+    case "wait":
+      return await waitFor(msg);
+    case "describe":
+      return await describeControls(msg);
+    case "clear_filled":
+      return await clearFilled(msg);
     case "screenshot":
-      return await screenshot(msg);
+      return await whileLent(msg, () => screenshot(msg));
     case "console_errors":
-      return await consoleErrors(msg);
+      return await whileLent(msg, () => consoleErrors(msg));
     case "network_errors":
-      return await networkErrors(msg);
+      return await whileLent(msg, () => networkErrors(msg));
     default:
       throw new CmdError("unknown_op", `unknown op: ${msg.op}`);
   }
@@ -1178,7 +1362,7 @@ async function doConnectNative() {
 }
 
 chrome.tabs.onCreated.addListener((tab) => {
-  createdTabs.push({ seq: ++createdSeq, tab });
+  createdTabs.push({ seq: ++createdSeq, at: Date.now(), tab });
   if (createdTabs.length > MAX_CREATED_TABS) createdTabs.shift();
 });
 
