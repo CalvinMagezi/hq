@@ -36,6 +36,30 @@ fn hq_tool_adapter_forwards_is_destructive_instead_of_rederiving_it() {
     assert!(AgentTool::is_destructive(&adapter));
 }
 
+/// The adapter once kept a tool's own check to itself, so the owner was asked to approve calls the
+/// tool then refused. Both kinds of check reach the gate now.
+#[tokio::test]
+async fn hq_tool_adapter_forwards_the_tools_own_check() {
+    use hq_core::types::ValidationResult;
+    let db = Arc::new(hq_db::Database::open_memory().unwrap());
+    let adapter = |inner: Box<dyn hq_tools::HqTool>| HqToolAdapter { inner };
+    let charter = adapter(Box::new(hq_tools::charter::CharterTool::new(db.clone())));
+    let topics = adapter(Box::new(hq_tools::topic_manage::TopicManageTool::new(db)));
+    for (tool, args) in [
+        // The tool's `validate`.
+        (&charter, serde_json::json!({"action": "start"})),
+        // Its argument check, for a tool that opted in.
+        (&topics, serde_json::json!({"messages": "not a list"})),
+    ] {
+        let verdict = AgentTool::validate(tool, &args).await;
+        assert!(
+            matches!(verdict, ValidationResult::Err { .. }),
+            "{}: {verdict:?}",
+            AgentTool::name(tool)
+        );
+    }
+}
+
 #[test]
 fn permission_preset_sets_both_security_profile_and_permission_mode() {
     let config = HqConfig::default();

@@ -387,6 +387,7 @@ pub fn title_for(tool: &str, args: &Value) -> Option<String> {
         crate::config_edit::MCP_REMOVE_TOOL => "disconnect a tool server",
         crate::my_tool::TOOL => "change one of its own tools",
         crate::routines::TOOL => "set up a routine",
+        crate::topic_manage::TOOL => "tidy your topics",
         crate::desktop_mod::TOOL => "change your desktop window",
         crate::job_card::TOOL => "run one long job without asking at every step",
         crate::charter::TOOL => "work on one thing without asking at every step",

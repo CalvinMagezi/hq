@@ -112,8 +112,8 @@ fn reading_without_gh_finds_the_repository_and_the_least_permission() {
     assert_eq!(step_for_path("repos/o/r/actions/jobs/7/logs"), Step::ReadCi);
     assert_eq!(step_for_path("repos/o/r/contents/a.py"), Step::Fetch);
     assert_eq!(
-        rest_path(&json!({"action": "run_list", "repo": "o/r", "limit": 5})).as_deref(),
-        Some("repos/o/r/actions/runs?per_page=5")
+        rest_path(&json!({"action": "release_list", "repo": "o/r", "limit": 5})).as_deref(),
+        Some("repos/o/r/releases?per_page=5")
     );
 }
 

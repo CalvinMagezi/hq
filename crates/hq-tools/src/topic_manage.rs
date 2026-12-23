@@ -154,6 +154,58 @@ fn hq_ctx() -> Ctx<'static> {
     }
 }
 
+impl TopicManageTool {
+    /// Why this call cannot do anything, or `None`. Reads only.
+    fn problem(&self, args: &Value) -> Result<Option<Value>> {
+        if from_outside(args) {
+            return Ok(Some(json!({
+                "error": "only the owner's own chat tidies their topics; a helper or an outside caller may not"
+            })));
+        }
+        if !topics_on(&self.db) {
+            return Ok(Some(
+                json!({ "error": "topics are off, so there is nothing to tidy" }),
+            ));
+        }
+        let given = |k: &str| {
+            args.get(k)
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+        };
+        self.db.with_conn(|conn| {
+            let unknown_topic = |tag: &str| -> Result<Option<Value>> {
+                Ok(match store::resolve(conn, tag)? {
+                    Some(_) => None,
+                    None => Some(refused(&actions::ActionError::UnknownTopic)),
+                })
+            };
+            Ok(match given("action").unwrap_or_default() {
+                action @ ("fold" | "suggest") => match resolve_messages(conn, args)? {
+                    Err(problem) => Some(problem),
+                    Ok(_) if action == "suggest" => given("name")
+                        .is_none()
+                        .then(|| json!({ "error": "suggest needs a short name for the topic" })),
+                    Ok(_) => match (given("topic"), given("name")) {
+                        (Some(tag), _) => unknown_topic(tag)?,
+                        (None, Some(_)) => None,
+                        (None, None) => Some(
+                            json!({ "error": "give a topic tag, or a name for a new topic" }),
+                        ),
+                    },
+                },
+                "unfold" | "settle" | "bring_back" => match given("topic") {
+                    Some(tag) => unknown_topic(tag)?,
+                    None => Some(json!({ "error": "name the topic by its tag" })),
+                },
+                _ => Some(
+                    json!({ "error": "action must be fold, suggest, unfold, settle or bring_back" }),
+                ),
+            })
+        })
+    }
+}
+
 #[async_trait]
 impl HqTool for TopicManageTool {
     fn name(&self) -> &str {
@@ -207,14 +259,18 @@ impl HqTool for TopicManageTool {
         false
     }
 
+    /// Before any card: a fold with no messages, or of a topic that does not exist, is not put to
+    /// the owner. A store that cannot be read says nothing here; the call itself will.
+    async fn validate(&self, args: &Value) -> hq_core::types::ValidationResult {
+        let problem = self.problem(args).ok().flatten();
+        hq_core::types::ValidationResult::unless(
+            problem.map(|p| p["error"].as_str().unwrap_or_default().to_string()),
+        )
+    }
+
     async fn execute(&self, args: Value) -> Result<Value> {
-        if from_outside(&args) {
-            return Ok(json!({
-                "error": "only the owner's own chat tidies their topics; a helper or an outside caller may not"
-            }));
-        }
-        if !topics_on(&self.db) {
-            return Ok(json!({ "error": "topics are off, so there is nothing to tidy" }));
+        if let Some(problem) = self.problem(&args)? {
+            return Ok(problem);
         }
         let text = |k: &str| {
             args.get(k)
@@ -373,6 +429,39 @@ mod tests {
             .with_conn(|c| Ok(c.query_row("SELECT COUNT(*) FROM turn_actions", [], |r| r.get(0))?))
             .unwrap();
         assert_eq!((n, after), (1, 1));
+    }
+
+    #[tokio::test]
+    async fn a_call_that_cannot_work_is_refused_before_anyone_is_asked() {
+        use hq_core::types::ValidationResult;
+        let (db, ids) = chat(3);
+        let tool = TopicManageTool::new(db.clone());
+        for (args, why) in [
+            (json!({"action": "fold", "name": "Shop"}), "m:"),
+            (
+                json!({"action": "fold", "messages": refs(&ids, &[0])}),
+                "give a topic tag",
+            ),
+            (json!({"action": "settle"}), "name the topic"),
+            (json!({"action": "unfold", "topic": "no-such"}), "topic"),
+        ] {
+            match tool.validate(&args).await {
+                ValidationResult::Err { message, .. } => {
+                    assert!(message.contains(why), "{args}: {message}");
+                }
+                ok => panic!("{args} passed: {ok:?}"),
+            }
+        }
+        let good = json!({"action": "fold", "name": "Shop", "messages": refs(&ids, &[0])});
+        assert_eq!(tool.validate(&good).await, ValidationResult::ok());
+        db.with_conn(|c| {
+            assert!(
+                store::list(c, None, None, 10)?.is_empty(),
+                "checking folds nothing"
+            );
+            Ok(())
+        })
+        .unwrap();
     }
 
     #[tokio::test]

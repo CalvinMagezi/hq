@@ -217,9 +217,7 @@ pub(super) fn browser_open_reason(args: &Value, taint: &TaintTracker) -> Option<
     let named = url
         .host_str()
         .is_some_and(|h| taint.owner_named_host_exact(h))
-        && url.username().is_empty()
-        && url.password().is_none()
-        && data_bytes(&url) <= MAX_UNASKED_URL_DATA_BYTES;
+        && short_and_plain(&url);
     let seen = url.fragment().is_none() && taint.url_seen(raw);
     (!(seen || named && bare)).then(|| {
         "would open an address the chat composed in the owner's browser after it read outside text"
@@ -307,14 +305,22 @@ fn data_bytes(url: &url::Url) -> usize {
         + url.fragment().map_or(0, |f| f.len() + 1)
 }
 
+/// Whether a composed address is too small to carry notes out: a short path and query, and no name
+/// or password in front of the host, which is sent to the site like the rest.
+fn short_and_plain(url: &url::Url) -> bool {
+    url.username().is_empty()
+        && url.password().is_none()
+        && data_bytes(url) <= MAX_UNASKED_URL_DATA_BYTES
+}
+
 /// The site a `web_fetch` call may be allowed under: its host, without `www.`. `None` for a long
-/// address, which always asks, because that check is what stops notes leaving inside a URL.
+/// address or one with a sign-in in it, which always asks, because that check is what stops notes leaving inside a URL.
 pub fn fetch_site(tool: &str, args: &Value) -> Option<String> {
     if tool != "web_fetch" {
         return None;
     }
     let url = url::Url::parse(args.get("url")?.as_str()?.trim()).ok()?;
-    if data_bytes(&url) > MAX_UNASKED_URL_DATA_BYTES {
+    if !short_and_plain(&url) {
         return None;
     }
     let host = url.host_str()?.to_ascii_lowercase();
@@ -381,8 +387,8 @@ fn fetch_refusal(raw: &str, taint: &TaintTracker) -> Option<String> {
     if taint.url_seen(raw) {
         return None;
     }
-    let named_and_short = url.host_str().is_some_and(|h| taint.owner_named_host(h))
-        && data_bytes(&url) <= MAX_UNASKED_URL_DATA_BYTES;
+    let named_and_short =
+        url.host_str().is_some_and(|h| taint.owner_named_host(h)) && short_and_plain(&url);
     (!named_and_short).then(|| super::seen_urls::REFUSAL.to_string())
 }
 
@@ -546,6 +552,12 @@ mod tests {
             refusal(&long).is_some(),
             "a long composed address on a named host"
         );
+        let signed = format!("https://{}:x@docs.example.com/", "a".repeat(250));
+        assert!(
+            refusal(&signed).is_some(),
+            "a name in front of a named host is sent to it"
+        );
+        assert_eq!(fetch_site("web_fetch", &json!({ "url": signed })), None);
         assert!(
             refusal("https://found.example/article?id=7&d=notes").is_some(),
             "seen path, new query"
