@@ -48,6 +48,7 @@ import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
@@ -63,6 +64,7 @@ import example.hq.spike.ui.chat.ComposerController
 import example.hq.spike.ui.chat.blocks.Attachment
 import example.hq.spike.ui.shell.HqIcons
 import example.hq.spike.ui.shell.SheetBackHandler
+import example.hq.spike.ui.shell.SheetMotion
 import example.hq.spike.ui.shell.SheetScrim
 import example.hq.spike.ui.shell.rememberSheetDrag
 import example.hq.spike.ui.shell.sheetDrag
@@ -232,7 +234,8 @@ internal data class SharedFile(
 )
 
 private const val SCRIM_ALPHA = 0.62f
-private const val QUESTION_LINES = 6
+private const val QUESTION_LINES = 4
+private const val QUESTION_LINES_SHORT = 2
 
 @Composable
 private fun ShareSheet(
@@ -334,7 +337,7 @@ private fun QuestionField(value: String, onChange: (String) -> Unit, hint: Strin
         BasicTextField(
             value, onChange, Modifier.fillMaxWidth().focusRequester(focus).onFocusChanged { focused = it.isFocused }, textStyle = HqType.Body.copy(color = Mts.Ink), cursorBrush = SolidColor(Mts.Ink),
             // A long shared text scrolls inside the box, so the files above and Send below stay in sight.
-            maxLines = QUESTION_LINES,
+            maxLines = if (LocalConfiguration.current.screenHeightDp < SheetMotion.SHORT_SCREEN_DP) QUESTION_LINES_SHORT else QUESTION_LINES,
             // The keyboard's own Send key sends, as it does in the voice sheet.
             keyboardOptions = HqKeyboard.Sentences.copy(imeAction = ImeAction.Send),
             keyboardActions = KeyboardActions(onSend = { if (canSend) onSend() }),
