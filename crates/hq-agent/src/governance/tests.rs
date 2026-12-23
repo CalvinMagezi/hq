@@ -1639,20 +1639,53 @@ async fn a_read_only_look_on_a_computer_needs_no_card_whatever_the_chat_read() {
     }
 }
 
-/// With nobody to ask (a watch, a follow-up turn), no command runs, a look included.
+/// With nobody to ask (a watch, a follow-up turn), a look at files or git history in a work
+/// folder runs, a second one too once the first marked the chat. Everything else is still left for
+/// the owner: the same look elsewhere, GitHub (the owner's login), and running a program.
 #[tokio::test]
-async fn a_look_never_runs_on_a_turn_with_nobody_to_ask() {
+async fn a_turn_with_nobody_to_ask_runs_only_looks_inside_work_folders() {
     let marker = hq_tools::host_run::MARKER_ARG;
+    let work = "/home/alice/src/tool";
     let guardian = guardian_for(PermissionMode::Default, None);
     guardian.taint().set_unattended();
     for argv in [
         serde_json::json!(["git", "status"]),
-        serde_json::json!(["widgetctl", "--version"]),
+        serde_json::json!(["ls", "-la"]),
+        serde_json::json!(["git", "log", "--oneline"]),
+        serde_json::json!(["git", "-C", "/home/alice/src/other", "status"]),
+        serde_json::json!(["cat", "/home/alice/src/tool/README.md"]),
+        serde_json::json!(["df", "-h"]),
     ] {
-        let text = run_on_computer(&guardian, &probe_call(argv)).await;
+        let call = work_call(argv, work);
+        let ran = run_on_computer(&guardian, &call).await;
+        let seen: Value = serde_json::from_str(&ran).unwrap_or_else(|_| panic!("{call}: {ran}"));
+        assert_eq!(
+            seen[marker],
+            serde_json::json!(hq_core::approval_key::args_digest(&call)),
+            "{call}"
+        );
+    }
+    assert!(guardian.taint().is_tainted() && !guardian.taint().is_hard_tainted());
+    for (argv, folder) in [
+        (serde_json::json!(["git", "status"]), "/home/alice/notes"),
+        (
+            serde_json::json!(["cat", "/home/alice/Documents/tax.csv"]),
+            work,
+        ),
+        (
+            serde_json::json!(["git", "-C", "/home/alice/notes", "log"]),
+            work,
+        ),
+        (serde_json::json!(["gh", "run", "view", "12"]), work),
+        (serde_json::json!(["widgetctl", "--version"]), work),
+        (serde_json::json!(["cargo", "test"]), work),
+        (serde_json::json!(["git", "push", "origin", "hq/x"]), work),
+    ] {
+        let call = work_call(argv, folder);
+        let text = run_on_computer(&guardian, &call).await;
         assert!(
             text.contains("nobody is here to approve") && !text.contains(marker),
-            "{text}"
+            "{call}: {text}"
         );
     }
 }
