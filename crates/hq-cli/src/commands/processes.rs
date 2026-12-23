@@ -169,7 +169,7 @@ mod tests {
         for (line, command) in [
             ("hq start all", "start all"),
             ("/usr/local/bin/hq start daemon", "start daemon"),
-            ("/Users/x/My Apps/hq web --port 80", "web --port 80"),
+            ("/opt/My Apps/hq web --port 80", "web --port 80"),
             ("hq --config /a/b.yaml start", "start"),
             ("hq --vault=/v --config c host serve", "host serve"),
             ("hq", ""),
