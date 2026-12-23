@@ -40,6 +40,11 @@ pub fn truncate_output(output: &str, max_bytes: usize, hint: &str) -> String {
     )
 }
 
+/// "1 file", "3 files": `n` with the word for it, in the plural (an added `s`) unless `n` is one.
+pub fn counted(n: usize, word: &str) -> String {
+    format!("{n} {word}{}", if n == 1 { "" } else { "s" })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -71,6 +76,12 @@ mod tests {
         assert_eq!(truncate_chars_ellipsis("héllo", 5), "héllo");
         assert_eq!(truncate_chars_ellipsis("héllo wörld", 5), "héll…");
         assert_eq!(truncate_chars_ellipsis("abc", 0), "…");
+    }
+
+    #[test]
+    fn counted_is_plural_unless_there_is_one() {
+        let said = [0, 1, 2].map(|n| counted(n, "file"));
+        assert_eq!(said, ["0 files", "1 file", "2 files"]);
     }
 
     #[test]

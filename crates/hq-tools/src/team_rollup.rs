@@ -15,6 +15,7 @@ use std::sync::Arc;
 
 use anyhow::Result;
 use chrono::Utc;
+use hq_core::text::counted;
 use hq_core::types::Note;
 use hq_db::Database;
 use hq_db::harness_sessions_registry::{self as registry};
@@ -46,17 +47,17 @@ pub fn rollup_markdown(
         goal.as_deref().unwrap_or(team.id.as_str())
     )];
     out.push(format!(
-        "Team `{}`, led by `{}`. Settled {settled_on}. {} ({} workers).{}",
+        "Team `{}`, led by `{}`. Settled {settled_on}. {} ({}).{}",
         team.id,
         team.lead,
         counts(workers, runs),
-        workers.len(),
+        counted(workers.len(), "worker"),
         if not_run.is_empty() {
             String::new()
         } else {
             format!(
-                " **{} part(s) did not run: the team is not finished.**",
-                not_run.len()
+                " **{} did not run: the team is not finished.**",
+                counted(not_run.len(), "part")
             )
         }
     ));
@@ -224,7 +225,10 @@ fn write_note(
         if not_run.is_empty() {
             "Team finished".to_string()
         } else {
-            format!("Team stopped short, {} part(s) did not run", not_run.len())
+            format!(
+                "Team stopped short, {} did not run",
+                counted(not_run.len(), "part")
+            )
         },
         team.goal
             .as_deref()
@@ -258,15 +262,15 @@ fn write_note(
         .record(&path, &crate::provenance::Writer::system("team_rollup"));
     let look = needs_a_look(&workers).len();
     let summary: String = format!(
-        "{} ({} workers).{}{} Read the note, then approve to mark it reviewed.",
+        "{} ({}).{}{} Read the note, then approve to mark it reviewed.",
         counts(&workers, &runs),
-        workers.len(),
+        counted(workers.len(), "worker"),
         if not_run.is_empty() {
             String::new()
         } else {
             format!(
-                " {} part(s) did not run: {}.",
-                not_run.len(),
+                " {} did not run: {}.",
+                counted(not_run.len(), "part"),
                 not_run
                     .iter()
                     .map(|n| n.title.as_str())
@@ -277,7 +281,11 @@ fn write_note(
         if look == 0 {
             String::new()
         } else {
-            format!(" {look} item(s) need a look.")
+            format!(
+                " {} {} a look.",
+                counted(look, "point"),
+                if look == 1 { "needs" } else { "need" }
+            )
         }
     )
     .chars()

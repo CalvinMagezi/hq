@@ -1997,7 +1997,7 @@ async fn the_roll_up_and_the_lead_say_what_did_not_run_and_do_not_say_finished()
     let lead = messages(&w);
     assert_eq!(lead.len(), 1, "{lead:?}");
     assert!(
-        lead[0].contains("1 part(s) you asked for did not run")
+        lead[0].contains("1 part you asked for did not run")
             && lead[0].contains("Part two was asked for and never started"),
         "{}",
         lead[0]
@@ -2018,11 +2018,11 @@ async fn the_roll_up_and_the_lead_say_what_did_not_run_and_do_not_say_finished()
         })
         .unwrap();
     assert!(
-        title.starts_with("Team stopped short, 1 part(s) did not run"),
+        title.starts_with("Team stopped short, 1 part did not run"),
         "{title}"
     );
     assert!(
-        summary.contains("1 part(s) did not run: Part two"),
+        summary.contains("1 part did not run: Part two"),
         "{summary}"
     );
 
