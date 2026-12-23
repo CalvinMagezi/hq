@@ -75,7 +75,8 @@ if command -v bun > /dev/null; then
     mk_strings_repo() {
         git_init "$1"
         ( cd "$1"
-          mkdir -p scripts apps/strings apps/hq-web/src/strings apps/android/app/src/main/res/values
+          mkdir -p scripts apps/strings apps/hq-web/src/strings apps/android/app/src/main/res/values \
+                   apps/android/app/src/main/kotlin/example/hq/spike/ui/chat
           cp -r "$repo_root/scripts/strings" scripts/strings
           cp "$repo_root/apps/strings/en.yaml" apps/strings/en.yaml
           bun scripts/strings/build.ts > /dev/null
