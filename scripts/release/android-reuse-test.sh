@@ -74,6 +74,7 @@ change crates/hq-core/src/lib.rs
 release 101
 expect 100 100 100 101 100
 [ "$(jq -r .version "$previous")" = 0.0.100 ] || fail "an unchanged app keeps its version"
+[ "$(jq -r .release "$previous")" = 0.0.101 ] || fail "the manifest names its own release"
 [ "$(jq -r .url "$previous")" = "$RELEASE_BASE_URL/example/hq/releases/download/v101/agent-hq-android.apk" ] ||
     fail "a reused APK is attached to the new release"
 

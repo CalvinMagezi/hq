@@ -101,6 +101,8 @@ jq --arg version "$version" --argjson notes "$notes_json" --argjson seq "$seq" \
 if [ -n "$plan" ]; then
     next=$(jq --slurpfile plan "$plan" '
         $plan[0] as $p
+        # "version" describes the app APK, which may be an older one; "release" is this release.
+        | .release = .version
         | (if $p.app.inputs then .inputs = $p.app.inputs else . end)
         | (if $p.app.version then .version = $p.app.version else . end)
         | reduce ("home", "keys", "engine") as $k (.;

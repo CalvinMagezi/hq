@@ -115,10 +115,10 @@ jobs:
           fi
           gh release download "$TAG" --dir promote-android --pattern android-channel.json --pattern android-channel.json.minisig
           minisign -V -p release/minisign.pub -m promote-android/android-channel.json -x promote-android/android-channel.json.minisig -q
-          [ "$(jq -r .version promote-android/android-channel.json)" = "${TAG#v}" ] || { echo "android manifest version does not match the tag" >&2; exit 1; }
+          [ "$(jq -r '.release // .version' promote-android/android-channel.json)" = "${TAG#v}" ] || { echo "android manifest version does not match the tag" >&2; exit 1; }
           # Verify every APK named by the signed manifest before re-signing it.
-          # Older releases may omit one or both secondary packages.
-          for package in app home keys; do
+          # A release may omit any of the secondary packages.
+          for package in app home keys engine; do
             asset=agent-hq-android.apk
             entry='.'
             if [ "$package" != app ]; then

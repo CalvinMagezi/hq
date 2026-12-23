@@ -59,7 +59,9 @@ HQ_RELEASE_KEYSTORE=<path to the .jks> HQ_RELEASE_KEYSTORE_PASSWORD=<password> H
 (`android.yml`), builds the web app and this APK in the `release` environment from the secrets
 `ANDROID_RELEASE_KEYSTORE_B64`, `ANDROID_RELEASE_KEYSTORE_PASSWORD` and `ANDROID_RELEASE_KEY_ALIAS`,
 and fails unless `scripts/release/android-check.sh` finds the release certificate and the app id.
-`versionCode` is the workflow run number and `versionName` the release version. A second job signs
+`versionCode` is the run number of the release that built the APK and `versionName` its version: an APK
+whose inputs did not change keeps both and is attached to the newer release again (see "The HQ engine
+package"), and the manifest's `release` field names the release itself. A second job signs
 `android-channel.json` (`{ version, versionCode, url, sha256, minSdk }`) with the release's minisign key and
 attaches it, the APK (`agent-hq-android.apk`) and its `.sha256` to the release. The Promote workflow
 copies that manifest to `channel-stable`, which is the repository's latest release.
@@ -99,7 +101,9 @@ minute of starting, or for every phone when the manifest lists the engine under 
 own copy can always open the database because a change to the schema also rebuilds the app.
 
 `scripts/release/android-inputs.sh` and `android-reuse.sh` decide which APKs a release has to rebuild; an
-unchanged one is attached again with its old version code, so phones are not offered it.
+unchanged one is attached again with its old version code, so phones are not offered it. Setting the
+repository variable `ANDROID_ENGINE` to `off` goes back to the old way: the next release builds the app
+anew and names no engine, so phones run the `hq` inside the app.
 
 ## The native shell (in progress)
 
