@@ -11,7 +11,7 @@ class NoCopiedColoursTest {
 
     @Test fun `no Kotlin file in the app, Home or HQ Keys writes a colour in hex`() {
         // Unit tests run in the module's folder, apps/android/app.
-        val roots = listOf("src/main", "../home/src/main", "../keys/src/main").map(::File)
+        val roots = listOf(".", "../home", "../keys").map { File(it, "src/main") }
         roots.forEach { assertTrue("$it is missing", it.isDirectory) }
         val copied = roots.flatMap { root -> root.walk().filter { it.extension == "kt" && !it.name.endsWith(".gen.kt") }.toList() }
             .filter { literal.containsMatchIn(it.readText()) }
