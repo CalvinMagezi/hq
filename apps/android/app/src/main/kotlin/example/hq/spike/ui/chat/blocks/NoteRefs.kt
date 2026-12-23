@@ -93,6 +93,14 @@ object NoteText {
     /** What the editor holds: the server keeps only the first block when a note is saved, so a second one must stay in the text. */
     fun withoutFirstBlock(text: String): String = dropBlock(text, strict = false) ?: text
 
+    /** Where the cursor goes to type under [heading]: the empty line below it, or the end of the text when it is not there. */
+    fun caretUnder(text: String, heading: String): Int {
+        val at = "\n$text\n".indexOf("\n$heading\n")
+        if (at < 0) return text.length
+        val after = minOf(at + heading.length + 1, text.length)
+        return if (text.getOrNull(after) == '\n') after + 1 else after
+    }
+
     private fun dropBlock(text: String, strict: Boolean): String? {
         val lines = text.lines()
         if (lines.isEmpty() || !FENCE.matches(lines[0])) return null
