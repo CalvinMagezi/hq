@@ -1,4 +1,3 @@
-use async_openai::{Client, config::OpenAIConfig};
 use hq_core::types::MessageRole;
 use std::time::Duration;
 
@@ -8,8 +7,7 @@ mod stream;
 mod transport;
 mod wire;
 
-pub(crate) use wire::parse_flexible_response;
-pub use wire::{build_request, classify_openai_error, parse_assistant_message};
+pub use wire::{build_request, parse_assistant_message};
 
 /// Google AI's OpenAI-compatible endpoint.
 pub const GEMINI_OPENAI_BASE_URL: &str = "https://generativelanguage.googleapis.com/v1beta/openai";
@@ -38,11 +36,10 @@ const COPILOT_INTEGRATOR_FLAP_RETRY_DELAY: Duration = Duration::from_millis(800)
 /// OpenAI chat completions format: DeepSeek, Novita, SiliconFlow, MiniMax,
 /// Kimi/Moonshot, Zhipu/GLM, Fireworks, Google AI, OpenRouter, etc.
 ///
-/// Uses `reqwest` for non-streaming requests (handles non-standard response
-/// fields from models like Qwen, Kimi, DeepSeek) and `async-openai` for
-/// streaming (more tolerant of extra fields).
+/// Requests are built with `async-openai`'s types and sent with `reqwest`; answers are read as plain
+/// JSON, since each service adds or leaves out fields a typed client insists on.
+#[derive(Clone)]
 pub struct OpenRouterProvider {
-    client: Client<OpenAIConfig>,
     http: reqwest::Client,
     api_key: String,
     api_base: String,
@@ -51,10 +48,14 @@ pub struct OpenRouterProvider {
     thinking_effort: Option<String>,
     /// Speak the Responses API (`/responses`) instead of chat completions.
     responses_api: bool,
-    /// How long a raw stream may go without a byte before it counts as stalled.
-    stream_idle: Duration,
+    /// How long a stream may go without a byte before it counts as stalled. `None`: the shared
+    /// limit for a server across the internet, no limit for one on this machine or network.
+    stream_idle: Option<Duration>,
     #[cfg(test)]
     opencode_host_override: bool,
+    /// The GitHub a Copilot endpoint exchanges its token with, so no test reaches the real one.
+    #[cfg(test)]
+    github: Option<crate::copilot_signin::Endpoints>,
 }
 
 impl OpenRouterProvider {
@@ -68,35 +69,30 @@ impl OpenRouterProvider {
     /// Messages API, use [`AnthropicProvider`](crate::anthropic::AnthropicProvider)
     /// instead.
     pub fn new_with_base(api_key: &str, base_url: &str) -> Self {
-        let config = OpenAIConfig::new()
-            .with_api_key(api_key)
-            .with_api_base(base_url);
-
-        let client = Client::with_config(config);
         let api_base = base_url.trim_end_matches('/').to_string();
         Self {
-            client,
             http: crate::http::SHARED_HTTP_CLIENT.clone(),
             api_key: api_key.to_string(),
             api_base,
             thinking_effort: None,
             responses_api: false,
-            stream_idle: crate::http::STREAM_IDLE_TIMEOUT,
+            stream_idle: None,
             #[cfg(test)]
             opencode_host_override: false,
+            #[cfg(test)]
+            github: None,
         }
     }
 
     /// Send every request through `http` instead of the shared client, streaming ones included.
     pub fn with_http_client(mut self, http: reqwest::Client) -> Self {
-        self.client = self.client.with_http_client(http.clone());
         self.http = http;
         self
     }
 
     /// How long a stream may go without a byte before it is given up as stalled.
     pub fn with_stream_idle(mut self, idle: Duration) -> Self {
-        self.stream_idle = idle;
+        self.stream_idle = Some(idle);
         self
     }
 
@@ -122,12 +118,6 @@ impl OpenRouterProvider {
         self.api_base.contains("moonshot") || self.api_base.contains("kimi")
     }
 
-    /// GitHub Copilot's `/chat/completions` proxy (used for non-Claude models
-    /// like Gemini, since Claude models route through the native Messages
-    /// API instead): its streamed chunks omit the `object` field entirely,
-    /// which async-openai's typed client treats as a hard deserialize error
-    /// on every chunk. Routed through [`Self::raw_sse_stream`] instead, whose
-    /// parser patches the field in (see its doc comment).
     fn is_openrouter_endpoint(&self) -> bool {
         self.api_base.contains("openrouter.ai")
     }
@@ -142,21 +132,6 @@ impl OpenRouterProvider {
             return true;
         }
         is_opencode_go_host(&self.api_base)
-    }
-
-    /// Attach OpenCode Go's required session and user-agent headers when the
-    /// endpoint host is exactly `opencode.ai`. A no-op for every other host.
-    fn attach_opencode_headers(
-        &self,
-        builder: reqwest::RequestBuilder,
-        request: &ChatRequest,
-    ) -> reqwest::RequestBuilder {
-        if !self.is_opencode_go_endpoint() {
-            return builder;
-        }
-        builder
-            .header("x-opencode-session", opencode_session_id(request))
-            .header("User-Agent", OPENCODE_USER_AGENT)
     }
 
     /// Attach GitHub's editor-attribution headers when posting to a Copilot
@@ -190,12 +165,17 @@ impl OpenRouterProvider {
     /// endpoint. Never fails: [`crate::copilot::cached_session_token_for`]
     /// falls back to the raw token itself when the exchange doesn't work for
     /// this account/token type, so this endpoint keeps working exactly as it
-    /// did before the exchange existed in that case.
-    async fn copilot_aware_credential(&self) -> (String, String) {
+    /// did before the exchange existed in that case. `renew` exchanges again even when the cached
+    /// token looks fresh, for after a 401.
+    async fn copilot_aware_credential(&self, renew: bool) -> (String, String) {
         if !self.is_copilot_endpoint() {
             return (self.api_base.clone(), self.api_key.clone());
         }
-        match crate::copilot::cached_session_token_for(&self.api_key, false).await {
+        #[cfg(test)]
+        let endpoints = self.github.clone().expect("a test names its GitHub");
+        #[cfg(not(test))]
+        let endpoints = crate::copilot_signin::configured();
+        match crate::copilot::cached_session_token_at(&endpoints, &self.api_key, renew).await {
             Ok(session) => (
                 session.api_base.unwrap_or_else(|| self.api_base.clone()),
                 session.jwt,

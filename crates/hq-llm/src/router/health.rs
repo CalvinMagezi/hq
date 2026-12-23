@@ -22,6 +22,10 @@ pub(super) fn classify_anyhow_error(error: &anyhow::Error) -> LlmError {
                 status: *status,
                 message: message.clone(),
             },
+            LlmError::Refused { status, message } => LlmError::Refused {
+                status: *status,
+                message: message.clone(),
+            },
             LlmError::ContextOverflow { message } => LlmError::ContextOverflow {
                 message: message.clone(),
             },
@@ -60,6 +64,7 @@ pub(crate) fn telemetry_label(error: &anyhow::Error) -> &'static str {
         LlmError::Overloaded => "overloaded",
         LlmError::Auth { .. } => "auth",
         LlmError::ServerError { .. } => "server_error",
+        LlmError::Refused { .. } => "refused",
         LlmError::ContextOverflow { .. } => "context_overflow",
         LlmError::Network(msg) if label_unclassified(&msg.to_lowercase()) == "timeout" => "timeout",
         LlmError::Network(_) => "network",
