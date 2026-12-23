@@ -174,6 +174,8 @@ server_frames! {
         running: bool,
         /// The send was refused because the app is locked.
         locked: Option<bool>,
+        /// What an edit would have dropped: `messages` and `topics`.
+        affected: Value,
     }
     /// The server already has a message with this client id.
     ChatDuplicate = "chat_duplicate" {

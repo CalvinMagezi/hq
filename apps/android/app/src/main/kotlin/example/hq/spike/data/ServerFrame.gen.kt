@@ -24,7 +24,7 @@ internal sealed interface ServerFrame {
     data class ThreadTitle(val threadId: String?, val title: String) : ServerFrame
     data class ThreadPrivate(val threadId: String?, val private: Boolean) : ServerFrame
     data class MessageStarred(val threadId: String?, val messageId: String, val starredAt: String?) : ServerFrame
-    data class ChatRejected(val threadId: String?, val clientId: String?, val reason: String, val running: Boolean, val locked: Boolean) : ServerFrame
+    data class ChatRejected(val threadId: String?, val clientId: String?, val reason: String, val running: Boolean, val locked: Boolean, val affected: JSONObject?) : ServerFrame
     data class ChatDuplicate(val threadId: String?, val clientId: String, val messageId: String?) : ServerFrame
     data class SteerAccepted(val threadId: String?, val clientId: String?, val content: String, val recordedVia: String?) : ServerFrame
     data class SteerApplied(val threadId: String?, val userMessage: JSONObject?, val recordedVia: String?, val clientId: String?, val source: String?, val topic: String?) : ServerFrame
@@ -54,7 +54,7 @@ internal sealed interface ServerFrame {
             "thread_title" -> ThreadTitle(o.optStringOrNull("thread_id"), o.optString("title"))
             "thread_private" -> ThreadPrivate(o.optStringOrNull("thread_id"), o.optBoolean("private", false))
             "message_starred" -> MessageStarred(o.optStringOrNull("thread_id"), o.optString("message_id"), o.optStringOrNull("starred_at"))
-            "chat_rejected" -> ChatRejected(o.optStringOrNull("thread_id"), o.optStringOrNull("client_id"), o.optString("reason"), o.optBoolean("running", false), o.optBoolean("locked", false))
+            "chat_rejected" -> ChatRejected(o.optStringOrNull("thread_id"), o.optStringOrNull("client_id"), o.optString("reason"), o.optBoolean("running", false), o.optBoolean("locked", false), o.optJSONObject("affected"))
             "chat_duplicate" -> ChatDuplicate(o.optStringOrNull("thread_id"), o.optString("client_id"), o.optStringOrNull("message_id"))
             "steer_accepted" -> SteerAccepted(o.optStringOrNull("thread_id"), o.optStringOrNull("client_id"), o.optString("content"), o.optStringOrNull("recorded_via"))
             "steer_applied" -> SteerApplied(o.optStringOrNull("thread_id"), o.optJSONObject("user_message"), o.optStringOrNull("recorded_via"), o.optStringOrNull("client_id"), o.optStringOrNull("source"), o.optStringOrNull("topic"))

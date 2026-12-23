@@ -247,7 +247,13 @@ pub(crate) async fn rename_thread_handler(
         .with_conn(|conn| hq_db::chat::set_thread_title(conn, &thread_id, &title))
     {
         Ok(()) => {
-            state.broadcast(&serde_json::json!({"type": "thread_title", "thread_id": thread_id, "title": title}).to_string());
+            state.broadcast(
+                &hq_core::frames::ThreadTitle {
+                    thread_id: Some(thread_id.clone()),
+                    title: title.clone(),
+                }
+                .wire(),
+            );
             axum::Json(serde_json::json!({ "thread_id": thread_id, "title": title }))
                 .into_response()
         }

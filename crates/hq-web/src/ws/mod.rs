@@ -211,6 +211,7 @@ async fn handle_ws(socket: WebSocket, state: Arc<WsState>) {
                                 reason: LOCKED_REASON.into(),
                                 running: false,
                                 locked: Some(true),
+                                affected: Default::default(),
                             }
                             .wire(),
                         );

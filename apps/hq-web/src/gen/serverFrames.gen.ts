@@ -140,6 +140,7 @@ export interface ChatRejectedFrame {
   reason: string
   running: boolean
   locked?: boolean
+  affected?: unknown
 }
 
 export interface ChatDuplicateFrame {

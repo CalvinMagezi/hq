@@ -20,6 +20,7 @@ pub(super) fn reject(
             reason: reason.into(),
             running,
             locked: None,
+            affected: Default::default(),
         }
         .wire(),
     );
