@@ -194,33 +194,27 @@ impl AgentTool for GrepTool {
         debug!(pattern = %pattern, path = %path, "running grep");
 
         let mut cmd = tokio::process::Command::new("rg");
-        cmd.arg("--no-heading")
-            .arg("--line-number")
-            .arg("--color=never");
+        // `--null` ends each file name, so the name can be read back and checked below.
+        cmd.args(["--no-config", "--no-heading", "--line-number"])
+            .args(["--color=never", "--null"]);
 
         if case_insensitive {
             cmd.arg("-i");
         }
         if let Some(ft) = file_type {
-            cmd.arg("--type").arg(ft);
+            cmd.arg(format!("--type={ft}"));
         }
         if let Some(ctx) = context {
-            cmd.arg("-C").arg(ctx.to_string());
+            cmd.arg(format!("--context={ctx}"));
         }
+        // After `--` nothing is an option. A pattern such as `--pre=<program>` would otherwise
+        // start that program on every file, from a tool that asks nobody because it only reads.
+        cmd.arg("--").arg(pattern).arg(path);
 
-        cmd.arg(pattern).arg(path);
-
-        let result = tokio::time::timeout(GREP_TIMEOUT, cmd.output()).await;
+        let result = tokio::time::timeout(GREP_TIMEOUT, run_limited(cmd)).await;
 
         match result {
-            Ok(Ok(output)) => {
-                let stdout = String::from_utf8_lossy(&output.stdout);
-                if stdout.is_empty() {
-                    Ok(text_result("No matches found."))
-                } else {
-                    Ok(text_result(truncate_output(&stdout, MAX_OUTPUT_BYTES)))
-                }
-            }
+            Ok(Ok(found)) => Ok(text_result(found)),
             Ok(Err(e)) if e.kind() == std::io::ErrorKind::NotFound => {
                 let search = super::search_fallback::Search {
                     pattern: pattern.to_string(),
@@ -237,6 +231,107 @@ impl AgentTool for GrepTool {
             Err(_) => Ok(text_result("Grep timed out after 30 seconds.")),
         }
     }
+}
+
+/// The most a search keeps in memory. `rg` can print gigabytes, and only the start is ever shown.
+const MAX_SEARCH_READ: u64 = 4 * 1024 * 1024;
+
+/// Runs `rg` and returns what the model sees: its matches without the ones in key and secret files
+/// ([`shown_matches`]), or why it failed. `rg` is ended when the search is dropped or has printed
+/// more than [`MAX_SEARCH_READ`].
+async fn run_limited(mut cmd: tokio::process::Command) -> std::io::Result<String> {
+    use std::process::Stdio;
+    use tokio::io::AsyncReadExt;
+    let mut child = cmd
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .kill_on_drop(true)
+        .spawn()?;
+    let (mut out, mut err) = (Vec::new(), Vec::new());
+    let stdout = child.stdout.take().map(|s| s.take(MAX_SEARCH_READ));
+    let stderr = child.stderr.take().map(|s| s.take(MAX_SEARCH_READ));
+    let read_out = async {
+        if let Some(mut s) = stdout {
+            s.read_to_end(&mut out).await?;
+        }
+        std::io::Result::Ok(())
+    };
+    let read_err = async {
+        if let Some(mut s) = stderr {
+            s.read_to_end(&mut err).await?;
+        }
+        std::io::Result::Ok(())
+    };
+    // Both pipes are dropped at their end or their limit, so `rg` never blocks on a full one.
+    tokio::try_join!(read_out, read_err)?;
+    child.kill().await.ok();
+    let printed = String::from_utf8_lossy(&out).into_owned();
+    let failed = String::from_utf8_lossy(&err).trim().to_string();
+    if printed.is_empty() && !failed.is_empty() {
+        return Ok(truncate_output(
+            &format!("Search failed: {failed}"),
+            MAX_OUTPUT_BYTES,
+        ));
+    }
+    let (shown, withheld) =
+        tokio::task::spawn_blocking(move || shown_matches(&printed, &is_secret_file))
+            .await
+            .map_err(std::io::Error::other)?;
+    let mut text = if shown.is_empty() {
+        "No matches found.".to_string()
+    } else {
+        truncate_output(&shown, MAX_OUTPUT_BYTES)
+    };
+    if withheld > 0 {
+        text.push_str(&format!("\n{}", withheld_note(withheld)));
+    }
+    Ok(text)
+}
+
+/// Whether a search over a folder leaves this file out: HQ's keys, sign-ins and `.env` files. A
+/// call that names such a file is judged on its own by the gate, which can put it to the owner.
+pub(super) fn is_secret_file(path: &Path) -> bool {
+    crate::governance::classify_path(path).is_some()
+}
+
+pub(super) fn withheld_note(files: usize) -> String {
+    format!(
+        "{files} file(s) with a match were left out because they hold keys or secrets. \
+         To look in one, name that file."
+    )
+}
+
+/// `rg --null` output as `path:line:text`, without the files `secret` names, and how many of those
+/// there were. A search of one file prints no names and comes back as it is.
+fn shown_matches(printed: &str, secret: &dyn Fn(&Path) -> bool) -> (String, usize) {
+    let mut out = String::with_capacity(printed.len());
+    let mut judged: std::collections::HashMap<&str, bool> = std::collections::HashMap::new();
+    for line in printed.lines() {
+        let Some((path, rest)) = line.split_once('\0') else {
+            out.push_str(line);
+            out.push('\n');
+            continue;
+        };
+        if *judged
+            .entry(path)
+            .or_insert_with(|| secret(Path::new(path)))
+        {
+            continue;
+        }
+        // `12:text` is a match and `12-text` is context: the same mark goes after the name.
+        let mark = rest
+            .chars()
+            .find(|c| !c.is_ascii_digit())
+            .filter(|c| *c == '-')
+            .unwrap_or(':');
+        out.push_str(&format!("{path}{mark}{rest}\n"));
+    }
+    let withheld = judged.values().filter(|secret| **secret).count();
+    if withheld > 0 && out.lines().all(|l| l == "--") {
+        out.clear();
+    }
+    (out, withheld)
 }
 
 /// The same search in plain Rust when `rg` is not installed, as on a phone.
@@ -365,5 +460,58 @@ mod tests {
         for tool in tools {
             assert!(tool.is_read_only(), "{} is not read-only", tool.name());
         }
+    }
+    async fn grep(args: Value) -> String {
+        let result = GrepTool.execute("t", args).await.unwrap();
+        match &result.content[0] {
+            hq_core::types::ToolResultContent::Text { text } => text.clone(),
+            other => panic!("not text: {other:?}"),
+        }
+    }
+
+    /// A pattern is only ever a pattern: `--pre` would run a program on every file searched.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_pattern_that_looks_like_an_option_starts_nothing() {
+        let dir = tempfile::tempdir().unwrap();
+        let ran = dir.path().join("ran");
+        std::fs::write(
+            dir.path().join("notes.txt"),
+            format!("touch {}\n--pre=sh is an option of rg\n", ran.display()),
+        )
+        .unwrap();
+        let found = grep(json!({"pattern": "--pre=sh", "path": dir.path()})).await;
+        assert!(found.contains("is an option of rg"), "{found}");
+        assert!(!ran.exists(), "the search ran a program");
+        let dash_path = grep(json!({"pattern": "x", "path": "--pre=sh"})).await;
+        assert!(!dash_path.contains("is an option"), "{dash_path}");
+    }
+
+    #[tokio::test]
+    async fn a_folder_search_leaves_key_files_out_and_says_so() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("prod.env"), "API=needle-in-env\n").unwrap();
+        std::fs::write(dir.path().join("id_ed25519"), "needle-in-key\n").unwrap();
+        std::fs::write(dir.path().join("readme.txt"), "a\nneedle in text\nb\n").unwrap();
+        let found = grep(json!({"pattern": "needle", "path": dir.path(), "context": 1})).await;
+        assert!(found.contains("readme.txt:2:needle in text"), "{found}");
+        assert!(found.contains("readme.txt-1-a"), "{found}");
+        assert!(
+            !found.contains("needle-in-env") && !found.contains("needle-in-key"),
+            "{found}"
+        );
+        assert!(found.contains("2 file(s) with a match"), "{found}");
+        let only_secret = grep(json!({"pattern": "needle-in", "path": dir.path()})).await;
+        assert!(
+            only_secret.starts_with("No matches found."),
+            "{only_secret}"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_broken_pattern_says_so_instead_of_no_matches() {
+        let dir = tempfile::tempdir().unwrap();
+        let found = grep(json!({"pattern": "(", "path": dir.path()})).await;
+        assert!(found.starts_with("Search failed"), "{found}");
     }
 }

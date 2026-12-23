@@ -240,3 +240,20 @@ async fn grep_finds_a_match_with_or_without_rg() {
     let result = crate::coding::GrepTool.execute("t", none).await.unwrap();
     assert!(result.content[0].text.starts_with("No matches found."));
 }
+
+#[test]
+fn a_folder_search_leaves_key_files_out_but_a_named_file_is_searched() {
+    let root = tempfile::tempdir().unwrap();
+    fs::write(root.path().join("prod.env"), "KEY=needle\n").unwrap();
+    fs::write(root.path().join("readme.txt"), "needle\n").unwrap();
+    let found = search(&opts("needle", root.path())).unwrap();
+    assert!(
+        found.matches.contains("readme.txt:1:needle"),
+        "{}",
+        found.matches
+    );
+    assert!(!found.matches.contains("KEY="), "{}", found.matches);
+    assert!(found.notes[0].contains("1 file(s) with a match"));
+    // The gate has already judged a file the call names, so it is searched like any other.
+    assert!(matches(&opts("needle", &root.path().join("prod.env"))).contains("KEY=needle"));
+}
