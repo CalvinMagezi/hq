@@ -7,13 +7,10 @@ import androidx.compose.foundation.text.selection.DisableSelection
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material3.Text
 import kotlinx.coroutines.launch
@@ -30,11 +27,13 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.produceState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
 import example.hq.spike.R
 import example.hq.spike.data.HqServices
@@ -181,26 +180,33 @@ private fun CellEditDialog(target: EditTarget, onDismiss: () -> Unit, onStructur
     )
 }
 
+/** True when every filled cell under the heading is a number. */
+internal fun isNumberColumn(cells: List<SheetCell>): Boolean = cells.any { it.number } && cells.all { it.number || it.text.isBlank() }
+
 @Composable
-private fun SheetGrid(view: SheetView, editable: Boolean, onEdit: (row: Int, col: Int, cell: SheetCell) -> Unit) {
+internal fun SheetGrid(view: SheetView, editable: Boolean, onEdit: (row: Int, col: Int, cell: SheetCell) -> Unit) {
     val summary = view.text
     val columns = view.rows.maxOfOrNull { it.size } ?: 0
     BlockFrame(Modifier.semantics { contentDescription = summary }) {
-        // Column by column, each as wide as its widest cell, so every row lines up under the header.
-        Row(Modifier.horizontalScroll(rememberScrollState())) {
-            for (c in 0 until columns) {
-                Column(Modifier.width(IntrinsicSize.Max)) {
-                    view.rows.forEachIndexed { r, row ->
-                        val header = r == 0 && view.row0 == 0
+        val across = rememberScrollState()
+        Box {
+            GridLayout(columns, Modifier.horizontalScroll(across)) {
+                // A heading sits over its numbers, not at the other side of the column.
+                val numbers = (0 until columns).map { c -> view.row0 == 0 && isNumberColumn(view.rows.drop(1).mapNotNull { it.getOrNull(c) }) }
+                view.rows.forEachIndexed { r, row ->
+                    val header = r == 0 && view.row0 == 0
+                    for (c in 0 until columns) {
                         val cell = row.getOrNull(c) ?: SheetCell("", false, false, false)
                         GridCell(
-                            cell, header,
+                            cell, header, numbers[c],
                             Modifier.background(if (header) Mts.Surface100 else Mts.Surface000),
                             if (editable) ({ onEdit(view.row0 + r, view.col0 + c, cell) }) else null,
                         )
                     }
                 }
             }
+            // A last column cut at the edge can read as a whole number that is wrong, so the edge fades while there is more.
+            if (across.canScrollForward) RightFade()
         }
         if (editable) {
             Text(stringResource(R.string.suite_sheet_edit_hint), style = HqType.Caption, color = Mts.InkMuted, modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp))
@@ -215,10 +221,30 @@ private fun SheetGrid(view: SheetView, editable: Boolean, onEdit: (row: Int, col
     }
 }
 
+/** Cells row by row: each column as wide as its widest cell, each row as high as its tallest, so a name on two lines keeps its own numbers beside it. */
 @Composable
-private fun GridCell(cell: SheetCell, header: Boolean, modifier: Modifier, onLongPress: (() -> Unit)?) {
+private fun GridLayout(columns: Int, modifier: Modifier, cells: @Composable () -> Unit) {
+    Layout(cells, modifier) { all, _ ->
+        if (columns == 0) return@Layout layout(0, 0) {}
+        val rows = all.chunked(columns)
+        val widths = (0 until columns).map { c -> rows.maxOf { it[c].maxIntrinsicWidth(Constraints.Infinity) }.coerceIn(CellMinWidth.roundToPx(), CellMaxWidth.roundToPx()) }
+        val heights = rows.map { row -> row.indices.maxOf { c -> row[c].minIntrinsicHeight(widths[c]) } }
+        val placed = rows.mapIndexed { r, row -> row.mapIndexed { c, cell -> cell.measure(Constraints.fixed(widths[c], heights[r])) } }
+        layout(widths.sum(), heights.sum()) {
+            var y = 0
+            placed.forEachIndexed { r, row ->
+                var x = 0
+                row.forEachIndexed { c, cell -> cell.place(x, y); x += widths[c] }
+                y += heights[r]
+            }
+        }
+    }
+}
+
+@Composable
+private fun GridCell(cell: SheetCell, header: Boolean, numbers: Boolean, modifier: Modifier, onLongPress: (() -> Unit)?) {
     val press = if (onLongPress == null) Modifier else Modifier.combinedClickable(onLongClickLabel = stringResource(R.string.suite_sheet_edit_label), onLongClick = onLongPress, onClick = {})
-    Box(modifier.then(press).fillMaxWidth().widthIn(min = CellMinWidth, max = CellMaxWidth).heightIn(min = 40.dp).padding(horizontal = 12.dp, vertical = 8.dp), contentAlignment = if (cell.number && !header) Alignment.CenterEnd else Alignment.CenterStart) {
+    Box(modifier.then(press).heightIn(min = 40.dp).padding(horizontal = 12.dp, vertical = 8.dp), contentAlignment = if (if (header) numbers else cell.number) Alignment.CenterEnd else Alignment.CenterStart) {
         // A press and hold on a cell edits it, so the cell's text is not selectable.
         DisableSelection {
             Text(
