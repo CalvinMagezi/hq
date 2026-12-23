@@ -283,8 +283,8 @@ class InboxViewModel(app: Application) : AndroidViewModel(app) {
         // Asked only when two or more pieces of finished work wait; an HQ without the route has none to offer.
         val handoffsSafe = if (lists.needs.count { it.sourceTask == HandoffDesk.SOURCE } < HandoffDesk.MIN) 0 else
             try { HandoffDesk.safeCount(client.handoffs(), lists.needs) } catch (e: HqUnavailable) { 0 }
-        // An HQ without the route (older build) answers an error: no requests, the same as none pending.
-        val secrets = try { client.pendingSecrets() } catch (e: HqUnavailable) { emptyList() }
+        // An HQ without the route (older build) says so: no requests. A link that failed says nothing, and the card stays with what was typed into it.
+        val secrets = try { client.pendingSecrets() } catch (e: HqUnavailable) { secretsAfter(e, _state.value.secrets) }
         // A poll that began before an answer landed must not bring its card back beside the receipt.
         _state.update { it.copy(secrets = secrets.filter { s -> it.secretReceipts.none { r -> r.resolution.requestId == s.requestId } }, loaded = true, offline = false, needs = lists.needs, updates = lists.updates, done = lists.done, handoffsSafe = handoffsSafe, sandboxStarters = starters, details = it.details?.let { d -> lists.needs.firstOrNull { n -> n.id == d.id } }, ownerOnlyCount = pending.needsOwnerOnly, checkedAt = InboxWords.clock(java.time.OffsetDateTime.now().toString())) }
     }
@@ -733,3 +733,7 @@ fun foldUpdates(updates: List<InboxCard>): List<InboxCard> {
     }
     return kept
 }
+
+/** The secret requests to show when HQ did not list them: none when it has no such list, the ones already on screen when it did not answer. */
+internal fun secretsAfter(e: HqUnavailable, shown: List<PendingSecret>): List<PendingSecret> =
+    if (e.status == HqClient.HTTP_NOT_FOUND) emptyList() else shown

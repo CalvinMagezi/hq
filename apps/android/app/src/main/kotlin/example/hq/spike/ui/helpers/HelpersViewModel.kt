@@ -58,6 +58,8 @@ enum class AttachKind { Note, Task, Repo }
 /** Something a helper starts connected to: what HQ knows it by, and what the owner reads. */
 data class Attached(val id: String, val title: String)
 
+enum class PickPhase { Searching, Done, Failed }
+
 data class StartForm(
     val job: String = "",
     val harness: String = "claude-code",
@@ -71,7 +73,17 @@ data class StartForm(
     val picking: AttachKind? = null,
     val pickQuery: String = "",
     val pickResults: List<Attached> = emptyList(),
+    val pickPhase: PickPhase = PickPhase.Searching,
 ) {
+    /** What the picker says while its list is empty: nothing while it still looks, and never "nothing matches" for a search HQ did not answer. */
+    val pickSays: Int? get() = when {
+        pickResults.isNotEmpty() || pickQuery.isBlank() -> null
+        pickPhase == PickPhase.Failed -> R.string.helpers_attach_no_reply
+        pickPhase == PickPhase.Done -> R.string.helpers_attach_none
+        else -> null
+    }
+
+
     /** The agents installed on the computer chosen. */
     fun chosenAgents(): List<String> = hosts.orEmpty().firstOrNull { it.name == host }?.agents.orEmpty()
 
@@ -108,7 +120,8 @@ data class HelperOpen(
     val grantsOpen: Boolean = false,
     val grantsLoading: Boolean = false,
     val grants: List<SandboxGrant> = emptyList(),
-    val standingRules: List<SandboxGrant> = emptyList(),
+    /** Null until HQ says: an unread list is not an empty one. */
+    val standingRules: List<SandboxGrant>? = null,
     val grantsSummary: SandboxSummaryResponse? = null,
     val grantsError: String? = null,
     val revokingGrantId: String? = null,
@@ -319,7 +332,7 @@ class HelpersViewModel(app: Application) : AndroidViewModel(app) {
             try {
                 val list = client.sandboxGrants(sessionId)
                 // Rules and summary are best-effort so an older HQ still shows session grants.
-                val rules = try { client.sandboxGrantRules() } catch (e: HqUnavailable) { emptyList() }
+                val rules = try { client.sandboxGrantRules() } catch (e: HqUnavailable) { null }
                 val summary = try { client.sandboxGrantSummary() } catch (e: HqUnavailable) { null }
                 editFor(sessionId) {
                     it.copy(
@@ -802,12 +815,12 @@ class HelpersViewModel(app: Application) : AndroidViewModel(app) {
     /** Waits for a pause in typing, so each key press is not a search. */
     private fun searchPicker(query: String) {
         val kind = _state.value.start?.picking ?: return
-        _state.update { s -> s.copy(start = s.start?.copy(pickQuery = query)) }
+        _state.update { s -> s.copy(start = s.start?.copy(pickQuery = query, pickPhase = PickPhase.Searching)) }
         pickJob?.cancel()
         pickJob = viewModelScope.launch {
             delay(PICK_PAUSE_MS)
-            val found = try { pickerResults(kind, query) } catch (e: HqUnavailable) { emptyList() }
-            _state.update { s -> s.copy(start = s.start?.takeIf { it.picking == kind }?.copy(pickResults = found) ?: s.start) }
+            val found = try { pickerResults(kind, query) } catch (e: HqUnavailable) { null }
+            _state.update { s -> s.copy(start = s.start?.takeIf { it.picking == kind }?.copy(pickResults = found.orEmpty(), pickPhase = if (found == null) PickPhase.Failed else PickPhase.Done) ?: s.start) }
         }
     }
 

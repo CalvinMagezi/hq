@@ -82,12 +82,13 @@ internal fun GrantsSheet(open: HelperOpen, actions: HelpersActions) {
                     color = Mts.InkMuted,
                 )
             }
-            if (open.standingRules.isNotEmpty() || open.grantsSummary != null) {
+            val rules = open.standingRules
+            if (rules != null) {
                 Text(stringResource(R.string.grants_settings_rules), style = HqType.Group, color = Mts.InkMuted)
-                if (open.standingRules.isEmpty()) {
+                if (rules.isEmpty()) {
                     Text(stringResource(R.string.grants_settings_rules_empty), style = HqType.BodySm, color = Mts.InkMuted)
                 } else {
-                    open.standingRules.forEach { rule ->
+                    rules.forEach { rule ->
                         StandingRuleRow(rule, open.revokingGrantId, actions.onGrantRevoke)
                     }
                 }
