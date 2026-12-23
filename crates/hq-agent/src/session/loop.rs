@@ -582,6 +582,9 @@ impl AgentSession {
             if self.offers_drop_tool(&tools) {
                 defs.push(super::drop_output::definition());
             }
+            if self.offers_read_script(&tools) {
+                defs.push(super::read_script::definition());
+            }
             (defs, tools.deferred_catalog_entries())
         } else {
             (Vec::new(), Vec::new())

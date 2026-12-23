@@ -2,7 +2,7 @@
 //! exactly what `hq-finance` writes, that the figures are right, and that the note sits where agents
 //! cannot read it. Synthetic messages only.
 
-use hq_finance::ledger::{STATUS_CONFIRMED, STATUS_DRAFT, import};
+use hq_finance::ledger::{Edit, STATUS_CONFIRMED, STATUS_DRAFT, apply_edits, draft_rows, import};
 use hq_finance::parse::parse_at;
 use hq_suite_adapter::sheets;
 
@@ -21,7 +21,7 @@ fn vault_with_ledger() -> tempfile::TempDir {
         .iter()
         .map(|m| parse_at("MTNMobMoney", m, RECEIVED_MS).expect("parses"))
         .collect();
-    let (note, added) = import(None, &drafts);
+    let (note, added) = import(None, &drafts).unwrap();
     assert_eq!(added, 4);
     // The owner confirms the first three and leaves the last for review.
     let mut confirmed = 0;
@@ -71,4 +71,22 @@ fn the_suite_draws_the_ledger_as_a_sheet_and_a_chart() {
 fn the_ledger_sits_where_agent_tools_cannot_read_it() {
     let hit = hq_vault::rel_path::protected_folder(NOTE, hq_vault::rel_path::PRIVATE_FOLDERS);
     assert_eq!(hit.unwrap(), Some("_data"));
+}
+
+#[test]
+fn the_suite_reads_a_row_the_owner_confirmed_in_review() {
+    let dir = vault_with_ledger();
+    let path = dir.path().join(NOTE);
+    let note = std::fs::read_to_string(&path).unwrap();
+    let row = draft_rows(&note).unwrap().remove(0);
+    let edit = Edit {
+        key: row.key,
+        rev: row.rev,
+        category: Some("Food | Drink".into()),
+        flow: None,
+        status: Some(STATUS_CONFIRMED.into()),
+    };
+    std::fs::write(&path, apply_edits(&note, &[edit]).unwrap().0).unwrap();
+    assert_eq!(tile_text(&dir, 1), "Money out=UGX 67,771");
+    assert_eq!(tile_text(&dir, 6), "Waiting for review=0");
 }

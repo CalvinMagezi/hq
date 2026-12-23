@@ -890,9 +890,9 @@ async fn prompt_breakdown() {
 /// The history of earlier bumps is in git; do not append it here.
 mod phone_budget {
     /// Schemas plus system text, the standard profile.
-    pub const STANDARD_TOTAL: usize = 40_300;
+    pub const STANDARD_TOTAL: usize = 40_900;
     /// The standard profile's halves, so a schema cannot be paid for by trimming the prompt.
-    pub const STANDARD_SCHEMAS: usize = 26_000;
+    pub const STANDARD_SCHEMAS: usize = 26_600;
     pub const STANDARD_SYSTEM: usize = 14_100;
     /// The weak profile's halves.
     pub const WEAK_SCHEMAS: usize = 6_450;

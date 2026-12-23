@@ -95,6 +95,11 @@ pub const KEYS: &[Key] = &[
         what: "how what HQ remembers reaches a chat (query: only what fits the message)",
     },
     Key {
+        path: "agent.read_script",
+        ty: Ty::Bool,
+        what: "let a chat reply make several reads with one short read-only script, so a chain of reads costs one model call",
+    },
+    Key {
         path: "context_fold.stable_prompt",
         ty: Ty::Bool,
         what: "keep the system prompt the same every turn (memories and the tool list go in a note), so a provider's cache keeps the chat history",
