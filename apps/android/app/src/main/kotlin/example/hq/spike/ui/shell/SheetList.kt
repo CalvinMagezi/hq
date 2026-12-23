@@ -13,6 +13,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import example.hq.spike.ui.chat.ActionRow
 import example.hq.spike.ui.chat.SheetFrame
@@ -49,8 +50,8 @@ fun SheetListSheet(title: String, subtitle: String?, items: List<SheetItem>, bac
     var open by remember { mutableStateOf<SheetGroup?>(null) }
     SheetFrame(onClose, top = top) {
         Column(Modifier.padding(start = 16.dp, end = 16.dp, bottom = 8.dp)) {
-            Text(title, style = HqType.ScreenTitle, color = Mts.Ink, maxLines = 1, modifier = Modifier.asHeading())
-            if (!subtitle.isNullOrBlank()) Text(subtitle, style = HqType.Caption, color = Mts.InkMuted, maxLines = 1)
+            Text(title, style = HqType.ScreenTitle, color = Mts.Ink, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.asHeading())
+            if (!subtitle.isNullOrBlank()) Text(subtitle, style = HqType.Caption, color = Mts.InkMuted, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
         Column(Modifier.verticalScroll(rememberScrollState())) {
             val group = open

@@ -148,7 +148,8 @@ class VoiceActivity : ComponentActivity() {
         super.onResume()
         if (awayToSettings) {
             awayToSettings = false
-            if (AssistantRole.micAllowed(this)) session.listen() else session.micBlocked(still = true)
+            // Settings may have been open for a while: the sheet asks for the unlock again if one is due, as it does for a fresh press.
+            unlockThen { if (AssistantRole.micAllowed(this)) session.listen() else session.micBlocked(still = true) }
             return
         }
         if (!askOnResume || dismissing) return
@@ -284,35 +285,38 @@ internal fun VoiceSheet(state: VoiceState, dl: DlState, item: Item, onOp: (Op) -
                 .clickable(enabled = false, onClick = {}).imePadding().navigationBarsPadding().padding(SHEET_PADDING.dp),
             verticalArrangement = Arrangement.spacedBy(GAP.dp),
         ) {
-            Text(VoiceWords.label(w, state), style = HqType.Caption, color = Mts.InkMuted, modifier = Modifier.semantics { heading(); liveRegion = LiveRegionMode.Polite })
-            VoiceWords.body(w, state.phase, dl)?.let { Text(it, style = HqType.BodySm, color = Mts.Ink) }
-            if (state.heard.isNotBlank() && state.phase !in COMPOSING) Text(state.heard, style = HqType.BodyBold, color = Mts.Ink)
-            state.screen?.let { ScreenChip(it, w.s(R.string.voice_screen_drop), onDropScreen) }
-            state.picture?.let { app -> ScreenChip(if (app.isBlank()) w.s(R.string.voice_picture) else w.s(R.string.voice_picture_app, app), w.s(R.string.voice_picture_drop), onDropPicture) }
-            state.textOffer?.takeIf { !needsModel && state.phase !in WORKING_PHASES && state.phase != VoicePhase.WaitingForHq }?.let { offer ->
-                val app = offer.app.takeIf { it.isNotBlank() }
-                if (state.textShared) {
-                    ScreenChip(if (app == null) w.s(R.string.voice_text_shared) else w.s(R.string.voice_text_shared_app, app), w.s(R.string.voice_text_drop), onDropText)
-                } else {
-                    SheetButton(if (app == null) w.s(R.string.voice_share_text) else w.s(R.string.voice_share_text_app, app), onClick = onShareText)
+            // What the sheet says can grow past a small screen, so it is the part that scrolls: the box and the buttons under it always stay in reach.
+            Column(Modifier.fillMaxWidth().weight(1f, fill = false).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(GAP.dp)) {
+                Text(VoiceWords.label(w, state), style = HqType.Caption, color = Mts.InkMuted, modifier = Modifier.semantics { heading(); liveRegion = LiveRegionMode.Polite })
+                VoiceWords.body(w, state.phase, dl)?.let { Text(it, style = HqType.BodySm, color = Mts.Ink) }
+                if (state.heard.isNotBlank() && state.phase !in COMPOSING) Text(state.heard, style = HqType.BodyBold, color = Mts.Ink, maxLines = HEARD_LINES, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+                state.screen?.let { ScreenChip(it, w.s(R.string.voice_screen_drop), onDropScreen) }
+                state.picture?.let { app -> ScreenChip(if (app.isBlank()) w.s(R.string.voice_picture) else w.s(R.string.voice_picture_app, app), w.s(R.string.voice_picture_drop), onDropPicture) }
+                state.textOffer?.takeIf { !needsModel && state.phase !in WORKING_PHASES && state.phase != VoicePhase.WaitingForHq }?.let { offer ->
+                    val app = offer.app.takeIf { it.isNotBlank() }
+                    if (state.textShared) {
+                        ScreenChip(if (app == null) w.s(R.string.voice_text_shared) else w.s(R.string.voice_text_shared_app, app), w.s(R.string.voice_text_drop), onDropText)
+                    } else {
+                        SheetButton(if (app == null) w.s(R.string.voice_share_text) else w.s(R.string.voice_share_text_app, app), onClick = onShareText)
+                    }
                 }
+                if (state.textLeftOut) Text(w.s(R.string.voice_text_left_out), style = HqType.BodySm, color = Mts.InkMuted)
+                if (state.moneyTextLeftOut) Text(w.s(R.string.voice_text_money_left_out), style = HqType.BodySm, color = Mts.InkMuted)
+                if (state.screenHint && !needsModel) {
+                    Text(w.s(R.string.voice_screen_hint), style = HqType.BodySm, color = Mts.InkMuted)
+                    SheetButton(w.s(R.string.assist_open_android), onClick = onScreenHint)
+                }
+                if (state.reply.isNotBlank()) {
+                    Text(state.reply, style = HqType.Body, color = Mts.Ink, modifier = Modifier.heightIn(max = REPLY_MAX_HEIGHT.dp).verticalScroll(rememberScrollState()))
+                }
+                if (state.phase == VoicePhase.Listening && state.cold && !state.slowLoad) Text(w.s(R.string.voice_cold_line), style = HqType.BodySm, color = Mts.InkMuted)
+                if (state.reconnecting && state.phase in WORKING_PHASES) Text(w.s(R.string.voice_reconnecting_line), style = HqType.BodySm, color = Mts.InkMuted)
+                if (state.queued) Text(w.s(R.string.voice_queued_line), style = HqType.BodySm, color = Mts.Ink)
+                if (state.needsOk) Text(w.s(R.string.voice_needs_ok_line), style = HqType.BodySm, color = Mts.Ink)
+                if (state.afterClose && state.phase == VoicePhase.Idle && state.heard.isBlank()) Text(w.s(R.string.voice_next_open), style = HqType.BodySm, color = Mts.InkMuted)
+                state.problem?.let { Problem(it) }
+                if (state.phase == VoicePhase.MicBlocked) Text(w.s(R.string.assist_mic_taps), style = HqType.BodySm, color = Mts.InkMuted)
             }
-            if (state.textLeftOut) Text(w.s(R.string.voice_text_left_out), style = HqType.BodySm, color = Mts.InkMuted)
-            if (state.moneyTextLeftOut) Text(w.s(R.string.voice_text_money_left_out), style = HqType.BodySm, color = Mts.InkMuted)
-            if (state.screenHint && !needsModel) {
-                Text(w.s(R.string.voice_screen_hint), style = HqType.BodySm, color = Mts.InkMuted)
-                SheetButton(w.s(R.string.assist_open_android), onClick = onScreenHint)
-            }
-            if (state.reply.isNotBlank()) {
-                Text(state.reply, style = HqType.Body, color = Mts.Ink, modifier = Modifier.heightIn(max = REPLY_MAX_HEIGHT.dp).verticalScroll(rememberScrollState()))
-            }
-            if (state.phase == VoicePhase.Listening && state.cold && !state.slowLoad) Text(w.s(R.string.voice_cold_line), style = HqType.BodySm, color = Mts.InkMuted)
-            if (state.reconnecting && state.phase in WORKING_PHASES) Text(w.s(R.string.voice_reconnecting_line), style = HqType.BodySm, color = Mts.InkMuted)
-            if (state.queued) Text(w.s(R.string.voice_queued_line), style = HqType.BodySm, color = Mts.Ink)
-            if (state.needsOk) Text(w.s(R.string.voice_needs_ok_line), style = HqType.BodySm, color = Mts.Ink)
-            if (state.afterClose && state.phase == VoicePhase.Idle && state.heard.isBlank()) Text(w.s(R.string.voice_next_open), style = HqType.BodySm, color = Mts.InkMuted)
-            state.problem?.let { Problem(it) }
-            if (state.phase == VoicePhase.MicBlocked) Text(w.s(R.string.assist_mic_taps), style = HqType.BodySm, color = Mts.InkMuted)
             if (needsModel) {
                 DownloadRow(item, dl, onOp)
                 DownloadDialogs(item, dl, engine)
@@ -400,18 +404,22 @@ private fun TypeBox(state: VoiceState, hint: String, send: String, onSend: (Stri
     Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(Mts.Surface200), verticalAlignment = Alignment.CenterVertically) {
         Box(Modifier.weight(1f).padding(horizontal = 12.dp, vertical = 12.dp)) {
             if (live) {
-                Text(state.draft, style = HqType.Body, color = Mts.Ink, modifier = Modifier.fillMaxWidth().clickable(role = Role.Button, onClick = onDone))
+                // The box stops growing before it pushes Done off the sheet, and follows the last words said.
+                val scroll = rememberScrollState()
+                LaunchedEffect(state.draft, scroll.maxValue) { scroll.scrollTo(scroll.maxValue) }
+                Text(state.draft, style = HqType.Body, color = Mts.Ink, modifier = Modifier.fillMaxWidth().clickable(role = Role.Button, onClick = onDone).heightIn(max = BOX_MAX_HEIGHT.dp).verticalScroll(scroll))
             } else {
                 if (field.text.isEmpty()) Text(hint, style = HqType.Body, color = Mts.InkMuted)
                 androidx.compose.foundation.text.BasicTextField(
-                    field, { field = it; onEdit(it.text, it.selection.start, it.selection.end) }, Modifier.fillMaxWidth(), textStyle = HqType.Body.copy(color = Mts.Ink), cursorBrush = androidx.compose.ui.graphics.SolidColor(Mts.Ink),
+                    field, { field = it; onEdit(it.text, it.selection.start, it.selection.end) }, Modifier.fillMaxWidth().heightIn(max = BOX_MAX_HEIGHT.dp), textStyle = HqType.Body.copy(color = Mts.Ink), cursorBrush = androidx.compose.ui.graphics.SolidColor(Mts.Ink),
                     visualTransformation = underlineFixes(shown),
                     keyboardOptions = HqKeyboard.Sentences.copy(imeAction = androidx.compose.ui.text.input.ImeAction.Send),
                     keyboardActions = androidx.compose.foundation.text.KeyboardActions(onSend = { sendWords(field.text) }),
                 )
             }
         }
-        TextButton({ sendWords(field.text) }, Modifier.heightIn(min = 48.dp), enabled = !live && field.text.isNotBlank()) { Text(send, style = HqType.BodyBold, color = Mts.Ink) }
+        val ready = !live && field.text.isNotBlank()
+        TextButton({ sendWords(field.text) }, Modifier.heightIn(min = 48.dp), enabled = ready) { Text(send, style = HqType.BodyBold, color = if (ready) Mts.Ink else Mts.InkMuted) }
     }
 }
 
@@ -419,7 +427,7 @@ private fun TypeBox(state: VoiceState, hint: String, send: String, onSend: (Stri
 @Composable
 private fun ScreenChip(label: String, dropLabel: String, onDrop: () -> Unit) {
     Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(Mts.Surface200), verticalAlignment = Alignment.CenterVertically) {
-        Text(label, style = HqType.BodySm, color = Mts.Ink, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis, modifier = Modifier.weight(1f).padding(start = 12.dp))
+        Text(label, style = HqType.BodySm, color = Mts.Ink, maxLines = 2, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis, modifier = Modifier.weight(1f).padding(start = 12.dp, top = 4.dp, bottom = 4.dp))
         Box(Modifier.size(48.dp).clickable(role = Role.Button, onClickLabel = dropLabel, onClick = onDrop), contentAlignment = Alignment.Center) {
             androidx.compose.material3.Icon(example.hq.spike.ui.shell.HqIcons.Close, dropLabel, Modifier.size(20.dp), tint = Mts.Ink)
         }
@@ -435,12 +443,14 @@ private fun SheetButton(label: String, modifier: Modifier = Modifier.fillMaxWidt
 private fun MicButton(w: Words, state: VoiceState, onMic: () -> Unit) {
     val live = state.phase == VoicePhase.Listening
     val action = VoiceWords.action(w, state)
+    // Large text gets a larger button, up to half as big again, so its word is not cut by the circle.
+    val size = MIC_SIZE * androidx.compose.ui.platform.LocalDensity.current.fontScale.coerceIn(1f, MIC_GROWS)
     Box(
-        Modifier.size(MIC_SIZE.dp).clip(CircleShape).background(if (live) Mts.BrandBlue else Mts.Surface200)
-            .clickable(role = Role.Button, onClickLabel = action, onClick = onMic),
+        Modifier.size(size.dp).clip(CircleShape).background(if (live) Mts.BrandBlue else Mts.Surface200)
+            .clickable(role = Role.Button, onClickLabel = VoiceWords.actionSpoken(w, state), onClick = onMic),
         contentAlignment = Alignment.Center,
     ) {
-        Text(action, style = HqType.Caption, color = if (live) Mts.Surface000 else Mts.Ink)
+        Text(action, style = HqType.Caption, color = if (live) Mts.Surface000 else Mts.Ink, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
     }
 }
 
@@ -458,3 +468,8 @@ private const val SHEET_PADDING = 20
 private const val GAP = 12
 private const val REPLY_MAX_HEIGHT = 280
 private const val MIC_SIZE = 72
+private const val MIC_GROWS = 1.5f
+/** About seven lines; with the keyboard up on a small phone the buttons under the box are still on screen. */
+private const val BOX_MAX_HEIGHT = 176
+/** The question above the answer is a reminder of what was asked; the chat has all of it. */
+private const val HEARD_LINES = 4

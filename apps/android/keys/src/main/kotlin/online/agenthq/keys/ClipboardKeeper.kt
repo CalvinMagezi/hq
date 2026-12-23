@@ -3,6 +3,7 @@ package online.agenthq.keys
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import android.util.AtomicFile
 import java.io.File
 
 /**
@@ -19,15 +20,9 @@ internal class ClipboardKeeper(
     private val file = File(context.noBackupFilesDir, "clips")
     private val history = ClipHistory()
     private val listener = ClipboardManager.OnPrimaryClipChangedListener { read() }
-    private var written = ""
 
     init {
-        runCatching {
-            if (file.exists()) {
-                written = file.readText()
-                history.load(written)
-            }
-        }
+        runCatching { if (file.exists()) history.load(AtomicFile(file).readFully().decodeToString()) }
         manager?.addPrimaryClipChangedListener(listener)
     }
 
@@ -40,7 +35,9 @@ internal class ClipboardKeeper(
      * copy was not made there, and looking now would throw it away as if it had been.
      */
     fun catchUp() {
-        if (inPasswordField()) changed() else read()
+        // Asking when it was copied is cheaper than taking the whole copy again for every text box.
+        val copiedAt = runCatching { manager?.primaryClipDescription }.getOrNull()?.timestamp
+        if (copiedAt == null || history.hasSeen(copiedAt) || inPasswordField()) changed() else read()
     }
 
     /** Looks at what has just been put on the clipboard. */
@@ -83,8 +80,7 @@ internal class ClipboardKeeper(
     private fun changed() {
         // Listing drops what has lapsed, so storage does not keep it either.
         history.list(now())
-        val saved = history.save()
-        if (saved != written) runCatching { file.writeText(saved) }.onSuccess { written = saved }
+        if (history.changed) runCatching { writeWhole(file, history.save()) }
         onChange()
     }
 }
