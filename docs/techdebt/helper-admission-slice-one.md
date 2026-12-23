@@ -10,10 +10,10 @@ What is left, in the order it matters:
 
 - A start past `agent_host.max_live_helpers` fails with a wait message. The pipeline's refill queue
   (`choose::is_lane_wait`) retries it and in-process sub-agents wait in line, but a direct chat or
-  MCP spawn is only told to try again. A queue for those needs a stored request.
+  MCP spawn outside a charter is only told to try again. A queue for those needs a stored request.
 - Starts are not ramped: 20 starts made together all launch at once. Pacing by lane headroom and the
   15 percent owner reserve is only applied to the lane choice, not to the timing.
-- The charter's `helpers_at_once` is still advice. `admit` does not read it.
+- The charter's `helpers_at_once` is enforced in the spawn tool (`charter_pacing::helpers_full`, the start is queued), not in `admit`, so in-process sub-agents are not held to it.
 - `team_id` is set on a session when its parent delegates or a client joins its team, and on an
   in-process run when its task belongs to a team. The pipeline's reviewer and fixer, review helpers
   and stack jobs start outside any team, so they count toward the ceiling but have no `team_id`.
