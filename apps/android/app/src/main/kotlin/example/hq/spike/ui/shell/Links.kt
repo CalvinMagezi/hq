@@ -32,7 +32,7 @@ data class LinkTarget(
     val reviewDiff: Boolean = false,
 )
 
-/** The links of the design's "Navigation and Back" table: hq://chat/{id}, inbox/{id}, tasks/{id}, vault/{path}, vault/n/{id}, notes/{path}, notes/n/{id}, tasks/away, helpers[/{id}], helpers/github, settings/{screen}, search[/{scope}]. hq://web/{usage|board|timeline} opens a web page in the app's own screen; hq://web/home and vault open Vault. */
+/** The links of the design's "Navigation and Back" table: hq://chat/{id}, inbox/{id}, tasks/{id}, vault/{path}, vault/n/{id}, notes/{path}, notes/n/{id}, tasks/away, helpers[/{id}], helpers/github, settings/{screen}, search[/{scope}]. hq://web/{usage|board|timeline|activity} opens a web page in the app's own screen; hq://web/home and vault open Vault. */
 object Links {
     const val SCHEME = "hq"
     const val EXTRA = "link"
@@ -86,7 +86,7 @@ object Links {
     /** The web Home is retired: its links open Vault. */
     private val RETIRED_HOME = setOf("home", "vault")
 
-    /** Only the three pages the host shows: hq://web/usage, board, timeline (and /tasks?view= as the web app spells them). */
+    /** Only the pages the host shows: hq://web/usage, board, timeline, activity (and /tasks?view= as the web app spells them). */
     private fun webPage(rest: String, query: String?): WebPage? = when (rest.lowercase()) {
         "tasks" -> when (query) { "view=board" -> WebPage.Board; "view=timeline" -> WebPage.Timeline; else -> null }
         else -> WebPage.fromSlug(rest)

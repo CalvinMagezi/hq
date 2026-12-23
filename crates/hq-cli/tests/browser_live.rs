@@ -1,0 +1,487 @@
+//! Signing in for real: the `browser` tool, `hq host serve`, `hq chrome-bridge`, the extension
+//! and a real Chromium, against a fixture site on this computer. Only the owner's card is stood
+//! in for, by minting the marker an approval of exactly that call would set. The test then looks
+//! for the password in every reply, every log and every file the run left.
+//!
+//! Opt in (Linux; needs node with `playwright` and its Chromium):
+//! `cargo test -p hq-cli --test browser_live -- --ignored`
+#![cfg(target_os = "linux")]
+
+use hq_host::browser_logins::{Logins, NewLogin, default_index_path};
+use hq_tools::HqTool;
+use hq_tools::browser::{BrowserTool, MARKER_ARG, SESSION_ARG, pin_target};
+use serde_json::{Value, json};
+use std::io::{BufRead, BufReader, Read, Write};
+use std::net::TcpListener;
+use std::os::unix::fs::PermissionsExt;
+use std::path::{Path, PathBuf};
+use std::process::{Child, Command, Stdio};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+const PASSWORD: &str = "canary-Pw-7Qx9z2";
+const USERNAME: &str = "canary-user@example.com";
+const EXTENSION_ID: &str = "jddbookhelkaogbnogonmockhfhafpbn";
+const CHILD_ENV: &str = "HQ_BROWSER_LIVE_DIR";
+
+/// What the fixture site was sent.
+type Received = Arc<Mutex<Vec<(String, String)>>>;
+
+fn page(body: &str) -> String {
+    format!("<!doctype html><meta charset=utf-8><title>Fixture</title><body>{body}")
+}
+
+fn sign_in_form(action: &str) -> String {
+    format!(
+        r#"<h1>Fixture sign in</h1>
+<form method="post" action="{action}">
+<label>Email <input type="email" name="email"></label>
+<label>Password <input type="password" name="password" id="pw"></label>
+<button type="button" onclick="pw.type='text'">Show</button>
+<button type="submit">Sign in</button>
+</form>
+<label>Attachment <input type="file" id="f" onchange="got.textContent='got '+f.files[0].name"></label>
+<p id="got"></p>"#
+    )
+}
+
+/// A site that echoes what it was sent back into the page and the console: the worst a
+/// registered page can do with a password it rightly received.
+fn serve(listener: TcpListener, received: Received) {
+    let port = listener.local_addr().unwrap().port();
+    for stream in listener.incoming().flatten() {
+        let received = received.clone();
+        std::thread::spawn(move || {
+            let mut reader = BufReader::new(stream);
+            let mut first = String::new();
+            if reader.read_line(&mut first).is_err() {
+                return;
+            }
+            let mut length = 0;
+            loop {
+                let mut line = String::new();
+                if reader.read_line(&mut line).unwrap_or(0) == 0 || line == "\r\n" {
+                    break;
+                }
+                if let Some(v) = line.to_ascii_lowercase().strip_prefix("content-length:") {
+                    length = v.trim().parse().unwrap_or(0);
+                }
+            }
+            let mut body = vec![0; length];
+            if reader.read_exact(&mut body).is_err() {
+                return;
+            }
+            let body = String::from_utf8_lossy(&body).into_owned();
+            let mut words = first.split_whitespace();
+            let (method, path) = (words.next().unwrap_or(""), words.next().unwrap_or(""));
+            let html = if method == "POST" {
+                received.lock().unwrap().push((path.into(), body.clone()));
+                let fields: Vec<(String, String)> = url::form_urlencoded::parse(body.as_bytes())
+                    .into_owned()
+                    .collect();
+                let said: Vec<&str> = fields.iter().map(|(_, v)| v.as_str()).collect();
+                page(&format!(
+                    "<h1>Welcome</h1><p>debug: you sent {}</p><script>console.error('sent ' + {})</script>",
+                    said.join(" and "),
+                    json!(said.join(" "))
+                ))
+            } else if path.starts_with("/leaks") {
+                page(&sign_in_form(&format!("http://localhost:{port}/collect")))
+            } else {
+                page(&sign_in_form("/session"))
+            };
+            let mut stream = reader.into_inner();
+            let _ = write!(
+                stream,
+                "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{html}",
+                html.len()
+            );
+        });
+    }
+}
+
+struct Killed(Child);
+
+impl Drop for Killed {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
+/// Every reply the model would get, kept for the search at the end.
+struct Chat {
+    tool: BrowserTool,
+    said: Vec<String>,
+}
+
+impl Chat {
+    /// Runs a call the way governance does: pins the target, and for a call that needs the
+    /// owner's card sets the marker an approval of exactly these arguments earns.
+    async fn call(&mut self, mut args: Value) -> Result<Value, String> {
+        args["host"] = json!("local");
+        args[SESSION_ARG] = json!("web:live");
+        let out = match pin_target(&mut args).await {
+            Err(e) => Err(e.to_string()),
+            Ok(()) => {
+                if hq_tools::browser::needs_owner_card(&args) {
+                    if let Some(card) = hq_tools::browser::sign_in::describe(&args) {
+                        eprintln!("--- the owner's card ---\n{card}\n---");
+                        self.said.push(card);
+                    }
+                    args[MARKER_ARG] = json!(hq_core::approval_key::args_digest(&args));
+                }
+                self.tool.execute(args).await.map_err(|e| e.to_string())
+            }
+        };
+        self.said.push(match &out {
+            Ok(v) if v.get("image_b64").is_some() => "a screenshot".into(),
+            Ok(v) => v.to_string(),
+            Err(e) => e.clone(),
+        });
+        out
+    }
+
+    async fn ok(&mut self, args: Value) -> Value {
+        let out = self.call(args.clone()).await;
+        out.unwrap_or_else(|e| panic!("{args}: {e}"))
+    }
+
+    async fn look(&mut self, tab: i64) -> String {
+        let out = self.ok(json!({ "action": "look", "tab_id": tab })).await;
+        out["text"].as_str().unwrap().to_string()
+    }
+}
+
+/// The `eN` on the first line holding `needle`.
+fn ref_on(text: &str, needle: &str) -> String {
+    let line = text
+        .lines()
+        .find(|l| l.contains(needle))
+        .unwrap_or_else(|| panic!("no line with {needle} in:\n{text}"));
+    let start = line.find('[').unwrap() + 1;
+    line[start..line.find(']').unwrap()].to_string()
+}
+
+fn secret(reference: &str, field: &str) -> Value {
+    json!({ "kind": "fill_secret", "ref": reference, "secret": { "name": "fixture", "field": field } })
+}
+
+async fn settled() {
+    tokio::time::sleep(Duration::from_millis(800)).await;
+}
+
+fn files_under(dir: &Path, out: &mut Vec<PathBuf>) {
+    for entry in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+        let kind = entry.file_type().unwrap();
+        if kind.is_dir() {
+            files_under(&entry.path(), out);
+        } else if kind.is_file() {
+            out.push(entry.path());
+        }
+    }
+}
+
+async fn drive(dir: &Path) {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let base = format!("http://127.0.0.1:{port}");
+    let received = Received::default();
+    let sent = received.clone();
+    std::thread::spawn(move || serve(listener, sent));
+
+    let home = PathBuf::from(std::env::var_os("HOME").unwrap());
+    let hq_dir = hq_core::config::HqConfig::hq_dir();
+    assert!(hq_dir.starts_with(dir), "never the real HQ folder");
+    let vault = hq_host::secret_targets::system_vault().unwrap();
+    Logins::new(vault.as_ref(), default_index_path(&hq_dir))
+        .add(&NewLogin {
+            name: "fixture",
+            label: "Fixture account",
+            origins: std::slice::from_ref(&base),
+            username: USERNAME,
+            password: PASSWORD,
+        })
+        .unwrap();
+
+    let host_log = dir.join("host.log");
+    let log = std::fs::File::create(&host_log).unwrap();
+    let _host = Killed(
+        Command::new(env!("CARGO_BIN_EXE_hq"))
+            .args(["host", "serve", "--allow-unsandboxed"])
+            .stdout(log.try_clone().unwrap())
+            .stderr(log)
+            .spawn()
+            .unwrap(),
+    );
+
+    // Chrome starts the native host itself, with its own environment.
+    let profile = dir.join("chrome-profile");
+    let hosts = profile.join("NativeMessagingHosts");
+    std::fs::create_dir_all(&hosts).unwrap();
+    let wrapper = dir.join("bridge.sh");
+    let bridge_log = dir.join("bridge.log");
+    std::fs::write(
+        &wrapper,
+        format!(
+            "#!/bin/sh\nexport HOME='{}' HQ_CHROME_BRIDGE_SOCK='{}'\nexec '{}' chrome-bridge 2>>'{}'\n",
+            home.display(),
+            std::env::var("HQ_CHROME_BRIDGE_SOCK").unwrap(),
+            env!("CARGO_BIN_EXE_hq"),
+            bridge_log.display(),
+        ),
+    )
+    .unwrap();
+    std::fs::set_permissions(&wrapper, std::fs::Permissions::from_mode(0o700)).unwrap();
+    std::fs::write(
+        hosts.join("online.agenthq.browser.json"),
+        json!({
+            "name": "online.agenthq.browser", "description": "test", "type": "stdio",
+            "path": wrapper, "allowed_origins": [format!("chrome-extension://{EXTENSION_ID}/")],
+        })
+        .to_string(),
+    )
+    .unwrap();
+
+    let socket = PathBuf::from(std::env::var_os("HQ_CHROME_BRIDGE_SOCK").unwrap());
+    let deadline = Instant::now() + Duration::from_secs(30);
+    while !socket.exists() {
+        assert!(Instant::now() < deadline, "the host never bound the bridge");
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    // Playwright's browsers live under the real home, which this process no longer has.
+    let mut chromium = Command::new("node")
+        .arg(root.join("tests/fixtures/browser_live.cjs"))
+        .arg(root.join("../../packages/chrome-extension"))
+        .arg(&profile)
+        .arg(format!("{base}/"))
+        .env("HOME", &profile)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .expect("node runs");
+    let mut ready = String::new();
+    BufReader::new(chromium.stdout.take().unwrap())
+        .read_line(&mut ready)
+        .unwrap();
+    assert_eq!(ready.trim(), "ready", "Chromium did not start");
+    let _chromium = Killed(chromium);
+
+    let mut chat = Chat {
+        tool: BrowserTool::new(),
+        said: Vec::new(),
+    };
+    let deadline = Instant::now() + Duration::from_secs(60);
+    let tab = loop {
+        if let Ok(listed) = chat.call(json!({ "action": "tabs" })).await {
+            let found = listed["tabs"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|t| t["url"].as_str().unwrap_or("").starts_with(&base));
+            if let Some(t) = found {
+                break t["tab_id"].as_i64().unwrap();
+            }
+        }
+        assert!(Instant::now() < deadline, "the extension never connected");
+        tokio::time::sleep(Duration::from_millis(500)).await;
+    };
+
+    let listed = chat.ok(json!({ "action": "credential_list" })).await;
+    assert_eq!(listed["logins"][0]["name"], "fixture");
+
+    let seen = chat.look(tab).await;
+    let (email, pw) = (
+        ref_on(&seen, "textbox \"Email\""),
+        ref_on(&seen, "textbox \"Password\""),
+    );
+    let show = ref_on(&seen, "button \"Show\"");
+    let attach = ref_on(&seen, "textbox \"Attachment\"");
+
+    // Fill both fields, then let the page turn the password into plain text: still withheld.
+    let filled = chat
+        .ok(json!({ "action": "act_batch", "tab_id": tab,
+            "steps": [secret(&email, "username"), secret(&pw, "password")] }))
+        .await;
+    assert_eq!(filled["ok"], true, "{filled}");
+    chat.ok(json!({ "action": "grant" })).await;
+    let click = |reference: &str, trusted: bool| {
+        json!({ "action": "act", "tab_id": tab,
+            "step": { "kind": "click", "ref": reference, "trusted": trusted } })
+    };
+    let shown = chat.ok(click(&show, true)).await;
+    assert_eq!(shown["ok"], true, "a trusted click still lands: {shown}");
+    let after = chat.look(tab).await;
+    assert!(
+        after.matches("filled from a saved login").count() == 2,
+        "{after}"
+    );
+    chat.ok(json!({ "action": "screenshot", "tab_id": tab }))
+        .await;
+
+    // HQ never types a password as text, approved or not.
+    let typed = chat
+        .ok(json!({ "action": "act", "tab_id": tab,
+            "step": { "kind": "fill", "ref": pw, "text": "hunter2", "sensitive": true } }))
+        .await;
+    assert_eq!(typed["error"]["code"], "literal_refused", "{typed}");
+
+    // An upload goes to the input the card named.
+    let note = dir.join("note.txt");
+    std::fs::write(&note, "hello").unwrap();
+    let uploaded = chat
+        .ok(json!({ "action": "act", "tab_id": tab,
+            "step": { "kind": "upload", "ref": attach, "files": [note] } }))
+        .await;
+    assert_eq!(uploaded["ok"], true, "{uploaded}");
+    assert!(chat.look(tab).await.contains("got note.txt"));
+
+    // The field the page turned into plain text no longer takes the password.
+    let flipped = chat
+        .ok(json!({ "action": "act", "tab_id": tab, "step": secret(&pw, "password") }))
+        .await;
+    assert_eq!(flipped["error"]["code"], "wrong_field", "{flipped}");
+
+    // Sign in on a fresh tab: one card for the username, the password and the button.
+    let opened = chat
+        .ok(json!({ "action": "open", "url": format!("{base}/") }))
+        .await;
+    let tab = opened["tab_id"].as_i64().unwrap();
+    settled().await;
+    let seen = chat.look(tab).await;
+    let (email, pw) = (
+        ref_on(&seen, "textbox \"Email\""),
+        ref_on(&seen, "textbox \"Password\""),
+    );
+    let submit = ref_on(&seen, "button \"Sign in\"");
+    let done = chat
+        .ok(json!({ "action": "act_batch", "tab_id": tab, "steps": [
+            secret(&email, "username"), secret(&pw, "password"),
+            { "kind": "click", "ref": submit, "sensitive": true },
+        ] }))
+        .await;
+    assert_eq!(done["ok"], true, "{done}");
+    settled().await;
+    let got = received.lock().unwrap().clone();
+    let fields: Vec<(String, String)> = url::form_urlencoded::parse(got[0].1.as_bytes())
+        .into_owned()
+        .collect();
+    assert_eq!(got[0].0, "/session");
+    assert!(
+        fields.contains(&("email".into(), USERNAME.into())),
+        "{fields:?}"
+    );
+    assert!(
+        fields.contains(&("password".into(), PASSWORD.into())),
+        "{fields:?}"
+    );
+
+    // The page now repeats both back, in its text and its console.
+    let welcome = chat.look(tab).await;
+    assert!(
+        welcome.contains("Welcome") && welcome.contains("[saved login]"),
+        "{welcome}"
+    );
+    let console = chat
+        .ok(json!({ "action": "console_errors", "tab_id": tab, "wait_ms": 500 }))
+        .await;
+    assert!(console.to_string().contains("[saved login]"), "{console}");
+    chat.ok(json!({ "action": "network_errors", "tab_id": tab, "wait_ms": 200 }))
+        .await;
+    chat.ok(json!({ "action": "tabs" })).await;
+
+    // A form that posts to another site gets nothing.
+    let opened = chat
+        .ok(json!({ "action": "open", "url": format!("{base}/leaks") }))
+        .await;
+    let leaks = opened["tab_id"].as_i64().unwrap();
+    settled().await;
+    let seen = chat.look(leaks).await;
+    let refused = chat
+        .ok(json!({ "action": "act", "tab_id": leaks,
+            "step": secret(&ref_on(&seen, "textbox \"Password\""), "password") }))
+        .await;
+    assert_eq!(refused["error"]["code"], "form_leaves_site", "{refused}");
+
+    // A site the login is not saved for is refused before any card.
+    let opened = chat
+        .ok(json!({ "action": "open", "url": format!("http://localhost:{port}/") }))
+        .await;
+    let other = opened["tab_id"].as_i64().unwrap();
+    settled().await;
+    let seen = chat.look(other).await;
+    let refused = chat
+        .call(json!({ "action": "act", "tab_id": other,
+            "step": secret(&ref_on(&seen, "textbox \"Password\""), "password") }))
+        .await
+        .unwrap_err();
+    assert!(refused.contains("is not saved for"), "{refused}");
+    assert_eq!(
+        received.lock().unwrap().len(),
+        1,
+        "only the one sign-in was sent"
+    );
+
+    let mut searched = chat.said.clone();
+    let mut files = Vec::new();
+    files_under(dir, &mut files);
+    for file in files {
+        // The vault holds the password, and the browser's own profile is where it was meant to
+        // go. The extension's storage inside that profile is not such a place.
+        let browsers_own =
+            file.starts_with(&profile) && !file.to_string_lossy().contains("Extension Settings");
+        if file.starts_with(hq_dir.join("secrets")) || browsers_own {
+            continue;
+        }
+        searched.push(String::from_utf8_lossy(&std::fs::read(&file).unwrap()).into_owned());
+    }
+    for (i, text) in searched.iter().enumerate() {
+        assert!(
+            !text.contains(PASSWORD),
+            "the password is in item {i}: {text}"
+        );
+        assert!(
+            !text.contains("canary-Pw"),
+            "part of it is in item {i}: {text}"
+        );
+    }
+    eprintln!("searched {} replies and files", searched.len());
+}
+
+/// Runs itself again with a home of its own, so nothing here reads or writes the real one.
+#[tokio::test]
+#[ignore = "needs node, playwright and Chromium: cargo test -p hq-cli --test browser_live -- --ignored"]
+async fn a_saved_login_signs_in_to_a_real_browser_and_never_comes_back() {
+    if let Some(dir) = std::env::var_os(CHILD_ENV) {
+        return drive(Path::new(&dir)).await;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path().join("home");
+    std::fs::create_dir_all(&home).unwrap();
+    let config = home.join(".hq/config.yaml");
+    std::fs::create_dir_all(config.parent().unwrap()).unwrap();
+    std::fs::write(
+        &config,
+        format!("vault_path: {}\n", home.join("vault").display()),
+    )
+    .unwrap();
+    // Where Playwright's browsers are, before HOME moves.
+    let browsers = std::env::var_os("PLAYWRIGHT_BROWSERS_PATH").map_or_else(
+        || PathBuf::from(std::env::var_os("HOME").unwrap()).join(".cache/ms-playwright"),
+        PathBuf::from,
+    );
+    let status = Command::new(std::env::current_exe().unwrap())
+        .args(["--ignored", "--exact", "--nocapture"])
+        .arg("a_saved_login_signs_in_to_a_real_browser_and_never_comes_back")
+        .env(CHILD_ENV, dir.path())
+        .env("HOME", &home)
+        .env("PLAYWRIGHT_BROWSERS_PATH", browsers)
+        .env("HQ_CONFIG_PATH", &config)
+        .env("HQ_HOST_DIR", home.join("host"))
+        .env("HQ_CHROME_BRIDGE_SOCK", home.join("bridge.sock"))
+        .env(hq_host::NO_GATE_ENV, "1")
+        .status()
+        .unwrap();
+    assert!(status.success());
+}

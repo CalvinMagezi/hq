@@ -100,6 +100,7 @@ class ComposerDictation(
         job = scope.launch {
             var whole = false
             val ready = AtomicBoolean(false)
+            val first = AtomicBoolean(true)
             fun took(counter: Counter) = count(counter, slotFor(now() - tapped))
             try {
                 val said = hear.hear(
@@ -111,6 +112,11 @@ class ComposerDictation(
                         if (!flag.get()) state.update { it.copy(dictation = it.dictation.copy(phase = DictationPhase.Listening)) }
                     },
                     onLoad = { load ->
+                        // The first word from the recogniser says whether it was already in memory when the microphone opened.
+                        if (first.getAndSet(false)) {
+                            if (load == Ears.Load.Ready) count(Counter.SpeechReadyOnTap, 0)
+                            count(Counter.SpeechReadyOnTap, 1)
+                        }
                         if (load == Ears.Load.Ready && ready.compareAndSet(false, true)) took(Counter.MicTapToReady)
                         state.update { it.copy(dictation = it.dictation.copy(cold = load != Ears.Load.Ready)) }
                     },

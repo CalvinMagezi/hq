@@ -15,6 +15,8 @@ class ChatActions(
     val onDictateSend: () -> Unit = {},
     /** A system screen (photo, file, camera) is about to open from the composer. */
     val onPicking: () -> Unit = {},
+    /** The message box was tapped: the speech model is worth having ready. */
+    val onWantSpeech: () -> Unit = {},
     val onSend: () -> Unit = {},
     val onRetrySend: (String) -> Unit = {},
     /** Removes a message still waiting on the phone to be sent. */

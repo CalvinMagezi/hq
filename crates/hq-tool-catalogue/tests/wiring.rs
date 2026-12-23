@@ -8,6 +8,8 @@ use hq_core::config::{HqConfig, RemoteMcpServer, SelfUpdateConfig};
 use hq_core::identity::RequestIdentity;
 use hq_core::self_management::Provenance;
 use hq_db::Database;
+use hq_tool_api::registry::{HqTool, ToolRegistry};
+use hq_tool_api::tool_rank::{RankDoc, rank};
 use hq_tool_catalogue::{ChatTurn, FileState, ToolServices, build_tools, catalogue};
 use hq_tools_coding::file_edit::{FileHistory, FileStateCache};
 use hq_vault::VaultClient;
@@ -102,6 +104,86 @@ fn no_surface_builds_one_tool_twice() {
             assert!(seen.insert(name.clone()), "{label} builds {name} twice");
         }
     }
+}
+
+fn chat_rank_docs(tools: &[Box<dyn HqTool>]) -> Vec<RankDoc<'_>> {
+    tools
+        .iter()
+        .map(|tool| RankDoc {
+            name: tool.name(),
+            hint: tool.search_hint().unwrap_or_else(|| tool.description()),
+            description: "",
+            keywords: &[],
+        })
+        .collect()
+}
+
+#[test]
+fn every_chat_catalogue_name_is_its_own_top_search_result() {
+    let dir = tempfile::tempdir().unwrap();
+    let config = rich_config(dir.path());
+    let mut tools = build_tools(&chat_services(
+        dir.path(),
+        &config,
+        None,
+        Provenance::OwnerTyped,
+    ));
+    tools.sort_by(|a, b| a.name().cmp(b.name()));
+    let docs = chat_rank_docs(&tools);
+    let failures: Vec<_> = docs
+        .iter()
+        .enumerate()
+        .filter_map(|(i, doc)| (rank(&docs, doc.name, 1) != [i]).then_some(doc.name))
+        .collect();
+    assert!(
+        failures.is_empty(),
+        "exact chat search failed for {failures:?}"
+    );
+}
+
+#[test]
+fn plain_language_tool_search_benchmark() {
+    let dir = tempfile::tempdir().unwrap();
+    let config = rich_config(dir.path());
+    let mut mcp = ToolRegistry::new();
+    for tool in build_tools(&mcp_services(dir.path(), &config)) {
+        mcp.register(tool);
+    }
+    let mut chat = build_tools(&chat_services(
+        dir.path(),
+        &config,
+        None,
+        Provenance::OwnerTyped,
+    ));
+    chat.sort_by(|a, b| a.name().cmp(b.name()));
+    let docs = chat_rank_docs(&chat);
+    let cases = [
+        ("what did we talk about last week", "session_search"),
+        ("what is my helper doing", "harness_session_status"),
+        ("find notes about billing", "vault_search"),
+        (
+            "start a coding agent on my computer",
+            "harness_session_spawn",
+        ),
+        ("show me task details by id", "task_get"),
+        ("list open tasks", "task_list"),
+        ("merge my pull request", "pr_merge"),
+        ("run a command on my laptop", "host_run"),
+    ];
+    let mut failures = Vec::new();
+    for (query, expected) in cases {
+        let discovered = mcp.discover(None, Some(query));
+        let mcp_first = discovered.first().map(|tool| tool.name.as_str());
+        let chat_first = rank(&docs, query, 1).first().map(|&idx| docs[idx].name);
+        for (surface, first) in [("MCP", mcp_first), ("chat", chat_first)] {
+            if first != Some(expected) {
+                failures.push(format!(
+                    "{surface} {query:?}: expected {expected}, got {first:?}"
+                ));
+            }
+        }
+    }
+    assert!(failures.is_empty(), "\n{}", failures.join("\n"));
 }
 
 #[test]
