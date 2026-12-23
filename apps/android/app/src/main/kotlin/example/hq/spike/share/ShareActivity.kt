@@ -6,6 +6,7 @@ import android.os.Bundle
 import android.provider.OpenableColumns
 import android.widget.Toast
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -16,6 +17,7 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -52,11 +54,13 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.lifecycleScope
 import example.hq.spike.R
 import example.hq.spike.ShellActivity
+import example.hq.spike.capture.LeaveDialog
 import example.hq.spike.data.ChatOutbox
 import example.hq.spike.data.HqServices
 import example.hq.spike.ui.chat.ComposerController
@@ -249,20 +253,24 @@ private fun ShareSheet(
     val gate = ShareRules.gate(files.map { it.status })
     // A passage needs no upload; files need at least one that went up, none still going and none left failed.
     val canSend = !sending && (if (selected != null) true else gate == SendGate.Go)
+    val dirty = question.isNotBlank() && question != prefill
+    var leaving by rememberSaveable { mutableStateOf(false) }
     val drag = rememberSheetDrag(onClose)
-    SheetBackHandler(drag)
+    // Back and Close ask before they throw typed words away; with nothing typed they just close.
+    SheetBackHandler(drag, enabled = !dirty)
+    BackHandler(enabled = dirty) { leaving = true }
     Box(Modifier.fillMaxSize()) {
         // A tap outside closes the sheet only while nothing is typed; after that it just puts the keyboard away. A drag follows the same rule.
-        SheetScrim(drag, strength = SCRIM_ALPHA, onTap = { if (question.isNotBlank() && question != prefill) focusManager.clearFocus() else drag.dismiss() })
+        SheetScrim(drag, strength = SCRIM_ALPHA, onTap = { if (dirty) focusManager.clearFocus() else drag.dismiss() })
         Column(
-            Modifier.align(Alignment.BottomCenter).fillMaxWidth().sheetDrag(drag, enabled = !(question.isNotBlank() && question != prefill)).clip(shape).background(Mts.Surface100).clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) {}
+            Modifier.align(Alignment.BottomCenter).fillMaxWidth().sheetDrag(drag, enabled = !dirty).clip(shape).background(Mts.Surface100).clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) {}
                 .imePadding().navigationBarsPadding().padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             Box(Modifier.align(Alignment.CenterHorizontally).width(32.dp).heightIn(min = 4.dp).clip(RoundedCornerShape(2.dp)).background(Mts.Line))
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(stringResource(R.string.share_title), style = HqType.H2, color = Mts.Ink, modifier = Modifier.weight(1f))
-                Box(Modifier.size(48.dp).clickable(role = Role.Button, onClickLabel = stringResource(R.string.share_close), onClick = onClose), contentAlignment = Alignment.Center) { Icon(HqIcons.Close, null, Modifier.size(24.dp), tint = Mts.Ink) }
+                Box(Modifier.size(48.dp).clickable(role = Role.Button, onClickLabel = stringResource(R.string.share_close), onClick = { if (dirty) leaving = true else onClose() }), contentAlignment = Alignment.Center) { Icon(HqIcons.Close, null, Modifier.size(24.dp), tint = Mts.Ink) }
             }
             Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 if (selected != null) {
@@ -271,22 +279,23 @@ private fun ShareSheet(
                 }
                 files.forEach { f -> FileRow(f, onRetry = { onRetry(f.id) }, onDrop = { onDrop(f.id) }) }
             }
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 AskChip(stringResource(R.string.share_chip_summarize)) { question = summarize }
                 AskChip(stringResource(R.string.share_chip_keep)) { question = keep }
             }
             // "Ask HQ" on a passage is a question: the keyboard is up on the field. Files may just be sent, so there it waits for a tap.
             QuestionField(question, { question = it }, stringResource(if (selected != null) R.string.share_question_hint_selection else R.string.share_question_hint_files), focusAtStart = selected != null, canSend = canSend) { onSend(question, selected) }
             Box(
-                Modifier.fillMaxWidth().heightIn(min = 48.dp).clip(CircleShape).background(if (canSend) Mts.BrandGreen else Mts.Surface200).clickable(enabled = canSend, role = Role.Button) { onSend(question, selected) },
+                Modifier.fillMaxWidth().heightIn(min = 48.dp).clip(CircleShape).background(if (canSend) Mts.BrandGreen else Mts.Surface200).clickable(enabled = canSend, role = Role.Button) { onSend(question, selected) }.padding(horizontal = 20.dp, vertical = 8.dp),
                 contentAlignment = Alignment.Center,
             ) {
                 Text(
                     stringResource(if (sending) R.string.share_sending else if (selected == null && gate == SendGate.Uploading) R.string.share_uploading else if (selected == null && gate == SendGate.Fix) R.string.share_fix_files else R.string.share_send),
-                    style = HqType.BodySmBold, color = if (canSend) Mts.OnGreen else Mts.InkMuted,
+                    style = HqType.BodySmBold, color = if (canSend) Mts.OnGreen else Mts.InkMuted, textAlign = TextAlign.Center,
                 )
             }
         }
+        if (leaving) LeaveDialog(onKeep = { leaving = false }, onDiscard = onClose)
     }
 }
 

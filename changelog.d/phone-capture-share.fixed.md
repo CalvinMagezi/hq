@@ -1,0 +1,1 @@
+**Words typed in Capture are not lost to one Back.** Capture and Send to HQ ask before they discard what you typed. The Tasks widget shows all three tasks instead of cutting the last one, and the Chat box in Capture can be emptied.

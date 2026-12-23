@@ -2849,6 +2849,9 @@
     <string name="note_leave_title">Save your changes\?</string>
     <string name="note_leave_body">You edited %1$s and did not save. Your text stays in this browser unless you discard it.</string>
     <string name="note_leave_keep">Keep editing</string>
+    <string name="capture_leave_title">Discard what you wrote\?</string>
+    <string name="capture_leave_body">It has not been saved or sent.</string>
+    <string name="capture_leave_act">Discard</string>
     <string name="note_leave_discard">Discard changes</string>
     <string name="note_save_saved">Saved</string>
     <string name="note_save_unsaved">Unsaved changes</string>

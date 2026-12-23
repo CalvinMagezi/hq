@@ -4,6 +4,7 @@ import android.content.Intent
 import android.os.Bundle
 import android.widget.Toast
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -15,6 +16,7 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -208,7 +210,7 @@ private const val SCRIM_ALPHA = 0.62f
 private val Priorities = listOf<Pair<String?, String>>(null to "None", "low" to "Low", "normal" to "Normal", "high" to "High", "urgent" to "Urgent")
 
 @Composable
-private fun CaptureSheet(start: CaptureMode, subject: String?, text: String?, folders: List<String>, sending: Boolean, onClose: () -> Unit, onSave: (CaptureDraft, Boolean) -> Unit) {
+internal fun CaptureSheet(start: CaptureMode, subject: String?, text: String?, folders: List<String>, sending: Boolean, onClose: () -> Unit, onSave: (CaptureDraft, Boolean) -> Unit) {
     var mode by rememberSaveable { mutableStateOf(start) }
     var title by rememberSaveable { mutableStateOf(CaptureWords.titleFor(subject, text)) }
     // A link goes in the note's text; when the app shared only a link there is nothing else to write.
@@ -227,13 +229,16 @@ private fun CaptureSheet(start: CaptureMode, subject: String?, text: String?, fo
     val focus = remember { FocusRequester() }
     LaunchedEffect(mode) { if (typeFirst) runCatching { focus.requestFocus() } }
     // A tap outside only closes the sheet while nothing has been typed; typed words are never thrown away by a stray tap.
-    val startTitle = remember { title }
-    val startBody = remember { body }
+    val startTitle = rememberSaveable { title }
+    val startBody = rememberSaveable { body }
     val dirty = title != startTitle || body != startBody
     val focusManager = LocalFocusManager.current
     val canSave = !sending && when (mode) { CaptureMode.Note -> title.isNotBlank() || body.isNotBlank(); CaptureMode.Task -> title.isNotBlank(); CaptureMode.Chat -> title.isNotBlank() || body.isNotBlank() }
+    var leaving by rememberSaveable { mutableStateOf(false) }
     val drag = rememberSheetDrag(onClose)
-    SheetBackHandler(drag)
+    // Back and Close ask before they throw typed words away; with nothing typed they just close.
+    SheetBackHandler(drag, enabled = !dirty)
+    BackHandler(enabled = dirty) { leaving = true }
     Box(Modifier.fillMaxSize()) {
         // A tap outside closes the sheet only while nothing is typed; after that it just puts the keyboard away. A drag follows the same rule.
         SheetScrim(drag, strength = SCRIM_ALPHA, onTap = { if (dirty) focusManager.clearFocus() else drag.dismiss() })
@@ -245,7 +250,7 @@ private fun CaptureSheet(start: CaptureMode, subject: String?, text: String?, fo
             Box(Modifier.align(Alignment.CenterHorizontally).width(32.dp).heightIn(min = 4.dp).clip(RoundedCornerShape(2.dp)).background(Mts.Line))
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(if (mode == CaptureMode.Task && subject == null && text == null) "New task" else "Capture", style = HqType.H2, color = Mts.Ink, modifier = Modifier.weight(1f))
-                Box(Modifier.size(48.dp).clickable(role = Role.Button, onClickLabel = "Close", onClick = onClose), contentAlignment = Alignment.Center) { Icon(HqIcons.Close, null, Modifier.size(24.dp), tint = Mts.Ink) }
+                Box(Modifier.size(48.dp).clickable(role = Role.Button, onClickLabel = "Close", onClick = { if (dirty) leaving = true else onClose() }), contentAlignment = Alignment.Center) { Icon(HqIcons.Close, null, Modifier.size(24.dp), tint = Mts.Ink) }
             }
             ModeControl(mode) { mode = it }
             Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -268,7 +273,7 @@ private fun CaptureSheet(start: CaptureMode, subject: String?, text: String?, fo
                             Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 Priorities.forEach { (key, label) -> Pill(label, priority == key) { priority = key } }
                             }
-                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                 dueChoices().forEach { (value, label) -> Pill(label, due == value) { due = value } }
                             }
                             Field("Assign to", assignTo, { assignTo = it }, singleLine = true, hint = "Nobody. Naming a helper notifies it.", capitalization = KeyboardCapitalization.None)
@@ -276,7 +281,8 @@ private fun CaptureSheet(start: CaptureMode, subject: String?, text: String?, fo
                     }
                     CaptureMode.Chat -> {
                         preview?.let { PreviewCard(it) }
-                        Field("Add to the open chat", body.ifBlank { title }, { body = it }, minHeight = 96.dp, focus = focus)
+                        // One box for what goes to the chat: it shows the title and the text as they will be sent, and an edit moves both into the text.
+                        Field("Add to the open chat", if (title.isEmpty()) body else CaptureWords.chatDraft(title, body), { title = ""; body = it }, minHeight = 96.dp, focus = focus)
                     }
                 }
             }
@@ -292,11 +298,22 @@ private fun CaptureSheet(start: CaptureMode, subject: String?, text: String?, fo
                         onSave(CaptureDraft(mode, title, body, folder), true)
                     }.padding(horizontal = 24.dp),
                     contentAlignment = Alignment.Center,
-                ) { Text(stringResource(R.string.capture_save_and_open), style = HqType.BodySmBold, color = Mts.Ink) }
+                ) { Text(stringResource(R.string.capture_save_and_open), style = HqType.BodySmBold, color = if (canSave) Mts.Ink else Mts.InkMuted) }
             }
         }
+        if (leaving) LeaveDialog(onKeep = { leaving = false }, onDiscard = onClose)
     }
 }
+
+/** The question before typed words are thrown away, the same one the note editor asks. */
+@Composable
+internal fun LeaveDialog(onKeep: () -> Unit, onDiscard: () -> Unit) = ConfirmDialog(
+    ConfirmWords(
+        title = stringResource(R.string.capture_leave_title), body = stringResource(R.string.capture_leave_body),
+        keep = stringResource(R.string.notes_keep_editing), act = stringResource(R.string.capture_leave_act), busy = stringResource(R.string.capture_leave_act), kind = ConfirmKind.Red,
+    ),
+    onKeep, onDiscard,
+)
 
 private fun dueChoices(): List<Pair<String?, String>> {
     val today = LocalDate.now()
