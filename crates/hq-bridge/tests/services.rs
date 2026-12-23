@@ -717,35 +717,81 @@ async fn the_address_a_peer_was_reached_at_is_kept_for_the_next_dial() {
     panic!("the address it was reached at did not come first: {addrs:?}");
 }
 
+/// A phone that keeps its key and port over a restart.
+async fn start_phone(key: std::path::PathBuf, port: u16, web: SocketAddr) -> (Bridge, Database) {
+    let db = Database::open_memory().unwrap();
+    let bridge = Bridge::start_with_services(
+        BridgeConfig {
+            key,
+            bind: vec![SocketAddr::from(([127, 0, 0, 1], port))],
+            relay: RelayMode::Disabled,
+            name: "phone".into(),
+            with_addrs: true,
+            advertise: vec![],
+        },
+        db.clone(),
+        None,
+        None,
+        Some(offering("web", web)),
+    )
+    .await
+    .unwrap();
+    (bridge, db)
+}
+
+/// Android kills the phone's bridge without a goodbye, and it starts again a moment later. The
+/// connection kept to the old one looks open until the transport gives up on it (15 s and more);
+/// the next request must not wait for that, nor fail.
+#[tokio::test]
+async fn a_forward_dials_again_when_its_peer_was_killed_and_came_back() {
+    let web = echo_server().await;
+    let key_dir = tempfile::tempdir().unwrap();
+    let key = key_dir.path().join("bridge.key");
+    let mac = Machine::new("mac", None).await;
+    let mac_card = mac.bridge.card();
+    let knows_mac = |db: &Database| {
+        peers::add_peer(db, &mac_card.id, "mac", &[], &mac_card.addrs).unwrap();
+    };
+
+    // On a runtime of its own, so it can vanish as a killed process does: nothing is closed.
+    let doomed = tokio::runtime::Runtime::new().unwrap();
+    let (phone, phone_db) = doomed
+        .spawn(start_phone(key.clone(), 0, web))
+        .await
+        .unwrap();
+    let card = phone.card();
+    peers::add_peer(&mac.db, &card.id, &card.name, &card.relays, &card.addrs).unwrap();
+    knows_mac(&phone_db);
+    let port = forward(&mac, &card.id, "web").await;
+    assert!(with_timeout(round_trip(port, b"up")).await.is_some());
+
+    doomed.shutdown_background();
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    // Only frees its port: nothing is left running that could send a goodbye.
+    drop(phone);
+    let phone_port: u16 = card.addrs[0].rsplit(':').next().unwrap().parse().unwrap();
+    let (_back, back_db) = start_phone(key, phone_port, web).await;
+    knows_mac(&back_db);
+
+    let started = std::time::Instant::now();
+    let mut tcp = TcpStream::connect(port).await.unwrap();
+    tcp.write_all(b"back").await.unwrap();
+    let mut got = [0u8; 4];
+    with_timeout(tcp.read_exact(&mut got))
+        .await
+        .expect("the first request after the restart was dropped");
+    assert_eq!(&got, b"back");
+    let took = started.elapsed();
+    assert!(took < Duration::from_secs(8), "took {took:?}");
+}
+
 /// A peer that is gone costs one `fail_fast` wait, then connections end at once until it is back,
 /// and the first connection after a background try reached it gets through.
 #[tokio::test]
 async fn a_fail_fast_forward_gives_up_on_a_peer_that_is_gone_and_finds_it_again() {
     let web = echo_server().await;
     let key_dir = tempfile::tempdir().unwrap();
-    let start_phone = |port: u16| {
-        let key = key_dir.path().join("bridge.key");
-        async move {
-            let db = Database::open_memory().unwrap();
-            let bridge = Bridge::start_with_services(
-                BridgeConfig {
-                    key,
-                    bind: vec![SocketAddr::from(([127, 0, 0, 1], port))],
-                    relay: RelayMode::Disabled,
-                    name: "phone".into(),
-                    with_addrs: true,
-                    advertise: vec![],
-                },
-                db.clone(),
-                None,
-                None,
-                Some(offering("web", web)),
-            )
-            .await
-            .unwrap();
-            (bridge, db)
-        }
-    };
+    let start_phone = |port| start_phone(key_dir.path().join("bridge.key"), port, web);
     let mac = Machine::new("mac", None).await;
     let (phone, phone_db) = start_phone(0).await;
     let card = phone.card();

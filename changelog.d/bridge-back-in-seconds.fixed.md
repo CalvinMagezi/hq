@@ -1,0 +1,1 @@
+**The phone is back within seconds after it restarts or changes network.** A computer kept asking over the old connection for up to 45 seconds, and everything it asked in that time failed. When the old connection stays silent for three seconds, HQ now opens a new one beside it and uses whichever answers first.
