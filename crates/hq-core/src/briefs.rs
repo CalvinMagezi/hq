@@ -13,6 +13,10 @@ use std::collections::BTreeSet;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
+mod meetings;
+pub use meetings::{MAX_MEETINGS, MeetingRef};
+use meetings::{meetings, proposals_row};
+
 /// Source of a brief's inbox item. Device-only (`types::DEVICE_ONLY_SOURCES`), and not part of the
 /// shared nudge budget: the briefs have their own cap, [`max_per_day`].
 pub const BRIEF_SOURCE: &str = "brief";
@@ -32,8 +36,6 @@ pub const MAX_SUGGESTIONS: usize = 3;
 pub const MAX_ROW_CHARS: usize = 90;
 /// Most rows on one brief.
 pub const MAX_ROWS: usize = 14;
-/// Most meetings listed on a morning brief.
-pub const MAX_MEETINGS: usize = 6;
 /// Largest stored payload, in bytes.
 pub const MAX_PAYLOAD_BYTES: usize = 4096;
 /// Notices (the phone's quiet notice, the web dot) raised in one day.
@@ -160,7 +162,7 @@ impl Section {
         match self {
             Section::NeedsYou => "Needs you",
             Section::Due => "Due",
-            Section::Meetings => "Meetings today",
+            Section::Meetings => "Meetings",
             Section::Helpers => "Helpers",
             Section::Done => "Done today",
             Section::Stuck => "Stuck",
@@ -415,6 +417,8 @@ pub struct Signals {
     pub due: Vec<DueRef>,
     /// Today's calendar events with a time, earliest first, for the morning brief.
     pub meetings: Vec<MeetingRef>,
+    /// Tasks proposed from meeting notes that the owner has not kept or dropped.
+    pub meeting_proposals: usize,
     pub helpers: HelperCounts,
     pub running_helpers: usize,
     pub awaiting: Vec<HelperRef>,
@@ -447,17 +451,6 @@ pub struct Signals {
     pub merge_cards: usize,
     /// How much HQ asked in the past day, for the morning brief's one load line.
     pub approval_load: Option<crate::approval_load::ApprovalLoad>,
-}
-
-/// One of today's meetings. The title is the sender's words, shown on this device only.
-#[derive(Debug, Clone, PartialEq, Eq, Default)]
-pub struct MeetingRef {
-    pub event_id: String,
-    /// The start on the owner's own clock (`09:00`).
-    pub at: String,
-    pub title: String,
-    /// The newest note from an earlier meeting of the same title: its path and day (`15 Dec`).
-    pub last_notes: Option<(String, String)>,
 }
 
 /// A charter in force, as a brief says it: what HQ will do inside it before the owner is asked.
@@ -696,6 +689,7 @@ fn visible(s: &Signals, groups: &[Group]) -> Signals {
     }
     if !has(Section::Meetings) {
         v.meetings.clear();
+        v.meeting_proposals = 0;
     }
     if !has(Section::Helpers) {
         v.helpers = HelperCounts::default();
@@ -734,6 +728,7 @@ fn morning(s: &Signals) -> Vec<Group> {
     push(&mut g, needs_you(s));
     push(&mut g, due(s));
     push(&mut g, meetings(s));
+    add_row(&mut g, Section::Meetings, proposals_row(s));
     push(&mut g, helpers(s));
     push(&mut g, stuck(s));
     add_row(&mut g, Section::Stuck, held_row(s));
@@ -829,6 +824,8 @@ fn evening(ctx: &Context, s: &Signals) -> Vec<Group> {
     push(&mut g, done(s));
     push(&mut g, ci(s));
     push(&mut g, stuck(s));
+    // The day's meetings are over: what they proposed is waiting.
+    add_row(&mut g, Section::Meetings, proposals_row(s));
     push(&mut g, open_line(s));
     if ctx.suggest_work {
         push(&mut g, tonight(s));
@@ -1059,45 +1056,6 @@ fn due(s: &Signals) -> Option<Group> {
         })
         .collect();
     group(Section::Due, rows)
-}
-
-/// Every meeting of the day is listed, up to the brief's row cap.
-fn meetings(s: &Signals) -> Option<Group> {
-    let rows: Vec<Row> = s
-        .meetings
-        .iter()
-        .take(MAX_MEETINGS)
-        .map(|m| {
-            let title = match one_line(&m.title) {
-                t if t.is_empty() => "Meeting".to_string(),
-                t => t,
-            };
-            let last = m
-                .last_notes
-                .as_ref()
-                .map(|(_, day)| format!(" (last notes {day})"))
-                .unwrap_or_default();
-            // The note's day stays readable however long the title is.
-            let room = MAX_ROW_CHARS.saturating_sub(m.at.len() + last.len() + 1);
-            let title: String = title.chars().take(room).collect();
-            let mut r = row(
-                format!("meet:{}:{}", m.event_id, m.at),
-                format!("{} {title}{last}", m.at),
-                None,
-            );
-            r.open = m
-                .last_notes
-                .as_ref()
-                .map(|(path, _)| format!("note:{path}"));
-            r
-        })
-        .collect();
-    let more = s.meetings.len().saturating_sub(rows.len());
-    (!rows.is_empty()).then_some(Group {
-        section: Section::Meetings,
-        rows,
-        more,
-    })
 }
 
 fn helpers(s: &Signals) -> Option<Group> {
