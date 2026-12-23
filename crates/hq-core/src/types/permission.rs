@@ -62,6 +62,11 @@ impl ValidationResult {
         }
     }
 
+    /// Blocked for the reason given, or fine when there is none: a tool's refusal as its check.
+    pub fn unless(refusal: Option<String>) -> Self {
+        refusal.map_or(Self::Ok, |why| Self::block(why, 0))
+    }
+
     /// Returns `true` if validation passed.
     pub fn is_ok(&self) -> bool {
         matches!(self, Self::Ok)

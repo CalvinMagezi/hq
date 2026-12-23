@@ -262,14 +262,7 @@ impl HqTool for HarnessSessionSpawnTool {
     async fn validate(&self, args: &Value) -> hq_core::types::ValidationResult {
         // Before any card: a start that could never run is not put to the owner.
         let cfg = crate::harness_session::agent_host_config();
-        match unsandboxed::refusal(args, &cfg) {
-            Some(message) => hq_core::types::ValidationResult::Err {
-                message,
-                error_code: 0,
-                behavior: hq_core::types::ValidationBehavior::Block,
-            },
-            None => hq_core::types::ValidationResult::ok(),
-        }
+        hq_core::types::ValidationResult::unless(unsandboxed::refusal(args, &cfg))
     }
     async fn execute(&self, args: Value) -> Result<Value> {
         // Kept as asked: a start that finds every slot taken is run again from these words.
