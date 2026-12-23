@@ -6,6 +6,7 @@ import type { NonMessageItem } from '~/lib/topicsFeed'
 import { dayLabel, dayPart, stretchLine } from '~/lib/topicWords'
 import { Sheet } from '../ui/Sheet'
 import type { OpenTopicOptions } from './TopicsContext'
+import { longDay } from '~/lib/time'
 
 interface Open {
   onOpen: (topic: TopicRef, options?: OpenTopicOptions) => void
@@ -111,7 +112,7 @@ export function TopicGroupRow({ item, onOpen }: { item: GroupItem } & Open) {
 
 /** Above each stretch of a settled topic, so its messages read under their #tag. */
 export function TagHeader({ item, onOpen }: { item: HeaderItem } & Open) {
-  const date = new Date(item.at).toLocaleDateString([], { day: 'numeric', month: 'long' })
+  const date = longDay(item.at)
   return (
     <div className="hq-tagrow" data-at={Date.parse(item.at) || undefined}>
       <button

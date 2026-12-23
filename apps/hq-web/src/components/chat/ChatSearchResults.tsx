@@ -1,13 +1,12 @@
 import { useEffect, useState } from 'react'
 import { Loader2 } from 'lucide-react'
 import { t, tn } from '~/strings'
-import { relTime } from '~/lib/time'
+import { dayAndTime, relTime, shortDay } from '~/lib/time'
 import { MIN_SEARCH_CHARS, searchThreads, type SearchFrom, type SearchHas, type SearchPeriod, type SnippetPart, type ThreadSearchResult } from '~/lib/threadSearchApi'
 import { MessageWindowSheet } from './MessageWindowSheet'
 import { useTopicsUi } from './TopicsContext'
 import { runAction } from '~/lib/topicActions'
 import { topicsApi, type Topic, type TopicRef } from '~/lib/topicsApi'
-import { shortDate, shortDateTime } from '~/lib/topicWords'
 import { lockNow, unlockToken } from '~/lib/appLock'
 import './chat.css'
 
@@ -158,7 +157,7 @@ export function ChatSearchResults({ query, onOpenChat, onShowTopic }: Props) {
           {state.result.messages.map((m) => (
             <button key={m.messageId} type="button" className="a-row hq-find-row" onClick={() => (topicsOn && m.topic && onShowTopic ? onShowTopic(m.topic, m.messageId) : setOpen({ threadId: m.threadId, messageId: m.messageId, title: m.threadTitle }))}>
               <span className="a-row-main">
-                <b>{topicsOn && m.topic ? t('topic_search_hit', { tag: m.topic.tag, date: shortDateTime(m.createdAt) }) : m.threadTitle || t('chat_new_chat')}</b>
+                <b>{topicsOn && m.topic ? t('topic_search_hit', { tag: m.topic.tag, date: dayAndTime(m.createdAt) }) : m.threadTitle || t('chat_new_chat')}</b>
                 {m.role === 'user' && <span className="a-cap a-muted">{t('chat_search_you')}</span>}
                 <Marked parts={m.snippet} />
               </span>
@@ -176,7 +175,7 @@ export function ChatSearchResults({ query, onOpenChat, onShowTopic }: Props) {
 export function TopicHit({ topic, onShow, onBroughtBack }: { topic: Topic; onShow: () => void; onBroughtBack: () => void }) {
   const [busy, setBusy] = useState(false)
   const messages = tn('topic_messages', topic.messageCount)
-  const line = topic.state === 'settled' ? t('topic_search_settled', { date: shortDate(topic.settledAt ?? topic.lastActivityAt), messages }) : t('topic_search_active', { date: shortDate(topic.lastActivityAt), messages })
+  const line = topic.state === 'settled' ? t('topic_search_settled', { date: shortDay(topic.settledAt ?? topic.lastActivityAt), messages }) : t('topic_search_active', { date: shortDay(topic.lastActivityAt), messages })
   const bring = async () => {
     if (busy) return
     setBusy(true)

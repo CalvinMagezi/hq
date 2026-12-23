@@ -4,7 +4,7 @@ import { Link, useBlocker } from '@tanstack/react-router'
 import { MarkdownViewer } from './MarkdownViewer'
 import { Dialog, workingLabel } from '~/components/ui/Dialog'
 import { t } from '~/strings'
-import { displayZone } from '~/lib/time'
+import { clockTime } from '~/lib/time'
 import { conflictWhere, stripFrontmatter } from '~/lib/noteConflict'
 import { keepBoth as keepBothNote, liveNoteApi, saveNote, seeTheirVersion, type NoteApi, type SaveStep, type TheirVersion } from '~/lib/noteSave'
 import type { NoteConflict } from '~/lib/vaultApi'
@@ -31,7 +31,7 @@ interface Asking {
 
 function clock(at?: string): string {
     const ms = at ? Date.parse(at) : Date.now()
-    return new Intl.DateTimeFormat(undefined, { timeZone: displayZone(), hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).format(Number.isNaN(ms) ? Date.now() : ms)
+    return clockTime(Number.isNaN(ms) ? Date.now() : ms)
 }
 
 function whereWords(by: string | undefined, kind: 'cap' | 'low'): string | null {

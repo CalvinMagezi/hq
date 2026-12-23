@@ -8,18 +8,15 @@ import { threadApi } from '~/lib/threadApi'
 import { answerErrorLine } from '~/lib/inboxCard'
 import type { NotificationItem } from '~/lib/notificationsApi'
 import { t } from '~/strings'
+import { clockTime } from '~/lib/time'
 
 /** The ask an Inbox item holds while nobody has answered it, or null for anything else. */
 export { openAsk }
 
-function clock(epochSeconds: number): string {
-  return new Date(epochSeconds * 1000).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
-}
-
 /** When a put-off ask returns, as a line; null when it is not put off or the time has passed. */
 export function snoozedLine(ask: Pick<AskMeta, 'status' | 'snoozed_until'>, now: number = Date.now()): string | null {
   if (ask.status !== 'snoozed' || !ask.snoozed_until || ask.snoozed_until * 1000 <= now) return null
-  return t('ask_back_at', { time: clock(ask.snoozed_until) })
+  return t('ask_back_at', { time: clockTime(ask.snoozed_until * 1000) })
 }
 
 /**
@@ -79,7 +76,7 @@ export function AskAnswer({
     setError(null)
     try {
       const res = await snoozeAsk(ask.ask_id)
-      setPutOff(res.snoozed_until ? t('ask_back_at', { time: clock(res.snoozed_until) }) : t('ask_back_later'))
+      setPutOff(res.snoozed_until ? t('ask_back_at', { time: clockTime(res.snoozed_until * 1000) }) : t('ask_back_later'))
     } catch (e) {
       setError(answerErrorLine(e))
     } finally {
