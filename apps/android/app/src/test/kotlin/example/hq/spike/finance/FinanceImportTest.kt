@@ -60,7 +60,8 @@ class FinanceImportTest {
 
         override fun hasPermission() = allowed
         override fun <T> scan(senders: List<String>, sinceMs: Long, consume: (Sequence<FinanceMessage>) -> T): T =
-            consume(read(senders, sinceMs, Int.MAX_VALUE).asSequence().onEach { scannedRows++ })
+            consume(read(senders, sinceMs, Int.MAX_VALUE).sortedByDescending { it.dateMs }
+                .asSequence().onEach { scannedRows++ })
 
         override fun read(senders: List<String>, sinceMs: Long, maxMessages: Int): List<FinanceMessage> {
             readCalls++
@@ -313,6 +314,38 @@ class FinanceImportTest {
         assertEquals(FinanceLimits.ALLOWED_SENDERS, reader.lastSenders)
         assertEquals(FinanceWindow.startMs(nowMs, null, start), reader.lastSinceMs)
         assertEquals(nowMs - 1, prefs.markMs)
+    }
+
+    @Test fun automaticImportSkipsOverlapUntilAnAllowlistedMessageIsNewer() {
+        val mark = nowMs - 1000L
+        val prefs = FakePrefs(markMs = mark).apply { automatic = true }
+        val reader = FakeReader(messages = listOf(
+            FinanceMessage("OtherSender", nowMs, "synthetic"),
+            FinanceMessage("MTNMoMo", mark, "synthetic"),
+            FinanceMessage("MTNMoMo", mark - 1, "synthetic"),
+        ))
+        val uploads = mutableListOf<List<Long>>()
+        val importer = AutomaticFinanceImport(prefs, reader, { payload ->
+            val messages = payload.getJSONArray("messages")
+            val dates = List(messages.length()) { messages.getJSONObject(it).getLong("date") }
+            uploads += dates
+            FinanceCounts(dates.size, 0, dates.size, dates.size, dates.size)
+        }, Any(), { nowMs })
+
+        importer.run()
+        assertTrue(uploads.isEmpty())
+        assertEquals(0, prefs.recordCalls)
+        assertEquals(mark, prefs.markMs)
+
+        reader.messages = reader.messages + FinanceMessage("AirtelMoney", nowMs, "synthetic")
+        importer.run()
+        assertEquals(listOf(listOf(nowMs, mark, mark - 1)), uploads)
+        assertEquals(nowMs, prefs.markMs)
+        assertEquals(1, prefs.recordCalls)
+
+        importer.run()
+        assertEquals(1, uploads.size)
+        assertEquals(1, prefs.recordCalls)
     }
 
     @Test fun failedAutomaticBatchLeavesTheWholeWindowRetryable() {

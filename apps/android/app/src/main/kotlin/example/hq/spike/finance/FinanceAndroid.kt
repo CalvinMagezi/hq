@@ -101,7 +101,8 @@ class FinancePrefs(context: Context) : FinancePrefsStore {
     fun setEnabled(enabled: Boolean) = synchronized(prefs) {
         val edit = prefs.edit().putBoolean(KEY_ENABLED, enabled)
         if (!enabled) {
-            edit.remove(KEY_LAST_MARK)
+            edit.remove(KEY_AUTO_IMPORT)
+                .remove(KEY_LAST_MARK)
                 .remove(KEY_LAST_AT)
                 .remove(KEY_HAS_LAST)
                 .remove(KEY_SEEN)

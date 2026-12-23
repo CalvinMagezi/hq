@@ -107,7 +107,7 @@ interface SmsReader {
     fun read(senders: List<String>, sinceMs: Long, maxMessages: Int): List<FinanceMessage>
 }
 
-/** A windowed scan that keeps the provider cursor open only for the callback. */
+/** A newest-first scan that keeps the provider cursor open only for the callback. */
 interface SmsInbox : SmsReader {
     fun <T> scan(senders: List<String>, sinceMs: Long, consume: (Sequence<FinanceMessage>) -> T): T
 }
@@ -123,9 +123,10 @@ class AutomaticFinanceImport(
 
     fun run() = synchronized(importLock) {
         if (!enabled()) return@synchronized
-        val since = FinanceWindow.startMs(nowMs(), null, prefs.lastMarkMs())
+        val lastMark = prefs.lastMarkMs()
+        val since = FinanceWindow.startMs(nowMs(), null, lastMark)
         try {
-            inbox.scan(FinanceLimits.ALLOWED_SENDERS, since, ::upload)
+            inbox.scan(FinanceLimits.ALLOWED_SENDERS, since) { upload(it, lastMark) }
         } catch (_: FinanceReadException) {
             // The next inbox event or startup retries from the last committed mark.
         } catch (_: FinanceUploadException) {
@@ -133,11 +134,15 @@ class AutomaticFinanceImport(
         }
     }
 
-    private fun upload(messages: Sequence<FinanceMessage>) {
-        var mark: Long? = null
+    private fun upload(messages: Sequence<FinanceMessage>, lastMark: Long?) {
+        val allowed = messages.filter { it.sender.lowercase() in FinanceLimits.ALLOWED_SENDERS_LOWER }.iterator()
+        if (!enabled() || !allowed.hasNext()) return
+        val newest = allowed.next()
+        if (lastMark != null && newest.dateMs <= lastMark) return
+
+        // A new message can complete an older one, so HQ still gets the whole overlap.
+        val batches = (sequenceOf(newest) + allowed.asSequence()).chunked(BATCH_SIZE).iterator()
         var total: FinanceCounts? = null
-        val batches = messages.filter { it.sender.lowercase() in FinanceLimits.ALLOWED_SENDERS_LOWER }
-            .chunked(BATCH_SIZE).iterator()
         while (enabled() && batches.hasNext()) {
             val batch = batches.next()
             if (!enabled()) return
@@ -150,10 +155,8 @@ class AutomaticFinanceImport(
                 added = previous.added + counts.added,
                 waitingForReview = counts.waitingForReview,
             )
-            val newest = batch.maxOf { it.dateMs }
-            mark = maxOf(mark ?: newest, newest)
         }
-        if (total != null && enabled()) prefs.recordImport(mark, nowMs(), total)
+        if (total != null && enabled()) prefs.recordImport(newest.dateMs, nowMs(), total)
     }
 
     private companion object {

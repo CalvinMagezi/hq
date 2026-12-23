@@ -58,6 +58,8 @@ internal fun FinancePage(onReview: () -> Unit) {
     var summary by remember { mutableStateOf(prefs.lastSummary()) }
     DisposableEffect(prefs, lifecycle) {
         val listener = SharedPreferences.OnSharedPreferenceChangeListener { _, _ ->
+            enabled = prefs.isEnabled()
+            autoImport = prefs.isAutoImportEnabled()
             summary = prefs.lastSummary()
         }
         val resume = LifecycleEventObserver { _, event ->
@@ -88,7 +90,6 @@ internal fun FinancePage(onReview: () -> Unit) {
         Group {
             FinanceToggleRow(R.string.finance_switch_title, R.string.finance_switch_note, enabled) { on ->
                 prefs.setEnabled(on)
-                enabled = on
             }
             Divider()
             FinanceToggleRow(
@@ -96,7 +97,6 @@ internal fun FinancePage(onReview: () -> Unit) {
                 checked = autoImport, available = autoImport || (enabled && allowed),
             ) { on ->
                 prefs.setAutoImportEnabled(on)
-                autoImport = on
             }
         }
         if (allowed) {
