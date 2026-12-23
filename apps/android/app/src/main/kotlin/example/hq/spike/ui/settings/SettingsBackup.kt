@@ -158,9 +158,11 @@ internal fun BackupCard(ui: SettingsUi, actions: SettingsActions) {
                 card.small?.let { Text(it, style = HqType.BodySm, color = Mts.InkMuted) }
                 card.folder?.let { Text(it, style = HqType.BodySm, color = Mts.Ink) }
                 card.lock?.let { Text(it, style = HqType.BodySm, color = Mts.InkMuted) }
+                // One green button at most: when backups can be turned on or need a folder, that lasts, and a single copy is the second choice.
+                val lasting = card.actions.any { it == BackupWords.Action.TurnOn || it == BackupWords.Action.ChooseFolder }
                 card.actions.forEach { a ->
                     when (a) {
-                        BackupWords.Action.SaveCopy -> CardButton(w.s(R.string.bk_save_copy), warn, save)
+                        BackupWords.Action.SaveCopy -> CardButton(w.s(R.string.bk_save_copy), warn && !lasting, save)
                         BackupWords.Action.OpenBackground -> CardButton(w.s(R.string.bk_open_background), false) { actions.onPage(SettingsPage.Background) }
                         BackupWords.Action.GotIt -> CardButton(w.s(R.string.bk_got_it), false, actions.onGotIt)
                         BackupWords.Action.CopyDetails -> CardButton(w.s(R.string.bk_copy_details), false) { details = BackupWords.details(ui.backup, Instant.now()) }
