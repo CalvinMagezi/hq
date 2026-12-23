@@ -50,7 +50,7 @@ fn a_deck_slide_loses_its_number_and_its_notes_become_a_comment() {
 
 #[test]
 fn an_untitled_slide_is_named_by_its_first_line_of_words_not_by_its_number() {
-    let md = "## Slide 1\n\nMilk that reaches town\n\nThree farms, one cooler\n\n## Slide 2\n\n42%\n\nof it spoils\n\n## Slide 3\n\n1. first\n";
+    let md = "## Slide 1\n\n**Milk that reaches town**\n\nThree farms, one cooler\n\n## Slide 2\n\n42%\n\nof it spoils\n\n## Slide 3\n\n1. first\n";
     let (cards, _) = deck_cards(md);
     assert!(cards.contains("## Milk that reaches town\n"), "{cards}");
     assert_eq!(

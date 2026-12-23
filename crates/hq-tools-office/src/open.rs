@@ -159,17 +159,23 @@ fn title_slide_first(cards: &str) -> String {
     text
 }
 
-/// Whether a line of a slide reads as its headline: a short line of words, not a list item, a
-/// table row, a picture or a block of code.
-fn is_headline(line: &str) -> bool {
+/// The headline a line of a slide reads as, its bold marks taken off: a short line of words, not
+/// a list item, a table row, a picture or a block of code.
+fn headline(line: &str) -> Option<&str> {
     let t = line.trim();
+    let t = t
+        .strip_prefix("**")
+        .and_then(|t| t.strip_suffix("**"))
+        .unwrap_or(t)
+        .trim();
     let numbered = t
         .split_once(['.', ')'])
         .is_some_and(|(n, _)| !n.is_empty() && n.chars().all(|c| c.is_ascii_digit()));
-    t.chars().count() <= 80
+    (t.chars().count() <= 80
         && t.chars().any(char::is_alphabetic)
         && !numbered
-        && !t.starts_with(['-', '*', '+', '|', '!', '#', '`', '>', '<', '['])
+        && !t.starts_with(['-', '*', '+', '|', '!', '#', '`', '>', '<', '[']))
+    .then_some(t)
 }
 
 /// A converted deck as hqmd cards: `## Slide 2: Title` becomes `## Title`, and the `### Notes`
@@ -222,9 +228,10 @@ fn deck_cards(md: &str) -> (String, usize) {
         let mut body: Vec<&str> = body.to_vec();
         if unnamed
             && let Some(i) = body.iter().position(|l| !l.trim().is_empty())
-            && is_headline(body[i])
+            && let Some(headline) = headline(body[i])
         {
-            title = body.remove(i).trim().to_string();
+            title = headline.to_string();
+            body.remove(i);
         }
         out.push(format!("## {title}"));
         if !notes.is_empty() {
