@@ -165,6 +165,9 @@ struct Scan<'a> {
     topics: BTreeMap<String, Option<TopicRow>>,
 }
 
+/// The chat a list is of, or any topic chat.
+const TOPIC_CHATS: &str = "m.thread_id IN (SELECT ?1 UNION ALL SELECT thread_id FROM chat_threads WHERE thread_type = 'topic')";
+
 fn qualified_columns() -> String {
     STORED_COLUMNS
         .split(", ")
@@ -211,6 +214,11 @@ impl Scan<'_> {
             Mode::Topic(id) => Some(id.clone()),
             _ => None,
         };
+        // A topic's page shows what was filed from the main chat and what its own chats hold.
+        let chats = match self.mode {
+            Mode::Topic(_) => TOPIC_CHATS,
+            _ => "m.thread_id = ?1",
+        };
         let sql = format!(
             "SELECT {cols}, m.rowid,
                     (SELECT tm.topic_id FROM topic_messages tm WHERE tm.message_id = m.message_id),
@@ -224,7 +232,7 @@ impl Scan<'_> {
                                           WHERE p.thread_id = m.thread_id AND (p.created_at, p.rowid) < (m.created_at, m.rowid)
                                           ORDER BY p.created_at DESC, p.rowid DESC LIMIT 1), '') <> t.id))
                FROM chat_messages m
-              WHERE m.thread_id = ?1 AND (?2 IS NULL OR (m.created_at, m.rowid) {cmp} (?2, ?3)) {only_topic}
+              WHERE {chats} AND (?2 IS NULL OR (m.created_at, m.rowid) {cmp} (?2, ?3)) {only_topic}
               ORDER BY m.created_at {order}, m.rowid {order} LIMIT ?4",
             cols = qualified_columns(),
         );
@@ -567,6 +575,7 @@ pub fn page(
                 message_id,
                 &scan.folds,
                 matches!(mode, Mode::Topics),
+                matches!(mode, Mode::Topic(_)),
             )?;
             match anchor {
                 None => Vec::new(),
@@ -620,14 +629,22 @@ fn anchor_of(
     message_id: &str,
     folds: &BTreeMap<String, FoldInfo>,
     topics: bool,
+    topic_page: bool,
 ) -> Result<Option<Pos>> {
     use rusqlite::OptionalExtension;
+    let chats = if topic_page {
+        TOPIC_CHATS
+    } else {
+        "m.thread_id = ?1"
+    };
     let row: Option<(String, i64, Option<String>)> = conn
         .query_row(
-            "SELECT m.created_at, m.rowid,
+            &format!(
+                "SELECT m.created_at, m.rowid,
                     (SELECT fm.fold_id FROM topic_fold_messages fm JOIN topic_folds f ON f.id = fm.fold_id
                       WHERE fm.message_id = m.message_id AND f.undone_at IS NULL LIMIT 1)
-               FROM chat_messages m WHERE m.thread_id = ?1 AND m.message_id = ?2",
+               FROM chat_messages m WHERE {chats} AND m.message_id = ?2"
+            ),
             params![thread_id, message_id],
             |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
         )

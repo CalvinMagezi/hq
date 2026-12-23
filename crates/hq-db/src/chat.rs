@@ -40,6 +40,8 @@ pub const MAIN_THREAD_TYPE: &str = "main";
 /// A thread a machine opened, such as an MCP client's `hq_ask`: kept for the caller that owns it,
 /// never listed as a chat and left out of default search.
 pub const MACHINE_THREAD_TYPE: &str = "machine";
+/// A topic's own chat (`topics::chat`): the owner's chat like the main one, beside it.
+pub const TOPIC_THREAD_TYPE: &str = "topic";
 /// The places a message can be recorded from. Display provenance only: it grants nothing.
 pub const RECORDED_VIA: &[&str] = &["web", "android", "desktop", "telegram", "discord", "cli"];
 /// The main thread's title until the owner renames it.
@@ -76,6 +78,57 @@ pub fn is_main_thread(conn: &Connection, thread_id: &str) -> Result<bool> {
         )
         .optional()?
         .is_some())
+}
+
+/// Whether `thread_id` is a topic's own chat.
+pub fn is_topic_thread(conn: &Connection, thread_id: &str) -> Result<bool> {
+    Ok(conn
+        .query_row(
+            "SELECT 1 FROM chat_threads WHERE thread_id = ?1 AND thread_type = ?2",
+            params![thread_id, TOPIC_THREAD_TYPE],
+            |_| Ok(()),
+        )
+        .optional()?
+        .is_some())
+}
+
+/// Whether `thread_id` is one of the owner's standing chats: the main thread or a topic's own.
+/// Neither is ever Private, archived or named after its first message.
+pub fn is_owner_thread(conn: &Connection, thread_id: &str) -> Result<bool> {
+    Ok(conn
+        .query_row(
+            "SELECT 1 FROM chat_threads WHERE thread_id = ?1 AND thread_type IN (?2, ?3)",
+            params![thread_id, MAIN_THREAD_TYPE, TOPIC_THREAD_TYPE],
+            |_| Ok(()),
+        )
+        .optional()?
+        .is_some())
+}
+
+/// The ids of the owner's standing chats, the main thread first.
+pub fn owner_thread_ids(conn: &Connection) -> Result<Vec<String>> {
+    Ok(conn
+        .prepare(
+            "SELECT thread_id FROM chat_threads WHERE thread_type IN (?1, ?2)
+              ORDER BY thread_type <> ?1, created_at, rowid",
+        )?
+        .query_map(params![MAIN_THREAD_TYPE, TOPIC_THREAD_TYPE], |r| r.get(0))?
+        .collect::<rusqlite::Result<_>>()?)
+}
+
+/// The prefix of a web chat's approval scope (`web:<thread>`).
+const WEB_SCOPE_PREFIX: &str = "web:";
+
+/// The scope the owner's allows are kept under. A topic chat shares the main chat's, so an allow
+/// given in one is not asked again in the other. Every other scope is its own, and so is one that
+/// cannot be read: a failure only ever means being asked again.
+pub fn allow_scope(conn: &Connection, scope: &str) -> String {
+    let shared = scope
+        .strip_prefix(WEB_SCOPE_PREFIX)
+        .filter(|t| is_topic_thread(conn, t).unwrap_or(false))
+        .and_then(|_| find_main_thread(conn).ok().flatten())
+        .map(|main| format!("{WEB_SCOPE_PREFIX}{}", main.thread_id));
+    shared.unwrap_or_else(|| scope.to_string())
 }
 
 /// The main thread if it exists yet, without making it.
@@ -219,7 +272,7 @@ pub fn set_thread_private(conn: &Connection, thread_id: &str, private: bool) -> 
                 |row| row.get(0),
             )
             .optional()?;
-        if kind.as_deref() == Some(MAIN_THREAD_TYPE) {
+        if matches!(kind.as_deref(), Some(MAIN_THREAD_TYPE | TOPIC_THREAD_TYPE)) {
             anyhow::bail!(
                 "the main chat cannot be made Private; start a Private chat for this instead"
             );
@@ -253,7 +306,7 @@ pub fn list_threads(
                 created_at, updated_at, last_message_preview, unread_count, note_path,
                 platform, external_id, private
            FROM chat_threads
-          WHERE status = 'active' AND thread_type <> 'machine'";
+          WHERE status = 'active' AND thread_type NOT IN ('machine', 'topic')";
 
     let map_row = |row: &rusqlite::Row| -> rusqlite::Result<ChatThread> {
         Ok(ChatThread {
@@ -496,6 +549,11 @@ pub fn add_message_marked(
           WHERE thread_id = ?3",
         params![now, preview, thread_id],
     )?;
+
+    // What is written in a topic's chat belongs to the topic (`topics::chat`). Best effort, as below.
+    if let Err(e) = crate::topics::chat::file_message(conn, thread_id, &message_id, role, &now) {
+        tracing::warn!(thread_id, "a topic chat message was not filed: {e:#}");
+    }
 
     // Work on an initiative opens its topic (`topics::initiative`). Best effort: a message is never
     // refused for want of a topic.
@@ -872,12 +930,13 @@ pub fn unarchive_thread(conn: &Connection, thread_id: &str, window_secs: i64) ->
     Ok(n > 0)
 }
 
-/// Archives a chat. The main thread is never archived: every surface writes to it.
+/// Archives a chat. The main thread is never archived: every surface writes to it. Nor is a
+/// topic's chat: it is part of the topic.
 pub fn archive_thread(conn: &Connection, thread_id: &str) -> Result<()> {
     let now = Utc::now().to_rfc3339();
     conn.execute(
         "UPDATE chat_threads SET status = 'archived', updated_at = ?1
-          WHERE thread_id = ?2 AND thread_type <> 'main'",
+          WHERE thread_id = ?2 AND thread_type NOT IN ('main', 'topic')",
         params![now, thread_id],
     )?;
     Ok(())

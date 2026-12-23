@@ -129,6 +129,8 @@ pub fn detail(conn: &Connection, topic: &TopicRow) -> Result<TopicDetail> {
         // The notes depend on what the caller may see, so the route adds them (`notes::list`).
         notes: None,
         folders: Vec::new(),
+        // Whether a reply is running is the server's to know, so the route adds this too.
+        chat: None,
     })
 }
 

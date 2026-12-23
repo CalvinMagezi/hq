@@ -389,7 +389,10 @@ fn settings_show(_: &ToolServices) -> Tools {
 }
 
 fn routines(s: &ToolServices) -> Tools {
-    hq_tools::routines::create_routine_tools(s.db(), s.vault_path.clone())
+    let thread = s.identity().and_then(|id| {
+        hq_tools::reminders::tools::ReminderOrigin::from_identity(&s.db(), id).thread_id
+    });
+    hq_tools::routines::create_routine_tools(s.db(), s.vault_path.clone(), thread)
 }
 
 /// Remote MCP servers from `remote_mcp:`. The guardian drops the ones marked

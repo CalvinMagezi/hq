@@ -142,9 +142,11 @@ pub(crate) struct ListQuery {
     state: Option<String>,
     q: Option<String>,
     limit: Option<i64>,
+    /// `1`: only topics with a chat of their own, each with its `chat` state.
+    has_chat: Option<u8>,
 }
 
-/// `GET /api/topics?state=&q=&limit=`: topics for a picker.
+/// `GET /api/topics?state=&q=&limit=&has_chat=`: topics for a picker, or the topic chats.
 pub(crate) async fn list_handler(
     State(state): State<Arc<WsState>>,
     Query(q): Query<ListQuery>,
@@ -158,6 +160,9 @@ pub(crate) async fn list_handler(
         _ => None,
     };
     let limit = q.limit.unwrap_or(DEFAULT_LIST).clamp(1, MAX_LIST);
+    if q.has_chat == Some(1) {
+        return crate::topic_chat_api::list(&state, filter, q.q, limit).await;
+    }
     let listed: anyhow::Result<Vec<Topic>> = state
         .db_blocking(move |c| {
             store::list(c, filter, q.q.as_deref(), limit)?
@@ -193,7 +198,10 @@ pub(crate) async fn detail_handler(
         })
         .await;
     match found {
-        Ok(Some(d)) => Json(d).into_response(),
+        Ok(Some(mut d)) => {
+            d.chat = crate::topic_chat_api::chat_of(&state, &d.topic.topic.id).await;
+            Json(d).into_response()
+        }
         Ok(None) => ApiError::NotFound("unknown_topic".into()).into_response(),
         Err(e) => ApiError::from(e).into_response(),
     }
