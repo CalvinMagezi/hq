@@ -740,6 +740,12 @@ impl OwnerApproval {
                 .then(|| hq_tools::e2e::TAINT_NOTE.to_string())
         });
         let taint = taint.or_else(|| {
+            (because.tainted
+                && tool == hq_tools::browser::TOOL
+                && hq_tools::browser::sign_in::types_a_login(&held))
+            .then(|| hq_tools::browser::sign_in::TAINT_NOTE.to_string())
+        });
+        let taint = taint.or_else(|| {
             (because.tainted && tool == hq_tools::phone_adb::TOOL)
                 .then(|| hq_tools::phone_adb::TAINT_NOTE.to_string())
         });

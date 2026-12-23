@@ -325,6 +325,15 @@ async fn handle_due(
         );
         return;
     }
+    // A check-in is HQ looking again on a timer. The session shows what it showed at the last
+    // look: no model turn and nothing posted (a stuck one has its own `stalled` wake).
+    if reason == CHECK_IN {
+        if quiet::nothing_new(state, &row, task.as_ref()) {
+            return;
+        }
+    } else {
+        quiet::remember(state, &row, task.as_ref());
+    }
     let done = state
         .db
         .with_conn(|c| registry::settle::done_report(c, &row.id))
@@ -354,7 +363,10 @@ async fn handle_due(
                     .with_conn(|c| registry::set_last_wake_nudges(c, &row.id, row.nudges_sent));
             }
         }
-        crate::ws::DriverStart::Busy | crate::ws::DriverStart::NoConfig if reason == CHECK_IN => {}
+        // The check-in never ran, so what it saw is still news next time.
+        crate::ws::DriverStart::Busy | crate::ws::DriverStart::NoConfig if reason == CHECK_IN => {
+            quiet::forget(&row.id);
+        }
         // The chat got busy after the check: hand the wake back for the next pass.
         crate::ws::DriverStart::Busy | crate::ws::DriverStart::NoConfig => {
             let _ = state
@@ -1231,6 +1243,7 @@ mod helper_waits;
 pub(crate) use charter::section as charter_section;
 mod pace;
 mod pipeline;
+mod quiet;
 pub(crate) use pipeline::ci_fix::{
     Reaction as CiFixReaction, branch_of as ci_fix_branch, on_conflict as ci_fix_on_conflict,
     on_real_failure as ci_fix_on_failure,

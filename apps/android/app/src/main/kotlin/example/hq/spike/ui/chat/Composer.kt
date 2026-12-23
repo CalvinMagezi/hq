@@ -3,6 +3,9 @@ package example.hq.spike.ui.chat
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.waitForUpOrCancellation
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
@@ -18,6 +21,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -25,8 +29,10 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -35,6 +41,7 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.LiveRegionMode
@@ -44,7 +51,9 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import example.hq.spike.R
+import example.hq.spike.ui.shell.Haptic
 import example.hq.spike.ui.shell.HqIcons
+import example.hq.spike.ui.shell.rememberHaptic
 import example.hq.spike.ui.theme.HqType
 import example.hq.spike.ui.theme.Mts
 import example.hq.spike.ui.theme.HqKeyboard
@@ -70,8 +79,11 @@ fun Composer(state: ChatUiState, actions: ChatActions, onVoice: (Int, Int) -> Un
         state.replyingTo?.let { id -> ReplyBar(state.findMessage(id), actions.onCancelReply) }
         if (guarded && found != null) SecretGuardBanner(state.draft, found, actions.onDraft) { sendAnywayFor = state.draft }
         if (state.offRecord) OffRecordLine()
-        if (state.dictation.active) DictationLine(state.dictation.phase)
+        if (state.dictation.active) DictationLine(state.dictation)
         if (state.contexts.isNotEmpty() || state.editing != null) ItemChips(state, actions)
+        // Words that may have been misheard, only while they are still in the box.
+        val fixes = remember(state.draft, state.wordFixes) { state.wordFixes.filter { it.placeIn(state.draft) != null } }
+        if (fixes.isNotEmpty() && !state.dictation.active) WordFixRow(fixes, actions.onAcceptFix, actions.onRejectFix, Modifier.padding(horizontal = 8.dp))
         MessageRow(state, actions, onVoice, sendHeld = guarded)
     }
 }
@@ -177,26 +189,40 @@ private fun MessageRow(state: ChatUiState, actions: ChatActions, onVoice: (Int, 
         BasicTextField(
             value = field.value, onValueChange = field.onChange, readOnly = listening, textStyle = HqType.Body.copy(color = Mts.Ink),
             cursorBrush = SolidColor(Mts.Ink), maxLines = MAX_LINES,
-            modifier = Modifier.weight(1f).focusRequester(focus).heightIn(min = 48.dp).clip(FieldShape).background(Mts.Surface100)
+            // A box being written in may be dictated into next: have the speech model ready.
+            modifier = Modifier.weight(1f).onFocusChanged { if (it.isFocused) actions.onWantSpeech() }.focusRequester(focus).heightIn(min = 48.dp).clip(FieldShape).background(Mts.Surface100)
                 .border(1.dp, Mts.Line, FieldShape).padding(horizontal = 16.dp, vertical = 11.dp),
             decorationBox = { inner ->
                 Box {
-                    if (state.draft.isEmpty()) Text(if (listening) stringResource(R.string.chat_voice_listening_hint) else composerHint(state), style = HqType.Body, color = Mts.InkMuted, maxLines = 1)
+                    if (state.draft.isEmpty()) Text(if (listening) stringResource(if (state.dictation.phase == DictationPhase.Listening) R.string.chat_voice_listening_hint else R.string.chat_voice_wait) else composerHint(state), style = HqType.Body, color = Mts.InkMuted, maxLines = 1)
                     inner()
                     // While the words are being written a tap on the box ends listening; the next tap puts the cursor where it is wanted.
                     if (listening) Box(Modifier.matchParentSize().clickable(role = Role.Button, onClickLabel = stringResource(R.string.chat_voice_stop), indication = null, interactionSource = remember { MutableInteractionSource() }, onClick = actions.onStopDictating))
                 }
             },
             keyboardOptions = HqKeyboard.Sentences,
+            visualTransformation = remember(state.wordFixes) { underlineFixes(state.wordFixes) },
         )
         // Off the record sits by the send button; an edit keeps the edited message's marks, so it is not offered then.
         if (state.editing == null) OffRecordToggle(state.offRecord, actions.onToggleOffRecord)
         val tick = rememberTick()
+        // One tick when the microphone is really open: that is when to start talking.
+        val haptic = rememberHaptic()
+        var lastPhase by remember { mutableStateOf(state.dictation.phase) }
+        LaunchedEffect(state.dictation.phase) {
+            if (state.dictation.phase == DictationPhase.Listening && lastPhase != DictationPhase.Listening) haptic(Haptic.Tick)
+            lastPhase = state.dictation.phase
+        }
         // Three controls at rest: Plus, the field, and one button that is voice, send or stop. With words in the box the microphone stays beside
-        // Send so the owner can add more where the cursor is. While the microphone listens, the one button is the one that ends it.
+        // Send so the owner can add more where the cursor is. While the microphone listens, the button that ends it sits beside Send.
         val selection = field.value.selection
         if (listening) {
-            DictationStopButton { tick(); actions.onStopDictating() }
+            val phase = state.dictation.phase
+            if (phase == DictationPhase.Listening) DictationStopButton { tick(); actions.onStopDictating() }
+            else DictationWaitButton(canStop = phase == DictationPhase.Starting) { tick(); actions.onStopDictating() }
+            // While the model loads the box can still be empty with words waiting, so Send is open then too.
+            val waiting = phase == DictationPhase.Listening && state.dictation.cold
+            SendButton(phase != DictationPhase.Finishing && (state.canSend || waiting) && !sendHeld) { tick(); actions.onDictateSend() }
         } else when (ChatSlot.sendKey(state.running, state.draft, state.files.isNotEmpty() || state.editing != null, canQueue = state.editing == null)) {
             SendKey.Stop -> StopButton { tick(); actions.onStop() }
             SendKey.StopAndSend -> {
@@ -226,9 +252,23 @@ private fun SendButton(enabled: Boolean, onSend: () -> Unit) {
 @Composable
 private fun VoiceButton(onVoice: () -> Unit) {
     val label = stringResource(R.string.chat_voice)
+    // The microphone opens as the finger goes down, not when it lifts. A screen reader's click, which has no finger, still works.
+    var pressed by remember { mutableStateOf(false) }
+    val start by rememberUpdatedState(onVoice)
     Box(
         Modifier.size(48.dp).clip(CircleShape).background(Mts.Surface200).border(1.dp, Mts.Line, CircleShape)
-            .clickable(role = Role.Button, onClickLabel = label, onClick = onVoice).semantics { contentDescription = label },
+            .pointerInput(Unit) {
+                awaitEachGesture {
+                    awaitFirstDown(requireUnconsumed = false)
+                    pressed = true
+                    start()
+                    if (waitForUpOrCancellation() == null) pressed = false
+                }
+            }
+            .clickable(role = Role.Button, onClickLabel = label) {
+                if (!pressed) start()
+                pressed = false
+            }.semantics { contentDescription = label },
         contentAlignment = Alignment.Center,
     ) {
         Icon(HqIcons.Mic, null, Modifier.size(24.dp), tint = Mts.Ink)
@@ -248,10 +288,30 @@ private fun DictationStopButton(onStop: () -> Unit) {
     }
 }
 
-/** One line above the box while the microphone is on, read out by TalkBack when it appears. */
+/** The wait before the microphone is open, or after Stop while the model finishes the words. A tap while it opens calls it off. */
 @Composable
-private fun DictationLine(phase: DictationPhase) {
-    val text = stringResource(if (phase == DictationPhase.Starting) R.string.chat_voice_starting else R.string.chat_voice_listening)
+private fun DictationWaitButton(canStop: Boolean, onStop: () -> Unit) {
+    val label = stringResource(if (canStop) R.string.chat_voice_stop else R.string.chat_voice_finishing)
+    Box(
+        Modifier.size(48.dp).clip(CircleShape).background(Mts.Surface200).border(1.dp, Mts.Line, CircleShape)
+            .clickable(enabled = canStop, role = Role.Button, onClickLabel = label, onClick = onStop).semantics { contentDescription = label },
+        contentAlignment = Alignment.Center,
+    ) {
+        CircularProgressIndicator(Modifier.size(20.dp), color = Mts.Ink, strokeWidth = 2.dp)
+    }
+}
+
+/** One line above the box while the microphone is on, read out by TalkBack when it changes. */
+@Composable
+private fun DictationLine(dictation: DictationUi) {
+    val text = stringResource(
+        when {
+            dictation.phase == DictationPhase.Starting -> R.string.chat_voice_starting
+            dictation.phase == DictationPhase.Finishing -> R.string.chat_voice_finishing
+            dictation.cold -> R.string.voice_cold_line
+            else -> R.string.chat_voice_listening
+        },
+    )
     Text(text, style = HqType.Caption, color = Mts.InkMuted, modifier = Modifier.padding(horizontal = 16.dp).semantics { liveRegion = LiveRegionMode.Polite })
 }
 

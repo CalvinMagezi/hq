@@ -2,6 +2,7 @@ package example.hq.spike.ui.chat
 
 import example.hq.spike.R
 import example.hq.spike.data.ChatEvent
+import example.hq.spike.data.StepWords
 import example.hq.spike.data.StoredMessage
 import example.hq.spike.data.ToolStep
 import java.time.Instant
@@ -51,7 +52,7 @@ class ChatReducerTest {
     @Test
     fun aReplyStreamsThroughStepsAndEndsAsOneMessage() {
         var s = ChatReducer.apply(ChatUiState(threadId = "t1"), ChatEvent.TurnStart("t1", null, saved), emptySet())
-        s = ChatReducer.apply(s, ChatEvent.ToolStarted("t1", ToolStep("c1", "task_list", "{}", null, null)), emptySet())
+        s = ChatReducer.apply(s, ChatEvent.ToolStarted("t1", ToolStep("c1", "task_list", "{}", null, null, StepWords("tasks_checked"))), emptySet())
         assertEquals(StepLine(R.string.step_tasks_checked), s.live?.headline)
         s = ChatReducer.apply(s, ChatEvent.ToolFinished("t1", "c1", "2 tasks"), emptySet())
         s = ChatReducer.apply(s, ChatEvent.Text("t1", "Two "), emptySet())
@@ -89,50 +90,38 @@ class ChatReducerTest {
         assertEquals(listOf("u1", "r1", "u3"), out.messages.map { it.id })
     }
 
-    private fun step(name: String, args: String? = null) = ToolStep("c", name, args, null, null)
+    private fun step(name: String, key: String? = null, vararg params: Pair<String, String>) =
+        ToolStep("c", name, null, null, null, key?.let { StepWords(it, params.toMap()) })
 
     @Test
-    fun toolWordsNameWhatAStepTouched() {
-        assertEquals(StepLine(R.string.step_note_read_named, "Mobile-First-Roadmap"), ToolWords.line(step("vault_read", "{\"path\":\"Notebooks/Projects/Mobile-First-Roadmap.md\"}")))
-        assertEquals(StepLine(R.string.step_web_search_for, "UK public holidays"), ToolWords.line(step("web_search", "{\"query\":\"UK public holidays\"}")))
-        assertEquals(StepLine(R.string.step_web_fetch_site, "timeanddate.com"), ToolWords.line(step("web_fetch", "{\"url\":\"https://www.timeanddate.com/holidays/uk/\"}")))
-        assertEquals(StepLine(R.string.step_task_added_named, "Call the bank"), ToolWords.line(step("task_create", "{\"title\":\"Call the bank\"}")))
+    fun toolWordsDrawTheLineHqSent() {
+        assertEquals(StepLine(R.string.step_note_read_named, listOf("Roadmap")), ToolWords.line(step("vault_read", "note_read_named", "note" to "Roadmap")))
+        assertEquals(StepLine(R.string.step_tasks_checked), ToolWords.line(step("task_list", "tasks_checked")))
+        assertEquals(
+            StepLine(R.string.step_helper_one_goal, listOf("coder", "Draft it")),
+            ToolWords.line(step("spawn_subagents", "helper_one_goal", "goal" to "Draft it", "name" to "coder")),
+        )
     }
 
     @Test
-    fun toolWordsWithoutANameStillSayWhatKindOfThing() {
-        assertEquals(StepLine(R.string.step_web_search), ToolWords.line(step("web_search")))
-        assertEquals(StepLine(R.string.step_web_fetch), ToolWords.line(step("web_fetch", "{\"url\":\"not a url\"}")))
-        assertEquals(StepLine(R.string.step_tasks_checked), ToolWords.line(step("task_list", "{}")))
-        assertEquals(StepLine(R.string.step_command_ran), ToolWords.line(step("bash", "not json")))
-    }
-
-    @Test
-    fun anUnknownToolFallsBackByFamilyThenItsOwnNameNeverDidAStep() {
-        assertEquals(StepLine(R.string.step_notes_worked), ToolWords.line(step("vault_something_new")))
-        assertEquals(StepLine(R.string.step_helper_checked), ToolWords.line(step("harness_session_peek")))
-        assertEquals(StepLine(R.string.step_used, "system clock"), ToolWords.line(step("system_clock")))
+    fun aStepWithNoWordsOrUnknownOnesStillNamesItsTool() {
+        assertEquals(StepLine(R.string.step_used, listOf("system clock")), ToolWords.line(step("system_clock")))
+        assertEquals(StepLine(R.string.step_used, listOf("new thing")), ToolWords.line(step("new_thing", "from_a_newer_hq")))
     }
 
     @Test
     fun theGatewayCallIsReadAsTheToolItCalls() {
-        val call = step("hq_call", "{\"tool\":\"web_search\",\"args\":{\"query\":\"rain in Kampala\"}}")
-        assertEquals(StepLine(R.string.step_web_search_for, "rain in Kampala"), ToolWords.line(call))
-    }
-
-    @Test
-    fun longNamesAreCutToFitAPhone() {
-        val arg = ToolWords.line(step("web_search", "{\"query\":\"${"a".repeat(200)}\"}")).arg!!
-        assertTrue(arg.length <= 60 && arg.endsWith("…"))
+        val (name, args) = ToolWords.call(ToolStep("c", "hq_call", "{\"tool\":\"web_fetch\",\"args\":{\"url\":\"https://example.com\"}}", null, null))
+        assertEquals("web_fetch", name)
+        assertEquals("https://example.com", args?.optString("url"))
     }
 
     @Test
     fun aRunOfTheSameLineIsSaidOnce() {
-        val lines = ToolWords.lines(
-            listOf(step("task_list"), step("task_list"), step("web_search", "{\"query\":\"a\"}"), step("web_search", "{\"query\":\"b\"}"), step("task_list")),
-        )
+        val tasks = step("task_list", "tasks_checked")
+        val lines = ToolWords.lines(listOf(tasks, tasks, step("web_search", "web_search_for", "query" to "a"), tasks))
         assertEquals(
-            listOf(StepLine(R.string.step_tasks_checked), StepLine(R.string.step_web_search_for, "a"), StepLine(R.string.step_web_search_for, "b"), StepLine(R.string.step_tasks_checked)),
+            listOf(StepLine(R.string.step_tasks_checked), StepLine(R.string.step_web_search_for, listOf("a")), StepLine(R.string.step_tasks_checked)),
             lines,
         )
     }

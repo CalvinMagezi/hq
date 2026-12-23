@@ -88,7 +88,7 @@ export function createAskPanel(doc: Document, backend: Pick<Backend, 'hubAsk'>, 
   box.className = 'ask-box'
   box.rows = 3
   box.maxLength = MAX_QUESTION_CHARS
-  box.placeholder = 'Ask HQ about this desk. Enter sends.'
+  box.placeholder = 'Ask HQ about this helper. Enter sends.'
   const out = doc.createElement('div')
   out.className = 'ask-out'
   out.setAttribute('aria-live', 'polite')

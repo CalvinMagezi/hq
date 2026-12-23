@@ -470,6 +470,20 @@ pub fn server_instructions(registry: &ToolRegistry) -> String {
          - `hq_discover(category?, query?)` lists categories; a category or query lists tools; a tool's exact name gives its schema and usage notes.\n\n",
         registry.len(),
     ));
+    let core = [
+        "vault_search",
+        "vault_read",
+        "vault_note",
+        "web_search",
+        "web_fetch",
+        "harness_session_status",
+        "harness_session_spawn",
+    ];
+    if core.iter().all(|name| registry.get(name).is_some()) {
+        instructions.push_str(
+            "Use `hq_read` for read-only tools such as `vault_search`, `vault_read` and `harness_session_status`. Use `hq_write` for the rest, such as `vault_note`, `web_search`, `web_fetch` and `harness_session_spawn`.\n\n",
+        );
+    }
     if registry.get("task_claim").is_some() {
         instructions.push_str(TASK_PROTOCOL_STEPS);
         instructions.push_str(TASK_PROTOCOL_LINKS);
@@ -738,7 +752,9 @@ async fn handle_call_as(
         }
     }
     let ledger_args = ledger::digest(&call_args);
+    let call_started = std::time::Instant::now();
     let call_result = hq_tool_api::registry::validate_and_execute(tool, call_args).await;
+    let call_duration_ms = call_started.elapsed().as_millis() as i64;
 
     if args.tool == PRESENCE_TOOL {
         return Ok(match call_result {
@@ -749,17 +765,33 @@ async fn handle_call_as(
 
     // Telemetry is best-effort and must not fail the call.
     let error_msg = call_result.as_ref().err().map(|e| e.to_string());
+    let (success, error_class, result_bytes) = match &call_result {
+        Ok(result) => (true, None, result.to_string().len() as i64),
+        Err(_) => (
+            false,
+            error_msg.as_deref().map(hq_db::tool_usage::classify_error),
+            0,
+        ),
+    };
+    let at = hq_db::tool_usage::now_epoch();
     let _ = db.with_conn(|conn| {
-        if let Err(e) = hq_db::tool_usage::record_tool_call(
+        if let Err(e) = hq_db::tool_usage::record_call(
             conn,
-            &args.tool,
-            caller.actor.unwrap_or(UNKNOWN_ACTOR),
-            caller
-                .origin
-                .and_then(|o| o.agent_session.as_deref())
-                .unwrap_or(&session_id),
-            error_msg.is_none(),
-            error_msg.as_deref(),
+            &hq_db::tool_usage::ToolCallRecord {
+                tool_name: &args.tool,
+                agent_name: caller.actor.unwrap_or(UNKNOWN_ACTOR),
+                session_id: caller
+                    .origin
+                    .and_then(|o| o.agent_session.as_deref())
+                    .unwrap_or(&session_id),
+                origin: hq_db::tool_usage::ORIGIN_MCP,
+                success,
+                error_class,
+                duration_ms: call_duration_ms,
+                result_bytes,
+                error_msg: error_msg.as_deref(),
+                at,
+            },
         ) {
             debug!(tool = args.tool, error = %e, "gateway: failed to record tool_usage row");
         }
@@ -1123,6 +1155,7 @@ fn compact_output(text: String, tool: &str) -> String {
 mod tests {
     use super::*;
     use hq_tool_api::registry::HqTool;
+    use std::sync::Arc;
 
     struct DummyTool {
         name: &'static str,
@@ -2220,6 +2253,44 @@ mod tests {
         serde_json::from_str(&r.content[0].as_text().unwrap().text).unwrap()
     }
 
+    fn search_registry(vault: &tempfile::TempDir) -> ToolRegistry {
+        let path = vault.path();
+        let mut config = hq_core::config::HqConfig {
+            vault_path: path.to_path_buf(),
+            ..Default::default()
+        };
+        config.self_update.enabled = true;
+        config.topics.enabled = true;
+        crate::registry::create_default_registry(
+            Arc::new(hq_vault::VaultClient::new(path.to_path_buf()).unwrap()),
+            Arc::new(hq_db::Database::open_memory().unwrap()),
+            path.join("skills"),
+            path.join("Agents"),
+            Some(&config),
+        )
+    }
+
+    #[test]
+    fn every_registered_tool_name_returns_its_full_schema_first() {
+        let vault = tempfile::tempdir().unwrap();
+        let registry = search_registry(&vault);
+        let mut failures = Vec::new();
+        for tool in registry.list() {
+            let found = discover_json(&registry, json!({"query": tool.name}), None);
+            let tools = found["tools"].as_array().unwrap();
+            if tools.len() != 1
+                || tools[0]["name"] != tool.name
+                || tools[0]["parameters"] != tool.parameters
+            {
+                failures.push(tool.name);
+            }
+        }
+        assert!(
+            failures.is_empty(),
+            "exact discovery failed for {failures:?}"
+        );
+    }
+
     #[test]
     fn a_multi_word_query_finds_tools_the_old_phrase_match_missed() {
         let registry = registry_of(&["vault_search", "vault_write_note", "web_fetch"]);
@@ -2948,6 +3019,8 @@ mod tests {
             "harness_session_subscribe",
             "harness_session_unsubscribe",
             "harness_session_wait",
+            // Reviewed: only the sites the owner lent this helper on a card, in tabs it opened.
+            "helper_browser",
             // Reviewed: reaches only the part a helper holds a lease on, in a note HQ opened.
             "office_part",
             "report_blocked",

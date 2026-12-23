@@ -21,8 +21,8 @@ pub const DEFAULT_TIME_SECS: i64 = 8 * 60 * 60;
 pub const MAX_TIME_SECS: i64 = 72 * 60 * 60;
 /// Helpers a card allows when it names no number.
 pub const DEFAULT_HELPERS: i64 = 3;
-/// The most helpers one card may start. A helper spends its lane's allowance, so this is the
-/// spend limit HQ can enforce in code (`docs/techdebt/job-card-spend-is-helper-count.md`).
+/// The most helpers one card may start. A helper spends its lane's allowance, so this count
+/// bounds what a card can spend on plan lanes.
 pub const MAX_HELPERS: i64 = 20;
 /// The most a card may allow its helpers to spend, in US cents. A bigger number is a typo.
 pub const MAX_SPEND_CAP_CENTS: i64 = 1_000 * 100;

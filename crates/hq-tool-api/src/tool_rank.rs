@@ -63,6 +63,10 @@ const IN_KEYWORDS: f32 = 2.5;
 const IN_HINT: f32 = 2.0;
 const IN_DESCRIPTION: f32 = 1.0;
 
+/// A phrase in the hint is stronger evidence than the same words scattered across fields.
+const PHRASE_TERMS: usize = 3;
+const PHRASE_BOOST: f32 = 1.5;
+
 /// Longest slice of a description the ranker reads, so a long description does not outweigh a
 /// name that fits.
 const DESCRIPTION_CHARS: usize = 200;
@@ -145,12 +149,22 @@ fn index(doc: &RankDoc<'_>) -> Indexed {
 }
 
 /// Rank `docs` against `query`. Returns indices into `docs`, best first, at most `max_results`.
-/// Documents that match no word are left out. Ties keep the order of `docs`, so a caller that
-/// passes a sorted catalogue gets a stable result.
+/// Exact names (ignoring case and surrounding whitespace) come first. Other documents that match
+/// no word are left out. Ties keep the order of `docs`.
 pub fn rank(docs: &[RankDoc<'_>], query: &str, max_results: usize) -> Vec<usize> {
-    rank_scored(docs, query, max_results)
+    // The exact name goes first here and not in the scores, so score thresholds are unaffected.
+    let query = query.trim();
+    let exact = docs.iter().position(|d| d.name.eq_ignore_ascii_case(query));
+    let ranked = rank_scored(docs, query, max_results);
+    exact
         .into_iter()
-        .map(|(i, _)| i)
+        .chain(
+            ranked
+                .into_iter()
+                .map(|(i, _)| i)
+                .filter(|i| Some(*i) != exact),
+        )
+        .take(max_results)
         .collect()
 }
 
@@ -160,6 +174,8 @@ pub fn rank_scored(docs: &[RankDoc<'_>], query: &str, max_results: usize) -> Vec
     if q.is_empty() || docs.is_empty() || max_results == 0 {
         return Vec::new();
     }
+    let query_words = terms(query);
+    let phrases: HashSet<&[String]> = query_words.windows(PHRASE_TERMS).collect();
     let indexed: Vec<Indexed> = docs.iter().map(index).collect();
 
     // How many tools mention each query word anywhere, for the rarity weight.
@@ -206,13 +222,27 @@ pub fn rank_scored(docs: &[RankDoc<'_>], query: &str, max_results: usize) -> Vec
                 };
                 score += weight * (place + bonus) * idf;
             }
-            (score > 0.0).then_some((i, score))
+            (score > 0.0).then(|| (i, score * phrase_boost(&phrases, docs[i].hint)))
         })
         .collect();
     // Stable sort: equal scores keep catalogue order.
     scored.sort_by(|a, b| b.1.partial_cmp(&a.1).unwrap_or(std::cmp::Ordering::Equal));
     scored.truncate(max_results);
     scored
+}
+
+fn phrase_boost(phrases: &HashSet<&[String]>, hint: &str) -> f32 {
+    if phrases.is_empty() {
+        return 1.0;
+    }
+    let hint = terms(hint);
+    if hint
+        .windows(PHRASE_TERMS)
+        .any(|words| phrases.contains(words))
+    {
+        return PHRASE_BOOST;
+    }
+    1.0
 }
 
 /// Edit distance between two short strings, counting single-character inserts, deletes and
@@ -344,6 +374,32 @@ mod tests {
             doc("beta_thing", "does widgets"),
         ];
         assert_eq!(rank(&docs, "widgets", 5), vec![0, 1]);
+    }
+
+    #[test]
+    fn exact_names_win_even_if_tokenization_drops_part_or_all_of_the_name() {
+        let docs = [
+            doc("task_add", "Add a task"),
+            doc("task_get", "Read one record"),
+            doc("hq", "Manage HQ"),
+        ];
+        assert_eq!(rank(&docs, " TASK_GET ", 2), vec![1, 0]);
+        assert_eq!(rank(&docs, "hq", 1), vec![2]);
+    }
+
+    #[test]
+    fn a_phrase_in_the_hint_can_beat_scattered_name_matches() {
+        let docs = [
+            doc(
+                "session_request_merge",
+                "Ask about merging a ready pull request",
+            ),
+            doc(
+                "pr_merge",
+                "Check and merge a pull request with owner approval",
+            ),
+        ];
+        assert_eq!(rank(&docs, "merge my pull request", 1), vec![1]);
     }
 
     #[test]

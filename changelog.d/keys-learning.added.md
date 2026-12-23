@@ -1,0 +1,1 @@
+**HQ Keys learns how you write.** A word of yours is left alone after you have used it twice, or at once when you take back a correction, and the strip offers the word that usually comes next. It is counted on the phone only, never from password or private fields, and the keyboard's own screen can erase it.

@@ -1,0 +1,1 @@
+**One yes covers your Chrome for a whole task.** It can last up to 8 hours, and the card says how long. Payments, deletes, uploads and saved logins still ask each time. HQ also follows a link that something lies over, scrolls without asking, waits for a page or popup to load, picks the only computer with Chrome connected, and never presses anything in HQ's own app.

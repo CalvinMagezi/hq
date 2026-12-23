@@ -27,17 +27,18 @@ const HERE = { lite: false, hub: false }
 const status = (over: Partial<BackupStatus>): BackupStatus => ({ configured: true, last_ok_at: null, failed: false, overdue: false, ...over })
 
 describe('the short Settings list (the board, 2026-12-06)', () => {
-  test('Home lists five groups and leaves Work out', () => {
-    expect(settingsGroups(HERE).map((g) => t(g.label))).toEqual(['Chats and devices', 'AI and money', 'This browser', 'Safety', 'Your data'])
+  test("Home lists six groups, with the work one (the door to Tasks and Helpers) among them", () => {
+    expect(settingsGroups(HERE).map((g) => t(g.label))).toEqual(['Chats and devices', t('group_work'), 'AI and money', 'This browser', 'Safety', 'Your data'])
   })
 
   test('Home rows are the short list, and the Claude connector is gone (W34)', () => {
     const rows = settingsGroups(HERE).flatMap((g) => g.rows.map((r) => t(r.label)))
     expect(rows).toEqual([
       'Other devices',
+      'Tasks', 'Helpers',
       'AI service and keys',
       'Notifications', 'Time zone', 'Install and version', 'Data used', 'Sign out this browser',
-      'What HQ may do', 'Folders helpers may use', 'Access',
+      'What HQ may do', 'Folders helpers may use', 'Access', 'Activity',
       'Backup and about',
     ])
     expect(JSON.stringify(settingsGroups(HERE))).not.toMatch(/claude/i)

@@ -7,6 +7,7 @@ internal enum class TodayWidget(val label: Int) {
     Helpers(R.string.widget_running_helpers),
     RecentVault(R.string.widget_recent_vault),
     Calendar(R.string.widget_calendar),
+    Suggested(R.string.widget_suggested),
 }
 
 /** Which of the Minimal Today widgets the owner has hidden. Absent names stay shown. */
