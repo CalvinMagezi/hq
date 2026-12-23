@@ -6,6 +6,7 @@ import example.hq.spike.data.LaneReport
 import example.hq.spike.data.LaneWindow
 import java.time.Instant
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -78,6 +79,12 @@ class LanesTest {
         val board = Lanes.board(report(reading("codex", win()), enabled = false), listOf(session("codex")), now)
         assertEquals(LaneTone.Unknown, board.lines.single().tone)
         assertTrue(board.lines.single().running == 1)
+    }
+
+    @Test fun onlyABoardWithNoReadingAtAllSaysSoOnceForAll() {
+        assertTrue(Lanes.board(null, listOf(session("codex"), session("claude-code")), now).noneRead)
+        assertFalse(Lanes.board(report(reading("codex", win())), listOf(session("codex"), session("claude-code")), now).noneRead)
+        assertFalse(Lanes.board(null, emptyList(), now).noneRead)
     }
 
     @Test fun helperKindsMapToTheLaneTheServerMetersThemUnder() {

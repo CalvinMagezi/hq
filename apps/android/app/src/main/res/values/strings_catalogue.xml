@@ -987,7 +987,7 @@
     <string name="helpers_start_on_task">Start a helper on this task</string>
     <string name="helpers_new_for_task">For this task: %1$s</string>
     <string name="helpers_rename_this_helper">Rename this helper</string>
-    <string name="helpers_terminal_read_only">Terminal · read only</string>
+    <string name="helpers_terminal_read_only">What is on its screen</string>
     <string name="helpers_nothing_on_its_screen">Nothing on its screen yet.</string>
     <string name="helpers_open_the_helper_instead">Open the helper instead</string>
     <string name="helpers_see_exactly_what_it">See exactly what it asked</string>
@@ -3424,6 +3424,7 @@
     <string name="lanes_left">%1$s left of %2$s</string>
     <string name="lanes_resets">resets in %1$s</string>
     <string name="lanes_unread">Allowance can\'t be read</string>
+    <string name="lanes_none_read">None of these allowances can be read right now.</string>
     <string name="lanes_pace">Heading for %1$s by the reset</string>
     <string name="lanes_old">last read %1$s ago</string>
     <plurals name="lanes_running">
@@ -3989,7 +3990,7 @@
     <string name="helpers_command">Command</string>
     <string name="helpers_it_asked">It asked</string>
     <string name="helpers_if_you_allow">If you allow it</string>
-    <string name="helpers_if_you_say_not_now">If you say not now</string>
+    <string name="helpers_if_you_say_not_now">If you decline</string>
     <string name="helpers_answering">Answering…</string>
     <string name="helpers_send_key">Send %1$s</string>
     <string name="helpers_follow_in_chat">Follow in chat</string>

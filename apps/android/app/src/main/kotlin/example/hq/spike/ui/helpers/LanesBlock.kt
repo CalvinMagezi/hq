@@ -19,14 +19,14 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.semantics.heading
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.em
 import example.hq.spike.R
 import example.hq.spike.ui.shell.Words
 import example.hq.spike.ui.shell.rememberWords
 import example.hq.spike.ui.theme.HqType
 import example.hq.spike.ui.theme.Mts
+import example.hq.spike.ui.theme.asHeading
 
 /** "14 min", "3 h" or "2 d" for a span in seconds, in the catalogue's words. */
 internal fun spanWords(w: Words, seconds: Long): String {
@@ -61,30 +61,30 @@ internal fun laneLoad(w: Words, l: LaneLine): String =
  * running several agents sees which lane has room before starting another job. An unreadable allowance says so and why.
  */
 @Composable
-internal fun LanesBlock(board: LaneBoard, picked: String?, onPick: (String?) -> Unit, onShowNeeds: () -> Unit, modifier: Modifier = Modifier) {
+internal fun LanesBlock(board: LaneBoard, picked: String?, onPick: (String?) -> Unit, modifier: Modifier = Modifier) {
     val w = rememberWords()
+    // With no reading at all, one line under the box says so once; a row says it only beside others that could be read.
+    val noneRead = board.noneRead
     Column(modifier.fillMaxWidth().testTag("lanes"), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text(w.s(R.string.lanes_title), style = HqType.NavLabel, color = Mts.InkMuted, modifier = Modifier.semantics { heading() })
+        Text(w.s(R.string.lanes_title).uppercase(), style = HqType.Group.copy(letterSpacing = 0.06.em), color = Mts.InkMuted, modifier = Modifier.asHeading())
         Column(Modifier.fillMaxWidth().border(1.dp, Mts.Hairline, RoundedCornerShape(12.dp)).padding(horizontal = 12.dp)) {
-            board.lines.forEachIndexed { i, l -> LaneRowView(w, l, divider = i > 0, picked = picked == l.lane) { onPick(if (picked == l.lane) null else l.lane) } }
+            board.lines.forEachIndexed { i, l -> LaneRowView(w, l, divider = i > 0, picked = picked == l.lane, sayUnread = !noneRead) { onPick(if (picked == l.lane) null else l.lane) } }
         }
+        if (noneRead) Text(w.s(R.string.lanes_none_read), style = HqType.Caption, color = Mts.InkMuted)
         if (board.quiet.isNotEmpty()) {
             Text(w.s(R.string.lanes_quiet, board.quiet.joinToString(", ") { HelperWords.agentName(w, it) }), style = HqType.Caption, color = Mts.InkMuted)
         }
         when (val next = board.next) {
-            is LaneNext.Needs -> Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                Text(w.n(R.plurals.lanes_next_needs, next.count, next.count), style = HqType.BodySm, color = Mts.Ink, modifier = Modifier.weight(1f))
-                OutlineButton(w.s(R.string.lanes_next_show), onClick = onShowNeeds)
-            }
+            // The chip above counts them and their cards come next, so saying it again here would only push them down.
+            is LaneNext.Needs, null -> {}
             is LaneNext.Low -> Text(w.s(R.string.lanes_next_low, next.lanes.joinToString(", ") { HelperWords.agentName(w, it) }), style = HqType.BodySm, color = Mts.Amber)
             LaneNext.Clear -> Text(w.s(R.string.lanes_next_clear), style = HqType.BodySm, color = Mts.InkMuted)
-            null -> {}
         }
     }
 }
 
 @Composable
-private fun LaneRowView(w: Words, l: LaneLine, divider: Boolean, picked: Boolean, onPick: () -> Unit) {
+private fun LaneRowView(w: Words, l: LaneLine, divider: Boolean, picked: Boolean, sayUnread: Boolean, onPick: () -> Unit) {
     val tone: Color = when (l.tone) {
         LaneTone.Danger -> Mts.DangerText
         LaneTone.Warn -> Mts.Amber
@@ -100,7 +100,7 @@ private fun LaneRowView(w: Words, l: LaneLine, divider: Boolean, picked: Boolean
             Text(HelperWords.agentName(w, l.lane), style = HqType.BodySmBold, color = Mts.Ink, modifier = Modifier.weight(1f))
             Text(laneLoad(w, l), style = HqType.Caption, color = if (l.needs > 0) Mts.Amber else Mts.InkMuted)
         }
-        Text(laneHead(w, l), style = HqType.BodySm, color = tone)
+        if (sayUnread || l.leftPercent != null) Text(laneHead(w, l), style = HqType.BodySm, color = tone)
         laneNote(w, l)?.let { Text(it, style = HqType.Caption, color = Mts.InkMuted) }
     }
 }

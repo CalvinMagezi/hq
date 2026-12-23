@@ -251,6 +251,13 @@ class InboxWordsTest {
         assertEquals("Not now: Phase 5: game layer", inboxLists(emptyList(), history).done.single().title)
     }
 
+    @Test fun aRequestTheOwnerSaidNoToWasDeclinedAndATaskWasOnlyPutOff() {
+        assertEquals("Declined: ", InboxWords.decidedWord(CardKind.Approval, approved = false))
+        assertEquals("Declined: ", InboxWords.decidedWord(CardKind.HelperAsks, approved = false))
+        assertEquals("Not now: ", InboxWords.decidedWord(CardKind.TaskReview, approved = false))
+        assertEquals("Allowed: ", InboxWords.decidedWord(CardKind.Approval, approved = true))
+    }
+
     private fun dialog(approve: String?, answered: Boolean = false) =
         example.hq.spike.data.HqClient.AlertDialog("hs-9", 7, "path", "Do you want to allow this?", "/tmp -> /private/tmp", approve, answered)
 

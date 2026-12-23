@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -641,24 +642,20 @@ private fun AnswerRow(card: InboxCard, answer: Answer?, offline: Boolean, action
         // One button per line: "Stop the helper" and "Raise the cap" do not fit side by side at a large text size.
         example.hq.spike.ui.helpers.OutlineButton(no, Modifier.fillMaxWidth(), enabled = !sending && !offline, maxLines = Int.MAX_VALUE) { actions.onNotNow(card) }
         PrimaryButton(if (sending) "Answering…" else yes, Modifier.fillMaxWidth(), enabled = !sending && !offline, maxLines = Int.MAX_VALUE, busy = sending) { actions.onAllow(card) }
-    } else if (pair && AnswerLayout.stacked(androidx.compose.ui.platform.LocalDensity.current.fontScale)) {
-        // Large text: one button per line, the safe answer first, labels wrapping rather than clipping.
-        val label = if (card.allowLabel == "Allow") "Allow once" else card.allowLabel
-        example.hq.spike.ui.helpers.OutlineButton(stringResource(R.string.inbox_decline), Modifier.fillMaxWidth(), enabled = !sending && !offline, maxLines = Int.MAX_VALUE) { actions.onNotNow(card) }
-        if (NoticeWords.losing(card)) DangerButton(if (sending) stringResource(R.string.approval_answering) else card.verb?.let { stringResource(R.string.approval_allow_verb, it) } ?: stringResource(R.string.inbox_allow), Modifier.fillMaxWidth(), enabled = !sending && !offline, maxLines = Int.MAX_VALUE, busy = sending) { actions.onAllow(card) }
-        else PrimaryButton(if (sending) "Answering…" else label, Modifier.fillMaxWidth(), enabled = !sending && !offline, maxLines = Int.MAX_VALUE, busy = sending) { actions.onAllow(card) }
+    } else if (pair) {
+        val losing = NoticeWords.losing(card)
+        val allow = when {
+            losing -> card.verb?.let { stringResource(R.string.approval_allow_verb, it) } ?: stringResource(R.string.inbox_allow)
+            card.allowLabel == "Allow" -> stringResource(R.string.notice_action_allow_once)
+            else -> card.allowLabel
+        }
+        AnswerPair(allow, enabled = !sending && !offline, sending = sending, losing = losing, onDecline = { actions.onNotNow(card) }, onAllow = { actions.onAllow(card) })
     } else
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
         if (card.kind == CardKind.SignIn) {
             // It was me answers it; Sign it out asks first, then signs the device out, which answers it too.
             example.hq.spike.ui.helpers.OutlineButton(stringResource(R.string.it_was_me), Modifier.weight(1f), enabled = !sending && !offline) { actions.onAllow(card) }
             DangerButton(stringResource(R.string.sign_it_out), Modifier.weight(1f), enabled = !sending && !offline) { actions.onAskSignOut(card) }
-        } else if (card.canAllow || (onDetailsPage && card.kind == CardKind.Approval)) {
-            // Same width as the yes beside it, and the safe answer first.
-            example.hq.spike.ui.helpers.OutlineButton(stringResource(R.string.inbox_decline), Modifier.weight(1f), enabled = !sending && !offline) { actions.onNotNow(card) }
-            val label = if (card.allowLabel == "Allow") "Allow once" else card.allowLabel
-            if (NoticeWords.losing(card)) DangerButton(if (sending) stringResource(R.string.approval_answering) else card.verb?.let { stringResource(R.string.approval_allow_verb, it) } ?: stringResource(R.string.inbox_allow), Modifier.weight(1f), enabled = !sending && !offline, busy = sending) { actions.onAllow(card) }
-            else PrimaryButton(if (sending) "Answering…" else label, Modifier.weight(1f), enabled = !sending && !offline, busy = sending) { actions.onAllow(card) }
         } else if (card.kind == CardKind.TaskReview) {
             PrimaryButton(card.allowLabel, Modifier.weight(1f)) { onTakeLook(card) }
             TextButton("Not now", enabled = !sending && !offline) { actions.onNotNow(card) }
@@ -670,7 +667,7 @@ private fun AnswerRow(card: InboxCard, answer: Answer?, offline: Boolean, action
         }
     }
     // The whole request (HQ's words and the exact call) stays one tap away from a card answered inline.
-    if (card.kind == CardKind.Approval && card.canAllow && !onDetailsPage) TextButton(stringResource(R.string.approval_details), enabled = !sending) { actions.onDetails(card) }
+    if (card.kind == CardKind.Approval && card.canAllow && !onDetailsPage) Box(Modifier.offset(x = -TextButtonInset)) { TextButton(stringResource(R.string.approval_details), enabled = !sending) { actions.onDetails(card) } }
     }
 }
 
@@ -712,20 +709,21 @@ internal fun DangerButton(label: String, modifier: Modifier = Modifier, enabled:
 
 /**
  * The filled answer button. It shrinks and dims while the finger is on it, makes a firm tick when tapped, and while its answer is
- * on the way ([busy]) it keeps its colour, shows a small spinner and ignores taps, so a tap always shows that it was heard.
+ * on the way ([busy]) it keeps its colour, shows a small spinner and ignores taps, so a tap always shows that it was heard. One that
+ * cannot be used is grey, never the green of a button that works.
  */
 @Composable
 private fun FilledPill(label: String, fill: Color, onFill: Color, modifier: Modifier, enabled: Boolean, maxLines: Int, busy: Boolean, onClick: () -> Unit) {
     val press = example.hq.spike.ui.shell.rememberPress()
     val live = enabled && !busy
     Box(
-        modifier.heightIn(min = 48.dp).pressFrame(press, live).clip(CircleShape).background(fill).alpha(if (enabled || busy) 1f else 0.5f)
-            .pressClick(press, live, example.hq.spike.ui.shell.Haptic.Confirm, onClick = onClick).padding(horizontal = 24.dp),
+        modifier.heightIn(min = 48.dp).pressFrame(press, live).clip(CircleShape).background(if (enabled || busy) fill else Mts.Surface200)
+            .pressClick(press, live, example.hq.spike.ui.shell.Haptic.Confirm, onClick = onClick).padding(horizontal = 16.dp, vertical = 8.dp),
         contentAlignment = Alignment.Center,
     ) {
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
             if (busy) example.hq.spike.ui.chat.Spinner(16, onFill)
-            Text(label, style = HqType.BodySmBold, color = onFill, maxLines = maxLines)
+            Text(label, style = HqType.BodySmBold, color = if (enabled || busy) onFill else Mts.InkMuted, maxLines = maxLines, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
         }
     }
 }
@@ -762,10 +760,13 @@ private fun NotifBannerCard(banner: InboxBanner, actions: InboxActions) {
     }
 }
 
+/** The room each side of a text button's word. One that starts a line steps back by it, so its word lines up with the text above. */
+private val TextButtonInset = 12.dp
+
 @Composable
 internal fun TextButton(label: String, enabled: Boolean = true, onClick: () -> Unit) {
     val press = example.hq.spike.ui.shell.rememberPress()
-    Box(Modifier.heightIn(min = 48.dp).pressFrame(press, enabled).clip(CircleShape).alpha(if (enabled) 1f else 0.5f).pressClick(press, enabled, onClick = onClick).padding(horizontal = 12.dp), contentAlignment = Alignment.Center) {
+    Box(Modifier.heightIn(min = 48.dp).pressFrame(press, enabled).clip(CircleShape).alpha(if (enabled) 1f else 0.5f).pressClick(press, enabled, onClick = onClick).padding(horizontal = TextButtonInset), contentAlignment = Alignment.Center) {
         Text(label, style = HqType.BodySmBold, color = Mts.InkMuted, maxLines = 1)
     }
 }
@@ -920,7 +921,7 @@ fun InboxDetails(card: InboxCard, answer: Answer?, offline: Boolean, actions: In
             if (card.kind == CardKind.Ask) AskAnswerRow(card, answer == Answer.Sending, offline, actions)
             if (card.canAllow || card.kind == CardKind.Approval) {
                 Outcome(HqIcons.Check, Mts.BrandBlue, "If you allow it", "HQ records your yes. What asked then goes ahead.")
-                Outcome(HqIcons.Pause, Mts.InkMuted, "If you say not now", "Nothing is done.")
+                Outcome(HqIcons.Close, Mts.InkMuted, stringResource(R.string.helpers_if_you_say_not_now), "Nothing is done.")
             }
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 KeyValue("Asked by", card.asked)

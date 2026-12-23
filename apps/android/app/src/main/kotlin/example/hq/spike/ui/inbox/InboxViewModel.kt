@@ -709,9 +709,10 @@ fun inboxLists(pending: List<example.hq.spike.data.HqClient.InboxItem>, history:
         .sortedWith(compareBy({ NEEDS_ORDER.indexOf(it.kind) }, { if (it.kind == CardKind.Approval || it.kind == CardKind.TaskReview) it.createdAt else "" }))
     val done = history.filter { it.kind == "action_needed" && (it.state == "approved" || it.state == "dismissed" || it.expiredReason != null) }
         .map {
-            val title = InboxWords.card(it).title
+            val card = InboxWords.card(it)
+            val title = card.title
             if (it.expiredReason != null) DoneEntry(it.id, title, it.createdAt, expired = true, note = InboxWords.clearedNote(it.expiredReason))
-            else DoneEntry(it.id, (if (it.state == "approved") "Allowed: " else "Not now: ") + title, it.createdAt)
+            else DoneEntry(it.id, InboxWords.decidedWord(card.kind, it.state == "approved") + title, it.createdAt)
         }
     return InboxLists(needs, foldUpdates(cards.filter { it.kind == CardKind.Update }), done)
 }
