@@ -18,6 +18,8 @@ enum Cause {
     Busy,
     /// The key was turned down: it will not fix itself.
     Key,
+    /// The model is not one this account can use there, or no longer exists: another one is the fix.
+    Model,
     /// The account is out of credit: it will not fix itself.
     Credit,
     /// The request is longer than the model can read.
@@ -38,6 +40,13 @@ fn classify(error: &str) -> Cause {
     // and a context overflow can mention a token limit that is not a payment problem.
     if has(&["auth error (402)"]) {
         Cause::Credit
+    } else if has(&[
+        "model_not_supported",
+        "model_not_available",
+        "unsupported_api_for_model",
+        "request refused (404)",
+    ]) {
+        Cause::Model
     } else if has(&["request refused ("]) {
         Cause::Refused
     } else if has(&[
@@ -101,6 +110,10 @@ pub fn plain(error: &str, kept: bool) -> String {
         Cause::Key => (
             "The AI service did not accept HQ's key.",
             "Check the model and key in Settings.",
+        ),
+        Cause::Model => (
+            "The AI service does not offer the chosen model to this account.",
+            "Pick another model in Settings.",
         ),
         Cause::Credit => (
             "The AI service says the account is out of credit.",
@@ -178,6 +191,14 @@ mod tests {
             (
                 "backend unavailable: request refused (400): connection id is not valid",
                 Cause::Refused,
+            ),
+            (
+                "backend auth error: auth error (400): model_not_supported: The requested model is not supported",
+                Cause::Model,
+            ),
+            (
+                "backend unavailable: request refused (404): model 'x' not found",
+                Cause::Model,
             ),
             ("something nobody planned for", Cause::Unknown),
         ];

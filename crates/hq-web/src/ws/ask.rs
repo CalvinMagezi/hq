@@ -103,7 +103,7 @@ impl AskTurn {
 
 /// What the caller is told when a run did not complete. The run's own text can carry provider error bodies, so it is logged and not passed on.
 pub(super) fn failure_reason(text: &str) -> String {
-    tracing::warn!(detail = %text.trim().chars().take(500).collect::<String>(), "an hq_ask reply did not complete");
+    tracing::warn!(detail = %text.trim().chars().take(500).collect::<String>(), "a reply did not complete");
     asks::INCOMPLETE_REASON.to_string()
 }
 
