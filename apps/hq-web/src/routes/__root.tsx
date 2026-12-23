@@ -72,6 +72,7 @@ import { TopBarSlotContext } from '~/lib/topBarSlot'
 import { useHydrated } from '~/lib/useHydrated'
 import { useQueryClient } from '@tanstack/react-query'
 import { useKeyWords } from '~/lib/keyWords'
+import { Menu } from '~/components/ui/Menu'
 
 
 export function NotFoundPage() {
@@ -251,27 +252,21 @@ function CopilotChip({ state, chip }: { state: ConnectionState; chip: ReturnType
 
 /** Search, the balance and Settings in one menu below 360 px (the design's `.a-top-more`). */
 function MoreMenu({ state, chip, lite }: { state: ConnectionState; chip: ReturnType<typeof useChip>; lite: boolean }) {
-  const [open, setOpen] = useState(false)
   return (
     <div className="a-top-more">
-      <button type="button" className="a-ib" aria-label={t('more_menu')} aria-expanded={open} onClick={() => setOpen(!open)}>
-        <MoreHorizontal className="a-ic" aria-hidden="true" />
-      </button>
-      {open && (
-        <div className="a-menu hq-more-menu" role="menu">
-          <button type="button" role="menuitem" className="a-menu-item" onClick={() => { setOpen(false); window.dispatchEvent(new Event('hq:open-search')) }}>
-            {t('more_search')}
-          </button>
-          {!lite && state === 'connected' && chip.label && (
-            <Link to={chip.to} role="menuitem" className="a-menu-item" onClick={() => setOpen(false)}>
-              {t('more_spending', { balance: chip.label })}
-            </Link>
-          )}
-          <Link to="/settings" role="menuitem" className="a-menu-item" onClick={() => setOpen(false)}>
-            {t('place_settings')}
+      <Menu label={t('more_menu')} button={<MoreHorizontal className="a-ic" aria-hidden="true" />}>
+        <button type="button" role="menuitem" className="a-menu-item" onClick={() => window.dispatchEvent(new Event('hq:open-search'))}>
+          {t('more_search')}
+        </button>
+        {!lite && state === 'connected' && chip.label && (
+          <Link to={chip.to} role="menuitem" className="a-menu-item">
+            {t('more_spending', { balance: chip.label })}
           </Link>
-        </div>
-      )}
+        )}
+        <Link to="/settings" role="menuitem" className="a-menu-item">
+          {t('place_settings')}
+        </Link>
+      </Menu>
     </div>
   )
 }
@@ -456,7 +451,7 @@ function VaultShell({ embedded }: { embedded: boolean }) {
         <>
           <InstallPrompt />
           <SignInPrompt />
-          <ConnectionSheet connection={connection} open={sheetOpen} onClose={() => setSheetOpen(false)} triggerRef={statusLineRef} />
+          {sheetOpen && <ConnectionSheet connection={connection} onClose={() => setSheetOpen(false)} />}
           <ToastHost />
           {/* After an update, once: what changed (docs/WHATS_NEW.md). */}
           {!signedOut && <WhatsNewPopup />}

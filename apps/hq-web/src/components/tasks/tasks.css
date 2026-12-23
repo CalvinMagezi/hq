@@ -4,7 +4,7 @@
 .tk-viewmenu{display:inline-flex}
 .tk-bar{display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:8px 16px;flex:none}
 .tk-bar .a-search{flex:1 1 200px}
-.tk-bar select{min-height:48px;max-width:100%;width:auto;flex:0 1 200px}
+.tk-bar>select{min-height:48px;max-width:100%;width:auto;flex:0 1 200px}
 @container app (min-width:768px){
   .tk-new{display:inline-flex}
   .tk-viewsw{display:inline-flex}
@@ -19,8 +19,6 @@
 .tk-meta{display:flex;flex-wrap:wrap;gap:6px;margin-top:6px}
 .tk-bulk{display:flex;align-items:center;gap:8px;flex-wrap:wrap;min-height:56px;padding:4px 8px;background:var(--surface-200);border-bottom:1px solid var(--hairline);flex:none}
 .tk-bulk b{flex:1 1 0;min-width:0;font:700 16px/24px var(--font-sans)}
-.tk-bulk .tk-menu-at{position:relative}
-.tk-bulk .a-menu{position:absolute;right:0;top:100%;z-index:20}
 .tk-body{flex:1 1 auto;overflow:auto;padding-bottom:24px}
 .tk-stack{display:flex;flex-direction:column;gap:16px}
 .tk-tagf{display:flex;flex-wrap:wrap;align-items:center;gap:6px;min-height:48px;padding:6px 8px;border-radius:12px;border:1px solid var(--line);background:var(--surface-000)}
@@ -88,8 +86,6 @@
 .tl-wrap{display:flex;flex-direction:column;flex:1 1 auto;min-height:0}
 .tl-bg,.tl-arrows{position:absolute;inset:0;pointer-events:none;overflow:visible}
 .tl-bar.late svg{flex:none}
-.tk-menu-at{position:relative}
-.tk-pop{position:absolute;right:0;top:100%;z-index:20}
 .a-pad{padding:16px}
 .tk-page{display:flex;flex:1 1 auto;height:100%;min-height:0;width:100%;position:relative}
 .tk-page>.a-panes{flex:1 1 auto}

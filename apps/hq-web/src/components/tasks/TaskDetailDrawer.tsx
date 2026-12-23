@@ -20,6 +20,7 @@ import './tasks.css'
 import { t } from '~/strings'
 import { MarkdownViewer } from '../MarkdownViewer'
 import { calendarDay } from '~/lib/time'
+import { Menu } from '~/components/ui/Menu'
 
 export interface HiddenBy {
   kind: 'list' | 'parent'
@@ -78,7 +79,6 @@ export function TaskDetailMain({
   const [draftWaiting, setDraftWaiting] = useState('')
   const [draftLong, setDraftLong] = useState(false)
   const [confirmingDelete, setConfirmingDelete] = useState(false)
-  const [menuOpen, setMenuOpen] = useState(false)
 
   useEffect(() => {
     if (!task) return
@@ -94,7 +94,6 @@ export function TaskDetailMain({
     setDraftWaiting(task.waiting_on ?? '')
     setDraftLong(task.long_horizon)
     setConfirmingDelete(false)
-    setMenuOpen(false)
   }, [task])
 
   const stale = useIsStale(task?.id ?? '')
@@ -162,33 +161,26 @@ export function TaskDetailMain({
             </button>
           )
         )}
-        <div className="tk-menu-at">
-          <button type="button" className="a-ib" aria-haspopup="menu" aria-expanded={menuOpen} aria-label={t('tasks_more_for_task')} onClick={() => setMenuOpen((v) => !v)}>
-            <MoreVertical className="a-ic" aria-hidden="true" />
-          </button>
-          {menuOpen && (
-            <div role="menu" className="a-menu tk-pop">
-              {!archived && !shelved && onArchive && (
-                <button type="button" role="menuitem" className="a-menu-item" disabled={busy} onClick={() => { setMenuOpen(false); void onArchive(task) }}>
-                  {t('tasks_archive_action')}
-                </button>
-              )}
-              {!archived && (
-                <button type="button" role="menuitem" className="a-menu-item" disabled={busy} onClick={handleDeleteClick}>
-                  {t('tasks_delete_action')}
-                </button>
-              )}
-              {archived && (
-                <button type="button" role="menuitem" className="a-menu-item danger" disabled={busy} onClick={() => { setMenuOpen(false); setConfirmingDelete(true) }}>
-                  {t('delete_task_act')}
-                </button>
-              )}
-              <button type="button" role="menuitem" className="a-menu-item" onClick={() => { setMenuOpen(false); onClose() }}>
-                {t('close')}
-              </button>
-            </div>
+        <Menu label={t('tasks_more_for_task')} button={<MoreVertical className="a-ic" aria-hidden="true" />}>
+          {!archived && !shelved && onArchive && (
+            <button type="button" role="menuitem" className="a-menu-item" disabled={busy} onClick={() => void onArchive(task)}>
+              {t('tasks_archive_action')}
+            </button>
           )}
-        </div>
+          {!archived && (
+            <button type="button" role="menuitem" className="a-menu-item" disabled={busy} onClick={handleDeleteClick}>
+              {t('tasks_delete_action')}
+            </button>
+          )}
+          {archived && (
+            <button type="button" role="menuitem" className="a-menu-item danger" disabled={busy} onClick={() => setConfirmingDelete(true)}>
+              {t('delete_task_act')}
+            </button>
+          )}
+          <button type="button" role="menuitem" className="a-menu-item" onClick={onClose}>
+            {t('close')}
+          </button>
+        </Menu>
         {onDetails && !editing && (
           <button type="button" className="a-ib tk-details-btn" onClick={onDetails} aria-label={t('inbox_details')}>
             <Info className="a-ic" aria-hidden="true" />

@@ -8,6 +8,7 @@ import { parentLabelFor } from './hierarchy'
 import { usePointerDrag, type DragPoint } from './usePointerDrag'
 import { boardKey, moveTargets, visibleDone } from './boardMoves'
 import { calendarDay } from '~/lib/time'
+import { Menu } from '~/components/ui/Menu'
 
 interface Props {
   tasks: TaskItem[]
@@ -33,7 +34,6 @@ function statusUnderPointer(x: number, y: number): TaskStatus | null {
 
 export function TaskBoardView({ tasks, allById, onSelect, onMove }: Props) {
   const [drag, setDrag] = useState<DragState | null>(null)
-  const [menuFor, setMenuFor] = useState<string | null>(null)
   const [showAllDone, setShowAllDone] = useState(false)
   const justDragged = useRef(false)
   const boardRef = useRef<HTMLDivElement>(null)
@@ -125,7 +125,7 @@ export function TaskBoardView({ tasks, allById, onSelect, onMove }: Props) {
                 <div
                   key={task.id}
                   onPointerDown={(e) => {
-                    if ((e.target as HTMLElement).closest('[data-board-move], [role="menu"]')) return
+                    if ((e.target as HTMLElement).closest('button, .a-menu')) return
                     startDrag(e, task)
                   }}
                   onClickCapture={(e) => {
@@ -138,9 +138,9 @@ export function TaskBoardView({ tasks, allById, onSelect, onMove }: Props) {
                     const action = boardKey(e.key)
                     if (!action || e.ctrlKey || e.metaKey || e.altKey) return
                     const card = (e.target as HTMLElement).closest<HTMLElement>('[data-board-card]')
-                    if (!card || (e.target as HTMLElement).closest('[data-board-move], [role="menu"]')) return
+                    if (!card || (e.target as HTMLElement).closest('button, .a-menu')) return
                     e.preventDefault()
-                    if (action === 'move') setMenuFor(task.id)
+                    if (action === 'move') e.currentTarget.querySelector<HTMLElement>('button[aria-haspopup]')?.click()
                     else moveFocus(card, action)
                   }}
                   className={`bd-card${drag?.task.id === task.id ? ' is-dragging' : ''}`}
@@ -157,36 +157,17 @@ export function TaskBoardView({ tasks, allById, onSelect, onMove }: Props) {
                   >
                     {cardBody(task)}
                   </a>
-                  <button
-                    type="button"
-                    data-board-move
-                    aria-haspopup="menu"
-                    aria-expanded={menuFor === task.id}
-                    aria-label={t('board_move_card', { title: task.title })}
-                    onClick={() => setMenuFor(menuFor === task.id ? null : task.id)}
-                    className="a-ib"
+                  <Menu
+                    label={t('board_move_card', { title: task.title })}
+                    button={<MoreHorizontal className="a-ic" aria-hidden="true" />}
+                    head={<div className="a-grp">{t('board_move')}</div>}
                   >
-                    <MoreHorizontal className="a-ic" aria-hidden="true" />
-                  </button>
-                  {menuFor === task.id && (
-                    <div role="menu" className="a-menu">
-                      <div className="a-grp">{t('board_move')}</div>
-                      {moveTargets(task).map((s) => (
-                        <button
-                          key={s}
-                          type="button"
-                          role="menuitem"
-                          className="a-menu-item"
-                          onClick={() => {
-                            setMenuFor(null)
-                            onMove(task, s)
-                          }}
-                        >
-                          {STATUS_LABELS[s]}
-                        </button>
-                      ))}
-                    </div>
-                  )}
+                    {moveTargets(task).map((s) => (
+                      <button key={s} type="button" role="menuitem" className="a-menu-item" onClick={() => onMove(task, s)}>
+                        {STATUS_LABELS[s]}
+                      </button>
+                    ))}
+                  </Menu>
                 </div>
               ))}
               {status === 'complete' && items.length < all.length && (

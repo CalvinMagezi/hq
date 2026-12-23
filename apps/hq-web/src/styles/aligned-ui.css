@@ -390,6 +390,7 @@ textarea.a-input{min-height:96px;resize:vertical}
 .a-menu{min-width:220px;padding:8px 0;border-radius:var(--radius-md);background:var(--surface-200);border:1px solid var(--line)}
 .a-menu-item{display:flex;align-items:center;gap:12px;width:100%;min-height:48px;padding:0 16px;font:400 16px/24px var(--font-sans);color:var(--ink);text-align:left}
 .a-menu-item:hover{background:var(--surface-100)}
+.a-app .a-menu-item:focus-visible{outline-offset:-3px}
 .a-menu-item.danger{color:var(--danger)}
 .a-menu-sep{height:1px;margin:8px 0;background:var(--hairline)}
 .a-scrim{position:absolute;inset:0;background:var(--scrim);z-index:15}

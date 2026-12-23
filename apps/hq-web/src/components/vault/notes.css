@@ -105,7 +105,6 @@
 a.vn-crumb:hover,.vn-crumb-btn:hover{background:var(--surface-200);color:var(--ink)}
 .vn-current{color:var(--ink);font-weight:700}
 .vn-more{position:relative}
-.vn-menu{position:fixed;z-index:60}
 .vn-body{display:flex;flex:1 1 0;min-height:0;min-width:0}
 .vn-main{flex:1 1 0;min-width:0;min-height:0;display:flex;flex-direction:column}
 .vn-tree{position:relative;display:none;flex-direction:column;width:var(--tree-w,300px);flex:none;min-height:0;border-right:1px solid var(--hairline);background:var(--surface-000)}
@@ -163,7 +162,7 @@ a.vn-crumb:hover,.vn-crumb-btn:hover{background:var(--surface-200);color:var(--i
 }
 .vn-chev-btn:hover{background:var(--surface-200);color:var(--ink)}
 @media (hover:none){.vn-chev-btn{opacity:1}}
-.vn-menu{min-width:260px;max-width:340px;max-height:60vh;overflow-y:auto}
+.vn-menu{min-width:260px;max-width:340px}
 .vn-menu-head{padding:8px 16px 4px}
 .vn-filter{display:block;width:calc(100% - 24px);margin:4px 12px 8px}
 .vn-sibling{gap:8px}

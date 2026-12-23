@@ -30,6 +30,7 @@ import { inLane, laneName } from '~/lib/lanes'
 import { useInHub } from '~/lib/hubWindow'
 import { offWhyUnreachable } from '~/lib/failureWords'
 import { LoadFailed } from '~/components/ui/LoadFailed'
+import { Menu } from '~/components/ui/Menu'
 
 const HELPER_EVENTS = ['helpers:change', 'sessions:sync'] as const
 const LIST_POLL_MS = 8_000
@@ -200,7 +201,6 @@ function AgentList({ away, offWhy, list, hosts, selectedId, showArchived, onShow
   const [busyId, setBusyId] = useState<string | null>(null)
   const [chip, setChip] = useState<HelperChip>('all')
   const [lane, setLane] = useState<string | null>(null)
-  const [menuOpen, setMenuOpen] = useState(false)
   const saved = useMemo(() => (away ? readSavedHelpers() : null), [away])
   const live = away ? null : list.data
   useEffect(() => {
@@ -264,16 +264,7 @@ function AgentList({ away, offWhy, list, hosts, selectedId, showArchived, onShow
   const shown = sessions.filter((s) => !s.archived).length
   const empty = shown === 0 && !lane
   const menuItem = (label: string, run: () => void, disabled = false) => (
-    <button
-      type="button"
-      role="menuitem"
-      disabled={disabled}
-      className="a-menu-item"
-      onClick={() => {
-        setMenuOpen(false)
-        run()
-      }}
-    >
+    <button type="button" role="menuitem" disabled={disabled} className="a-menu-item" onClick={run}>
       {label}
     </button>
   )
@@ -299,20 +290,13 @@ function AgentList({ away, offWhy, list, hosts, selectedId, showArchived, onShow
             <PanelLeftClose className="a-ic" aria-hidden="true" />
           </button>
         )}
-        <div className="relative">
-          <button type="button" className="a-ib sm" aria-haspopup="menu" aria-expanded={menuOpen} aria-label={t('helpers_more')} onClick={() => setMenuOpen((o) => !o)}>
-            <MoreHorizontal className="a-ic" aria-hidden="true" />
-          </button>
-          {menuOpen && (
-            <div role="menu" className="a-menu absolute right-0 top-full z-10">
-              {menuItem(showArchived ? t('helpers_hide_archived') : t('helpers_show_archived'), () => onShowArchived(!showArchived))}
-              {menuItem(t('helpers_archive_finished'), () => void archiveFinished(), busyId !== null || toArchive.length === 0)}
-              {menuItem(t('act_from_helpers'), () => void go({ to: '/activity' }))}
-              <div className="a-menu-sep" />
-              {menuItem(t('stop_all_act'), onStopAll, offWhy !== null)}
-            </div>
-          )}
-        </div>
+        <Menu label={t('helpers_more')} button={<MoreHorizontal className="a-ic" aria-hidden="true" />} buttonClass="a-ib sm">
+          {menuItem(showArchived ? t('helpers_hide_archived') : t('helpers_show_archived'), () => onShowArchived(!showArchived))}
+          {menuItem(t('helpers_archive_finished'), () => void archiveFinished(), busyId !== null || toArchive.length === 0)}
+          {menuItem(t('act_from_helpers'), () => void go({ to: '/activity' }))}
+          <div className="a-menu-sep" role="separator" />
+          {menuItem(t('stop_all_act'), onStopAll, offWhy !== null)}
+        </Menu>
       </div>
       <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain pb-24">
         {away && saved && (

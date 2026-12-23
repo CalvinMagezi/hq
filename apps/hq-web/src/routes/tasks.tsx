@@ -69,6 +69,7 @@ import { ArchiveSweep } from '~/components/tasks/ArchiveSweep'
 import { shelveNotice, withoutShelved } from '~/components/tasks/shelf'
 import { failWords } from '~/lib/failWords'
 import { LoadFailed } from '~/components/ui/LoadFailed'
+import { Menu } from '~/components/ui/Menu'
 
 type TasksView = 'list' | 'board' | 'timeline'
 const VIEW_KEY = 'hq.tasks.view'
@@ -187,7 +188,6 @@ function TasksPage() {
   const [selection, setSelection] = useState<TaskSelection>(ALL_SELECTION)
   const [checkingOpen, setCheckingOpen] = useState(false)
   const [listsOpen, setListsOpen] = useState(false)
-  const [viewMenu, setViewMenu] = useState(false)
   const [sideOpen, setSideOpen] = useState(false)
   const [searchQuery, setSearchQuery] = useState('')
   // The initiative whose briefing is open; picking another initiative closes it.
@@ -712,21 +712,14 @@ function TasksPage() {
     void handleUpdate(task.id, { status: task.status === 'complete' ? 'to_do' : 'complete', expected_status: task.status })
 
   const showAs = (
-    <div className="tk-menu-at">
-      <button type="button" className="a-ib tk-viewmenu" aria-haspopup="menu" aria-expanded={viewMenu} aria-label={t('tasks_show_as')} onClick={() => setViewMenu((v) => !v)}>
-        <Eye className="a-ic" aria-hidden="true" />
-      </button>
-      {viewMenu && (
-        <div role="menu" className="a-menu tk-pop">
-          {VIEWS.map(({ id, label, icon: Icon }) => (
-            <button key={id} type="button" role="menuitemradio" aria-checked={view === id} className="a-menu-item" onClick={() => { setViewMenu(false); setView(id) }}>
-              <Icon className="a-ic sm" aria-hidden="true" />
-              {label}
-            </button>
-          ))}
-        </div>
-      )}
-    </div>
+    <Menu label={t('tasks_show_as')} button={<Eye className="a-ic" aria-hidden="true" />} buttonClass="a-ib tk-viewmenu">
+      {VIEWS.map(({ id, label, icon: Icon }) => (
+        <button key={id} type="button" role="menuitemradio" aria-checked={view === id} className="a-menu-item" onClick={() => setView(id)}>
+          <Icon className="a-ic sm" aria-hidden="true" />
+          {label}
+        </button>
+      ))}
+    </Menu>
   )
 
   const headButtons = (
