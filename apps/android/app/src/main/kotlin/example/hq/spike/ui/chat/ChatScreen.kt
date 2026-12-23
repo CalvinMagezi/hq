@@ -205,7 +205,7 @@ fun ChatOverlays(state: ChatUiState, actions: ChatActions, onOpenHelper: (String
         when (val page = state.page) {
             is Page.SelectText -> SelectTextPage(page.text, actions.onClosePage)
             is Page.Chart -> ChartPage(page.spec, actions.onClosePage)
-            is Page.Table -> TablePage(page, actions.onClosePage) { actions.onNotice("Copied the table") }
+            is Page.Table -> TablePage(page, actions.onClosePage, blocks.onOpenNote) { actions.onNotice("Copied the table") }
             null -> {}
         }
         state.note?.let { sheet ->
