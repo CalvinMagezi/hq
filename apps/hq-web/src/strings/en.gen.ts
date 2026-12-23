@@ -178,6 +178,7 @@ export const en = {
   safe_not_now: "Not now",
   safe_done_button: "Done",
   dl_btn_cancel: "Cancel",
+  outcome_retries_when_back: "It will try again when HQ is back.",
   copy_details_title: "Copy details",
   copy_details_body: "This is what goes on the clipboard. Read it before you send it.",
   copy_details_copy: "Copy",

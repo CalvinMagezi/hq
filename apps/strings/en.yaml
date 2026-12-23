@@ -938,6 +938,7 @@ notes_link_copy_failed: "Couldn't copy the link. HQ didn't answer in time. Try a
 notes_copy_failed: "Couldn't copy it. Try again."
 notes_this_note_is_long: "This note is long. Only the start is shown."
 notes_the_note_will_open: "The note will open when HQ is back."
+notes_section_away: "This fills in when HQ is back."
 notes_hq_is_not_running_2: "HQ is not running"
 notes_your_notes: "Your Vault"
 notes_new_note: "New note"
