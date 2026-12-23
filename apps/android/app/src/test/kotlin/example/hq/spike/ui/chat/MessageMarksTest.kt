@@ -24,6 +24,12 @@ class MessageMarksTest {
         assertTrue(long.endsWith("…"))
     }
 
+    @Test fun aQuoteReadsAsTheMessageDoesWithoutItsMarks() {
+        assertEquals("Two things: the backup check and the roadmap.", QuoteWords.snippet("Two things: the **backup** check and the [[Notes/Roadmap.md|roadmap]]."))
+        // A mark cut in half by the length limit does not show either.
+        assertFalse(QuoteWords.snippet("a ".repeat(30) + "**" + "bold ".repeat(200) + "**").contains("*"))
+    }
+
     @Test fun aStarFromAnotherDeviceMarksTheMessage() {
         val s = ChatUiState(threadId = "t1", messages = listOf(UiMessage("m1", Speaker.User, "hi")))
         val on = ChatReducer.apply(s, ChatEvent.Starred("t1", "m1", "2026-12-02T10:00:00Z"), emptySet())
