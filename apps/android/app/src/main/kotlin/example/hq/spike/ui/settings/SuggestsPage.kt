@@ -76,7 +76,7 @@ internal fun SuggestsPage() {
             when (val r = read) {
                 Read.Loading -> Line(stringResource(R.string.settings_suggests_loading), null)
                 Read.Unknown -> Line(stringResource(R.string.settings_suggests_unknown), null)
-                is Read.Failed -> Line(if (r.code > 0) stringResource(R.string.settings_suggests_failed, r.code) else stringResource(R.string.settings_suggests_unknown), null)
+                is Read.Failed -> Line(if (r.code > 0) stringResource(R.string.settings_suggests_failed, r.code) else stringResource(R.string.settings_suggests_no_answer), null)
                 is Read.Got -> if (r.summary.rows.isEmpty()) Line(pluralStringResource(R.plurals.settings_suggests_empty, r.summary.days, r.summary.days), null) else r.summary.rows.forEachIndexed { i, row ->
                     if (i > 0) Divider()
                     Line(row.says, stringResource(R.string.settings_suggests_line, row.shown, row.tapped, row.notNow, row.later, row.never))

@@ -24,6 +24,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Icon
@@ -118,16 +119,7 @@ private fun ModelStep(ui: FirstRunUi, actions: FirstRunActions) {
     Text(FirstRunWords.PROVIDER_LABEL, style = HqType.Caption.copy(fontWeight = androidx.compose.ui.text.font.FontWeight.Bold), color = Mts.InkMuted)
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Provider.entries.forEach { p ->
-            val picked = p == ui.provider
-            val shape = RoundedCornerShape(12.dp)
-            Row(
-                Modifier.fillMaxWidth().heightIn(min = 48.dp).clip(shape).border(if (picked) 2.dp else 1.dp, if (picked) Mts.BrandGreen else Mts.Line, shape)
-                    .clickable(enabled = !ui.busy, role = Role.RadioButton) { actions.onProvider(p) }.padding(horizontal = 16.dp),
-                horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(p.label, style = if (picked) HqType.BodyBold else HqType.Body, color = Mts.Ink, modifier = Modifier.weight(1f))
-                if (picked) Icon(HqIcons.Check, null, Modifier.size(20.dp), tint = Mts.BrandGreen)
-            }
+            ChoiceRow(p.label, p == ui.provider, !ui.busy) { actions.onProvider(p) }
         }
     }
     if (ui.provider.needsBaseUrl) {
@@ -186,10 +178,10 @@ private fun RestoreStep(ui: FirstRunUi, actions: FirstRunActions) {
     val row = if (name != null && size != null && name.endsWith(".zip", ignoreCase = true)) stringResource(R.string.restore_file_row, name, size) else name
     Text(row ?: FirstRunWords.NO_FILE_CHOSEN, style = HqType.BodySm, color = Mts.InkMuted)
     Text(stringResource(R.string.restore_keys_again), style = HqType.BodySm, color = Mts.InkMuted)
-    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        Choice(stringResource(R.string.restore_words_choice), ui.secretKind == SecretKind.Words, !ui.restoring, Modifier.weight(1f)) { actions.onSecretKind(SecretKind.Words) }
-        Choice(FirstRunWords.USE_PASSPHRASE, ui.secretKind == SecretKind.Passphrase, !ui.restoring, Modifier.weight(1f)) { actions.onSecretKind(SecretKind.Passphrase) }
-        Choice(FirstRunWords.USE_KEY_FILE, ui.secretKind == SecretKind.KeyFile, !ui.restoring, Modifier.weight(1f)) { actions.onSecretKind(SecretKind.KeyFile) }
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        ChoiceRow(stringResource(R.string.restore_words_choice), ui.secretKind == SecretKind.Words, !ui.restoring) { actions.onSecretKind(SecretKind.Words) }
+        ChoiceRow(FirstRunWords.USE_PASSPHRASE, ui.secretKind == SecretKind.Passphrase, !ui.restoring) { actions.onSecretKind(SecretKind.Passphrase) }
+        ChoiceRow(FirstRunWords.USE_KEY_FILE, ui.secretKind == SecretKind.KeyFile, !ui.restoring) { actions.onSecretKind(SecretKind.KeyFile) }
     }
     when (ui.secretKind) {
         SecretKind.KeyFile -> {
@@ -217,7 +209,10 @@ private fun MovedStep(ui: FirstRunUi, actions: FirstRunActions) {
     val facts = ui.movedFacts
     Text(stringResource(R.string.moved_title), style = Title, color = Mts.Ink)
     when {
-        ui.movedChecking || facts == null -> Box(Modifier.fillMaxWidth().padding(24.dp), contentAlignment = Alignment.Center) { Spinner(24) }
+        ui.movedChecking || facts == null -> Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+            Spinner(24)
+            Text(stringResource(R.string.moved_checking), style = HqType.Body, color = Mts.InkMuted)
+        }
         !facts.databaseOk -> NotClean(ui, actions)
         else -> {
             val notes = pluralStringResource(R.plurals.moved_notes, facts.notes, facts.notes)
@@ -273,13 +268,18 @@ private fun OldPhoneWarning() {
     }
 }
 
+/** One of a few choices, on its own line so its words are never broken; the picked one has a green edge and a tick. */
 @Composable
-private fun Choice(text: String, picked: Boolean, enabled: Boolean, modifier: Modifier, onClick: () -> Unit) {
+private fun ChoiceRow(text: String, picked: Boolean, enabled: Boolean, onClick: () -> Unit) {
     val shape = RoundedCornerShape(12.dp)
     Row(
-        modifier.heightIn(min = 48.dp).clip(shape).border(if (picked) 2.dp else 1.dp, if (picked) Mts.BrandGreen else Mts.Line, shape).clickable(enabled = enabled, role = Role.RadioButton, onClick = onClick).padding(horizontal = 12.dp),
-        horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically,
-    ) { Text(text, style = if (picked) HqType.BodySmBold else HqType.BodySm, color = Mts.Ink, textAlign = TextAlign.Center) }
+        Modifier.fillMaxWidth().heightIn(min = 48.dp).clip(shape).border(if (picked) 2.dp else 1.dp, if (picked) Mts.BrandGreen else Mts.Line, shape)
+            .selectable(selected = picked, enabled = enabled, role = Role.RadioButton, onClick = onClick).padding(horizontal = 16.dp, vertical = 8.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(text, style = if (picked) HqType.BodyBold else HqType.Body, color = Mts.Ink, modifier = Modifier.weight(1f))
+        if (picked) Icon(HqIcons.Check, null, Modifier.size(20.dp), tint = Mts.BrandGreen)
+    }
 }
 
 private fun fileSize(context: Context, uri: Uri): String? = runCatching {

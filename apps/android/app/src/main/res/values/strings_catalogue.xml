@@ -185,6 +185,7 @@
         <item quantity="one">%1$s task</item>
         <item quantity="other">%1$s tasks</item>
     </plurals>
+    <string name="moved_checking">Checking what came across.</string>
     <string name="moved_count">%1$s and %2$s moved from your old phone.</string>
     <string name="moved_keys_title">Your keys did not come with you. Add them again.</string>
     <string name="moved_keys_body">Android locks keys to the phone that made them.</string>
@@ -214,7 +215,7 @@
     <string name="moved_db_notes_only">Start with the Vault only</string>
     <string name="moved_forget_failed">Couldn\'t clear the sign-ins that came with your Vault. Try again.</string>
     <string name="welcome_restore">Restore from a backup or a copy</string>
-    <string name="welcome_moving_hint">Moving from another phone\? On the old one, open Settings › Backup and about › Save a copy of my Vault.</string>
+    <string name="welcome_moving_hint">Moving from another phone\? On the old one, open Settings › Backup and moving phones › Save a copy now.</string>
     <string name="restore_title">Restore a backup or a copy</string>
     <string name="restore_body">Pick the file. A Vault copy ends in .zip and needs nothing else. A backup ends in .hqbak and needs its seven words, passphrase or key file.</string>
     <string name="restore_keys_again">Your Vault, tasks and chats come back as they were. Keys are added again after this.</string>
@@ -5000,6 +5001,7 @@
     </plurals>
     <string name="settings_suggests_stays">These counts stay on your HQ. They are never sent to an AI service.</string>
     <string name="settings_suggests_unknown">HQ has not said yet</string>
+    <string name="settings_suggests_no_answer">HQ did not answer</string>
     <string name="settings_suggests_loading">Asking HQ</string>
     <plurals name="settings_suggests_empty">
         <item quantity="one">HQ has not suggested anything in the last %1$s day.</item>
@@ -5320,6 +5322,7 @@
     <string name="grants_session_empty">No access grants for this helper yet.</string>
     <string name="grants_loading">Loading access...</string>
     <string name="grants_load_failed">Could not load access grants.</string>
+    <string name="grants_not_known">Not known. HQ could not say.</string>
     <string name="rules_learned_title">Pushes HQ may do without asking</string>
     <string name="rules_learned_body">You chose \"Always allow\" on these. HQ checks the commits first, a rule lapses after a month unused, and one No removes it.</string>
     <string name="rules_learned_empty">None yet. HQ offers one after you have approved the same push three times.</string>
@@ -5708,7 +5711,7 @@
     <string name="reminders_empty_done">Nothing has finished yet.</string>
     <string name="reminders_load_failed">Your reminders could not be loaded.</string>
     <string name="reminders_in_zone">Times are in %1$s.</string>
-    <string name="reminders_no_zone">HQ does not know your time zone yet. Times use this browser\'s zone.</string>
+    <string name="reminders_no_zone">HQ does not know your time zone yet. Times use this device\'s zone.</string>
     <string name="reminders_keeps_asking">Keeps reminding you</string>
     <string name="reminders_rang">Rang %1$s</string>
     <string name="reminders_mark_done">Done</string>
@@ -5718,6 +5721,7 @@
     <string name="reminders_snooze_tomorrow">Tomorrow morning</string>
     <string name="reminders_snooze_monday">Next Monday</string>
     <string name="reminders_stop">Stop this reminder</string>
+    <string name="reminders_stop_short">Stop</string>
     <string name="reminders_status_done">Done</string>
     <string name="reminders_status_cancelled">Stopped</string>
     <string name="reminders_status_lapsed">Never answered</string>
@@ -6056,6 +6060,7 @@
     <string name="topic_set_settle_after_line">Quiet, with nothing waiting on you</string>
     <string name="topic_set_note">Every fold can be undone, and a settled topic can be brought back.</string>
     <string name="topic_set_failed">Couldn\'t change this. Try again.</string>
+    <string name="topic_set_load_failed">HQ did not answer, so nothing is shown.</string>
     <string name="topic_set_unavailable">This HQ does not have topics yet.</string>
     <plurals name="topic_duration_minutes">
         <item quantity="one">%1$s minute</item>

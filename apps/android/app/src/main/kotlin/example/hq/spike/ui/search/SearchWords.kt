@@ -20,7 +20,7 @@ object SearchWords {
 
     fun field(w: Words, s: SearchScope, topics: Boolean = false): String = w.s(
         when (s) {
-            SearchScope.All -> R.string.search_field_all
+            SearchScope.All -> R.string.search_everything
             SearchScope.Notes -> R.string.search_field_notes
             SearchScope.Tasks -> R.string.search_field_tasks
             SearchScope.Chats -> if (topics) R.string.topic_search_placeholder else R.string.search_field_chats
