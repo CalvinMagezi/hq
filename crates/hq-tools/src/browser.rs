@@ -750,6 +750,22 @@ fn host_error(host: &Host, e: &AgentHostError) -> anyhow::Error {
     }
 }
 
+/// The error of the call itself. A step that went out and was never answered for may have pressed
+/// something, so it is never reported as "nothing changed", which would invite a second press.
+fn call_error(host: &Host, action: &str, e: &AgentHostError) -> anyhow::Error {
+    let unanswered = match e {
+        AgentHostError::Unreachable { .. } => true,
+        AgentHostError::Api { code, .. } => code == "timeout",
+    };
+    if unanswered && matches!(action, "act" | "act_batch") {
+        return anyhow::anyhow!(
+            "{} did not say how that went, so it may have worked. Look at the page before you try it again.",
+            host.name()
+        );
+    }
+    host_error(host, e)
+}
+
 /// Ends every browser grant on every computer HQ can reach, for the owner's "stop everything". A
 /// grant lives only in a running host's memory, so a computer that is off or too old to know the
 /// call has none to end. Returns a line for each computer that should have answered and did not.
@@ -910,7 +926,7 @@ impl HqTool for BrowserTool {
             }
             host.browser(&method, &params)
                 .map(|r| shape(&action, r))
-                .map_err(|e| host_error(&host, &e))
+                .map_err(|e| call_error(&host, &action, &e))
         })
         .await?
     }
