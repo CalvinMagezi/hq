@@ -6509,6 +6509,7 @@
     <string name="term_combine_side">Combine with %1$s, side by side</string>
     <string name="term_combine_stacked">Combine with %1$s, stacked</string>
     <string name="term_close_named">Close %1$s</string>
+    <string name="term_close_named_ends">Close %1$s (ends %2$s)</string>
     <string name="term_split_right">Split right</string>
     <string name="term_split_down">Split down</string>
     <string name="term_move_up">Move up</string>

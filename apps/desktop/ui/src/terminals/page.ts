@@ -35,6 +35,7 @@ import { agentMark as agentMarkOf } from './agentmark'
 import { endDeskCopy, floorLine, paneHeaderData } from './desk'
 import { EndDeskDialog } from './enddialog'
 import { openNewDesk } from './newdesk'
+import { Foot, echoOf } from './foot'
 import { closeKeyDoes, installRowKeys, isTerminalInput, isTextField, mayTakeKeyboard } from './keyboard'
 import { PaneTerm, changeZoom, setLook } from './pane'
 import { scrollToShow } from './inview'
@@ -102,7 +103,7 @@ export function startPage(backend: Backend, doc: Document = document): { stop():
   const hvBody = $('hv-body')
   const hvTake = $<HTMLButtonElement>('hv-take')
   const empty = $('empty')
-  const footEl = $('side-foot')
+  const foot = new Foot($('side-foot'))
   const newSpace = $('new-space')
   const newSpaceInput = $<HTMLInputElement>('new-space-input')
   const newSpaceError = $('new-space-error')
@@ -159,7 +160,7 @@ export function startPage(backend: Backend, doc: Document = document): { stop():
   const hostReady: Promise<void> = backend
     .start()
     .catch((e) => {
-      footEl.textContent = plainError(e)
+      foot.fail('press', plainError(e))
     })
     .then(() => {
       hostSettled = true
@@ -273,7 +274,7 @@ export function startPage(backend: Backend, doc: Document = document): { stop():
       }
       await backend.show(target)
     } catch (e) {
-      footEl.textContent = plainError(e)
+      foot.fail('press', plainError(e))
     }
   }
 
@@ -373,12 +374,7 @@ export function startPage(backend: Backend, doc: Document = document): { stop():
 
   /** Takes the window to a terminal, or opens a helper's live view, whichever `r` names. */
   async function openRun(r: { kind: 'terminal' | 'helper'; pane: string; space?: string; tab?: string }, v: View): Promise<void> {
-    if (r.kind === 'terminal' && r.space && r.tab) {
-      await act({ type: 'show_space', space: r.space })
-      await act({ type: 'show_tab', tab: r.tab })
-      focusPane(r.pane)
-      return
-    }
+    if (r.kind === 'terminal') return act({ type: 'focus', pane: r.pane })
     for (const g of helperGroups(v.helpers ?? [])) {
       const row = g.rows.find((x) => x.name === r.pane)
       if (row) return watchHelper(row, g.title)
@@ -390,7 +386,7 @@ export function startPage(backend: Backend, doc: Document = document): { stop():
     const name = (lane.pane ?? '').replace(/^h:/, '')
     const row: FleetRow | undefined = fleetOf(v).rows.find((r) => r.pane === name)
     if (row) return openRun(row, v)
-    footEl.textContent = say('term_lane_gone')
+    foot.fail('press', say('term_lane_gone'))
   }
 
   /** Copies the request and opens Chat, where it is pasted: this window has no way to type into HQ's
@@ -398,11 +394,11 @@ export function startPage(backend: Backend, doc: Document = document): { stop():
   async function askAboutTests(runs: TestRun[]): Promise<void> {
     try {
       await navigator.clipboard.writeText(askText(runs))
-      footEl.textContent = say('term_copied_for_hq')
+      foot.say(say('term_copied_for_hq'))
     } catch {
-      footEl.textContent = say('term_copy_request_failed')
+      foot.fail('press', say('term_copy_request_failed'))
     }
-    await backend.show('web:/chat').catch((e) => (footEl.textContent = plainError(e)))
+    await backend.show('web:/chat').catch((e) => foot.fail('press', plainError(e)))
   }
 
   // ---- doing things --------------------------------------------------------------------------
@@ -464,8 +460,9 @@ export function startPage(backend: Backend, doc: Document = document): { stop():
     try {
       if (!opts.stay) await toTerminals()
       show(await backend.act(action))
+      foot.ok('press')
     } catch (e) {
-      footEl.textContent = plainError(e)
+      foot.fail('press', plainError(e))
     }
   }
 
@@ -527,8 +524,10 @@ export function startPage(backend: Backend, doc: Document = document): { stop():
     void act({ type: 'close_pane', pane })
   }
 
+  let deskForm: { close(): void } | undefined
   function openDesk(target: Space): void {
-    openNewDesk(doc, {
+    deskForm?.close()
+    deskForm = openNewDesk(doc, {
       host: stage,
       space: target,
       branch: view?.git[target.id]?.branch ?? null,
@@ -540,11 +539,22 @@ export function startPage(backend: Backend, doc: Document = document): { stop():
         await toTerminals()
         show(next)
       },
-      onClose: () => markFocus(),
+      onClose: () => {
+        deskForm = undefined
+        markFocus()
+      },
     })
   }
 
   function run(command: string): void {
+    // A question or the New helper form is over the terminals: a menu key must not change what is beneath it. Cmd W
+    // puts it away.
+    if (endDialog.isOpen || deskForm) {
+      if (command !== 'close_pane') return
+      if (deskForm) deskForm.close()
+      else endDialog.keep()
+      return
+    }
     const layout = view?.layout
     const space = layout && activeSpace(layout)
     const tab = activeTab(space)
@@ -610,7 +620,7 @@ export function startPage(backend: Backend, doc: Document = document): { stop():
     lastMods = key
     mods = next
     drawMods(doc, modsEl, next, {
-      set: (id, on) => void backend.setMod(id, on).then(showMods).catch((e) => (footEl.textContent = plainError(e))),
+      set: (id, on) => void backend.setMod(id, on).then(showMods).catch((e) => foot.fail('press', plainError(e))),
       run: (a) => void runMod(a),
     })
     const theme = JSON.stringify(next.theme)
@@ -637,7 +647,7 @@ export function startPage(backend: Backend, doc: Document = document): { stop():
       t.typeIn(line)
       t.focus()
     } catch (e) {
-      footEl.textContent = plainError(e)
+      foot.fail('press', plainError(e))
     }
   }
 
@@ -747,7 +757,7 @@ export function startPage(backend: Backend, doc: Document = document): { stop():
       openMenu(e.clientX, e.clientY, [
         { label: say('term_rename'), run: () => nameEl.dispatchEvent(new MouseEvent('dblclick')) },
         { label: say('term_copy_path'), run: () => void copy(space.folder) },
-        { label: say('term_show_in_finder'), run: () => void backend.reveal(space.id).catch((err) => (footEl.textContent = plainError(err))) },
+        { label: say('term_show_in_finder'), run: () => void backend.reveal(space.id).catch((err) => foot.fail('press', plainError(err))) },
         { label: here > 0 ? say('term_close_space_ends', { agents: agentsText(here) }) : say('term_close_space'), run: () => void act({ type: 'close_space', space: space.id }) },
       ])
     })
@@ -832,7 +842,15 @@ export function startPage(backend: Backend, doc: Document = document): { stop():
       items.push({ label: say('term_combine_side', { name }), run: () => void act({ type: 'merge_tab', tab: t.id, into: other.id, dir: 'right' }) })
       items.push({ label: say('term_combine_stacked', { name }), run: () => void act({ type: 'merge_tab', tab: t.id, into: other.id, dir: 'down' }) })
     })
-    items.push({ label: say('term_close_named', { label }), run: () => void act({ type: 'close_tab', tab: t.id }) })
+    const agents = view ? agentRows(view).filter((r) => r.tab === t.id) : []
+    items.push(
+      agents.length === 1 && panesOf(t.root).length === 1
+        ? { label: say('term_close_named', { label }), run: () => confirmEndPane(agents[0].pane, agents[0]) }
+        : {
+            label: agents.length > 0 ? say('term_close_named_ends', { label, agents: agentsText(agents.length) }) : say('term_close_named', { label }),
+            run: () => void act({ type: 'close_tab', tab: t.id }),
+          },
+    )
     return items
   }
 
@@ -901,12 +919,10 @@ export function startPage(backend: Backend, doc: Document = document): { stop():
   async function copy(text: string): Promise<void> {
     try {
       await navigator.clipboard.writeText(text)
-      footEl.textContent = say('term_copied_text', { text })
-      setTimeout(() => {
-        if (footEl.textContent === say('term_copied_text', { text })) footEl.textContent = ''
-      }, 2500)
+      const short = echoOf(text)
+      foot.say(short ? say('term_copied_text', { text: short }) : say('chat_copied'))
     } catch (e) {
-      footEl.textContent = say('term_copy_failed', { why: plainError(e) })
+      foot.fail('press', say('term_copy_failed', { why: plainError(e) }))
     }
   }
 
@@ -964,11 +980,8 @@ export function startPage(backend: Backend, doc: Document = document): { stop():
     // The state is a drawing (spinner, ring, !): a screen reader gets it in words.
     row.setAttribute('aria-label', row.title)
     row.append(agentMark(r.agent, false), h(doc, 'span', 'name', r.label), h(doc, 'span', 'age', elapsed(r.secs)), stateMark(r.need))
-    row.addEventListener('click', async () => {
-      await act({ type: 'show_space', space: r.space })
-      await act({ type: 'show_tab', tab: r.tab })
-      focusPane(r.pane)
-    })
+    // Focusing a pane shows its space and its terminal too.
+    row.addEventListener('click', () => void act({ type: 'focus', pane: r.pane }))
     return row
   }
 
@@ -1073,7 +1086,7 @@ export function startPage(backend: Backend, doc: Document = document): { stop():
     void backend
       .start()
       .catch((e) => {
-        footEl.textContent = plainError(e)
+        foot.fail('press', plainError(e))
       })
       .then(() => {
         hostStarting = false
@@ -1217,7 +1230,7 @@ export function startPage(backend: Backend, doc: Document = document): { stop():
     // stays there, not in the terminal hidden beneath it.
     if (tests || endDialog.isOpen) return
     // Not while a field (the new space folder, a name being typed, a question for HQ) or the New desk modal has it.
-    if (tab && mayTakeKeyboard(doc.activeElement, asked) && !doc.querySelector('.nd-backdrop')) terms.get(tab.focus)?.focus()
+    if (tab && mayTakeKeyboard(doc.activeElement, asked) && !deskForm) terms.get(tab.focus)?.focus()
   }
 
   function place(el: HTMLElement, box: { x: number; y: number; w: number; h: number }): void {
@@ -1327,14 +1340,18 @@ export function startPage(backend: Backend, doc: Document = document): { stop():
         setRatio(tab, d.split, ratio)
         drawStage(view as View, true)
         clearTimeout(pending)
+        // Counted as an edit, so a look already on its way does not put the divider back.
+        shown += 1
         pending = window.setTimeout(() => void backend.act({ type: 'set_ratio', split: d.split, ratio }).catch(() => undefined), 120)
       }
       const up = () => {
         el.removeEventListener('pointermove', move)
         el.removeEventListener('pointerup', up)
+        el.removeEventListener('pointercancel', up)
       }
       el.addEventListener('pointermove', move)
       el.addEventListener('pointerup', up)
+      el.addEventListener('pointercancel', up)
     })
     stage.append(el)
     dividers.push(el)
@@ -1396,8 +1413,10 @@ export function startPage(backend: Backend, doc: Document = document): { stop():
   }
 
   async function suggest(): Promise<void> {
-    const found = await backend.complete(wholePath(newSpaceInput.value)).catch(() => [])
     const typed = wholePath(newSpaceInput.value)
+    const found = await backend.complete(typed).catch(() => [])
+    // Typed on, or closed, while the folders were being read: a newer look draws them.
+    if (newSpace.hidden || typed !== wholePath(newSpaceInput.value)) return
     const open = view?.layout.spaces.map((sp) => sp.folder) ?? []
     const again = typed === '~/' || typed === '' ? recent.offer(recents, open) : []
     const previous = again.map((path) => {
@@ -1613,7 +1632,8 @@ export function startPage(backend: Backend, doc: Document = document): { stop():
     const next = spendBySession(await backend.hubRead({ kind: 'desk_spend' }).catch(() => null))
     if (JSON.stringify([...next]) === JSON.stringify([...spend])) return
     spend = next
-    if (view) drawHelpers(view)
+    lastSide = ''
+    if (view) drawSide(view)
   }
   async function refresh(): Promise<void> {
     if (busy || stopped) return
@@ -1626,8 +1646,9 @@ export function startPage(backend: Backend, doc: Document = document): { stop():
       if (shown === from) show(next, false)
       if (looks % SPEND_EVERY === 0) void readSpend()
       if (looks++ % MODS_EVERY === 0) showMods(await backend.mods())
+      foot.ok('look')
     } catch (e) {
-      footEl.textContent = plainError(e)
+      foot.fail('look', plainError(e))
     } finally {
       busy = false
     }
@@ -1707,7 +1728,7 @@ export function startPage(backend: Backend, doc: Document = document): { stop():
             try {
               await openFolder(path)
             } catch (e) {
-              footEl.textContent = plainError(e)
+              foot.fail('press', plainError(e))
             }
           }
         })()
@@ -1781,6 +1802,7 @@ export function startPage(backend: Backend, doc: Document = document): { stop():
       for (const u of unlisteners) u()
       resizer.disconnect()
       endDialog.dispose()
+      foot.dispose()
       closeHelper()
       for (const t of terms.values()) t.dispose()
       terms.clear()

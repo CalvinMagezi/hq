@@ -190,8 +190,10 @@ button:focus-visible, [role="button"]:focus-visible, [role="tab"]:focus-visible,
 #side-state-act:hover { background: var(--press); }
 #side-state-act:disabled { opacity: 0.5; }
 #app.rail #side-state { display: none; }
-#side-foot { flex: none; padding: 8px 10px; color: var(--dim); font-size: 11px; min-height: 30px; }
+#side-foot { flex: none; padding: 8px 10px; color: var(--dim); font-size: 11px; min-height: 30px; max-height: 92px; overflow: hidden; overflow-wrap: anywhere; }
 #side-foot:empty { display: none; }
+/* The folded sidebar has no room for a line of words: it floats beside it instead of going unsaid. */
+#app.rail #side-foot { position: fixed; left: calc(var(--side-w) + 10px); bottom: 10px; z-index: 6; max-width: 420px; min-height: 0; padding: 7px 11px; border-radius: 8px; background: var(--menu); border: 1px solid var(--line-strong); color: var(--ink); }
 
 #new-space { padding: 2px 4px 8px; }
 #new-space-input { width: 100%; background: var(--bg); border: 1px solid var(--line); border-radius: 5px; padding: 5px 7px; outline: none; -webkit-user-select: text; user-select: text; }
@@ -266,7 +268,7 @@ button:focus-visible, [role="button"]:focus-visible, [role="tab"]:focus-visible,
 
 /* The folded sidebar: icons only, one column. Names, branches and ages are in each row's tooltip. */
 #app.rail #side-top { flex-direction: column-reverse; align-items: center; padding-left: 0; padding-right: 0; gap: 6px; }
-#app.rail .side-toggle, #app.rail .side-sep, #app.rail .side-head span, #app.rail .side-head em, #app.rail .group, #app.rail .none, #app.rail #side-foot, #app.rail #new-space { display: none; }
+#app.rail .side-toggle, #app.rail .side-sep, #app.rail .side-head span, #app.rail .side-head em, #app.rail .group, #app.rail .none, #app.rail #new-space { display: none; }
 #app.rail .side-head { justify-content: center; padding: 4px 0; }
 #app.rail .side-agents { border-top: 1px solid var(--line); margin-top: 4px; padding-top: 6px; }
 #app.rail .side-agents .side-head { display: none; }
