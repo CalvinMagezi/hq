@@ -86,7 +86,9 @@ pub fn find_or_create_folder(
 }
 
 /// Finds an initiative by (space, folder, name), creating one if none
-/// matches. `folder_name` is optional — omit it for a folderless initiative
+/// matches. An id or a display-id prefix given as the name is that initiative, never the name of
+/// a new one, and a merged initiative resolves to the one that took its tasks.
+/// `folder_name` is optional — omit it for a folderless initiative
 /// directly under the Space, same as ClickUp allows both.
 pub fn find_or_create_initiative(
     conn: &rusqlite::Connection,
@@ -95,6 +97,10 @@ pub fn find_or_create_initiative(
     name: &str,
 ) -> Result<t::Initiative> {
     let space_id = &resolve_space_id(conn, space_id)?;
+    // An id first: a caller that passes one as a name must never create a list named after it.
+    if let Some(found) = t::get_initiative(conn, name.trim())? {
+        return t::current_initiative(conn, found);
+    }
     let folder_id = match folder_name {
         Some(fname) if !fname.trim().is_empty() => {
             Some(find_or_create_folder(conn, space_id, fname)?.id)
@@ -107,7 +113,13 @@ pub fn find_or_create_initiative(
         .into_iter()
         .find(|i| i.slug == target_slug && i.folder_id == folder_id)
     {
+        return t::current_initiative(conn, found);
+    }
+    if let Some(found) = t::initiative_by_id_or_prefix(conn, name)? {
         return Ok(found);
+    }
+    if looks_like_an_id(name.trim()) {
+        bail!("no initiative has the id '{}'", name.trim());
     }
     let space = t::get_space(conn, space_id)?
         .ok_or_else(|| anyhow::anyhow!("space '{space_id}' does not exist"))?;
@@ -121,6 +133,18 @@ pub fn find_or_create_initiative(
         &target_slug,
         &id_prefix,
     )
+}
+
+/// Whether text has the shape `generate_id("in")` makes, so it was meant as an id.
+fn looks_like_an_id(text: &str) -> bool {
+    text.strip_prefix("in-").is_some_and(|rest| {
+        rest.split_once('-').is_some_and(|(stamp, tail)| {
+            stamp.len() >= 13
+                && stamp.chars().all(|c| c.is_ascii_digit())
+                && !tail.is_empty()
+                && tail.chars().all(|c| c.is_ascii_hexdigit())
+        })
+    })
 }
 
 /// Finds a space by slug, creating one (named `name`) if none matches. Only
@@ -166,9 +190,9 @@ pub fn create_task_in(
     };
     let initiative_id = match (initiative_id, parent_initiative) {
         (Some(iid), _) => {
-            t::get_initiative(conn, iid)?
-                .ok_or_else(|| anyhow::anyhow!("initiative '{iid}' does not exist"))?
-                .id
+            let found = t::initiative_by_id_or_prefix(conn, iid)?
+                .ok_or_else(|| anyhow::anyhow!("initiative '{iid}' does not exist"))?;
+            found.id
         }
         (None, Some(parent_iid)) => parent_iid,
         (None, None) => {

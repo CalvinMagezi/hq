@@ -49,7 +49,11 @@ impl SqliteConnectionManager {
         static ID_GEN: AtomicU64 = AtomicU64::new(0);
         let id = ID_GEN.fetch_add(1, Ordering::SeqCst);
         Self {
-            connection_string: format!("file:memdb-{}?mode=memory&cache=shared", id),
+            // SQLite's `memdb` VFS, not shared cache: its connections lock like a file's, so
+            // `busy_timeout` applies and a writer that meets another waits. Shared cache has no
+            // busy wait and failed such a write at once with "table is locked". The leading
+            // slash is what makes the name shared between connections.
+            connection_string: format!("file:/memdb-{id}?vfs=memdb"),
             is_memory: true,
         }
     }
@@ -120,14 +124,6 @@ impl ManageConnection for SqliteConnectionManager {
             }
 
             conn.execute_batch(PRAGMAS)?;
-            if self.is_memory {
-                // Shared-cache mode has no busy wait: a statement that meets another
-                // connection's table lock fails at once with "table is locked", where a file
-                // database would wait. Reading uncommitted rows takes no table locks, so a
-                // write is never refused because another connection is mid-read (and the
-                // reverse). Tests only: a file database never opens this way.
-                conn.execute_batch("PRAGMA read_uncommitted=1;")?;
-            }
             Ok(conn)
         })
     }
@@ -320,7 +316,7 @@ impl Database {
             connection_string: manager.connection_string.clone(),
         });
         let pool = Pool::builder()
-            .max_size(8) // Shared cache allows multiple pooled connections for in-memory DBs
+            .max_size(8) // The named memdb is one database for every connection in the pool
             .build(manager)?;
 
         let conn = pool.get()?;
