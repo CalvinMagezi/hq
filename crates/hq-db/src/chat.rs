@@ -962,7 +962,8 @@ mod tests {
     /// in a chat whose place in the list never moved, and the sender told it was not saved.
     #[test]
     fn a_message_is_saved_with_its_chat_or_not_at_all() {
-        let conn = crate::test_template::memory();
+        let conn = Connection::open_in_memory().unwrap();
+        crate::migrations::run(&conn).unwrap();
         let t = create_thread(&conn, "t", "user", "user").unwrap().thread_id;
         conn.execute_batch(
             "CREATE TEMP TRIGGER no_update BEFORE UPDATE ON main.chat_threads
