@@ -13,6 +13,7 @@ use std::sync::{Arc, LazyLock, RwLock};
 use anyhow::Result;
 use async_trait::async_trait;
 use hq_core::config::{RemoteMcpAsk, RemoteMcpServer};
+use hq_core::types::ValidationResult;
 use serde_json::{Value, json};
 
 use crate::registry::HqTool;
@@ -247,12 +248,16 @@ impl HqTool for RemoteMcpTool {
         Some(BEHAVIORAL_PROMPT)
     }
 
+    async fn validate(&self, args: &Value) -> ValidationResult {
+        if self.discover {
+            return ValidationResult::ok();
+        }
+        ValidationResult::of(remote_tool(args))
+    }
+
     async fn execute(&self, args: Value) -> Result<Value> {
         if !self.discover {
-            let tool = args
-                .get("tool")
-                .and_then(|v| v.as_str())
-                .ok_or_else(|| anyhow::anyhow!("'tool' is required"))?;
+            let tool = remote_tool(&args)?;
             let tool_args = args.get("args").cloned().unwrap_or_else(|| json!({}));
             return self.client.call_tool(tool, tool_args).await;
         }
@@ -277,6 +282,12 @@ impl HqTool for RemoteMcpTool {
             .collect();
         Ok(json!({ "tools": filtered }))
     }
+}
+
+fn remote_tool(args: &Value) -> Result<&str> {
+    args.get("tool")
+        .and_then(Value::as_str)
+        .ok_or_else(|| anyhow::anyhow!("'tool' is required"))
 }
 
 /// Build the discover/call tool pair for every configured remote MCP server.

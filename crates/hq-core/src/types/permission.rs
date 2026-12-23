@@ -67,6 +67,11 @@ impl ValidationResult {
         refusal.map_or(Self::Ok, |why| Self::block(why, 0))
     }
 
+    /// The same for a check that is the first steps of the work itself: its error is the refusal.
+    pub fn of<T>(check: anyhow::Result<T>) -> Self {
+        Self::unless(check.err().map(|e| format!("{e:#}")))
+    }
+
     /// Returns `true` if validation passed.
     pub fn is_ok(&self) -> bool {
         matches!(self, Self::Ok)
