@@ -138,7 +138,15 @@ impl Build<'_> {
         let (accent, band) = (self.accent.clone(), self.band.clone());
         let mut out = String::new();
         let mut number = 0usize;
-        for it in items {
+        // The order the PowerPoint file puts them in: the words, then tables, then pictures and
+        // charts, so the preview shows the slide the file will have.
+        let mut ordered: Vec<&Item> = items.iter().collect();
+        ordered.sort_by_key(|it| match it {
+            Item::Table(_) => 1,
+            Item::Picture { .. } | Item::Chart(_) => 2,
+            _ => 0,
+        });
+        for it in ordered {
             if !matches!(it, Item::Number { .. }) {
                 number = 0;
             }
@@ -196,7 +204,7 @@ impl Build<'_> {
                     }
                 },
                 Item::Chart(chart) => {
-                    if let Some(svg) = chart.svg() {
+                    if let Some(svg) = chart.svg_in(&self.accent) {
                         let name = self.asset("svg", svg.into_bytes());
                         let _ = writeln!(
                             out,

@@ -408,7 +408,12 @@ fn xlsx_with_charts(
 ) -> Result<(Vec<u8>, String, Vec<String>)> {
     let native = crate::charts::native_charts(text, note);
     let style = xlsx_style(text);
-    let (bytes, report) = hq_suite_xlsx::write_xlsx_styled(specs, &native.charts, &style)?;
+    let (bytes, report) = hq_suite_xlsx::write_xlsx_dated(
+        specs,
+        &native.charts,
+        &style,
+        Some(crate::sheets::unix_days_now()),
+    )?;
     let mut line = report.fidelity_line();
     if native.left_out > 0 {
         line.push_str(&format!(

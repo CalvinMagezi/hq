@@ -383,7 +383,9 @@ fn today_is_written_as_a_formula_with_no_saved_value() {
         types: vec![ColType::Text, ColType::Int],
         rows: vec![vec!["2099-01-01".into(), "=A2-TODAY()".into()]],
     };
-    let (_, report) = write_xlsx(&[sheet]).unwrap();
+    // Told the date by the caller: nothing here reads a clock.
+    let (_, report) =
+        write_xlsx_dated(&[sheet], &[], &XlsxStyle::default(), Some(20_800.0)).unwrap();
     assert_eq!(report.formulas_as_text, 0, "TODAY is an Excel function");
     assert_eq!(report.formulas_without_value, 1);
     assert!(report.warnings.is_empty(), "{:?}", report.warnings);

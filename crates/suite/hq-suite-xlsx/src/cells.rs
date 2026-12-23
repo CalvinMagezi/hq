@@ -75,19 +75,19 @@ pub(crate) struct Built {
     pub style: crate::XlsxStyle,
 }
 
-pub(crate) fn build(specs: &[SheetSpec]) -> Built {
-    build_with(specs, true)
+pub(crate) fn build(specs: &[SheetSpec], today: Option<f64>) -> Built {
+    build_with(specs, true, today)
 }
 
 /// With `formulas` off no cell is a formula: text that starts with `=` stays text.
-pub(crate) fn build_with(specs: &[SheetSpec], formulas: bool) -> Built {
+pub(crate) fn build_with(specs: &[SheetSpec], formulas: bool, today: Option<f64>) -> Built {
     let names = unique_names(specs);
     let mut book = Workbook::new();
     // `TODAY()` works out only where the engine is told the date; without it every formula that
     // uses it, or reads one that does, would be reported as broken. The formula itself is still
     // saved with no value, so the program that opens the file works out its own date.
-    if let Ok(since) = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH) {
-        book.set_clock(since.as_secs_f64() / 86_400.0);
+    if let Some(days) = today {
+        book.set_clock(days);
     }
     let indices: Vec<usize> = names
         .iter()

@@ -599,7 +599,7 @@ impl Writer {
 
     /// A drawn chart as a picture, or `None` when it cannot be drawn (the table is written instead).
     fn chart_picture(&mut self, chart: &crate::chart::Chart) -> Option<d::Pic> {
-        let png = crate::render::chart_png(chart)?;
+        let png = crate::render::chart_png(chart, &self.accent)?;
         let (w, h) = image::ImageReader::new(Cursor::new(&png))
             .with_guessed_format()
             .ok()?
