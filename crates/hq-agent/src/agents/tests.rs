@@ -1000,7 +1000,7 @@ fn spawn_guidance_tells_the_parent_to_put_urls_in_a_verifier_goal() {
         vec![std::env::temp_dir()],
     ));
     let tool = SpawnSubagentsTool::new(svc);
-    let text = tool.description().to_string() + &tool.parameters().to_string();
+    let text = tool.description().to_string() + tool.parameters().to_string().as_str();
     assert!(text.contains("every URL it must check"), "{text}");
     assert!(text.contains("put the URLs in its goal"), "{text}");
 }

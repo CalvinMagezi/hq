@@ -800,6 +800,7 @@ impl SessionBuilder {
         }
         session.set_vault_path(vault_path.clone());
         session.set_drop_tool_output(self.config.context_fold.drop_tool_output);
+        session.set_read_script(self.config.agent.read_script);
 
         self.apply_system_prompt(
             &mut session,

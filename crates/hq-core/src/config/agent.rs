@@ -12,6 +12,12 @@ pub struct AgentConfig {
     /// Append-only, never saved to chat history or shown to the person. On by default.
     #[serde(default = "default_true")]
     pub context_meter: bool,
+
+    /// Give the chat a `read_script` tool: a short sandboxed script that makes several reads and
+    /// returns only what it needs, so a chain of reads costs one model call. It can call only
+    /// search, list and read tools, under the same rules as a direct call. On by default.
+    #[serde(default = "default_true")]
+    pub read_script: bool,
 }
 
 fn default_agent_name() -> String {
@@ -26,6 +32,7 @@ impl Default for AgentConfig {
         Self {
             name: default_agent_name(),
             context_meter: true,
+            read_script: true,
         }
     }
 }
