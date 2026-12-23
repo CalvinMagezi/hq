@@ -23,7 +23,7 @@ const starting = (over: object): Report => ({
 })
 
 describe('This computer tab', () => {
-  test('off says HQ Hub starts nothing by itself', () => {
+  test('off says AgentHQ starts nothing by itself', () => {
     const v = view(base, false, null)
     expect(v.title).toBe('HQ is off')
     expect(v.lines[0]).toContain('starts nothing by itself')
@@ -59,7 +59,7 @@ describe('This computer tab', () => {
   test('a held port blocks Open HQ and says it waits', () => {
     const v = view({ ...base, serves_hub: true }, true, null)
     expect(v.kind).toBe('port_held')
-    expect(v.openWhy).toBe("Open HQ waits until HQ Hub holds the port itself.")
+    expect(v.openWhy).toBe("Open HQ waits until AgentHQ holds the port itself.")
   })
   test('stopping is risky only while helpers are working', () => {
     expect(stopIsRisky(base)).toBe(false)

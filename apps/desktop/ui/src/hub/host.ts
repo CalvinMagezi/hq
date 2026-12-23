@@ -69,8 +69,8 @@ function renderHostActions(r: Report, v: ReturnType<typeof describe>) {
 }
 
 function renderHostSettings(r: Report, settings: Settings) {
-  $('launch-title').textContent = t('hub_launch_title')
-  $('launch-note').textContent = `${t('hub_launch_row')}. ${t('hub_launch_note')}`
+  $('launch-title').textContent = t('hub_launch_row')
+  $('launch-note').textContent = t('hub_launch_note')
   $('set-start-on-launch').setAttribute('aria-checked', String(settings.start_host_on_launch))
   $('program-title').textContent = t('hub_program_title')
   const program = r.program

@@ -210,7 +210,7 @@ pub struct ForwardNotOurs {
     pub held_elsewhere: bool,
 }
 
-pub const FORWARD_WAIT_LINE: &str = "HQ's bridge isn't running on this Mac, so HQ Hub can't reach your HQ yet. Start it with hq bridge serve.";
+pub const FORWARD_WAIT_LINE: &str = "HQ's bridge isn't running on this Mac, so AgentHQ can't reach your HQ yet. Start it with hq bridge serve.";
 
 /// Where the window's HQ is reachable from this machine: the paired hub's web app on its forward
 /// when the config has one, else this machine's own web server. The app talks to either only over
