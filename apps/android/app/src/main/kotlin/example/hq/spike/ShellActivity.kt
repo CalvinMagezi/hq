@@ -435,6 +435,8 @@ class ShellActivity : ComponentActivity() {
     private fun tryStartAgain() {
         HqServices.get(applicationContext).restartWait()
         HqServices.ensureHubRunning(this)
+        // The hub may be up and hq not: then it is waiting out a crash, for up to a minute.
+        HubService.startNow()
     }
 
     private fun openBatterySettings() {
