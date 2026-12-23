@@ -7,6 +7,7 @@ mod catalog;
 pub mod context;
 mod credits;
 mod drop_output;
+mod loaded_tools;
 pub mod r#loop;
 mod meter;
 mod read_script;
@@ -289,6 +290,9 @@ pub struct AgentSession {
     /// Offer the model `read_script` (see `read_script.rs`). Fixed for the session, like
     /// `drop_tool_output`.
     pub(super) read_script: bool,
+    /// Leave the declared tools as they are when `tool_search` loads one, and have the model run it
+    /// through `call_tool` (see `loaded_tools.rs`). Set with `context_fold.stable_tools`.
+    pub(super) stable_tools: bool,
     /// The taint its governed tools share, so the skill review knows whether the session read
     /// text an outsider could have written. `None` (a session not built by `SessionBuilder`)
     /// counts as tainted.
@@ -371,6 +375,7 @@ impl AgentSession {
             vault_path: None,
             drop_tool_output: false,
             read_script: false,
+            stable_tools: false,
             taint: None,
             egress_gate: None,
             start_time: Instant::now(),

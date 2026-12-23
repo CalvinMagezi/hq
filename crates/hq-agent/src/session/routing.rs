@@ -373,7 +373,9 @@ impl AgentSession {
         let found: Vec<String> = matches.iter().map(|(name, _)| name.clone()).collect();
         for name in &found {
             // Declared from the next request on, so the model can call it like any other tool.
-            tools.activate(name);
+            if !self.stable_tools {
+                tools.activate(name);
+            }
             self.note_routing(hq_db::tool_routing::ACTIVATION, name);
             if self.last_hinted.contains(name) {
                 self.note_routing(hq_db::tool_routing::HINT_FOLLOWED, name);
@@ -381,9 +383,11 @@ impl AgentSession {
         }
         // The full schema reaches the model as a declared tool on the next request, so the
         // result only needs the call shape and what the tool is for.
-        let mut output = String::from(
-            "Loaded. You can call these now; the full parameter schema is attached to each.\n\n",
-        );
+        let mut output = String::from(if self.stable_tools {
+            "Found. Run one with call_tool: its name, and args that fit the schema given here.\n\n"
+        } else {
+            "Loaded. You can call these now; the full parameter schema is attached to each.\n\n"
+        });
         for name in &found {
             if let Some(def) = tools.definition_for(name) {
                 let shape = hq_tool_api::registry::signature_of(&def.name, &def.parameters);
@@ -393,6 +397,9 @@ impl AgentSession {
                     .map(|(_, h)| h.as_str())
                     .unwrap_or("");
                 output.push_str(&format!("- {shape}: {hint}\n"));
+                if self.stable_tools {
+                    output.push_str(&format!("  schema: {}\n", def.parameters));
+                }
             }
         }
         // The usage notes of tools that were not loaded stay out of the system message (it is

@@ -308,7 +308,12 @@ impl AgentSession {
                         builder.name = name;
                     }
                     builder.arguments.push_str(&arguments_delta);
-                    if !builder.announced && !builder.id.is_empty() && !builder.name.is_empty() {
+                    // `call_tool` is announced under the real tool's name once its arguments are in.
+                    if !builder.announced
+                        && !builder.id.is_empty()
+                        && !builder.name.is_empty()
+                        && builder.name != super::loaded_tools::CALL_TOOL
+                    {
                         builder.announced = true;
                         self.emit_from(
                             EventSource::Backend(active_backend.clone()),

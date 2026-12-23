@@ -22,6 +22,8 @@ pub(super) struct PromptInputs<'a> {
     pub(super) identity: String,
     /// See `plans_in_hq`.
     pub(super) plans_in_hq: bool,
+    /// See `reads_code`.
+    pub(super) reads_code: bool,
 }
 
 impl SessionBuilder {
@@ -88,6 +90,7 @@ impl SessionBuilder {
                     tool_catalog: inputs.weak_catalog,
                     can_build_self,
                     plans_in_hq: inputs.plans_in_hq,
+                    reads_code: inputs.reads_code,
                 },
             );
 
@@ -338,6 +341,28 @@ pub(super) struct DerivedPromptBlocks<'a> {
     /// claim that the agent can build/modify its own source here.
     pub(super) can_build_self: bool,
     pub(super) plans_in_hq: bool,
+    pub(super) reads_code: bool,
+}
+
+/// How to work, for a session that has the code tools in front of it.
+const CODE_TOOLS_BLOCK: &str = "## Tool Usage\n\nYou are the primary coding agent. Use your tools proactively.\n\
+    Always verify by reading actual code before making claims.\n\
+    **MANDATORY: Search -> Read -> Answer.**\n\
+    1. Use `grep` to find relevant code.\n\
+    2. Use `read_file` with specific line ranges before editing.\n\
+    3. Answer ONLY with evidence: file paths, line numbers, quoted code.\n\
+    **Key tools:** `grep`, `read_file`, `edit_file`.\n";
+
+/// The same for one that does not, such as the chat on a phone: told to quote code with tools it
+/// lacks, it went looking for them or answered as if it were in a repository.
+const PLAIN_TOOLS_BLOCK: &str = "## Tool Usage\n\nUse your tools proactively, and look before you answer: \
+    what the owner's notes, tasks or the web can settle is never a guess. \
+    Say where a fact came from when it matters.\n";
+
+/// Whether the tools the coding rules name are ones this session can call right away. `names` are
+/// the tools whose schemas it sends.
+pub(super) fn reads_code<'a>(mut names: impl Iterator<Item = &'a str>) -> bool {
+    names.any(|n| n == "read_file")
 }
 
 const PLANNING_BLOCK: &str = "## Planning\n\nFor work with several steps, or that changes something outside this chat, \
@@ -376,6 +401,7 @@ pub(super) fn build_harness_block(
         tool_catalog,
         can_build_self,
         plans_in_hq,
+        reads_code,
     } = derived;
     let mut parts = Vec::new();
     parts.push(format!(
@@ -406,26 +432,24 @@ pub(super) fn build_harness_block(
          don't claim you can branch, edit, or `cargo build` this repo from here.\n"
             .to_string()
     });
-    parts.push(
-        "## Tool Usage\n\nYou are the primary coding agent. Use your tools proactively.\n\
-         Always verify by reading actual code before making claims.\n\
-         **MANDATORY: Search -> Read -> Answer.**\n\
-         1. Use `grep` to find relevant code.\n\
-         2. Use `read_file` with specific line ranges before editing.\n\
-         3. Answer ONLY with evidence: file paths, line numbers, quoted code.\n\
-         **Key tools:** `grep`, `read_file`, `edit_file`.\n"
-            .to_string(),
-    );
+    let tool_rules = if reads_code {
+        CODE_TOOLS_BLOCK
+    } else {
+        PLAIN_TOOLS_BLOCK
+    };
+    parts.push(tool_rules.to_string());
     if plans_in_hq {
         parts.push(PLANNING_BLOCK.to_string());
     }
     let delegation = match preset {
-        crate::tool_policy::Preset::LocalGemma | crate::tool_policy::Preset::Cloud => {
+        crate::tool_policy::Preset::LocalGemma | crate::tool_policy::Preset::Cloud
+            if reads_code =>
+        {
             "**Delegation:** `spawn_subagents` for parallel research.\n"
         }
-        crate::tool_policy::Preset::Subagent => "",
-        // Named agents use their own profile; no delegation hint added.
-        crate::tool_policy::Preset::Named(_) => "",
+        // Sub-agents do not delegate, and named agents use their own profile. A session whose
+        // delegation tool waits to be loaded finds it in the catalog with the rest.
+        _ => "",
     };
     if !delegation.is_empty() {
         parts.push(delegation.to_string());

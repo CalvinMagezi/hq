@@ -410,10 +410,11 @@ impl AgentSession {
             if !content.is_empty() {
                 last_text = content.clone();
             }
-            let unreadable = take_unreadable(&mut tool_calls, cut_short);
+            let mut unreadable = take_unreadable(&mut tool_calls, cut_short);
             if !blank {
                 self.push_assistant(rest, tool_calls.clone());
             }
+            let tool_calls = self.calls_to_run(tool_calls, &mut unreadable);
 
             // Terminal when: the model asked for no tools, the backend does not
             // drive our tool loop (CLI), or the turn ended in a post-output error.
@@ -736,6 +737,9 @@ impl AgentSession {
                     }
                 }),
             });
+            if self.stable_tools {
+                tool_defs.push(super::loaded_tools::definition());
+            }
         }
 
         let mut request_messages = Vec::new();

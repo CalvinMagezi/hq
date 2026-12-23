@@ -177,6 +177,7 @@ async fn web_chat_has_the_writers_and_the_shell() {
 fn implementor_block(can_build_self: bool) -> String {
     let derived = DerivedPromptBlocks {
         can_build_self,
+        reads_code: true,
         ..Default::default()
     };
     let block = build_harness_block(
@@ -202,6 +203,32 @@ fn implementor_prompt_block_is_pinned() {
     assert!(block.trim_end().ends_with("CALLER INSTRUCTIONS"));
     let building = implementor_block(true);
     assert!(building.contains("Development work on your own source"));
+}
+
+#[tokio::test]
+async fn the_phone_chat_is_not_told_to_use_code_tools_it_does_not_have() {
+    use crate::builder::SessionProfile::Standard;
+    for (mobile, coding) in [(true, false), (false, true)] {
+        let session = super::tests::build_measurement_session_with(Standard, |c| {
+            if mobile {
+                c.profile = hq_core::config::Profile::Mobile;
+            }
+        })
+        .await;
+        let prompt = session.system_prompt().unwrap_or_default();
+        for words in [
+            "primary coding agent",
+            "`edit_file`",
+            "`spawn_subagents` for",
+        ] {
+            assert_eq!(
+                prompt.contains(words),
+                coding,
+                "{words}, on a phone: {mobile}"
+            );
+        }
+        assert!(prompt.contains("## Tool Usage\n\n"));
+    }
 }
 
 /// Names that look like a tool (`word_word`) in a built-in skill's `hints:` line.

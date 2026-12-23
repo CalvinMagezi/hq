@@ -17,6 +17,8 @@ use crate::session::SessionConfig;
 
 #[path = "cut_reply_tests.rs"]
 mod cut_reply_tests;
+#[path = "loaded_tools_tests.rs"]
+mod loaded_tools_tests;
 
 #[test]
 fn builders_into_tool_calls_defaults_unparseable_arguments_to_an_empty_object() {
