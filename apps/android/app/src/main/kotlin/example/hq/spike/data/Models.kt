@@ -26,7 +26,10 @@ data class ChatThread(
 }
 
 /** A tool call a reply made, from the saved `meta.tool_steps` or from live `tool_start` and `tool_end` frames. */
-data class ToolStep(val id: String, val name: String, val args: String?, val result: String?, val durationMs: Long?)
+data class ToolStep(val id: String, val name: String, val args: String?, val result: String?, val durationMs: Long?, val words: StepWords? = null)
+
+/** HQ's plain line for a step: a catalogue key (without `step_`) and the names that go in it. */
+data class StepWords(val key: String, val params: Map<String, String> = emptyMap())
 
 /** Something HQ offers to do under a reply (`meta.offer`), chosen on the device; the model never sees it. Yes sends [reply], or puts it in the composer when [send] is false. [laterUsed]: it already came back from Later once, so Later is not shown again. */
 data class Offer(val kind: String, val line: String, val reply: String, val send: Boolean, val laterUsed: Boolean = false) {
@@ -150,8 +153,15 @@ private fun JSONArray?.toToolSteps(): List<ToolStep> {
             args = s.optStringOrNull("args"),
             result = s.optStringOrNull("result"),
             durationMs = if (s.has("duration_ms") && !s.isNull("duration_ms")) s.getLong("duration_ms") else null,
+            words = s.optJSONObject("step").toStepWords(),
         )
     }
+}
+
+internal fun JSONObject?.toStepWords(): StepWords? {
+    val key = this?.optString("key")?.takeIf { it.isNotBlank() } ?: return null
+    val params = optJSONObject("params")
+    return StepWords(key, params?.keys()?.asSequence()?.associateWith { params.optString(it) }.orEmpty())
 }
 
 internal fun JSONObject.optStringOrNull(key: String): String? = if (has(key) && !isNull(key)) getString(key) else null

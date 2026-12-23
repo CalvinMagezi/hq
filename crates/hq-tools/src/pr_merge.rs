@@ -728,6 +728,10 @@ impl HqTool for PrMergeTool {
         TOOL
     }
 
+    fn search_hint(&self) -> Option<&str> {
+        Some("Merge a pull request with approval")
+    }
+
     fn description(&self) -> &str {
         "Merge pull requests the owner names. Two steps. First action check with prs: [\"<owner>/<repo>#<n>\" or the pull request address, ...]: HQ reads each one and reports which are ready (open, not a draft, mergeable, every check passed) and which are not and why; nothing merges. Then action merge with prs: [{pr, sha}] for the ready ones, using the sha check reported: the owner gets ONE approval card listing every pull request with its branch, commit and passing checks, and HQ squash-merges them only after they approve. Never forces. If check says owner_can_accept, ask the owner; if they accept, pass waive: [word] on that pull request in both calls. If only checks are running, call pr_watch. Optional host."
     }

@@ -24,6 +24,7 @@ import { Route as HelpersRouteImport } from './routes/helpers'
 import { Route as ConnectRouteImport } from './routes/connect'
 import { Route as ChatRouteImport } from './routes/chat'
 import { Route as BarRouteImport } from './routes/bar'
+import { Route as ActivityRouteImport } from './routes/activity'
 import { Route as IndexRouteImport } from './routes/index'
 import { Route as SettingsIndexRouteImport } from './routes/settings/index'
 import { Route as NotesIndexRouteImport } from './routes/notes/index'
@@ -128,6 +129,11 @@ const ChatRoute = ChatRouteImport.update({
 const BarRoute = BarRouteImport.update({
   id: '/bar',
   path: '/bar',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ActivityRoute = ActivityRouteImport.update({
+  id: '/activity',
+  path: '/activity',
   getParentRoute: () => rootRouteImport,
 } as any)
 const IndexRoute = IndexRouteImport.update({
@@ -283,6 +289,7 @@ const NotesNIdRoute = NotesNIdRouteImport.update({
 
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
+  '/activity': typeof ActivityRoute
   '/bar': typeof BarRoute
   '/chat': typeof ChatRouteWithChildren
   '/connect': typeof ConnectRoute
@@ -330,6 +337,7 @@ export interface FileRoutesByFullPath {
 }
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
+  '/activity': typeof ActivityRoute
   '/bar': typeof BarRoute
   '/chat': typeof ChatRouteWithChildren
   '/connect': typeof ConnectRoute
@@ -376,6 +384,7 @@ export interface FileRoutesByTo {
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
   '/': typeof IndexRoute
+  '/activity': typeof ActivityRoute
   '/bar': typeof BarRoute
   '/chat': typeof ChatRouteWithChildren
   '/connect': typeof ConnectRoute
@@ -425,6 +434,7 @@ export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
   fullPaths:
     | '/'
+    | '/activity'
     | '/bar'
     | '/chat'
     | '/connect'
@@ -472,6 +482,7 @@ export interface FileRouteTypes {
   fileRoutesByTo: FileRoutesByTo
   to:
     | '/'
+    | '/activity'
     | '/bar'
     | '/chat'
     | '/connect'
@@ -517,6 +528,7 @@ export interface FileRouteTypes {
   id:
     | '__root__'
     | '/'
+    | '/activity'
     | '/bar'
     | '/chat'
     | '/connect'
@@ -565,6 +577,7 @@ export interface FileRouteTypes {
 }
 export interface RootRouteChildren {
   IndexRoute: typeof IndexRoute
+  ActivityRoute: typeof ActivityRoute
   BarRoute: typeof BarRoute
   ChatRoute: typeof ChatRouteWithChildren
   ConnectRoute: typeof ConnectRoute
@@ -687,6 +700,13 @@ declare module '@tanstack/react-router' {
       path: '/bar'
       fullPath: '/bar'
       preLoaderRoute: typeof BarRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/activity': {
+      id: '/activity'
+      path: '/activity'
+      fullPath: '/activity'
+      preLoaderRoute: typeof ActivityRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/': {
@@ -1021,6 +1041,7 @@ const VaultRouteWithChildren = VaultRoute._addFileChildren(VaultRouteChildren)
 
 const rootRouteChildren: RootRouteChildren = {
   IndexRoute: IndexRoute,
+  ActivityRoute: ActivityRoute,
   BarRoute: BarRoute,
   ChatRoute: ChatRouteWithChildren,
   ConnectRoute: ConnectRoute,

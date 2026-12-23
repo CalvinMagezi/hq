@@ -191,21 +191,25 @@ fn the_session_is_the_runtimes_word_and_is_signed_for_the_host() {
         Some("web:t1")
     );
     let mut params = json!({});
-    add_session(&mut params, "web:t1", "browser.act", &Signing::Install).unwrap();
+    let challenge = browser_approval::challenge();
+    add_session(
+        &mut params,
+        "web:t1",
+        "browser.act",
+        &Signing::Install,
+        &challenge,
+    )
+    .unwrap();
     assert_eq!(
-        browser_approval::verified_session(&params, "browser.act").as_deref(),
-        Some("web:t1")
+        browser_approval::verified_session("browser.act", &params).as_deref(),
+        Ok("web:t1")
     );
-    assert_eq!(
-        browser_approval::verified_session(&params, "browser.grant"),
-        None,
+    assert!(
+        browser_approval::verified_session("browser.grant", &params).is_err(),
         "the proof is for the call it was made for"
     );
     params[browser_approval::SESSION_PARAM] = json!("web:t2");
-    assert_eq!(
-        browser_approval::verified_session(&params, "browser.act"),
-        None
-    );
+    assert!(browser_approval::verified_session("browser.act", &params).is_err());
 }
 
 #[test]
@@ -249,9 +253,17 @@ fn this_computer_signs_with_the_install_key_and_another_needs_its_gate_key() {
 #[test]
 fn an_approval_the_tool_mints_is_bound_to_method_params_and_session() {
     let mut params = json!({"profile": "p1"});
-    add_session(&mut params, "web:t1", "browser.grant", &Signing::Install).unwrap();
+    let challenge = browser_approval::challenge();
+    add_session(
+        &mut params,
+        "web:t1",
+        "browser.grant",
+        &Signing::Install,
+        &challenge,
+    )
+    .unwrap();
     let token = Signing::Install
-        .approval("browser.grant", &params, "web:t1")
+        .approval("browser.grant", &params, "web:t1", &challenge)
         .unwrap();
     params[browser_approval::APPROVAL_PARAM] = json!(token);
     assert!(browser_approval::consume("browser.act", &params).is_err());
@@ -260,6 +272,20 @@ fn an_approval_the_tool_mints_is_bound_to_method_params_and_session() {
         browser_approval::consume("browser.grant", &params).is_err(),
         "single use"
     );
+}
+
+#[test]
+fn a_sign_in_waits_for_a_card_and_a_step_carrying_text_is_refused_before_one() {
+    let step = json!({"kind": "fill_secret", "ref": "e1",
+        "secret": {"name": "acme", "field": "password"}});
+    let call = json!({"action": "act", "step": step});
+    assert!(refusal(&call).is_none(), "{:?}", refusal(&call));
+    assert!(needs_owner_card(&call));
+    let mut typed = call.clone();
+    typed["step"]["text"] = json!("hunter22");
+    assert!(refusal(&typed).unwrap().contains("never carries text"));
+    assert!(!output_taints(&json!({"action": "credential_list"})));
+    assert!(!needs_owner_card(&json!({"action": "credential_list"})));
 }
 
 #[test]
@@ -349,16 +375,19 @@ mod gate_signed {
         let call = |key: hq_gate::ClientKey| {
             let signing = Signing::Gate(Box::new(key));
             let mut params = json!({"step": {"kind": "click", "ref": "e1"}});
-            add_session(&mut params, "web:t1", "browser.act", &signing).unwrap();
-            let token = signing.approval("browser.act", &params, "web:t1").unwrap();
+            let challenge = host::challenge();
+            add_session(&mut params, "web:t1", "browser.act", &signing, &challenge).unwrap();
+            let token = signing
+                .approval("browser.act", &params, "web:t1", &challenge)
+                .unwrap();
             params[host::APPROVAL_PARAM] = json!(token);
             params
         };
         let params = call(hq_gate::ClientKey::load(&dir.path().join("listed.key")).unwrap());
-        assert_eq!(host::consume("browser.act", &params), Ok(()));
+        assert!(host::consume("browser.act", &params).is_ok());
         assert_eq!(
             host::consume("browser.act", &params),
-            Err(host::Refusal::Spent)
+            Err(host::Refusal::Stale)
         );
 
         let params = call(unlisted);
@@ -374,5 +403,61 @@ mod gate_signed {
             host::consume("browser.act", &params),
             Err(host::Refusal::Forged)
         );
+    }
+}
+
+#[test]
+fn hqs_own_pages_are_known_by_the_origins_it_is_served_from() {
+    let served = vec!["https://hq.example.ts.net/".to_string()];
+    assert!(is_hq_origin("https://hq.example.ts.net", &served));
+    assert!(!is_hq_origin("https://example.com", &served));
+    assert!(!is_hq_origin("https://hq.example.ts.net", &[]));
+}
+
+#[test]
+fn the_grant_card_says_how_long_one_yes_lasts() {
+    let args = json!({"action": "grant", "minutes": 480});
+    assert_eq!(
+        grant_title(&args).unwrap(),
+        "HQ wants to use your Chrome for 8 hours"
+    );
+    assert!(grant_note(&args).unwrap().contains("still ask each time"));
+    assert_eq!(
+        grant_title(&json!({"action": "grant"})).unwrap(),
+        "HQ wants to use your Chrome for 30 minutes"
+    );
+    assert_eq!(
+        grant_title(&json!({"action": "grant", "minutes": 90})).unwrap(),
+        "HQ wants to use your Chrome for 1 h 30 min"
+    );
+    assert!(grant_title(&json!({"action": "look"})).is_none());
+}
+
+#[test]
+fn a_lend_names_a_helper_and_whole_sites_and_its_card_says_them() {
+    let good = json!({"action": "lend", "helper": "hs-1", "origins": ["https://example.com/app"], "minutes": 120});
+    assert!(refusal(&good).is_none(), "{:?}", refusal(&good));
+    assert!(needs_owner_card(&good));
+    assert_eq!(
+        grant_title(&good).unwrap(),
+        "HQ wants to lend your Chrome to a helper for 2 hours"
+    );
+    let note = grant_note(&good).unwrap();
+    assert!(
+        note.contains("hs-1") && note.contains("https://example.com for 2 hours"),
+        "{note}"
+    );
+    assert_eq!(
+        params_for("lend", &good)["origins"],
+        json!(["https://example.com"])
+    );
+    for bad in [
+        json!({"action": "lend", "origins": ["https://example.com"]}),
+        json!({"action": "lend", "helper": "hs-1"}),
+        json!({"action": "lend", "helper": "hs-1", "origins": []}),
+        json!({"action": "lend", "helper": "hs-1", "origins": ["file:///etc/passwd"]}),
+        json!({"action": "lend", "helper": "hs-1", "origins": ["https://example.com", "nonsense"]}),
+    ] {
+        assert!(refusal(&bad).is_some(), "{bad}");
     }
 }

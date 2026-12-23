@@ -135,7 +135,7 @@ export function askText(v: Versions): string {
     `The desktop app updated to ${v.app}, and not everything on this Mac is on it:`,
     ...rows,
     '',
-    'Look at what is running on the desk and tell me whether I can bring the rest onto the new build without losing work.',
+    'Look at what the helpers are running and tell me whether I can bring the rest onto the new build without losing work.',
     'If a restart would end terminals, say which ones and what is in them first. Do not restart anything without asking me.',
   ].join('\n')
 }

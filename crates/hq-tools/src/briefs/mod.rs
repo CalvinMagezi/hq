@@ -275,6 +275,10 @@ pub fn gather(db: &Database, config: &HqConfig, now: DateTime<Utc>, today: Naive
             Ok(())
         })
     });
+    ok_or_log("meetings", || {
+        s.meetings = crate::intake::calendar::meetings_on(db, &config.vault_path, today)?;
+        Ok(())
+    });
     ok_or_log("helpers", || {
         let counts = db.with_conn(|c| {
             hq_db::fleet_digest::counts_between(c, now - Duration::hours(24), now)

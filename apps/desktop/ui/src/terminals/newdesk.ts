@@ -51,8 +51,8 @@ export function branchFromJob(job: string): string {
 
 /** Client-side check before calling Rust; Rust runs the authoritative validation. */
 export function validateDeskDraft(draft: DeskDraft): string | null {
-  if (!draft.agent.trim()) return 'Pick an agent to work at this desk.'
-  if (!draft.job.trim()) return 'Describe the job before opening the desk.'
+  if (!draft.agent.trim()) return 'Pick an agent for this helper.'
+  if (!draft.job.trim()) return 'Describe the job before starting the helper.'
   return validateBranchName(draft.branch.trim())
 }
 
@@ -183,7 +183,7 @@ function el<K extends keyof HTMLElementTagNameMap>(
 function buildHeader(doc: Document, floorName: string, onClose: () => void): HTMLElement {
   const head = el(doc, 'div', 'nd-head')
   const titleWrap = el(doc, 'div', 'nd-title-wrap')
-  const title = el(doc, 'h2', 'nd-title', `New desk on ${floorName}`)
+  const title = el(doc, 'h2', 'nd-title', `New helper on ${floorName}`)
   title.id = 'nd-title'
   titleWrap.append(icon(doc, 'desk', 18), title)
   const esc = el(doc, 'button', 'nd-esc', 'esc')
@@ -237,7 +237,7 @@ function buildJobField(doc: Document): { wrap: HTMLElement; input: HTMLTextAreaE
   const input = el(doc, 'textarea', 'nd-textarea')
   input.rows = 3
   input.required = true
-  input.placeholder = 'Describe what this desk should do'
+  input.placeholder = 'Describe what this helper should do'
   wrap.append(input)
   return { wrap, input }
 }
@@ -269,7 +269,7 @@ function buildFooter(
   const submit = el(doc, 'button', 'nd-submit')
   submit.type = 'button'
   submit.disabled = disabled
-  submit.append(el(doc, 'span', '', 'Open the desk'), el(doc, 'kbd', 'nd-kbd', '⌘↵'))
+  submit.append(el(doc, 'span', '', 'Start the helper'), el(doc, 'kbd', 'nd-kbd', '⌘↵'))
   submit.addEventListener('click', onSubmit)
   wrap.append(cancel, submit)
   return { wrap, submit }

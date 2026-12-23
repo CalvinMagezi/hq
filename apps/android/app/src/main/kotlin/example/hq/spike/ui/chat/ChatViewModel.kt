@@ -7,6 +7,7 @@ import android.content.Intent
 import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import example.hq.spike.data.TopicItem
 import example.hq.spike.data.ChatEvent
 import example.hq.spike.data.ChatOutbox
 import example.hq.spike.data.HqClient
@@ -31,9 +32,12 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import online.agenthq.lexicon.WordFix
 import example.hq.spike.data.createNote
 import example.hq.spike.data.note
 
@@ -53,7 +57,8 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
     private val sentContexts = mutableMapOf<String, List<ContextRef>>()
     private val sentFiles = mutableMapOf<String, List<PendingFile>>()
     private val composer = ComposerController(app, client, _state, viewModelScope)
-    private val dictation = ComposerDictation(app, _state, viewModelScope, keep = { text -> setDraft(text) })
+    private val words = example.hq.spike.voice.PersonalWords.get(app)
+    private val dictation = ComposerDictation(app, _state, viewModelScope, keep = { text -> setDraft(text) }, heard = ::offerFixes)
     private val exporter = NoteExporter(app, client, viewModelScope)
     private val sessions = SessionsController(app, client, _state, viewModelScope)
     private val noteFiles = NoteFileController(app, client, _state, viewModelScope)
@@ -92,7 +97,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
     var isGithubConnected: () -> Boolean = { false }
 
     val actions = ChatActions(
-        onDraft = ::setDraft, onDictate = dictation::start, onStopDictating = dictation::stop, onSend = ::send, onRetrySend = ::retrySend, onRemoveQueued = ::removeQueued, onQuickReply = ::quickReply, onQuickOther = ::replyTo, onNowPick = ::pickNow, onNowAnswer = ::answerNow,
+        onDraft = ::setDraft, onDictate = dictation::start, onStopDictating = dictation::stop, onDictateSend = ::stopAndSend, onAcceptFix = ::acceptFix, onRejectFix = ::rejectFix, onPicking = dictation::expectAway, onWantSpeech = { example.hq.spike.voice.VoiceEngines.speechReady(getApplication<Application>()).want() }, onSend = ::send, onRetrySend = ::retrySend, onRemoveQueued = ::removeQueued, onQuickReply = ::quickReply, onQuickOther = ::replyTo, onNowPick = ::pickNow, onNowAnswer = ::answerNow,
         brief = BriefActions(onToggle = ::toggleBrief, onGotIt = { actOnBrief("ack", BriefReceipt.Acked) }, onSnooze = { actOnBrief("snooze", BriefReceipt.Snoozed) }, onSkip = { actOnBrief("skip", BriefReceipt.Skipped) }, onStart = ::startFromBrief, onChoose = ::chooseOnBrief, onUndo = ::undoBrief, onRowAct = ::rowActOnBrief),
         onStop = ::stop, onSendNow = ::sendNow, onRetry = ::retry,
         onBackToMain = ::backToMain, onOpenChat = ::openThread,
@@ -138,6 +143,8 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
         showSavedChat()
         // Subjects already refused on this phone are not offered again.
         _state.update { it.copy(topics = it.topics.copy(offerGone = declines.all())) }
+        // Topic names are words the owner uses: dictation offers them when it may have misheard one.
+        viewModelScope.launch { _state.map { it.topics.items }.distinctUntilChanged().collect { items -> words.given("topics", topicNames(items)) } }
         viewModelScope.launch { exporter.state.collect { e -> _state.update { it.copy(export = e) } } }
         viewModelScope.launch { services.connection.events.collect { if (!frozen) handle(it) } }
         viewModelScope.launch {
@@ -262,7 +269,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     private fun setDraft(text: String) {
-        _state.update { it.copy(draft = text) }
+        _state.update { it.copy(draft = text, wordFixes = if (text.isBlank()) emptyList() else it.wordFixes) }
         // The words of a message being edited are never kept as the draft: they would come back after a restart as if typed. The draft that was there is kept as it was.
         if (_state.value.editing == null) drafts.save(draftKey(_state.value.threadId), text)
     }
@@ -324,7 +331,10 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
         if (replaceFrom == null && (s.offline || s.running || waitingHere)) {
             // The outbox keeps plain words only. An off-the-record message must never go out as an ordinary one, so it stays in the composer.
             if (marks.offRecord) return _state.update { it.copy(notice = Notice(getApplication<Application>().getString(R.string.chat_off_record_waits))) }
-            if (marks.replyTo == null) return queue(clientId, text, sendFiles, sendContexts, fromComposer, marks.topic)
+            if (marks.replyTo == null) {
+                if (fromComposer) learnWords(text, offRecord = false)
+                return queue(clientId, text, sendFiles, sendContexts, fromComposer, marks.topic)
+            }
         }
         if (!s.connected || s.running) {
             // A reply to one message cannot wait in line (the outbox keeps plain words). Send looked pressable, so say why nothing happened.
@@ -334,7 +344,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
         pending += clientId
         lastQuestion = LastQuestion(s.threadId, text, sendFiles, sendContexts)
         val kept = if (replaceFrom == null) s.messages else s.messages.takeWhile { it.id != replaceFrom }
-        if (fromComposer) { sentContexts[clientId] = sendContexts; sentFiles[clientId] = s.files }
+        if (fromComposer) { sentContexts[clientId] = sendContexts; sentFiles[clientId] = s.files; learnWords(text, marks.offRecord) }
         if (replaceFrom != null) sentReplace[clientId] = replaceFrom
         sentMarks[clientId] = marks
         val replaced = replaceFrom?.let { id -> s.messages.firstOrNull { it.id == id } }
@@ -350,7 +360,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
                 composerSent = if (fromComposer) it.composerSent + 1 else it.composerSent,
             )
             // Sending an edit gives back the draft that was set aside; any other send empties the box.
-            if (fromComposer) sent.copy(draft = if (replaceFrom != null) drafts.read(draftKey(s.threadId)) else "", contexts = emptyList(), files = emptyList(), replyingTo = null) else sent
+            if (fromComposer) sent.copy(draft = if (replaceFrom != null) drafts.read(draftKey(s.threadId)) else "", contexts = emptyList(), files = emptyList(), replyingTo = null, wordFixes = emptyList()) else sent
         }
         if (fromComposer && replaceFrom == null) drafts.clear(draftKey(s.threadId))
         if (!services.connection.sendChat(withContext(text, sendContexts), s.threadId, clientId, replaceFrom, sendFiles, marks = marks)) markNotSent(clientId)
@@ -863,7 +873,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
         val row = _state.value.chats.firstOrNull { it.id == id }
         _state.update {
             it.copy(threadId = id, savedAtMs = null, earlier = mainThreadId != null && id != mainThreadId, title = row?.title ?: it.title, messages = emptyList(), live = null, failed = false,
-                draft = drafts.read(draftKey(id)), contexts = emptyList(), files = emptyList(), editing = null, replyingTo = null, offRecord = false, pressed = null, hasOlder = false, hasNewer = false, focus = null, offerResult = null, replyCompletedInSession = false, sessions = SessionsUi(), topics = TopicsUi(config = it.topics.config, offerGone = it.topics.offerGone))
+                draft = drafts.read(draftKey(id)), contexts = emptyList(), files = emptyList(), editing = null, replyingTo = null, offRecord = false, pressed = null, hasOlder = false, hasNewer = false, focus = null, offerResult = null, replyCompletedInSession = false, sessions = SessionsUi(), wordFixes = emptyList(), topics = TopicsUi(config = it.topics.config, offerGone = it.topics.offerGone))
         }
         sessions.cancelPoll()
         mergeQueued()
@@ -913,7 +923,19 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
     private fun focusServed() = _state.update { if (it.focusServed == it.focusDraft) it else it.copy(focusServed = it.focusDraft) }
 
     /** The app went out of sight for good (not a turn of the screen): the microphone is only ever open in front of the owner. */
-    fun stopDictating() = dictation.stop()
+    /** The app went out of sight, and came back: see [ComposerDictation.left]. */
+    fun dictationLeft() = dictation.left()
+    fun dictationReturned(locked: Boolean) = dictation.returned(locked)
+
+    /** Send pressed while the microphone listens: the words are finished first, then the message goes as it would from Send. */
+    private fun stopAndSend() {
+        // A key that was already in the box and that the owner chose to send stays their choice; one that only shows up now is held.
+        val guardedBefore = SecretGuard.find(_state.value.draft) != null
+        dictation.finish {
+            val s = _state.value
+            if (s.canSend && (guardedBefore || SecretGuard.find(s.draft) == null)) send()
+        }
+    }
 
     /** True when the speech model is on the phone, so the microphone can dictate here and nothing goes off it. */
     fun canDictate(): Boolean = dictation.available()
@@ -1127,6 +1149,44 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
         _state.update { it.copy(suggestions = picked, pillsCleared = false) }
     }
 
+    /** Dictation has finished: offers what may have been misheard. Nothing changes until the owner taps. */
+    private fun offerFixes(text: String, from: Int, to: Int) {
+        viewModelScope.launch {
+            val fixes = words.fixes(text, from, to)
+            _state.update { it.copy(wordFixes = fixes) }
+        }
+    }
+
+    private fun acceptFix(fix: WordFix, option: String) {
+        val here = fix.placeIn(_state.value.draft) ?: return
+        val text = _state.value.draft.replaceRange(here.start, here.end, option)
+        // The cursor goes after the new word, not to the end of the box.
+        _state.update { it.copy(draft = text, wordFixes = it.wordFixes - fix, dictation = it.dictation.copy(cursor = here.start + option.length, rev = it.dictation.rev + 1)) }
+        setDraft(text)
+    }
+
+    private fun rejectFix(fix: WordFix, option: String) {
+        words.reject(fix.heard, option)
+        _state.update { it.copy(wordFixes = it.wordFixes.without(fix, option)) }
+    }
+
+    /** Keeps the owner's own words from what they send. Never from off the record, a private chat, or anything shaped like a key. */
+    private fun learnWords(text: String, offRecord: Boolean) {
+        val s = _state.value
+        if (offRecord || SecretGuard.find(text) != null || s.chats.any { it.id == s.threadId && it.isPrivate }) return
+        words.learn(text)
+    }
+
+    private fun topicNames(items: List<TopicItem>): List<String> = items.flatMap { item ->
+        when (item) {
+            is TopicItem.Msg -> listOfNotNull(item.topic?.name)
+            is TopicItem.Card -> listOf(item.topic.name)
+            is TopicItem.Marker -> listOf(item.topic.name)
+            is TopicItem.TagHeader -> listOf(item.topic.name)
+            is TopicItem.Group -> item.topics.map { it.name }
+        }
+    }.distinct()
+
     private suspend fun refreshChats() {
         val list = try { client.threads() } catch (e: HqUnavailable) { return }
         mainThreadId = list.mainThreadId
@@ -1142,6 +1202,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
             val subtitle = if (spoken) listOf(getApplication<Application>().getString(R.string.chat_spoken), body).filter { it.isNotEmpty() }.joinToString(" · ") else body
             ChatRow(t.id, t.title.ifBlank { ChatUiState.NEW_CHAT }, subtitle, isPrivate = t.isPrivate)
         }
+        words.given("chats", list.threads.filterNot { it.isPrivate }.map { it.title })
         _state.update { s -> s.copy(chats = rows, earlier = s.threadId != null && mainThreadId != null && s.threadId != mainThreadId) }
     }
 

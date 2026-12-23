@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'bun:test'
-import { barCanAnswer, barKeyAction, barRequests, type BarKeyInput } from './deskBar'
+import fixtures from '../../../../crates/hq-web/tests/fixtures/waiting_items.json'
+import { barCanAnswer, barCanTap, barKeyAction, barRequests, barStack, type BarKeyInput } from './deskBar'
 import type { NotificationItem } from './notificationsApi'
 
 function item(id: string, at: string, over: Partial<NotificationItem> = {}): NotificationItem {
@@ -30,6 +31,18 @@ describe('which request the bar leads with', () => {
   test('a request that is not a plain yes or no stays out', () => {
     expect(barCanAnswer(item('n', '2026-12-10T08:00:00Z', { actions: ['dismiss'] }))).toBe(false)
     expect(barCanAnswer(item('d', '2026-12-10T08:00:00Z', { state: 'approved' }))).toBe(false)
+  })
+})
+
+describe('what the bar steps through', () => {
+  const rows = fixtures as unknown as Record<string, NotificationItem>
+  test('it taps a question, a capped desk and a paused helper, and no others', () => {
+    for (const name of ['ask', 'desk_cap', 'paused_helper']) expect(barCanTap(rows[name])).toBe(true)
+    for (const name of ['sandbox_grant', 'sign_in', 'helper_prompt', 'approval']) expect(barCanTap(rows[name])).toBe(false)
+  })
+  test('what it can answer comes first, and finished work stays out', () => {
+    const stack = barStack([rows.secret, rows.desk_cap, rows.task_review, item('plain', '2030-01-01T00:00:00Z')])
+    expect(stack.map((i) => i.id)).toEqual(['plain', 'val_desk_cap', 'val_secret'])
   })
 })
 
