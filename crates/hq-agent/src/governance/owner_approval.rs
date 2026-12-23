@@ -767,34 +767,30 @@ impl OwnerApproval {
                 .unwrap_or_else(|| format!("HQ wants to run {tool}")),
             format!(
                 "{}Your chat with HQ asks to run {tool} with exactly these arguments:\n\n{shown}\n\n\
-                 {note}Approve to let it run once. Dismiss to refuse.",
+                 {note}{}",
                 self.spoken
                     .as_ref()
                     .map(|q| format!("You said: \u{201c}{q}\u{201d}\n\n"))
-                    .unwrap_or_default()
+                    .unwrap_or_default(),
+                hq_tools::approval_note::closing(tool)
             ),
         )
         .with_dedup_key(key.to_string())
         .owner_only(true);
         item.expires_at = Some(chrono::Utc::now() + chrono::Duration::hours(APPROVAL_TTL_HOURS));
-        // The call first: an item the apps can see always has its call to quote.
-        hq_db::owner_approvals::record_why(
-            &self.db,
-            &item.id,
+        let call = hq_db::approval_requests::HeldCall {
             tool,
-            &held,
-            because.why,
-            because.tainted,
-        )
-        .map_err(|_| lookup_failed())?;
-        hq_db::owner_approvals::record_taint_source(
-            &self.db,
-            &item.id,
-            because.taint_source.as_deref(),
-        )
-        .map_err(|_| lookup_failed())?;
-        value_items::insert(&self.db, &item).map_err(|_| lookup_failed())?;
-        self.bind_candidate(key, &item.id);
+            args: &held,
+            why: because.why,
+            tainted: because.tainted,
+            taint_source: because.taint_source.as_deref(),
+        };
+        let filed = hq_db::approval_requests::file_call(&self.db, &item, &call)
+            .map_err(|_| lookup_failed())?;
+        // Another turn asked for the very same call a moment ago: its card is the one that counts.
+        if filed == hq_db::approval_requests::Filed::New {
+            self.bind_candidate(key, &item.id);
+        }
         Ok(())
     }
 

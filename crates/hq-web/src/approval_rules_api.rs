@@ -46,15 +46,11 @@ pub(crate) fn offer_json(shape: &str, project: &str, destination: &str) -> serde
 ///
 /// - A yes counts one approval, when the card was countable (checked by the computer, in a chat
 ///   that had read no outside text, on a turn the owner typed).
-/// - "Always allow this here" (`make_rule`) counts the yes and then makes the rule.
+/// - "Always allow this here" counts the yes here; the rule itself is made by `standing_allow`.
 /// - A yes to a week-one review card keeps the rule it asks about for good.
 ///
 /// Every failure is an error the route logs; nothing is made on a failure, so the call asks again.
-pub(crate) fn note_answer(
-    db: &hq_db::Database,
-    val_id: &str,
-    make_rule: bool,
-) -> anyhow::Result<()> {
+pub(crate) fn note_answer(db: &hq_db::Database, val_id: &str) -> anyhow::Result<()> {
     if let Some(rule) = approval_rules::rule_of_item(db, val_id)? {
         let now = chrono::Utc::now().timestamp();
         if !approval_rules::keep_rule(db, rule, now)? {
@@ -70,9 +66,6 @@ pub(crate) fn note_answer(
     }
     let now = chrono::Utc::now().timestamp();
     approval_rules::record_approval(db, &candidate.key, now)?;
-    if make_rule && candidate.offered {
-        approval_rules::create(db, &candidate.key, now)?;
-    }
     Ok(())
 }
 
@@ -124,6 +117,17 @@ mod tests {
 
     const PROJECT: &str = "acme/widgets";
 
+    /// The owner's yes as the answer route applies it: counted, then the rule when they chose it.
+    fn answer(db: &Database, id: &str, always: bool) -> anyhow::Result<()> {
+        note_answer(db, id)?;
+        match rule_to_make(db, id) {
+            Ok(key) if always => {
+                crate::standing_allow::grant(db, &crate::standing_allow::Standing::Rule(key))
+            }
+            _ => Ok(()),
+        }
+    }
+
     fn key() -> RuleKey {
         RuleKey::new(PROJECT, "host_run", "git push", "acme/widgets:feat-a")
     }
@@ -158,7 +162,7 @@ mod tests {
         // Two turn ids of one chat and a second chat; the key names the chat, not the turn.
         for (n, chat) in ["web:t1", "web:t1", "web:t2"].into_iter().enumerate() {
             let id = card(&db, chat, n as u32, true, false);
-            note_answer(&db, &id, false).unwrap();
+            answer(&db, &id, false).unwrap();
         }
         assert_eq!(
             hq_db::approval_rules::approvals(&db, &key()).unwrap(),
@@ -168,7 +172,7 @@ mod tests {
         // The fourth card offers it; the owner's "always allow this here" makes it.
         let fourth = card(&db, "web:t1", 3, true, true);
         assert!(rule_to_make(&db, &fourth).is_ok());
-        note_answer(&db, &fourth, true).unwrap();
+        answer(&db, &fourth, true).unwrap();
         assert_eq!(live(&db), 1);
         let rules = hq_db::approval_rules::list(&db, chrono::Utc::now().timestamp()).unwrap();
         assert_eq!(
@@ -188,10 +192,10 @@ mod tests {
         assert!(rule_to_make(&db, &uncountable).is_err());
         // Not even an offered card: a plain yes counts, and makes nothing.
         let offered = card(&db, "web:t1", 2, true, true);
-        note_answer(&db, &offered, false).unwrap();
+        answer(&db, &offered, false).unwrap();
         assert_eq!(live(&db), 0);
         // And a "make it" on a card whose count is short makes nothing either (the store checks).
-        note_answer(&db, &offered, true).unwrap_err();
+        answer(&db, &offered, true).unwrap_err();
         assert_eq!(live(&db), 0);
         // A request that is not an approval at all.
         assert!(rule_to_make(&db, "val_nope").is_err());
@@ -204,7 +208,7 @@ mod tests {
         let db = Database::open_memory().unwrap();
         for n in 0..5 {
             let id = card(&db, "web:t1", n, false, false);
-            note_answer(&db, &id, false).unwrap();
+            answer(&db, &id, false).unwrap();
         }
         assert_eq!(hq_db::approval_rules::approvals(&db, &key()).unwrap(), 0);
     }
@@ -217,10 +221,10 @@ mod tests {
             let db = Database::open_memory().unwrap();
             for n in 0..3 {
                 let id = card(&db, "web:t1", n, true, false);
-                note_answer(&db, &id, false).unwrap();
+                answer(&db, &id, false).unwrap();
             }
             let fourth = card(&db, "web:t1", 3, true, true);
-            note_answer(&db, &fourth, true).unwrap();
+            answer(&db, &fourth, true).unwrap();
             assert_eq!(live(&db), 1, "{channel}");
             // A later card for the same destination (the rule lapsed in a chat, or a check held it).
             let later = card(&db, "web:t2", 4, true, false);
@@ -246,10 +250,10 @@ mod tests {
         let db = Database::open_memory().unwrap();
         for n in 0..3 {
             let id = card(&db, "web:t1", n, true, false);
-            note_answer(&db, &id, false).unwrap();
+            answer(&db, &id, false).unwrap();
         }
         let fourth = card(&db, "web:t1", 3, true, true);
-        note_answer(&db, &fourth, true).unwrap();
+        answer(&db, &fourth, true).unwrap();
         assert_eq!(live(&db), 1);
         let report = crate::stop_everything::run(&db);
         assert_eq!(report.approval_rules, 1);
@@ -269,15 +273,15 @@ mod tests {
         let db = Database::open_memory().unwrap();
         for n in 0..3 {
             let id = card(&db, "web:t1", n, true, false);
-            note_answer(&db, &id, false).unwrap();
+            answer(&db, &id, false).unwrap();
         }
         let offered = card(&db, "web:t1", 3, true, true);
-        note_answer(&db, &offered, true).unwrap();
+        answer(&db, &offered, true).unwrap();
         assert_eq!(live(&db), 1);
         // The next card for the very same call (same key) is another item with no row.
         let bare = card_without_candidate(&db, "web:t1", 3);
         assert!(rule_to_make(&db, &bare).is_err(), "it inherits no offer");
-        note_answer(&db, &bare, true).unwrap();
+        answer(&db, &bare, true).unwrap();
         assert_eq!(
             hq_db::approval_rules::approvals(&db, &key()).unwrap(),
             APPROVALS_FOR_OFFER + 1,
@@ -287,9 +291,9 @@ mod tests {
             let db = Database::open_memory().unwrap();
             for n in 0..3 {
                 let id = card(&db, "web:t1", n, true, false);
-                note_answer(&db, &id, false).unwrap();
+                answer(&db, &id, false).unwrap();
             }
-            note_answer(&db, &card(&db, "web:t1", 3, true, true), true).unwrap();
+            answer(&db, &card(&db, "web:t1", 3, true, true), true).unwrap();
             assert_eq!(live(&db), 1);
             let bare = card_without_candidate(&db, "web:t2", 9);
             match channel {
@@ -366,7 +370,7 @@ mod review_tests {
         let db = Database::open_memory().unwrap();
         let (item, _) = reviewed(&db);
         let week = chrono::Utc::now().timestamp() + REVIEW_SECS;
-        note_answer(&db, &item, false).unwrap();
+        note_answer(&db, &item).unwrap();
         let far = week + 365 * 24 * 60 * 60;
         assert!(approval_rules::covers(&db, &kind_key(), far).unwrap());
         // Counted as no approval toward a rule: a review is not a streak.
@@ -391,6 +395,6 @@ mod review_tests {
         let db = Database::open_memory().unwrap();
         let (item, id) = reviewed(&db);
         approval_rules::reset_rule(&db, id, chrono::Utc::now().timestamp(), "revoked").unwrap();
-        assert!(note_answer(&db, &item, false).is_err());
+        assert!(note_answer(&db, &item).is_err());
     }
 }

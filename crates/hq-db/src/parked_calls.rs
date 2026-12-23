@@ -290,10 +290,24 @@ pub fn release(db: &Database, id: &str) -> Result<()> {
 }
 
 /// Gives back every row held since before `older_than` without being settled: HQ stopped while a
-/// pass held it. Returns how many.
+/// pass held it. Returns how many. A reservation left by a turn that died is parked when its card
+/// still waits, and dropped when it does not.
 pub fn recover_stale(db: &Database, older_than: i64) -> Result<usize> {
     db.with_conn(|c| {
-        // A reservation outlives its wait only if the turn died inside it.
+        // A reservation outlives its wait only if the turn died inside it. When its card is still
+        // the owner's to answer, the call is parked like any other, so their yes resumes the job;
+        // with no card there is nothing to wait for.
+        c.execute(
+            "UPDATE parked_calls SET status = 'parked',
+               item_id = (SELECT v.id FROM value_items v WHERE v.dedup_key = parked_calls.dedup_key
+                          ORDER BY v.created_at DESC, v.rowid DESC LIMIT 1)
+             WHERE status = 'reserved' AND created_at < ?1
+               AND (SELECT v.state IN ('pending','routed','delivered')
+                           OR (v.state = 'engaged' AND v.engagement = 'approved')
+                    FROM value_items v WHERE v.dedup_key = parked_calls.dedup_key
+                    ORDER BY v.created_at DESC, v.rowid DESC LIMIT 1)",
+            [older_than],
+        )?;
         c.execute(
             "DELETE FROM parked_calls WHERE status = 'reserved' AND created_at < ?1",
             [older_than],
@@ -618,7 +632,15 @@ mod tests {
             PARKED,
             "a parked row stays"
         );
-        // A turn that died inside its wait leaves a reservation, which is swept.
+        // A turn that died inside its wait after its card was made: the card still waits, so the
+        // call is parked and the owner's answer resumes the chat.
+        assert!(reserve(&db, "web:t1", "k4", "bash", "{}", false, i64::MAX / 2).unwrap());
+        let card = request(&db, "k4");
+        let later = chrono::Utc::now().timestamp() + 1;
+        recover_stale(&db, later).unwrap();
+        let row = get(&db, "k4").unwrap().unwrap();
+        assert_eq!((row.status.as_str(), row.item_id), (PARKED, Some(card)));
+        // One that died before any card was made has nothing to wait for, and is swept.
         assert!(reserve(&db, "web:t1", "k3", "bash", "{}", false, i64::MAX / 2).unwrap());
         let now = chrono::Utc::now().timestamp();
         recover_stale(&db, now - STALE_CLAIM_SECS).unwrap();

@@ -6,7 +6,7 @@
 
 use super::*;
 use hq_core::types::{ValueItem, ValueKind};
-use hq_db::{folder_grants, value_items};
+use hq_db::{approval_requests, folder_grants, value_items};
 use value_items::RequestState;
 
 const SOURCE: &str = "session-folders";
@@ -130,7 +130,7 @@ fn file_request(
     )
     .with_dedup_key(key.to_string());
     item.expires_at = Some(chrono::Utc::now() + chrono::Duration::hours(REQUEST_TTL_HOURS));
-    value_items::insert(db, &item).map_err(|_| lookup_failed())?;
+    approval_requests::file(db, &item).map_err(|_| lookup_failed())?;
     Ok(())
 }
 

@@ -4,6 +4,36 @@
 
 use serde_json::Value;
 
+/// The last line of a request for one call.
+pub const CLOSING_ONCE: &str = "Approve to let it run once. Dismiss to refuse.";
+/// The last line of a request for something that goes on after the yes: a rule that repeats, or
+/// work that will not ask at every step. "Run once" would be untrue there.
+pub const CLOSING_GOES_ON: &str = "This goes on after you approve, as described above, not just once. \
+     Approve to agree to all of it. Dismiss to refuse.";
+
+/// The last line of the request for `tool`.
+pub fn closing(tool: &str) -> &'static str {
+    match tool {
+        crate::routines::TOOL | crate::charter::TOOL | crate::job_card::TOOL | "watch_create" => {
+            CLOSING_GOES_ON
+        }
+        _ => CLOSING_ONCE,
+    }
+}
+
+/// `text` with the closing line taken out, for a card that has its own buttons.
+pub fn without_closing(text: &str) -> String {
+    text.replace(CLOSING_ONCE, "").replace(CLOSING_GOES_ON, "")
+}
+
+/// What stands before the closing line, or `None` when `text` has none.
+pub fn before_closing(text: &str) -> Option<&str> {
+    [CLOSING_ONCE, CLOSING_GOES_ON]
+        .iter()
+        .find_map(|c| text.split_once(c))
+        .map(|(before, _)| before)
+}
+
 /// What `tool` called with `args` would do, when its arguments alone do not say.
 pub fn for_call(tool: &str, args: &Value) -> Option<String> {
     match tool {

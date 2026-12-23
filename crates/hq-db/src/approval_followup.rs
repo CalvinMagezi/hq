@@ -62,15 +62,19 @@ fn remind(db: &Database, now: DateTime<Utc>) -> Result<usize> {
     })
 }
 
-/// Posts "nothing ran" in the chat of each approval that expired unanswered, once.
+/// Posts "nothing ran" in the chat of each approval that expired unanswered, once. A call that was
+/// parked is left out: the pass that watches parked calls (`hq-web` `owner_resume`) says it there,
+/// the moment it lapses, and a second message a day later would only repeat it.
 fn note_expiries(db: &Database, now: DateTime<Utc>) -> Result<usize> {
     let floor = (now - Duration::days(NOTE_WINDOW_DAYS)).to_rfc3339();
     db.with_conn(|c| {
         let rows: Vec<(String, String, Option<String>)> = c
             .prepare(
                 "SELECT id, title, dedup_key FROM value_items WHERE source_task = ?1
-                   AND (state = 'expired' OR (state IN ('pending','routed') AND expires_at < ?2))
+                   AND (state = 'expired'
+                        OR (state IN ('pending','routed','delivered') AND expires_at < ?2))
                    AND created_at >= ?3
+                   AND id NOT IN (SELECT item_id FROM parked_calls WHERE item_id IS NOT NULL)
                    AND id NOT IN (SELECT item_id FROM approval_followups WHERE expiry_noted_at IS NOT NULL)",
             )?
             .query_map(params![SOURCE, now.to_rfc3339(), floor], |r| {
@@ -153,6 +157,33 @@ mod tests {
             .unwrap();
         assert!(msgs.iter().any(|m| m.content.contains("nothing ran")));
         assert_eq!(run(&db, Utc::now()).unwrap().expiry_noted, 0, "once only");
+    }
+
+    #[test]
+    fn a_delivered_approval_that_lapsed_is_told_too_and_a_parked_one_is_left_to_its_own_pass() {
+        let db = Database::open_memory().unwrap();
+        let thread = db
+            .with_conn(|c| crate::chat::create_thread(c, "t", "user", "user"))
+            .unwrap()
+            .thread_id;
+        // Every item is marked delivered within minutes, so this is what a real one looks like.
+        let id = approval(&db, &thread, 25 * 60, 24);
+        crate::value_items::set_delivered(&db, &id).unwrap();
+        assert_eq!(run(&db, Utc::now()).unwrap().expiry_noted, 1);
+
+        let parked = approval(&db, "t2", 25 * 60, 24);
+        crate::parked_calls::park(
+            &db,
+            "web:t2",
+            "owner-approval:web:t2:bash:abc123",
+            "bash",
+            "{}",
+            false,
+            0,
+        )
+        .unwrap();
+        crate::value_items::set_delivered(&db, &parked).unwrap();
+        assert_eq!(run(&db, Utc::now()).unwrap().expiry_noted, 0);
     }
 
     #[test]

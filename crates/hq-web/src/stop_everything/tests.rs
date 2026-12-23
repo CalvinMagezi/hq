@@ -382,3 +382,32 @@ fn it_ends_an_outside_agents_leave_to_read_a_machine_and_voids_an_unused_yes() {
     );
     assert_eq!(run(&db).machine_reads, 0);
 }
+
+#[test]
+fn it_declines_and_voids_every_kind_of_permission_request() {
+    let db = db();
+    for source in hq_db::approval_requests::SOURCES {
+        let yes = waiting_item(
+            &db,
+            source,
+            ValueKind::ActionNeeded,
+            &format!("{source}:yes"),
+        );
+        assert!(hq_db::value_items::approve_by_id(&db, &yes).unwrap());
+        waiting_item(
+            &db,
+            source,
+            ValueKind::ActionNeeded,
+            &format!("{source}:open"),
+        );
+    }
+    let report = run(&db);
+    let kinds = hq_db::approval_requests::SOURCES.len();
+    assert_eq!((report.declined, report.approvals_voided), (kinds, kinds));
+    for source in hq_db::approval_requests::SOURCES {
+        assert!(
+            !hq_db::value_items::consume_approval(&db, &format!("{source}:yes")).unwrap(),
+            "{source}"
+        );
+    }
+}

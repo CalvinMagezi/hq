@@ -31,17 +31,6 @@ use serde_json::json;
 use crate::WsState;
 use crate::error::ApiError;
 
-/// The producers whose action-needed items are a helper asking the owner for access to something
-/// on a computer. `hq_db::value_items::waiting_requests` adds every tool call that waits for an
-/// approval, whoever asked.
-const REQUEST_SOURCES: &[&str] = &[
-    "sandbox-grants",
-    "session-command",
-    "session-folders",
-    "session-merge",
-    "session-publish",
-];
-
 /// Source of the Inbox line left behind.
 pub const SOURCE: &str = "stop_everything";
 
@@ -260,7 +249,6 @@ pub fn run(db: &Database) -> Report {
     // An outside agent's leave to read how a machine is (battery, storage) ends with the rest.
     step(&mut report, "the machine read permissions", |r| {
         r.machine_reads = hq_db::machine_grants::revoke_all(db, now)?;
-        hq_db::value_items::revoke_unspent_approvals(db, "machine-read")?;
         Ok(())
     });
     step(&mut report, "the job cards", |r| {
@@ -277,11 +265,10 @@ pub fn run(db: &Database) -> Report {
         hq_db::parked_calls::cancel_all(db)?;
         Ok(())
     });
-    // An approval nobody has spent yet is a permission too: a parked call the owner approved must
-    // not run after this press, whichever turn makes the call.
+    // An approval nobody has spent yet is a permission too, whoever asked for it (a chat, a helper,
+    // a connector): it must not let anything run after this press.
     step(&mut report, "the approvals not used yet", |r| {
-        r.approvals_voided =
-            hq_db::value_items::revoke_unspent_approvals(db, hq_db::owner_approvals::SOURCE)?;
+        r.approvals_voided = hq_db::approval_requests::revoke_unspent(db)?;
         Ok(())
     });
     // An outside agent's key is a standing permission to call HQ: paused until resumed by hand.
@@ -296,14 +283,7 @@ pub fn run(db: &Database) -> Report {
         Ok(())
     });
     step(&mut report, "the waiting requests", |r| {
-        for id in hq_db::value_items::waiting_requests(db, REQUEST_SOURCES)? {
-            if matches!(
-                hq_db::value_items::answer_by_id(db, &id, "dismissed")?,
-                hq_db::value_items::Answered::Recorded
-            ) {
-                r.declined += 1;
-            }
-        }
+        r.declined = hq_db::approval_requests::decline_waiting(db)?;
         Ok(())
     });
 
