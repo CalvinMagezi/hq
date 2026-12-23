@@ -35,7 +35,7 @@ import { agentMark as agentMarkOf } from './agentmark'
 import { endDeskCopy, floorLine, paneHeaderData } from './desk'
 import { EndDeskDialog } from './enddialog'
 import { openNewDesk } from './newdesk'
-import { closeKeyDoes, installRowKeys, isTerminalInput, isTextField } from './keyboard'
+import { closeKeyDoes, installRowKeys, isTerminalInput, isTextField, mayTakeKeyboard } from './keyboard'
 import { PaneTerm, changeZoom, setLook } from './pane'
 import { scrollToShow } from './inview'
 import { visibleOnly } from '../visible'
@@ -319,9 +319,17 @@ export function startPage(backend: Backend, doc: Document = document): { stop():
   /** Redraws a panel only when its words changed, and gives the keyboard back to the row that had it
    * (a poll must not take it away). Times are compared as the person reads them, not in seconds. */
   function repaint(root: HTMLElement, draw: () => void): void {
-    const had = root.contains(doc.activeElement) ? (doc.activeElement as HTMLElement).dataset.key : undefined
+    const back = rowFocusOf(root)
     draw()
-    if (had) root.querySelector<HTMLElement>(`[data-key="${CSS.escape(had)}"]`)?.focus()
+    back()
+  }
+
+  /** Notes which row of `root` has the keyboard; the returned function gives it back once the rows are drawn anew. */
+  function rowFocusOf(root: HTMLElement): () => void {
+    const had = root.contains(doc.activeElement) ? (doc.activeElement as HTMLElement).dataset.key : undefined
+    return () => {
+      if (had) root.querySelector<HTMLElement>(`[data-key="${CSS.escape(had)}"]`)?.focus({ preventScroll: true })
+    }
   }
 
   function paintFleet(v: View): void {
@@ -462,15 +470,15 @@ export function startPage(backend: Backend, doc: Document = document): { stop():
   }
 
   // Ask HQ: a panel docked right of the floor. It sends the pane's own text with a question; nothing is typed into the desk.
-  const askPanel = createAskPanel(doc, backend, plainError)
+  const askPanel = createAskPanel(doc, backend, () => markFocus(), plainError)
   appEl.append(askPanel.el)
   function paneLabel(id: string): string {
     const tab = view?.layout.spaces.flatMap((s) => s.tabs).find((t) => panesOf(t.root).includes(id))
     return (tab ? tabLabel(tab, view?.panes[id]) : id).slice(0, ASK_LABEL_CHARS)
   }
   function openAsk(pane: string | undefined): void {
-    const t = pane ? terms.get(pane) : undefined
-    if (pane && t) askPanel.open(paneLabel(pane), () => t.screenText())
+    // Read when the question is sent: the pane may have been let go and made again since.
+    if (pane && terms.has(pane)) askPanel.open(pane, paneLabel(pane), () => terms.get(pane)?.screenText() ?? '')
   }
   const onAskKey = (e: KeyboardEvent) => {
     if (!e.metaKey || !e.shiftKey || e.altKey || e.ctrlKey || e.key.toLowerCase() !== 'a' || current !== 'terminals') return
@@ -656,13 +664,14 @@ export function startPage(backend: Backend, doc: Document = document): { stop():
   // ---- drawing -------------------------------------------------------------------------------
   /** How many views have been drawn, so a slow look can tell an edit overtook it. */
   let shown = 0
-  function show(next: View): void {
+  /** Draws `next`. `asked` is false for a timed look, as in `markFocus`. */
+  function show(next: View, asked = true): void {
     shown += 1
     view = next
     drawSide(next)
     drawFloorHead(next)
     drawTabs(next)
-    drawStage(next)
+    drawStage(next, asked)
     drawStatus()
     if (tests) paintPanel(next)
   }
@@ -694,7 +703,7 @@ export function startPage(backend: Backend, doc: Document = document): { stop():
     const git = v.git[space.id]
     const title = spaceTitle(space)
     const tip = [title === folderName(space.folder) ? space.folder : `${title}: ${space.folder}`, branchTip(git), shared ? say('term_shared_folder', { n: shared.length, names: shared.join(', ') }) : '', say('term_rename_hint_name')].filter(Boolean).join('\n')
-    const row = h(doc, 'div', on ? 'row on' : 'row', '', { role: 'button', tabindex: '0', 'data-space': space.id, title: tip })
+    const row = h(doc, 'div', on ? 'row on' : 'row', '', { role: 'button', tabindex: '0', 'data-space': space.id, 'data-key': `space:${space.id}`, title: tip })
     const dot = h(doc, 'span', 'dot', initial(title))
     dot.style.background = dotColor(space.id)
     const nameEl = h(doc, 'span', 'name', title)
@@ -860,10 +869,11 @@ export function startPage(backend: Backend, doc: Document = document): { stop():
   })
   // A click on the sidebar or the bars is not a reason to leave the terminal: the keyboard stays where it was
   // (it used to drop to nothing, so typing after a click on a section header went nowhere). Fields, the
-  // terminals and the find bar take their own clicks; the click itself still happens.
+  // terminals, the find bar and text that can be marked take their own clicks; the click itself still happens.
+  const OWN_CLICKS = 'input, textarea, select, .xterm, .find, .end-backdrop, .nd-dialog, .ask-out, .mod-ask ul, #fleet-view, #tests-view, #shift-view'
   const keepFocus = (e: MouseEvent) => {
     const target = e.target
-    if (target instanceof Element && !target.closest('input, textarea, select, .xterm, .find, .end-backdrop')) e.preventDefault()
+    if (target instanceof Element && !target.closest(OWN_CLICKS)) e.preventDefault()
   }
   doc.addEventListener('mousedown', keepFocus)
   doc.addEventListener('pointerdown', (e) => {
@@ -902,7 +912,7 @@ export function startPage(backend: Backend, doc: Document = document): { stop():
 
   function placeRow(entry: spine.Place): HTMLElement {
     const on = spine.placeOf(where())?.view === entry.view
-    const row = h(doc, 'div', on ? 'row on' : 'row', '', { role: 'button', tabindex: '0', title: entry.title })
+    const row = h(doc, 'div', on ? 'row on' : 'row', '', { role: 'button', tabindex: '0', 'data-key': `place:${entry.view}`, title: entry.title })
     // Two-tone marks only the room the person is in.
     row.append(icon(doc, entry.icon, 16, on), h(doc, 'span', 'name', entry.label))
     const count = spine.rowBadge(entry, webWaiting)
@@ -917,7 +927,7 @@ export function startPage(backend: Backend, doc: Document = document): { stop():
   /** HQ's own row at the top of the spine: who it is, and whether this computer can reach it. */
   function hqDesk(reachable: boolean): HTMLElement {
     const on = spine.placeOf(where()) === spine.HQ
-    const row = h(doc, 'div', on ? 'hq-desk on' : 'hq-desk', '', { role: 'button', tabindex: '0', title: spine.HQ.title })
+    const row = h(doc, 'div', on ? 'hq-desk on' : 'hq-desk', '', { role: 'button', tabindex: '0', 'data-key': 'hq', title: spine.HQ.title })
     const words = h(doc, 'span', 'hq-words')
     words.append(h(doc, 'b', '', 'HQ'), h(doc, 'span', 'hq-line', reachable ? say('term_chief_of_staff') : say('term_out_of_reach')))
     row.append(h(doc, 'span', 'hq-av'), words)
@@ -930,7 +940,7 @@ export function startPage(backend: Backend, doc: Document = document): { stop():
     const key = JSON.stringify([where(), webWaiting])
     if (key === lastRooms) return
     lastRooms = key
-    roomsEl.replaceChildren(...spine.ROOMS.map(placeRow))
+    repaint(roomsEl, () => roomsEl.replaceChildren(...spine.ROOMS.map(placeRow)))
   }
 
   /** The mark of the agent in a row: Claude keeps its crab, every other agent a badge with its own
@@ -949,7 +959,7 @@ export function startPage(backend: Backend, doc: Document = document): { stop():
   }
 
   function agentRow(r: AgentRow, on: boolean): HTMLElement {
-    const row = h(doc, 'div', on ? 'row on' : 'row', '', { role: 'button', tabindex: '0' })
+    const row = h(doc, 'div', on ? 'row on' : 'row', '', { role: 'button', tabindex: '0', 'data-key': `agent:${r.pane}` })
     row.title = say('term_agent_row_title', { agent: agentLook(r.agent).name, label: r.label, state: needWords(r.need), time: elapsed(r.secs) })
     // The state is a drawing (spinner, ring, !): a screen reader gets it in words.
     row.setAttribute('aria-label', row.title)
@@ -963,7 +973,7 @@ export function startPage(backend: Backend, doc: Document = document): { stop():
   }
 
   function helperRow(r: HelperRow, starter: string): HTMLElement {
-    const row = h(doc, 'div', watched?.name === r.name ? 'row on' : 'row', '', { role: 'button', tabindex: '0' })
+    const row = h(doc, 'div', watched?.name === r.name ? 'row on' : 'row', '', { role: 'button', tabindex: '0', 'data-key': `helper:${r.name}` })
     row.addEventListener('click', () => void watchHelper(r, starter))
     const state = needWords(r.need)
     row.title = [`${agentLook(r.agent).name}: ${r.label}`, say('term_started_ago', { state, time: elapsed(r.secs) }), r.harness ? say('term_runs_on', { name: r.harness }) : '', r.purpose ? say('term_for_purpose', { purpose: r.purpose }) : '', r.cwd].filter(Boolean).join('\n')
@@ -998,6 +1008,7 @@ export function startPage(backend: Backend, doc: Document = document): { stop():
     if (sideEl.querySelector('input.rename') || dragSpace.active()) return
     lastSide = key
     const keep = scrollOf(spacesEl, agentsEl, helpersEl)
+    const back = rowFocusOf(sideEl)
     const onTerminals = current === 'terminals' && !tests
     const list = v.layout.spaces.map((s) => spaceRow(s, onTerminals && s.id === space?.id, v, crowd.get(s.id), rows))
     hqEl.replaceChildren(hqDesk(v.reachable))
@@ -1012,6 +1023,7 @@ export function startPage(backend: Backend, doc: Document = document): { stop():
       if (foldable) {
         head.setAttribute('role', 'button')
         head.setAttribute('tabindex', '0')
+        head.dataset.key = 'fold:idle'
         head.title = idleFolded ? say('term_show_agents') : say('term_hide_agents')
         head.prepend(icon(doc, idleFolded ? 'right' : 'down', 10))
         head.addEventListener('click', () => {
@@ -1033,6 +1045,7 @@ export function startPage(backend: Backend, doc: Document = document): { stop():
     agentsEl.replaceChildren(...parts)
     drawHelpers(v)
     keep()
+    back()
     // A space chosen from the keyboard, or just made, may be below the fold of a long list.
     if (space?.id !== shownSpace) {
       shownSpace = space?.id
@@ -1069,6 +1082,7 @@ export function startPage(backend: Backend, doc: Document = document): { stop():
       })
   })
 
+  let drawnTab: string | undefined
   function drawTabs(v: View): void {
     const space = activeSpace(v.layout)
     const tab = activeTab(space)
@@ -1076,8 +1090,11 @@ export function startPage(backend: Backend, doc: Document = document): { stop():
     const rows = agentRows(v)
     const needs = space?.tabs.map((t) => tabNeed(rows, t.id)) ?? []
     const key = JSON.stringify([space?.id, tab?.id, labels, space?.tabs.map((t) => t.id), needs])
-    if (key !== lastTabs && !dragTab.active()) {
+    // A name being typed stays while the same terminal is on show: the tabs are drawn again once it is done.
+    const naming = tab?.id === drawnTab && tabsEl.querySelector('input.rename') !== null
+    if (key !== lastTabs && !dragTab.active() && !naming) {
       lastTabs = key
+      drawnTab = tab?.id
       const items: HTMLElement[] = (space?.tabs ?? []).map((t, i) => {
         const el = h(doc, 'div', t.id === tab?.id ? 'tab on' : 'tab', '', { role: 'tab', 'data-tab': t.id })
         const labelEl = h(doc, 'span', 'label', labels[i], { title: `${labels[i]}\n${say('term_double_click_rename')}` })
@@ -1176,7 +1193,9 @@ export function startPage(backend: Backend, doc: Document = document): { stop():
     $('clock').textContent = clock(new Date())
   }
 
-  function markFocus(): void {
+  /** Marks the focused pane and gives its terminal the keyboard. `asked` is false for a timed look, which must not take
+   * the keyboard from wherever the person put it. */
+  function markFocus(asked = true): void {
     const tab = activeTab(activeSpace(view?.layout ?? { spaces: [] }))
     const solo = tab ? panesOf(tab.root).length === 1 : true
     for (const [id, t] of terms) {
@@ -1185,18 +1204,20 @@ export function startPage(backend: Backend, doc: Document = document): { stop():
     }
     // HQ's web app (or the control page) is in front: the terminals are hidden, so nothing here takes the keyboard.
     if (current !== 'terminals') return
+    // Text marked with the mouse (HQ's answer, to copy it) would be unmarked by a terminal taking the keyboard.
+    if (!asked && doc.getSelection()?.isCollapsed === false) return
     // A helper's view is in front: the keyboard stays with it once it is taken over, else nowhere.
     if (watched) {
       // The view keeps the keyboard even while it is read only, so nothing typed goes to the terminal covered by it,
       // and Cmd F and copy work in it. A field in it (the find bar) is left alone: a poll must not take it away.
-      if (!(doc.activeElement instanceof HTMLInputElement)) watched.term.focus()
+      if (mayTakeKeyboard(doc.activeElement, asked)) watched.term.focus()
       return
     }
     // A panel (Overview, Browser tests) or the end-desk modal is over the terminals: the keyboard
     // stays there, not in the terminal hidden beneath it.
     if (tests || endDialog.isOpen) return
-    // Not while a field (the new space folder, a name being typed, or the New desk modal) has the keyboard.
-    if (tab && !(doc.activeElement instanceof HTMLInputElement) && !doc.querySelector('.nd-backdrop')) terms.get(tab.focus)?.focus()
+    // Not while a field (the new space folder, a name being typed, a question for HQ) or the New desk modal has it.
+    if (tab && mayTakeKeyboard(doc.activeElement, asked) && !doc.querySelector('.nd-backdrop')) terms.get(tab.focus)?.focus()
   }
 
   function place(el: HTMLElement, box: { x: number; y: number; w: number; h: number }): void {
@@ -1215,7 +1236,7 @@ export function startPage(backend: Backend, doc: Document = document): { stop():
     el.style.height = d.dir === 'down' ? '' : `${d.h * 100}%`
   }
 
-  function drawStage(v: View): void {
+  function drawStage(v: View, asked: boolean): void {
     const space = activeSpace(v.layout)
     const tab: Tab | undefined = activeTab(space)
     empty.hidden = v.layout.spaces.length > 0
@@ -1285,7 +1306,7 @@ export function startPage(backend: Backend, doc: Document = document): { stop():
     for (const el of old.values()) el.remove()
     // Fit after the boxes have their sizes.
     for (const t of terms.values()) t.refit()
-    markFocus()
+    markFocus(asked)
   }
 
   /** What each divider element stands for now (its split and the box it divides), kept current as the layout changes. */
@@ -1304,7 +1325,7 @@ export function startPage(backend: Backend, doc: Document = document): { stop():
         const tab = activeTab(activeSpace(view?.layout ?? { spaces: [] }))
         if (!tab) return
         setRatio(tab, d.split, ratio)
-        drawStage(view as View)
+        drawStage(view as View, true)
         clearTimeout(pending)
         pending = window.setTimeout(() => void backend.act({ type: 'set_ratio', split: d.split, ratio }).catch(() => undefined), 120)
       }
@@ -1602,7 +1623,7 @@ export function startPage(backend: Backend, doc: Document = document): { stop():
       // poll (and its terminal is thrown away with it). Only a look no edit overtook is drawn.
       const from = shown
       const next = await backend.view()
-      if (shown === from) show(next)
+      if (shown === from) show(next, false)
       if (looks % SPEND_EVERY === 0) void readSpend()
       if (looks++ % MODS_EVERY === 0) showMods(await backend.mods())
     } catch (e) {

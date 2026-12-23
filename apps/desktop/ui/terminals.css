@@ -496,6 +496,6 @@ button:focus-visible, [role="button"]:focus-visible, [role="tab"]:focus-visible,
 #ask-panel .ask-close:hover { color: var(--ink); }
 #ask-panel .ask-box { resize: vertical; padding: 6px 8px; border: 1px solid var(--line); border-radius: 6px; background: var(--row); color: var(--ink); font: inherit; }
 #ask-panel .ask-box:focus { outline: none; border-color: var(--accent); }
-#ask-panel .ask-out { flex: 1 1 0; min-height: 0; overflow-y: auto; white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; }
+#ask-panel .ask-out { flex: 1 1 0; min-height: 0; overflow-y: auto; white-space: pre-wrap; overflow-wrap: anywhere; -webkit-user-select: text; user-select: text; }
 #ask-panel .ask-out.thinking { color: var(--dim); }
 #ask-panel .ask-out.error { color: var(--danger); }
