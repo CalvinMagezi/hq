@@ -39,6 +39,8 @@ class NeedsYouWidget : AppWidgetProvider() {
 
 class TasksWidget : AppWidgetProvider() {
     override fun onUpdate(c: Context, m: AppWidgetManager, ids: IntArray) = Widgets.renderAll(c)
+    /** Made taller or shorter: draw as many tasks as fit now. */
+    override fun onAppWidgetOptionsChanged(c: Context, m: AppWidgetManager, id: Int, options: android.os.Bundle) = Widgets.renderAll(c)
 }
 
 /** What the Needs you widget says: a count, or that it is quiet and when that was last checked. */
@@ -84,6 +86,10 @@ object Widgets {
     private const val TASKS_TOTAL = "tasks_total"
     private const val TASKS_EVERY_MS = 60_000L
     private const val MAX_ROWS = 3
+    /** The Tasks widget's edge space and its top line, in widget_tasks.xml. */
+    private const val TASKS_FRAME_DP = 72
+    /** One task on one line of 14 sp text. */
+    private const val TASK_ROW_DP = 22
     private val CLOCK = DateTimeFormatter.ofPattern("HH:mm")
 
     @Volatile private var tasksAt = 0L
@@ -129,7 +135,7 @@ object Widgets {
         for (id in m.getAppWidgetIds(ComponentName(c, CaptureWidget::class.java))) m.updateAppWidget(id, capture(c))
         for (id in m.getAppWidgetIds(ComponentName(c, AskWidget::class.java))) m.updateAppWidget(id, ask(c))
         for (id in m.getAppWidgetIds(ComponentName(c, NeedsYouWidget::class.java))) m.updateAppWidget(id, needsView(c))
-        for (id in m.getAppWidgetIds(ComponentName(c, TasksWidget::class.java))) m.updateAppWidget(id, tasksView(c))
+        for (id in m.getAppWidgetIds(ComponentName(c, TasksWidget::class.java))) m.updateAppWidget(id, tasksView(c, m.getAppWidgetOptions(id).getInt(AppWidgetManager.OPTION_APPWIDGET_MAX_HEIGHT)))
     }
 
     private fun captureIntent(c: Context, code: Int, mode: CaptureMode?): PendingIntent {
@@ -185,8 +191,14 @@ object Widgets {
         }
     }
 
-    fun tasksView(c: Context): RemoteViews {
-        val (lines, total) = taskLines(c)
+    /** How many task rows a widget [heightDp] tall has room for, one to three; 0 is a launcher that does not say, and gets all three. */
+    fun rowsThatFit(heightDp: Int, fontScale: Float): Int =
+        if (heightDp <= 0) MAX_ROWS else ((heightDp - TASKS_FRAME_DP) / (TASK_ROW_DP * fontScale)).toInt().coerceIn(1, MAX_ROWS)
+
+    fun tasksView(c: Context, heightDp: Int = 0): RemoteViews {
+        val (all, total) = taskLines(c)
+        val fit = rowsThatFit(heightDp, c.resources.configuration.fontScale)
+        val lines = all.take(fit)
         val rows = intArrayOf(R.id.task_row1, R.id.task_row2, R.id.task_row3)
         // Before HQ has answered once the widget knows nothing: it must not say that nothing is in progress.
         val heard = prefs(c).contains(TASKS)
@@ -198,7 +210,9 @@ object Widgets {
             setViewVisibility(R.id.tasks_empty, if (lines.isEmpty()) View.VISIBLE else View.GONE)
             rows.forEachIndexed { i, rowId ->
                 val line = lines.getOrNull(i)
-                setViewVisibility(rowId, if (line == null) View.GONE else View.VISIBLE)
+                // The rows that fit share the height, so none is cut off below the edge. One with no task keeps its place, so the others stay
+                // at the top; with no tasks at all the rows make way for the line that says so.
+                setViewVisibility(rowId, if (line != null) View.VISIBLE else if (lines.isEmpty() || i >= fit) View.GONE else View.INVISIBLE)
                 if (line != null) {
                     setTextViewText(rowId, numbered(line))
                     setOnClickPendingIntent(rowId, AlertPoster.open(c, "hq://tasks/${line.id}"))
