@@ -127,9 +127,13 @@ fn overlay(app: &AppHandle, label: &str) -> Option<Webview> {
     app.get_webview(label)
 }
 
+/// How many times a view was asked for, so a slow one can tell that it is no longer the last.
+static ASKED: AtomicU64 = AtomicU64::new(0);
+
 /// Shows one view of the stage and hides the other covering view. Opens the window first when it
 /// is closed. A web page the app does not allow, and a proxy that is not up, come back as text.
 pub async fn show_view(app: &AppHandle, desktop: &Desktop, view: View) -> Result<(), String> {
+    let asked = ASKED.fetch_add(1, Ordering::SeqCst) + 1;
     if window(app).is_none() {
         build(app).map_err(|e| e.to_string())?;
     }
@@ -154,7 +158,13 @@ pub async fn show_view(app: &AppHandle, desktop: &Desktop, view: View) -> Result
         }
         View::Web(path) => {
             // A view just made is still blank; it reveals itself once its page has loaded.
-            if show_main_page(app, &window, desktop, path).await? == MainView::Ready {
+            let page = show_main_page(app, &window, desktop, path).await?;
+            // HQ can take a moment to answer. Somewhere else was asked for meanwhile: the page stays
+            // out of sight, ready, instead of covering what the person went to.
+            if ASKED.load(Ordering::SeqCst) != asked {
+                return Ok(());
+            }
+            if page == MainView::Ready {
                 reveal(app, MAIN, CONTROL);
             }
         }

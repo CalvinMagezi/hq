@@ -12,17 +12,15 @@ import { askText, drawTests, testRuns, type TestRun } from './browsertests'
 import { drawFleet, fleetOf, type FleetRow } from './fleet'
 import {
   AWAY_SINCE_KEY,
-  LAST_SEEN_KEY,
-  TOUCH_THROTTLE_MS,
+  AwayWatch,
   drawShift,
+  isEmptyShift,
   isShiftKey,
   parseDeskSpend,
   parseShift,
   readTimestamp,
   reportIds,
   shiftSince,
-  shouldShowShift,
-  writeTimestamp,
   type ShiftDesk,
   type ShiftViewState,
 } from './shift'
@@ -145,7 +143,6 @@ export function startPage(backend: Backend, doc: Document = document): { stop():
   let lastTabs = ''
   let shiftSeq = 0
   let shiftState: ShiftViewState | undefined
-  let lastTouchMs = 0
   let busy = false
   let stopped = false
   let sidebar = side.load(localStorage)
@@ -298,22 +295,44 @@ export function startPage(backend: Backend, doc: Document = document): { stop():
   }
 
   /** Opens the Shift report over the stage and fetches the shift briefing and spend from HQ. */
-  async function openShift(sinceMs?: number): Promise<void> {
+  async function openShift(): Promise<void> {
     const nowMs = Date.now()
-    const fromMs = sinceMs ?? shiftSince(readTimestamp(localStorage, AWAY_SINCE_KEY), nowMs)
+    const fromMs = shiftSince(readTimestamp(localStorage, AWAY_SINCE_KEY), nowMs)
     const seq = ++shiftSeq
     shiftState = { report: parseShift(null), spendUsd: null, sinceMs: fromMs, nowMs, loading: true }
     await goTo('shift')
     paintShift()
+    const state = await readShift(fromMs, nowMs)
+    if (seq !== shiftSeq || stopped) return
+    shiftState = state
+    paintShift()
+  }
+
+  /** The report nobody asked for, on coming back: it covers the terminals only when it has something to say, and
+   * never once the person has started typing. */
+  async function offerShift(): Promise<void> {
+    const since = away.take()
+    if (since === undefined) return
+    const seq = ++shiftSeq
+    const typed = keysPressed
+    const state = await readShift(since, Date.now())
+    const busyNow = keysPressed !== typed || endDialog.isOpen || !!doc.querySelector('.nd-backdrop') || !!watched
+    if (seq !== shiftSeq || stopped || busyNow || current !== 'terminals') return
+    if (state.unread || isEmptyShift(state.report)) return
+    shiftState = state
+    await goTo('shift')
+    paintShift()
+  }
+
+  async function readShift(fromMs: number, nowMs: number): Promise<ShiftViewState> {
     const [shiftRes, spendRes] = await Promise.allSettled([
       backend.hubRead({ kind: 'shift', since: Math.floor(fromMs / 1000) }),
       backend.hubRead({ kind: 'desk_spend' }),
     ])
-    if (seq !== shiftSeq || stopped) return
-    const report = shiftRes.status === 'fulfilled' ? parseShift(shiftRes.value) : parseShift(null)
+    const unread = shiftRes.status === 'rejected'
+    const report = parseShift(unread ? null : shiftRes.value)
     const spendUsd = spendRes.status === 'fulfilled' ? parseDeskSpend(spendRes.value, reportIds(report)) : null
-    shiftState = { report, spendUsd, sinceMs: fromMs, nowMs, loading: false }
-    paintShift()
+    return { report, spendUsd, sinceMs: fromMs, nowMs, unread }
   }
 
   /** Redraws a panel only when its words changed, and gives the keyboard back to the row that had it
@@ -1618,22 +1637,10 @@ export function startPage(backend: Backend, doc: Document = document): { stop():
   })
   resizer.observe(stage)
 
-  function touchPresence(force = false): void {
-    const now = Date.now()
-    if (!force && now - lastTouchMs < TOUCH_THROTTLE_MS) return
-    lastTouchMs = now
-    writeTimestamp(localStorage, LAST_SEEN_KEY, now)
-  }
-
-  function checkAwayOnReturn(): void {
-    const now = Date.now()
-    const lastSeen = readTimestamp(localStorage, LAST_SEEN_KEY)
-    lastTouchMs = now
-    writeTimestamp(localStorage, LAST_SEEN_KEY, now)
-    if (!shouldShowShift(lastSeen, now)) return
-    writeTimestamp(localStorage, AWAY_SINCE_KEY, lastSeen as number)
-    void openShift(lastSeen as number)
-  }
+  const away = new AwayWatch(localStorage, Date.now())
+  /** Whether the app's window is the one in front. */
+  let front = true
+  let keysPressed = 0
 
   // After the computer sleeps, timers stood still and a view may have been dropped. Look at once on
   // coming back, and let every pane that gave up try again.
@@ -1643,26 +1650,40 @@ export function startPage(backend: Backend, doc: Document = document): { stop():
     drawStatus()
     for (const t of terms.values()) t.wake()
     void refresh()
-    checkAwayOnReturn()
   }
   const beat = setInterval(() => {
     const now = Date.now()
-    if (now - lastBeat > POLL_MS * 6) wake()
+    if (now - lastBeat > POLL_MS * 6) {
+      wake()
+      away.back(now)
+      if (current === 'terminals') void offerShift()
+    } else if (front && current !== 'terminals') {
+      // Another view of this window covers the page, which then hears no keys or clicks.
+      away.seen(now)
+    }
     lastBeat = now
   }, POLL_MS)
   const onVisible = () => {
-    if (doc.hidden) touchPresence(true)
-    else wake()
+    if (!doc.hidden) wake()
   }
-  const onUserInput = () => touchPresence()
-  const onBlur = () => touchPresence(true)
-  // Seed last-seen on a fresh profile so the first away period is measured from now.
-  if (readTimestamp(localStorage, LAST_SEEN_KEY) === null) touchPresence(true)
+  const onUserInput = () => away.seen(Date.now())
+  const onAnyKey = () => {
+    keysPressed += 1
+    away.seen(Date.now())
+  }
   doc.addEventListener('visibilitychange', onVisible)
   doc.addEventListener('pointerdown', onUserInput, { passive: true })
-  doc.addEventListener('keydown', onUserInput, { passive: true })
+  // Captured: a terminal keeps its keys to itself.
+  doc.addEventListener('keydown', onAnyKey, { passive: true, capture: true })
   window.addEventListener('focus', wake)
-  window.addEventListener('blur', onBlur)
+  void backend
+    .onFront((now) => {
+      front = now
+      if (!now) return away.leaving(Date.now())
+      away.back(Date.now())
+      if (current === 'terminals') void offerShift()
+    })
+    .then((u) => unlisteners.push(u))
 
   // The clock changes on the minute, not up to ten seconds after it.
   let clockTimer: ReturnType<typeof setTimeout>
@@ -1712,6 +1733,7 @@ export function startPage(backend: Backend, doc: Document = document): { stop():
       }
       placeChanged()
       if (name !== 'terminals') return
+      void offerShift()
       setTimeout(markFocus, 30)
       // A link may have moved the focus to another pane.
       void refresh()
@@ -1743,6 +1765,9 @@ export function startPage(backend: Backend, doc: Document = document): { stop():
   // The layout is drawn at once; the shells attach as soon as the host answers.
   void refresh()
   void hostReady.then(refresh)
+  // Opening the app after a night is coming back too.
+  away.back(Date.now())
+  void hostReady.then(offerShift)
 
   return {
     stop() {
@@ -1751,12 +1776,11 @@ export function startPage(backend: Backend, doc: Document = document): { stop():
       for (const t of timers) clearInterval(t)
       doc.removeEventListener('visibilitychange', onVisible)
       doc.removeEventListener('pointerdown', onUserInput)
-      doc.removeEventListener('keydown', onUserInput)
+      doc.removeEventListener('keydown', onAnyKey, true)
       doc.removeEventListener('keydown', onModKey, true)
       doc.removeEventListener('keydown', onEscapeKey, true)
       doc.removeEventListener('mousedown', keepFocus)
       window.removeEventListener('focus', wake)
-      window.removeEventListener('blur', onBlur)
       for (const u of unlisteners) u()
       resizer.disconnect()
       endDialog.dispose()

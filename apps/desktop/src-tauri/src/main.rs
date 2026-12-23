@@ -275,9 +275,15 @@ fn main() {
         // with no web view in a window that holds several. Give it back to the one in front.
         RunEvent::WindowEvent {
             label,
-            event: tauri::WindowEvent::Focused(true),
+            event: tauri::WindowEvent::Focused(front),
             ..
-        } if label == workspace::WINDOW => workspace::refocus(app),
+        } if label == workspace::WINDOW => {
+            if front {
+                workspace::refocus(app);
+            }
+            // The Terminals page tells time away from the window from time in another of its views.
+            let _ = app.emit_to(TERMINALS, "window-front", front);
+        }
         // The Dock icon brings the window back after it was closed; the app (and the phone's link
         // to it) kept running meanwhile.
         #[cfg(target_os = "macos")]
