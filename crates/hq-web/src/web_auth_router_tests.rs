@@ -208,7 +208,9 @@ async fn another_local_port_cannot_use_an_unauthenticated_instance() {
         b.body(Body::empty()).unwrap()
     };
     let create = |origin: Option<&str>, title: &str| {
-        let mut b = local("POST", "/api/note/create").header("content-type", "application/json");
+        let mut b = local("POST", "/api/note/create")
+            .header("content-type", "application/json")
+            .header("x-hq-client", "web");
         if let Some(origin) = origin {
             b = b.header("origin", origin);
         }

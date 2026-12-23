@@ -165,15 +165,15 @@ prints how to get a sign-in link (`hq web link`).
   every other route on the port answers 503 `{"starting": true}`
   (`crates/hq-web/src/hello.rs`). It can also prove the server holds the web token;
   see "Proving the server is HQ" below.
-- **Session-changing requests.** `send`, `adopt`, `stop`, `resume`, `rename`,
-  `archive`, `drive`, `goal`, `unwatch` and `answer` under `/api/harness-sessions/`,
-  and answering an Inbox item (`/api/notifications/{id}/answer` and `/action`), must
-  carry `X-HQ-Client` (the PWA's `hqFetch` adds it to every non-GET, and the Android
-  app sends it too). A PWA cached from before the header loses `drive`, `goal` and
-  `unwatch` until its worker updates the shell. The origin guard (see "Cross-origin
-  requests") is what keeps another local page out; the header, which the CORS layer
-  does not allow, is a second wall behind it. The Vite dev server proxies `/api`
-  and `/ws` and keeps `Host`, so it stays same-origin.
+- **Requests that change something.** Every POST, PUT, PATCH and DELETE under `/api`
+  that comes from a browser must carry `X-HQ-Client` (the PWA's `hqFetch` adds it to
+  every non-GET). A browser gives itself away by `Origin` or `Sec-Fetch-Site`, so a
+  script needs the header only on the routes that start or type into an agent, answer
+  for the owner or hand out a credential: `ALWAYS_NEEDS_HEADER` in
+  `crates/hq-web/src/origin.rs`. The Android app always sends it. The origin guard (see
+  "Cross-origin requests") is what keeps another local page out; the header, which the
+  CORS layer does not allow, is a second wall behind it. The Vite dev server proxies
+  `/api` and `/ws` and keeps `Host`, so it stays same-origin.
 - **Vault files.** `<img>` tags and download links cannot send headers either.
   With a token set, the PWA fetches the file with the header and shows it from a
   blob URL (`src/lib/useAssetUrl.ts`). pdf.js gets the header directly.
@@ -478,7 +478,10 @@ request to `/api`, `/ws` or `/mcp` when:
 
 - it carries an `Origin` that is neither listed in `web_allowed_origins` nor the
   server's own origin (an `http` or `https` `Origin` whose authority equals
-  `Host`, default ports ignored); or
+  `Host`, default ports ignored);
+- it carries no `Origin` but the browser says another page embedded it
+  (`Sec-Fetch-Site: cross-site` or `same-site`, for anything but a page the person
+  opened), as an `<img>` or `<script>` tag does; or
 - no web token is set and its `Host` is neither a loopback name nor the host of
   a `web_allowed_origins` entry. This stops DNS rebinding, where a hostile name
   resolves to 127.0.0.1 and the page becomes same-origin with HQ.
@@ -491,8 +494,7 @@ the owner, nor call `/api`. This holds with sign-in on too, and the same rule
 covers `*.localhost` names.
 
 CORS grants read access to the same set of origins and no others. Requests with
-no `Origin` (curl, MCP clients, the Telegram relay, `hq chat --server`) are not
-affected.
+neither (curl, MCP clients, the Telegram relay, `hq chat --server`) are not affected.
 
 Proxies that keep the client's `Host` stay same-origin and need no entry: the
 Vite dev server (`bun run dev` on port 4747 proxies `/api` and `/ws` to 5678
