@@ -130,6 +130,7 @@ pub fn restore_task(conn: &Connection, id: &str, actor: &str) -> Result<Task> {
             if let Some(member) = get_task(conn, task_id)? {
                 audit(conn, &member, "restored", actor, "")?;
             }
+            super::shelf::mark_active(conn, task_id)?;
         }
         changed_outside_tx(conn);
         get_task(conn, &task.id)?.ok_or_else(|| anyhow::anyhow!("task {id} vanished after restore"))

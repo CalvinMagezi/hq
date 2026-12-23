@@ -91,7 +91,7 @@ pub(super) fn subtask_holder_of(conn: &Connection, task_id: &str) -> Result<Opti
 }
 
 /// Whoever holds a lease on a task in the list.
-fn list_holder_of(conn: &Connection, initiative_id: &str) -> Result<Option<String>> {
+pub(super) fn list_holder_of(conn: &Connection, initiative_id: &str) -> Result<Option<String>> {
     Ok(conn
         .query_row(
             "SELECT w.actor FROM task_work_sessions w JOIN tasks t ON t.id = w.task_id \
@@ -246,11 +246,23 @@ pub fn unshelve_tasks_as(
             if let Some(by) = lifter {
                 clear_task_hold(conn, &task.id, by)?;
             }
+            mark_active(conn, &task.id)?;
             out.changed.push(task.id);
         }
         changed_outside_tx(conn);
         Ok(out)
     })
+}
+
+/// Bringing a task back is somebody saying it matters, so it counts as activity. Without this
+/// the next tidy would see the same quiet task and put it away again.
+pub(super) fn mark_active(conn: &Connection, task_id: &str) -> Result<()> {
+    conn.execute(
+        "INSERT INTO task_last_activity (task_id, at) VALUES (?1, datetime('now')) \
+         ON CONFLICT(task_id) DO UPDATE SET at = excluded.at",
+        params![task_id],
+    )?;
+    Ok(())
 }
 
 /// Shelves or unshelves a whole list. Its tasks keep their own state, so unshelving
