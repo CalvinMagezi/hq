@@ -22,19 +22,34 @@ import androidx.core.net.toUri
 import java.io.File
 import java.text.Collator
 import java.time.ZoneId
+import java.util.concurrent.ExecutorService
+import java.util.concurrent.Executors
 
 private const val MAX_SHORTCUTS = 4
 
 internal data class LaunchableApp(val info: LauncherActivityInfo, val label: String) {
     val id: String = info.componentName.flattenToString()
     val packageName: String = info.componentName.packageName
+    val search = SearchLabel(label)
 }
 
-internal data class LauncherSnapshot(val apps: List<LaunchableApp>, val layout: HomeLayout) {
+internal data class LauncherSnapshot(
+    val apps: List<LaunchableApp>,
+    val layout: HomeLayout,
+    /** Which of HQ's own drawings stand for which app. */
+    val glyphs: Map<String, HqGlyph> = emptyMap(),
+) {
     val byId = apps.associateBy(LaunchableApp::id)
 }
 
-internal class LauncherRepository(private val context: Context) {
+/** One thread for the app list and the launch log, shared by every home screen this process shows. */
+private val homeWorker: ExecutorService = Executors.newSingleThreadExecutor { Thread(it, "home-apps").apply { isDaemon = true } }
+
+/**
+ * What the home screen lists and how it is laid out. Asking Android for every app and its label takes a while on a
+ * full phone, so that happens on [worker] and only the finished list reaches the main thread, which owns the rest.
+ */
+internal class LauncherRepository(private val context: Context, private val worker: ExecutorService = homeWorker) {
     private val launcher = context.getSystemService(LauncherApps::class.java)
     private val user = Process.myUserHandle()
     private val store = LayoutStore(File(context.filesDir, "home-layout.json"))
@@ -64,8 +79,11 @@ internal class LauncherRepository(private val context: Context) {
     var snapshot by mutableStateOf<LauncherSnapshot?>(null)
         private set
 
-    /** Loaded apps by component and install path, which changes on every update of the app. */
+    /** Loaded apps by component and install path, which changes on every update of the app. Only [worker] touches it. */
     private var known = HashMap<String, LaunchableApp>()
+
+    /** The newest refresh asked for. An older one still under way is dropped. */
+    @Volatile private var asked = 0
 
     private val callback = object : LauncherApps.Callback() {
         override fun onPackageAdded(packageName: String, user: UserHandle) = changed(user, packageName)
@@ -91,7 +109,7 @@ internal class LauncherRepository(private val context: Context) {
     private fun changed(changedUser: UserHandle, vararg packages: String) {
         if (changedUser != user) return
         // A label or icon can change without a new install, so these are loaded again.
-        known.values.removeAll { it.packageName in packages }
+        worker.execute { known.values.removeAll { it.packageName in packages } }
         refresh()
     }
 
@@ -100,7 +118,18 @@ internal class LauncherRepository(private val context: Context) {
     fun storedWidgetIds(): Set<Int>? = persisted?.widgets?.map { it.appWidgetId }?.toSet()
 
     fun refresh() {
-        val activities = runCatching { launcher.getActivityList(null, user) }.getOrNull() ?: return
+        val turn = ++asked
+        worker.execute {
+            if (turn != asked) return@execute
+            val apps = load() ?: return@execute
+            val glyphs = resolveHqGlyphs(context.packageManager)
+            handler.post { if (turn == asked) show(apps, glyphs) }
+        }
+    }
+
+    private fun load(): List<LaunchableApp>? {
+        // No phone has no apps. An empty answer is Android not being ready, and would empty the home screen for good.
+        val activities = runCatching { launcher.getActivityList(null, user) }.getOrNull()?.ifEmpty { null } ?: return null
         val collator = Collator.getInstance(context.resources.configuration.locales[0])
         val seen = HashMap<String, LaunchableApp>()
         val loaded = activities.asSequence()
@@ -113,7 +142,11 @@ internal class LauncherRepository(private val context: Context) {
             .sortedWith(compareBy<LaunchableApp, String>(collator, LaunchableApp::label).thenBy { it.id })
             .toList()
         known = seen
-        // The same list object when nothing changed: the icon cache is tied to it.
+        return loaded
+    }
+
+    private fun show(loaded: List<LaunchableApp>, glyphs: Map<String, HqGlyph>) {
+        // The same list object when nothing changed, so nothing is drawn again.
         val apps = snapshot?.apps?.takeIf { sameObjects(it, loaded) } ?: loaded
 
         val ids = apps.map(LaunchableApp::id)
@@ -121,9 +154,19 @@ internal class LauncherRepository(private val context: Context) {
         layout = updated
         persistLayout(updated)
         val current = snapshot
-        if (current == null || current.apps !== apps || current.layout != updated) {
-            snapshot = LauncherSnapshot(apps, updated)
+        if (current == null || current.apps !== apps || current.layout != updated || current.glyphs != glyphs) {
+            snapshot = LauncherSnapshot(apps, updated, glyphs)
         }
+        val ready = waiting.toList()
+        waiting.clear()
+        ready.forEach { it() }
+    }
+
+    private val waiting = ArrayList<() -> Unit>()
+
+    /** Runs [action] once the apps and the layout are here, at once when they already are. */
+    fun whenReady(action: () -> Unit) {
+        if (snapshot != null) action() else waiting += action
     }
 
     private fun label(info: LauncherActivityInfo): String =
@@ -151,7 +194,10 @@ internal class LauncherRepository(private val context: Context) {
         if (!todayWidgetStore.save(next)) return false
         todayWidgets = next
         // Turning the row off also forgets what it was built from.
-        if (!next.shows(TodayWidget.Suggested) && launchLogStore.clear()) launchLog = LaunchLog()
+        if (!next.shows(TodayWidget.Suggested)) {
+            launchLog = LaunchLog()
+            worker.execute { launchLogStore.clear() }
+        }
         rankApps()
         return true
     }
@@ -181,7 +227,10 @@ internal class LauncherRepository(private val context: Context) {
     private fun remember(app: LaunchableApp) {
         if (!todayWidgets.shows(TodayWidget.Suggested)) return
         val next = launchLog.record(app.id, System.currentTimeMillis())
-        if (next !== launchLog && launchLogStore.save(next)) launchLog = next
+        if (next === launchLog) return
+        launchLog = next
+        // The app being opened should not wait for this.
+        worker.execute { launchLogStore.save(next) }
     }
 
     fun updateLayout(change: (LauncherSnapshot) -> HomeLayout): Boolean {

@@ -11,6 +11,7 @@ import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.FlowRow
@@ -80,6 +81,11 @@ internal fun HomeEditButtons(actions: HomeActions, addWidget: (() -> Unit)?, wal
         horizontalArrangement = Arrangement.spacedBy(Tokens.Gap, Alignment.CenterHorizontally),
         verticalArrangement = Arrangement.spacedBy(Tokens.Gap),
     ) {
+        // First, so the way out is always in the same place.
+        HomeButton(
+            stringResource(R.string.edit_done), actions::finishEditing,
+            Modifier.clip(CircleShape).background(Tokens.Panel).border(Tokens.PanelBorder, Tokens.Ink, CircleShape),
+        )
         if (addWidget != null) HomeButton(stringResource(R.string.add_widget), addWidget, pillModifier())
         HomeButton(
             stringResource(R.string.apply_wallpaper, stringResource(wallpaper.nextPreset.label)),
@@ -87,7 +93,6 @@ internal fun HomeEditButtons(actions: HomeActions, addWidget: (() -> Unit)?, wal
             pillModifier(),
             enabled = !wallpaper.applying,
         )
-        HomeButton(stringResource(R.string.edit_done), actions::finishEditing, pillModifier())
         val layout = if (actions.homeStyle == HomeStyle.Minimal) R.string.layout_minimal else R.string.layout_classic
         HomeButton(
             stringResource(R.string.home_style, stringResource(layout)),
