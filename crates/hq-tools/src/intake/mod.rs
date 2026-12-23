@@ -6,6 +6,10 @@
 //! date from another source (fingerprint), and a note or task that already exists (a note naming
 //! the document or carrying the same date and title; a task with the same `external_id`).
 
+pub mod calendar;
+#[cfg(test)]
+mod calendar_tests;
+pub mod gws;
 mod router;
 #[cfg(test)]
 mod tests;
