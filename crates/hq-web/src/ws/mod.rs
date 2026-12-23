@@ -31,6 +31,9 @@ mod thread;
 mod topic_chat;
 #[cfg(test)]
 mod topic_chat_tests;
+mod topic_dispatch;
+#[cfg(test)]
+mod topic_dispatch_tests;
 #[cfg(test)]
 mod topic_tests;
 use record::SharedRecord;
@@ -43,6 +46,7 @@ pub(crate) use thread::{fold_config, thread_title};
 use thread::{open_thread, thread_history, with_quote};
 
 pub(crate) use ask::{WebAskRunner, reconcile_asks_after_restart};
+pub(crate) use topic_dispatch::{WebTopicSender, report_after_restart};
 
 /// The reply running in a chat: how to stop it, and what it has done so far.
 pub(crate) struct ChatTurnSlot {
@@ -406,6 +410,7 @@ async fn end_chat_turn(state: &Arc<WsState>, thread_id: &str, after: AfterEnd) {
     crate::session_driver::turn_ended();
     let mut message_id = None;
     let mut resend = None;
+    let stopped = slot.is_some() && matches!(after, AfterEnd::KeepWaiting);
     if let Some(slot) = slot {
         slot.abort.abort();
         message_id = save_reply(&state.db, thread_id, &slot.record, None, true);
@@ -422,6 +427,15 @@ async fn end_chat_turn(state: &Arc<WsState>, thread_id: &str, after: AfterEnd) {
     state.broadcast(
         &topic_chat::tag(&state.db, Some(thread_id), json!({"type": "turn_end", "thread_id": thread_id, "stopped": true, "message_id": message_id})).to_string(),
     );
+    if stopped {
+        topic_dispatch::report(
+            &state.db,
+            &state.tx,
+            thread_id,
+            None,
+            topic_dispatch::End::Stopped,
+        );
+    }
     // After `turn_end`, so every tab shows the old reply as over before the new one starts.
     if let Some(record) = resend {
         steer::requeue_unapplied(&record);
@@ -928,6 +942,7 @@ impl ChatTurn {
             owner_resume,
             resume_allowed_tools,
             internal_repo_event,
+            dispatched,
         ) = {
             let record = self.record.lock().unwrap_or_else(|e| e.into_inner());
             (
@@ -939,6 +954,7 @@ impl ChatTurn {
                 record.is_owner_resume_turn(),
                 record.resume_allowed_tools(),
                 record.internal_repo_event(),
+                record.is_dispatched(),
             )
         };
         // The topic card for the owner's own message (`topics.route: card`): a few lines the turn
@@ -1016,6 +1032,8 @@ impl ChatTurn {
                         .into_iter()
                         .flatten(),
                 )
+                // HQ wrote a passed-on prompt, so its turn has nothing that changes HQ itself.
+                .chain(topic_dispatch::denied_tools(dispatched))
                 .collect(),
             ask_turn: self.ask.is_some(),
             permission_preset: self.ask.as_ref().and_then(ask::AskTurn::permission_preset),
@@ -1047,7 +1065,7 @@ impl ChatTurn {
             unattended: automated && !owner_resume,
             resumed_by_answer: owner_resume,
             resume_allowed_tools: resume_allowed_tools.clone(),
-            prompt_by_hq: automated,
+            prompt_by_hq: automated || dispatched,
             identity: Some(match self.tid.as_deref() {
                 Some(t) => hq_core::identity::RequestIdentity::from_web_thread(
                     t,
@@ -1388,6 +1406,14 @@ impl ChatTurn {
         let removed = guard.get(t).is_some_and(|slot| slot.abort.id() == task_id)
             && guard.remove(t).is_some();
         drop(guard);
+        // A prompt from the main chat is reported once nothing more is queued for this reply.
+        if removed && !steer::has_waiting(&self.record) {
+            let end = match failure {
+                Some(_) => topic_dispatch::End::Failed,
+                None => topic_dispatch::End::Finished { waiting },
+            };
+            topic_dispatch::report(&self.db, &self.tx, t, saved.as_ref(), end);
+        }
         // A message the reply never took is sent again, so a reply answers it.
         if removed {
             steer::requeue_unapplied(&self.record);

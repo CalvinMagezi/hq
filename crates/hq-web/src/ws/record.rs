@@ -103,6 +103,8 @@ pub(crate) struct TurnRecord {
     /// Settings cards this reply asked for (`settings_show`), by id, in order. Saved as
     /// `meta.settings_cards`; the app asks the server for each card's rows when it draws it.
     settings_cards: Vec<String>,
+    /// HQ wrote this turn's message, passing on what the owner asked for in the main chat.
+    dispatched: bool,
     /// Where messages the owner sends while this reply runs are taken in (`steer`).
     steer: Arc<super::steer::SteerPort>,
 }
@@ -166,6 +168,18 @@ impl TurnRecord {
             via,
             ..Self::default()
         }
+    }
+
+    /// Marks a turn started by a prompt from the main chat (`topic_dispatch`).
+    pub(super) fn dispatched() -> Self {
+        Self {
+            dispatched: true,
+            ..Self::default()
+        }
+    }
+
+    pub(super) fn is_dispatched(&self) -> bool {
+        self.dispatched
     }
 
     /// Marks the reply off the record, as its question was.

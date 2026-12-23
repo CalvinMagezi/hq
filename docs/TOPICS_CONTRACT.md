@@ -443,3 +443,16 @@ archived, and is not listed by `GET /api/threads`.
   chat has read from outside: a topic chat that reads a web page does not mark the main chat.
 * **Merge and remove.** A merged topic's chat keeps working as part of the topic that took it in. A
   removed topic's chat is a plain chat until Undo brings the topic back.
+
+**Passing work on.** In the main chat, `send_to_topic { topic, prompt }` hands work to a topic's
+chat, making the chat if needed. A reply already running there takes the prompt as a steer.
+
+* Listed only on a turn the owner typed in the main chat (or a relay, which is the main chat). A
+  topic chat, a helper, a routine and a question from another program do not have it. It is refused,
+  with no approval card, once the main chat has read outside text, and for a message off the record.
+* The topic chat's turn has the owner's approvals and allows, and no tool that changes HQ itself.
+* When that reply ends, one assistant line is posted in the main chat, `#tag: ...`, with
+  `meta.topic_rollup { topic_id, tag, name, thread_id, message_id }` and `for_owner: true`. It quotes
+  the reply's first line (200 characters) only when the replying turn read no outside text. A reply
+  that leaves an approval waiting posts `waiting for your OK` and reports again when it ends.
+* A reply that fails, is stopped, or is cut off by a restart says so in its line.

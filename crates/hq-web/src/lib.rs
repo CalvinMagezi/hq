@@ -391,6 +391,11 @@ pub fn install_ask_runner(state: &Arc<WsState>) {
     if !hq_tools::ask::install_runner(Arc::new(ws::WebAskRunner::new(state))) {
         tracing::warn!("an hq_ask runner was already installed; keeping it");
     }
+    // The same server answers `send_to_topic`.
+    ws::report_after_restart(state);
+    if !hq_tools::send_to_topic::install_sender(Arc::new(ws::WebTopicSender::new(state))) {
+        tracing::warn!("a topic sender was already installed; keeping it");
+    }
     // The advisor behind the pre-PR review in `harness_session_publish`.
     hq_tools::advisor::install_for_publish();
     // The coder loop behind `harness: "hq-edge"`, on this server's own provider router.

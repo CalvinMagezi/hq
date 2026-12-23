@@ -88,6 +88,7 @@ pub mod routines;
 pub mod scorecard;
 pub mod secret_intake;
 pub mod self_update;
+pub mod send_to_topic;
 pub mod session_policy;
 pub mod session_search;
 pub mod settings_show;

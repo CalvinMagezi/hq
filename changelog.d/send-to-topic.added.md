@@ -1,0 +1,1 @@
+**Pass work to a topic from the main chat.** Ask HQ to pass something to a topic and it runs in that topic's chat while you keep talking. One line comes back to the main chat when it ends, or when it needs your OK. HQ does not do this once the chat has read a web page, a file or an email, and it never carries an off-the-record message across.

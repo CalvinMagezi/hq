@@ -269,6 +269,12 @@ pub(super) fn topic_refusal(
     taint: &TaintTracker,
     can_ask: bool,
 ) -> Option<String> {
+    // What is handed to a topic chat is its instruction there, so no card: the chat must be clean.
+    if tool == hq_tools::send_to_topic::TOOL {
+        return (taint.is_tainted() || taint.is_not_typed()).then(|| {
+            "Not sent: HQ passes work to a topic only from a chat the owner is typing in that has not read outside text (a web page, a file, an email or another agent). Tell the owner what you would send, so they can say it in the topic's chat.".to_string()
+        });
+    }
     if tool != hq_tools::topic_manage::TOOL || !hq_tools::topic_manage::needs_clean_chat(args) {
         return None;
     }
@@ -651,6 +657,22 @@ mod tests {
         assert_eq!(q("tokio release notes".into()), None);
         assert_eq!(q("note ".repeat(40)), None, "200 characters is fine");
         assert!(q("note ".repeat(70)).is_some());
+    }
+
+    /// What is passed to a topic chat is its instruction there, so it needs a clean typed turn,
+    /// card or no card.
+    #[test]
+    fn work_goes_to_a_topic_only_from_a_clean_typed_turn() {
+        let tool = hq_tools::send_to_topic::TOOL;
+        let args = json!({"topic": "website", "prompt": "fix the form"});
+        let clean = TaintTracker::new();
+        assert_eq!(topic_refusal(tool, &args, &clean, true), None);
+        for can_ask in [true, false] {
+            assert!(topic_refusal(tool, &args, &tainted(), can_ask).is_some());
+        }
+        let routine = TaintTracker::new();
+        routine.set_unattended();
+        assert!(topic_refusal(tool, &args, &routine, true).is_some());
     }
 
     #[test]
