@@ -2,6 +2,7 @@
 //! deleted: they show in Done as "No longer waiting" and `hq inbox restore` brings them back for
 //! 30 days. Off with `daemon.inbox_tidy: false`. Rules: `docs/plans/quiet-fleet.md`.
 
+use crate::commands::start::daemon::TaskUnconfigured;
 use anyhow::Result;
 use chrono::Utc;
 use hq_core::config::HqConfig;
@@ -15,8 +16,8 @@ pub async fn run_inbox_tidy(db: &Database, config: &HqConfig) -> Result<()> {
     // Right after a start the registry still holds the last run's `last_seen_at`; tidy only
     // once the supervisor has swept in this process.
     if !hq_db::inbox_tidy::supervisor_swept() {
-        info!("inbox-tidy: waiting for the first supervisor sweep");
-        return Ok(());
+        // Not a run: it must not count as today's.
+        return Err(TaskUnconfigured("waiting for the first supervisor sweep".into()).into());
     }
     let report = hq_db::inbox_tidy::tidy(db, Utc::now(), &config.inbox.fleet, false)?;
     if report.total > 0 {

@@ -6,6 +6,7 @@
 //! - Task timeouts: hung tasks get killed, tick continues
 
 pub mod helpers;
+mod last_runs;
 mod note_repair;
 mod schedule;
 pub mod tasks_periodic;
@@ -63,7 +64,7 @@ impl DaemonTask {
             name,
             interval,
             timeout,
-            // Set last_run to past so all tasks fire on first tick
+            // In the past, so it fires on the first tick; `last_runs::resume` moves the long ones.
             last_run: tokio::time::Instant::now() - interval - Duration::from_secs(1),
             run_count: 0,
             error_count: 0,
@@ -117,9 +118,6 @@ impl std::error::Error for TaskUnconfigured {}
 
 /// How often to check for config changes (seconds).
 const CONFIG_RELOAD_INTERVAL_SECS: u64 = 60;
-
-/// How often task state is persisted (seconds), rather than on every tick.
-const STATE_SAVE_INTERVAL_SECS: u64 = 60;
 
 /// How often `DAEMON-STATUS.md` and `_system/.daemon-metrics.json` are rewritten (seconds). They
 /// used to be rewritten on every 5 second tick: about 12 KB a time, 140 KB a minute, forever, and
@@ -197,8 +195,8 @@ pub async fn run_daemon(
         run_startup_hooks(&config, &vault_path, &db);
     }
     let mut tasks = scheduled_tasks(&config);
-    let (mut task_state, missed) = load_task_state(&vault_path, &tasks);
-    let mut save_ticker = Every::secs(STATE_SAVE_INTERVAL_SECS);
+    let mut sleep_clock = last_runs::SleepClock::start();
+    let (mut task_state, missed) = load_task_state(&vault_path, &mut tasks, &config);
     let mut status_ticker = Every::secs_first_now(STATUS_WRITE_INTERVAL_SECS);
     let mut lock_ticker = Every::secs(LOCK_TOUCH_INTERVAL_SECS);
     let mut status_files = StatusFiles::default();
@@ -222,7 +220,6 @@ pub async fn run_daemon(
         let wake = schedule::earliest(
             tasks.iter().map(DaemonTask::due_at).chain([
                 lock_ticker.next(),
-                save_ticker.next(),
                 status_ticker.next(),
                 reloader.next(),
             ]),
@@ -235,13 +232,9 @@ pub async fn run_daemon(
                 {
                     warn!("daemon: lock heartbeat failed: {e}");
                 }
+                sleep_clock.catch_up(&mut tasks);
                 run_due_tasks(&mut tasks, &mut task_state, &vault_path, &db, &config).await;
                 set_deadlines(&mut tasks, &db);
-                if save_ticker.fire()
-                    && let Err(e) = task_state.save(&vault_path)
-                {
-                    warn!("daemon: failed to save task state: {e}");
-                }
                 reloader.poll(&mut config);
                 if status_ticker.fire() {
                     status_files.write(
@@ -664,26 +657,30 @@ fn default_tasks() -> Vec<DaemonTask> {
     ]
 }
 
-/// Load persisted task state, log tasks missed during downtime, and mark startup.
-/// Returns the state and how many tasks were missed.
-fn load_task_state(vault_path: &Path, tasks: &[DaemonTask]) -> (TaskState, usize) {
+/// Loads when each task last ran, lets the long ones go on from there and records this start.
+/// Returns the state and how many tasks were missed while HQ was down.
+fn load_task_state(
+    vault_path: &Path,
+    tasks: &mut [DaemonTask],
+    config: &HqConfig,
+) -> (TaskState, usize) {
     let mut task_state = TaskState::load(vault_path);
-    let task_intervals: Vec<(&str, Duration)> =
-        tasks.iter().map(|t| (t.name, t.interval)).collect();
-    let missed = task_state.find_missed_tasks(&task_intervals);
-    if !missed.is_empty() {
-        info!(
-            count = missed.len(),
-            "daemon: detected missed tasks during downtime"
-        );
-        for (name, overdue_secs) in &missed {
-            let hours = *overdue_secs as f64 / 3600.0;
-            info!(task = %name, overdue_hours = format!("{hours:.1}"), "daemon: missed task — will fire on first tick");
-        }
-    }
+    let missed = last_runs::resume(
+        tasks,
+        &mut task_state,
+        last_runs::setup_of(config),
+        tokio::time::Instant::now(),
+        chrono::Utc::now(),
+    );
     task_state.mark_startup();
-    let _ = task_state.save(vault_path);
-    (task_state, missed.len())
+    save_task_state(&task_state, vault_path);
+    (task_state, missed)
+}
+
+fn save_task_state(task_state: &TaskState, vault_path: &Path) {
+    if let Err(e) = task_state.save(vault_path) {
+        warn!("daemon: failed to save task state: {e}");
+    }
 }
 
 /// Run every task whose interval has elapsed, one after another.
@@ -724,6 +721,11 @@ async fn run_due_tasks(
             outcome,
             start.elapsed().as_millis() as u64,
         );
+        // Only the long tasks go on from the saved state, so only they are worth a write, and at
+        // once: a phone may end HQ at any moment.
+        if last_runs::is_long(task) {
+            save_task_state(task_state, vault_path);
+        }
     }
 }
 
@@ -1429,9 +1431,9 @@ mod status_tests {
     #[test]
     fn a_plain_timer_still_waits_a_full_period_before_its_first_fire() {
         let t0 = tokio::time::Instant::now();
-        let mut timer = Every::secs_from(STATE_SAVE_INTERVAL_SECS, t0);
+        let mut timer = Every::secs_from(LOCK_TOUCH_INTERVAL_SECS, t0);
         assert!(!timer.fire_at(t0 + Duration::from_secs(10)));
-        assert!(timer.fire_at(t0 + Duration::from_secs(STATE_SAVE_INTERVAL_SECS)));
+        assert!(timer.fire_at(t0 + Duration::from_secs(LOCK_TOUCH_INTERVAL_SECS)));
     }
 
     /// Nothing waiting means an hour's sleep, since setting a reminder wakes the daemon; a due one
