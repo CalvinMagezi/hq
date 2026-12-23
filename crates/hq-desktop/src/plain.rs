@@ -147,7 +147,7 @@ pub fn spawn_words(program: &Path, e: &io::Error) -> String {
     let name = program.display();
     match e.kind() {
         io::ErrorKind::NotFound => format!(
-            "HQ's program is not at {name}. Reinstall HQ, or choose its program in HQ Hub's settings."
+            "HQ's program is not at {name}. Reinstall HQ, or choose its program on the Building page."
         ),
         io::ErrorKind::PermissionDenied => format!(
             "this Mac will not let HQ run {name}. Check that the file is allowed to run, then try again."
