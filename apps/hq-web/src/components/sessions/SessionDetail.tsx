@@ -5,7 +5,8 @@ import { attachCommand, canSend, globalSessionsApi, isBlocked, type HarnessSessi
 import { autoAnswers, type AutoAnswer } from '~/lib/autoAnswers'
 import { parseSqliteUtc } from '~/lib/tasksApi'
 import { clockTime, relTime } from '~/lib/time'
-import { computerInSentence, computerName, screenPollMs, sessionTitle } from '~/lib/workbench'
+import { computerName, screenPollMs, sessionTitle } from '~/lib/workbench'
+import { AwayNote } from './AwayNote'
 import { helperState } from './SessionRow'
 import { TechnicalDetails } from './TechnicalDetails'
 import { PaneHead } from '../ui/Panes'
@@ -127,14 +128,7 @@ interface BodyProps {
 
 function Body({ session: s, screenText, pendingGrant, onSent, onChanged }: BodyProps) {
   if (s.status !== 'running') return <ResumePanel session={s} onChanged={onChanged} />
-  if (!canSend(s)) {
-    const lost = helperState(s) === 'lost'
-    return (
-      <p role="status" className="a-body-sm a-warn-t">
-        {lost ? t('helpers_lost_note') : t('helpers_offline_note', { computer: computerInSentence(s.host) })}
-      </p>
-    )
-  }
+  if (!canSend(s)) return <AwayNote session={s} />
   if (isBlocked(s)) return <BlockedCallout session={s} screenText={screenText} pendingGrant={pendingGrant} onSent={onSent} />
   return (
     <>

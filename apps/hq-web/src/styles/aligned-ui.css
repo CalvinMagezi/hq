@@ -83,6 +83,7 @@
 .a-skip{position:absolute;left:8px;top:-60px;z-index:50;height:48px;padding:0 16px;display:flex;align-items:center;border-radius:var(--radius-pill);background:var(--ink);color:var(--surface-000);font:700 14px/20px var(--font-sans)}
 .a-skip:focus{top:8px}
 .a-ic{width:24px;height:24px;flex:none;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+.a-ic.solid{fill:currentColor}
 .a-ic.sm{width:20px;height:20px}.a-ic.xs{width:16px;height:16px}
 
 /* ---------- type: MTS scale; HqType names in comments ---------- */

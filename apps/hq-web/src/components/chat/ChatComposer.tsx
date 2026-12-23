@@ -305,7 +305,7 @@ export const ChatComposer = forwardRef<HTMLTextAreaElement, Props>(function Chat
               </button>
             )}
             <button type="button" className="a-send stop" onClick={onStop} aria-label={t('chat_stop')}>
-              <Square className="a-ic sm" aria-hidden="true" />
+              <Square className="a-ic sm solid" aria-hidden="true" />
             </button>
           </>
         ) : (

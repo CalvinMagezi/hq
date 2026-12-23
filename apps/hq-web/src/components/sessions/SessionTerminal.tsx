@@ -22,6 +22,8 @@ interface Props {
   onText?: (text: string) => void
   /** Named in the screen's labels. */
   helper?: string
+  /** Its computer cannot be reached: the last saved screen is read at once, with no wait for a live one. */
+  away?: boolean
 }
 
 const SKELETON_WIDTHS = ['w-3/4', 'w-1/2', 'w-5/6', 'w-2/3', 'w-1/3']
@@ -38,12 +40,12 @@ function TerminalSkeleton({ helper }: { helper: string }) {
 }
 
 /** The agent's recent text, read-only, following the newest line unless scrolled up. */
-export function SessionTerminal({ sessionId, refreshKey, active, pollMs = READY_POLL_MS, onText, helper = t('helpers_the_helper') }: Props) {
+export function SessionTerminal({ sessionId, refreshKey, active, pollMs = READY_POLL_MS, onText, helper = t('helpers_the_helper'), away = false }: Props) {
   const scrollRef = useRef<HTMLDivElement>(null)
   const contentRef = useRef<HTMLPreElement>(null)
   const streamUrl = globalSessionsApi.screenStreamPath(sessionId, SCREEN_LINES)
-  const stream = useScreenStream(sessionId, streamUrl, active)
-  const mode = chooseScreenMode(stream.phase)
+  const stream = useScreenStream(sessionId, streamUrl, active && !away)
+  const mode = away ? 'poll' : chooseScreenMode(stream.phase)
   const polled = usePolled(sessionId, () => globalSessionsApi.screen(sessionId, SCREEN_LINES, true), pollMs, active && mode === 'poll', true)
   const { refresh } = polled
   useEffect(() => {
