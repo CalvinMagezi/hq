@@ -108,7 +108,7 @@ pub(crate) enum Commands {
 
     /// Interactive onboarding walkthrough (API keys, tools, integrations)
     Onboard {
-        /// Jump to a specific step (1-6)
+        /// Jump to a specific step (1-5)
         #[arg(long)]
         step: Option<u8>,
         /// Reset onboarding progress

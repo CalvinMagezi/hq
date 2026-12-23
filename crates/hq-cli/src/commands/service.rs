@@ -46,6 +46,7 @@ pub(crate) async fn restart_running(component: &str) -> Result<bool> {
 #[cfg(target_os = "linux")]
 mod linux {
     use anyhow::{Context, Result, bail};
+    use std::path::{Path, PathBuf};
     use std::process::Command;
 
     /// The unit a server install runs everything under, and the user units `hq service install`
@@ -105,6 +106,69 @@ mod linux {
         }
         Ok(!units.is_empty())
     }
+
+    fn unit_text(component: &str, hq: &Path) -> String {
+        // Quoted, and `%` doubled: systemd splits on spaces and reads `%` as its own.
+        let hq = hq.display().to_string().replace('%', "%%");
+        format!(
+            "[Unit]\nDescription=Agent HQ - {component}\nAfter=network.target\n\n\
+             [Service]\nType=simple\nRestart=on-failure\nRestartSec=5\n\
+             ExecStart=\"{hq}\" start {component}\n\n\
+             [Install]\nWantedBy=default.target\n"
+        )
+    }
+
+    pub(super) fn install(target: &str) -> Result<()> {
+        let components = match target {
+            "all" => vec!["daemon", "relay"],
+            "daemon" | "relay" => vec![target],
+            _ => bail!("`{target}` is not a service; use all, daemon or relay"),
+        };
+        let folder: PathBuf = dirs::home_dir()
+            .context("this account has no home folder")?
+            .join(".config/systemd/user");
+        std::fs::create_dir_all(&folder)?;
+        let hq = std::env::current_exe()?;
+        for component in components {
+            let unit = format!("agent-hq-{component}.service");
+            let path = folder.join(&unit);
+            std::fs::write(&path, unit_text(component, &hq))?;
+            println!("  Installed: {}", path.display());
+            for args in [&["daemon-reload"][..], &["enable", "--now", &unit]] {
+                let said = Command::new("systemctl")
+                    .arg("--user")
+                    .args(args)
+                    .output()
+                    .context("the service is written, but systemd is not here to run it")?;
+                if !said.status.success() {
+                    bail!(
+                        "the service is written, but systemd did not start it: {}",
+                        String::from_utf8_lossy(&said.stderr).trim()
+                    );
+                }
+            }
+        }
+        println!("  They stop when you sign out. To keep them running: loginctl enable-linger");
+        Ok(())
+    }
+
+    #[cfg(test)]
+    mod tests {
+        #[test]
+        fn a_unit_starts_hq_from_a_path_with_a_space_or_a_percent_sign() {
+            let text = super::unit_text("daemon", "/opt/my tools/50%/hq".as_ref());
+            assert!(
+                text.contains("\nExecStart=\"/opt/my tools/50%%/hq\" start daemon\n"),
+                "{text}"
+            );
+        }
+
+        #[test]
+        fn only_the_known_services_are_installed() {
+            let refused = super::install("demon").unwrap_err().to_string();
+            assert!(refused.contains("daemon or relay"), "{refused}");
+        }
+    }
 }
 
 async fn install(target: &str) -> Result<()> {
@@ -120,40 +184,7 @@ async fn install(target: &str) -> Result<()> {
     macos::install(target).await?;
 
     #[cfg(target_os = "linux")]
-    {
-        let systemd_dir = dirs::home_dir()
-            .unwrap_or_default()
-            .join(".config/systemd/user");
-        std::fs::create_dir_all(&systemd_dir)?;
-
-        let hq_binary = std::env::current_exe()?;
-        let targets = match target {
-            "all" => vec!["daemon", "relay"],
-            other => vec![other],
-        };
-
-        for t in &targets {
-            let unit_name = format!("agent-hq-{}.service", t);
-            let unit_path = systemd_dir.join(&unit_name);
-
-            let unit_content = format!(
-                "[Unit]\nDescription=Agent HQ - {t}\nAfter=network.target\n\n[Service]\nType=simple\nRestart=on-failure\nRestartSec=5\nExecStart={binary} start {t}\n\n[Install]\nWantedBy=default.target\n",
-                t = t,
-                binary = hq_binary.display(),
-            );
-
-            std::fs::write(&unit_path, unit_content)?;
-
-            let _ = std::process::Command::new("systemctl")
-                .args(["--user", "daemon-reload"])
-                .output();
-            let _ = std::process::Command::new("systemctl")
-                .args(["--user", "enable", "--now", &unit_name])
-                .output();
-
-            println!("  Installed: {}", unit_path.display());
-        }
-    }
+    linux::install(target)?;
 
     #[cfg(not(any(target_os = "macos", target_os = "linux")))]
     {
