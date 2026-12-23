@@ -1,9 +1,9 @@
-// The Test lab room. The runner that will fill it with live lanes
-// (`browser.*` host methods, one tile per lane with Take over) has not landed, so today it shows what
-// the host can already say: terminals and helpers on this computer whose title or starter names a
-// browser test tool. That is a guess from words, not a test result, and the panel says so.
+// The Test lab: the lanes HQ runs, and under them the terminals and helpers on this computer
+// whose title or starter names a browser test tool. That second list is a guess from words, not a test
+// result, and the panel says so.
 import { agentMark } from './agentmark'
 import { t as say, tn as sayN } from '../../../../hq-web/src/strings'
+import { el } from './el'
 import { agentRows, elapsed, helperGroups, spaceTitle } from './format'
 import { panesOf } from './tree'
 import { engineWord, laneTime, ordered, progress, starter, stateWord, summary } from './lanes'
@@ -91,13 +91,6 @@ export interface TestsHandlers {
   newTerminal(): void
 }
 
-function el<K extends keyof HTMLElementTagNameMap>(doc: Document, tag: K, className = '', text = ''): HTMLElementTagNameMap[K] {
-  const e = doc.createElement(tag)
-  if (className) e.className = className
-  if (text) e.textContent = text
-  return e
-}
-
 function laneRow(doc: Document, lane: BrowserLane, nowSecs: number, handlers: TestsHandlers): HTMLElement {
   const row = el(doc, 'div', `lane-row ${lane.state}`)
   row.setAttribute('role', 'listitem')
@@ -135,7 +128,7 @@ function laneRow(doc: Document, lane: BrowserLane, nowSecs: number, handlers: Te
 /** Draws the panel. Everything a pane or a lane said goes in with `textContent`. */
 export function drawTests(doc: Document, root: HTMLElement, runs: TestRun[], lanes: BrowserLane[], nowSecs: number, handlers: TestsHandlers): void {
   const parts: HTMLElement[] = []
-  parts.push(el(doc, 'h2', '', say('term_browser_tests')))
+  parts.push(el(doc, 'h2', '', say('term_test_lab')))
   const live = lanes.length > 0
   const lead = el(doc, 'p', 'tests-head', live ? `${summary(lanes)}.` : headline(runs))
   lead.setAttribute('role', 'status')

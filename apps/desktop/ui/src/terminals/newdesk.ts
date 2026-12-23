@@ -1,9 +1,10 @@
-// The "New desk" modal over the Terminals stage: picks an installed coding agent, takes the job
+// The New helper form over the Terminals stage: picks an installed coding agent, takes the job
 // description, prefills a safe hq/<slug> branch name, and asks Rust to create a git worktree and
 // open a new tab running that agent. Everything is built with DOM nodes and textContent.
 import { t as say } from '../../../../hq-web/src/strings'
 import { errorLine } from '../plainError'
 import { agentMark } from './agentmark'
+import { el } from './el'
 import { spaceTitle } from './format'
 import { icon } from './icons'
 import type { Action, InstalledAgent, Space } from './types'
@@ -25,6 +26,8 @@ export interface NewDeskOptions {
   branch: string | null
   agents: InstalledAgent[]
   submit: (action: Extract<Action, { type: 'new_desk' }>) => Promise<void>
+  /** It did not start, and the form was already closed: the page says so instead. */
+  failed: (why: string) => void
   onClose?: () => void
 }
 
@@ -73,14 +76,14 @@ export function validateBranchName(branch: string): string | null {
   return null
 }
 
-/** Opens the New desk modal over `opts.host`. Only one modal is open at a time. */
+/** Opens the New helper form over `opts.host`. The page closes the last one first. */
 export function openNewDesk(doc: Document, opts: NewDeskOptions): { close(): void } {
   const mount = opts.host.parentElement ?? opts.host
-  mount.querySelector('.nd-backdrop')?.remove()
 
   let selectedAgent = opts.agents[0]?.id ?? ''
   let branchEdited = false
   let submitting = false
+  let closed = false
 
   const backdrop = el(doc, 'div', 'nd-backdrop')
   const dialog = el(doc, 'div', 'nd-dialog')
@@ -96,12 +99,9 @@ export function openNewDesk(doc: Document, opts: NewDeskOptions): { close(): voi
   })
   const jobArea = buildJobField(doc)
   const branchRow = buildBranchField(doc)
-  const note = el(
-    doc,
-    'p',
-    'nd-note',
-    say('term_starts_from', { branch: opts.branch || 'HEAD' }),
-  )
+  const startsFrom = say('term_starts_from', { branch: opts.branch || 'HEAD' })
+  const note = el(doc, 'p', 'nd-note', startsFrom)
+  note.setAttribute('role', 'status')
   const errorEl = el(doc, 'p', 'nd-error error')
   errorEl.setAttribute('role', 'alert')
 
@@ -126,6 +126,10 @@ export function openNewDesk(doc: Document, opts: NewDeskOptions): { close(): voi
       e.preventDefault()
       e.stopPropagation()
       void handleSubmit()
+    } else if (e.key === 'Tab') {
+      e.preventDefault()
+      e.stopPropagation()
+      stepFocus(doc, dialog, e.shiftKey)
     }
   }
   backdrop.addEventListener('click', (e) => {
@@ -145,20 +149,36 @@ export function openNewDesk(doc: Document, opts: NewDeskOptions): { close(): voi
       errorEl.textContent = problem
       return
     }
-    submitting = true
-    footer.submit.disabled = true
+    setBusy(true)
     errorEl.textContent = ''
     try {
       await opts.submit({ type: 'new_desk', space: opts.space.id, ...draft })
       close()
     } catch (e) {
+      if (closed) return opts.failed(errorLine(e))
+      setBusy(false)
       errorEl.textContent = errorLine(e)
-      submitting = false
-      footer.submit.disabled = false
+      jobArea.input.focus()
     }
   }
 
+  /** The new folder is a full checkout, which takes a while on a large project: say so, and keep what is being
+   * started from changing under it. Closing the form does not stop it, so the button no longer says Cancel. */
+  function setBusy(busy: boolean): void {
+    submitting = busy
+    footer.submit.disabled = busy
+    for (const field of [chips.wrap, jobArea.wrap, branchRow.wrap]) field.inert = busy
+    dialog.setAttribute('aria-busy', String(busy))
+    footer.cancel.textContent = say(busy ? 'term_close' : 'term_cancel')
+    if (busy) {
+      note.replaceChildren(el(doc, 'span', 'spin'), ` ${say('term_making_worktree')}`)
+      footer.cancel.focus()
+    } else note.textContent = startsFrom
+  }
+
   function close(): void {
+    if (closed) return
+    closed = true
     doc.removeEventListener('keydown', onKeyDown, true)
     backdrop.remove()
     opts.onClose?.()
@@ -169,16 +189,15 @@ export function openNewDesk(doc: Document, opts: NewDeskOptions): { close(): voi
   return { close }
 }
 
-function el<K extends keyof HTMLElementTagNameMap>(
-  doc: Document,
-  tag: K,
-  className = '',
-  text = '',
-): HTMLElementTagNameMap[K] {
-  const node = doc.createElement(tag)
-  if (className) node.className = className
-  if (text) node.textContent = text
-  return node
+/** Moves the keyboard to the next or previous control of the form, round and round: Tab must not walk out of it
+ * into the terminal beneath. */
+function stepFocus(doc: Document, dialog: HTMLElement, back: boolean): void {
+  const stops = [...dialog.querySelectorAll<HTMLElement>('button, textarea, input')].filter(
+    (n) => !(n as HTMLButtonElement).disabled && n.tabIndex >= 0 && !n.closest('[inert]'),
+  )
+  const at = stops.indexOf(doc.activeElement as HTMLElement)
+  const next = at < 0 ? (back ? stops.length - 1 : 0) : (at + (back ? -1 : 1) + stops.length) % stops.length
+  stops[next]?.focus()
 }
 
 function buildHeader(doc: Document, floorName: string, onClose: () => void): HTMLElement {
@@ -217,17 +236,30 @@ function buildAgentChips(
     btn.setAttribute('role', 'radio')
     btn.setAttribute('aria-checked', String(agent.id === initialId))
     btn.append(agentMark(doc, agent.id, false), el(doc, 'span', '', agent.name))
-    btn.addEventListener('click', () => {
-      for (const other of buttons) {
-        const active = other === btn
-        other.classList.toggle('on', active)
-        other.setAttribute('aria-checked', String(active))
-      }
-      onPick(agent.id)
-    })
+    btn.tabIndex = agent.id === initialId ? 0 : -1
+    btn.addEventListener('click', () => pick(btn, agent.id))
     buttons.push(btn)
     row.append(btn)
   }
+  function pick(btn: HTMLButtonElement, id: string): void {
+    for (const other of buttons) {
+      const active = other === btn
+      other.classList.toggle('on', active)
+      other.setAttribute('aria-checked', String(active))
+      other.tabIndex = active ? 0 : -1
+    }
+    onPick(id)
+  }
+  // One stop for Tab, and the arrows choose, as in any group of radio buttons.
+  row.addEventListener('keydown', (e) => {
+    const by = e.key === 'ArrowRight' || e.key === 'ArrowDown' ? 1 : e.key === 'ArrowLeft' || e.key === 'ArrowUp' ? -1 : 0
+    const at = buttons.indexOf(doc.activeElement as HTMLButtonElement)
+    if (!by || at < 0) return
+    e.preventDefault()
+    const to = (at + by + buttons.length) % buttons.length
+    pick(buttons[to], agents[to].id)
+    buttons[to].focus()
+  })
   wrap.append(row)
   return { wrap }
 }
@@ -262,7 +294,7 @@ function buildFooter(
   disabled: boolean,
   onCancel: () => void,
   onSubmit: () => void,
-): { wrap: HTMLElement; submit: HTMLButtonElement } {
+): { wrap: HTMLElement; submit: HTMLButtonElement; cancel: HTMLButtonElement } {
   const wrap = el(doc, 'div', 'nd-foot')
   const cancel = el(doc, 'button', 'nd-cancel', say('term_cancel'))
   cancel.type = 'button'
@@ -273,5 +305,5 @@ function buildFooter(
   submit.append(el(doc, 'span', '', say('term_start_helper')), el(doc, 'kbd', 'nd-kbd', 'Cmd Enter'))
   submit.addEventListener('click', onSubmit)
   wrap.append(cancel, submit)
-  return { wrap, submit }
+  return { wrap, submit, cancel }
 }

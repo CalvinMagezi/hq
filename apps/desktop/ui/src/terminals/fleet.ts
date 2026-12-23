@@ -5,6 +5,7 @@
 import { t as say, tn as sayN } from '../../../../hq-web/src/strings'
 import { agentLook } from './agents'
 import { agentMark } from './agentmark'
+import { el } from './el'
 import { agentRows, elapsed, helperGroups, spaceTitle } from './format'
 import { lanesLine } from './lanes'
 import { panesOf } from './tree'
@@ -189,13 +190,6 @@ export interface FleetHandlers {
   newTerminal(): void
   openTasks(): void
   openTests(): void
-}
-
-function el<K extends keyof HTMLElementTagNameMap>(doc: Document, tag: K, className = '', text = ''): HTMLElementTagNameMap[K] {
-  const e = doc.createElement(tag)
-  if (className) e.className = className
-  if (text) e.textContent = text
-  return e
 }
 
 function markFor(doc: Document, phase: Phase): HTMLElement {

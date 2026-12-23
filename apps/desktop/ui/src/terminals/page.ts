@@ -7,6 +7,7 @@ import type { Backend } from './api'
 import { crowded } from './crowd'
 import { agentLook, needWords } from './agents'
 import { createAskPanel } from './askhq'
+import { el as h } from './el'
 import { agentRows, agentsText, branchTip, listsKey, clock, distance, untilNextMinute, spaceNeed, dotColor, elapsed, folderName, groups, helperGroups, initial, shellQuote, spaceTitle, tabLabel, tabNeed, wholePath, workingText, type AgentRow, type HelperRow } from './format'
 import { askText, drawTests, testRuns, type TestRun } from './browsertests'
 import { drawFleet, fleetOf, type FleetRow } from './fleet'
@@ -67,16 +68,6 @@ const SPEND_EVERY = 20
 const KEEP_HIDDEN = 8
 /** Size in pixels of the disclosure chevron in collapsible sidebar section headers. */
 const SECTION_CHEVRON_PX = 10
-
-type Attrs = Record<string, string>
-
-function h<K extends keyof HTMLElementTagNameMap>(doc: Document, tag: K, className = '', text = '', attrs: Attrs = {}): HTMLElementTagNameMap[K] {
-  const el = doc.createElement(tag)
-  if (className) el.className = className
-  if (text) el.textContent = text
-  for (const [k, v] of Object.entries(attrs)) el.setAttribute(k, v)
-  return el
-}
 
 export function startPage(backend: Backend, doc: Document = document): { stop(): void } {
   fillStrings(doc)
@@ -539,6 +530,7 @@ export function startPage(backend: Backend, doc: Document = document): { stop():
         await toTerminals()
         show(next)
       },
+      failed: (why) => foot.fail('press', why),
       onClose: () => {
         deskForm = undefined
         markFocus()

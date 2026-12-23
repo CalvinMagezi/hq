@@ -1,6 +1,7 @@
 // The Shift report view: what finished, failed, or waited while the person was away.
 // Pure parsing, wording, and away-time logic live here so `bun test` covers them without a DOM;
 // `drawShift` only paints what those functions produce, using `textContent` for every field from HQ.
+import { el } from './el'
 import { clock } from './format'
 import { t, tn } from '../../../../hq-web/src/strings'
 import { icon } from './icons'
@@ -226,13 +227,6 @@ export function writeTimestamp(storage: Pick<Storage, 'setItem'>, key: string, m
 /** Menu-less shortcut: Shift Cmd Y opens the Shift report. */
 export function isShiftKey(e: Pick<KeyboardEvent, 'metaKey' | 'shiftKey' | 'ctrlKey' | 'altKey' | 'code'>): boolean {
   return e.metaKey && e.shiftKey && !e.ctrlKey && !e.altKey && e.code === 'KeyY'
-}
-
-function el<K extends keyof HTMLElementTagNameMap>(doc: Document, tag: K, className = '', text = ''): HTMLElementTagNameMap[K] {
-  const node = doc.createElement(tag)
-  if (className) node.className = className
-  if (text) node.textContent = text
-  return node
 }
 
 function deskCard(doc: Document, kind: 'done' | 'failed' | 'waiting', desk: ShiftDesk, handlers: ShiftHandlers): HTMLElement {

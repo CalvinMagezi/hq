@@ -30,7 +30,6 @@ const THEME: ITheme = {
   brightBlack: '#8a8687',
 }
 
-/** Option+Enter, which Claude Code and most shells take as a new line; Shift+Enter is sent as it. */
 const FONT_SIZE = 13
 
 /** How terminals look: the built-in look, or the one a desktop mod turned on. New terminals start with it. */
@@ -70,8 +69,12 @@ const CATCH_UP_BYTES = 12 * 1024 * 1024
 /** A terminal out of sight that is sent more than this stops listening: parsing a build log nobody is watching
  * costs a core. Its shell and the host's copy go on, and showing it again paints that copy. */
 const HIDDEN_LIMIT_BYTES = 4 * 1024 * 1024
+/** Option+Enter, which Claude Code and most shells take as a new line; Shift+Enter is sent as it. */
 const NEWLINE = '\x1b\r'
 const REOPEN_LIMIT = 5
+const TIP_MS = 10_000
+/** Whether the person was told this computer draws slowly: once, not in every terminal they open. */
+let slowSaid = false
 
 function bytes(base64: string | undefined): Uint8Array {
   const raw = atob(base64 ?? '')
@@ -166,7 +169,7 @@ export class PaneTerm {
     // again (http and https only) and a plain click does nothing, as in Terminal and Ghostty.
     this.term.loadAddon(
       new WebLinksAddon((event, uri) => {
-        if (event.metaKey) void this.backend.openUrl(uri).catch((e) => this.say(String(e)))
+        if (event.metaKey) void this.backend.openUrl(uri).catch((e) => this.say(plainError(e)))
       }),
     )
     this.find = new FindBar(doc, this.head ?? this.el, this.term)
@@ -278,7 +281,7 @@ export class PaneTerm {
       this.term.loadAddon(gl)
       this.gl = gl
     } catch {
-      this.say(say('term_slow_draw'))
+      this.sayOnce(say('term_slow_draw'))
     }
   }
 
@@ -527,6 +530,18 @@ export class PaneTerm {
       this.term.reset()
       void this.connect()
     }, reopenDelay(this.reopens))
+  }
+
+  /** Said by the first terminal it happens to, for as long as it takes to read. Kept apart from `note`, which the
+   * pane's first screen takes away at once. */
+  private sayOnce(text: string): void {
+    if (slowSaid) return
+    slowSaid = true
+    const tip = this.el.ownerDocument.createElement('div')
+    tip.className = 'note'
+    tip.textContent = text
+    this.el.append(tip)
+    setTimeout(() => tip.remove(), TIP_MS)
   }
 
   private say(text: string): void {

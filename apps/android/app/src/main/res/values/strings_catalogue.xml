@@ -6602,6 +6602,7 @@
     <string name="term_start_helper">Start the helper</string>
     <string name="term_the_job">The job</string>
     <string name="term_starts_from">Starts from %1$s in its own worktree.</string>
+    <string name="term_making_worktree">Making its folder. A large project can take a minute, and it goes on if you close this.</string>
     <string name="term_cancel">Cancel</string>
     <string name="term_who_works">Who works here</string>
     <string name="term_branch">Branch</string>
@@ -6615,7 +6616,6 @@
     <string name="term_tests_ask">%1$s Please run the browser tests for the app I am working on, in the background, and tell me when they finish and what failed.</string>
     <string name="term_lane_open">Click to open the terminal or helper that runs this lane</string>
     <string name="term_copy_trace">Copy trace path</string>
-    <string name="term_browser_tests">Browser tests</string>
     <string name="term_lanes">Lanes</string>
     <string name="term_tests_guess">Terminals and helpers that look like browser tests (a guess from words)</string>
     <string name="term_lanes_about">Each lane is a browser run on this computer. It appears when its runner starts and stays a day after it ends. A trace is a folder on this computer.</string>

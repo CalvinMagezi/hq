@@ -1,5 +1,6 @@
 // The small words and numbers of the sidebar and the status line.
 import { t as say, tn as sayN } from '../../../../hq-web/src/strings'
+import { panesOf } from './tree'
 import type { GitInfo, PaneInfo, Space, Tab, View } from './types'
 
 /** `<1m`, `2m`, `41m`, `1h`, `3d`: how long an agent has been at it. */
@@ -93,12 +94,12 @@ export function agentRows(view: View): AgentRow[] {
   // A space with more than one agent says which, by what each one's title is.
   const perSpace = new Map<string, number>()
   for (const space of view.layout.spaces) {
-    const n = space.tabs.reduce((sum, tab) => sum + paneIds(tab).filter((p) => view.panes[p]?.agent).length, 0)
+    const n = space.tabs.reduce((sum, tab) => sum + panesOf(tab.root).filter((p) => view.panes[p]?.agent).length, 0)
     perSpace.set(space.id, n)
   }
   for (const space of view.layout.spaces) {
     for (const tab of space.tabs) {
-      for (const pane of paneIds(tab)) {
+      for (const pane of panesOf(tab.root)) {
         const info = view.panes[pane]
         if (!info?.agent) continue
         rows.push({
@@ -120,19 +121,6 @@ export function agentRows(view: View): AgentRow[] {
 export function rowLabel(space: string, title: string | undefined, several: boolean): string {
   const t = title?.trim()
   return several && t ? `${space} · ${t}` : space
-}
-
-function paneIds(tab: Tab): string[] {
-  const out: string[] = []
-  const walk = (n: Tab['root']): void => {
-    if (n.kind === 'pane') out.push(n.id)
-    else {
-      walk(n.a)
-      walk(n.b)
-    }
-  }
-  walk(tab.root)
-  return out
 }
 
 export interface Groups {

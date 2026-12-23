@@ -31,6 +31,8 @@
   --crab:#E0896A;
   --brand:#22FF37;
   /* tokens:end */
+  /* HQ's green as words. A theme can need another shade for it than for a filled button. */
+  --good: var(--brand);
   --ui: 'Clear Sans', -apple-system, 'SF Pro Text', system-ui, sans-serif;
   --mono: 'JetBrains Mono', 'SF Mono', Menlo, Monaco, Consolas, monospace;
 }
@@ -177,11 +179,9 @@ button:focus-visible, [role="button"]:focus-visible, [role="tab"]:focus-visible,
 .tab.drop-before { box-shadow: inset 2px 0 0 var(--accent); }
 .tab.drop-after { box-shadow: inset -2px 0 0 var(--accent); }
 #spaces, #agents, #helpers { flex: 1 1 auto; min-height: 0; overflow-y: auto; scrollbar-width: thin; scrollbar-color: var(--hair) transparent; }
-.row:focus-visible, .group.fold:focus-visible, .tab:focus-visible { outline: 1px solid var(--accent); outline-offset: -1px; }
 .row .mark.space { margin-left: auto; }
 #app.rail .row .mark.space { position: absolute; top: 0; right: 2px; z-index: 1; width: 14px; height: 14px; margin: 0; display: flex; align-items: center; justify-content: center; border-radius: 50%; background: var(--side); font-size: 10px; font-weight: 700; line-height: 1; }
 #app.rail .row .mark.space .spin { width: 8px; height: 8px; border-width: 1.5px; }
-@media (prefers-reduced-motion: reduce) { .spin { animation-duration: 3s; } }
 #side-state { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; margin: 6px 8px 0; padding: 8px 10px; border-radius: 8px; background: var(--row); color: var(--ink); font-size: 11px; line-height: 1.4; }
 #side-state[hidden] { display: none; }
 #side-state .state-dot { flex: none; width: 7px; height: 7px; border-radius: 50%; background: var(--warn); }
@@ -227,7 +227,7 @@ button:focus-visible, [role="button"]:focus-visible, [role="tab"]:focus-visible,
 .tab:hover .close { opacity: 1; }
 #add-tab { position: sticky; right: 0; flex: none; z-index: 1; background: var(--side); width: 34px; color: var(--dim); font-size: 16px; }
 #add-tab:hover { color: var(--ink); }
-#clock { color: var(--brand); font-size: 17px; font-weight: 600; font-variant-numeric: tabular-nums; letter-spacing: 0.02em; padding: 2px 6px; border-radius: 6px; }
+#clock { color: var(--good); font-size: 17px; font-weight: 600; font-variant-numeric: tabular-nums; letter-spacing: 0.02em; padding: 2px 6px; border-radius: 6px; }
 #clock:hover { background: var(--hover); }
 
 #stage { position: relative; flex: 1 1 0; min-height: 0; background: var(--bg); }
@@ -355,7 +355,7 @@ button:focus-visible, [role="button"]:focus-visible, [role="tab"]:focus-visible,
 .end-change-row:first-child { border-top: 0; }
 .end-change-path { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ink); }
 .end-change-counts { flex: none; display: inline-flex; gap: 8px; font-variant-numeric: tabular-nums; }
-.end-change-added { color: var(--brand); }
+.end-change-added { color: var(--good); }
 .end-change-removed { color: var(--danger); }
 .end-changes-more { padding: 7px 12px; font-size: 12px; color: var(--dim); border-top: 1px solid var(--hair); }
 .end-actions { margin-top: 10px; display: flex; justify-content: flex-end; gap: 10px; }
@@ -438,7 +438,7 @@ button:focus-visible, [role="button"]:focus-visible, [role="tab"]:focus-visible,
 #shift-view .shift-cards { display: flex; flex-direction: column; gap: 16px; }
 #shift-view .shift-card { display: flex; align-items: center; gap: 12px; padding: 14px 16px; border-radius: 12px; background: var(--bg); border: 1px solid var(--hair); }
 #shift-view .shift-ico { flex: none; display: inline-flex; align-items: center; justify-content: center; }
-#shift-view .shift-ico.done { color: var(--brand); }
+#shift-view .shift-ico.done { color: var(--good); }
 #shift-view .shift-ico.failed { color: var(--danger); }
 #shift-view .shift-ico.waiting { color: var(--warn); }
 #shift-view .shift-meta { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
