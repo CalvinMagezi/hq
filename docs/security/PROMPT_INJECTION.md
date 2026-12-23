@@ -17,7 +17,7 @@ normal and the `BypassPermissions` paths.
      `~/.config/gh/hosts.yml`, `~/.docker/config.json`, `~/.kube/config`,
      `~/.netrc`, `~/.git-credentials`, `~/.herenow/credentials`;
    - the coding agents' own sign-ins, package registry, cloud and database credentials, password
-     stores, and browser profiles (`HOME_SECRETS` in `secrets.rs` is the list);
+     stores, and browser profiles (`HOME_SECRET_PATHS` in `secrets.rs` is the list);
    - `~/.hq/{config.yaml,wallet.enc,seed.enc,secret.key}`, the active HQ
      config (`HQ_CONFIG_PATH`), its backups and `*.env` beside it (a server
      keeps its env files in `/etc/hq`, root-only, out of the service user's reach);
