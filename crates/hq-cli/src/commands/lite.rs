@@ -135,7 +135,7 @@ pub fn uninstall_lite(config: &HqConfig) -> Result<()> {
         // The pid file can outlive a crashed server, and Windows reuses pids: only stop it if it
         // is still one of ours.
         if super::web::is_our_server(pid as u32) {
-            super::stop::kill_tree(pid as u32);
+            super::processes::end(pid as u32, super::stop::PATIENCE);
             println!("Stopped the background web server.");
         }
         let _ = std::fs::remove_file(&state);

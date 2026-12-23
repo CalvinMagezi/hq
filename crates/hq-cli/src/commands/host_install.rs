@@ -252,13 +252,13 @@ pub(crate) fn run(program: &str, args: &[&str]) -> Result<()> {
     Ok(())
 }
 
-/// Replaces a loaded LaunchAgent with the one at `plist`. launchd finishes
-/// unloading after `bootout` returns, and a `bootstrap` in that window fails
-/// with an I/O error, so wait for the old job to go and retry the load.
-fn reload_launch_agent(domain: &str, label: &str, plist: &Path) -> Result<()> {
-    const POLL: std::time::Duration = std::time::Duration::from_millis(200);
-    const UNLOAD_WAIT: usize = 25;
-    const LOAD_TRIES: usize = 5;
+const LAUNCHD_POLL: std::time::Duration = std::time::Duration::from_millis(200);
+
+/// Stops a loaded LaunchAgent and waits for launchd to finish unloading it, which goes on after
+/// `bootout` returns. Its plist stays, so it starts again at the next sign-in.
+pub(crate) fn unload_launch_agent(domain: &str, label: &str) {
+    /// 25 s: launchd gives a job 20 s to end before it kills it.
+    const UNLOAD_POLLS: usize = 125;
     let target = format!("{domain}/{label}");
     let loaded = || {
         Command::new("launchctl")
@@ -268,13 +268,20 @@ fn reload_launch_agent(domain: &str, label: &str, plist: &Path) -> Result<()> {
     };
     if loaded() {
         let _ = run("launchctl", &["bootout", &target]);
-        for _ in 0..UNLOAD_WAIT {
+        for _ in 0..UNLOAD_POLLS {
             if !loaded() {
                 break;
             }
-            std::thread::sleep(POLL);
+            std::thread::sleep(LAUNCHD_POLL);
         }
     }
+}
+
+/// Replaces a loaded LaunchAgent with the one at `plist`. A `bootstrap` while the old job is
+/// unloading fails with an I/O error, so this waits for it to go and retries the load.
+pub(crate) fn reload_launch_agent(domain: &str, label: &str, plist: &Path) -> Result<()> {
+    const LOAD_TRIES: usize = 5;
+    unload_launch_agent(domain, label);
     let mut last = None;
     for _ in 0..LOAD_TRIES {
         match run(
@@ -284,7 +291,7 @@ fn reload_launch_agent(domain: &str, label: &str, plist: &Path) -> Result<()> {
             Ok(()) => return Ok(()),
             Err(e) => last = Some(e),
         }
-        std::thread::sleep(POLL * 5);
+        std::thread::sleep(LAUNCHD_POLL * 5);
     }
     Err(last.unwrap_or_else(|| anyhow::anyhow!("launchctl bootstrap failed")))
 }

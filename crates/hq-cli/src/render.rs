@@ -35,37 +35,56 @@ impl Theme {
     }
 }
 
+/// Whether standard output shows colour: a terminal, and nobody asked for none
+/// (<https://no-color.org>). A pipe or a file gets plain text.
+fn colour_on() -> bool {
+    use std::io::IsTerminal;
+    static ON: std::sync::LazyLock<bool> = std::sync::LazyLock::new(|| {
+        std::io::stdout().is_terminal() && std::env::var_os("NO_COLOR").is_none_or(|v| v.is_empty())
+    });
+    *ON
+}
+
+/// `text` in the SGR `style`, or as it is when `on` is false.
+fn styled(text: &str, style: &str, on: bool) -> String {
+    if on {
+        format!("\x1b[{style}m{text}\x1b[0m")
+    } else {
+        text.to_string()
+    }
+}
+
 /// ANSI SGR foreground parameter for a truecolor RGB value.
 pub fn fg(&(r, g, b): &Rgb) -> String {
     format!("38;2;{r};{g};{b}")
 }
 
 pub fn colored(text: &str, color: &Rgb) -> String {
-    format!("\x1b[{}m{}\x1b[0m", fg(color), text)
+    styled(text, &fg(color), colour_on())
 }
 
 pub fn bold(text: &str, color: &Rgb) -> String {
-    format!("\x1b[1;{}m{}\x1b[0m", fg(color), text)
+    styled(text, &format!("1;{}", fg(color)), colour_on())
 }
 
 pub fn dim(text: &str, color: &Rgb) -> String {
-    format!("\x1b[2;{}m{}\x1b[0m", fg(color), text)
+    styled(text, &format!("2;{}", fg(color)), colour_on())
 }
 
 pub fn status_ok(msg: &str, color: &Rgb) -> String {
-    format!("  \x1b[1;{}m[OK]\x1b[0m   {}", fg(color), msg)
+    format!("  {}   {msg}", bold("[OK]", color))
 }
 
 pub fn status_fail(msg: &str, color: &Rgb) -> String {
-    format!("  \x1b[1;{}m[FAIL]\x1b[0m {}", fg(color), msg)
+    format!("  {} {msg}", bold("[FAIL]", color))
 }
 
 pub fn status_warn(msg: &str, color: &Rgb) -> String {
-    format!("  \x1b[1;{}m[WARN]\x1b[0m {}", fg(color), msg)
+    format!("  {} {msg}", bold("[WARN]", color))
 }
 
 pub fn status_dim(msg: &str, color: &Rgb) -> String {
-    format!("  \x1b[{}m[----]\x1b[0m {}", fg(color), msg)
+    format!("  {} {msg}", colored("[----]", color))
 }
 
 fn tool_icon(tool_name: &str) -> &'static str {
@@ -207,6 +226,12 @@ impl SavedSession {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn text_without_colour_is_the_text_itself() {
+        assert_eq!(styled("ok", "1", false), "ok");
+        assert_eq!(styled("ok", "1", true), "\x1b[1mok\x1b[0m");
+    }
 
     #[test]
     fn read_result_does_not_echo_file_contents() {

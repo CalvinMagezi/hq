@@ -95,6 +95,7 @@ pub mod onboard;
 pub mod onboard_import;
 pub mod pair;
 pub mod principal;
+pub mod processes;
 pub mod profile;
 #[cfg(all(unix, feature = "bridge"))]
 pub mod provision;

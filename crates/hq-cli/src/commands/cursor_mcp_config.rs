@@ -184,7 +184,10 @@ fn write_json(path: &Path, value: &Value) -> Result<()> {
         std::fs::create_dir_all(parent)?;
     }
     back_up(path)?;
-    std::fs::write(path, text)?;
+    // The app that owns the file may read it at any moment, so it is replaced in one step. A link
+    // into a dotfiles folder stays a link.
+    let real = path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
+    hq_core::fs_atomic::write_atomic(&real, text.as_bytes())?;
     Ok(())
 }
 
@@ -604,64 +607,37 @@ pub fn remove_target(t: &Target) -> Result<bool> {
     Ok(removed)
 }
 
-/// Validate an MCP config file has a working agent-hq entry.
-pub fn check_mcp_file(path: &Path, label: &str) -> Vec<String> {
-    let mut issues = Vec::new();
-    if !path.exists() {
-        issues.push(format!("{label}: NOT FOUND at {}", path.display()));
-        return issues;
+/// Whether the agent-hq entry in `t` can work: what it is set up as, or what is wrong with it.
+/// `None` when `t` has no such entry.
+pub fn check_target(t: &Target) -> Option<std::result::Result<String, String>> {
+    let text = std::fs::read_to_string(&t.path).ok()?;
+    let Ok(root) = serde_json::from_str::<Value>(&text) else {
+        return text
+            .contains("agent-hq")
+            .then(|| Err("the file is not plain JSON, so it was not checked".into()));
+    };
+    let entry = match t.key {
+        Some(key) => entry_in(&root, key)?,
+        None => &root,
+    };
+    if entry.get("url").is_some() {
+        return Some(Ok(describe(t)));
     }
-
-    match std::fs::read_to_string(path) {
-        Ok(content) => {
-            if let Ok(parsed) = serde_json::from_str::<Value>(&content) {
-                let command_in = |key: &str| {
-                    parsed
-                        .get(key)
-                        .and_then(|s| s.get("agent-hq"))
-                        .and_then(|s| s.get("command"))
-                };
-                let has_url = ["servers", "mcpServers", "mcp"].iter().any(|key| {
-                    parsed
-                        .get(*key)
-                        .and_then(|s| s.get("agent-hq"))
-                        .and_then(|s| s.get("url"))
-                        .is_some()
-                });
-                if has_url {
-                    // A remote entry has no local binary to check.
-                    return issues;
-                }
-                let has_cmd = command_in("servers")
-                    .or_else(|| command_in("mcpServers"))
-                    .or_else(|| command_in("mcp"))
-                    .or_else(|| parsed.get("command"))
-                    .and_then(|c| c.as_str());
-
-                if let Some(cmd) = has_cmd {
-                    let cmd_path = PathBuf::from(cmd);
-                    if cmd_path.exists() {
-                        if cmd.contains("target/release") || cmd.contains("/bin/hq-rs") {
-                            issues.push(format!(
-                                "{label}: points to unstable path ({cmd}). Run `hq mcp install`."
-                            ));
-                        }
-                    } else {
-                        issues.push(format!(
-                            "{label}: broken binary path ({cmd}). Run `hq mcp install`."
-                        ));
-                    }
-                } else {
-                    issues.push(format!("{label}: no agent-hq entry. Run `hq mcp install`."));
-                }
-            } else {
-                issues.push(format!("{label}: invalid JSON"));
-            }
-        }
-        Err(e) => issues.push(format!("{label}: read error ({e})")),
-    }
-
-    issues
+    // OpenCode's `command` is a list that starts with the program.
+    let command = entry.get("command").and_then(|c| match c {
+        Value::Array(list) => list.first()?.as_str(),
+        other => other.as_str(),
+    });
+    Some(match command {
+        None => Err("the agent-hq entry names no program. Run `hq mcp install`.".into()),
+        Some(cmd) if !Path::new(cmd).exists() => Err(format!(
+            "it starts {cmd}, which is not there. Run `hq mcp install`."
+        )),
+        Some(cmd) if cmd.contains("target/release") || cmd.contains("/bin/hq-rs") => Err(format!(
+            "it starts {cmd}, which the next build replaces. Run `hq mcp install`."
+        )),
+        Some(_) => Ok(describe(t)),
+    })
 }
 
 #[cfg(test)]
@@ -999,24 +975,48 @@ mod tests {
     }
 
     #[test]
-    fn the_checker_accepts_a_remote_entry_and_the_servers_key() {
+    fn the_checker_says_what_is_wrong_with_an_entry_and_skips_files_without_one() {
         let dir = tempfile::tempdir().unwrap();
-        let remote = dir.path().join("remote.json");
-        write_json(
-            &remote,
-            &json!({ "servers": { "agent-hq": { "type": "http", "url": "https://hq.example.com/mcp" } } }),
-        )
-        .unwrap();
-        assert!(check_mcp_file(&remote, "remote").is_empty());
-        let local = dir.path().join("local.json");
+        let t = target(dir.path().join("mcp.json"), "servers", "cursor");
+        assert!(check_target(&t).is_none(), "no file");
+        let check = |entry: Value| {
+            write_json(&t.path, &json!({ "servers": { "agent-hq": entry } })).unwrap();
+            check_target(&t).unwrap()
+        };
+        assert!(check(json!({ "type": "http", "url": "https://hq.example.com/mcp" })).is_ok());
         let bin = std::env::current_exe().unwrap();
-        write_json(
-            &local,
-            &json!({ "servers": { "agent-hq": { "command": bin.to_string_lossy() } } }),
-        )
-        .unwrap();
-        assert!(check_mcp_file(&local, "local").is_empty());
+        let bin = bin.to_string_lossy();
+        assert!(check(json!({ "command": bin })).is_ok());
+        assert!(check(json!({ "command": [bin, "mcp-serve"] })).is_ok());
+        assert!(
+            check(json!({ "command": "/nowhere/hq" }))
+                .unwrap_err()
+                .contains("/nowhere/hq")
+        );
+        assert!(check(json!({})).is_err());
+        write_json(&t.path, &json!({ "servers": { "other": {} } })).unwrap();
+        assert!(check_target(&t).is_none(), "no agent-hq entry");
+        std::fs::write(&t.path, "// mine\n{ \"agent-hq\": 1 }").unwrap();
+        assert!(check_target(&t).unwrap().is_err());
     }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_linked_config_stays_a_link_and_keeps_its_mode() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let real = dir.path().join("dotfiles.json");
+        std::fs::write(&real, "{}").unwrap();
+        std::fs::set_permissions(&real, std::fs::Permissions::from_mode(0o640)).unwrap();
+        let link = dir.path().join("mcp.json");
+        std::os::unix::fs::symlink(&real, &link).unwrap();
+        write_json(&link, &json!({ "a": 1 })).unwrap();
+        assert!(link.is_symlink());
+        assert_eq!(read_json(&real).unwrap()["a"], 1);
+        let mode = std::fs::metadata(&real).unwrap().permissions().mode();
+        assert_eq!(mode & 0o777, 0o640);
+    }
+
     fn entry_args(t: &Target) -> Value {
         read_json(&t.path).unwrap()["servers"]["agent-hq"]["args"].clone()
     }

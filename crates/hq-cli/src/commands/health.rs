@@ -3,23 +3,31 @@ use crate::render::Theme;
 use anyhow::Result;
 use hq_core::config::HqConfig;
 use hq_vault::VaultClient;
-#[cfg(unix)]
-use std::process::Command;
+
+const PORT_WAIT: std::time::Duration = std::time::Duration::from_millis(300);
 
 /// System health check — diagnose common issues.
 pub async fn run(config: &HqConfig) -> Result<()> {
     let issues = check(config).await;
-    print_summary(issues, "hq health");
+    print_summary(issues, config, "hq health");
     Ok(())
 }
 
 /// The closing line for a report with `issues` failures.
-pub fn print_summary(issues: usize, rerun: &str) {
-    println!();
-    if issues == 0 {
-        println!("All checks passed. Run `hq` to start chatting.\n");
+pub fn print_summary(issues: usize, config: &HqConfig, rerun: &str) {
+    println!("\n{}\n", summary(issues, config, rerun));
+}
+
+fn summary(issues: usize, config: &HqConfig, rerun: &str) -> String {
+    if issues > 0 {
+        format!("{issues} issue(s) found. Fix the items marked FAIL and re-run `{rerun}`.")
+    } else if config.profile.is_lite() {
+        "All checks passed.".into()
+    } else if config.has_llm_key() || config.has_model() {
+        "All checks passed. Run `hq` to start chatting.".into()
     } else {
-        println!("{issues} issue(s) found. Fix the items marked FAIL and re-run `{rerun}`.\n");
+        "Nothing is broken, but HQ has no model yet, so chat cannot answer. `hq env` sets one up."
+            .into()
     }
 }
 
@@ -38,13 +46,13 @@ pub async fn check(config: &HqConfig) -> usize {
         ok(&format!("Vault scaffolded at {}", vault_path.display()));
     } else if vault_path.exists() {
         fail(&format!(
-            "Vault exists at {} but not scaffolded — run: hq setup",
+            "Vault exists at {} but not scaffolded. Run `hq setup`",
             vault_path.display()
         ));
         issues += 1;
     } else {
         fail(&format!(
-            "No vault found at {} — run: hq setup",
+            "No vault found at {}. Run `hq setup`",
             vault_path.display()
         ));
         issues += 1;
@@ -55,7 +63,7 @@ pub async fn check(config: &HqConfig) -> usize {
     if config_path.exists() {
         ok(&format!("Config: {}", config_path.display()));
     } else {
-        fail("Config file not found — run: hq setup");
+        fail("Config file not found. Run `hq setup`");
         issues += 1;
     }
 
@@ -91,7 +99,7 @@ pub async fn check(config: &HqConfig) -> usize {
     } else if config.has_model() {
         ok("A model is set up through the backend chain (no provider key needed)");
     } else {
-        warn("No LLM API keys set — configure in ~/.hq/config.yaml or set HQ_OPENROUTER_API_KEY");
+        warn("No LLM API keys set. Run `hq env`, or set HQ_OPENROUTER_API_KEY");
     }
 
     // 4. Database
@@ -127,7 +135,7 @@ pub async fn check(config: &HqConfig) -> usize {
     for (port, label) in [(5678, "Agent WS + web UI"), (18900, "Relay Server")] {
         if is_port_in_use(port) {
             ok(&format!(
-                "Port {} ({}) in use — service likely running",
+                "Port {} ({}) in use, so HQ is likely running",
                 port, label
             ));
         } else {
@@ -153,20 +161,10 @@ pub async fn check(config: &HqConfig) -> usize {
     issues
 }
 
+/// Whether something answers on this machine's `port`.
 fn is_port_in_use(port: u16) -> bool {
-    #[cfg(unix)]
-    {
-        Command::new("lsof")
-            .args(["-i", &format!(":{}", port), "-sTCP:LISTEN", "-t"])
-            .output()
-            .map(|o| o.status.success())
-            .unwrap_or(false)
-    }
-    #[cfg(not(unix))]
-    {
-        // A port nobody can bind is in use.
-        std::net::TcpListener::bind(("127.0.0.1", port)).is_err()
-    }
+    let here = std::net::SocketAddr::from(([127, 0, 0, 1], port));
+    std::net::TcpStream::connect_timeout(&here, PORT_WAIT).is_ok()
 }
 
 fn ok(msg: &str) {
@@ -187,4 +185,25 @@ fn warn(msg: &str) {
 fn dim(msg: &str) {
     let theme = Theme::dark();
     println!("{}", ansi::status_dim(msg, &theme.text_muted));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_verdict_does_not_send_a_person_without_a_model_to_chat() {
+        let none = HqConfig::default();
+        let said = summary(0, &none, "hq health");
+        // A key in the environment of the machine running the test counts as one.
+        if !none.has_llm_key() {
+            assert!(said.contains("no model yet"), "{said}");
+        }
+        let keyed = HqConfig {
+            openrouter_api_key: Some("test-key".into()),
+            ..HqConfig::default()
+        };
+        assert!(summary(0, &keyed, "hq health").contains("start chatting"));
+        assert!(summary(2, &keyed, "hq doctor").starts_with("2 issue(s) found"));
+    }
 }

@@ -1,34 +1,39 @@
 use anyhow::Result;
 use hq_core::config::HqConfig;
-#[cfg(unix)]
-use std::process::Command;
 
-/// The long-running parts of HQ, each found by the command line it runs as.
+/// The long-running parts of HQ: what each is called here and the command it runs as.
 #[cfg(unix)]
-const COMPONENTS: [(&str, &str); 3] = [
-    ("Daemon", "hq start"),
-    ("Host", "hq host serve"),
-    ("Web", "hq web"),
+const COMPONENTS: [(&str, &[&str]); 4] = [
+    ("Daemon", &["start"]),
+    ("Host", &["host", "serve"]),
+    ("Bridge", &["bridge", "serve"]),
+    ("Web", &["web"]),
 ];
 
 /// `hq web` subcommands that exit at once; only the server itself is a running component.
 #[cfg(unix)]
-const SHORT_LIVED_WEB: [&str; 3] = ["hq web status", "hq web stop", "hq web link"];
+const SHORT_LIVED_WEB: [&str; 3] = ["status", "stop", "link"];
 
 /// Show the HQ processes running on this machine and whether the daemon answers.
 pub async fn run(config: &HqConfig) -> Result<()> {
-    println!("\n── Agent HQ Processes ──\n");
+    println!("\nHQ on this machine\n");
 
     #[cfg(unix)]
     {
-        for (label, pattern) in COMPONENTS {
-            let pids = processes(pattern);
-            let padded = format!("{label:<8}");
-            if pids.is_empty() {
-                println!("  {padded} not running");
+        use super::processes;
+        let running = processes::running();
+        for (label, command) in COMPONENTS {
+            let mut any = false;
+            for process in running.iter().filter(|p| is_component(&p.words, command)) {
+                any = true;
+                println!(
+                    "  {label:<8} PID {} (up {})",
+                    process.pid,
+                    processes::uptime(process.pid)
+                );
             }
-            for pid in pids {
-                println!("  {padded} PID {pid} (uptime: {})", uptime(pid));
+            if !any {
+                println!("  {label:<8} not running");
             }
         }
     }
@@ -50,28 +55,37 @@ pub async fn run(config: &HqConfig) -> Result<()> {
     Ok(())
 }
 
-/// Pids whose command line runs `pattern`, never this process.
 #[cfg(unix)]
-fn processes(pattern: &str) -> Vec<u32> {
-    let Ok(out) = Command::new("pgrep").args(["-fl", pattern]).output() else {
-        return Vec::new();
-    };
-    let me = std::process::id();
-    String::from_utf8_lossy(&out.stdout)
-        .lines()
-        .filter(|line| !SHORT_LIVED_WEB.iter().any(|s| line.contains(s)))
-        .filter_map(|line| line.split_whitespace().next()?.parse::<u32>().ok())
-        .filter(|pid| *pid != me)
-        .collect()
+fn is_component(words: &[String], command: &[&str]) -> bool {
+    let starts = words.len() >= command.len() && words.iter().zip(command).all(|(w, c)| w == c);
+    let next = words.get(command.len()).map_or("", String::as_str);
+    starts && !(command == ["web"] && SHORT_LIVED_WEB.contains(&next))
 }
 
-#[cfg(unix)]
-fn uptime(pid: u32) -> String {
-    Command::new("ps")
-        .args(["-o", "etime=", "-p", &pid.to_string()])
-        .output()
-        .ok()
-        .and_then(|o| String::from_utf8(o.stdout).ok())
-        .map(|s| s.trim().to_string())
-        .unwrap_or_else(|| "?".to_string())
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn each_component_is_known_by_its_command() {
+        let label = |line: &str| {
+            let words: Vec<String> = line.split(' ').map(str::to_string).collect();
+            COMPONENTS
+                .iter()
+                .find(|(_, command)| is_component(&words, command))
+                .map(|(label, _)| *label)
+        };
+        for (line, expected) in [
+            ("start all", Some("Daemon")),
+            ("host serve --dir /x", Some("Host")),
+            ("bridge serve", Some("Bridge")),
+            ("web", Some("Web")),
+            ("web --port 80", Some("Web")),
+            ("web status", None),
+            ("host status", None),
+            ("search web", None),
+        ] {
+            assert_eq!(label(line), expected, "{line}");
+        }
+    }
 }

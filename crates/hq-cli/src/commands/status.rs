@@ -30,7 +30,7 @@ pub async fn run(config: &HqConfig) -> Result<()> {
         );
         println!("DB size:   {:.1} MB", db_size as f64 / 1_048_576.0);
     } else {
-        println!("DB:        not initialized (run `hq setup`)");
+        println!("DB:        not created yet (HQ creates it on first start)");
     }
 
     // Config
