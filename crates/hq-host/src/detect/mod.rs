@@ -328,9 +328,19 @@ impl Detector {
         let compiled = self.find(agent)?;
         let mut best: Option<&Rule> = None;
         let mut best_readable: Option<&Rule> = None;
+        // Several rules look at the same region; it is cut out and lowercased once.
+        let mut regions: Vec<(&str, &str, String)> = Vec::new();
         for rule in &compiled.rules {
-            let text = region::region(input, &rule.region);
-            if !gate_matches(&rule.gate, text, &text.to_lowercase()) {
+            let at = match regions.iter().position(|(name, ..)| *name == rule.region) {
+                Some(at) => at,
+                None => {
+                    let text = region::region(input, &rule.region);
+                    regions.push((&rule.region, text, text.to_lowercase()));
+                    regions.len() - 1
+                }
+            };
+            let (_, text, lower) = &regions[at];
+            if !gate_matches(&rule.gate, text, lower) {
                 continue;
             }
             if best.is_none_or(|b| rule.priority > b.priority) {
