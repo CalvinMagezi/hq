@@ -211,6 +211,7 @@ dependencies {
     // Hearing and speaking on the phone (Apache-2.0): speech to text and text to speech run in this process, so
     // no audio reaches Google or anyone else. Its models are fetched once with pinned checksums (voice/VoiceModels.kt).
     implementation("com.github.k2-fsa.sherpa-onnx:sherpa-onnx:v2.0.1")
+    implementation(project(":lexicon"))
     // Unpacks the models' .tar.bz2 releases (Apache-2.0).
     implementation("org.apache.commons:commons-compress:1.27.1")
     // Hands the baseline profile (src/main/baseline-prof.txt) to Android on a phone the app was installed on by hand, which no store did.

@@ -146,6 +146,7 @@ private fun NeedsFeed(ui: InboxUi, actions: InboxActions, onTakeLook: (InboxCard
         ui.banner?.let { b -> item(key = "notif-banner") { NotifBanner(b, actions) } }
         val batch = BatchApprove.pick(cards)
         if (BatchApprove.offered(batch) || ui.batchNote != null) item(key = "batch-approve") { BatchApproveCard(batch, ui.batchBusy, ui.offline, ui.batchNote) { actions.onApproveLowRisk(batch) } }
+        if (ui.handoffsSafe >= HandoffDesk.MIN || ui.handoffNote != null) item(key = "handoff-desk") { HandoffDeskCard(ui.handoffsSafe, ui.handoffBusy, ui.offline, ui.handoffNote, actions.onFileHandoffs) }
         if (!ui.loaded && cards.isEmpty() && !ui.offline) item(key = "skeleton") { example.hq.spike.ui.shell.SkeletonCards() }
         items(ui.secretReceipts, key = { "secret-receipt-${it.resolution.requestId}" }) { SecretReceiptCard(it.resolution) }
         items(ui.secrets, key = { "secret-${it.requestId}" }) { req -> SecretRequestCard(req, actions.onSecretFulfill, actions.onSecretCancel, actions.onSecretResolved) }
@@ -446,7 +447,7 @@ private fun ofChat(card: InboxCard, threadId: String, sessionIds: Set<String>): 
     }
 
 @Composable
-private fun NeedCard(
+internal fun NeedCard(
     card: InboxCard,
     answer: Answer?,
     offline: Boolean,
@@ -634,6 +635,12 @@ private fun AnswerRow(card: InboxCard, answer: Answer?, offline: Boolean, action
     val pair = card.kind != CardKind.SignIn && (card.canAllow || (onDetailsPage && card.kind == CardKind.Approval))
     if (card.kind == CardKind.SandboxGrant) {
         SandboxGrantActionsColumn(card, starters, sending, offline, actions)
+    } else if (card.kind == CardKind.DeskCap || card.kind == CardKind.PausedHelper) {
+        val no = stringResource(if (card.kind == CardKind.DeskCap) R.string.desk_cap_stop else R.string.paused_helper_stop)
+        val yes = stringResource(if (card.kind == CardKind.DeskCap) R.string.desk_cap_raise else R.string.paused_helper_resume)
+        // One button per line: "Stop the helper" and "Raise the cap" do not fit side by side at a large text size.
+        example.hq.spike.ui.helpers.OutlineButton(no, Modifier.fillMaxWidth(), enabled = !sending && !offline, maxLines = Int.MAX_VALUE) { actions.onNotNow(card) }
+        PrimaryButton(if (sending) "Answering…" else yes, Modifier.fillMaxWidth(), enabled = !sending && !offline, maxLines = Int.MAX_VALUE, busy = sending) { actions.onAllow(card) }
     } else if (pair && AnswerLayout.stacked(androidx.compose.ui.platform.LocalDensity.current.fontScale)) {
         // Large text: one button per line, the safe answer first, labels wrapping rather than clipping.
         val label = if (card.allowLabel == "Allow") "Allow once" else card.allowLabel

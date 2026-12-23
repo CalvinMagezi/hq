@@ -549,6 +549,12 @@ fn default_tasks() -> Vec<DaemonTask> {
         // without it configured. 15 min, not tighter, to stay light on Gmail
         // API quota — see gmail_ingest::poll_and_enqueue.
         DaemonTask::with_default_timeout("email-poll", Duration::from_secs(900)),
+        // Meetings for the briefs (`intake.accounts`). Off until an account is listed.
+        DaemonTask::delayed(
+            "calendar-pull",
+            Duration::from_secs(1800),
+            Duration::from_secs(120),
+        ),
         // Every 30 minutes — Ollama-heavy tasks staggered to avoid simultaneous model loading at startup
         DaemonTask::delayed(
             "memory-consolidation",
@@ -789,6 +795,7 @@ async fn dispatch_task(
         "verify-audit" => tasks_periodic::run_verify_audit(vault_path, db, config).await,
         "verify-briefing" => tasks_periodic::run_verify_briefing(vault_path, db, config).await,
         "email-poll" => tasks_periodic::run_email_poll(vault_path, config).await,
+        "calendar-pull" => tasks_periodic::run_calendar_pull(db, config).await,
         "memory-consolidation" => {
             if memory_consolidation_allowed(config, db) {
                 tasks_periodic::run_memory_consolidation(vault_path, db).await

@@ -96,6 +96,7 @@ const RENAMED: &[(&str, &str)] = &[
     ("159_session_strict", "157_session_strict"),
     ("211_helper_pauses", "210_helper_pauses"),
     ("252_connector_agent_scope", "251_connector_agent_scope"),
+    ("255_tool_usage_audit", "254_tool_usage_audit"),
 ];
 
 /// One migration and its `schema_version` row commit together, under the write
@@ -1488,7 +1489,8 @@ mod tests {
 
         // The rollback documented in docs/plans/native-tasks.md.
         conn.execute_batch(
-            "DROP TABLE task_work_sessions;
+            "DROP TRIGGER IF EXISTS task_activity_on_status;
+             DROP TABLE task_work_sessions;
              DROP INDEX IF EXISTS idx_task_events_actor;
              ALTER TABLE task_events DROP COLUMN actor;
              ALTER TABLE task_events DROP COLUMN work_session_id;",

@@ -15,10 +15,10 @@ export type PaneEdge = 'working' | 'waiting' | 'idle'
  * that actually exist in the Terminals menu. */
 export function floorLine(root: Node): string {
   const count = panesOf(root).length
-  if (count <= 1) return `1 desk. ${SPLIT_KEYS}`
-  let desks = `${count} desks`
+  if (count <= 1) return `1 helper. ${SPLIT_KEYS}`
+  let desks = `${count} helpers`
   if (count === 2 && root.kind === 'split') {
-    desks = root.dir === 'right' ? '2 desks side by side' : '2 desks stacked'
+    desks = root.dir === 'right' ? '2 helpers side by side' : '2 helpers stacked'
   }
   return `${desks}. ${SPLIT_KEYS}, ${NEXT_PANE_KEY}`
 }

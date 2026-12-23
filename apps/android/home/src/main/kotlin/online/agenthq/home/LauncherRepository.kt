@@ -21,6 +21,7 @@ import androidx.compose.runtime.setValue
 import androidx.core.net.toUri
 import java.io.File
 import java.text.Collator
+import java.time.ZoneId
 
 private const val MAX_SHORTCUTS = 4
 
@@ -51,6 +52,11 @@ internal class LauncherRepository(private val context: Context) {
     var todayWidgets by mutableStateOf(todayWidgetStore.load())
         private set
     var favourites by mutableStateOf(favouritesStore.load())
+        private set
+    private val launchLogStore = LaunchLogStore(context.filesDir)
+    private var launchLog = launchLogStore.load()
+    /** Ranked when home comes on screen, so the row never moves while it is being looked at. */
+    var rankedApps by mutableStateOf(emptyList<String>())
         private set
 
     private val handler = Handler(Looper.getMainLooper())
@@ -144,6 +150,9 @@ internal class LauncherRepository(private val context: Context) {
         val next = todayWidgets.toggle(widget)
         if (!todayWidgetStore.save(next)) return false
         todayWidgets = next
+        // Turning the row off also forgets what it was built from.
+        if (!next.shows(TodayWidget.Suggested) && launchLogStore.clear()) launchLog = LaunchLog()
+        rankApps()
         return true
     }
 
@@ -157,9 +166,23 @@ internal class LauncherRepository(private val context: Context) {
         return true
     }
 
-    fun launch(app: LaunchableApp): Boolean = runCatching {
-        launcher.startMainActivity(app.info.componentName, user, null, null)
-    }.isSuccess
+    fun rankApps() {
+        rankedApps = launchLog.rank(System.currentTimeMillis(), ZoneId.systemDefault())
+    }
+
+    fun launch(app: LaunchableApp): Boolean {
+        val started = runCatching {
+            launcher.startMainActivity(app.info.componentName, user, null, null)
+        }.isSuccess
+        if (started) remember(app)
+        return started
+    }
+
+    private fun remember(app: LaunchableApp) {
+        if (!todayWidgets.shows(TodayWidget.Suggested)) return
+        val next = launchLog.record(app.id, System.currentTimeMillis())
+        if (next !== launchLog && launchLogStore.save(next)) launchLog = next
+    }
 
     fun updateLayout(change: (LauncherSnapshot) -> HomeLayout): Boolean {
         val current = snapshot ?: return false

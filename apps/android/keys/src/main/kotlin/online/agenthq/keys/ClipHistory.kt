@@ -1,0 +1,97 @@
+package online.agenthq.keys
+
+import java.util.Base64
+
+internal data class Clip(val text: String, val copiedAt: Long, val pinned: Boolean = false)
+
+/**
+ * Recent copies. An unpinned one goes after [KEEP_MS]; a pinned one stays until removed. Secrets are never
+ * taken in (see [looksSecret]). [save] and [load] are the whole of what reaches storage.
+ */
+internal class ClipHistory {
+    private val clips = mutableListOf<Clip>()
+
+    /** The newest copy already looked at, so one that was removed does not come back from the system clipboard. */
+    private var seenUpTo = 0L
+
+    /** Takes in a copy made at [copiedAt]. False when it was not kept. */
+    fun offer(text: String, copiedAt: Long, now: Long): Boolean {
+        if (copiedAt <= seenUpTo) return false
+        seenUpTo = copiedAt
+        if (text.isBlank() || text.length > MAX_LENGTH || now - copiedAt >= KEEP_MS || looksSecret(text)) return false
+        val pinned = clips.any { it.text == text && it.pinned }
+        clips.removeAll { it.text == text }
+        clips.add(0, Clip(text, copiedAt, pinned))
+        trim(now)
+        return true
+    }
+
+    /** Marks a copy as looked at without keeping it. */
+    fun skip(copiedAt: Long) {
+        if (copiedAt > seenUpTo) seenUpTo = copiedAt
+    }
+
+    /** Pinned first, then newest first. */
+    fun list(now: Long): List<Clip> {
+        trim(now)
+        return clips.sortedWith(compareByDescending<Clip> { it.pinned }.thenByDescending { it.copiedAt })
+    }
+
+    /** A copy made in the last [FRESH_MS], to offer above the keys. */
+    fun fresh(now: Long): Clip? = clips.maxByOrNull { it.copiedAt }?.takeIf { now - it.copiedAt < FRESH_MS }
+
+    fun togglePin(text: String, now: Long) {
+        val i = clips.indexOfFirst { it.text == text }
+        if (i < 0) return
+        // Unpinning starts the hour again, so the clip does not vanish under the finger.
+        clips[i] = clips[i].let { if (it.pinned) it.copy(pinned = false, copiedAt = now) else it.copy(pinned = true) }
+        trim(now)
+    }
+
+    fun remove(text: String) {
+        clips.removeAll { it.text == text }
+    }
+
+    /** Removes everything that is not pinned. */
+    fun clear() {
+        clips.removeAll { !it.pinned }
+    }
+
+    private fun trim(now: Long) {
+        clips.removeAll { !it.pinned && now - it.copiedAt >= KEEP_MS }
+        var unpinned = 0
+        var pinned = 0
+        clips.sortByDescending { it.copiedAt }
+        clips.removeAll { if (it.pinned) ++pinned > MAX_PINNED else ++unpinned > MAX_RECENT }
+    }
+
+    fun save(): String = buildString {
+        append(seenUpTo).append('\n')
+        for (c in clips) {
+            val text = Base64.getEncoder().encodeToString(c.text.toByteArray())
+            append(if (c.pinned) '1' else '0').append(' ').append(c.copiedAt).append(' ').append(text).append('\n')
+        }
+    }
+
+    fun load(saved: String) {
+        val lines = saved.lineSequence().iterator()
+        if (!lines.hasNext()) return
+        seenUpTo = lines.next().toLongOrNull() ?: return
+        clips.clear()
+        for (line in lines) {
+            val parts = line.split(' ')
+            if (parts.size != 3) continue
+            val at = parts[1].toLongOrNull() ?: continue
+            val text = runCatching { String(Base64.getDecoder().decode(parts[2])) }.getOrNull() ?: continue
+            clips.add(Clip(text, at, pinned = parts[0] == "1"))
+        }
+    }
+
+    companion object {
+        const val KEEP_MS = 60 * 60 * 1000L
+        const val FRESH_MS = 2 * 60 * 1000L
+        const val MAX_RECENT = 10
+        const val MAX_PINNED = 10
+        const val MAX_LENGTH = 5_000
+    }
+}

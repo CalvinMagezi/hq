@@ -13,6 +13,7 @@ use std::sync::Arc;
 use hq_tool_api::registry::HqTool;
 
 pub mod activity;
+mod compact;
 mod field_ledger;
 mod from_note;
 mod json;
@@ -51,6 +52,7 @@ pub use placement::{
 use tools_board::{TaskInboxTool, TaskPickupTool, WorkBoardTool};
 use tools_bulk::{TaskCreateManyTool, TaskUpdateManyTool};
 use tools_graph::TaskRelatedTool;
+pub(crate) use tools_lease::is_outside_agent;
 use tools_lease::*;
 pub use tools_lease::{lease_ttl_secs, task_settings};
 use tools_links::*;
@@ -255,6 +257,8 @@ pub(crate) fn build_task_tools(
 
 #[cfg(test)]
 mod board_tests;
+#[cfg(test)]
+mod compact_tests;
 #[cfg(test)]
 mod field_ledger_tests;
 #[cfg(test)]

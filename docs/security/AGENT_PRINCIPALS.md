@@ -108,8 +108,17 @@ and 50 MB in all. `note_history(path)` lists them with lines added and removed; 
 version=<id or hash start>, text=true)` gives one version's diff and text. A deleted note keeps no
 text. It is its own table, so it can never change what HQ trusts.
 
-Not in it yet: approvals, pruning of the ledger by age and the export
-(the rest of workstream LG1). A call the gateway never sees (a native chat turn) is not in it.
+How long rows stay: a read (a task or note opened, a search) 90 days, everything else 365 days.
+The daily vault cleanup first appends each closed month to `_data/ledger/ledger-YYYY-MM.jsonl`
+(owner-only: folder mode 0700, file 0600, and `_data` is a private vault folder no vault tool
+reads), then drops the rows past their age from the database. It prunes nothing that is not already
+in the file, and a file that cannot be written stops the prune. The 90 and 365 day floors are also
+in the database trigger, so a fault in the pruning code cannot remove a newer row.
+`trace_export` (same filters as `trace`) writes a filtered copy to `_data/ledger/exports/` and
+returns the path and a count.
+
+Not in it yet: approvals (the rest of workstream LG1). A call the gateway never sees (a native chat
+turn) is not in it.
 A tool that does not declare itself read-only is recorded as a write.
 
 ## Two agents, one note

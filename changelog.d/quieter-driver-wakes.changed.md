@@ -1,0 +1,1 @@
+HQ wakes a chat model turn less often for helpers. A timed check-in on a helper that shows nothing new since HQ last looked now starts no turn and posts nothing, for up to five check-ins in a row. A stalled, blocked or finished helper still wakes the chat as before.

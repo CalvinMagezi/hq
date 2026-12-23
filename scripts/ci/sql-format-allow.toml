@@ -269,7 +269,7 @@ reason = "The alias is a literal written at each call (`\"t\"`)."
 
 [[allow]]
 file = "crates/hq-db/src/tasks/stale.rs"
-id = "14e2747ea4d0"
+id = "c9a3daabbfd9"
 kind = "fragment"
 reason = "`activity` is `last_activity_sql(\"t\")`; the limit is an integer."
 

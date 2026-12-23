@@ -2,7 +2,9 @@
 // worker with a compact text outline of the page: `[eN] role "name"` lines for things a person
 // can use, plain text lines for what they read. It never reads cookies, never emits a password's
 // value and keeps element handles in a WeakMap, so the page cannot see or forge them. It also
-// performs the Tier A acting steps (`act`): plain DOM events and value setters, no debugger.
+// performs the Tier A acting steps (`act`): plain DOM events and value setters, no debugger. A
+// saved login is typed here too (`secret_fill`), after this script has looked at the field, the
+// frame and where the form sends.
 (() => {
   if (globalThis.__hqReader) {
     return;
@@ -37,6 +39,10 @@
 
   const ids = new WeakMap();
   const byNumber = new Map();
+  // Fields filled from a saved login. Their value is never read back, whatever the page turns
+  // the field into, for as long as this document lives. Page script cannot see either list.
+  const filled = new WeakSet();
+  const filledRefs = [];
   let nextId = 1;
   // The last read of this frame: what `changes` compares against. It is only valid for the same
   // scope, query and address, so a different one starts over instead of reporting a bogus delta.
@@ -127,7 +133,9 @@
 
   function stateOf(el, role) {
     const bits = [];
-    if (el.tagName === "INPUT" && (el.type || "").toLowerCase() === "password") {
+    if (filled.has(el)) {
+      bits.push("filled from a saved login, value withheld");
+    } else if (el.tagName === "INPUT" && (el.type || "").toLowerCase() === "password") {
       bits.push("password, value withheld");
     } else if (role === "textbox" || role === "searchbox" || role === "combobox") {
       const value = el.isContentEditable ? el.textContent : el.value;
@@ -301,10 +309,35 @@
     const typed = el.tagName === "INPUT" || el.tagName === "TEXTAREA";
     if (!typed) return null;
     if (CREDENTIAL_AUTOCOMPLETE.test(el.getAttribute?.("autocomplete") || "")) return "card or credential field";
-    const declared = [el.name, el.id, el.placeholder, el.getAttribute?.("aria-label"), labelText(el)]
+    return CREDENTIAL_FIELD_NAME.test(declaredText(el)) ? "card or credential field" : null;
+  }
+
+  function declaredText(el) {
+    return [el.name, el.id, el.placeholder, el.getAttribute?.("aria-label"), labelText(el)]
       .filter(Boolean)
       .join(" ");
-    return CREDENTIAL_FIELD_NAME.test(declared) ? "card or credential field" : null;
+  }
+
+  // What HQ never types as text, whatever a card said: a password goes in only from a saved
+  // login (`fill_secret`), and a one-time code, PIN or card number only from the owner's hands.
+  const PASSWORD_AUTOCOMPLETE = /(^|\s)(current-password|new-password)(\s|$)/i;
+  const OWNER_ONLY_AUTOCOMPLETE = /(^|\s)(cc-[a-z-]+|one-time-code)(\s|$)/i;
+  const PASSWORD_NAME = /pass(word|code|wd)/i;
+  const OWNER_ONLY_NAME = /card.?n(um|o)|cvv|cvc|csc|security.?code|\botp\b|\bpin\b/i;
+  const NOT_TYPED_INTO = new Set(["checkbox", "radio", "button", "submit", "reset", "image", "file", "range", "color"]);
+
+  function literalRefusal(el) {
+    if (!el || (el.tagName !== "INPUT" && el.tagName !== "TEXTAREA")) return null;
+    if (el.tagName === "INPUT" && NOT_TYPED_INTO.has((el.type || "").toLowerCase())) return null;
+    const auto = el.getAttribute?.("autocomplete") || "";
+    const declared = declaredText(el);
+    if (OWNER_ONLY_AUTOCOMPLETE.test(auto) || OWNER_ONLY_NAME.test(declared)) {
+      return "HQ does not type a one-time code, PIN or card number: the owner types it themselves";
+    }
+    if (isPassword(el) || PASSWORD_AUTOCOMPLETE.test(auto) || PASSWORD_NAME.test(declared)) {
+      return "HQ never types a password as text: use a `fill_secret` step with a saved login";
+    }
+    return null;
   }
 
   // Why this control needs the owner's own card, or null. Password fields and controls named like a
@@ -365,6 +398,11 @@
       document.execCommand("insertText", false, text);
       return;
     }
+    nativeSet(el, text);
+  }
+
+  // Through the element's own setter, so a framework that watches the property still hears it.
+  function nativeSet(el, text) {
     const proto = el.tagName === "TEXTAREA" ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
     Object.getOwnPropertyDescriptor(proto, "value").set.call(el, text);
     el.dispatchEvent(new Event("input", { bubbles: true }));
@@ -393,6 +431,24 @@
 
   const fail = (code, message, extra = {}) => ({ ok: false, code, message, ...extra });
 
+  // HQ's own web app marks its pages. Nothing is pressed or typed there through this extension: a
+  // browser HQ drives could otherwise answer HQ's own approval cards.
+  const HQ_APP_MARK = 'meta[name="agent-hq-app"]';
+  const isHqApp = () => Boolean(document.querySelector?.(HQ_APP_MARK));
+  const HQ_APP_REFUSAL = "This is HQ's own app. HQ reads it but never presses or types in it: the owner does that.";
+
+  // The web link `el` is, or sits in, or null.
+  function webLink(el) {
+    const a = el?.closest?.("a[href]") ?? (el?.tagName === "A" && el.href ? el : null);
+    return a && /^https?:\/\//i.test(a.href || "") ? a : null;
+  }
+
+  function describeCover(top) {
+    const role = roleOf(top);
+    const name = nameOf(top);
+    return `${role || (top.tagName || "element").toLowerCase()}${name ? ` "${clip(name, 60)}"` : ""}`;
+  }
+
   function perform(step, el) {
     switch (step.kind) {
       case "click":
@@ -413,6 +469,7 @@
         if (step.text === undefined) return fail("invalid_params", "fill needs `text`");
         // Focus can turn a field into a password or card field; look again right before writing.
         el.focus?.();
+        if (literalRefusal(el)) return fail("literal_refused", literalRefusal(el));
         if (sensitiveReason(el) && step.sensitive !== true) {
           return fail("approval_required", `${sensitiveReason(el)} needs the owner's approval: repeat the step with sensitive: true`);
         }
@@ -436,11 +493,17 @@
     if (step.kind === "upload") {
       return fail("needs_trusted", "upload runs through the debugger", { retry_trusted: true });
     }
+    if (step.kind !== "scroll" && isHqApp()) return fail("hq_own_page", HQ_APP_REFUSAL);
     const keyboard = step.kind === "press";
     const scroll = step.kind === "scroll";
     const el = step.ref ? resolve(step.ref) : keyboard ? document.activeElement : null;
     if (step.ref && !el) return fail("not_found", `no element ${step.ref}: look again, the page changed`);
+    if (keyboard && el?.tagName === "IFRAME") {
+      return fail("invalid_params", "a frame has the focus: give `press` the ref of a control inside it");
+    }
     if (!el && !scroll) return fail("invalid_params", `${step.kind} needs a ref`);
+    const types = step.kind === "fill" || (keyboard && String(step.key || "").length === 1);
+    if (types && literalRefusal(el)) return fail("literal_refused", literalRefusal(el));
     const risk = sensitiveReason(el) || (keyboard && step.key === "Enter" ? submitRisk(el) : null);
     if (risk && step.sensitive !== true) {
       return fail("approval_required", `${risk} needs the owner's approval: repeat the step with sensitive: true`);
@@ -456,6 +519,14 @@
     }
     el.scrollIntoView?.({ block: "center", inline: "center" });
     if ((step.kind === "click" || step.kind === "hover") && !actionable(el)) {
+      // A card or preview laid over a plain link: a click on the link's own element goes to that
+      // link and nowhere else, so there is nothing to mis-aim.
+      const link = step.kind === "click" && webLink(el);
+      const { w, h } = center(el);
+      if (link && w > 0 && h > 0) {
+        el.click();
+        return { ok: true, note: "something lay over the link, so the link itself was clicked" };
+      }
       return fail("not_actionable", "the element is covered or has no size", { retry_trusted: true });
     }
     return perform(step, el);
@@ -471,11 +542,14 @@
 
   // Whether something other than `el` (or a part of it, or its own label) sits at the point a
   // trusted click would land, such as an overlay: the click would go to that instead.
-  function covered(el, { x, y, w, h }) {
-    if (w <= 0 || h <= 0) return true;
+  function covering(el, { x, y, w, h }) {
+    if (w <= 0 || h <= 0) return el;
     const top = hitAt(el, x, y);
-    if (!top || top === el || el.contains?.(top) === true) return false;
-    return top.closest?.("label")?.control !== el;
+    if (!top || top === el || el.contains?.(top) === true) return null;
+    if (top.closest?.("label")?.control === el) return null;
+    // A click on another part of the same link goes where the link goes.
+    const link = webLink(el);
+    return link && webLink(top) === link ? null : top;
   }
 
   function locate(msg) {
@@ -483,7 +557,18 @@
     if (!el) return fail("not_found", `no element ${msg.ref}: look again, the page changed`);
     el.scrollIntoView?.({ block: "center", inline: "center" });
     const spot = center(el);
-    return { ok: true, ...spot, checked: el.checked === true, sensitive: sensitiveReason(el), covered: covered(el, spot) };
+    if (isHqApp()) return fail("hq_own_page", HQ_APP_REFUSAL);
+    const cover = covering(el, spot);
+    const link = webLink(el);
+    return {
+      ok: true,
+      ...spot,
+      checked: el.checked === true,
+      sensitive: sensitiveReason(el),
+      covered: cover !== null,
+      cover: cover && cover !== el ? describeCover(cover) : undefined,
+      href: cover !== null && link ? clip(link.href, MAX_VALUE_CHARS) : undefined,
+    };
   }
 
   // Where a frame sits in this page. The frame is found by its address, so two frames with one
@@ -507,35 +592,123 @@
     return { ok: true, x, y, covered: hidden };
   }
 
-  const UPLOAD_ATTR = "data-hq-upload";
-  let markedUpload = null;
-  function markUpload(msg) {
+  // The file input an upload was approved for, held here rather than marked on the page. The
+  // debugger asks this script's own world for the element itself, so nothing the page does to
+  // its document can point the files somewhere else.
+  const uploads = new Map();
+  function isFileInput(el) {
+    return Boolean(el) && el.tagName === "INPUT" && (el.type || "").toLowerCase() === "file";
+  }
+  function holdUpload(msg) {
     const el = resolve(msg.ref);
-    if (!el || el.tagName !== "INPUT" || (el.type || "").toLowerCase() !== "file") {
-      return fail("not_file_input", `${msg.ref} is not a file input`);
+    if (!isFileInput(el)) return fail("not_file_input", `${msg.ref} is not a file input`);
+    uploads.set(msg.token, el);
+    return { ok: true };
+  }
+  function dropUpload(msg) {
+    uploads.delete(msg.token);
+    return { ok: true };
+  }
+  globalThis.__hqUpload = (token) => {
+    const el = uploads.get(token);
+    return isFileInput(el) && el.isConnected ? el : null;
+  };
+
+  // ---- Saved logins ---------------------------------------------------------------------------
+
+  const USERNAME_TYPES = new Set(["text", "email", "tel"]);
+
+  // Read through the prototype: a form control named `action` or `getAttribute` must not stand
+  // in for the form's own.
+  function attribute(node, name) {
+    return typeof Element === "function"
+      ? Element.prototype.getAttribute.call(node, name)
+      : node.getAttribute(name);
+  }
+
+  // Why the field's form would send what is typed somewhere this login is not saved for. Every
+  // submit control's own `formaction` counts. An empty action is the document's own address, and
+  // `javascript:` sends nowhere.
+  function formLeaves(el, allow) {
+    const form = el.form;
+    if (!form) return null;
+    const targets = [attribute(form, "action")];
+    const root = el.getRootNode?.() ?? document;
+    for (const c of root.querySelectorAll("button, input")) {
+      if (c.form !== form || !SUBMIT_TYPES.has((c.type || "").toLowerCase())) continue;
+      const override = attribute(c, "formaction");
+      if (override !== null) targets.push(override);
     }
-    el.setAttribute(UPLOAD_ATTR, msg.token);
-    markedUpload = el;
+    for (const target of targets) {
+      let url;
+      try {
+        url = target ? new URL(target, el.baseURI || location.href) : new URL(location.href);
+      } catch (_) {
+        return "where the form sends cannot be read";
+      }
+      if (url.protocol !== "javascript:" && !allow.includes(url.origin)) {
+        return `the form sends to ${url.origin}, which is not one of this login's sites`;
+      }
+    }
+    return null;
+  }
+
+  // Why a saved login's `field` may not be typed into `el` right now.
+  function wrongTarget(el, field, allow) {
+    if (!allow.includes(location.origin)) {
+      return ["origin_mismatch", "that field is in a page or frame on a site this login is not saved for"];
+    }
+    const type = el.tagName === "INPUT" ? (el.type || "text").toLowerCase() : "";
+    const fits =
+      field === "password"
+        ? type === "password"
+        : field === "username" && USERNAME_TYPES.has(type) && !credentialFieldReason(el);
+    if (!fits) return ["wrong_field", `that control does not take a saved ${field === "password" ? "password" : "username"}`];
+    if (el.disabled || el.readOnly || !visible(el)) return ["wrong_field", "that field is hidden or cannot be typed into"];
+    const leaves = formLeaves(el, allow);
+    return leaves ? ["form_leaves_site", leaves] : null;
+  }
+
+  // Types one value of a saved login. The check and the write happen here together, on the
+  // approved element, so focus moving elsewhere cannot carry the value with it. No message here
+  // ever holds the value.
+  function secretFill(msg) {
+    const el = resolve(msg.ref);
+    if (!el) return fail("not_found", `no element ${msg.ref}: look again, the page changed`);
+    const allow = Array.isArray(msg.allow) ? msg.allow : [];
+    if (typeof msg.value !== "string" || !msg.value) return fail("invalid_params", "there is nothing to type");
+    const before = wrongTarget(el, msg.field, allow);
+    if (before) return fail(before[0], before[1]);
+    el.scrollIntoView?.({ block: "center", inline: "center" });
+    el.focus?.();
+    // Focus runs the page's code, which may have changed the field or its form.
+    const after = wrongTarget(el, msg.field, allow);
+    if (after) return fail(after[0], after[1]);
+    if (!filled.has(el)) {
+      filled.add(el);
+      filledRefs.push(new WeakRef(el));
+    }
+    try {
+      nativeSet(el, msg.value);
+    } catch (_) {
+      return fail("step_failed", "the page did not take the text");
+    }
     return { ok: true };
   }
 
-  // Whether the marker sits on the input the owner approved and on nothing else. A page can copy
-  // or move an attribute it can see, so the host asks before it sends files and again after.
-  function verifyUpload(msg) {
-    const el = resolve(msg.ref);
-    const holders = document.querySelectorAll?.(`[${UPLOAD_ATTR}="${msg.token}"]`) ?? [];
-    const ok = Boolean(el) && el === markedUpload && el.getAttribute(UPLOAD_ATTR) === msg.token && holders.length <= 1;
-    return ok ? { ok: true } : fail("marker_moved", "the page changed which input the upload is for");
+  const filledElements = () => filledRefs.map((r) => r.deref()).filter((el) => el && el.isConnected !== false);
+
+  // After a sign-in that stopped part way: take back what was typed.
+  function secretClear() {
+    for (const el of filledElements()) nativeSet(el, "");
+    return { ok: true };
   }
 
-  function unmarkUpload(msg) {
-    // Every holder, not the first: a page may have copied the marker.
-    for (const n of [...(document.querySelectorAll?.(`[${UPLOAD_ATTR}="${msg.token}"]`) ?? [])]) {
-      n.removeAttribute(UPLOAD_ATTR);
-    }
-    markedUpload?.removeAttribute?.(UPLOAD_ATTR);
-    markedUpload = null;
-    return { ok: true };
+  // What the owner's card calls a control: the page's own words.
+  function describe(msg) {
+    const el = resolve(msg.ref);
+    if (!el) return fail("not_found", `no element ${msg.ref}: look again, the page changed`);
+    return { ok: true, role: roleOf(el) || "control", name: nameOf(el) };
   }
 
   function liveText() {
@@ -585,9 +758,11 @@
   // switched it to plain text to "reveal" it. The mask is a style on the control, undone after.
   const MASK_ATTR = "data-hq-masked";
   function secretFields() {
-    return [...document.querySelectorAll("input, textarea")].filter(
-      (el) => isPassword(el) || credentialFieldReason(el) || el.hasAttribute?.("data-hq-was-password"),
+    const found = [...document.querySelectorAll("input, textarea")].filter(
+      (el) => isPassword(el) || credentialFieldReason(el),
     );
+    // A filled field is masked wherever it is, whatever its type has become since.
+    return [...new Set([...found, ...filledElements()])];
   }
   function maskSecrets() {
     for (const el of secretFields()) {
@@ -615,6 +790,8 @@
     const el = resolve(msg.ref);
     if (!el) return fail("not_found", `no element ${msg.ref}: look again, the page changed`);
     if (document.activeElement !== el) return fail("focus_mismatch", "the focused control is not the one that was approved");
+    if (isHqApp()) return fail("hq_own_page", HQ_APP_REFUSAL);
+    if (msg.typing === true && literalRefusal(el)) return fail("literal_refused", literalRefusal(el));
     const risk = sensitiveReason(el);
     if (risk && msg.sensitive !== true) return fail("approval_required", `${risk} needs the owner's approval`);
     return { ok: true };
@@ -623,10 +800,18 @@
   // The origin of the document this frame holds right now, so the extension can compare it with
   // the origin the owner approved before it dispatches a step.
   function documentOrigin() {
-    return { ok: true, origin: location.origin };
+    return { ok: true, origin: location.origin, ...(isHqApp() ? { hq_app: true } : {}) };
+  }
+
+  // Whether the words are on the page as a reader sees it, for `wait`.
+  function hasText(msg) {
+    const needle = String(msg.text ?? "").toLowerCase();
+    const root = document.body || document.documentElement;
+    return { ok: true, found: needle !== "" && String(root?.innerText ?? "").toLowerCase().includes(needle) };
   }
 
   const ACT_HANDLERS = {
+    has_text: hasText,
     origin: documentOrigin,
     confirm_focus: confirmFocus,
     shot_mask: maskSecrets,
@@ -634,9 +819,11 @@
     act,
     locate,
     iframe_rect: iframeRect,
-    mark_upload: markUpload,
-    verify_upload: verifyUpload,
-    unmark_upload: unmarkUpload,
+    hold_upload: holdUpload,
+    drop_upload: dropUpload,
+    secret_fill: secretFill,
+    secret_clear: secretClear,
+    describe,
     act_begin: actBegin,
     act_end: actEnd,
     resource_errors: resourceErrors,

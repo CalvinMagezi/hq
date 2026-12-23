@@ -30,7 +30,7 @@ enum class AttentionSlot { Decision, Banner, Snackbar, Inline }
 /**
  * Everything that can ask for attention, in authority order: approval, sign-in, blocking error, connection banner, undo
  * snackbar, helper question, offer, pills, digest. A lower position wins its slot. The banner kinds that are not the
- * connection sit right after it, so a connection problem always hides them. Approval, sign-in, blocking error, offer,
+ * connection sit right after it, so a connection problem always hides them. Sign-in, blocking error, offer,
  * pills and digest have no poster yet; they hold their place in the order for the workstreams that add them.
  */
 enum class AttentionKind(val slot: AttentionSlot) {

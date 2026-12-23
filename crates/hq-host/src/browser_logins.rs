@@ -295,7 +295,8 @@ impl<'a> Logins<'a> {
     /// Whether `origin` may have login `name` typed into it. The origin list is read from the
     /// vault entry and must equal the index's. Refusals never say more than the login's name and
     /// the origin that was asked for.
-    pub fn check_origin(&self, name: &str, origin: &str) -> Result<(), Fail> {
+    /// Returns the login's sites when `origin` is one of them.
+    pub fn check_origin(&self, name: &str, origin: &str) -> Result<Vec<String>, Fail> {
         check_name(name)?;
         let origin = parse_origin(origin)?;
         let raw = self
@@ -313,7 +314,7 @@ impl<'a> Logins<'a> {
             ));
         }
         if meta.origins.contains(&origin) {
-            Ok(())
+            Ok(meta.origins)
         } else {
             Err(fail(
                 "origin_not_listed",

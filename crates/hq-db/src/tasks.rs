@@ -208,6 +208,10 @@ pub struct Task {
     pub created_at: String,
     #[serde(serialize_with = "crate::wire_time::utc")]
     pub updated_at: String,
+    /// The last real work: a comment, checkpoint, lease, link, status move or edit. Unlike
+    /// `updated_at`, bulk housekeeping does not move it (`task_last_activity`).
+    #[serde(serialize_with = "crate::wire_time::utc")]
+    pub last_activity_at: String,
     /// `None` = top level. Sub-tasks nest one level only.
     pub parent_task_id: Option<String>,
     pub start_date: Option<String>,
@@ -368,9 +372,11 @@ impl Shelf {
 /// How a task list is ordered.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum TaskSort {
-    /// Latest activity first.
+    /// Latest write first.
     #[default]
     Updated,
+    /// Latest real work first (`Task::last_activity_at`).
+    Activity,
     /// Newest first.
     Created,
     /// Most urgent first, then soonest due, then oldest.
@@ -381,9 +387,12 @@ impl TaskSort {
     pub fn parse(name: &str) -> Result<Self> {
         match name {
             "updated" | "" => Ok(Self::Updated),
+            "activity" => Ok(Self::Activity),
             "created" => Ok(Self::Created),
             "priority" => Ok(Self::Priority),
-            other => anyhow::bail!("unknown sort '{other}', expected updated, created or priority"),
+            other => anyhow::bail!(
+                "unknown sort '{other}', expected activity, updated, created or priority"
+            ),
         }
     }
 }
@@ -455,6 +464,8 @@ pub struct TaskPatch {
     pub remove_assignees: Vec<String>,
 }
 
+#[cfg(test)]
+mod activity_tests;
 mod archive;
 mod board;
 mod briefing;
@@ -534,7 +545,7 @@ pub use messages::*;
 pub use now::*;
 pub use org::*;
 pub use origin::{is_origin_tainted, mark_origin_tainted};
-pub use overview::overview;
+pub use overview::{INITIATIVE_AGE_COLUMNS, initiative_ages, overview};
 pub use pickup::*;
 pub use queue::*;
 pub use refs::*;
