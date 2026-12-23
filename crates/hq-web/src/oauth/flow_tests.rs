@@ -636,7 +636,10 @@ async fn a_high_risk_call_runs_once_per_approval_with_exactly_its_arguments() {
 async fn a_call_that_cannot_run_is_refused_without_asking_the_owner() {
     let (app, state, _vault) = app_and_db();
     let token = full_access(&app).await;
-    let call = call_with("vault_delete", json!({"path": "a.md", "cannot_run": true}));
+    let call = call_with(
+        "vault_delete",
+        json!({"path": "skills/a/SKILL.md", "cannot_run": true}),
+    );
     let (_, _, reply) = send(&app, mcp(&token, call)).await;
     assert_eq!(reply["result"]["isError"], true, "{reply}");
     assert!(
