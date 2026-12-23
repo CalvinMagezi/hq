@@ -140,21 +140,25 @@ fun ChatScreen(
                 // Picking messages: the bar takes the place of the box until the owner folds, moves or cancels.
                 if (pick.mode == PickMode.Fold) FoldBar(pick, actions.topicEdits) else MoveBar(pick, actions.topicEdits)
             } else {
-                // The slot grows and shrinks over a moment: typing the first letter puts "what needs you now" away, and the chat above must not hop for it.
-                Column(Modifier.animateContentSize(tween(Motion.FAST_MS, easing = Motion.Enter))) {
-                    when (slot) {
-                        SlotItem.Approval -> needs()
-                        SlotItem.Offer -> OfferSlot(state, actions)
-                        SlotItem.LocalOffer -> state.localOffer?.let { LocalOfferSlot(it) { accepted -> actions.onLocalOfferAnswer(it.kind, accepted) } }
-                        SlotItem.Brief -> BriefSlot(state, actions.brief)
-                        SlotItem.Now -> NowSlot(now, actions.onNowPick, actions.onNowAnswer)
-                        SlotItem.None -> {}
-                    }
-                    // HQ's offer to fold the last stretch into a topic: only while nothing else wants the slot, and not beside a question.
-                    if (slot == SlotItem.None && !asking && !typing) TopicsSuggestion.offer(state)?.let { FoldSuggestionView(it, actions.topicEdits) }
-                }
-                problemBar?.let { ProblemBarView(it, onSignIn) }
-                Composer(state, actions, onVoice)
+                SlotOverBox(
+                    key = slot,
+                    slot = {
+                        when (slot) {
+                            SlotItem.Approval -> needs()
+                            SlotItem.Offer -> OfferSlot(state, actions)
+                            SlotItem.LocalOffer -> state.localOffer?.let { LocalOfferSlot(it) { accepted -> actions.onLocalOfferAnswer(it.kind, accepted) } }
+                            SlotItem.Brief -> BriefSlot(state, actions.brief)
+                            SlotItem.Now -> NowSlot(now, actions.onNowPick, actions.onNowAnswer)
+                            SlotItem.None -> {}
+                        }
+                        // HQ's offer to fold the last stretch into a topic: only while nothing else wants the slot, and not beside a question.
+                        if (slot == SlotItem.None && !asking && !typing) TopicsSuggestion.offer(state)?.let { FoldSuggestionView(it, actions.topicEdits) }
+                    },
+                    box = {
+                        problemBar?.let { ProblemBarView(it, onSignIn) }
+                        Composer(state, actions, onVoice)
+                    },
+                )
             }
         }
     }
