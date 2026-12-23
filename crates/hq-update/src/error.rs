@@ -52,6 +52,9 @@ pub enum UpdateError {
     NoRollbackTarget,
     #[error("download failed: {0}")]
     Download(String),
+    /// The server says the file does not exist, which for a few files is an answer, not a fault.
+    #[error("download failed: {0}: HTTP 404 Not Found")]
+    NotFound(String),
     #[error(transparent)]
     Other(#[from] anyhow::Error),
 }

@@ -12,7 +12,7 @@ on:
       - "crates/hq-bridge/**"
       - "scripts/desktop/**"
       - ".github/workflows/desktop.yml"
-      - ".github/workflows/release.yml"
+      - ".github/workflows/release-mac.yml"
   push:
     branches: [main]
     paths:
@@ -21,7 +21,7 @@ on:
       - "crates/hq-bridge/**"
       - "scripts/desktop/**"
       - ".github/workflows/desktop.yml"
-      - ".github/workflows/release.yml"
+      - ".github/workflows/release-mac.yml"
 
 permissions:
   contents: read
