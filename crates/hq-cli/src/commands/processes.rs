@@ -5,9 +5,11 @@
 //! `hq stop && hq start all`, an editor open on a note about it, and a coding agent that was told
 //! to run it.
 
+use std::ffi::OsString;
+use std::sync::LazyLock;
 use std::time::{Duration, Instant};
 
-/// Names HQ's binary is installed under.
+/// Names HQ's binary is installed under, besides the one this process has.
 const PROGRAMS: [&str; 3] = ["hq", "hq-rs", "hq-bridge"];
 /// Options that come before the command and take a value.
 const GLOBAL_OPTIONS: [&str; 2] = ["--config", "--vault"];
@@ -34,8 +36,10 @@ impl Running {
 }
 
 fn is_program(path: &str) -> bool {
+    static OWN_NAME: LazyLock<Option<OsString>> =
+        LazyLock::new(|| Some(std::env::current_exe().ok()?.file_name()?.to_owned()));
     let name = path.rsplit('/').next().unwrap_or(path);
-    PROGRAMS.contains(&name)
+    PROGRAMS.contains(&name) || OWN_NAME.as_deref().is_some_and(|own| own == name)
 }
 
 /// The words after `hq` and its global options in a command line, if it names `hq` at all.
