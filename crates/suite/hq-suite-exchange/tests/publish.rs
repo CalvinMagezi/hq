@@ -117,6 +117,7 @@ fn recognise_accepts_our_file_and_refuses_the_rest() {
 
     let plain = |name: &str| {
         write_xlsx(&[SheetSpec {
+            heading_rows: 0,
             name: name.into(),
             header: vec!["a".into()],
             types: vec![ColType::Text],

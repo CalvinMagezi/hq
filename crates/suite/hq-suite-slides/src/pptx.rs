@@ -649,7 +649,7 @@ impl Media<'_> {
         if self.files.len() >= MAX_PICTURES {
             return None;
         }
-        let png = hq_export::render::chart_png(chart)?;
+        let png = hq_export::render::chart_png(chart, &self.accent)?;
         let (width, height) = png_size(&png)?;
         self.files.push(Picture { png, width, height });
         let key = format!("\u{0}chart{}", self.files.len());

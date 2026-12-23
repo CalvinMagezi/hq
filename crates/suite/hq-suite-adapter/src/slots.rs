@@ -87,7 +87,12 @@ pub fn scan(vault: &Path, note_rel: &str, doc: &Document) -> Vec<Slot> {
             continue;
         }
         for (alt, src) in images_in(n.src()) {
-            let path = resolve(note_rel, &src);
+            let mut path = resolve(note_rel, &src);
+            if path.as_deref().is_some_and(|p| !vault.join(p).is_file())
+                && hq_suite_docs::from_the_root(vault, &src)
+            {
+                path = Some(src.clone());
+            }
             let filled = path.as_deref().is_some_and(|p| vault.join(p).is_file());
             out.push(Slot {
                 src,
@@ -99,6 +104,21 @@ pub fn scan(vault: &Path, note_rel: &str, doc: &Document) -> Vec<Slot> {
         }
     }
     out
+}
+
+/// One line for each picture the note links that is not there, so an export never leaves one out
+/// without saying so.
+pub fn missing(vault: &Path, note_rel: &str, text: &str) -> Vec<String> {
+    scan(vault, note_rel, &Document::parse(text))
+        .into_iter()
+        .filter(|s| s.path.is_some() && !s.filled)
+        .map(|s| {
+            format!(
+                "The picture `{}` (\"{}\") was not found, so the file does not hold it.",
+                s.src, s.alt
+            )
+        })
+        .collect()
 }
 
 /// `office_edit`'s `slots` action: the pictures a note links and which are not in place yet.

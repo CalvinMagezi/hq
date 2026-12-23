@@ -15,6 +15,7 @@ fn fnv1a(bytes: &[u8]) -> u64 {
 fn publish_stock_write_xlsx_is_byte_identical() {
     let sheets = vec![
         SheetSpec {
+            heading_rows: 0,
             name: "Plan".into(),
             header: vec!["item".into(), "qty".into(), "price".into(), "day".into()],
             types: vec![
@@ -34,6 +35,7 @@ fn publish_stock_write_xlsx_is_byte_identical() {
             ],
         },
         SheetSpec {
+            heading_rows: 0,
             name: "Second".into(),
             header: vec!["flag".into()],
             types: vec![ColType::Bool],
