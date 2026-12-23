@@ -62,6 +62,7 @@ check "$T,$F,$T,$F,$F,$F,$T" Cargo.lock third_party/transmutation/src/lib.rs
 check "$T,$F,$F,$F,$F,$F,$T" deny.toml .cargo/config.toml .config/nextest.toml
 check "$T,$T,$F,$F,$F,$F,$F" apps/hq-web/src/app.tsx
 check "$T,$T,$T,$F,$F,$F,$F" apps/strings/en.json
+check "$T,$T,$T,$F,$F,$F,$F" apps/tokens/tokens.yaml
 check "$F,$F,$T,$F,$F,$F,$F" apps/android/app/build.gradle.kts
 check "$F,$F,$F,$T,$F,$F,$F" apps/site/src/index.ts apps/deploy/src/main.ts
 check "$F,$F,$F,$F,$T,$F,$F" packages/agent-hq/bin/agent-hq.js
