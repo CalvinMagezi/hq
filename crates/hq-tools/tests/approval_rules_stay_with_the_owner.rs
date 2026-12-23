@@ -58,6 +58,12 @@ fn files_of(name: &str) -> Vec<(PathBuf, String)> {
         .collect()
 }
 
+/// The file up to its test module. A `#[cfg(test)]` on one item further up does not end it, or
+/// everything after that item would go unread.
+fn production(text: &str) -> &str {
+    text.split("#[cfg(test)]\nmod ").next().unwrap()
+}
+
 #[test]
 fn no_tool_or_mcp_server_names_the_rules_store() {
     let mut found = Vec::new();
@@ -94,7 +100,7 @@ fn the_rule_shape_module_has_no_store_and_no_way_to_write_one() {
         .into_iter()
         .find(|(p, _)| p.ends_with("host_run/rule.rs"))
         .expect("host_run/rule.rs");
-    let production = text.split("#[cfg(test)]").next().unwrap();
+    let production = production(&text);
     for banned in [
         "hq_db",
         "Database",
@@ -113,7 +119,7 @@ fn the_rule_shape_module_has_no_store_and_no_way_to_write_one() {
 fn the_agent_reads_rules_and_writes_only_candidates() {
     let mut users = Vec::new();
     for (path, text) in files_of("hq-agent") {
-        let production = text.split("#[cfg(test)]").next().unwrap();
+        let production = production(&text);
         // The governance module of the same name is not the store: the store is `hq_db`'s.
         if production.contains("hq_db::approval_rules") {
             users.push(path.clone());
@@ -152,7 +158,7 @@ fn the_writers_have_exactly_the_owners_callers() {
     for krate in ["hq-db", "hq-web", "hq-cli", "hq-daemon", "hq-relay"] {
         for (path, text) in files_of(krate) {
             let rel = path.to_string_lossy().replace('\\', "/");
-            let production = text.split("#[cfg(test)]").next().unwrap();
+            let production = production(&text);
             if rel.ends_with("hq-db/src/approval_rules.rs")
                 || owner_paths.iter().any(|p| rel.ends_with(p))
             {
@@ -179,11 +185,7 @@ fn a_rule_is_made_only_by_the_route_the_owner_answers_through() {
     let callers = |call: &str| {
         let mut names: Vec<String> = files_of("hq-web")
             .into_iter()
-            .filter(|(_, text)| {
-                text.split("#[cfg(test)]")
-                    .next()
-                    .is_some_and(|t| t.contains(call))
-            })
+            .filter(|(_, text)| production(text).contains(call))
             .map(|(p, _)| p.file_name().unwrap().to_string_lossy().into_owned())
             .collect();
         names.sort();
