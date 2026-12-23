@@ -116,6 +116,33 @@ fn without_leading_title(title: &str, markdown: &str) -> String {
 /// would otherwise be refused as leaving it. A link that leaves the vault, or is not relative, is
 /// left as it was and so is never embedded.
 pub fn rebase_pictures(markdown: &str, note_dir: &str) -> String {
+    rewrite_pictures(markdown, |url| from_root(note_dir, url))
+}
+
+/// [`rebase_pictures`] for a vault that can be looked in: a link that names no file beside the
+/// note but names one from the vault's root (`_media/site.png` written in a folder two levels
+/// down, as people and models write it) is taken as written from the root.
+pub fn rebase_pictures_in(markdown: &str, note_dir: &str, vault: &std::path::Path) -> String {
+    rewrite_pictures(markdown, |url| {
+        let beside = from_root(note_dir, url);
+        if beside.as_ref().is_some_and(|p| vault.join(p).is_file()) {
+            return beside;
+        }
+        if from_the_root(vault, url) {
+            return Some(url.to_string());
+        }
+        beside
+    })
+}
+
+/// Whether `url`, read from the vault's root, is a file there: a plain path that climbs nowhere.
+pub fn from_the_root(vault: &std::path::Path, url: &str) -> bool {
+    !url.starts_with('.')
+        && !url.split('/').any(|s| s == "..")
+        && from_root("", url).is_some_and(|p| vault.join(p).is_file())
+}
+
+fn rewrite_pictures(markdown: &str, place: impl Fn(&str) -> Option<String>) -> String {
     let mut out = String::with_capacity(markdown.len());
     let mut rest = markdown;
     while let Some(at) = rest.find("![") {
@@ -129,7 +156,7 @@ pub fn rebase_pictures(markdown: &str, note_dir: &str) -> String {
         };
         let url = &tail[..url_end];
         out.push_str(&rest[..at]);
-        match from_root(note_dir, url) {
+        match place(url) {
             Some(rooted) if !alt.contains('\n') => {
                 out.push_str(&format!("![{alt}]({rooted})"));
             }

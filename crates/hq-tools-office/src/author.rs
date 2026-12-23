@@ -73,7 +73,7 @@ pub async fn export_to_exports_stamped(
     if fmt == "png" && matches!(kind, "slides" | "doc" | "sheet") {
         return pictures_of_pages(vault, path, &out, stem_for_pages(&out)).await;
     }
-    let done = if fmt == "pdf" && kind == "slides" {
+    let mut done = if fmt == "pdf" && kind == "slides" {
         slides_pdf(&vault_owned, &note, &dest).await?
     } else if fmt == "pdf" || fmt == "png" {
         export_snapshot(&vault_owned, &note, &fmt, &dest).await?
@@ -83,6 +83,12 @@ pub async fn export_to_exports_stamped(
         })
         .await??
     };
+    if matches!(format, "docx" | "pptx" | "pdf")
+        && let Ok(source) = std::fs::read_to_string(vault.join(path))
+    {
+        done.warnings
+            .extend(hq_suite_adapter::slots::missing(vault, path, &source));
+    }
     let rel = out
         .strip_prefix(vault)
         .map(|p| p.to_string_lossy().into_owned())
@@ -522,6 +528,39 @@ mod tests {
                 ]
             }]
         })
+    }
+
+    #[tokio::test]
+    async fn a_picture_named_from_the_vaults_root_is_placed_and_a_missing_one_is_named() {
+        let vault = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(vault.path().join("_media")).unwrap();
+        std::fs::create_dir_all(vault.path().join("Notebooks/Office")).unwrap();
+        image::RgbImage::new(4, 4)
+            .save(vault.path().join("_media/farm.png"))
+            .unwrap();
+        std::fs::write(
+            vault.path().join("Notebooks/Office/n.md"),
+            "---\nsuite_kind: doc\n---\n\n# N\n\n![The farm](_media/farm.png)\n\n![The gate](_media/gate.png)\n",
+        )
+        .unwrap();
+        for format in ["docx", "pdf"] {
+            let out = export_to_exports(vault.path(), "Notebooks/Office/n.md", format)
+                .await
+                .unwrap();
+            let warned = out["warnings"].to_string();
+            assert!(warned.contains("gate.png"), "{format}: {warned}");
+            assert!(!warned.contains("farm.png"), "{format}: {warned}");
+        }
+        let docx = std::fs::read_dir(vault.path().join(hq_tool_api::files::exports_month_dir()))
+            .unwrap()
+            .filter_map(|e| e.ok().map(|e| e.path()))
+            .find(|p| p.extension().is_some_and(|e| e == "docx"))
+            .unwrap();
+        let bytes = std::fs::read(docx).unwrap();
+        assert!(
+            bytes.windows(11).any(|w| w == b"word/media/"),
+            "the picture is in the Word file"
+        );
     }
 
     #[tokio::test]

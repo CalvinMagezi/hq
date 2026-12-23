@@ -5476,6 +5476,7 @@ dependencies = [
  "hq-suite-md",
  "hq-tool-api",
  "hq-vault",
+ "image",
  "serde",
  "serde_json",
  "tempfile",
