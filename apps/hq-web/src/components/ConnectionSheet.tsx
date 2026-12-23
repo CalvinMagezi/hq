@@ -56,9 +56,14 @@ export function ConnectionSheet({ onClose, connection }: ConnectionSheetProps) {
           <button className="a-btn block" type="button" onClick={connection.tryNow}>
             {t('sheet_try_again_now')}
           </button>
-          <a className="a-btn quiet block" href="#help">
-            {t('sheet_what_else_check')}
-          </a>
+          <details className="cs-checks">
+            <summary className="a-btn quiet block">{t('sheet_what_else_check')}</summary>
+            <ul className="a-body-sm">
+              <li>{t('sheet_check_computer')}</li>
+              <li>{t('sheet_check_network')}</li>
+              <li>{t('sheet_check_other')}</li>
+            </ul>
+          </details>
         </>
       )}
 

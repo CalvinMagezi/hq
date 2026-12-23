@@ -453,6 +453,8 @@ textarea.a-input{min-height:96px;resize:vertical}
 .a-loading{display:flex;align-items:center;gap:12px;padding:16px;font:400 14px/20px var(--font-sans);color:var(--ink-muted)}
 .a-loadfail{display:flex;flex-wrap:wrap;align-items:center;gap:8px 16px;color:var(--ink-muted)}
 .a-loadfail p{margin:0}
+.cs-checks>summary{list-style:none}.cs-checks>summary::-webkit-details-marker{display:none}
+.cs-checks ul{margin:8px 0 0;padding-left:20px;list-style:disc;display:grid;gap:8px;color:var(--ink-muted)}
 .a-loading .a-spin{color:var(--brand-blue)}
 .a-skel{display:block;height:14px;border-radius:7px;background:var(--surface-200)}
 .a-skel.t{height:18px;width:60%}.a-skel.s{width:85%;margin-top:8px}
