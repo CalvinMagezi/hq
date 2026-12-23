@@ -76,5 +76,20 @@ class AndroidContactsReader(context: Context) : ContactsReader {
 
     companion object {
         fun hasPermission(c: Context): Boolean = c.checkSelfPermission(Manifest.permission.READ_CONTACTS) == PackageManager.PERMISSION_GRANTED
+
+        /**
+         * The names in the address book, for offering a misheard one in the message box (voice/PersonalWords). Empty unless the owner
+         * has already let HQ read contacts: this never asks. The names stay on the phone.
+         */
+        fun names(c: Context, limit: Int = 2_000): List<String> {
+            if (!hasPermission(c)) return emptyList()
+            return try {
+                c.contentResolver.query(Contacts.CONTENT_URI, arrayOf(Contacts.DISPLAY_NAME_PRIMARY), null, null, null)?.use { rows ->
+                    buildList { while (size < limit && rows.moveToNext()) rows.getString(0)?.let(::add) }
+                }.orEmpty()
+            } catch (e: RuntimeException) {
+                emptyList()
+            }
+        }
     }
 }

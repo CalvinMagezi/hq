@@ -56,7 +56,8 @@ export function boot({ tab, frames, onFrame, onCdp, attachError } = {}) {
         frameCalls.push(clone({ frameId, ...req }));
         if (req.hq === "hello") return { ok: true };
         if (req.hq === "origin" && frameId === 0) {
-          return { ok: true, origin: state.docOrigin ?? new URL(state.tab.url).origin };
+          const origin = state.docOrigin ?? new URL(state.tab.url).origin;
+          return { ok: true, origin, ...(state.hqApp ? { hq_app: true } : {}) };
         }
         return onFrame ? onFrame(req, frameId, state) : { ok: true };
       },

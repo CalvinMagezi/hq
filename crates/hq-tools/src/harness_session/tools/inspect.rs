@@ -91,6 +91,10 @@ impl HqTool for HarnessSessionStatusTool {
     fn name(&self) -> &str {
         "harness_session_status"
     }
+    fn search_hint(&self) -> Option<&str> {
+        Some("Check what a coding helper is doing and whether its session is still running")
+    }
+
     fn description(&self) -> &str {
         "Status of one harness session: registry row plus the live host agent status and whether its host is reachable. A session with a live worktree also reports worktree_status (changed files, ahead and behind its start)."
     }

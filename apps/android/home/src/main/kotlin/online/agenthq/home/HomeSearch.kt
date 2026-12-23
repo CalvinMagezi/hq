@@ -4,28 +4,103 @@ import java.text.Normalizer
 import java.util.Locale
 
 private const val APP_RESULT_LIMIT = 8
+private const val NOTE_RESULT_LIMIT = 5
+private const val EVENT_RESULT_LIMIT = 3
+private const val INITIALS_MIN_LENGTH = 2
+private const val TYPO_MIN_LENGTH = 4
 private val CombiningMarks = Regex("\\p{M}+")
-private enum class AppMatch { WORD_PREFIX, SUBSTRING }
+private val Spaces = Regex("\\s+")
+private val NotLetterOrDigit = Regex("[^\\p{L}\\p{N}]+")
+private enum class AppMatch { WORD_PREFIX, SUBSTRING, TYPO }
 
 internal fun normalizeSearch(text: String): String =
     Normalizer.normalize(text, Normalizer.Form.NFD).replace(CombiningMarks, "").lowercase(Locale.ROOT)
 
-internal fun <T> rankApps(appsInLabelOrder: List<T>, query: String, label: (T) -> String): List<T> {
+/**
+ * The apps a query means. Starting a word or typing initials beats a match inside a word, and among
+ * equals the app more likely wanted now ([useOrder], lower is likelier) comes first. A query with a
+ * slip in it only finds anything when nothing matches as typed.
+ */
+internal fun <T> rankApps(
+    appsInLabelOrder: List<T>,
+    query: String,
+    useOrder: (T) -> Int = { Int.MAX_VALUE },
+    label: (T) -> String,
+): List<T> {
     val needle = normalizeSearch(query.trim())
     if (needle.isEmpty()) return emptyList()
-    return appsInLabelOrder.mapNotNull { app ->
-        appMatch(normalizeSearch(label(app)), needle)?.let { app to it }
-    }.sortedBy { it.second }.take(APP_RESULT_LIMIT).map { it.first }
+    val found = appsInLabelOrder.mapNotNull { app -> appMatch(label(app), needle)?.let { app to it } }
+    val asTyped = found.filter { it.second != AppMatch.TYPO }
+    return asTyped.ifEmpty { found }
+        .sortedWith(compareBy<Pair<T, AppMatch>> { it.second }.thenBy { useOrder(it.first) })
+        .take(APP_RESULT_LIMIT).map { it.first }
 }
 
-private fun appMatch(label: String, needle: String): AppMatch? {
+private fun appMatch(original: String, needle: String): AppMatch? {
+    val label = normalizeSearch(original)
     var offset = label.indexOf(needle)
-    if (offset < 0) return null
+    val inside = offset >= 0
     while (offset >= 0) {
         if (offset == 0 || !Character.isLetterOrDigit(label.codePointBefore(offset))) return AppMatch.WORD_PREFIX
         offset = label.indexOf(needle, startIndex = offset + 1)
     }
-    return AppMatch.SUBSTRING
+    if (needle.length >= INITIALS_MIN_LENGTH && initials(original).startsWith(needle)) return AppMatch.WORD_PREFIX
+    if (inside) return AppMatch.SUBSTRING
+    if (needle.length >= TYPO_MIN_LENGTH && label.split(NotLetterOrDigit).any { startsWithOneSlip(it, needle) }) {
+        return AppMatch.TYPO
+    }
+    return null
+}
+
+/** "gm" for Google Maps, "wa" for WhatsApp: the first letter of each word, a new capital starting one. */
+private fun initials(label: String): String {
+    val letters = label.filterIndexed { i, c ->
+        c.isLetterOrDigit() &&
+            (i == 0 || !label[i - 1].isLetterOrDigit() || (c.isUpperCase() && label[i - 1].isLowerCase()))
+    }
+    return normalizeSearch(letters)
+}
+
+/** Whether [word] begins with [needle] give or take one wrong, missing, extra or swapped letter. */
+private fun startsWithOneSlip(word: String, needle: String): Boolean {
+    val n = needle.length
+    if (word.length < n - 1) return false
+    if (word.length == n - 1) return withinOneEdit(word, needle)
+    return withinOneEdit(word.take(n), needle) || (word.length > n && withinOneEdit(word.take(n + 1), needle))
+}
+
+private fun withinOneEdit(a: String, b: String): Boolean {
+    if (a.length < b.length) return withinOneEdit(b, a)
+    if (a.length - b.length > 1) return false
+    val i = b.indices.firstOrNull { a[it] != b[it] } ?: return true
+    if (a.length > b.length) return a.substring(i + 1) == b.substring(i)
+    if (a.substring(i + 1) == b.substring(i + 1)) return true
+    return i + 1 < a.length && a[i] == b[i + 1] && a[i + 1] == b[i] && a.substring(i + 2) == b.substring(i + 2)
+}
+
+/** Every word of the query appears somewhere in [text], in any order. */
+private fun hasAllWords(text: String, needle: String): Boolean {
+    val plain = normalizeSearch(text)
+    return needle.split(Spaces).all { it in plain }
+}
+
+/** Recent vault notes HQ has already sent to the phone, so searching them sends nothing anywhere. */
+internal fun noteSearchRows(state: HqState?, locked: Boolean, query: String): List<HqRecentNote> {
+    val needle = normalizeSearch(query.trim())
+    if (locked || state == null || needle.isEmpty()) return emptyList()
+    return state.recentNotes.filter { it.path.isNotBlank() && hasAllWords(noteTitle(it), needle) }
+        .take(NOTE_RESULT_LIMIT)
+}
+
+internal fun noteTitle(note: HqRecentNote): String =
+    note.title.trim().ifEmpty { note.path.substringAfterLast('/').removeSuffix(".md") }
+
+/** Calendar events HQ has already sent to the phone, soonest first. */
+internal fun eventSearchRows(state: HqState?, locked: Boolean, query: String): List<HqCalendarEvent> {
+    val needle = normalizeSearch(query.trim())
+    if (locked || state == null || needle.isEmpty()) return emptyList()
+    return state.calendarEvents.filter { it.title.isNotBlank() && it.startMs > 0 && hasAllWords(it.title, needle) }
+        .sortedBy { it.startMs }.take(EVENT_RESULT_LIMIT)
 }
 
 internal enum class HqDestination(val uri: String) {
@@ -53,7 +128,6 @@ internal fun hqSearchRows(state: HqState?, locked: Boolean, query: String): List
         state.activeTaskTitle?.let { add(HqSearchRow(it, HqDestination.TASKS)) }
         state.newestApprovalTitle?.let { add(HqSearchRow(it, HqDestination.INBOX)) }
     }.filter { row ->
-        normalizeSearch(row.title).contains(needle) ||
-            row.taskTitle?.let { normalizeSearch(it).contains(needle) } == true
+        hasAllWords(row.title, needle) || row.taskTitle?.let { hasAllWords(it, needle) } == true
     }
 }

@@ -1,5 +1,6 @@
 package online.agenthq.keys
 
+import android.Manifest
 import android.content.Intent
 import android.os.Bundle
 import android.provider.Settings
@@ -22,6 +23,10 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.toArgb
@@ -29,10 +34,15 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.unit.sp
+import java.util.Locale
 
 class KeysSettingsActivity : ComponentActivity() {
+    private fun askForMic() = requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), 1)
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // The mic key opens this screen when it may not listen yet.
+        if (savedInstanceState == null && intent.getBooleanExtra(ASK_MIC, false)) askForMic()
         val bars = SystemBarStyle.dark(Tokens.Ground.toArgb())
         enableEdgeToEdge(statusBarStyle = bars, navigationBarStyle = bars)
         setContent {
@@ -48,10 +58,37 @@ class KeysSettingsActivity : ComponentActivity() {
                 SetupStep(R.string.select_keyboard, R.string.select_help) {
                     getSystemService(InputMethodManager::class.java).showInputMethodPicker()
                 }
+                SetupStep(R.string.allow_mic, R.string.allow_mic_help, ::askForMic)
+                var cleared by remember { mutableStateOf(false) }
+                SetupStep(R.string.forget, if (cleared) R.string.forgotten else R.string.forget_help) {
+                    PersonalStore.forget(this@KeysSettingsActivity)
+                    cleared = true
+                }
+                TypingSpeed()
             }
         }
     }
+
+    internal companion object {
+        const val ASK_MIC = "ask_mic"
+    }
 }
+
+@Composable
+private fun TypingSpeed() {
+    val timing = KeyTimings.summary()
+    val text = if (timing == null) {
+        stringResource(R.string.speed_none)
+    } else {
+        stringResource(R.string.speed_some, timing.count, millis(timing.medianMicros), millis(timing.slowMicros))
+    }
+    Column(Modifier.fillMaxWidth().padding(Tokens.Inset), verticalArrangement = Arrangement.spacedBy(Tokens.Gap)) {
+        BasicText(stringResource(R.string.speed), style = TextStyle(color = Tokens.Ink, fontSize = 18.sp))
+        BasicText(text, style = TextStyle(color = Tokens.Muted, fontSize = 16.sp))
+    }
+}
+
+private fun millis(micros: Long) = String.format(Locale.US, "%.1f", micros / 1000.0)
 
 @Composable
 private fun SetupStep(title: Int, details: Int, activate: () -> Unit) {
