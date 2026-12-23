@@ -47,8 +47,20 @@ function iosOutsideHomeScreen(): boolean {
   return ios && !isStandalone()
 }
 
+/** How long one answer about HQ's push key serves: Settings asks from three places as it opens. */
+const STATUS_KEPT_MS = 10_000
+let status: { at: number; answer: Promise<ServerPushStatus> } | null = null
+
 function serverStatus(): Promise<ServerPushStatus> {
-  return hqJson<ServerPushStatus>('/api/notifications/push')
+  if (status && Date.now() - status.at < STATUS_KEPT_MS) return status.answer
+  const answer = hqJson<ServerPushStatus>('/api/notifications/push')
+  const mine = { at: Date.now(), answer }
+  status = mine
+  // A failure is not an answer: the next caller asks again.
+  answer.catch(() => {
+    if (status === mine) status = null
+  })
+  return answer
 }
 
 async function currentSubscription(): Promise<PushSubscription | null> {

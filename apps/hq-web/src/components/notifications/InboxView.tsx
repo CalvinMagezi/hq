@@ -1,5 +1,5 @@
 import { Link } from '@tanstack/react-router'
-import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { useQueryClient } from '@tanstack/react-query'
 import { Check, ChevronDown, ChevronRight, RefreshCw, Search } from 'lucide-react'
 import { Fragment, useState } from 'react'
 import { Panes, PaneHead } from '~/components/ui/Panes'
@@ -7,7 +7,6 @@ import { SecretRequestCard } from '~/components/ui/SecretRequestCard'
 import {
   PENDING_SECRETS_QUERY_KEY,
   SECRET_REQUEST_SOURCE,
-  listPendingSecrets,
   secretReceiptText,
   type SecretResolution,
 } from '~/lib/secretsApi'
@@ -24,6 +23,7 @@ import { NotifyCard } from './NotifyCard'
 import { UpdateRow } from './UpdateRow'
 import { UPDATE_FILTERS, countByKind, updateKind, type UpdateFilter } from './updateKind'
 import { clockTime } from '~/lib/time'
+import { usePendingSecrets } from '~/lib/usePendingSecrets'
 
 const CHIP_LABEL: Record<UpdateFilter, StringKey> = {
   all: 'search_chip_all',
@@ -171,13 +171,7 @@ export function InboxView(p: InboxViewProps) {
   const counts = countByKind(p.tab === 'all' ? p.items : [])
   const shown = p.tab === 'all' && p.filter !== 'all' ? p.items.filter((n) => updateKind(n) === p.filter) : p.items
   const searching = p.query.trim() !== ''
-  const pendingSecretsQuery = useQuery({
-    queryKey: PENDING_SECRETS_QUERY_KEY,
-    queryFn: listPendingSecrets,
-    enabled: p.tab === 'pending',
-    refetchInterval: 4000,
-    retry: false,
-  })
+  const pendingSecretsQuery = usePendingSecrets(p.tab === 'pending')
   const [secretReceipts, setSecretReceipts] = useState<SecretResolution[]>([])
   const resolvedSecretIds = new Set(secretReceipts.map((r) => r.request_id))
   const pendingSecrets = (pendingSecretsQuery.data ?? []).filter(

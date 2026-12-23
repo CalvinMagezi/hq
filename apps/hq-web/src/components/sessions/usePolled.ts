@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { useWSOptional } from '~/context/WebSocketContext'
+import { useCatchUp } from '~/lib/useRefreshOn'
 
 interface Polled<T> {
   data: T | null
@@ -141,7 +142,6 @@ export function usePolled<T>(
   const eventKey = events?.join('|') ?? ''
   const ws = useWSOptional()
   const subscribe = ws?.subscribe
-  const connected = ws?.connected
   useEffect(() => {
     if (!enabled || !eventKey || !subscribe) return
     const wanted = eventKey.split('|')
@@ -150,9 +150,9 @@ export function usePolled<T>(
     })
   }, [enabled, eventKey, subscribe])
   // Events sent while the socket was down are gone: a reconnect loads once.
-  useEffect(() => {
-    if (enabled && eventKey && connected) void pollerRef.current?.refresh()
-  }, [enabled, eventKey, connected])
+  useCatchUp(() => {
+    if (enabled && eventKey) void pollerRef.current?.refresh()
+  })
 
   const refresh = useCallback(() => pollerRef.current?.refresh() ?? Promise.resolve(), [])
   const current = state?.key === key ? state : null

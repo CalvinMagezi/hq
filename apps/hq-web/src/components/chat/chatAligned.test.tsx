@@ -133,7 +133,8 @@ describe('A reply reads result first', () => {
   test('chat approvals refresh on socket events, with slow timers only as a fallback', () => {
     const approvals = read('ChatApprovals.tsx')
     expect(approvals).toContain('useRefreshOn(APPROVAL_EVENTS, refreshList)')
-    expect(approvals).toContain('useRefreshOn(SECRET_EVENTS, refreshSecrets)')
+    expect(approvals).toContain('useCatchUp(refreshList)')
+    expect(approvals).toContain('usePendingSecrets(')
     expect(approvals).toContain('APPROVALS_FALLBACK_MS = 30_000')
     expect(approvals).not.toContain('4000')
   })

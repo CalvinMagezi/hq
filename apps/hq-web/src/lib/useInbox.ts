@@ -26,7 +26,7 @@ import {
   type NotificationActionOpts,
 } from '~/lib/notificationsApi'
 import { toastUndo, toastAlert, toastNotice } from '~/lib/toast'
-import { useWS } from '~/context/WebSocketContext'
+import { useCatchUp, useRefreshOn } from '~/lib/useRefreshOn'
 import { t, tn } from '~/strings'
 import { failureLine } from '~/lib/version'
 import type { InboxViewProps } from '~/components/notifications/InboxView'
@@ -40,6 +40,9 @@ import {
   SANDBOX_SUMMARY_QUERY_KEY,
   isSandboxGrantNotification,
 } from '~/lib/sandboxGrantsApi'
+
+/** A request that arrived, or one answered in a chat or on another device. */
+const INBOX_EVENTS = ['inbox:change', 'notification:resolved', 'notification:restored'] as const
 
 export interface InboxControllerOptions {
   /** Which list this is for: Needs you ('pending'), Updates ('all') or Done ('resolved'). */
@@ -119,17 +122,8 @@ export function useInbox({ tab, linkedId, closeDetail = () => undefined, openLin
   // The list follows HQ while it is open: a request that arrives, or one answered in a chat or
   // on another device, shows here without Refresh. A reconnect and coming back to the tab read
   // again, since events sent meanwhile are gone.
-  const { subscribe, connected } = useWS()
-  useEffect(() => {
-    if (connected) void loadData()
-  }, [connected, loadData])
-  useEffect(
-    () =>
-      subscribe((msg) => {
-        if (msg.type === 'inbox:change' || msg.type === 'notification:resolved' || msg.type === 'notification:restored') void loadData()
-      }),
-    [subscribe, loadData],
-  )
+  useCatchUp(loadData)
+  useRefreshOn(INBOX_EVENTS, loadData)
   useEffect(() => {
     const onVisible = () => {
       if (document.visibilityState === 'visible') void loadData()

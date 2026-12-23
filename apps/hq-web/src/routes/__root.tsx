@@ -70,6 +70,7 @@ import { EMBED_HEAD_SCRIPT, readEmbedFlag } from '~/lib/embedHost'
 import { EARLY_HELLO_SCRIPT } from '~/lib/earlyHello'
 import { TopBarSlotContext } from '~/lib/topBarSlot'
 import { useHydrated } from '~/lib/useHydrated'
+import { useQueryClient } from '@tanstack/react-query'
 
 
 export function NotFoundPage() {
@@ -170,6 +171,7 @@ function SetupRedirect() {
 
 /** The balance or limit chip's words and its tone, or null when there is nothing to say. */
 function useChip() {
+  const client = useQueryClient()
   // A plain effect, not useQuery: a query hook in the root shell kept the build's prerender from
   // exiting, and effects never run there.
   const [data, setData] = useState<CopilotUsage | undefined>(undefined)
@@ -190,10 +192,12 @@ function useChip() {
     hqJson<BudgetsResponse>('/api/budgets')
       .then(setBudgets)
       .catch(() => undefined)
-    fetchSettings()
+    // Through the cache, so the chat head that wants the same answer a moment later does not ask again.
+    client
+      .fetchQuery({ queryKey: ['settings'], queryFn: fetchSettings, retry: false })
       .then(setSettings)
       .catch(() => undefined)
-  }, [])
+  }, [client])
   // No timer: HQ says when a limit or a key changed, and the chip catches up when the tab is shown.
   useEffect(() => {
     load()

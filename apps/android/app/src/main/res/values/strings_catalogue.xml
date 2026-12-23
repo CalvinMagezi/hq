@@ -6,6 +6,7 @@
     <string name="state_unreachable">Your HQ can\'t be reached</string>
     <string name="state_starting">Starting HQ · %1$s s</string>
     <string name="state_reconnecting">Reconnecting</string>
+    <string name="state_connecting">Connecting</string>
     <string name="state_ai_down">The AI service isn\'t answering</string>
     <string name="state_connected">Connected</string>
     <string name="state_connected_phone">Connected · HQ on your phone</string>
@@ -1005,6 +1006,8 @@
     <string name="chat_retry">Retry</string>
     <string name="chat_hq_did_not_finish">HQ did not finish a reply to this message.</string>
     <string name="chat_hq_can_read_your">HQ can read your Vault and tasks, write to them, and send helpers to do work.</string>
+    <string name="chat_opening">Opening your chat</string>
+    <string name="chat_open_failed">Couldn\'t open this chat. HQ did not answer.</string>
     <string name="chat_what_would_you_like">What would you like to do\?</string>
     <string name="chat_latest">Latest</string>
     <string name="chat_back_to_latest">Back to latest</string>
@@ -2362,6 +2365,7 @@
     <string name="chat_quick_answered">You answered: %1$s</string>
     <string name="settings_card_loading">Reading the setting…</string>
     <string name="settings_card_unreadable">Couldn\'t read this setting.</string>
+    <string name="settings_card_on_phone">This setting is in the HQ app on your phone.</string>
     <string name="settings_card_undo">Undo</string>
     <string name="settings_card_more">More settings</string>
     <string name="settings_card_less">Less</string>

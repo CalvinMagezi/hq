@@ -6,6 +6,7 @@ import { useLiveRunning, useThreadStore, type ThreadMessage } from '~/store/thre
 import { loadOlderMessages } from '~/lib/threadApi'
 import type { Quoted } from './ChatBubble'
 import { MessageRow, type RowActs } from './MessageRow'
+import { ChatWaiting } from './ChatWaiting'
 import { StartScreen } from './StartScreen'
 import { LiveTurnView } from './LiveTurnView'
 import { useStickToBottom } from './useStickToBottom'
@@ -56,7 +57,6 @@ interface Props {
   onStop?: () => void
   /** Cuts in on the running reply so a message HQ is holding for its next step is answered now. */
   onSendNow?: () => void
-  /** Shows a source a reply read in the pane. */
   /** Opens what a reply used. */
   onOpenUsed?: (message: ThreadMessage) => void
   /** Shows a note a reply made in the pane. */
@@ -73,6 +73,9 @@ interface Props {
   workInfo?: (sessionId: string | undefined) => { name?: string; running: boolean }
   /** The main chat drawn by topics: cards and markers in place of folded messages. Absent, the flat list is drawn. */
   topics?: { feed: Feed; tail: ThreadMessage[]; olderAvailable: boolean; loadOlder: LoadOlder }
+  /** HQ could not be asked for this chat; the way to ask again is `onRetryOpen`. */
+  openFailed?: boolean
+  onRetryOpen?: () => void
 }
 
 /** The quoted line for a message that answers another, from the messages loaded here. */
@@ -83,10 +86,12 @@ export function quotedFor(messages: ThreadMessage[], replyTo: string | undefined
 }
 
 /** The scrolling message history: older pages on demand, the live reply, and a jump-to-latest button. */
-export function MessageList({ threadId, messages, followSignal, onEdit, onRegenerate, onSave, onMakeTask, onScrub, onPick, onStop, onSendNow, onOpenUsed, onOpenMade, onReply, onStar, onQuickReply, onQuickOther, workInfo, topics }: Props) {
+export function MessageList({ threadId, messages, followSignal, onEdit, onRegenerate, onSave, onMakeTask, onScrub, onPick, onStop, onSendNow, onOpenUsed, onOpenMade, onReply, onStar, onQuickReply, onQuickOther, workInfo, topics, openFailed = false, onRetryOpen }: Props) {
   // Whether a reply is streaming, and how many steps it has: not its text, so the list does not redraw per token.
   const liveTurn = useLiveRunning(threadId)
   const liveSteps = useThreadStore((s) => (threadId ? s.live[threadId]?.toolSteps.length ?? 0 : 0))
+  // An empty chat and one HQ has not answered about yet are two things: only the first gets the start screen.
+  const known = useThreadStore((s) => (threadId ? s.threadMessages[threadId] !== undefined : s.listed))
   const { connected } = useWS()
   const unansweredKey = connected ? 'fail_finish_reply_no_reply' : 'fail_finish_reply_unreachable'
   const flatOlderAvailable = useThreadStore((s) => (threadId ? s.olderAvailable[threadId] ?? false : false))
@@ -155,7 +160,7 @@ export function MessageList({ threadId, messages, followSignal, onEdit, onRegene
             </div>
           )}
 
-          {messages.length === 0 && !topics && !liveTurn && <StartScreen onPick={onPick} />}
+          {messages.length === 0 && !topics && !liveTurn && (known ? <StartScreen onPick={onPick} /> : <ChatWaiting failed={openFailed} onRetry={onRetryOpen} />)}
 
           {rows.map((row) => {
             if (row.kind === 'work') {
