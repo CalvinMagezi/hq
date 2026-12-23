@@ -245,13 +245,22 @@ turned on until you run these steps.
 3. In the app, paste the server URL, then the client id and secret under its advanced or additional
    settings. HQ takes the secret in the form or in a Basic header, whichever the app sends.
 4. `hq connector arm`, press Connect in the app, and approve it on HQ's consent page, where you
-   choose what it may do. Pick Notes and tasks, or Read only, until you have watched it work.
+   choose what it may do. Pick Read only, Notes and tasks, or Working helper (vault notes and
+   tasks, see `docs/security/CONNECTOR_PROFILES.md`) until you have watched it work.
 5. `hq connector client list` shows what you added. `hq connector client remove <id>` removes it
    and disconnects everything it was granted. `hq connector revoke <grant id>` ends one connection.
 
-The public edge is a second gate. `deploy/Caddyfile.connector` admits only Anthropic's address
-range, so a Gemini or ChatGPT call is turned away there before HQ sees it. You decide whether to
-add that app's addresses or drop the two `@outside` lines (the OAuth checks are what protect HQ);
+**When HQ runs on a phone** there is no shell for `hq connector`, and Settings has no screen for
+adding clients yet. Do steps 2 and 4 through HQ's own API from a signed-in web page:
+`POST /api/oauth/clients` with `{"name", "redirect_uris", "with_secret"}` adds the client (the
+reply is the only time the secret is shown), and `POST /api/oauth/connector/arm`, sent with no
+JSON content type, opens the window. The approval page answers only on the phone. To approve from
+a computer instead, connect the phone by USB, stop any HQ on that computer that holds the same
+port, and run `adb forward tcp:5678 tcp:5678`. Remove the forward afterwards.
+
+If your public edge is `deploy/Caddyfile.connector`, it is a second gate: it admits only
+Anthropic's address range, so a Gemini or ChatGPT call is turned away there before HQ sees it.
+You decide whether to add that app's addresses or drop the two `@outside` lines (the OAuth checks are what protect HQ);
 this is a change to your own server and HQ does not make it for you.
 
 ## Troubleshooting
