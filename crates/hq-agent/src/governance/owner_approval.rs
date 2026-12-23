@@ -212,7 +212,15 @@ pub struct OwnerApproval {
     pub(super) rules_off: bool,
     /// What this turn read for a card it is about to raise (`approval_rules.rs`).
     pub(super) pending_rule: super::approval_rules::PendingMap,
+    /// HQ's own database could not be opened, so no card can reach the owner: every call that
+    /// needs their yes is refused ([`Self::unreachable`]).
+    unreachable: bool,
 }
+
+/// What the model is told when a call needs the owner and HQ has no way to ask.
+const UNREACHABLE: &str = "HQ could not open its database, so it cannot ask the owner, and this \
+     call needs their yes. Nothing ran. Tell the owner HQ's database could not be opened and that \
+     `hq doctor` on its machine says why.";
 
 /// Why a call is asking, for the approval census. Not used to decide anything.
 #[derive(Debug, Clone)]
@@ -433,7 +441,22 @@ impl OwnerApproval {
                 .map(str::to_string),
             rules_off: false,
             pending_rule: Default::default(),
+            unreachable: false,
         })
+    }
+
+    /// For a chat whose HQ cannot open its own database: a call that needs the owner is refused
+    /// with the reason, where running it unasked would be a rule quietly switched off. The empty
+    /// in-memory store holds no grant, so nothing counts as already allowed.
+    pub fn unreachable(scope: impl Into<String>) -> anyhow::Result<Arc<Self>> {
+        Ok(Arc::new(Self {
+            db: Arc::new(Database::open_memory()?),
+            scope: scope.into(),
+            spoken: None,
+            rules_off: true,
+            pending_rule: Default::default(),
+            unreachable: true,
+        }))
     }
 
     /// The same chat's approvals for a sub-agent: its cards are the chat's, but no rule covers its
@@ -445,6 +468,7 @@ impl OwnerApproval {
             spoken: self.spoken.clone(),
             rules_off: true,
             pending_rule: Default::default(),
+            unreachable: self.unreachable,
         })
     }
 
@@ -548,6 +572,9 @@ impl OwnerApproval {
         because: AskedBecause,
         why_here: Option<&str>,
     ) -> Option<String> {
+        if self.unreachable {
+            return Some(UNREACHABLE.into());
+        }
         let stored = match self.stored_text(tool, args) {
             Ok(stored) => stored,
             Err(stop) => return Some(stop),

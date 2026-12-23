@@ -2,7 +2,7 @@
 
 use anyhow::Result;
 use async_trait::async_trait;
-use hq_core::types::ValidationResult;
+use hq_core::types::{ValidationBehavior, ValidationResult};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::borrow::Cow;
@@ -189,6 +189,22 @@ pub async fn validate_and_execute(tool: &dyn HqTool, args: Value) -> Result<Valu
         anyhow::bail!("{message}");
     }
     tool.execute(args).await
+}
+
+/// What [`validate_and_execute`] would refuse before running anything. The chat asks this before it
+/// puts a call on the owner's card, so nobody approves a call that could never have run.
+pub async fn check_before_asking(tool: &dyn HqTool, args: &Value) -> ValidationResult {
+    if !tool.checks_arguments() {
+        return tool.validate(args).await;
+    }
+    match checked_arguments(tool, args.clone()) {
+        Ok(args) => tool.validate(&args).await,
+        Err(e) => ValidationResult::Err {
+            message: format!("{e:#}"),
+            error_code: 0,
+            behavior: ValidationBehavior::Block,
+        },
+    }
 }
 
 /// The arguments with harmless slips fixed, or an error naming everything still wrong and the

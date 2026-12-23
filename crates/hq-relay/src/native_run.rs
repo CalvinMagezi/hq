@@ -198,8 +198,10 @@ impl TurnRow {
             return None;
         }
         let Some(db) = self.db.clone() else {
-            tracing::warn!("vault.db unavailable: this relay turn cannot ask the owner");
-            return None;
+            tracing::error!("vault.db unavailable: calls that need the owner are refused");
+            return hq_agent::governance::OwnerApproval::unreachable("relay:no-database")
+                .inspect_err(|e| tracing::error!(%e, "no store for approvals either"))
+                .ok();
         };
         let scope = self.approval_scope(&db);
         Some(hq_agent::governance::OwnerApproval::new(db, scope))
@@ -579,6 +581,12 @@ mod approval_scope_tests {
         let main = db.with_conn(hq_db::chat::main_thread).unwrap().thread_id;
         assert_eq!(row(true).approval_scope(&db), format!("web:{main}"));
         assert_eq!(row(false).approval_scope(&db), "relay:telegram:42");
+    }
+
+    /// No database once meant no approvals at all: every call ran unasked.
+    #[test]
+    fn a_turn_without_a_database_still_has_an_approval_gate() {
+        assert!(row(false).owner_approval(&HqConfig::default()).is_some());
     }
 }
 

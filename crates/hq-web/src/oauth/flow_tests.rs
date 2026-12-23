@@ -27,6 +27,10 @@ impl HqTool for Fake {
     fn parameters(&self) -> Value {
         json!({})
     }
+    async fn validate(&self, args: &Value) -> hq_core::types::ValidationResult {
+        let refused = args.get("cannot_run").map(|_| "It cannot run.".into());
+        hq_core::types::ValidationResult::unless(refused)
+    }
     async fn execute(&self, _args: Value) -> anyhow::Result<Value> {
         Ok(json!({"ran": self.0}))
     }
@@ -625,6 +629,25 @@ async fn a_high_risk_call_runs_once_per_approval_with_exactly_its_arguments() {
         text_of(&swapped).contains("Waiting"),
         "an approval does not carry to other arguments"
     );
+}
+
+/// A call the tool itself refuses is answered at once; the owner is not asked to approve it first.
+#[tokio::test]
+async fn a_call_that_cannot_run_is_refused_without_asking_the_owner() {
+    let (app, state, _vault) = app_and_db();
+    let token = full_access(&app).await;
+    let call = call_with(
+        "vault_delete",
+        json!({"path": "skills/a/SKILL.md", "cannot_run": true}),
+    );
+    let (_, _, reply) = send(&app, mcp(&token, call)).await;
+    assert_eq!(reply["result"]["isError"], true, "{reply}");
+    assert!(
+        text_of(&reply).contains("It cannot run. Nothing ran and the owner was not asked."),
+        "{reply}"
+    );
+    let asked = hq_db::value_items::list_filtered(&state.db, None, None, 50).unwrap();
+    assert!(asked.iter().all(|i| !i.title.contains(" wants to run ")));
 }
 
 /// The three gateway names are one door: a risky call waits for the owner whichever name carried

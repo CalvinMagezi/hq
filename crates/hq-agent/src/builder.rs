@@ -92,6 +92,9 @@ impl AgentTool for HqToolAdapter {
     fn requires_live_user_turn(&self) -> bool {
         self.inner.requires_live_user_turn()
     }
+    async fn validate(&self, args: &serde_json::Value) -> hq_core::types::ValidationResult {
+        hq_tool_api::registry::check_before_asking(self.inner.as_ref(), args).await
+    }
     async fn execute(
         &self,
         _id: &str,
