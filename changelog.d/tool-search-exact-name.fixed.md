@@ -1,0 +1,1 @@
+**Tool search puts exact names first.** Looking up a tool by name returns it first in chat and shows its full schema in MCP. Common requests for notes, tasks, past chats, pull requests, and coding helpers also find the right tool more reliably.

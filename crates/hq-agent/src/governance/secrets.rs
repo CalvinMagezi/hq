@@ -124,9 +124,15 @@ fn always_denied_roots_with(
     if let Some(dir) = gws_dir.filter(|d| !home.as_ref().is_some_and(|h| h.starts_with(d))) {
         roots.push(dir);
     }
-    // A company's own gws account folder holds that account's tokens.
+    // A company's or an intake account's own gws folder holds that account's tokens.
     if let Ok(config) = hq_core::config::HqConfig::load_cached() {
-        for dir in config.companies.iter().filter_map(|c| c.gws_config_dir()) {
+        let intake = config.intake.parsed();
+        for dir in config
+            .companies
+            .iter()
+            .filter_map(|c| c.gws_config_dir())
+            .chain(intake.iter().filter_map(|a| a.local_dir()))
+        {
             if !home.as_ref().is_some_and(|h| h.starts_with(&dir)) {
                 roots.push(dir);
             }

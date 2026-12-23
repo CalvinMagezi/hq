@@ -65,6 +65,8 @@ class ComposerDictation(
     private val pause: MediaPause = MediaPause(app.getSystemService(android.media.AudioManager::class.java)),
     private val now: () -> Long = SystemClock::elapsedRealtime,
     private val count: (Counter, Int) -> Unit = { counter, slot -> Counters.get(app).bump(counter, slot) },
+    /** Words landed in the box between `from` and `to`, to be looked over. Not called when they are sent at once. */
+    private val heard: (text: String, from: Int, to: Int) -> Unit = { _, _, _ -> },
 ) {
     private var job: Job? = null
     private var stopFlag = AtomicBoolean(false)
@@ -100,6 +102,7 @@ class ComposerDictation(
         job = scope.launch {
             var whole = false
             val ready = AtomicBoolean(false)
+            val first = AtomicBoolean(true)
             fun took(counter: Counter) = count(counter, slotFor(now() - tapped))
             try {
                 val said = hear.hear(
@@ -111,6 +114,11 @@ class ComposerDictation(
                         if (!flag.get()) state.update { it.copy(dictation = it.dictation.copy(phase = DictationPhase.Listening)) }
                     },
                     onLoad = { load ->
+                        // The first word from the recogniser says whether it was already in memory when the microphone opened.
+                        if (first.getAndSet(false)) {
+                            if (load == Ears.Load.Ready) count(Counter.SpeechReadyOnTap, 0)
+                            count(Counter.SpeechReadyOnTap, 1)
+                        }
                         if (load == Ears.Load.Ready && ready.compareAndSet(false, true)) took(Counter.MicTapToReady)
                         state.update { it.copy(dictation = it.dictation.copy(cold = load != Ears.Load.Ready)) }
                     },
@@ -137,6 +145,7 @@ class ComposerDictation(
                 val done = Dictation.splice(head, a, said)
                 state.update { it.copy(draft = done.text, dictation = DictationUi(DictationPhase.Off, done.cursor, it.dictation.rev + 1)) }
                 whole = true
+                if (then == null) heard(done.text, a, done.cursor)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Ears.Busy) {

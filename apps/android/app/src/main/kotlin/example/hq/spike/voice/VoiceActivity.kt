@@ -17,6 +17,9 @@ import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
+import example.hq.spike.ui.chat.WordFixRow
+import example.hq.spike.ui.chat.underlineFixes
+import example.hq.spike.ui.chat.without
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -132,6 +135,7 @@ class VoiceActivity : ComponentActivity() {
             }
         }
         askOnResume = true
+        VoiceEngines.speechReady(this).want()
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -157,6 +161,7 @@ class VoiceActivity : ComponentActivity() {
         super.onStop()
         // Nothing listens once the sheet is gone: the microphone is only ever open in front of the owner.
         session.quiet()
+        if (!isChangingConfigurations) VoiceEngines.speechReady(this).left()
         if (!isChangingConfigurations && !dismissing && !awayToSettings) finish()
     }
 
@@ -371,6 +376,26 @@ private fun TypeBox(state: VoiceState, hint: String, send: String, onSend: (Stri
     val live = state.phase in LISTENING_PHASES
     // The box takes words from outside only when the revision moves; what is typed stays in the field's own value.
     var field by remember(state.rev) { mutableStateOf(TextFieldValue(state.draft, TextRange(state.cursor.coerceIn(0, state.draft.length)))) }
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val words = remember { PersonalWords.get(context) }
+    var fixes by remember { mutableStateOf(emptyList<online.agenthq.lexicon.WordFix>()) }
+    // Looked over once the words are all in, never while the microphone is open.
+    androidx.compose.runtime.LaunchedEffect(state.rev, live) { fixes = if (live || state.draft.isBlank()) emptyList() else words.fixes(state.draft, 0, state.draft.length) }
+    val sendWords: (String) -> Unit = { text -> if (example.hq.spike.ui.chat.SecretGuard.find(text) == null) words.learn(text); onSend(text) }
+    val shown = if (live) emptyList() else fixes.filter { it.placeIn(field.text) != null }
+    if (shown.isNotEmpty()) WordFixRow(
+        shown,
+        onAccept = { fix, option ->
+            fix.placeIn(field.text)?.let { here ->
+                val text = field.text.replaceRange(here.start, here.end, option)
+                val cursor = here.start + option.length
+                field = TextFieldValue(text, TextRange(cursor))
+                fixes = fixes - fix
+                onEdit(text, cursor, cursor)
+            }
+        },
+        onReject = { fix, option -> words.reject(fix.heard, option); fixes = fixes.without(fix, option) },
+    )
     Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(Mts.Surface200), verticalAlignment = Alignment.CenterVertically) {
         Box(Modifier.weight(1f).padding(horizontal = 12.dp, vertical = 12.dp)) {
             if (live) {
@@ -379,12 +404,13 @@ private fun TypeBox(state: VoiceState, hint: String, send: String, onSend: (Stri
                 if (field.text.isEmpty()) Text(hint, style = HqType.Body, color = Mts.InkMuted)
                 androidx.compose.foundation.text.BasicTextField(
                     field, { field = it; onEdit(it.text, it.selection.start, it.selection.end) }, Modifier.fillMaxWidth(), textStyle = HqType.Body.copy(color = Mts.Ink), cursorBrush = androidx.compose.ui.graphics.SolidColor(Mts.Ink),
+                    visualTransformation = underlineFixes(shown),
                     keyboardOptions = HqKeyboard.Sentences.copy(imeAction = androidx.compose.ui.text.input.ImeAction.Send),
-                    keyboardActions = androidx.compose.foundation.text.KeyboardActions(onSend = { onSend(field.text) }),
+                    keyboardActions = androidx.compose.foundation.text.KeyboardActions(onSend = { sendWords(field.text) }),
                 )
             }
         }
-        TextButton({ onSend(field.text) }, Modifier.heightIn(min = 48.dp), enabled = !live && field.text.isNotBlank()) { Text(send, style = HqType.BodyBold, color = Mts.Ink) }
+        TextButton({ sendWords(field.text) }, Modifier.heightIn(min = 48.dp), enabled = !live && field.text.isNotBlank()) { Text(send, style = HqType.BodyBold, color = Mts.Ink) }
     }
 }
 

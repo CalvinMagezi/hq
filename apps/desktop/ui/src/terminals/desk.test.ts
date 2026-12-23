@@ -5,13 +5,13 @@ import type { Node, Tab, View } from './types'
 
 const pane = (id: string): Node => ({ kind: 'pane', id, folder: '/Users/you/code/project-one' })
 
-test('floorLine counts desks and lists only menu keys', () => {
-  expect(floorLine(pane('p1'))).toBe('1 desk. Cmd D splits right, Shift Cmd D splits down')
+test('floorLine counts helpers and lists only menu keys', () => {
+  expect(floorLine(pane('p1'))).toBe('1 helper. Cmd D splits right, Shift Cmd D splits down')
   expect(floorLine({ kind: 'split', id: 'x1', dir: 'right', ratio: 0.5, a: pane('p1'), b: pane('p2') })).toBe(
-    '2 desks side by side. Cmd D splits right, Shift Cmd D splits down, Option Cmd Right next pane',
+    '2 helpers side by side. Cmd D splits right, Shift Cmd D splits down, Option Cmd Right next pane',
   )
   expect(floorLine({ kind: 'split', id: 'x1', dir: 'down', ratio: 0.5, a: pane('p1'), b: pane('p2') })).toBe(
-    '2 desks stacked. Cmd D splits right, Shift Cmd D splits down, Option Cmd Right next pane',
+    '2 helpers stacked. Cmd D splits right, Shift Cmd D splits down, Option Cmd Right next pane',
   )
   const three: Node = {
     kind: 'split',
@@ -21,7 +21,7 @@ test('floorLine counts desks and lists only menu keys', () => {
     a: pane('p1'),
     b: { kind: 'split', id: 'x2', dir: 'down', ratio: 0.5, a: pane('p2'), b: pane('p3') },
   }
-  expect(floorLine(three)).toBe('3 desks. Cmd D splits right, Shift Cmd D splits down, Option Cmd Right next pane')
+  expect(floorLine(three)).toBe('3 helpers. Cmd D splits right, Shift Cmd D splits down, Option Cmd Right next pane')
 })
 
 test('paneEdge maps working, blocked and everything else', () => {
