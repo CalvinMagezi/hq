@@ -27,6 +27,7 @@ use std::path::{Path, PathBuf};
 use anyhow::{Result, bail};
 use async_trait::async_trait;
 use hq_core::config::HqConfig;
+use hq_core::config::safe_write::open_for_edit;
 use serde_json::{Value, json};
 
 use crate::owner_attestation;
@@ -450,14 +451,6 @@ fn commit_with(path: &Path, text: &str, load: impl Fn(&Path) -> Result<()>) -> R
     Ok(Committed { backup })
 }
 
-fn read_text(path: &Path) -> Result<String> {
-    if path.exists() {
-        Ok(std::fs::read_to_string(path)?)
-    } else {
-        Ok(String::new())
-    }
-}
-
 // ----- config_edit -----
 
 pub struct ConfigEditTool;
@@ -554,7 +547,7 @@ pub fn write_key(path: &Path, key: &Key, value: &Value) -> Result<(Value, Value,
     let (rendered, yaml) = typed(key, value)?;
     let parts: Vec<&str> = key.path.split('.').collect();
     let before = current(path, key.path);
-    let content = read_text(path)?;
+    let (content, _held) = open_for_edit(path)?;
     let text = edit_config_text(&content, &[(&parts, rendered, yaml)])?;
     let done = commit(path, &text)?;
     let now = current(path, key.path);
@@ -997,7 +990,8 @@ impl HqTool for RemoteMcpAddTool {
 fn run_add(path: &Path, args: &Value) -> Result<Value> {
     owner_attestation::require(args)?;
     let (name, url) = server_args(args)?;
-    let text = add_server_text(&read_text(path)?, &name, url.as_str())?;
+    let (content, _held) = open_for_edit(path)?;
+    let text = add_server_text(&content, &name, url.as_str())?;
     let done = commit(path, &text)?;
     Ok(json!({
         "success": true,
@@ -1045,7 +1039,8 @@ impl HqTool for RemoteMcpRemoveTool {
 fn run_remove(path: &Path, args: &Value) -> Result<Value> {
     owner_attestation::require(args)?;
     let name = args.get("name").and_then(Value::as_str).unwrap_or_default();
-    let text = remove_server_text(&read_text(path)?, name)?;
+    let (content, _held) = open_for_edit(path)?;
+    let text = remove_server_text(&content, name)?;
     let done = commit(path, &text)?;
     Ok(json!({
         "success": true,
