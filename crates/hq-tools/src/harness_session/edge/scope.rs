@@ -7,6 +7,7 @@
 //! HQ's driving turn decides (see `drift`).
 
 use anyhow::{Result, bail};
+use hq_core::text::counted;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::collections::HashMap;
@@ -86,8 +87,8 @@ impl DiffStats {
     /// One line for a task comment or a chat message.
     pub fn line(&self) -> String {
         format!(
-            "{} file(s), +{} / -{}",
-            self.files.len(),
+            "{}, +{} / -{}",
+            counted(self.files.len(), "file"),
             self.added(),
             self.removed()
         )
@@ -430,6 +431,6 @@ mod tests {
         );
         assert_eq!(v["approved_out_of_scope"], json!(["b"]));
         assert_eq!(v["changed"][0]["path"], "a");
-        assert_eq!(st.line(), "2 file(s), +4 / -2");
+        assert_eq!(st.line(), "2 files, +4 / -2");
     }
 }

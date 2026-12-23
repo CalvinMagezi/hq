@@ -13,6 +13,7 @@
 
 use anyhow::Result;
 use chrono::Utc;
+use hq_core::text::counted;
 use hq_db::Database;
 use hq_db::harness_sessions_registry::settle::{DoneReport, one_line};
 use hq_db::harness_sessions_registry::{self as registry, HarnessSessionRow};
@@ -197,10 +198,10 @@ pub fn lead_message(
     close_mins: Option<i64>,
 ) -> String {
     let mut lines = vec![format!(
-        "Your team {} has settled: no worker is working. {} ({} workers).",
+        "Your team {} has settled: no worker is working. {} ({}).",
         team.id,
         counts(results, runs),
-        results.len()
+        counted(results.len(), "worker")
     )];
     lines.push(
         "This is the one message about it: the workers' finished turns were held, so nothing else is coming. What each says is its own account, not checked by HQ."
@@ -218,8 +219,8 @@ pub fn lead_message(
     }
     if !not_run.is_empty() {
         lines.push(format!(
-            "{} part(s) you asked for did not run, so the team is not finished:",
-            not_run.len()
+            "{} you asked for did not run, so the team is not finished:",
+            counted(not_run.len(), "part")
         ));
         lines.extend(refused::lines(not_run).iter().map(|l| format!("- {l}")));
     }
