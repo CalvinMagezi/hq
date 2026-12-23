@@ -5,32 +5,27 @@ import { errorLine, plainError } from '../plainError'
 import { fillStrings } from '../htmlStrings'
 import type { Backend } from './api'
 import { crowded } from './crowd'
-import { agentLook, needWords } from './agents'
 import { createAskPanel } from './askhq'
 import { el as h } from './el'
-import { agentRows, agentsText, branchTip, listsKey, clock, distance, untilNextMinute, spaceNeed, dotColor, elapsed, folderName, groups, helperGroups, initial, shellQuote, spaceTitle, tabLabel, tabNeed, wholePath, workingText, type AgentRow, type HelperRow } from './format'
+import { agentRows, agentsText, branchTip, listsKey, clock, distance, untilNextMinute, spaceNeed, dotColor, elapsed, folderName, groups, helperGroups, initial, shellQuote, spaceTitle, tabLabel, tabNeed, workingText, type AgentRow, type HelperRow } from './format'
 import { askText, drawTests, testRuns, type TestRun } from './browsertests'
 import { drawFleet, fleetOf, type FleetRow } from './fleet'
-import {
-  AWAY_SINCE_KEY,
-  AwayWatch,
-  drawShift,
-  isEmptyShift,
-  isShiftKey,
-  parseDeskSpend,
-  parseShift,
-  readTimestamp,
-  reportIds,
-  shiftSince,
-  type ShiftDesk,
-  type ShiftViewState,
-} from './shift'
+import { AwayWatch, isShiftKey, type ShiftDesk } from './shift'
+import { ShiftPanel } from './shiftview'
 import { HOST_DOWN_ACTION, HOST_DOWN_WORDS, HOST_STARTING, nextHostState, type HostState } from './hoststate'
 import { icon } from './icons'
-import { UsageWatch, chipFor, readable } from './usage'
+import { UsageWatch } from './usage'
+import { UsageChip } from './usagechip'
 import { actionForKey, drawMods, paintTheme, spaceFor, xtermTheme } from './mods'
 import * as spine from './spine'
-import { agentMark as agentMarkOf } from './agentmark'
+import { agentMark } from './agentmark'
+import { layoutCommand, nextPane, paneArrangeItems, tabArrangeItems } from './commands'
+import { Dividers, place } from './dividers'
+import { ContextMenu, guardedClose, type MenuItem } from './menu'
+import { createOpenFolder } from './openfolder'
+import { renameIn } from './rename'
+import { agentRow, helperRow, hqDesk, needMark, placeRow } from './rows'
+import { SidebarView } from './sidebarview'
 import { endDeskCopy, floorLine, paneHeaderData } from './desk'
 import { EndDeskDialog } from './enddialog'
 import { openNewDesk } from './newdesk'
@@ -39,13 +34,9 @@ import { closeKeyDoes, installRowKeys, isTerminalInput, isTextField, mayTakeKeyb
 import { PaneTerm, changeZoom, setLook } from './pane'
 import { scrollToShow } from './inview'
 import { visibleOnly } from '../visible'
-import * as recent from './recent'
 import { reorderable } from './reorder'
-import * as side from './sidebar'
-import * as sideSections from './sections'
-import { spendBySession, spendLabel, type DeskSpend } from './spend'
-import { mergePartner, sidesWithNeighbour, tabStep, type Side } from './arrange'
-import { activeSpace, activeTab, around, layoutOf, panesOf, ratioAt, tabForNumber, type Divider } from './tree'
+import { spendBySession, type DeskSpend } from './spend'
+import { activeSpace, activeTab, layoutOf, panesOf } from './tree'
 import type { Action, BrowserLane, ModAction, ModsView, Space, Tab, View } from './types'
 
 /** Remembers how far each list is scrolled, and returns what puts it back after the list was redrawn. */
@@ -57,29 +48,24 @@ function scrollOf(...els: HTMLElement[]): () => void {
 /** The longest desk name HQ accepts. */
 const ASK_LABEL_CHARS = 80
 const POLL_MS = 1500
-const SUGGEST_MS = 120
+/** How long a dragged divider rests before the host is told. */
+const RATIO_MS = 120
 /** One look in this many also reads the mods folder. */
 const MODS_EVERY = 4
 /** Desk spend is read from HQ every this many looks (about 30 s): money moves slowly. */
 const SPEND_EVERY = 20
 /** Terminals of other tabs kept attached and out of sight. Each holds its scrollback in memory. */
 const KEEP_HIDDEN = 8
-/** Size in pixels of the disclosure chevron in collapsible sidebar section headers. */
-const SECTION_CHEVRON_PX = 10
 
 export function startPage(backend: Backend, doc: Document = document): { stop(): void } {
   fillStrings(doc)
   const $ = <T extends HTMLElement>(id: string) => doc.getElementById(id) as T
   const hqEl = $('hq-views')
   const sideEl = $('side')
-  const spacesBlock = $('spaces-block')
   const spacesEl = $('spaces')
-  const agentsBlock = $('agents-block')
   const agentsEl = $('agents')
   const helpersEl = $('helpers')
   const helpersBlock = $('helpers-block')
-  const sepSpacesAgents = $('sep-spaces-agents')
-  const sepAgentsHelpers = $('sep-agents-helpers')
   const tabsEl = $('tabs')
   const floorHeadEl = $('floor-head')
   const floorDotEl = $('floor-dot')
@@ -93,10 +79,6 @@ export function startPage(backend: Backend, doc: Document = document): { stop():
   const hvTake = $<HTMLButtonElement>('hv-take')
   const empty = $('empty')
   const foot = new Foot($('side-foot'))
-  const newSpace = $('new-space')
-  const newSpaceInput = $<HTMLInputElement>('new-space-input')
-  const newSpaceError = $('new-space-error')
-  const newSpaceList = $('new-space-list')
   const modsEl = $('mods')
   const appEl = $('app')
   const roomsEl = $('rooms')
@@ -111,7 +93,7 @@ export function startPage(backend: Backend, doc: Document = document): { stop():
   const terms = new Map<string, PaneTerm>()
   /** When each pane was last on screen. */
   const used = new Map<string, number>()
-  const dividers: HTMLElement[] = []
+  const dividers = new Dividers(stage, dragRatio)
   /** The helper being looked at, over the stage. */
   let watched: { name: string; term: PaneTerm } | undefined
   let lastSide = ''
@@ -133,14 +115,9 @@ export function startPage(backend: Backend, doc: Document = document): { stop():
   let lastTests = ''
   let lastFleet = ''
   let lastTabs = ''
-  let shiftSeq = 0
-  let shiftState: ShiftViewState | undefined
   let busy = false
   let stopped = false
-  let sidebar = side.load(localStorage)
-  let sections = sideSections.load(localStorage)
-  let dragging = false
-  let recents = recent.load(localStorage)
+  let keysPressed = 0
   let idleFolded = localStorage.getItem('hq.idle-folded') === '1'
   const unlisteners: Array<() => void> = []
   /** Settles when the terminal host runs (or could not be started, which the foot says). */
@@ -153,37 +130,6 @@ export function startPage(backend: Backend, doc: Document = document): { stop():
     .then(() => {
       hostSettled = true
     })
-
-  /** Swaps `label` for a text field. Enter keeps what was typed (empty goes back to the automatic
-   * name), Escape and leaving the field keep the old name. */
-  function renameIn(label: HTMLElement, current: string, commit: (name: string | null) => void): void {
-    const input = h(doc, 'input', 'rename', '', { type: 'text', spellcheck: 'false', autocomplete: 'off', 'aria-label': say('term_name') })
-    input.value = current
-    let done = false
-    const finish = (save: boolean) => {
-      if (done) return
-      done = true
-      const typed = input.value.trim()
-      // The field goes first, so the list may be drawn again at once with the new name.
-      if (save && typed) label.textContent = typed
-      input.replaceWith(label)
-      if (save) commit(typed === '' ? null : typed)
-      // The field gives the keyboard back; while it holds it, `markFocus` leaves the terminal alone.
-      input.blur()
-      markFocus()
-    }
-    input.addEventListener('keydown', (e) => {
-      e.stopPropagation()
-      if (e.key === 'Enter') finish(true)
-      else if (e.key === 'Escape') finish(false)
-    })
-    // Clicking away keeps what was typed, as in Finder; Escape is the way to give it up.
-    input.addEventListener('blur', () => finish(input.value.trim() !== current.trim()))
-    input.addEventListener('click', (e) => e.stopPropagation())
-    label.replaceWith(input)
-    input.focus()
-    input.select()
-  }
 
   // ---- the spine and the signal bar ---------------------------------------------------------
   const where = (): string => spine.whereIs(current, tests ? panel : null)
@@ -271,14 +217,6 @@ export function startPage(backend: Backend, doc: Document = document): { stop():
     else if (panel === 'tests') paintTests(v)
   }
 
-  function paintShift(): void {
-    if (!shiftState) return
-    drawShift(doc, shiftEl, shiftState, {
-      openDesk: (desk) => void openShiftDesk(desk),
-      answer: () => void goTo('web:/inbox'),
-    })
-  }
-
   /** Opens a desk from the Shift report: its local pane when running here, else the Map view. */
   async function openShiftDesk(desk: ShiftDesk): Promise<void> {
     const row = view ? fleetOf(view).rows.find((r) => r.pane === desk.sessionId) : undefined
@@ -286,46 +224,19 @@ export function startPage(backend: Backend, doc: Document = document): { stop():
     await goTo('fleet')
   }
 
-  /** Opens the Shift report over the stage and fetches the shift briefing and spend from HQ. */
-  async function openShift(): Promise<void> {
-    const nowMs = Date.now()
-    const fromMs = shiftSince(readTimestamp(localStorage, AWAY_SINCE_KEY), nowMs)
-    const seq = ++shiftSeq
-    shiftState = { report: parseShift(null), spendUsd: null, sinceMs: fromMs, nowMs, loading: true }
-    await goTo('shift')
-    paintShift()
-    const state = await readShift(fromMs, nowMs)
-    if (seq !== shiftSeq || stopped) return
-    shiftState = state
-    paintShift()
-  }
-
-  /** The report nobody asked for, on coming back: it covers the terminals only when it has something to say, and
-   * never once the person has started typing. */
-  async function offerShift(): Promise<void> {
-    const since = away.take()
-    if (since === undefined) return
-    const seq = ++shiftSeq
-    const typed = keysPressed
-    const state = await readShift(since, Date.now())
-    const busyNow = keysPressed !== typed || endDialog.isOpen || !!doc.querySelector('.nd-backdrop') || !!watched
-    if (seq !== shiftSeq || stopped || busyNow || current !== 'terminals') return
-    if (state.unread || isEmptyShift(state.report)) return
-    shiftState = state
-    await goTo('shift')
-    paintShift()
-  }
-
-  async function readShift(fromMs: number, nowMs: number): Promise<ShiftViewState> {
-    const [shiftRes, spendRes] = await Promise.allSettled([
-      backend.hubRead({ kind: 'shift', since: Math.floor(fromMs / 1000) }),
-      backend.hubRead({ kind: 'desk_spend' }),
-    ])
-    const unread = shiftRes.status === 'rejected'
-    const report = parseShift(unread ? null : shiftRes.value)
-    const spendUsd = spendRes.status === 'fulfilled' ? parseDeskSpend(spendRes.value, reportIds(report)) : null
-    return { report, spendUsd, sinceMs: fromMs, nowMs, unread }
-  }
+  const away = new AwayWatch(localStorage, Date.now())
+  const shift = new ShiftPanel(shiftEl, backend, away, {
+    bringUp: () => goTo('shift'),
+    watchPerson: () => {
+      const typed = keysPressed
+      return () => keysPressed === typed && !endDialog.isOpen && !doc.querySelector('.nd-backdrop') && !watched && current === 'terminals'
+    },
+    stopped: () => stopped,
+    handlers: {
+      openDesk: (desk) => void openShiftDesk(desk),
+      answer: () => void goTo('web:/inbox'),
+    },
+  })
 
   /** Redraws a panel only when its words changed, and gives the keyboard back to the row that had it
    * (a poll must not take it away). Times are compared as the person reads them, not in seconds. */
@@ -354,7 +265,7 @@ export function startPage(backend: Backend, doc: Document = document): { stop():
         newTerminal: () => {
           closeTests()
           if (view && view.layout.spaces.length > 0) run('new_tab')
-          else openNewSpace()
+          else newFolder.open()
         },
         openTasks: () => void goTo('web:/tasks'),
         openTests: () => void goTo('tests'),
@@ -377,7 +288,7 @@ export function startPage(backend: Backend, doc: Document = document): { stop():
       newTerminal: () => {
         closeTests()
         if (view && view.layout.spaces.length > 0) run('new_tab')
-        else openNewSpace()
+        else newFolder.open()
       },
     })
   }
@@ -438,7 +349,7 @@ export function startPage(backend: Backend, doc: Document = document): { stop():
     const term = new PaneTerm(`h:${name}`, backend, { finished: () => undefined, focused: () => undefined }, doc, { watching: true })
     watched = { name, term }
     $('hv-title').textContent = r.label
-    $('hv-mark').replaceChildren(agentMark(r.agent, true))
+    $('hv-mark').replaceChildren(agentMark(doc, r.agent, true))
     $('hv-state').textContent = say('term_watching', { starter })
     hvTake.hidden = false
     hvTake.disabled = false
@@ -573,14 +484,12 @@ export function startPage(backend: Backend, doc: Document = document): { stop():
     if (command === 'zoom_in') return changeZoom(1)
     if (command === 'zoom_out') return changeZoom(-1)
     if (command === 'zoom_reset') return changeZoom(0)
-    if (command === 'new_space') return openNewSpace()
-    if (command === 'toggle_sidebar') return setSide(side.toggled(sidebar))
+    if (command === 'new_space') return newFolder.open()
+    if (command === 'toggle_sidebar') return sidebar.toggle()
     if (command === 'show_hq') return void goTo(spine.hqToggle(where(), beforeHq))
     if (command === 'step_out') return void goTo(spine.HQ.view)
     if (!space || !tab) return
     const pane = tab.focus
-    const go = (a: Action) => void act(a)
-    if (command === 'new_tab') return go({ type: 'new_tab', space: space.id, pane })
     if (command === 'rename_tab') {
       tabsEl.querySelector<HTMLElement>('.tab.on .label')?.dispatchEvent(new MouseEvent('dblclick'))
       return
@@ -589,40 +498,19 @@ export function startPage(backend: Backend, doc: Document = document): { stop():
       spacesEl.querySelector<HTMLElement>('.row.on .name')?.dispatchEvent(new MouseEvent('dblclick'))
       return
     }
-    if (command === 'split_right') return go({ type: 'split', pane, dir: 'right' })
-    if (command === 'split_down') return go({ type: 'split', pane, dir: 'down' })
     if (command === 'close_pane') return closePaneKey(pane)
     if (command === 'clear_scrollback') {
       // Cmd K, which the menu takes before the terminal can. A terminal under a panel or a helper's view is left alone.
       if (!tests && (!watched || helperView.hidden)) terms.get(pane)?.clearScrollback()
       return
     }
-    if (command.startsWith('move_pane:')) return go({ type: 'move_pane', pane, side: command.slice(10) as Side })
-    if (command === 'break_pane') return panesOf(tab.root).length > 1 ? go({ type: 'break_pane', pane }) : undefined
-    if (command === 'move_tab_left' || command === 'move_tab_right') {
-      const to = tabStep(space, tab.id, command === 'move_tab_right')
-      return to === undefined ? undefined : go({ type: 'move_tab', tab: tab.id, to })
-    }
-    if (command === 'merge_tab') {
-      const partner = mergePartner(space, tab.id)
-      return partner ? go({ type: 'merge_tab', tab: tab.id, into: partner.id, dir: 'right' }) : undefined
-    }
-    if (command.startsWith('tab:')) {
-      const target = tabForNumber(space, Number(command.slice(4)))
-      return target ? go({ type: 'show_tab', tab: target.id }) : undefined
-    }
-    if (command === 'next_tab' || command === 'prev_tab') {
-      const target = around(space.tabs, tab.id, command === 'next_tab')
-      return target ? go({ type: 'show_tab', tab: target.id }) : undefined
-    }
-    if (command === 'next_space' || command === 'prev_space') {
-      const target = around(layout.spaces, space.id, command === 'next_space')
-      return target ? go({ type: 'show_space', space: target.id }) : undefined
-    }
     if (command === 'next_pane' || command === 'prev_pane') {
-      const target = around(panesOf(tab.root).map((id) => ({ id })), pane, command === 'next_pane')
-      return target ? focusPane(target.id) : undefined
+      const next = nextPane(tab, command === 'next_pane')
+      if (next) focusPane(next)
+      return
     }
+    const edit = layoutCommand(command, layout)
+    if (edit) void act(edit)
   }
 
   // ---- desktop mods --------------------------------------------------------------------------
@@ -675,7 +563,7 @@ export function startPage(backend: Backend, doc: Document = document): { stop():
     if (isShiftKey(e)) {
       e.preventDefault()
       e.stopPropagation()
-      void openShift()
+      void shift.open()
       return
     }
     const a = actionForKey(e, mods.actions)
@@ -735,7 +623,7 @@ export function startPage(backend: Backend, doc: Document = document): { stop():
     const nameEl = h(doc, 'span', 'name', title)
     nameEl.addEventListener('dblclick', (e) => {
       e.stopPropagation()
-      renameIn(nameEl, title, (name) => void act({ type: 'rename_space', space: space.id, name }))
+      renameIn(doc, nameEl, title, (name) => void act({ type: 'rename_space', space: space.id, name }), markFocus)
     })
     const line = h(doc, 'span', 'line')
     line.append(nameEl)
@@ -752,11 +640,7 @@ export function startPage(backend: Backend, doc: Document = document): { stop():
       stack.append(sub)
     }
     row.append(dot, stack)
-    if (need) {
-      const mark = h(doc, 'span', 'mark space', '', { title: need === 'working' ? say('term_agent_here_working') : say('term_agent_here_needs') })
-      mark.append(need === 'working' ? h(doc, 'span', 'spin') : h(doc, 'span', 'alert', '!'))
-      row.append(mark)
-    }
+    if (need) row.append(needMark(doc, need, 'mark space'))
     const addDesk = h(doc, 'button', 'add-desk', '', { type: 'button', title: say('term_new_helper_floor'), 'aria-label': say('term_new_helper_on', { title }) })
     addDesk.append(icon(doc, 'plus', 11))
     addDesk.addEventListener('click', (e) => {
@@ -770,7 +654,7 @@ export function startPage(backend: Backend, doc: Document = document): { stop():
     row.append(close)
     row.addEventListener('contextmenu', (e) => {
       e.preventDefault()
-      openMenu(e.clientX, e.clientY, [
+      menu.open(e.clientX, e.clientY, [
         { label: say('term_rename'), run: () => nameEl.dispatchEvent(new MouseEvent('dblclick')) },
         { label: say('term_copy_path'), run: () => void copy(space.folder) },
         { label: say('term_show_in_finder'), run: () => void backend.reveal(space.id).catch((err) => foot.fail('press', errorLine(err))) },
@@ -799,65 +683,11 @@ export function startPage(backend: Backend, doc: Document = document): { stop():
     { passive: false },
   )
 
-  /** A close button that ends `agents` agents asks once more: the first tap says so, the second closes.
-   * With no agent in it, one tap closes. The ask lapses after a few seconds. */
-  function guardedClose(btn: HTMLElement, agents: number, close: () => void): void {
-    let lapse: ReturnType<typeof setTimeout> | undefined
-    btn.addEventListener('click', (e) => {
-      e.stopPropagation()
-      if (agents === 0 || btn.classList.contains('armed')) {
-        clearTimeout(lapse)
-        return close()
-      }
-      const was = [...btn.childNodes]
-      btn.classList.add('armed')
-      btn.replaceChildren(say('term_end_agents_q', { agents: agentsText(agents) }))
-      btn.title = say('term_click_again')
-      lapse = setTimeout(() => {
-        btn.classList.remove('armed')
-        btn.replaceChildren(...was)
-        btn.title = btn.getAttribute('aria-label') ?? ''
-      }, 3500)
-    })
-  }
-
   // ---- the right-click menu ------------------------------------------------------------------
-  let menuEl: HTMLElement | undefined
-  function closeMenu(): void {
-    menuEl?.remove()
-    menuEl = undefined
-  }
-  function openMenu(x: number, y: number, items: Array<{ label: string; run: () => void }>): void {
-    closeMenu()
-    const el = h(doc, 'div', 'menu', '', { role: 'menu' })
-    for (const item of items) {
-      const b = h(doc, 'button', '', item.label, { type: 'button', role: 'menuitem' })
-      b.addEventListener('click', () => {
-        closeMenu()
-        item.run()
-      })
-      el.append(b)
-    }
-    doc.body.append(el)
-    // Kept inside the window.
-    el.style.left = `${Math.max(4, Math.min(x, window.innerWidth - el.offsetWidth - 4))}px`
-    el.style.top = `${Math.max(4, Math.min(y, window.innerHeight - el.offsetHeight - 4))}px`
-    menuEl = el
-  }
+  const menu = new ContextMenu(doc)
   /** The right-click menu of a terminal in the strip: rename, move along it, combine it with another, close. */
-  function tabMenu(space: Space, t: Tab, label: string, labelEl: HTMLElement, labels: string[]): Array<{ label: string; run: () => void }> {
-    const items: Array<{ label: string; run: () => void }> = [{ label: say('term_rename'), run: () => labelEl.dispatchEvent(new MouseEvent('dblclick')) }]
-    const left = tabStep(space, t.id, false)
-    const right = tabStep(space, t.id, true)
-    if (left !== undefined) items.push({ label: say('term_move_left'), run: () => void act({ type: 'move_tab', tab: t.id, to: left }) })
-    if (right !== undefined) items.push({ label: say('term_move_right'), run: () => void act({ type: 'move_tab', tab: t.id, to: right }) })
-    // Combining puts every pane of this terminal into the other one; the shells keep running.
-    space.tabs.forEach((other, at) => {
-      if (other.id === t.id || at >= 8) return
-      const name = labels[at]
-      items.push({ label: say('term_combine_side', { name }), run: () => void act({ type: 'merge_tab', tab: t.id, into: other.id, dir: 'right' }) })
-      items.push({ label: say('term_combine_stacked', { name }), run: () => void act({ type: 'merge_tab', tab: t.id, into: other.id, dir: 'down' }) })
-    })
+  function tabMenu(space: Space, t: Tab, label: string, labelEl: HTMLElement, labels: string[]): MenuItem[] {
+    const items: MenuItem[] = [{ label: say('term_rename'), run: () => labelEl.dispatchEvent(new MouseEvent('dblclick')) }, ...tabArrangeItems(space, t.id, labels, (a) => void act(a))]
     const agents = view ? agentRows(view).filter((r) => r.tab === t.id) : []
     items.push(
       agents.length === 1 && panesOf(t.root).length === 1
@@ -870,21 +700,6 @@ export function startPage(backend: Backend, doc: Document = document): { stop():
     return items
   }
 
-  /** The arranging entries of a pane's right-click menu: split, move towards a neighbour, take out. */
-  function paneArrangeItems(id: string): Array<{ label: string; run: () => void }> {
-    const tab = view?.layout.spaces.flatMap((s) => s.tabs).find((x) => panesOf(x.root).includes(id))
-    if (!tab) return []
-    const items: Array<{ label: string; run: () => void }> = [
-      { label: say('term_split_right'), run: () => void act({ type: 'split', pane: id, dir: 'right' }) },
-      { label: say('term_split_down'), run: () => void act({ type: 'split', pane: id, dir: 'down' }) },
-    ]
-    for (const side of sidesWithNeighbour(tab.root, id)) {
-      items.push({ label: say(`term_move_${side}`), run: () => void act({ type: 'move_pane', pane: id, side }) })
-    }
-    if (panesOf(tab.root).length > 1) items.push({ label: say('term_move_own'), run: () => void act({ type: 'break_pane', pane: id }) })
-    return items
-  }
-
   // Right-click in a terminal: its own short menu, in place of the web view's (which offers Reload).
   // Paste is the keyboard's job (Cmd V): a page cannot read the clipboard without asking each time.
   stage.addEventListener('contextmenu', (e) => {
@@ -893,12 +708,12 @@ export function startPage(backend: Backend, doc: Document = document): { stop():
     e.preventDefault()
     if (!t) return
     const selected = t.selection()
-    openMenu(e.clientX, e.clientY, [
+    menu.open(e.clientX, e.clientY, [
       ...(selected ? [{ label: say('term_copy'), run: () => void copy(selected) }] : []),
       { label: say('term_select_all'), run: () => t.selectAll() },
       { label: say('term_find_more'), run: () => t.openFind() },
       { label: say('term_clear_scrollback'), run: () => t.clearScrollback() },
-      ...paneArrangeItems(box?.dataset.pane ?? ''),
+      ...(view ? paneArrangeItems(view.layout, box?.dataset.pane ?? '', (a) => void act(a)) : []),
     ])
   })
   // A click on the sidebar or the bars is not a reason to leave the terminal: the keyboard stays where it was
@@ -911,16 +726,16 @@ export function startPage(backend: Backend, doc: Document = document): { stop():
   }
   doc.addEventListener('mousedown', keepFocus)
   doc.addEventListener('pointerdown', (e) => {
-    if (menuEl && !menuEl.contains(e.target as Node)) closeMenu()
+    if (!menu.contains(e.target as Node)) menu.close()
   })
   // Captured: a terminal that has the keyboard (the usual case, the menu does not take it) swallows Escape before the
   // page sees it. An open menu or the Shift report takes the key so it does not also reach the shell.
   const onEscapeKey = (e: KeyboardEvent) => {
     if (e.key !== 'Escape') return
-    if (menuEl) {
+    if (menu.isOpen) {
       e.preventDefault()
       e.stopPropagation()
-      closeMenu()
+      menu.close()
       return
     }
     if (tests && panel === 'shift' && !isTextField(e.target as Element | null)) {
@@ -930,7 +745,7 @@ export function startPage(backend: Backend, doc: Document = document): { stop():
     }
   }
   doc.addEventListener('keydown', onEscapeKey, true)
-  window.addEventListener('blur', closeMenu)
+  window.addEventListener('blur', () => menu.close())
 
   async function copy(text: string): Promise<void> {
     try {
@@ -942,73 +757,13 @@ export function startPage(backend: Backend, doc: Document = document): { stop():
     }
   }
 
-  function placeRow(entry: spine.Place): HTMLElement {
-    const on = spine.placeOf(where())?.view === entry.view
-    const row = h(doc, 'div', on ? 'row on' : 'row', '', { role: 'button', tabindex: '0', 'data-key': `place:${entry.view}`, title: entry.title })
-    // Two-tone marks only the room the person is in.
-    row.append(icon(doc, entry.icon, 16, on), h(doc, 'span', 'name', entry.label))
-    const count = spine.rowBadge(entry, webWaiting)
-    if (count) {
-      row.append(h(doc, 'span', 'badge', count))
-      row.title = say('term_entry_waiting', { title: entry.title, n: webWaiting })
-    }
-    row.addEventListener('click', () => void goTo(entry.view))
-    return row
-  }
-
-  /** HQ's own row at the top of the spine: who it is, and whether this computer can reach it. */
-  function hqDesk(reachable: boolean): HTMLElement {
-    const on = spine.placeOf(where()) === spine.HQ
-    const row = h(doc, 'div', on ? 'hq-desk on' : 'hq-desk', '', { role: 'button', tabindex: '0', 'data-key': 'hq', title: spine.HQ.title })
-    const words = h(doc, 'span', 'hq-words')
-    words.append(h(doc, 'b', '', 'HQ'), h(doc, 'span', 'hq-line', reachable ? say('term_chief_of_staff') : say('term_out_of_reach')))
-    row.append(h(doc, 'span', 'hq-av'), words)
-    row.addEventListener('click', () => void goTo(spine.HQ.view))
-    return row
-  }
-
   let lastRooms = ''
   function drawRooms(): void {
     const key = JSON.stringify([where(), webWaiting])
     if (key === lastRooms) return
     lastRooms = key
-    repaint(roomsEl, () => roomsEl.replaceChildren(...spine.ROOMS.map(placeRow)))
-  }
-
-  /** The mark of the agent in a row: Claude keeps its crab, every other agent a badge with its own
-   * letter and colour, an agent nobody recognises a neutral dot. Never another agent's face. */
-  function agentMark(kind: string | null, helper: boolean): HTMLElement {
-    return agentMarkOf(doc, kind, helper)
-  }
-
-  function stateMark(need: AgentRow['need']): HTMLElement {
-    const mark = h(doc, 'span', 'mark')
-    if (need === 'working') mark.append(h(doc, 'span', 'spin'))
-    else if (need === 'blocked') mark.append(h(doc, 'span', 'alert', '!'))
-    else if (need === 'unknown') mark.append(h(doc, 'span', 'dash'))
-    else mark.append(h(doc, 'span', 'ring'))
-    return mark
-  }
-
-  function agentRow(r: AgentRow, on: boolean): HTMLElement {
-    const row = h(doc, 'div', on ? 'row on' : 'row', '', { role: 'button', tabindex: '0', 'data-key': `agent:${r.pane}` })
-    row.title = say('term_agent_row_title', { agent: agentLook(r.agent).name, label: r.label, state: needWords(r.need), time: elapsed(r.secs) })
-    // The state is a drawing (spinner, ring, !): a screen reader gets it in words.
-    row.setAttribute('aria-label', row.title)
-    row.append(agentMark(r.agent, false), h(doc, 'span', 'name', r.label), h(doc, 'span', 'age', elapsed(r.secs)), stateMark(r.need))
-    // Focusing a pane shows its space and its terminal too.
-    row.addEventListener('click', () => void act({ type: 'focus', pane: r.pane }))
-    return row
-  }
-
-  function helperRow(r: HelperRow, starter: string): HTMLElement {
-    const row = h(doc, 'div', watched?.name === r.name ? 'row on' : 'row', '', { role: 'button', tabindex: '0', 'data-key': `helper:${r.name}` })
-    row.addEventListener('click', () => void watchHelper(r, starter))
-    const state = needWords(r.need)
-    row.title = [`${agentLook(r.agent).name}: ${r.label}`, say('term_started_ago', { state, time: elapsed(r.secs) }), r.harness ? say('term_runs_on', { name: r.harness }) : '', r.purpose ? say('term_for_purpose', { purpose: r.purpose }) : '', r.cwd].filter(Boolean).join('\n')
-    row.setAttribute('aria-label', say('term_helper_row_label', { agent: agentLook(r.agent).name, label: r.label, state, time: elapsed(r.secs) }))
-    row.append(agentMark(r.agent, true), h(doc, 'span', 'name', r.label), h(doc, 'span', 'age', [r.harness, spendLabel(spend.get(r.name)), elapsed(r.secs)].filter(Boolean).join(' · ')), stateMark(r.need))
-    return row
+    const here = spine.placeOf(where())
+    repaint(roomsEl, () => roomsEl.replaceChildren(...spine.ROOMS.map((r) => placeRow(doc, r, here?.view === r.view, webWaiting, () => void goTo(r.view)))))
   }
 
   function drawHelpers(v: View): void {
@@ -1018,10 +773,10 @@ export function startPage(backend: Backend, doc: Document = document): { stop():
     const parts: HTMLElement[] = []
     for (const g of found) {
       parts.push(h(doc, 'div', 'group', g.title))
-      for (const r of g.rows) parts.push(helperRow(r, g.title))
+      for (const r of g.rows) parts.push(helperRow(doc, r, watched?.name === r.name, spend.get(r.name), () => void watchHelper(r, g.title)))
     }
     helpersEl.replaceChildren(...parts)
-    applySections()
+    sidebar.apply()
   }
 
   function drawSide(v: View): void {
@@ -1040,7 +795,7 @@ export function startPage(backend: Backend, doc: Document = document): { stop():
     const back = rowFocusOf(sideEl)
     const onTerminals = current === 'terminals' && !tests
     const list = v.layout.spaces.map((s) => spaceRow(s, onTerminals && s.id === space?.id, v, crowd.get(s.id), rows))
-    hqEl.replaceChildren(hqDesk(v.reachable))
+    hqEl.replaceChildren(hqDesk(doc, spine.placeOf(where()) === spine.HQ, v.reachable, () => void goTo(spine.HQ.view)))
     spacesEl.replaceChildren(...list)
     const focusedPane = focused()
     const g = groups(rows)
@@ -1064,7 +819,8 @@ export function startPage(backend: Backend, doc: Document = document): { stop():
       }
       parts.push(head)
       if (foldable && idleFolded) return
-      for (const r of items) parts.push(agentRow(r, onTerminals && r.pane === focusedPane))
+      // Focusing a pane shows its space and its terminal too.
+      for (const r of items) parts.push(agentRow(doc, r, onTerminals && r.pane === focusedPane, () => void act({ type: 'focus', pane: r.pane })))
     }
     section(say('term_needs_you'), 'blocked', g.blocked)
     section(say('term_working'), 'working', g.working)
@@ -1129,15 +885,10 @@ export function startPage(backend: Backend, doc: Document = document): { stop():
         const labelEl = h(doc, 'span', 'label', labels[i], { title: `${labels[i]}\n${say('term_double_click_rename')}` })
         labelEl.addEventListener('dblclick', (e) => {
           e.stopPropagation()
-          renameIn(labelEl, t.name ?? labels[i], (name) => void act({ type: 'rename_tab', tab: t.id, name }))
+          renameIn(doc, labelEl, t.name ?? labels[i], (name) => void act({ type: 'rename_tab', tab: t.id, name }), markFocus)
         })
         const need = needs[i]
-        if (need) {
-          const mark = h(doc, 'span', 'mark')
-          mark.append(need === 'working' ? h(doc, 'span', 'spin') : h(doc, 'span', 'alert', '!'))
-          mark.title = need === 'working' ? say('term_agent_here_working') : say('term_agent_here_needs')
-          el.append(mark)
-        }
+        if (need) el.append(needMark(doc, need))
         el.append(labelEl)
         const close = h(doc, 'button', 'close', '×', { title: say('term_close_terminal'), 'aria-label': say('term_close_terminal') })
         const tabAgents = rows.filter((r) => r.tab === t.id)
@@ -1156,7 +907,7 @@ export function startPage(backend: Backend, doc: Document = document): { stop():
         })
         el.addEventListener('contextmenu', (e) => {
           e.preventDefault()
-          if (space) openMenu(e.clientX, e.clientY, tabMenu(space, t, labels[i], labelEl, labels))
+          if (space) menu.open(e.clientX, e.clientY, tabMenu(space, t, labels[i], labelEl, labels))
         })
         return el
       })
@@ -1178,47 +929,12 @@ export function startPage(backend: Backend, doc: Document = document): { stop():
     }
   }
 
-  /** What is left of the focused agent's allowance, asked of this computer's own host (never HQ). */
-  const usage = new UsageWatch((kind) => backend.agentUsage(kind), plainError)
-  let usageKey = ''
-
-  /** The usage chip in the signal bar: the agent in the focused pane, when this computer can read its allowance. */
-  function drawUsage(): void {
-    const kind = current === 'terminals' && !tests ? (view?.panes[focused() ?? '']?.agent ?? null) : null
-    const reading = usage.current(kind)
-    if (!kind || !readable(kind)) {
-      usageEl.hidden = true
-      usageKey = ''
-      return
-    }
-    // Asked here so a change of focus or a minute passing is enough; the watch decides whether to go to the host.
-    if (!doc.hidden) void usage.refresh(kind).then((fresh) => fresh && drawUsage())
-    if (!reading) {
-      usageEl.hidden = true
-      return
-    }
-    const chip = chipFor(kind, reading, Date.now())
-    const key = JSON.stringify([kind, chip])
-    usageEl.hidden = false
-    if (key === usageKey) return
-    usageKey = key
-    usageEl.className = `sig-usage ${chip.tone}${chip.stale ? ' stale' : ''}`
-    usageEl.title = chip.title
-    const parts: Node[] = [agentMark(kind, false), h(doc, 'span', 'u-agent', chip.agent)]
-    if (chip.plan) parts.push(h(doc, 'span', 'u-plan', chip.plan))
-    for (const b of chip.bars) {
-      const gauge = h(doc, 'span', `u-gauge ${b.tone}`, '')
-      gauge.style.setProperty('--pct', `${b.pct}%`)
-      parts.push(h(doc, 'span', 'u-name', b.name), gauge, h(doc, 'span', `u-val ${b.tone}`, b.value))
-    }
-    if (chip.bars.length === 0) parts.push(h(doc, 'span', 'u-val unknown', chip.note))
-    usageEl.replaceChildren(...parts)
-  }
+  const usage = new UsageChip(usageEl, new UsageWatch((kind) => backend.agentUsage(kind), plainError))
 
   function drawStatus(): void {
     $('working').textContent = view ? workingText(agentRows(view)) : ''
     drawWaiting()
-    drawUsage()
+    usage.draw(current === 'terminals' && !tests ? (view?.panes[focused() ?? '']?.agent ?? null) : null)
     $('clock').textContent = clock(new Date())
   }
 
@@ -1249,27 +965,11 @@ export function startPage(backend: Backend, doc: Document = document): { stop():
     if (tab && mayTakeKeyboard(doc.activeElement, asked) && !deskForm) terms.get(tab.focus)?.focus()
   }
 
-  function place(el: HTMLElement, box: { x: number; y: number; w: number; h: number }): void {
-    el.style.left = `${box.x * 100}%`
-    el.style.top = `${box.y * 100}%`
-    el.style.width = `${box.w * 100}%`
-    el.style.height = `${box.h * 100}%`
-  }
-
-  /** A divider is a thin strip along the edge between two panes. Only its position and length are set here: its
-   * thickness (a few pixels, to be easy to grab) comes from the stylesheet, which a width of 0 would override. */
-  function placeDivider(el: HTMLElement, d: Divider): void {
-    el.style.left = `${d.x * 100}%`
-    el.style.top = `${d.y * 100}%`
-    el.style.width = d.dir === 'right' ? '' : `${d.w * 100}%`
-    el.style.height = d.dir === 'down' ? '' : `${d.h * 100}%`
-  }
-
   function drawStage(v: View, asked: boolean): void {
     const space = activeSpace(v.layout)
     const tab: Tab | undefined = activeTab(space)
     empty.hidden = v.layout.spaces.length > 0
-    if (v.layout.spaces.length === 0) openNewSpace()
+    if (v.layout.spaces.length === 0) newFolder.open()
     const want = tab ? layoutOf(tab.root) : { panes: [], dividers: [] }
     const wantIds = new Set(want.panes.map((p) => p.id))
     const existing = new Set(v.layout.spaces.flatMap((s) => s.tabs.flatMap((t) => panesOf(t.root))))
@@ -1319,58 +1019,23 @@ export function startPage(backend: Backend, doc: Document = document): { stop():
       t.reveal()
       if (fresh) t.start(hostReady)
     }
-    // A divider that is still wanted keeps its element: the one being dragged holds the pointer, and a new element
-    // would end the drag after its first step.
-    const old = new Map(dividers.splice(0).map((el) => [el.dataset.split, el]))
-    for (const d of want.dividers) {
-      const el = old.get(d.split)
-      old.delete(d.split)
-      if (el) {
-        dividerOf.set(el, d)
-        el.className = `divider ${d.dir}`
-        placeDivider(el, d)
-        dividers.push(el)
-      } else addDivider(d)
-    }
-    for (const el of old.values()) el.remove()
+    dividers.draw(want.dividers)
     // Fit after the boxes have their sizes.
     for (const t of terms.values()) t.refit()
     markFocus(asked)
   }
 
-  /** What each divider element stands for now (its split and the box it divides), kept current as the layout changes. */
-  const dividerOf = new WeakMap<HTMLElement, Divider>()
-  function addDivider(first: Divider): void {
-    const el = h(doc, 'div', `divider ${first.dir}`, '', { 'data-split': first.split })
-    dividerOf.set(el, first)
-    placeDivider(el, first)
-    el.addEventListener('pointerdown', (down) => {
-      const d = dividerOf.get(el) ?? first
-      el.setPointerCapture(down.pointerId)
-      const rect = stage.getBoundingClientRect()
-      let pending: number | undefined
-      const move = (e: PointerEvent) => {
-        const ratio = ratioAt(d, { x: (e.clientX - rect.left) / rect.width, y: (e.clientY - rect.top) / rect.height })
-        const tab = activeTab(activeSpace(view?.layout ?? { spaces: [] }))
-        if (!tab) return
-        setRatio(tab, d.split, ratio)
-        drawStage(view as View, true)
-        clearTimeout(pending)
-        // Counted as an edit, so a look already on its way does not put the divider back.
-        shown += 1
-        pending = window.setTimeout(() => void backend.act({ type: 'set_ratio', split: d.split, ratio }).catch(() => undefined), 120)
-      }
-      const up = () => {
-        el.removeEventListener('pointermove', move)
-        el.removeEventListener('pointerup', up)
-        el.removeEventListener('pointercancel', up)
-      }
-      el.addEventListener('pointermove', move)
-      el.addEventListener('pointerup', up)
-      el.addEventListener('pointercancel', up)
-    })
-    stage.append(el)
-    dividers.push(el)
+  /** A divider was dragged: drawn at once, told to the host once the hand rests. */
+  let ratioTimer: ReturnType<typeof setTimeout> | undefined
+  function dragRatio(split: string, ratio: number): void {
+    const tab = activeTab(activeSpace(view?.layout ?? { spaces: [] }))
+    if (!view || !tab) return
+    setRatio(tab, split, ratio)
+    drawStage(view, true)
+    clearTimeout(ratioTimer)
+    // Counted as an edit, so a look already on its way does not put the divider back.
+    shown += 1
+    ratioTimer = setTimeout(() => void backend.act({ type: 'set_ratio', split, ratio }).catch(() => undefined), RATIO_MS)
   }
 
   function setRatio(tab: Tab, split: string, ratio: number): void {
@@ -1384,259 +1049,25 @@ export function startPage(backend: Backend, doc: Document = document): { stop():
     walk(tab.root)
   }
 
-  // ---- opening a folder ----------------------------------------------------------------------
-  let suggestTimer: ReturnType<typeof setTimeout> | undefined
-
-  function openNewSpace(): void {
-    // A folded sidebar or collapsed Floors section has no room for the field: open them first.
-    if (sidebar.collapsed) setSide(side.toggled(sidebar))
-    if (sections.collapsed.spaces) setSections(sideSections.setCollapsed(sections, 'spaces', false))
-    if (!newSpace.hidden) {
-      newSpaceInput.focus()
-      newSpaceInput.select()
-      return
-    }
-    newSpace.hidden = false
-    newSpaceInput.value = '~/'
-    newSpaceError.textContent = ''
-    newSpaceInput.focus()
-    void suggest()
-  }
-
-  function closeNewSpace(): void {
-    newSpace.hidden = true
-    newSpaceList.replaceChildren()
-    // Hidden is not blurred: without this the folder field kept the keyboard and the new terminal never got it.
-    newSpaceInput.blur()
-    markFocus()
-  }
-
-  /** Makes a space of `folder`, remembering it for the picker. */
-  let openingFolder = false
-  async function openFolder(folder: string): Promise<void> {
-    // A second Enter (or a double click on a folder) while the first is still being made would open the folder twice,
-    // and two shells with it.
-    if (openingFolder) return
-    openingFolder = true
-    try {
-      show(await backend.act({ type: 'new_space', folder }))
-      recents = recent.remember(recents, folder)
-      recent.save(localStorage, recents)
-      closeNewSpace()
-    } finally {
-      openingFolder = false
-    }
-  }
-
-  async function suggest(): Promise<void> {
-    const typed = wholePath(newSpaceInput.value)
-    const found = await backend.complete(typed).catch(() => [])
-    // Typed on, or closed, while the folders were being read: a newer look draws them.
-    if (newSpace.hidden || typed !== wholePath(newSpaceInput.value)) return
-    const open = view?.layout.spaces.map((sp) => sp.folder) ?? []
-    const again = typed === '~/' || typed === '' ? recent.offer(recents, open) : []
-    const previous = again.map((path) => {
-      const row = h(doc, 'button', 'row recent', folderName(path), { type: 'button', title: path })
-      row.prepend(icon(doc, 'folder', 13))
-      row.addEventListener('click', () => void openFolder(path).catch((err) => (newSpaceError.textContent = errorLine(err))))
-      return row
-    })
-    const rows = found.map((path) => {
-      const row = h(doc, 'button', 'row', folderName(path), { type: 'button', title: path })
-      row.addEventListener('click', () => {
-        newSpaceInput.value = `${path}/`
-        newSpaceInput.focus()
-        void suggest()
-      })
-      return row
-    })
-    const lead = previous.length > 0 ? [h(doc, 'div', 'group', say('term_recent')), ...previous, ...(rows.length > 0 ? [h(doc, 'div', 'group', say('term_folders'))] : [])] : []
-    newSpaceList.replaceChildren(...lead, ...rows)
-  }
-
-  newSpaceInput.addEventListener('input', () => {
-    newSpaceError.textContent = ''
-    // The field starts as `~/`; a whole path typed or pasted after it replaces it.
-    const whole = wholePath(newSpaceInput.value)
-    if (whole !== newSpaceInput.value) newSpaceInput.value = whole
-    clearTimeout(suggestTimer)
-    suggestTimer = setTimeout(() => void suggest(), SUGGEST_MS)
+  // ---- the folder box and the sidebar ----------------------------------------------------------
+  const sidebar = new SidebarView(doc, {
+    setWidth: (px) => backend.setSidebar(px),
+    settled: refitAll,
   })
-  newSpaceInput.addEventListener('keydown', async (e) => {
-    if ((e.metaKey || e.ctrlKey) && e.key === 'o') {
-      e.preventDefault()
-      void chooseInFinder()
-    } else if (e.key === 'Escape') {
-      e.preventDefault()
-      if (view && view.layout.spaces.length > 0) closeNewSpace()
-    } else if (e.key === 'Tab') {
-      e.preventDefault()
-      const first = newSpaceList.querySelector('button')
-      const path = first?.getAttribute('title')
-      if (path) {
-        newSpaceInput.value = `${path}/`
-        void suggest()
-      }
-    } else if (e.key === 'Enter') {
-      e.preventDefault()
-      try {
-        await openFolder(wholePath(newSpaceInput.value))
-      } catch (err) {
-        newSpaceError.textContent = errorLine(err)
-      }
-    }
+  const newFolder = createOpenFolder(doc, backend, {
+    view: () => view,
+    show,
+    reveal: () => sidebar.revealSpaces(),
+    closed: markFocus,
   })
-  /** Opens the Mac's folder panel and, when a folder is picked, makes a space of it. */
-  async function chooseInFinder(): Promise<void> {
-    try {
-      const picked = await backend.chooseFolder()
-      if (!picked) {
-        newSpaceInput.focus()
-        return
-      }
-      await openFolder(picked)
-    } catch (err) {
-      newSpaceError.textContent = errorLine(err)
-    }
-  }
-  $('choose-folder').addEventListener('click', () => void chooseInFinder())
-  $('add-space').append(icon(doc, 'plus', 14))
-  $('add-space').addEventListener('click', () => (newSpace.hidden ? openNewSpace() : closeNewSpace()))
-  $('choose-folder').prepend(icon(doc, 'folder', 14))
-
-  // ---- the sidebar's width -------------------------------------------------------------------
-  const toggle = $('toggle-side')
-  toggle.append(icon(doc, 'sidebar', 15))
-  /** The newest width not yet given to the shell; only one call is in flight at a time. */
-  let wanted: number | undefined
-  let telling = false
-  async function tell(): Promise<void> {
-    if (telling) return
-    telling = true
-    try {
-      while (wanted !== undefined) {
-        const width = wanted
-        wanted = undefined
-        await backend.setSidebar(width).catch(() => undefined)
-      }
-    } finally {
-      telling = false
-    }
-  }
-  // ---- sidebar section collapse and vertical resize -----------------------------------------
-  const sectionBlocks: Record<sideSections.SectionId, HTMLElement> = {
-    spaces: spacesBlock,
-    agents: agentsBlock,
-    helpers: helpersBlock,
-  }
-  const sectionToggles: Record<sideSections.SectionId, HTMLButtonElement> = {
-    spaces: $<HTMLButtonElement>('toggle-spaces'),
-    agents: $<HTMLButtonElement>('toggle-agents'),
-    helpers: $<HTMLButtonElement>('toggle-helpers'),
-  }
-  function applySections(): void {
-    const helpersVisible = !helpersBlock.hidden
-    const styles = sideSections.layoutFor(sections, { helpers: helpersVisible }, sidebar.collapsed)
-    for (const id of sideSections.SECTION_IDS) {
-      const st = styles[id]
-      const block = sectionBlocks[id]
-      block.classList.toggle('collapsed', st.collapsed)
-      block.style.flex = st.flex
-      block.style.maxHeight = st.maxHeight
-      const btn = sectionToggles[id]
-      btn.setAttribute('aria-expanded', String(!st.collapsed))
-      btn.querySelector('.side-chev')?.replaceChildren(icon(doc, st.collapsed ? 'right' : 'down', SECTION_CHEVRON_PX))
-    }
-    sepSpacesAgents.hidden = sidebar.collapsed
-    sepAgentsHelpers.hidden = sidebar.collapsed || !helpersVisible
-  }
-  function setSections(next: sideSections.SectionsState, keep = true): void {
-    sections = next
-    applySections()
-    if (keep) sideSections.save(localStorage, next)
-  }
-  for (const id of sideSections.SECTION_IDS) {
-    sectionToggles[id].addEventListener('click', () => setSections(sideSections.toggle(sections, id)))
-  }
-  function bindSeparator(sep: HTMLElement, boundary: sideSections.SeparatorId): void {
-    sep.addEventListener('dblclick', () => setSections(sideSections.resetHeights(sections)))
-    sep.addEventListener('pointerdown', (down) => {
-      const pair = sideSections.dragTargets(sections, boundary, { helpers: !helpersBlock.hidden })
-      if (!pair) return
-      down.preventDefault()
-      sep.setPointerCapture(down.pointerId)
-      const [above, below] = pair
-      const startAbove = sectionBlocks[above].getBoundingClientRect().height
-      const startBelow = sectionBlocks[below].getBoundingClientRect().height
-      const from = sections
-      sep.classList.add('active')
-      appEl.classList.add('resizing-y')
-      const move = (e: PointerEvent) => {
-        setSections(sideSections.resizePair(from, above, below, startAbove, startBelow, e.clientY - down.clientY), false)
-      }
-      const up = () => {
-        sep.classList.remove('active')
-        appEl.classList.remove('resizing-y')
-        sep.removeEventListener('pointermove', move)
-        sep.removeEventListener('pointerup', up)
-        sep.removeEventListener('pointercancel', up)
-        setSections(sections)
-      }
-      sep.addEventListener('pointermove', move)
-      sep.addEventListener('pointerup', up)
-      sep.addEventListener('pointercancel', up)
-    })
-  }
-  bindSeparator(sepSpacesAgents, 'spaces-agents')
-  bindSeparator(sepAgentsHelpers, 'agents-helpers')
-
-  /** Draws the sidebar at `next` and, unless a drag is still going, keeps it for next time. */
-  function setSide(next: side.Side, keep = true): void {
-    sidebar = next
-    const px = side.shown(next)
-    appEl.style.setProperty('--side-w', `${px}px`)
-    appEl.classList.toggle('rail', next.collapsed)
-    applySections()
-    toggle.title = next.collapsed ? say('term_show_sidebar_key') : say('term_hide_sidebar_key')
-    toggle.setAttribute('aria-label', next.collapsed ? say('term_show_sidebar') : say('term_hide_sidebar'))
-    wanted = px
-    void tell()
-    if (keep) {
-      side.save(localStorage, next)
-      refitAll()
-    }
-  }
   function refitAll(): void {
     for (const t of terms.values()) t.refit()
   }
-  toggle.addEventListener('click', () => setSide(side.toggled(sidebar)))
-  const grip = $('side-grip')
-  grip.addEventListener('dblclick', () => setSide({ width: side.DEFAULT, collapsed: false }))
-  grip.addEventListener('pointerdown', (down) => {
-    down.preventDefault()
-    grip.setPointerCapture(down.pointerId)
-    const from = sidebar
-    dragging = true
-    appEl.classList.add('resizing')
-    const move = (e: PointerEvent) => setSide(side.dragged(from, e.clientX - down.clientX), false)
-    const up = () => {
-      dragging = false
-      appEl.classList.remove('resizing')
-      grip.removeEventListener('pointermove', move)
-      grip.removeEventListener('pointerup', up)
-      grip.removeEventListener('pointercancel', up)
-      setSide(sidebar)
-    }
-    grip.addEventListener('pointermove', move)
-    grip.addEventListener('pointerup', up)
-    grip.addEventListener('pointercancel', up)
-  })
-  setSide(sidebar, false)
   drawRooms()
   stepOutBtn.append(icon(doc, 'stepout', 14), h(doc, 'span', '', say('term_step_out')), h(doc, 'kbd', '', 'Cmd Esc'))
   stepOutBtn.addEventListener('click', () => run('step_out'))
   waitingEl.addEventListener('click', () => void goTo('web:/inbox'))
-  clockEl.addEventListener('click', () => void openShift())
+  clockEl.addEventListener('click', () => void shift.open())
 
   // ---- keeping up ----------------------------------------------------------------------------
   // The mods folder changes when the owner asks HQ for one, not every second, so it is read on
@@ -1672,14 +1103,12 @@ export function startPage(backend: Backend, doc: Document = document): { stop():
 
   // While the sidebar is being dragged the shells keep their size; they follow once it lets go.
   const resizer = new ResizeObserver(() => {
-    if (!dragging) refitAll()
+    if (!sidebar.dragging) refitAll()
   })
   resizer.observe(stage)
 
-  const away = new AwayWatch(localStorage, Date.now())
   /** Whether the app's window is the one in front. */
   let front = true
-  let keysPressed = 0
 
   // After the computer sleeps, timers stood still and a view may have been dropped. Look at once on
   // coming back, and let every pane that gave up try again.
@@ -1695,7 +1124,7 @@ export function startPage(backend: Backend, doc: Document = document): { stop():
     if (now - lastBeat > POLL_MS * 6) {
       wake()
       away.back(now)
-      if (current === 'terminals') void offerShift()
+      if (current === 'terminals') void shift.offer()
     } else if (front && current !== 'terminals') {
       // Another view of this window covers the page, which then hears no keys or clicks.
       away.seen(now)
@@ -1720,7 +1149,7 @@ export function startPage(backend: Backend, doc: Document = document): { stop():
       front = now
       if (!now) return away.leaving(Date.now())
       away.back(Date.now())
-      if (current === 'terminals') void offerShift()
+      if (current === 'terminals') void shift.offer()
     })
     .then((u) => unlisteners.push(u))
 
@@ -1740,11 +1169,11 @@ export function startPage(backend: Backend, doc: Document = document): { stop():
   void backend
     .onDrop((paths, x) => {
       if (current !== 'terminals' || tests || paths.length === 0) return
-      if (x < side.shown(sidebar)) {
+      if (x < sidebar.px) {
         void (async () => {
           for (const path of paths) {
             try {
-              await openFolder(path)
+              await newFolder.add(path)
             } catch (e) {
               foot.fail('press', errorLine(e))
             }
@@ -1772,7 +1201,7 @@ export function startPage(backend: Backend, doc: Document = document): { stop():
       }
       placeChanged()
       if (name !== 'terminals') return
-      void offerShift()
+      void shift.offer()
       setTimeout(markFocus, 30)
       // A link may have moved the focus to another pane.
       void refresh()
@@ -1806,7 +1235,7 @@ export function startPage(backend: Backend, doc: Document = document): { stop():
   void hostReady.then(refresh)
   // Opening the app after a night is coming back too.
   away.back(Date.now())
-  void hostReady.then(offerShift)
+  void hostReady.then(() => shift.offer())
 
   return {
     stop() {
