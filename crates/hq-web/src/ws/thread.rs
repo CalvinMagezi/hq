@@ -2,7 +2,7 @@
 
 use crate::WsState;
 use crate::chat_uploads::ChatAttachment;
-use serde_json::json;
+use hq_core::frames::{ThreadTitle, TurnStart};
 
 use super::request::ChatRequest;
 use super::steer;
@@ -42,7 +42,13 @@ pub(super) fn open_thread(
             let _ = db
                 .with_conn(|c| hq_db::client_ids::release(c, hq_db::client_ids::KIND_MESSAGE, id));
         }
-        state.broadcast(&json!({"type": "turn_start", "thread_id": tid}).to_string());
+        state.broadcast(
+            &TurnStart {
+                thread_id: tid.clone(),
+                ..Default::default()
+            }
+            .wire(),
+        );
         return (tid, history, None, None);
     };
     let user_clean = hq_agent::threads::strip_hq_context(message);
@@ -51,17 +57,17 @@ pub(super) fn open_thread(
     // Ack before the first token. Carrying the saved message lets every other
     // tab show the question, and the sender swap its local copy for this one;
     // `replace_from` tells the other tabs which messages an edit replaced.
-    let started = json!({
-        "type": "turn_start",
-        "thread_id": t,
-        "user_message": saved,
-        "recorded_via": req.via,
-        "client_id": req.client_id,
-        "replace_from": req.replace_from,
-        "source": req.source,
-        "topic": topic,
-    });
-    state.broadcast(&super::topic_chat::tag(&state.db, Some(t), started).to_string());
+    let started = TurnStart {
+        thread_id: Some(t.into()),
+        user_message: serde_json::json!(saved),
+        recorded_via: Some(req.via.into()),
+        client_id: req.client_id.clone(),
+        replace_from: req.replace_from.clone(),
+        source: req.source.map(str::to_string),
+        topic: topic.clone(),
+        topic_chat: super::topic_chat::of(&state.db, Some(t)),
+    };
+    state.broadcast(&started.wire());
     // Name a new chat after its opening message so parallel chats are tellable apart. The main
     // thread and a topic's chat keep their names: neither is about its first message.
     let is_owner_thread = db
@@ -84,7 +90,11 @@ pub(super) fn open_thread(
             .is_ok()
     {
         state.broadcast(
-            &json!({"type": "thread_title", "thread_id": t, "title": title}).to_string(),
+            &ThreadTitle {
+                thread_id: Some(t.into()),
+                title,
+            }
+            .wire(),
         );
     }
     (tid, history, topic, saved.map(|m| m.message_id))

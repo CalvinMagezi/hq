@@ -134,19 +134,18 @@ impl ThreadSync {
         }
 
         if let Some(events) = &self.events {
-            let payload = serde_json::json!({
-                "type": "relay_message",
-                "thread_id": thread_id,
-                "message_id": message.message_id,
-                "platform": place.platform,
-                "recorded_via": place.platform,
-                "external_id": place.external_id,
-                "role": role,
-                "content": content,
-                "created_at": message.created_at,
-            });
+            let payload = hq_core::frames::RelayMessage {
+                thread_id: Some(thread_id.to_string()),
+                message_id: message.message_id.clone(),
+                platform: place.platform.into(),
+                recorded_via: Some(place.platform.into()),
+                external_id: Some(place.external_id.clone()),
+                role: role.to_string(),
+                content: content.to_string(),
+                created_at: message.created_at.clone(),
+            };
             // A send error just means there are no subscribers right now — not fatal.
-            let _ = events.send(payload.to_string());
+            let _ = events.send(payload.wire());
         }
         Ok(message.message_id)
     }

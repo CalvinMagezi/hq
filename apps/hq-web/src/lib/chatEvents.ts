@@ -9,35 +9,16 @@ import { chatOnScreen } from './replyAlerts'
 import { restoreDraft } from '~/components/chat/draftStore'
 import { noteLocked } from './unlockToken'
 import { toAdvice } from './advice'
+import { SERVER_FRAME_TYPES, type ServerFrame } from '~/gen/serverFrames.gen'
 
 type ChatEvent = Record<string, unknown>
 
-const CHAT_EVENTS = new Set([
-  'turn_start',
-  'text_delta',
-  'reasoning_delta',
-  'error',
-  'turn_end',
-  'thread_title',
-  'thread_private',
-  'tool_preparing',
-  'tool_start',
-  'tool_progress',
-  'tool_end',
-  'step_credits',
-  'advisor_start',
-  'advisor_end',
-  'chat_rejected',
-  'chat_duplicate',
-  'steer_accepted',
-  'steer_applied',
-  'relay_message',
-  'stream_lag',
-  'reply_so_far',
-  'subagent_start',
-  'subagent_end',
-  'message_starred',
-])
+/** Frames the socket context handles itself. */
+type ElsewhereType = 'reply_notice' | 'sessions:sync'
+type ChatFrame = Exclude<ServerFrame, { type: ElsewhereType }>
+
+const ELSEWHERE: readonly ElsewhereType[] = ['reply_notice', 'sessions:sync']
+const CHAT_EVENTS: ReadonlySet<string> = new Set(SERVER_FRAME_TYPES.filter((t) => !(ELSEWHERE as readonly string[]).includes(t)))
 
 const str = (v: unknown) => (typeof v === 'string' ? v : undefined)
 
@@ -74,20 +55,22 @@ function queueDelta(tid: string, field: 'content' | 'reasoning', delta: string) 
 export function handleChatEvent(msg: ChatEvent): boolean {
   const type = str(msg.type)
   if (!type || !CHAT_EVENTS.has(type)) return false
-  if (type === 'stream_lag') {
+  // The fields are the server's (`hq_core::frames`); reads below still cope with an older server.
+  const frame = msg as unknown as ChatFrame
+  if (frame.type === 'stream_lag') {
     onStreamLag()
     return true
   }
   const store = useThreadStore.getState()
-  const tid = str(msg.thread_id) ?? store.activeThreadId
+  const tid = str(frame.thread_id) ?? store.activeThreadId
   if (!tid) return true
-  if (type === 'text_delta' || type === 'reasoning_delta') {
-    queueDelta(tid, type === 'text_delta' ? 'content' : 'reasoning', str(msg.content) ?? '')
+  if (frame.type === 'text_delta' || frame.type === 'reasoning_delta') {
+    queueDelta(tid, frame.type === 'text_delta' ? 'content' : 'reasoning', str(frame.content) ?? '')
     return true
   }
   flushPendingDeltas()
   try {
-    applyEvent(type, msg, tid)
+    applyEvent(frame, tid)
   } catch (err) {
     console.error(`chatEvents: could not apply a ${type} event`, err)
     if (type === 'turn_end') dropLiveTurn(tid)
@@ -112,22 +95,22 @@ function dropLiveTurn(tid: string) {
   void loadMessages(tid).catch(() => {})
 }
 
-function applyEvent(type: string, msg: ChatEvent, tid: string) {
+function applyEvent(frame: Exclude<ChatFrame, { type: 'stream_lag' | 'text_delta' | 'reasoning_delta' }>, tid: string) {
   const store = useThreadStore.getState()
 
   // A chat started on another device is new to this one until the list reloads.
   const unknownThread = !store.threads.some((t) => t.threadId === tid)
-  if ((type === 'turn_start' || type === 'thread_title' || type === 'relay_message') && unknownThread) void refreshThreads().catch(() => {})
+  if ((frame.type === 'turn_start' || frame.type === 'thread_title' || frame.type === 'relay_message') && unknownThread) void refreshThreads().catch(() => {})
 
-  switch (type) {
+  switch (frame.type) {
     case 'turn_start': {
-      const saved = msg.user_message as ApiMessage | undefined
-      const replaced = str(msg.replace_from)
+      const saved = frame.user_message as ApiMessage | undefined
+      const replaced = str(frame.replace_from)
       // An edit or regenerate from any tab replaced these; the sender already dropped them.
       if (replaced) store.removeFrom(tid, replaced)
       store.setWaitingForOwner(tid, false)
       try {
-        if (saved) store.confirmUserMessage(tid, toThreadMessage({ ...saved, recorded_via: saved.recorded_via ?? str(msg.recorded_via) }), str(msg.client_id))
+        if (saved) store.confirmUserMessage(tid, toThreadMessage({ ...saved, recorded_via: saved.recorded_via ?? str(frame.recorded_via) }), str(frame.client_id))
       } finally {
         // A saved message that cannot be read must not keep the reply from showing as running.
         store.startTurn(tid)
@@ -135,89 +118,100 @@ function applyEvent(type: string, msg: ChatEvent, tid: string) {
       break
     }
     case 'error':
-      store.appendContent(tid, `\n\n**Error:** ${str(msg.content) ?? 'unknown'}\n\n`)
+      store.appendContent(tid, `\n\n**Error:** ${str(frame.content) ?? 'unknown'}\n\n`)
       break
     case 'turn_end':
-      finishTurn(tid, str(msg.message_id), msg.stopped === true)
-      store.setWaitingForOwner(tid, msg.waiting_for_owner === true)
+      finishTurn(tid, str(frame.message_id), frame.stopped === true)
+      store.setWaitingForOwner(tid, frame.waiting_for_owner === true)
       break
     case 'thread_title':
-      store.updateThread(tid, { title: str(msg.title) ?? '' })
+      store.updateThread(tid, { title: str(frame.title) ?? '' })
       break
     case 'message_starred': {
-      const id = str(msg.message_id)
-      if (id) store.patchMessage(tid, id, { starred: typeof msg.starred_at === 'string' || undefined })
+      const id = str(frame.message_id)
+      if (id) store.patchMessage(tid, id, { starred: typeof frame.starred_at === 'string' || undefined })
       break
     }
     case 'thread_private':
-      store.updateThread(tid, { private: msg.private === true })
+      store.updateThread(tid, { private: frame.private === true })
       break
     case 'tool_preparing': {
       // The model is still writing this call's arguments, which can take minutes for a long document.
-      const callId = str(msg.tool_call_id)
-      if (callId) store.startToolStep(tid, callId, str(msg.tool_name) ?? 'tool', undefined, toStepWords(msg.step))
+      const callId = str(frame.tool_call_id)
+      if (callId) store.startToolStep(tid, callId, str(frame.tool_name) ?? 'tool', undefined, toStepWords(frame.step))
       break
     }
     case 'tool_start':
       store.startToolStep(
         tid,
-        str(msg.tool_call_id) ?? `call-${Date.now()}-${fallbackIds++}`,
-        str(msg.tool_name) ?? 'tool',
-        parseToolArgs(str(msg.args)),
-        toStepWords(msg.step),
+        str(frame.tool_call_id) ?? `call-${Date.now()}-${fallbackIds++}`,
+        str(frame.tool_name) ?? 'tool',
+        parseToolArgs(str(frame.args)),
+        toStepWords(frame.step),
       )
       break
     case 'tool_progress': {
-      const callId = str(msg.tool_call_id)
-      if (callId) store.updateToolStepProgress(tid, callId, str(msg.message) ?? '')
+      const callId = str(frame.tool_call_id)
+      if (callId) store.updateToolStepProgress(tid, callId, str(frame.message) ?? '')
       break
     }
     case 'tool_end': {
-      store.endToolStep(tid, str(msg.tool_call_id), str(msg.result))
-      if (Array.isArray(msg.helpers)) {
-        const runs = msg.helpers.filter(isHelperRun)
+      store.endToolStep(tid, str(frame.tool_call_id), str(frame.result))
+      if (Array.isArray(frame.helpers)) {
+        const runs = frame.helpers.filter(isHelperRun)
         if (runs.length > 0) useHelperRunsStore.getState().upsertRuns(tid, runs)
       }
       break
     }
     case 'subagent_start':
-      if (isHelperRun(msg.run)) useHelperRunsStore.getState().upsertRun(tid, msg.run)
+      if (isHelperRun(frame.run)) useHelperRunsStore.getState().upsertRun(tid, frame.run)
       break
     case 'subagent_end': {
-      if (isHelperRun(msg.run)) {
-        useHelperRunsStore.getState().upsertRun(tid, msg.run)
+      if (isHelperRun(frame.run)) {
+        useHelperRunsStore.getState().upsertRun(tid, frame.run)
       } else {
-        const runId = str(msg.run_id)
-        const state = str(msg.state) as HelperRunState | undefined
+        const runId = str(frame.run_id)
+        const state = str(frame.state) as HelperRunState | undefined
         if (runId && state) useHelperRunsStore.getState().settleRun(tid, runId, state)
       }
       break
     }
     case 'step_credits':
-      store.addStepCredit(tid, typeof msg.turn === 'number' ? msg.turn : 0, typeof msg.delta === 'number' ? msg.delta : null)
+      store.addStepCredit(tid, typeof frame.turn === 'number' ? frame.turn : 0, typeof frame.delta === 'number' ? frame.delta : null)
       break
     case 'advisor_start': {
-      const callId = str(msg.call_id)
-      if (callId) store.startAdvice(tid, { callId, advisor: str(msg.advisor) ?? '', lens: str(msg.lens) ?? '' })
+      const callId = str(frame.call_id)
+      if (callId) store.startAdvice(tid, { callId, advisor: str(frame.advisor) ?? '', lens: str(frame.lens) ?? '' })
       break
     }
     case 'advisor_end': {
-      const advice = toAdvice(msg)
+      // Named one by one, so a field the server renames stops this building.
+      const advice = toAdvice({
+        call_id: frame.call_id,
+        advisor: frame.advisor,
+        family: frame.family,
+        lens: frame.lens,
+        verdict: frame.verdict,
+        headline: frame.headline,
+        points: frame.points,
+        blind_spots: frame.blind_spots,
+        duration_ms: frame.duration_ms,
+      })
       if (advice) store.endAdvice(tid, advice)
       break
     }
     case 'reply_so_far':
       // The answer to a resume: what the reply wrote while this page was away, or its end.
-      if (msg.running === true) {
+      if (frame.running === true) {
         store.startTurn(tid)
-        store.setLiveContent(tid, str(msg.content) ?? '')
+        store.setLiveContent(tid, str(frame.content) ?? '')
       } else {
-        finishTurn(tid, str(msg.message_id), false)
+        finishTurn(tid, str(frame.message_id), false)
       }
       break
     case 'steer_accepted': {
       // A message sent while HQ works: HQ holds it and uses it at its next step. It shows now, marked as waiting.
-      const clientId = str(msg.client_id)
+      const clientId = str(frame.client_id)
       if (!clientId) break
       const list = store.threadMessages[tid] ?? []
       if (list.some((m) => m.messageId === clientId)) store.patchMessage(tid, clientId, { steering: 'waiting' })
@@ -226,17 +220,17 @@ function applyEvent(type: string, msg: ChatEvent, tid: string) {
           messageId: clientId,
           threadId: tid,
           role: 'user',
-          content: str(msg.content) ?? '',
+          content: str(frame.content) ?? '',
           createdAt: Date.now(),
-          recordedVia: toRecordedVia(str(msg.recorded_via)),
+          recordedVia: toRecordedVia(str(frame.recorded_via)),
           steering: 'waiting',
         })
       break
     }
     case 'steer_applied': {
       // HQ took it into the reply it is writing: the saved copy replaces the waiting one, and the reply goes on streaming.
-      const saved = msg.user_message as ApiMessage | undefined
-      if (saved) store.confirmUserMessage(tid, toThreadMessage({ ...saved, recorded_via: saved.recorded_via ?? str(msg.recorded_via) }), str(msg.client_id), 'used')
+      const saved = frame.user_message as ApiMessage | undefined
+      if (saved) store.confirmUserMessage(tid, toThreadMessage({ ...saved, recorded_via: saved.recorded_via ?? str(frame.recorded_via) }), str(frame.client_id), 'used')
       break
     }
     case 'chat_duplicate':
@@ -244,23 +238,28 @@ function applyEvent(type: string, msg: ChatEvent, tid: string) {
       void loadMessages(tid).catch(() => {})
       break
     case 'chat_rejected':
-      rejectSend(tid, str(msg.client_id), rejectionWords(str(msg.reason) ?? 'The message was not sent'), msg.running === true)
+      rejectSend(tid, str(frame.client_id), rejectionWords(str(frame.reason) ?? 'The message was not sent'), frame.running === true)
       // A Private chat while the app is locked: the message waits as a draft behind the PIN.
-      if (msg.locked === true) noteLocked()
+      if (frame.locked === true) noteLocked()
       break
     case 'relay_message': {
-      const role = str(msg.role) ?? 'assistant'
-      const content = str(msg.content) ?? ''
-      const createdAt = typeof msg.created_at === 'string' ? new Date(msg.created_at).getTime() : Date.now()
+      const role = str(frame.role) ?? 'assistant'
+      const content = str(frame.content) ?? ''
+      const createdAt = typeof frame.created_at === 'string' ? new Date(frame.created_at).getTime() : Date.now()
       store.appendMessage(tid, {
-        messageId: str(msg.message_id) ?? `relay-${Date.now()}`,
+        messageId: str(frame.message_id) ?? `relay-${Date.now()}`,
         threadId: tid,
         role: role as 'user' | 'assistant',
         content,
         createdAt,
-        recordedVia: toRecordedVia(str(msg.recorded_via)),
+        recordedVia: toRecordedVia(str(frame.recorded_via)),
       })
       break
+    }
+    default: {
+      // A frame the server added and this switch does not handle stops the type check here.
+      const unhandled: never = frame
+      console.warn('chatEvents: unhandled frame', unhandled)
     }
   }
 }

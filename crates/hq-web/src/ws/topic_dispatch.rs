@@ -8,6 +8,7 @@ use super::{ChatTurn, ChatTurnSlot, SharedRecord, TurnRecord, spawn_supervised, 
 use crate::WsState;
 use async_trait::async_trait;
 use hq_agent::fold::{ReplyTaint, reply_taint};
+use hq_core::frames::{TurnEnd, TurnStart};
 use hq_db::topics::{chat as topic_chats, dispatch};
 use hq_tools::send_to_topic::{Refused, Sent, TopicSender};
 use serde_json::{Value, json};
@@ -123,8 +124,13 @@ pub(super) async fn send(state: &Arc<WsState>, topic: &str, prompt: &str) -> Res
         recorded_via: None,
         marks: Default::default(),
     };
-    let started = json!({"type": "turn_start", "thread_id": thread_id, "user_message": saved, "client_id": null, "replace_from": null});
-    state.broadcast(&super::topic_chat::tag(&state.db, Some(&thread_id), started).to_string());
+    let started = TurnStart {
+        thread_id: Some(thread_id.clone()),
+        user_message: serde_json::json!(saved),
+        topic_chat: super::topic_chat::of(&state.db, Some(&thread_id)),
+        ..Default::default()
+    };
+    state.broadcast(&started.wire());
 
     let record: SharedRecord = Arc::new(std::sync::Mutex::new(TurnRecord::dispatched()));
     record
@@ -258,14 +264,14 @@ pub(super) fn report(
     match posted {
         Ok(Some((main, message_id))) => {
             let _ = tx.send(
-                json!({
-                    "type": "turn_end",
-                    "thread_id": main,
-                    "message_id": message_id,
-                    "for_owner": true,
-                    "needs_owner": false,
-                })
-                .to_string(),
+                TurnEnd {
+                    thread_id: Some(main),
+                    message_id: Some(message_id),
+                    for_owner: Some(true),
+                    needs_owner: Some(false),
+                    ..Default::default()
+                }
+                .wire(),
             );
         }
         Ok(None) => {}

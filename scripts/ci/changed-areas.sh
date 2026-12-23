@@ -101,6 +101,8 @@ while IFS= read -r f; do
         # Colour tokens, written into the web, Mac and phone sources.
         apps/tokens/*) web_app=true android=true rust=true ;;
         apps/desktop/*) rust=true ;;
+        # Chat frames generated from hq-core; a Rust test catches a hand edit.
+        apps/android/*/ServerFrame.gen.kt) rust=true android=true ;;
         apps/android/*) android=true ;;
         apps/site/* | apps/deploy/*) site=true ;;
         packages/*) installer=true ;;

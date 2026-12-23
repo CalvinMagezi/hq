@@ -127,34 +127,46 @@ sealed interface ChatEvent {
         /** Reads one frame. Frames this app does not use (credits, other tabs' bookkeeping) give null. */
         fun parse(frame: String): ChatEvent? {
             val o = try { JSONObject(frame) } catch (e: org.json.JSONException) { return null }
+            ServerFrame.parse(o)?.let { return of(it) }
             val thread = o.optStringOrNull("thread_id")
             return when (o.optString("type")) {
-                "turn_start" -> TurnStart(thread, o.optStringOrNull("client_id"), o.optJSONObject("user_message")?.let(StoredMessage::from), o.optStringOrNull("replace_from"))
-                "text_delta" -> if (o.optBoolean("thinking", false)) null else Text(thread, o.optString("content"))
-                "reasoning_delta" -> Reasoning(thread, o.optString("content"))
-                "tool_start" -> ToolStarted(thread, ToolStep(o.optString("tool_call_id"), o.optString("tool_name"), o.optStringOrNull("args"), null, null, o.optJSONObject("step").toStepWords()))
-                "tool_progress" -> ToolProgress(thread, o.optString("tool_call_id"), o.optString("message"))
-                "tool_end" -> ToolFinished(thread, o.optString("tool_call_id"), o.optStringOrNull("result"))
-                "advisor_start" -> o.optStringOrNull("call_id")?.takeIf { it.isNotEmpty() }?.let { AdvisorStarted(thread, AdviceRunning(it, o.optStringOrNull("advisor") ?: "", o.optStringOrNull("family") ?: "", o.optStringOrNull("lens") ?: "")) }
-                "advisor_end" -> Advice.from(o)?.let { AdvisorFinished(thread, it) }
-                "turn_end" -> TurnEnd(thread, o.optStringOrNull("message_id"), o.optBoolean("stopped", false), o.optBoolean("waiting_for_owner", false))
-                "reply_notice" -> ReplyNotice(thread, o.optInt("count", 1).coerceAtLeast(1), o.optBoolean("needs", false))
-                "error" -> Failed(thread, o.optString("content"))
-                "chat_rejected" -> Rejected(o.optStringOrNull("client_id"), thread, o.optString("reason"), o.optBoolean("running", false))
-                "steer_accepted" -> SteerAccepted(thread, o.optStringOrNull("client_id"), o.optString("content"))
-                "steer_applied" -> SteerApplied(thread, o.optStringOrNull("client_id"), o.optJSONObject("user_message")?.let(StoredMessage::from))
-                "chat_duplicate" -> Duplicate(o.optStringOrNull("client_id"), thread, o.optStringOrNull("message_id"))
-                "thread_title" -> thread?.let { Titled(it, o.optString("title")) }
-                "sessions:sync" -> SessionsChanged(thread)
                 "topics:sync" -> TopicsSync(thread, o.optLong("rev", 0), o.optJSONArray("topic_ids").strings())
-                "message_starred" -> o.optStringOrNull("message_id")?.let { Starred(thread, it, o.optStringOrNull("starred_at")) }
-                "stream_lag" -> Lagged(o.optInt("skipped"))
-                "reply_so_far" -> ReplySoFar(thread, o.optBoolean("running", false), o.optString("content"), o.optStringOrNull("message_id"))
                 "device_action" -> deviceAction(o)
                 "note_changed" -> o.optStringOrNull("path")?.let { NoteEdited(it,o.optStringOrNull("hash")) }
                 "edge:progress" -> edgeProgress(o)
                 else -> null
             }
+        }
+
+        /** The chat's frames, declared by the server (`ServerFrame.gen.kt`). Every one is named here, so a new one stops the build. */
+        private fun of(f: ServerFrame): ChatEvent? = when (f) {
+            is ServerFrame.TurnStart -> TurnStart(f.threadId, f.clientId, f.userMessage?.let(StoredMessage::from), f.replaceFrom)
+            is ServerFrame.TextDelta -> if (f.thinking) null else Text(f.threadId, f.content)
+            is ServerFrame.ReasoningDelta -> Reasoning(f.threadId, f.content)
+            is ServerFrame.ToolStart -> ToolStarted(f.threadId, ToolStep(f.toolCallId, f.toolName, f.args.takeIf { it.isNotEmpty() }, null, null, f.step.toStepWords()))
+            is ServerFrame.ToolProgress -> ToolProgress(f.threadId, f.toolCallId, f.message)
+            is ServerFrame.ToolEnd -> ToolFinished(f.threadId, f.toolCallId, f.result)
+            is ServerFrame.AdvisorStart -> f.callId.takeIf { it.isNotEmpty() }?.let { AdvisorStarted(f.threadId, AdviceRunning(it, f.advisor, f.family, f.lens)) }
+            is ServerFrame.AdvisorEnd -> f.callId.takeIf { it.isNotEmpty() }?.let {
+                val advice = Advice(it, f.advisor, f.family, f.lens, AdviceVerdict.of(f.verdict), f.headline, f.points, f.blindSpots, f.durationMs.coerceAtLeast(0))
+                AdvisorFinished(f.threadId, advice)
+            }
+            is ServerFrame.TurnEnd -> TurnEnd(f.threadId, f.messageId, f.stopped, f.waitingForOwner)
+            is ServerFrame.ReplyNotice -> ReplyNotice(f.threadId, f.count.toInt().coerceAtLeast(1), f.needs)
+            is ServerFrame.Failed -> Failed(f.threadId, f.content)
+            is ServerFrame.ChatRejected -> Rejected(f.clientId, f.threadId, f.reason, f.running)
+            is ServerFrame.SteerAccepted -> SteerAccepted(f.threadId, f.clientId, f.content)
+            is ServerFrame.SteerApplied -> SteerApplied(f.threadId, f.clientId, f.userMessage?.let(StoredMessage::from))
+            is ServerFrame.ChatDuplicate -> Duplicate(f.clientId.takeIf { it.isNotEmpty() }, f.threadId, f.messageId)
+            is ServerFrame.ThreadTitle -> f.threadId?.let { Titled(it, f.title) }
+            is ServerFrame.SessionsSync -> SessionsChanged(f.threadId)
+            is ServerFrame.MessageStarred -> f.messageId.takeIf { it.isNotEmpty() }?.let { Starred(f.threadId, it, f.starredAt) }
+            is ServerFrame.StreamLag -> Lagged(f.skipped.toInt())
+            is ServerFrame.ReplySoFar -> ReplySoFar(f.threadId, f.running, f.content ?: "", f.messageId)
+            // Frames the phone has no use for.
+            is ServerFrame.ToolPreparing, is ServerFrame.StepCredits, is ServerFrame.ThreadPrivate,
+            is ServerFrame.SubagentStart, is ServerFrame.SubagentEnd, is ServerFrame.RelayMessage,
+            -> null
         }
 
         fun edgeProgress(o: JSONObject): EdgeProgress? {

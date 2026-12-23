@@ -3,6 +3,7 @@ import { useHQStore } from '~/store/hqStore'
 import { useThreadStore } from '~/store/threadStore'
 import { refreshThreads } from '~/lib/threadApi'
 import { handleChatEvent } from '~/lib/chatEvents'
+import type { ServerFrame } from '~/gen/serverFrames.gen'
 import { addSocketBytes } from '~/lib/dataUsage'
 import { socketUrl } from '../lib/hqAuth'
 import { onUnlockChange, unlockFrame } from '~/lib/unlockToken'
@@ -139,8 +140,9 @@ export function WebSocketProvider({ children }: { children: ReactNode }) {
           }
 
           // HQ decided this reply is worth an alert (it heard that no device shows the chat).
-          if (msg.type === 'reply_notice' && !chatOnScreen(useHQStore.getState().globalChatOpen)) {
-            void alertReplyNotice(Number(msg.count) || 1, msg.needs === true)
+          const frame = msg as unknown as ServerFrame
+          if (frame.type === 'reply_notice' && !chatOnScreen(useHQStore.getState().globalChatOpen)) {
+            void alertReplyNotice(Number(frame.count) || 1, frame.needs === true)
           }
 
           if (msg.type === 'system:restarting') noteRestarting(msg.expected_secs)
