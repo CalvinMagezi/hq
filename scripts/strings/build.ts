@@ -62,20 +62,31 @@ function sourceText(dirs: string[]): string {
   return out.join('\n')
 }
 
-/** Whether the code names `key`: as a quoted key, or by a prefix it builds keys from (`note_export_${f}`). */
-export function webUses(key: string, code: string): boolean {
-  if (code.includes(`'${key}'`) || code.includes(`"${key}"`) || code.includes('`' + key + '`')) return true
-  const parts = key.split('_')
-  for (let i = 1; i < parts.length; i++) {
-    const pre = parts.slice(0, i).join('_') + '_'
-    if (code.includes('`' + pre + '${') || code.includes(`'${pre}' +`) || code.includes(`"${pre}" +`)) return true
+/**
+ * A test for whether `code` names a key: as a quoted key, or by a prefix it builds keys from (`note_export_${f}`).
+ * The code is read once for every quoted word and prefix in it: looking for each of thousands of keys in megabytes of
+ * source took half a minute.
+ */
+export function usedBy(code: string): (key: string) => boolean {
+  // The lookaheads leave the closing quote unread, since it may open the next word.
+  const words = new Set([...code.matchAll(/(['"`])(?=([a-z][a-z0-9_]*)\1)/g)].map((m) => m[2]))
+  const prefixes = new Set([
+    ...[...code.matchAll(/`([a-z][a-z0-9_]*_)\$\{/g)].map((m) => m[1]),
+    ...[...code.matchAll(/(['"])(?=([a-z][a-z0-9_]*_)\1 \+)/g)].map((m) => m[2]),
+  ])
+  return (key) => {
+    if (words.has(key)) return true
+    for (let i = key.indexOf('_'); i >= 0; i = key.indexOf('_', i + 1)) {
+      if (prefixes.has(key.slice(0, i + 1))) return true
+    }
+    return false
   }
-  return false
 }
 
 /** The web's share of the catalogue: the phone's own sentences stay out of the page and the worker. */
 export function webKeys(cat: Catalogue, code: string = sourceText(WEB_SOURCES)): Catalogue {
-  return Object.fromEntries(Object.entries(cat).filter(([k]) => webUses(k, code)))
+  const used = usedBy(code)
+  return Object.fromEntries(Object.entries(cat).filter(([k]) => used(k)))
 }
 
 export function webFile(cat: Catalogue): string {
