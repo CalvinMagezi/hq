@@ -2,8 +2,8 @@
 
 `hq finance` turns the MTN and Airtel transaction messages you choose to export into a ledger you
 review, on your own machine. This page is the data-flow review: where a copy of your data can be,
-and what keeps it from going further. Status: manual import only. Nothing reads your inbox, and no
-automatic capture exists.
+and what keeps it from going further. Status: import is by hand or approved in chat. HQ has routes
+for automatic import, but no app calls them yet, so nothing reads your inbox on its own.
 
 ## The flow
 
@@ -49,6 +49,22 @@ The first time, the phone has no permission to read messages. Android grants it 
 Settings, Finance: the chat answers `not_set_up` or `permission_missing` and points there. It is
 never requested in the middle of a chat.
 
+## The owner's routes
+
+Three routes serve the phone's automatic import and review screen. None is a tool, so no model can
+call them, and all three refuse API keys (the MCP key included) and a server with no web sign-in.
+
+- `POST /api/finance/auto-import` takes messages and answers with counts. The senders are fixed on
+  the server; the request cannot name more.
+- `GET /api/finance/review` returns the draft rows: date, amount, ids, category, flow and the payee
+  code, never a name, number or message. The answer is marked `no-store`.
+- `POST /api/finance/review` changes category, flow or status, row by row. A row that changed since
+  it was shown is reported `stale` and left alone. Row keys hold transaction ids, so they travel in
+  the body, never in a URL.
+
+Every ledger write, these and the Sheets routes alike, holds the same note lock. A ledger whose
+sheet cannot be read is refused with `ledger_unreadable` and left as it is.
+
 ## Reminders
 
 Once a week, a person who has a ledger gets one inbox item with two numbers: how many rows wait for
@@ -62,13 +78,14 @@ carries it. A person who never imported is never reminded.
 | Place | Holds | Kept closed by |
 |-------|-------|----------------|
 | The phone's message store | Raw messages | Read-only: only the allowlisted senders are queried, and the app keeps no copy |
-| The import request | Raw messages, in transit to HQ | Single-use action id, signed-in routes only, the MCP key does not pass, body size capped, body not logged. If HQ runs on another machine they cross your paired link, not the internet |
+| The import requests | Raw messages, in transit to HQ | A single-use action id or the owner's sign-in, signed-in routes only, the MCP key does not pass, body size capped, body not logged. If HQ runs on another machine they cross your paired link, not the internet |
 | The export file | Raw messages | You made it and you delete it. HQ never copies it |
 | `hq-finance` | Parsed drafts in memory | The crate has no dependency on a model, vault, database or network crate (`tests/boundary.rs`) |
 | `_data/finance/ledger.md` | Amounts, dates, ids, and a keyed code per payee. No names or phone numbers: they are turned into the code in memory and dropped | `_data` is a private vault folder: `vault_read`, `vault_list` and the other read tools refuse it, and the vault listing skips it |
 | Search and embeddings | Nothing | The index reconcile walks `Notebooks/` only (`hq-db/src/search/reconcile.rs`), the vault note walker skips `_data` (`hq-vault/src/notes.rs`) and the vault watcher's scan skips it (`SCAN_SKIP`) |
 | Chat and model context | Nothing | Agents reach notes through the vault tools, which refuse `_data` |
 | Backups | The ledger, inside the archive | `hq backup` seals the archive with a passphrase or key file (`docs/BACKUP.md`). Copies you make by hand are not covered |
+| The review answer | Draft rows without names or messages | Owner's sign-in only, `Cache-Control: no-store` |
 | Logs and command output | Counts only | `hq finance` prints numbers; `validate::Report` has no text fields |
 | Repository fixtures | Redacted text | Allowlist redaction, random salt, one-time-code messages dropped (`src/redact.rs`) |
 

@@ -168,3 +168,108 @@ async fn a_phone_cannot_widen_the_senders_it_was_told_to_read() {
         (Some(1), Some(0))
     );
 }
+
+fn request(method: &str, path: &str, body: &str, extra: Option<(&str, &str)>) -> Request<Body> {
+    let mut req = call(path, body, true);
+    *req.method_mut() = method.parse().unwrap();
+    if let Some((name, value)) = extra {
+        req.headers_mut().insert(
+            axum::http::HeaderName::from_bytes(name.as_bytes()).unwrap(),
+            value.parse().unwrap(),
+        );
+    }
+    req
+}
+
+const OWNER_ROUTES: [(&str, &str, &str); 3] = [
+    ("POST", AUTO_IMPORT_PATH, r#"{"messages":[]}"#),
+    ("GET", REVIEW_PATH, ""),
+    ("POST", REVIEW_PATH, r#"{"edits":[]}"#),
+];
+
+#[tokio::test]
+async fn the_owner_routes_refuse_api_keys_strangers_and_an_open_server() {
+    let vault = tempfile::tempdir().unwrap();
+    let app = crate::create_router(state_in(vault.path()));
+    let open_server = crate::create_router(Arc::new(WsState::new(vault.path().into(), None)));
+    for (method, route, body) in OWNER_ROUTES {
+        let keyed = request(method, route, body, Some(("x-api-key", "mcp")));
+        assert_eq!(send(&app, keyed).await.0, StatusCode::FORBIDDEN, "{route}");
+        let mut stranger = request(method, route, body, None);
+        stranger.headers_mut().remove("authorization");
+        assert_eq!(
+            send(&app, stranger).await.0,
+            StatusCode::UNAUTHORIZED,
+            "{route}"
+        );
+        let mut unsigned = request(method, route, body, None);
+        unsigned.headers_mut().remove("authorization");
+        assert!(
+            !send(&open_server, unsigned).await.0.is_success(),
+            "{route}"
+        );
+    }
+    assert!(!vault.path().join(LEDGER_REL).exists());
+}
+
+#[tokio::test]
+async fn auto_import_reads_only_the_fixed_senders_and_review_confirms_a_row() {
+    let vault = tempfile::tempdir().unwrap();
+    let app = crate::create_router(state_in(vault.path()));
+    let mut widened: Value = serde_json::from_str(&upload()).unwrap();
+    widened["senders"] = json!(["SOMEBANK"]);
+    let post = |path: &str, body: String| request("POST", path, &body, None);
+
+    let (status, body) = send(&app, post(AUTO_IMPORT_PATH, widened.to_string())).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let receipt: Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(
+        (receipt["ignored"].as_u64(), receipt["added"].as_u64()),
+        (Some(1), Some(2))
+    );
+    let (_, body) = send(&app, post(AUTO_IMPORT_PATH, upload())).await;
+    assert_eq!(serde_json::from_str::<Value>(&body).unwrap()["added"], 0);
+
+    let res = app
+        .clone()
+        .oneshot(request("GET", REVIEW_PATH, "", None))
+        .await
+        .unwrap();
+    assert_eq!(res.headers()["cache-control"], "no-store");
+    let bytes = res.into_body().collect().await.unwrap().to_bytes();
+    let rows: Value = serde_json::from_slice(&bytes).unwrap();
+    let row = &rows["rows"][0];
+    let edit = json!({"edits": [{
+        "key": row["key"],
+        "expect": {"status": row["status"], "category": row["category"], "flow": row["flow"]},
+        "category": "rent",
+        "status": "confirmed",
+    }]});
+    let (status, body) = send(&app, post(REVIEW_PATH, edit.to_string())).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(body.contains("applied"), "{body}");
+    let (_, body) = send(&app, post(REVIEW_PATH, edit.to_string())).await;
+    assert!(body.contains("stale"), "{body}");
+
+    send(&app, post(AUTO_IMPORT_PATH, upload())).await;
+    let (_, body) = send(&app, request("GET", REVIEW_PATH, "", None)).await;
+    let left: Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(
+        left["rows"].as_array().unwrap().len(),
+        1,
+        "the edit survived a re-import"
+    );
+}
+
+#[tokio::test]
+async fn a_damaged_ledger_is_refused_with_a_fixed_word_and_left_alone() {
+    let vault = tempfile::tempdir().unwrap();
+    let path = vault.path().join(LEDGER_REL);
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    std::fs::write(&path, "# Not a ledger\n").unwrap();
+    let app = crate::create_router(state_in(vault.path()));
+    let (status, body) = send(&app, request("POST", AUTO_IMPORT_PATH, &upload(), None)).await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    assert_eq!(body, r#"{"error":"ledger_unreadable"}"#);
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), "# Not a ledger\n");
+}

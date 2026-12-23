@@ -29,9 +29,9 @@ fn fixture_export() -> String {
 fn importing_twice_adds_nothing_the_second_time() {
     let drafts = drafts_from_export(&fixture_export()).unwrap();
     assert!(drafts.len() > 50, "the corpus should yield many drafts");
-    let (note, added) = ledger::import(None, &drafts);
+    let (note, added) = ledger::import(None, &drafts).unwrap();
     assert!(added > 0);
-    let (again, added_again) = ledger::import(Some(&note), &drafts);
+    let (again, added_again) = ledger::import(Some(&note), &drafts).unwrap();
     assert_eq!(added_again, 0);
     assert_eq!(note, again, "a re-import must not change the note at all");
 }
@@ -39,7 +39,7 @@ fn importing_twice_adds_nothing_the_second_time() {
 #[test]
 fn every_ledger_row_has_a_date_an_amount_and_a_known_flow() {
     let drafts = drafts_from_export(&fixture_export()).unwrap();
-    let (note, _) = ledger::import(None, &drafts);
+    let (note, _) = ledger::import(None, &drafts).unwrap();
     for row in ledger::parse_rows(&note) {
         assert!(
             !row.cells[0].is_empty(),
