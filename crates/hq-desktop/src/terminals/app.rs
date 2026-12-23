@@ -447,12 +447,17 @@ impl App {
         } else {
             procs::kinds(&self.process_list(), &roots)
         };
-        let live: Vec<String> = status.agents.iter().map(|a| a.name.clone()).collect();
+        let live: BTreeMap<String, Option<u32>> = status
+            .agents
+            .iter()
+            .map(|a| (a.name.clone(), a.pid))
+            .collect();
         let changes = self.watch.lock().unwrap().changes(&live, &kinds);
         let mut changed = false;
         for (pane, kind) in changes {
             if self.sessions.set_detect(&pane, kind).is_ok() {
-                self.watch.lock().unwrap().told(&pane, kind);
+                let shell = live.get(&pane).copied().flatten();
+                self.watch.lock().unwrap().told(&pane, shell, kind);
                 changed = true;
             }
         }
