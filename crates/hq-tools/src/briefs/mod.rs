@@ -277,6 +277,7 @@ pub fn gather(db: &Database, config: &HqConfig, now: DateTime<Utc>, today: Naive
     });
     ok_or_log("meetings", || {
         s.meetings = crate::intake::calendar::meetings_on(db, &config.vault_path, today)?;
+        s.meeting_proposals = crate::intake::waiting_proposals(db)?;
         Ok(())
     });
     ok_or_log("helpers", || {
