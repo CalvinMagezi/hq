@@ -6218,6 +6218,7 @@
     <string name="tray_previous">Previous</string>
     <string name="tray_next">Next</string>
     <string name="tray_position">%1$s of %2$s</string>
+    <string name="tray_helper_asks">It stopped to ask before going on.</string>
     <string name="deskbar_answer_failed">That answer did not go through. Try again.</string>
     <string name="deskbar_send_failed">HQ could not be reached. Your message is still here.</string>
     <string name="approval_kbd_allow_mac">⌘↵</string>

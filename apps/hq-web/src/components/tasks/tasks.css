@@ -1,6 +1,7 @@
 /* The Tasks place from the Aligned Tasks boards (tk-, bd-, tl-), beside aligned-ui.css. Tokens only. */
 .tk-new{display:none}
 .tk-viewsw{display:none}
+.tk-viewsw .a-seg-item{flex:1 1 auto;justify-content:center}
 .tk-viewmenu{display:inline-flex}
 .tk-bar{display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:8px 16px;flex:none}
 .tk-bar .a-search{flex:1 1 200px}

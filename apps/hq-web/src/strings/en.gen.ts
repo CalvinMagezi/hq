@@ -3597,6 +3597,7 @@ export const en = {
   tray_previous: "Previous",
   tray_next: "Next",
   tray_position: "{n} of {total}",
+  tray_helper_asks: "It stopped to ask before going on.",
   deskbar_answer_failed: "That answer did not go through. Try again.",
   deskbar_send_failed: "HQ could not be reached. Your message is still here.",
   approval_kbd_allow_mac: "⌘↵",

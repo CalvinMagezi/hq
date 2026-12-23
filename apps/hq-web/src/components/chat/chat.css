@@ -381,3 +381,5 @@ dialog.hq-sheet.a-sheet.hq-table-full .a-scroll-x{overflow:auto;max-height:calc(
 /* Walk-away: the clock is green while it is on. */
 .hq-walk-on{color:var(--brand-green)}
 .hq-walk-strip{flex-wrap:wrap}
+.hq-driving{align-self:flex-start;max-width:100%}
+.hq-driving span{min-width:0;overflow:hidden;text-overflow:ellipsis}

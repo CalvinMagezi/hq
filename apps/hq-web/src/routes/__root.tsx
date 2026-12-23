@@ -73,6 +73,7 @@ import { useHydrated } from '~/lib/useHydrated'
 import { useQueryClient } from '@tanstack/react-query'
 import { useKeyWords } from '~/lib/keyWords'
 import { Menu } from '~/components/ui/Menu'
+import { startGroupKeys } from '~/lib/groupKeys'
 
 
 export function NotFoundPage() {
@@ -291,6 +292,7 @@ const refetchBudgetQueries = () => {
 
 function VaultShell({ embedded }: { embedded: boolean }) {
   useEffect(() => startDataCounter(), [])
+  useEffect(() => startGroupKeys(), [])
   // The desktop app saves downloads itself and reports how each ended; say it once, at the root.
   useEffect(() => listenForDesktopDownloads(), [])
   useRefreshOn(['budget:change', 'settings:change'], refetchBudgetQueries)

@@ -929,6 +929,17 @@ function TasksPage() {
     </div>
   )
 
+  const waitingNode = (
+    <OutboxGroup
+      entries={taskOutbox.entries}
+      state={taskOutbox.state}
+      inHub={false}
+      textOf={titleOf}
+      onRemove={(id) => void taskOutbox.remove(id)}
+      onSendNow={() => void taskOutbox.sendNow()}
+    />
+  )
+
   const listPane = (
     <>
       <PaneHead title={t('place_tasks')}>{headButtons}</PaneHead>
@@ -938,6 +949,7 @@ function TasksPage() {
         {/* Search, tag and Tidy up scroll away with the list: on a phone they took 40% of the screen. */}
         {controls}
         {staleNote}
+        {waitingNode}
         {noticeNode}
         {undoNode}
         {briefing}
@@ -953,6 +965,7 @@ function TasksPage() {
       <PaneHead title={view === 'board' ? t('web_board') : t('web_timeline')}>{headButtons}</PaneHead>
       {controls}
       {staleNote}
+      {waitingNode}
       {noticeNode}
     </>
   )
@@ -1102,15 +1115,6 @@ function TasksPage() {
             initiativeName={selection.initiativeId ? initiativeById.get(selection.initiativeId)?.name : undefined}
           />
           <AuditSheet open={auditOpen} onClose={() => setAuditOpen(false)} />
-
-          <OutboxGroup
-            entries={taskOutbox.entries}
-            state={taskOutbox.state}
-            inHub={false}
-            textOf={titleOf}
-            onRemove={(id) => void taskOutbox.remove(id)}
-            onSendNow={() => void taskOutbox.sendNow()}
-          />
 
           {listsOpen && (
             <TasksSidebar

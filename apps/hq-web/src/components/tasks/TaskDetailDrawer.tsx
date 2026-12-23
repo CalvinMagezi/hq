@@ -239,7 +239,7 @@ export function TaskDetailMain({
 
           <div className="tk-meta">
             <span className="a-kind sm">{task.display_id}</span>
-            {task.priority && <span className="a-kind sm warn">{task.priority}</span>}
+            {task.priority && <span className="a-kind sm warn">{t(`tasks_priority_${task.priority}`)}</span>}
             {task.long_horizon && <span className="a-kind sm">{t('task_long_running')}</span>}
             {stale && (
               <span className="a-kind sm" title={t('task_stale_hint')}>
@@ -292,7 +292,7 @@ export function TaskDetailMain({
             <div className="tk-pri">
               {PRIORITIES.map((p) => (
                 <button key={p} type="button" aria-pressed={p === task.priority} disabled={busy} onClick={() => onUpdate(task.id, { priority: p === task.priority ? null : p })} className="a-chip">
-                  {p}
+                  {t(`tasks_priority_${p}`)}
                 </button>
               ))}
             </div>
