@@ -7,6 +7,7 @@ import android.content.Context
 import android.content.Intent
 import android.os.Build
 import android.os.PowerManager
+import android.os.SystemClock
 import android.util.Log
 import example.hq.spike.measure.Counters
 import example.hq.spike.measure.DataPurpose
@@ -20,8 +21,8 @@ import org.json.JSONObject
  * Wakes the phone at the time a reminder is due. HQ rings a reminder on its own clock, and the phone learns of the ring
  * by asking, from a thread that sleeps between asks; a screen that has been off for a while can hold that thread for
  * minutes. So the phone also keeps one alarm, set for the next reminder it knows of (from its own HQ and from the server HQ),
- * which wakes it a few seconds after the daemon's half-minute pass has rung it, asks both HQs at once, and, when an HQ
- * cannot be reached, says the reminder itself from what the phone already knew. docs/REMINDERS.md, "On your phone".
+ * which wakes it just after that time, gets this phone's HQ to ring what is due ([awaitRing]), asks both HQs at once, and, when an
+ * HQ cannot be reached, says the reminder itself from what the phone already knew. docs/REMINDERS.md, "On your phone".
  */
 object ReminderWake {
     private const val TAG = "HQREMIND"
@@ -30,24 +31,45 @@ object ReminderWake {
     private const val ALARM_REQUEST = 7001
     private const val NOTICE_BASE = 200_000
 
-    /** The daemon rings reminders every 30 seconds; asking after this long finds the ping it made. */
+    /** How long after a reminder's time the server HQ is asked: an older one looks for due reminders every 30 seconds, so by then it has rung. */
     const val LATE_MS = 35_000L
+
+    /** The same for this phone's own HQ, which rings a due reminder as soon as its list is read ([awaitRing]). */
+    const val LOCAL_LATE_MS = 2_000L
+
+    /** How long the wake waits for this phone's HQ to ring what is due, and how often it looks. */
+    private const val RING_WAIT_MS = 10_000L
+    private const val RING_LOOK_MS = 700L
 
     /** How long the list is trusted before the phone reads it again from the loop that polls for alerts. */
     private const val REFRESH_MS = 5 * 60_000L
 
     /** An alarm that fired this long after its time (the phone was off) is still shown as the reminder it was for. */
     private const val STALE_MS = 10 * 60_000L
-    private const val WAKE_LOCK_MS = 25_000L
+    private const val WAKE_LOCK_MS = 40_000L
     private const val TIMEOUT_MS = 5_000
 
     const val SOURCE_LOCAL = "local"
     const val SOURCE_SERVER = "server"
 
     /** One reminder the phone knows is coming: [epoch] is when it next rings in seconds, [source] the HQ that holds it. */
-    data class Due(val epoch: Long, val title: String, val source: String)
+    data class Due(val epoch: Long, val title: String, val source: String) {
+        /** When the phone should be awake for it. */
+        val wakeAt: Long get() = epoch * 1000 + if (source == SOURCE_SERVER) LATE_MS else LOCAL_LATE_MS
+    }
 
-    @Volatile private var lastRefresh = 0L
+    @Volatile private var lastLocal = -REFRESH_MS
+    @Volatile private var lastServer = -REFRESH_MS
+    @Volatile private var moved = false
+
+    /** This phone's HQ said something changed, a chat turn perhaps, and a turn is where reminders are made: its list is read again on the next [refresh]. */
+    @JvmStatic
+    fun hqMoved() {
+        moved = true
+    }
+
+    /** Whether a list last read at [last] is due another read. Clock time since the phone started, which a change of the phone's clock does not move. */
+    internal fun stale(last: Long, now: Long): Boolean = now - last >= REFRESH_MS
 
     /** The active reminders in a `/api/reminders` reply. A row without a time or an id is skipped. */
     @JvmStatic
@@ -62,39 +84,51 @@ object ReminderWake {
         }
     }
 
-    /** When the alarm should go off: [LATE_MS] after the first ring still ahead, or null when none is. */
+    /** When the alarm should go off: just after the first ring still ahead, or null when none is. */
     @JvmStatic
     fun nextWake(dues: List<Due>, nowMs: Long): Long? =
-        dues.map { it.epoch * 1000 + LATE_MS }.filter { it > nowMs }.minOrNull()
+        dues.map { it.wakeAt }.filter { it > nowMs }.minOrNull()
 
     /** The reminders the alarm that just went off was for: their wake time has come, and not so long ago that they are old news. */
     @JvmStatic
     fun justRung(dues: List<Due>, nowMs: Long): List<Due> =
-        dues.filter { val at = it.epoch * 1000 + LATE_MS; at <= nowMs + 5_000 && at > nowMs - STALE_MS }
+        dues.filter { val at = it.wakeAt; at <= nowMs + 5_000 && at > nowMs - STALE_MS }
 
     /** Whether the HQ that holds [due] answered the poll that [answered] describes: bit 1 the phone's own HQ, bit 2 the server's. */
     @JvmStatic
     fun answeredBy(due: Due, answered: Int): Boolean =
         answered and (if (due.source == SOURCE_SERVER) Alerts.SERVER_OK else Alerts.LOCAL_OK) != 0
 
-    /** Reads what is coming from both HQs and sets the alarm. At most once in five minutes unless [force]; never on the main thread. */
+    /**
+     * Reads what is coming from both HQs and sets the alarm. Each is read at most once in five minutes unless [force], except that this
+     * phone's own HQ is read again as soon as it said something changed: a reminder set in the chat for ten minutes from now has to have its
+     * alarm before the phone is put down. One read at a time, so an older list never replaces a newer one. Never on the main thread.
+     */
     @JvmStatic
+    @Synchronized
     fun refresh(c: Context, force: Boolean) {
         val now = System.currentTimeMillis()
-        if (!force && now - lastRefresh < REFRESH_MS) return
-        lastRefresh = now
+        val clock = SystemClock.elapsedRealtime()
+        val askLocal = force || moved || stale(lastLocal, clock)
+        val askServer = force || stale(lastServer, clock)
+        if (!askLocal && !askServer) return
         val known = load(c).toMutableList()
         var fresh = emptyList<Due>()
         var read = false
-        try {
+        if (askLocal) try {
+            // Lowered before the read, so a change that arrives during it is read next time.
+            moved = false
+            lastLocal = clock
             val local = readLocal(c)
             fresh = fresh + parse(local, SOURCE_LOCAL)
             read = true
             known.removeAll { it.source == SOURCE_LOCAL }
         } catch (e: IOException) {
+            moved = true
             Log.i(TAG, "local reminders not read: ${e.javaClass.simpleName}")
         }
-        try {
+        if (askServer) try {
+            lastServer = clock
             val server = readServer(c)
             if (server == null) {
                 known.removeAll { it.source == SOURCE_SERVER }
@@ -185,11 +219,27 @@ object ReminderWake {
         try {
             val now = System.currentTimeMillis()
             val ringing = justRung(load(c), now)
+            awaitRing(ringing.filter { it.source == SOURCE_LOCAL }, { parse(readLocal(c), SOURCE_LOCAL) }, { Thread.sleep(RING_LOOK_MS) }, SystemClock::elapsedRealtime)
             val answered = Alerts.pollNow(c)
             ringing.filterNot { answeredBy(it, answered) }.forEach { sayItself(c, it) }
             refresh(c, true)
         } finally {
             if (lock?.isHeld == true) lock.release()
+        }
+    }
+
+    /**
+     * Waits until this phone's HQ has rung [due], or [RING_WAIT_MS] at most. HQ keeps its own time on a clock that stands still while the
+     * phone sleeps, so a reminder that came due in a pocket has not been rung when the alarm goes off: reading HQ's list tells it so, and
+     * the reminder leaves the list (or moves to its next time) once rung. An HQ that cannot be read is left to the caller.
+     */
+    internal fun awaitRing(due: List<Due>, list: () -> List<Due>, pause: () -> Unit, clock: () -> Long) {
+        if (due.isEmpty()) return
+        val end = clock() + RING_WAIT_MS
+        try {
+            while (list().any { it in due } && clock() < end) pause()
+        } catch (e: IOException) {
+            // The poll that follows finds the same and the phone says the reminder itself.
         }
     }
 
