@@ -63,12 +63,14 @@ pub fn write_exchange(spec: &ExchangeSheet) -> Result<(Vec<u8>, XlsxReport), Xls
         })
         .collect();
     let data = SheetSpec {
+        heading_rows: 0,
         name: spec.name.clone(),
         header,
         types,
         rows,
     };
     let marker = SheetSpec {
+        heading_rows: 0,
         name: spec.marker_sheet.clone(),
         header: vec![spec.marker_lines[0].clone()],
         types: vec![ColType::Text],

@@ -148,6 +148,7 @@ mod tests {
         use hq_suite_md::ColType;
         let v = tempfile::tempdir().unwrap();
         let sheet = hq_suite_xlsx::SheetSpec {
+            heading_rows: 0,
             name: "Stock".into(),
             header: vec!["item".into(), "qty".into(), "total".into()],
             types: vec![ColType::Text, ColType::Int, ColType::Int],

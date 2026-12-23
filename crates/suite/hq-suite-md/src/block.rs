@@ -61,7 +61,7 @@ impl BlockType {
     /// Attributes the type understands, `id` always included.
     fn allowed_attrs(self) -> &'static [&'static str] {
         match self {
-            BlockType::Sheet => &["id", "name", "types", "data", "rows"],
+            BlockType::Sheet => &["id", "name", "types", "data", "rows", "head"],
             BlockType::Tile => &[
                 "id", "from", "fn", "label", "format", "where", "group", "size", "trend",
             ],

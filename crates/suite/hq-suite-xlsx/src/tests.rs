@@ -7,6 +7,7 @@ use super::*;
 
 fn stock_sheet() -> SheetSpec {
     SheetSpec {
+        heading_rows: 0,
         name: "Stock".into(),
         header: vec![
             "item".into(),
@@ -118,6 +119,7 @@ fn a_date_held_as_a_serial_is_still_a_date_and_a_total_label_is_not_a_fault() {
     // An imported workbook holds its dates as spreadsheet serials, and a total row labels itself
     // in the first column, which may be the date column.
     let sheet = SheetSpec {
+        heading_rows: 0,
         name: "Ledger".into(),
         header: vec!["on".into(), "amount".into()],
         types: vec![ColType::Date, ColType::Int],
@@ -181,16 +183,19 @@ fn the_safety_check_reads_function_names_not_text_in_quotes() {
 #[test]
 fn sheet_names_are_made_legal_and_unique() {
     let a = SheetSpec {
+        heading_rows: 0,
         name: "A/B:C?".into(),
         header: vec!["x".into()],
         types: vec![],
         rows: vec![],
     };
     let b = SheetSpec {
+        heading_rows: 0,
         name: "a-b-c-".into(),
         ..a.clone()
     };
     let long = SheetSpec {
+        heading_rows: 0,
         name: "x".repeat(40),
         ..a.clone()
     };
@@ -372,6 +377,7 @@ fn a_scatter_chart_whose_x_is_not_a_number_is_left_out() {
 #[test]
 fn today_is_written_as_a_formula_with_no_saved_value() {
     let sheet = SheetSpec {
+        heading_rows: 0,
         name: "Cal".into(),
         header: vec!["due".into(), "days".into()],
         types: vec![ColType::Text, ColType::Int],
@@ -384,6 +390,7 @@ fn today_is_written_as_a_formula_with_no_saved_value() {
 #[test]
 fn a_column_is_as_wide_as_the_value_it_shows_not_the_formula_that_made_it() {
     let sheet = SheetSpec {
+        heading_rows: 0,
         name: "Sales".into(),
         header: vec![
             "Month".into(),
@@ -455,6 +462,7 @@ fn a_row_that_only_starts_like_a_total_is_not_one() {
 #[test]
 fn a_formula_that_errors_and_text_in_a_number_column_are_reported() {
     let sheet = SheetSpec {
+        heading_rows: 0,
         name: "Sales".into(),
         header: vec![
             "Month".into(),
@@ -487,6 +495,7 @@ fn a_clean_sheet_has_no_warnings_and_a_flood_is_capped() {
         .map(|i| vec![format!("n{i}"), "oops".into()])
         .collect();
     let sheet = SheetSpec {
+        heading_rows: 0,
         name: "Bad".into(),
         header: vec!["name".into(), "qty".into()],
         types: vec![ColType::Text, ColType::Int],

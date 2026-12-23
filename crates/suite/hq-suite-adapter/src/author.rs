@@ -323,7 +323,15 @@ fn sheets_of(text: &str) -> Result<Vec<SheetSpec>> {
             .get("types")
             .map(|t| hq_suite_md::sheet::parse_types(t).unwrap_or_default())
             .unwrap_or_default();
+        // `head="3"` says the table's first three rows are headings (a title above the column
+        // names); the first of them is the block's own header.
+        let heading_rows = block
+            .info
+            .get("head")
+            .and_then(|h| h.trim().parse::<usize>().ok())
+            .map_or(0, |h| h.saturating_sub(1));
         out.push(SheetSpec {
+            heading_rows,
             name: block.info.get("name").unwrap_or("Sheet").to_string(),
             header: grid.header,
             types,

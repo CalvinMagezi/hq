@@ -30,6 +30,10 @@ pub struct SheetSpec {
     pub header: Vec<String>,
     pub types: Vec<ColType>,
     pub rows: Vec<Vec<String>>,
+    /// Rows at the top of `rows` that are still headings (a tab with a title above its column
+    /// names). They are written as text whatever their column's type, and the frozen line and the
+    /// filter go under the last of them. 0 for a sheet whose first row is its header.
+    pub heading_rows: usize,
 }
 
 #[derive(Debug, thiserror::Error)]

@@ -60,6 +60,9 @@ pub(crate) struct BuiltSheet {
     /// Rows of (column, cell), header first. Blank cells are absent.
     pub rows: Vec<Vec<(u32, Cell)>>,
     pub widths: Vec<usize>,
+    /// Rows under the first one that are headings too, so the header the filter and the frozen
+    /// line sit under is row `heading_rows`.
+    pub heading_rows: usize,
     /// Zero-based row indexes (header is row 0) that are total rows: they get their own look.
     pub total_rows: Vec<usize>,
     /// Columns whose header is right-aligned over numbers.
@@ -95,6 +98,11 @@ pub(crate) fn build_with(specs: &[SheetSpec], formulas: bool) -> Built {
         let mut sheet_kinds = Vec::new();
         for (r, row) in spec.rows.iter().enumerate() {
             let mut row_kinds = Vec::new();
+            let types: &[ColType] = if r < spec.heading_rows {
+                &[]
+            } else {
+                &spec.types
+            };
             for (c, text) in row.iter().enumerate() {
                 let formula = formula_body(text).filter(|f| {
                     if !formulas {
@@ -112,7 +120,7 @@ pub(crate) fn build_with(specs: &[SheetSpec], formulas: bool) -> Built {
                 };
                 if formula.is_some() {
                     book.set(si, c as u32, r as u32 + 1, &input);
-                } else if let Some(v) = literal_value(text, spec.types.get(c)) {
+                } else if let Some(v) = literal_value(text, types.get(c)) {
                     book.set_value(si, c as u32, r as u32 + 1, v);
                 }
                 row_kinds.push(formula);
@@ -140,11 +148,16 @@ pub(crate) fn build_with(specs: &[SheetSpec], formulas: bool) -> Built {
         );
         for (r, row) in spec.rows.iter().enumerate() {
             let mut out = Vec::new();
+            let types: &[ColType] = if r < spec.heading_rows {
+                &[]
+            } else {
+                &spec.types
+            };
             if is_total_row(row) {
                 total_rows.push(r + 1);
             }
             for (c, text) in row.iter().enumerate() {
-                let style = style_for(spec.types.get(c));
+                let style = style_for(types.get(c));
                 let cell = match &sheet_kinds[r][c] {
                     Some(f) => {
                         report.formulas += 1;
@@ -171,7 +184,7 @@ pub(crate) fn build_with(specs: &[SheetSpec], formulas: bool) -> Built {
                     }
                     None => {
                         // The label of a total row ("Total") sits in whatever column comes first.
-                        if let Some(ty) = spec.types.get(c)
+                        if let Some(ty) = types.get(c)
                             && is_numeric_type(ty)
                             && !text.trim().is_empty()
                             && !is_total_row(row)
@@ -187,7 +200,7 @@ pub(crate) fn build_with(specs: &[SheetSpec], formulas: bool) -> Built {
                                 ),
                             );
                         }
-                        plain_cell(text, spec.types.get(c), style)
+                        plain_cell(text, types.get(c), style)
                     }
                 };
                 if let Some(cell) = cell {
@@ -204,6 +217,7 @@ pub(crate) fn build_with(specs: &[SheetSpec], formulas: bool) -> Built {
             name,
             hidden: false,
             layout: None,
+            heading_rows: spec.heading_rows.min(spec.rows.len()),
             rows,
             widths: widths
                 .into_iter()

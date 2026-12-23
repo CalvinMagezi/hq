@@ -394,6 +394,7 @@ fn files_that_are_not_this_publish_are_refused() {
     );
     // No marker.
     let plain = hq_suite_xlsx::write_xlsx(&[hq_suite_xlsx::SheetSpec {
+        heading_rows: 0,
         name: "Sheet".into(),
         header: vec!["a".into()],
         types: vec![hq_suite_md::ColType::Text],
