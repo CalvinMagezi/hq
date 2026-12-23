@@ -372,10 +372,10 @@ internal fun bolded(text: String, query: String): AnnotatedString = buildAnnotat
 @Composable
 private fun NoteHitRow(hit: SearchHit, query: String, onClick: () -> Unit) {
     Column(Modifier.fillMaxWidth().clickable(role = Role.Button, onClick = onClick).rowLine().padding(horizontal = 16.dp, vertical = 12.dp)) {
-        Text(bolded(hit.title, query), style = HqType.BodyBold, color = Mts.Ink, maxLines = 2, overflow = TextOverflow.Ellipsis)
+        Text(remember(hit.title, query) { bolded(hit.title, query) }, style = HqType.BodyBold, color = Mts.Ink, maxLines = 2, overflow = TextOverflow.Ellipsis)
         val trail = NoteRefs.folderTrail(hit.path)
         if (trail.isNotBlank()) Text(trail, style = HqType.Caption.copy(fontSize = 13.sp, lineHeight = 18.sp), color = Mts.BrandBlue, maxLines = 1, overflow = TextOverflow.Ellipsis)
-        if (hit.snippet.isNotBlank()) Text(bolded(Plain.oneLine(hit.snippet), query), style = HqType.BodySm, color = Mts.InkMuted, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 2.dp))
+        if (hit.snippet.isNotBlank()) Text(remember(hit.snippet, query) { bolded(Plain.oneLine(hit.snippet), query) }, style = HqType.BodySm, color = Mts.InkMuted, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 2.dp))
     }
 }
 
@@ -449,7 +449,7 @@ internal fun snippetText(parts: List<example.hq.spike.data.SnippetPart>): Annota
 private fun HelperHitRow(ui: SearchUi, h: HelperCard, onClick: () -> Unit) {
     val w = rememberWords()
     Column(Modifier.fillMaxWidth().clickable(role = Role.Button, onClick = onClick).rowLine().padding(horizontal = 16.dp, vertical = 12.dp)) {
-        Text(bolded(h.title, ui.query), style = HqType.BodyBold, color = Mts.Ink, maxLines = 3, overflow = TextOverflow.Ellipsis)
+        Text(remember(h.title, ui.query) { bolded(h.title, ui.query) }, style = HqType.BodyBold, color = Mts.Ink, maxLines = 3, overflow = TextOverflow.Ellipsis)
         Text(SearchWords.helperLine(w, ui, h), style = HqType.BodySm, color = Mts.InkMuted, maxLines = 3)
     }
 }

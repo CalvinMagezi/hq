@@ -3,6 +3,7 @@ package example.hq.spike.ui.helpers
 import android.app.Application
 import androidx.lifecycle.AndroidViewModel
 import example.hq.spike.R
+import example.hq.spike.ui.tasks.KeptDrafts
 import example.hq.spike.ui.shell.Words
 import androidx.lifecycle.viewModelScope
 import example.hq.spike.data.HqClient
@@ -83,6 +84,8 @@ data class StartForm(
         else -> null
     }
 
+    /** What a closed sheet keeps for the next time it opens: the job and what goes with it, never a half-done search or an old failure. Null when nothing was typed. */
+    fun parked(): StartForm? = if (busy || job.isBlank()) null else copy(hosts = null, error = null, picking = null, pickQuery = "", pickResults = emptyList())
 
     /** The agents installed on the computer chosen. */
     fun chosenAgents(): List<String> = hosts.orEmpty().firstOrNull { it.name == host }?.agents.orEmpty()
@@ -247,6 +250,8 @@ class HelpersActions(
 class HelpersViewModel(app: Application) : AndroidViewModel(app) {
     private val client = HqServices.get(app).client
     private val _state = MutableStateFlow(HelpersUi(words = Words.of(app)))
+    private val kept = KeptDrafts()
+    private var parkedStart: StartForm? = null
     private fun w() = Words.of(getApplication())
     val state: StateFlow<HelpersUi> = _state
     private var frozen = false
@@ -288,7 +293,7 @@ class HelpersViewModel(app: Application) : AndroidViewModel(app) {
         onApproveMerge = ::approveMerge,
         onFollowedHandled = { _state.update { it.copy(followed = null) } },
         onStartOpen = ::openStart,
-        onStartClose = { _state.update { it.copy(start = null) } },
+        onStartClose = { parkedStart = _state.value.start?.parked(); _state.update { it.copy(start = null) } },
         onJob = { j -> _state.update { s -> s.copy(start = s.start?.copy(job = j, error = null)) } },
         onHarness = ::chooseHarness,
         onNextHost = ::nextHost,
@@ -486,10 +491,12 @@ class HelpersViewModel(app: Application) : AndroidViewModel(app) {
         val card = _state.value.cards.firstOrNull { it.id == id } ?: return
         val page = if (!diffFirst && card.state == HelperState.NeedsOk && card.ask != null) HelperPage.Ask else HelperPage.Detail
         val liveEdge = HqServices.get(getApplication()).edgeProgress.sessions.value[id]
+        keepDraft()
         _state.update {
             it.copy(
                 open = HelperOpen(
                     id = id,
+                    draft = kept.of(id)[DRAFT].orEmpty(),
                     page = page,
                     diffFirst = diffFirst,
                     edgeDiff = liveEdge?.diffSummary,
@@ -552,6 +559,7 @@ class HelpersViewModel(app: Application) : AndroidViewModel(app) {
 
     private fun close() {
         screenJob?.cancel()
+        keepDraft()
         _state.update { it.copy(open = null) }
     }
 
@@ -623,6 +631,11 @@ class HelpersViewModel(app: Application) : AndroidViewModel(app) {
         if (_state.value.open?.id == id) editOpen { it.copy(answering = false, error = text) } else say(text)
     }
 
+    /** Keeps what was typed to the open helper and not sent, so Back does not drop it. */
+    private fun keepDraft() {
+        _state.value.open?.let { kept.keep(it.id, mapOf(DRAFT to it.draft)) }
+    }
+
     private fun sendDraft() {
         val text = _state.value.open?.draft?.trim().orEmpty()
         if (text.isNotEmpty()) sendText(text, clearDraft = true)
@@ -638,7 +651,9 @@ class HelpersViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch {
             try {
                 client.sendHelperText(id, text)
-                editFor(id) { it.copy(sending = false, draft = if (clearDraft) "" else it.draft) }
+                // Words typed after the tap were not sent, so only the sent ones go, on the page and in what was kept when it closed.
+                if (clearDraft && kept.of(id)[DRAFT]?.trim() == text) kept.keep(id, emptyMap())
+                editFor(id) { it.copy(sending = false, draft = if (clearDraft && it.draft.trim() == text) "" else it.draft) }
                 say(w().s(R.string.helpers_sent))
             } catch (e: HqUnavailable) {
                 val conflict = e.message?.contains("HTTP 409") == true
@@ -767,7 +782,8 @@ class HelpersViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     private fun openStart() {
-        _state.update { it.copy(start = StartForm()) }
+        _state.update { it.copy(start = parkedStart ?: StartForm()) }
+        parkedStart = null
         loadHosts()
         refreshGithub()
     }
@@ -859,6 +875,8 @@ class HelpersViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     private companion object {
+        /** The one place a helper's page is typed in, as [KeptDrafts] names it. */
+        const val DRAFT = ""
         const val POLL_MS = 8_000L
         const val SCREEN_MS = 5_000L
         const val LANES_MS = 60_000L

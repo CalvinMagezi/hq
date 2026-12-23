@@ -4663,7 +4663,7 @@
     <string name="inbox_chip_hq">HQ</string>
     <string name="inbox_back">Back to Inbox</string>
     <string name="inbox_needs_offline_none">HQ has not answered yet, so what waits on you cannot be shown.</string>
-    <string name="inbox_needs_offline_last">HQ is not answering. These are the last things it asked.</string>
+    <string name="inbox_needs_offline_last">Can\'t get to HQ right now. These are the last things it asked.</string>
     <string name="inbox_take_a_look">Take a look</string>
     <string name="inbox_decided_today">You decided today</string>
     <string name="inbox_if_allowed">HQ records your yes. What asked then goes ahead.</string>

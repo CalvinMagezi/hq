@@ -19,4 +19,14 @@ class AttachPickerWordsTest {
         assertNull(typed.copy(pickQuery = "", pickPhase = PickPhase.Done).pickSays)
         assertNull(typed.copy(pickResults = listOf(Attached("a", "Prices")), pickPhase = PickPhase.Done).pickSays)
     }
+
+    @Test fun aClosedSheetKeepsTheJobAndWhatGoesWithItButNotItsSearch() {
+        val form = StartForm(job = "Move the build", harness = "codex", host = "studio", note = Attached("a", "Plan"), picking = AttachKind.Task, pickQuery = "x", error = "HQ did not answer")
+        assertEquals(StartForm(job = "Move the build", harness = "codex", host = "studio", note = Attached("a", "Plan")), form.parked())
+    }
+
+    @Test fun anEmptySheetOrOneAlreadyStartingKeepsNothing() {
+        assertNull(StartForm(harness = "codex").parked())
+        assertNull(StartForm(job = "Move the build", busy = true).parked())
+    }
 }
