@@ -7,6 +7,7 @@ use serde_json::Value;
 /// What `tool` called with `args` would do, when its arguments alone do not say.
 pub fn for_call(tool: &str, args: &Value) -> Option<String> {
     match tool {
+        crate::run_steps::TOOL => describe_steps(args),
         #[cfg(unix)]
         "host_add" => crate::agent_host::pairing::describe_add(args),
         crate::config_edit::CONFIG_TOOL => crate::config_edit::describe_config(args),
@@ -21,6 +22,7 @@ pub fn for_call(tool: &str, args: &Value) -> Option<String> {
         crate::routines::TOOL => crate::routines::describe(args),
         crate::host_update::TOOL => crate::host_update::describe(args),
         crate::host_clean::TOOL => crate::host_clean::describe(args),
+        crate::host_fix::TOOL => crate::host_fix::describe(args),
         crate::host_undo::TOOL => crate::host_undo::describe(args),
         crate::desktop_mod::TOOL => crate::desktop_mod::describe(args),
         crate::job_card::TOOL => crate::job_card::describe(args),
@@ -59,6 +61,9 @@ pub fn summary(tool: &str, args: &Value) -> Option<Value> {
 pub fn summary_with_completeness(tool: &str, args: &Value) -> Option<(Value, bool)> {
     // A tool with its own summary keeps it, and a call it cannot read has none: arguments the tool
     // itself would not run are not shown as if they were a plain account.
+    if tool == crate::run_steps::TOOL {
+        return steps_summary(args);
+    }
     let own = match tool {
         crate::browser::TOOL if crate::browser::sign_in::types_a_login(args) => {
             crate::browser::sign_in::summary(args).map(Some)
@@ -93,6 +98,64 @@ pub fn summary_with_completeness(tool: &str, args: &Value) -> Option<(Value, boo
                 .collect(),
         ),
         complete,
+    ))
+}
+
+/// One line per step of a `run_steps` call: the tool, then its facts as its own card would show
+/// them. The flag is false when anything was cut, so the card says to read it all.
+fn step_lines(args: &Value) -> Option<(Vec<Row>, bool)> {
+    let mut complete = true;
+    let rows = crate::run_steps::parse(args)
+        .ok()?
+        .iter()
+        .enumerate()
+        .map(|(i, step)| {
+            let facts = summary_with_completeness(&step.tool, &step.args);
+            let text = match &facts {
+                Some((Value::Array(rows), whole)) => {
+                    complete &= whole;
+                    rows.iter()
+                        .map(|r| {
+                            format!(
+                                "{}: {}",
+                                r["label"].as_str().unwrap_or_default(),
+                                r["value"].as_str().unwrap_or_default()
+                            )
+                        })
+                        .collect::<Vec<_>>()
+                        .join("; ")
+                }
+                _ => "no arguments".into(),
+            };
+            let (text, whole) = plain(&Value::String(text), VALUE_LIMIT);
+            complete &= whole;
+            (format!("{}. {}", i + 1, words(&step.tool)), text)
+        })
+        .collect();
+    Some((rows, complete))
+}
+
+fn steps_summary(args: &Value) -> Option<(Value, bool)> {
+    let (rows, complete) = step_lines(args)?;
+    Some((
+        Value::Array(
+            rows.into_iter()
+                .map(|(label, value)| serde_json::json!({ "label": label, "value": value }))
+                .collect(),
+        ),
+        complete,
+    ))
+}
+
+fn describe_steps(args: &Value) -> Option<String> {
+    let (rows, _) = step_lines(args)?;
+    let lines = rows
+        .iter()
+        .map(|(label, value)| format!("{label}: {value}"))
+        .collect::<Vec<_>>()
+        .join("\n");
+    Some(format!(
+        "If approved, HQ runs these in this order and stops at the first that fails:\n{lines}"
     ))
 }
 
@@ -230,6 +293,10 @@ pub fn title_for(tool: &str, args: &Value) -> Option<String> {
         return Some(title);
     }
     let sentence = match tool {
+        crate::run_steps::TOOL => {
+            let steps = crate::run_steps::parse(args).ok()?.len();
+            return Some(format!("HQ wants to run {steps} steps"));
+        }
         crate::host_run::TOOL => {
             return Some(match host() {
                 Some(h) => format!("HQ wants to run a command on {h}"),
@@ -246,6 +313,12 @@ pub fn title_for(tool: &str, args: &Value) -> Option<String> {
             return Some(match host() {
                 Some(h) => format!("HQ wants to give back disk space on {h}"),
                 None => "HQ wants to give back disk space on a computer".into(),
+            });
+        }
+        crate::host_fix::TOOL => {
+            return Some(match host() {
+                Some(h) => format!("HQ wants to change something on {h}"),
+                None => "HQ wants to change something on a computer".into(),
             });
         }
         crate::host_undo::TOOL => {
@@ -391,7 +464,7 @@ pub fn card_limit(tool: &str) -> usize {
         crate::my_tool::CARD_CHARS
     } else if tool == crate::desktop_mod::TOOL {
         crate::desktop_mod::CARD_CHARS
-    } else if FILE_WRITE_TOOLS.contains(&tool) {
+    } else if FILE_WRITE_TOOLS.contains(&tool) || tool == crate::run_steps::TOOL {
         FILE_WRITE_CARD_CHARS
     } else {
         3000
@@ -756,5 +829,33 @@ mod tests {
         let bad = for_call("host_add", &json!({ "join": "hqjoin1.???" })).unwrap();
         assert!(bad.contains("does not decode"), "{bad}");
         assert!(for_call("task_delete", &json!({ "id": "t-1" })).is_none());
+    }
+}
+
+#[cfg(test)]
+mod steps_tests {
+    use super::{summary_with_completeness, title_for};
+    use serde_json::json;
+
+    #[test]
+    fn a_batch_card_says_how_many_and_lists_each_step() {
+        let two = json!({"steps": [
+            {"tool": "git_status"},
+            {"tool": "git_commit", "args": {"message": "x"}},
+        ]});
+        assert_eq!(
+            title_for("run_steps", &two).as_deref(),
+            Some("HQ wants to run 2 steps")
+        );
+        let (rows, complete) = summary_with_completeness("run_steps", &two).unwrap();
+        assert_eq!(rows[0]["label"], "1. Git status");
+        assert_eq!(rows[1]["value"], "Message: x");
+        assert!(complete);
+        let long = json!({"steps": [
+            {"tool": "git_status"},
+            {"tool": "git_commit", "args": {"message": "x".repeat(900)}},
+        ]});
+        let (_, complete) = summary_with_completeness("run_steps", &long).unwrap();
+        assert!(!complete, "a cut row says the card must be read");
     }
 }

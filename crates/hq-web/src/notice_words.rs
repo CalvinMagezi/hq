@@ -86,6 +86,7 @@ fn tool_label(tool: &str) -> &'static str {
         "remote_mcp_remove" => "Disconnect a tool server",
         "helper_setup" => "Install coding helpers",
         "harness_session_spawn" => "Start a helper",
+        "run_steps" => "Run several steps",
         _ => "A tool call",
     }
 }
@@ -229,6 +230,15 @@ mod tests {
         let n = notice_for(Some(&approval("calendar_list_events", json!({}))), None).unwrap();
         assert_eq!(n["tier"], "R0");
         assert_eq!(n["wrist"]["approve"], true);
+    }
+
+    #[test]
+    fn a_card_for_several_steps_is_never_low_risk() {
+        let n = notice_for(Some(&approval("run_steps", json!({}))), None).unwrap();
+        assert_eq!(n["label"], "Run several steps");
+        assert_eq!(n["tier"], "R2");
+        assert_eq!(n["batch"], false);
+        assert_eq!(n["lock"]["allow"], false);
     }
 
     #[test]

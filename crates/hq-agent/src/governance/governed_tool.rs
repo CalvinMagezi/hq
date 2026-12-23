@@ -543,6 +543,7 @@ impl GovernedTool {
         if let Some(why) = self.egress_refusal(&args) {
             return Ok(text_result(why));
         }
+        super::batch::mark_ran();
         let warning = self.track_read_before_write(&args);
         let taint_source = self.taint_source_of_run(&args);
         // Here, where every allowed call ends up, so no permission mode starts a helper wide.
@@ -1013,9 +1014,16 @@ impl GovernedTool {
             tainted: self.taint.is_tainted(),
             taint_source: self.taint.source(),
         };
-        let denial = approval
-            .check_asked_noted(tool_name, args, because, instead.as_deref())
-            .await;
+        // In a batch, one card can stand for this call and the ones after it (`batch.rs`).
+        let note = instead.as_deref();
+        let denial = match super::batch::answer(approval, tool_name, args, &because, note).await {
+            Some(answer) => answer,
+            None => {
+                approval
+                    .check_asked_noted(tool_name, args, because, note)
+                    .await
+            }
+        };
         // The owner approved exactly this call: tell the tool so, bound to its arguments.
         if denial.is_none()
             && tool_name == hq_tools::harness_session::unsandboxed::SPAWN_TOOL
@@ -1064,6 +1072,15 @@ impl GovernedTool {
                 hq_tools::host_clean::MARKER_ARG.into(),
                 Value::String(digest),
             );
+        }
+        // The same for a fix on a computer: exactly this change on exactly this computer.
+        if denial.is_none()
+            && tool_name == hq_tools::host_fix::TOOL
+            && hq_tools::host_fix::changes_computer(args)
+            && let Some(map) = args.as_object_mut()
+        {
+            let digest = hq_core::approval_key::args_digest(&Value::Object(map.clone()));
+            map.insert(hq_tools::host_fix::MARKER_ARG.into(), Value::String(digest));
         }
         // The same for putting files back: exactly this restore point on exactly this computer.
         if denial.is_none()
@@ -1139,6 +1156,7 @@ impl GovernedTool {
             map.remove(hq_tools::harness_session::tainted_launch::MARKER_ARG);
             map.remove(hq_tools::host_update::MARKER_ARG);
             map.remove(hq_tools::host_clean::MARKER_ARG);
+            map.remove(hq_tools::host_fix::MARKER_ARG);
             map.remove(hq_tools::host_undo::MARKER_ARG);
             map.remove(hq_tools::browser::MARKER_ARG);
             map.remove(hq_tools::browser::SESSION_ARG);

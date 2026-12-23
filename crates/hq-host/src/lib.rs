@@ -115,6 +115,8 @@ mod lockdown;
 #[cfg(unix)]
 mod merge;
 #[cfg(unix)]
+mod ops;
+#[cfg(unix)]
 mod pane;
 #[cfg(unix)]
 mod phone_adb;

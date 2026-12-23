@@ -106,12 +106,15 @@ async fn start_all(
         spawn_discord(config, &vault, &db);
         spawn_telegram(config, &vault, &db);
     }
-    spawn_web_server(config, &vault, &db, early);
+    let web = spawn_web_server(config, &vault, &db, early);
 
     println!("All components running. Press Ctrl+C to stop.");
     println!();
     wait_for_shutdown_signal().await;
     println!("\nShutting down...");
+    if let Some(web) = &web {
+        hq_web::save_running_replies(web).await;
+    }
     shutdown.trigger();
     cleanup.run_all(CLEANUP_FAILSAFE).await;
     tokio::time::sleep(SHUTDOWN_SETTLE).await;
@@ -288,12 +291,12 @@ fn spawn_web_server(
     vault: &Arc<VaultClient>,
     db: &Arc<Database>,
     early: Option<hq_web::hello::StartingServer>,
-) {
+) -> Option<Arc<hq_web::WsState>> {
     let web_auth_token = config.web_auth_token.clone();
     if let Err(e) = hq_web::auth::check_web_bind(&config.web_bind, web_auth_token.as_deref()) {
         tracing::error!("ws: not starting the web server: {e}");
         eprintln!("Web server not started: {e}");
-        return;
+        return None;
     }
     let state = build_web_state(
         config,
@@ -305,19 +308,21 @@ fn spawn_web_server(
     );
     if let Some(server) = early {
         server.progress.at(STEP_ALMOST_READY);
-        server.ready(hq_web::create_router(state));
+        server.ready(hq_web::create_router(state.clone()));
         info!(
             port = config.ws_port,
             "ws: serving on the port opened at start"
         );
-        return;
+        return Some(state);
     }
     let (bind, port) = (config.web_bind.clone(), config.ws_port);
     let required = web_port_required(config);
+    let served = state.clone();
     tokio::spawn(async move {
         info!(port, "ws: starting server");
-        serve_web(state, &bind, port, required).await;
+        serve_web(served, &bind, port, required).await;
     });
+    Some(state)
 }
 
 /// Shared state for the web server: tool registry, UI directory and token.

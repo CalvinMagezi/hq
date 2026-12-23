@@ -48,6 +48,9 @@ const SECRET_KEY_HINTS: &[&str] = &[
 
 pub(super) type SharedRecord = Arc<Mutex<TurnRecord>>;
 
+/// The line under a reply that HQ stopped in the middle of.
+pub(super) const RESTART_NOTE: &str = "_HQ restarted before this reply was finished._";
+
 #[derive(Default)]
 pub(crate) struct TurnRecord {
     content: String,
@@ -511,6 +514,21 @@ impl TurnRecord {
         }
         self.credited_steps = self.steps.len();
         self.credits.push(entry);
+    }
+
+    /// HQ is stopping mid-reply: says so under what was written. A turn HQ started itself that
+    /// wrote nothing yet leaves nothing behind.
+    pub(super) fn cut_by_restart(&mut self) {
+        let did_work = !self.content.trim().is_empty() || !self.steps.is_empty();
+        if !did_work && self.driver.is_some() {
+            return;
+        }
+        let written = self.content.trim_end().len();
+        self.content.truncate(written);
+        if written > 0 {
+            self.content.push_str("\n\n");
+        }
+        self.content.push_str(RESTART_NOTE);
     }
 
     /// Takes the reply for saving, once. `final_text` replaces the streamed text

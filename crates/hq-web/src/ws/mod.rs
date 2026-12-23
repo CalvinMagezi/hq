@@ -21,7 +21,11 @@ mod helpers;
 #[cfg(test)]
 mod main_chat_tests;
 mod record;
+#[cfg(test)]
+use record::RESTART_NOTE;
 mod request;
+mod restart;
+pub use restart::save_running_replies;
 #[cfg(test)]
 mod screen_tests;
 #[cfg(test)]

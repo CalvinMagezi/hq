@@ -71,7 +71,7 @@ fn host_word(args: &Value) -> String {
     arg_str(args, "host").trim().to_string()
 }
 
-fn plain_host(s: &str) -> bool {
+pub(crate) fn plain_host(s: &str) -> bool {
     !s.is_empty()
         && s.chars().count() <= MAX_HOST_CHARS
         && s.chars()
