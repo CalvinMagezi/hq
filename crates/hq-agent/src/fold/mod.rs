@@ -16,6 +16,7 @@
 //! - Turn-aligned. A fold ends on a reply and the tail starts on the owner's next message.
 
 pub mod history;
+mod model_text;
 pub mod open_matters;
 pub mod rules;
 pub mod topic_card;
@@ -448,6 +449,12 @@ pub fn split_relations(raw: &str, range: &[StoredMessage]) -> (String, Vec<Relat
         return (raw.to_string(), Vec::new());
     };
     let (summary, section) = raw.split_at(at);
+    // The marks of a bold or heading `RELATIONS:` belong to it, not to the summary's last line.
+    let last_line = summary.rfind('\n').map_or(0, |n| n + 1);
+    let summary = match summary[last_line..].trim().trim_matches(['*', '#', ' ']) {
+        "" => &summary[..last_line],
+        _ => summary,
+    };
     let mut out = Vec::new();
     for line in section.lines().skip(1) {
         let Some(rel) = parse_relation_line(line.trim(), range) else {
@@ -461,7 +468,7 @@ pub fn split_relations(raw: &str, range: &[StoredMessage]) -> (String, Vec<Relat
 }
 
 fn parse_relation_line(line: &str, range: &[StoredMessage]) -> Option<Relation> {
-    let rest = line.strip_prefix("- ")?;
+    let rest = model_text::bullet(line)?;
     let (relation, rest) = rest.split_once(':')?;
     let relation = relation.trim();
     if !RELATIONS.contains(&relation) {

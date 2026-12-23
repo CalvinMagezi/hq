@@ -336,6 +336,10 @@ fn relations_need_a_known_kind_a_real_ref_and_both_names_in_that_message() {
     assert_eq!(relations.len(), 1, "{relations:?}");
     assert_eq!(relations[0].object, "Example Estates");
     assert!(relations[0].evidence.starts_with("chat:t/abcdef12"));
+    let (summary, relations) =
+        split_relations(&raw.replace("RELATIONS:", "**RELATIONS:**"), &range);
+    assert_eq!(summary, "Goal as of this block: rent");
+    assert_eq!(relations.len(), 1, "{relations:?}");
     let (same, none) = split_relations("no section here", &range);
     assert_eq!(same, "no section here");
     assert!(none.is_empty());

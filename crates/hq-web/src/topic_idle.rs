@@ -5,6 +5,7 @@
 //! tick does nothing while a device is showing the chat or a reply is streaming, so the list never
 //! changes under someone reading it. Off unless Topics is on.
 
+use std::collections::{BTreeMap, HashSet};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -161,9 +162,9 @@ async fn say_what_was_tidied(state: &Arc<WsState>, thread_id: &str, looking: boo
     }
 }
 
-/// After a failed classifier call, how long before the next try (a provider that is down would
-/// otherwise be called every pass).
-const CLASSIFY_BACKOFF: Duration = Duration::from_secs(60 * 60);
+/// After a failed call, how long before the next try (a provider that is down would otherwise be
+/// called every pass).
+const RETRY_AFTER: Duration = Duration::from_secs(60 * 60);
 
 static CLASSIFY_RETRY_AT: std::sync::Mutex<Option<std::time::Instant>> =
     std::sync::Mutex::new(None);
@@ -216,13 +217,27 @@ async fn classify(state: &Arc<WsState>, thread_id: &str, summarizer: Option<&dyn
         Err(e) => {
             tracing::warn!("topics: the classifier failed, trying again in an hour: {e:#}");
             *CLASSIFY_RETRY_AT.lock().unwrap_or_else(|e| e.into_inner()) =
-                Some(std::time::Instant::now() + CLASSIFY_BACKOFF);
+                Some(std::time::Instant::now() + RETRY_AFTER);
         }
     }
 }
 
-/// Writes the summaries that are due (`topics.summaries`, on by default). A failure is logged and
-/// the next pass tries again.
+/// Topics whose summary failed, and when each may be tried again. Only a few topics are read in one
+/// pass, newest first, so one that keeps failing would take every pass and the day's calls from
+/// the others.
+static SUMMARY_RETRY_AT: std::sync::Mutex<BTreeMap<String, std::time::Instant>> =
+    std::sync::Mutex::new(BTreeMap::new());
+
+/// The topics to leave out of this pass, forgetting the ones whose wait is over.
+fn resting_topics() -> HashSet<String> {
+    let now = std::time::Instant::now();
+    let mut waiting = SUMMARY_RETRY_AT.lock().unwrap_or_else(|e| e.into_inner());
+    waiting.retain(|_, at| *at > now);
+    waiting.keys().cloned().collect()
+}
+
+/// Writes the summaries that are due (`topics.summaries`, on by default). A topic whose summary
+/// fails is logged and waits an hour.
 async fn summarize(state: &Arc<WsState>, thread_id: &str, summarizer: Option<&dyn Summarizer>) {
     let config = hq_core::config::HqConfig::load_cached()
         .ok()
@@ -241,14 +256,15 @@ async fn summarize(state: &Arc<WsState>, thread_id: &str, summarizer: Option<&dy
     if left == 0 {
         return;
     }
-    let mut due = match topic_summary::due(&state.db, thread_id, chrono::Utc::now()) {
-        Ok(d) if !d.is_empty() => d,
-        Ok(_) => return,
-        Err(e) => {
-            tracing::debug!("topics: could not look for summaries to write: {e:#}");
-            return;
-        }
-    };
+    let mut due =
+        match topic_summary::due(&state.db, thread_id, chrono::Utc::now(), &resting_topics()) {
+            Ok(d) if !d.is_empty() => d,
+            Ok(_) => return,
+            Err(e) => {
+                tracing::debug!("topics: could not look for summaries to write: {e:#}");
+                return;
+            }
+        };
     let built;
     let writer: &dyn Summarizer = match summarizer {
         Some(s) => s,
@@ -266,7 +282,18 @@ async fn summarize(state: &Arc<WsState>, thread_id: &str, summarizer: Option<&dy
         }
         Ok(())
     });
+    let tried: Vec<String> = due.iter().map(|d| d.topic.id.clone()).collect();
     let written = topic_summary::write(&state.db, due, writer).await;
+    let again = std::time::Instant::now() + RETRY_AFTER;
+    SUMMARY_RETRY_AT
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .extend(
+            tried
+                .into_iter()
+                .filter(|id| !written.contains(id))
+                .map(|id| (id, again)),
+        );
     if !written.is_empty() {
         tracing::info!(topics = written.len(), "topics: summaries written");
     }
@@ -432,6 +459,37 @@ mod tests {
             })
             .unwrap();
         assert_eq!(line.as_deref(), Some("waiting on the quote"));
+    }
+
+    #[tokio::test]
+    async fn a_topic_whose_summary_fails_waits_instead_of_being_paid_for_every_pass() {
+        struct Down(std::sync::atomic::AtomicUsize);
+        #[async_trait::async_trait]
+        impl Summarizer for Down {
+            fn model(&self) -> String {
+                "down".into()
+            }
+            async fn summarize(&self, _: &str, _: &str) -> anyhow::Result<String> {
+                self.0.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                anyhow::bail!("no answer")
+            }
+        }
+        let state = state();
+        old_chat_with_a_topic(&state);
+        let main = state
+            .db
+            .with_conn(|c| {
+                c.execute(
+                    "UPDATE topics SET last_activity_at = '2026-11-01T10:04:00+00:00'",
+                    [],
+                )?;
+                Ok(hq_db::chat::main_thread(c)?.thread_id)
+            })
+            .unwrap();
+        let down = Down(Default::default());
+        summarize(&state, &main, Some(&down)).await;
+        summarize(&state, &main, Some(&down)).await;
+        assert_eq!(down.0.load(std::sync::atomic::Ordering::Relaxed), 1);
     }
 
     #[tokio::test]
