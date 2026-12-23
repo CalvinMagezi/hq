@@ -929,7 +929,7 @@ function TasksPage() {
     </div>
   )
 
-  const staleNote = unreachable && (
+  const staleNote = unreachable && tasks.length > 0 && (
     <div className="a-stale" role="status">
       <AlertTriangle className="a-ic" aria-hidden="true" />
       <span>{t('tasks_unreachable')}</span>

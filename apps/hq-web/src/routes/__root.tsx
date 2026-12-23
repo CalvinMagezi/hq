@@ -47,7 +47,7 @@ import appCss from '../../app.css?url'
 import '~/components/tasks/leaf.css'
 import { t } from '~/strings'
 import { startDataCounter } from '~/lib/dataUsage'
-import { useRefreshOn } from '~/lib/useRefreshOn'
+import { useCatchUp, useRefreshOn } from '~/lib/useRefreshOn'
 import { usePrintInLight } from '~/lib/printTheme'
 import { visibleTimer } from '~/lib/visibleTimer'
 import type { OpenRouterUsageResponse } from '~/lib/openrouterUsageApi'
@@ -145,12 +145,26 @@ function RootComponent() {
       <WebSocketProvider>
         <NoteChangedBridge />
         <SetupRedirect />
+        <CatchUpQueries />
         <VaultShell embedded={embedded} />
         {/* The app has its own quick note screen. */}
         {!embedded && <QuickNoteOverlay />}
       </WebSocketProvider>
     </RootDocument>
   )
+}
+
+/** When HQ comes back, what failed or went out of date while it was away is asked for again, so no page waits for a tap. */
+function CatchUpQueries() {
+  const client = useQueryClient()
+  const before = useRef(false)
+  useCatchUp(() => {
+    // The first link of a page's life opens just after its first loads: only the ones that failed are asked again.
+    const again = before.current
+    before.current = true
+    void client.refetchQueries({ type: 'active', predicate: (q) => q.state.status === 'error' || (again && q.isStale()) })
+  })
+  return null
 }
 
 function SetupRedirect() {

@@ -9,6 +9,7 @@ import { MarkdownViewer } from '../MarkdownViewer'
 import { dayAndTime } from '~/lib/time'
 import { failWords } from '~/lib/failWords'
 import { LoadFailed } from '~/components/ui/LoadFailed'
+import { useCatchUp } from '~/lib/useRefreshOn'
 import './leaf.css'
 
 /** A task's comment thread: loads, follows other tabs' comments live, and posts new ones. */
@@ -42,6 +43,8 @@ export function TaskComments({ taskId }: { taskId: string }) {
       if ((msg.type === 'task:comment_added' && msg.task_id === taskId) || msg.type === 'task:sync') loadComments()
     })
   }, [taskId, subscribe, loadComments])
+
+  useCatchUp(loadComments)
 
   const handlePostComment = async () => {
     const body = commentText.trim()

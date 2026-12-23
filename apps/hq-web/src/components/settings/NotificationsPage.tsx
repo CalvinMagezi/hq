@@ -15,6 +15,7 @@ import {
 import { t, type StringKey } from '~/strings'
 import { SilenceSection } from './SilenceSection'
 import { LoadFailed } from '~/components/ui/LoadFailed'
+import { useCatchUp } from '~/lib/useRefreshOn'
 
 export type NotificationsMode = PushState | 'shared' | 'hub' | null
 
@@ -159,6 +160,10 @@ export function NotificationsPage() {
     setPrefs(readPushPrefs())
     look()
   }, [look])
+
+  useCatchUp(() => {
+    if (loadFailed) look()
+  })
 
   const toggle = async (key: keyof PushPrefs) => {
     const base = state === 'on' ? prefs : { needs: false, updates: false, details: prefs.details }

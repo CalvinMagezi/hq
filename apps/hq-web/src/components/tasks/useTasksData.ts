@@ -3,6 +3,7 @@ import { useShallow } from 'zustand/react/shallow'
 import { useHQStore } from '~/store/hqStore'
 import { fetchFoldersClient, fetchInitiativesClient, fetchSpacesClient, fetchTasksClient } from '~/lib/tasksApi'
 import { useWS } from '~/context/WebSocketContext'
+import { useCatchUp } from '~/lib/useRefreshOn'
 
 /** The tasks page's store slice, plus loaders that refresh it from the server. */
 export function useTasksData() {
@@ -71,6 +72,12 @@ export function useTasksData() {
     loadTaxonomy()
     loadTasks()
   }, [loadTaxonomy, loadTasks])
+
+  // Changes made while the link was down sent their events to nobody.
+  useCatchUp(() => {
+    void loadTaxonomy()
+    void loadTasks()
+  })
 
   // Fallback for task mutations that didn't originate in this browser tab
   // (agent tool calls via MCP): tasks_watch.rs polls the DB and broadcasts
