@@ -77,19 +77,22 @@ class ComposerController(
 
     /** Takes the files the system picker returned: too big or empty ones become error chips, the rest start uploading. */
     fun addFiles(uris: List<Uri>) {
-        for (uri in uris) {
-            if (state.value.files.size >= MAX_FILES) {
-                state.update { it.copy(notice = Notice("You can attach up to $MAX_FILES files to a message.")) }
-                return
+        scope.launch {
+            for (uri in uris) {
+                // Asked off the screen's thread: a cloud drive can take seconds to say what a file is called.
+                val about = withContext(Dispatchers.IO) { describe(uri) }
+                if (state.value.files.size >= MAX_FILES) {
+                    state.update { it.copy(notice = Notice("You can attach up to $MAX_FILES files to a message.")) }
+                    return@launch
+                }
+                val reject = when { about.size == 0L -> FileError.Empty; about.size > MAX_BYTES -> FileError.TooBig; else -> null }
+                val file = PendingFile(
+                    UUID.randomUUID().toString(), uri.toString(), about.name, about.size, about.mime,
+                    if (reject == null) FileStatus.Uploading else FileStatus.Failed, reject,
+                )
+                state.update { it.copy(files = it.files + file) }
+                if (reject == null) upload(file.id)
             }
-            val (name, size) = describe(uri)
-            val reject = when { size == 0L -> FileError.Empty; size > MAX_BYTES -> FileError.TooBig; else -> null }
-            val file = PendingFile(
-                UUID.randomUUID().toString(), uri.toString(), name, size, app.contentResolver.getType(uri).orEmpty(),
-                if (reject == null) FileStatus.Uploading else FileStatus.Failed, reject,
-            )
-            state.update { it.copy(files = it.files + file) }
-            if (reject == null) upload(file.id)
         }
     }
 
@@ -121,11 +124,20 @@ class ComposerController(
     private fun update(id: String, change: (PendingFile) -> PendingFile) =
         state.update { s -> s.copy(files = s.files.map { if (it.id == id) change(it) else it }) }
 
-    private fun describe(uri: Uri): Pair<String, Long> {
-        app.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE), null, null, null)?.use { c ->
-            if (c.moveToFirst()) return (c.getString(0) ?: "file") to (if (c.isNull(1)) -1L else c.getLong(1))
+    private class About(val name: String, val size: Long, val mime: String)
+
+    /** What the app that holds the file says about it. One that refuses or fails is no reason to close: the upload then says what went wrong. */
+    private fun describe(uri: Uri): About {
+        val unnamed = uri.lastPathSegment ?: "file"
+        return try {
+            val mime = app.contentResolver.getType(uri).orEmpty()
+            app.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE), null, null, null)?.use { c ->
+                if (c.moveToFirst()) About(c.getString(0) ?: "file", if (c.isNull(1)) -1L else c.getLong(1), mime) else null
+            } ?: About(unnamed, -1L, mime)
+        } catch (e: RuntimeException) {
+            android.util.Log.w("hq-composer", "a picked file could not be described: " + e.javaClass.simpleName)
+            About(unnamed, -1L, "")
         }
-        return (uri.lastPathSegment ?: "file") to -1L
     }
 
     companion object {

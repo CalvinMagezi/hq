@@ -69,6 +69,8 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
     private val topicChats = TopicChats(client, _state, viewModelScope)
     /** A message from a topic's page is waiting for that topic's chat to be made, so a second tap does not send it twice. */
     private var movingToChat = false
+    /** A message was tapped to send and HQ is being asked something first (the newest messages, or what an edit removes). */
+    private var gettingReady = false
     private val declines = FoldDeclineStore(app.getSharedPreferences(FoldDeclineStore.PREFS, Context.MODE_PRIVATE))
     private val edits = TopicEdits(app, client, _state, viewModelScope, topicActions, topics, declines)
     private val awayPrefs = app.getSharedPreferences(AWAY_PREFS, Context.MODE_PRIVATE)
@@ -341,15 +343,23 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
         }
         // Viewing an old place: go to the latest first, so the reply never lands out of sight.
         if (s.hasNewer && replaceFrom == null) {
-            viewModelScope.launch { if (toLatest()) submit(text, null, files, contexts, replyTo) }
+            // Held until HQ answers, so a second tap on Send meanwhile does not send the same words twice.
+            if (gettingReady) return
+            gettingReady = true
+            viewModelScope.launch {
+                val there = try { toLatest() } finally { gettingReady = false }
+                if (there) submit(text, null, files, contexts, replyTo)
+            }
             return
         }
         // An edit or a regenerate in the main chat deletes every later message, topics' included: the owner is told first.
         if (replaceFrom != null && !confirmed && s.topics.on && s.threadId != null && s.threadId == mainThreadId) {
             val sendNow = files ?: s.files.mapNotNull { it.uploaded }
             val ctx = contexts ?: s.contexts
+            if (gettingReady) return
+            gettingReady = true
             viewModelScope.launch {
-                val impact = try { client.editImpact(s.threadId, replaceFrom) } catch (e: HqUnavailable) { null }
+                val impact = try { client.editImpact(s.threadId, replaceFrom) } catch (e: HqUnavailable) { null } finally { gettingReady = false }
                 // A failed question sends on: the server's own guard still refuses what would drop topic messages.
                 if (impact != null && impact.messages > 0) _state.update { it.copy(topics = it.topics.copy(drop = EditDrop(impact, replaceFrom, text, sendNow, ctx, fromComposer))) }
                 else submit(text, replaceFrom, files, contexts, replyTo, confirmed = true)
@@ -919,8 +929,11 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
 
     private fun retry() {
         val last = _state.value.messages.lastOrNull { it.speaker == Speaker.User && !it.sending && !it.id.startsWith("local-") } ?: return
-        // A question sent from another device, or before this phone restarted, is not remembered here: its saved words and files are run again.
-        val q = lastQuestion?.takeIf { it.threadId == _state.value.threadId }
+        // Run again needs HQ now: said, not left as a tap that did nothing.
+        if (!_state.value.connected) return _state.update { it.copy(notice = Notice(getApplication<Application>().getString(R.string.chat_regenerate_waits))) }
+        // What this phone remembers is used only for the question that failed. One that waited behind another reply, came from another
+        // device or was sent before a restart is not remembered here: its own saved words and files are run again.
+        val q = lastQuestion?.takeIf { it.threadId == _state.value.threadId && MessageSendState.isSame(it.text, last) }
         submit(q?.text ?: last.text, replaceFrom = last.id, files = q?.files ?: last.files, contexts = q?.contexts ?: emptyList())
     }
 

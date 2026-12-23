@@ -75,8 +75,10 @@ fun ConnectionSheet(status: Connection, facts: ConnectionFacts, actions: Connect
                 }
                 else -> {
                     val words = ConnectionWords.of(status)
-                    Text(stringResource(words.res, *words.args.toTypedArray()), style = HqType.H2, color = Mts.Ink)
-                    ConnectionWords.reason(status)?.let { Text(stringResource(it), style = HqType.BodySm, color = Mts.InkMuted) }
+                    val title = stringResource(words.res, *words.args.toTypedArray())
+                    Text(title, style = HqType.H2, color = Mts.Ink)
+                    ConnectionWords.reason(status)?.let { stringResource(it) }?.takeUnless { ConnectionWords.repeats(title, it) }
+                        ?.let { Text(it, style = HqType.BodySm, color = Mts.InkMuted) }
                     ConnectionWords.outcome(status, true)?.let { Text(stringResource(it), style = HqType.BodySm, color = Mts.InkMuted) }
                     facts.savedAt?.let { Fact(R.string.conn_fact_saved, it) }
                 }

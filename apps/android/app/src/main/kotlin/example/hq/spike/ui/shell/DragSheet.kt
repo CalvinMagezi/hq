@@ -32,6 +32,9 @@ import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.Velocity
 import kotlin.coroutines.cancellation.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -70,9 +73,21 @@ object SheetMotion {
     /** The dim behind the sheet, 0 to 1 of its full strength: fully there at rest, gone when the sheet is. Nothing before the sheet is measured. */
     fun scrimShare(offset: Float, height: Float): Float = if (height <= 0f) 0f else (1f - offset / height).coerceIn(0f, 1f)
 
+    /** Below this height the phone is held sideways, and a sheet takes nearly all of it. */
+    const val SHORT_SCREEN_DP = 480
+
+    /** The space left above a tall sheet: [wantedDp], or just a strip to tap when the screen is short, so the sheet has room for what it shows. */
+    fun topDp(wantedDp: Float, screenHeightDp: Int): Float = if (screenHeightDp < SHORT_SCREEN_DP) minOf(wantedDp, SHORT_TOP_DP) else wantedDp
+
+    private const val SHORT_TOP_DP = 24f
+
     /** Where the sheet sits while the system's back gesture is [progress] (0 to 1) of the way across. */
     fun backOffset(progress: Float, height: Float): Float = progress.coerceIn(0f, 1f) * height * BACK_TRAVEL
 }
+
+/** [SheetMotion.topDp] for the screen as it is held now. */
+@Composable
+fun sheetTop(wanted: Dp): Dp = SheetMotion.topDp(wanted.value, LocalConfiguration.current.screenHeightDp).dp
 
 /**
  * One sheet's position while a finger moves it or it moves by itself. A sheet that uses it comes up from the foot of the

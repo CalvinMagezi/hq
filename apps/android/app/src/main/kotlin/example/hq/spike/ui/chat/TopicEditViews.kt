@@ -219,7 +219,7 @@ fun TopicChooserSheet(choice: TopicChoice, title: String, actions: TopicEditActi
 @Composable
 fun TopicFixSheet(fix: TopicFix, actions: TopicEditActions) {
     val back: () -> Unit = if (fix.step == FixStep.List) actions.onCloseFix else ({ actions.onFixStep(FixStep.List) })
-    SheetFrame(back, top = null) {
+    SheetFrame(back, top = null, scrolls = true) {
         // Each step is headed by what it does; the line about HQ filing things wrong belongs to the list of fixes only.
         val title = when (fix.step) { FixStep.List -> R.string.topic_fix_title; FixStep.Rename -> R.string.topic_fix_rename; FixStep.Remove -> R.string.topic_fix_remove }
         Text(stringResource(title), style = HqType.H2, color = Mts.Ink, modifier = Modifier.padding(start = 24.dp, end = 24.dp, bottom = if (fix.step == FixStep.List) 0.dp else 12.dp))

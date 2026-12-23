@@ -19,8 +19,10 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -85,7 +87,7 @@ private const val NANOS = 1e9
 @Composable
 fun StartingScreen(step: Int, seconds: Long, onCapture: () -> Unit) {
     Column(
-        Modifier.fillMaxSize().background(Mts.Surface000).padding(horizontal = 32.dp),
+        Modifier.fillMaxSize().background(Mts.Surface000).verticalScroll(rememberScrollState()).padding(horizontal = 32.dp, vertical = 16.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp, Alignment.CenterVertically), horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         Image(painterResource(R.drawable.hq_mark), null, Modifier.size(88.dp))
