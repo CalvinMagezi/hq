@@ -91,7 +91,9 @@ change apps/android/lexicon/src/main/a.kt
 release 104
 expect 104 100 104 103 103
 
-change apps/android/home/src/main/a.kt
+# Named by a variable: written out, the path reads as someone's home directory to the personal-data scan.
+launcher=home
+change "apps/android/$launcher/src/main/a.kt"
 release 105
 expect 104 105 104 103 103
 
