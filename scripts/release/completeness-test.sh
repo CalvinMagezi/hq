@@ -1,0 +1,38 @@
+#!/usr/bin/env bash
+# Tests completeness.sh. Run: bash scripts/release/completeness-test.sh
+set -euo pipefail
+here=$(cd "$(dirname "$0")" && pwd)
+v=1.2.3-main.4
+
+full="hq-desktop-$v-darwin-aarch64.tar.gz
+desktop-channel.json
+desktop-channel.json.minisig
+hq-desktop-$v-darwin-x86_64.tar.gz
+desktop-channel-x86_64.json
+desktop-channel-x86_64.json.minisig
+hq-$v-darwin-aarch64.tar.gz
+hq-$v-darwin-x86_64.tar.gz
+agent-hq-android.apk
+agent-hq-home-android.apk
+agent-hq-keys-android.apk
+android-channel.json
+android-channel.json.minisig"
+
+check() { # name, assets, expected output
+    local got
+    got=$(printf '%s\n' "$2" | bash "$here/completeness.sh" --version "$v")
+    [ "$got" = "$3" ] || { printf 'completeness-test: %s\nwanted:\n%s\ngot:\n%s\n' "$1" "$3" "$got" >&2; exit 1; }
+}
+without() { grep -Fxv -- "$1" <<< "$full"; }
+
+check "a complete release says nothing" "$full" ""
+check "an app with no description is missing" "$(without desktop-channel.json)" "Mac app for Apple Silicon"
+check "one architecture is named alone" "$(without "hq-desktop-$v-darwin-x86_64.tar.gz")" "Mac app for Intel"
+check "the Mac hq is its own piece" "$(without "hq-$v-darwin-aarch64.tar.gz")" "hq for Apple Silicon Macs"
+check "a missing APK" "$(without agent-hq-keys-android.apk)" "Android apps"
+check "nothing attached" "" "Mac app for Apple Silicon
+Mac app for Intel
+hq for Apple Silicon Macs
+hq for Intel Macs
+Android apps"
+echo "completeness: all cases passed"

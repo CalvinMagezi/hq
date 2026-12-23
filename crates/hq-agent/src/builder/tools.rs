@@ -192,6 +192,7 @@ impl SessionBuilder {
         }
         // Only a session the owner drives from a chat has an approval store, so only it can ask.
         if let Some(approval) = &self.owner_approval {
+            tools.push(Box::new(crate::governance::RunStepsTool));
             tools.push(Box::new(crate::governance::AskOwnerTool::new(
                 approval.clone(),
                 taint.clone(),

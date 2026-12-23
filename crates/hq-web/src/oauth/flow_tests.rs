@@ -32,6 +32,25 @@ impl HqTool for Fake {
     }
 }
 
+/// A tool that runs and says it did not work.
+struct Broken;
+
+#[async_trait::async_trait]
+impl HqTool for Broken {
+    fn name(&self) -> &str {
+        "git_log"
+    }
+    fn description(&self) -> &str {
+        "fails"
+    }
+    fn parameters(&self) -> Value {
+        json!({})
+    }
+    async fn execute(&self, _args: Value) -> anyhow::Result<Value> {
+        Ok(json!({"ok": false, "exit_code": 1}))
+    }
+}
+
 /// Hands back the arguments it ran with, markers included.
 struct EchoArgs;
 
@@ -104,11 +123,15 @@ fn app_and_db_consenting_at(consent: &str) -> (axum::Router, Arc<WsState>, tempf
         "vault_write_note",
         "vault_read",
         "task_create",
+        "git_status",
+        "git_commit",
         "task_history",
         "session_search",
     ] {
         registry.register(Box::new(Fake(name)));
     }
+    registry.register(Box::new(Broken));
+    registry.register(Box::new(hq_tools::run_steps::RunStepsTool));
     registry.register(Box::new(EchoArgs));
     registry.register(Box::new(EchoConfig));
     let vault = tempfile::TempDir::new().unwrap();
@@ -1022,5 +1045,7 @@ async fn a_grant_is_its_own_actor() {
     assert_eq!(logged, actor);
 }
 
+#[cfg(test)]
+mod batch;
 #[cfg(test)]
 mod registry;

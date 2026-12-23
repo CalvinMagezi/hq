@@ -46,6 +46,13 @@ impl ApprovalClass {
 
 /// The class of a call by its tool and arguments.
 pub fn classify(tool: &str, args: &Value) -> ApprovalClass {
+    // One card for several calls counts as its heaviest step, not as the tool that carries them.
+    if tool == hq_tools::run_steps::TOOL
+        && let Ok(steps) = hq_tools::run_steps::parse(args)
+        && let Some(class) = steps.iter().map(|s| classify(&s.tool, &s.args)).max()
+    {
+        return class;
+    }
     if traits::has(tool, Trait::Outward) {
         return ApprovalClass::Outward;
     }
@@ -167,6 +174,11 @@ mod tests {
             ApprovalClass::OutboundRead
         );
         assert_eq!(classify("vault_read", &none), ApprovalClass::InHqRead);
+        let batch = json!({"steps": [
+            {"tool": "list_dir", "args": {"path": "."}},
+            {"tool": "bash", "args": {"command": "make"}},
+        ]});
+        assert_eq!(classify("run_steps", &batch), ApprovalClass::LocalChange);
     }
 
     #[test]
