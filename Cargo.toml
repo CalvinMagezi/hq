@@ -203,7 +203,6 @@ hq-bridge = { path = "crates/hq-bridge" }
 hq-net = { path = "crates/hq-net" }
 hq-mods = { path = "crates/hq-mods" }
 hq-tunnel = { path = "crates/hq-tunnel" }
-hq-desktop = { path = "crates/hq-desktop" }
 hq-edge = { path = "crates/hq-edge" }
 hq-suite-md = { path = "crates/suite/hq-suite-md" }
 hq-suite-ingest = { path = "crates/suite/hq-suite-ingest" }
