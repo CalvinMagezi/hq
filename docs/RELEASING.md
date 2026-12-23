@@ -65,8 +65,11 @@ commit is still main's head and no other Release run is waiting, the job starts 
 at most three runs. A published release is never edited apart from its notes, so the pieces arrive
 in the newer release. To check the newest build, read its notes.
 
-The Intel Mac jobs run on `macos-15-intel` runners and the Apple Silicon ones on `macos-15`, so a
-shortage of one kind does not stop both.
+The Mac app for a processor is built in the same job as its `hq`, so one runner gives both: a
+release that has `hq` for a processor has its app, unless the app itself failed to build. That
+failure leaves the build job green and the release published, and turns "Mac app (sign and publish)"
+red; the error is in the app steps of the Mac build job. The Intel leg runs on `macos-15-intel` and
+the Apple Silicon one on `macos-15`, so a shortage of one kind does not stop both.
 
 ## A Release went red
 
