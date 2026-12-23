@@ -5,7 +5,7 @@ import { isStaleBuildError, recoverPage, type Recovery } from '~/lib/staleBuild'
 import { t } from '~/strings'
 
 /**
- * A page that failed. If an update replaced its code, one reload fixes it. If HQ is not answering, the page says so and
+ * A page that failed. If an update replaced its code, one reload fixes it. If HQ cannot be reached, the page says so and
  * opens by itself when HQ is back. Anything else is a fault in the page: its message is there to read out or copy.
  */
 export function RouteError({ error }: ErrorComponentProps) {

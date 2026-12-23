@@ -2313,7 +2313,7 @@ export const en = {
   settings_failed_messaging: "Couldn't load your messaging apps.",
   settings_failed_safety: "Couldn't load Safety and limits.",
   settings_failed_body: "HQ didn't answer in time. Try again.",
-  page_down: "HQ is not answering, so this page cannot open yet. It opens by itself when HQ is back.",
+  page_down: "HQ can't be reached, so this page cannot open yet. It opens by itself when HQ is back.",
   page_broken: "This page could not be shown.",
   page_broken_details: "What went wrong",
   fail_no_answer: "HQ did not answer. Check your connection and try again.",
