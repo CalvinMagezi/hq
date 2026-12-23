@@ -185,6 +185,9 @@ pub struct Desktop {
     bridge_trust: crate::bridge_holder::BridgeTrust,
     /// What the window signs in to a paired hub with (`hub_session`).
     hub_session: HubSession,
+    version: crate::program::KnownVersion,
+    port_watch: crate::port_holder::PortWatch,
+    in_claude: Arc<claude::KeptViews>,
 }
 
 /// Everything the Helpers tab and a helper's page show.
@@ -335,6 +338,9 @@ impl Desktop {
             try_gate: tokio::sync::Mutex::new(()),
             latest: Mutex::new(Default::default()),
             hub_session: HubSession::default(),
+            version: Default::default(),
+            port_watch: Default::default(),
+            in_claude: Default::default(),
         })
     }
 
@@ -376,7 +382,14 @@ impl Desktop {
             trying.as_deref(),
             &seen,
         );
-        let hubs = self.with_claude(claude::views).await.unwrap_or_default();
+        let hubs = match claude::hq_program(&self.program()) {
+            Ok(bin) => {
+                let db_path = self.config.db_path();
+                self.in_claude
+                    .now(move || claude::blocking(db_path, bin, claude::views))
+            }
+            Err(_) => Vec::new(),
+        };
         let settings = self.settings();
         let dir = hq_core::config::native_host_dir();
         let host_up = self.agents().await.reachable;
@@ -394,6 +407,7 @@ impl Desktop {
     pub async fn helpers_check(&self, id: Option<String>, again: bool) -> HelpersReport {
         if again {
             self.helpers.checker.forget_all();
+            self.in_claude.look_again();
         }
         let dirs = self.search_dirs();
         let mut jobs = Vec::new();
@@ -549,10 +563,11 @@ impl Desktop {
             if !matches!(id, "claude-code" | "claude-desktop") {
                 bail!("Only Claude can be added to a paired hub.");
             }
-            return self
+            let view = self
                 .with_claude(move |db, t| claude::change(db, t, &hub, on))
-                .await
-                .map(Some);
+                .await?;
+            self.in_claude.changed(&view);
+            return Ok(Some(view));
         }
         let (id, hq, home) = (
             id.to_string(),
@@ -592,6 +607,7 @@ impl Desktop {
         // Claude being absent or its file being odd must not stop the revoke, only be said.
         let claude_warning = claude::revoke_warning(cleanup);
         let revoked = self.pairing.revoke(id).await?;
+        self.in_claude.look_again();
         Ok(Revoked {
             revoked,
             claude_warning,
@@ -659,19 +675,18 @@ impl Desktop {
             at: l.at,
         });
         let found = self.program_found.load(std::sync::atomic::Ordering::SeqCst);
-        let program = found.then(|| {
+        let program = if found {
             let path = self.program();
-            let version = host::hq_version_within(&path, host::VERSION_TIMEOUT);
-            ProgramView { path, version }
-        });
+            let version = self.version.of(&path).await;
+            Some(ProgramView { path, version })
+        } else {
+            None
+        };
         let free_bytes = free_bytes(&HqConfig::hq_dir());
         let port_holder = if matches!(facts.status, host::HostStatus::External) {
-            let port = self.config.ws_port;
-            tokio::task::spawn_blocking(move || crate::port_holder::listener_of(port))
-                .await
-                .ok()
-                .flatten()
+            self.port_watch.holder(self.config.ws_port).await
         } else {
+            self.port_watch.clear();
             None
         };
         let attention = |need| {
@@ -706,13 +721,7 @@ impl Desktop {
         let lines = tokio::task::spawn_blocking(move || host::read_log_tail(&path))
             .await
             .unwrap_or_default();
-        let program = self.program();
-        let version = tokio::task::spawn_blocking(move || {
-            host::hq_version_within(&program, host::VERSION_TIMEOUT)
-        })
-        .await
-        .ok()
-        .flatten();
+        let version = self.version.of(&self.program()).await;
         let exit_code = match self.host.status().await {
             host::HostStatus::Exited { code } => code,
             _ => None,

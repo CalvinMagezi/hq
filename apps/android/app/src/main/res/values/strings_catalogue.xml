@@ -1929,6 +1929,7 @@
     <string name="hub_log_started">The log of the HQ that HQ Hub started</string>
     <string name="hub_log_elsewhere">HQ Hub keeps a log only for an HQ it started.</string>
     <string name="hub_log_last_run">Last run today, %1$s to %2$s</string>
+    <string name="hub_log_last_run_on">Last run %1$s, %2$s to %3$s</string>
     <string name="hub_log_open">Open the log</string>
     <string name="hub_log_sheet_title">What HQ printed</string>
     <string name="hub_log_hidden_note">Keys and tokens are hidden.</string>
@@ -1947,7 +1948,7 @@
         <item quantity="one">%1$s helper at work here</item>
         <item quantity="other">%1$s helpers at work here</item>
     </plurals>
-    <string name="hub_helpers_row_needs">%1$s needs your OK · open the Helpers tab</string>
+    <string name="hub_helpers_row_needs">%1$s waiting for you</string>
     <string name="hub_stop_title">Stop HQ\?</string>
     <string name="hub_stop_working">Chats and scheduled tasks pause. %1$s are working here and stop too. Their work so far is kept.</string>
     <string name="hub_stop_idle">Chats and scheduled tasks pause until you start it again.</string>
@@ -2074,8 +2075,8 @@
     <string name="dev_removed">%1$s removed.</string>
     <string name="dev_removed_warn">%1$s removed. %2$s</string>
     <string name="dev_open_helpers">Open Helpers</string>
-    <string name="dev_remove_off">Couldn\'t remove “%1$s”. Pairing is off. Switch it on and try again.</string>
-    <string name="dev_port_taken">Couldn\'t switch on pairing. Another program uses its port. Close it and try again.</string>
+    <string name="dev_remove_failed">Couldn\'t remove “%1$s”. %2$s</string>
+    <string name="dev_on_failed">Couldn\'t switch on pairing. %1$s</string>
     <string name="dev_nothing_shared">Nothing is shared while no phone uses this computer.</string>
     <string name="hh_intro">Every helper HQ can use here, its version, and what it needs from you.</string>
     <string name="hh_checked">Checked at %1$s.</string>
@@ -2155,17 +2156,16 @@
     <string name="hd_ver_package">%1$s, from its package file</string>
     <string name="hd_ver_run">%1$s, from a sandboxed check</string>
     <string name="hd_ver_none">Not known</string>
-    <string name="hd_connected_title">Connected to HQ</string>
+    <string name="hd_connected_title">Connection to HQ</string>
     <string name="hd_conn_this">HQ on this computer</string>
     <string name="hd_conn_this_note">%1$s can use your Vault, tasks and helpers</string>
     <string name="hd_conn_state_on">Connected</string>
     <string name="hd_conn_state_off">Not connected</string>
     <string name="hd_conn_remove">Remove the connection</string>
-    <string name="hd_conn_removed">Removed at %1$s. Restart %2$s to drop HQ.</string>
     <string name="hd_conn_added">Restart %1$s to see HQ.</string>
     <string name="hd_conn_paired">%1$s, your HQ</string>
     <string name="hd_conn_paired_note">Through the pairing</string>
-    <string name="hd_conn_toast">Connection removed</string>
+    <string name="hd_conn_toast">Connection removed, restart %1$s to drop HQ</string>
     <string name="hd_undo">Undo</string>
     <string name="hd_undo_failed">Couldn\'t undo. It changed on another device, or too much time passed.</string>
     <string name="hd_conn_none_general">Not offered. HQ never connects itself into a general helper.</string>
@@ -2193,7 +2193,6 @@
     <string name="hd_try_general_yes">Ask 1 question</string>
     <string name="hd_try_locked">Try it waits until helpers are allowed again on This computer.</string>
     <string name="hd_try_last">Last tried</string>
-    <string name="hd_try_never">Not yet</string>
     <string name="hd_signin_title">Sign in</string>
     <string name="hd_signin_waiting">Waiting for you to sign in · %1$s left</string>
     <string name="hd_signin_body">%1$s is open in the Try it folder, on its sign-in screen. Copy its sign-in link and open it in your browser.</string>

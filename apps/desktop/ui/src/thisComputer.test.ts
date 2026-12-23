@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test'
-import { agoText, describe as view, externalLines, kindOf, lockdownWho, stopIsRisky, type Report } from './thisComputer'
+import { agoText, describe as view, externalLines, kindOf, lastRunText, lockdownWho, stopIsRisky, type Report } from './thisComputer'
 
 const base: Report = {
   state: 'stopped',
@@ -95,5 +95,17 @@ describe('an HQ this app did not start', () => {
     expect(lines.at(-1)).toContain('process 4321')
     expect(lines.at(-1)).toContain('hq')
     expect(externalLines({ ...base, state: 'external' })).toHaveLength(2)
+  })
+})
+
+describe('the last run', () => {
+  const at = (day: number, hour: number) => new Date(2026, 11, day, hour).getTime() / 1000
+
+  test('says today only when it was today', () => {
+    const now = new Date(2026, 11, 23, 20)
+    expect(lastRunText({ started_at: at(23, 9), ended_at: at(23, 11) }, now)).toStartWith('Last run today,')
+    const before = lastRunText({ started_at: at(21, 9), ended_at: at(21, 11) }, now)
+    expect(before).not.toContain('today')
+    expect(before).toContain('21')
   })
 })

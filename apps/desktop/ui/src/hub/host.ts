@@ -1,9 +1,9 @@
 // This computer: HQ host status, start/stop/restart, log sheet and program chooser.
 import { invoke } from '@tauri-apps/api/core'
 import { t, tn } from '../../../../hq-web/src/strings'
-import { clock as clockOf, describe, sizeText, stopIsRisky, type Report } from '../thisComputer'
-import { $, confirmDialog, copy, el, guarded, message, shortPath, show, toast, tone } from './dom'
-import type { Forward, Pairing } from './devices'
+import { clock as clockOf, describe, lastRunText, sizeText, stopIsRisky, type Report } from '../thisComputer'
+import { $, confirmDialog, copy, el, message, onPress, openLayer, setNeeds, shortPath, show, toast, tone } from './dom'
+import type { Pairing } from './devices'
 
 interface Settings {
   start_host_on_launch: boolean
@@ -38,15 +38,14 @@ export function currentReport(): Report | undefined {
   return report
 }
 
-export async function heldHubForward(): Promise<Forward | undefined> {
-  const pairing = await invoke<Pairing>('pairing_snapshot')
-  return pairing.forwards.find((f) => f.service === HUB_WEB_SERVICE && f.running_elsewhere)
-}
-
-export async function hubName(): Promise<string | null> {
-  const pairing = await invoke<Pairing>('pairing_snapshot')
-  const forward = pairing.forwards.find((f) => f.service === HUB_WEB_SERVICE)
-  return pairing.peers.find((p) => p.short_id === forward?.peer_short)?.name ?? null
+/** The paired hub's name, and whether another program holds the port its pages come through. */
+export async function pairedHub(): Promise<{ name: string | null; portHeld: boolean }> {
+  const { forwards, peers } = await invoke<Pairing>('pairing_snapshot')
+  const web = forwards.filter((f) => f.service === HUB_WEB_SERVICE)
+  return {
+    name: peers.find((p) => p.short_id === web[0]?.peer_short)?.name ?? null,
+    portHeld: web.some((f) => f.running_elsewhere),
+  }
 }
 
 function renderHostActions(r: Report, v: ReturnType<typeof describe>) {
@@ -85,21 +84,20 @@ function renderHostSettings(r: Report, settings: Settings) {
   $('log-value').textContent = r.state === 'external'
     ? t('hub_log_elsewhere')
     : r.last_run
-      ? t('hub_log_last_run', { from: clockOf(r.last_run.started_at), to: clockOf(r.last_run.ended_at) })
+      ? lastRunText(r.last_run, new Date())
       : t('hub_log_none')
   $('open-log').textContent = t('hub_log_open')
   $('paste-label').textContent = t('hub_paste_path')
 }
 
 export async function refreshHost() {
-  const [r, held, hub, settings] = await Promise.all([
+  const [r, hub, settings] = await Promise.all([
     invoke<Report>('host_status'),
-    heldHubForward(),
-    hubName(),
+    pairedHub(),
     invoke<Settings>('settings_get'),
   ])
   report = r
-  const v = describe(r, held !== undefined, hub)
+  const v = describe(r, hub.portHeld, hub.name)
   $('hub-title').textContent = v.title
   const state = $('hub-state')
   state.textContent = v.state
@@ -120,8 +118,7 @@ export async function refreshHost() {
   $('first-signin-title').textContent = t('hub_first_signin_title')
   $('first-signin-note').textContent = t('hub_first_signin_note')
   renderHostSettings(r, settings)
-  $('tab-need').textContent = String(needs)
-  show('tab-need', needs > 0)
+  setNeeds('terminals', needs)
   if (r.almost_full && r.state === 'stopped' && r.free_bytes !== null) {
     const needed = sizeText(MIN_FREE_BYTES - r.free_bytes)
     $('hub-lines').append(el('p', `${t('reason_almost_full')} ${t('hub_almost_full_fix', { size: needed })}`))
@@ -134,13 +131,10 @@ async function showLog() {
   $('sheet-note').textContent = `${t('hub_log_hidden_note')} ${t('hub_log_path', { path: shortPath(log.path) })}`
   $('sheet-log').textContent = log.lines.length ? log.lines.join('\n') : t('hub_log_none')
   $('sheet-close').textContent = t('close')
-  show('scrim', true)
-  show('sheet', true)
-}
-
-function closeSheet() {
-  show('scrim', false)
-  show('sheet', false)
+  const done = $<HTMLButtonElement>('sheet-close')
+  done.onclick = openLayer('sheet', done)
+  // The newest lines are the ones asked about.
+  $('sheet-log').scrollTop = $('sheet-log').scrollHeight
 }
 
 async function copyDetails() {
@@ -199,47 +193,38 @@ async function unlockHelpers() {
   await refreshHost()
 }
 
-export function wireHost() {
-  $('sheet-close').addEventListener('click', closeSheet)
-  $('scrim').addEventListener('click', closeSheet)
-  $('host-start').addEventListener('click', () =>
-    guarded('host-error', async () => {
-      await invoke('host_start', { restart: false })
-      await refreshHost()
-    }),
-  )
-  $('host-stop').addEventListener('click', () => guarded('host-error', stopHost))
-  $('host-restart').addEventListener('click', () =>
-    guarded('host-error', async () => {
-      await invoke('host_stop')
-      await invoke('host_start', { restart: true })
-      await refreshHost()
-    }),
-  )
+export function wireHost(onOpenStaff: () => void) {
+  onPress('host-start', 'host-error', async () => {
+    await invoke('host_start', { restart: false })
+    await refreshHost()
+  })
+  onPress('host-stop', 'host-error', stopHost)
+  onPress('host-restart', 'host-error', async () => {
+    await invoke('host_stop')
+    await invoke('host_start', { restart: true })
+    await refreshHost()
+  })
   $('choose-program').textContent = t('hub_choose_program')
   $('look-again').textContent = t('hub_look_again')
   $('allow-helpers').textContent = t('hub_allow_act')
-  $('look-again').addEventListener('click', () =>
-    guarded('host-error', async () => {
-      // Forwards are opened when pairing starts, so a restart tries the port again.
-      await invoke('pairing_stop')
-      await invoke('pairing_start')
-      await refreshHost()
-    }),
-  )
-  $('choose-program').addEventListener('click', () => void pickProgram())
-  $('change-program').addEventListener('click', () => void pickProgram())
-  $('paste-use').addEventListener('click', () => void pickProgram($<HTMLInputElement>('paste-path').value.trim()))
-  $('open-log').addEventListener('click', () => guarded('host-error', showLog))
-  $('copy-details').addEventListener('click', () => guarded('host-error', copyDetails))
-  $('allow-helpers').addEventListener('click', () => guarded('host-error', unlockHelpers))
-  $('open-hq').addEventListener('click', () => guarded('host-error', () => invoke('open_main_window', { path: '/' })))
-  $('set-start-on-launch').addEventListener('click', () =>
-    guarded('host-error', async () => {
-      const settings = await invoke<Settings>('settings_get')
-      settings.start_host_on_launch = !settings.start_host_on_launch
-      await invoke('settings_save', { settings })
-      await refreshHost()
-    }),
-  )
+  onPress('look-again', 'host-error', async () => {
+    // Forwards are opened when pairing starts, so a restart tries the port again.
+    await invoke('pairing_stop')
+    await invoke('pairing_start')
+    await refreshHost()
+  })
+  onPress('choose-program', 'program-error', () => pickProgram())
+  onPress('change-program', 'program-error', () => pickProgram())
+  onPress('paste-use', 'program-error', () => pickProgram($<HTMLInputElement>('paste-path').value.trim()))
+  onPress('open-log', 'host-error', showLog)
+  onPress('copy-details', 'host-error', copyDetails)
+  onPress('allow-helpers', 'host-error', unlockHelpers)
+  onPress('open-hq', 'host-error', () => invoke('open_main_window', { path: '/' }))
+  onPress('set-start-on-launch', 'host-error', async () => {
+    const settings = await invoke<Settings>('settings_get')
+    settings.start_host_on_launch = !settings.start_host_on_launch
+    await invoke('settings_save', { settings })
+    await refreshHost()
+  })
+  $('helpers-row').addEventListener('click', onOpenStaff)
 }
