@@ -1,7 +1,7 @@
 import { t, tn } from '~/strings'
 import { useCallback, useEffect, useState } from 'react'
 import { ArrowLeft, Loader2, PanelLeftOpen, PanelRight } from 'lucide-react'
-import { attachCommand, canSend, globalSessionsApi, isBlocked, type HarnessSession } from '~/lib/sessionsApi'
+import { attachCommand, globalSessionsApi, isAway, isBlocked, type HarnessSession } from '~/lib/sessionsApi'
 import { autoAnswers, type AutoAnswer } from '~/lib/autoAnswers'
 import { parseSqliteUtc } from '~/lib/tasksApi'
 import { clockTime, relTime } from '~/lib/time'
@@ -128,7 +128,9 @@ interface BodyProps {
 
 function Body({ session: s, screenText, pendingGrant, onSent, onChanged }: BodyProps) {
   if (s.status !== 'running') return <ResumePanel session={s} onChanged={onChanged} />
-  if (!canSend(s)) return <AwayNote session={s} />
+  if (isAway(s)) {
+    return <AwayNote session={s} />
+  }
   if (isBlocked(s)) return <BlockedCallout session={s} screenText={screenText} pendingGrant={pendingGrant} onSent={onSent} />
   return (
     <>
