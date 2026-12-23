@@ -19,6 +19,8 @@ use crate::browser_approval::{self, Refusal};
 use crate::browser_policy::{self, Grant, MAX_STEPS, STEP_KINDS, Seen, Ticket, Tier};
 use crate::chrome_bridge::{ChromeBridgeError, ProbeServer, ProfileSnapshot, default_socket_path};
 use serde_json::{Value, json};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, LazyLock, Mutex};
 use std::time::{Duration, Instant};
 
@@ -52,18 +54,49 @@ static GRANT: LazyLock<Grant> = LazyLock::new(Grant::new);
 /// The most diff entries of each kind a batch hands back, as one extension command does.
 const MAX_DIFF_ENTRIES: usize = 40;
 
-/// Binds the bridge socket for this host process. Safe to call twice; a socket another bridge
-/// already serves is reported and left alone.
+/// Whether this host still means to serve the bridge: `stop` ends a retry that is waiting.
+static WANTED: AtomicBool = AtomicBool::new(false);
+/// How often a host looks again at a bridge another one holds.
+const RETRY_EVERY: Duration = Duration::from_secs(15);
+
+/// Binds the bridge socket for this host process. Safe to call twice. A socket another host still
+/// serves (the one this host replaces, on its way out) is left alone and asked for again until it
+/// is free: without that, browser control stayed off until the next restart.
 pub fn start() -> Result<(), ChromeBridgeError> {
+    start_at(default_socket_path(), RETRY_EVERY)
+}
+
+fn start_at(socket: PathBuf, every: Duration) -> Result<(), ChromeBridgeError> {
+    WANTED.store(true, Ordering::SeqCst);
+    let first = bind(&socket);
+    match &first {
+        Ok(()) => {}
+        Err(ChromeBridgeError::AlreadyServing(_)) => {
+            std::thread::spawn(move || {
+                loop {
+                    std::thread::sleep(every);
+                    if !matches!(bind(&socket), Err(ChromeBridgeError::AlreadyServing(_))) {
+                        return;
+                    }
+                }
+            });
+        }
+        Err(_) => WANTED.store(false, Ordering::SeqCst),
+    }
+    first
+}
+
+fn bind(socket: &Path) -> Result<(), ChromeBridgeError> {
     let mut slot = BRIDGE.lock().expect("bridge lock poisoned");
-    if slot.is_none() {
-        *slot = Some(Arc::new(ProbeServer::bind(default_socket_path())?));
+    if slot.is_none() && WANTED.load(Ordering::SeqCst) {
+        *slot = Some(Arc::new(ProbeServer::bind(socket.to_path_buf())?));
     }
     Ok(())
 }
 
 /// Closes the bridge socket and every profile connection.
 pub fn stop() {
+    WANTED.store(false, Ordering::SeqCst);
     browser_approval::forget_challenges();
     let taken = BRIDGE.lock().expect("bridge lock poisoned").take();
     // A call still in flight keeps the server alive; the last owner's drop closes it.
@@ -793,7 +826,13 @@ pub(crate) fn call(method: &str, params: &Value) -> Result<Value, Fail> {
     }
     let server = BRIDGE.lock().expect("bridge lock poisoned").clone();
     let Some(server) = server else {
-        return Err(bridge_fail(&ChromeBridgeError::ChromeNotRunning));
+        return Err(match WANTED.load(Ordering::SeqCst) {
+            true => fail(
+                "already_serving",
+                "another HQ host on this computer holds the connection to Chrome; this one takes it over as soon as that one lets go",
+            ),
+            false => bridge_fail(&ChromeBridgeError::ChromeNotRunning),
+        });
     };
     answer(&server, method, params)
 }

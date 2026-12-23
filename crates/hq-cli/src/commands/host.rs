@@ -223,8 +223,13 @@ async fn serve(dir: PathBuf, allow_unsandboxed: bool, caps: Caps) -> Result<()> 
     let gate_config = plan_gate()?;
     refresh_chrome_extension();
     let mut server = Server::bind(&dir, host.clone())
-        .with_context(|| format!("starting the host in {}", dir.display()))?
-        .with_chrome_bridge();
+        .with_context(|| format!("starting the host in {}", dir.display()))?;
+    if serves_chrome(
+        std::env::var(hq_host::NO_GATE_ENV).ok().as_deref(),
+        std::env::var_os(hq_host::chrome_bridge::SOCKET_ENV).is_some(),
+    ) {
+        server = server.with_chrome_bridge();
+    }
     match updates {
         UpdateSetup::On(support, probation) => server = server.with_updates(support, probation),
         UpdateSetup::Off(off) => server = server.with_updates_off(off),
@@ -428,6 +433,13 @@ fn keep_awake(host: Arc<Host>) -> (Option<AwakeThread>, Option<Arc<hq_host::Awak
 /// Whether the environment asks this host to leave the TCP gate alone (the desktop app's own terminal host).
 fn gate_off(value: Option<&str>) -> bool {
     value == Some("1")
+}
+
+/// Whether this host opens the bridge to Chrome. The desktop app's terminal host does not: started
+/// first (at login, say) it held the one socket, and HQ's own host then could not reach the
+/// browser. A host given a socket of its own always does.
+fn serves_chrome(no_gate: Option<&str>, own_socket: bool) -> bool {
+    own_socket || !gate_off(no_gate)
 }
 
 /// What `agent_host` asks of the TCP gate, checked before the host starts anything. A gate that
@@ -955,6 +967,13 @@ mod wall_tests {
         assert!(!gate_off(None));
         assert!(!gate_off(Some("0")));
         assert!(!gate_off(Some("")));
+    }
+
+    #[test]
+    fn the_terminal_host_leaves_chrome_to_the_machines_own_host() {
+        assert!(serves_chrome(None, false));
+        assert!(!serves_chrome(Some("1"), false));
+        assert!(serves_chrome(Some("1"), true));
     }
 
     #[test]
