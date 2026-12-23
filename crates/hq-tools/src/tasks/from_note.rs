@@ -251,11 +251,9 @@ impl HqTool for TaskCreateFromNoteTool {
         "task_create_from_note"
     }
     fn description(&self) -> &str {
-        "Promote a vault note into a task. Reads the note and places the task in the best-fitting \
-         existing Space > Folder > List, sharpened by the Jev structured-decision layer when it's \
-         configured (falls back to a tag/folder-name match otherwise), or creates a new List (and a new \
-         Space, only if none exist at all) when nothing fits. Pass space_id/folder/initiative to force a \
-         destination instead of auto-placing."
+        "Promote a vault note into a task, filed in the best-fitting existing Space > Folder > List, \
+         or in a new List when nothing fits. Pass space_id, folder and initiative to choose the place \
+         yourself. The task links back to the note."
     }
     fn parameters(&self) -> Value {
         json!({
