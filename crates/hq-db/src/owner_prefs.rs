@@ -151,16 +151,8 @@ pub fn timezone(db: &Database) -> Option<chrono_tz::Tz> {
 /// this machine's clock when they did not.
 pub fn wall_clock(db: &Database, now: chrono::DateTime<chrono::Utc>) -> (u32, chrono::NaiveDate) {
     use chrono::Timelike;
-    match timezone(db) {
-        Some(tz) => {
-            let local = now.with_timezone(&tz);
-            (local.hour(), local.date_naive())
-        }
-        None => {
-            let local = now.with_timezone(&chrono::Local);
-            (local.hour(), local.date_naive())
-        }
-    }
+    let local = crate::owner_clock::local(db, now);
+    (local.hour(), local.date_naive())
 }
 
 /// Removes a stored answer, so the config file decides again. A key that was never set is fine.
@@ -191,18 +183,13 @@ pub fn quiet_window_utc(
     db: &Database,
     now: chrono::DateTime<chrono::Utc>,
 ) -> Option<Option<(u32, u32)>> {
-    use chrono::{Offset, TimeZone};
     let spec = quiet_hours(db)?;
     let Some((start, end)) = parse_window(&spec) else {
         return Some(None);
     };
-    let offset_secs = match timezone(db) {
-        Some(tz) => tz.offset_from_utc_datetime(&now.naive_utc()).fix(),
-        None => chrono::Local
-            .offset_from_utc_datetime(&now.naive_utc())
-            .fix(),
-    }
-    .local_minus_utc();
+    let offset_secs = crate::owner_clock::local(db, now)
+        .offset()
+        .local_minus_utc();
     let shift = |m: u32| (i64::from(m) - i64::from(offset_secs) / 60).rem_euclid(24 * 60) as u32;
     Some(Some((shift(start), shift(end))))
 }
