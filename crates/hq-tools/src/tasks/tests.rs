@@ -21,8 +21,8 @@ fn tools() -> Vec<Box<dyn HqTool>> {
 }
 
 #[test]
-fn factory_returns_forty_one_tools() {
-    assert_eq!(tools().len(), 41);
+fn factory_returns_forty_two_tools() {
+    assert_eq!(tools().len(), 42);
 }
 
 /// The task tools ride in every phone request, so their descriptions are short. Short must not
@@ -295,7 +295,13 @@ async fn task_create_with_an_external_id_is_idempotent_per_space() {
     assert_ne!(other_space["id"], first["id"]);
 
     let plain = create.execute(json!({ "title": "No key" })).await.unwrap();
-    let plain_again = create.execute(json!({ "title": "No key" })).await.unwrap();
+    let same_title = create.execute(json!({ "title": "no key!" })).await.unwrap();
+    assert_eq!(same_title["already_filed"], true);
+    assert_eq!(same_title["id"], plain["id"]);
+    let plain_again = create
+        .execute(json!({ "title": "No key", "allow_duplicate": true }))
+        .await
+        .unwrap();
     assert_ne!(
         plain["id"], plain_again["id"],
         "no external_id means no dedup"
@@ -510,6 +516,7 @@ fn candidate(
         next_sequence: 1,
         created_at: String::new(),
         shelved_at: None,
+        merged_into: None,
     };
     let label = match folder_name {
         Some(f) => format!("{space_name} > {f} > {initiative_name}"),
@@ -2996,7 +3003,7 @@ async fn a_new_task_that_reads_like_an_open_one_is_flagged_without_being_blocked
 #[tokio::test]
 async fn a_batch_skips_the_duplicate_check_that_a_single_create_runs() {
     let tools = tools_with(hq_core::config::LeaseMode::Off);
-    let text = json!({ "title": "Stabilize web app streaming so responses cannot crash", "description": "chat streaming render crash error boundary", "tags": ["streaming"] });
+    let text = json!({ "title": "Stabilize web app streaming so responses cannot crash", "description": "chat streaming render crash error boundary", "tags": ["streaming"], "allow_duplicate": true });
     let batch = call_tool(
         &tools,
         "task_create_many",

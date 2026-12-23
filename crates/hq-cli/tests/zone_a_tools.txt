@@ -17,6 +17,7 @@
 # helper_handover moves one helper to another lane on HQ's own branch and brief, the same move HQ makes by itself when a lane runs out; it is capped, refuses when the branch cannot be pushed, and a tainted unattended turn is refused before it (`tainted_calls`). A card per handover would stall the work the owner wants moved.
 # handoff only stages a finished note under Notebooks/ and files one owner card; nothing is applied until the owner taps Approve, and the apply code is unreachable from any tool.
 # task_bulk parks, unparks and restores with no card, as task_shelve, task_unshelve and task_restore do; applying an archive asks (needs_owner), with the whole list on the card, and an undo only reverses the caller's own batch.
+# initiative_merge is the owner's own tidy: it refuses every agent and helper, only counts unless told to apply, keeps every task and id, and undo takes it back.
 # Add a line only after deciding the tool needs no approval.
 # pr_watch only reads pull request checks through the owner's computer and posts one chat line and one notification when they settle: no model call, at most 10 watches, closed to unattended turns (`requires_live_user_turn`), and the text it writes carries only repository names and numbers.
 # trace_export copies ledger rows the owner can already read with `trace` into a new file on the owner's own disk (`_data/ledger/exports/`, mode 0600). It sends nothing out, changes no existing file and reaches only the MCP door on the full key.
@@ -65,6 +66,7 @@ hq_ask_result
 identity_note
 inbox_clear
 initiative_create
+initiative_merge
 initiative_shelve
 note_review
 notify_owner

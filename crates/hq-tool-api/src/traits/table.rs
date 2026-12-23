@@ -190,6 +190,7 @@ pub(super) const TABLE: &[(&str, &[Trait])] = &[
     ("folder_list", &[KeyTasks, KeyNotes, KeyAgent]),
     ("initiative_create", &[KeyTasks, KeyNotes, KeyAgent]),
     ("initiative_list", &[KeyTasks, KeyNotes, KeyAgent]),
+    ("initiative_merge", &[]),
     ("initiative_progress", &[]),
     ("initiative_shelve", &[]),
     ("space_create", &[]),

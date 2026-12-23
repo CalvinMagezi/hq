@@ -19,8 +19,7 @@ pub(super) fn row_to_folder(row: &rusqlite::Row) -> rusqlite::Result<Folder> {
     })
 }
 
-pub(super) const INITIATIVE_COLS: &str =
-    "id, space_id, folder_id, name, slug, id_prefix, next_sequence, created_at, shelved_at";
+pub(super) const INITIATIVE_COLS: &str = "id, space_id, folder_id, name, slug, id_prefix, next_sequence, created_at, shelved_at, merged_into";
 
 pub(super) fn row_to_initiative(row: &rusqlite::Row) -> rusqlite::Result<Initiative> {
     Ok(Initiative {
@@ -33,6 +32,7 @@ pub(super) fn row_to_initiative(row: &rusqlite::Row) -> rusqlite::Result<Initiat
         next_sequence: row.get(6)?,
         created_at: row.get(7)?,
         shelved_at: row.get(8)?,
+        merged_into: row.get(9)?,
     })
 }
 

@@ -29,7 +29,9 @@ async fn every_task_of_a_long_queue_arrives_in_pages_that_fit() {
         .map(|n| json!({"title": format!("Task {n} {}", "with a long title ".repeat(6))}))
         .collect();
     for _ in 0..3 {
-        call(&tools, "task_create_many", json!({"tasks": many})).await;
+        // The same titles three times over, on purpose.
+        let args = json!({"tasks": many, "defaults": {"allow_duplicate": true}});
+        call(&tools, "task_create_many", args).await;
     }
 
     let mut seen = BTreeSet::new();
