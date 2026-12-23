@@ -59,6 +59,32 @@ pub(super) struct TaskCreateTool {
     pub(super) db: Arc<Database>,
 }
 
+/// The details a call gave that the task already filed does not have, by argument name.
+fn not_on(args: &Value, task: &Value) -> Vec<&'static str> {
+    const DETAILS: [&str; 7] = [
+        "description",
+        "priority",
+        "due_date",
+        "start_date",
+        "estimate_minutes",
+        "tags",
+        "assignees",
+    ];
+    let has = |key: &str, given: &Value| match (given, &task[key]) {
+        (Value::Array(want), Value::Array(held)) => want.iter().all(|w| held.contains(w)),
+        (want, held) => want == held,
+    };
+    DETAILS
+        .into_iter()
+        .filter(|key| {
+            args.get(*key).is_some_and(|given| {
+                let empty = given.is_null() || *given == json!("") || *given == json!([]);
+                !empty && !has(key, given)
+            })
+        })
+        .collect()
+}
+
 #[async_trait]
 impl HqTool for TaskCreateTool {
     fn name(&self) -> &str {
@@ -260,9 +286,15 @@ impl HqTool for TaskCreateTool {
                 };
                 let mut out = task_json(existing);
                 out["already_filed"] = json!(true);
-                out["note"] = json!(
-                    "Nothing was filed: this open task has the same title. Add to it, or pass allow_duplicate: true if it is different work."
-                );
+                let left_out = not_on(&args, &out);
+                let mut note = "Nothing was filed: this open task has the same title. Add to it, or pass allow_duplicate: true if it is different work.".to_string();
+                if !left_out.is_empty() {
+                    note.push_str(&format!(
+                        " It does not have the {} you gave: set that with task_update if it should.",
+                        left_out.join(", ")
+                    ));
+                }
+                out["note"] = json!(note);
                 return Ok(with_onboarding(&args, out));
             }
         };
@@ -365,8 +397,8 @@ impl HqTool for TaskListTool {
     fn description(&self) -> &str {
         "List tasks, filtered by space, initiative, status, tag or priority. `tag` also finds an \
          agent's queue: agents are routed by tag, so `{\"tag\": \"reviewer\"}` returns every task \
-         tagged for \"reviewer\". `compact` gives short rows, for reading many; other rows omit \
-         `description` unless include_description. task_get returns one in full. Replies are paged: check `has_more` and pass `offset` for \
+         tagged for \"reviewer\". `compact` gives short rows, for reading many; other rows omit empty \
+         fields, and `description` unless include_description. task_get returns one in full. Replies are paged: check `has_more` and pass `offset` for \
          the rest, never assume one reply is the whole list."
     }
     fn parameters(&self) -> Value {
@@ -375,7 +407,7 @@ impl HqTool for TaskListTool {
             "properties": {
                 "space_id": { "type": "string" },
                 "initiative_id": { "type": "string" },
-                "status": { "type": "string", "enum": ["to_do", "in_progress", "blocked", "ready_for_review", "complete"] },
+                "status": { "type": "string", "enum": t::STATUSES },
                 "tag": { "type": "string", "description": "Exact tag, e.g. an agent id like \"reviewer\"" },
                 "priority": { "type": "string", "enum": ["urgent", "high", "normal", "low"] },
                 "parent_id": { "type": "string", "description": "Only this task's sub-tasks" },
@@ -440,6 +472,18 @@ impl HqTool for TaskListTool {
             },
             ..Default::default()
         };
+        // A word that is no status or priority matches nothing, which reads as "no such tasks".
+        if let Some(status) = filter.status.as_deref()
+            && !t::STATUSES.contains(&status)
+        {
+            bail!(
+                "unknown status '{status}', expected one of {}",
+                t::STATUSES.join(", ")
+            );
+        }
+        if let Some(priority) = filter.priority.as_deref() {
+            t::canonical_priority(priority)?;
+        }
         // The server's clock a second before the read: the next `updated_since` for a poll. A change
         // may be seen twice, never missed, since updates are stamped to the second.
         let as_of = self
@@ -551,8 +595,12 @@ impl HqTool for TaskListTool {
         // the middle out of the JSON and silently drops tasks.
         let rows = tasks.iter().map(|task| {
             let mut row = task_json(task);
-            if !with_description && let Some(obj) = row.as_object_mut() {
-                obj.remove("description");
+            if let Some(obj) = row.as_object_mut() {
+                if !with_description {
+                    obj.remove("description");
+                }
+                // Half of a row said only that something is not set, on every task of every page.
+                obj.retain(|_, v| !v.is_null() && v.as_array().is_none_or(|a| !a.is_empty()));
             }
             row
         });

@@ -47,6 +47,19 @@ impl FetchedPage {
         self
     }
 
+    /// What to do about a page that was cut short; the full text is kept for a while, so asking
+    /// again is quick.
+    pub(super) fn how_to_read_the_rest(&self) -> Option<String> {
+        self.truncated.then(|| {
+            format!(
+                "cut at {} of {} characters; for the rest, call again with max_chars {}",
+                self.content.len(),
+                self.total_chars,
+                self.total_chars
+            )
+        })
+    }
+
     /// Text for agent consumption: a provenance line, the content, and a truncation marker.
     pub fn to_text(&self) -> String {
         let mut out = format!(
@@ -64,12 +77,8 @@ impl FetchedPage {
         }
         out.push('\n');
         out.push_str(&self.content);
-        if self.truncated {
-            out.push_str(&format!(
-                "\n\n[Content truncated at {} chars ({} total)]",
-                self.content.len(),
-                self.total_chars
-            ));
+        if let Some(rest) = self.how_to_read_the_rest() {
+            out.push_str(&format!("\n\n[Content truncated: {rest}]"));
         }
         out
     }
@@ -193,6 +202,33 @@ pub(super) fn classify_body(content_type: &str, body: &[u8]) -> BodyKind {
     BodyKind::Text
 }
 
+/// The body as text in the character set the server or the page names. Text that names none and is
+/// not UTF-8 is read as Windows-1252, as a browser does, so an old page keeps its quotes and accents.
+pub(super) fn decode_text(content_type: &str, body: &[u8]) -> String {
+    use encoding_rs::{Encoding, WINDOWS_1252};
+    /// A page names its character set this early or not at all.
+    const META_BYTES: usize = 1024;
+    let named = |text: &str| {
+        let at = text.find("charset=")? + "charset=".len();
+        let label: String = text[at..]
+            .trim_start_matches(['"', '\'', ' '])
+            .chars()
+            .take_while(|c| c.is_ascii_alphanumeric() || "-_:.".contains(*c))
+            .collect();
+        Encoding::for_label(label.as_bytes())
+    };
+    let valid = std::str::from_utf8(body);
+    if let (Ok(text), None) = (valid, named(content_type)) {
+        return text.trim_start_matches('\u{feff}').to_string();
+    }
+    let head = String::from_utf8_lossy(&body[..body.len().min(META_BYTES)]).to_ascii_lowercase();
+    let encoding = named(content_type)
+        .or_else(|| named(&head))
+        .unwrap_or(WINDOWS_1252);
+    // `decode` lets a byte order mark overrule the label.
+    encoding.decode(body).0.into_owned()
+}
+
 /// Read a body without ever buffering more than `limit` bytes.
 pub(crate) async fn read_limited(mut resp: reqwest::Response, limit: usize) -> Result<Vec<u8>> {
     if let Some(len) = resp.content_length()
@@ -309,7 +345,12 @@ impl Fetcher<'_> {
                     self.timeout.as_secs_f32()
                 )
             } else {
-                anyhow::anyhow!("Fetch failed for {url}: {}", error_chain(&e))
+                let hint = if e.is_connect() && url.starts_with("https://") {
+                    " (web_fetch always uses https, and this site may not offer it)"
+                } else {
+                    ""
+                };
+                anyhow::anyhow!("Fetch failed for {url}: {}{hint}", error_chain(&e))
             }
         })?;
         let status = response.status();
@@ -377,8 +418,11 @@ impl Fetcher<'_> {
                 }
                 Ok((text, method))
             }
-            BodyKind::Text => Ok((String::from_utf8_lossy(bytes).to_string(), METHOD_TEXT)),
-            BodyKind::Html => Ok(self.extract_html(url, final_url, bytes, notes).await),
+            BodyKind::Text => Ok((decode_text(content_type, bytes), METHOD_TEXT)),
+            BodyKind::Html => {
+                let html = decode_text(content_type, bytes);
+                Ok(self.extract_html(url, final_url, html, notes).await)
+            }
         }
     }
 
@@ -390,12 +434,12 @@ impl Fetcher<'_> {
         &self,
         url: &str,
         final_url: &str,
-        bytes: &[u8],
+        html: String,
         notes: &mut Vec<String>,
     ) -> (String, &'static str) {
-        let html: std::sync::Arc<str> = String::from_utf8_lossy(bytes).into_owned().into();
+        let html: std::sync::Arc<str> = html.into();
         let text = html_to_text(&html, HTML_TEXT_WIDTH);
-        if !looks_like_empty_spa_shell(&text, bytes.len()) {
+        if !looks_like_empty_spa_shell(&text, html.len()) {
             let (page, base, plain_len) = (html.clone(), final_url.to_string(), text.len());
             let article = off_thread(move || extract_article(&page, &base, plain_len)).await;
             return match article {

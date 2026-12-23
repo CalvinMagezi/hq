@@ -298,6 +298,20 @@ async fn task_create_with_an_external_id_is_idempotent_per_space() {
     let same_title = create.execute(json!({ "title": "no key!" })).await.unwrap();
     assert_eq!(same_title["already_filed"], true);
     assert_eq!(same_title["id"], plain["id"]);
+    assert!(!same_title["note"].as_str().unwrap().contains("you gave"));
+    let with_date = create
+        .execute(
+            json!({ "title": "No key", "due_date": "2099-01-02", "priority": "high", "tags": [] }),
+        )
+        .await
+        .unwrap();
+    assert!(
+        with_date["note"]
+            .as_str()
+            .unwrap()
+            .contains("does not have the priority, due_date you gave"),
+        "{with_date}"
+    );
     let plain_again = create
         .execute(json!({ "title": "No key", "allow_duplicate": true }))
         .await
@@ -2150,6 +2164,14 @@ async fn task_list_pages_and_reports_the_total() {
             .execute(json!({ "title": format!("t{n}") }))
             .await
             .unwrap();
+    }
+
+    for (bad, words) in [
+        (json!({ "status": "done" }), "ready_for_review"),
+        (json!({ "priority": "p1" }), "urgent"),
+    ] {
+        let refused = tool("task_list").execute(bad).await.unwrap_err();
+        assert!(refused.to_string().contains(words), "{refused}");
     }
 
     let first = tool("task_list")
