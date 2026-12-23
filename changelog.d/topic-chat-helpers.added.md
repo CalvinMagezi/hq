@@ -1,0 +1,1 @@
+**Helpers started from a topic chat.** Work passed from the main chat is reported back once its helpers have finished, not when they start. If all 20 helper slots are taken, the start waits in line and HQ runs it by itself as soon as a slot frees. Stop on that chat, or Stop everything, drops what is waiting.

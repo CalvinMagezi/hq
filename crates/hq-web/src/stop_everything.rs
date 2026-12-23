@@ -80,6 +80,8 @@ pub struct Report {
     /// Phone sessions (HQ working on the owner's phone through USB debugging) that were open and
     /// are now ended.
     pub phone_sessions: usize,
+    /// Helper starts that waited for a slot, now dropped.
+    pub waiting_starts: usize,
     /// Helpers that were running and are now stopped. They keep their work and can be resumed.
     pub helpers_stopped: usize,
     /// What could not be done, in words. Empty when everything went through.
@@ -99,6 +101,7 @@ impl Report {
             && self.approvals_voided == 0
             && self.agent_keys_paused == 0
             && self.phone_sessions == 0
+            && self.waiting_starts == 0
             && self.helpers_stopped == 0
     }
 
@@ -180,6 +183,12 @@ impl Report {
             done.push(format!(
                 "ended {}",
                 count(self.phone_sessions, "phone session")
+            ));
+        }
+        if self.waiting_starts > 0 {
+            done.push(format!(
+                "dropped {}",
+                count(self.waiting_starts, "waiting helper start")
             ));
         }
         if self.helpers_stopped > 0 {
@@ -303,6 +312,12 @@ pub fn run(db: &Database) -> Report {
         let (ended, failed) = hq_tools::phone_adb::end_phone_sessions();
         r.phone_sessions = ended;
         r.failed.extend(failed);
+        Ok(())
+    });
+
+    // Before any helper is stopped: a freed slot must not start one that was waiting.
+    step(&mut report, "the helper starts in line", |r| {
+        r.waiting_starts = db.with_conn(hq_db::helper_waits::clear_all)?;
         Ok(())
     });
 

@@ -72,8 +72,19 @@ async fn a_prompt_is_posted_in_the_topic_chat_and_a_stop_is_reported_once() {
     assert_eq!(asked[0].message.content, "fix the contact form");
     assert_eq!(asked[0].meta.as_ref().unwrap()["source"]["kind"], "hq");
 
+    let waiting = |state: &WsState| {
+        state
+            .db
+            .with_conn(|c| hq_db::helper_waits::waiting(c, &topic_chat))
+            .unwrap()
+    };
+    state
+        .db
+        .with_conn(|c| hq_db::helper_waits::note(c, &topic_chat, Some("{}"), false, false, 1))
+        .unwrap();
     stop_chat_turn(&state, &topic_chat).await;
     stop_chat_turn(&state, &topic_chat).await;
+    assert!(!waiting(&state), "a stopped chat starts nothing later");
 
     let said: Vec<String> = lines_in(&state, &main)
         .into_iter()
@@ -184,4 +195,47 @@ fn a_passed_on_turn_has_no_tool_that_changes_hq() {
     let denied = topic_dispatch::denied_tools(true);
     assert!(denied.iter().any(|t| t == "model_switch"), "{denied:?}");
     assert!(topic_dispatch::denied_tools(false).is_empty());
+}
+
+#[tokio::test]
+async fn the_line_waits_for_the_helpers_the_reply_started() {
+    let (state, main, topic_chat) = state_with_topic();
+    open_row(&state, &topic_chat);
+    state
+        .db
+        .with_conn(|c| {
+            c.execute(
+                "INSERT INTO harness_sessions (id, harness, agent_name, cwd, logfile, status, owner_thread)
+                 VALUES ('hs-1', 'codex', 't', '/tmp', 'log', 'running', ?1)",
+                [&topic_chat],
+            )?;
+            Ok(())
+        })
+        .unwrap();
+    let started = reply(&state, &topic_chat, "Started a helper.", Value::Null);
+    let finished = End::Finished { waiting: false };
+    report(&state.db, &state.tx, &topic_chat, Some(&started), finished);
+    topic_dispatch::sweep(&state).await;
+    assert!(lines_in(&state, &main).is_empty());
+
+    state
+        .db
+        .with_conn(|c| {
+            c.execute("UPDATE harness_sessions SET status = 'exited'", [])?;
+            Ok(())
+        })
+        .unwrap();
+    let done = reply(&state, &topic_chat, "The form sends now.", Value::Null);
+    state
+        .db
+        .with_conn(|c| hq_db::helper_waits::note(c, &topic_chat, Some("{}"), false, false, 1))
+        .unwrap();
+    // A helper still waiting for a slot is work not done.
+    report(&state.db, &state.tx, &topic_chat, Some(&done), finished);
+    assert!(lines_in(&state, &main).is_empty());
+    state.db.with_conn(hq_db::helper_waits::clear_all).unwrap();
+    report(&state.db, &state.tx, &topic_chat, Some(&done), finished);
+    let said = lines_in(&state, &main);
+    assert_eq!(said.len(), 1);
+    assert_eq!(said[0].message.content, "#website: The form sends now.");
 }

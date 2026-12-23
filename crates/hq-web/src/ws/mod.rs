@@ -46,7 +46,7 @@ pub(crate) use thread::{fold_config, thread_title};
 use thread::{open_thread, thread_history, with_quote};
 
 pub(crate) use ask::{WebAskRunner, reconcile_asks_after_restart};
-pub(crate) use topic_dispatch::{WebTopicSender, report_after_restart};
+pub(crate) use topic_dispatch::{WebTopicSender, report_after_restart, sweep as sweep_topic_work};
 
 /// The reply running in a chat: how to stop it, and what it has done so far.
 pub(crate) struct ChatTurnSlot {
@@ -428,6 +428,13 @@ async fn end_chat_turn(state: &Arc<WsState>, thread_id: &str, after: AfterEnd) {
         &topic_chat::tag(&state.db, Some(thread_id), json!({"type": "turn_end", "thread_id": thread_id, "stopped": true, "message_id": message_id})).to_string(),
     );
     if stopped {
+        // A start that waited for a slot must not begin after the owner said stop.
+        if let Err(e) = state
+            .db
+            .with_conn(|c| hq_db::helper_waits::clear_thread(c, thread_id))
+        {
+            tracing::warn!(thread_id, "could not drop waiting helper starts: {e:#}");
+        }
         topic_dispatch::report(
             &state.db,
             &state.tx,
