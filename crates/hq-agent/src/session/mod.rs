@@ -25,7 +25,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64};
 use std::time::{Duration, Instant};
 use tokio::sync::Mutex;
 
-use hq_core::types::{ChatMessage, EnvelopeKind, EventSource, SessionEventEnvelope};
+use hq_core::types::{ChatMessage, EnvelopeKind, EventSource, MessageRole, SessionEventEnvelope};
 use hq_llm::provider::LlmProvider;
 
 use crate::backend::{ApiBackend, SessionBackend};
@@ -797,6 +797,39 @@ impl AgentSession {
     /// mid-turn redirect message into it.
     pub fn steer_handle(&self) -> Arc<std::sync::Mutex<Option<String>>> {
         Arc::clone(&self.pending_steer)
+    }
+
+    /// What a run that did not get to its end leaves behind: what it wrote between its steps, then
+    /// `last_words`, then the files it changed. The oldest text goes first when there is too much.
+    pub(crate) fn unfinished_work(&self, last_words: &str) -> String {
+        const MAX_CHARS: usize = 8_000;
+        let last_words = last_words.trim();
+        let mut parts: Vec<&str> = Vec::new();
+        let mut size = last_words.chars().count();
+        if !last_words.is_empty() {
+            parts.push(last_words);
+        }
+        for m in self.messages.iter().rev() {
+            let text = m.content.trim();
+            if m.role != MessageRole::Assistant || text.is_empty() || last_words.contains(text) {
+                continue;
+            }
+            size += text.chars().count();
+            if size > MAX_CHARS && !parts.is_empty() {
+                break;
+            }
+            parts.push(text);
+        }
+        parts.reverse();
+        let mut report = parts.join("\n\n");
+        if !self.files_touched.is_empty() {
+            if !report.is_empty() {
+                report.push_str("\n\n");
+            }
+            report.push_str("Files changed: ");
+            report.push_str(&self.files_touched.join(", "));
+        }
+        report
     }
 
     /// Builds a human-readable summary of what the session accomplished before cancellation.

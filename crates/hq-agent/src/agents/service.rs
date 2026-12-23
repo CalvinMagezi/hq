@@ -13,7 +13,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 use hq_core::types::{
-    EnvelopeKind, EventSource, PermissionMode, SecurityProfile, SessionEventEnvelope,
+    EnvelopeKind, EventSource, PermissionMode, SecurityProfile, SessionEventEnvelope, SessionResult,
 };
 use hq_db::Database;
 use hq_llm::LlmProvider;
@@ -94,6 +94,25 @@ impl std::fmt::Debug for ResolvedExecutor {
 
 /// Attach the effective model and scrub anything credential-shaped from the
 /// text a provider error or child output may have carried back.
+/// How a child's run ended, and why when it did not get to its end. A run that was stopped by a
+/// limit has not done its task, whatever it wrote before that.
+pub(super) fn ended(result: &SessionResult) -> (ChildStatus, Option<String>) {
+    let why = |s: &str| Some(s.to_string());
+    match result {
+        SessionResult::Complete(_) => (ChildStatus::Completed, None),
+        SessionResult::Failed { error, .. } => (ChildStatus::Failed, why(error)),
+        SessionResult::Cancelled(_) => (ChildStatus::Cancelled, why("cancelled")),
+        SessionResult::BudgetExhausted(_) => (
+            ChildStatus::Failed,
+            why("used up its budget before it finished"),
+        ),
+        SessionResult::TimeLimitReached(_) => (
+            ChildStatus::Failed,
+            why("stopped by a limit before it finished"),
+        ),
+    }
+}
+
 fn finish_outcome(mut outcome: ChildOutcome, model: &ModelPlan) -> ChildOutcome {
     outcome.effective_model = Some(model.effective.clone());
     outcome.output = hq_core::redact::redact_secrets(&outcome.output);
@@ -461,56 +480,34 @@ impl AgentService {
         let run = tokio::time::timeout(timeout, session.prompt(&req.goal)).await;
         let duration_ms = start.elapsed().as_millis() as u64;
 
-        let outcome = match run {
-            Ok(Ok(result)) => {
-                let (status, error) = if result.is_failed() {
-                    (
-                        ChildStatus::Failed,
-                        result.failure_reason().map(|s| s.to_string()),
-                    )
-                } else {
-                    (ChildStatus::Completed, None)
-                };
-                ChildOutcome {
-                    id: req.id.clone(),
-                    status,
-                    output: result.text().to_string(),
-                    resolved_backend: resolution.resolved_backend.clone(),
-                    fallback_used: resolution.fallback_used,
-                    duration_ms,
-                    error,
-                    run_id: Some(child_run_id.clone()),
-                    effective_model: None,
-                    evidence_check: None,
-                    run: None,
-                }
-            }
-            Ok(Err(e)) => ChildOutcome {
-                id: req.id.clone(),
-                status: ChildStatus::Failed,
-                output: String::new(),
-                resolved_backend: resolution.resolved_backend.clone(),
-                fallback_used: resolution.fallback_used,
-                duration_ms,
-                error: Some(e.to_string()),
-                run_id: Some(child_run_id.clone()),
-                effective_model: None,
-                evidence_check: None,
-                run: None,
+        let (status, error) = match &run {
+            Ok(Ok(result)) => ended(result),
+            Ok(Err(e)) => (ChildStatus::Failed, Some(e.to_string())),
+            Err(_) => (
+                ChildStatus::TimedOut,
+                Some(format!("timed out after {}s", timeout.as_secs())),
+            ),
+        };
+        let last_words = match &run {
+            Ok(Ok(result)) => result.text(),
+            _ => "",
+        };
+        let outcome = ChildOutcome {
+            id: req.id.clone(),
+            output: if status.is_success() {
+                last_words.to_string()
+            } else {
+                session.unfinished_work(last_words)
             },
-            Err(_) => ChildOutcome {
-                id: req.id.clone(),
-                status: ChildStatus::TimedOut,
-                output: String::new(),
-                resolved_backend: resolution.resolved_backend.clone(),
-                fallback_used: resolution.fallback_used,
-                duration_ms,
-                error: Some(format!("timed out after {}s", timeout.as_secs())),
-                run_id: Some(child_run_id.clone()),
-                effective_model: None,
-                evidence_check: None,
-                run: None,
-            },
+            status,
+            resolved_backend: resolution.resolved_backend.clone(),
+            fallback_used: resolution.fallback_used,
+            duration_ms,
+            error,
+            run_id: Some(child_run_id.clone()),
+            effective_model: None,
+            evidence_check: None,
+            run: None,
         };
         let mut outcome = finish_outcome(outcome, &resolution.model);
         if let Some(packet) = packet.as_ref().filter(|_| outcome.status.is_success()) {

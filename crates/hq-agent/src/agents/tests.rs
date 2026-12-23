@@ -9,6 +9,7 @@ use std::time::Duration;
 use async_trait::async_trait;
 use hq_core::types::{
     ChatMessage, EnvelopeKind, MessageRole, SecurityProfile, SessionEventEnvelope, SubagentType,
+    ToolCall,
 };
 use hq_llm::provider::{ChatRequest, ChatResponse, LlmError, LlmProvider, StreamChunk};
 use tokio_stream::Stream;
@@ -27,6 +28,7 @@ use super::types::{
 // Behavior is chosen by markers embedded in the child's goal text:
 //   "[[ERR]]"   → return an error (fast Failed with max_retries=0)
 //   "[[SLEEP]]" → sleep 3s then complete (race losers / timeouts)
+//   "[[STEP]]"  → write a finding and call a tool first, then do the rest
 //   otherwise   → complete immediately, incrementing the completion counter.
 // A concurrency tracker records the peak overlap so graph mode can assert it
 // respects `max_concurrent`.
@@ -105,6 +107,31 @@ impl LlmProvider for MarkerProvider {
                 message: "marker-provider forced error".to_string(),
             }
             .into());
+        }
+        let stepped = request.messages.iter().any(|m| m.role == MessageRole::Tool);
+        if text.contains("[[STEP]]") && !stepped {
+            return Ok(ChatResponse {
+                message: ChatMessage {
+                    image_parts: Vec::new(),
+                    role: MessageRole::Assistant,
+                    content: "The cause is the missing index.".to_string(),
+                    tool_calls: vec![ToolCall {
+                        id: "step-1".into(),
+                        name: "no_such_tool".into(),
+                        arguments: serde_json::json!({}),
+                    }],
+                    tool_call_id: None,
+                    reasoning_content: None,
+                },
+                cut_short: false,
+                input_tokens: 5,
+                output_tokens: 3,
+                cache_read_tokens: 0,
+                cache_write_tokens: 0,
+                reasoning_tokens: 0,
+                provider_cost_usd: None,
+                model: "marker-model".to_string(),
+            });
         }
         self.tracker.enter();
         if text.contains("[[SLEEP]]") {
@@ -198,6 +225,39 @@ async fn single_mode_runs_in_process_to_completion() {
     assert!(!o.fallback_used);
     assert!(o.run_id.is_some());
     assert_eq!(provider.completions.load(Ordering::SeqCst), 1);
+}
+
+#[tokio::test]
+async fn a_child_that_runs_out_of_time_hands_over_what_it_wrote() {
+    let svc = service_with(
+        MarkerProvider::new("hq-mock"),
+        0,
+        3,
+        vec![std::env::temp_dir()],
+    );
+    let mut req = goal_task("t1", "find the cause [[STEP]] [[SLEEP]]");
+    req.timeout_secs = Some(1);
+
+    let outcomes = svc
+        .execute(ChildPlan::single(req), ChildExecContext::default())
+        .await;
+
+    assert_eq!(outcomes[0].status, ChildStatus::TimedOut);
+    assert_eq!(outcomes[0].output, "The cause is the missing index.");
+}
+
+#[test]
+fn only_a_run_that_reached_its_end_counts_as_completed() {
+    use hq_core::types::SessionResult as R;
+    let status = |r: R| super::service::ended(&r).0;
+    assert_eq!(status(R::Complete("x".into())), ChildStatus::Completed);
+    for stopped in [
+        R::TimeLimitReached("x".into()),
+        R::BudgetExhausted("x".into()),
+    ] {
+        assert_eq!(status(stopped), ChildStatus::Failed);
+    }
+    assert_eq!(status(R::Cancelled("x".into())), ChildStatus::Cancelled);
 }
 
 #[tokio::test]
