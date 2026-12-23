@@ -3,25 +3,16 @@ package example.hq.spike.ui.chat
 import kotlin.math.ln
 
 /**
- * The paste guard: spots something shaped like a credential in the text about to be sent. Mirrors
- * `secretGuard.ts` on the web (keep the two lists in step). It reads only this draft, on this phone.
+ * The paste guard: spots something shaped like a credential in the text about to be sent. The key
+ * shapes are generated from `hq_core::redact`; the judgement calls here are kept in step with
+ * `secretGuard.ts` on the web. It reads only this draft, on this phone.
  */
 object SecretGuard {
     /** The span of the draft that looks like a secret. [start] is inclusive, [end] exclusive. */
     data class Finding(val start: Int, val end: Int)
 
-    private val prefixed = listOf(
-        Regex("""\bsk-[A-Za-z0-9_-]{20,}"""),
-        Regex("""\b[spr]k_(?:live|test)_[A-Za-z0-9]{16,}"""),
-        Regex("""\bgh[pousr]_[A-Za-z0-9]{30,}"""),
-        Regex("""\bgithub_pat_[A-Za-z0-9_]{30,}"""),
-        Regex("""\bxox[abprs]-[A-Za-z0-9-]{10,}"""),
-        Regex("""\bAKIA[0-9A-Z]{16}\b"""),
-        Regex("""\bAIza[0-9A-Za-z_-]{35}\b"""),
-        Regex("""\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}"""),
-        // The whole PEM block, or the header and its base64 lines when the paste was cut before END.
-        Regex("""-----BEGIN [A-Z ]*PRIVATE KEY-----(?:[\s\S]*?-----END [A-Z ]*PRIVATE KEY-----|(?:\r?\n[A-Za-z0-9+/=]+)*)"""),
-    )
+    // The whole PEM block, or the header and its base64 lines when the paste was cut before END.
+    private val privateKey = Regex("""-----BEGIN [A-Z ]*PRIVATE KEY-----(?:[\s\S]*?-----END [A-Z ]*PRIVATE KEY-----|(?:\r?\n[A-Za-z0-9+/=]+)*)""")
     private val assignment = Regex("""\b[A-Z0-9_]*(?:API_?KEY|TOKEN|SECRET|PASSWORD|PASSWD)\b["']?\s*[:=]\s*["']?([^\s"']{8,})""", RegexOption.IGNORE_CASE)
     private val bareToken = Regex("""[A-Za-z0-9_+/=-]{32,}""")
 
@@ -39,7 +30,10 @@ object SecretGuard {
     /** Every credential-shaped piece of [text], in order, with overlapping spans merged. */
     fun findAll(text: String): List<Finding> {
         val found = mutableListOf<Finding>()
-        for (re in prefixed) re.findAll(text).forEach { found += Finding(it.range.first, it.range.last + 1) }
+        for (re in SecretShapes.keys + privateKey) re.findAll(text).forEach { found += Finding(it.range.first, it.range.last + 1) }
+        for (m in SecretShapes.botToken.findAll(text)) {
+            if (looksIssued(m.groupValues[1]) && looksIssued(m.groupValues[3])) found += Finding(m.range.first, m.range.last + 1)
+        }
         for (m in assignment.findAll(text)) {
             val value = m.groups[1] ?: continue
             if (value.value.length >= ASSIGNED_VALUE_MIN && value.value.any(Char::isDigit) && value.value.any(Char::isLetter)) {
@@ -75,6 +69,8 @@ object SecretGuard {
         val cleaned = withoutAll(text, placeholder)
         return if (cleaned.contains(request)) cleaned else cleaned + "\n\n" + request
     }
+
+    private fun looksIssued(part: String): Boolean = part.any(Char::isDigit) && part.any { it in 'A'..'Z' }
 
     private fun looksRandom(v: String): Boolean =
         v.any { it in 'a'..'z' } && v.any { it in 'A'..'Z' } && v.any(Char::isDigit) && entropy(v) >= BARE_TOKEN_MIN_ENTROPY
