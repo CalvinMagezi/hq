@@ -13,6 +13,13 @@ private val Spaces = Regex("\\s+")
 private val NotLetterOrDigit = Regex("[^\\p{L}\\p{N}]+")
 private enum class AppMatch { WORD_PREFIX, SUBSTRING, TYPO }
 
+/** An app's name made ready for searching once, so typing only compares. */
+internal class SearchLabel(name: String) {
+    val plain = normalizeSearch(name)
+    val initials = initialsOf(name)
+    val words by lazy { plain.split(NotLetterOrDigit) }
+}
+
 internal fun normalizeSearch(text: String): String =
     Normalizer.normalize(text, Normalizer.Form.NFD).replace(CombiningMarks, "").lowercase(Locale.ROOT)
 
@@ -25,7 +32,7 @@ internal fun <T> rankApps(
     appsInLabelOrder: List<T>,
     query: String,
     useOrder: (T) -> Int = { Int.MAX_VALUE },
-    label: (T) -> String,
+    label: (T) -> SearchLabel,
 ): List<T> {
     val needle = normalizeSearch(query.trim())
     if (needle.isEmpty()) return emptyList()
@@ -36,24 +43,24 @@ internal fun <T> rankApps(
         .take(APP_RESULT_LIMIT).map { it.first }
 }
 
-private fun appMatch(original: String, needle: String): AppMatch? {
-    val label = normalizeSearch(original)
+private fun appMatch(name: SearchLabel, needle: String): AppMatch? {
+    val label = name.plain
     var offset = label.indexOf(needle)
     val inside = offset >= 0
     while (offset >= 0) {
         if (offset == 0 || !Character.isLetterOrDigit(label.codePointBefore(offset))) return AppMatch.WORD_PREFIX
         offset = label.indexOf(needle, startIndex = offset + 1)
     }
-    if (needle.length >= INITIALS_MIN_LENGTH && initials(original).startsWith(needle)) return AppMatch.WORD_PREFIX
+    if (needle.length >= INITIALS_MIN_LENGTH && name.initials.startsWith(needle)) return AppMatch.WORD_PREFIX
     if (inside) return AppMatch.SUBSTRING
-    if (needle.length >= TYPO_MIN_LENGTH && label.split(NotLetterOrDigit).any { startsWithOneSlip(it, needle) }) {
+    if (needle.length >= TYPO_MIN_LENGTH && name.words.any { startsWithOneSlip(it, needle) }) {
         return AppMatch.TYPO
     }
     return null
 }
 
 /** "gm" for Google Maps, "wa" for WhatsApp: the first letter of each word, a new capital starting one. */
-private fun initials(label: String): String {
+private fun initialsOf(label: String): String {
     val letters = label.filterIndexed { i, c ->
         c.isLetterOrDigit() &&
             (i == 0 || !label[i - 1].isLetterOrDigit() || (c.isUpperCase() && label[i - 1].isLowerCase()))
