@@ -116,9 +116,7 @@ mod tests {
     use super::*;
 
     fn db() -> Connection {
-        let conn = Connection::open_in_memory().unwrap();
-        crate::migrations::run(&conn).unwrap();
-        conn
+        crate::test_template::memory()
     }
 
     fn item(source: &str, id: &str, landed: &str) -> IntakeItem {

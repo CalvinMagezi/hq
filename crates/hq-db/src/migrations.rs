@@ -189,6 +189,20 @@ pub(crate) fn apply_before(conn: &Connection, version: &str) -> Result<()> {
     apply(conn, &MIGRATIONS[..idx])
 }
 
+/// Changes whenever the migrations or the code that runs them do, for a cache of their result.
+pub(crate) fn fingerprint() -> &'static str {
+    static HASH: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    HASH.get_or_init(|| {
+        let mut hasher = blake3::Hasher::new();
+        hasher.update(include_bytes!("migrations.rs"));
+        for (name, sql) in MIGRATIONS {
+            hasher.update(name.as_bytes());
+            hasher.update(sql.as_bytes());
+        }
+        hasher.finalize().to_hex()[..16].to_string()
+    })
+}
+
 pub fn run(conn: &Connection) -> Result<()> {
     apply(conn, MIGRATIONS)?;
 

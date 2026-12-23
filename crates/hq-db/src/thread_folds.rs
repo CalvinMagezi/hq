@@ -344,8 +344,7 @@ mod tests {
     use crate::chat::{add_message, create_thread};
 
     fn setup() -> (Connection, String, Vec<String>) {
-        let conn = Connection::open_in_memory().unwrap();
-        crate::migrations::run(&conn).unwrap();
+        let conn = crate::test_template::memory();
         let t = create_thread(&conn, "t", "user", "user").unwrap().thread_id;
         let ids = (0..10)
             .map(|i| {

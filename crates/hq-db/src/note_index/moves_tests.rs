@@ -28,8 +28,7 @@ fn linked_to(conn: &Connection) -> Vec<String> {
 }
 
 fn setup(root: &Path, body: &str) -> Connection {
-    let conn = Connection::open_in_memory().unwrap();
-    crate::migrations::run(&conn).unwrap();
+    let conn = crate::test_template::memory();
     write(root, "Notebooks/Plan.md", body);
     sync_index(&conn, &root.join("Notebooks")).unwrap();
     tasks::create_initiative(&conn, "in-1", "personal", None, "Site", "site", "SITE").unwrap();
