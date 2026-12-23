@@ -111,9 +111,10 @@ impl AskOwnerTool {
     fn raise(&self, spec: &AskSpec) -> Result<Ask, String> {
         let db = &self.approval.db;
         let since = chrono::Utc::now() - chrono::Duration::hours(WAITING_COUNT_HOURS);
-        let waiting =
-            value_items::count_waiting_since_with_prefix(db, &self.approval.prefix(), since)
-                .map_err(|_| unreadable())?;
+        let waiting = self
+            .approval
+            .waiting_since(since)
+            .map_err(|_| unreadable())?;
         if waiting >= MAX_WAITING_APPROVALS {
             return Err(format!(
                 "{MAX_WAITING_APPROVALS} requests from this chat already wait for the owner. Wait \

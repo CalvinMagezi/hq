@@ -175,7 +175,7 @@ export class PaneTerm {
     ask.type = 'button'
     ask.className = 'pane-ask'
     ask.textContent = 'Ask HQ'
-    ask.title = 'Ask HQ about this desk (Shift Cmd A)'
+    ask.title = 'Ask HQ about this helper (Shift Cmd A)'
     ask.addEventListener('mousedown', (e) => {
       e.preventDefault()
       e.stopPropagation()

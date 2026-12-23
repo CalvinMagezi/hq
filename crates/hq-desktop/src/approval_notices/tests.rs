@@ -147,3 +147,59 @@ fn an_approval_with_no_words_still_gets_a_plain_notice() {
     assert_eq!(r.notices[0].title, "A request needs your OK");
     assert_eq!(r.notices[0].body, "Open HQ to see it");
 }
+
+#[test]
+fn buttons_follow_hqs_word_for_this_computer() {
+    for (word, buttons) in [
+        ("allow", Some(Buttons::AllowDecline)),
+        ("decline", Some(Buttons::Decline)),
+        ("open", None),
+    ] {
+        let mut n = ApprovalNotices::default();
+        let mut it = item("val_1", 1, Some("Delete a task"), "R2");
+        it["reach"]["places"]["desktop"] = json!(word);
+        let r = n.look(&inbox(vec![it]), Level::All, false, now());
+        assert_eq!(r.buttons.first().map(|b| b.1), buttons, "{word}");
+        if let Some(b) = r.buttons.first() {
+            assert_eq!(b.0, r.notices[0].id);
+        }
+    }
+}
+
+#[test]
+fn a_question_that_holds_work_up_is_said_with_no_buttons() {
+    let mut n = ApprovalNotices::default();
+    let question = json!({
+        "id": "val_9",
+        "state": "pending",
+        "created_at": now().to_rfc3339(),
+        "title": "secret words",
+        "waiting": { "kind": "paused_helper", "blocks": true },
+    });
+    let finished = json!({
+        "id": "val_8",
+        "state": "pending",
+        "created_at": now().to_rfc3339(),
+        "waiting": { "kind": "handoff", "blocks": false },
+    });
+    let r = n.look(&inbox(vec![question, finished]), Level::All, false, now());
+    assert_eq!(r.notices.len(), 1);
+    assert_eq!(r.notices[0].title, "A helper is paused");
+    assert_eq!(r.notices[0].body, "Open HQ to answer");
+    assert!(r.buttons.is_empty());
+}
+
+#[test]
+fn a_mixed_group_is_not_called_requests() {
+    let mut n = ApprovalNotices::default();
+    let mut question = item("val_3", 1, None, "R1");
+    question.as_object_mut().unwrap().remove("reach");
+    question["waiting"] = json!({ "kind": "sign_in", "blocks": true });
+    let list = inbox(vec![
+        item("val_1", 1, Some("x"), "R1"),
+        item("val_2", 1, Some("x"), "R1"),
+        question,
+    ]);
+    let r = n.look(&list, Level::All, false, now());
+    assert_eq!(r.notices[0].title, "3 things need you");
+}

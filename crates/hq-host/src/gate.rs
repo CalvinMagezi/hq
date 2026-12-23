@@ -81,6 +81,9 @@ const ALLOWED: &[&str] = &[
     // (`browser_approval`); the host checks it against the gate's authorized keys. Reads and tab
     // management need no approval, so a caller of this list reads the owner's tabs: the ssh gate
     // key is as powerful as a shell already, so that widens nothing.
+    "browser.challenge",
+    "browser.logins",
+    "browser.describe",
     "browser.profiles",
     "browser.tabs",
     "browser.focus",
@@ -91,6 +94,9 @@ const ALLOWED: &[&str] = &[
     "browser.act",
     "browser.act_batch",
     "browser.screenshot",
+    "browser.wait",
+    "browser.lend",
+    "browser.helper",
     "browser.console_errors",
     "browser.network_errors",
     "browser.grant",

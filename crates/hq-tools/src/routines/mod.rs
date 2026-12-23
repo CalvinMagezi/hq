@@ -188,10 +188,17 @@ pub fn routine_json(r: &Routine, now: i64) -> Value {
 pub struct RoutineTool {
     db: Arc<Database>,
     vault: PathBuf,
+    /// The chat the session belongs to, from its identity. A rule set up in a topic's chat
+    /// reports into that topic.
+    thread: Option<String>,
 }
 
-pub fn create_routine_tools(db: Arc<Database>, vault: PathBuf) -> Vec<Box<dyn HqTool>> {
-    vec![Box::new(RoutineTool { db, vault })]
+pub fn create_routine_tools(
+    db: Arc<Database>,
+    vault: PathBuf,
+    thread: Option<String>,
+) -> Vec<Box<dyn HqTool>> {
+    vec![Box::new(RoutineTool { db, vault, thread })]
 }
 
 impl RoutineTool {
@@ -234,8 +241,12 @@ impl RoutineTool {
                 // Set up while a topic was in front of the owner: the answers are filed there.
                 let id = r.id.clone();
                 let _ = self.db.with_conn(|c| {
-                    if let Some(main) = hq_db::chat::find_main_thread(c)? {
-                        hq_db::topics::work::bind_routine(c, &id, &main.thread_id)?;
+                    let thread = match &self.thread {
+                        Some(t) => Some(t.clone()),
+                        None => hq_db::chat::find_main_thread(c)?.map(|m| m.thread_id),
+                    };
+                    if let Some(thread) = thread {
+                        hq_db::topics::work::bind_routine(c, &id, &thread)?;
                     }
                     Ok(())
                 });

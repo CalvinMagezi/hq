@@ -12,6 +12,8 @@ enum class WebPage(val slug: String, @StringRes val title: Int, @StringRes val s
     Usage("usage", R.string.place_usage, R.string.web_line_usage, "/settings/spending"),
     Board("board", R.string.web_board, R.string.web_line_board, "/tasks?view=board"),
     Timeline("timeline", R.string.web_timeline, R.string.web_line_timeline, "/tasks?view=timeline"),
+    /** What helpers and connections did, and what can get in. */
+    Activity("activity", R.string.web_activity, R.string.web_line_activity, "/activity"),
     /** Only opened from the Public address screen, with the pending request as its entry. */
     Connect("connect", R.string.web_connect, R.string.web_line_connect, "/connect"),
     /** Another paired phone's whole web app, shown through the bridge while this phone shows that HQ. It keeps its own header. */

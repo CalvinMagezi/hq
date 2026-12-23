@@ -15,6 +15,11 @@ class ChatActions(
     val onDictateSend: () -> Unit = {},
     /** A system screen (photo, file, camera) is about to open from the composer. */
     val onPicking: () -> Unit = {},
+    /** The message box was tapped: the speech model is worth having ready. */
+    val onWantSpeech: () -> Unit = {},
+    /** A misheard word is to be swapped for what was offered, or the offer was wrong. */
+    val onAcceptFix: (online.agenthq.lexicon.WordFix, String) -> Unit = { _, _ -> },
+    val onRejectFix: (online.agenthq.lexicon.WordFix, String) -> Unit = { _, _ -> },
     val onSend: () -> Unit = {},
     val onRetrySend: (String) -> Unit = {},
     /** Removes a message still waiting on the phone to be sent. */

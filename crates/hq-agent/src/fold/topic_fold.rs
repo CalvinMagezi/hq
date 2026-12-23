@@ -131,6 +131,10 @@ pub fn adjust_cut(
         return cut;
     }
     let adjusted = db.with_conn(|conn| {
+        // Every message of a topic's own chat is in its topic: there is no other stretch to spare.
+        if hq_db::chat::is_topic_thread(conn, thread_id)? {
+            return Ok(cut);
+        }
         let Some(front) = hq_db::topics::work::topic_in_front(conn, thread_id, chrono::Utc::now())?
         else {
             return Ok(cut);

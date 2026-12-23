@@ -8,4 +8,4 @@
 - A secret read through `host_run` or the chat tools is not yet routed through `Action::ReadSecret`, so only sandbox requests can halt a helper.
 - An owner-started session has no implicit envelope. That needs the owner's yes (open decisions 1 and 2 in the architecture note).
 - No Pause button on the Android app.
-- Per-repo `auto_merge_green_ci` does not exist. Merges stay owner-gated.
+- An envelope does not carry merge-on-green. That is a setting of its own (`agent_host.publish.merge.on_green`, empty by default).

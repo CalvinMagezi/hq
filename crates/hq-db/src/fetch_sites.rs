@@ -15,6 +15,7 @@ const CHATS_FOR_TRUST: i64 = 3;
 
 /// Records one approved fetch. True when the site is now allowed throughout this chat.
 pub fn record_approval(conn: &Connection, host: &str, scope: &str) -> Result<bool> {
+    let scope = &crate::chat::allow_scope(conn, scope);
     count_allowed_once(conn, host)?;
     conn.execute(
         "INSERT INTO fetch_site_grants (host, scope, approvals, updated_at) VALUES (?1, ?2, 1, ?3)
@@ -32,6 +33,7 @@ pub fn record_approval(conn: &Connection, host: &str, scope: &str) -> Result<boo
 
 /// The owner chose to allow the whole site in this chat.
 pub fn allow_whole_site(conn: &Connection, host: &str, scope: &str) -> Result<()> {
+    let scope = &crate::chat::allow_scope(conn, scope);
     conn.execute(
         "INSERT INTO fetch_site_grants (host, scope, approvals, whole_site, updated_at)
          VALUES (?1, ?2, 1, 1, ?3)
@@ -79,6 +81,7 @@ fn count_allowed_once(conn: &Connection, host: &str) -> Result<()> {
 
 /// A declined fetch undoes what this chat had earned for the site.
 pub fn forget_in_chat(conn: &Connection, host: &str, scope: &str) -> Result<()> {
+    let scope = &crate::chat::allow_scope(conn, scope);
     conn.execute(
         "DELETE FROM fetch_site_grants WHERE host = ?1 AND scope = ?2",
         params![host, scope],
@@ -87,6 +90,7 @@ pub fn forget_in_chat(conn: &Connection, host: &str, scope: &str) -> Result<()> 
 }
 
 pub fn is_allowed(conn: &Connection, host: &str, scope: &str) -> Result<bool> {
+    let scope = &crate::chat::allow_scope(conn, scope);
     if whole_site(conn, host, scope)? || domain_trusted(conn, host)? {
         return Ok(true);
     }

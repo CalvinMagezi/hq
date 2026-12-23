@@ -31,10 +31,11 @@ class ComposerDictationTest {
     private var onCall = false
     private var clock = 0L
     private val counted = mutableListOf<Pair<Counter, Int>>()
+    private val lookedOver = mutableListOf<String>()
 
     @After fun close() = scope.cancel()
 
-    private fun dictation(hear: Hear) = ComposerDictation(app, state, scope, { kept += it }, hear, onCall = { onCall }, now = { clock }, count = { c, slot -> counted += c to slot })
+    private fun dictation(hear: Hear) = ComposerDictation(app, state, scope, { kept += it }, hear, onCall = { onCall }, now = { clock }, count = { c, slot -> counted += c to slot }, heard = { text, from, to -> lookedOver += text.substring(from, to).trim() })
 
     private fun say(id: Int) = app.getString(id)
 
@@ -195,7 +196,7 @@ class ComposerDictationTest {
         assertEquals("Call mum", state.value.draft)
         assertEquals(DictationPhase.Off, state.value.dictation.phase)
         assertFalse(state.value.dictation.cold)
-        assertEquals(listOf(Counter.MicTapToOpen to 0, Counter.MicTapToReady to 2), counted)
+        assertEquals(listOf(Counter.MicTapToOpen to 0, Counter.SpeechReadyOnTap to 1, Counter.MicTapToReady to 2), counted)
     }
 
     @Test fun theWaitAfterTheTapIsCountedInFourSteps() {
@@ -211,6 +212,21 @@ class ComposerDictationTest {
         assertNull(sent)
         end.complete(Unit)
         assertEquals("Pay the invoice", sent)
+    }
+
+    @Test fun onlyTheWordsJustSaidAreHandedOnToBeLookedOver() {
+        state.update { it.copy(draft = "Meet at noon") }
+        dictation { _, rec, part, _ -> rec(); part("tomorrow"); "tomorrow" }.start(4, 4)
+        assertEquals(listOf("tomorrow"), lookedOver)
+    }
+
+    @Test fun wordsSentAtOnceAreNotLookedOver() {
+        val end = CompletableDeferred<Unit>()
+        val d = dictation { _, rec, part, _ -> rec(); part("go"); end.await(); "go" }
+        d.start(0, 0)
+        d.finish {}
+        end.complete(Unit)
+        assertTrue(lookedOver.isEmpty())
     }
 
     @Test fun aFailureNeverSends() {

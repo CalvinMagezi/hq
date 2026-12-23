@@ -53,7 +53,9 @@ jobs:
               [ -n "$candidate" ] || continue
               if [ "$(jq -r '.conclusion' <<<"$candidate")" = "failure" ]; then
                 failed_jobs=$(gh api "repos/$REPO/actions/runs/$(jq -r '.id' <<<"$candidate")/jobs?filter=latest&per_page=100" \
-                  --jq '[.jobs[] | select(.conclusion == "failure" or .conclusion == "timed_out")] | length')
+                  --jq '[.jobs[] | select(.conclusion == "failure" or .conclusion == "timed_out")
+                         # Fails when no Mac runner took the job before it; a real build failure shows there.
+                         | select(.name != "Rust (macOS build)")] | length')
                 if [ "$failed_jobs" = "0" ]; then
                   echo "$file: run $(jq -r '.id' <<<"$candidate") failed only by cancelled jobs, passing over it."
                   continue

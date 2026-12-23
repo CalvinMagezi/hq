@@ -136,6 +136,11 @@ fn top_ids(db: &Database, id: &str, k: usize) -> Vec<String> {
     .unwrap()
 }
 
+/// Every live task, tokenized: what the graph build reads.
+fn load_docs(conn: &Connection) -> Result<Vec<Doc>> {
+    Ok(load_rows(conn)?.into_iter().map(doc_from_row).collect())
+}
+
 #[test]
 fn retrieval_quality_on_labeled_fixture() {
     const K: usize = 2;
@@ -876,4 +881,118 @@ fn similar_to_text_numbers() {
         .filter(|j| corpus.compare(0, *j).is_some())
         .count();
     println!("one doc against all: {:?} ({found} found)", t.elapsed());
+}
+
+/// The score every task would get if the whole list were read and weighed, as it used to be.
+fn scored_against_everything(
+    c: &Connection,
+    initiative_id: &str,
+    title: &str,
+    description: &str,
+    tags: &[String],
+) -> Vec<(String, f64)> {
+    let mut docs = load_docs(c).unwrap();
+    let mut term_counts = HashMap::new();
+    tokenize(title, TITLE_TERM_BOOST, &mut term_counts);
+    tokenize(description, 1.0, &mut term_counts);
+    docs.push(Doc {
+        id: String::new(),
+        initiative_id: initiative_id.to_string(),
+        tags: tags.iter().map(|t| t.to_lowercase()).collect(),
+        term_counts,
+        fingerprint: String::new(),
+    });
+    let corpus = Corpus::new(docs);
+    let new = corpus.docs.len() - 1;
+    let mut scored: Vec<(String, f64)> = (0..new)
+        .filter_map(|j| {
+            let (score, _) = corpus.compare(new, j)?;
+            (score >= DUPLICATE_MIN_SCORE).then(|| (corpus.docs[j].id.clone(), round3(score)))
+        })
+        .collect();
+    scored.sort_by(|a, b| b.1.total_cmp(&a.1).then(a.0.cmp(&b.0)));
+    scored.truncate(MAX_SIMILAR);
+    scored
+}
+
+/// The word index finds what reading every task found, with the same scores, including after
+/// edits, removals and restores, which the index follows.
+#[test]
+fn the_word_index_answers_like_a_full_read() {
+    let db = db();
+    let texts = [
+        (
+            "Fix login button",
+            "the login button does nothing on Safari",
+        ),
+        (
+            "Login button broken on Safari",
+            "tapping login does nothing",
+        ),
+        ("Water the maize", "rows near the borehole, every morning"),
+        (
+            "Borehole pump repair",
+            "the pump trips when the maize rows are watered",
+        ),
+        (
+            "Rotate the exposed keys",
+            "keys on the legacy apps were published",
+        ),
+        ("Safari export button", "export does nothing on Safari"),
+        ("Invoice the client", "monthly invoice for the retainer"),
+    ];
+    db.with_conn(|c| {
+        for (i, (title, description)) in texts.iter().enumerate() {
+            tasks::create_task(
+                c,
+                &format!("tk-{i}"),
+                INIT,
+                &NewTask {
+                    title,
+                    description,
+                    created_by: "test",
+                    ..Default::default()
+                },
+            )?;
+        }
+        // Edited, removed and restored rows must be indexed as they read now.
+        c.execute(
+            "UPDATE tasks SET title = 'Safari login button does nothing' WHERE id = 'tk-6'",
+            [],
+        )?;
+        c.execute(
+            "UPDATE tasks SET archived_at = datetime('now') WHERE id = 'tk-1'",
+            [],
+        )?;
+        c.execute(
+            "UPDATE tasks SET archived_at = datetime('now') WHERE id = 'tk-2'",
+            [],
+        )?;
+        c.execute("UPDATE tasks SET archived_at = NULL WHERE id = 'tk-2'", [])?;
+        Ok(())
+    })
+    .unwrap();
+    for (title, description) in [
+        (
+            "Login button does nothing",
+            "on Safari the login button does nothing",
+        ),
+        ("Water the maize rows", "near the borehole"),
+        ("Invoice the client", "retainer invoice"),
+    ] {
+        let (found, expected) = db
+            .with_conn(|c| {
+                Ok((
+                    similar_to_text(c, None, INIT, title, description, &[])?,
+                    scored_against_everything(c, INIT, title, description, &[]),
+                ))
+            })
+            .unwrap();
+        let found: Vec<(String, f64)> = found.into_iter().map(|s| (s.task.id, s.score)).collect();
+        assert_eq!(found, expected, "{title}");
+        assert!(
+            !found.is_empty() || title == "Invoice the client",
+            "{title}"
+        );
+    }
 }

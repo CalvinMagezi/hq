@@ -22,6 +22,7 @@ mod harness;
 mod host_update;
 mod inbox;
 mod instance;
+mod intake;
 mod live;
 mod llm;
 mod mcp_connector;
@@ -53,8 +54,8 @@ pub use agent::*;
 pub use agent_host::{
     AgentHostConfig, FailoverConfig, HOST_SOCKET_FILE, HarnessProfileConfig, HostTransport,
     KeepAwake, LOCAL_HOST, MAX_LAUNCH_BOUND_SECS, MIN_LAUNCH_BOUND_SECS, MergeConfig, NATIVE_HOST,
-    PublishConfig, QuotaCommandConfig, RemoteHostConfig, SandboxConfig, SandboxMode,
-    SandboxProfile, SpawnLimitsConfig, TEAM_MAX_LIVE_CHILDREN_CEILING, TeamsConfig,
+    PrePrReviewConfig, PublishConfig, QuotaCommandConfig, RemoteHostConfig, SandboxConfig,
+    SandboxMode, SandboxProfile, SpawnLimitsConfig, TEAM_MAX_LIVE_CHILDREN_CEILING, TeamsConfig,
     desktop_terminals_dir, detect_overrides_dir, native_host_dir, valid_allow_domain,
 };
 pub use agent_routing::RoutingConfig;
@@ -94,6 +95,7 @@ pub use host_update::{
 };
 pub use inbox::{FleetInboxConfig, HelperPolicy, InboxConfig};
 pub use instance::*;
+pub use intake::{IntakeAccount, IntakeConfig, parse_account as parse_intake_account};
 pub use llm::*;
 pub use mcp_connector::{
     ACME_DIRECTORY_LETSENCRYPT, ACME_DIRECTORY_LETSENCRYPT_STAGING, CONNECTOR_SCOPES,
@@ -465,6 +467,10 @@ pub struct HqConfig {
     #[serde(default)]
     pub companies: Vec<CompanyConfig>,
 
+    /// Meetings and calendars read from the owner's Google accounts. Off until one is listed.
+    #[serde(default)]
+    pub intake: IntakeConfig,
+
     /// Fallback company_id when a request carries no company context.
     #[serde(default)]
     pub default_company: String,
@@ -652,6 +658,7 @@ impl Default for HqConfig {
             skills: SkillsConfig::default(),
             decisions: DecisionsConfig::default(),
             companies: Vec::new(),
+            intake: IntakeConfig::default(),
             default_company: String::new(),
         }
     }

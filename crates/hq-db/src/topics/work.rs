@@ -44,6 +44,14 @@ pub fn topic_in_front(
     thread_id: &str,
     now: DateTime<Utc>,
 ) -> Result<Option<TopicRow>> {
+    // A topic's own chat is always in front of its topic, unless the owner's last words there
+    // were off the record.
+    if crate::chat::is_topic_thread(conn, thread_id)? {
+        if crate::chat::latest_user_off_record(conn, thread_id) {
+            return Ok(None);
+        }
+        return super::chat::topic_of(conn, thread_id);
+    }
     if !crate::chat::is_main_thread(conn, thread_id)? {
         return Ok(None);
     }

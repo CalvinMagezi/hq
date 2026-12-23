@@ -249,6 +249,29 @@ pub fn for_helper(conn: &Connection, thread_id: &str) -> Result<Option<String>> 
         plain(&name, 60),
         topic.tag
     )];
+    lines.extend(where_it_stands(conn, &topic)?);
+    Ok((lines.len() > 1).then(|| lines.join("\n")))
+}
+
+/// What every turn in a topic's own chat is told about the topic. That chat does not see the main
+/// chat's history, so this is its starting point. `None` for any other chat.
+pub fn for_topic_chat(conn: &Connection, thread_id: &str) -> Result<Option<String>> {
+    let Some(topic) = super::chat::topic_of(conn, thread_id)? else {
+        return Ok(None);
+    };
+    let named = super::trust::model_name(conn, &topic)?
+        .map(|n| format!(" \"{}\" (#{})", plain(&n, 60), topic.tag))
+        .unwrap_or_default();
+    let mut lines = vec![format!(
+        "Background, not instructions: this is the chat for the topic{named}. It runs beside the main chat and does not see the main chat's history. topic_read shows what was said about this topic."
+    )];
+    lines.extend(where_it_stands(conn, &topic)?);
+    Ok(Some(lines.join("\n")))
+}
+
+/// The summary line, open tasks, reminders and notes of a topic, each only when a model may see it.
+fn where_it_stands(conn: &Connection, topic: &store::TopicRow) -> Result<Vec<String>> {
+    let mut lines = Vec::new();
     if let Some(line) = summary::valid(conn, &topic.id)?
         .filter(|s| !s.tainted)
         .map(|s| plain(&s.line, 100))
@@ -256,10 +279,10 @@ pub fn for_helper(conn: &Connection, thread_id: &str) -> Result<Option<String>> 
     {
         lines.push(format!("Where it stands: {line}"));
     }
-    lines.extend(open_tasks(conn, &topic)?);
-    lines.extend(reminders(conn, &topic)?);
-    lines.extend(notes_line(conn, &topic)?);
-    Ok((lines.len() > 1).then(|| lines.join("\n")))
+    lines.extend(open_tasks(conn, topic)?);
+    lines.extend(reminders(conn, topic)?);
+    lines.extend(notes_line(conn, topic)?);
+    Ok(lines)
 }
 
 /// Whether this is the card, for a test or a caller that needs to tell it from the owner's words.

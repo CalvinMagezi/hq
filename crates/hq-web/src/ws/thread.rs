@@ -51,23 +51,21 @@ pub(super) fn open_thread(
     // Ack before the first token. Carrying the saved message lets every other
     // tab show the question, and the sender swap its local copy for this one;
     // `replace_from` tells the other tabs which messages an edit replaced.
-    state.broadcast(
-        &json!({
-            "type": "turn_start",
-            "thread_id": t,
-            "user_message": saved,
-            "recorded_via": req.via,
-            "client_id": req.client_id,
-            "replace_from": req.replace_from,
-            "source": req.source,
-            "topic": topic,
-        })
-        .to_string(),
-    );
+    let started = json!({
+        "type": "turn_start",
+        "thread_id": t,
+        "user_message": saved,
+        "recorded_via": req.via,
+        "client_id": req.client_id,
+        "replace_from": req.replace_from,
+        "source": req.source,
+        "topic": topic,
+    });
+    state.broadcast(&super::topic_chat::tag(&state.db, Some(t), started).to_string());
     // Name a new chat after its opening message so parallel chats are tellable apart. The main
-    // thread keeps its name: it is not about its first message.
-    let is_main = db
-        .with_conn(|conn| hq_db::chat::is_main_thread(conn, t))
+    // thread and a topic's chat keep their names: neither is about its first message.
+    let is_owner_thread = db
+        .with_conn(|conn| hq_db::chat::is_owner_thread(conn, t))
         .unwrap_or(false);
     let mut title = thread_title(&user_clean);
     if title.is_empty() {
@@ -78,7 +76,7 @@ pub(super) fn open_thread(
     }
     // An off-the-record opening message does not name the chat: the title would outlive the stretch.
     if history.messages.is_empty()
-        && !is_main
+        && !is_owner_thread
         && !req.off_record
         && !title.is_empty()
         && db

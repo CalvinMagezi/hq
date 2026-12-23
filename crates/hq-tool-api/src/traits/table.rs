@@ -76,6 +76,7 @@ pub(super) const TABLE: &[(&str, &[Trait])] = &[
     // harness
     ("allowance", &[]),
     ("browser", &[UntrustedSource]),
+    ("helper_browser", &[KeySession, UntrustedSource, OwnToolNoAsk]),
     ("charter", &[ZoneC, OwnerAttested]),
     ("command_request", &[KeySession, OwnToolNoAsk]),
     ("desktop_mod", &[OwnerAttested]),
@@ -141,8 +142,9 @@ pub(super) const TABLE: &[(&str, &[Trait])] = &[
     ("session_search", &[KeyRead, KeyHandoff, KeyNotes, UntrustedSource, EagerPhone, ReadOnly]),
     ("tool_output_read", &[UntrustedSource]),
     ("topic_manage", &[]),
-    ("topic_read", &[UntrustedSource, ReadOnly]),
+    ("topic_read", &[KeyAgent, UntrustedSource, ReadOnly]),
     ("trace", &[UntrustedSource, ReadOnly]),
+    ("trace_export", &[]),
     // notifications
     ("inbox_clear", &[]),
     ("notify_owner", &[EagerPhone]),

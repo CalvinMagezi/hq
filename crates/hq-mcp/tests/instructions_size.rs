@@ -5,6 +5,7 @@
 use std::sync::Arc;
 
 use hq_mcp::registry::create_default_registry;
+use hq_tool_api::traits::{self, Trait};
 
 #[test]
 fn the_instructions_of_the_real_registry_fit_under_two_kilobytes() {
@@ -26,4 +27,35 @@ fn the_instructions_of_the_real_registry_fit_under_two_kilobytes() {
         text.len()
     );
     assert!(text.contains("task_next") && text.contains("Categories: "));
+    for name in [
+        "hq_read",
+        "hq_write",
+        "vault_search",
+        "vault_read",
+        "vault_note",
+        "web_search",
+        "web_fetch",
+        "harness_session_status",
+        "harness_session_spawn",
+    ] {
+        assert!(text.contains(&format!("`{name}`")), "missing {name}");
+    }
+    let read_examples = text.split("Use `hq_write`").next().unwrap_or_default();
+    for name in ["vault_search", "vault_read", "harness_session_status"] {
+        assert!(
+            traits::has(name, Trait::ReadOnly),
+            "{name} is not read-only"
+        );
+    }
+    for name in [
+        "web_search",
+        "web_fetch",
+        "vault_note",
+        "harness_session_spawn",
+    ] {
+        assert!(
+            !read_examples.contains(&format!("`{name}`")),
+            "{name} offered to hq_read"
+        );
+    }
 }

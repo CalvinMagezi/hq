@@ -269,7 +269,7 @@ reason = "The alias is a literal written at each call (`\"t\"`)."
 
 [[allow]]
 file = "crates/hq-db/src/tasks/stale.rs"
-id = "14e2747ea4d0"
+id = "c9a3daabbfd9"
 kind = "fragment"
 reason = "`activity` is `last_activity_sql(\"t\")`; the limit is an integer."
 
@@ -371,9 +371,15 @@ reason = "STORED_COLUMNS with an `m.` prefix on each name."
 
 [[allow]]
 file = "crates/hq-db/src/topics/view.rs"
-id = "8f53699a2246"
+id = "4923cc020fd4"
 kind = "fragment"
-reason = "Columns are STORED_COLUMNS with a prefix; `cmp`, `order` and `only_topic` are literals picked by two bools and the mode; every value is bound (?1 to ?5)."
+reason = "Columns are STORED_COLUMNS with a prefix; `chats` is `m.thread_id = ?1` or the TOPIC_CHATS constant; `cmp`, `order` and `only_topic` are literals picked by two bools and the mode; every value is bound (?1 to ?5)."
+
+[[allow]]
+file = "crates/hq-db/src/topics/view.rs"
+id = "c5b1f6812d21"
+kind = "fragment"
+reason = "`chats` is `m.thread_id = ?1` or the TOPIC_CHATS constant, picked by a bool; both values are bound."
 
 [[allow]]
 file = "crates/hq-db/src/usage_ledger.rs"

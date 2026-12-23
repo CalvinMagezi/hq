@@ -81,7 +81,10 @@ pub(crate) fn candidate(
             Ok((thread, messages))
         })
         .ok()?;
-    let thread = thread.filter(|t| t.thread_type != hq_db::chat::MAIN_THREAD_TYPE)?;
+    let thread = thread.filter(|t| {
+        t.thread_type != hq_db::chat::MAIN_THREAD_TYPE
+            && t.thread_type != hq_db::chat::TOPIC_THREAD_TYPE
+    })?;
     let [first, second] = messages.as_slice() else {
         return None;
     };

@@ -194,6 +194,8 @@ pub struct ProfileSnapshot {
     pub profile_id: String,
     pub profile_label: String,
     pub extension_id: Option<String>,
+    /// The extension's manifest version, as its `hello` said it.
+    pub version: Option<String>,
     pub tabs: Vec<Value>,
     pub last_seen_ms: u64,
 }
@@ -228,6 +230,7 @@ mod unix_impl {
         conn_id: u64,
         profile_label: String,
         extension_id: Option<String>,
+        version: Option<String>,
         tabs: Vec<Value>,
         last_seen_ms: u64,
         writer: Arc<Mutex<UnixStream>>,
@@ -321,6 +324,8 @@ mod unix_impl {
         profiles: Profiles,
         pending: PendingMap,
         conns: Arc<Mutex<Vec<Conn>>>,
+        /// Set when the last extension to leave said the owner paused it.
+        paused: Arc<AtomicBool>,
         next_req_id: AtomicU64,
         accept_thread: Option<JoinHandle<()>>,
     }
@@ -335,6 +340,8 @@ mod unix_impl {
             let pending: PendingMap = Arc::new(Mutex::new(HashMap::new()));
             let conns: Arc<Mutex<Vec<Conn>>> = Arc::new(Mutex::new(Vec::new()));
             let next_conn_id = Arc::new(AtomicU64::new(1));
+            let paused = Arc::new(AtomicBool::new(false));
+            let paused_bg = Arc::clone(&paused);
 
             let stop_bg = Arc::clone(&stop);
             let profiles_bg = Arc::clone(&profiles);
@@ -353,8 +360,9 @@ mod unix_impl {
                             let p = Arc::clone(&profiles_bg);
                             let pend = Arc::clone(&pending_bg);
                             let s = Arc::clone(&stop_bg);
+                            let paused = Arc::clone(&paused_bg);
                             let handle = thread::spawn(move || {
-                                handle_connection(conn_id, stream, p, pend, s)
+                                handle_connection(conn_id, stream, p, pend, s, paused)
                             });
                             let mut guard = conns_bg.lock().expect("conns lock poisoned");
                             guard.retain(|c| !c.handle.is_finished());
@@ -383,6 +391,7 @@ mod unix_impl {
                 profiles,
                 pending,
                 conns,
+                paused,
                 next_req_id: AtomicU64::new(1),
                 accept_thread: Some(accept_thread),
             })
@@ -402,12 +411,18 @@ mod unix_impl {
                     profile_id: profile_id.clone(),
                     profile_label: entry.profile_label.clone(),
                     extension_id: entry.extension_id.clone(),
+                    version: entry.version.clone(),
                     tabs: entry.tabs.clone(),
                     last_seen_ms: entry.last_seen_ms,
                 })
                 .collect();
             out.sort_by(|a, b| a.profile_id.cmp(&b.profile_id));
             out
+        }
+
+        /// Whether the last word from the extension was that the owner paused it.
+        pub fn paused_by_owner(&self) -> bool {
+            self.paused.load(Ordering::Relaxed)
         }
 
         /// Sends a `ping` to `profile_id` and waits for the matching `pong`.
@@ -630,6 +645,7 @@ mod unix_impl {
         profiles: Profiles,
         pending: PendingMap,
         stop: Arc<AtomicBool>,
+        paused: Arc<AtomicBool>,
     ) {
         let Ok(writer_stream) = reader.try_clone() else {
             return;
@@ -683,6 +699,11 @@ mod unix_impl {
                         .and_then(Value::as_array)
                         .cloned()
                         .unwrap_or_default();
+                    let version = msg
+                        .get("version")
+                        .and_then(Value::as_str)
+                        .map(ToString::to_string);
+                    paused.store(false, Ordering::Relaxed);
 
                     {
                         let mut guard = profiles.lock().expect("profiles lock poisoned");
@@ -700,6 +721,7 @@ mod unix_impl {
                                 conn_id,
                                 profile_label,
                                 extension_id,
+                                version,
                                 tabs,
                                 last_seen_ms: now_ms(),
                                 writer: Arc::clone(&writer),
@@ -737,6 +759,12 @@ mod unix_impl {
                             "ts": now_ms(),
                         }),
                     );
+                }
+                // The extension says why it is about to disconnect.
+                "bye" => {
+                    if msg.get("reason").and_then(Value::as_str) == Some("paused") {
+                        paused.store(true, Ordering::Relaxed);
+                    }
                 }
                 "cmd_chunk" => buffer_chunk(&mut chunks, &msg),
                 "pong" | "cdp_probe_result" | "tabs" | "cmd_result" => {
