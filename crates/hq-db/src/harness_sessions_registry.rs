@@ -2,6 +2,7 @@
 //! which host runs it, liveness fields for the supervisor, a resume token, and
 //! an optional owning mission, which is an HQ task.
 
+use crate::rows::RowsExt;
 use anyhow::Result;
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::Serialize;
@@ -322,8 +323,7 @@ pub fn list_for_mission(conn: &Connection, mission_id: &str) -> Result<Vec<Harne
     ))?;
     let rows = stmt
         .query_map(params![mission_id], row_to_session)?
-        .filter_map(|r| r.ok())
-        .collect();
+        .readable()?;
     Ok(rows)
 }
 
@@ -636,8 +636,7 @@ pub fn list_events(conn: &Connection, id: &str, limit: usize) -> Result<Vec<Sess
                 created_at: r.get(5)?,
             })
         })?
-        .filter_map(|r| r.ok())
-        .collect();
+        .readable()?;
     Ok(rows)
 }
 
@@ -652,8 +651,7 @@ pub fn ids_with_open_pair(conn: &Connection, open: &str, close: &str) -> Result<
     )?;
     let ids = stmt
         .query_map(rusqlite::params![open, close], |r| r.get::<_, String>(0))?
-        .filter_map(|r| r.ok())
-        .collect();
+        .readable()?;
     Ok(ids)
 }
 
@@ -1006,8 +1004,7 @@ pub fn running_with_label(
     ))?;
     let rows = stmt
         .query_map(params![origin, label], row_to_session)?
-        .filter_map(|r| r.ok())
-        .collect();
+        .readable()?;
     Ok(rows)
 }
 
@@ -1072,8 +1069,7 @@ pub fn list_due_for_driver(
             params![format!("-{every_minutes} minutes"), CHECKIN_SEEN_WITHIN],
             row_to_session,
         )?
-        .filter_map(|r| r.ok())
-        .collect();
+        .readable()?;
     Ok(rows)
 }
 
@@ -1084,8 +1080,7 @@ pub fn list_for_thread(conn: &Connection, thread: &str) -> Result<Vec<HarnessSes
     ))?;
     let rows = stmt
         .query_map(params![thread], row_to_session)?
-        .filter_map(|r| r.ok())
-        .collect();
+        .readable()?;
     Ok(rows)
 }
 

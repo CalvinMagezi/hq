@@ -106,6 +106,7 @@ pub mod refill_waits;
 pub mod reminders;
 pub mod review_outcomes;
 pub mod routines;
+pub mod rows;
 pub mod sandbox_grants;
 pub mod search;
 pub mod self_tools;
