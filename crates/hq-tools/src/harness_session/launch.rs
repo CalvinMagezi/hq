@@ -370,10 +370,6 @@ pub(super) async fn launch_session(
     .map_err(|e| anyhow::anyhow!("the launch task did not finish: {e}"))?
 }
 
-/// The launch itself. From the moment the workspace exists until its row is
-/// recorded, any failure closes the workspace (and says so if it could not), so
-/// nothing is left untracked. Once the row is written the session is real and
-/// later failures leave it tracked.
 /// A secret for this session and the endpoint to use it on, when HQ is set up
 /// to let launched agents call back and the host can deliver it.
 fn mcp_access(
@@ -443,6 +439,10 @@ fn acp_argv_for(harness: &Harness, l: &Launch<'_>) -> Result<Option<Vec<String>>
     harness.acp_command().map(Some)
 }
 
+/// The launch itself. From the moment the workspace exists until its row is
+/// recorded, any failure closes the workspace (and says so if it could not), so
+/// nothing is left untracked. Once the row is written the session is real, and
+/// what goes wrong after that is a note on its report, not a failed launch.
 pub(super) async fn run_launch(
     db: &Arc<Database>,
     harness: &Harness,
@@ -810,11 +810,14 @@ async fn launch_with(
     let (host, h, name) = (l.host.clone(), harness.clone(), l.session_id.to_string());
     let launched =
         blocking(move || preflight::ensure_started(&host, &h, &name, launched, began)).await??;
-    if let Err(e) = record_placement(db, harness, &l, &launched) {
-        let (host, ws) = (l.host.clone(), launched.workspace_id.clone());
-        let note = blocking(move || preflight::close_note(&host, &ws)).await?;
-        return Err(e.context(note));
-    }
+    let goal_filled_in = match record_placement(db, harness, &l, &launched) {
+        Ok(filled_in) => filled_in,
+        Err(e) => {
+            let (host, ws) = (l.host.clone(), launched.workspace_id.clone());
+            let note = blocking(move || preflight::close_note(&host, &ws)).await?;
+            return Err(e.context(note));
+        }
+    };
     // What a fresh, un-narrowed helper was first told, so the same work can start again on another
     // lane if this one fails before doing anything (`failover`). Never for a resume, a one-shot
     // run or a helper held to the strict sandbox, whose brief is its task's stored text.
@@ -858,18 +861,34 @@ async fn launch_with(
     let name = l.session_id.to_string();
     let trust = harness.spec.trust_pattern;
     let launched_for_settle = launched.clone();
-    let mut settled =
-        blocking(move || settle_startup(&host, &name, trust, &launched_for_settle)).await??;
-
+    // The session is recorded and its agent runs, so nothing past this point fails the launch: a
+    // caller told "failed" would start the work again and take the worktree away from under it.
     let mut note = None;
+    let mut settled =
+        match blocking(move || settle_startup(&host, &name, trust, &launched_for_settle)).await? {
+            Ok(settled) => settled,
+            Err(e) => {
+                note = Some(unseen_start(
+                    &e,
+                    prompt.is_some() && prompt_at_start.is_empty(),
+                ));
+                Settled {
+                    ready: false,
+                    status: launched.agent.as_ref().map(|a| a.status),
+                    screen: None,
+                }
+            }
+        };
+
     if let (Some(prompt), true, true) = (prompt, settled.ready, prompt_at_start.is_empty()) {
         let host = l.host.clone();
         let (name, prompt) = (l.session_id.to_string(), prompt.to_string());
-        match blocking(move || submit_at_start(&host, &name, &prompt)).await?? {
-            Typed(outcome) => note = prompt_note(outcome),
-            BlockedFirst(blocked) => settled = blocked,
+        match blocking(move || submit_at_start(&host, &name, &prompt)).await? {
+            Ok(Typed(outcome)) => note = prompt_note(outcome),
+            Ok(BlockedFirst(blocked)) => settled = blocked,
+            Err(e) => note = Some(unseen_start(&e, true)),
         }
-    } else if !settled.ready && settled.screen.is_none() {
+    } else if note.is_none() && !settled.ready && settled.screen.is_none() {
         note = Some(if prompt.is_some() && prompt_at_start.is_empty() {
             STILL_STARTING_UNTYPED.into()
         } else {
@@ -881,6 +900,9 @@ async fn launch_with(
         (task, _) => task,
     };
     let mut report = launch_report(harness, &l, &launched, &settled, note);
+    if goal_filled_in {
+        report["goal_filled_in"] = json!(super::control::GOAL_FILLED_IN);
+    }
     if strict {
         // What the strict helper can reach of HQ, said plainly: with no connection it has none of
         // `sandbox_request`, `report_blocked` or the context tools, and the owner is told so.
@@ -935,7 +957,7 @@ pub(super) fn record_placement(
     harness: &Harness,
     l: &Launch<'_>,
     launched: &Launched,
-) -> Result<()> {
+) -> Result<bool> {
     let host = l.host.name().to_string();
     let placement_owned = (
         host,
@@ -963,7 +985,8 @@ pub(super) fn record_placement(
             pane_id: pane,
         };
         if resuming {
-            return registry::relaunch(c, name, &placement);
+            registry::relaunch(c, name, &placement)?;
+            return Ok(false);
         }
         registry::insert(
             c,
@@ -989,14 +1012,16 @@ pub(super) fn record_placement(
         if !observe.is_empty() {
             registry::add_observed(c, name, &observe, None)?;
         }
+        let mut filled_in = false;
         if goal.0.is_some() || goal.1.is_some() {
-            registry::set_goal(
+            filled_in = registry::set_goal(
                 c,
                 name,
                 goal.0.as_deref(),
                 goal.1.as_deref(),
                 registry::ACTOR_HQ,
-            )?;
+            )?
+            .is_some_and(|update| update.repaired);
         }
         if let Some((thread, drive)) = &watch {
             start_watch(
@@ -1008,7 +1033,7 @@ pub(super) fn record_placement(
                 },
             )?;
         }
-        Ok(())
+        Ok(filled_in)
     })
 }
 
@@ -1096,6 +1121,18 @@ pub(super) fn submit_at_start(
 
 /// The host's error code for text refused because the agent waits at a dialog.
 const AGENT_BLOCKED_CODE: &str = "agent_blocked";
+
+/// The session is recorded, but a call to its host failed before its start was seen through.
+fn unseen_start(e: &AgentHostError, prompt_waits: bool) -> String {
+    let prompt = if prompt_waits {
+        " The prompt may not have been typed: read harness_session_logs, and send it with harness_session_send if it is missing."
+    } else {
+        ""
+    };
+    format!(
+        "The session was started and is tracked, but HQ could not see its start through ({e}).{prompt} Check it with harness_session_status before you start another for the same work."
+    )
+}
 
 pub(super) const STILL_STARTING: &str = "The agent was still starting when the launch bound ran out. A prompt given at launch runs once it is ready; wait for it with harness_session_wait.";
 pub(super) const STILL_STARTING_UNTYPED: &str = "The agent was still starting when the launch bound ran out, so the prompt was not typed. Wait for it with harness_session_wait, then send the prompt.";
