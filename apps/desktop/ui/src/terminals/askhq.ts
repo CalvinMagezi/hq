@@ -1,6 +1,7 @@
 // "Ask HQ" beside a desk: the text a pane shows, and the small panel that sends it with a question.
 // HQ answers in the panel; nothing is typed into the desk. The answer is HQ's text and is only ever
 // put on the page as text, never as markup.
+import { t as say } from '../../../../hq-web/src/strings'
 import type { Backend } from './api'
 
 /** How many lines above the visible rows are sent along. */
@@ -83,12 +84,12 @@ export function createAskPanel(doc: Document, backend: Pick<Backend, 'hubAsk'>, 
   close.type = 'button'
   close.className = 'ask-close'
   close.textContent = '×'
-  close.setAttribute('aria-label', 'Close Ask HQ')
+  close.setAttribute('aria-label', say('term_ask_close'))
   const box = doc.createElement('textarea')
   box.className = 'ask-box'
   box.rows = 3
   box.maxLength = MAX_QUESTION_CHARS
-  box.placeholder = 'Ask HQ about this helper. Enter sends.'
+  box.placeholder = say('term_ask_placeholder')
   const out = doc.createElement('div')
   out.className = 'ask-out'
   out.setAttribute('aria-live', 'polite')
@@ -101,7 +102,7 @@ export function createAskPanel(doc: Document, backend: Pick<Backend, 'hubAsk'>, 
     backend,
     (s) => {
       out.className = `ask-out ${s.kind}`
-      out.textContent = s.kind === 'thinking' ? 'Thinking...' : s.kind === 'answered' ? s.answer : s.kind === 'error' ? s.message : ''
+      out.textContent = s.kind === 'thinking' ? say('term_thinking') : s.kind === 'answered' ? s.answer : s.kind === 'error' ? s.message : ''
     },
     plain,
   )
@@ -119,7 +120,7 @@ export function createAskPanel(doc: Document, backend: Pick<Backend, 'hubAsk'>, 
     open(next, read) {
       label = next
       screen = read
-      name.textContent = `Ask HQ: ${next}`
+      name.textContent = say('term_ask_titled', { name: next })
       el.hidden = false
       box.focus()
     },

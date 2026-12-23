@@ -43,6 +43,8 @@ pub mod device_actions;
 pub mod device_apps;
 pub mod device_state;
 pub mod e2e;
+pub mod egress_gate;
+pub mod egress_report;
 pub mod epic_plan;
 pub mod external_runner;
 pub mod finance;

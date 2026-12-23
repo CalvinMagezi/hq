@@ -14,6 +14,7 @@ use hq_db::tasks as t;
 use hq_tool_api::util::generate_id;
 use hq_vault::VaultClient;
 
+use super::new_meeting::{BY_OWNER, STARTED_BY};
 use crate::provenance::{Recorder, Writer};
 use crate::tasks::{Placement, create_task_in};
 
@@ -196,10 +197,22 @@ impl Router {
 
     /// The vault's own note for this draft, or a new one. A note that exists is left as it is.
     fn note_for(&self, draft: &NoteDraft) -> Result<String> {
-        if let Some(found) = self.existing_note(draft)? {
-            return Ok(found);
+        let typed = match self.existing_note(draft)? {
+            // The owner's own note is theirs: the source's notes go beside it.
+            Some(found) if self.typed_by_owner(&found) => Some(found),
+            Some(found) => return Ok(found),
+            None => None,
+        };
+        let mut name = file_name(&draft.title);
+        let mut body = draft.body.clone();
+        if let Some(stem) = typed
+            .as_deref()
+            .and_then(|p| Path::new(p).file_stem())
+            .and_then(|s| s.to_str())
+        {
+            name.push_str(" (minutes)");
+            body.push_str(&format!("\nYour own notes: [[{stem}]]\n"));
         }
-        let name = file_name(&draft.title);
         let mut path = format!("{}/{} - {name}.md", draft.folder, draft.date);
         let mut n = 2;
         while self.vault.note_exists(&path) {
@@ -213,7 +226,7 @@ impl Router {
         frontmatter.insert("source_ref".into(), draft.source_ref.clone().into());
         let note = Note {
             title: draft.title.clone(),
-            content: draft.body.clone(),
+            content: body,
             path: path.clone(),
             frontmatter,
             note_type: None,
@@ -233,27 +246,32 @@ impl Router {
 
     /// A note in the draft's folder that names the document, or has the same date and title.
     fn existing_note(&self, draft: &NoteDraft) -> Result<Option<String>> {
+        let paths = self.vault.list_notes_recursive(&draft.folder)?;
+        // A short id would match by chance.
+        if draft.source_ref.len() >= 16 {
+            let names_it = paths.iter().find(|p| {
+                std::fs::read_to_string(self.vault.vault_path().join(p))
+                    .is_ok_and(|raw| raw.contains(&draft.source_ref))
+            });
+            if let Some(found) = names_it {
+                return Ok(Some(found.clone()));
+            }
+        }
         let prefix = format!("{} - ", draft.date);
         let title = normalise_title(&draft.title);
-        let paths = self.vault.list_notes_recursive(&draft.folder)?;
-        let same_day = paths.iter().find(|p| {
+        Ok(paths.into_iter().find(|p| {
             Path::new(p)
                 .file_stem()
                 .and_then(|s| s.to_str())
                 .and_then(|stem| stem.strip_prefix(&prefix))
                 .is_some_and(|rest| normalise_title(rest) == title)
-        });
-        if let Some(found) = same_day {
-            return Ok(Some(found.clone()));
-        }
-        // A short id would match by chance.
-        if draft.source_ref.len() < 16 {
-            return Ok(None);
-        }
-        Ok(paths.into_iter().find(|p| {
-            std::fs::read_to_string(self.vault.vault_path().join(p))
-                .is_ok_and(|raw| raw.contains(&draft.source_ref))
         }))
+    }
+
+    fn typed_by_owner(&self, path: &str) -> bool {
+        self.vault.read_note(path).is_ok_and(|note| {
+            note.frontmatter.get(STARTED_BY).and_then(|v| v.as_str()) == Some(BY_OWNER)
+        })
     }
 
     /// Files a proposal: held, tagged, marked as made of outside text and linked to its source.
@@ -338,7 +356,7 @@ fn hinted_initiative(conn: &rusqlite::Connection, hint: &str) -> Result<Option<S
 }
 
 /// A title as a file name: nothing a path, a link or a sync tool reads as its own.
-fn file_name(title: &str) -> String {
+pub(super) fn file_name(title: &str) -> String {
     let cleaned: String = title
         .chars()
         .map(|c| match c {

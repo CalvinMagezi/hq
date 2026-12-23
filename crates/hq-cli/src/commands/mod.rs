@@ -18,6 +18,7 @@ pub mod decisions;
 pub mod doctor;
 pub mod e2e_worker;
 pub mod edge;
+pub mod egress;
 pub mod env;
 pub mod focus;
 pub mod health;

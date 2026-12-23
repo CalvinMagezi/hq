@@ -65,7 +65,7 @@ import example.hq.spike.ui.theme.Mts
 import java.time.LocalDate
 import example.hq.spike.ui.theme.HqKeyboard
 
-private val Highlight = Color(0x4000ADEE)
+private val Highlight = Mts.BrandBlue.copy(alpha = 0x40 / 255f)
 private val SmallText = HqType.Caption.copy(fontSize = 13.sp, lineHeight = 18.sp)
 private fun priorities(w: Words) = listOf<Pair<String?, String>>(
     null to w.s(R.string.tasks_priority_none), "low" to w.s(R.string.tasks_priority_low), "normal" to w.s(R.string.tasks_priority_normal),

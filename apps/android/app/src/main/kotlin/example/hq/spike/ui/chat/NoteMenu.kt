@@ -69,6 +69,7 @@ class NoteMenuActions(
     val onDelete: (() -> Unit)? = null,
     val onMakeTask: (() -> Unit)? = null,
     val onExplain: (() -> Unit)? = null,
+    val onAbout: (() -> Unit)? = null,
 )
 
 class ExportActions(
@@ -95,7 +96,7 @@ fun NoteMenuSheet(sheet: NoteSheet, actions: NoteMenuActions) {
             ask = stringResource(R.string.vault_ask_about), makeTask = stringResource(R.string.notes_make_task), explain = stringResource(R.string.vault_explain_video), shareExport = stringResource(R.string.vault_share_export),
             share = stringResource(R.string.notes_share), export = stringResource(R.string.vault_export_as), exportHint = stringResource(R.string.vault_export_hint),
             copyPath = stringResource(R.string.vault_copy_path), copyText = stringResource(R.string.vault_copy_text), delete = stringResource(R.string.notes_delete),
-            more = stringResource(R.string.vault_more), tooLong = stringResource(R.string.notes_too_long_share),
+            more = stringResource(R.string.vault_more), tooLong = stringResource(R.string.notes_too_long_share), about = stringResource(R.string.note_about_title),
         ),
         share = { shareText(context, sheet) }, copyPath = { copy(sheet.path); actions.onNotice(copiedPath) },
         copyText = { copy(NoteText.withoutFrontmatter(sheet.body)); actions.onNotice(copiedText) },
@@ -107,7 +108,7 @@ fun NoteMenuSheet(sheet: NoteSheet, actions: NoteMenuActions) {
 object NoteMenuItems {
     class Words(
         val edit: String, val pin: String, val unpin: String, val ask: String, val makeTask: String, val explain: String, val shareExport: String, val share: String,
-        val export: String, val exportHint: String, val copyPath: String, val copyText: String, val delete: String, val more: String, val tooLong: String,
+        val export: String, val exportHint: String, val copyPath: String, val copyText: String, val delete: String, val more: String, val tooLong: String, val about: String,
     )
 
     fun build(sheet: NoteSheet, a: NoteMenuActions, w: Words, share: () -> Unit, copyPath: () -> Unit, copyText: () -> Unit): List<example.hq.spike.ui.shell.SheetItem> {
@@ -117,6 +118,7 @@ object NoteMenuItems {
         a.onAsk?.let { rows += example.hq.spike.ui.shell.SheetAction(HqIcons.Spark, w.ask, onClick = it) }
         a.onMakeTask?.let { rows += example.hq.spike.ui.shell.SheetAction(HqIcons.Tasks, w.makeTask, onClick = it) }
         a.onExplain?.let { rows += example.hq.spike.ui.shell.SheetAction(HqIcons.Camera, w.explain, onClick = it) }
+        a.onAbout?.let { rows += example.hq.spike.ui.shell.SheetAction(HqIcons.Info, w.about, onClick = it) }
         rows += example.hq.spike.ui.shell.SheetGroup(
             HqIcons.Share, w.shareExport,
             listOf(

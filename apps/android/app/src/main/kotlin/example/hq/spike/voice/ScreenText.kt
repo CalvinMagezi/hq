@@ -7,6 +7,7 @@ import android.content.pm.PackageManager
 import android.text.InputType
 import android.view.View
 import example.hq.spike.data.ScreenShare
+import example.hq.spike.finance.MoneyMessageRules
 
 /** One drawn thing on the screen, as far as the text rules care: [AssistNode] adapts Android's, a test builds its own. */
 interface ScreenNode {
@@ -52,6 +53,9 @@ object ScreenTextRules {
         roots.forEach { walk(it, 0) }
         return out.toString().take(MAX_CHARS)
     }
+
+    /** True when the screen's words look like a mobile-money transaction message, so they are never attached to a question. */
+    fun moneyMessage(text: String): Boolean = MoneyMessageRules.looksLikeMoneyMessage(text)
 
     /** The share, or null when this app is never read (the same deny list as the address) or there is too little to be worth offering. */
     fun from(pkg: String?, own: String, appName: String?, roots: List<ScreenNode>, now: Long): ScreenText? {
