@@ -13,17 +13,33 @@ use super::placement::*;
 use super::tools_lease::{ActorHints, add_warning, lease_policy, with_onboarding};
 use super::tools_links::{advice_for_new_task, check_links, link_requests};
 use hq_core::config::TasksConfig;
+use hq_core::types::ValidationResult;
 use hq_tool_api::registry::HqTool;
 use hq_tool_api::util::{arg_str, generate_id};
 
-/// Longest title and longest free text (description, comment) the tasks scope may write.
-/// The scope has no rate limit, so these bound what one call can add to the owner's database.
+/// Longest title anyone may write, and longest free text (description, comment) the tasks scope
+/// may write. The scope has no rate limit, so these bound what one call can add to the owner's database.
 const SCOPED_TITLE_MAX: usize = 500;
 /// Set by `task_create_many` on each item it runs, so a batch does not pay the duplicate check once
 /// per item (about a third of a second each at a few thousand tasks). A `_hq_native_*` key: the
 /// gateway and native sessions drop it from callers, and it only ever turns the advice off.
 pub(super) const SKIP_ADVICE_ARG: &str = "_hq_native_skip_advice";
 const SCOPED_TEXT_MAX: usize = 20_000;
+
+/// A title as it is kept: trimmed, not blank, and short enough to be read in a list.
+fn clean_title(title: &str) -> Result<String> {
+    let title = title.trim();
+    if title.is_empty() {
+        bail!("title is required");
+    }
+    let len = title.chars().count();
+    if len > SCOPED_TITLE_MAX {
+        bail!(
+            "title is {len} characters; keep it under {SCOPED_TITLE_MAX} and put the rest in description"
+        );
+    }
+    Ok(title.to_string())
+}
 
 /// Refuses a tasks-scope write whose `field` is longer than `max` characters.
 fn scoped_len(args: &Value, field: &str, max: usize) -> Result<()> {
@@ -132,10 +148,7 @@ impl HqTool for TaskCreateTool {
         Some("create a task, optionally routed to an agent by tag")
     }
     async fn execute(&self, args: Value) -> Result<Value> {
-        let title = arg_str(&args, "title");
-        if title.is_empty() {
-            bail!("title is required");
-        }
+        let title = clean_title(&arg_str(&args, "title"))?;
         let description = arg_str(&args, "description");
         let priority = args
             .get("priority")
@@ -927,7 +940,11 @@ impl HqTool for TaskUpdateTool {
         // filed itself. Status, priority, dates and comments stay open to it.
         let edits_text = args.get("title").is_some() || args.get("description").is_some();
         let patch = t::TaskPatch {
-            title: args.get("title").and_then(|v| v.as_str()).map(String::from),
+            title: args
+                .get("title")
+                .and_then(Value::as_str)
+                .map(clean_title)
+                .transpose()?,
             description: args
                 .get("description")
                 .and_then(|v| v.as_str())
@@ -1143,6 +1160,14 @@ pub(super) struct TaskDeleteTool {
     pub(super) db: Arc<Database>,
 }
 
+impl TaskDeleteTool {
+    /// Whether to take the sub-tasks too, and whether to delete for good.
+    fn how(args: &Value) -> (bool, bool) {
+        let flag = |key: &str| args.get(key).and_then(Value::as_bool).unwrap_or(false);
+        (flag("cascade"), flag("purge"))
+    }
+}
+
 #[async_trait]
 impl HqTool for TaskDeleteTool {
     fn name(&self) -> &str {
@@ -1173,13 +1198,31 @@ impl HqTool for TaskDeleteTool {
     fn is_destructive(&self) -> bool {
         true
     }
+    /// Runs before the owner is asked, so a call that could only fail costs them no tap.
+    async fn validate(&self, args: &Value) -> ValidationResult {
+        let check = match task_ref(args) {
+            Ok(id) => {
+                let (cascade, purge) = Self::how(args);
+                self.db
+                    .call_waiting(hq_db::pool::INTERACTIVE_WAIT, move |c| {
+                        if purge {
+                            t::purgeable(c, &id).map(|_| ())
+                        } else {
+                            t::archivable(c, &id, cascade).map(|_| ())
+                        }
+                    })
+                    .await
+            }
+            Err(e) => Err(e),
+        };
+        match check {
+            Ok(()) => ValidationResult::ok(),
+            Err(e) => ValidationResult::block(format!("{e:#}"), 0),
+        }
+    }
     async fn execute(&self, args: Value) -> Result<Value> {
         let id = task_ref(&args)?;
-        let cascade = args
-            .get("cascade")
-            .and_then(|v| v.as_bool())
-            .unwrap_or(false);
-        let purge = args.get("purge").and_then(|v| v.as_bool()).unwrap_or(false);
+        let (cascade, purge) = Self::how(&args);
         let hints = ActorHints::from_args(&args, "actor");
         let settings = self.settings.clone();
         let target = id.clone();

@@ -35,6 +35,7 @@ pub struct Markup {
 pub fn build(doc: &Document, theme: &Theme, mode: PageMode, asset_root: Option<&Path>) -> Markup {
     let mut w = Writer {
         assets: AssetLoader::new(asset_root),
+        nested: 0,
         charts: Vec::new(),
         accent: theme.accent.clone(),
         landscape: theme.landscape && matches!(mode, PageMode::Paged),
@@ -132,6 +133,10 @@ fn preamble(doc: &Document, theme: &Theme, mode: PageMode) -> String {
 ]
 #let mark(body) = highlight(fill: rgb("#fff2a8"), extent: 1pt, body)
 #let todo(done) = box(width: 0.8em, height: 0.8em, baseline: 0.08em, radius: 1.5pt, stroke: 0.8pt + if done {{ accent }} else {{ luma(120) }}, fill: if done {{ accent }})[#if done {{ place(top + left, curve(stroke: 1.2pt + white, curve.move((0.17em, 0.42em)), curve.line((0.33em, 0.58em)), curve.line((0.63em, 0.22em)))) }}]
+#let breakable(most, body) = {{
+  show regex("\\S{{" + str(most + 1) + ",}}"): w => w.text.clusters().join("\u{{200b}}")
+  body
+}}
 #let fit-image(path, alt) = layout(size => {{
   let natural = image(path, alt: alt)
   if measure(natural).width > size.width {{ image(path, width: 100%, alt: alt) }} else {{ natural }}
@@ -143,8 +148,22 @@ fn preamble(doc: &Document, theme: &Theme, mode: PageMode) -> String {
     )
 }
 
+/// The width between the page margins, upright and on its side, in twentieths of a point.
+const PAGE: usize = 9_638;
+const PAGE_WIDE: usize = 15_137;
+/// What a quote, a callout or a list takes off a table inside it.
+const NEST_INSET: usize = 480;
+/// Body text at 11 pt, stepping down to 7.5 pt for a table with a lot of long words.
+const TABLE_TYPE: crate::table_fit::Type<'static> = crate::table_fit::Type {
+    char: 121.0,
+    pad: 300,
+    scales: &[1.0, 0.88, 0.78, 0.68],
+};
+
 struct Writer {
     assets: AssetLoader,
+    /// How many quotes, callouts and lists the block being written sits in.
+    nested: usize,
     /// Drawn charts, as SVG files under generated names (`chart0.svg`).
     charts: Vec<(String, Vec<u8>)>,
     /// The theme's accent, which the charts are drawn in too.
@@ -162,6 +181,14 @@ impl Writer {
         out
     }
 
+    /// Blocks that sit inside a quote or a callout, which leave less width.
+    fn inside(&mut self, blocks: &[Block]) -> String {
+        self.nested += 1;
+        let out = self.blocks(blocks);
+        self.nested -= 1;
+        out
+    }
+
     fn block(&mut self, block: &Block) -> String {
         match block {
             Block::Heading { level, content } => format!(
@@ -170,7 +197,7 @@ impl Writer {
                 self.inlines(content)
             ),
             Block::Paragraph(content) => format!("{}\n\n", self.inlines(content)),
-            Block::Quote(body) => format!("#quote(block: true)[{}]\n\n", self.blocks(body)),
+            Block::Quote(body) => format!("#quote(block: true)[{}]\n\n", self.inside(body)),
             Block::Callout { kind, title, body } => {
                 let label = match title {
                     Some(t) => t.clone(),
@@ -179,7 +206,7 @@ impl Writer {
                 let body = if body.is_empty() {
                     "none".to_owned()
                 } else {
-                    format!("[{}]", self.blocks(body))
+                    format!("[{}]", self.inside(body))
                 };
                 format!(
                     "#callout(rgb({}), {}, {})\n\n",
@@ -238,6 +265,7 @@ impl Writer {
         });
         // A list of tasks has boxes in the place of bullets, and its text lines up beside them.
         let tasks = !ordered && !items.is_empty() && items.iter().all(|i| i.checked.is_some());
+        self.nested += 1;
         let rendered: Vec<String> = items
             .iter()
             .map(|item| {
@@ -264,6 +292,7 @@ impl Writer {
                 }
             })
             .collect();
+        self.nested -= 1;
         let tight = format!("tight: {tight}");
         if ordered {
             format!(
@@ -292,10 +321,27 @@ impl Writer {
                 _ => "left",
             })
             .collect();
+        // A picture has no words to measure, so a table that holds one is left to Typst.
+        let pictures = std::iter::once(&t.header)
+            .chain(&t.rows)
+            .flatten()
+            .any(|c| c.iter().any(|i| matches!(i, Inline::Image { .. })));
+        let across = if self.landscape { PAGE_WIDE } else { PAGE };
+        let fit = crate::table_fit::fit(
+            t,
+            across.saturating_sub(self.nested * NEST_INSET),
+            &TABLE_TYPE,
+        );
+        // Typst shares the width evenly between columns it cannot fit, and a word longer than its
+        // share runs into the next column. So a table that needs the whole page gets its widths here.
+        let sized = !pictures && !fit.roomy;
         let mut cells = |row: &[Vec<Inline>]| -> String {
             (0..n)
                 .map(|i| match row.get(i) {
-                    Some(c) => format!("[{}]", self.inlines(c)),
+                    Some(c) => match fit.break_after[i].filter(|_| sized) {
+                        Some(most) => format!("[#breakable({most})[{}]]", self.inlines(c)),
+                        None => format!("[{}]", self.inlines(c)),
+                    },
                     None => "[]".to_owned(),
                 })
                 .collect::<Vec<_>>()
@@ -303,15 +349,26 @@ impl Writer {
         };
         let header = cells(&t.header);
         let rows: Vec<String> = t.rows.iter().map(|r| cells(r)).collect();
+        let columns = if sized {
+            let widths: Vec<String> = fit.widths.iter().map(|w| format!("{w}fr")).collect();
+            format!("({},)", widths.join(", "))
+        } else {
+            n.to_string()
+        };
         let mut out = format!(
-            "#table(columns: {n}, align: ({},), table.header({header})",
+            "#table(columns: {columns}, align: ({},), table.header({header})",
             aligns.join(", ")
         );
         for r in rows {
             out.push_str(", ");
             out.push_str(&r);
         }
-        out.push_str(")\n\n");
+        out.push(')');
+        if sized && fit.scale > 0 {
+            let size = TABLE_TYPE.scales[fit.scale];
+            out = format!("#[#set text(size: {size}em)\n{out}]");
+        }
+        out.push_str("\n\n");
         out
     }
 
@@ -347,8 +404,8 @@ impl Writer {
                         let _ = write!(out, "#fit-image({}, {})", literal(&name), literal(alt));
                     }
                     None => {
-                        let label = if alt.is_empty() { "image" } else { alt };
-                        let _ = write!(out, "#emph[\\[{} unavailable\\]]", escape(label));
+                        let _ =
+                            write!(out, "#emph[{}]", escape(&crate::util::picture_missing(alt)));
                     }
                 },
                 Inline::SoftBreak => out.push(' '),
@@ -598,5 +655,38 @@ mod tests {
         );
         let m = build(&doc, &Theme::default(), PageMode::Paged, Some(root.path()));
         assert!(m.assets.is_empty());
+    }
+
+    #[test]
+    fn a_table_that_needs_the_page_gets_its_widths_and_a_small_one_does_not() {
+        let source = |md: &str| {
+            let doc = Document::from_markdown("t", md);
+            build(&doc, &Theme::default(), PageMode::Paged, None).source
+        };
+        let small = source("| A | B |\n|---|---|\n| one<br>two | x |\n");
+        assert!(small.contains("#table(columns: 2,"), "{small}");
+        assert!(small.contains("one#linebreak()two"), "{small}");
+        let row = |v: &str| format!("| {} |\n", [v; 9].join(" | "));
+        let wide = source(&format!(
+            "{}{}{}",
+            row("Amount"),
+            row("---"),
+            row("+256701000111")
+        ));
+        assert!(wide.contains("fr, "), "{wide}");
+        assert!(
+            wide.contains("#[#set text(size: 0."),
+            "smaller type: {wide}"
+        );
+        let long = source(&format!(
+            "{}{}{}",
+            row("Ref"),
+            row("---"),
+            row(&"7".repeat(40))
+        ));
+        assert!(
+            long.contains("[#breakable("),
+            "a word longer than its column may break: {long}"
+        );
     }
 }

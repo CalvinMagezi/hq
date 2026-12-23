@@ -208,8 +208,10 @@ impl Writer {
                         escape(alt)
                     )),
                     None => {
-                        let label = if alt.is_empty() { "image" } else { alt };
-                        out.push_str(&format!("<em>[{} unavailable]</em>", escape(label)));
+                        out.push_str(&format!(
+                            "<em>{}</em>",
+                            escape(&crate::util::picture_missing(alt))
+                        ));
                     }
                 },
                 Inline::SoftBreak => out.push('\n'),
@@ -297,6 +299,6 @@ mod tests {
             Some(root.path()),
         );
         assert_eq!(h.matches("data:image/png;base64,").count(), 1, "{h}");
-        assert!(h.contains("[out unavailable]"));
+        assert!(h.contains("[image unavailable: out]"));
     }
 }

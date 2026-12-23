@@ -101,6 +101,14 @@ pub enum Inline {
     HardBreak,
 }
 
+/// `<br>`, `<br/>` or `<br />`, in any case.
+fn is_line_break(tag: &str) -> bool {
+    tag.strip_prefix('<')
+        .and_then(|t| t.strip_suffix('>'))
+        .map(|t| t.trim_end_matches('/').trim())
+        .is_some_and(|t| t.eq_ignore_ascii_case("br"))
+}
+
 /// Flatten inline content to plain text, the way a cell or a title wants it.
 pub fn plain_text(inlines: &[Inline]) -> String {
     let mut out = String::new();
@@ -374,6 +382,8 @@ fn parse_blocks(markdown: &str) -> Vec<Block> {
                     svg_raw = Some(t.into_string());
                 }
             }
+            // The only way to write two lines in a table cell.
+            Event::InlineHtml(t) if is_line_break(&t) => push_inline(&mut stack, Inline::HardBreak),
             Event::Start(tag) => start(&mut stack, tag),
             Event::End(TagEnd::FootnoteDefinition) => {
                 if let Some(Frame::Footnote(label, blocks)) = stack.pop() {

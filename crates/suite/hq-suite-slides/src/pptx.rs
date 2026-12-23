@@ -127,10 +127,21 @@ fn run_xml(run: &Run, size: u32) -> String {
     } else {
         ""
     };
-    format!(
-        "<a:r><a:rPr {attrs}>{font}</a:rPr><a:t>{}</a:t></a:r>",
-        esc(&run.text)
-    )
+    // PowerPoint shows a newline inside a run as a space: a new line is an element of its own.
+    let parts: Vec<String> = run
+        .text
+        .split('\n')
+        .map(|part| {
+            if part.is_empty() {
+                return String::new();
+            }
+            format!(
+                "<a:r><a:rPr {attrs}>{font}</a:rPr><a:t>{}</a:t></a:r>",
+                esc(part)
+            )
+        })
+        .collect();
+    parts.join(&format!("<a:br><a:rPr {attrs}/></a:br>"))
 }
 
 fn runs_xml(runs: &[Run], size: u32) -> String {

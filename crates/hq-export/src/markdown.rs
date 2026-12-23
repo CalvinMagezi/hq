@@ -126,7 +126,7 @@ fn table(t: &Table) -> String {
     let cells = |row: &[Vec<Inline>]| -> String {
         let cols: Vec<String> = (0..n)
             .map(|i| match row.get(i) {
-                Some(c) => flatten_line(&inlines(c)).replace('|', "\\|"),
+                Some(c) => flatten_line(&inlines(c).replace("\\\n", "<br>")).replace('|', "\\|"),
                 None => String::new(),
             })
             .collect();
@@ -258,5 +258,12 @@ mod tests {
     fn document_markdown_starts_with_the_title() {
         let d = Document::from_markdown("My Title", "body\n");
         assert_eq!(to_markdown(&d), "# My Title\n\nbody\n");
+    }
+
+    #[test]
+    fn a_line_break_in_a_table_cell_does_not_end_the_row() {
+        let md = "| A | B |\n| :--- | :--- |\n| one<br>two | x |";
+        let doc = Document::from_markdown("t", md);
+        assert_eq!(blocks_to_markdown(&doc.blocks).trim_end(), md);
     }
 }
