@@ -171,6 +171,8 @@ android {
         unitTests.all { test ->
             // `-Phq.recordScreenshots=true` writes the golden screenshots after an intended change.
             test.systemProperty("hq.recordScreenshots", project.findProperty("hq.recordScreenshots") ?: "false")
+            // The tests fetch the Android images they run on. Maven Central turns away busy build machines, so they come from Google's own copy of it.
+            test.systemProperty("robolectric.dependency.repo.url", "https://maven-central.storage-download.googleapis.com/maven2")
             // Robolectric's SDK 36 image reaches into this JDK package.
             test.jvmArgs("--add-exports=java.base/jdk.internal.access=ALL-UNNAMED")
         }
