@@ -315,6 +315,9 @@ async fn a_tainted_session_cannot_switch_the_model() {
         .await;
     assert!(!ran, "model_switch ran after reading untrusted content");
     assert!(text.contains("model configuration"), "{text}");
+    // With no model named it only lists them.
+    let (ran, text) = session.call("model_switch", json!({})).await;
+    assert!(ran, "{text}");
 }
 
 fn with_inbox(session: &mut Session) -> Arc<hq_db::Database> {

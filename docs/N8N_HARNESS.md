@@ -31,7 +31,7 @@ running a second workflow engine alongside the daemon's own scheduler.
 ## What replaced it
 
 - **Email triage/reply**: native, in `crates/hq-daemon/src/email_triage.rs`
-  (triage) and `crates/hq-daemon/src/email_send.rs` (send — resolves each
+  (triage) and `crates/hq-tools/src/email_reply.rs` (send — resolves each
   company's `gws` or `imap_smtp` connector and sends in-process, no HTTP
   round-trip to anything).
 - **Email ingest**: `crates/hq-web/src/gmail_ingest.rs` (Pub/Sub push,

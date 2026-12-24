@@ -57,6 +57,10 @@ fn main() -> Result<()> {
     }
     apply_config_flag()?;
     apply_vault_flag();
+    #[cfg(unix)]
+    if !privileged_command && !hook_command {
+        commands::host::guard_git();
+    }
     hq_core::daemon_restart::process_started_at();
 
     let result = tokio::runtime::Builder::new_multi_thread()

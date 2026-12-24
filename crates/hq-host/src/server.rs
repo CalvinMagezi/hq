@@ -892,8 +892,11 @@ impl Conn {
                     cwd: &p.cwd,
                     timeout_secs: p.timeout_secs,
                 };
-                let report = crate::exec::run(&req).map_err(|e| body(e.code(), e.message()))?;
-                Ok(json!(report))
+                let report = match p.wall {
+                    Some(wall) => self.host.run_walled(&req, wall),
+                    None => crate::exec::run(&req),
+                };
+                Ok(json!(report.map_err(|e| body(e.code(), e.message()))?))
             }
             // Files the owner's chat moves to or from this computer (`owner_files`).
             "host.file_look" | "host.file_read" | "host.file_write" => {

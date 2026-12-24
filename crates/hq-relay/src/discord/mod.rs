@@ -21,19 +21,18 @@ use crate::relay_health::HEARTBEAT_SECS;
 use crate::relay_supervisor::{Relay, Standing, TaskGuard, keep_running};
 
 mod auth;
-mod buttons;
 mod dispatch;
 mod media;
 mod message;
+mod status_embed;
 
 use crate::session_runner::strip_loaded_soul;
 use auth::*;
-pub use buttons::build_status_embed;
-use buttons::*;
 use dispatch::*;
 pub use media::format_attachment_descriptor;
 use media::*;
 use message::*;
+pub use status_embed::build_status_embed;
 
 // ─── Handler ─────────────────────────────────────────────────
 

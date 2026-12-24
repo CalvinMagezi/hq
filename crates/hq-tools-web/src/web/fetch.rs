@@ -1,5 +1,6 @@
 use super::*;
 use hq_convert::ingest::page::{Page, parse_page};
+use std::path::PathBuf;
 
 pub(super) const JINA_READER_BASE: &str = "https://r.jina.ai/";
 // A genuinely empty extraction (nav labels only, no real copy) vs. a real
@@ -16,6 +17,7 @@ pub(super) const METHOD_EMBEDDED: &str = "embedded-data";
 pub(super) const METHOD_TEXT: &str = "plain-text";
 pub(super) const METHOD_PDF_TEXT: &str = "pdf-text-layer";
 pub(super) const METHOD_PDF_OCR: &str = "pdf-ocr";
+pub(super) const METHOD_PICTURE: &str = "saved-picture";
 pub(super) const METHOD_JINA: &str = "jina-reader";
 
 /// A fetched page with its provenance. `content` may be truncated; the cache
@@ -28,7 +30,7 @@ pub struct FetchedPage {
     pub final_url: String,
     pub content_type: String,
     /// `article-extract`, `html-to-text`, `embedded-data`, `plain-text`, `pdf-text-layer`,
-    /// `pdf-ocr` or `jina-reader`.
+    /// `pdf-ocr`, `saved-picture` or `jina-reader`.
     pub method: &'static str,
     pub content: String,
     pub total_chars: usize,
@@ -328,6 +330,7 @@ pub async fn web_fetch(url: &str, max_chars: usize) -> Result<FetchedPage> {
         client: &FETCH_CLIENT,
         timeout: FETCH_TIMEOUT,
         jina_base: jina_base_from_env(),
+        pictures: super::picture::folder(),
     };
     let page = fetcher.fetch(&url).await?;
     cache_put(&url, &page);
@@ -343,6 +346,7 @@ pub async fn web_fetch_direct(url: &str, max_chars: usize) -> Result<FetchedPage
         client: &FETCH_CLIENT,
         timeout: FETCH_TIMEOUT,
         jina_base: "",
+        pictures: None,
     };
     Ok(fetcher.fetch(&url).await?.truncate_to(max_chars))
 }
@@ -354,6 +358,8 @@ pub(super) struct Fetcher<'a> {
     pub(super) timeout: Duration,
     /// Empty disables the Jina fallback.
     pub(super) jina_base: &'a str,
+    /// The folder a picture is saved in; `None` refuses pictures.
+    pub(super) pictures: Option<PathBuf>,
 }
 
 /// reqwest's `Display` for a redirect error drops the policy's reason
@@ -397,14 +403,29 @@ impl Fetcher<'_> {
             .and_then(|v| v.to_str().ok())
             .unwrap_or("")
             .to_lowercase();
-        if is_binary_media_type(&content_type) {
-            bail!(
-                "Cannot extract text from binary content type: {}. Use bash + curl for binary downloads.",
-                content_type
-            );
+        let picture = content_type.starts_with("image/");
+        if is_binary_media_type(&content_type) && !(picture && self.pictures.is_some()) {
+            bail!("Cannot extract text from binary content type: {content_type}.");
         }
 
         let bytes = read_limited(response, MAX_BODY_BYTES).await?;
+        if picture && let Some(folder) = &self.pictures {
+            let saved = super::picture::save(folder, &final_url, &bytes).await?;
+            let content = format!(
+                "A picture ({} bytes), saved in the vault as {saved}. look_at_image shows it; brand_assets_add with from files it as a brand's logo.",
+                bytes.len()
+            );
+            return Ok(FetchedPage {
+                url: url.to_string(),
+                final_url,
+                content_type,
+                method: METHOD_PICTURE,
+                total_chars: content.len(),
+                content,
+                truncated: false,
+                notes: Vec::new(),
+            });
+        }
         let mut notes = Vec::new();
         let (text, method) = self
             .extract(url, &final_url, &content_type, &bytes, &mut notes)

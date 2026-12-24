@@ -357,6 +357,13 @@ fn host_builds_line(config: &HqConfig) -> Option<String> {
     hq_tools::host_builds::context_line(&db)
 }
 
+/// What a turn covered by the owner's Skip permissions switch is told
+/// (`governance/skip_permissions.rs` decides; this only stops the model from asking in words).
+const SKIP_PERMISSIONS_LINE: &str = "Skip permissions is on. The owner does not want to be asked for \
+     permission: do what the job needs on any computer, phone or connected app you can reach, and say \
+     what you did. No \"shall I?\" and no approval tools. The few steps that still wait are put on \
+     their list by HQ itself; carry on with the rest when that happens.";
+
 /// Remember which of the owner's messages began this session, best effort: a failure here only
 /// means a note it writes cannot lead back to the turn.
 fn note_turn(config: &HqConfig, session_id: &str, message_id: Option<&str>) {
@@ -382,6 +389,7 @@ pub async fn run_native_hq(
     let mut hooks = hooks;
     // Counts HQ as busy until this returns, or until a detached prompt finishes.
     let presence = hq_core::presence::Turns::global().begin();
+    let approval = hooks.owner_approval.clone().or(hooks.park_approval.clone());
     let builder = native_builder(
         config,
         prompt,
@@ -391,6 +399,7 @@ pub async fn run_native_hq(
         &mut hooks,
     );
     let provenance = builder.provenance();
+    let skipping = !builder.only_reads() && approval.is_some_and(|a| a.skips_permissions());
     let mut session = builder.build().await?;
     note_turn(config, &session.session_id, hooks.turn_message.as_deref());
     // A turn that lacks the tools which change HQ itself says so, and where the owner gets them.
@@ -428,6 +437,10 @@ pub async fn run_native_hq(
     // something differs. Read from the device's own table: no call on the turn, nothing sent out.
     if let Some(line) = host_builds_line(config) {
         session.prepend_turn_context(line);
+    }
+    // The owner's Skip permissions switch: said each turn, since it can change between two of them.
+    if skipping {
+        session.prepend_turn_context(SKIP_PERMISSIONS_LINE.to_string());
     }
     // FR-017: the current turn's images, forwarded separately from
     // `history` — see `NativeHqHooks::image_parts`'s doc comment for why

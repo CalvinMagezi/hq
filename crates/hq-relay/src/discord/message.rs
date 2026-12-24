@@ -426,79 +426,31 @@ impl Handler {
             .await;
     }
 
-    /// Email send/skip and value-bus approve/dismiss buttons.
+    /// A tap on a button of a message sent before relays stopped carrying requests. A request is
+    /// answered only in HQ's own apps, so it records nothing and says where to go.
     pub(super) async fn button(&self, ctx: &Ctx, comp: ComponentInteraction) {
-        let id = comp.data.custom_id.as_str();
-        let reply = if let Some((action, token)) = parse_email_button_id(id) {
-            if !self.accept_button(ctx, &comp, token, "email").await {
-                return;
-            }
-            let action = if action == "send" {
-                hq_daemon::EmailAction::Send
-            } else {
-                hq_daemon::EmailAction::Skip
-            };
-            hq_daemon::resolve_email_action(&self.vault_path, token, action, None)
-                .await
-                .unwrap_or_else(|| {
-                    "This email approval has already been handled or expired.".to_string()
-                })
-        } else if let Some((action, token)) = parse_value_button_id(id) {
-            if !self.accept_button(ctx, &comp, token, "value-bus").await {
-                return;
-            }
-            let action = if action == "approve" {
-                hq_daemon::ValueAction::Approve
-            } else {
-                hq_daemon::ValueAction::Dismiss
-            };
-            match hq_daemon::record_engagement(&self.vault_path, token, action) {
-                Ok(true) => "Recorded.".to_string(),
-                Ok(false) => "This item has already been handled or expired.".to_string(),
-                Err(e) => {
-                    tracing::warn!(error = %e, "discord: value-bus record_engagement failed");
-                    format!("Failed to record: {e}")
-                }
-            }
-        } else {
-            return;
-        };
-        let _ = comp.channel_id.say(&ctx.http, &reply).await;
-    }
-
-    /// Validate the token, check the clicker against the allowlist, and acknowledge.
-    async fn accept_button(
-        &self,
-        ctx: &Ctx,
-        comp: &ComponentInteraction,
-        token: &str,
-        kind: &str,
-    ) -> bool {
-        if !is_valid_button_token(token) {
-            tracing::warn!(custom_id = %comp.data.custom_id, "discord: rejected malformed {kind} token");
-            return false;
-        }
-        if !is_message_author_allowed(
+        let allowed = is_message_author_allowed(
             &self.vault_path,
             comp.user.id.get(),
             &self.discord_allowed_user_ids,
         )
-        .await
-        {
+        .await;
+        if !allowed {
             tracing::warn!(
                 user = comp.user.id.get(),
-                "discord: rejected {kind} button click from a non-allowlisted user"
+                "discord: rejected a button click from a non-allowlisted user"
             );
-            return false;
+            return;
         }
+        let reply = CreateInteractionResponseMessage::new()
+            .content(crate::relay_common::ANSWER_IN_HQ)
+            .ephemeral(true);
         if let Err(e) = comp
-            .create_response(&ctx.http, CreateInteractionResponse::Acknowledge)
+            .create_response(&ctx.http, CreateInteractionResponse::Message(reply))
             .await
         {
-            tracing::error!(error = %e, "discord: failed to acknowledge component interaction");
-            return false;
+            tracing::error!(error = %e, "discord: failed to answer a button click");
         }
-        true
     }
 }
 

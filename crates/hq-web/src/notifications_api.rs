@@ -242,7 +242,8 @@ pub(crate) struct NotificationItem {
     pub(crate) read: bool,
     /// What it is about (`hq_db::inbox_prefs::Topic`), which is what the owner silences.
     pub(crate) topic: String,
-    /// Its topic is silenced: it is listed, but nothing alerts and the badge does not count it.
+    /// Its topic is silenced, or it only waits for the day's message ([`waits_for_the_day`]): it is
+    /// listed, but nothing alerts and the badge does not count it.
     pub(crate) silenced: bool,
     /// Only the owner can decide it (sign-in, connector, owner approval, escalation, data loss).
     /// Set by the runtime that raised the item; the phone badge counts only these.
@@ -352,6 +353,14 @@ fn needs_a_human(n: &NotificationItem) -> bool {
 /// helpers, but it never counts toward Needs you.
 fn fleet_handled(n: &NotificationItem) -> bool {
     n.source_group == "helpers" && !n.owner_only
+}
+
+/// A request that never takes the owner's attention by itself: it is listed, it can be answered
+/// there, and the once-a-day message says it waits. A skill change is one. HQ goes on with the
+/// version in use, and the change is not used until the owner says so, because one that drops a
+/// safety line could have come from a page HQ read.
+fn waits_for_the_day(source: &str) -> bool {
+    source == hq_tools::skills::hold::HOLD_SOURCE
 }
 
 /// Whether an item is one of the questions held back while the owner is walking away: a permission
@@ -610,7 +619,8 @@ pub(crate) fn aggregate_notifications(
     all.sort_by_key(|a| std::cmp::Reverse(a.created_at));
     let quiet = hq_db::inbox_prefs::Silenced::load(db)?;
     for n in &mut all {
-        n.silenced = quiet.covers(&n.metadata.extra["source_task"]);
+        let source = &n.metadata.extra["source_task"];
+        n.silenced = quiet.covers(source) || waits_for_the_day(source);
     }
 
     let pending = || all.iter().filter(|n| n.state == NotificationState::Pending);
@@ -1033,6 +1043,10 @@ pub(crate) async fn notification_action_handler(
     // A staged handoff's Approve does what the handoff's tap does, and Reject discards it, before
     // the answer is recorded: a tap that fails leaves the item open to try again.
     if let Err(e) = crate::handoff_api::before_answer(&state, val_id, &body.action).await {
+        return e.into_response();
+    }
+    // Approve on a drafted reply sends it, before the answer is recorded for the same reason.
+    if let Err(e) = crate::email_reply_api::before_answer(&state, val_id, &body.action).await {
         return e.into_response();
     }
     // An item that points at a brief handles the brief too, so the card and the inbox agree.

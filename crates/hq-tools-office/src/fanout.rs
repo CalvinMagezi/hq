@@ -20,7 +20,7 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
-use super::text;
+use super::{fanout_canvas, text};
 use anyhow::{Context, Result, bail};
 use async_trait::async_trait;
 use chrono::{DateTime, Duration, Utc};
@@ -108,6 +108,9 @@ fn held_by<'a>(plan: &'a Plan, session: &str, now: DateTime<Utc>) -> Option<(&'a
 
 /// What the note's own parts look like to the planner: `(key, state)` in order.
 fn listing(vault: &Path, note: &str) -> Result<Vec<(String, String, String)>> {
+    if fanout_canvas::is_canvas(vault, note) {
+        return fanout_canvas::listing(vault, note);
+    }
     let l = edit::run(
         vault,
         &json!({"action": "parts", "note": note}),
@@ -288,8 +291,16 @@ impl OfficePartTool {
             "note": note,
             "parts": parts.len(),
             "to_write": open,
-            "helper_brief": helper_brief(note),
-            "next": "Start one helper per part to write (or fewer) with `helper_brief` as the start of its prompt. Check progress with `status`. When all are done, run office_check."
+            "helper_brief": if fanout_canvas::is_canvas(vault, note) {
+                fanout_canvas::brief(note)
+            } else {
+                helper_brief(note)
+            },
+            "next": if fanout_canvas::is_canvas(vault, note) {
+                "Start one helper per board to design (or fewer) with `helper_brief` as the start of its prompt. Check progress with `status`. When all are done, look at them with canvas_look."
+            } else {
+                "Start one helper per part to write (or fewer) with `helper_brief` as the start of its prompt. Check progress with `status`. When all are done, run office_check."
+            }
         }))
     }
 
@@ -384,6 +395,23 @@ impl OfficePartTool {
                 let parts = listing(vault, note)?;
                 let want = args.get("part").and_then(Value::as_str);
                 let key = pick(&plan, &parts, want, now)?;
+                if fanout_canvas::is_canvas(vault, note) {
+                    let (hash, mut out) =
+                        fanout_canvas::read(vault, note, &key, style_line(&plan))?;
+                    fanout_canvas::rules(&mut out);
+                    out["lease_minutes"] = json!(LEASE_MINUTES);
+                    plan.leases.insert(
+                        key,
+                        Lease {
+                            session: session.to_string(),
+                            expires: expires(now),
+                            base_hash: hash,
+                            state: "leased".into(),
+                        },
+                    );
+                    save(vault, &plan)?;
+                    return Ok(out);
+                }
                 let part = edit::run(
                     vault,
                     &json!({"action": "part", "note": note, "part": key}),
@@ -425,6 +453,42 @@ impl OfficePartTool {
                     bail!("you hold `{key}`, not `{}`", named.trim());
                 }
                 match action {
+                    "read" if fanout_canvas::is_canvas(vault, note) => {
+                        let (hash, out) =
+                            fanout_canvas::read(vault, note, &key, style_line(&plan))?;
+                        let mut l = lease;
+                        l.expires = expires(now);
+                        l.base_hash = hash;
+                        plan.leases.insert(key.clone(), l);
+                        save(vault, &plan)?;
+                        Ok(out)
+                    }
+                    "write" if fanout_canvas::is_canvas(vault, note) => {
+                        // The gateway's proof of who is writing rides along, so the note's history
+                        // names the helper.
+                        let mut w = json!({"note": note, "part": key});
+                        w[CALLER_SESSION_ARG] = json!(session);
+                        let (hash, out) = fanout_canvas::write(
+                            vault,
+                            self.seam.as_ref(),
+                            note,
+                            &key,
+                            text(args, "markdown")?,
+                            &lease.base_hash,
+                            &w,
+                        )?;
+                        let mut l = lease;
+                        l.expires = expires(now);
+                        l.base_hash = hash;
+                        plan.leases.insert(key.clone(), l);
+                        save(vault, &plan)?;
+                        Ok(out)
+                    }
+                    "picture" if fanout_canvas::is_canvas(vault, note) => {
+                        bail!(
+                            "a canvas takes no picture slots: place a vault picture with <image src=\"…\"/> in your board's markup"
+                        )
+                    }
                     "read" => {
                         let part = edit::run(
                             vault,

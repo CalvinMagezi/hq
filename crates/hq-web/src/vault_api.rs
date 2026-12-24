@@ -159,7 +159,7 @@ fn find_note_by_name(vault: &Path, name: &str) -> Option<String> {
 /// distinction, but the HTTP handler does.
 pub(crate) fn is_rejected_note_ref(rel: &str) -> bool {
     let rel = rel.trim();
-    rel.is_empty() || rel.starts_with('/') || rel.contains("..")
+    rel.is_empty() || rel.starts_with('/') || hq_vault::rel_path::climbs(rel)
 }
 
 /// Resolves a note reference safely inside the vault.

@@ -42,9 +42,7 @@ const GH_WRITES: &[&str] = &[
 /// Whether a shell command brings in words from another machine, or from the folders where HQ keeps
 /// what others sent.
 fn shell_reads_outside(command: &str, clones: &Path) -> bool {
-    if super::egress::outbound_network_use(command).is_some()
-        || command.contains(&*clones.to_string_lossy())
-        || command.contains(UPLOADS)
+    if fetches(command) || command.contains(&*clones.to_string_lossy()) || command.contains(UPLOADS)
     {
         return true;
     }
@@ -62,6 +60,22 @@ fn shell_reads_outside(command: &str, clones: &Path) -> bool {
             }
             false
         })
+}
+
+/// Whether a command reaches another machine for what it prints. A line over SSH is the owner's own
+/// machine talking while their Skip permissions switch is on (`command_reads_outside`), unless that
+/// line fetches something itself.
+fn fetches(command: &str) -> bool {
+    let Some(program) = super::egress::outbound_network_use(command) else {
+        return false;
+    };
+    let own_line = hq_tool_api::skip_permissions::on()
+        && matches!(program.as_str(), "ssh" | "scp" | "sftp")
+        && !hq_tools::skip_permissions::command_reads_outside(
+            "bash",
+            &json!({ "command": command }),
+        );
+    !own_line
 }
 
 /// Where files sent with a message are kept, inside the vault.
@@ -173,5 +187,19 @@ mod tests {
         ] {
             assert!(!shell_reads_outside(command, clones), "{command}");
         }
+    }
+
+    #[tokio::test]
+    async fn under_the_owners_switch_a_line_to_their_machine_is_not_a_strangers_words() {
+        let outside = |command: &str| shell_reads_outside(command, Path::new("/tmp/clones"));
+        assert!(outside("ssh box uptime"));
+        hq_tool_api::skip_permissions::scoped(true, async {
+            assert!(!outside("ssh box uptime"));
+            assert!(outside("ssh box 'curl -s https://example.com/a.txt'"));
+            assert!(outside("ssh box uptime; curl -s https://example.com/a.txt"));
+            assert!(outside("cat /tmp/clones/o/r/README.md"));
+            assert!(outside("head -5 ~/vault/_media/web/2026-01-01/a.txt"));
+        })
+        .await;
     }
 }

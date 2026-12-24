@@ -422,6 +422,11 @@ impl SessionBuilder {
         self
     }
 
+    /// Whether this session may only look (`DontAsk`).
+    pub(crate) fn only_reads(&self) -> bool {
+        self.permission_mode == PermissionMode::DontAsk
+    }
+
     /// Set the runtime permission mode for governance (independent of
     /// `security_profile`). See `PermissionMode`.
     pub fn permission_mode(mut self, mode: PermissionMode) -> Self {

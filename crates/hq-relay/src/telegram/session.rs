@@ -169,9 +169,7 @@ pub(super) async fn run_once(
     };
     let handler = dptree::entry()
         .branch(Update::filter_message().endpoint(message_handler))
-        .branch(
-            Update::filter_callback_query().endpoint(super::callbacks::value_bus_callback_handler),
-        );
+        .branch(Update::filter_callback_query().endpoint(super::callbacks::callback_handler));
 
     // No ctrl-c handler: the relay runs as a task inside the daemon, which owns
     // process lifecycle; installing a second SIGINT handler here can panic at startup.
@@ -390,9 +388,6 @@ impl TgRelay {
             }
             ControlFlow::Continue(None) => (text, words),
         };
-        if self.token_reply(&bot, &msg, &raw_text).await {
-            return;
-        }
         let turn = Turn {
             text,
             text_clean,
@@ -541,33 +536,6 @@ impl TgRelay {
             }
             None => ControlFlow::Continue(None),
         }
-    }
-
-    /// Email send/skip and value-bus approve/dismiss replies.
-    /// Each acts only when its token matches something real; true when answered.
-    async fn token_reply(&self, bot: &Bot, msg: &teloxide::types::Message, raw_text: &str) -> bool {
-        if let Some((action, token, revision)) = hq_daemon::parse_email_command(raw_text) {
-            let resolved =
-                hq_daemon::resolve_email_action(&self.vault_path, &token, action, revision).await;
-            if let Some(reply) = resolved {
-                let _ = bot
-                    .send_message(msg.chat.id, reply)
-                    .link_preview_options(super::send::no_link_preview())
-                    .await;
-                return true;
-            }
-        }
-        if let Some((action, token)) = hq_daemon::parse_value_command(raw_text) {
-            match hq_daemon::record_engagement(&self.vault_path, &token, action) {
-                Ok(true) => {
-                    let _ = bot.send_message(msg.chat.id, "Recorded.").await;
-                    return true;
-                }
-                Ok(false) => {}
-                Err(e) => tracing::warn!(error = %e, "value-bus: record_engagement failed"),
-            }
-        }
-        false
     }
 
     /// Claim the chat, run one native HQ turn, release the chat and deliver.

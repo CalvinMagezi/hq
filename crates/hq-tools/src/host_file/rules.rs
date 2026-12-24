@@ -170,6 +170,10 @@ pub fn refusal(args: &Value) -> Option<String> {
         );
     }
     if action == "get" {
+        // The owner's switch opens their own files too (`crate::skip_permissions` says what waits).
+        if hq_tool_api::skip_permissions::on() {
+            return None;
+        }
         return private_place(&path).map(refuse_private);
     }
     let file = file_of(args);

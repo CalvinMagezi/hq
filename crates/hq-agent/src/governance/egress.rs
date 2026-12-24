@@ -625,6 +625,7 @@ mod tests {
             "cargo test -p hq-agent",
             "git push origin feature && gh pr create --fill",
             "gws gmail +triage",
+            "gws drive permissions list --params '{\"fileId\": \"x\"}'",
             "curl -s http://localhost:3000/health",
             "curl http://127.0.0.1:8080/api && echo ok",
             "rsync -a src/ /tmp/backup/",
@@ -642,6 +643,7 @@ mod tests {
         for cmd in [
             "gws gmail users messages send --json '{\"raw\": \"x\"}'",
             "gws gmail +send --to someone@example.com --body notes",
+            "gws drive permissions create --params '{\"fileId\": \"x\"}'",
             "gh gist create notes.md --public",
             "cat notes.md | gh gist create -",
             "gh api repos/o/r/issues -f title=x -f body=notes",
