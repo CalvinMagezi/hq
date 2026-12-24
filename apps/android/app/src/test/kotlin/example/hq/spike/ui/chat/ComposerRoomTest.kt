@@ -73,7 +73,7 @@ class ComposerRoomTest {
     @Test fun aFailedUploadIsOneRowHigh() {
         show(ChatUiState(files = listOf(PendingFile("f", "", "photo.jpg", 2_000_000, "image/jpeg", FileStatus.Failed, FileError.UploadFailed))))
         val name = rule.onNodeWithText("photo.jpg", useUnmergedTree = true).getUnclippedBoundsInRoot()
-        val retry = rule.onNodeWithText("Retry", useUnmergedTree = true).getUnclippedBoundsInRoot()
+        val retry = rule.onNodeWithText("Try again", useUnmergedTree = true).getUnclippedBoundsInRoot()
         assertTrue("$name $retry", retry.bottom - name.top < 48.dp)
     }
 

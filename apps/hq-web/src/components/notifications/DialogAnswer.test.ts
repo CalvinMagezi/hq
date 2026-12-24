@@ -20,7 +20,7 @@ const notice = (over: Partial<NotificationItem>, d: typeof dialog | null = dialo
   id: 'val_1',
   kind: 'action_needed',
   category: 'value',
-  title: "Harness session 'claude' is waiting for you",
+  title: "Helper 'claude' is waiting for you",
   description: '',
   state: 'pending',
   created_at: '2026-10-30T00:00:00Z',

@@ -1058,7 +1058,7 @@ async fn supervise(
         let item = ValueItem::new(
             "session-supervisor",
             kind,
-            format!("Harness session '{label}' ended"),
+            format!("Helper '{label}' ended"),
             body,
         )
         .with_dedup_key(format!("session-exit-{}", row.id));
