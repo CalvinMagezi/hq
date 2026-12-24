@@ -11,6 +11,7 @@ import { useThreadStore } from '~/store/threadStore'
 import { clearDrafts } from '~/components/chat/draftStore'
 import { currentHqId, keyFor, LEGACY_KEYS } from './savedCopy'
 import { clearNoteDrafts, NOTE_DRAFTS_KEY } from './noteDrafts'
+import { clearHelperWords } from './helperWords'
 
 /** One HQ's stores, each named `{name}:{hq_id}` (shared parts rule 7). */
 export const WIPED_IDB_NAMES = ['hq-query-cache', 'hq-store', 'hq-thread-store', 'hq-outbox']
@@ -82,6 +83,7 @@ function resetMemory() {
   useThreadStore.setState(useThreadStore.getInitialState(), true)
   clearDrafts()
   clearNoteDrafts()
+  clearHelperWords()
 }
 
 async function unsubscribePush() {

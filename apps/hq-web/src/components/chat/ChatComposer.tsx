@@ -1,4 +1,4 @@
-import { forwardRef, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { forwardRef, useImperativeHandle, useMemo, useRef, useState } from 'react'
 import { t } from '~/strings'
 import { EyeOff, KeyRound, Plus, Send, Square, WifiOff, X } from 'lucide-react'
 import { QuoteLine, type Quoted } from './ChatBubble'
@@ -10,9 +10,9 @@ import { TriggerMenu, useTriggerItems, type TriggerItem } from './TriggerMenu'
 import { insertReference, referenceBefore, triggerAt } from '~/lib/triggers'
 import { findSecret, withCardRequest } from '~/lib/secretGuard'
 import { useOpening } from '~/lib/useOpening'
+import { useGrowingBox } from '~/lib/useGrowingBox'
 
 // The box grows with its text up to this height, then scrolls.
-const MAX_INPUT_HEIGHT_PX = 200
 // Phones have no Shift key for a newline, so there Enter adds one and only the button sends.
 const TOUCH_QUERY = '(pointer: coarse)'
 interface Props {
@@ -90,17 +90,7 @@ export const ChatComposer = forwardRef<HTMLTextAreaElement, Props>(function Chat
     requestAnimationFrame(() => textareaRef.current?.setSelectionRange(out.caret, out.caret))
   }
 
-  const lastLength = useRef(0)
-  useLayoutEffect(() => {
-    const el = textareaRef.current
-    if (!el) return
-    // Growing (the usual keystroke): the content can only have got taller, so the box is not reset first.
-    // The reset makes the whole page measure its layout again on every key; it is kept for text that got shorter.
-    const grew = value.length >= lastLength.current
-    lastLength.current = value.length
-    if (!grew || !el.style.height) el.style.height = 'auto'
-    el.style.height = `${Math.min(el.scrollHeight, MAX_INPUT_HEIGHT_PX)}px`
-  }, [value])
+  useGrowingBox(textareaRef, value)
 
   const uploading = attachments.some((a) => a.status === 'uploading')
   const hasReady = attachments.some((a) => a.status === 'ready')

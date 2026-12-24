@@ -1,0 +1,1 @@
+What you type to a helper on the web stays when the helper asks something, stops or refuses it meanwhile, and the box grows with the text. The first message for a new helper is still there if the sheet closes by accident. A comment or a sub-task is not added twice when you press Enter twice, and a sub-task HQ did not take keeps its title.

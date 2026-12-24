@@ -48,7 +48,8 @@ export function TaskComments({ taskId }: { taskId: string }) {
 
   const handlePostComment = async () => {
     const body = commentText.trim()
-    if (!body) return
+    // Enter twice while the first is on its way must not post it twice.
+    if (!body || postingComment) return
     setPostingComment(true)
     setFailure(null)
     try {

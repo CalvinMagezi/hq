@@ -8,9 +8,10 @@ interface Props {
   task: TaskItem
   allTasks: TaskItem[]
   busy: boolean
-  onUpdate: (id: string, patch: Record<string, unknown>) => Promise<void>
+  onUpdate: (id: string, patch: Record<string, unknown>) => Promise<unknown>
   onSelectTask: (id: string) => void
-  onCreateSubtask: (parent: TaskItem, title: string) => Promise<void>
+  /** Answers false when HQ did not add it. */
+  onCreateSubtask: (parent: TaskItem, title: string) => Promise<unknown>
 }
 
 const SECTION_TITLE_CLASS = 'a-label mb-2'
@@ -33,6 +34,7 @@ function TaskLine({ task, onOpen, children }: { task: TaskItem; onOpen: () => vo
 export function TaskRelations({ task, allTasks, busy, onUpdate, onSelectTask, onCreateSubtask }: Props) {
   const [subtaskTitle, setSubtaskTitle] = useState('')
   const [dependencyQuery, setDependencyQuery] = useState('')
+  const [adding, setAdding] = useState(false)
 
   const byId = useMemo(() => new Map(allTasks.map((other) => [other.id, other])), [allTasks])
   const subtasks = useMemo(
@@ -45,17 +47,18 @@ export function TaskRelations({ task, allTasks, busy, onUpdate, onSelectTask, on
 
   const addSubtask = async () => {
     const title = subtaskTitle.trim()
-    if (!title) return
-    await onCreateSubtask(task, title)
-    setSubtaskTitle('')
+    // Enter twice while the first is on its way must not add it twice.
+    if (!title || adding) return
+    setAdding(true)
+    if ((await onCreateSubtask(task, title)) !== false) setSubtaskTitle('')
+    setAdding(false)
   }
 
   const addDependency = async () => {
     const displayId = dependencyQuery.trim().split(/\s+/)[0]?.toUpperCase()
     const match = candidates.find((t) => t.display_id.toUpperCase() === displayId)
     if (!match) return
-    await onUpdate(task.id, { add_depends_on: [match.id] })
-    setDependencyQuery('')
+    if ((await onUpdate(task.id, { add_depends_on: [match.id] })) !== false) setDependencyQuery('')
   }
 
   return (
