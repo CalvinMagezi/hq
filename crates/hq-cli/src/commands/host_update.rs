@@ -278,7 +278,8 @@ fn rollback(dir: &Path) -> Result<()> {
     Ok(())
 }
 
-fn restart_hint() -> String {
+/// The command that restarts the host's login service.
+pub(super) fn restart_hint() -> String {
     if cfg!(target_os = "macos") {
         format!("launchctl kickstart -k gui/$(id -u)/{LAUNCHD_LABEL}")
     } else {
