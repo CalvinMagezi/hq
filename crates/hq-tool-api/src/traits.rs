@@ -282,6 +282,10 @@ mod tests {
             "device_apps",
             // The summary of one topic of the chat; the tool refuses outside agents its messages.
             "topic_read",
+            // Design work, the owner's way of getting screens and diagrams from any of their
+            // agents. `canvas` writes design notes and obeys the folder rules (`VaultWrite`).
+            "canvas",
+            "canvas_look",
         ];
         for name in names(Trait::KeyNotes) {
             assert_eq!(

@@ -9,7 +9,7 @@ use hq_tool_api::office::SharedSeam;
 use serde_json::{Value, json};
 
 use crate::note::{self, DESIGN_DIR, VaultPictures};
-use crate::{look, text};
+use crate::{look, shared, text};
 
 /// Most findings listed in one answer.
 pub(crate) const MAX_FINDINGS: usize = 40;
@@ -36,8 +36,8 @@ fn lay(vault: &Path, markup: &str) -> Result<Layout> {
     Ok(hq_canvas::layout(&canvas, &VaultPictures(vault))?)
 }
 
-/// What a write answers with: the boards and what is wrong on them.
-fn report(rel: &str, laid: &Layout) -> Value {
+/// What a write answers with: the boards, what is wrong on them and the note's new version.
+fn report(vault: &Path, rel: &str, laid: &Layout) -> Value {
     let boards: Vec<Value> = laid
         .boards
         .iter()
@@ -45,13 +45,37 @@ fn report(rel: &str, laid: &Layout) -> Value {
             json!({ "id": b.id, "name": b.name, "size": format!("{}x{}", b.w.round(), b.h.round()) })
         })
         .collect();
-    let mut out = json!({ "path": rel, "boards": boards, "findings": look::findings(laid) });
+    let mut out = json!({
+        "path": rel,
+        "hash": shared::note_hash(vault, rel),
+        "boards": boards,
+        "findings": look::findings(laid),
+    });
     out["next"] = json!(if laid.findings.is_empty() {
         "Look at it with canvas_look before you say it is ready."
     } else {
         "Fix the findings with action edit, then look with canvas_look."
     });
     out
+}
+
+/// Refuses a write when the note moved on since the caller read it. Drawing over a canvas
+/// (`required`) must say which version it read, so a second writer cannot wipe the first one's
+/// boards without seeing them.
+fn unchanged(vault: &Path, rel: &str, args: &Value, required: bool) -> Result<()> {
+    let now = shared::note_hash(vault, rel);
+    match args.get("if_hash").and_then(Value::as_str) {
+        Some(seen) if seen == now => Ok(()),
+        Some(_) => bail!(
+            "{rel} changed since you read it. Look at it again (canvas_look), then send its new \
+             hash as if_hash."
+        ),
+        None if required => bail!(
+            "{rel} already has a canvas. To change part of it use action edit (append to id \
+             `canvas` adds a board). To draw over all of it, send if_hash {now}."
+        ),
+        None => Ok(()),
+    }
 }
 
 /// Runs `write` under the note's lock when there is a seam.
@@ -67,7 +91,7 @@ fn locked(
     }
 }
 
-fn save(vault: &Path, rel: &str, content: &str) -> Result<()> {
+pub(crate) fn save(vault: &Path, rel: &str, content: &str) -> Result<()> {
     let full = vault.join(rel);
     let dir = full.parent().context("a note sits in a folder")?;
     std::fs::create_dir_all(dir)?;
@@ -81,7 +105,7 @@ fn save(vault: &Path, rel: &str, content: &str) -> Result<()> {
     Ok(())
 }
 
-fn told(rel: &str) {
+pub(crate) fn told(rel: &str) {
     let revision = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_nanos().to_string())
@@ -90,7 +114,7 @@ fn told(rel: &str) {
 }
 
 fn draw(vault: &Path, seam: Option<&SharedSeam>, args: &Value) -> Result<Value> {
-    let markup = hq_canvas::normalize(text(args, "markup")?)?;
+    let markup = hq_canvas::pin(text(args, "markup")?)?;
     let laid = lay(vault, &markup)?;
     let title = args
         .get("title")
@@ -132,6 +156,9 @@ fn draw(vault: &Path, seam: Option<&SharedSeam>, args: &Value) -> Result<Value> 
     if vault.join(&rel).exists() {
         locked(seam, &rel, args, &mut || {
             let before = std::fs::read_to_string(vault.join(&rel))?;
+            if note::find_block(&before).is_some() {
+                unchanged(vault, &rel, args, true)?;
+            }
             save(vault, &rel, &note::with_markup(&before, &markup))
         })?;
     } else {
@@ -141,7 +168,7 @@ fn draw(vault: &Path, seam: Option<&SharedSeam>, args: &Value) -> Result<Value> 
         }
     }
     told(&rel);
-    Ok(report(&rel, &laid))
+    Ok(report(vault, &rel, &laid))
 }
 
 fn change(value: &Value) -> Result<Edit> {
@@ -211,12 +238,15 @@ fn edit(vault: &Path, seam: Option<&SharedSeam>, args: &Value) -> Result<Value> 
     locked(seam, &rel, args, &mut || {
         let before = std::fs::read_to_string(vault.join(&rel))
             .with_context(|| format!("note not found in the vault: {rel}"))?;
+        unchanged(vault, &rel, args, false)?;
         let markup = hq_canvas::apply(note::markup(&before, &rel)?, &changes)?;
+        let markup = hq_canvas::pin(&markup)?;
         laid = Some(lay(vault, &markup)?);
         save(vault, &rel, &note::with_markup(&before, &markup))
     })?;
     told(&rel);
-    Ok(report(&rel, &laid.context("the edit produced no result")?))
+    let laid = laid.context("the edit produced no result")?;
+    Ok(report(vault, &rel, &laid))
 }
 
 /// The boards an export asks for: `None` is the whole canvas in one picture.

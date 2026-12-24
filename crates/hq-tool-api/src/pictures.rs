@@ -19,6 +19,7 @@ pub const TOOLS: &[&str] = &[
     "office_check",
     "host_file",
     "canvas_look",
+    "office_part",
     "pdf_form",
     "pdf_sign",
 ];
