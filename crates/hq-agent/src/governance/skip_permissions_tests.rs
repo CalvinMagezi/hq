@@ -384,3 +384,61 @@ async fn it_keeps_count_of_what_it_did_and_never_of_what_was_said() {
     chat.call(tool, args).await;
     assert_eq!(switch::counts(&chat.db, 0).unwrap(), (1, 1, 1));
 }
+
+#[tokio::test]
+async fn a_screen_is_clicked_with_no_card_and_a_marked_step_that_pays_or_sends_waits() {
+    let chat = Chat::new(true);
+    let click = json!({"action": "act", "host": "desk", "actions": [{"type": "click", "x": 0.5, "y": 0.5}]});
+    let out = chat.call_in("computer_screen", "harness", click).await;
+    assert!(out.starts_with(LET_THROUGH), "{out}");
+    for effect in ["pay", "send"] {
+        let step = json!({"action": "act", "host": "desk", "actions": [
+            {"type": "click", "x": 0.5, "y": 0.5, "effect": effect}]});
+        let out = chat.call_in("computer_screen", "harness", step).await;
+        assert!(out.contains(WAITS), "{effect}: {out}");
+    }
+}
+
+#[tokio::test]
+async fn words_typed_into_a_window_are_judged_as_a_command() {
+    let typed = |text: &str| {
+        json!({"action": "act", "host": "desk", "actions": [
+            {"type": "type", "text": text}, {"type": "key", "key": "return"}]})
+    };
+    let chat = Chat::new(true);
+    let out = chat
+        .call_in("computer_screen", "harness", typed("rm -rf ~"))
+        .await;
+    assert!(out.contains("would delete a whole disk"), "{out}");
+    let out = chat
+        .call_in(
+            "computer_screen",
+            "harness",
+            typed("sendmail bob@example.com"),
+        )
+        .await;
+    assert!(out.contains(WAITS), "{out}");
+    let out = chat
+        .call_in("computer_screen", "harness", typed("cargo build"))
+        .await;
+    assert!(out.starts_with(LET_THROUGH), "{out}");
+}
+
+#[tokio::test]
+async fn a_look_at_a_screen_counts_as_text_from_outside() {
+    let delete = json!({"command": "rm ~/notes.txt"});
+    let clean = Chat::new(true);
+    let out = clean.call("bash", delete.clone()).await;
+    assert!(out.starts_with(LET_THROUGH), "{out}");
+
+    let chat = Chat::new(true);
+    let look = json!({"action": "look", "host": "desk"});
+    chat.call_in("computer_screen", "harness", look).await;
+    let out = chat.call("bash", delete).await;
+    assert!(out.contains(WAITS), "{out}");
+    // A step marked as deleting waits from then on too.
+    let step = json!({"action": "act", "host": "desk", "actions": [
+        {"type": "key", "key": "delete", "effect": "delete"}]});
+    let out = chat.call_in("computer_screen", "harness", step).await;
+    assert!(out.contains(WAITS), "{out}");
+}

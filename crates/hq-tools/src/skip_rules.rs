@@ -188,6 +188,19 @@ fn with_inner(mut commands: Vec<Vec<String>>) -> Vec<Vec<String>> {
     commands
 }
 
+/// What a `computer_screen` call types, as lines: a click or Return ends one.
+pub(crate) fn screen_typed(args: &Value) -> String {
+    let mut out = String::new();
+    for step in args["actions"].as_array().into_iter().flatten() {
+        match (step["type"].as_str(), step["key"].as_str()) {
+            (Some("type"), _) => out.push_str(step["text"].as_str().unwrap_or_default()),
+            (Some("key"), Some("space")) => out.push(' '),
+            _ => out.push('\n'),
+        }
+    }
+    out
+}
+
 impl Lines {
     pub(crate) fn of(tool: &str, args: &Value) -> Self {
         let mut commands = Vec::new();
@@ -195,6 +208,8 @@ impl Lines {
             "bash" => commands = split_line(&arg_str(args, "command")),
             // What is typed into an open terminal: a phone's own shell line reads the same.
             "host_terminal" => commands = split_line(&arg_str(args, "text")),
+            // What is typed into a window may be a terminal's.
+            "computer_screen" => commands = split_line(&screen_typed(args)),
             "google_workspace" => {
                 let mut words = vec!["gws".to_string()];
                 words.extend(

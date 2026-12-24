@@ -51,6 +51,17 @@ good for 30 minutes on that computer. **Stop everything** ends it at once. HQ lo
 needs no card, and the picture goes to the model you are chatting with, like any other picture HQ
 looks at.
 
+A step that pays, sends or deletes is marked by HQ and asks again, even inside those 30 minutes.
+
+While HQ is clicking or typing, and for five seconds after, HQ's server takes no yes: an Approve or
+an answer pressed then is turned down with "press again". This stops HQ answering its own card
+through a window on that computer. It does not stop HQ typing into its own chat or changing some
+other setting on screen, so do not leave HQ's app open on a computer you let it drive for work you
+would not trust it with.
+
+With **Skip permissions** on there is no card. See
+[security/SKIP_PERMISSIONS.md](security/SKIP_PERMISSIONS.md#screens) for what still waits.
+
 The tool is only offered to HQ's own chat. Helpers and outside agents cannot use it.
 
 ## Limits

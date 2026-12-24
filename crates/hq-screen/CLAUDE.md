@@ -10,4 +10,6 @@ chat only, one owner card per computer). Keep it out of the MCP registry.
 - Test against a real X server: `xvfb-run -a cargo test -p hq-screen -- --ignored`.
 - Coordinates on the wire are fractions of the display (0 to 1), never pixels.
 - A failed action releases whatever it was holding down. Keep that when adding actions.
+- With Skip permissions on, `skip_permissions.rs` judges a call from its `effect` marks and typed text.
+- While HQ drives, `hq-web/src/screen_hands.rs` takes no yes. A new route that grants something joins it.
 - Owner notes: `docs/SCREEN_CONTROL.md`.

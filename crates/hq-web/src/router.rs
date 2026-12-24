@@ -966,6 +966,10 @@ pub fn create_router(state: Arc<WsState>) -> Router {
         .layer(axum::middleware::from_fn(no_cache_shell))
         // Slow mobile links: gzip/brotli the PWA's JS and CSS and every JSON response.
         .layer(tower_http::compression::CompressionLayer::new())
+        // No yes is taken while HQ's own hands are on a screen.
+        .layer(axum::middleware::from_fn(
+            screen_hands::refuse_while_driving,
+        ))
         // A Private chat's routes need a live unlock once a PIN is set, and are never cached.
         .layer(axum::middleware::from_fn_with_state(
             state.clone(),
