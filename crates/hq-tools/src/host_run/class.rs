@@ -78,7 +78,8 @@ pub fn runs_unasked(args: &Value, setting: Setting) -> bool {
     }
     match class_of(args) {
         Class::Read => !super::jobs::background(args),
-        Class::Workspace => setting.work_folder,
+        // One that says it needs a login or the network is the owner's to allow.
+        Class::Workspace => setting.work_folder && !super::everyday::full_access(args),
         Class::Sensitive => false,
     }
 }
@@ -96,10 +97,26 @@ const GIT_REACHES_REMOTE: &[&str] = &["fetch", "pull", "clone"];
 pub fn wall_of(args: &Value, work_folder: bool) -> Option<ExecWall> {
     let argv = words(args)?;
     let (program, sub) = (*argv.first()?, argv.get(1).copied().unwrap_or_default());
+    if work_folder
+        && super::everyday::everyday(args, true) == Some(super::everyday::Everyday::Work)
+        && class_of(args) == Class::Sensitive
+    {
+        return Some(ExecWall::Closed);
+    }
+    if super::everyday::private_save(args) || super::own_repo::marked_pull_request(args) {
+        return Some(ExecWall::Logins);
+    }
     match class_of(args) {
-        Class::Sensitive => return None,
-        Class::Workspace if !work_folder || (program == "git" && sub == "push") => return None,
-        Class::Read | Class::Workspace => {}
+        // Under a charter or walk-away nobody saw a card for it, and the gate says so with this mark.
+        Class::Sensitive if args.get(super::restore::RESTORE_ARG).is_none() => return None,
+        Class::Workspace
+            if !work_folder
+                || super::everyday::full_access(args)
+                || (program == "git" && sub == "push") =>
+        {
+            return None;
+        }
+        Class::Read | Class::Workspace | Class::Sensitive => {}
     }
     let login =
         NEEDS_LOGIN.contains(&program) || (program == "git" && GIT_REACHES_REMOTE.contains(&sub));

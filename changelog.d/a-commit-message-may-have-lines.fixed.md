@@ -1,0 +1,1 @@
+- A command on one of your computers may have a line break in it, such as a commit message with more than a title. HQ used to refuse it as an invisible character. The card shows each line break with a sign of its own.

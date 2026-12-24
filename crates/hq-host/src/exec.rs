@@ -245,6 +245,9 @@ pub enum Wall {
     Closed,
     /// Only HQ is out of reach: a command that is no use without a login (`gh`, `git fetch`).
     Logins,
+    /// It can only look: no writes, no network, no login, nothing of HQ's. For a command nobody
+    /// knows and nobody approved, so where the wall cannot be made it does not run at all.
+    Sealed,
 }
 
 /// What a walled command is kept away from on this machine.
@@ -285,7 +288,16 @@ fn behind(
     program: &Path,
     args: &[String],
     cwd: &Path,
+    scratch: &Path,
 ) -> Result<Option<hq_sandbox::Wrapped>, WorktreeError> {
+    if walled.wall == Wall::Sealed {
+        let argv: Vec<String> = std::iter::once(program.display().to_string())
+            .chain(args.iter().cloned())
+            .collect();
+        return crate::sandbox::seal_command(walled.run_dir, walled.hq, cwd, scratch, &argv)
+            .map(Some)
+            .map_err(|e| WorktreeError::Step("seal_failed", e.to_string()));
+    }
     let git = program.file_name().is_some_and(|n| n == "git");
     let mut argv = vec![program.display().to_string()];
     if git && walled.wall == Wall::Logins {
@@ -333,8 +345,15 @@ fn run_in(
     check(req)?;
     let cwd = Path::new(req.cwd);
     let program = find_program(&req.argv[0], path, cwd)?;
+    // The one place a sealed command may write, gone when it ends.
+    let sealed = walled.is_some_and(|w| w.wall == Wall::Sealed);
+    let scratch = sealed
+        .then(|| tempfile::Builder::new().prefix("hq-sealed-").tempdir())
+        .transpose()
+        .map_err(|e| WorktreeError::Step("seal_failed", format!("no temporary folder: {e}")))?;
+    let scratch = scratch.as_ref().map_or(Path::new("/tmp"), |d| d.path());
     let wrapped = match walled {
-        Some(walled) => behind(walled, &program, &req.argv[1..], cwd)?,
+        Some(walled) => behind(walled, &program, &req.argv[1..], cwd, scratch)?,
         None => None,
     };
     let mut cmd = match &wrapped {
@@ -357,6 +376,16 @@ fn run_in(
     }
     for (k, v) in FIXED_ENV {
         cmd.env(k, v);
+    }
+    if sealed {
+        cmd.env_remove("SSH_AUTH_SOCK").env(
+            "TMPDIR",
+            if cfg!(target_os = "macos") {
+                scratch
+            } else {
+                Path::new("/tmp")
+            },
+        );
     }
     // So a program it leaves running can be found and stopped (`ops`).
     cmd.env(crate::ops::STARTED_BY_ENV, "chat");
@@ -654,6 +683,29 @@ mod tests {
             assert_eq!(r.stdout, "built\n");
             assert_eq!(r.exit_code, Some(0), "{}", r.stderr);
         }
+    }
+
+    /// The sealed wall through the same door a call from HQ takes: it reads, writes nothing, and
+    /// where the wall cannot be made nothing runs.
+    #[test]
+    fn a_sealed_command_only_looks_and_never_runs_without_its_wall() {
+        let (tmp, repo, hq) = walled_place();
+        let run_dir = tmp.path().canonicalize().unwrap().join("run");
+        let walled = Walled {
+            wall: Wall::Sealed,
+            run_dir: &run_dir,
+            hq: &hq,
+        };
+        let script =
+            "sh build.sh; echo x > made 2>/dev/null; echo t > \"$TMPDIR/t\" && echo scratch";
+        let argv = words(&["sh", "-c", script]);
+        let ran = run_walled(&ask(&argv, &repo.to_string_lossy(), None), &walled);
+        assert!(!repo.join("made").exists());
+        if hq_sandbox::backend().is_none() {
+            assert_eq!(ran.unwrap_err().code(), "seal_failed");
+            return;
+        }
+        assert_eq!(ran.unwrap().stdout, "built\nscratch\n");
     }
 
     /// Git that keeps the owner's logins never runs where the repository could send them away or

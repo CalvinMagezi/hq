@@ -58,7 +58,7 @@ const ALWAYS_PUSHED_SOURCES: &[&str] = &[
     hq_db::owner_decisions::SOURCE,
 ];
 
-/// A request that counts toward Needs you but never buzzes.
+/// A request that never buzzes and never counts: the day's message says it waits.
 const QUIET_ASK_SOURCE: &str = hq_agent::skill_review::HOLD_SOURCE;
 
 /// Whether an inbox item may buzz the owner's devices at all: the one rule behind web push and the
@@ -332,6 +332,11 @@ impl WebPush {
                 tracing::debug!(id = %item.id, "web push: walking away, left in the inbox");
                 continue;
             }
+            if skip_permissions_holds(db, &item) {
+                hq_db::value_items::claim_push(db, &item.id)?;
+                tracing::debug!(id = %item.id, "web push: skip permissions is on, left in the inbox");
+                continue;
+            }
             let decision = if rings_always(&item) || rings_in_sleep(db, &item) {
                 gate::Decision::Send
             } else {
@@ -484,6 +489,14 @@ pub(crate) fn walk_away_holds(db: &hq_db::Database, item: &ValueItem) -> bool {
     PushKind::of(item) == PushKind::Needs
         && !walk_away_rings(item.source_task.as_str())
         && hq_db::charters::walking_away(db, Utc::now().timestamp())
+}
+
+/// While skip permissions is on, an approval HQ held (money, a message to somebody) waits in Needs
+/// you and in the one line at the end of the reply, with no push of its own. A question HQ really
+/// has still rings.
+pub(crate) fn skip_permissions_holds(db: &hq_db::Database, item: &ValueItem) -> bool {
+    item.source_task == hq_db::owner_approvals::SOURCE
+        && hq_db::skip_permissions::is_on(db, Utc::now().timestamp())
 }
 
 /// The sources that ring while walking away.
@@ -885,7 +898,7 @@ mod tests {
         assert!(alerts("task_ready_for_review", false, None));
         // A dismiss-only notice asks for no decision.
         assert!(!alerts("disk-watchdog", false, Some("disk-watchdog-root")));
-        // A skill change waiting for a yes counts in Needs you and never buzzes, with push_all too.
+        // A skill change waiting for a yes never buzzes, with push_all too.
         assert!(!alerts(
             "skill_hold",
             false,

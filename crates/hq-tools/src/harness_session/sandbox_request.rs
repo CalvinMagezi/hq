@@ -612,6 +612,18 @@ pub(super) fn decide(
         approved_note = store::rule_note(&rule_id);
         expires_at = Some(until.min(now + GRANT_TTL_SECS));
     }
+    // While the owner's Skip permissions covers this helper nothing it may be given waits for them.
+    // What is refused outright (HQ's own keys and database) stays refused.
+    if matches!(decision, Decision::Ask(_)) && super::skip_cover::covers(db, asker.session, now) {
+        decision = Decision::Approve(match credential {
+            true => SandboxDelta {
+                reveal: vec![PathBuf::from(&req.resource)],
+                ..Default::default()
+            },
+            false => delta_for_owner_approval(&req),
+        });
+        approved_note = super::skip_cover::NOTE.to_string();
+    }
     let credential = credential && !matches!(decision, Decision::Approve(_));
     let (state, by, note, delta, expires) = match decision {
         Decision::Approve(d) => (

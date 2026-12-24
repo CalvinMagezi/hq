@@ -80,6 +80,9 @@ pub struct AgentSandbox {
     /// and `writable` then have nothing left to allow. Without it the filesystem
     /// is read-only apart from `project`, `writable` and `writable_files`.
     pub open_filesystem: bool,
+    /// The working directory is not writable either: a command that may only look. It gets no plugged
+    /// in device and no other program either (a board, a phone, a debugger, a signal).
+    pub readonly_project: bool,
     /// Directories the agent may write under (besides `project`).
     pub writable: Vec<PathBuf>,
     /// Files the agent may write, with their temporary siblings
@@ -171,6 +174,30 @@ pub fn wrap(
     }
 }
 
+/// What a command that may only look is kept from on macOS besides files and the network, which
+/// bubblewrap does with its own `/dev` and pid namespace. Opening a serial port can reset the board
+/// on it, so that is closed to reads too; USB programs that use no such port go through IOKit. A
+/// system service does what it is asked with rights of its own (erase a disk, run a shortcut), so
+/// only looking up a user, logging and notices stay.
+const LOOK_ONLY_DENIALS: &str = concat!(
+    r##"(deny file-read* file-write* file-ioctl"##,
+    r##" (regex #"^/dev/(cu|tty)\.") (regex #"^/dev/r?disk"))"##,
+    "(deny iokit-open)",
+    "(deny signal)(allow signal (target same-sandbox))",
+    "(deny mach-lookup)(allow mach-lookup",
+    " (global-name \"com.apple.system.opendirectoryd.libinfo\")",
+    " (global-name \"com.apple.system.logger\")",
+    " (global-name \"com.apple.system.notification_center\"))",
+);
+
+/// The directories the agent may write under.
+fn written_roots(s: &AgentSandbox) -> impl Iterator<Item = &PathBuf> {
+    (!s.readonly_project)
+        .then_some(&s.project)
+        .into_iter()
+        .chain(&s.writable)
+}
+
 /// The sandbox-exec profile. Rules later in the profile win, so the broad
 /// denials come first and the narrow allowances after them.
 pub fn seatbelt_profile(s: &AgentSandbox) -> String {
@@ -178,8 +205,7 @@ pub fn seatbelt_profile(s: &AgentSandbox) -> String {
 
     if !s.open_filesystem {
         p.push_str("(deny file-write*)");
-        let subpaths: Vec<String> = std::iter::once(&s.project)
-            .chain(&s.writable)
+        let subpaths: Vec<String> = written_roots(s)
             .map(|d| format!("(subpath {})", sbpl_string(d)))
             .collect();
         let files: Vec<String> = s
@@ -192,11 +218,14 @@ pub fn seatbelt_profile(s: &AgentSandbox) -> String {
                 ]
             })
             .collect();
-        p.push_str(&format!(
-            "(allow file-write* {} {})",
-            subpaths.join(" "),
-            files.join(" ")
-        ));
+        // An allow with nothing named would allow everything.
+        if !(subpaths.is_empty() && files.is_empty()) {
+            p.push_str(&format!(
+                "(allow file-write* {} {})",
+                subpaths.join(" "),
+                files.join(" ")
+            ));
+        }
     }
 
     if !s.readonly_files.is_empty() {
@@ -267,6 +296,9 @@ pub fn seatbelt_profile(s: &AgentSandbox) -> String {
     }
     if s.hide_other_processes {
         p.push_str("(deny process-info* (target others))");
+    }
+    if s.readonly_project {
+        p.push_str(LOOK_ONLY_DENIALS);
     }
     match &s.network {
         Network::Full => {}
@@ -390,7 +422,7 @@ pub fn bwrap_args(s: &AgentSandbox, argv: &[String]) -> Result<Vec<OsString>, Un
             args.extend(["--ro-bind".into(), path.into(), path.into()]);
         }
     }
-    for dir in std::iter::once(&s.project).chain(&s.writable) {
+    for dir in written_roots(s) {
         args.extend(["--bind".into(), dir.into(), dir.into()]);
     }
     // After the writable roots (a later bind would shadow a pin inside one) and
@@ -401,12 +433,7 @@ pub fn bwrap_args(s: &AgentSandbox, argv: &[String]) -> Result<Vec<OsString>, Un
         .pinned_dirs
         .iter()
         .filter(|d| d.is_dir())
-        .filter(|d| {
-            s.open_filesystem
-                || std::iter::once(&s.project)
-                    .chain(&s.writable)
-                    .any(|w| d.starts_with(w))
-        })
+        .filter(|d| s.open_filesystem || written_roots(s).any(|w| d.starts_with(w)))
         .collect();
     pins.sort_by_key(|d| d.components().count());
     for dir in pins {
@@ -443,6 +470,12 @@ pub fn bwrap_args(s: &AgentSandbox, argv: &[String]) -> Result<Vec<OsString>, Un
     }
     for file in &s.masked_files {
         args.extend(["--ro-bind".into(), "/dev/null".into(), file.into()]);
+    }
+    // A write to the emptied folder would seem to work and be gone at the end.
+    if s.readonly_project {
+        for r in &s.read_restrictions {
+            args.extend(["--remount-ro".into(), (&r.root).into()]);
+        }
     }
     args.extend(["--chdir".into(), (&s.project).into(), "--".into()]);
     if let Some((port, relay)) = relay {

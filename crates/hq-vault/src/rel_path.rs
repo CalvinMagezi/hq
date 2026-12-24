@@ -136,6 +136,12 @@ pub fn protected_folder<'a>(raw: &str, folders: &[&'a str]) -> Result<Option<&'a
     Ok(RelPath::parse(raw)?.top_in(folders))
 }
 
+/// Whether a path climbs: one of its parts is `..`. Two dots inside a name (`Hm..then.md`) are just
+/// a name.
+pub fn climbs(path: &str) -> bool {
+    path.split(['/', '\\']).any(|part| part.trim() == "..")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -250,6 +256,29 @@ mod tests {
             .collect();
         for (raw, want) in cases {
             assert_eq!(protected_folder(raw, &all).unwrap(), want, "{raw}");
+        }
+    }
+
+    #[test]
+    fn two_dots_in_a_name_are_a_name_and_a_part_of_two_dots_climbs() {
+        for name in [
+            "Hm..then.md",
+            "Notes/wait...what.md",
+            "a../b.md",
+            "..hidden/x.md",
+        ] {
+            assert!(!climbs(name), "{name}");
+            assert!(RelPath::parse(name).is_ok(), "{name}");
+        }
+        for path in [
+            "../x.md",
+            "a/../x.md",
+            "a/..",
+            "..",
+            "a\\..\\x.md",
+            "a/ .. /x.md",
+        ] {
+            assert!(climbs(path), "{path}");
         }
     }
 }

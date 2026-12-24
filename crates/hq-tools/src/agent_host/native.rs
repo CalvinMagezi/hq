@@ -710,10 +710,14 @@ impl HostBackend for NativeBackend {
             .collect();
         // No agent kind, so the host reads no state from it; the sandbox is the one every
         // agent on this host starts under. `meta` is left out when empty, for older hosts.
+        let sandbox = match &self.lift {
+            Some((wide, _)) if run.logins => Some(wide),
+            _ => self.sandbox.as_ref(),
+        };
         let mut params = json!({
             "name": run.name, "argv": run.argv,
             "cwd": run.cwd.as_deref().unwrap_or(SETUP_CWD), "agent": null,
-            "env": env, "sandbox": self.sandbox,
+            "env": env, "sandbox": sandbox,
         });
         if !meta.is_empty() {
             params["meta"] = Value::Object(meta);
@@ -1311,7 +1315,11 @@ impl HostBackend for NativeBackend {
             + EXEC_SLACK;
         let v = match self.call_within("host.exec", params, within) {
             // A host from before the wall runs the command as it always did, until it is updated.
-            Err(e) if e.unknown_field() == Some("wall") => {
+            // A sealed one is not run without its wall: nobody has said yes to it.
+            Err(e)
+                if e.unknown_field() == Some("wall")
+                    && ask.wall != Some(super::ExecWall::Sealed) =>
+            {
                 let plain = ExecAsk {
                     wall: None,
                     ..ask.clone()

@@ -116,7 +116,7 @@ pub fn around(
     let begun = match begun {
         Ok(b) => b,
         Err(reason) if need == Mode::Required => bail!(
-            "Nothing was run. This command may run without a card only when {} can keep a way back from it, and it could not: {reason}. Leave this step for the owner and say what it was: it runs when they approve it themselves.",
+            "Nothing was run. This command may run without a card only when {} can keep a way back from it, and it could not: {reason}. If it is still needed, make the same call with full_access: true, which the owner approves on a card.",
             link.name()
         ),
         Err(reason) => {

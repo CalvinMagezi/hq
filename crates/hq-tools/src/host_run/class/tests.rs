@@ -450,12 +450,20 @@ fn whatever_runs_with_no_card_runs_behind_the_wall() {
         assert_eq!(of(line, false), None, "{line}");
     }
     assert_eq!(of("git fetch origin", true), Some(Logins));
-    for line in [
-        "sh -c ls",
-        "rm -rf x",
-        "gh pr create",
-        "curl https://example.com",
-    ] {
+    // Ordinary project work, which a restore point covers when it removes something.
+    for line in ["sh -c ls", "rm -rf x"] {
+        assert_eq!(of(line, true), Some(Closed), "{line}");
+        assert_eq!(of(line, false), None, "{line}");
+    }
+    for line in ["gh pr create", "curl https://example.com"] {
         assert_eq!(of(line, true), None, "{line}");
+    }
+    // A build or a delete a charter or walk-away covered: no card, so it has the wall too.
+    for line in ["./scripts/build.sh", "rm -rf x"] {
+        let argv: Vec<&str> = line.split(' ').collect();
+        let mut args = call(&argv);
+        assert_eq!(wall_of(&args, false), None, "{line}");
+        args[super::super::restore::RESTORE_ARG] = json!("if_possible");
+        assert_eq!(wall_of(&args, false), Some(Closed), "{line}");
     }
 }

@@ -61,6 +61,8 @@ pub struct Report {
     pub job_cards: usize,
     /// Charters that were in force, now over: nothing they covered runs without a card.
     pub charters: usize,
+    /// Skip permissions was on and is off now.
+    pub skip_permissions: bool,
     /// Rules learned from the owner's approvals (push this branch of this repository), now removed.
     /// They are made again by approving the same thing three times.
     pub approval_rules: usize,
@@ -94,6 +96,7 @@ impl Report {
             && self.unsandboxed == 0
             && self.job_cards == 0
             && self.charters == 0
+            && !self.skip_permissions
             && self.approval_rules == 0
             && self.machine_reads == 0
             && self.declined == 0
@@ -156,6 +159,9 @@ impl Report {
         }
         if self.job_cards > 0 {
             done.push(format!("ended {}", count(self.job_cards, "job card")));
+        }
+        if self.skip_permissions {
+            done.push("turned off Skip permissions".to_string());
         }
         if self.charters > 0 {
             done.push(format!("ended {}", count(self.charters, "charter")));
@@ -301,6 +307,15 @@ pub fn run(db: &Database) -> Report {
     });
     step(&mut report, "the job cards", |r| {
         r.job_cards = hq_db::job_cards::end_all(db, "stopped everything", now)?.len();
+        Ok(())
+    });
+    // The widest yes of all: every call after this press asks again.
+    step(&mut report, "Skip permissions", |r| {
+        r.skip_permissions = hq_db::skip_permissions::turn_off(
+            db,
+            hq_db::skip_permissions::EndWhy::StopEverything,
+            now,
+        )?;
         Ok(())
     });
     // A charter is a standing yes for a piece of work: it ends before any helper is stopped.

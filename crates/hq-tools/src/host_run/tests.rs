@@ -39,6 +39,9 @@ fn host_replying(reply: &str) -> (tempfile::TempDir, Host) {
 #[test]
 fn a_well_formed_call_is_askable() {
     assert_eq!(refusal(&call()), None);
+    // A commit message of more than one line, as they are usually written.
+    let argv = json!(["git", "commit", "-m", "Title\n\n- one\n\t- two"]);
+    assert_eq!(refusal(&with("argv", argv)), None);
 }
 
 #[test]
@@ -127,7 +130,7 @@ fn two_different_commands_never_look_alike_on_a_card() {
     assert_eq!(shown_command(&["echo".into(), "".into()]), "echo ''");
     assert_eq!(
         shown_command(&["printf".into(), "a\nb\u{7}".into()]),
-        "printf 'a\\nb\\x07'"
+        "printf 'a↵b\\x07'"
     );
 }
 
@@ -167,7 +170,7 @@ fn a_run_reports_how_it_ended_and_replaces_secrets_again() {
         r#"{{"program":"/usr/bin/gh","exit_code":0,"stdout":"state OPEN {token}","stderr":"","duration_ms":1500}}"#
     );
     let (dir, host) = host_replying(&reply);
-    let out = run(&host, &approved(call())).unwrap();
+    let out = run(&host, &approved(call()), false).unwrap();
     assert_eq!(out["ok"], true);
     assert_eq!(out["exit_code"], 0);
     assert_eq!(out["seconds"], 1.5);
@@ -191,7 +194,7 @@ fn a_failing_or_timed_out_command_is_reported_as_not_ok() {
     let (_d, host) = host_replying(
         r#"{"program":"/usr/bin/gh","exit_code":1,"stdout":"","stderr":"no such pull request","duration_ms":10}"#,
     );
-    let out = run(&host, &call()).unwrap();
+    let out = run(&host, &call(), false).unwrap();
     assert_eq!(out["ok"], false);
     assert!(out["note"].as_str().unwrap().contains("exit code 1"));
     assert_eq!(out["stderr"], "no such pull request");
@@ -199,7 +202,7 @@ fn a_failing_or_timed_out_command_is_reported_as_not_ok() {
     let (_d, host) = host_replying(
         r#"{"program":"/bin/sleep","exit_code":null,"signal":9,"timed_out":true,"stdout":"","stderr":"","duration_ms":120000}"#,
     );
-    let out = run(&host, &call()).unwrap();
+    let out = run(&host, &call(), false).unwrap();
     assert_eq!(out["ok"], false);
     assert!(out["note"].as_str().unwrap().contains("in time"));
 }
@@ -215,7 +218,7 @@ fn a_host_too_old_to_know_the_call_says_how_to_update_it() {
     .unwrap();
     std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
     let host: Host = Arc::new(ScriptedHost::new(path).without_binary_preflight());
-    let err = run(&host, &call()).unwrap_err().to_string();
+    let err = run(&host, &call(), false).unwrap_err().to_string();
     assert!(err.contains("host_update"), "{err}");
 }
 
@@ -261,7 +264,7 @@ fn a_probe_needs_no_card_and_a_command_does() {
 fn a_version_probe_runs_with_a_short_limit_and_no_path_check() {
     let (dir, host) = probe_host(OK, None);
     let args = probe_call(json!(["widgetctl", "--version"]));
-    let out = run(&host, &args).unwrap();
+    let out = run(&host, &args, false).unwrap();
     assert_eq!(out["ok"], true);
     let asked = std::fs::read_to_string(dir.path().join("calls.log")).unwrap();
     assert!(asked.contains("\"timeout_secs\":30"), "{asked}");
@@ -269,7 +272,7 @@ fn a_version_probe_runs_with_a_short_limit_and_no_path_check() {
     // A longer limit asked for does not stretch a probe.
     let mut slow = args;
     slow["timeout_secs"] = json!(600);
-    run(&host, &slow).unwrap();
+    run(&host, &slow, false).unwrap();
     let asked = std::fs::read_to_string(dir.path().join("calls.log")).unwrap();
     assert!(!asked.contains("\"timeout_secs\":600"), "{asked}");
 }
@@ -278,7 +281,7 @@ fn a_version_probe_runs_with_a_short_limit_and_no_path_check() {
 fn a_repository_probe_runs_git_without_what_the_repository_names() {
     let real = r#"{"home":"/Users/alice","resolved":["/Users/alice/project"]}"#;
     let (dir, host) = probe_host(OK, Some(real));
-    run(&host, &probe_call(json!(["git", "diff", "--stat"]))).unwrap();
+    run(&host, &probe_call(json!(["git", "diff", "--stat"])), false).unwrap();
     let asked = std::fs::read_to_string(dir.path().join("calls.log")).unwrap();
     for want in [
         "core.fsmonitor=false",
@@ -296,7 +299,7 @@ fn a_file_read_checks_where_links_lead_before_it_runs() {
     // Inside the project folder: runs.
     let real = r#"{"home":"/Users/alice","resolved":["/Users/alice/project","/Users/alice/project/notes.md","/Users/alice/project/link"]}"#;
     let (_d, host) = probe_host(OK, Some(real));
-    assert_eq!(run(&host, &args).unwrap()["ok"], true);
+    assert_eq!(run(&host, &args, false).unwrap()["ok"], true);
     // A link that leads out of the folder, to a secret, or the folder is not under home.
     for real in [
         r#"{"home":"/Users/alice","resolved":["/Users/alice/project","/Users/alice/project/notes.md","/Users/alice/.ssh/id_rsa"]}"#,
@@ -307,7 +310,7 @@ fn a_file_read_checks_where_links_lead_before_it_runs() {
         r#"{"home":"/Users/alice","resolved":["/Users/alice/project/.git","/Users/alice/project/.git/notes.md","/Users/alice/project/.git/link"]}"#,
     ] {
         let (dir, host) = probe_host(OK, Some(real));
-        let err = run(&host, &args).unwrap_err().to_string();
+        let err = run(&host, &args, false).unwrap_err().to_string();
         assert!(
             err.contains("without a card") && err.contains("/bin/cat"),
             "{err}"
@@ -320,7 +323,7 @@ fn a_file_read_checks_where_links_lead_before_it_runs() {
 #[test]
 fn a_host_that_cannot_resolve_paths_does_not_read_files_without_a_card() {
     let (dir, host) = probe_host(OK, None);
-    let err = run(&host, &probe_call(json!(["ls"])))
+    let err = run(&host, &probe_call(json!(["ls"])), false)
         .unwrap_err()
         .to_string();
     assert!(
@@ -428,7 +431,7 @@ fn with_bg_timeout() -> Value {
 fn a_background_run_starts_a_pane_says_its_end_once_and_is_cleared_a_day_later() {
     let db = hq_db::Database::open_memory().unwrap();
     let (dir, host) = job_host();
-    let started = jobs::start(&db, &host, &background_call()).unwrap();
+    let started = jobs::start(&db, &host, &background_call(), false).unwrap();
     assert_eq!(started["background"], true);
     let pane = started["pane"].as_str().unwrap().to_string();
     let log = std::fs::read_to_string(dir.path().join("calls.log")).unwrap();
@@ -483,7 +486,7 @@ fn a_background_run_starts_a_pane_says_its_end_once_and_is_cleared_a_day_later()
 fn a_pane_that_vanished_is_said_once_and_a_silent_host_is_given_up_after_a_week() {
     let db = hq_db::Database::open_memory().unwrap();
     let (_dir, host) = job_host();
-    let pane = jobs::start(&db, &host, &background_call()).unwrap()["pane"]
+    let pane = jobs::start(&db, &host, &background_call(), false).unwrap()["pane"]
         .as_str()
         .unwrap()
         .to_string();
@@ -495,7 +498,7 @@ fn a_pane_that_vanished_is_said_once_and_a_silent_host_is_given_up_after_a_week(
     assert_eq!(jobs::sweep(&db, &resolve, t0 + 5).unwrap().ended, 1);
     assert!(main_chat(&db)[0].contains("is gone"));
 
-    let other = jobs::start(&db, &host, &background_call()).unwrap()["pane"]
+    let other = jobs::start(&db, &host, &background_call(), false).unwrap()["pane"]
         .as_str()
         .unwrap()
         .to_string();
@@ -531,7 +534,7 @@ async fn a_rule_marker_alone_runs_nothing() {
 fn run_resolving(args: &Value, resolved: &[&str]) -> (Result<Value>, String) {
     let real = json!({"home": "/home/alice", "resolved": resolved}).to_string();
     let (dir, host) = probe_host(OK, Some(&real));
-    let out = run(&host, args);
+    let out = run(&host, args, false);
     let asked = std::fs::read_to_string(dir.path().join("calls.log")).unwrap_or_default();
     (out, asked)
 }
@@ -581,7 +584,7 @@ fn the_home_folder_itself_may_be_listed_and_nothing_else() {
 fn gh_reads_github_so_the_folder_it_is_run_from_is_not_checked() {
     let (dir, host) = probe_host(OK, None);
     let args = json!({"host": "laptop", "cwd": "/home/alice", "argv": ["gh", "pr", "list"]});
-    assert_eq!(run(&host, &args).unwrap()["ok"], true);
+    assert_eq!(run(&host, &args, false).unwrap()["ok"], true);
     let asked = std::fs::read_to_string(dir.path().join("calls.log")).unwrap();
     assert!(!asked.contains("realpath"), "{asked}");
 }

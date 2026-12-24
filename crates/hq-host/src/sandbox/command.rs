@@ -98,6 +98,194 @@ fn wall_command_in(
     wrap(backend, &policy, argv).map_err(|e| HostError::Sandbox(e.to_string()))
 }
 
+/// What a sealed command may read below the home folder besides the folders the owner sees there:
+/// where toolchains keep their programs, git's settings and the owner's notes. Named one by one, as
+/// any other hidden folder may hold a login nobody listed.
+const SEALED_READABLE: &[&str] = &[
+    ".local/bin",
+    ".local/lib",
+    ".local/share/fnm",
+    ".local/share/mise",
+    ".local/share/uv",
+    ".config/git",
+    ".cargo/bin",
+    ".rustup",
+    ".nvm",
+    ".bun/bin",
+    ".volta",
+    ".pyenv",
+    ".rbenv",
+    ".asdf",
+    ".deno/bin",
+    ".gitconfig",
+    ".gitignore_global",
+    ".terminfo",
+    ".vault/Notebooks",
+];
+
+/// The devices a sealed command may write on macOS, named one by one: a serial port or a disk is in
+/// `/dev` too. Bubblewrap gives it a `/dev` of its own with little more than these.
+const SEALED_DEVICES: &[&str] = &[
+    "/dev/null",
+    "/dev/zero",
+    "/dev/tty",
+    "/dev/stdout",
+    "/dev/stderr",
+    "/dev/dtracehelper",
+];
+
+/// `argv` where it can only look: nothing on the disk can be written but `scratch`, no network and
+/// no socket, no plugged in device, no login, nothing of HQ's, and below the home folder only what the owner sees in it
+/// (no hidden folder but [`SEALED_READABLE`], no `Library`: mail, keychains, app data).
+///
+/// Unlike [`wall_command`] there is no running without it: a machine that cannot make the wall is
+/// an error, so a command nobody approved never runs in the open.
+pub(crate) fn seal_command(
+    run_dir: &Path,
+    hq: &HqPaths,
+    cwd: &Path,
+    scratch: &Path,
+    argv: &[String],
+) -> Result<Wrapped, HostError> {
+    let backend = backend().ok_or_else(|| {
+        HostError::Sandbox(
+            "this computer has no sandbox program, so it cannot run a command sealed off".into(),
+        )
+    })?;
+    let home = home().ok_or_else(|| HostError::Io("HOME is not set".into()))?;
+    let home = home.canonicalize().unwrap_or(home);
+    seal_command_in(&home, run_dir, hq, cwd, scratch, argv, backend)
+}
+
+fn seal_command_in(
+    home: &Path,
+    run_dir: &Path,
+    hq: &HqPaths,
+    cwd: &Path,
+    scratch: &Path,
+    argv: &[String],
+    backend: &Backend,
+) -> Result<Wrapped, HostError> {
+    let claude = default_claude(home);
+    let bwrap = matches!(backend, Backend::Bwrap(_));
+    let spec = SandboxSpec {
+        mode: Mode::Process,
+        profile: Profile::Open,
+        hide_credentials: true,
+        ..SandboxSpec::none()
+    };
+    let hq = launch_paths(hq, Profile::Open, home, cwd, bwrap);
+    let target = Target {
+        name: NAME,
+        cwd,
+        run_dir,
+        claude: &claude,
+        codex_home: None,
+        home,
+        kind: None,
+        bwrap,
+        hq: &hq,
+    };
+    let policy = sealed_policy(&target, wall(&spec, &target, None)?, scratch);
+    wrap(backend, &policy, argv).map_err(|e| HostError::Sandbox(e.to_string()))
+}
+
+/// The folders and files right below the home folder that the owner sees there.
+fn seen_below(home: &Path) -> impl Iterator<Item = PathBuf> {
+    std::fs::read_dir(home)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter(|e| {
+            let name = e.file_name();
+            let name = name.to_string_lossy();
+            !name.starts_with('.') && !name.eq_ignore_ascii_case("library")
+        })
+        .map(|e| e.path())
+}
+
+fn sealed_policy(t: &Target, wall: Wall, scratch: &Path) -> AgentSandbox {
+    let home = t.home;
+    let Wall {
+        project,
+        hidden,
+        mut masked_files,
+        run_dir,
+        ..
+    } = wall;
+    let private_tmp = if t.bwrap {
+        canonical(PRIVATE_TMP_ROOTS.iter().map(PathBuf::from))
+    } else {
+        Vec::new()
+    };
+    let read_allow = canonical(
+        seen_below(home)
+            .chain(under(home, SEALED_READABLE))
+            .chain(crate::git_includes::included_files(home))
+            // A link among them must not open the home folder again.
+            .filter(|p| p.canonicalize().is_ok_and(|real| !home.starts_with(real))),
+    );
+    // Its own folder outside the home folder (an external disk), which the limits on other people's
+    // folders would close. Never one that holds the home folder.
+    let elsewhere =
+        (!project.starts_with(home) && !home.starts_with(&project)).then(|| project.clone());
+    let outer: Vec<PathBuf> = read_allow.iter().cloned().chain(elsewhere).collect();
+    masked_files.extend(control_sockets());
+    masked_files.retain(|p| {
+        !t.bwrap
+            || (p.exists()
+                && parent_is_real(p)
+                && !private_tmp.iter().any(|tmp| p.starts_with(tmp))
+                // Under the home folder only what is let in can be mounted on; the rest is gone.
+                && (!p.starts_with(home) || read_allow.iter().any(|a| p.starts_with(a))))
+    });
+    let macos = cfg!(target_os = "macos");
+    let on_macos = |list: &[&str]| -> Vec<String> {
+        if macos {
+            list.iter().map(|s| s.to_string()).collect()
+        } else {
+            Vec::new()
+        }
+    };
+    AgentSandbox {
+        project,
+        open_filesystem: false,
+        readonly_project: true,
+        // Bubblewrap gives it an empty temporary folder of its own.
+        writable: if t.bwrap {
+            Vec::new()
+        } else {
+            canonical([scratch.to_path_buf(), PathBuf::from("/dev/fd")])
+        },
+        writable_files: if t.bwrap {
+            Vec::new()
+        } else {
+            SEALED_DEVICES.iter().map(PathBuf::from).collect()
+        },
+        readonly_files: Vec::new(),
+        readonly_subpaths: Vec::new(),
+        pinned_dirs: Vec::new(),
+        denied_programs: on_macos(DENIED_PROGRAMS)
+            .into_iter()
+            .map(PathBuf::from)
+            .collect(),
+        denied_services: on_macos(DENIED_SERVICES),
+        masked_files,
+        hidden_dirs: hidden,
+        private_tmp,
+        read_restrictions: outer_restrictions(&outer)
+            .into_iter()
+            .chain([ReadRestriction {
+                root: home.to_path_buf(),
+                allow: read_allow,
+            }])
+            .collect(),
+        hide_other_processes: true,
+        denied_sockets: vec![server::socket_path(&run_dir)],
+        network: Network::Off,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -354,5 +542,132 @@ mod tests {
             return;
         };
         assert_eq!(out, "DONE\n");
+    }
+
+    impl Place {
+        /// Runs `argv` sealed in `cwd`. `None` with no sandbox here.
+        fn sealed(&self, cwd: &Path, argv: &[&str]) -> Option<std::process::Output> {
+            let backend = backend()?;
+            let scratch = tempfile::tempdir().unwrap();
+            let argv: Vec<String> = argv.iter().map(|w| w.to_string()).collect();
+            let w = seal_command_in(
+                &self.home,
+                &self.run_dir,
+                &self.hq,
+                cwd,
+                scratch.path(),
+                &argv,
+                backend,
+            )
+            .expect("the wall can be made here");
+            Some(
+                Command::new(&w.program)
+                    .args(&w.args)
+                    .current_dir(cwd)
+                    .stdin(Stdio::null())
+                    .output()
+                    .unwrap(),
+            )
+        }
+
+        fn sealed_sh(&self, cwd: &Path, script: &str) -> Option<String> {
+            let out = self.sealed(cwd, &["sh", "-c", script])?;
+            Some(format!(
+                "{}{}",
+                String::from_utf8_lossy(&out.stdout),
+                String::from_utf8_lossy(&out.stderr)
+            ))
+        }
+    }
+
+    #[test]
+    fn a_sealed_command_reads_the_owners_folders_and_no_secret() {
+        let p = place();
+        std::fs::create_dir_all(p.home.join("Documents/app")).unwrap();
+        std::fs::write(p.home.join("Documents/app/notes.txt"), "plain\n").unwrap();
+        std::fs::create_dir_all(p.home.join(".vault/Notebooks/Acme")).unwrap();
+        std::fs::write(p.home.join(".vault/Notebooks/Acme/logo.md"), "logo\n").unwrap();
+        std::fs::create_dir_all(p.home.join(".mystery")).unwrap();
+        std::fs::write(p.home.join(".mystery/token"), SECRET).unwrap();
+        std::fs::create_dir_all(p.home.join(".config/unlisted-tool")).unwrap();
+        std::fs::write(p.home.join(".config/unlisted-tool/login"), SECRET).unwrap();
+        let root = p.home.parent().unwrap().display().to_string();
+        for cwd in [&p.project, &p.home, &p.home.join("Documents/app")] {
+            let Some(out) = p.sealed_sh(
+                cwd,
+                &format!(
+                    "cat {0}/Documents/app/notes.txt {0}/.vault/Notebooks/Acme/logo.md; \
+                     grep -rl {SECRET} {root} 2>/dev/null; echo DONE",
+                    p.home.display()
+                ),
+            ) else {
+                return;
+            };
+            assert_eq!(out, "plain\nlogo\nDONE\n", "in {}", cwd.display());
+        }
+    }
+
+    #[test]
+    fn a_sealed_command_writes_nothing_and_has_no_way_out() {
+        let p = place();
+        std::fs::create_dir_all(p.home.join("Documents")).unwrap();
+        let before = std::fs::read_to_string(p.project.join("README")).unwrap();
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        for cwd in [&p.project, &p.home] {
+            let Some(out) = p.sealed_sh(
+                cwd,
+                &format!(
+                    "for f in here {0}/x {0}/Documents/x {0}/.config/x {1}/README {1}/x /etc/x; do \
+                     (echo w > $f) 2>/dev/null && echo WROTE $f; done; \
+                     rm -f {1}/README 2>/dev/null && echo REMOVED; \
+                     (echo t > ${{TMPDIR:-/tmp}}/t) && echo scratch; \
+                     bash -c '(exec 3<>/dev/tcp/127.0.0.1/{port}) 2>/dev/null && echo REACHED'; \
+                     echo DONE",
+                    p.home.display(),
+                    p.project.display(),
+                ),
+            ) else {
+                return;
+            };
+            assert_eq!(out, "scratch\nDONE\n", "in {}", cwd.display());
+        }
+        assert_eq!(
+            std::fs::read_to_string(p.project.join("README")).unwrap(),
+            before
+        );
+    }
+
+    /// On a Mac this is also what tries the rules for devices, services and signals for real.
+    #[test]
+    fn a_sealed_command_reaches_no_other_program_and_still_works() {
+        let p = place();
+        let mut other = Command::new("sleep").arg("60").spawn().unwrap();
+        let out = p.sealed_sh(
+            &p.project,
+            &format!(
+                "kill {} 2>/dev/null && echo KILLED; echo x > /dev/null && echo null; \
+                 sleep 30 & kill $! && echo own; awk 'BEGIN {{ print 1 + 1 }}'; \
+                 bash -c 'cat <(echo pipe)'",
+                other.id()
+            ),
+        );
+        let running = other.try_wait().unwrap().is_none();
+        other.kill().unwrap();
+        other.wait().unwrap();
+        assert!(running, "it stopped a program outside");
+        if let Some(out) = out {
+            assert_eq!(out, "null\nown\n2\npipe\n");
+        }
+    }
+
+    #[test]
+    fn a_sealed_command_runs_a_program_and_gives_back_its_answer_and_exit_code() {
+        let p = place();
+        let Some(out) = p.sealed(&p.project, &["sh", "-c", "wc -c < README; exit 3"]) else {
+            return;
+        };
+        assert_eq!(out.status.code(), Some(3));
+        assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), "1");
     }
 }

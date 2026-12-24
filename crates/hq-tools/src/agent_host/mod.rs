@@ -479,6 +479,9 @@ pub enum ExecWall {
     Closed,
     /// Only HQ is: the command is no use without a login.
     Logins,
+    /// It can only look: no writes, no network, no login. Where a host cannot make that wall the
+    /// command does not run (`host_run::everyday`).
+    Sealed,
 }
 
 /// One command for a host to run (`host_run`): with the computer's own logins when the owner

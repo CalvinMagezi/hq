@@ -24,7 +24,9 @@
 //! - the author or committer (name, email) or an extra header of a commit, read raw, or the text of
 //!   a commit message or change holds a credential shape, or carries a mark where the
 //!   host blanked or cut text (`publish_check::has_host_marker`), or is a binary patch, or any git
-//!   call failed, timed out or was cut.
+//!   call failed, timed out or was cut;
+//! - the repository is HQ's own, which anybody can read, and a commit message or an added line holds
+//!   a private detail of the owner (`hq_core::private_details`).
 //!
 //! Every read runs with `--no-replace-objects`. The commits to read are those the destination does
 //! not already have: the base comes from `git ls-remote` of the validated address, never from the
@@ -42,6 +44,7 @@
 //! Limit: a credential that is encoded, split, encrypted or only a secret in meaning is not found
 //! by shape. The destination is the real limit (`docs/security/PUBLISH.md`).
 
+use hq_core::private_details;
 use hq_core::publish_check::{
     DestinationBinding, ObservedDestination, check_content, check_destination, env_secrets,
     has_host_marker, refused_path, repo_slug_of_url,
@@ -305,18 +308,35 @@ pub fn decide(
     git: &mut dyn FnMut(&[&str]) -> Option<GitOut>,
     remote: &str,
     branch: &str,
-    allowed_repos: &[String],
-    secrets: &[String],
+    limits: &Limits,
 ) -> Verdict {
-    decide_bound(
-        git,
-        remote,
-        branch,
-        HQ_BRANCHES,
-        allowed_repos,
-        secrets,
-        &mut None,
-    )
+    decide_bound(git, remote, branch, HQ_BRANCHES, limits, &mut None)
+}
+
+/// What a push is held against.
+#[derive(Default)]
+pub struct Limits {
+    /// The repositories HQ may publish to; empty means any.
+    pub repos: Vec<String>,
+    /// Secrets of this process, looked for as they are.
+    pub secrets: Vec<String>,
+    /// HQ's own repository, which anybody can read: a push there is read for private details too.
+    pub public_repo: String,
+    /// The owner's names, looked for there.
+    pub names: Vec<String>,
+}
+
+impl Limits {
+    /// The ones in force now.
+    fn now() -> Self {
+        let config = hq_core::config::HqConfig::load_cached().unwrap_or_default();
+        Self {
+            repos: config.agent_host.publish.repos.clone(),
+            secrets: env_secrets(),
+            public_repo: config.agent_host.update.repo().to_string(),
+            names: super::own_repo::owner_names(&config),
+        }
+    }
 }
 
 /// The branches an unasked push may name: HQ's own.
@@ -330,10 +350,10 @@ pub fn decide_bound(
     remote: &str,
     branch: &str,
     pattern: &str,
-    allowed_repos: &[String],
-    secrets: &[String],
+    limits: &Limits,
     project: &mut Option<String>,
 ) -> Verdict {
+    let (allowed_repos, secrets) = (&limits.repos, &limits.secrets);
     const UNREADABLE: &str = "HQ could not read what this push would send";
     let mut read = |args: &[&str]| -> Result<GitOut, Verdict> {
         match git(args) {
@@ -555,7 +575,34 @@ pub fn decide_bound(
     if let Err(why) = check_content(&patch, secrets) {
         return ask(format!("what it would send is held back: {why}"));
     }
+    if slug.eq_ignore_ascii_case(&limits.public_repo) {
+        let sent = messages(&headers).chain(added(&patch, &names));
+        if private_details::found(sent, &private_details::name_words(&limits.names)) {
+            return ask(
+                "anybody can read this repository, and what it would send holds a private detail (a home folder, an email address, a phone number or your name)",
+            );
+        }
+    }
     Verdict::Clear(checked)
+}
+
+/// The lines of the commit messages in `log --format=raw`, which prints them behind four spaces.
+/// The author and committer are left out: they are on every commit the repository already shows.
+fn messages(headers: &str) -> impl Iterator<Item = &str> {
+    headers.lines().filter_map(|l| l.strip_prefix("    "))
+}
+
+/// The lines a patch adds. The `+++` line that names a file is not one, and is known by the name
+/// being on the list of changed files, not by its look, so an added line cannot pass for it.
+fn added<'a>(patch: &'a str, names: &str) -> impl Iterator<Item = &'a str> {
+    let headings: std::collections::HashSet<String> = names
+        .lines()
+        .flat_map(|name| [format!("+++ b/{name}"), format!("+++ b/{name}\t")])
+        .collect();
+    patch
+        .lines()
+        .filter(move |l| !headings.contains(*l))
+        .filter_map(|l| l.strip_prefix('+'))
 }
 
 /// The words of one read: git with the hardening above and `--no-replace-objects`, or `test` when
@@ -681,10 +728,6 @@ async fn run_check(
 ) -> (Option<String>, Verdict) {
     let named = arg_str(args, "host").trim().to_string();
     let cwd = arg_str(args, "cwd");
-    let allowed = hq_core::config::HqConfig::load_cached()
-        .map(|c| c.agent_host.publish.repos)
-        .unwrap_or_default();
-    let secrets = env_secrets();
     let (remote, branch, pattern) = (remote.to_string(), branch.to_string(), pattern.to_string());
     let verdict = blocking(move || {
         let host = crate::agent_host::host(Some(&named)).ok()?;
@@ -694,8 +737,7 @@ async fn run_check(
             &remote,
             &branch,
             &pattern,
-            &allowed,
-            &secrets,
+            &Limits::now(),
             &mut project,
         );
         Some((project, verdict))

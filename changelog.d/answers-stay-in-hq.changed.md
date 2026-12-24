@@ -1,0 +1,1 @@
+- Requests are answered only in HQ's own apps. Telegram and Discord no longer take an approve, dismiss, send or skip, in words or through an old button. A drafted email reply is now sent by Approve in Needs you, and dropped by Decline.

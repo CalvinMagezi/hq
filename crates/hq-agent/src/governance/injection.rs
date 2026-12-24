@@ -83,6 +83,7 @@ pub(super) fn injection_verdict(
         _ => {}
     }
     if traits::has(tool_name, Trait::TaintDenied)
+        && super::owner_approval::changes_model(args)
         && let Some(source) = tainted_by.as_deref()
     {
         return Some(Verdict {
@@ -146,7 +147,7 @@ fn tainted_message(tool_name: &str, what: &str, source: Option<&str>) -> String 
 
 /// Paths the call could touch: tokens of a bash command, or any string under
 /// a path-like key for every other tool.
-fn candidate_paths(tool_name: &str, args: &Value) -> Vec<PathBuf> {
+pub(super) fn candidate_paths(tool_name: &str, args: &Value) -> Vec<PathBuf> {
     if tool_name == BASH_TOOL {
         let Some(command) = args.get("command").and_then(Value::as_str) else {
             return Vec::new();

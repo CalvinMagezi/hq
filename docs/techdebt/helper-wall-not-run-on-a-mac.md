@@ -14,3 +14,4 @@ same policy and are checked as text, but no Mac was at hand.
 - `cargo build`, `terraform plan` and `npm install` inside a helper while the login files are hidden.
 - A helper given `~/.azure` on a card in the everyday (open) box, then `az account show`.
 - A Playwright page check inside a helper while the browsers' folders are hidden.
+- An unknown command from chat (`python3 -c 'print(1)'`), which runs sealed off: it answers, cannot write, and cannot open a web address, a serial port or a USB device.

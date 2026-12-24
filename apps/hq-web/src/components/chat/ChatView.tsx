@@ -29,7 +29,9 @@ import { ChatTitle } from './ChatTitle'
 import { WorkPane } from './WorkPane'
 import { WhatHqUsed } from './WhatHqUsed'
 import { ShelfSheet } from './ShelfSheet'
-import { WalkAwayButton, WalkAwaySheet, WalkAwayStrip, useWalkAway } from './WalkAway'
+import { useSkipPermissions } from '~/lib/useSkipPermissions'
+import { SkipPermissionsButton, SkipPermissionsSheet } from './SkipPermissions'
+import { WalkAwayStrip, useWalkAway } from './WalkAway'
 import { NeedsYouPill } from './NeedsYouPill'
 import { AwayCard } from './AwayCard'
 import { countRunningHelpers, resolveChatHelpers } from '~/lib/subagentHelpers'
@@ -206,13 +208,14 @@ export function ChatView({ active, threadId, openTopic }: Props) {
   const runningHelpersCount = countRunningHelpers(chatHelpers)
 
   const walk = useWalkAway(connected)
-  const [walkOpen, setWalkOpen] = useState(false)
-  const walkButton = (
-    <WalkAwayButton
-      walk={walk}
+  const skip = useSkipPermissions(connected)
+  const [skipOpen, setSkipOpen] = useState(false)
+  const skipButton = (
+    <SkipPermissionsButton
+      skip={skip}
       onClick={() => {
-        walk.clearFailed()
-        setWalkOpen(true)
+        skip.clearFailed()
+        setSkipOpen(true)
       }}
     />
   )
@@ -255,7 +258,7 @@ export function ChatView({ active, threadId, openTopic }: Props) {
   const narrowHeaderActions = (
     <>
       {activeThreadId && waitingRequests > 0 && <NeedsYouPill count={waitingRequests} open={paneShowsRequests(pane)} onOpen={() => panes().showTab(activeThreadId, 'needs')} />}
-      {walkButton}
+      {skipButton}
       <button type="button" className="a-ib sm" aria-label={t('chat_find_title')} title={t('chat_find_title')} onClick={() => setFindOpen(true)}>
         <Search className="a-ic sm" aria-hidden="true" />
       </button>
@@ -301,7 +304,7 @@ export function ChatView({ active, threadId, openTopic }: Props) {
           </Link>
         )}
         {activeThreadId && waitingRequests > 0 && <NeedsYouPill count={waitingRequests} open={paneShowsRequests(pane)} onOpen={() => panes().showTab(activeThreadId, 'needs')} />}
-        {walkButton}
+        {skipButton}
         <button type="button" className="a-ib sm" aria-label={t('chat_find_title')} title={t('chat_find_title')} onClick={() => setFindOpen(true)}>
           <Search className="a-ic sm" aria-hidden="true" />
         </button>
@@ -331,7 +334,7 @@ export function ChatView({ active, threadId, openTopic }: Props) {
       </div>
       {strip}
       <WalkAwayStrip walk={walk} />
-      {walkOpen && <WalkAwaySheet walk={walk} onClose={() => setWalkOpen(false)} />}
+      {skipOpen && <SkipPermissionsSheet skip={skip} onClose={() => setSkipOpen(false)} />}
       {inEarlierChat && (
         <div className="a-stale" role="status" data-testid="chat-earlier-bar">
           <span>{t('chat_earlier_bar')}</span>

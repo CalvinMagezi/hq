@@ -36,6 +36,7 @@ mod batch;
 mod bypass_corpus_tests;
 mod charter_cover;
 mod egress;
+mod everyday_cover;
 mod fleet_s1;
 pub mod folder_scope;
 mod governed_tool;
@@ -49,6 +50,7 @@ mod ready;
 mod secret_request;
 pub(crate) mod secrets;
 pub mod seen_urls;
+mod skip_permissions;
 mod taint;
 mod tainted_calls;
 mod trackers;
@@ -460,6 +462,10 @@ mod charter_gate_tests;
 #[cfg(test)]
 mod charter_host_run_tests;
 
+#[cfg(test)]
+mod everyday_gate_tests;
+#[cfg(test)]
+mod skip_permissions_tests;
 #[cfg(test)]
 mod walk_away_gate_tests;
 

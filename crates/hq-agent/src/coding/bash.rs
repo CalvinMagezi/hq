@@ -54,6 +54,9 @@ impl BashTool {
     ) -> std::result::Result<tokio::process::Command, String> {
         let launch = match confined_to {
             Some(roots) => plan_launch(&self.settings.confined_to(roots), command),
+            None if hq_tool_api::skip_permissions::on() => {
+                plan_launch(&self.settings.free(), command)
+            }
             None => plan_launch(&self.settings, command),
         };
         let mut process = match launch {
@@ -149,7 +152,12 @@ impl AgentTool for BashTool {
             })
             .unwrap_or(BASH_TIMEOUT_SECS);
 
-        if let Err(e) = crate::bash_policy::validate_command(command) {
+        let allowed = if hq_tool_api::skip_permissions::on() {
+            crate::bash_policy::validate_free(command)
+        } else {
+            crate::bash_policy::validate_command(command)
+        };
+        if let Err(e) = allowed {
             warn!(command = %hq_core::redact::loggable_command(command), error = %e, "bash command blocked by policy");
             return Ok(text_result(format!(
                 "Command rejected: {e}. If the owner needs it run, ask them; on a connected \

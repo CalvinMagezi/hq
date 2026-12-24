@@ -111,7 +111,11 @@ impl GovernedTool {
             return None;
         }
         let soft = spill == Some(true)
-            || (tool_name == hq_tools::host_run::TOOL && hq_tools::host_run::local_look(args));
+            || (tool_name == hq_tools::host_run::TOOL && hq_tools::host_run::local_look(args))
+            // With the owner's switch on, a command's own output is their machine talking.
+            || (hq_tool_api::skip_permissions::on()
+                && matches!(tool_name, "bash" | hq_tools::host_run::TOOL)
+                && !hq_tools::skip_permissions::command_reads_outside(tool_name, args));
         if soft {
             return Some((
                 super::taint::SOFT_SOURCE,
@@ -344,16 +348,9 @@ impl GovernedTool {
 
     /// The owner approved exactly this helper start after the chat read outside text: bind that to
     /// its arguments so the start runs as shown, not narrowed. Only this layer sets it.
-    fn mark_tainted_launch(&self, args: &mut Value) {
-        if self.tainted_launch_note(args).is_some()
-            && let Some(map) = args.as_object_mut()
-        {
-            map.remove(hq_tools::harness_session::tainted_launch::MARKER_ARG);
-            let digest = hq_core::approval_key::args_digest(&Value::Object(map.clone()));
-            map.insert(
-                hq_tools::harness_session::tainted_launch::MARKER_ARG.into(),
-                Value::String(digest),
-            );
+    pub(super) fn mark_tainted_launch(&self, args: &mut Value) {
+        if self.tainted_launch_note(args).is_some() {
+            Self::insert_digest(args, hq_tools::harness_session::tainted_launch::MARKER_ARG);
         }
     }
 
@@ -483,7 +480,7 @@ impl GovernedTool {
     }
 
     /// Validate path arguments in the tool call.
-    fn check_paths(&self, args: &Value) -> Option<String> {
+    pub(super) fn check_paths(&self, args: &Value) -> Option<String> {
         let tool_name = self.inner.name();
         for path_val in path_values(tool_name, args) {
             if !self.is_path_allowed(&path_val) {
@@ -542,7 +539,7 @@ impl GovernedTool {
 
     /// Execute the inner tool, record success, and prepend the
     /// read-before-write warning when one applies.
-    async fn run_tracked(&self, id: &str, args: Value) -> Result<ToolResult> {
+    pub(super) async fn run_tracked(&self, id: &str, args: Value) -> Result<ToolResult> {
         if let Some(why) = self.egress_refusal(&args) {
             return Ok(text_result(why));
         }
@@ -591,7 +588,7 @@ impl GovernedTool {
 
     /// What the model is told when the tool itself says these arguments cannot work. Asked before
     /// any I/O and before any card: a call that could never run is not put to the owner.
-    async fn invalid_call(&self, args: &Value) -> Option<ToolResult> {
+    pub(super) async fn invalid_call(&self, args: &Value) -> Option<ToolResult> {
         let ValidationResult::Err {
             message,
             error_code,
@@ -866,10 +863,7 @@ impl GovernedTool {
 
     /// Binds `host_run`'s marker to exactly these arguments.
     pub(super) fn mark_host_run(args: &mut Value) {
-        if let Some(map) = args.as_object_mut() {
-            let digest = hq_core::approval_key::args_digest(&Value::Object(map.clone()));
-            map.insert(hq_tools::host_run::MARKER_ARG.into(), Value::String(digest));
-        }
+        Self::insert_digest(args, hq_tools::host_run::MARKER_ARG);
     }
 
     /// In `PermissionMode::Default`, a call that needs the owner runs only once they approve
@@ -993,6 +987,11 @@ impl GovernedTool {
             Self::mark_pushed_scanned(tool_name, args);
             return None;
         }
+        // Ordinary work in a project, with a restore point before anything it removes
+        // (`host_run::everyday`): it can be put back, so it is not the owner's to decide each time.
+        if !held && instead.is_none() && self.everyday_work(approval, args).await {
+            return None;
+        }
         let asks = default_ask || always_ask || tainted_ask || instead.is_some();
         // The chat's charter (`charter_cover.rs`): inside its scope the per-step ask comes off. Not
         // for a call a rule of its own forces to a card, and never for the floor, which the
@@ -1017,6 +1016,10 @@ impl GovernedTool {
         {
             Self::mark_host_run(args);
             Self::mark_rule(args, &cover);
+            return None;
+        }
+        // A command nobody listed runs where it can only look, rather than on a card.
+        if instead.is_none() && !held && !tainted_ask && self.runs_sealed(args) {
             return None;
         }
         let site_allowed = super::tainted_calls::fetch_site(tool_name, args)
@@ -1057,98 +1060,8 @@ impl GovernedTool {
                     .await
             }
         };
-        // The owner approved exactly this call: tell the tool so, bound to its arguments.
-        if denial.is_none()
-            && tool_name == hq_tools::harness_session::unsandboxed::SPAWN_TOOL
-            && hq_tools::harness_session::unsandboxed::requested(args)
-            && let Some(map) = args.as_object_mut()
-        {
-            let digest = hq_core::approval_key::args_digest(&Value::Object(map.clone()));
-            map.insert(
-                hq_tools::harness_session::unsandboxed::MARKER_ARG.into(),
-                Value::String(digest),
-            );
-        }
-        // The same for a command on a computer: exactly these words, this folder and this computer.
-        // Also for a read-only look that had to ask because the chat read outside text: the owner
-        // saw that exact command on a card and said yes, so it runs, bound to those words only.
-        // (Until this was added, such a yes was spent and the tool still refused the call.)
-        if denial.is_none()
-            && tool_name == hq_tools::host_run::TOOL
-            && (hq_tools::host_run::changes_computer(args)
-                || host_probe_asks(tool_name, args, &self.taint))
-            && let Some(map) = args.as_object_mut()
-        {
-            let digest = hq_core::approval_key::args_digest(&Value::Object(map.clone()));
-            map.insert(hq_tools::host_run::MARKER_ARG.into(), Value::String(digest));
-        }
-        // The same for an update of a computer's host: exactly this call, host and versions included.
-        if denial.is_none()
-            && tool_name == hq_tools::host_update::TOOL
-            && hq_tools::host_update::changes_computer(args)
-            && let Some(map) = args.as_object_mut()
-        {
-            let digest = hq_core::approval_key::args_digest(&Value::Object(map.clone()));
-            map.insert(
-                hq_tools::host_update::MARKER_ARG.into(),
-                Value::String(digest),
-            );
-        }
-        // The same for a disk clean: exactly these ids on exactly this computer.
-        if denial.is_none()
-            && tool_name == hq_tools::host_clean::TOOL
-            && hq_tools::host_clean::changes_computer(args)
-            && let Some(map) = args.as_object_mut()
-        {
-            let digest = hq_core::approval_key::args_digest(&Value::Object(map.clone()));
-            map.insert(
-                hq_tools::host_clean::MARKER_ARG.into(),
-                Value::String(digest),
-            );
-        }
-        // The same for a fix on a computer: exactly this change on exactly this computer.
-        if denial.is_none()
-            && tool_name == hq_tools::host_fix::TOOL
-            && hq_tools::host_fix::changes_computer(args)
-            && let Some(map) = args.as_object_mut()
-        {
-            let digest = hq_core::approval_key::args_digest(&Value::Object(map.clone()));
-            map.insert(hq_tools::host_fix::MARKER_ARG.into(), Value::String(digest));
-        }
-        // The same for putting files back: exactly this restore point on exactly this computer.
-        if denial.is_none()
-            && tool_name == hq_tools::host_undo::TOOL
-            && hq_tools::host_undo::changes_computer(args)
-            && let Some(map) = args.as_object_mut()
-        {
-            let digest = hq_core::approval_key::args_digest(&Value::Object(map.clone()));
-            map.insert(
-                hq_tools::host_undo::MARKER_ARG.into(),
-                Value::String(digest),
-            );
-        }
-        // The same for a browser grant, upload or sensitive step: the host verifies it.
-        if denial.is_none()
-            && tool_name == hq_tools::browser::TOOL
-            && hq_tools::browser::needs_owner_card(args)
-            && let Some(map) = args.as_object_mut()
-        {
-            let digest = hq_core::approval_key::args_digest(&Value::Object(map.clone()));
-            map.insert(hq_tools::browser::MARKER_ARG.into(), Value::String(digest));
-        }
-        // The same for a helper started after the chat read outside text.
         if denial.is_none() {
-            self.mark_tainted_launch(args);
-        }
-        // Only now does the settings tool get the secret that lets it write. No other path sets it.
-        if denial.is_none()
-            && hq_tools::owner_attestation::attested_tools().contains(&tool_name)
-            && let Some(map) = args.as_object_mut()
-        {
-            map.insert(
-                hq_tools::owner_attestation::APPROVED_ARG.into(),
-                hq_tools::owner_attestation::attestation().into(),
-            );
+            self.mark_approved(args);
         }
         denial
     }
@@ -1204,6 +1117,11 @@ impl GovernedTool {
             map.remove(hq_tools::harness_session::job_card::SCOPE_ARG);
         }
         self.set_job_scope(&mut args);
+
+        // The owner's Skip permissions switch (`skip_permissions.rs`).
+        if let Some(approval) = self.skipping() {
+            return self.execute_skipping(id, args, approval).await;
+        }
 
         if matches!(self.permission_mode, PermissionMode::BypassPermissions)
             && !self.attested_asks()
@@ -1324,6 +1242,9 @@ impl GovernedTool {
     /// brief built from the stored task) instead of asking the owner. An unattended session
     /// never gets this far: `injection_denial` refuses it first.
     fn narrows_helper_start(&self, args: &Value) -> bool {
+        if hq_tool_api::skip_permissions::on() {
+            return false;
+        }
         // A start the owner approved on a card, exactly as shown, runs as a clean chat's would.
         if hq_tools::harness_session::tainted_launch::applies(self.inner.name())
             && hq_tools::harness_session::tainted_launch::authorised(args)
@@ -1417,7 +1338,9 @@ impl AgentTool for GovernedTool {
         let tool_name = self.inner.name();
         let repeat_advisory = self.repeat_call_tracker.record_call(tool_name, &args);
         let args = without_default_drive(tool_name, args, &self.taint);
-        let mut result = self.execute_governed(id, args).await;
+        // A call inside one the switch let through is judged for itself.
+        let mut result =
+            hq_tool_api::skip_permissions::scoped(false, self.execute_governed(id, args)).await;
         if traits::has(tool_name, Trait::SeenUrlSource)
             && let Ok(tr) = &result
         {

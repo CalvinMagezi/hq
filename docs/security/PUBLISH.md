@@ -75,7 +75,8 @@ nor a document the owner would not want public. A pattern list is a net with hol
 that has read hostile text can choose to get around it. **The destination binding is the real
 limit**: it decides where something may go, and no scan changes that. In particular, a public
 `origin` publishes to anyone: whatever is pushed there is readable by everyone and by every crawler
-at once. Keep unasked pushes to repositories where that is acceptable, and use
+at once. For HQ's own public repository the check looks for private details too
+(`hq_core::private_details`), which is the same kind of net. Keep unasked pushes to repositories where that is acceptable, and use
 `agent_host.publish.repos` to list the ones HQ may publish to.
 
 ## What HQ never does
