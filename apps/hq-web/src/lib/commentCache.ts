@@ -15,6 +15,9 @@ export interface CommentCopy {
 const NAME = 'hq-suite-comments'
 const keyOf = (path: string, hqId: string) => keyFor(`${NAME}:${path}`, hqId)
 
+/** Whether a stored key is one of this HQ's comment copies: there is one per note, so signing out finds them by name. */
+export const isCommentCopyOf = (key: string, hqId: string) => key.startsWith(`${NAME}:`) && key.endsWith(keyFor('', hqId))
+
 /** Keeps what was just read. `part` replaces only the half it names. */
 export async function saveCommentCopy(path: string, part: Partial<Pick<CommentCopy, 'comments' | 'blocks'>>, kv: KeyValue = idb, now: () => number = Date.now): Promise<void> {
   const id = currentHqId()
