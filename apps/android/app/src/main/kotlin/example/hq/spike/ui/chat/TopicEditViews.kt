@@ -183,7 +183,7 @@ fun MoveBar(pick: TopicPick, actions: TopicEditActions) {
 }
 
 @Composable
-private fun TopicSearchField(value: String, placeholder: Int, onChange: (String) -> Unit) {
+internal fun TopicSearchField(value: String, placeholder: Int, onChange: (String) -> Unit) {
     BasicTextField(
         value = value, onValueChange = onChange, singleLine = true, textStyle = HqType.Body.copy(color = Mts.Ink), cursorBrush = SolidColor(Mts.Ink),
         modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 4.dp).fillMaxWidth().heightIn(min = 48.dp).clip(FieldShape).background(Mts.Surface000).border(1.dp, Mts.Line, FieldShape).padding(horizontal = 16.dp, vertical = 11.dp),

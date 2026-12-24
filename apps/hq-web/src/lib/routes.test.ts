@@ -81,6 +81,7 @@ describe('Lite (spec 02)', () => {
   test('Chat and Helpers open Notes with a line', () => {
     expect(liteRedirect('/chat/abc')?.target.to).toBe('/notes')
     expect(liteRedirect('/helpers')?.notice).toEqual({ key: 'lite_no_place', place: 'helpers' })
+    expect(liteRedirect('/topics/tp-1')?.notice).toEqual({ key: 'lite_no_place', place: 'topics' })
     expect(t('lite_no_place', { place: t('place_chat') })).toBe('This HQ is HQ Lite. It has no Chat.')
   })
   test('Spending opens This browser', () => {
@@ -89,10 +90,10 @@ describe('Lite (spec 02)', () => {
   test('Notes, Tasks and Inbox are left alone', () => {
     for (const p of ['/notes', '/notes/a/b', '/tasks', '/inbox']) expect(liteRedirect(p)).toBeNull()
   })
-  test('the rail has Notes and Chat, and Lite has the Inbox in place of Chat', () => {
+  test('the rail has Notes, Chat and Topics, and Lite has the Inbox in place of both', () => {
     expect(placesFor('lite').map((p) => p.id)).toEqual(['notes', 'inbox'])
-    expect(placesFor('full').map((p) => p.id)).toEqual(['notes', 'chat'])
-    expect(placesFor('mobile').map((p) => p.id)).toEqual(['notes', 'chat'])
+    expect(placesFor('full').map((p) => p.id)).toEqual(['notes', 'chat', 'topics'])
+    expect(placesFor('mobile').map((p) => p.id)).toEqual(['notes', 'chat', 'topics'])
     expect(placesFor(null).map((p) => p.id)).toEqual(['notes', 'inbox'])
   })
   test('toEdition only trusts known names', () => {
@@ -105,7 +106,8 @@ describe('places', () => {
     expect(placeOf('/notes/Projects/HQ/Plan.md')).toBe('notes')
     expect(placeOf('/helpers/h-1')).toBe('helpers')
     expect(placeOf('/settings')).toBeNull()
-    expect(PLACES.length).toBe(5)
+    expect(placeOf('/topics/tp-1')).toBe('topics')
+    expect(PLACES.length).toBe(6)
   })
   test('the phone link follows the place', () => {
     expect(phoneLink('/notes')).toBe('hq://notes')

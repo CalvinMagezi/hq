@@ -29,6 +29,8 @@ export interface Topic extends TopicRef {
   running: boolean
   /** The topic's own chat, when it has one (contract section 11). */
   chat?: TopicChat
+  /** One line of where it stands, as HQ last wrote it; absent until it has, and from a server that does not send it. */
+  line?: string
 }
 
 /** A topic's own chat: an ordinary thread whose replies run beside the main chat's. */
@@ -148,6 +150,7 @@ export function parseTopic(raw: unknown): Topic | null {
     needsOwner: r.needs_owner === true,
     running: r.running === true,
     chat: parseChat(r.chat),
+    line: str(r.line),
   }
 }
 

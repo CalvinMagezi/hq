@@ -115,14 +115,11 @@ fun ChatScreen(
             state.savedAtMs?.let { SavedCopyLine(it) }
             // One long chat: no chat name row and no switcher. The bar shows only while an earlier chat is open, from a search result or a link.
             if (state.earlier) EarlierBar(actions.onBackToMain, Modifier.fillMaxWidth())
-            // The strip comes with the first topic chat. With the keyboard up it steps aside, as the conversation needs the room.
+            // A topic's own chat is on the Topics tab: its bar names it and leads back to the list.
             val topicChat = state.topics.chat
-            if (!state.earlier && !typing && state.topics.hasChats && (topicChat != null || state.topics.chats.isNotEmpty())) {
-                TopicStrip(state.topics, inMain = topicChat == null && state.topics.page == null, onMain = { if (topicChat != null) actions.onBackToMain() else actions.onCloseTopic() }, onOpen = actions.onOpenTopicChat, onAll = actions.onTopicsAll)
-            }
             if (topicChat != null && state.topics.page == null) {
-                BackHandler(enabled = state.pressed == null && state.used == null && !state.addOpen && state.picker == null && state.page == null && state.note == null && !state.sessions.open && state.export == null && state.topics.all == null, onBack = actions.onBackToMain)
-                TopicChatBar(topicChat) { actions.onOpenTopic(topicChat, null) }
+                BackHandler(enabled = state.pressed == null && state.used == null && !state.addOpen && state.picker == null && state.page == null && state.note == null && !state.sessions.open && state.export == null, onBack = actions.onBackToMain)
+                TopicChatBar(topicChat, onBack = actions.onBackToMain) { actions.onOpenTopic(topicChat, null) }
             }
             // One circle per helper that runs now; nothing is drawn while none does.
             HelperStoryRow(state.sessions, actions.onOpenSessions, onOpenTeam = actions.onOpenTeam)
@@ -131,7 +128,7 @@ fun ChatScreen(
                 val topicPage = state.topics.page
                 // An open topic is a page over the chat. The chat stays composed under it (so Back lands on the same place) and is hidden from a screen reader.
                 Box(if (topicPage != null) Modifier.fillMaxSize().clearAndSetSemantics {} else Modifier.fillMaxSize()) {
-                    if (state.messages.isEmpty() && state.topics.items.isEmpty() && state.live == null) EmptyChat(Suggestions.visible(state.suggestions, state.pillsCleared), actions.onDraft, state.pillChoices, actions.onFewer, actions.onNever) else key(state.threadId) { Conversation(state, actions, onMarkReviewed, onRefreshThread) }
+                    if (state.messages.isEmpty() && state.topics.items.isEmpty() && state.live == null) if (topicChat != null) EmptyTopicChat(state.topics.chatDetail, rememberBlockActions(state, actions)) { actions.onOpenTopic(topicChat, null) } else EmptyChat(Suggestions.visible(state.suggestions, state.pillsCleared), actions.onDraft, state.pillChoices, actions.onFewer, actions.onNever) else key(state.threadId) { Conversation(state, actions, onMarkReviewed, onRefreshThread) }
                 }
                 if (topicPage != null) TopicPageView(state, topicPage, actions, rememberBlockActions(state, actions))
             }
@@ -238,7 +235,6 @@ fun ChatOverlays(state: ChatUiState, actions: ChatActions, onOpenHelper: (String
             val title = if (c.purpose == ChoosePurpose.MergeInto) stringResource(R.string.topic_fix_merge_title, state.topics.fix?.ref?.name.orEmpty()) else stringResource(R.string.topic_pick_title)
             TopicChooserSheet(c, title, actions.topicEdits)
         }
-        state.topics.all?.let { TopicListSheet(it, state.topics.chats, actions.onOpenTopicChat, actions.onCloseTopicsAll) }
         state.topics.groupOpen?.let { id ->
             (state.topics.items.firstOrNull { it.itemId == id } as? example.hq.spike.data.TopicItem.Group)?.let { TopicGroupSheet(it, actions.onOpenTopic, actions.onCloseGroup) }
         }
@@ -248,7 +244,7 @@ fun ChatOverlays(state: ChatUiState, actions: ChatActions, onOpenHelper: (String
             }
         }
         // A page, a sheet or the picker hides the bar, so a notice from here sits at the screen edge, not over the bar.
-        val coversBar = state.page != null || state.note != null || state.export != null || state.sessions.open || state.addOpen || state.picker != null || state.pressed != null || state.used != null || state.topics.groupOpen != null || state.topics.all != null || state.topics.fix != null || state.topics.choice != null
+        val coversBar = state.page != null || state.note != null || state.export != null || state.sessions.open || state.addOpen || state.picker != null || state.pressed != null || state.used != null || state.topics.groupOpen != null || state.topics.fix != null || state.topics.choice != null
         androidx.compose.runtime.CompositionLocalProvider(example.hq.spike.ui.shell.LocalCoversBar provides coversBar) {
             state.notice?.let { Snack(it, actions, Modifier.align(Alignment.BottomCenter)) }
         }
@@ -363,6 +359,8 @@ private fun Conversation(state: ChatUiState, actions: ChatActions, onMarkReviewe
                     is ChatItem.Fold -> FoldLineView(entry.folds, state.topics.away?.busy == true, actions.onUndoFolds)
                 }
             }
+            // The first thing in a topic's chat is where the topic stands: what came before this chat is one tap away.
+            state.topics.chat?.takeIf { !state.hasOlder }?.let { ref -> item(key = "topic-intro", contentType = "topic-intro") { TopicChatIntro(state.topics.chatDetail, blocks) { actions.onOpenTopic(ref, null) } } }
         }
         // Reading old history: the day the top of the screen is on, so a long scroll back keeps its bearings.
         if (state.topics.on) {

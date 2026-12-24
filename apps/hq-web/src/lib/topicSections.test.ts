@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test'
 import { parseChat, parseDetail, parseTopic, type Topic } from './topicsApi'
-import { stripTopics, topicSections } from './topicStrip'
+import { isNewTopic, matchingTopics, topicSections } from './topicSections'
 
 const topic = (id: string, over: Record<string, unknown> = {}): Topic => {
   const t = parseTopic({ id, tag: id, name: id.toUpperCase(), state: 'open', last_activity_at: '2026-01-01T10:00:00Z', ...over })
@@ -22,32 +22,29 @@ describe('a topic chat on the wire', () => {
   })
 })
 
-describe('the strip', () => {
+describe('the topics list', () => {
   const quiet = topic('quiet', { chat: chat() })
   const newer = topic('newer', { chat: chat({ last_reply_at: '2026-01-02T10:00:00Z' }) })
   const working = topic('working', { chat: chat({ running: true }) })
-  const waiting = topic('waiting', { chat: chat({ needs_owner: true }) })
+  const tags = (list: Topic[]) => list.map((t) => t.tag)
 
-  test('puts what waits on the owner first, then what runs, then the newest', () => {
-    expect(stripTopics([quiet, newer, working, waiting], undefined).map((t) => [t.tag, t.needs, t.running])).toEqual([
-      ['waiting', true, false],
-      ['working', false, true],
-      ['newer', false, false],
-      ['quiet', false, false],
-    ])
-  })
-  test('always holds the open topic, even past the limit or before it has a chat', () => {
-    expect(stripTopics([waiting, working, quiet], { id: 'quiet', tag: 'quiet', name: 'QUIET' }, 2).map((t) => t.tag)).toEqual(['waiting', 'quiet'])
-    expect(stripTopics([], { id: 'new', tag: 'new', name: 'New' }).map((t) => t.tag)).toEqual(['new'])
-  })
-})
-
-describe('the topics list', () => {
-  test('groups running and waiting, recent and settled, taking the chat state from the chat list', () => {
-    const all = [topic('a'), topic('b'), topic('done', { state: 'settled' })]
+  test('keeps what waits apart from what HQ is working on, the rest newest first, taking the chat state from the chat list', () => {
+    const all = [quiet, newer, working, topic('b'), topic('done', { state: 'settled' })]
     const out = topicSections(all, [topic('b', { chat: chat({ needs_owner: true }) })])
-    expect(out.running.map((t) => t.tag)).toEqual(['b'])
-    expect(out.recent.map((t) => t.tag)).toEqual(['a'])
-    expect(out.settled.map((t) => t.tag)).toEqual(['done'])
+    expect(tags(out.needs)).toEqual(['b'])
+    expect(tags(out.working)).toEqual(['working'])
+    expect(tags(out.recent)).toEqual(['newer', 'quiet'])
+    expect(tags(out.settled)).toEqual(['done'])
+  })
+  test('a search looks at the name, the tag and where it stands', () => {
+    const all = [topic('farm'), topic('house', { line: 'Waiting for the Farm quote' }), topic('other')]
+    expect(tags(matchingTopics(all, ' #FARM '))).toEqual(['farm', 'house'])
+    expect(matchingTopics(all, '  ')).toEqual(all)
+  })
+  test('a topic is new for a day', () => {
+    const now = Date.parse('2026-01-02T12:00:00Z')
+    expect(isNewTopic(topic('a', { created_at: '2026-01-02T06:00:00+03:00' }), now)).toBe(true)
+    expect(isNewTopic(topic('a', { created_at: '2026-01-01T11:00:00Z' }), now)).toBe(false)
+    expect(isNewTopic(topic('a'), now)).toBe(false)
   })
 })
