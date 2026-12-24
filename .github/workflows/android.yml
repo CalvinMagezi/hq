@@ -40,6 +40,11 @@ on:
         description: "sha256 of hq-android-arm64, from the job that built it. Callers check the artifact against this, not against the .sha256 file inside it."
         value: ${{ jobs.build.outputs.sha256 }}
 
+# A newer push replaces the run of the one before it, so it does not hold a machine to its end.
+concurrency:
+  group: android-binary-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 permissions:
   contents: read
 

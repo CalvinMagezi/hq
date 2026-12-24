@@ -91,11 +91,35 @@ if [ "$history" -eq 1 ]; then
     exit 0
 fi
 
+# Reading every file on its own takes over a minute and a half, and nearly all of them hold nothing
+# to look at. One pass first picks the files with a denied or a benign match, and the binary ones
+# (the loop drops zero bytes, which can join two halves of a word). Any other file is the same
+# before and after the benign text is taken out, so "no match here" is the loop's own answer.
+{ cat "$deny"; printf '%s\n' "$benign_re"; } > "$work/look"
+tracked() { git ls-files "$@" -z -- . ':!Cargo.lock' ':!*.lock' ':!*.png' ':!*.jpg' ':!*.ico'; }
+candidates() {
+    tracked > "$work/files" || return 2
+    # A deleted file is still listed, so what is not there is left out before grep sees it.
+    while IFS= read -r -d '' f; do
+        if [ -f "$f" ]; then printf '%s\0' "$f"; fi
+    done < "$work/files" > "$work/present"
+    # No match is an answer (1); anything above it is an error, which 255 makes xargs report.
+    LOOK="$work/look" xargs -0 -n 200 sh -c \
+        'grep -laEf "$LOOK" -- /dev/null "$@"; [ $? -le 1 ] || exit 255' scan < "$work/present" > "$work/found" || return 2
+    # git reads each file whole to say what its line ends are; a binary one is "w/-text".
+    tracked --eol > "$work/eol" || return 2
+    while IFS= read -r -d '' f; do
+        case $f in *w/-text*) printf '%s\n' "${f#*$'\t'}" ;; esac
+    done < "$work/eol" >> "$work/found"
+    sort -u "$work/found"
+}
+candidates > "$work/candidates" || die "could not list the files to read"
+
 hits=0
 while IFS= read -r file; do
     if [ -f "$ALLOW" ] && grep -qxF -- "$file" "$ALLOW"; then continue; fi
     [ -f "$file" ] || continue
-    cleaned=$(strip_benign < "$file")
+    cleaned=$(strip_benign < "$file" | tr -d '\000')
     rc=0
     lines=$(printf '%s\n' "$cleaned" | grep -nIEf "$deny" | cut -d: -f1 | paste -sd, -) || rc=$?
     # With pipefail the pipeline status is grep's: 0 = matches, 1 = none, 2+ = error.
@@ -104,7 +128,7 @@ while IFS= read -r file; do
         1) ;;
         *) die "grep failed on $file (status $rc)" ;;
     esac
-done < <(git ls-files -- . ':!Cargo.lock' ':!*.lock' ':!*.png' ':!*.jpg' ':!*.ico')
+done < "$work/candidates"
 
 if [ "$hits" -gt 0 ]; then
     echo "personal-data-scan: $hits file(s) match" >&2

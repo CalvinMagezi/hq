@@ -56,8 +56,12 @@ pub const GATE_LABEL_PREFIX: &str = "bridge:";
 const LABEL_ID_CHARS: usize = 8;
 /// The whole exchange, dial included. A peer that is not serving costs this long at most.
 const EXCHANGE_TIMEOUT: Duration = Duration::from_secs(15);
-/// How often the forwards and the gate lines are checked against the rows, besides on a wake.
-const RECONCILE_EVERY: Duration = Duration::from_secs(2);
+/// How often the forwards and the gate lines are checked against the rows when nothing says the
+/// rows changed. A change, a revoke by another process included, is heard of within
+/// [`hq_db::changes::FAST_CHECK`].
+const RECONCILE_EVERY: Duration = Duration::from_secs(15);
+/// How soon a port that could not be opened is tried again.
+const RETRY_BIND: Duration = Duration::from_secs(2);
 /// A setup name is a host or remote MCP name: [`crate::services::valid_name`] rules, this long
 /// before an id suffix is added.
 const MAX_SLUG: usize = 23;
@@ -549,8 +553,11 @@ fn machine_record(
         mcp_key,
         offered: state.cfg.gate,
     };
-    if !rows::record(db, &setup, None)? {
+    let recorded = rows::record(db, &setup, None);
+    if !matches!(recorded, Ok(true)) {
+        // No row stands for the gate line written above, so it goes at once.
         prune_gate_lines(db, &state.cfg.authorized_keys)?;
+        recorded?;
         bail!("the peer was revoked during setup");
     }
     Ok(setup)
@@ -614,16 +621,23 @@ fn forward_service(setup: &Setup) -> &'static str {
 }
 
 /// Keeps one forward open per setup row and closes the forward of a row that is gone, checking
-/// on every wake and every [`RECONCILE_EVERY`]. On a machine it also prunes the gate lines.
+/// whenever the database changes and every [`RECONCILE_EVERY`]. On a machine it also prunes the gate lines.
 pub(crate) fn spawn_forwards(state: Arc<SetupState>, dialer: Dialer) {
     let task = tokio::spawn({
         let state = state.clone();
         async move {
             let mut open = OpenForwards::default();
+            let _prompt = dialer.db().hold_fast_checks();
+            let mut changes = dialer.db().changes();
             loop {
-                reconcile(&state, &dialer, &mut open).await;
+                let all_open = reconcile(&state, &dialer, &mut open).await;
+                let at_most = if all_open {
+                    RECONCILE_EVERY
+                } else {
+                    RETRY_BIND
+                };
                 tokio::select! {
-                    () = crate::beat::beat(RECONCILE_EVERY) => {}
+                    _ = changes.wait(at_most) => {}
                     _ = state.wake.notified() => {}
                 }
             }
@@ -637,28 +651,35 @@ pub(crate) fn spawn_forwards(state: Arc<SetupState>, dialer: Dialer) {
 /// The forwards setup opened, by port. Dropped with the task that owns them (a stopped bridge),
 /// they stop too: a detached forward would keep listening for a bridge that is gone.
 #[derive(Default)]
-struct OpenForwards(HashMap<u16, (String, JoinHandle<()>)>);
+struct OpenForwards {
+    tasks: HashMap<u16, (String, JoinHandle<()>)>,
+    /// Ports that could not be opened, so a lasting failure is logged once and not at every try.
+    failed: HashSet<u16>,
+}
 
 impl Drop for OpenForwards {
     fn drop(&mut self) {
-        for (_, (_, task)) in self.0.drain() {
+        for (_, (_, task)) in self.tasks.drain() {
             task.abort();
         }
     }
 }
 
-async fn reconcile(state: &SetupState, dialer: &Dialer, open: &mut OpenForwards) {
+/// False when something is still to be done: the rows could not be read or a port not opened.
+async fn reconcile(state: &SetupState, dialer: &Dialer, open: &mut OpenForwards) -> bool {
     let db = dialer.db().clone();
     let listed = tokio::task::spawn_blocking(move || rows::list(&db)).await;
     let Ok(Ok(rows)) = listed else {
-        return;
+        return false;
     };
+    let mut all_open = true;
     let wanted: HashMap<u16, &Setup> = rows
         .iter()
         .filter(|s| !configured(state, s))
         .map(|s| (s.local_port, s))
         .collect();
-    open.0.retain(|port, (peer, task)| {
+    open.failed.retain(|port| wanted.contains_key(port));
+    open.tasks.retain(|port, (peer, task)| {
         let keep = wanted.get(port).is_some_and(|s| &s.peer_id == peer) && !task.is_finished();
         if !keep {
             task.abort();
@@ -666,7 +687,7 @@ async fn reconcile(state: &SetupState, dialer: &Dialer, open: &mut OpenForwards)
         keep
     });
     for (port, setup) in wanted {
-        if open.0.contains_key(&port) {
+        if open.tasks.contains_key(&port) {
             continue;
         }
         match bind_forward(state, port).await {
@@ -678,15 +699,23 @@ async fn reconcile(state: &SetupState, dialer: &Dialer, open: &mut OpenForwards)
                     listener,
                     Default::default(),
                 ));
-                open.0.insert(port, (setup.peer_id.clone(), task));
+                open.failed.remove(&port);
+                open.tasks.insert(port, (setup.peer_id.clone(), task));
             }
-            Err(e) => tracing::warn!(port, "bridge setup forward: {e:#}"),
+            Err(e) => {
+                all_open = false;
+                if open.failed.insert(port) {
+                    tracing::warn!(port, "bridge setup forward: {e:#}");
+                }
+            }
         }
     }
     if state.cfg.role == Role::Machine {
         let (db, path) = (dialer.db().clone(), state.cfg.authorized_keys.clone());
-        let _ = tokio::task::spawn_blocking(move || prune_gate_lines(&db, &path)).await;
+        let pruned = tokio::task::spawn_blocking(move || prune_gate_lines(&db, &path)).await;
+        all_open &= matches!(pruned, Ok(Ok(_)));
     }
+    all_open
 }
 
 /// A peer id as the database spells it, whatever spelling the config used.

@@ -537,7 +537,7 @@ impl SandboxStatus {
                 "FAIL",
                 "no sandbox backend on this host, so the bash tool refuses every command. \
                  Install bubblewrap (Linux), or set governance.bash.sandbox to `best_effort` \
-                 or `off` to run unwrapped"
+                 or `off` in the HQ config to run unwrapped"
                     .into(),
             ),
             Self::Unwrapped => (
@@ -567,10 +567,7 @@ pub fn report_refusal(
     if sandbox_status(settings, backend) != SandboxStatus::Refusing {
         return Ok(false);
     }
-    let body = format!(
-        "{} To keep running unwrapped instead, set governance.bash.sandbox to `best_effort` in the HQ config.",
-        SandboxStatus::Refusing.describe().1
-    );
+    let body = format!("{}.", SandboxStatus::Refusing.describe().1);
     tracing::error!("bash sandbox: {body}");
     let item = hq_core::types::ValueItem::new(
         "bash-sandbox",

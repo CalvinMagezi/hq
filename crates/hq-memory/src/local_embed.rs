@@ -155,6 +155,11 @@ async fn ensure_model_files(dir: &Path) -> Result<()> {
 }
 
 async fn download(url: &str) -> Result<Vec<u8>> {
+    // nextest sets this. The suite must not fetch 30 MB or depend on a site being up; the tests
+    // that want the real model are ignored ones, run with `cargo test`.
+    if cfg!(debug_assertions) && std::env::var_os("NEXTEST").is_some() {
+        bail!("{url} is not fetched in a test run");
+    }
     let client = reqwest::Client::builder()
         .connect_timeout(CONNECT_TIMEOUT)
         .timeout(DOWNLOAD_TIMEOUT)

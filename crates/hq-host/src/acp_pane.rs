@@ -491,18 +491,29 @@ impl Driver {
         let mut queue: VecDeque<String> = VecDeque::new();
         let mut synced = std::mem::take(&mut self.synced);
         let code = loop {
-            if !self.take_commands(&mut queue) {
-                break self.stop();
-            }
-            let heard = match self.conn.pump(TICK) {
-                Ok(heard) => heard,
+            // What an agent sends is not ours: one that trips the reader ends this helper, and the
+            // other helpers and terminals of the host go on.
+            match hq_panics::catch(|| self.pass(&mut queue, &mut synced)) {
+                Ok(None) => {}
+                Ok(Some(code)) => break code,
                 Err(_) => break self.conn.kill_group() as u32,
-            };
-            self.check_answer();
-            self.send_next_prompt(&mut queue);
-            self.sync(&mut synced, heard);
+            }
         };
         self.finish(code);
+    }
+
+    /// One look at the commands and at the agent. The exit code once this helper has ended.
+    fn pass(&mut self, queue: &mut VecDeque<String>, synced: &mut Synced) -> Option<u32> {
+        if !self.take_commands(queue) {
+            return Some(self.stop());
+        }
+        let Ok(heard) = self.conn.pump(TICK) else {
+            return Some(self.conn.kill_group() as u32);
+        };
+        self.check_answer();
+        self.send_next_prompt(queue);
+        self.sync(synced, heard);
+        None
     }
 
     /// Runs the commands waiting. `false` means stop.

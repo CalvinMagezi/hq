@@ -214,12 +214,7 @@ async fn poll_with(vault_path: &Path, config: &HqConfig, gws: Gws<'_>) -> Result
         .filter(|c| c.listeners.iter().any(|l| l.kind == "email"))
         .collect();
     if email_companies.is_empty() {
-        // This task did no work at all because nothing in `config.companies`
-        // declares an `email` listener.
-        warn!(
-            "email-poll: no company declares an email listener — this task is a no-op, \
-             not actively watching any mailbox"
-        );
+        // The daemon records this as unconfigured, with the reason, so it is not logged here.
         return Ok(PollOutcome::Unconfigured(
             "no company declares an email listener".to_string(),
         ));

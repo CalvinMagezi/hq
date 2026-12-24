@@ -1,12 +1,12 @@
 //! Name resolution for the bridge's endpoints.
 //!
 //! iroh's default resolver reads the system's DNS servers. On Android that read goes through JNI
-//! (`ndk-context`), and the `hq` child process of the phone app has no JVM, so it panics. With
-//! `panic = "abort"` (the release profiles) a panic is the end of the process, however much
-//! the callers try to catch it. [`resolver`] therefore skips the system read on Android and asks
-//! the platform resolver instead (`getaddrinfo`, which honours the network's DNS, private DNS and
-//! a VPN). Names it cannot answer go to iroh's built-in public resolvers, as they would if the
-//! system read had failed. Everywhere else it is iroh's default.
+//! (`ndk-context`), and the `hq` child process of the phone app has no JVM, so it panics, and a
+//! panic ends the process however much iroh tries to catch it (`hq-panics`). [`resolver`]
+//! therefore skips the system read on Android and asks the platform resolver instead
+//! (`getaddrinfo`, which honours the network's DNS, private DNS and a VPN). Names it cannot answer
+//! go to iroh's built-in public resolvers, as they would if the system read had failed.
+//! Everywhere else it is iroh's default.
 
 use iroh::dns::{BoxIter, DnsError, DnsResolver, Resolver, TxtRecordData};
 use std::{

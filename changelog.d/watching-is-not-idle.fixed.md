@@ -1,0 +1,1 @@
+**A screen that only watches is no longer cut off.** Through the bridge, a connection where one side stayed silent was ended after an hour, and after two and a half minutes when it came through your public address, even while the other side was still sending. Now only a connection that is quiet both ways ends.

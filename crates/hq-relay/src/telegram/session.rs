@@ -29,9 +29,10 @@ use super::dispatch::{
 };
 use super::mailbox::run_mailbox_poller;
 use super::media::{MediaResult, handle_media, merge_album};
-use super::supervisor::{Standing, TaskGuard, heartbeat, probe};
+use super::supervisor::{heartbeat, probe};
 use crate::chat_commands::CommandReply;
-use crate::relay_common::{ChannelState, split_message, write_relay_status_fresh};
+use crate::relay_common::{ChannelState, split_message, write_relay_status};
+use crate::relay_supervisor::{Standing, TaskGuard};
 
 use crate::relay_common::load_system_prompt_with_env;
 
@@ -390,7 +391,7 @@ impl TgRelay {
             "telegram: caller context"
         );
         let detail = format!("chat: {chat_key}");
-        write_relay_status_fresh(
+        write_relay_status(
             &self.vault_path,
             "telegram",
             "connected",

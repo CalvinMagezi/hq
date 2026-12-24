@@ -17,7 +17,7 @@ pub async fn run(config: &HqConfig, query: &str, limit: usize, json: bool) -> Re
         if json || config.profile.is_lite() {
             anyhow::bail!("the search index is not built yet; start HQ once or run `hq reindex`");
         }
-        println!("Search index not built. Run `hq setup` first.");
+        println!("There is no search index yet; `hq reindex` or the first start of HQ builds it.");
         println!("Falling back to filesystem search...\n");
         return filesystem_search(config, query, limit);
     }
@@ -74,13 +74,15 @@ pub async fn run(config: &HqConfig, query: &str, limit: usize, json: bool) -> Re
 /// incremental tick — useful right after a bulk vault write (migration,
 /// rsync) that would otherwise sit unsearchable for up to 30 minutes.
 pub async fn reindex(config: &HqConfig) -> Result<()> {
-    let db_path = config.db_path();
-    if !db_path.exists() {
-        anyhow::bail!("Search index not built. Run `hq setup` first.");
-    }
-
+    // Without the notes this would leave an empty index behind, in a folder that is not a vault.
     let notebooks_dir = config.vault_path.join("Notebooks");
-    let db = Database::open(&db_path)?;
+    if !notebooks_dir.is_dir() {
+        anyhow::bail!(
+            "there are no notes at {}; check `vault_path`, or run `hq setup` for a new vault",
+            notebooks_dir.display()
+        );
+    }
+    let db = Database::open(&config.db_path())?;
     let (indexed, errors) =
         db.with_conn(|conn| hq_db::search::rebuild_index(conn, &notebooks_dir))?;
 

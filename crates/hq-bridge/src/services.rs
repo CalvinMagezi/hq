@@ -38,9 +38,8 @@ const STATUS_UNKNOWN: u8 = 1;
 const STATUS_DOWN: u8 = 2;
 /// How long a stream may take to name its service.
 const HEADER_TIMEOUT: Duration = Duration::from_secs(10);
-/// A direction of a service stream with no bytes for this long is ended. Long, because a browser
-/// holding an event stream sends nothing upstream for as long as it listens.
-// ponytail: per-direction idle; idle-on-both-directions if long-lived silent uploads ever matter.
+/// A service stream with no bytes either way for this long is ended. Long, because a terminal
+/// somebody left open may say nothing for a while.
 const SERVICE_IDLE: Duration = Duration::from_secs(60 * 60);
 /// How long dialing a peer may take before a forwarded connection gives up.
 const DIAL_TIMEOUT: Duration = Duration::from_secs(20);

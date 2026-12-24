@@ -25,7 +25,8 @@ use std::{
 use tokio::{
     io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt},
     net::TcpStream,
-    sync::Semaphore,
+    sync::{Semaphore, watch},
+    time::timeout,
 };
 
 /// How often an open connection checks that its peer is still the registered edge.
@@ -225,33 +226,45 @@ pub(crate) async fn connect(target: &DoorTarget) -> Option<Local> {
     }
 }
 
+/// Copies both ways until both directions end, or nothing has moved in either for `idle`. One quiet
+/// direction ends nothing: a screen that only watches sends no byte for hours.
 pub(crate) async fn pipe<S>(send: SendStream, recv: RecvStream, door: S, idle: Duration)
 where
     S: AsyncRead + AsyncWrite + Send + Unpin,
 {
     let (door_read, door_write) = tokio::io::split(door);
-    let up = copy_until_idle(recv, door_write, idle);
-    let down = copy_until_idle(door_read, send, idle);
-    tokio::join!(up, down);
+    copy_both((recv, door_write), (door_read, send), idle).await;
 }
 
-/// Copies `from` to `to` until `from` ends, either side fails, or no byte arrives for `idle`.
-/// The writer is shut down at the end, so the other side sees the end of the data.
-async fn copy_until_idle<R, W>(mut from: R, mut to: W, idle: Duration)
+async fn copy_both<R1, W1, R2, W2>(up: (R1, W1), down: (R2, W2), idle: Duration)
+where
+    R1: AsyncRead + Unpin,
+    W1: AsyncWrite + Unpin,
+    R2: AsyncRead + Unpin,
+    W2: AsyncWrite + Unpin,
+{
+    let moved = watch::Sender::new(());
+    let mut heard = moved.subscribe();
+    let quiet = async { while let Ok(Ok(())) = timeout(idle, heard.changed()).await {} };
+    tokio::select! {
+        _ = async { tokio::join!(copy(up.0, up.1, &moved), copy(down.0, down.1, &moved)) } => {}
+        () = quiet => {}
+    }
+}
+
+/// Copies `from` to `to` until `from` ends or either side fails. The writer is shut down at the
+/// end, so the other side sees the end of the data.
+async fn copy<R, W>(mut from: R, mut to: W, moved: &watch::Sender<()>)
 where
     R: AsyncRead + Unpin,
     W: AsyncWrite + Unpin,
 {
     let mut buf = vec![0u8; CHUNK];
-    loop {
-        match tokio::time::timeout(idle, from.read(&mut buf)).await {
-            Ok(Ok(n)) if n > 0 => {
-                if to.write_all(&buf[..n]).await.is_err() {
-                    break;
-                }
-            }
-            _ => break,
+    while let Ok(n) = from.read(&mut buf).await {
+        if n == 0 || to.write_all(&buf[..n]).await.is_err() {
+            break;
         }
+        moved.send_replace(());
     }
     let _ = to.shutdown().await;
 }
@@ -262,6 +275,33 @@ mod tests {
 
     fn door(target: DoorTarget) -> EdgeDoor {
         EdgeDoor::new(target)
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_side_that_only_listens_is_not_cut_off_while_the_other_talks() {
+        let idle = Duration::from_secs(150);
+        let (listener, near) = tokio::io::duplex(64);
+        let (far, mut talker) = tokio::io::duplex(64);
+        let (near_read, near_write) = tokio::io::split(near);
+        let (far_read, far_write) = tokio::io::split(far);
+        let pipe = tokio::spawn(copy_both(
+            (near_read, far_write),
+            (far_read, near_write),
+            idle,
+        ));
+        let (mut hears, _says_nothing) = tokio::io::split(listener);
+        let mut one = [0u8; 1];
+        for _ in 0..10 {
+            tokio::time::sleep(idle / 2).await;
+            talker.write_all(b"x").await.unwrap();
+            hears.read_exact(&mut one).await.unwrap();
+        }
+        assert!(!pipe.is_finished());
+        let ended = timeout(Duration::from_secs(1), talker.read(&mut one)).await;
+        assert!(ended.is_err(), "nothing ended for the talker");
+        // Quiet both ways: that ends it.
+        tokio::time::sleep(idle * 2).await;
+        assert!(pipe.is_finished());
     }
 
     #[test]
