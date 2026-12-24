@@ -259,7 +259,7 @@ fn apply(
     new_content: &str,
     literals: &[String],
 ) -> Result<ScrubReport, ScrubError> {
-    let tx = conn.unchecked_transaction()?;
+    let tx = crate::write_tx::immediate(conn)?;
     let mut report = ScrubReport {
         reminder: ROTATION_REMINDER,
         ..ScrubReport::default()

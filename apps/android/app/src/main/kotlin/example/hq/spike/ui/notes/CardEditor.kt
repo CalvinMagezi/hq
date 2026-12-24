@@ -33,7 +33,6 @@ import example.hq.spike.data.CardChange
 import example.hq.spike.data.CardRow
 import example.hq.spike.data.CardStyles
 import example.hq.spike.data.HqServices
-import example.hq.spike.data.HqUnavailable
 import example.hq.spike.data.SlideBodies
 import example.hq.spike.data.suiteAddCard
 import example.hq.spike.data.suiteDeleteCard
@@ -43,6 +42,7 @@ import example.hq.spike.ui.theme.HqType
 import example.hq.spike.ui.theme.Mts
 import kotlinx.coroutines.launch
 import example.hq.spike.ui.theme.HqKeyboard
+import example.hq.spike.ui.shell.rememberLeaveTyped
 
 /** The words for each layout hq offers. */
 private fun layoutLabel(layout: String): Int = if (layout == "two-column") R.string.slides_layout_two_column else R.string.slides_layout_content
@@ -82,7 +82,9 @@ fun CardEditor(path: String, card: CardRow?, deck: DeckData, onClose: (changed: 
     var problem by remember(start) { mutableStateOf<String?>(null) }
     var confirmDelete by remember(start) { mutableStateOf(false) }
     val generic = stringResource(R.string.slides_failed)
+    val offline = stringResource(R.string.notes_edit_offline)
     val saved = stringResource(R.string.slides_saved)
+    val leave = rememberLeaveTyped(fields != start, busy) { onClose(false) }
 
     fun act(call: suspend () -> Unit) {
         busy = true
@@ -90,7 +92,7 @@ fun CardEditor(path: String, card: CardRow?, deck: DeckData, onClose: (changed: 
         scope.launch {
             runCatching { call() }
                 .onSuccess { onNotice(saved); onClose(true) }
-                .onFailure { e -> problem = (e as? HqUnavailable)?.serverMessage ?: generic; busy = false }
+                .onFailure { e -> problem = editProblem(e, offline, generic); busy = false }
         }
     }
     fun save() = act {
@@ -99,11 +101,11 @@ fun CardEditor(path: String, card: CardRow?, deck: DeckData, onClose: (changed: 
         else client.suiteSaveCard(path, card, CardChange(fields.title.trim(), markdown, fields.notes.trim(), fields.layout, fields.transition), fields.text != start.text)
     }
 
-    Dialog(onDismissRequest = { if (!busy) onClose(false) }, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+    Dialog(onDismissRequest = leave, properties = DialogProperties(usePlatformDefaultWidth = false)) {
         DisableSelection {
             Surface(Modifier.fillMaxSize(), color = Mts.Surface000) {
                 Column(Modifier.padding(top = 24.dp)) {
-                    EditorHeader(card, fields != start, busy, fields.title.isNotBlank(), onCancel = { onClose(false) }, onSave = ::save)
+                    EditorHeader(card, fields != start, busy, fields.title.isNotBlank(), onCancel = leave, onSave = ::save)
                     EditorFields(fields, { fields = it }, problem, Modifier.weight(1f))
                     if (card != null) MoveRow(card, deck.cards.size, fields != start, busy, { to -> act { client.suiteMoveCard(path, card, to) } }, { confirmDelete = true })
                 }

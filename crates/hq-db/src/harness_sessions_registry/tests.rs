@@ -1,7 +1,6 @@
 #[test]
 fn nudge_column_is_one_of_two_schema_columns() {
-    let conn = rusqlite::Connection::open_in_memory().unwrap();
-    crate::migrations::run(&conn).unwrap();
+    let conn = crate::test_template::memory();
     for keys in [false, true] {
         let column = nudge_column(keys);
         let exists: bool = conn

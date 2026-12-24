@@ -158,6 +158,10 @@ pub fn run(db: &Database, now: DateTime<Utc>) -> Result<bool> {
         return Ok(false);
     };
     hq_db::value_items::emit(db, &tip_item(&tip, now))?;
+    // The day's nudge limit can hold a tip back. It was not seen then, so its note keeps its turn.
+    if hq_db::value_items::find_active_by_dedup(db, ValueKind::Fyi, &week_key(now))?.is_none() {
+        return Ok(false);
+    }
     db.with_conn(|c| record_tip(c, &tip.path, now))?;
     Ok(true)
 }
@@ -261,5 +265,32 @@ mod tests {
             1,
             "a later run this week must not use up another note"
         );
+    }
+    #[test]
+    fn a_tip_the_nudge_limit_held_back_does_not_use_up_its_note() {
+        let db = Database::open_memory().unwrap();
+        for source in [hq_core::types::FINANCE_NUDGE_SOURCE; hq_core::types::TIP_DAILY_CAP] {
+            let item = ValueItem::new(source, ValueKind::Fyi, "t", "b");
+            hq_db::value_items::emit(&db, &item).unwrap();
+        }
+        db.with_conn(|c| {
+            hq_db::search::index_note(
+                c,
+                "Notebooks/Inbox/vectors.md",
+                "Vector databases compared",
+                "Search engines and vector databases.",
+                SAVED_ITEM_TAG,
+            )?;
+            hq_db::tasks::create_initiative(c, "in-1", "personal", None, "A", "a", "A")?;
+            let new = hq_db::tasks::NewTask {
+                title: TASK,
+                created_by: "test",
+                ..Default::default()
+            };
+            hq_db::tasks::create_task(c, "tk-1", "in-1", &new)
+        })
+        .unwrap();
+        assert!(!run(&db, Utc::now()).unwrap());
+        assert!(db.with_conn(tipped_paths).unwrap().is_empty());
     }
 }

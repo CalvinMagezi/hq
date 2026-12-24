@@ -6,7 +6,10 @@ use anyhow::{Result, bail};
 use hq_bridge::claude::{self, Part, Report, Runner, Targets};
 use hq_db::Database;
 use serde::Serialize;
+use std::future::Future;
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 /// One hub and where it stands in Claude.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -47,6 +50,68 @@ pub fn views(db: &Database, targets: &Targets) -> Result<Vec<HubView>> {
         .iter()
         .map(|hub| HubView::new(&hub.name, &claude::status(targets, hub)))
         .collect())
+}
+
+/// How long what Claude said stands. The page asks every few seconds, and every look starts `claude`
+/// at least once per hub, which is a second of work each. What this app changes itself shows at once.
+const KEPT_FOR: Duration = Duration::from_secs(60);
+
+/// The last look at what Claude holds, read again in the background when it is old.
+#[derive(Default)]
+pub struct KeptViews {
+    state: Mutex<Kept>,
+}
+
+#[derive(Default)]
+struct Kept {
+    views: Vec<HubView>,
+    read_at: Option<Instant>,
+    /// The look under way, by number. A change made meanwhile clears it, so its answer is dropped.
+    reading: Option<u64>,
+    looks: u64,
+}
+
+impl KeptViews {
+    /// What is known now. An old answer starts one `read`, and never more than one at a time.
+    pub fn now<F>(self: &Arc<Self>, read: impl FnOnce() -> F) -> Vec<HubView>
+    where
+        F: Future<Output = Result<Vec<HubView>>> + Send + 'static,
+    {
+        let mut kept = self.state.lock().unwrap();
+        let fresh = kept.read_at.is_some_and(|at| at.elapsed() < KEPT_FOR);
+        if !fresh && kept.reading.is_none() {
+            kept.looks += 1;
+            let look = kept.looks;
+            kept.reading = Some(look);
+            let (this, read) = (self.clone(), read());
+            tokio::spawn(async move {
+                let views = read.await.unwrap_or_default();
+                let mut kept = this.state.lock().unwrap();
+                if kept.reading == Some(look) {
+                    kept.reading = None;
+                    kept.views = views;
+                    kept.read_at = Some(Instant::now());
+                }
+            });
+        }
+        kept.views.clone()
+    }
+
+    /// This app just changed one hub's entries: its row is right from here on.
+    pub fn changed(&self, view: &HubView) {
+        let mut kept = self.state.lock().unwrap();
+        kept.reading = None;
+        if let Some(row) = kept.views.iter_mut().find(|v| v.name == view.name) {
+            *row = view.clone();
+        }
+    }
+
+    /// The next look asks `claude` again: a device was removed, or the person asked for a check.
+    pub fn look_again(&self) {
+        let mut kept = self.state.lock().unwrap();
+        kept.reading = None;
+        kept.read_at = None;
+    }
 }
 
 /// Adds the named hub to Claude, or takes it out.
@@ -225,5 +290,59 @@ mod tests {
             hq_program(Path::new("/usr/local/bin/hq")).unwrap(),
             PathBuf::from("/usr/local/bin/hq")
         );
+    }
+
+    fn view(name: &str, added: bool) -> HubView {
+        HubView {
+            name: name.into(),
+            lines: ["code".into(), "desktop".into()],
+            added,
+            failed: false,
+        }
+    }
+
+    #[tokio::test]
+    async fn a_page_that_asks_every_few_seconds_starts_claude_once() {
+        let kept = Arc::new(KeptViews::default());
+        let looks = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let look = || {
+            let looks = looks.clone();
+            kept.now(move || async move {
+                looks.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                tokio::task::yield_now().await;
+                Ok(vec![view("phone", false)])
+            })
+        };
+        assert!(look().is_empty(), "nothing is known before the first look");
+        look();
+        while kept.state.lock().unwrap().reading.is_some() {
+            tokio::task::yield_now().await;
+        }
+        assert_eq!(look(), vec![view("phone", false)]);
+        assert_eq!(looks.load(std::sync::atomic::Ordering::SeqCst), 1);
+
+        kept.look_again();
+        look();
+        while kept.state.lock().unwrap().reading.is_some() {
+            tokio::task::yield_now().await;
+        }
+        assert_eq!(looks.load(std::sync::atomic::Ordering::SeqCst), 2);
+    }
+
+    #[tokio::test]
+    async fn a_look_that_began_before_a_change_does_not_undo_it() {
+        let kept = Arc::new(KeptViews::default());
+        kept.state.lock().unwrap().views = vec![view("phone", false)];
+        let (tx, rx) = tokio::sync::oneshot::channel::<()>();
+        kept.now(move || async move {
+            let _ = rx.await;
+            Ok(vec![view("phone", false)])
+        });
+        kept.changed(&view("phone", true));
+        let _ = tx.send(());
+        for _ in 0..20 {
+            tokio::task::yield_now().await;
+        }
+        assert!(kept.state.lock().unwrap().views[0].added);
     }
 }

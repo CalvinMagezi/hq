@@ -169,7 +169,7 @@ pub fn get(db: &Database, item_id: &str) -> Result<Option<DialogAlert>> {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct OpenDecision {
     pub item_id: String,
-    /// The alert's title ("Harness session '...' is waiting for you").
+    /// The alert's title ("Helper '...' is waiting for you").
     pub title: String,
     #[serde(serialize_with = "crate::wire_time::utc")]
     pub asked_at: String,
@@ -260,6 +260,24 @@ pub fn settle(db: &Database, session_id: &str, seq: u64, picked: bool) -> Result
         }
         Ok(ids.len())
     })
+}
+
+/// What the dedup key of every alert about a block of `session_id` begins with; its number follows.
+pub fn blocked_prefix(session_id: &str) -> String {
+    format!("session-blocked-{session_id}-")
+}
+
+/// The same for the alerts about a screen that stopped moving.
+pub fn stalled_prefix(session_id: &str) -> String {
+    format!("session-stalled-{session_id}-")
+}
+
+/// Takes every waiting alert about a session that ended (stopped or gone) out of the inbox: its
+/// blocks and its stalls, whose buttons and advice have nothing left to act on. Returns how many.
+pub fn end_session(db: &Database, session_id: &str) -> Result<usize> {
+    let blocked = crate::value_items::retire_waiting_numbered(db, &blocked_prefix(session_id))?;
+    let stalled = crate::value_items::retire_waiting_numbered(db, &stalled_prefix(session_id))?;
+    Ok(blocked + stalled)
 }
 
 /// Gives a claim back when the answer could not be delivered (the host did not answer), so it

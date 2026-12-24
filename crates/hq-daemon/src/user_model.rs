@@ -141,7 +141,7 @@ pub fn save_user_model(vault_path: &Path, model: &UserModel) -> Result<()> {
     } else {
         rendered.push_str(&model.notes);
     }
-    hq_core::fs_atomic::write_atomic(&path, rendered.as_bytes())?;
+    hq_vault::notes::write_atomic(&path, rendered.as_bytes())?;
     Ok(())
 }
 

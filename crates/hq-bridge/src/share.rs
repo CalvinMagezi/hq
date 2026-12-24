@@ -39,8 +39,11 @@ pub const MAX_MODEL_CHARS: usize = 128;
 /// How long a lent model may take to answer before the hub's chain moves on, and how quickly
 /// later requests move on while it stays away (`ForwardOptions::fail_fast`).
 pub const SHARED_FAIL_FAST: Duration = Duration::from_secs(3);
-/// How often the hub checks its rows and the machine checks what it shares.
+/// How often the machine checks what it shares.
 const TICK: Duration = Duration::from_secs(2);
+/// How long the hub goes without looking at its rows when nothing says they changed. A change, in
+/// another process too, is heard of within [`hq_db::changes::FAST_CHECK`].
+const HUB_FALLBACK: Duration = Duration::from_secs(15);
 /// A hub that could not be told is tried again after this long, then twice as long each time.
 const RETRY: Duration = Duration::from_secs(30);
 const MAX_BACKOFF: Duration = Duration::from_secs(10 * 60);
@@ -287,7 +290,7 @@ pub fn spawn_announcer(dialer: Dialer, source: ShareSource, also: Vec<String>) -
                 };
                 told.insert(hub, next);
             }
-            tokio::time::sleep(TICK).await;
+            crate::beat::beat(TICK).await;
         }
     })
 }
@@ -327,6 +330,8 @@ pub fn spawn_shared_forwards(dialer: Dialer, bridge_dir: PathBuf) -> JoinHandle<
             failed: HashMap::new(),
         };
         let mut written: Option<Vec<SharedBackend>> = None;
+        let _prompt = dialer.db().hold_fast_checks();
+        let mut changes = dialer.db().changes();
         loop {
             let db = dialer.db().clone();
             if let Ok(Ok(shared)) = tokio::task::spawn_blocking(move || rows::shared(&db)).await {
@@ -352,7 +357,7 @@ pub fn spawn_shared_forwards(dialer: Dialer, bridge_dir: PathBuf) -> JoinHandle<
                     }
                 }
             }
-            tokio::time::sleep(TICK).await;
+            changes.wait(HUB_FALLBACK).await;
         }
     })
 }

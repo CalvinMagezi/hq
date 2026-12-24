@@ -112,4 +112,16 @@ class PhotoShotTest {
         val files = listOf("old.jpg" to 0L, "current.jpg" to 0L, "fresh.jpg" to now - 1000)
         assertEquals(listOf("old.jpg"), CaptureFiles.stale(files, now, current = "current.jpg"))
     }
+
+    @Test fun onlyThePageHqDidNotAnswerForIsAskedForAgain() {
+        val note = NotesRoute.Reader("Notebooks/Inbox/A.md")
+        val folder = NotesRoute.Folder("Notebooks/Inbox")
+        fun on(route: NotesRoute) = NotesUi(stack = listOf(route))
+        assertEquals(note, VaultReducer.unread(on(note).copy(reader = ReaderPhase.Failed)))
+        assertEquals(null, VaultReducer.unread(on(note).copy(reader = ReaderPhase.Gone)))
+        assertEquals(null, VaultReducer.unread(on(folder).copy(reader = ReaderPhase.Failed, folder = FolderView(folder.path))))
+        assertEquals(folder, VaultReducer.unread(on(folder).copy(folder = FolderView(folder.path, failed = true))))
+        assertEquals(NotesRoute.Trash, VaultReducer.unread(on(NotesRoute.Trash).copy(trash = TrashView(loaded = true, failed = true))))
+        assertEquals(null, VaultReducer.unread(NotesUi()))
+    }
 }

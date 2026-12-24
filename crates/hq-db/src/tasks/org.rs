@@ -1,4 +1,5 @@
 use super::*;
+use crate::rows::RowsExt;
 
 pub fn create_space(conn: &Connection, id: &str, name: &str, slug: &str) -> Result<Space> {
     conn.execute(
@@ -24,10 +25,7 @@ pub fn get_space(conn: &Connection, id: &str) -> Result<Option<Space>> {
 
 pub fn list_spaces(conn: &Connection) -> Result<Vec<Space>> {
     let mut stmt = conn.prepare("SELECT id, name, slug, created_at FROM spaces ORDER BY name")?;
-    let rows = stmt
-        .query_map([], row_to_space)?
-        .filter_map(|r| r.ok())
-        .collect();
+    let rows = stmt.query_map([], row_to_space)?.readable()?;
     Ok(rows)
 }
 
@@ -87,12 +85,9 @@ pub fn list_folders(conn: &Connection, space_id: Option<&str>) -> Result<Vec<Fol
     let mut stmt = conn.prepare(sql)?;
     let rows = if filtered {
         stmt.query_map(params![space_id.unwrap()], row_to_folder)?
-            .filter_map(|r| r.ok())
-            .collect()
+            .readable()?
     } else {
-        stmt.query_map([], row_to_folder)?
-            .filter_map(|r| r.ok())
-            .collect()
+        stmt.query_map([], row_to_folder)?.readable()?
     };
     Ok(rows)
 }
@@ -178,8 +173,7 @@ pub fn list_initiatives_on_shelf(
     let param_refs: Vec<&dyn rusqlite::types::ToSql> = vals.iter().map(|b| b.as_ref()).collect();
     let rows = stmt
         .query_map(param_refs.as_slice(), row_to_initiative)?
-        .filter_map(|r| r.ok())
-        .collect();
+        .readable()?;
     Ok(rows)
 }
 

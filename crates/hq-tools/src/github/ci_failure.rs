@@ -13,7 +13,9 @@ use std::sync::LazyLock;
 
 use super::{
     COMMAND_TIMEOUT, ENDPOINT, MAX_DIFF_CHARS, MAX_LIMIT, TRUNCATED_MARK, app, app_token, number,
-    path_repo, read_api, repo, run_capped, step_for_path, text,
+    path_repo, read_json, repo, run_capped,
+    runs::{FROM_FORK, any_from_fork},
+    step_for_path, text,
 };
 
 /// Lines kept for one failed job.
@@ -242,7 +244,7 @@ fn pr_arg(args: &Value) -> Result<Option<String>> {
 }
 
 /// A GET with room for a whole job log, which a normal read would cut at 100,000 characters.
-async fn read_big(path: &str) -> Result<String> {
+pub(super) async fn read_big(path: &str) -> Result<String> {
     if which::which("gh").is_ok() {
         let argv = ["api".into(), "--method".into(), "GET".into(), path.into()];
         return run_capped("gh", &argv, COMMAND_TIMEOUT, MAX_DIFF_CHARS).await;
@@ -256,15 +258,27 @@ async fn read_big(path: &str) -> Result<String> {
     super::http_get_as(path, "application/vnd.github+json", MAX_DIFF_CHARS, secret).await
 }
 
+/// The failed runs to read.
+struct FailedRuns {
+    commit: Option<String>,
+    ids: Vec<u64>,
+    /// One of them ran a change from outside the repository.
+    from_fork: bool,
+}
+
 /// Where the failed runs are: one run, or every run of a commit, a branch or a pull request.
-async fn runs_to_read(repo: &str, args: &Value) -> Result<(Option<String>, Vec<u64>)> {
+async fn runs_to_read(repo: &str, args: &Value) -> Result<FailedRuns> {
     if let Some(id) = run_id_arg(args)? {
-        return Ok((None, vec![id]));
+        let run = read_json(&format!("repos/{repo}/actions/runs/{id}")).await?;
+        return Ok(FailedRuns {
+            commit: None,
+            ids: vec![id],
+            from_fork: any_from_fork(&[run], repo),
+        });
     }
     let sha = match (pr_arg(args)?, text(args, "ref")) {
         (Some(n), _) => {
-            let pull: Value =
-                serde_json::from_str(&read_api(&format!("repos/{repo}/pulls/{n}")).await?)?;
+            let pull = read_json(&format!("repos/{repo}/pulls/{n}")).await?;
             pull["head"]["sha"]
                 .as_str()
                 .context("GitHub returned no head commit for that pull request")?
@@ -274,8 +288,7 @@ async fn runs_to_read(repo: &str, args: &Value) -> Result<(Option<String>, Vec<u
             if !ENDPOINT.is_match(git_ref) || git_ref.contains("..") {
                 bail!("`ref` must be a plain branch, tag or commit");
             }
-            let commit: Value =
-                serde_json::from_str(&read_api(&format!("repos/{repo}/commits/{git_ref}")).await?)?;
+            let commit = read_json(&format!("repos/{repo}/commits/{git_ref}")).await?;
             commit["sha"]
                 .as_str()
                 .context("GitHub returned no commit")?
@@ -284,37 +297,37 @@ async fn runs_to_read(repo: &str, args: &Value) -> Result<(Option<String>, Vec<u
         (None, None) => bail!("give `run_id`, `pr` or `ref`"),
     };
     let path = format!("repos/{repo}/actions/runs?head_sha={sha}&per_page={MAX_LIMIT}");
-    let body: Value = serde_json::from_str(&read_api(&path).await?)?;
-    let ids = body["workflow_runs"]
+    let body = read_json(&path).await?;
+    let failed: Vec<Value> = body["workflow_runs"]
         .as_array()
-        .map(|runs| {
-            runs.iter()
-                .filter(|r| {
-                    r["conclusion"]
-                        .as_str()
-                        .is_some_and(|c| FAILED.contains(&c))
-                })
-                .filter_map(|r| r["id"].as_u64())
-                .take(MAX_RUNS)
-                .collect()
+        .into_iter()
+        .flatten()
+        .filter(|r| {
+            r["conclusion"]
+                .as_str()
+                .is_some_and(|c| FAILED.contains(&c))
         })
-        .unwrap_or_default();
-    Ok((Some(sha), ids))
+        .take(MAX_RUNS)
+        .cloned()
+        .collect();
+    Ok(FailedRuns {
+        commit: Some(sha),
+        ids: failed.iter().filter_map(|r| r["id"].as_u64()).collect(),
+        from_fork: any_from_fork(&failed, repo),
+    })
 }
 
 /// The action: failed jobs of the named run, commit, branch or pull request, each cut to the
 /// failing step's tail. Passing CI answers an empty `jobs` list.
 pub(crate) async fn ci_failure_tail(args: &Value) -> Result<Value> {
     let repo = repo(args)?;
-    let (commit, runs) = runs_to_read(&repo, args).await?;
+    let failed = runs_to_read(&repo, args).await?;
     let mut jobs = Vec::new();
-    for run in runs {
-        let listing: Value = serde_json::from_str(
-            &read_api(&format!(
-                "repos/{repo}/actions/runs/{run}/jobs?per_page={MAX_LIMIT}"
-            ))
-            .await?,
-        )?;
+    for run in failed.ids {
+        let listing = read_json(&format!(
+            "repos/{repo}/actions/runs/{run}/jobs?per_page={MAX_LIMIT}"
+        ))
+        .await?;
         for (id, mut tail) in failed_job_entries(&listing) {
             let log = match id {
                 Some(id) => read_big(&format!("repos/{repo}/actions/jobs/{id}/logs")).await,
@@ -332,7 +345,11 @@ pub(crate) async fn ci_failure_tail(args: &Value) -> Result<Value> {
             jobs.push(tail);
         }
     }
-    Ok(report(&repo, commit.as_deref(), jobs))
+    let mut reply = report(&repo, failed.commit.as_deref(), jobs);
+    if failed.from_fork {
+        reply[FROM_FORK] = json!(true);
+    }
+    Ok(reply)
 }
 
 /// The failure tail of a pull request's CI, for the reactive `pr_watch` wake.
@@ -347,19 +364,17 @@ pub(crate) async fn failing_jobs_on_default_branch(repo_name: &str) -> Result<Ve
     if !super::is_valid_repo(repo_name) {
         bail!("not a repository I can read");
     }
-    let info: Value = serde_json::from_str(&read_api(&format!("repos/{repo_name}")).await?)?;
+    let info = read_json(&format!("repos/{repo_name}")).await?;
     let branch = info["default_branch"]
         .as_str()
         .context("GitHub named no default branch")?;
-    let (_, runs) = runs_to_read(repo_name, &json!({ "repo": repo_name, "ref": branch })).await?;
+    let failed = runs_to_read(repo_name, &json!({ "repo": repo_name, "ref": branch })).await?;
     let mut names = Vec::new();
-    for run in runs {
-        let listing: Value = serde_json::from_str(
-            &read_api(&format!(
-                "repos/{repo_name}/actions/runs/{run}/jobs?per_page={MAX_LIMIT}"
-            ))
-            .await?,
-        )?;
+    for run in failed.ids {
+        let listing = read_json(&format!(
+            "repos/{repo_name}/actions/runs/{run}/jobs?per_page={MAX_LIMIT}"
+        ))
+        .await?;
         names.extend(
             failed_job_entries(&listing)
                 .into_iter()
@@ -383,7 +398,7 @@ pub(crate) async fn rerun_failed(repo_name: &str, sha: &str) -> Result<usize> {
         bail!("`gh` is not installed on this machine, so CI cannot be re-run from here");
     }
     let path = format!("repos/{repo_name}/actions/runs?head_sha={sha}&per_page={MAX_LIMIT}");
-    let body: Value = serde_json::from_str(&read_api(&path).await?)?;
+    let body = read_json(&path).await?;
     let ids: Vec<u64> = body["workflow_runs"]
         .as_array()
         .map(|runs| {

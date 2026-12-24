@@ -5,7 +5,7 @@ import { startPage } from '../src/terminals/page'
 import type { PaneEvent } from '../src/terminals/types'
 
 async function call<T>(name: string, args: Record<string, unknown> = {}): Promise<T> {
-  const res = await fetch(`/api/${name}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(args) })
+  const res = await fetch(`/api/${name}`, { method: 'POST', headers: { 'content-type': 'application/json', 'x-hq-client': 'desktop-dev' }, body: JSON.stringify(args) })
   const body = await res.json()
   if (!res.ok) throw new Error(String(body))
   return body as T
@@ -13,6 +13,9 @@ async function call<T>(name: string, args: Record<string, unknown> = {}): Promis
 
 const commands = new Set<(c: string) => void>()
 ;(window as unknown as { hqCommand: (c: string) => void }).hqCommand = (c) => commands.forEach((h) => h(c))
+
+const fronts = new Set<(front: boolean) => void>()
+;(window as unknown as { hqFront: (front: boolean) => void }).hqFront = (front) => fronts.forEach((h) => h(front))
 
 const views = new Set<(v: string) => void>()
 
@@ -48,8 +51,16 @@ const backend: Backend = {
     views.add(handler)
     return () => views.delete(handler)
   },
+  onFront: async (handler) => {
+    fronts.add(handler)
+    return () => fronts.delete(handler)
+  },
   onWaiting: async () => () => undefined,
-  hubRead: async () => Promise.reject(new Error('the dev bridge does not read HQ')),
+  hubRead: async (what) => {
+    const sample = (window as unknown as { hqHub?: Record<string, unknown> }).hqHub?.[what.kind]
+    if (sample === undefined) throw new Error('the dev bridge does not read HQ')
+    return sample
+  },
   agentUsage: async () => Promise.reject(new Error('the dev bridge does not read an agent login')),
   hubAsk: async () => Promise.reject(new Error('the dev bridge cannot ask HQ')),
 }

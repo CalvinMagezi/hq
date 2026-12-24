@@ -125,6 +125,15 @@ const val SITE_ASKS_BEFORE_OFFER = 2
 
 /** Turns what the server stores into the plain titles, bodies and buttons of the Inbox board. */
 object InboxWords {
+    /** What stands before a decided item's title. A request was declined; a task, a reminder or a helper's news was only put off. */
+    fun decidedWord(kind: CardKind, approved: Boolean): String = when {
+        approved -> "Allowed: "
+        kind in REQUESTS -> "Declined: "
+        else -> "Not now: "
+    }
+
+    private val REQUESTS = setOf(CardKind.Approval, CardKind.HelperAsks, CardKind.SandboxGrant)
+
     /**
      * The line shown once a question is answered: the server's own words when it would not do what was chosen, the plain "could not
      * send" line when the sentence for the chat went nowhere, and otherwise the receipt of the answer.
@@ -146,7 +155,7 @@ object InboxWords {
     fun ruleDestination(card: InboxCard, onDetailsPage: Boolean = false): String? =
         card.rule?.takeIf { card.kind == CardKind.Approval && card.dialog == null && (card.canAllow || onDetailsPage) }
 
-    private val HELPER_TITLE = Regex("^Harness session '(.*)' (is waiting for you|needs an answer|keeps showing a prompt)$")
+    private val HELPER_TITLE = Regex("^(?:Helper|Harness session) '(.*)' (is waiting for you|needs an answer|keeps showing a prompt)$")
     private val SESSION = Regex("Session (\\S+) on (\\S+) is (?:blocked on a prompt or approval|waiting at a prompt)")
     /** The source of a task that is ready to check; the Tasks chip counts it. */
     const val TASK_REVIEW_SOURCE = "task_ready_for_review"

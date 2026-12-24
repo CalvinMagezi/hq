@@ -989,3 +989,25 @@ async fn an_unlisted_repository_gets_no_trailer() {
     let commit = &bodies(&server, "POST", "git/commits").await[0];
     assert_eq!(commit["message"], "Fix it");
 }
+
+#[tokio::test]
+async fn a_push_that_would_be_refused_is_refused_before_the_owner_is_asked() {
+    let dir = tempfile::tempdir().unwrap();
+    let at = |name: &str| dir.path().join(name);
+    let tool = GithubWriteTool::for_test(
+        vec![REPO.into()],
+        "https://example.com".into(),
+        at("clones"),
+        at("records"),
+    );
+    let push = |repo: &str, branch: &str| json!({"repo": repo, "branch": branch, "message": "Fix"});
+    assert!(tool.validate(&push(REPO, "fix")).await.is_ok());
+    assert!(!tool.validate(&push("o/other", "fix")).await.is_ok());
+    assert!(!tool.validate(&push(REPO, "../main")).await.is_ok());
+    assert!(
+        !tool
+            .validate(&json!({"repo": REPO, "branch": "fix"}))
+            .await
+            .is_ok()
+    );
+}

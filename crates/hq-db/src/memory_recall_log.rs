@@ -143,9 +143,7 @@ mod tests {
     use super::*;
 
     fn db() -> Connection {
-        let conn = Connection::open_in_memory().unwrap();
-        crate::migrations::run(&conn).unwrap();
-        conn
+        crate::test_template::memory()
     }
 
     fn entry<'a>(ids: &'a [i64], reason: Option<&'a str>, ms: u64, tokens: usize) -> Entry<'a> {

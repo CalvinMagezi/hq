@@ -2,11 +2,13 @@
 //! `task_outcomes`, the one row per LLM call that hq-agent's outcome sink writes.
 
 use anyhow::Result;
-use hq_core::config::{HqConfig, openrouter_key, openrouter_primary};
+use hq_core::config::{BudgetAction, HqConfig, openrouter_key, openrouter_primary};
 use hq_db::Database;
 use hq_db::usage_ledger::{
-    GroupBy, UsageRow, grouped_usage, provider_spend, sum_rows, unpriced_models, utc_period_starts,
+    BudgetState, GroupBy, UsageRow, grouped_usage, provider_spend, sum_rows, unpriced_models,
+    utc_period_starts,
 };
+use hq_llm::copilot_burn::Confidence;
 use hq_llm::openrouter_usage::{OpenRouterUsage, fetch_usage};
 use hq_llm::reconcile::{Verdict, WindowDrift, compare};
 use std::io::Write;
@@ -147,11 +149,30 @@ fn render_budgets(db: &Database, now: i64, out: &mut dyn Write) -> Result<()> {
         let s = db.with_conn(|conn| hq_db::usage_ledger::budget_status(conn, b, now))?;
         writeln!(
             out,
-            "  {:<16} {:<22} ${:.2} of ${:.2} ({:.0}%)  {:?}, then {:?}",
-            s.name, s.scope, s.spent_usd, s.limit_usd, s.pct, s.state, s.action
+            "  {:<16} {:<22} ${:.2} of ${:.2} ({:.0}%)  {}",
+            s.name,
+            s.scope,
+            s.spent_usd,
+            s.limit_usd,
+            s.pct,
+            budget_says(s.state, s.action)
         )?;
     }
     Ok(())
+}
+
+/// Where a budget stands and what happens at its limit.
+fn budget_says(state: BudgetState, action: BudgetAction) -> String {
+    let then = match action {
+        BudgetAction::Block => "calls are refused",
+        BudgetAction::Downgrade => "calls go to the cheaper model",
+        BudgetAction::Notify => "calls go on and you are told",
+    };
+    match state {
+        BudgetState::Ok => format!("fine. At the limit, {then}"),
+        BudgetState::Warning => format!("close to the limit. There, {then}"),
+        BudgetState::Exceeded => format!("used up: {then}"),
+    }
 }
 
 fn render_forecast(db: &Database, now: i64, out: &mut dyn Write) -> Result<()> {
@@ -167,8 +188,14 @@ fn render_forecast(db: &Database, now: i64, out: &mut dyn Write) -> Result<()> {
     };
     writeln!(
         out,
-        "This month: ${:.2} spent, ${:.3}/hour now ({:?} confidence)",
-        m.spent_this_period, rate, m.confidence
+        "This month: ${:.2} spent, ${:.3}/hour now ({})",
+        m.spent_this_period,
+        rate,
+        match m.confidence {
+            Confidence::Low => "a rough guess: little history yet",
+            Confidence::Medium => "a fair guess",
+            Confidence::High => "a steady rate",
+        }
     )?;
     if let Some(total) = m.projected_period_total {
         writeln!(out, "Projected month end: ${total:.2}")?;
@@ -476,6 +503,18 @@ fn format_tokens(tokens: i64) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_budget_says_where_it_stands_and_what_happens_at_its_limit() {
+        assert_eq!(
+            budget_says(BudgetState::Ok, BudgetAction::Block),
+            "fine. At the limit, calls are refused"
+        );
+        assert_eq!(
+            budget_says(BudgetState::Exceeded, BudgetAction::Downgrade),
+            "used up: calls go to the cheaper model"
+        );
+    }
     use hq_db::task_outcomes::{TaskOutcome, insert};
     use hq_db::usage_ledger::GroupBy;
 

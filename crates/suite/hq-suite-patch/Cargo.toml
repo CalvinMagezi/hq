@@ -1,0 +1,19 @@
+[package]
+name = "hq-suite-patch"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "HQ Suite: changes to Excel, Word and PowerPoint files that keep the rest of the file"
+
+# Pure conversion: a file's bytes and the changes in, the new bytes out. Files and the vault come
+# in through the adapter (crates/suite/CLAUDE.md).
+[dependencies]
+hq-suite-calc = { workspace = true }
+# Changing part of a file needs the place of each element in its XML.
+roxmltree = "0.21"
+thiserror = { workspace = true }
+zip = { version = "9", default-features = false, features = ["deflate"] }
+
+[dev-dependencies]
+hq-convert = { workspace = true }
+tokio = { workspace = true }

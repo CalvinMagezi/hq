@@ -17,9 +17,10 @@ use crate::state::{PaneRecord, StateFile};
 use crate::token;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::sync::{Arc, Mutex, MutexGuard, RwLock};
 use std::time::{Duration, Instant};
 
+pub(crate) mod handoff;
 mod io;
 mod restore;
 
@@ -336,6 +337,9 @@ pub struct Host {
     /// Most starts allowed within a window before the host locks itself.
     burst_limit: Option<BurstLimit>,
     recent_starts: Mutex<VecDeque<Instant>>,
+    /// Read by every start while it runs; a handover takes it, so no agent is started that the
+    /// new image would not be told about.
+    starts: RwLock<()>,
 }
 
 /// The start-rate breaker: more than `max` starts within `window` locks the host.
@@ -405,6 +409,7 @@ impl Host {
             memory_lockdown: Mutex::new(None),
             burst_limit: None,
             recent_starts: Mutex::new(VecDeque::new()),
+            starts: RwLock::new(()),
         }
     }
 
@@ -622,6 +627,7 @@ impl Host {
     }
 
     fn start(&self, spec: SpawnSpec) -> Result<PaneInfo, HostError> {
+        let _starting = self.starts.read().unwrap_or_else(|p| p.into_inner());
         if spec.transport == Transport::Acp {
             return self.start_acp(spec);
         }
@@ -723,6 +729,9 @@ impl Host {
         };
         let pane = Pane::spawn(
             LaunchArgs {
+                egress_port,
+                staged: staged.clone(),
+                scrollback_rows,
                 argv: spec.argv,
                 exec,
                 sandbox: spec.sandbox,
@@ -767,8 +776,7 @@ impl Host {
     }
 
     /// Starts an agent over ACP. The process runs under the same sandbox as a pty agent, with
-    /// pipes in place of a terminal. It is not brought back after a host restart: the protocol's
-    /// session resume is not wired in yet.
+    /// pipes in place of a terminal. After a host restart it comes back on its own session.
     fn start_acp(&self, spec: SpawnSpec) -> Result<PaneInfo, HostError> {
         if !valid_name(&spec.name) {
             return Err(HostError::InvalidName(spec.name));
@@ -1084,7 +1092,7 @@ impl Host {
                 let Some(host) = host.upgrade() else { return };
                 let names: Vec<String> = lock(&host.panes).keys().cloned().collect();
                 for name in &names {
-                    let _ = host.announce(name);
+                    let _ = hq_panics::catch(|| host.announce(name));
                 }
                 host.reap_idle(&names);
                 host.reap_idle_acp();
@@ -1269,7 +1277,6 @@ impl Host {
     }
 }
 
-/// Writes the resumable running agents to the state file, if there is one.
 /// A place under the agent cap held while an ACP agent launches.
 struct StartSlot {
     starting: Arc<Mutex<BTreeSet<String>>>,
@@ -1282,6 +1289,7 @@ impl Drop for StartSlot {
     }
 }
 
+/// Writes the resumable running agents to the state file, if there is one.
 fn save_state(panes: &Registry, acp: &AcpRegistry, awaiting: &Awaiting, state: Option<&StateFile>) {
     let Some(state) = state else { return };
     let waiting: Vec<PaneRecord> = lock(awaiting).values().cloned().collect();

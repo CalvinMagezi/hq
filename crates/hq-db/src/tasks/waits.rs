@@ -7,7 +7,7 @@
 
 use super::verification::{review_marker, task_tier, verification_policy};
 use super::*;
-use hq_core::config::VerificationMode;
+use hq_core::config::{VerificationConfig, VerificationMode};
 
 /// Everyone a waiting task can be waiting on, in the order the plan lists them.
 pub const WAITING_FOR: [&str; 5] = ["worker", "ci", "verifier", "budget", "owner"];
@@ -16,6 +16,9 @@ pub const WAIT_CI: &str = "ci";
 pub const WAIT_VERIFIER: &str = "verifier";
 pub const WAIT_BUDGET: &str = "budget";
 pub const WAIT_OWNER: &str = "owner";
+
+/// Tasks whose tags, people and dependencies are read in one query.
+const HYDRATED_AT_ONCE: usize = 500;
 
 /// Longest reason kept.
 const MAX_REASON_CHARS: usize = 500;
@@ -145,10 +148,18 @@ fn first_line(text: &str) -> String {
 /// its tier is verified, and on the owner when it is not; a task a verification sent back waits
 /// on its worker; a task blocked by verification waits on the owner. `None` for any other task.
 pub fn waiting_state(conn: &Connection, task: &Task) -> Result<Option<WaitingState>> {
-    let cfg = verification_policy(conn)?;
+    waiting_state_under(conn, task, &verification_policy(conn)?)
+}
+
+/// [`waiting_state`] for a caller that asks about many tasks and read the policy once.
+fn waiting_state_under(
+    conn: &Connection,
+    task: &Task,
+    cfg: &VerificationConfig,
+) -> Result<Option<WaitingState>> {
     match task.status.as_str() {
         STATUS_READY_FOR_REVIEW => {
-            let tier = task_tier(conn, task, &cfg)?;
+            let tier = task_tier(conn, task, cfg)?;
             if !(cfg.mode == VerificationMode::Enforce && cfg.enforces(tier)) {
                 return Ok(WaitingState::new(
                     WAIT_OWNER,
@@ -270,29 +281,29 @@ pub struct WaitingItem {
 /// open task a verification sent back or escalated.
 pub fn waiting_items(conn: &Connection) -> Result<Vec<WaitingItem>> {
     let cfg = verification_policy(conn)?;
-    let mut stmt = conn.prepare(
-        "SELECT t.id FROM tasks t WHERE t.archived_at IS NULL AND ( \
-             t.status = 'ready_for_review' \
-          OR (t.status IN ('to_do', 'blocked') \
-              AND EXISTS (SELECT 1 FROM task_verdicts v WHERE v.task_id = t.id AND v.canary = 0)))",
-    )?;
-    let ids: Vec<String> = stmt
-        .query_map([], |r| r.get(0))?
-        .collect::<rusqlite::Result<_>>()?;
+    let mut tasks = conn
+        .prepare(&format!(
+            "SELECT {TASK_COLS} FROM tasks t WHERE t.archived_at IS NULL AND ( \
+                 t.status = 'ready_for_review' \
+              OR (t.status IN ('to_do', 'blocked') \
+                  AND EXISTS (SELECT 1 FROM task_verdicts v WHERE v.task_id = t.id AND v.canary = 0)))"
+        ))?
+        .query_map([], row_to_task)?
+        .collect::<rusqlite::Result<Vec<Task>>>()?;
+    for some in tasks.chunks_mut(HYDRATED_AT_ONCE) {
+        hydrate(conn, some)?;
+    }
     let mut out = Vec::new();
-    for id in ids {
-        let Some(task) = get_task(conn, &id)? else {
+    for task in tasks {
+        let Some(state) = waiting_state_under(conn, &task, &cfg)? else {
             continue;
         };
-        let Some(state) = waiting_state(conn, &task)? else {
-            continue;
-        };
-        let since: String = conn.query_row(
-            "SELECT COALESCE(MAX(occurred_at), '') FROM task_events \
-             WHERE task_id = ?1 AND event_type = 'entered_ready_for_review'",
-            params![task.id],
-            |r| r.get(0),
-        )?;
+        let since: String = conn
+            .prepare_cached(
+                "SELECT COALESCE(MAX(occurred_at), '') FROM task_events \
+                 WHERE task_id = ?1 AND event_type = 'entered_ready_for_review'",
+            )?
+            .query_row(params![task.id], |r| r.get(0))?;
         out.push(WaitingItem {
             tier: task_tier(conn, &task, &cfg)?,
             task_id: task.id,

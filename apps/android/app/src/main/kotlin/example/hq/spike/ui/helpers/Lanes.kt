@@ -36,7 +36,10 @@ sealed interface LaneNext {
     data object Clear : LaneNext
 }
 
-data class LaneBoard(val lines: List<LaneLine>, val quiet: List<String>, val next: LaneNext?)
+data class LaneBoard(val lines: List<LaneLine>, val quiet: List<String>, val next: LaneNext?) {
+    /** True when there are lanes to show and not one of their allowances could be read. */
+    val noneRead: Boolean get() = lines.isNotEmpty() && lines.all { it.leftPercent == null }
+}
 
 /** The lane list on the Helpers place, the phone's twin of the web's `lib/lanes.ts`. Pure: facts in, facts out. */
 object Lanes {

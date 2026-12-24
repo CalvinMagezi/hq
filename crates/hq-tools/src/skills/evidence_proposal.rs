@@ -210,7 +210,7 @@ pub fn write_evidence_proposal(
     let dir = skills_dir.join("_proposed").join(&evidence.skill);
     std::fs::create_dir_all(&dir)?;
     let path = dir.join(PROPOSAL_FILE);
-    std::fs::write(&path, text)?;
+    hq_core::fs_atomic::write_atomic(&path, text.as_bytes())?;
     Ok(Some(path))
 }
 

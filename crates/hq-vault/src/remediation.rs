@@ -1,20 +1,6 @@
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use crate::notes::write_atomic;
-
-/// Every `.md` file under `dir`, recursively. Unreadable directories are skipped.
-fn md_files(dir: &Path, out: &mut Vec<PathBuf>) {
-    let Ok(entries) = std::fs::read_dir(dir) else {
-        return;
-    };
-    for path in entries.flatten().map(|e| e.path()) {
-        if path.is_dir() {
-            md_files(&path, out);
-        } else if path.extension().is_some_and(|e| e == "md") {
-            out.push(path);
-        }
-    }
-}
 
 /// What [`repair_nested_frontmatter`] found and, when applied, changed.
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
@@ -35,16 +21,10 @@ pub fn repair_nested_frontmatter(
     backup_dir: &Path,
     apply: bool,
 ) -> anyhow::Result<NestedFrontmatterReport> {
-    let mut files = Vec::new();
-    md_files(&vault.join("Notebooks"), &mut files);
     let mut report = NestedFrontmatterReport::default();
-    for path in files {
+    for note in crate::walk::walk(vault, false).notes {
         report.scanned += 1;
-        let rel = path
-            .strip_prefix(vault)
-            .unwrap_or(&path)
-            .to_string_lossy()
-            .replace('\\', "/");
+        let (path, rel) = (note.abs, note.rel);
         if apply {
             let _held = crate::note_lock::lock_note(&rel);
             let Ok(raw) = std::fs::read_to_string(&path) else {

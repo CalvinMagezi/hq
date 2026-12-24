@@ -44,7 +44,7 @@ describe('the Update control', () => {
   test('Check for Updates answers even when there is nothing new', () => {
     const up = { ...fresh(), upToDate: true }
     expect(pillFor(st({ phase: 'idle' }), up)?.text).toBe('Up to date (main.1000)')
-    expect(pillFor(st({ phase: 'idle', error: 'HTTP 503' }), up)?.text).toBe('Could not check')
+    expect(pillFor(st({ phase: 'idle', error: 'HTTP 503' }), up)?.text).toBe("Couldn't check")
     expect(pillFor(st({ phase: 'off', reason: 'HQ_DESKTOP_NO_UPDATE is set' }), up)?.title).toContain('HQ_DESKTOP_NO_UPDATE')
   })
 

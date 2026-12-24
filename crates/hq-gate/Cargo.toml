@@ -7,6 +7,7 @@ description = "The host gate over TCP: a signed one-request exchange for a tunne
 
 [dependencies]
 base64 = { workspace = true }
+hq-panics = { workspace = true }
 ed25519-dalek = "3"
 libc = "0.2"
 rand = { workspace = true }

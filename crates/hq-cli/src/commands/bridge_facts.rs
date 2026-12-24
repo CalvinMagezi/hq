@@ -6,14 +6,14 @@
 //! share is asked again only after [`NOT_SHARED_BACKOFF`]; one that agreed and is silent keeps its
 //! last facts, which then read as old. Nothing here changes a device.
 
-use super::Control;
+use super::{Control, asks::Asks};
 use std::collections::HashMap;
 use std::sync::Weak;
 use std::time::{Duration, Instant};
 
 /// How often every paired device is asked.
 const EVERY: Duration = Duration::from_secs(10 * 60);
-/// How often the request file is looked at.
+/// How often the request file is looked at where the system cannot say it changed.
 const POLL: Duration = Duration::from_secs(2);
 /// A device that has not agreed to share is left alone this long.
 const NOT_SHARED_BACKOFF: Duration = Duration::from_secs(60 * 60);
@@ -32,10 +32,12 @@ fn want_changed(last: &mut Option<std::time::SystemTime>) -> bool {
 pub(super) async fn run(control: Weak<Control>) {
     let mut seen = None;
     want_changed(&mut seen);
+    let mut asks = Asks::new(&hq_tools::machines::pulled::want_path(), POLL);
     let mut next = Instant::now() + FIRST_AFTER;
     let mut not_shared: HashMap<String, Instant> = HashMap::new();
     loop {
-        tokio::time::sleep(POLL).await;
+        asks.wait(next.saturating_duration_since(Instant::now()))
+            .await;
         let Some(c) = control.upgrade() else { return };
         let asked = want_changed(&mut seen);
         if !asked && Instant::now() < next {

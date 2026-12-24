@@ -158,7 +158,7 @@ impl ChannelState {
             };
         }
         if let Ok(json) = serde_json::to_string_pretty(&capped) {
-            let _ = std::fs::write(&path, json);
+            let _ = hq_core::fs_atomic::write_atomic(&path, json.as_bytes());
         }
     }
 
@@ -636,22 +636,10 @@ fn valid_platform(platform: &str) -> bool {
     matches!(platform, "discord" | "telegram")
 }
 
-/// Write explicit connection status for a relay bridge to `_system/relay-status/{platform}.json`.
-/// Each bridge calls this on connect, disconnect, and error so the web API reads real state
-/// rather than inferring it from stale file artifacts.
+/// Write what a relay is doing to `_system/relay-status/{platform}.json`, on connect, disconnect
+/// and error, so the web API reads real state and does not infer it. `fresh_for_secs` is for a
+/// relay with a heartbeat: how long the file may be believed once the heartbeat stops.
 pub(crate) fn write_relay_status(
-    vault_path: &std::path::Path,
-    platform: &str,
-    status: &str,
-    detail: Option<&str>,
-    error_message: Option<&str>,
-) {
-    write_relay_status_fresh(vault_path, platform, status, detail, error_message, None);
-}
-
-/// [`write_relay_status`] for a relay that keeps a heartbeat: `fresh_for_secs` says how long
-/// the file may be believed, so readers stop trusting it when the heartbeat stops.
-pub(crate) fn write_relay_status_fresh(
     vault_path: &std::path::Path,
     platform: &str,
     status: &str,
@@ -677,7 +665,7 @@ pub(crate) fn write_relay_status_fresh(
         "fresh_for_secs": fresh_for_secs,
     });
     if let Ok(json) = serde_json::to_string_pretty(&payload) {
-        let _ = std::fs::write(&path, json);
+        let _ = hq_core::fs_atomic::write_atomic(&path, json.as_bytes());
     }
 }
 

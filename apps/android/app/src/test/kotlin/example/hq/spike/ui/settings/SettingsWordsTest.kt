@@ -60,6 +60,11 @@ class SettingsWordsTest {
         assertEquals("GitHub Copilot · 3 services", SettingsWords.keysStatus(testWords(), onCopilot))
     }
 
+    @Test fun aPairingCommandNeverBreaksAcrossLines() {
+        assertEquals("/\u2060pair\u00A0ABCDE-12345", SettingsWords.unbroken("/pair ABCDE-12345"))
+        assertEquals("!\u2060pair\u00A0ABCDE-12345", SettingsWords.unbroken("!pair ABCDE-12345"))
+    }
+
     @Test fun theKeysPageListsCopilotAndTheOrderHqTries() {
         assertEquals("GitHub Copilot", SettingsWords.keyRows(onCopilot, copilotUsage).first().first)
         assertTrue(SettingsWords.keyRows(onCopilot, copilotUsage).first().second)
@@ -67,7 +72,7 @@ class SettingsWordsTest {
         val rows = SettingsWords.aiRows(testWords(), snapOnCopilot)
         assertEquals(listOf("1 · GitHub Copilot", "2 · GitHub Copilot", "3 · OpenRouter", "4 · DeepSeek"), rows.map { it.title })
         assertEquals("First choice", rows[0].value)
-        assertEquals("If the one before is down", rows[1].value)
+        assertEquals("the numbers say the order, and the line under the list says what it means", "", rows[1].value)
         assertEquals("gpt-6-luna · Subscription", rows[0].text)
         assertEquals("deepseek-flash · No key set", rows[3].text)
     }
@@ -201,7 +206,7 @@ class SettingsWordsTest {
         val safety = SettingsWords.safetyRows(testWords(), settings, SettingsWords.SafetyTab.Safety)
         assertEquals(listOf("Required", "No", "No", "1"), safety.map { it.value })
         val time = SettingsWords.safetyRows(testWords(), settings, SettingsWords.SafetyTab.Time)
-        assertEquals(listOf("10 min", "270 s", "5 days", "5 min"), time.map { it.value })
+        assertEquals(listOf("10 min", "4 min 30 s", "5 days", "5 min"), time.map { it.value })
         val helpers = SettingsWords.safetyRows(testWords(), settings, SettingsWords.SafetyTab.Helpers)
         assertEquals("mac-mini", helpers.first().value)
         assertEquals("When the phone can", helpers[2].value)

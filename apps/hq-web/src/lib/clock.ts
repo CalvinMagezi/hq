@@ -25,10 +25,15 @@ const FALLBACK_ZONES = [
   'America/Los_Angeles',
 ]
 
+/** Zones already tried and accepted: the chosen one is checked again for every time on a screen. */
+const validZones = new Set<string>()
+
 export function isValidTimeZone(zone: unknown): zone is string {
   if (typeof zone !== 'string' || zone === '') return false
+  if (validZones.has(zone)) return true
   try {
     new Intl.DateTimeFormat('en-US', { timeZone: zone })
+    validZones.add(zone)
     return true
   } catch {
     return false

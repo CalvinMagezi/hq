@@ -26,7 +26,7 @@ import {
   type NotificationActionOpts,
 } from '~/lib/notificationsApi'
 import { toastUndo, toastAlert, toastNotice } from '~/lib/toast'
-import { useWS } from '~/context/WebSocketContext'
+import { useCatchUp, useRefreshOn } from '~/lib/useRefreshOn'
 import { t, tn } from '~/strings'
 import { failureLine } from '~/lib/version'
 import type { InboxViewProps } from '~/components/notifications/InboxView'
@@ -40,6 +40,9 @@ import {
   SANDBOX_SUMMARY_QUERY_KEY,
   isSandboxGrantNotification,
 } from '~/lib/sandboxGrantsApi'
+
+/** A request that arrived, or one answered in a chat or on another device. */
+const INBOX_EVENTS = ['inbox:change', 'notification:resolved', 'notification:restored'] as const
 
 export interface InboxControllerOptions {
   /** Which list this is for: Needs you ('pending'), Updates ('all') or Done ('resolved'). */
@@ -74,7 +77,10 @@ export function useInbox({ tab, linkedId, closeDetail = () => undefined, openLin
   const [searchQuery, setSearchQuery] = useState('')
   const [loadingAction, setLoadingAction] = useState<string | null>(null)
   const [isRefreshing, setIsRefreshing] = useState(false)
-  const [checkedAt, setCheckedAt] = useState<Date | null>(null)
+  // When HQ last answered, and for which list: Done is a list of its own, and until it comes an empty page means nothing.
+  const [checked, setChecked] = useState<{ at: Date; done: boolean } | null>(null)
+  const checkedAt = checked && checked.done === (tab === 'resolved') ? checked.at : null
+  const [loadFailed, setLoadFailed] = useState(false)
   // "Later" on an update keeps it out of the list for a few hours, in this browser only.
   const [later, setLater] = useState<LaterMap>(() => readLater())
   const [clock, setClock] = useState(() => Date.now())
@@ -104,9 +110,11 @@ export function useInbox({ tab, linkedId, closeDetail = () => undefined, openLin
       setNotifications(res.notifications)
       // The Done list has nothing pending in it, so its counts would zero the badge.
       if (!done) setNotificationCounts(res.unread_count, res.pending_approvals_count, res.unread_updates_count)
-      setCheckedAt(new Date())
+      setChecked({ at: new Date(), done })
+      setLoadFailed(false)
     } catch (e) {
       console.error('Failed to load notifications:', e)
+      if (seq === loadSeq.current) setLoadFailed(true)
     } finally {
       setIsRefreshing(false)
     }
@@ -119,17 +127,8 @@ export function useInbox({ tab, linkedId, closeDetail = () => undefined, openLin
   // The list follows HQ while it is open: a request that arrives, or one answered in a chat or
   // on another device, shows here without Refresh. A reconnect and coming back to the tab read
   // again, since events sent meanwhile are gone.
-  const { subscribe, connected } = useWS()
-  useEffect(() => {
-    if (connected) void loadData()
-  }, [connected, loadData])
-  useEffect(
-    () =>
-      subscribe((msg) => {
-        if (msg.type === 'inbox:change' || msg.type === 'notification:resolved' || msg.type === 'notification:restored') void loadData()
-      }),
-    [subscribe, loadData],
-  )
+  useCatchUp(loadData)
+  useRefreshOn(INBOX_EVENTS, loadData)
   useEffect(() => {
     const onVisible = () => {
       if (document.visibilityState === 'visible') void loadData()
@@ -310,6 +309,7 @@ export function useInbox({ tab, linkedId, closeDetail = () => undefined, openLin
     selected: selectedNotification,
     checkedAt,
     refreshing: isRefreshing,
+    loadFailed,
     onRefresh: loadData,
     onClearAll: canClearAll ? handleClearUpdates : undefined,
     onReadAll: tab === 'all' && notifications.some((n) => inInboxTab(n, 'all') && n.read === false) ? handleReadAll : undefined,

@@ -4,10 +4,13 @@
 
 use serde::Serialize;
 use std::process::{Command, Stdio};
+use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 /// A lookup that takes longer than this counts as unknown, so a report never hangs on it.
 pub const LOOKUP_LIMIT: Duration = Duration::from_secs(2);
+/// How long a name stands before the port is looked at again: the card asks every few seconds.
+const KEPT_FOR: Duration = Duration::from_secs(20);
 const POLL: Duration = Duration::from_millis(20);
 #[cfg(target_os = "macos")]
 const LSOF: &str = "/usr/sbin/lsof";
@@ -71,6 +74,33 @@ pub fn listener_of(port: u16) -> Option<PortHolder> {
 #[cfg(not(target_os = "macos"))]
 pub fn listener_of(_port: u16) -> Option<PortHolder> {
     None
+}
+
+/// Who holds the port, looked up now and then while something else answers there.
+#[derive(Default)]
+pub struct PortWatch {
+    last: Mutex<Option<(Instant, Option<PortHolder>)>>,
+}
+
+impl PortWatch {
+    pub async fn holder(&self, port: u16) -> Option<PortHolder> {
+        if let Some((at, holder)) = &*self.last.lock().unwrap()
+            && at.elapsed() < KEPT_FOR
+        {
+            return holder.clone();
+        }
+        let holder = tokio::task::spawn_blocking(move || listener_of(port))
+            .await
+            .ok()
+            .flatten();
+        *self.last.lock().unwrap() = Some((Instant::now(), holder.clone()));
+        holder
+    }
+
+    /// Nothing else answers there now, so the next one is looked up afresh.
+    pub fn clear(&self) {
+        *self.last.lock().unwrap() = None;
+    }
 }
 
 #[cfg(test)]

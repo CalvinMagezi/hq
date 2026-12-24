@@ -35,4 +35,4 @@ if [ "$mac" -eq 1 ]; then
     need "hq for Apple Silicon Macs" "hq-$version-darwin-aarch64.tar.gz" manifest-darwin-aarch64.json manifest-darwin-aarch64.json.minisig
     need "hq for Intel Macs" "hq-$version-darwin-x86_64.tar.gz" manifest-darwin-x86_64.json manifest-darwin-x86_64.json.minisig
 fi
-need "Android apps" agent-hq-android.apk agent-hq-home-android.apk agent-hq-keys-android.apk android-channel.json android-channel.json.minisig
+need "Android apps" agent-hq-android.apk agent-hq-home-android.apk agent-hq-keys-android.apk agent-hq-engine-android.apk android-channel.json android-channel.json.minisig

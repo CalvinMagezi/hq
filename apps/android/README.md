@@ -59,7 +59,9 @@ HQ_RELEASE_KEYSTORE=<path to the .jks> HQ_RELEASE_KEYSTORE_PASSWORD=<password> H
 (`android.yml`), builds the web app and this APK in the `release` environment from the secrets
 `ANDROID_RELEASE_KEYSTORE_B64`, `ANDROID_RELEASE_KEYSTORE_PASSWORD` and `ANDROID_RELEASE_KEY_ALIAS`,
 and fails unless `scripts/release/android-check.sh` finds the release certificate and the app id.
-`versionCode` is the workflow run number and `versionName` the release version. A second job signs
+`versionCode` is the run number of the release that built the APK and `versionName` its version: an APK
+whose inputs did not change keeps both and is attached to the newer release again (see "The HQ engine
+package"), and the manifest's `release` field names the release itself. A second job signs
 `android-channel.json` (`{ version, versionCode, url, sha256, minSdk }`) with the release's minisign key and
 attaches it, the APK (`agent-hq-android.apk`) and its `.sha256` to the release. The Promote workflow
 copies that manifest to `channel-stable`, which is the repository's latest release.
@@ -85,6 +87,23 @@ when `libhq.so update verify-file` accepts the signature against the release key
 manifest and the manifest's URL is a release asset of this repository. A build is newer only by `versionCode`.
 Android itself then refuses an APK signed with any other key. The first install needs "Install unknown apps"
 turned on for the browser or file manager; the app asks once for its own updates.
+
+### The HQ engine package
+
+`online.agenthq.engine` (module `:engine`) holds `libhq.so` and the web files and nothing else: no code, no
+icon, signed with the same key. Updating it restarts only `hq`, so the app stays open. The app runs the
+engine's `hq` when the package is installed, is newer than the app, is allowed by the manifest
+(`engine.minApp`) and answers `--version`. In every other case it runs the copy inside its own APK.
+
+Android will not install an older version over a newer one, so going back is not an install. The app just
+runs its own copy again: by hand in Settings > Update, by itself after `hq` stops three times within a
+minute of starting, or for every phone when the manifest lists the engine under `withdrawn`. The app's
+own copy can always open the database because a change to the schema also rebuilds the app.
+
+`scripts/release/android-inputs.sh` and `android-reuse.sh` decide which APKs a release has to rebuild; an
+unchanged one is attached again with its old version code, so phones are not offered it. Setting the
+repository variable `ANDROID_ENGINE` to `off` goes back to the old way: the next release builds the app
+anew and names no engine, so phones run the `hq` inside the app.
 
 ## The native shell (in progress)
 
@@ -267,13 +286,13 @@ token (no MCP key reaches them). `HQ_PHONE_URL` points the script elsewhere than
 
 `online.agenthq.home` (module `:home`) and `online.agenthq.keys` (module `:keys`) are separate apps built without network permissions and signed with the hub's release key. Each release includes `agent-hq-home-android.apk` and `agent-hq-keys-android.apk` with their SHA-256 files. Verify the signed `android-channel.json` and use its `home` and `keys` entries to check the APKs before installing them. Promotion verifies both APKs when present. The manifest's top-level withdrawal and rollout policies apply to each package.
 
-Settings > Update offers upgrades for installed secondary packages. Tap the package's update button to start the download, then confirm the installation in Android. The hub verifies the downloaded APK's size, hash, package ID and version code before handing it to Android.
+Settings > Update offers upgrades for installed secondary packages. With automatic updates on, Android 12 or later, and a package the hub installed before, the hub installs them itself while the screen is off. Otherwise tap the package's update button to start the download, then confirm the installation in Android. The hub verifies the downloaded APK's size, hash, package ID and version code before handing it to Android.
 
 HQ Keys capitalises the first letter in a text field and after sentence breaks by default. It follows the field's capitalisation settings and skips automatic capitalisation in password, email and URL fields. There is no hide key: the back gesture or back button puts the keyboard away, as does Send in chat and the Search key in search. The spacebar takes the room that key used, and the keys are 54 dp tall.
 
 **Typing.** A tapped key flashes HQ green. A key types when its finger lifts or when the next key is touched, so overlapping thumbs keep their order. Holding backspace repeats and then takes whole words, two spaces give a full stop, and tapping shift twice locks capitals. HQ Keys' own screen shows how long it takes to handle a key press on that phone.
 
-**Spelling.** HQ Keys corrects offline. A strip above the keys shows the word you are typing in quotes (when it is not in the word list), corrections and longer words that start with it; tap one to replace the word and add a space. On a space or punctuation it fixes a word on its own only when one correction is clearly better; Backspace straight after puts the word back as typed, and it is left alone from then on. It puts the apostrophe back in words such as "don't". It stays off in password, email, URL, number and no-suggestions fields, and never corrects capitalised names, acronyms, words with digits, URLs or email addresses. The word list is bundled (about 40,000 words, `lexicon/src/main/res/raw/words_en.txt`, shared with the app) and loaded on a background thread on first use.
+**Spelling.** HQ Keys corrects offline. A strip above the keys shows the word you are typing in quotes (when it is not in the word list), corrections and longer words that start with it; tap one to replace the word and add a space. On a space or punctuation it fixes a word on its own only when one correction is clearly better and common enough for the slip it takes, so a name, slang or a Luganda word is left as typed; Backspace straight after puts the word back as typed, and it is left alone from then on. It puts the apostrophe back in words such as "don't". It stays off in password, email, URL, number and no-suggestions fields, and never corrects capitalised names, acronyms, words with digits, URLs or email addresses. The word list is bundled (about 40,000 words, `lexicon/src/main/res/raw/words_en.txt`, shared with the app, plus `words_extra.txt` beside it: places, everyday Luganda and Swahili, chat and work words, written with the capitals they should have) and loaded on a background thread on first use.
 
 **What it learns.** Words of yours (after two uses) and which word usually follows which, as plain counts in the app's private storage, which is never backed up. Nothing is learned from the fields named above or from fields that ask for no personalised learning, only letters are kept, and "Forget learned words" on HQ Keys' screen erases it.
 

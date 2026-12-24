@@ -51,3 +51,18 @@ test('the panel goes from thinking to an answer or an error, and ignores a secon
   await failing.ask('   ', '', 'api')
   expect(failing.state.kind).toBe('error')
 })
+
+test('an answer for the desk left behind is dropped, and the next desk can ask at once', async () => {
+  const answers: Array<(v: string) => void> = []
+  const model = new AskModel({ hubAsk: () => new Promise((r) => answers.push(r)) }, () => undefined)
+  const first = model.ask('one', '', 'api')
+  model.reset()
+  expect(model.state).toEqual({ kind: 'idle' })
+  const second = model.ask('two', '', 'web')
+  answers[0]('about api')
+  await first
+  expect(model.state).toEqual({ kind: 'thinking' })
+  answers[1]('about web')
+  await second
+  expect(model.state).toEqual({ kind: 'answered', answer: 'about web' })
+})

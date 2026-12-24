@@ -10,6 +10,8 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -17,6 +19,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -65,6 +68,7 @@ import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
@@ -165,24 +169,28 @@ private fun NotesSnack(text: String, onDismiss: () -> Unit, modifier: Modifier) 
     }
 }
 
-/** Back, a title with a line of context under it, and whatever the page puts at the end. At large text the end moves under the title, so nothing is squeezed out. */
+/** Back, a title with a line of context under it, and whatever the page puts at the end. At large text the end moves under a title that needs the room, so nothing is squeezed out. */
+@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable
 internal fun TopBar(title: String, crumb: String?, onBack: () -> Unit, backLabel: String? = null, trailing: @Composable () -> Unit = {}) {
     val large = androidx.compose.ui.platform.LocalDensity.current.fontScale >= VaultRules.LARGE_TEXT_SCALE
     @Composable
     fun heading(modifier: Modifier) {
         Column(modifier.padding(start = 4.dp)) {
-            Text(title, style = HqType.BodyBold, color = Mts.Ink, maxLines = if (large) 3 else 1, overflow = TextOverflow.Ellipsis)
+            Text(title, style = HqType.BodyBold, color = Mts.Ink, maxLines = if (large) 3 else 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(end = 8.dp))
             if (!crumb.isNullOrBlank()) Text(crumb, style = HqType.Caption, color = Mts.InkMuted, maxLines = if (large) 2 else 1, overflow = TextOverflow.Ellipsis)
         }
     }
     if (large) {
-        Column(Modifier.fillMaxWidth().padding(horizontal = 4.dp)) {
-            Row(Modifier.fillMaxWidth().heightIn(min = 56.dp), verticalAlignment = Alignment.CenterVertically) {
+        // A short title ("New note") keeps the buttons beside it; a long one sends them to a line of their own, in line with the text below.
+        androidx.compose.foundation.layout.FlowRow(
+            Modifier.fillMaxWidth().padding(horizontal = 4.dp), horizontalArrangement = Arrangement.SpaceBetween, itemVerticalAlignment = Alignment.CenterVertically,
+        ) {
+            Row(Modifier.heightIn(min = 56.dp), verticalAlignment = Alignment.CenterVertically) {
                 BackButton(backLabel, onBack)
-                heading(Modifier.weight(1f))
+                heading(Modifier.weight(1f, fill = false))
             }
-            Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), verticalAlignment = Alignment.CenterVertically) { trailing() }
+            Row(Modifier.padding(start = 12.dp), verticalAlignment = Alignment.CenterVertically) { trailing() }
         }
     } else {
         Row(Modifier.fillMaxWidth().heightIn(min = 64.dp).padding(start = 4.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -236,8 +244,9 @@ private fun ReaderPage(ui: NotesUi, actions: NotesActions, ask: NoteAskHooks, on
         ReaderPhase.Failed -> Column {
             TopBar(stringResource(R.string.quick_note_body), null, actions.onBack)
             Column(Modifier.fillMaxSize().padding(horizontal = 32.dp), verticalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterVertically), horizontalAlignment = Alignment.CenterHorizontally) {
-                Text(stringResource(R.string.notes_hq_is_not_running_2), style = HqType.H2, color = Mts.Ink)
-                Text(stringResource(R.string.notes_the_note_will_open), style = HqType.BodySm, color = Mts.InkMuted)
+                Text(stringResource(R.string.notes_hq_is_not_running_2), style = HqType.H2, color = Mts.Ink, textAlign = TextAlign.Center)
+                Text(stringResource(R.string.notes_the_note_will_open), style = HqType.BodySm, color = Mts.InkMuted, textAlign = TextAlign.Center)
+                GreenPill(stringResource(R.string.notice_action_try_again), Modifier.padding(top = 8.dp), onClick = actions.onReload)
             }
         }
     }
@@ -395,9 +404,9 @@ private fun GonePage(ui: NotesUi, actions: NotesActions) {
         TopBar(stringResource(R.string.quick_note_body), null, actions.onBack)
         Column(Modifier.fillMaxSize().padding(horizontal = 32.dp), verticalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterVertically), horizontalAlignment = Alignment.CenterHorizontally) {
             Box(Modifier.size(72.dp).background(Mts.Surface200, RoundedCornerShape(20.dp)), contentAlignment = Alignment.Center) { Icon(HqIcons.Warning, null, Modifier.size(34.dp), tint = Mts.Amber) }
-            Text(stringResource(R.string.notes_this_note_is_not), style = HqType.H2, color = Mts.Ink)
+            Text(stringResource(R.string.notes_this_note_is_not), style = HqType.H2, color = Mts.Ink, textAlign = TextAlign.Center)
             val known = path != UNKNOWN_NOTE
-            Text(if (known) stringResource(R.string.notes_may_be_moved, path.removePrefix("Notebooks/")) else stringResource(R.string.notes_gone_moved_or_deleted), style = HqType.BodySm, color = Mts.InkMuted)
+            Text(if (known) stringResource(R.string.notes_may_be_moved, path.removePrefix("Notebooks/")) else stringResource(R.string.notes_gone_moved_or_deleted), style = HqType.BodySm, color = Mts.InkMuted, textAlign = TextAlign.Center)
             if (known) Box(Modifier.padding(top = 8.dp)) {
                 Row(
                     Modifier.heightIn(min = 48.dp).clip(CircleShape).background(Mts.BrandGreen).clickable(role = Role.Button) { actions.onBack(); openSearch(example.hq.spike.ui.search.SearchStart(example.hq.spike.ui.search.SearchScope.Notes, null, example.hq.spike.ui.chat.blocks.NoteRefs.title(path))) }.padding(horizontal = 24.dp),
@@ -425,7 +434,8 @@ private fun FolderPage(ui: NotesUi, actions: NotesActions) {
         PathBar(view.path, lastIsCurrent = true, onOpen = actions.onOpenFolder, onSheet = { actions.onPathSheet(true) })
         FolderTopicChips(view.path, view.topics, actions)
         Box(Modifier.weight(1f)) {
-            LazyColumn(Modifier.fillMaxSize(), contentPadding = androidx.compose.foundation.layout.PaddingValues(bottom = 96.dp)) {
+            val list = androidx.compose.foundation.lazy.rememberLazyListState()
+            LazyColumn(Modifier.fillMaxSize(), state = list, contentPadding = androidx.compose.foundation.layout.PaddingValues(bottom = 96.dp)) {
                 item {
                     Row(
                         Modifier.fillMaxWidth().heightIn(min = 52.dp).clickable(role = Role.Button) { openSearch(example.hq.spike.ui.search.SearchStart(example.hq.spike.ui.search.SearchScope.Notes, view.path.removePrefix("Notebooks/"))) }.padding(horizontal = 16.dp),
@@ -441,11 +451,11 @@ private fun FolderPage(ui: NotesUi, actions: NotesActions) {
                 if (view.loading) item { Box(Modifier.fillMaxWidth().padding(24.dp), contentAlignment = Alignment.Center) { Spinner(28) } }
                 if (view.failed) item(key = "unanswered") { example.hq.spike.ui.shell.NotAnsweringLine(stringResource(R.string.notes_folder_offline_line), actions.onRetryFolder) }
                 items(notes, key = { it }) { path ->
-                    example.hq.spike.ui.notes.NoteRow(example.hq.spike.data.HqClient.NoteItem(path, NoteRefs.title(path), "", view.mtimes[path].orEmpty(), false)) { actions.onOpenNote(path) }
+                    example.hq.spike.ui.notes.NoteRow(example.hq.spike.data.HqClient.NoteItem(path, NoteRefs.title(path), "", view.mtimes[path].orEmpty(), false), showTrail = false) { actions.onOpenNote(path) }
                 }
                 if (!view.loading && !view.failed && view.notes.isEmpty() && view.folders.isEmpty()) item { Text(stringResource(R.string.notes_nothing_in_this_folder), style = HqType.BodySm, color = Mts.InkMuted, modifier = Modifier.padding(16.dp)) }
             }
-            NewNoteButton(stringResource(R.string.notes_new_here), Modifier.align(Alignment.BottomEnd).padding(16.dp)) { actions.onNew(view.path) }
+            example.hq.spike.ui.shell.NewButton(stringResource(R.string.notes_new_here), list, Modifier.align(Alignment.BottomEnd).padding(16.dp)) { actions.onNew(view.path) }
         }
     }
 }
@@ -478,8 +488,10 @@ private fun TrashPage(ui: NotesUi, actions: NotesActions) {
                 Text(stringResource(R.string.trash_intro, trash.retentionDays), style = HqType.BodySm, color = Mts.InkMuted, modifier = Modifier.padding(16.dp))
             }
             if (trash.failed) {
-                item { Text(stringResource(R.string.trash_load_failed), style = HqType.BodySm, color = Mts.InkMuted, modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) }
-            } else if (trash.loaded && trash.items.isEmpty()) {
+                item { example.hq.spike.ui.shell.NotAnsweringLine(stringResource(R.string.trash_load_failed), actions.onRetryTrash) }
+            } else if (!trash.loaded) {
+                item { Box(Modifier.fillMaxWidth().padding(24.dp), contentAlignment = Alignment.Center) { Spinner(28) } }
+            } else if (trash.items.isEmpty()) {
                 item { Text(stringResource(R.string.trash_empty), style = HqType.BodySm, color = Mts.InkMuted, modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) }
             }
             items(trash.items, key = { it.trashPath }) { item ->
@@ -536,7 +548,8 @@ private fun WritePage(w: WriteState, folders: List<String>, actions: NotesAction
             if (!w.isNew) IconAction(HqIcons.Eye, stringResource(if (w.preview) R.string.note_editor_edit else R.string.note_editor_preview), iconSize = 24.dp, onClick = actions.onPreview)
             GreenPill(stringResource(R.string.quick_note_save), Modifier.padding(end = 8.dp), enabled = w.status != SaveStatus.Saving, onClick = actions.onSave)
         }
-        if (!w.isNew) StatusLine(w.status)
+        // A new note says nothing until there is something to say: a Save on its way, or one that failed.
+        if (!w.isNew || w.status == SaveStatus.Saving || w.status == SaveStatus.Failed) StatusLine(w.status)
         w.conflict?.let { ChangedCard(it, actions) }
         Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(start = 16.dp, top = 8.dp, end = 16.dp)) {
             if (w.isNew) {
@@ -574,8 +587,9 @@ private fun WritePage(w: WriteState, folders: List<String>, actions: NotesAction
 }
 
 /** The save HQ refused: the note changed elsewhere, so the owner picks what happens to their text. */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun ChangedCard(c: Conflict, actions: NotesActions) {
+internal fun ChangedCard(c: Conflict, actions: NotesActions) {
     Column(Modifier.padding(horizontal = 16.dp, vertical = 8.dp).fillMaxWidth().clip(RoundedCornerShape(12.dp)).border(1.dp, Mts.Amber, RoundedCornerShape(12.dp)).padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
             Icon(HqIcons.Warning, null, Modifier.size(20.dp), tint = Mts.Amber)
@@ -583,8 +597,8 @@ private fun ChangedCard(c: Conflict, actions: NotesActions) {
         }
         c.by?.let { Text(stringResource(R.string.notes_changed_by, it), style = HqType.BodySm, color = Mts.InkMuted) }
         c.theirs?.let { Text(it.ifBlank { stringResource(R.string.notes_their_version_empty) }, style = HqType.BodySm, color = Mts.Ink, maxLines = 12, overflow = TextOverflow.Ellipsis) }
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Box(Modifier.heightIn(min = 48.dp).clip(CircleShape).border(1.dp, Mts.Line, CircleShape).clickable(enabled = !c.busy, role = Role.Button, onClick = actions.onSeeTheirs).padding(horizontal = 16.dp), contentAlignment = Alignment.Center) { Text(stringResource(R.string.notes_see_theirs), style = HqType.BodySmBold, color = Mts.Ink) }
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            if (c.theirs == null) Box(Modifier.heightIn(min = 48.dp).clip(CircleShape).border(1.dp, Mts.Line, CircleShape).clickable(enabled = !c.busy, role = Role.Button, onClick = actions.onSeeTheirs).padding(horizontal = 16.dp), contentAlignment = Alignment.Center) { Text(stringResource(R.string.notes_see_theirs), style = HqType.BodySmBold, color = Mts.Ink) }
             Box(Modifier.heightIn(min = 48.dp).clip(CircleShape).background(Mts.Ink).clickable(enabled = !c.busy, role = Role.Button, onClick = actions.onKeepBoth).padding(horizontal = 16.dp), contentAlignment = Alignment.Center) { Text(stringResource(R.string.notes_keep_both), style = HqType.BodySmBold, color = Mts.Surface000) }
         }
     }
@@ -668,7 +682,6 @@ private fun LeaveDialog(name: String, actions: NotesActions) {
     ConfirmDialog(ConfirmCopy.leaveNote(context, name.ifBlank { context.getString(R.string.leave_note_fallback) }), onKeep = actions.onKeepEditing, onAct = actions.onDiscard, onExtra = actions.onSave)
 }
 
-/** What the notes check found, one thing to a row: the link or the notes, where, and a Fix or Open button. */
 /** The messages starred in the chat, newest first. A tap shows the whole message; a note it links to opens in the reader. */
 @Composable
 private fun StarredPage(ui: NotesUi, actions: NotesActions) {
@@ -679,7 +692,7 @@ private fun StarredPage(ui: NotesUi, actions: NotesActions) {
         TopBar(stringResource(R.string.vault_chat_starred), null, actions.onBack)
         when {
             !view.loaded -> Text(stringResource(R.string.vault_starred_loading), style = HqType.BodySm, color = Mts.InkMuted, modifier = Modifier.padding(16.dp))
-            view.failed -> Text(stringResource(R.string.vault_starred_failed), style = HqType.BodySm, color = Mts.InkMuted, modifier = Modifier.padding(16.dp))
+            view.failed -> example.hq.spike.ui.shell.NotAnsweringLine(stringResource(R.string.vault_starred_failed), actions.onRetryStarred)
             view.items.isEmpty() -> Text(stringResource(R.string.vault_starred_empty), style = HqType.BodySm, color = Mts.InkMuted, modifier = Modifier.padding(16.dp))
             else -> LazyColumn(Modifier.fillMaxSize(), contentPadding = androidx.compose.foundation.layout.PaddingValues(bottom = 96.dp)) {
                 items(view.items, key = { it.messageId }) { item ->
@@ -706,8 +719,10 @@ private fun StarredPage(ui: NotesUi, actions: NotesActions) {
     }
 }
 
+/** What the notes check found, one thing to a row: the link or the notes, where, and a Fix or Open button. */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun HealthPage(ui: NotesUi, actions: NotesActions) {
+internal fun HealthPage(ui: NotesUi, actions: NotesActions) {
     val health = ui.health
     // Two identical broken links in one note are two rows, so note and text alone repeat.
     val keys = remember(health?.items) { ListKeys.unique(health?.items.orEmpty()) { it.note + "|" + it.text } }
@@ -720,11 +735,14 @@ private fun HealthPage(ui: NotesUi, actions: NotesActions) {
             }
             if (health != null && (health.setAside > 0 || health.unfixable > 0)) {
                 item {
-                    Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                    // The sentence has its own line: beside two buttons it had room for one letter at large text.
+                    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp)) {
                         val said = if (health.setAside > 0) pluralStringResource(R.plurals.notes_health_set_aside, health.setAside, health.setAside) else stringResource(R.string.notes_health_leave_alone_hint)
-                        Text(said, style = HqType.BodySm, color = Mts.InkMuted, modifier = Modifier.weight(1f))
-                        if (health.setAside > 0) HealthButton(stringResource(R.string.notes_health_count_again), !ui.healthBusy) { actions.onHealthCountAgain() }
-                        if (health.unfixable > 0) HealthButton(stringResource(R.string.notes_health_leave_alone), !ui.healthBusy) { actions.onHealthSetAside() }
+                        Text(said, style = HqType.BodySm, color = Mts.InkMuted)
+                        FlowRow(Modifier.offset(x = (-8).dp)) {
+                            if (health.setAside > 0) HealthButton(stringResource(R.string.notes_health_count_again), !ui.healthBusy) { actions.onHealthCountAgain() }
+                            if (health.unfixable > 0) HealthButton(stringResource(R.string.notes_health_leave_alone), !ui.healthBusy) { actions.onHealthSetAside() }
+                        }
                     }
                 }
             }
@@ -746,7 +764,7 @@ private fun HealthPage(ui: NotesUi, actions: NotesActions) {
                         Text(item.text, style = HqType.BodyBold, color = Mts.Ink, maxLines = 2, overflow = TextOverflow.Ellipsis)
                         Text(trail, style = HqType.Caption, color = Mts.InkMuted, modifier = Modifier.padding(top = 2.dp))
                         item.detail?.let { Text(stringResource(R.string.notes_health_did_you_mean, it), style = HqType.Caption, color = Mts.InkMuted) }
-                        Row(Modifier.padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                        FlowRow(Modifier.offset(x = (-8).dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             if (item.fixId != null) {
                                 val tier = stringResource(if (item.sure) R.string.notes_health_tier_a else R.string.notes_health_tier_b)
                                 HealthButton(stringResource(R.string.notes_health_fix) + " (" + tier + ")", !ui.healthBusy) { actions.onHealthFix(listOf(item.fixId)) }

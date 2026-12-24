@@ -1,0 +1,1 @@
+While HQ is stopped or restarting, moving to another page works: the web app fetches the everyday pages' code once in the background (about 110 KB per build) instead of ending on "Something went wrong" or the browser's error page. Pages that failed load by themselves when HQ is back.

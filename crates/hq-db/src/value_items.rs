@@ -128,6 +128,24 @@ pub fn expire_superseded(db: &Database, source_task: &str, keep_key: &str) -> Re
     })
 }
 
+/// [`expire_superseded`] for a producer that keeps one line per subject: only the open items whose
+/// key starts with `prefix` make way for `keep_key`.
+pub fn expire_older(
+    db: &Database,
+    source_task: &str,
+    prefix: &str,
+    keep_key: &str,
+) -> Result<usize> {
+    db.with_conn(|c| {
+        Ok(c.execute(
+            "UPDATE value_items SET state = 'expired' \
+             WHERE source_task = ?1 AND substr(dedup_key, 1, length(?2)) = ?2 \
+               AND dedup_key <> ?3 AND state IN ('pending','routed','delivered')",
+            params![source_task, prefix, keep_key],
+        )?)
+    })
+}
+
 /// Canonical emit: atomically insert unless an active or dismissed item with
 /// the same (kind, dedup_key) already exists, in which case collapse (skip).
 /// Housekeeping nudges and digests share one budget of [`NUDGE_DAILY_CAP`] per rolling
@@ -283,20 +301,10 @@ pub fn set_all_pending_delivered(db: &Database) -> Result<usize> {
     })
 }
 
-/// Runs `f` as one unit with the state change it follows: an error undoes everything since the
-/// savepoint, so a decline never stands while a rule it should have removed survives.
+/// Runs `f` as one unit with the state change it follows: an error undoes all of it, so a decline
+/// never stands while a rule it should have removed survives.
 fn atomically<T>(c: &rusqlite::Connection, f: impl FnOnce() -> Result<T>) -> Result<T> {
-    c.execute_batch("SAVEPOINT decline_unit")?;
-    match f() {
-        Ok(v) => {
-            c.execute_batch("RELEASE decline_unit")?;
-            Ok(v)
-        }
-        Err(e) => {
-            let _ = c.execute_batch("ROLLBACK TO decline_unit; RELEASE decline_unit");
-            Err(e)
-        }
-    }
+    crate::write_tx::atomically(c, "decline_unit", f)
 }
 
 /// A decline of `id` on any channel: the rule its card was about goes (`approval_rules::on_decline`)
@@ -334,6 +342,9 @@ pub fn record_engagement_by_token(db: &Database, token: &str, outcome: &str) -> 
         };
         let now = Utc::now();
         atomically(c, || {
+            if state == "engaged" && crate::approval_requests::lapse_if_late_on(c, id, &now)? {
+                return Ok(false);
+            }
             let n = c.execute(
                 "UPDATE value_items SET state=?3, engagement=?2, engaged_at=?4, engagement_mac=NULL \
                  WHERE id = ?1 AND state='delivered'",
@@ -341,7 +352,7 @@ pub fn record_engagement_by_token(db: &Database, token: &str, outcome: &str) -> 
             )?;
             if n > 0 {
                 if state == "engaged" {
-                    sign_approvals(c, std::slice::from_ref(id));
+                    sign_approval(c, id)?;
                 }
                 let verdict = if state == "engaged" {
                     crate::approval_decisions::Verdict::Approved
@@ -371,6 +382,8 @@ pub enum Answered {
 }
 
 /// Answer the one item whose id is exactly `id`, while it waits (pending, routed or delivered).
+/// A yes to a permission request whose time has run out is not recorded: it could never be spent,
+/// so the item reads as expired instead ([`crate::approval_requests`]). A no is always taken.
 /// `outcome` is "approved" (signed with the install key, like every other owner approval) or
 /// "dismissed". The web inbox and the phone send the full id, so no prefix is ever matched here.
 pub fn answer_by_id(db: &Database, id: &str, outcome: &str) -> Result<Answered> {
@@ -382,6 +395,11 @@ pub fn answer_by_id(db: &Database, id: &str, outcome: &str) -> Result<Answered> 
     db.with_conn(|c| {
         let now = Utc::now();
         let recorded = atomically(c, || {
+            if state == ValueState::Engaged
+                && crate::approval_requests::lapse_if_late_on(c, id, &now)?
+            {
+                return Ok(false);
+            }
             let n = c.execute(
                 "UPDATE value_items SET state=?2, engagement=?3, engaged_at=?4, engagement_mac=NULL \
                  WHERE id = ?1 AND state IN ('pending','routed','delivered')",
@@ -389,7 +407,7 @@ pub fn answer_by_id(db: &Database, id: &str, outcome: &str) -> Result<Answered> 
             )?;
             if n > 0 {
                 if state == ValueState::Engaged {
-                    sign_approvals(c, &[id.to_string()]);
+                    sign_approval(c, id)?;
                 }
                 let verdict = if state == ValueState::Engaged {
                     crate::approval_decisions::Verdict::Approved
@@ -440,30 +458,37 @@ fn matching_ids(c: &rusqlite::Connection, pattern: &str, states: &str) -> Result
     Ok(ids)
 }
 
-/// Signs each approved item with the per-install key. Without a key file the
-/// items stay unsigned, which every consumer of a signature treats as unapproved.
-fn sign_approvals(c: &rusqlite::Connection, ids: &[String]) {
-    let Ok(key) = hq_core::approval_key::load_or_create_key() else {
-        tracing::warn!("approval key unavailable; approvals will not be signed");
-        return;
+/// Signs one approved item with the per-install key. A yes that lets something run counts only when
+/// it is signed, so when the key cannot be read the error comes back and the caller undoes the
+/// answer: the owner is told, instead of seeing "approved" on a call that never runs. Any other
+/// item stands unsigned, since nothing reads its signature.
+fn sign_approval(c: &rusqlite::Connection, id: &str) -> Result<()> {
+    let key = match hq_core::approval_key::load_or_create_key() {
+        Ok(key) => key,
+        Err(e) if crate::approval_requests::is_permission_on(c, id)? => {
+            anyhow::bail!(
+                "HQ could not sign your approval, so it was not recorded and nothing ran: {e:#}"
+            );
+        }
+        Err(e) => {
+            tracing::warn!(error = %e, "approval key unavailable; an answer stays unsigned");
+            return Ok(());
+        }
     };
-    for id in ids {
-        let Ok(dedup_key) = c.query_row(
-            "SELECT dedup_key FROM value_items WHERE id = ?1",
-            params![id],
-            |r| r.get::<_, Option<String>>(0),
-        ) else {
-            continue;
-        };
-        let mac = hq_core::approval_key::hmac_hex(
-            &key,
-            &hq_core::approval_key::value_approval_message(id, dedup_key.as_deref()),
-        );
-        let _ = c.execute(
-            "UPDATE value_items SET engagement_mac = ?2 WHERE id = ?1",
-            params![id, mac],
-        );
-    }
+    let dedup_key: Option<String> = c.query_row(
+        "SELECT dedup_key FROM value_items WHERE id = ?1",
+        params![id],
+        |r| r.get(0),
+    )?;
+    let mac = hq_core::approval_key::hmac_hex(
+        &key,
+        &hq_core::approval_key::value_approval_message(id, dedup_key.as_deref()),
+    );
+    c.execute(
+        "UPDATE value_items SET engagement_mac = ?2 WHERE id = ?1",
+        params![id, mac],
+    )?;
+    Ok(())
 }
 
 /// True when the newest item with this dedup key was approved through a code
@@ -507,22 +532,29 @@ pub fn latest_engagement_by_dedup(
     db: &Database,
     dedup_key: &str,
 ) -> Result<Option<LatestEngagement>> {
-    db.with_conn(|c| {
-        let row: Option<(String, Option<String>, Option<String>)> = c
-            .query_row(
-                "SELECT state, engagement, expires_at FROM value_items WHERE dedup_key = ?1 ORDER BY created_at DESC, rowid DESC LIMIT 1",
-                params![dedup_key],
-                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
-            )
-            .optional()?;
-        Ok(row.and_then(|(s, engagement, exp)| {
-            ValueState::from_str(&s).map(|state| LatestEngagement {
-                state,
-                engagement,
-                expires_at: parse_opt_ts(exp),
-            })
-        }))
-    })
+    db.with_conn(|c| latest_engagement_on(c, dedup_key))
+}
+
+/// [`latest_engagement_by_dedup`] on a connection the caller holds, for a look that has to share
+/// a transaction with the write that follows it.
+pub(crate) fn latest_engagement_on(
+    c: &rusqlite::Connection,
+    dedup_key: &str,
+) -> Result<Option<LatestEngagement>> {
+    let row: Option<(String, Option<String>, Option<String>)> = c
+        .query_row(
+            "SELECT state, engagement, expires_at FROM value_items WHERE dedup_key = ?1 ORDER BY created_at DESC, rowid DESC LIMIT 1",
+            params![dedup_key],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+        )
+        .optional()?;
+    Ok(row.and_then(|(s, engagement, exp)| {
+        ValueState::from_str(&s).map(|state| LatestEngagement {
+            state,
+            engagement,
+            expires_at: parse_opt_ts(exp),
+        })
+    }))
 }
 
 /// Where the newest request with one dedup key stands, for a producer deciding whether to ask
@@ -718,19 +750,6 @@ pub fn latest_item_by_dedup(
     })
 }
 
-/// Ends every approval `source` raised that the owner gave and no call has spent yet, so it can no
-/// longer let a call through (the request reads as declined). "Stop everything" uses it: waiting
-/// requests are declined, and an approval nobody has used must not survive it either.
-pub fn revoke_unspent_approvals(db: &Database, source: &str) -> Result<usize> {
-    db.with_conn(|c| {
-        Ok(c.execute(
-            "UPDATE value_items SET state = 'dismissed', engagement = 'revoked'
-             WHERE source_task = ?1 AND state = 'engaged' AND engagement = 'approved'",
-            params![source],
-        )?)
-    })
-}
-
 /// State of the newest item with this dedup key in any state, e.g. whether an
 /// approval request was engaged or dismissed. `None` when never emitted.
 pub fn latest_state_by_dedup(db: &Database, dedup_key: &str) -> Result<Option<ValueState>> {
@@ -768,22 +787,43 @@ pub fn approve_by_id(db: &Database, id_or_token: &str) -> Result<bool> {
             return Ok(false);
         };
         let now = Utc::now();
-        let n = c.execute(
-            "UPDATE value_items SET state='engaged', engagement='approved', engaged_at=?2, \
-             engagement_mac=NULL WHERE id = ?1 AND state IN ('pending','routed','delivered')",
-            params![id, ts(&now)],
-        )?;
-        if n > 0 {
-            sign_approvals(c, std::slice::from_ref(id));
-            let _ = crate::approval_decisions::record_for_item_on(
-                c,
-                id,
-                crate::approval_decisions::Verdict::Approved,
-                "cli",
-                &now,
-            );
+        atomically(c, || {
+            if crate::approval_requests::lapse_if_late_on(c, id, &now)? {
+                return Ok(false);
+            }
+            let n = c.execute(
+                "UPDATE value_items SET state='engaged', engagement='approved', engaged_at=?2, \
+                 engagement_mac=NULL WHERE id = ?1 AND state IN ('pending','routed','delivered')",
+                params![id, ts(&now)],
+            )?;
+            if n > 0 {
+                sign_approval(c, id)?;
+                let _ = crate::approval_decisions::record_for_item_on(
+                    c,
+                    id,
+                    crate::approval_decisions::Verdict::Approved,
+                    "cli",
+                    &now,
+                );
+            }
+            Ok(n > 0)
+        })
+    })
+}
+
+/// Puts an answered item back to waiting, because what the answer was for could not be done. The
+/// owner then sees the card again and can answer again, instead of an "approved" nothing came of.
+/// Only an answer given just now, and never a permission request: its approval may be spent.
+pub fn reopen_answer(db: &Database, id: &str) -> Result<bool> {
+    db.with_conn(|c| {
+        if crate::approval_requests::is_permission_on(c, id)? {
+            return Ok(false);
         }
-        Ok(n > 0)
+        Ok(c.execute(
+            "UPDATE value_items SET state='delivered', engagement=NULL, engaged_at=NULL, \
+             engagement_mac=NULL WHERE id = ?1 AND state IN ('engaged','dismissed')",
+            params![id],
+        )? > 0)
     })
 }
 
@@ -807,28 +847,6 @@ pub fn retire(db: &Database, id: &str) -> Result<bool> {
             );
         }
         Ok(n > 0)
-    })
-}
-
-/// Ids of the requests waiting for an owner's yes or no: the call of every tool that asked first
-/// (`owner_approvals`), and the action-needed items `sources` raise (a helper asking for access, a
-/// folder, a merge, a publish). Not questions, reminders or an agent's open dialog.
-pub fn waiting_requests(db: &Database, sources: &[&str]) -> Result<Vec<String>> {
-    db.with_conn(|c| {
-        let marks = vec!["?"; sources.len()].join(",");
-        let sql = format!(
-            "SELECT id FROM value_items WHERE state IN ('pending','routed','delivered')
-               AND (id IN (SELECT item_id FROM owner_approvals)
-                    OR (kind = 'action_needed' AND source_task IN ({marks})))
-             ORDER BY created_at"
-        );
-        let mut stmt = c.prepare(&sql)?;
-        let ids = stmt
-            .query_map(rusqlite::params_from_iter(sources.iter()), |r| {
-                r.get::<_, String>(0)
-            })?
-            .collect::<rusqlite::Result<Vec<_>>>()?;
-        Ok(ids)
     })
 }
 
@@ -898,17 +916,19 @@ pub fn retire_waiting_numbered(db: &Database, prefix: &str) -> Result<usize> {
     })
 }
 
-/// Expire pending/routed items past their TTL. Delivered items are kept for the ledger.
+/// Expire pending/routed items past their TTL, and every permission request past its own: nothing
+/// can answer those any more. Other delivered items are kept for the ledger.
 pub fn gc_expired(db: &Database) -> Result<usize> {
     db.with_conn(|c| {
         let now = Utc::now();
         let _ = crate::approval_decisions::record_expired_owner_approvals_on(c, &now);
+        let lapsed = crate::approval_requests::lapse_due_on(c, &now)?;
         let n = c.execute(
             "UPDATE value_items SET state='expired' \
              WHERE expires_at IS NOT NULL AND expires_at < ?1 AND state IN ('pending','routed')",
             params![ts(&now)],
         )?;
-        Ok(n)
+        Ok(lapsed + n)
     })
 }
 
@@ -986,10 +1006,6 @@ fn escape_like(s: &str) -> String {
 /// one- or two-character prefix that could match many rows at once.
 const MIN_ID_PREFIX_LEN: usize = 4;
 
-/// Dismiss one active item (pending/routed/delivered) by id or id-prefix
-/// (token). Returns true if a row matched. Rejects a prefix shorter than
-/// [`MIN_ID_PREFIX_LEN`] rather than silently dismissing everything it
-/// happens to match.
 /// Undo a clear: puts a dismissed item back while the clear is at most `window_secs` old
 /// (resolutions.md A6). Returns false when it is older, was answered instead, or is unknown.
 pub fn restore_dismissed(db: &Database, id: &str, window_secs: i64) -> Result<bool> {
@@ -1024,6 +1040,9 @@ pub fn restore_cleared_dialog(db: &Database, id: &str, window_secs: i64) -> Resu
     })
 }
 
+/// Dismiss one active item (pending/routed/delivered) by id or id-prefix (token). Returns true if
+/// a row matched. A prefix shorter than [`MIN_ID_PREFIX_LEN`], or one that matches more than one
+/// item, is refused rather than clearing everything it happens to match.
 pub fn dismiss_by_id(db: &Database, id_or_token: &str) -> Result<bool> {
     if id_or_token.len() < MIN_ID_PREFIX_LEN {
         anyhow::bail!(
@@ -1034,8 +1053,14 @@ pub fn dismiss_by_id(db: &Database, id_or_token: &str) -> Result<bool> {
     db.with_conn(|c| {
         let now = Utc::now();
         let pattern = format!("{}%", escape_like(id_or_token));
-        let ids = matching_ids(c, &pattern, "pending','routed','delivered")?;
         atomically(c, || {
+            let ids = matching_ids(c, &pattern, "pending','routed','delivered")?;
+            if ids.len() > 1 {
+                anyhow::bail!(
+                    "'{id_or_token}' matches {} items; give more of the id",
+                    ids.len()
+                );
+            }
             let n = c.execute(
                 "UPDATE value_items SET state='dismissed', engaged_at=?2 \
                  WHERE id LIKE ?1 ESCAPE '\\' AND state IN ('pending','routed','delivered')",
@@ -1192,6 +1217,23 @@ mod tests {
             0
         );
         assert!(crate::inbox_prefs::is_notice(Some(today)));
+    }
+
+    #[test]
+    fn a_line_per_subject_makes_way_for_its_own_next_day_only() {
+        let db = Database::open_memory().unwrap();
+        for key in ["due-tk_1-2026-11-07", "due-tk_12-2026-11-07"] {
+            let item = ValueItem::new("due_reminder", ValueKind::Fyi, "t", "b");
+            emit(&db, &item.with_dedup_key(key)).unwrap();
+        }
+        let expire = |keep: &str| expire_older(&db, "due_reminder", "due-tk_1-", keep).unwrap();
+        assert_eq!(expire("due-tk_1-2026-11-07"), 0);
+        assert_eq!(expire("due-tk_1-2026-11-08"), 1);
+        assert_eq!(
+            expire("due-tk_1-2026-11-08"),
+            0,
+            "the other task keeps its line"
+        );
     }
 
     #[test]
@@ -1768,17 +1810,14 @@ mod tests {
             if expired {
                 item.expires_at = Some(Utc::now() - chrono::Duration::seconds(10));
             }
-            crate::owner_approvals::record_why(
-                &db,
-                &item.id,
+            let call = crate::approval_requests::HeldCall {
                 tool,
-                &args,
-                crate::owner_approvals::Why::Policy,
-                true,
-            )
-            .unwrap();
-            crate::owner_approvals::record_taint_source(&db, &item.id, Some("web_fetch")).unwrap();
-            insert(&db, &item).unwrap();
+                args: &args,
+                why: crate::owner_approvals::Why::Policy,
+                tainted: true,
+                taint_source: Some("web_fetch"),
+            };
+            crate::approval_requests::file_call(&db, &item, &call).unwrap();
             item
         };
 

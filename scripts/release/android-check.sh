@@ -14,7 +14,7 @@ EXPECTED_APP_ID="online.agenthq.app"
 [ $# -ge 1 ] && [ $# -le 2 ] && [ -f "$1" ] || { echo "usage: android-check.sh APK [APP_ID]" >&2; exit 2; }
 apk=$1
 case "${2-$EXPECTED_APP_ID}" in
-    online.agenthq.app|online.agenthq.home|online.agenthq.keys) EXPECTED_APP_ID=${2-$EXPECTED_APP_ID} ;;
+    online.agenthq.app|online.agenthq.home|online.agenthq.keys|online.agenthq.engine) EXPECTED_APP_ID=${2-$EXPECTED_APP_ID} ;;
     *) echo "android-check.sh: unknown app id $2" >&2; exit 2 ;;
 esac
 

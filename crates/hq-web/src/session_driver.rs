@@ -55,9 +55,13 @@ pub(crate) fn spawn_session_driver(state: Arc<WsState>) {
         // The pass comes sooner while a finished helper waits for HQ's decision, so the pings keep
         // their interval; otherwise it is the slow fallback it always was.
         let mut delay = PASS_EVERY;
+        // The supervisor usually runs in the daemon's process, whose wakes ring nothing here.
+        let mut changes = state.db.changes();
+        let mut known = pending_wakes(&state);
         loop {
             tokio::select! {
                 Some(id) = rx.recv() => announce(&state, &id),
+                _ = left_a_new_wake(&state, &mut changes, &known) => {}
                 _ = tokio::time::sleep(delay) => {}
                 _ = TURN_ENDED.notified() => {}
             }
@@ -65,6 +69,8 @@ pub(crate) fn spawn_session_driver(state: Arc<WsState>) {
                 announce(&state, &id);
             }
             drive_due(&state).await;
+            // What is still pending waits for its chat or its time, and not for another look.
+            known = pending_wakes(&state);
             delay = if settle::settling(&state) {
                 settle::SETTLE_PASS_EVERY
             } else {
@@ -72,6 +78,27 @@ pub(crate) fn spawn_session_driver(state: Arc<WsState>) {
             };
         }
     });
+}
+
+type Wakes = std::collections::HashSet<(String, String)>;
+
+fn pending_wakes(state: &WsState) -> Wakes {
+    state
+        .db
+        .with_conn(registry::settle::pending_wakes)
+        .unwrap_or_default()
+}
+
+/// Returns once the database holds a wake that the last pass did not see, whichever process left
+/// it. Any other write costs one small read and wakes nothing.
+async fn left_a_new_wake(state: &WsState, changes: &mut hq_db::changes::Changes, known: &Wakes) {
+    loop {
+        if changes.wait(hq_db::changes::IDLE_FALLBACK).await
+            && !pending_wakes(state).is_subset(known)
+        {
+            return;
+        }
+    }
 }
 
 /// Tell every open tab that a session changed, so task and Sessions panels refresh now instead of on a timer.
@@ -189,6 +216,7 @@ async fn handle_due(
     if !matches!(claimed, Ok(true)) {
         return;
     }
+    let _ = state.db.with_conn(|c| registry::settle::asked(c, &row.id));
     let task = linked_task(state, &row);
     let meta = |mode: &str| json!({"session_id": row.id, "reason": reason, "mode": mode});
     if reason == registry::WAKE_MOVED {
@@ -512,7 +540,7 @@ fn edge_terminal_summary(
         "stopped" => format!("**Session {name} stopped.**{task_note}"),
         _ => format!("**Needs you: session {name} is blocked.**{task_note}"),
     };
-    let mut lines = vec![headline, format!("- Outcome: {outcome}")];
+    let mut lines = vec![headline];
     if let Some(pr) = er.pr_url.as_deref().filter(|s| !s.is_empty()) {
         lines.push(format!("- PR: {pr}"));
     }
@@ -541,8 +569,8 @@ fn edge_terminal_summary(
         ));
     }
     lines.push(format!(
-        "- Spend: {} in / {} out, ${:.4}, {} fix attempt(s)",
-        er.tokens_in, er.tokens_out, er.cost_usd, er.fix_attempts
+        "- Spend: {}",
+        hq_tools::harness_session::edge::spend(er)
     ));
     if let Some(reason) = er
         .blocked_reason
@@ -888,8 +916,14 @@ fn switch_off(
         .last_agent_status
         .as_deref()
         .map_or(String::new(), |s| format!(" Its agent status was {s}."));
+    let next = match row.status == registry::STATUS_RUNNING {
+        true => {
+            "It stays running. Write to it, here or in Helpers, and HQ drives it again with a fresh budget."
+        }
+        false => "Resume it, here or in Helpers, to carry on where it stopped.",
+    };
     let note = format!(
-        "**HQ stopped driving session {}.** {stop} The session last reported {reported}.{status}{} It stays running. Write to it, here or in Helpers, and HQ drives it again with a fresh budget.",
+        "**HQ stopped driving session {}.** {stop} The session last reported {reported}.{status}{} {next}",
         session_name(row),
         task_sentence(task)
     );
@@ -906,6 +940,8 @@ fn switch_off(
 /// Another one right after it adds nothing, so it is not posted until something else about the
 /// session has been said (a block, a driver reply, a stop notice).
 fn last_post_was_finished_update(state: &WsState, session_id: &str) -> bool {
+    // An update a week old is no longer the news. The bound also keeps this off the whole history.
+    let since = (chrono::Utc::now() - chrono::Duration::days(7)).to_rfc3339();
     state
         .db
         .with_conn(|c| {
@@ -913,9 +949,10 @@ fn last_post_was_finished_update(state: &WsState, session_id: &str) -> bool {
                 .query_row(
                     "SELECT json_extract(meta, '$.driver.reason'), json_extract(meta, '$.driver.mode')
                      FROM chat_messages
-                     WHERE json_extract(meta, '$.driver.session_id') = ?1
+                     WHERE role = 'assistant' AND created_at > ?2
+                       AND json_extract(meta, '$.driver.session_id') = ?1
                      ORDER BY created_at DESC, rowid DESC LIMIT 1",
-                    [session_id],
+                    rusqlite::params![session_id, since],
                     |r| Ok((r.get(0)?, r.get(1)?)),
                 )
                 .ok();
@@ -956,7 +993,8 @@ pub(crate) fn drive_turns_today(state: &WsState, session_id: &str) -> i64 {
         .with_conn(|c| {
             Ok(c.query_row(
                 "SELECT COUNT(*) FROM chat_messages
-                 WHERE json_extract(meta, '$.driver.session_id') = ?1
+                 WHERE role = 'assistant'
+                   AND json_extract(meta, '$.driver.session_id') = ?1
                    AND json_extract(meta, '$.driver.mode') = 'drive'
                    AND created_at > ?2",
                 rusqlite::params![session_id, since],

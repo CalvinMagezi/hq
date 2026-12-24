@@ -14,6 +14,7 @@ use hq_core::approval_key::args_digest;
 use hq_core::config::PublishConfig;
 use hq_core::merge_check::{NEVER_MERGE_REASON, parse_pr_ref};
 use hq_core::types::{ValueItem, ValueKind};
+use hq_db::approval_requests;
 use hq_db::value_items::{self, ApprovalGate, RequestState};
 use hq_tool_api::registry::HqTool;
 use hq_tool_api::util::arg_str;
@@ -93,7 +94,7 @@ fn gate(db: &Database, ready: &MergeOutcome) -> Result<Gate> {
             if value_items::count_waiting_with_prefix(db, KEY_PREFIX)? >= MAX_WAITING {
                 bail!("too many merge requests are waiting on the owner; wait for them to answer");
             }
-            value_items::insert(db, &ask_item(ready, key))?;
+            approval_requests::file(db, &ask_item(ready, key))?;
             Ok(Gate::Wait)
         }
     }

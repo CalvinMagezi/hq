@@ -59,6 +59,9 @@ data class FirstRunUi(
     val notice: String? = null,
 )
 
+/** Whether the AI sign-in on the screen is still the one [other] held. */
+internal fun FirstRunUi.sameKeyAs(other: FirstRunUi): Boolean = provider == other.provider && key == other.key && baseUrl == other.baseUrl
+
 class FirstRunViewModel(app: Application, initial: Step?) : AndroidViewModel(app) {
     private val store = FirstRunStore(app)
     private val mutableUi = MutableStateFlow(FirstRunUi(step = initial))
@@ -366,7 +369,8 @@ class FirstRunViewModel(app: Application, initial: Step?) : AndroidViewModel(app
         mutableUi.update { it.copy(checking = true, error = null, checkResult = null) }
         viewModelScope.launch {
             val status = KeyCheck.status(KeyCheck.request(s.provider, s.key, s.baseUrl))
-            mutableUi.update { it.copy(checking = false, checkResult = KeyCheck.message(status)) }
+            // A key, service or address changed while the check was out was not the one checked.
+            mutableUi.update { it.copy(checking = false, checkResult = if (it.sameKeyAs(s)) KeyCheck.message(status) else null) }
         }
     }
 

@@ -126,18 +126,23 @@ fn append_done_today(vault_path: &Path, day: &str, line: &str) -> std::io::Resul
         head
     };
     text.push_str(line);
-    std::fs::write(&path, text)
+    hq_core::fs_atomic::write_atomic(&path, text.as_bytes())
 }
 
 /// Best-effort: records a completion HQ made (a passing verdict, or a closed veto window). `how` is
 /// a short fixed sentence about the evidence, never task text.
 pub fn notify_completed(vault_path: &Path, task: &t::Task, how: &str) {
-    let now = chrono::Utc::now();
+    let db = hq_db::Database::open(&vault_path.join("_data").join("vault.db"));
+    // The owner's own day and clock: work done at one in the morning belongs to that morning.
+    let now = match &db {
+        Ok(db) => hq_db::owner_clock::local(db, chrono::Utc::now()),
+        Err(_) => chrono::Local::now().fixed_offset(),
+    };
     let line = done_line(task, how, &now.format("%H:%M").to_string());
     if let Err(e) = append_done_today(vault_path, &now.format("%Y-%m-%d").to_string(), &line) {
         tracing::warn!(error = %e, task_id = %task.id, "task-done: could not update the day's note");
     }
-    let db = match hq_db::Database::open(&vault_path.join("_data").join("vault.db")) {
+    let db = match db {
         Ok(db) => db,
         Err(e) => {
             tracing::warn!(error = %e, task_id = %task.id, "task-done: could not open the database");

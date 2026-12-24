@@ -42,6 +42,7 @@ export function HomeSection<T>({ title, state, emptyText, failedKey, onRetry, re
           </button>
         </div>
       )}
+      {!connected && state.kind === 'error' && <p className="a-body-sm a-muted">{t('outcome_retries_when_back')}</p>}
       {state.kind === 'ready' && render(state.items)}
     </section>
   )

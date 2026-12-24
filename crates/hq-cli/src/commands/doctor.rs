@@ -9,7 +9,7 @@ pub async fn run(config: &HqConfig) -> Result<()> {
     issues += report_install();
     issues += report_skill_issues(config);
     report_backup(config);
-    report_bash_sandbox(config);
+    issues += report_bash_sandbox(config);
     report_agent_sandbox(config);
     report_machine_profile(config);
     super::storage_doctor::doctor(config);
@@ -24,7 +24,7 @@ pub async fn run(config: &HqConfig) -> Result<()> {
     report_state_rules();
     report_acp_agents(config);
     report_spend_ledger(config);
-    super::health::print_summary(issues, "hq doctor");
+    super::health::print_summary(issues, config, "hq doctor");
     Ok(())
 }
 
@@ -385,7 +385,16 @@ fn backup_lines(health: &hq_backup::health::Health) -> Vec<String> {
 fn report_agent_sandbox(config: &HqConfig) {
     let sb = &config.agent_host.sandbox;
     println!("\nCoding-agent sandbox");
-    println!("  --  default profile: {:?}", sb.profile);
+    use hq_core::config::SandboxProfile;
+    let profile = match sb.profile {
+        SandboxProfile::Open => {
+            "open: agents read and write your files, but not HQ's own keys or other accounts' logins"
+        }
+        SandboxProfile::Strict => {
+            "strict: agents reach their project and the allowed network addresses only"
+        }
+    };
+    println!("  --  default profile is {profile}");
     if sb.strict_paths.is_empty() {
         println!("  --  no strict_paths: every folder runs under the default profile");
         return;
@@ -400,13 +409,15 @@ fn report_agent_sandbox(config: &HqConfig) {
     println!("  --  network allowlist in force: {}", allowed.join(", "));
 }
 
-fn report_bash_sandbox(config: &HqConfig) {
-    use hq_agent::bash_sandbox::{BashSettings, host_sandbox_status};
+fn report_bash_sandbox(config: &HqConfig) -> usize {
+    use hq_agent::bash_sandbox::{BashSettings, SandboxStatus, host_sandbox_status};
 
     let settings = BashSettings::from_config(&config.governance.bash, Vec::new());
-    let (label, text) = host_sandbox_status(&settings).describe();
+    let status = host_sandbox_status(&settings);
+    let (label, text) = status.describe();
     println!("\nBash sandbox");
     println!("  {label}  {text}");
+    usize::from(status == SandboxStatus::Refusing)
 }
 
 /// Surface skills that can never fire. Non-fatal — `hq skills validate` is the

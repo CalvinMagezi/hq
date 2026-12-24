@@ -8,6 +8,7 @@ import { Panes, PaneHead } from '~/components/ui/Panes'
 import { BackLink } from '~/components/vault/NoteViews'
 import { folderTrail, noteName } from '~/components/vault/noteRows'
 import { t, tn } from '~/strings'
+import { LoadFailed } from '~/components/ui/LoadFailed'
 import '~/components/vault/notes.css'
 
 const NOTEBOOKS = 'Notebooks'
@@ -81,7 +82,8 @@ function TrashPage() {
                     <PaneHead title={t('notes_trash')} back={<BackLink path={NOTEBOOKS} />} />
                     <div className="an-home">
                         {trash.data && <p className="a-body-sm a-muted">{t('trash_intro', { days: trash.data.retention_days })}</p>}
-                        {trash.isError && <p role="alert" className="a-body-sm a-muted">{t('trash_load_failed')}</p>}
+                        {trash.isPending && <p role="status" className="a-body-sm a-muted">{t('trash_loading')}</p>}
+                        {trash.isError && <LoadFailed text={t('trash_load_failed')} onRetry={() => void trash.refetch()} />}
                         {trash.data && items.length === 0 && <p className="a-body-sm a-muted">{t('trash_empty')}</p>}
                         {items.length > 0 && (
                             <div className="a-set" style={{ margin: 0 }}>

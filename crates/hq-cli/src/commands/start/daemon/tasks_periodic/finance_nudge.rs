@@ -42,7 +42,11 @@ pub fn nudge_item(s: &Summary, today: NaiveDate, week: &str) -> Option<ValueItem
         ));
     }
     let title = if s.waiting_for_review > 0 {
-        format!("{} finance rows to review", s.waiting_for_review)
+        format!(
+            "{} finance row{} to review",
+            s.waiting_for_review,
+            if s.waiting_for_review == 1 { "" } else { "s" }
+        )
     } else {
         "Your finance ledger is out of date".to_string()
     };
@@ -115,6 +119,7 @@ mod tests {
     #[test]
     fn the_item_holds_no_amount_name_or_dash() {
         let item = nudge_item(&summary_of(1, "2026-03-01"), day("2026-03-20"), "w").unwrap();
+        assert_eq!(item.title, "1 finance row to review");
         assert!(item.body.contains("1 finance row is waiting"));
         assert!(!item.body.contains('\u{2014}') && !item.body.contains("UGX"));
     }

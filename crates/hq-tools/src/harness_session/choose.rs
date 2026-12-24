@@ -875,7 +875,8 @@ pub fn next_opening(
         .min_by_key(|(at, _)| *at)
 }
 
-/// The agent for a start that names none, or an error saying what each candidate lacked.
+/// [`resolve_auto_for`] for work nothing is known about.
+#[cfg(test)]
 pub fn resolve_auto(
     db: &Arc<Database>,
     cfg: &HqConfig,
@@ -887,8 +888,9 @@ pub fn resolve_auto(
     resolve_auto_for(db, cfg, host, purpose, avoid, allowed, &Work::standard())
 }
 
-/// [`resolve_auto`] for work of a known weight: light work prefers the lanes trusted with the
-/// least, heavy work the ones trusted with the most.
+/// The agent for a start that names none, for work of a known weight, or an error saying what each
+/// candidate lacked: light work prefers the lanes trusted with the least, heavy work the ones
+/// trusted with the most.
 pub fn resolve_auto_for(
     db: &Arc<Database>,
     cfg: &HqConfig,
@@ -903,7 +905,7 @@ pub fn resolve_auto_for(
     resolve_auto_with(db, cfg, host, Some(purpose), avoid, allowed, &ctx)
 }
 
-/// Same as [`resolve_auto`], with an explicit [`Context`].
+/// Same as [`resolve_auto_for`], with an explicit [`Context`].
 pub fn resolve_auto_with(
     db: &Arc<Database>,
     cfg: &HqConfig,

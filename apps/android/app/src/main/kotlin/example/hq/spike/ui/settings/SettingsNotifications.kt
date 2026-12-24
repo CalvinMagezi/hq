@@ -147,7 +147,7 @@ internal fun Notifications(ui: SettingsUi, actions: SettingsActions) {
         // A sample ask, so the owner (and a paired watch) can be seen showing both wordings without waiting for a real one.
         val testContext = androidx.compose.ui.platform.LocalContext.current
         Text(stringResource(R.string.notif_test_line), style = SmallText, color = Mts.InkMuted, modifier = Modifier.padding(start = 20.dp, top = 12.dp, end = 20.dp))
-        Box(Modifier.padding(start = 8.dp, top = 4.dp)) { DialogButton(stringResource(R.string.notif_test_button)) { AlertPoster.postTest(testContext) } }
+        Box(Modifier.padding(start = 8.dp)) { TextLink(stringResource(R.string.notif_test_button), Mts.BrandBlue) { AlertPoster.postTest(testContext) } }
         WristRow()
         LockRow()
         Label(stringResource(R.string.notif_group_channels))
@@ -266,7 +266,7 @@ private fun DetailsRow(n: NotifFacts, onChange: (Boolean) -> Unit) {
             Text(line, style = HqType.BodySm, color = Mts.InkMuted)
         }
     }
-    Group {
+    Group(spaced = true) {
         Box(Modifier.alpha(if (n.secure) 1f else 0.5f)) {
             if (stacked) {
                 Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) { toggle(); words(Modifier) }
@@ -391,7 +391,7 @@ private fun ServerField(label: String, value: String, hint: String, busy: Boolea
 private fun LockRow() {
     val context = androidx.compose.ui.platform.LocalContext.current
     var on by remember { mutableStateOf(AlertPoster.lockAnswers(context)) }
-    Group {
+    Group(spaced = true) {
         Row(Modifier.fillMaxWidth().heightIn(min = 64.dp).padding(horizontal = 16.dp, vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(16.dp), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
                 Text(stringResource(R.string.notif_lock_title), style = HqType.BodyBold, color = Mts.Ink)

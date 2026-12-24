@@ -41,6 +41,7 @@ formulas, animation, and a desktop or native UI.
 | Rules for the code | `crates/suite/CLAUDE.md` |
 | Measuring real files | [MEASURE.md](MEASURE.md) |
 | Making a document smaller | [SHRINK.md](SHRINK.md) |
+| Changing someone else's file in place | [EDIT_IN_PLACE.md](EDIT_IN_PLACE.md) |
 
 ## Why inside this repository
 

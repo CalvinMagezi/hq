@@ -18,7 +18,7 @@ use hq_core::grants::{
 };
 use hq_core::types::{ValueItem, ValueKind};
 use hq_db::sandbox_grants::{self as store, NewGrant};
-use hq_db::{Database, value_items};
+use hq_db::{Database, approval_requests, value_items};
 use hq_tool_api::registry::HqTool;
 use hq_tool_api::util::arg_str;
 use serde_json::{Value, json};
@@ -426,7 +426,7 @@ fn file_for_owner(
     let mut item =
         ValueItem::new(SOURCE, ValueKind::ActionNeeded, title, body).with_dedup_key(key_for(id));
     item.expires_at = Some(chrono::Utc::now() + chrono::Duration::seconds(REQUEST_TTL_SECS));
-    value_items::insert(db, &item)?;
+    approval_requests::file(db, &item)?;
     Ok(())
 }
 

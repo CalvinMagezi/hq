@@ -406,6 +406,29 @@ impl<'a> S1Context<'a> {
     }
 }
 
+/// The provenance of a read once its reply is in. CI of an allowlisted repository is internal by its
+/// arguments, but a run for a pull request from somebody else's fork holds that person's words: the
+/// job names, the output of their tests. The reply says so (`has_outside_ci_text`).
+pub(super) fn judged_by_reply(
+    tool: &str,
+    provenance: TaintProvenance,
+    result: &anyhow::Result<hq_core::types::ToolResult>,
+) -> TaintProvenance {
+    if tool != "github_read" || provenance != TaintProvenance::Internal {
+        return provenance;
+    }
+    let outside = |text: &str| hq_tools::github::has_outside_ci_text(text);
+    let external = match result {
+        Ok(reply) => reply.content.iter().any(|c| outside(&c.text)),
+        Err(_) => false,
+    };
+    if external {
+        TaintProvenance::External
+    } else {
+        provenance
+    }
+}
+
 /// Parse a GitHub API `repos/<owner>/<name>[/<subpath>]` endpoint into `(owner/name, subpath)`.
 /// Rejects path traversal, whitespace/control characters, and non-`repos/` paths.
 fn parse_repo_api_endpoint(endpoint: &str) -> Option<(String, String)> {
@@ -452,6 +475,9 @@ fn is_internal_github_api_subpath(subpath: &str) -> bool {
         return false;
     }
     match segments.as_slice() {
+        // A raw log and a run's job names say nothing about whose change ran, and may be a fork's:
+        // `ci_failure_tail` reads them with that answer.
+        ["actions", .., "logs" | "jobs"] | ["actions", "jobs", ..] => false,
         ["actions", ..] | ["branches", ..] => true,
         ["commits", r, "status" | "check-runs" | "check-suites"] => !r.is_empty(),
         ["git", "refs" | "ref", ..] => true,

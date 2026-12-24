@@ -13,7 +13,8 @@ import java.io.IOException
 /** What a take-over came to. */
 sealed interface TakeoverOutcome {
     data object Done : TakeoverOutcome
-    class Failed(val reason: String) : TakeoverOutcome
+    /** [unchanged]: nothing was put in place, so the same words can be put right and tried again. */
+    class Failed(val reason: String, val unchanged: Boolean = false) : TakeoverOutcome
 }
 
 /**
@@ -61,7 +62,7 @@ object Takeover {
             secret.createNewFile()
             android.system.Os.chmod(secret.path, RestoreLogic.FILE_MODE)
             secret.writeText(RestoreLogic.wordsFileText(words))
-            val lib = File(app.applicationInfo.nativeLibraryDir, "libhq.so")
+            val lib = example.hq.spike.engine.HqBinary.current(app)
             val home = File(app.filesDir, "hqhome")
             val output = File(app.cacheDir, "words-check-output.txt")
             val pb = ProcessBuilder(listOf(lib.path, "backup", "verify", copy.path, "--phrase-file", secret.path)).redirectErrorStream(true).redirectOutput(output)
@@ -97,7 +98,7 @@ object Takeover {
     /** Keeps this phone's pairings in [restored] and claims the next term. Null when it worked, otherwise why not. */
     private fun claim(app: Context, restored: File, hub: String?): String? {
         val home = File(app.filesDir, "hqhome")
-        val lib = File(app.applicationInfo.nativeLibraryDir, "libhq.so")
+        val lib = example.hq.spike.engine.HqBinary.current(app)
         val output = File(app.cacheDir, "takeover-output.txt")
         val pb = ProcessBuilder(claimArgs(lib.path, File(home, ".vault").path, hub)).redirectErrorStream(true).redirectOutput(output)
         pb.environment().apply {
@@ -129,7 +130,7 @@ object Takeover {
         val app = context.applicationContext
         val hub = BridgeSupervisor.followTarget(app)
         return when (val r = Restore.run(context, Uri.fromFile(copy), BackupSecret.Words(words)) { restored -> claim(app, restored, hub) }) {
-            is RestoreOutcome.Failed -> TakeoverOutcome.Failed(r.reason)
+            is RestoreOutcome.Failed -> TakeoverOutcome.Failed(r.reason, unchanged = true)
             RestoreOutcome.Done -> {
                 BridgeSupervisor.stopFollowing(context)
                 // The bridge still has the replaced database open.

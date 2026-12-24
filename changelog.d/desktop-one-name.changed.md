@@ -1,0 +1,1 @@
+**The desktop app calls itself AgentHQ everywhere.** Its own pages, and the web and phone where they speak of it, still said "HQ Hub", a name the app no longer has. When HQ is stopped, the window now says where to start it: Building in the sidebar, then This computer.

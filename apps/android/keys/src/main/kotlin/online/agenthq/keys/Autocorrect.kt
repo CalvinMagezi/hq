@@ -1,6 +1,7 @@
 package online.agenthq.keys
 
 import online.agenthq.lexicon.WordIndex
+import online.agenthq.lexicon.WordList
 import android.text.InputType
 import kotlin.math.ln
 
@@ -19,7 +20,11 @@ internal data class Suggestions(val candidates: List<Candidate> = emptyList(), v
 internal const val LOOKBACK = 64
 private const val MIN_WORD = 2
 private const val MIN_AUTOCORRECT_WORD = 3
+/** A wrong letter from across the keyboard is only trusted as a slip in a word with this many others around it. */
+private const val MIN_FAR_WORD = 6
 private const val DOMINANCE = 3.0
+/** The same for a word that takes an odder slip to reach than the best one does. */
+private const val FAR_DOMINANCE = 15.0
 // Keeps the very commonest words from swamping all others on rank alone.
 private const val RANK_FLOOR = 50.0
 private const val FAR_KEY = 1.6
@@ -84,55 +89,66 @@ internal fun matchCase(typed: String, word: String): String = when {
     else -> word
 }
 
-// Letters only is all the letter page types, so these come back with their apostrophe. Words that are
-// also words without it ("its", "were", "well", "id", "ill") are left out.
+// What is typed without its apostrophe and is no word as it stands, so it is put right.
 private val CONTRACTIONS = listOf(
-    "aren't", "can't", "couldn't", "didn't", "doesn't", "don't", "hadn't", "hasn't", "haven't", "he'd", "here's",
-    "I'm", "I've", "isn't", "it'll", "she's", "shouldn't", "that's", "there's", "they're", "they've", "wasn't",
-    "weren't", "we've", "what's", "where's", "won't", "wouldn't", "you'd", "you'll", "you're", "you've",
+    "ain't", "aren't", "can't", "could've", "couldn't", "didn't", "doesn't", "don't", "hadn't", "hasn't", "haven't",
+    "he'd", "he's", "here's", "how's", "I'm", "I've", "isn't", "it'd", "it'll", "might've", "mustn't", "o'clock", "she's",
+    "should've", "shouldn't", "that'll", "that's", "there's", "they'd", "they'll", "they're", "they've", "wasn't", "we've",
+    "weren't", "what's", "when's", "where's", "who'd", "who's", "won't", "would've", "wouldn't", "y'all", "you'd", "you'll",
+    "you're", "you've",
 ).associateBy { it.lowercase().replace("'", "") } + ("i" to "I")
 
-/** [typed] with its apostrophe, or the pronoun "I", or null. */
-private fun contraction(typed: String): String? {
-    val full = CONTRACTIONS[typed.lowercase()] ?: return null
-    val cased = if (typed.length > 1 && typed.all { it.isUpperCase() }) {
-        full.uppercase()
-    } else if (typed.first().isUpperCase()) {
-        full.replaceFirstChar { it.uppercase() }
-    } else {
-        full
-    }
-    return cased.takeIf { it != typed }
+// These are words without it too, so they are only offered.
+private val MAYBE_CONTRACTIONS =
+    listOf("he'll", "I'd", "I'll", "it's", "let's", "she'd", "she'll", "we'd", "we'll", "we're").associateBy { it.lowercase().replace("'", "") }
+
+// Common misspellings that are more than one slip away from the right word, or as near to another one.
+private val MISSPELLINGS = mapOf(
+    "accomodation" to "accommodation", "collegue" to "colleague", "collegues" to "colleagues", "dissapear" to "disappear",
+    "dissapoint" to "disappoint", "dissapointed" to "disappointed", "embarass" to "embarrass", "embarassed" to "embarrassed",
+    "embarassing" to "embarrassing", "fourty" to "forty", "maintainance" to "maintenance", "noticable" to "noticeable",
+    "peice" to "piece", "pronounciation" to "pronunciation", "recomend" to "recommend", "reccomend" to "recommend",
+    "schedual" to "schedule", "seperately" to "separately", "tommorow" to "tomorrow", "tommorrow" to "tomorrow",
+    "tomorow" to "tomorrow", "tounge" to "tongue", "usefull" to "useful", "wierd" to "weird",
+)
+
+/** What [typed] always stands for: the word with its apostrophe, the pronoun "I", a common misspelling put right. Or null. */
+private fun alwaysMeans(typed: String): String? {
+    val full = typed.lowercase().let { CONTRACTIONS[it] ?: MISSPELLINGS[it] } ?: return null
+    return matchCase(typed, full).takeIf { it != typed }
 }
 
 /**
  * The strip for [word]. A word typed right shows longer words that start with it. A wrong one shows the typed
  * word in quotes, then corrections and completions. A name or an acronym (a capital anywhere but the start of
  * a sentence, or inside the word) is never corrected. [Suggestions.autoCorrect] is set only when the best
- * correction is clearly better: one edit away, a word of three letters or more, and no other word that is as
- * likely a slip comes within [DOMINANCE] times as common.
+ * correction is clearly better: one edit away, common enough for the slip it takes ([Ranked.isLikelySlip]), and no
+ * other word that is as likely a slip comes within [DOMINANCE] times as common.
  */
-internal fun suggest(word: TypedWord, index: WordIndex, completions: Completions? = null, personal: Personal? = null): Suggestions {
+internal fun suggest(word: TypedWord, words: WordList, personal: Personal? = null): Suggestions {
     val text = word.text
-    contraction(text)?.takeIf { personal?.knows(text) != true }?.let { fixed ->
+    alwaysMeans(text)?.takeIf { personal?.knows(text) != true }?.let { fixed ->
         return Suggestions(listOf(Candidate(text, typed = true), Candidate(fixed, typed = false)), fixed)
     }
     if (text.length < MIN_WORD) return Suggestions.None
+    val index = words.index
     val first = text[0]
     val lower = text.lowercase()
     val name = text.drop(1).any { it.isUpperCase() } || (first.isUpperCase() && !word.atSentenceStart)
-    // One's own words first, as they are written, then the common ones.
-    val own = personal?.completions(lower, SHOWN).orEmpty().map { matchCase(text, it) }
-    val longer = (own + completions?.of(lower, SHOWN).orEmpty().map { matchCase(text, it) }).distinct().take(SHOWN)
+    // The word as it is written, then one's own words, then the common ones.
+    val whole = listOf(MAYBE_CONTRACTIONS[lower]?.takeUnless { name } ?: words.written(lower))
+    val own = personal?.completions(lower, SHOWN).orEmpty()
+    val longer = (whole + own + words.completions.of(lower, SHOWN).map(words::written))
+        .map { matchCase(text, it) }.filter { it != text && it != lower }.distinct().take(SHOWN)
     if (name || index.contains(lower) || personal?.knows(lower) == true) {
         return if (longer.isEmpty()) Suggestions.None else Suggestions(longer.map { Candidate(it, typed = false) })
     }
 
     val matches = index.lookup(lower).map { Ranked(it, lower) }.sortedWith(compareBy({ it.distance }, { it.group }, { it.score }))
     val best = matches.firstOrNull()
-    val clear = best != null && best.distance == 1 && text.length >= MIN_AUTOCORRECT_WORD &&
+    val clear = best != null && best.distance == 1 && best.isLikelySlip &&
         matches.drop(1).none { it.distance == 1 && best.isRivalledBy(it) }
-    val corrections = matches.map { matchCase(text, it.word) }
+    val corrections = matches.map { matchCase(text, words.written(it.word)) }
     val offered = LinkedHashSet<String>().apply {
         // A word still being typed is likelier than one two mistakes away, so then completions lead.
         if (best?.distance == 1) add(corrections.first())
@@ -153,13 +169,30 @@ private class Ranked(match: WordIndex.Match, typed: String) {
     val rank = match.rank
     val distance = match.distance
     private val slip = if (distance == 1) slip(typed, word) else 0
+
+    /**
+     * True when [typed] is likelier to be a slip for this word than a word the list does not hold: a name, slang, a
+     * word from another language. The shorter the word and the odder the slip, the more common this one has to be.
+     */
+    val isLikelySlip = rank < when {
+        typed.length < MIN_AUTOCORRECT_WORD || isPlural(typed, word) -> 0
+        slip == 2 && (typed.length < MIN_FAR_WORD || typed[0] != word[0]) -> 0
+        typed.length == 3 || typed[0] != word[0] -> 1_000
+        typed.length == 4 -> 3_000
+        slip == 2 -> 6_000
+        typed.length == 5 -> 8_000
+        else -> 12_000
+    }
     val group = if (slip == 0) 0 else 1
     val score = ln(rank + RANK_FLOOR) + if (slip == 2) FAR_KEY else 0.0
 
     /** True when [other], sorted after this word, is too likely for this one to be typed unasked. */
     fun isRivalledBy(other: Ranked): Boolean =
-        if (other.group == group) other.score - score < ln(DOMINANCE) else (other.rank + 1) * DOMINANCE < rank
+        if (other.group == group) other.score - score < ln(DOMINANCE) else (other.rank + 1) * (if (other.slip == 2) FAR_DOMINANCE else DOMINANCE) < rank
 }
+
+/** "scoreboards" is not a slip for "scoreboard". */
+private fun isPlural(typed: String, word: String) = typed.length == word.length + 1 && typed.endsWith('s') && typed.startsWith(word)
 
 /** Two common words run together ("thankyou"), when the space was missed. */
 private fun splitInTwo(typed: String, index: WordIndex): String? {

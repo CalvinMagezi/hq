@@ -1012,7 +1012,7 @@ mod tests {
         let notice = ValueItem::new(
             hq_core::briefs::NOTICE_SOURCE,
             ValueKind::Fyi,
-            "Morning: 2 decisions, 1 failed overnight",
+            "Morning: 2 decisions, 1 helper failed",
             "",
         )
         .with_dedup_key("brief-notice-2030-01-02");
@@ -1026,7 +1026,7 @@ mod tests {
         assert_eq!(push(dir.path(), true).dispatch_once(&db).await.unwrap(), 1);
         assert_eq!(received.requests.lock().unwrap().len(), 1);
         let said = parsed(&notice, None, true);
-        assert_eq!(said["title"], "Morning: 2 decisions, 1 failed overnight");
+        assert_eq!(said["title"], "Morning: 2 decisions, 1 helper failed");
         assert_eq!(said["body"], "");
         assert_eq!(said["kind"], "updates");
         assert_eq!(said["url"], "/inbox");
@@ -1059,7 +1059,7 @@ mod tests {
         let helper = ValueItem::new(
             "session-supervisor",
             ValueKind::ActionNeeded,
-            "Harness session 'x' is waiting for you",
+            "Helper 'x' is waiting for you",
             "b",
         );
         let ask = ValueItem::new(
@@ -1183,7 +1183,7 @@ mod tests {
         ValueItem::new(
             "session-supervisor",
             ValueKind::ActionNeeded,
-            "Harness session 'copilot' is waiting for you",
+            "Helper 'copilot' is waiting for you",
             "Session hs-1 on laptop is blocked on a prompt or approval:\nrm -rf /tmp/x",
         )
         .with_dedup_key("session-blocked-hs-1-7")
@@ -1248,7 +1248,7 @@ mod tests {
         let stuck = ValueItem::new(
             "session-supervisor",
             ValueKind::ActionNeeded,
-            "Harness session 'x' keeps showing a prompt",
+            "Helper 'x' keeps showing a prompt",
             "Session hs-2 on laptop",
         )
         .with_dedup_key("session-dismiss-cap-hs-2");

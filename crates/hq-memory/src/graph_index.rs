@@ -253,7 +253,7 @@ pub fn rebuild(db: &Database, vault: &VaultClient) -> Result<(usize, usize)> {
 fn rebuild_inner(db: &Database, vault: &VaultClient) -> Result<(usize, usize)> {
     let pages = load_pages(vault)?;
     db.with_conn(|conn| {
-        let tx = conn.unchecked_transaction()?;
+        let tx = hq_db::write_tx::immediate(conn)?;
         tx.execute("DELETE FROM entity_edges", [])?;
         tx.execute("DELETE FROM entity_nodes", [])?;
         let mut slug_to_id = HashMap::new();

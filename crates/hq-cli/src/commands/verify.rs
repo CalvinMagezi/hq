@@ -256,6 +256,32 @@ fn rollout(
     Ok(())
 }
 
+fn mode_says(mode: hq_core::config::VerificationMode) -> &'static str {
+    use hq_core::config::VerificationMode as Mode;
+    match mode {
+        Mode::Off => "off",
+        Mode::Shadow => "on trial: it gives its opinion of finished tasks and moves nothing",
+        Mode::Enforce => "on: a task completes only when it passes or you say so",
+    }
+}
+
+fn gate_says(gate: hq_core::config::AutonomyGate) -> &'static str {
+    use hq_core::config::AutonomyGate as Gate;
+    match gate {
+        Gate::Off => "they are counted and hold nothing back",
+        Gate::Demote => "a tier they show cannot be trusted sends its tasks to you",
+        Gate::Require => "a tier completes tasks by itself only once they show it can be trusted",
+    }
+}
+
+fn state_says(state: t::Autonomy) -> &'static str {
+    match state {
+        t::Autonomy::Earned => "trusted",
+        t::Autonomy::Insufficient => "not enough audits yet to say",
+        t::Autonomy::Withdrawn => "not trusted",
+    }
+}
+
 fn percent(rate: Option<f64>) -> String {
     rate.map_or_else(|| "no data".to_string(), |r| format!("{:.0}%", r * 100.0))
 }
@@ -280,8 +306,10 @@ fn status(
     }
     writeln!(
         out,
-        "Verification: {:?}, autonomy gate {:?}, verifier {}\n",
-        cfg.mode, cfg.autonomy_gate, cal.verifier_config
+        "Verification is {}.\nAudits: {}.\nVerifier: {}\n",
+        mode_says(cfg.mode),
+        gate_says(cfg.autonomy_gate),
+        cal.verifier_config
     )?;
     if waiting.is_empty() {
         writeln!(out, "No task is waiting on anyone.")?;
@@ -306,9 +334,9 @@ fn status(
     for tier in &cal.tiers {
         writeln!(
             out,
-            "Tier {}: {:?}. {} audits, {} disagreed{}, {} escapes in 30 days",
+            "Tier {}: {}. {} audits, {} disagreed{}, {} escapes in 30 days",
             tier.tier,
-            tier.state,
+            state_says(tier.state),
             tier.audits,
             tier.disagreements,
             tier.disagreement_upper
@@ -694,12 +722,10 @@ fn holds(db: &Database, json: bool, out: &mut dyn Write) -> Result<()> {
             || (h.task_id.clone(), String::new()),
             |task| (task.display_id, task.title),
         );
-        let at = chrono::DateTime::from_timestamp(h.release_at, 0)
-            .map(|d| d.format("%Y-%m-%d %H:%M").to_string())
-            .unwrap_or_default();
+        let at = super::own_clock_secs(h.release_at);
         writeln!(
             out,
-            "{display}: {title}\n    completes at {at} UTC unless vetoed"
+            "{display}: {title}\n    completes at {at} unless vetoed"
         )?;
     }
     writeln!(out, "\nhq verify veto <task> --note \"what is wrong\"")?;
@@ -773,7 +799,10 @@ mod tests {
         let db = Database::open_memory().unwrap();
         let text = run_to_string(&db, "status", None, None);
         assert!(text.contains("No task is waiting on anyone."), "{text}");
-        assert!(text.contains("Tier 1: Insufficient"), "{text}");
+        assert!(
+            text.contains("Tier 1: not enough audits yet to say"),
+            "{text}"
+        );
         assert!(text.contains("0 of 30 audits answered"), "{text}");
         assert!(text.contains("caught 0 of 0"), "{text}");
     }

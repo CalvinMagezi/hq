@@ -555,8 +555,7 @@ mod tests {
     use crate::thread_folds::{NewFold, insert};
 
     fn setup() -> (Connection, String, Vec<String>) {
-        let conn = Connection::open_in_memory().unwrap();
-        crate::migrations::run(&conn).unwrap();
+        let conn = crate::test_template::memory();
         let t = create_thread(&conn, "t", "user", "user").unwrap().thread_id;
         let texts = [
             ("user", "The school fees are UGX 1,350,000 this term"),
@@ -652,8 +651,7 @@ mod tests {
 
     #[test]
     fn the_owners_chats_include_messages_written_from_any_app_but_not_other_platforms() {
-        let conn = Connection::open_in_memory().unwrap();
-        crate::migrations::run(&conn).unwrap();
+        let conn = crate::test_template::memory();
         let main = crate::chat::main_thread(&conn).unwrap().thread_id;
         for via in ["web", "android", "telegram", "discord", "desktop"] {
             crate::chat::add_message_via(

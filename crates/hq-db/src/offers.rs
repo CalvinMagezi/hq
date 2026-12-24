@@ -224,7 +224,7 @@ pub fn schedule(
     if !offer.kind.starts_with(SCHEDULABLE_PREFIX) {
         return Ok(None);
     }
-    let tx = conn.unchecked_transaction()?;
+    let tx = crate::write_tx::immediate(conn)?;
     // In `offer_log` a scheduled step is a Yes: the person wanted it, just later.
     let answered = answer(&tx, message_id, Answer::Yes, now)?;
     if answered.is_some() {
@@ -272,7 +272,7 @@ pub fn later(
     if offer.later_used {
         return Ok(LaterOutcome::AlreadyUsed);
     }
-    let tx = conn.unchecked_transaction()?;
+    let tx = crate::write_tx::immediate(conn)?;
     if answer(&tx, message_id, Answer::Later, now)?.is_none() {
         return Ok(LaterOutcome::NoOffer);
     }
@@ -340,7 +340,7 @@ type LaterRow = (String, String, String, String, String, bool);
 /// answered so the inbox stops showing it.
 fn deliver_later_row(conn: &Connection, row: &LaterRow, now: i64) -> Result<bool> {
     let (item_id, thread_id, offer, line, reply, send) = row;
-    let tx = conn.unchecked_transaction()?;
+    let tx = crate::write_tx::immediate(conn)?;
     // Whoever deletes the row owns the return, so two callers never bring it back twice.
     let owned = tx.execute(
         "DELETE FROM offer_later WHERE item_id = ?1",
@@ -436,7 +436,7 @@ pub fn deliver_due(conn: &Connection, now: i64, limit: usize) -> Result<usize> {
     };
     let mut delivered = 0;
     for (id, thread_id, kind, line, reply, send) in due {
-        let tx = conn.unchecked_transaction()?;
+        let tx = crate::write_tx::immediate(conn)?;
         if put_back(&tx, &thread_id, (&kind, &line, &reply, send), now)? {
             delivered += 1;
         }

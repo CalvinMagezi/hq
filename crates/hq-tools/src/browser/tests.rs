@@ -234,9 +234,9 @@ fn nested_runtime_keys_a_model_sent_never_reach_the_host() {
 
 #[test]
 fn this_computer_signs_with_the_install_key_and_another_needs_its_gate_key() {
-    assert!(is_this_computer("native"));
-    assert!(is_this_computer("local"));
-    assert!(!is_this_computer("work-mac"));
+    assert!(hq_core::config::is_own_host("native"));
+    assert!(hq_core::config::is_own_host("local"));
+    assert!(!hq_core::config::is_own_host("work-mac"));
     assert!(matches!(Signing::for_host("native"), Ok(Signing::Install)));
     // No gate key for this name: nothing is signed, and the refusal says what to set up.
     #[cfg(unix)]
@@ -460,4 +460,30 @@ fn a_lend_names_a_helper_and_whole_sites_and_its_card_says_them() {
     ] {
         assert!(refusal(&bad).is_some(), "{bad}");
     }
+}
+
+#[test]
+fn a_step_nobody_answered_for_is_never_called_unchanged() {
+    let host: Host = std::sync::Arc::new(
+        crate::agent_host::scripted::ScriptedHost::new("/nonexistent").named("mac"),
+    );
+    let lost = AgentHostError::Unreachable {
+        host: "mac".into(),
+        detail: "timed out".into(),
+    };
+    let late = AgentHostError::Api {
+        code: "timeout".into(),
+        message: "no reply".into(),
+    };
+    for e in [&lost, &late] {
+        let said = call_error(&host, "act", e).to_string();
+        assert!(said.contains("may have worked"), "{said}");
+        assert!(!said.contains("Nothing"), "{said}");
+    }
+    // A read, or a computer that is off when asked for one, changed nothing.
+    assert!(
+        call_error(&host, "look", &lost)
+            .to_string()
+            .contains("Nothing in the browser changed")
+    );
 }

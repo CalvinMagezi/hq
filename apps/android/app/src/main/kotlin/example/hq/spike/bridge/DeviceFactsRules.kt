@@ -17,6 +17,9 @@ object DeviceFactsRules {
     /** The report is rewritten at most this often on a change; a request from the hub may go sooner. */
     const val MIN_GAP_MS = 30_000L
 
+    /** The gap a request from the hub has to keep. */
+    private const val ASKED_GAP_MS = 5_000L
+
     /** And at least this often while the hub runs, so the hub can tell a quiet phone from a stale file. */
     const val EVERY_MS = 5 * 60_000L
 
@@ -149,7 +152,13 @@ object DeviceFactsRules {
         return "{$body}"
     }
 
-    /** Whether a write is allowed now: the first one, one a request asked for, or one after the minimum gap. */
-    fun mayWrite(lastWriteMs: Long, nowMs: Long, requested: Boolean): Boolean =
-        lastWriteMs <= 0 || nowMs - lastWriteMs >= (if (requested) 5_000L else MIN_GAP_MS)
+    /**
+     * How long until the next report: none for the first one or when the clock was set back, else what is left of the gap that
+     * applies, the shortest for one hq asked for, then for one after a change, then the usual time.
+     */
+    fun waitMs(lastWriteMs: Long, nowMs: Long, asked: Boolean, changed: Boolean): Long {
+        if (lastWriteMs <= 0 || nowMs < lastWriteMs) return 0
+        val gap = if (asked) ASKED_GAP_MS else if (changed) MIN_GAP_MS else EVERY_MS
+        return (gap - (nowMs - lastWriteMs)).coerceAtLeast(0)
+    }
 }

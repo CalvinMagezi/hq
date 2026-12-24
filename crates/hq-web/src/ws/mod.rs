@@ -445,6 +445,11 @@ async fn end_chat_turn(state: &Arc<WsState>, thread_id: &str, after: AfterEnd) {
             send_now = resend.is_some(),
             "chat turn stopped by user"
         );
+        // What it was asking the owner outlives it: the card is still in the Inbox.
+        let scope = format!("web:{thread_id}");
+        if let Err(e) = hq_db::parked_calls::recover_ended_turn(&state.db, &scope) {
+            tracing::warn!(thread_id, "could not park what the reply was asking: {e:#}");
+        }
     }
     state.broadcast(
         &TurnEnd {
@@ -902,7 +907,8 @@ fn spawn_supervised(
     files: Vec<ResolvedAttachment>,
 ) -> tokio::task::AbortHandle {
     let watcher = turn.clone();
-    let task = tokio::spawn(turn.drive(config, message, history, files));
+    let run = turn.drive(config, message, history, files);
+    let task = tokio::spawn(hq_panics::guarded_task(run));
     let abort = task.abort_handle();
     tokio::spawn(async move { watcher.supervise(task).await });
     abort

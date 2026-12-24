@@ -32,7 +32,7 @@ export function ComposerAttachments({
 }) {
   if (items.length === 0) return null
   return (
-    <div className="flex gap-2 overflow-x-auto pb-2 max-w-4xl mx-auto overscroll-contain">
+    <div className="flex gap-2 overflow-x-auto pb-2 max-w-[760px] mx-auto overscroll-contain">
       {items.map((item) => (
         <div
           key={item.id}

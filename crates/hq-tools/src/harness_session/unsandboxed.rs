@@ -20,6 +20,7 @@
 use crate::agent_host::Lift;
 use anyhow::Result;
 use hq_core::config::AgentHostConfig;
+use hq_core::types::{ValueItem, ValueKind};
 use hq_db::Database;
 use hq_db::harness_sessions_registry as registry;
 use serde_json::{Value, json};
@@ -36,6 +37,9 @@ pub const REASON_ARG: &str = "sandbox_reason";
 pub const MARKER_ARG: &str = "_hq_native_sandbox_off";
 pub const EVENT_APPROVED: &str = "unsandboxed_approved";
 pub const EVENT_ENDED: &str = "unsandboxed_ended";
+/// The approval was taken back while its helper could not be stopped (its computer was asleep or
+/// off). It counts for nothing from here on, and the sweep keeps trying to stop the helper.
+pub const EVENT_TAKEN_BACK: &str = "unsandboxed_taken_back";
 const MAX_REASON_CHARS: usize = 300;
 
 /// What the owner is told when the chat has read outside text, on the first lines of the card.
@@ -288,11 +292,11 @@ pub fn record_approved(db: &Database, session: &str, grant: &Grant, at: &Where<'
 }
 
 fn read(c: &rusqlite::Connection, session: &str) -> Result<Option<(Active, Value)>> {
-    let Some((event, at)) = registry::latest_event_of(c, session, &[EVENT_APPROVED, EVENT_ENDED])?
-    else {
+    let kinds = [EVENT_APPROVED, EVENT_TAKEN_BACK, EVENT_ENDED];
+    let Some((event, at)) = registry::latest_event_of(c, session, &kinds)? else {
         return Ok(None);
     };
-    if event.kind != EVENT_APPROVED {
+    if event.kind == EVENT_ENDED {
         return Ok(None);
     }
     let detail: Value = event
@@ -327,6 +331,40 @@ pub fn in_force(db: &Database, session: &str, now: i64) -> Result<Option<Active>
         .filter(|a| now < a.expires_at))
 }
 
+/// Whether the config still allows an approval of `level`.
+fn allowed(cfg: &AgentHostConfig, level: Lift) -> bool {
+    cfg.unsandboxed.enabled && (level == Lift::Wide || cfg.unsandboxed.full_enabled)
+}
+
+/// How far `session` may run outside its sandbox right now. Only reads: a helper that is still
+/// running keeps its record until it has been stopped, or nothing would ever stop it.
+pub fn standing(
+    db: &Database,
+    cfg: &AgentHostConfig,
+    session: &str,
+    now: i64,
+) -> Result<Option<Lift>> {
+    Ok(in_force(db, session, now)?
+        .map(|a| a.level)
+        .filter(|level| allowed(cfg, *level)))
+}
+
+/// Why the approval still on record for `session` no longer counts, if that is so.
+fn over(cfg: &AgentHostConfig, active: &Active, detail: &Value, now: i64) -> Option<&'static str> {
+    if detail["taken_back"] == json!(true) {
+        Some(match detail["why"].as_str() {
+            Some("disabled") => "disabled",
+            _ => "revoked",
+        })
+    } else if !allowed(cfg, active.level) {
+        Some("disabled")
+    } else if now >= active.expires_at {
+        Some("expired")
+    } else {
+        None
+    }
+}
+
 /// What a session list or detail shows while an approval is in force: `{level, since,
 /// expires_at}` (`level` is `off` or `none`), or `None`.
 pub fn badge(c: &rusqlite::Connection, session: &str, now: i64) -> Result<Option<Value>> {
@@ -359,7 +397,7 @@ pub fn end(db: &Database, session: &str, why: &str) -> Result<bool> {
 pub struct Due {
     pub session: String,
     pub level: Lift,
-    /// `expired` or `disabled`.
+    /// `expired`, `disabled` or `revoked`.
     pub why: &'static str,
 }
 
@@ -373,16 +411,10 @@ pub fn open_sessions(db: &Database) -> Result<Vec<String>> {
 pub fn due(db: &Database, cfg: &AgentHostConfig, now: i64) -> Result<Vec<Due>> {
     let mut out = Vec::new();
     for session in open_sessions(db)? {
-        let Some((active, _)) = db.with_conn(|c| read(c, &session))? else {
+        let Some((active, detail)) = db.with_conn(|c| read(c, &session))? else {
             continue;
         };
-        let allowed =
-            cfg.unsandboxed.enabled && (active.level == Lift::Wide || cfg.unsandboxed.full_enabled);
-        let why = if !allowed {
-            "disabled"
-        } else if now >= active.expires_at {
-            "expired"
-        } else {
+        let Some(why) = over(cfg, &active, &detail, now) else {
             continue;
         };
         out.push(Due {
@@ -406,8 +438,9 @@ pub struct Ended {
 
 /// Takes `session`'s approval back: a sandbox cannot be applied to a process already running, so
 /// the session is stopped (it stays resumable, and a resume is sandboxed), then the end is
-/// recorded. A stop that fails leaves the approval in place, so the next sweep tries again and
-/// nothing runs unsandboxed without a record. `None` when there was no approval to take back.
+/// recorded. A stop that fails leaves the approval on record but no longer in force, so nothing is
+/// started under it, the next sweep tries again and nothing runs unsandboxed without a record.
+/// `None` when there was no approval to take back.
 pub fn revoke(db: &Arc<Database>, session: &str, why: &str) -> Result<Option<Ended>> {
     let Some((active, _)) = db.with_conn(|c| read(c, session))? else {
         return Ok(None);
@@ -415,8 +448,9 @@ pub fn revoke(db: &Arc<Database>, session: &str, why: &str) -> Result<Option<End
     let running = db
         .with_conn(|c| registry::get(c, session))?
         .is_some_and(|row| row.status == registry::STATUS_RUNNING);
-    if running {
-        super::control::stop(db, session)?;
+    if running && let Err(e) = super::control::stop(db, session) {
+        take_back(db, session, &active, why)?;
+        return Err(e);
     }
     end(db, session, why)?;
     Ok(Some(Ended {
@@ -425,6 +459,84 @@ pub fn revoke(db: &Arc<Database>, session: &str, why: &str) -> Result<Option<End
         why: why.to_string(),
         stopped: running,
     }))
+}
+
+/// Notes that `active` counts for nothing any more though its helper could not be stopped yet.
+fn take_back(db: &Database, session: &str, active: &Active, why: &str) -> Result<()> {
+    let now = chrono::Utc::now().timestamp();
+    // One that ran out by itself needs no note, and the sweep would write one at every try.
+    if active.expires_at <= now {
+        return Ok(());
+    }
+    let detail = json!({
+        "level": word(active.level), "expires_at": now, "taken_back": true, "why": why,
+    });
+    db.with_conn(|c| {
+        registry::record_event(
+            c,
+            session,
+            EVENT_TAKEN_BACK,
+            registry::ACTOR_HQ,
+            Some(&detail.to_string()),
+        )
+    })
+}
+
+/// Ends a helper that a restarted host is holding, when its approval is over: the host would bring
+/// it back as it was, without its sandbox. True when it was ended. It stays resumable, sandboxed.
+pub(super) fn end_held(
+    db: &Arc<Database>,
+    host: &crate::agent_host::Host,
+    row: &registry::HarnessSessionRow,
+    cfg: &AgentHostConfig,
+    now: i64,
+) -> Result<bool> {
+    let Some((active, detail)) = db.with_conn(|c| read(c, &row.id))? else {
+        return Ok(false);
+    };
+    let Some(why) = over(cfg, &active, &detail, now) else {
+        return Ok(false);
+    };
+    super::control::stop_on(db, host, row, None, registry::STOP_OWNER)?;
+    end(db, &row.id, why)?;
+    let ended = Ended {
+        session: row.id.clone(),
+        level: active.level,
+        why: why.to_string(),
+        stopped: true,
+    };
+    tell_ended(db, &ended);
+    Ok(true)
+}
+
+/// Tells the owner that a helper was stopped because its approval ended.
+pub fn tell_ended(db: &Database, e: &Ended) {
+    let why = match e.why.as_str() {
+        "disabled" => "the setting that allows it was switched off",
+        "revoked" => "you took the approval back",
+        _ => "its time ran out",
+    };
+    let row = db
+        .with_conn(|c| registry::get(c, &e.session))
+        .ok()
+        .flatten();
+    let label = match &row {
+        Some(r) if r.label.is_empty() => r.harness.clone(),
+        Some(r) => format!("{} ({})", r.label, r.harness),
+        None => e.session.clone(),
+    };
+    let item = ValueItem::new(
+        "session-supervisor",
+        ValueKind::Fyi,
+        format!("Helper '{label}' was stopped: its sandbox-off approval ended"),
+        format!(
+            "Session {} was running with its sandbox off, and {why}, so HQ stopped it. It stays resumable and resumes with its sandbox on. Start it unsandboxed again only if you need to, which asks you again.",
+            e.session
+        ),
+    )
+    .with_dedup_key(format!("unsandboxed-ended:{}:{}", e.session, e.why))
+    .with_link(format!("/helpers/{}", e.session));
+    let _ = hq_db::value_items::emit(db, &item);
 }
 
 /// What [`revoke_all`] did: the approvals taken back, and `(session, reason)` for each that could
@@ -827,6 +939,44 @@ mod tests {
         }
         let done = revoke_all(&db, "revoked").unwrap();
         assert_eq!((done.ended.len(), done.failed.len()), (2, 0));
+        assert!(open_sessions(&db).unwrap().is_empty());
+    }
+
+    /// The session of `session()` sits on a computer no test can reach, like one that is asleep.
+    #[test]
+    fn an_approval_taken_back_from_a_computer_that_is_asleep_counts_for_nothing_and_is_tried_again()
+    {
+        let db = Arc::new(Database::open_memory().unwrap());
+        session(&db, "hs-away");
+        db.with_conn(|c| {
+            c.execute("UPDATE harness_sessions SET host = 'no-such-computer'", [])
+                .map_err(Into::into)
+        })
+        .unwrap();
+        record_approved(&db, "hs-away", &grant(), &at()).unwrap();
+        let now = chrono::Utc::now().timestamp();
+        assert_eq!(
+            standing(&db, &cfg(), "hs-away", now).unwrap(),
+            Some(Lift::Wide)
+        );
+
+        assert!(revoke(&db, "hs-away", "revoked").is_err());
+        assert_eq!(in_force(&db, "hs-away", now).unwrap(), None);
+        assert_eq!(standing(&db, &cfg(), "hs-away", now).unwrap(), None);
+        for _ in 0..3 {
+            let again = due(&db, &cfg(), now).unwrap();
+            assert_eq!((again.len(), again[0].why), (1, "revoked"));
+            assert!(sweep(&db, &cfg(), now).is_empty());
+        }
+        let noted = db
+            .with_conn(|c| registry::list_events(c, "hs-away", 50))
+            .unwrap();
+        let noted = noted.iter().filter(|e| e.kind == EVENT_TAKEN_BACK).count();
+        assert_eq!(noted, 1, "noted once, however often it is tried");
+
+        stopped(&db, "hs-away");
+        let ended = sweep(&db, &cfg(), now);
+        assert_eq!((ended.len(), ended[0].why.as_str()), (1, "revoked"));
         assert!(open_sessions(&db).unwrap().is_empty());
     }
 }

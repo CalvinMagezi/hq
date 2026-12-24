@@ -4,7 +4,7 @@ import { helperState, type HelperState } from '~/components/sessions/SessionRow'
 import type { HarnessSession, PendingDialog } from '~/lib/sessionsApi'
 import { parseSqliteUtc } from '~/lib/tasksApi'
 import { t } from '~/strings'
-import { agentName, computerName, folderName, readDialog } from '~/lib/workbench'
+import { agentName, computerInSentence, computerName, folderName, readDialog } from '~/lib/workbench'
 import { isThisComputer } from '~/lib/names'
 
 /** A computer's name in the middle of a sentence: "this computer", or the name HQ knows it by. */
@@ -96,7 +96,7 @@ export function activityWord(s: HarnessSession): string {
   if (state === 'working') return t('helpers_act_working')
   if (state === 'ready') return t('helpers_act_ready')
   if (state === 'lost') return t('helpers_act_lost')
-  if (state === 'offline') return t('helpers_act_offline', { computer: computerName(s.host) })
+  if (state === 'offline') return t('helpers_act_offline', { computer: computerInSentence(s.host) })
   return t(state === 'finished' ? 'helpers_act_finished' : 'helpers_act_stopped')
 }
 

@@ -180,7 +180,7 @@ async fn check_provider_health(config: &HqConfig, model_override: Option<&str>, 
                     dim = render::fg(&theme.text_dim),
                 );
                 println!(
-                    "\x1b[{dim}m  Or switch to cloud: `hq config set local_only false` then restart\x1b[0m",
+                    "\x1b[{dim}m  Or switch to cloud: `hq config local_only false` then restart\x1b[0m",
                     dim = render::fg(&theme.text_dim),
                 );
             }

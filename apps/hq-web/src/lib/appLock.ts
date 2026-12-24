@@ -25,7 +25,6 @@ const DEFAULT_AWAY_MINUTES = 5
 /** Remembered across reloads so an app opened with HQ out of reach still shows the lock. Not a secret. */
 const LOCK_SET_KEY = 'hq-lock-set'
 
-export const MIN_PIN = 4
 export const MAX_PIN = 8
 
 /** Digits only, 4 to 8 of them: the same rule the server keeps. */

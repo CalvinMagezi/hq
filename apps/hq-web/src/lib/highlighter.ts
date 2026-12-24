@@ -54,6 +54,17 @@ export function loadHighlighter(): Promise<HighlighterCore | null> {
   return loading
 }
 
+/** The theme's faint colours, lifted until they read on this app's code background (4.5 to 1). Keys are lower case for shiki. */
+const READABLE = {
+  '#758575dd': '#9aa89a',
+  '#666666': '#9a9a9a',
+  '#4d9375': '#5da994',
+  '#c98a7d77': '#c98a7d',
+  '#b8a96577': '#b8a965',
+  '#6872ab': '#8f98cc',
+  '#c4704f': '#d08564',
+}
+
 /** The coloured block for `code`, or null when the highlighter is not loaded or does not know the language. */
 export function highlightCode(code: string, lang: string): string | null {
   if (!loaded) return null
@@ -61,7 +72,7 @@ export function highlightCode(code: string, lang: string): string | null {
   const hit = cache.get(key)
   if (hit !== undefined) return hit
   try {
-    const html = loaded.codeToHtml(code, { lang: lang || 'text', theme: THEME })
+    const html = loaded.codeToHtml(code, { lang: lang || 'text', theme: THEME, colorReplacements: READABLE })
     if (cache.size >= CACHE_MAX) cache.delete(cache.keys().next().value as string)
     cache.set(key, html)
     return html

@@ -9,4 +9,4 @@
    sherpa-onnx), behind a switch that ships off. Measure decoding speed on the A32 first.
 2. Word pairs: offers are found by sound and spelling only. A small table of which words the owner puts next to each other would
    rank them better.
-3. HQ Keys is a separate app and cannot read the words HQ has learned. Sharing them needs a way for one app to hand them to the other.
+3. HQ Keys is a separate app and cannot read the words HQ has learned (both start from the same `WordList`). Sharing them needs a way for one app to hand them to the other.

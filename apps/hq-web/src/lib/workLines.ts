@@ -10,7 +10,7 @@ export function tasksLine({ open, waiting }: TaskCounts): string {
   return waiting > 0 ? t('work_tasks_line', { open, waiting }) : t('work_tasks_line_clear', { open })
 }
 
-/** "3 working here · none waiting on you": the same count of working as the header of Helpers. */
+/** "3 working · none waiting on you": the same count of working as the header of Helpers. */
 export function helpersLine(sessions: HarnessSession[]): string {
   const here = sessions.filter((s) => !s.archived)
   const working = workingCount(here)

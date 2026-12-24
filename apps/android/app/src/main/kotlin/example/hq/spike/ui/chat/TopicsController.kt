@@ -141,7 +141,8 @@ class TopicsController(
         scope.launch { loadPage(ref, messageId) }
     }
 
-    fun closeTopic() = state.update { it.copy(topics = it.topics.copy(page = null)) }
+    /** Closing the page also ends picking messages to move out of it: there is nothing left to pick from. */
+    fun closeTopic() = state.update { s -> s.copy(topics = s.topics.copy(page = null, pick = s.topics.pick?.takeIf { it.mode != PickMode.Move })) }
 
     private suspend fun loadPage(ref: TopicRef, around: String?) {
         val view = try { client.topicMessages(ref.id, around = around) } catch (e: HqUnavailable) {

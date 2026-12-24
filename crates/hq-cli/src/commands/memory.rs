@@ -27,7 +27,10 @@ pub async fn run(config: &HqConfig, sub: &str, args: &[String]) -> Result<()> {
         "outdated" => standing_cmd(config, args, Standing::OutOfDate)?,
         "forget" => forget_cmd(config, args)?,
         "export" => export_cmd(config)?,
-        _ => usage()?,
+        other => {
+            usage();
+            super::unknown_unless_help(other)?;
+        }
     }
 
     Ok(())
@@ -83,27 +86,29 @@ fn add(vault: &VaultClient, args: &[String]) -> Result<()> {
         anyhow::bail!("Usage: hq memory add \"<fact>\"");
     }
     let fact = args.join(" ");
+    let _held = hq_vault::note_lock::lock_note("_system/MEMORY.md");
     let mut memory = vault.read_system_file("MEMORY.md")?;
 
     if memory.is_empty() {
         memory = "---\nnoteType: system-file\nfileName: memory\nversion: 1\npinned: true\n---\n# Agent Memory\n\n## Key Facts\n\n".to_string();
     }
 
-    // Add the fact under Key Facts section
-    if let Some(pos) = memory.find("## Key Facts") {
-        let insert_pos = memory[pos..]
-            .find("\n\n")
-            .map(|i| pos + i)
-            .unwrap_or(memory.len());
-        let new_line = format!("\n- {}", fact);
-        memory.insert_str(insert_pos, &new_line);
-    } else {
-        memory.push_str(&format!("\n- {}\n", fact));
-    }
-
+    let memory = with_fact(&memory, &fact);
     vault.write_system_file("MEMORY.md", &memory)?;
     println!("Added to memory: {}", fact);
     Ok(())
+}
+
+/// `memory` with one more line under "Key Facts", or at its end when it has no such heading.
+pub(super) fn with_fact(memory: &str, fact: &str) -> String {
+    let mut memory = memory.to_string();
+    if let Some(pos) = memory.find("## Key Facts") {
+        let insert_pos = memory[pos..].find("\n\n").map_or(memory.len(), |i| pos + i);
+        memory.insert_str(insert_pos, &format!("\n- {fact}"));
+    } else {
+        memory.push_str(&format!("\n- {fact}\n"));
+    }
+    memory
 }
 
 /// Prints SOUL.md.
@@ -680,7 +685,7 @@ fn stats(config: &HqConfig) -> Result<()> {
 }
 
 /// Lists the subcommands.
-fn usage() -> Result<()> {
+fn usage() {
     println!("Usage: hq memory <subcommand>");
     println!();
     println!("Subcommands:");
@@ -705,7 +710,6 @@ fn usage() -> Result<()> {
     println!("  outdated <number>  It is no longer true: keep it, never bring it up");
     println!("  forget <number> --yes   Delete it and everything HQ made from it");
     println!("  export           Everything, as JSON");
-    Ok(())
 }
 
 #[cfg(test)]

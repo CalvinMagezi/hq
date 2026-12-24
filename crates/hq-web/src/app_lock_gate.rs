@@ -39,14 +39,15 @@ pub(crate) fn locked() -> Response {
         .into_response()
 }
 
-/// The chat id in `/api/threads/{id}` or `/api/threads/{id}/...`, and in
-/// `/api/chat/threads/{id}/...` (the "I checked this" action); not `search`, which has its own rule.
-pub(crate) fn thread_in_path(path: &str) -> Option<&str> {
-    let rest = path
-        .strip_prefix("/api/threads/")
-        .or_else(|| path.strip_prefix("/api/chat/threads/"))?;
+/// The chat id in `/api/threads/{id}` or `/api/threads/{id}/...`, in `/api/chat/threads/{id}/...`
+/// (the "I checked this" action) and in `/api/chat-folders/{id}`; not `search`, which has its own
+/// rule. Escapes are read as the router reads them: `%61bc` is the chat `abc`.
+pub(crate) fn thread_in_path(path: &str) -> Option<String> {
+    let rest = ["/api/threads/", "/api/chat/threads/", "/api/chat-folders/"]
+        .iter()
+        .find_map(|prefix| path.strip_prefix(prefix))?;
     let id = rest.split('/').next()?;
-    (!id.is_empty() && id != "search").then_some(id)
+    (!id.is_empty() && id != "search").then(|| hq_core::text::percent_decode(id))
 }
 
 /// `(private, pin set)` for one chat. A failed read counts as both, so an error never opens a chat.
@@ -69,7 +70,7 @@ pub(crate) async fn private_gate(
     req: Request,
     next: Next,
 ) -> Response {
-    let Some(id) = thread_in_path(req.uri().path()).map(str::to_owned) else {
+    let Some(id) = thread_in_path(req.uri().path()) else {
         return next.run(req).await;
     };
     let (private, set) = private_and_set(&state, &id);
@@ -241,17 +242,20 @@ mod tests {
 
     #[test]
     fn the_chat_id_is_read_from_thread_paths_only() {
-        assert_eq!(thread_in_path("/api/threads/abc/messages"), Some("abc"));
-        assert_eq!(thread_in_path("/api/threads/abc"), Some("abc"));
+        for path in [
+            "/api/threads/abc/messages",
+            "/api/threads/abc",
+            "/api/threads/%61bc/messages",
+            "/api/chat/threads/abc/reviewed",
+            "/api/chat-folders/abc",
+            "/api/chat-folders/abc/f1",
+        ] {
+            assert_eq!(thread_in_path(path).as_deref(), Some("abc"), "{path}");
+        }
         assert_eq!(thread_in_path("/api/threads/search"), None);
         assert_eq!(thread_in_path("/api/threads"), None);
         assert_eq!(thread_in_path("/api/threads/"), None);
         assert_eq!(thread_in_path("/api/shelf"), None);
-        assert_eq!(
-            thread_in_path("/api/chat/threads/abc/reviewed"),
-            Some("abc"),
-            "the reviewed action is behind the lock too"
-        );
     }
 
     #[tokio::test]
@@ -282,6 +286,10 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(res.status(), StatusCode::LOCKED);
+        let first = secret.as_bytes()[0];
+        let respelled = format!("/api/threads/%{first:02x}{}/messages", &secret[1..]);
+        let res = app.clone().oneshot(get(respelled, None)).await.unwrap();
+        assert_eq!(res.status(), StatusCode::LOCKED, "the same chat, escaped");
         let res = app
             .clone()
             .oneshot(get(format!("/api/threads/{open}/messages"), None))

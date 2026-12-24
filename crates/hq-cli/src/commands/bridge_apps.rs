@@ -7,12 +7,12 @@
 //! is in `body`, uncleaned: the tool cleans it), `not_agreed` (the device does not list this one for
 //! apps), `no_peer` or `silent`. Nothing is kept: the tool deletes the reply once read.
 
-use super::Control;
+use super::{Control, asks::Asks};
 use serde_json::{Value, json};
 use std::sync::Weak;
 use std::time::Duration;
 
-/// How often the request file is looked at.
+/// How often the request file is looked at where the system cannot say it changed.
 const POLL: Duration = Duration::from_millis(700);
 
 fn modified(path: &std::path::Path) -> Option<std::time::SystemTime> {
@@ -36,18 +36,20 @@ fn reply(id: &str, kind: &str, ts: i64, status: &str, body: Option<Value>) -> Va
 pub(super) async fn run(control: Weak<Control>) {
     let want = hq_tools::device_apps::pull_want_path();
     let mut seen = modified(&want);
+    let mut asks = Asks::new(&want, POLL);
     loop {
-        tokio::time::sleep(POLL).await;
+        asks.wait(Duration::MAX).await;
         let Some(c) = control.upgrade() else { return };
         let now = modified(&want);
         if now.is_none() || now == seen {
             continue;
         }
-        seen = now;
+        // Only a whole request counts as seen: one read while it was being written is read again.
         let Some((id, kind, ts)) = std::fs::read_to_string(&want).ok().and_then(|l| parse(&l))
         else {
             continue;
         };
+        seen = now;
         let out = fetch(&c, &id, &kind, ts).await;
         let path = hq_tools::device_apps::pull_reply_path();
         let part = path.with_extension("part");

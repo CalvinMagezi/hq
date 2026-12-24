@@ -1,0 +1,1 @@
+**A smaller program with less in it.** The PDF reader asked for twelve libraries it never used, and they brought 60 more along, a video encoder and a matrix library among them. They are gone from every build. Reading PDFs works as before.

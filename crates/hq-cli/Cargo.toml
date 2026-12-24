@@ -29,6 +29,7 @@ suite = [
 ]
 
 [dependencies]
+hq-panics = { workspace = true }
 hq-core = { workspace = true }
 hq-vault = { workspace = true }
 hq-db = { workspace = true }
@@ -70,6 +71,7 @@ hq-relay = { workspace = true }
 hq-memory = { workspace = true }
 axum = { workspace = true }
 futures = { workspace = true }
+notify = { workspace = true }
 tokio-tungstenite = { workspace = true }
 
 hq-mcp = { workspace = true }
@@ -119,6 +121,10 @@ zeroize = { version = "1", optional = true }
 # The phone app runs `hq` as a child process, which has no JVM. See `android_runtime.rs`.
 [target.'cfg(target_os = "android")'.dependencies]
 ndk-context = "=0.1.1"
+
+# The path of the log file launchd opened for a service (`src/own_log.rs`).
+[target.'cfg(target_os = "macos")'.dependencies]
+rustix = { version = "1", default-features = false, features = ["std", "fs"] }
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_Console"] }

@@ -1,6 +1,7 @@
 //! The stock writer's bytes must not change when exchange options are added to the crate.
 //! The pin moves only when the stock look changes on purpose (header fill, total row, filter,
-//! widths from displayed values: 7 Dec 2026).
+//! widths from displayed values: 7 Dec 2026; repeated headings in print, wrap, indents, minus by the
+//! figure: 23 Dec 2026).
 
 use hq_suite_md::ColType;
 use hq_suite_xlsx::{SheetSpec, write_xlsx};
@@ -43,5 +44,5 @@ fn publish_stock_write_xlsx_is_byte_identical() {
         },
     ];
     let (bytes, _) = write_xlsx(&sheets).unwrap();
-    assert_eq!((bytes.len(), fnv1a(&bytes)), (3360, 5485348581076673679));
+    assert_eq!((bytes.len(), fnv1a(&bytes)), (3467, 2473520911667395650));
 }

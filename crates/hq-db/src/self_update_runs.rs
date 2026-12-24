@@ -2,6 +2,7 @@
 //! binary snapshot, and lifecycle status from `open` through `installed` or
 //! `rolled_back`.
 
+use crate::rows::RowsExt;
 use anyhow::Result;
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::Serialize;
@@ -127,8 +128,7 @@ pub fn list_recent(conn: &Connection, limit: usize) -> Result<Vec<SelfUpdateRun>
     ))?;
     let runs = stmt
         .query_map(params![limit as i64], row_to_run)?
-        .filter_map(|r| r.ok())
-        .collect();
+        .readable()?;
     Ok(runs)
 }
 

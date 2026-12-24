@@ -13,11 +13,17 @@ export function titleOf(entry: OutboxEntry): string {
   return (entry.payload as CreateTaskInput).title
 }
 
+/** How long a waiting task waits before it is sent again: 5 s, doubling to a minute. */
+export function retryAfter(tries: number): number {
+  return Math.min(5000 * 2 ** tries, 60_000)
+}
+
 export function useTaskOutbox(onCreated: (task: TaskItem) => void) {
   const state = useSharedConnection()
   const connected = state === 'connected'
   const [entries, setEntries] = useState<OutboxEntry[]>([])
   const draining = useRef(false)
+  const tries = useRef(0)
 
   const reload = useCallback(async () => {
     const id = currentHqId()
@@ -54,6 +60,13 @@ export function useTaskOutbox(onCreated: (task: TaskItem) => void) {
   useEffect(() => {
     if (connected) void drain()
   }, [connected, drain])
+  // A single request can fail while HQ stays connected: ask again, less often each time.
+  useEffect(() => {
+    if (entries.length === 0) tries.current = 0
+    if (!connected || entries.length === 0) return
+    const id = window.setTimeout(() => void drain(), retryAfter(tries.current++))
+    return () => window.clearTimeout(id)
+  }, [connected, entries, drain])
 
   /** Keeps a task for later; the refusal sentence when the outbox is full, null when kept or not allowed. */
   const queue = useCallback(

@@ -9,7 +9,7 @@ use serde_json::{Value, json};
 use std::collections::VecDeque;
 use std::io::{BufRead, BufReader, Write};
 use std::process::{Child, ChildStdin, Command, Stdio};
-use std::sync::mpsc::{Receiver, RecvTimeoutError, channel};
+use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -161,10 +161,32 @@ fn truthy(v: Option<&Value>) -> bool {
     !matches!(v, None | Some(Value::Null) | Some(Value::Bool(false)))
 }
 
+/// What a connection waits for.
+enum Heard {
+    Message(Incoming),
+    /// The agent's output ended: its process is gone.
+    Ended,
+    /// `Waker::wake` was called.
+    Woken,
+}
+
+/// Ends a `Connection::pump` that is waiting, from another thread. It lets the thread that owns
+/// the connection sleep until there is something to do, instead of looking every few milliseconds.
+#[derive(Clone)]
+pub struct Waker(Sender<Heard>);
+
+impl Waker {
+    pub fn wake(&self) {
+        let _ = self.0.send(Heard::Woken);
+    }
+}
+
 pub struct Connection {
     child: Child,
     stdin: ChildStdin,
-    rx: Receiver<Incoming>,
+    rx: Receiver<Heard>,
+    waker: Waker,
+    ended: bool,
     next_id: u64,
     session_id: Option<String>,
     models: Option<ModelMenu>,
@@ -197,15 +219,17 @@ impl Connection {
             .take()
             .ok_or(ClientError::Protocol("no stderr"))?;
         let (tx, rx) = channel();
+        let waker = Waker(tx.clone());
         thread::spawn(move || {
             for line in BufReader::new(stdout).lines().map_while(Result::ok) {
                 // A line that is not JSON-RPC is noise (a banner, a log): skipped, never fatal.
                 if let Ok(msg) = parse_line(&line)
-                    && tx.send(msg).is_err()
+                    && tx.send(Heard::Message(msg)).is_err()
                 {
-                    break;
+                    return;
                 }
             }
+            let _ = tx.send(Heard::Ended);
         });
         let tail = Arc::new(Mutex::new(VecDeque::new()));
         let sink = Arc::clone(&tail);
@@ -222,6 +246,8 @@ impl Connection {
             child,
             stdin,
             rx,
+            waker,
+            ended: false,
             next_id: 0,
             session_id: None,
             models: None,
@@ -393,16 +419,36 @@ impl Connection {
         self.write(&line)
     }
 
+    /// What another thread uses to end a `pump` early.
+    pub fn waker(&self) -> Waker {
+        self.waker.clone()
+    }
+
     /// Waits up to `timeout` for one message from the agent and feeds it to the tracker.
-    /// `Ok(false)` means nothing arrived; `Err(Exited)` means the process is gone.
+    /// `Ok(false)` means nothing arrived, or a `Waker` ended the wait; `Err(Exited)` means the
+    /// process is gone.
     pub fn pump(&mut self, timeout: Duration) -> Result<bool, ClientError> {
-        match self.rx.recv_timeout(timeout) {
-            Ok(msg) => {
+        match self.hear(timeout)? {
+            Some(Heard::Message(msg)) => {
                 self.handle(&msg)?;
                 Ok(true)
             }
-            Err(RecvTimeoutError::Timeout) => Ok(false),
-            Err(RecvTimeoutError::Disconnected) => Err(ClientError::Exited),
+            _ => Ok(false),
+        }
+    }
+
+    /// The next thing to act on, `None` when the time is up.
+    fn hear(&mut self, timeout: Duration) -> Result<Option<Heard>, ClientError> {
+        if self.ended {
+            return Err(ClientError::Exited);
+        }
+        match self.rx.recv_timeout(timeout) {
+            Ok(Heard::Ended) | Err(RecvTimeoutError::Disconnected) => {
+                self.ended = true;
+                Err(ClientError::Exited)
+            }
+            Ok(heard) => Ok(Some(heard)),
+            Err(RecvTimeoutError::Timeout) => Ok(None),
         }
     }
 
@@ -417,10 +463,10 @@ impl Connection {
         let deadline = Instant::now() + timeout;
         loop {
             let left = deadline.saturating_duration_since(Instant::now());
-            let msg = match self.rx.recv_timeout(left) {
-                Ok(m) => m,
-                Err(RecvTimeoutError::Timeout) => return Err(ClientError::Timeout),
-                Err(RecvTimeoutError::Disconnected) => return Err(ClientError::Exited),
+            let msg = match self.hear(left)? {
+                Some(Heard::Message(msg)) => msg,
+                Some(_) => continue,
+                None => return Err(ClientError::Timeout),
             };
             match msg {
                 Incoming::Response { id: got, result } if got == id => {

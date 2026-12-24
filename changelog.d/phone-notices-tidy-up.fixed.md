@@ -1,0 +1,1 @@
+**The phone's combined notices go away when they are done.** "N more need you" stayed on the shade after every question was answered, "signed out of your server" could be wiped by a line about updates, and the backup reminder and "speech is ready" replaced each other.

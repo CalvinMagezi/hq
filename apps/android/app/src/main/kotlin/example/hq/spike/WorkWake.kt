@@ -22,7 +22,7 @@ object WorkWake {
     private const val TAG = "HQWORKWAKE"
     private const val LOCK_TAG = "hq:work-wake"
     private val signal = Object()
-    private var poked = false
+    private val bell = Bell()
     private var lock: PowerManager.WakeLock? = null
 
     @Volatile private var held = false
@@ -30,10 +30,7 @@ object WorkWake {
 
     /** Rung when a frame says helpers or edge sessions changed, so the loop looks now and not at the end of its wait. */
     @JvmStatic fun poke() {
-        synchronized(signal) {
-            poked = true
-            signal.notifyAll()
-        }
+        bell.ring()
     }
 
     /** Runs until [alive] turns false (the service was stopped or started again). Blocking: call it from its own thread. */
@@ -47,7 +44,7 @@ object WorkWake {
                 if (work != null) apply(app, WorkWakeRules.step(state, work, System.currentTimeMillis()))
                 // A burst of frames while helpers work rings the loop over and over; one look per gap is enough.
                 Thread.sleep(WorkWakeRules.MIN_GAP_MS)
-                if (!await(WorkWakeRules.waitMs(held))) break
+                bell.await(WorkWakeRules.waitMs(held))
             }
         } catch (e: InterruptedException) {
             // The service ended.
@@ -88,24 +85,6 @@ object WorkWake {
             lock = l
             l.acquire(WorkWakeRules.LEASE_MS)
             held = true
-        }
-    }
-
-    /** False when the service ended while waiting. */
-    private fun await(ms: Long): Boolean {
-        try {
-            synchronized(signal) {
-                val end = android.os.SystemClock.elapsedRealtime() + ms
-                while (!poked) {
-                    val left = end - android.os.SystemClock.elapsedRealtime()
-                    if (left <= 0) break
-                    signal.wait(left)
-                }
-                poked = false
-            }
-            return true
-        } catch (e: InterruptedException) {
-            return false
         }
     }
 

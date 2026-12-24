@@ -47,7 +47,7 @@ import appCss from '../../app.css?url'
 import '~/components/tasks/leaf.css'
 import { t } from '~/strings'
 import { startDataCounter } from '~/lib/dataUsage'
-import { useRefreshOn } from '~/lib/useRefreshOn'
+import { useCatchUp, useRefreshOn } from '~/lib/useRefreshOn'
 import { usePrintInLight } from '~/lib/printTheme'
 import { visibleTimer } from '~/lib/visibleTimer'
 import type { OpenRouterUsageResponse } from '~/lib/openrouterUsageApi'
@@ -69,6 +69,11 @@ import { fetchSetupStatus, isSetupExempt, shouldRedirectToSetup, showsNoSignIn }
 import { EMBED_HEAD_SCRIPT, readEmbedFlag } from '~/lib/embedHost'
 import { EARLY_HELLO_SCRIPT } from '~/lib/earlyHello'
 import { TopBarSlotContext } from '~/lib/topBarSlot'
+import { useHydrated } from '~/lib/useHydrated'
+import { useQueryClient } from '@tanstack/react-query'
+import { useKeyWords } from '~/lib/keyWords'
+import { Menu } from '~/components/ui/Menu'
+import { startGroupKeys } from '~/lib/groupKeys'
 
 
 export function NotFoundPage() {
@@ -142,12 +147,26 @@ function RootComponent() {
       <WebSocketProvider>
         <NoteChangedBridge />
         <SetupRedirect />
+        <CatchUpQueries />
         <VaultShell embedded={embedded} />
         {/* The app has its own quick note screen. */}
         {!embedded && <QuickNoteOverlay />}
       </WebSocketProvider>
     </RootDocument>
   )
+}
+
+/** When HQ comes back, what failed or went out of date while it was away is asked for again, so no page waits for a tap. */
+function CatchUpQueries() {
+  const client = useQueryClient()
+  const before = useRef(false)
+  useCatchUp(() => {
+    // The first link of a page's life opens just after its first loads: only the ones that failed are asked again.
+    const again = before.current
+    before.current = true
+    void client.refetchQueries({ type: 'active', predicate: (q) => q.state.status === 'error' || (again && q.isStale()) })
+  })
+  return null
 }
 
 function SetupRedirect() {
@@ -169,6 +188,7 @@ function SetupRedirect() {
 
 /** The balance or limit chip's words and its tone, or null when there is nothing to say. */
 function useChip() {
+  const client = useQueryClient()
   // A plain effect, not useQuery: a query hook in the root shell kept the build's prerender from
   // exiting, and effects never run there.
   const [data, setData] = useState<CopilotUsage | undefined>(undefined)
@@ -189,10 +209,12 @@ function useChip() {
     hqJson<BudgetsResponse>('/api/budgets')
       .then(setBudgets)
       .catch(() => undefined)
-    fetchSettings()
+    // Through the cache, so the chat head that wants the same answer a moment later does not ask again.
+    client
+      .fetchQuery({ queryKey: ['settings'], queryFn: fetchSettings, retry: false })
       .then(setSettings)
       .catch(() => undefined)
-  }, [])
+  }, [client])
   // No timer: HQ says when a limit or a key changed, and the chip catches up when the tab is shown.
   useEffect(() => {
     load()
@@ -231,39 +253,34 @@ function CopilotChip({ state, chip }: { state: ConnectionState; chip: ReturnType
 
 /** Search, the balance and Settings in one menu below 360 px (the design's `.a-top-more`). */
 function MoreMenu({ state, chip, lite }: { state: ConnectionState; chip: ReturnType<typeof useChip>; lite: boolean }) {
-  const [open, setOpen] = useState(false)
   return (
     <div className="a-top-more">
-      <button type="button" className="a-ib" aria-label={t('more_menu')} aria-expanded={open} onClick={() => setOpen(!open)}>
-        <MoreHorizontal className="a-ic" aria-hidden="true" />
-      </button>
-      {open && (
-        <div className="a-menu hq-more-menu" role="menu">
-          <button type="button" role="menuitem" className="a-menu-item" onClick={() => { setOpen(false); window.dispatchEvent(new Event('hq:open-search')) }}>
-            {t('more_search')}
-          </button>
-          {!lite && state === 'connected' && chip.label && (
-            <Link to={chip.to} role="menuitem" className="a-menu-item" onClick={() => setOpen(false)}>
-              {t('more_spending', { balance: chip.label })}
-            </Link>
-          )}
-          <Link to="/settings" role="menuitem" className="a-menu-item" onClick={() => setOpen(false)}>
-            {t('place_settings')}
+      <Menu label={t('more_menu')} button={<MoreHorizontal className="a-ic" aria-hidden="true" />}>
+        <button type="button" role="menuitem" className="a-menu-item" onClick={() => window.dispatchEvent(new Event('hq:open-search'))}>
+          {t('more_search')}
+        </button>
+        {!lite && state === 'connected' && chip.label && (
+          <Link to={chip.to} role="menuitem" className="a-menu-item">
+            {t('more_spending', { balance: chip.label })}
           </Link>
-        </div>
-      )}
+        )}
+        <Link to="/settings" role="menuitem" className="a-menu-item">
+          {t('place_settings')}
+        </Link>
+      </Menu>
     </div>
   )
 }
 
 /** The search field from 1024 px, the search icon below it (the design's `.a-find`). */
 function FindButton({ lite }: { lite: boolean }) {
+  const keys = useKeyWords()
   const words = lite ? t('search_field_lite') : t('search_field_all')
   return (
     <button type="button" className="a-find" aria-label={words} onClick={() => window.dispatchEvent(new Event('hq:open-search'))}>
       <Search className="a-ic" aria-hidden="true" />
       <span>{words}</span>
-      <kbd className="a-kbd">{t('search_kbd')}</kbd>
+      <kbd className="a-kbd" aria-hidden="true">{keys(t('search_kbd'))}</kbd>
     </button>
   )
 }
@@ -275,6 +292,7 @@ const refetchBudgetQueries = () => {
 
 function VaultShell({ embedded }: { embedded: boolean }) {
   useEffect(() => startDataCounter(), [])
+  useEffect(() => startGroupKeys(), [])
   // The desktop app saves downloads itself and reports how each ended; say it once, at the root.
   useEffect(() => listenForDesktopDownloads(), [])
   useRefreshOn(['budget:change', 'settings:change'], refetchBudgetQueries)
@@ -282,12 +300,9 @@ function VaultShell({ embedded }: { embedded: boolean }) {
   usePrintInLight()
   const signInNeeded = useSyncExternalStore(onSignInChange, needsSignIn, () => false)
   const pathname = useRouterState({ select: (r) => r.location.pathname })
-  // The page shell is made once, for the home address, and shipped as the first paint. Hydrating a
-  // deep link (/notes, /settings) with its own title makes the text differ from that shell, which
-  // React reports as error 418 and answers by redrawing the whole page. So the title and its fact
-  // use the shell's address until the page has hydrated (the server snapshot is only used then).
-  const hydrated = useSyncExternalStore(noSubscribe, () => true, () => false)
-  const titlePath = hydrated ? pathname : '/'
+  // The frame is drawn for the shell's address until the page has hydrated: its title, whether it is a
+  // bare page and whether it has a bottom bar all follow the address (see useHydrated).
+  const framePath = useHydrated() ? pathname : '/'
   // Where the person was, kept for the Vault: a page that mounts reads it during render, before this effect moves it on.
   useEffect(() => {
     routeTrail.current = pathname
@@ -303,7 +318,7 @@ function VaultShell({ embedded }: { embedded: boolean }) {
   const activeTasks = useHQStore((s) => s.tasks.filter((x) => x.status !== 'complete').length)
   const workingHelpers = useHQStore((s) => s.workingHelpersCount)
   const statusLineRef = useRef<HTMLButtonElement>(null)
-  const cover = isCover(pathname)
+  const cover = isCover(framePath)
   const signInPage = needsSignInPage({ signInNeeded, hadSignIn: hasWebToken() || wasSignedOut() })
 
   // A browser that never signed in opens the full page; once signed in, /signin returns to the start place.
@@ -438,7 +453,7 @@ function VaultShell({ embedded }: { embedded: boolean }) {
         <>
           <InstallPrompt />
           <SignInPrompt />
-          <ConnectionSheet connection={connection} open={sheetOpen} onClose={() => setSheetOpen(false)} triggerRef={statusLineRef} />
+          {sheetOpen && <ConnectionSheet connection={connection} onClose={() => setSheetOpen(false)} />}
           <ToastHost />
           {/* After an update, once: what changed (docs/WHATS_NEW.md). */}
           {!signedOut && <WhatsNewPopup />}
@@ -454,9 +469,9 @@ function VaultShell({ embedded }: { embedded: boolean }) {
         {!embedded && (
           <header className="a-top">
             <HeaderTitle
-              title={placeTitle(titlePath)}
+              title={placeTitle(framePath)}
               connection={connection}
-              fact={placeFact(titlePath, { activeTasks, workingHelpers })}
+              fact={placeFact(framePath, { activeTasks, workingHelpers })}
               onClick={() => setSheetOpen(true)}
               buttonRef={statusLineRef}
             />
@@ -492,13 +507,11 @@ function VaultShell({ embedded }: { embedded: boolean }) {
             </TopBarSlotContext.Provider>
           </div>
         </main>
-        {!embedded && !signedOut && !inNote(pathname) && <BottomNav />}
+        {!embedded && !signedOut && !inNote(framePath) && <BottomNav />}
       </div>
     </div>
   )
 }
-
-const noSubscribe = () => () => {}
 
 // Lets the first route's lazy chunks finish loading before they are reported to the worker.
 const ROUTE_CHUNKS_SETTLE_MS = 3000

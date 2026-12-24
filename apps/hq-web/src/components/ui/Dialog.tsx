@@ -1,5 +1,6 @@
 import { useEffect, useId, useRef } from 'react'
 import { t } from '~/strings'
+import { useOpener } from '~/lib/useOpener'
 
 export type DialogKind = 'ask' | 'red' | 'spend'
 
@@ -69,6 +70,7 @@ export function Dialog(props: DialogProps) {
   const titleId = useId()
   const bodyId = useId()
   const busyRef = useRef(!!busy)
+  const opener = useOpener()
   const keepRef = useRef(onKeep)
   busyRef.current = !!busy
   keepRef.current = onKeep
@@ -78,7 +80,6 @@ export function Dialog(props: DialogProps) {
   useEffect(() => {
     const el = ref.current
     if (!el) return
-    const trigger = document.activeElement as HTMLElement | null
     if (!el.open) el.showModal()
     el.querySelector<HTMLElement>('[data-dialog-title]')?.focus()
     window.history.pushState({ hqDialog: true }, '')
@@ -92,7 +93,7 @@ export function Dialog(props: DialogProps) {
       window.removeEventListener('popstate', back)
       if (!closedByBack && window.history.state?.hqDialog) window.history.back()
       if (el.open) el.close()
-      trigger?.focus?.()
+      opener?.focus?.()
     }
   }, [])
 

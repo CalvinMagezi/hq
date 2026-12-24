@@ -134,6 +134,7 @@ class VoiceHandoffTest {
         h.adopt(Pending("c10", "t10", clock))
         emitWhenWatching(ChatEvent.TurnEnd("t10", "m", false))
         until("noticed") { quiet.log.isNotEmpty() }
+        until("written down") { h.unseenAnswer() != null }
         assertEquals("t10", h.unseenAnswer())
         clock += VoiceHandoff.UNSEEN_MS + 1
         assertNull(h.unseenAnswer())

@@ -6,9 +6,7 @@ use super::*;
 /// The real, fully migrated schema. A hand-picked subset of migrations once hid a table that a
 /// later migration had dropped, so these tests use exactly what production runs.
 fn db() -> Connection {
-    let conn = Connection::open_in_memory().unwrap();
-    crate::migrations::run(&conn).unwrap();
-    conn
+    crate::test_template::memory()
 }
 
 struct Vault {
@@ -430,6 +428,40 @@ fn rebuild_index_applies_the_same_exclusions_as_the_scan() {
     assert_eq!((indexed, errors), (1, 0));
 }
 
+/// Mutation: the scan trusts `sync_state` alone. A note whose search row was lost then stays out of
+/// search until somebody edits it.
+#[test]
+fn a_note_missing_from_search_is_indexed_again_though_its_file_did_not_change() {
+    let conn = db();
+    let vault = Vault::new();
+    for rel in ["Notebooks/a.md", "Notebooks/b.md"] {
+        vault.write(rel, "herons by the lake");
+        age(&vault, rel, 3600);
+    }
+    vault.sync(&conn);
+    for path in ["Notebooks/a.md", "Notebooks/b.md"] {
+        crate::search::fts::delete_fts_row(&conn, path).unwrap();
+    }
+    assert_eq!(
+        reconcile_path(&conn, vault.root(), "Notebooks/b.md").unwrap(),
+        PathOutcome::Indexed
+    );
+    let report = vault.sync(&conn);
+    assert_eq!((report.indexed, report.unchanged), (1, 1));
+    assert_eq!(keyword_search(&conn, "herons", 5).unwrap().len(), 2);
+}
+
+#[test]
+fn a_rebuild_with_no_notes_folder_leaves_the_index_alone() {
+    let conn = db();
+    let vault = Vault::new();
+    vault.write("Notebooks/a.md", "herons");
+    vault.sync(&conn);
+    let nowhere = vault.root().join("unmounted/Notebooks");
+    assert_eq!(rebuild_index(&conn, &nowhere).unwrap(), (0, 0));
+    assert_eq!(indexed_count(&conn).unwrap(), 1);
+}
+
 #[test]
 fn a_folder_that_moves_is_reconciled_from_the_folder_event_alone() {
     let conn = db();
@@ -753,6 +785,31 @@ fn which_embeddings_a_capped_search_loads_does_not_depend_on_row_order() {
     };
     let first = order(&conn);
     assert_eq!(first, order(&conn));
+}
+
+/// Mutation: a vector of another size is padded or cut to fit. It then scores like a real match.
+#[test]
+fn a_vector_of_another_size_is_never_a_match() {
+    let conn = db();
+    for (name, vector) in [
+        ("a", vec![1.0, 0.0]),
+        ("b", vec![1.0]),
+        ("c", vec![0.6, 0.8]),
+    ] {
+        let path = format!("Notebooks/{name}.md");
+        index_note(&conn, &path, name, "body", "tag-one tag-two").unwrap();
+        store_embedding(&conn, &path, &vector, "m").unwrap();
+    }
+    let found = semantic_search(&conn, &[1.0, 0.0], "m", 10).unwrap();
+    let got: Vec<(&str, f64)> = found
+        .iter()
+        .map(|r| (r.title.as_str(), (r.relevance * 100.0).round()))
+        .collect();
+    assert_eq!(got, [("a", 100.0), ("c", 60.0)]);
+    assert_eq!(found[0].tags, ["tag-one", "tag-two"]);
+    let similar = find_similar_notes(&conn, "Notebooks/a.md", 10, 0.5).unwrap();
+    assert_eq!(similar.len(), 1);
+    assert_eq!(similar[0].title, "c");
 }
 
 #[test]

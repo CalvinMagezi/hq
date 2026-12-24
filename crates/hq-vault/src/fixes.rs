@@ -171,12 +171,7 @@ pub fn may_touch(path: &str, text: &str, ctx: &Context) -> Result<(), SkipReason
         if map.contains_key("suite_kind") {
             return Err(SkipReason::Suite);
         }
-        let pinned = map.get("pinned").is_some_and(|v| match v {
-            serde_yaml::Value::Bool(b) => *b,
-            serde_yaml::Value::String(s) => matches!(s.to_lowercase().as_str(), "true" | "yes"),
-            _ => false,
-        });
-        if pinned {
+        if crate::frontmatter::is_yes(map.get("pinned")) {
             return Err(SkipReason::Pinned);
         }
     }

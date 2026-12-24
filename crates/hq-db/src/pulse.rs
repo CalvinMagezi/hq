@@ -4,6 +4,7 @@
 //! indexed queries. It never reads chat text and never runs a model. Everything the pulse does is
 //! one row in the ledger, and a stretch of silence is one row per change of reason.
 
+use crate::rows::RowsExt;
 use anyhow::Result;
 use hq_core::pulse::{Asks, Episode, FRESH_SECS, Live, Open, State};
 use rusqlite::{Connection, OptionalExtension, params};
@@ -129,8 +130,7 @@ pub fn ledger_since(conn: &Connection, thread: &str, since: i64) -> Result<Vec<L
                 detail: r.get(2)?,
             })
         })?
-        .filter_map(|r| r.ok())
-        .collect();
+        .readable()?;
     Ok(rows)
 }
 
@@ -217,7 +217,7 @@ pub fn gather(conn: &Connection, thread: &str, now: i64, owner_seen: i64) -> Res
                 r.get::<_, String>(1)?
             ))
         })?;
-        parts.extend(rows.filter_map(|r| r.ok()));
+        parts.extend(rows.readable()?);
         Ok(())
     };
     collect(
@@ -251,7 +251,7 @@ pub fn gather(conn: &Connection, thread: &str, now: i64, owner_seen: i64) -> Res
                     r.get::<_, String>(1)?
                 ))
             })?
-            .filter_map(|r| r.ok()),
+            .readable()?,
     );
     Ok(Gathered {
         live: Live {
@@ -351,15 +351,10 @@ pub fn sleep_window(
     default_spec: &str,
     now: chrono::DateTime<chrono::Utc>,
 ) -> Option<hq_core::pulse::Sleep> {
-    use chrono::{Offset, TimeZone};
     let spec = crate::owner_prefs::quiet_hours(db).unwrap_or_else(|| default_spec.to_string());
-    let offset = match crate::owner_prefs::timezone(db) {
-        Some(tz) => tz.offset_from_utc_datetime(&now.naive_utc()).fix(),
-        None => chrono::Local
-            .offset_from_utc_datetime(&now.naive_utc())
-            .fix(),
-    }
-    .local_minus_utc();
+    let offset = crate::owner_clock::local(db, now)
+        .offset()
+        .local_minus_utc();
     hq_core::pulse::Sleep::parse(&spec, i64::from(offset))
 }
 
@@ -380,7 +375,7 @@ pub fn detail(conn: &Connection, thread: &str, owner_seen: i64) -> Result<Detail
     let ids = |sql: &str, p: &[&dyn rusqlite::ToSql]| -> Result<Vec<String>> {
         let mut stmt = conn.prepare(sql)?;
         let rows = stmt.query_map(p, |r| r.get::<_, String>(0))?;
-        Ok(rows.filter_map(|r| r.ok()).collect())
+        Ok(rows.readable()?)
     };
     let task_ids = |status: &str| {
         ids(

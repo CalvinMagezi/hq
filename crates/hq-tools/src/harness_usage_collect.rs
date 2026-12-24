@@ -93,7 +93,7 @@ fn record(
     sessions: &[HarnessSessionRow],
 ) -> Result<usize> {
     db.with_conn(|conn| {
-        let tx = conn.unchecked_transaction()?;
+        let tx = hq_db::write_tx::immediate(conn)?;
         let mut new = 0;
         for e in events {
             if upsert_if_fuller(&tx, &outcome_for(e, sessions))? {

@@ -87,7 +87,7 @@ describe('All pins page', () => {
     expect(html.match(/Unpin/g)?.length).toBe(2)
     expect(html).toContain('aria-label="A"')
     expect(html).toContain('aria-label="B"')
-    expect(html.match(/ · HQ reads/g)?.length).toBe(1)
+    expect(html.match(/HQ reads<\/span>/g)?.length).toBe(1)
   })
 
   test('suggestions come first with Keep and Not now; pins HQ reads from its own folders close the page', async () => {

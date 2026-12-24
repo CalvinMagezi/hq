@@ -1,0 +1,1 @@
+**"Start HQ" on the phone starts it at once.** After a crash HQ waits up to a minute before trying again, and the button did not end that wait. A new key or setting saved in that minute now takes effect at once too.

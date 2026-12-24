@@ -327,11 +327,7 @@ fn merged(doc: Value, model: &str) -> Result<Value> {
 }
 
 fn apply(path: &Path, model: &str) -> Result<()> {
-    let current = if path.exists() {
-        std::fs::read_to_string(path).with_context(|| format!("reading {}", path.display()))?
-    } else {
-        String::new()
-    };
+    let (current, _held) = hq_core::config::safe_write::open_for_edit(path)?;
     let doc: Value = if current.trim().is_empty() {
         Value::Mapping(Mapping::new())
     } else {
@@ -340,9 +336,6 @@ fn apply(path: &Path, model: &str) -> Result<()> {
     };
     let doc = merged(doc, model)?;
     let out = serde_yaml::to_string(&doc)?;
-    if let Some(parent) = path.parent() {
-        hq_core::fs_private::create_private_dir_all(parent)?;
-    }
     let backup = path.with_extension("yaml.bak");
     if !current.is_empty() && !backup.exists() {
         hq_core::fs_private::write_private(&backup, &current)?;

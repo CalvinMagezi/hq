@@ -133,3 +133,17 @@ test('while picking, a folded section keeps its box but cannot be ticked', () =>
   expect(html).not.toContain('aria-label="Select HQ-1"')
   expect(html).toContain('aria-label="Select HQ-2"')
 })
+
+test('a long list draws its first 60 rows and says how many are left', () => {
+  const many = [
+    ...Array.from({ length: 50 }, (_, i) => makeTask(i + 1, { updated_at: '2026-10-02 08:00:00' })),
+    ...Array.from({ length: 50 }, (_, i) => makeTask(i + 101, { initiative_id: 'init-2' })),
+    ...Array.from({ length: 5 }, (_, i) => makeTask(i + 201, { initiative_id: 'none', updated_at: '2026-09-01 08:00:00' })),
+  ]
+  const html = render(many)
+  expect(html.match(/a-trow-main/g)).toHaveLength(60)
+  expect(html).toContain('Show 45 more')
+  expect(html).not.toContain('>Other<')
+  // A folded section draws no rows, so the ones after it come up.
+  expect(render(many, undefined, unfolded(['Launch', 'Academy']))).not.toContain('more</button>')
+})

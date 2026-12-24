@@ -583,7 +583,7 @@ pub fn refresh(
     if !usable || row.replayed {
         return Ok(Refresh::Refused);
     }
-    let tx = conn.unchecked_transaction()?;
+    let tx = crate::write_tx::immediate(conn)?;
     // A token spent a moment ago is a client retrying a refresh whose answer never reached it:
     // it gets one more pair (the lost one is never used, so nothing is left open). A fresh token
     // is spent now. Either way the mark is claimed first, so two requests cannot both win.

@@ -37,11 +37,11 @@ export function OutboxGroup({ entries, state, inHub, sending, behindReply, textO
           </div>
           <div className="a-li-trail">
             {e.waited && (
-              <button type="button" onClick={() => onSendNow(e.client_id)}>
+              <button type="button" className="a-btn compact quiet" onClick={() => onSendNow(e.client_id)}>
                 {t('outbox_send_now')}
               </button>
             )}
-            <button type="button" onClick={() => onRemove(e.client_id)}>
+            <button type="button" className="a-btn compact quiet" onClick={() => onRemove(e.client_id)}>
               {t('outbox_remove')}
             </button>
           </div>

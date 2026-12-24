@@ -1,0 +1,1 @@
+Tasks from a meeting's notes get the right day and a whole title: "by end of day Friday" is due on Friday instead of the day of the meeting, and a title is no longer cut at a time such as 10:30, a link or "Dr.".

@@ -8,7 +8,7 @@
 pub mod asks;
 
 use anyhow::Result;
-use chrono::{DateTime, Duration, NaiveDate, TimeZone, Utc};
+use chrono::{DateTime, Duration, NaiveDate, Utc};
 use hq_core::brief_words::{LaneRoom, RoomPace, RoomWindow};
 use hq_core::briefs::{
     self, BRIEF_SOURCE, CharterRef, CiRef, Context, DueRef, HelperCounts, HelperRef, LaneLine,
@@ -19,6 +19,7 @@ use hq_core::config::HqConfig;
 use hq_core::types::{ValueItem, ValueKind};
 use hq_db::Database;
 use hq_db::nudge_ledger::{self, Outcome};
+use hq_db::owner_clock;
 use hq_db::tasks::{NextTaskQuery, TaskFilter, list_tasks};
 use rusqlite::{Connection, params};
 
@@ -60,31 +61,8 @@ pub struct PassReport {
 /// The owner's day at `now`: the local date and the minute of the day.
 pub fn local_clock(db: &Database, now: DateTime<Utc>) -> (NaiveDate, u32) {
     use chrono::Timelike;
-    match hq_db::owner_prefs::timezone(db) {
-        Some(tz) => {
-            let l = now.with_timezone(&tz);
-            (l.date_naive(), l.hour() * 60 + l.minute())
-        }
-        None => {
-            let l = now.with_timezone(&chrono::Local);
-            (l.date_naive(), l.hour() * 60 + l.minute())
-        }
-    }
-}
-
-/// When the owner's local day began, in UTC.
-fn local_midnight(db: &Database, now: DateTime<Utc>, today: NaiveDate) -> DateTime<Utc> {
-    let midnight = today.and_hms_opt(0, 0, 0).expect("midnight exists");
-    match hq_db::owner_prefs::timezone(db) {
-        Some(tz) => tz
-            .from_local_datetime(&midnight)
-            .earliest()
-            .map_or(now - Duration::hours(12), |t| t.with_timezone(&Utc)),
-        None => chrono::Local
-            .from_local_datetime(&midnight)
-            .earliest()
-            .map_or(now - Duration::hours(12), |t| t.with_timezone(&Utc)),
-    }
+    let l = owner_clock::local(db, now);
+    (l.date_naive(), l.hour() * 60 + l.minute())
 }
 
 fn pref_bool(db: &Database, key: &str, default: bool) -> bool {
@@ -234,7 +212,7 @@ fn task_ref(c: &Connection, display_id: &str, title: &str) -> TaskRef {
 /// Reads everything a brief may say. A part that fails to read is left out and logged.
 pub fn gather(db: &Database, config: &HqConfig, now: DateTime<Utc>, today: NaiveDate) -> Signals {
     let mut s = Signals::default();
-    let since_midnight = local_midnight(db, now, today);
+    let since_midnight = owner_clock::day_start(db, today);
     let day_start = since_midnight.timestamp();
 
     ok_or_log("requests", || {
@@ -254,11 +232,14 @@ pub fn gather(db: &Database, config: &HqConfig, now: DateTime<Utc>, today: Naive
     });
     ok_or_log("tasks", || {
         db.with_conn(|c| {
-            s.waiting = hq_db::tasks::waiting_on_owner(c, LIST_READ)?
+            let waiting = hq_db::tasks::waiting_on_owner(c, LIST_READ)?;
+            let listed = waiting.iter().filter(|t| t.in_review).count();
+            let in_review = usize::try_from(hq_db::tasks::review_queue(c)?.waiting).unwrap_or(0);
+            s.in_review = in_review.saturating_sub(listed);
+            s.waiting = waiting
                 .into_iter()
                 .map(|t| task_ref(c, &t.display_id, &t.title))
                 .collect();
-            s.in_review = hq_db::tasks::review_queue(c)?.waiting;
             s.due = hq_db::tasks::owner_due(
                 c,
                 today - Duration::days(14),
@@ -281,9 +262,13 @@ pub fn gather(db: &Database, config: &HqConfig, now: DateTime<Utc>, today: Naive
         Ok(())
     });
     ok_or_log("helpers", || {
-        let counts = db.with_conn(|c| {
-            hq_db::fleet_digest::counts_between(c, now - Duration::hours(24), now)
-        })?;
+        // After a brief today, only what happened since: a failure the morning brief already said
+        // is not news again at midday.
+        let shown = hq_db::briefs::shown_at(db, &today.format("%Y-%m-%d").to_string())?
+            .and_then(|at| DateTime::from_timestamp(at, 0));
+        s.helpers_since_brief = shown.is_some();
+        let from = shown.unwrap_or(now - Duration::hours(24));
+        let counts = db.with_conn(|c| hq_db::fleet_digest::counts_between(c, from, now))?;
         s.helpers = HelperCounts {
             finished: counts.finished,
             ready_for_review: counts.ready_for_review,
@@ -429,10 +414,7 @@ fn charter_signals(db: &Database, now: DateTime<Utc>, s: &mut Signals) {
 
 /// `07:00`, in the owner's time zone.
 fn clock_in(db: &Database, at: DateTime<Utc>) -> String {
-    match hq_db::owner_prefs::timezone(db) {
-        Some(tz) => at.with_timezone(&tz).format("%H:%M").to_string(),
-        None => at.with_timezone(&chrono::Local).format("%H:%M").to_string(),
-    }
+    owner_clock::local(db, at).format("%H:%M").to_string()
 }
 
 /// Why a start tapped on a brief may not go ahead now, in plain words, or `Ok` when every task is
@@ -698,7 +680,9 @@ pub(crate) fn allowance(
             any_headroom = true;
         }
     }
-    s.low_lanes.sort();
+    // Two computers can report the same lane: the fuller reading is the one that will bite.
+    s.low_lanes
+        .sort_by(|a, b| a.0.cmp(&b.0).then(b.1.cmp(&a.1)));
     s.low_lanes.dedup_by(|a, b| a.0 == b.0);
     s.allowance_ok = any_reading.then_some(any_headroom);
     // One reading per lane, the busiest when two computers report the same lane.
@@ -749,10 +733,7 @@ fn lane_room(
 
 /// `Mon`, `Tue` and so on, in the owner's time zone.
 fn weekday_in(db: &Database, at: DateTime<Utc>) -> String {
-    match hq_db::owner_prefs::timezone(db) {
-        Some(tz) => at.with_timezone(&tz).format("%a").to_string(),
-        None => at.with_timezone(&chrono::Local).format("%a").to_string(),
-    }
+    owner_clock::local(db, at).format("%a").to_string()
 }
 
 /// How many tasks a "park all" would move now, for a card that was built earlier. A read that

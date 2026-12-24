@@ -162,7 +162,7 @@ fun HqShell(
     // The Needs-you layer sits over the Chat, so the head and the bar treat Chat as the place beneath it.
     val head = ChatHead.headPlace(current)
     val narrow = ChatHead.narrow(LocalConfiguration.current.screenWidthDp)
-    val shortPill = ChatHead.shortPill(LocalConfiguration.current.screenWidthDp, LocalDensity.current.fontScale)
+    val shortPill = ChatHead.shortPill(LocalConfiguration.current.screenWidthDp, LocalDensity.current.fontScale, connected = status is Connection.Connected)
     // Under 360 dp Search, Spending and Settings fold into one More menu; it closes by itself when the phone turns wide.
     var moreOpen by rememberSaveable { mutableStateOf(false) }
     val moreShown = moreOpen && narrow

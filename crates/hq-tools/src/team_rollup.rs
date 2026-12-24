@@ -15,6 +15,7 @@ use std::sync::Arc;
 
 use anyhow::Result;
 use chrono::Utc;
+use hq_core::text::counted;
 use hq_core::types::Note;
 use hq_db::Database;
 use hq_db::harness_sessions_registry::{self as registry};
@@ -46,17 +47,17 @@ pub fn rollup_markdown(
         goal.as_deref().unwrap_or(team.id.as_str())
     )];
     out.push(format!(
-        "Team `{}`, led by `{}`. Settled {settled_on}. {} ({} workers).{}",
+        "Team `{}`, led by `{}`. Settled {settled_on}. {} ({}).{}",
         team.id,
         team.lead,
         counts(workers, runs),
-        workers.len(),
+        counted(workers.len(), "worker"),
         if not_run.is_empty() {
             String::new()
         } else {
             format!(
-                " **{} part(s) did not run: the team is not finished.**",
-                not_run.len()
+                " **{} did not run: the team is not finished.**",
+                counted(not_run.len(), "part")
             )
         }
     ));
@@ -198,7 +199,6 @@ pub fn ensure_folder(db: &Arc<Database>, vault: &Path, team_id: &str) {
         modified_at: Utc::now(),
     };
     if client.write_note(&path, &note).is_ok() {
-        crate::vault::sync_note_index_and_cache(Some(db), &path, &content, &note.title, &note.tags);
         crate::provenance::Recorder::new(db.clone(), vault.to_path_buf())
             .record(&path, &crate::provenance::Writer::system("team_folder"));
     }
@@ -224,7 +224,10 @@ fn write_note(
         if not_run.is_empty() {
             "Team finished".to_string()
         } else {
-            format!("Team stopped short, {} part(s) did not run", not_run.len())
+            format!(
+                "Team stopped short, {} did not run",
+                counted(not_run.len(), "part")
+            )
         },
         team.goal
             .as_deref()
@@ -253,20 +256,19 @@ fn write_note(
         modified_at: Utc::now(),
     };
     VaultClient::new(vault.to_path_buf())?.write_note(&path, &note)?;
-    crate::vault::sync_note_index_and_cache(Some(db), &path, &content, &title, &note.tags);
     crate::provenance::Recorder::new(db.clone(), vault.to_path_buf())
         .record(&path, &crate::provenance::Writer::system("team_rollup"));
     let look = needs_a_look(&workers).len();
     let summary: String = format!(
-        "{} ({} workers).{}{} Read the note, then approve to mark it reviewed.",
+        "{} ({}).{}{} Read the note, then approve to mark it reviewed.",
         counts(&workers, &runs),
-        workers.len(),
+        counted(workers.len(), "worker"),
         if not_run.is_empty() {
             String::new()
         } else {
             format!(
-                " {} part(s) did not run: {}.",
-                not_run.len(),
+                " {} did not run: {}.",
+                counted(not_run.len(), "part"),
                 not_run
                     .iter()
                     .map(|n| n.title.as_str())
@@ -277,7 +279,11 @@ fn write_note(
         if look == 0 {
             String::new()
         } else {
-            format!(" {look} item(s) need a look.")
+            format!(
+                " {} {} a look.",
+                counted(look, "point"),
+                if look == 1 { "needs" } else { "need" }
+            )
         }
     )
     .chars()

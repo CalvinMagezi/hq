@@ -23,6 +23,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.ui.platform.UriHandler
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.LinkAnnotation
 import androidx.compose.ui.text.SpanStyle
@@ -30,39 +31,46 @@ import androidx.compose.ui.text.TextLinkStyles
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.withLink
 import androidx.compose.ui.text.withStyle
 import example.hq.spike.ui.theme.Mts
 
-private val INLINE = Regex("\\*\\*(.+?)\\*\\*|`{1,2}([^`]+)`{1,2}|\\[\\[([^\\]]+)]]|\\[([^\\]]+)]\\(([^)]+)\\)")
 private val IdLinkStyle = TextLinkStyles(SpanStyle(color = Mts.BrandBlue, fontFamily = FontFamily.Monospace, background = Mts.Surface200))
-private val LinkStyle = TextLinkStyles(SpanStyle(color = Mts.BrandBlue, fontWeight = FontWeight.Bold, textDecoration = TextDecoration.Underline))
+internal val LinkStyle = TextLinkStyles(SpanStyle(color = Mts.BrandBlue, fontWeight = FontWeight.Bold, textDecoration = TextDecoration.Underline))
+
+/** What a tap on each kind of link in a text does. */
+class InlineLinks(
+    val onOpenNote: (String) -> Unit,
+    val onOpenUrl: (String) -> Unit,
+    val onOpenCalendar: (CalendarLink) -> Unit = {},
+    val onOpenContact: (ContactLink) -> Unit = {},
+    val onOpenId: ((String) -> Unit)? = null,
+    val style: TextLinkStyles = LinkStyle,
+)
 
 /**
- * Inline Markdown for a reply: bold, code, links, `[[wikilinks]]`, and the note references the web app also
- * recognises (a backticked vault path, a link to a `.md` file). A note reference is a blue, bold, underlined
- * link that calls [onOpenNote]; any other link opens in the browser.
+ * Inline Markdown for a reply: bold, italic, struck out, code, links, web addresses, `[[wikilinks]]`, and the note references the web
+ * app also recognises (a backticked vault path, a link to a `.md` file). A note reference is a blue, bold, underlined link that opens
+ * the note; any other link opens in the browser. With [links] null (nothing here can be tapped) a link shows only its words.
+ * [outside] puts the small arrow after a link that leaves the app; it needs the text drawn with [ExternalIcon].
  */
-fun inlineText(text: String, onOpenNote: (String) -> Unit, onOpenUrl: (String) -> Unit, onOpenCalendar: (CalendarLink) -> Unit = {}, onOpenContact: (ContactLink) -> Unit = {}, onOpenId: ((String) -> Unit)? = null): AnnotatedString = buildAnnotatedString {
-    var at = 0
-    for (m in INLINE.findAll(text)) {
-        appendWords(text.substring(at, m.range.first), onOpenId)
-        at = m.range.last + 1
-        val bold = m.groups[1]?.value
-        val code = m.groups[2]?.value
-        val wiki = m.groups[3]?.value
-        val label = m.groups[4]?.value
-        val href = m.groups[5]?.value
-        when {
-            bold != null -> withStyle(SpanStyle(fontWeight = FontWeight.Bold)) { append(bold) }
-            code != null -> codeSpan(code, onOpenNote)
-            wiki != null -> NoteRefs.wikilink(wiki).let { (target, shown) -> noteLink(NoteRefs.sanitize(target), shown, onOpenNote) }
-            else -> externalOrNote(label!!, href!!, onOpenNote, onOpenUrl, onOpenCalendar, onOpenContact)
-        }
+fun inlineText(text: String, links: InlineLinks?, outside: Boolean = true): AnnotatedString = buildAnnotatedString { pieces(Inline.parse(text), links, outside) }
+
+private fun AnnotatedString.Builder.pieces(parts: List<Inline>, links: InlineLinks?, outside: Boolean) {
+    for (p in parts) when (p) {
+        is Inline.Words -> appendWords(p.text, links?.onOpenId)
+        is Inline.Bold -> withStyle(SpanStyle(fontWeight = FontWeight.Bold)) { pieces(p.inside, links, outside) }
+        is Inline.Italic -> withStyle(SpanStyle(fontStyle = FontStyle.Italic)) { pieces(p.inside, links, outside) }
+        is Inline.Struck -> withStyle(SpanStyle(textDecoration = TextDecoration.LineThrough)) { pieces(p.inside, links, outside) }
+        is Inline.Code -> codeSpan(p.text, links)
+        is Inline.Wiki -> NoteRefs.wikilink(p.inner).let { (target, shown) -> noteLink(NoteRefs.sanitize(target), links) { append(shown) } }
+        // A link's own words hold no second link.
+        is Inline.Link -> externalOrNote(p.href, links, outside) { pieces(p.label, null, false) }
+        is Inline.Url -> externalOrNote(p.url, links, outside) { append(p.url) }
     }
-    appendWords(text.substring(at), onOpenId)
 }
 
 /**
@@ -79,30 +87,31 @@ private fun AnnotatedString.Builder.appendWords(words: String, onOpenId: ((Strin
     }
 }
 
-private fun AnnotatedString.Builder.codeSpan(code: String, onOpenNote: (String) -> Unit) {
-    val note = NoteRefs.fromCode(code)
-    if (note != null) noteLink(note, code, onOpenNote)
+private fun AnnotatedString.Builder.codeSpan(code: String, links: InlineLinks?) {
+    val note = if (links == null) null else NoteRefs.fromCode(code)
+    if (note != null) noteLink(note, links) { append(code) }
     else withStyle(SpanStyle(fontFamily = FontFamily.Monospace, background = Mts.Surface200)) { append(code) }
 }
 
-private fun AnnotatedString.Builder.noteLink(path: String?, label: String, onOpenNote: (String) -> Unit) {
-    if (path == null) { append(label); return }
-    withLink(LinkAnnotation.Clickable("note:$path", LinkStyle) { onOpenNote(path) }) { append(label) }
+private fun AnnotatedString.Builder.noteLink(path: String?, links: InlineLinks?, label: AnnotatedString.Builder.() -> Unit) {
+    if (path == null || links == null) { label(); return }
+    withLink(LinkAnnotation.Clickable("note:$path", links.style) { links.onOpenNote(path) }) { label() }
 }
 
-private fun AnnotatedString.Builder.externalOrNote(label: String, href: String, onOpenNote: (String) -> Unit, onOpenUrl: (String) -> Unit, onOpenCalendar: (CalendarLink) -> Unit, onOpenContact: (ContactLink) -> Unit) {
+private fun AnnotatedString.Builder.externalOrNote(href: String, links: InlineLinks?, outside: Boolean, label: AnnotatedString.Builder.() -> Unit) {
+    if (links == null) { label(); return }
     val note = NoteRefs.fromLink(href)
     val event = CalendarLinks.parse(href)
     val contact = ContactLinks.parse(href)
     when {
-        note != null -> noteLink(note, label, onOpenNote)
-        event != null -> withLink(LinkAnnotation.Clickable("calendar:${event.eventId}", LinkStyle) { onOpenCalendar(event) }) { append(label) }
-        contact != null -> withLink(LinkAnnotation.Clickable("contact:${contact.contactId}", LinkStyle) { onOpenContact(contact) }) { append(label) }
-        href.startsWith("http://") || href.startsWith("https://") -> withLink(LinkAnnotation.Clickable("url:$href", LinkStyle) { onOpenUrl(href) }) {
-            append(label)
-            appendInlineContent(EXTERNAL_ICON, "\u2197")
+        note != null -> noteLink(note, links, label)
+        event != null -> withLink(LinkAnnotation.Clickable("calendar:${event.eventId}", links.style) { links.onOpenCalendar(event) }) { label() }
+        contact != null -> withLink(LinkAnnotation.Clickable("contact:${contact.contactId}", links.style) { links.onOpenContact(contact) }) { label() }
+        href.startsWith("http://") || href.startsWith("https://") -> withLink(LinkAnnotation.Clickable("url:$href", links.style) { links.onOpenUrl(href) }) {
+            label()
+            if (outside) appendInlineContent(EXTERNAL_ICON, "\u2197")
         }
-        else -> append(label)
+        else -> label()
     }
 }
 
@@ -113,12 +122,26 @@ private val ExternalIcon = mapOf(
     },
 )
 
+/** The links of a reply, live: notes through [onOpenNote], the rest in the phone's own browser, calendar and contacts. */
+@Composable
+internal fun rememberInlineLinks(onOpenNote: (String) -> Unit, onOpenId: ((String) -> Unit)? = null, style: TextLinkStyles = LinkStyle): InlineLinks {
+    val uri = LocalUriHandler.current
+    val context = LocalContext.current
+    return remember(onOpenNote, onOpenId, uri, context, style) {
+        InlineLinks(onOpenNote, { openUrl(uri, it) }, { openCalendarEvent(context, it) }, { openContact(context, it) }, onOpenId, style)
+    }
+}
+
+/** Opens a web address. With no browser on the phone the handler throws, and then nothing happens. */
+private fun openUrl(uri: UriHandler, url: String) {
+    try { uri.openUri(url) } catch (e: IllegalArgumentException) { }
+}
+
 /** A paragraph of reply text with its links live. */
 @Composable
 fun RichText(text: String, style: TextStyle, color: Color, onOpenNote: (String) -> Unit, modifier: Modifier = Modifier, onOpenId: ((String) -> Unit)? = null) {
-    val uri = LocalUriHandler.current
-    val context = LocalContext.current
-    val annotated = remember(text, onOpenNote, onOpenId) { inlineText(text, onOpenNote, { uri.openUri(it) }, { openCalendarEvent(context, it) }, { openContact(context, it) }, onOpenId) }
+    val links = rememberInlineLinks(onOpenNote, onOpenId)
+    val annotated = remember(text, links) { inlineText(text, links) }
     Text(annotated, style = style, color = color, modifier = modifier, inlineContent = ExternalIcon)
 }
 

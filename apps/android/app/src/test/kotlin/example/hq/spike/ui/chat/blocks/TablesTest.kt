@@ -30,4 +30,9 @@ class TablesTest {
     @Test fun aTableThatAlreadyFillsTheBoxIsLeftAlone() {
         assertEquals(listOf(104.dp, 300.dp), filled(listOf(104.dp, 300.dp), 345.dp))
     }
+
+    @Test fun aCopiedTableHoldsWordsNotMarks() {
+        val table = Block.Table(listOf("PR", "State"), listOf(Align.Start, Align.Start), listOf(listOf("[PR 12](https://example.com/12)", "**merged**<br>today")))
+        assertEquals("PR\tState\nPR 12\tmerged today", table.toTsv())
+    }
 }

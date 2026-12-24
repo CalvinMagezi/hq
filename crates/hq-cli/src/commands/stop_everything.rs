@@ -15,6 +15,9 @@ pub async fn run(config: &HqConfig) -> Result<()> {
     })
     .await?;
     println!("{}", report.summary());
+    println!(
+        "A reply HQ is writing right now is stopped from the app: Stop everything, or Stop in the chat."
+    );
     if !report.complete() {
         bail!("some of it was not done; run it again once the computer answers");
     }

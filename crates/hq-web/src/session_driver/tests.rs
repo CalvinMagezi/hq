@@ -696,7 +696,18 @@ fn an_edge_summary_carries_the_diff_stats_and_the_files_hq_approved() {
         .unwrap()
         .unwrap();
     let text = edge_terminal_summary(&row, &er, None, "ready_for_review", &[]);
-    assert!(text.contains("- Diff: 2 file(s), +8 / -2"), "{text}");
+    assert!(text.contains("- Diff: 2 files, +8 / -2"), "{text}");
+    assert!(!text.contains("ready_for_review"), "no raw code: {text}");
+    let said = |cost_usd, fix_attempts| {
+        let er = hq_db::edge_sessions::EdgeRow {
+            cost_usd,
+            fix_attempts,
+            ..er.clone()
+        };
+        edge_terminal_summary(&row, &er, None, "blocked", &[])
+    };
+    assert!(!said(0.0, 0).contains('$'), "a cost of nothing is not said");
+    assert!(said(0.128, 1).contains("$0.13, 1 repair after a failed check"));
     assert!(
         text.contains("Out-of-scope files HQ approved: docs/a.md"),
         "{text}"
@@ -759,6 +770,38 @@ async fn a_blocked_dialog_behind_a_running_turn_is_answered_when_the_turn_ends_n
         "{}",
         last.content
     );
+}
+
+/// The supervisor usually runs in the daemon's process, whose writes ring no hook in this one: the
+/// row alone has to be enough, without waiting for the minute's pass.
+#[tokio::test]
+async fn a_wake_written_without_ringing_this_process_is_heard_from_the_database() {
+    let state = test_state();
+    let thread = watched_with_wake(&state);
+    let set = |wake: Option<&'static str>| {
+        state
+            .db
+            .with_conn(move |c| {
+                Ok(c.execute(
+                    "UPDATE harness_sessions SET pm_wake = ?1 WHERE id = 'hs-w'",
+                    [wake],
+                )?)
+            })
+            .unwrap()
+    };
+    set(None);
+    spawn_session_driver(state.clone());
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert!(messages(&state, &thread).is_empty());
+
+    set(Some("blocked"));
+    let heard = tokio::time::timeout(PASS_EVERY / 4, async {
+        while messages(&state, &thread).is_empty() {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    })
+    .await;
+    assert!(heard.is_ok(), "the wake waited for the next tick");
 }
 
 #[tokio::test]
@@ -1077,7 +1120,8 @@ async fn an_undecided_helper_is_pinged_then_the_chat_hears_once_and_nothing_else
         .with_conn(|c| {
             registry::claim_wake(c, "hs-w", registry::settle::WAKE_FINISH_PING)?;
             c.execute(
-                "UPDATE harness_sessions SET settle_since = datetime('now', '-95 seconds'), settle_pings = 3 WHERE id = 'hs-w'",
+                "UPDATE harness_sessions SET settle_since = datetime('now', '-95 seconds'), settle_pings = 3,
+                   settle_pinged_at = datetime('now', '-31 seconds') WHERE id = 'hs-w'",
                 [],
             )?;
             Ok(())
@@ -1611,10 +1655,10 @@ async fn edge_ready_for_review_posts_structured_summary_notifies_and_chains_when
     let msgs = messages(&state, &thread);
     assert!(
         msgs.iter().any(|m| {
-            m.content.contains("ready_for_review")
+            m.content.contains("is ready for review")
                 && m.content.contains("https://github.com/example/app/pull/42")
                 && m.content.contains("src/log.rs")
-                && m.content.contains("$0.0123")
+                && m.content.contains("$0.01")
         }),
         "expected structured ready_for_review summary, got: {msgs:?}"
     );
@@ -1673,7 +1717,7 @@ async fn edge_blocked_posts_needs_you_summary_with_reason_and_does_not_chain() {
     assert!(body.contains("Needs you:"), "{body}");
     assert!(body.contains("blocked"), "{body}");
     assert!(body.contains(".github/workflows/ci.yml"), "{body}");
-    assert!(body.contains("$0.0123"), "{body}");
+    assert!(body.contains("$0.01"), "{body}");
     assert!(!body.contains("HQ stopped driving"), "{body}");
 
     let mut saw_needs_owner = false;
@@ -1713,7 +1757,7 @@ async fn edge_stopped_posts_quiet_summary_without_alerting_or_chaining() {
     assert_eq!(msgs.len(), 1, "{msgs:?}");
     let body = &msgs[0].content;
     assert!(body.contains("stopped"), "{body}");
-    assert!(body.contains("$0.0123"), "{body}");
+    assert!(body.contains("$0.01"), "{body}");
     assert!(!body.contains("Needs you:"), "{body}");
     assert!(!body.contains("HQ stopped driving"), "{body}");
 

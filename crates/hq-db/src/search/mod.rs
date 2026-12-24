@@ -33,7 +33,7 @@ fn notebook_from_path(path: &str) -> String {
 }
 
 /// Extract a title from a file path (basename without .md extension).
-fn title_from_path(path: &str) -> String {
+pub fn title_from_path(path: &str) -> String {
     let basename = path.rsplit('/').next().unwrap_or(path);
     basename.strip_suffix(".md").unwrap_or(basename).to_string()
 }
@@ -92,7 +92,7 @@ pub fn hybrid_search(
 /// Get search index statistics: FTS count + embedding count.
 pub fn get_stats(conn: &Connection) -> Result<SearchStats> {
     let fts_count: usize =
-        conn.query_row("SELECT COUNT(*) FROM notes_fts", [], |row| row.get(0))?;
+        conn.query_row("SELECT COUNT(*) FROM notes_fts_rows", [], |row| row.get(0))?;
     let embedding_count: usize =
         conn.query_row("SELECT COUNT(*) FROM embeddings", [], |row| row.get(0))?;
     Ok(SearchStats {

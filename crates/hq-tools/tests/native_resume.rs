@@ -145,6 +145,17 @@ fn a_reported_conversation_id_becomes_the_hosts_restart_command() {
             meta: vec![],
         })
         .unwrap();
+    let saved_argv = || -> Vec<String> {
+        let saved = std::fs::read_to_string(dir.join("session.json")).unwrap();
+        let saved: serde_json::Value = serde_json::from_str(&saved).unwrap();
+        serde_json::from_value(saved["panes"][0]["resume_argv"].clone()).unwrap()
+    };
+    let first = saved_argv();
+    assert!(
+        first.iter().any(|a| a == "--settings"),
+        "a restart before the first report keeps the hooks too: {first:?}"
+    );
+
     let mut client = Client::connect(&dir).unwrap();
     client
         .call(
@@ -153,7 +164,7 @@ fn a_reported_conversation_id_becomes_the_hosts_restart_command() {
         )
         .unwrap();
 
-    let db = Database::open_memory().unwrap();
+    let db = Arc::new(Database::open_memory().unwrap());
     db.with_conn(|c| {
         registry::insert(
             c,
@@ -181,16 +192,10 @@ fn a_reported_conversation_id_becomes_the_hosts_restart_command() {
     let agent = backend.agent(SESSION).unwrap().unwrap();
     assert_eq!(agent.agent_session_id.as_deref(), Some("conv-x"));
 
-    refresh_restart_command(&backend, &row, &agent).unwrap();
+    refresh_restart_command(&db, &backend, &row, &agent).unwrap();
 
-    let saved: serde_json::Value =
-        serde_json::from_str(&std::fs::read_to_string(dir.join("session.json")).unwrap()).unwrap();
-    let argv: Vec<&str> = saved["panes"][0]["resume_argv"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .filter_map(|v| v.as_str())
-        .collect();
+    let argv = saved_argv();
+    let argv: Vec<&str> = argv.iter().map(String::as_str).collect();
     assert_eq!(argv[0], "claude");
     let at = argv
         .iter()
@@ -205,6 +210,127 @@ fn a_reported_conversation_id_becomes_the_hosts_restart_command() {
         !argv.contains(&"-c"),
         "the id replaces continue-latest: {argv:?}"
     );
+
+    stop.stop();
+    thread.join().unwrap();
+}
+
+/// An approval to run without a sandbox that ran out `ago` seconds back.
+fn approval_that_ran_out(db: &Database, ago: i64) {
+    use hq_tools::agent_host::Lift;
+    use hq_tools::harness_session::unsandboxed::{Grant, Where, record_approved};
+    let grant = Grant {
+        level: Lift::Wide,
+        approval: "digest".into(),
+        reason: "az needs my saved login".into(),
+        asked_by: None,
+        lifetime_secs: -ago,
+    };
+    let at = Where {
+        harness: "claude-code",
+        host: "native",
+        cwd: "/tmp",
+        task: None,
+    };
+    record_approved(db, SESSION, &grant, &at).unwrap();
+}
+
+fn session_on_native(db: &Database) -> registry::HarnessSessionRow {
+    db.with_conn(|c| {
+        registry::insert(
+            c,
+            &NewSession {
+                id: SESSION,
+                harness: "claude-code",
+                label: "t",
+                cwd: "/tmp",
+                mission_id: None,
+                placement: Placement {
+                    host: "native",
+                    agent_name: SESSION,
+                    workspace_id: SESSION,
+                    pane_id: SESSION,
+                },
+                purpose: None,
+            },
+        )?;
+        registry::get(c, SESSION)
+    })
+    .unwrap()
+    .unwrap()
+}
+
+/// A helper picks its own conversation id, and each new one makes HQ refresh the host's restart
+/// command. That must not close the record of an approval that ran out while the helper still
+/// runs: the sweep stops only helpers that have one.
+#[test]
+fn a_new_conversation_id_does_not_hide_a_helper_whose_approval_ran_out() {
+    use hq_tools::harness_session::{refresh_restart_command, unsandboxed};
+    let tmp = tempfile::tempdir().unwrap();
+    let backend: HostHandle = Arc::new(NativeBackend::new(tmp.path()));
+    let db = Arc::new(Database::open_memory().unwrap());
+    let row = session_on_native(&db);
+    approval_that_ran_out(&db, 5);
+    let agent = hq_tools::agent_host::AgentInfo {
+        name: Some(SESSION.into()),
+        kind: "claude".into(),
+        status: hq_tools::agent_host::AgentStatus::Working,
+        pane_id: SESSION.into(),
+        workspace_id: SESSION.into(),
+        cwd: "/tmp".into(),
+        title: None,
+        state_change_seq: 1,
+        launch_pending: false,
+        agent_session_id: Some("conv-new".into()),
+        exited: false,
+        exit_code: None,
+        rule: None,
+        pending: None,
+        pending_seq: None,
+        acp: None,
+    };
+    // No host answers here; what counts is what the attempt leaves in the record.
+    let _ = refresh_restart_command(&db, &backend, &row, &agent);
+    let now = chrono::Utc::now().timestamp();
+    let due = unsandboxed::due(&db, &Default::default(), now).unwrap();
+    assert_eq!(due.len(), 1, "the sweep still has it to stop");
+}
+
+/// A restarted host holds its helpers as they were, sandbox off included, until HQ gives them
+/// their environment.
+#[test]
+fn a_held_helper_whose_approval_ran_out_is_ended_and_not_brought_back() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path().join("run");
+    let first = Host::new().with_state_dir(&dir);
+    let mut spec = SpawnSpec::new(SESSION, sh("sleep 60"), std::env::temp_dir());
+    spec.resume_argv = Some(sh("sleep 60"));
+    spec.env = vec![("HQ_SESSION_ID".into(), SESSION.into())];
+    first.spawn(spec).unwrap();
+    first.shutdown();
+
+    let second = Arc::new(Host::new().with_state_dir(&dir));
+    second.restore();
+    assert_eq!(second.awaiting().len(), 1);
+    let server = Server::bind(&dir, second.clone()).unwrap();
+    let stop = server.stop_handle();
+    let thread = std::thread::spawn(move || server.serve());
+
+    let db = Arc::new(Database::open_memory().unwrap());
+    let row = session_on_native(&db);
+    approval_that_ran_out(&db, 5);
+    let backend: HostHandle = Arc::new(NativeBackend::new(&dir));
+    resume_awaiting(&db, &[row], &backend);
+
+    assert!(second.list().is_empty(), "nothing was started");
+    assert!(second.awaiting().is_empty(), "and nothing is held");
+    let row = db
+        .with_conn(|c| registry::get(c, SESSION))
+        .unwrap()
+        .unwrap();
+    assert_eq!(row.status, registry::STATUS_STOPPED);
+    let told = hq_db::value_items::list_by_state(&db, hq_core::types::ValueState::Pending).unwrap();
+    assert!(told.iter().any(|i| i.title.contains("approval ended")));
 
     stop.stop();
     thread.join().unwrap();

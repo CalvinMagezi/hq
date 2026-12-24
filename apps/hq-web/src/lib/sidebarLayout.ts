@@ -2,8 +2,6 @@
 export const SIDEBAR_MIN = 280
 export const SIDEBAR_MAX = 560
 export const SIDEBAR_DEFAULT = 380
-/** Each arrow key press moves the resize handle by this many pixels. */
-export const SIDEBAR_KEY_STEP = 16
 
 export interface SidebarLayout {
   width: number

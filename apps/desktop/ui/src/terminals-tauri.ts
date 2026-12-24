@@ -31,6 +31,7 @@ export const tauriBackend: Backend = {
   onPane: (handler) => listen<PaneEvent>('terminal-event', (e) => handler(e.payload)),
   onCommand: (handler) => listen<string>('terminals-command', (e) => handler(e.payload)),
   onView: (handler) => listen<string>('view-changed', (e) => handler(e.payload)),
+  onFront: (handler) => listen<boolean>('window-front', (e) => handler(e.payload)),
   hubRead: (what) => invoke('hub_read', { what }),
   agentUsage: (agent) => invoke('agent_usage', { agent }),
   hubAsk: (question, screen, label) => invoke('hub_ask', { question, screen, label }),

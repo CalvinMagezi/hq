@@ -58,6 +58,9 @@ object MessageSendState {
         return updated to msg
     }
 
+    /** True when [saved] is HQ's copy of the question [asked] here, by its words: HQ gives the saved copy its own id. */
+    fun isSame(asked: String, saved: UiMessage): Boolean = saved.speaker == Speaker.User && saved.text.trim() == asked.trim()
+
     /** When a rejected send had truncated a tail for edit/regenerate, reload the thread to restore it. */
     fun shouldReloadOnReject(replacedId: String?, threadId: String?): Boolean =
         replacedId != null && threadId != null

@@ -360,14 +360,7 @@ impl HqTool for HostCleanTool {
         "harness"
     }
     async fn validate(&self, args: &Value) -> hq_core::types::ValidationResult {
-        match refusal(args) {
-            Some(message) => hq_core::types::ValidationResult::Err {
-                message,
-                error_code: 0,
-                behavior: hq_core::types::ValidationBehavior::Block,
-            },
-            None => hq_core::types::ValidationResult::ok(),
-        }
+        hq_core::types::ValidationResult::unless(refusal(args))
     }
     async fn execute(&self, args: Value) -> Result<Value> {
         if let Some(why) = refusal(&args) {

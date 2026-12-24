@@ -17,6 +17,8 @@ use tokio::sync::Mutex as TokioMutex;
 use tracing::info;
 
 use crate::relay_common::*;
+use crate::relay_health::HEARTBEAT_SECS;
+use crate::relay_supervisor::{Relay, Standing, TaskGuard, keep_running};
 
 mod auth;
 mod buttons;
@@ -48,6 +50,8 @@ struct Handler {
     /// into `chat_threads`/`chat_messages` and (if wired) broadcasts a live
     /// event so the Web UI's unified inbox can follow along.
     thread_sync: crate::thread_sync::ThreadSync,
+    /// Told when Discord accepts the bot, so the status and the owner's inbox stay true.
+    standing: Arc<Standing>,
 }
 
 /// Where a Discord chat's messages are kept. A direct message reaches HQ only from an authorized
@@ -194,17 +198,7 @@ impl EventHandler for Handler {
                 ),
             }
         }
-        write_relay_status(
-            &self.vault_path,
-            "discord",
-            "connected",
-            Some(&format!(
-                "{} guild{}",
-                ready.guilds.len(),
-                if ready.guilds.len() == 1 { "" } else { "s" }
-            )),
-            None,
-        );
+        self.standing.up();
 
         let commands = vec![
             CreateCommand::new("model")
@@ -229,14 +223,48 @@ impl EventHandler for Handler {
 
 // ─── Public entry point ──────────────────────────────────────
 
-// Relay wiring takes each shared handle separately; a params struct is tracked in TECHDEBT.md.
-#[allow(clippy::too_many_arguments)]
+const DISCORD: Relay = Relay {
+    key: "discord",
+    name: "Discord",
+    source: "discord-relay",
+};
+
+/// Runs the Discord relay for as long as HQ runs. The library reconnects by itself when the
+/// network goes; it ends when Discord refuses the bot, and is then started again after a growing
+/// wait.
 pub async fn run_discord_relay(
     token: &str,
     vault: Arc<VaultClient>,
     db: Arc<Database>,
     discord_allowed_user_ids: Vec<u64>,
     thread_events: Option<tokio::sync::broadcast::Sender<String>>,
+) -> Result<()> {
+    let vault_path = vault.vault_path().to_path_buf();
+    let standing = Arc::new(Standing::new(DISCORD, vault_path, db.clone(), token));
+    let (token, tells) = (token.to_string(), standing.clone());
+    keep_running(standing, move || {
+        let (token, vault, db, owners, events, standing) = (
+            token.clone(),
+            vault.clone(),
+            db.clone(),
+            discord_allowed_user_ids.clone(),
+            thread_events.clone(),
+            tells.clone(),
+        );
+        async move { run_once(&token, vault, db, owners, events, standing).await }
+    })
+    .await;
+    Ok(())
+}
+
+/// One run of the bot, from connecting to the end of the connection.
+async fn run_once(
+    token: &str,
+    vault: Arc<VaultClient>,
+    db: Arc<Database>,
+    discord_allowed_user_ids: Vec<u64>,
+    thread_events: Option<tokio::sync::broadcast::Sender<String>>,
+    standing: Arc<Standing>,
 ) -> Result<()> {
     let system_prompt = load_system_prompt_with_env(&vault);
     info!(
@@ -275,6 +303,7 @@ pub async fn run_discord_relay(
         skill_index,
         discord_allowed_user_ids,
         thread_sync: crate::thread_sync::ThreadSync::new(db.clone(), thread_events.clone()),
+        standing: standing.clone(),
     };
 
     let mut client = Client::builder(token, intents)
@@ -286,6 +315,7 @@ pub async fn run_discord_relay(
     let vault_arc = Arc::new(vault.vault_path().to_path_buf());
     let _ = std::fs::create_dir_all(vault.vault_path().join("_mailboxes/relay"));
 
+    let mut tasks = TaskGuard::default();
     // Watch scheduler: re-dispatches due recurring watch turns (kind='watch')
     // through the shared native-hq path so each firing detaches and delivers
     // like a normal turn. Restart-safe by construction: due watches fire on
@@ -309,33 +339,44 @@ pub async fn run_discord_relay(
             // Only the owner's allowed users reach the Discord relay, so every chat is the owner's.
             owner_chat: Arc::new(|_| true),
         };
-        tokio::spawn(crate::subagent_followup::run_subagent_followups(
-            surface.clone(),
-            sched_db.clone(),
+        tasks.add(tokio::spawn(
+            crate::subagent_followup::run_subagent_followups(surface.clone(), sched_db.clone()),
         ));
         let (dispatch, notify) = crate::watch_scheduler::watch_callbacks(surface);
-        tokio::spawn(crate::watch_scheduler::run_watch_scheduler(
+        tasks.add(tokio::spawn(crate::watch_scheduler::run_watch_scheduler(
             sched_db,
             "discord",
             std::time::Duration::from_secs(crate::watch_scheduler::DEFAULT_POLL_SECS),
             dispatch,
             notify,
-        ));
+        )));
         info!("discord: watch scheduler spawned");
     }
 
-    tokio::spawn(crate::relay_common::run_mailbox_drain(vault_arc));
+    tasks.add(tokio::spawn(crate::relay_common::run_mailbox_drain(
+        vault_arc,
+    )));
+
+    // Whatever the last run left in the status file is not true yet.
+    standing.down("connecting to Discord");
+    let shards = client.shard_manager.runners.clone();
+    tasks.add(tokio::spawn(async move {
+        loop {
+            tokio::time::sleep(std::time::Duration::from_secs(HEARTBEAT_SECS)).await;
+            // What the library already knows, so this costs no traffic.
+            let shards = shards.lock().await;
+            let connected = shards
+                .values()
+                .any(|s| s.stage == serenity::gateway::ConnectionStage::Connected);
+            drop(shards);
+            if connected {
+                standing.up();
+            } else {
+                standing.down("could not reach Discord");
+            }
+        }
+    }));
 
     info!("discord: connecting to gateway...");
-    let result = client.start().await.context("Discord client error");
-    if let Err(ref e) = result {
-        write_relay_status(
-            vault.vault_path(),
-            "discord",
-            "error",
-            None,
-            Some(&e.to_string()),
-        );
-    }
-    result
+    client.start().await.context("Discord client error")
 }

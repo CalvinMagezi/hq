@@ -22,18 +22,6 @@ kind = "fragment"
 reason = "`filter` is either \"\" or the literal `WHERE revoked_at IS NULL`, picked by a bool."
 
 [[allow]]
-file = "crates/hq-db/src/chat.rs"
-id = "65f72f39ec60"
-kind = "fragment"
-reason = "`base` is a literal SELECT with the active-thread condition; platform, limit and offset are bound as ?1 to ?3."
-
-[[allow]]
-file = "crates/hq-db/src/chat.rs"
-id = "f1155371b12a"
-kind = "fragment"
-reason = "`base` is a literal SELECT with the active-thread condition; platform, limit and offset are bound as ?1 to ?3."
-
-[[allow]]
 file = "crates/hq-db/src/chat_shelf.rs"
 id = "26c8ed1946f6"
 kind = "identifier"
@@ -413,12 +401,6 @@ reason = "Private helper. `states` is always one of three literals written in th
 
 [[allow]]
 file = "crates/hq-db/src/value_items.rs"
-id = "509616b177ca"
-kind = "fragment"
-reason = "`marks` is one `?` per source name; the names are bound."
-
-[[allow]]
-file = "crates/hq-db/src/value_items.rs"
 id = "258acd5fcdb3"
 kind = "fragment"
 reason = "`where_clause` joins the literals `state = ?1` and `kind = ?N`; both values and the limit are bound."
@@ -455,7 +437,7 @@ reason = "`live_at(n)` swaps `?N` for `?n` in a literal condition; n is a number
 
 [[allow]]
 file = "crates/hq-export/src/typst_markup.rs"
-id = "b24221f8a9b4"
+id = "c574166e2ddc"
 kind = "not-sql"
 reason = "Typst markup for a document export (`show raw.where(...)`), not SQL. Titles and fonts go through `literal()`."
 

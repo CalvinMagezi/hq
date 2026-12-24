@@ -542,7 +542,7 @@ impl AgentSession {
     ) -> (String, Option<String>) {
         match result {
             Ok(tr) => (tr.text(), tr.context_modifier.clone()),
-            Err(e) => (format!("Error: {}", e), None),
+            Err(e) => (format!("Error: {}", hq_tool_api::util::error_text(e)), None),
         }
     }
 }

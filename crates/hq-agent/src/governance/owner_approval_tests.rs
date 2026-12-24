@@ -40,6 +40,16 @@ fn request_id(db: &Database, tool: &str) -> String {
     .unwrap()
 }
 
+/// With no database there is no card to answer, so the call is refused, for a sub-agent too.
+#[tokio::test]
+async fn a_chat_with_no_way_to_ask_refuses_what_needs_the_owner() {
+    let approval = OwnerApproval::unreachable("relay:telegram:42").unwrap();
+    for asked in [approval.clone(), approval.without_rules()] {
+        let refused = asked.check("vault_delete", &json!({"path": "a.md"})).await;
+        assert!(refused.unwrap().contains("cannot ask the owner"));
+    }
+}
+
 #[tokio::test]
 async fn a_request_keeps_its_call_without_the_runtime_keys() {
     let (db, approval) = approval();

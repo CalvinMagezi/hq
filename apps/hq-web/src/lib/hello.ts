@@ -51,6 +51,19 @@ export function isHello(v: unknown): v is Hello {
 let inflight: Promise<Hello | null> | null = null
 
 /**
+ * How long the answer to the page's own first hello serves the readers that start with the page. They ask as
+ * the page wakes up, a moment after that answer landed, and each asked again.
+ */
+const START_ANSWER_MS = 3_000
+let startAnswer: { hello: Hello; at: number } | null = null
+
+function freshStartAnswer(): Hello | null {
+  if (startAnswer && Date.now() - startAnswer.at < START_ANSWER_MS) return startAnswer.hello
+  startAnswer = null
+  return null
+}
+
+/**
  * One hello. Resolves null when HQ did not answer with one (down, a proxy page, a timeout). Callers
  * that ask while a hello is already on its way share it: at start-up the saved copy, the connection
  * poll and the root all asked at once, three round trips (each one a trip to the phone) for one answer.
@@ -58,6 +71,8 @@ let inflight: Promise<Hello | null> | null = null
  */
 export function fetchHello(signal?: AbortSignal): Promise<Hello | null> {
   if (signal?.aborted) return Promise.resolve(null)
+  const start = freshStartAnswer()
+  if (start) return Promise.resolve(start)
   inflight ??= askHello().finally(() => {
     inflight = null
   })
@@ -77,7 +92,8 @@ async function askHello(): Promise<Hello | null> {
   try {
     // The page's own first hello left from its head and may be answered already; one that failed is asked again.
     const early = takeEarlyHello()
-    const res = (await early?.catch(() => null)) ?? (await fetch(HELLO_URL, { cache: 'no-store' }))
+    const first = (await early?.catch(() => null)) ?? null
+    const res = first ?? (await fetch(HELLO_URL, { cache: 'no-store' }))
     const mark = res.headers.get(UPSTREAM_GONE.header)
     youStopped = mark === YOU_STOPPED
     upstreamGone = mark === UPSTREAM_GONE.value || youStopped
@@ -86,6 +102,8 @@ async function askHello(): Promise<Hello | null> {
     if (!isHello(body)) return null
     // Every hello tells the saved copy which HQ it belongs to; a different HQ reloads the page.
     noteHqId(body.hq_id)
+    // An HQ still starting is asked every second, so that answer is never kept.
+    if (first && !body.starting) startAnswer = { hello: body, at: Date.now() }
     return body
   } catch {
     return null

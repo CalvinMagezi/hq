@@ -274,7 +274,8 @@ a document.
 | `hq-books` | Local-only ledger (customers, instalments, corrections) under `_data/books/`; no model or network dependency (`tests/boundary.rs`) |
 | `hq-host` | Built-in coding-agent host: pty panes, emulated screen, control socket, state detection |
 | `hq-gate` | Signed TCP transport for the host gate over a private tunnel (Ed25519 challenge, unix only); used by `hq host serve` and the `tcp` host transport |
-| `hq-lease` | Hub term, lease and fence (`hq/hub-lease/1`) |
+| `hq-lease` | Hub term, lease and fence |
+| `hq-panics` | What a panic ends |
 | `hq-net` | `hq net`: the WireGuard private plane (keys, subnet, peer store, device configs, QR) and `hq-net-apply`, the Linux-only root applier. Root-only code is `cfg(target_os = "linux")`, not `cfg(unix)` |
 | `hq-pack`, `hq-rights` | Parked: not in the workspace (nothing calls them), kept in git with tests. `docs/techdebt/parked-rights-and-pack.md` |
 | `hq-mods` | Desktop mods (theme, actions, panels): format, checker, plain-words summary and the mods folder; data only. See `docs/DESKTOP_MODS.md` |

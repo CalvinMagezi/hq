@@ -31,6 +31,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.Alignment
@@ -101,8 +102,14 @@ fun SearchScreen(ui: SearchUi, actions: SearchActions, goes: SearchGoes, stopped
     val focus = remember { FocusRequester() }
     // Back from a result brings the list back where the finger left it, not at the top.
     val list = rememberLazyListState(scrollAt.first, scrollAt.second)
-    LaunchedEffect(Unit) { focus.requestFocus() }
-    LaunchedEffect(list.firstVisibleItemIndex, list.firstVisibleItemScrollOffset) { actions.onScrolled(list.firstVisibleItemIndex, list.firstVisibleItemScrollOffset) }
+    // The keyboard comes up to type. A search that arrives with its words, or that Back brings back, shows its results, not a keyboard over them.
+    LaunchedEffect(Unit) { if (ui.query.isBlank()) focus.requestFocus() }
+    // Read outside the drawing of the screen: read in it, every step of a scroll drew the whole search again.
+    LaunchedEffect(list) { snapshotFlow { list.firstVisibleItemIndex to list.firstVisibleItemScrollOffset }.collect { (index, offset) -> actions.onScrolled(index, offset) } }
+    // Other words or another scope is another list, and it starts at its top.
+    val asked = listOf(ui.query, ui.scope, ui.folder, ui.writtenByHq, ui.tag, ui.topicTag)
+    val listFor = remember { arrayOf(asked) }
+    LaunchedEffect(asked) { if (listFor[0] != asked) { listFor[0] = asked; list.scrollToItem(0) } }
     val searching = ui.query.isNotBlank()
     val askable = if (ui.scope == SearchScope.All || ui.scope == SearchScope.Notes) ui.notes.take(SearchWords.ASK_MAX) else emptyList()
     Column(Modifier.fillMaxSize().background(Mts.Surface000).consumeTouches().statusBarsPadding().imePadding()) {
@@ -130,7 +137,7 @@ private fun FieldRow(ui: SearchUi, actions: SearchActions, focus: FocusRequester
             BasicTextField(
                 value = ui.query, onValueChange = actions.onQuery, singleLine = true, textStyle = HqType.Body.copy(color = Mts.Ink), cursorBrush = SolidColor(Mts.Ink),
                 modifier = Modifier.weight(1f).focusRequester(focus),
-                decorationBox = { inner -> Box { if (ui.query.isEmpty()) Text(SearchWords.field(w, ui.scope, ui.topicsOn), style = HqType.Body, color = Mts.InkMuted); inner() } },
+                decorationBox = { inner -> Box { if (ui.query.isEmpty()) Text(SearchWords.field(w, ui.scope, ui.topicsOn), style = HqType.Body, color = Mts.InkMuted, maxLines = 1, overflow = TextOverflow.Ellipsis); inner() } },
                 keyboardOptions = HqKeyboard.Search,
                 keyboardActions = HqKeyboard.searchActions(),
             )
@@ -289,7 +296,7 @@ private fun androidx.compose.foundation.lazy.LazyListScope.results(ui: SearchUi,
         // What was said next, then chats whose name matches (the earlier ones; the main chat has no name worth searching).
         val said = ui.messages.take((cap - topics.size).coerceAtLeast(0))
         items(said.size, key = { "m-${said[it].messageId}" }) { i -> MessageHitRow(said[i]) { pick { goes.onMessage(said[i]) } } }
-        val titled = ui.chats.take((cap - said.size).coerceAtLeast(0))
+        val titled = ui.chats.take((cap - topics.size - said.size).coerceAtLeast(0))
         items(titled.size, key = { "c-${titled[it].id}" }) { i -> ChatHitRow(titled[i]) { pick { goes.onChat(titled[i]) } } }
     }
     if ((all || ui.scope == SearchScope.Helpers) && ui.helpers.isNotEmpty()) {
@@ -372,10 +379,10 @@ internal fun bolded(text: String, query: String): AnnotatedString = buildAnnotat
 @Composable
 private fun NoteHitRow(hit: SearchHit, query: String, onClick: () -> Unit) {
     Column(Modifier.fillMaxWidth().clickable(role = Role.Button, onClick = onClick).rowLine().padding(horizontal = 16.dp, vertical = 12.dp)) {
-        Text(bolded(hit.title, query), style = HqType.BodyBold, color = Mts.Ink, maxLines = 2, overflow = TextOverflow.Ellipsis)
+        Text(remember(hit.title, query) { bolded(hit.title, query) }, style = HqType.BodyBold, color = Mts.Ink, maxLines = 2, overflow = TextOverflow.Ellipsis)
         val trail = NoteRefs.folderTrail(hit.path)
         if (trail.isNotBlank()) Text(trail, style = HqType.Caption.copy(fontSize = 13.sp, lineHeight = 18.sp), color = Mts.BrandBlue, maxLines = 1, overflow = TextOverflow.Ellipsis)
-        if (hit.snippet.isNotBlank()) Text(bolded(Plain.oneLine(hit.snippet), query), style = HqType.BodySm, color = Mts.InkMuted, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 2.dp))
+        if (hit.snippet.isNotBlank()) Text(remember(hit.snippet, query) { bolded(Plain.oneLine(hit.snippet), query) }, style = HqType.BodySm, color = Mts.InkMuted, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 2.dp))
     }
 }
 
@@ -449,7 +456,7 @@ internal fun snippetText(parts: List<example.hq.spike.data.SnippetPart>): Annota
 private fun HelperHitRow(ui: SearchUi, h: HelperCard, onClick: () -> Unit) {
     val w = rememberWords()
     Column(Modifier.fillMaxWidth().clickable(role = Role.Button, onClick = onClick).rowLine().padding(horizontal = 16.dp, vertical = 12.dp)) {
-        Text(bolded(h.title, ui.query), style = HqType.BodyBold, color = Mts.Ink, maxLines = 3, overflow = TextOverflow.Ellipsis)
+        Text(remember(h.title, ui.query) { bolded(h.title, ui.query) }, style = HqType.BodyBold, color = Mts.Ink, maxLines = 3, overflow = TextOverflow.Ellipsis)
         Text(SearchWords.helperLine(w, ui, h), style = HqType.BodySm, color = Mts.InkMuted, maxLines = 3)
     }
 }

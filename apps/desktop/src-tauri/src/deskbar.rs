@@ -27,7 +27,7 @@ pub async fn toggle(app: AppHandle) {
     if let Some(window) = app.get_webview_window(LABEL)
         && window.is_visible().unwrap_or(false)
     {
-        let _ = window.hide();
+        dismiss(&app);
         return;
     }
     let desktop = app.state::<Arc<Desktop>>().inner().clone();
@@ -73,6 +73,22 @@ pub fn hide(app: &AppHandle) {
     }
 }
 
+/// Puts the bar away because the person asked (its key, Esc, Cmd W, or after a send), and gives the
+/// keyboard back to the program it came up over. Hiding alone leaves HQ the active app, so the next
+/// words typed would go to HQ's window, or nowhere. A bar without the keyboard has none to give.
+pub fn dismiss(app: &AppHandle) {
+    let had_keyboard = app
+        .get_webview_window(LABEL)
+        .is_some_and(|w| w.is_focused().unwrap_or(false));
+    hide(app);
+    #[cfg(target_os = "macos")]
+    if had_keyboard {
+        let _ = app.run_on_main_thread(crate::native::return_to_app_before);
+    }
+    #[cfg(not(target_os = "macos"))]
+    let _ = had_keyboard;
+}
+
 /// Hides the bar when it loses the keyboard, which is what a click outside it does.
 pub fn on_focus_lost(app: &AppHandle) {
     hide(app);
@@ -98,6 +114,9 @@ fn reveal(app: &AppHandle, window: &WebviewWindow) -> Result<(), String> {
     if PEEKING.load(Ordering::SeqCst) {
         return Ok(());
     }
+    // Before the bar takes the keyboard: which program had it.
+    #[cfg(target_os = "macos")]
+    let _ = app.run_on_main_thread(crate::native::remember_app_in_front);
     window.set_focus().map_err(|e| e.to_string())?;
     if let Some(view) = app.get_webview(LABEL) {
         let _ = view.set_focus();
@@ -153,7 +172,7 @@ async fn build(app: &AppHandle, desktop: &Desktop) -> Result<WebviewWindow, Stri
         .on_navigation(move |url| {
             // The page's Esc asks to be hidden by moving to a fixed address; the move is never made.
             if deskbar::is_hide_request(url.as_str()) {
-                hide(&handle);
+                dismiss(&handle);
                 return false;
             }
             deskbar::navigation_allowed(url.as_str(), &origin)

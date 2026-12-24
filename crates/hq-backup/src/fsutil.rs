@@ -2,7 +2,7 @@
 
 use std::fs::{self, File, OpenOptions};
 use std::io;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use crate::error::{Result, refused};
 
@@ -16,6 +16,39 @@ pub(crate) fn create_private_file(path: &Path) -> io::Result<File> {
         options.mode(0o600).custom_flags(libc::O_NOFOLLOW);
     }
     options.open(path)
+}
+
+/// [`create_private_file`], or beside it as `name (2).md` when the disk says the name is taken.
+/// Returns the path used. For a restore into its own fresh folder, where a taken name means the
+/// disk cannot tell two names apart: `Note.md` and `note.md`, or two ways to write an accent.
+pub(crate) fn create_private_file_beside(path: &Path) -> io::Result<(File, PathBuf)> {
+    const MOST: u32 = 1000;
+    let mut used = path.to_path_buf();
+    for number in 2..=MOST {
+        match create_private_file(&used) {
+            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {
+                let stem = path.file_stem().unwrap_or_default().to_string_lossy();
+                let end = path
+                    .extension()
+                    .map(|e| format!(".{}", e.to_string_lossy()))
+                    .unwrap_or_default();
+                used = path.with_file_name(format!("{stem} ({number}){end}"));
+            }
+            other => return other.map(|file| (file, used)),
+        }
+    }
+    Err(io::ErrorKind::AlreadyExists.into())
+}
+
+/// Puts everything written so far on the disk, `last` included.
+pub(crate) fn flush(last: &Path) -> io::Result<()> {
+    #[cfg(unix)]
+    // SAFETY: sync takes no arguments and cannot fail.
+    unsafe {
+        libc::sync();
+    }
+    // On a Mac `sync` only starts the writes; syncing one file also empties the drive's own cache.
+    File::open(last)?.sync_all()
 }
 
 /// Creates `dir` and any missing parents, readable only by the current user.

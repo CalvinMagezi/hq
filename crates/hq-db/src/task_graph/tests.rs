@@ -663,7 +663,13 @@ fn every_pair(corpus: &Corpus, i: usize) -> Vec<(usize, f64)> {
 /// Mutation: the postings skip a doc that shares only a tag, or drop a pair near the threshold.
 #[test]
 fn the_postings_find_exactly_the_neighbours_that_comparing_every_pair_finds() {
-    let corpus = Corpus::new(synthetic_docs(400, 40));
+    let mut docs = synthetic_docs(400, 40);
+    // Tasks filed from one template: far more than the kept ten tie, so their order decides.
+    let template = docs[3].term_counts.clone();
+    for doc in docs.iter_mut().skip(20).step_by(9) {
+        doc.term_counts = template.clone();
+    }
+    let corpus = Corpus::new(docs);
     let postings = Postings::new(&corpus);
     let mut scratch = Scratch::new(corpus.docs.len());
     let mut with_neighbours = 0;
@@ -773,7 +779,7 @@ fn a_task_archived_while_the_index_was_being_derived_leaves_no_edges() {
     let snapshot = db.with_conn(read_snapshot).unwrap();
     let corpus = Corpus::new(snapshot.rows.into_iter().map(doc_from_row).collect());
     let todo: Vec<usize> = (0..corpus.docs.len()).collect();
-    let indexed = derive(&corpus, &todo);
+    let indexed = derive(&corpus, &Postings::new(&corpus), &todo);
     db.with_conn(|c| tasks::archive_task(c, "a2", false, "test"))
         .unwrap();
     db.with_conn(|c| {

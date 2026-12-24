@@ -8,12 +8,17 @@ import { parentLabelFor } from './hierarchy'
 import { usePointerDrag, type DragPoint } from './usePointerDrag'
 import { boardKey, moveTargets, visibleDone } from './boardMoves'
 import { calendarDay } from '~/lib/time'
+import { Menu } from '~/components/ui/Menu'
+import { MoreRows } from '~/components/ui/MoreRows'
+import { useGrowing } from '~/lib/useGrowing'
 
 interface Props {
   tasks: TaskItem[]
   allById: Map<string, TaskItem>
   onSelect: (task: TaskItem) => void
   onMove: (task: TaskItem, status: TaskStatus) => void
+  /** Which filters are on: other ones are drawn from the top again. */
+  listKey?: string
 }
 
 // Keeps the floating card slightly offset so the pointer stays over the column below it.
@@ -31,10 +36,13 @@ function statusUnderPointer(x: number, y: number): TaskStatus | null {
   return (column?.dataset.boardStatus as TaskStatus | undefined) ?? null
 }
 
-export function TaskBoardView({ tasks, allById, onSelect, onMove }: Props) {
+/** Cards drawn in each column at first, and added each time the end of one comes near. */
+const CARDS_STEP = 30
+
+export function TaskBoardView({ tasks, allById, onSelect, onMove, listKey = '' }: Props) {
   const [drag, setDrag] = useState<DragState | null>(null)
-  const [menuFor, setMenuFor] = useState<string | null>(null)
   const [showAllDone, setShowAllDone] = useState(false)
+  const { limit, grow } = useGrowing(CARDS_STEP, listKey)
   const justDragged = useRef(false)
   const boardRef = useRef<HTMLDivElement>(null)
 
@@ -112,6 +120,8 @@ export function TaskBoardView({ tasks, allById, onSelect, onMove }: Props) {
         {STATUS_ORDER.map((status) => {
           const all = columns.get(status) ?? []
           const items = status === 'complete' ? visibleDone(all, showAllDone) : all
+          const left = Math.max(0, items.length - limit)
+          const doneFolded = status === 'complete' && left === 0 && items.length < all.length
           const isTarget = drag !== null && drag.overStatus === status && drag.task.status !== status
           const needs = status === 'blocked' || status === 'ready_for_review'
           return (
@@ -121,11 +131,11 @@ export function TaskBoardView({ tasks, allById, onSelect, onMove }: Props) {
                   {STATUS_LABELS[status]} ({all.length})
                 </h3>
               </div>
-              {items.map((task) => (
+              {items.slice(0, limit).map((task) => (
                 <div
                   key={task.id}
                   onPointerDown={(e) => {
-                    if ((e.target as HTMLElement).closest('[data-board-move], [role="menu"]')) return
+                    if ((e.target as HTMLElement).closest('button, .a-menu')) return
                     startDrag(e, task)
                   }}
                   onClickCapture={(e) => {
@@ -138,9 +148,9 @@ export function TaskBoardView({ tasks, allById, onSelect, onMove }: Props) {
                     const action = boardKey(e.key)
                     if (!action || e.ctrlKey || e.metaKey || e.altKey) return
                     const card = (e.target as HTMLElement).closest<HTMLElement>('[data-board-card]')
-                    if (!card || (e.target as HTMLElement).closest('[data-board-move], [role="menu"]')) return
+                    if (!card || (e.target as HTMLElement).closest('button, .a-menu')) return
                     e.preventDefault()
-                    if (action === 'move') setMenuFor(task.id)
+                    if (action === 'move') e.currentTarget.querySelector<HTMLElement>('button[aria-haspopup]')?.click()
                     else moveFocus(card, action)
                   }}
                   className={`bd-card${drag?.task.id === task.id ? ' is-dragging' : ''}`}
@@ -157,39 +167,21 @@ export function TaskBoardView({ tasks, allById, onSelect, onMove }: Props) {
                   >
                     {cardBody(task)}
                   </a>
-                  <button
-                    type="button"
-                    data-board-move
-                    aria-haspopup="menu"
-                    aria-expanded={menuFor === task.id}
-                    aria-label={t('board_move_card', { title: task.title })}
-                    onClick={() => setMenuFor(menuFor === task.id ? null : task.id)}
-                    className="a-ib"
+                  <Menu
+                    label={t('board_move_card', { title: task.title })}
+                    button={<MoreHorizontal className="a-ic" aria-hidden="true" />}
+                    head={<div className="a-grp">{t('board_move')}</div>}
                   >
-                    <MoreHorizontal className="a-ic" aria-hidden="true" />
-                  </button>
-                  {menuFor === task.id && (
-                    <div role="menu" className="a-menu">
-                      <div className="a-grp">{t('board_move')}</div>
-                      {moveTargets(task).map((s) => (
-                        <button
-                          key={s}
-                          type="button"
-                          role="menuitem"
-                          className="a-menu-item"
-                          onClick={() => {
-                            setMenuFor(null)
-                            onMove(task, s)
-                          }}
-                        >
-                          {STATUS_LABELS[s]}
-                        </button>
-                      ))}
-                    </div>
-                  )}
+                    {moveTargets(task).map((s) => (
+                      <button key={s} type="button" role="menuitem" className="a-menu-item" onClick={() => onMove(task, s)}>
+                        {STATUS_LABELS[s]}
+                      </button>
+                    ))}
+                  </Menu>
                 </div>
               ))}
-              {status === 'complete' && items.length < all.length && (
+              {left !== 0 && <MoreRows left={left} onMore={grow} />}
+              {doneFolded && (
                 <button type="button" onClick={() => setShowAllDone(true)} className="a-btn compact quiet">
                   {t('board_show_all', { n: all.length })}
                 </button>

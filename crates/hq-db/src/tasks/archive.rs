@@ -45,6 +45,48 @@ fn clean_actor(actor: &str) -> String {
     }
 }
 
+/// The task and the sub-tasks that would go with it, or why [`archive_task`] would refuse.
+pub fn archivable(conn: &Connection, id: &str, cascade: bool) -> Result<(Task, Vec<String>)> {
+    let task = get_task(conn, id)?.ok_or_else(|| anyhow::anyhow!("task {id} not found"))?;
+    if task.archived_at.is_some() {
+        anyhow::bail!("{} is already archived", task.display_id);
+    }
+    let children = subtask_ids(conn, &task.id)?;
+    if !children.is_empty() && !cascade {
+        anyhow::bail!(
+            "{} has {} sub-task(s); archive them first or pass cascade",
+            task.display_id,
+            children.len()
+        );
+    }
+    Ok((task, children))
+}
+
+/// The task and the archived sub-tasks that would go with it, or why [`purge_task`] would refuse.
+pub fn purgeable(conn: &Connection, id: &str) -> Result<(Task, Vec<String>)> {
+    let task = get_task(conn, id)?.ok_or_else(|| anyhow::anyhow!("task {id} not found"))?;
+    if task.archived_at.is_none() {
+        anyhow::bail!(
+            "{} is not archived; archive it first, then purge it",
+            task.display_id
+        );
+    }
+    let mut stmt =
+        conn.prepare("SELECT id, archived_at IS NULL FROM tasks WHERE parent_task_id = ?1")?;
+    let children = stmt
+        .query_map(params![task.id], |r| {
+            Ok((r.get::<_, String>(0)?, r.get::<_, bool>(1)?))
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    if children.iter().any(|(_, active)| *active) {
+        anyhow::bail!(
+            "{} has active sub-tasks; archive or restore them first",
+            task.display_id
+        );
+    }
+    Ok((task, children.into_iter().map(|(child, _)| child).collect()))
+}
+
 /// Hides a task, and with `cascade` its sub-tasks, from lists. Everything it holds is
 /// kept. A task with sub-tasks needs `cascade`. Its idempotency key is freed, so a
 /// retried create after a deliberate delete makes a new task, and live leases end.
@@ -56,18 +98,7 @@ pub fn archive_task(
     actor: &str,
 ) -> Result<Vec<String>> {
     in_write_tx(conn, |conn| {
-        let task = get_task(conn, id)?.ok_or_else(|| anyhow::anyhow!("task {id} not found"))?;
-        if task.archived_at.is_some() {
-            anyhow::bail!("{} is already archived", task.display_id);
-        }
-        let children = subtask_ids(conn, &task.id)?;
-        if !children.is_empty() && !cascade {
-            anyhow::bail!(
-                "{} has {} sub-task(s); archive them first or pass cascade",
-                task.display_id,
-                children.len()
-            );
-        }
+        let (task, children) = archivable(conn, id, cascade)?;
         let now: String = conn.query_row("SELECT datetime('now')", [], |r| r.get(0))?;
         let mut archived = children;
         archived.push(task.id.clone());
@@ -142,27 +173,8 @@ pub fn restore_task(conn: &Connection, id: &str, actor: &str) -> Result<Task> {
 /// Returns the ids removed.
 pub fn purge_task(conn: &Connection, id: &str, actor: &str) -> Result<Vec<String>> {
     in_write_tx(conn, |conn| {
-        let task = get_task(conn, id)?.ok_or_else(|| anyhow::anyhow!("task {id} not found"))?;
-        if task.archived_at.is_none() {
-            anyhow::bail!(
-                "{} is not archived; archive it first, then purge it",
-                task.display_id
-            );
-        }
-        let mut stmt =
-            conn.prepare("SELECT id, archived_at IS NULL FROM tasks WHERE parent_task_id = ?1")?;
-        let children = stmt
-            .query_map(params![task.id], |r| {
-                Ok((r.get::<_, String>(0)?, r.get::<_, bool>(1)?))
-            })?
-            .collect::<rusqlite::Result<Vec<_>>>()?;
-        if children.iter().any(|(_, active)| *active) {
-            anyhow::bail!(
-                "{} has active sub-tasks; archive or restore them first",
-                task.display_id
-            );
-        }
-        let mut removed: Vec<String> = children.into_iter().map(|(child, _)| child).collect();
+        let (task, children) = purgeable(conn, id)?;
+        let mut removed: Vec<String> = children;
         removed.push(task.id.clone());
         for task_id in &removed {
             if let Some(member) = get_task(conn, task_id)? {

@@ -15,9 +15,9 @@ pub struct Theme {
     pub font: Option<String>,
     /// Short text printed in the footer, usually the brand name.
     pub footer: String,
-    /// Word only: a table of contents after the title, over heading levels 1 to 3.
+    /// Word and PDF: a table of contents after the title, over heading levels 1 to 3.
     pub toc: bool,
-    /// Word only: plain text printed in the page header. Empty for none.
+    /// Word and PDF: plain text printed in the page header. Empty for none.
     pub header: String,
     /// PDF only: pages are A4 on their side, for a sheet or any note with wide tables.
     pub landscape: bool,
@@ -41,6 +41,18 @@ impl Default for Theme {
 }
 
 impl Theme {
+    /// The page header as one line of at most 200 characters, `None` when there is none.
+    pub fn header_line(&self) -> Option<String> {
+        let line: String = self
+            .header
+            .chars()
+            .filter(|c| !c.is_control())
+            .take(200)
+            .collect();
+        let line = line.trim();
+        (!line.is_empty()).then(|| line.to_string())
+    }
+
     /// The lines a cover page prints under the title: the cover text split on `|`, trimmed, with
     /// control characters dropped and at most four lines of 120 characters.
     pub fn cover_lines(&self) -> Vec<String> {

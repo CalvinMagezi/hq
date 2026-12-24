@@ -845,6 +845,81 @@ async fn an_agent_still_loading_is_not_reported_as_blocked() {
     );
 }
 
+/// Once the session is recorded its agent runs, so a host that stops answering is a note to check
+/// it, never a failed start that would be begun a second time.
+#[tokio::test]
+async fn a_host_that_stops_answering_after_the_start_does_not_fail_the_launch() {
+    let boom = r#"{"error":{"code":"boom","message":"host went away"},"id":"x"}"#;
+    let started = |id| {
+        [
+            ("workspace create", CREATED.to_string(), None),
+            ("agent start", OK.to_string(), None),
+            ("agent get", agent_json(id, "idle"), None),
+            ("agent prompt", String::new(), Some(boom)),
+        ]
+    };
+    let dialog = [
+        ("workspace create", CREATED.to_string(), None),
+        ("agent start", String::new(), Some(NOT_READY)),
+        ("agent get", agent_json("hs-u2", "blocked"), None),
+        ("agent read", String::new(), Some(boom)),
+    ];
+    for (id, replies) in [("hs-u1", started("hs-u1")), ("hs-u2", dialog)] {
+        let (dir, host) = fake_host(&replies);
+        let db = Arc::new(Database::open_memory().unwrap());
+
+        let report = launch_session(&db, &harness("claude-code"), launch(host, id, Some("go")))
+            .await
+            .expect("the session exists, so the spawn reports it");
+
+        let note = report["note"].as_str().unwrap();
+        assert!(note.contains("host went away"), "{note}");
+        assert!(note.contains("may not have been typed"), "{note}");
+        assert_eq!(
+            get_row(&db, id).unwrap().status,
+            registry::STATUS_RUNNING,
+            "{report}"
+        );
+        assert!(!calls(&dir).contains("workspace close"), "{}", calls(&dir));
+    }
+}
+
+#[tokio::test]
+async fn a_thin_goal_keeps_its_words_and_the_reply_says_it_was_built_out() {
+    let start = |id| {
+        fake_host(&[
+            ("workspace create", CREATED.into(), None),
+            ("agent start", OK.into(), None),
+            ("agent get", agent_json(id, "idle"), None),
+        ])
+    };
+    let db = Arc::new(Database::open_memory().unwrap());
+    let (_dir, host) = start("hs-g1");
+    let thin = Launch {
+        goal: GoalText {
+            goal: Some("Add a line to a.txt"),
+            done_criteria: Some(DONE),
+        },
+        ..launch(host, "hs-g1", None)
+    };
+    let report = launch_session(&db, &harness("claude-code"), thin)
+        .await
+        .unwrap();
+    assert!(report["goal_filled_in"].is_string(), "{report}");
+    let goal = get_row(&db, "hs-g1").unwrap().goal.unwrap();
+    assert!(goal.ends_with("Add a line to a.txt"), "{goal}");
+
+    let (_dir, host) = start("hs-g2");
+    let full = Launch {
+        goal: goal_text(),
+        ..launch(host, "hs-g2", None)
+    };
+    let report = launch_session(&db, &harness("claude-code"), full)
+        .await
+        .unwrap();
+    assert!(report.get("goal_filled_in").is_none(), "{report}");
+}
+
 #[tokio::test]
 async fn a_vouched_trust_dialog_is_accepted_then_the_prompt_is_typed() {
     let (dir, host) = fake_host(&[
@@ -2498,7 +2573,7 @@ async fn a_handoff_to_a_host_whose_harness_never_starts_leaves_nothing_behind() 
 }
 
 #[tokio::test]
-async fn a_failure_after_the_session_was_recorded_says_so_and_keeps_the_thread() {
+async fn a_handoff_whose_prompt_could_not_be_confirmed_says_so_and_keeps_the_thread() {
     let boom = r#"{"error":{"code":"boom","message":"host fell over"},"id":"x"}"#;
     let (_dir, host) = fake_host(&[
         ("workspace create", CREATED.into(), None),
@@ -2508,16 +2583,16 @@ async fn a_failure_after_the_session_was_recorded_says_so_and_keeps_the_thread()
     ]);
     let db = Arc::new(Database::open_memory().unwrap());
 
-    let err = handoff::handoff(&db, Arc::new(host), handoff_req("ext-late"))
+    let report = handoff::handoff(&db, Arc::new(host), handoff_req("ext-late"))
         .await
-        .unwrap_err()
-        .to_string();
+        .unwrap();
 
+    assert_eq!(report["handoff"], "started", "{report}");
+    let note = report["session"]["note"].as_str().unwrap();
     assert!(
-        err.contains("was started for task") && err.contains("is tracked"),
-        "{err}"
+        note.contains("is tracked") && note.contains("host fell over"),
+        "{note}"
     );
-    assert!(!err.contains("nothing has run"), "{err}");
     assert_eq!(count(&db, "SELECT COUNT(*) FROM harness_sessions"), 1);
     assert_eq!(
         count(
@@ -2963,7 +3038,8 @@ async fn a_spawn_from_inside_a_session_is_a_delegation_and_a_handoff_is_refused(
     assert!(err.contains("a chat starts sessions without it"), "{err}");
 }
 
-#[tokio::test]
+// The clock is paused: a real one waits 30 seconds for an owner who never answers.
+#[tokio::test(start_paused = true)]
 async fn a_connector_claiming_a_session_still_meets_its_own_folder_fence() {
     let db = Arc::new(Database::open_memory().unwrap());
     db.with_conn(|c| {
@@ -4088,7 +4164,7 @@ fn an_answer_from_the_agent_page_closes_the_dialog_notice() {
     let item = hq_core::types::ValueItem::new(
         "session-supervisor",
         hq_core::types::ValueKind::ActionNeeded,
-        "Harness session 'hs-a' is waiting for you",
+        "Helper 'hs-a' is waiting for you",
         "x",
     );
     hq_db::value_items::insert(&db, &item).unwrap();
@@ -4127,6 +4203,76 @@ fn an_answer_from_the_agent_page_closes_the_dialog_notice() {
         hq_db::value_items::list_by_state(&db, hq_core::types::ValueState::Pending)
             .unwrap()
             .is_empty()
+    );
+}
+
+/// A second tap on a dialog that was answered hears that, whatever the screen shows by then.
+#[test]
+fn a_second_answer_to_one_dialog_is_told_it_was_already_answered() {
+    let gone = r#"{"error":{"code":"no_dialog","message":"not waiting"},"id":"x"}"#;
+    let answer_again = |pending: (&'static str, String, Option<&'static str>)| {
+        let (_dir, host) = fake_host(&[pending, ("agent answer", String::new(), Some(gone))]);
+        let db = Arc::new(Database::open_memory().unwrap());
+        seed_watched(&db, "hs-a", None);
+        db.with_conn(|c| {
+            let detail = r#"{"seq":7,"by":"owner","registered":true}"#;
+            registry::record_event(c, "hs-a", "answered", "owner", Some(detail))
+        })
+        .unwrap();
+        let row = control::get_row(&db, "hs-a").unwrap();
+        let host: crate::agent_host::Host = Arc::new(host);
+        let (choice, who) = (answer::Choice::Option(1), answer::Answerer::Owner);
+        answer::answer_with(&db, &host, &row, 7, choice, who, None)
+            .unwrap_err()
+            .to_string()
+    };
+    // The other answer landed between the read and the key press.
+    let err = answer_again(("agent pending", pending_json(7), None));
+    assert!(err.contains("already answered (by owner)"), "{err}");
+    // The agent went on to its next question.
+    let err = answer_again(("agent pending", pending_json(8), None));
+    assert!(
+        err.contains("already answered") && err.contains("number 8"),
+        "{err}"
+    );
+}
+
+/// What a stopped helper was asking can never be answered, so its cards leave the inbox with it.
+#[test]
+fn stopping_a_helper_takes_its_questions_out_of_the_inbox() {
+    let (_dir, host) = fake_host(&[("workspace close", OK.into(), None)]);
+    let db = Arc::new(Database::open_memory().unwrap());
+    seed_watched(&db, "hs-a", None);
+    for key in [
+        "session-blocked-hs-a-7",
+        "session-stalled-hs-a-1700000000",
+        "session-blocked-hs-ab-7",
+        "session-error-screen-hs-a",
+    ] {
+        let item = hq_core::types::ValueItem::new(
+            "session-supervisor",
+            hq_core::types::ValueKind::ActionNeeded,
+            key,
+            "x",
+        )
+        .with_dedup_key(key);
+        hq_db::value_items::insert(&db, &item).unwrap();
+    }
+    let row = control::get_row(&db, "hs-a").unwrap();
+    let host: crate::agent_host::Host = Arc::new(host);
+    control::stop_on(&db, &host, &row, None, registry::STOP_OWNER).unwrap();
+
+    let mut left: Vec<String> =
+        hq_db::value_items::list_by_state(&db, hq_core::types::ValueState::Pending)
+            .unwrap()
+            .into_iter()
+            .map(|i| i.title)
+            .collect();
+    left.sort();
+    // Another helper's question, and a sign-in to fix on that computer, are still true.
+    assert_eq!(
+        left,
+        ["session-blocked-hs-ab-7", "session-error-screen-hs-a"]
     );
 }
 
@@ -4268,6 +4414,22 @@ async fn a_writer_that_reported_done_frees_the_folder_for_the_next_stage() {
     start(writer(&[]))
         .await
         .expect("a finished writer no longer holds the folder");
+}
+
+#[tokio::test]
+async fn a_writer_that_only_waits_is_refused_with_the_shorter_way_out() {
+    let db = Arc::new(Database::open_memory().unwrap());
+    let (_dir, host) = startable_host();
+    let first = spawn_on(&db, Arc::new(host), writer(&[])).await.unwrap();
+    let id = first["session_id"].as_str().unwrap();
+    for (status, waits) in [("working", false), ("done", true)] {
+        let list = live_list(id).replace("idle", status);
+        let (_dir, host) = fake_host(&[("agent list", list, None)]);
+        let err = spawn_on(&db, Arc::new(host), writer(&[])).await;
+        let err = err.unwrap_err().to_string();
+        assert!(err.contains("already writes in /t"), "{err}");
+        assert_eq!(err.contains("harness_session_send"), waits, "{err}");
+    }
 }
 
 #[tokio::test]
@@ -5204,7 +5366,7 @@ fn a_task_lists_the_dialogs_its_agents_wait_on_you_for() {
     let item = hq_core::types::ValueItem::new(
         "session-supervisor",
         hq_core::types::ValueKind::ActionNeeded,
-        "Harness session 'hs-worker' is waiting for you",
+        "Helper 'hs-worker' is waiting for you",
         "x",
     );
     hq_db::value_items::insert(&db, &item).unwrap();

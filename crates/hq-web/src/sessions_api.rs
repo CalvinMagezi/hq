@@ -268,6 +268,7 @@ pub(crate) fn session_error(e: anyhow::Error) -> ApiError {
         || msg.contains("is not running")
         || msg.contains("is still running on")
         || msg.contains("at a different dialog now")
+        || msg.contains("was already answered")
         || msg.contains("only the owner may pick")
         || msg.contains("opens a text field")
         || msg.contains("the dialog has no option")
@@ -1183,7 +1184,7 @@ mod tests {
         let item = hq_core::types::ValueItem::new(
             "session-supervisor",
             hq_core::types::ValueKind::ActionNeeded,
-            "Harness session 'hs-ask' is waiting for you",
+            "Helper 'hs-ask' is waiting for you",
             "x",
         );
         hq_db::value_items::insert(&state.db, &item).unwrap();

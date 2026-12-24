@@ -18,6 +18,7 @@
 use anyhow::{Result, bail};
 use async_trait::async_trait;
 use hq_core::config::{HqConfig, TasksConfig};
+use hq_core::types::ValidationResult;
 use serde_json::{Value, json};
 
 use hq_tool_api::registry::HqTool;
@@ -390,6 +391,21 @@ impl HqTool for TaskLifecycleSetTool {
         "config"
     }
 
+    /// Runs before the owner is asked, so a call that could only fail costs them no tap.
+    async fn validate(&self, args: &Value) -> ValidationResult {
+        let check = match args.get("action").and_then(Value::as_str) {
+            Some(READ_ACTION) => Ok(()),
+            Some(SET_ACTION) => requested_changes(args).map(|_| ()),
+            _ => Err(anyhow::anyhow!(
+                "action is one of: {READ_ACTION}, {SET_ACTION}"
+            )),
+        };
+        match check {
+            Ok(()) => ValidationResult::ok(),
+            Err(e) => ValidationResult::block(e.to_string(), 0),
+        }
+    }
+
     async fn execute(&self, args: Value) -> Result<Value> {
         run(&HqConfig::config_file_path(), &args)
     }
@@ -455,6 +471,26 @@ mod tests {
     fn all_four() -> Value {
         json!({"stale_pass": "apply", "verification_mode": "enforce",
                "enforce_tiers": [1], "local_pass": true})
+    }
+
+    #[tokio::test]
+    async fn a_change_that_could_only_fail_is_refused_before_the_owner_is_asked() {
+        for bad in [
+            json!({"action": "set"}),
+            json!({"action": "set", "stale_pass": "on"}),
+            json!({"action": "set", "enforce_tiers": [7]}),
+            json!({"action": "change"}),
+        ] {
+            let said = TaskLifecycleSetTool.validate(&bad).await;
+            assert_ne!(said, ValidationResult::Ok, "{bad}");
+        }
+        for good in [
+            json!({"action": "get"}),
+            json!({"action": "set", "tidy": "report"}),
+        ] {
+            let said = TaskLifecycleSetTool.validate(&good).await;
+            assert_eq!(said, ValidationResult::Ok, "{good}");
+        }
     }
 
     #[test]
