@@ -930,8 +930,11 @@ async fn a_large_piece_of_work_moves_to_a_lane_trusted_with_it() {
     ] {
         let db = Arc::new(Database::open_memory().unwrap());
         let row = failed_session(&db, "hs-old");
-        db.with_conn(|c| hq_db::session_briefs::record(c, "hs-old", brief))
-            .unwrap();
+        db.with_conn(|c| {
+            c.execute("DELETE FROM session_briefs WHERE session_id = 'hs-old'", [])?;
+            hq_db::session_briefs::record(c, "hs-old", brief)
+        })
+        .unwrap();
         let mut cfg = config();
         cfg.agent_host.routing.code = vec!["claude-code".into(), "cursor".into(), "codex".into()];
         let (_dir, host) = scripted(0, 0);
