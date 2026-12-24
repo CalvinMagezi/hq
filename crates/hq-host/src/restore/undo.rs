@@ -73,7 +73,7 @@ fn safe_relative(path: &str) -> bool {
 
 /// A folder on the way to `path` is a link now (a command could have made one), so a write would
 /// leave the repository.
-fn through_a_link(top: &Path, path: &Path) -> bool {
+pub(super) fn through_a_link(top: &Path, path: &Path) -> bool {
     let mut at = top.to_path_buf();
     let Some(parent) = path.parent() else {
         return false;
@@ -118,7 +118,14 @@ fn is_as_left(repo: &Repo, c: &Change, abs: &Path) -> bool {
     let Some(path) = abs.to_str() else {
         return false;
     };
-    git::text(&repo.dir, &[], &["hash-object", "--", path]).is_some_and(|h| h == c.new)
+    // A picture holds the bytes on the disk (`picture`). One an older host took, or a git that
+    // cannot leave a repository's conversions out, holds the converted ones.
+    [
+        &["hash-object", "--no-filters", "--", path][..],
+        &["hash-object", "--", path][..],
+    ]
+    .into_iter()
+    .any(|args| git::text(&repo.dir, &[], args).is_some_and(|h| h == c.new))
 }
 
 fn put_back(repo: &Repo, c: &Change, abs: &Path) -> Result<(), String> {
@@ -142,7 +149,18 @@ fn put_back(repo: &Repo, c: &Change, abs: &Path) -> Result<(), String> {
     tmp.write_all(&body).map_err(|e| e.to_string())?;
     {
         use std::os::unix::fs::PermissionsExt;
-        let mode = if c.old_mode == "100755" { 0o755 } else { 0o644 };
+        // Git keeps no more of a file's mode than whether it runs. The rest is taken from the file
+        // that is there, so one closed to other people stays closed.
+        let runs = c.old_mode == "100755";
+        let mode = match std::fs::symlink_metadata(abs) {
+            Ok(md) if md.is_file() => {
+                let now = md.permissions().mode() & 0o777;
+                let read = (now & 0o444) >> 2;
+                if runs { now | read } else { now & !0o111 }
+            }
+            _ if runs => 0o755,
+            _ => 0o644,
+        };
         std::fs::set_permissions(tmp.path(), std::fs::Permissions::from_mode(mode))
             .map_err(|e| e.to_string())?;
     }

@@ -15,6 +15,8 @@ pub const SCHEMA: u32 = 1;
 pub const MAX_PROCESSES: usize = 30;
 /// Most processes one call stops.
 pub const MAX_STOP: usize = 10;
+/// What [`Proc::from`] says for a command the host is running now, rather than a helper's program.
+pub const FROM_A_COMMAND: &str = "a command you approved";
 /// Longest program name kept in a process id.
 pub const MAX_NAME_CHARS: usize = 40;
 /// The services of HQ's own a host may restart, by id.

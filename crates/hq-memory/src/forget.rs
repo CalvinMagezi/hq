@@ -84,7 +84,7 @@ pub fn forget(db: &Database, vault_path: &Path, id: i64) -> Result<Option<Forget
     let mut notes: Vec<String> = doomed
         .iter()
         .filter_map(|(_, path)| path.clone())
-        .filter(|p| p.starts_with(&format!("{INSIGHT_DIR}/")) && !p.contains(".."))
+        .filter(|p| p.starts_with(&format!("{INSIGHT_DIR}/")) && !hq_vault::rel_path::climbs(p))
         .collect();
     notes.extend(insight_notes_listing(vault_path, id));
     notes.sort();

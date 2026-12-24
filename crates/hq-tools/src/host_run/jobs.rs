@@ -90,8 +90,10 @@ fn base36(mut v: u64) -> String {
     String::from_utf8(out).unwrap_or_default()
 }
 
-/// Starts the approved command in a pane on `host` and records it. Returns at once.
-pub fn start(db: &Database, host: &Host, args: &Value) -> Result<Value> {
+/// Starts the approved command in a pane on `host` and records it. Returns at once. `free`: the
+/// owner's Skip permissions let it through, so the pane sees the owner's logins (never HQ's own
+/// files).
+pub fn start(db: &Database, host: &Host, args: &Value, free: bool) -> Result<Value> {
     let argv = super::words(args).unwrap_or_default();
     let cwd = arg_str(args, "cwd");
     let command = super::shown_command(&argv);
@@ -102,6 +104,7 @@ pub fn start(db: &Database, host: &Host, args: &Value) -> Result<Value> {
         argv,
         env: Vec::new(),
         cwd: Some(cwd.clone()),
+        logins: free,
         meta: vec![
             ("spawned_by_kind".into(), "ask".into()),
             ("purpose".into(), "job".into()),
@@ -243,6 +246,24 @@ pub fn sweep(db: &Database, resolve: Resolve<'_>, now: i64) -> Result<Swept> {
         }
     }
     Ok(swept)
+}
+
+/// Ends every background run that is still going (Stop everything), and says which could not be
+/// ended. The daemon's next pass writes each one's line in the chat.
+pub fn stop_all(db: &Database, resolve: Resolve<'_>) -> Result<(usize, Vec<String>)> {
+    let mut stopped = 0;
+    let mut failed = Vec::new();
+    for job in host_jobs::running(db)? {
+        let done = resolve(&job.host).and_then(|h| Ok(h.close_workspace(&job.pane)?));
+        match done {
+            Ok(()) => stopped += 1,
+            Err(e) => failed.push(format!(
+                "a background command on {} was not stopped ({e})",
+                job.host
+            )),
+        }
+    }
+    Ok((stopped, failed))
 }
 
 #[cfg(test)]

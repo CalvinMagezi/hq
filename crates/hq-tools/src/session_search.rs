@@ -614,8 +614,8 @@ impl HqTool for HistoryRestoreTool {
     }
 
     fn description(&self) -> &str {
-        "Read the original messages behind a summary of an earlier part of a chat (pass its ref, \
-         f:...), or one earlier message with the messages around it (pass m:... and around)."
+        "Read the original messages behind a summary of earlier chat (ref f:...), or one earlier \
+         message and those around it (ref m:...)."
     }
 
     fn parameters(&self) -> Value {
@@ -627,14 +627,13 @@ impl HqTool for HistoryRestoreTool {
                     "description": "f:1a2b3c4d, m:1a2b3c4d or a topic's #tag."
                 },
                 "thread_id": {
-                    "type": "string",
-                    "description": "Only this chat."
+                    "type": "string"
                 },
                 "around": {
                     "type": "integer",
                     "default": 3,
                     "maximum": 20,
-                    "description": "With m:..., how many messages on each side."
+                    "description": "Messages on each side of m:..."
                 }
             },
             "required": ["ref"]

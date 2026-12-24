@@ -62,6 +62,11 @@ pub fn reserve_for(
         Ok(slot) => return Ok(slot),
         Err(refusal) => refusal,
     };
+    // How many may run is HQ's to judge while the owner skips permissions; a used-up budget is
+    // money, and stays theirs.
+    if hq_tool_api::skip_permissions::on() && !refused.kind.starts_with(BUDGET_KIND) {
+        return Ok(claim_unchecked(harness));
+    }
     match ask(db, &refused, call)? {
         Answer::Allowed => Ok(claim_unchecked(harness)),
         Answer::Waiting if parked_scope(call).is_some() => bail!(
@@ -128,6 +133,7 @@ fn claim_unchecked(harness: &str) -> Reservation {
 }
 
 const APPROVAL_PREFIX: &str = "spawn-limit-ok:";
+const BUDGET_KIND: &str = "budget:";
 const MAX_WAITING: i64 = 4;
 const REQUEST_TTL_HOURS: i64 = 12;
 
@@ -365,7 +371,7 @@ fn exhausted_budget(
             |t| t.format("%Y-%m-%d %H:%M UTC").to_string(),
         );
         return Ok(Some(Refusal {
-            kind: format!("budget:{}", budget.name),
+            kind: format!("{BUDGET_KIND}{}", budget.name),
             message: format!(
                 "budget '{}' is used up (${spent:.2} of ${:.2}); no session starts until it resets at {resets}",
                 budget.name, budget.limit_usd

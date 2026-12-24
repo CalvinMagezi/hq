@@ -61,7 +61,8 @@ mod tests {
         assert!(lock_exclusive(&path, Duration::from_millis(30)).is_none());
         assert!(started.elapsed() >= Duration::from_millis(30));
         drop(held);
-        assert!(lock_exclusive(&path, Duration::ZERO).is_some());
+        // Waited for, since a program another test starts holds the file open until it runs.
+        assert!(lock_exclusive(&path, LOCK_WAIT).is_some());
         assert!(lock_exclusive(&dir.path().join("no/such/a.lock"), LOCK_WAIT).is_none());
     }
 }

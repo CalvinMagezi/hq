@@ -12,6 +12,9 @@
 //! - Every other command a walk-away charter covers gets a point when the host can (`IfPossible`).
 //! - The same shapes the owner approves on a card get a point when possible, so even a carded
 //!   delete can be put back.
+//! - A command that runs sealed in a project may change that project only with a point
+//!   (`everyday::Changes`): one that is there to write does not run without it, any other runs as a
+//!   look.
 //! - Nothing else is touched: a read, a push, a background job.
 //!
 //! Governance sets [`RESTORE_ARG`] only on a call a charter covered. A caller's own value is
@@ -99,9 +102,21 @@ pub fn around(
     argv: &[String],
     run: impl FnOnce() -> Result<Value>,
 ) -> Result<Value> {
-    let need = mode(args);
+    around_with(link, db, args, argv, mode(args), |_| run())
+}
+
+/// Like [`around`], needing a point as `need` says, for a command that runs another way when none
+/// could be kept: `run` is told why not.
+pub fn around_with(
+    link: &dyn Link,
+    db: Option<&hq_db::Database>,
+    args: &Value,
+    argv: &[String],
+    need: Mode,
+    run: impl FnOnce(Option<&str>) -> Result<Value>,
+) -> Result<Value> {
     if need == Mode::Off {
-        return run();
+        return run(None);
     }
     let cwd = walk_away::folder(args);
     let begun = link
@@ -116,19 +131,21 @@ pub fn around(
     let begun = match begun {
         Ok(b) => b,
         Err(reason) if need == Mode::Required => bail!(
-            "Nothing was run. This command may run without a card only when {} can keep a way back from it, and it could not: {reason}. Leave this step for the owner and say what it was: it runs when they approve it themselves.",
+            "Nothing was run. This command may run without a card only when {} can keep a way back from it, and it could not: {reason}. If it is still needed, make the same call with full_access: true, which the owner approves on a card.",
             link.name()
         ),
         Err(reason) => {
-            let mut outcome = run()?;
-            outcome["restore_note"] = json!(format!(
-                "No restore point was kept for this command ({reason}), so it cannot be undone with host_undo."
-            ));
+            let mut outcome = run(Some(&reason))?;
+            if outcome.get("restore_note").is_none() {
+                outcome["restore_note"] = json!(format!(
+                    "No restore point was kept for this command ({reason}), so it cannot be undone with host_undo."
+                ));
+            }
             return Ok(outcome);
         }
     };
     let label = command_head(argv);
-    let ran = run();
+    let ran = run(None);
     // Close the point even when the call failed on the way: the command may have changed files.
     let sealed = link
         .call(

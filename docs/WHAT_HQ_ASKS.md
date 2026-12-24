@@ -2,16 +2,16 @@
 audience: start
 order: 85
 summary: "When HQ stops to ask you, what it is asking, and how to answer without worrying."
-updated: 2026-12-20
+updated: 2026-12-24
 ---
 
 # What HQ asks you, and why
 
-HQ can read and write your Vault and your tasks without asking. Anything that reaches outside them waits for you. That is the whole rule, and this page explains what it looks like.
+HQ asks when something cannot be undone, or is about to reach somebody other than you. Everything else it does, on whichever of your computers fits the job. This page explains what that looks like.
 
 ## Where the question appears
 
-As a card in **Needs you** (the count beside "HQ" at the top of the chat), and in the chat where HQ asked. The card says exactly what HQ wants to do. On the phone you also get a notification with the same buttons, and in the web app a push if you turned them on. Nothing happens until you answer.
+As a card in **Needs you** (the count beside "HQ" at the top of the chat), and in the chat where HQ asked. The card says exactly what HQ wants to do. On the phone you also get a notification with the same buttons, and in the web app a push if you turned them on. Nothing happens until you answer. A request is answered in HQ's own apps only: never in Telegram, Discord or another chat app, and an old button there records nothing.
 
 A chat never ends in "run it yourself". When a rule stops a call, such as a command that opens a network connection after the chat read a web page, the call waits for you on a card that says why it is there and shows the exact call. One yes runs it once. Your SSH and cloud keys and HQ's own config stay closed either way.
 
@@ -23,21 +23,35 @@ Sometimes HQ is not asking permission but asking what you want: the goal is uncl
 
 In plain words, HQ asks before it:
 
-- runs a command or changes a file on a computer (`host_run` shows the computer, the folder and every word of the command). Two kinds run without a card: a plain look at files or git history, such as `ls`, `git status` or `git log`, and a git, build or test command inside one of your work folders (`agent_host.host_run_unasked_in_work_folders`). Installs, scripts, `cargo run` and anything outside a work folder ask, unless a charter covers them (a workspace build in a charter's folder);
+- runs a command on a computer that cannot be put back, or that sends something: a push or a pull request other people can see, a deploy, a sign-in, `ssh`, a delete outside a project (`host_run` shows the computer, the folder and every word of the command);
 - types into a terminal it keeps open on one of your computers (`host_terminal`), for work such as a shell on a plugged-in phone. The card shows the exact text, and you can allow typing in that one terminal for 8 hours. A line that deletes, sends something out, needs `sudo` or cannot be undone still asks, as far as HQ can tell from its words;
 - replaces a file on one of your computers, or puts one where programs and settings live (`host_file`). A new file in an ordinary folder of yours does not ask, unless the chat has just read text from outside your computers;
 - starts a coding helper in a chat that read outside text this turn, or with its sandbox lifted (a clean chat starts one with no card), or sends something to another machine or agent;
 - changes HQ's own settings, or installs an update;
-- commits to git, opens a pull request or merges one (`pr_merge` shows what GitHub reports about each pull request first);
-- uses your other accounts, such as Google, or a tool from a connected server;
+- commits to git on HQ's own server, or merges a pull request (`pr_merge` shows what GitHub reports about each pull request first);
+- sends an email, shares a file or changes something other people see through your other accounts, such as Google, or uses a tool from a connected server;
 - exports a note to a place on disk;
 - changes or deletes an event on your phone's calendar. This one always asks, even in a clean chat, and the card shows the event and the change.
 
 HQ looks before it asks: when a computer is off or locked, or a program is missing, there is no card, and HQ tries another way or tells you what is in the way. A yes you gave just before a computer went off is kept for a day, so HQ does not ask again for the same step once it is back.
 
+## What does not wait
+
+Commands on your computers sort themselves by what they can do, not by whether HQ has seen them before:
+
+- **Looking** never asks: files, git history, GitHub, your calendar.
+- **Work in a project** does not ask in your work folders (`agent_host.host_run_unasked_in_work_folders`): git, tags, builds, tests, scripts, installs, and making or cloning a new project folder there. HQ takes a restore point before it deletes, moves or resets anything, and does not run it if it cannot.
+- **A command HQ does not know** runs sealed off: it can read, and it cannot use the network, or see your logins, your `.env` files or HQ's own files. In a git project in your work folders it may also change that project's files, once HQ has kept a restore point, so a one-line script, `sed -i` or `tar` needs no card and `host_undo` puts everything back. Anywhere else it cannot write at all. If that is not enough, HQ asks for the full run, and only then do you see a card. A computer that cannot seal a command off runs nothing without a card.
+- **Pushing a feature branch, or opening a pull request, in a private repository only you can open** does not ask. HQ reads what a push would send first, and asks GitHub whether anybody else can see the repository. A public or shared repository, `main`, a force push, and anything that looks like a key still ask.
+- **Pushing a feature branch to HQ's own repository**, which is public, does not ask either. HQ first reads every commit and added line for keys and for private details: home folders, email addresses, phone numbers and your name. It asks if it finds one, and while web pages, mail or other people's text are in the chat. Opening a pull request there, and merging, still ask.
+- **Saving to your own Google Drive** does not ask when nobody else can see the file. HQ checks that with Google right before it writes. Sharing or sending it does ask.
+- **A public picture**, such as a logo, is saved in your Vault under Exports, Pictures.
+
+## The card
+
 The card shows the exact tool and the exact details, and your answer covers that one request only. Approving one thing never approves the next.
 
-While walk-away mode is on, none of these cards appear. HQ does the ordinary work by itself, sets aside what it may not do alone, and shows it as one list when the time ends. See `docs/WALK_AWAY.md`.
+While **Skip permissions** is on, HQ asks you nothing: see `docs/security/SKIP_PERMISSIONS.md`. While walk-away mode is on, none of these cards appear. HQ does the ordinary work by itself, sets aside what it may not do alone, and shows it as one list when the time ends. See `docs/WALK_AWAY.md`.
 
 ## One yes for a piece of work
 
@@ -70,6 +84,8 @@ What counts as outside text is narrow. A note you wrote yourself, opened by name
 ## Quieting the questions you do not need
 
 You can silence a topic, such as helpers or tips, or pause them all. Silenced items still arrive in the Inbox, with no push, no notification and no badge. A question about something HQ itself wants to do can never be silenced, so a new kind of approval is never hidden by accident.
+
+A change to one of HQ's skills never interrupts you. The version in use stays in use, the change waits in the Inbox without counting, and it is not used until you say so.
 
 To see how much HQ asks and from where, run `hq approvals census`; the morning brief carries the same load in one line. For what is planned to cut it, see [Walking away](WALK_AWAY.md).
 

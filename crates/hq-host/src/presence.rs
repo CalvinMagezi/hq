@@ -10,7 +10,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::Command;
 
 /// The note about a space is called stale when it is older than this, in seconds. The app rewrites
 /// it at least this often while it runs.
@@ -71,37 +71,29 @@ pub fn scope_key(space: &Presence) -> String {
     }
 }
 
-fn git_program() -> &'static Path {
-    #[cfg(unix)]
-    {
-        crate::host_git::program()
-    }
-    #[cfg(not(unix))]
-    {
-        Path::new("git")
-    }
+/// Git in a folder an agent may have written, so nothing its repository names is run
+/// (`host_git`). `None` when that cannot be promised.
+#[cfg(unix)]
+fn git_in(dir: &Path) -> Option<Command> {
+    crate::host_git::command(dir)
+}
+
+/// No coding-agent host runs there, so no agent wrote the folder.
+#[cfg(not(unix))]
+fn git_in(dir: &Path) -> Option<Command> {
+    let mut cmd = Command::new("git");
+    cmd.arg("--no-pager")
+        .arg("-C")
+        .arg(dir)
+        .stdin(std::process::Stdio::null());
+    Some(cmd)
 }
 
 fn git_stdout(dir: &Path, args: &[&str]) -> Option<String> {
     if !dir.is_dir() {
         return None;
     }
-    // Pin repository-configurable hooks and monitors off before querying untrusted folders.
-    let output = Command::new(git_program())
-        .arg("--no-pager")
-        .arg("-C")
-        .arg(dir)
-        .args([
-            "-c",
-            "core.fsmonitor=false",
-            "-c",
-            "core.hooksPath=/dev/null",
-            "-c",
-            "protocol.allow=never",
-        ])
-        .args(args)
-        .output()
-        .ok()?;
+    let output = git_in(dir)?.args(args).output().ok()?;
     if !output.status.success() {
         return None;
     }
@@ -155,25 +147,9 @@ pub fn git_dirty_paths(folder: &Path) -> Option<BTreeSet<String>> {
     if !folder.is_dir() {
         return None;
     }
-    // Pin repository-configurable hooks and monitors off before querying untrusted folders.
-    let output = Command::new(git_program())
-        .arg("--no-pager")
-        .arg("-C")
-        .arg(folder)
-        .args([
-            "-c",
-            "core.fsmonitor=false",
-            "-c",
-            "core.hooksPath=/dev/null",
-            "-c",
-            "protocol.allow=never",
-            "status",
-            "--porcelain",
-            "-z",
-        ])
+    let output = git_in(folder)?
+        .args(["status", "--porcelain", "-z"])
         .env("GIT_OPTIONAL_LOCKS", "0")
-        .env("GIT_TERMINAL_PROMPT", "0")
-        .stdin(Stdio::null())
         .output()
         .ok()?;
     if !output.status.success() {
@@ -678,7 +654,7 @@ mod tests {
     }
 
     fn has_git() -> bool {
-        Command::new(git_program())
+        Command::new("git")
             .arg("--version")
             .output()
             .is_ok_and(|o| o.status.success())
@@ -694,7 +670,7 @@ mod tests {
         std::fs::create_dir_all(main.join("src")).unwrap();
         std::fs::write(main.join("src/lib.rs"), "pub fn a() {}\n").unwrap();
         let run = |dir: &Path, args: &[&str]| {
-            let status = Command::new(git_program())
+            let status = Command::new("git")
                 .arg("-C")
                 .arg(dir)
                 .args(args)
