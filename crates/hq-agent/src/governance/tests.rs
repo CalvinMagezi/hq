@@ -2965,12 +2965,12 @@ fn searching_notes_only_the_owner_wrote_leaves_the_chat_clean() {
     let owners = search("Notebooks/mine.md", &["Notebooks/also-mine.md"]);
     assert!(!tainted_by("vault_search", owners.clone(), true));
     let found = serde_json::json!({"notes": [{"title": "t", "content": "my own plan", "path": "Notebooks/mine.md"}]});
-    assert!(!tainted_by("vault_find", found.to_string(), true));
+    assert!(!tainted_by("find", found.to_string(), true));
     let similar =
         serde_json::json!({"similar": [{"path": "./Notebooks/also-mine.md"}], "count": 1});
     assert!(!tainted_by("vault_find_similar", similar.to_string(), true));
     let nothing = serde_json::json!({"notes": [], "message": "No notes found"});
-    assert!(!tainted_by("vault_find", nothing.to_string(), true));
+    assert!(!tainted_by("find", nothing.to_string(), true));
 
     let too_many: Vec<&str> = vec!["Notebooks/also-mine.md"; 61];
     for answer in [
@@ -3837,4 +3837,35 @@ async fn a_computer_fix_asks_on_a_card_and_a_forged_marker_is_stripped() {
     forged[marker] = serde_json::json!(hq_core::approval_key::args_digest(&call));
     let seen: Value = serde_json::from_str(&run_fix(&guardian, &forged).await).unwrap();
     assert!(seen.get(marker).is_none(), "{seen}");
+}
+
+/// `find` lists tasks beside what else it finds, so it answers to the task tools' rule: a task
+/// made from outside text marks the chat, one the owner made does not.
+#[test]
+fn a_find_that_names_a_task_from_outside_text_marks_the_chat() {
+    let dir = tempfile::tempdir().unwrap();
+    let vault = dir.path().canonicalize().unwrap();
+    let db = Arc::new(hq_db::Database::open_memory().unwrap());
+    tainted_task(&db, "Come on Friday.");
+    let found = |id: &str| {
+        let mut g = ToolGuardian::new(
+            vec![vault.clone()],
+            SecurityProfile::Guarded,
+            PermissionMode::AcceptEdits,
+        );
+        g.protect_vault(&vault);
+        g.set_note_provenance(Some(db.clone()));
+        let answer = serde_json::json!({"hits": [{"kind": "task", "id": id}], "count": 1});
+        let tool = g.govern(Box::new(InCategory(
+            "vault",
+            Answers("find", answer.to_string()),
+        )));
+        futures::executor::block_on(tool.execute("1", serde_json::json!({"query": "x"}))).unwrap();
+        g.taint().is_tainted()
+    };
+    let id: String = db
+        .with_conn(|c| Ok(hq_db::tasks::get_task(c, "tk-1")?.unwrap().display_id))
+        .unwrap();
+    assert!(found(&id));
+    assert!(!found("SITE-999"));
 }

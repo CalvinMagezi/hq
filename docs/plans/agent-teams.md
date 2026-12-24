@@ -149,7 +149,7 @@ the tree's turn count is the measurable proxy and is reported in the roster.
 
 - `task_claim`, `task_heartbeat`, `task_release`, `task_update` on tasks in
   scope, so workers checkpoint and release honestly.
-- `vault_search`, `vault_read`, `vault_find` (read), and `vault_write_note`,
+- `vault_search`, `vault_read`, `find` (read), and `vault_write_note`,
   `vault_patch_section` confined to the team folder
   `Notebooks/Teams/<root task display id>/`. Writes elsewhere are refused.
   Governance taint still applies: a turn that read untrusted content keeps its

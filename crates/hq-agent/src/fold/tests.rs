@@ -867,3 +867,58 @@ fn a_fold_that_keeps_failing_is_tried_less_and_less_often() {
     assert_eq!(note_outcome(id, true, start), None);
     assert!(!resting(id, start), "one that worked clears the count");
 }
+
+/// Declines to write the record, the way a model once did when a summary it was given stopped
+/// mid-sentence.
+struct Refuses;
+
+#[async_trait]
+impl Summarizer for Refuses {
+    fn model(&self) -> String {
+        "refuses".into()
+    }
+    async fn summarize(&self, _: &str, _: &str) -> Result<String> {
+        Ok("I can't produce this record accurately: the summaries are cut off.".into())
+    }
+}
+
+#[tokio::test]
+async fn a_refusal_is_never_kept_as_history_and_one_already_kept_is_taken_back() {
+    let db = Database::open_memory().unwrap();
+    let (t, ids) = thread_with(&db, 40);
+    assert!(fold_thread(&db, &t, &cfg(6), &Refuses).await.is_err());
+    assert!(load_view(&db, &t, &cfg(6)).unwrap().blocks.is_empty());
+
+    // One saved by an earlier build, over the first ten messages.
+    db.with_conn(|c| {
+        thread_folds::insert(
+            c,
+            &NewFold {
+                thread_id: &t,
+                tier: 1,
+                first_msg_id: &ids[0],
+                last_msg_id: &ids[9],
+                message_count: 10,
+                summary: "Period: 2026-01-01\nI cannot summarise this.",
+                source_tokens: 10,
+                summary_tokens: 10,
+                tainted: false,
+                model: "old",
+            },
+        )
+    })
+    .unwrap();
+    fold_thread(&db, &t, &cfg(6), &KeepFacts::new())
+        .await
+        .unwrap();
+    let blocks = load_view(&db, &t, &cfg(6)).unwrap().blocks;
+    assert!(!blocks.is_empty());
+    assert!(blocks.iter().all(|b| !b.summary.contains("I cannot")));
+    assert_eq!(
+        blocks[0].first_msg_id, ids[0],
+        "its messages were folded again"
+    );
+    assert!(!is_refusal(
+        "Goal as of this block: the owner said I can't come"
+    ));
+}

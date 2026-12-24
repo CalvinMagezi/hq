@@ -1,12 +1,7 @@
-use hq_db::Database;
 use hq_tool_api::registry::{HqTool, ToolPolicy};
 use serde_json::{Value, json};
 use std::path::PathBuf;
-use std::sync::Arc;
 
-pub struct VaultFindShortcut {
-    db: Arc<Database>,
-}
 pub struct VaultNoteShortcut {
     vault_path: PathBuf,
     /// Records who wrote the note, when there is a database to record in.
@@ -18,11 +13,6 @@ pub struct VaultLogShortcut {
     recorder: Option<crate::provenance::Recorder>,
 }
 
-impl VaultFindShortcut {
-    pub fn new(db: Arc<Database>) -> Self {
-        Self { db }
-    }
-}
 impl VaultNoteShortcut {
     pub fn new(vault_path: PathBuf) -> Self {
         Self {
@@ -111,66 +101,6 @@ fn free_title(vault: &std::path::Path, folder: &str, title: String) -> (String, 
         format!("{title} {}", chrono::Local::now().format("%Y%m%d-%H%M%S")),
         true,
     )
-}
-
-#[async_trait::async_trait]
-impl HqTool for VaultFindShortcut {
-    fn name(&self) -> &str {
-        "vault_find"
-    }
-
-    fn behavioral_prompt(&self) -> Option<&str> {
-        Some(
-            "The cheap first search over the vault. Reach for vault_search when you need ranked full-text results with excerpts rather than a name match.",
-        )
-    }
-
-    fn description(&self) -> &str {
-        "Search the vault and return relevant note content by topic. Pass any natural language \
-         topic — no need to choose between vault_search, vault_read, or vault_context."
-    }
-
-    fn parameters(&self) -> Value {
-        json!({"type":"object","properties":{"topic":{"type":"string","description":"Natural language topic to look up"},"limit":{"type":"integer","description":"Max notes to return (default: 3)"}},"required":["topic"]})
-    }
-
-    fn tool_policy(&self) -> ToolPolicy {
-        ToolPolicy::Weak
-    }
-
-    fn category(&self) -> &str {
-        "vault"
-    }
-
-    fn is_read_only(&self) -> bool {
-        true
-    }
-
-    async fn execute(&self, args: Value) -> anyhow::Result<Value> {
-        let topic = args
-            .get("topic")
-            .and_then(|v| v.as_str())
-            .ok_or_else(|| anyhow::anyhow!("missing required parameter: topic"))?
-            .to_string();
-        let limit = args.get("limit").and_then(|v| v.as_u64()).unwrap_or(3) as usize;
-
-        let db = Arc::clone(&self.db);
-        let results = tokio::task::spawn_blocking(move || {
-            db.with_conn(move |conn| hq_db::search::keyword_search(conn, &topic, limit))
-        })
-        .await??;
-
-        if results.is_empty() {
-            return Ok(json!({"notes": [], "message": "No notes found for topic"}));
-        }
-
-        let notes: Vec<Value> = results
-            .iter()
-            .map(|r| json!({"title": r.title, "content": r.snippet, "path": r.note_path}))
-            .collect();
-
-        Ok(json!({"notes": notes}))
-    }
 }
 
 #[async_trait::async_trait]
@@ -400,6 +330,7 @@ impl HqTool for VaultLogShortcut {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::Arc;
 
     #[tokio::test]
     async fn note_infers_title_from_first_line_and_strips_leading_hash() {
@@ -422,7 +353,7 @@ mod tests {
     #[tokio::test]
     async fn a_note_just_written_is_found_by_the_next_search() {
         let tmp = tempfile::tempdir().unwrap();
-        let db = Arc::new(Database::open_memory().unwrap());
+        let db = Arc::new(hq_db::Database::open_memory().unwrap());
         let tool = VaultNoteShortcut::new(tmp.path().to_path_buf()).with_recorder(
             crate::provenance::Recorder::new(db.clone(), tmp.path().to_path_buf()),
         );

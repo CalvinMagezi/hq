@@ -20,6 +20,8 @@ pub struct ToolAlias {
     /// Arguments the old name implied, set when the caller did not send them. A merged tool
     /// (`lane_quotas` became the `lanes` view of `allowance`) needs this to keep its meaning.
     pub preset: &'static [(&'static str, &'static str)],
+    /// Arguments the new tool calls something else, as `(old, new)`.
+    pub moved: &'static [(&'static str, &'static str)],
 }
 
 const fn renamed(old: &'static str, new: &'static str) -> ToolAlias {
@@ -27,6 +29,7 @@ const fn renamed(old: &'static str, new: &'static str) -> ToolAlias {
         old,
         new,
         preset: &[],
+        moved: &[],
     }
 }
 
@@ -37,19 +40,28 @@ pub const ALIASES: &[ToolAlias] = &[
     renamed("harness_session_handover", "helper_handover"),
     renamed("context_ask_hq", "context_find"),
     ToolAlias {
+        old: "vault_find",
+        new: "find",
+        preset: &[],
+        moved: &[("topic", "query")],
+    },
+    ToolAlias {
         old: "lane_quotas",
         new: "allowance",
         preset: &[("view", "lanes")],
+        moved: &[],
     },
     ToolAlias {
         old: "copilot_credits",
         new: "allowance",
         preset: &[("view", "copilot")],
+        moved: &[],
     },
     ToolAlias {
         old: "budget_status",
         new: "allowance",
         preset: &[("view", "spend")],
+        moved: &[],
     },
 ];
 
@@ -77,12 +89,18 @@ pub fn canonical(name: &str) -> &str {
     alias_for(name).map_or(name, |a| a.new)
 }
 
-/// Fill in the arguments an old name implied. A value the caller sent is never replaced. Does
-/// nothing for a call that is not an object.
+/// Fill in the arguments an old name implied and move the ones now called something else. A
+/// value the caller sent under the new name is never replaced. Does nothing for a call that is
+/// not an object.
 pub fn apply_preset(alias: &ToolAlias, args: &mut Value) {
     let Some(map) = args.as_object_mut() else {
         return;
     };
+    for (old, new) in alias.moved {
+        if let Some(value) = map.remove(*old) {
+            map.entry(*new).or_insert(value);
+        }
+    }
     for (key, value) in alias.preset {
         map.entry(*key)
             .or_insert_with(|| Value::String((*value).to_string()));
@@ -145,6 +163,14 @@ mod tests {
         let mut args = json!({ "view": "copilot" });
         apply_preset(alias, &mut args);
         assert_eq!(args["view"], "copilot");
+    }
+
+    #[test]
+    fn an_argument_that_was_renamed_moves_to_its_new_name() {
+        let alias = alias_for("vault_find").unwrap();
+        let mut args = json!({ "topic": "pump", "limit": 2 });
+        apply_preset(alias, &mut args);
+        assert_eq!(args, json!({ "query": "pump", "limit": 2 }));
     }
 
     #[test]
