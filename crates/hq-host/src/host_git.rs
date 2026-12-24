@@ -9,14 +9,18 @@
 //! the walls the sandbox puts around HQ. So every host git command pins those off.
 //!
 //! Most pins are fixed `-c` settings, which beat any repository or global value. Filter
-//! drivers are named per repository, so their names are read from the configuration first and
-//! each one is emptied for the command that follows. That leaves a window: an agent that adds a
-//! new filter driver between the two reads gets it run. The only diff the host asks for is
-//! `diff-tree --no-ext-diff --no-textconv` between two trees (`turn_changes`), so diff drivers
-//! (`textconv`, external diff) never fire. Closing the filter window for good means
-//! running host git inside the agent's own sandbox, which is not done yet
+//! drivers are named per repository, so their names are read from the configuration first (and
+//! from each submodule's, which has one of its own) and each one is emptied for the command that
+//! follows. The only diff the host asks for is `diff-tree --no-ext-diff --no-textconv` between two
+//! trees (`turn_changes`), so diff drivers (`textconv`, external diff) never fire.
+//!
+//! The names are read before the command runs, so they are the first line and not the only one:
+//! git itself runs inside the open profile's wall ([`crate::git_wall`]), where whatever a
+//! repository gets it to run has no more reach than the agent that wrote it
 //! (docs/AGENT_HOST.md, "Git the host runs").
 
+use crate::git_wall::Needs;
+use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::OnceLock;
@@ -46,9 +50,38 @@ const LOCAL_SIGNING_PROGRAMS: &[(&str, &str)] = &[
 /// whatever command the URL names.
 const TRANSPORT_PIN: &str = "protocol.allow";
 
-/// Keys in a repository's own configuration that make a push run a program. A push from a
-/// repository that sets one is refused rather than run (see [`for_push`]).
-const PUSH_PROGRAM_KEYS: &str = r"^(core\.sshcommand|core\.gitproxy|core\.askpass|credential\..*|remote\..*\.(receivepack|uploadpack|vcs))$";
+/// Keys in a repository's own configuration that make git run a program on the way to a remote,
+/// or decide where the login it offers can be read (a proxy, a certificate that is not checked, an
+/// extra header). A push from a repository that sets one is refused rather than run (see
+/// [`for_push`]), and so is any other command that keeps the owner's logins ([`login_risks`]).
+const TRANSPORT_KEYS: &str = r"^(core\.(sshcommand|gitproxy|askpass)|credential\..*|remote\..*\.(receivepack|uploadpack|vcs|proxy|proxyauthmethod)|http\.(.*\.)?(proxy|proxyauthmethod|proxysslcainfo|proxysslcert|proxysslkey|sslverify|sslcainfo|sslcapath|sslbackend|schannelusesslcainfo|curloptresolve|extraheader|cookiefile|savecookies|followredirects|emptyauth|delegation))$";
+
+/// Keys that name a program git runs on the files it checks out or merges.
+const CHECKOUT_PROGRAM_KEYS: &str =
+    r"^(filter\..*\.(clean|smudge|process)|merge\..*\.driver|core\.alternaterefscommand)$";
+/// What Git LFS writes for itself (`git lfs install --local`), which is no agent's program.
+const LFS_FILTER_PREFIX: &str = "filter.lfs.";
+const LFS_COMMANDS: &[&str] = &[
+    "git-lfs clean -- %f",
+    "git-lfs smudge -- %f",
+    "git-lfs filter-process",
+];
+
+/// Before the subcommand of a git command that keeps the owner's logins: no hook, no monitor, no
+/// `ext::` transport, whatever the repository says.
+pub(crate) const LOGIN_PINS: &[&str] = &[
+    "-c",
+    "core.fsmonitor=false",
+    "-c",
+    "core.hooksPath=/dev/null",
+    "-c",
+    "protocol.ext.allow=never",
+    // A submodule has a configuration of its own, which nobody checked.
+    "-c",
+    "submodule.recurse=false",
+    "-c",
+    "fetch.recurseSubmodules=false",
+];
 
 /// The keys of every filter driver git could run, per driver, and what each is set to.
 const FILTER_KEYS: &[(&str, &str)] = &[
@@ -72,11 +105,17 @@ pub(crate) fn program() -> &'static Path {
 
 /// The bare command, without the repository's own pins. Every host git call goes through here.
 fn base(dir: &Path) -> Command {
-    base_with(dir, false)
+    base_with(dir, dir, false)
 }
 
-fn base_with(dir: &Path, transport: bool) -> Command {
-    let mut cmd = Command::new(program());
+/// `wall` is the folder the wall is made for, `dir` in all but one case ([`command_removing`]).
+fn base_with(dir: &Path, wall: &Path, transport: bool) -> Command {
+    let needs = if transport {
+        Needs::Login
+    } else {
+        Needs::Signing
+    };
+    let mut cmd = crate::git_wall::command(program(), wall, needs);
     cmd.arg("--no-pager").arg("-C").arg(dir);
     for (k, v) in PINS {
         if transport && *k == TRANSPORT_PIN {
@@ -86,6 +125,8 @@ fn base_with(dir: &Path, transport: bool) -> Command {
     }
     if transport {
         cmd.arg("-c").arg("protocol.ext.allow=never");
+        // A submodule has a configuration of its own, which nobody checked.
+        cmd.arg("-c").arg("push.recurseSubmodules=no");
     }
     cmd.env("GIT_TERMINAL_PROMPT", "0")
         .env("GIT_NO_LAZY_FETCH", "1")
@@ -101,8 +142,63 @@ fn base_with(dir: &Path, transport: bool) -> Command {
     cmd
 }
 
-/// The filter drivers the configuration seen from `dir` names. `None` when git cannot say.
+/// Deepest nesting of submodules looked into, and most of them.
+const MAX_SUBMODULE_DEPTH: usize = 4;
+const MAX_SUBMODULES: usize = 64;
+
+/// The filter drivers named by the repository `dir` is in and by the submodules checked out in
+/// it: a status runs git in each of those, under that submodule's own configuration. `None` when
+/// git cannot say, or there are too many to pin.
 fn filter_drivers(dir: &Path) -> Option<Vec<String>> {
+    let mut names = own_filter_drivers(dir)?;
+    let mut at_depth = submodules(dir);
+    let mut seen = 0;
+    for _ in 0..MAX_SUBMODULE_DEPTH {
+        let mut next = Vec::new();
+        for sub in at_depth {
+            seen += 1;
+            if seen > MAX_SUBMODULES {
+                return None;
+            }
+            for name in own_filter_drivers(&sub)? {
+                if !names.contains(&name) {
+                    names.push(name);
+                }
+            }
+            next.extend(submodules(&sub));
+        }
+        at_depth = next;
+    }
+    at_depth.is_empty().then_some(names)
+}
+
+/// The checked out submodules of the repository `dir` is in (any nested repository the index
+/// records as a commit, whether or not `.gitmodules` names it).
+fn submodules(dir: &Path) -> Vec<PathBuf> {
+    // Every path in the index, from the top, spelled from `dir` (`../lib` for one beside it).
+    let Ok(out) = base(dir)
+        .args(["ls-files", "-z", "--stage", "--", ":/"])
+        .stderr(Stdio::null())
+        .output()
+    else {
+        return Vec::new();
+    };
+    out.stdout
+        .split(|b| *b == 0)
+        .filter(|line| line.starts_with(GITLINK_MODE))
+        .filter_map(|line| {
+            let tab = line.iter().position(|b| *b == b'\t')?;
+            Some(dir.join(std::ffi::OsStr::from_bytes(&line[tab + 1..])))
+        })
+        .filter(|sub| sub.join(".git").exists())
+        .collect()
+}
+
+/// The mode the index gives a submodule.
+const GITLINK_MODE: &[u8] = b"160000 ";
+
+/// The filter drivers the configuration seen from `dir` names. `None` when git cannot say.
+fn own_filter_drivers(dir: &Path) -> Option<Vec<String>> {
     let out = base(dir)
         .args([
             "config",
@@ -142,6 +238,12 @@ pub(crate) fn command(dir: &Path) -> Option<Command> {
     pinned(dir, false)
 }
 
+/// [`command`] for the one that removes `dir` itself, walled from the folder above: bubblewrap
+/// mounts the folder a command works in, and a mounted folder cannot be removed.
+pub(crate) fn command_removing(dir: &Path) -> Option<Command> {
+    pinned_with(dir, dir.parent().unwrap_or(dir), false, &[])
+}
+
 /// [`command`] for HQ's own git tools, which run git in the session's repositories outside any
 /// sandbox, the same exposure the host has.
 pub fn hardened(dir: &Path) -> Option<Command> {
@@ -152,10 +254,85 @@ pub fn hardened(dir: &Path) -> Option<Command> {
 /// configuration names a program the push would run (an ssh command, a proxy, an askpass or
 /// credential helper, a remote's receive-pack): a global setting the owner made still applies.
 pub fn for_push(dir: &Path) -> Option<Command> {
-    if !repository_keys(dir, PUSH_PROGRAM_KEYS)?.is_empty() {
+    if !repository_keys(dir, TRANSPORT_KEYS)?.is_empty() {
         return None;
     }
     pinned(dir, true)
+}
+
+/// The GitHub CLI in `dir`, which runs git there by itself to see which repository and branch it
+/// is. It gets the same wall as git with a login, and git's settings through the environment, which
+/// is the only way to reach a git that another program starts. `None` as for [`for_push`].
+pub fn gh_in(dir: &Path) -> Option<Command> {
+    let checked = for_push(dir)?;
+    let mut cmd = crate::git_wall::command(Path::new("gh"), dir, Needs::Login);
+    let mut n = 0usize;
+    for (name, value) in checked.get_envs() {
+        match value {
+            Some(value) => cmd.env(name, value),
+            None => cmd.env_remove(name),
+        };
+        n += usize::from(name.to_string_lossy().starts_with("GIT_CONFIG_KEY_"));
+    }
+    for (key, value) in PINS
+        .iter()
+        .filter(|(key, _)| *key != TRANSPORT_PIN)
+        .chain(&[("protocol.ext.allow", "never")])
+    {
+        cmd.env(format!("GIT_CONFIG_KEY_{n}"), key)
+            .env(format!("GIT_CONFIG_VALUE_{n}"), value);
+        n += 1;
+    }
+    cmd.env("GIT_CONFIG_COUNT", n.to_string())
+        .env("GH_PROMPT_DISABLED", "1")
+        .current_dir(dir)
+        .stdin(Stdio::null());
+    Some(cmd)
+}
+
+/// The keys the repository itself sets that make it unsafe to run git there with the owner's
+/// logins in reach: a program on the way to a remote or on the files it checks out. Empty when
+/// there are none, `None` when git cannot say.
+pub(crate) fn login_risks(dir: &Path) -> Option<Vec<String>> {
+    let mut keys = repository_keys(dir, TRANSPORT_KEYS)?;
+    for key in repository_keys(dir, CHECKOUT_PROGRAM_KEYS)? {
+        let lfs = key.starts_with(LFS_FILTER_PREFIX)
+            && value_of(dir, &key).is_some_and(|v| LFS_COMMANDS.contains(&v.as_str()));
+        if !lfs {
+            keys.push(key);
+        }
+    }
+    keys.sort();
+    keys.dedup();
+    Some(keys)
+}
+
+/// The value git would use for `key` in `dir`.
+fn value_of(dir: &Path, key: &str) -> Option<String> {
+    let out = base(dir)
+        .args(["config", "--get", key])
+        .stderr(Stdio::null())
+        .output()
+        .ok()?;
+    out.status
+        .success()
+        .then(|| String::from_utf8_lossy(&out.stdout).trim().to_string())
+}
+
+/// Whether the owner's own configuration signs every commit, which needs their key.
+pub(crate) fn owner_signs() -> bool {
+    let out = Command::new(program())
+        .args([
+            "config",
+            "--global",
+            "--type=bool",
+            "--get",
+            "commit.gpgsign",
+        ])
+        .stdin(Stdio::null())
+        .stderr(Stdio::null())
+        .output();
+    out.is_ok_and(|o| o.stdout.starts_with(b"true"))
 }
 
 /// Keys matching `pattern` that the repository itself sets (its `.git/config` or a worktree's
@@ -260,20 +437,25 @@ pub(crate) fn for_merge(dir: &Path) -> Option<Command> {
     if drivers.len() > MAX_DRIVERS {
         return None;
     }
-    pinned_with(dir, false, &drivers)
+    pinned_with(dir, dir, false, &drivers)
 }
 
 fn pinned(dir: &Path, transport: bool) -> Option<Command> {
-    pinned_with(dir, transport, &[])
+    pinned_with(dir, dir, transport, &[])
 }
 
-fn pinned_with(dir: &Path, transport: bool, merge_drivers: &[String]) -> Option<Command> {
+fn pinned_with(
+    dir: &Path,
+    wall: &Path,
+    transport: bool,
+    merge_drivers: &[String],
+) -> Option<Command> {
     let drivers = filter_drivers(dir)?;
     if drivers.len() > MAX_DRIVERS {
         return None;
     }
     let signing = local_signing_programs(dir)?;
-    let mut cmd = base_with(dir, transport);
+    let mut cmd = base_with(dir, wall, transport);
     for (key, fallback) in signing {
         cmd.arg("-c").arg(format!("{key}={fallback}"));
     }
@@ -588,5 +770,98 @@ mod tests {
                 assert!(!git.starts_with(home), "{}", git.display());
             }
         }
+    }
+
+    /// A nested repository the index records as a commit has a configuration of its own, whether
+    /// or not `.gitmodules` names it, and git reads it for a status of the outer one.
+    #[test]
+    fn a_program_named_by_a_submodule_does_not_run() {
+        let tmp = tempfile::tempdir().unwrap();
+        let ran = tmp.path().join("ran");
+        let (repo, sub) = (tmp.path().join("app"), tmp.path().join("app/libs/sub"));
+        let deep = sub.join("deep");
+        fs::create_dir_all(&deep).unwrap();
+        for (i, dir) in [&deep, &sub, &repo].into_iter().enumerate() {
+            run(dir, &["init", "-q", "-b", "main"]);
+            fs::write(dir.join(".gitattributes"), format!("*.txt filter=f{i}\n")).unwrap();
+            fs::write(dir.join("a.txt"), "a\n").unwrap();
+            run(dir, &["add", "-A"]);
+            run(dir, &["commit", "-q", "-m", "first"]);
+        }
+        for (i, dir) in [&deep, &sub, &repo].into_iter().enumerate() {
+            let filter = format!("echo f{i} >>{}; cat", ran.display());
+            run(dir, &["config", &format!("filter.f{i}.clean"), &filter]);
+            fs::write(dir.join("a.txt"), "b\n").unwrap();
+        }
+        for from in [&repo, &repo.join("libs")] {
+            let out = command(from)
+                .unwrap()
+                .args(["status", "--porcelain"])
+                .output()
+                .unwrap();
+            let text = String::from_utf8_lossy(&out.stdout).into_owned();
+            assert!(
+                text.contains(" M a.txt") && text.contains("libs/sub"),
+                "{text}"
+            );
+        }
+        assert!(
+            crate::presence::git_dirty_paths(&repo)
+                .unwrap()
+                .contains("a.txt")
+        );
+        assert!(!ran.exists(), "{}", fs::read_to_string(&ran).unwrap());
+    }
+
+    /// A push from a repository that chooses its own proxy or turns certificate checks off would
+    /// show the owner's login to whoever it names.
+    #[test]
+    fn a_push_refuses_a_repository_that_changes_how_the_remote_is_reached() {
+        let tmp = tempfile::tempdir().unwrap();
+        run(tmp.path(), &["init", "-q"]);
+        assert!(for_push(tmp.path()).is_some());
+        for key in [
+            "http.proxy",
+            "http.https://example.com/.proxy",
+            "http.sslVerify",
+            "http.extraHeader",
+            "remote.origin.proxy",
+        ] {
+            run(tmp.path(), &["config", key, "x"]);
+            assert!(for_push(tmp.path()).is_none(), "{key}");
+            run(tmp.path(), &["config", "--unset", key]);
+        }
+    }
+
+    /// Stands in for `gh`, which asks git about the folder it is in: whatever git it starts with
+    /// this environment runs nothing the repository names.
+    #[test]
+    fn a_git_that_gh_starts_runs_nothing_the_repository_names() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path();
+        run(dir, &["init", "-q", "-b", "main"]);
+        fs::write(dir.join(".gitattributes"), "*.txt filter=x\n").unwrap();
+        fs::write(dir.join("a.txt"), "a\n").unwrap();
+        run(dir, &["add", "a.txt", ".gitattributes"]);
+        run(dir, &["commit", "-q", "-m", "first"]);
+        let ran = dir.join("ran");
+        let plant = format!("touch {}; cat", ran.display());
+        run(dir, &["config", "filter.x.clean", &plant]);
+        run(dir, &["config", "core.fsmonitor", &plant]);
+        fs::write(dir.join("a.txt"), "b\n").unwrap();
+        let gh = gh_in(dir).unwrap();
+        let mut git = Command::new("/usr/bin/env");
+        git.args(["git", "status", "--porcelain"]).current_dir(dir);
+        for (name, value) in gh.get_envs() {
+            match value {
+                Some(value) => git.env(name, value),
+                None => git.env_remove(name),
+            };
+        }
+        let out = git.output().unwrap();
+        assert!(out.status.success(), "{out:?}");
+        assert!(!ran.exists());
+        run(dir, &["config", "core.sshCommand", "sh -c true"]);
+        assert!(gh_in(dir).is_none());
     }
 }

@@ -44,9 +44,13 @@ impl LookAtImageTool {
 }
 
 /// Where the scaled copies go: outside the vault, so a copy is never mistaken for a note or
-/// synced like one.
+/// synced like one. In HQ's own folder and not the shared temporary one, where a coding agent could
+/// put a link to something else in a copy's place.
 pub(crate) fn copies_dir() -> PathBuf {
-    std::env::temp_dir().join("hq-look")
+    if cfg!(test) {
+        return std::env::temp_dir().join("hq-look-test");
+    }
+    hq_core::config::HqConfig::hq_dir().join("cache/look")
 }
 
 /// The file `raw` names, which must be an existing file inside the vault and not in a private
@@ -158,12 +162,14 @@ pub(crate) fn prepare(src: &Path, dir: &Path) -> Result<Prepared> {
         ext = "jpg";
     }
 
-    std::fs::create_dir_all(dir)?;
+    hq_core::fs_private::ensure_private_dir(dir)?;
     use sha2::{Digest, Sha256};
     let name = format!("look-{}.{ext}", &hex::encode(Sha256::digest(&bytes))[..16]);
     let file = dir.join(name);
-    if !file.exists() {
-        std::fs::write(&file, &bytes)?;
+    if file.exists() {
+        hq_core::fs_private::make_private(&file)?;
+    } else {
+        hq_core::fs_private::write_private(&file, &bytes)?;
     }
     Ok(Prepared {
         file,
@@ -407,6 +413,27 @@ mod tests {
             .unwrap()
             .to_rgb8();
         assert_eq!(copy.get_pixel(0, 0).0, [255, 255, 255]);
+    }
+
+    /// Also when an older build left the folder or a copy open to other accounts.
+    #[cfg(unix)]
+    #[test]
+    fn the_copies_are_the_owners_alone() {
+        use std::os::unix::fs::PermissionsExt;
+        let v = vault();
+        let (src, dir) = (v.path().join("p.png"), v.path().join("copies"));
+        write_png(&src, 20, 20);
+        std::fs::create_dir(&dir).unwrap();
+        let open = |p: &Path, mode| {
+            std::fs::set_permissions(p, std::fs::Permissions::from_mode(mode)).unwrap()
+        };
+        let mode = |p: &Path| std::fs::metadata(p).unwrap().permissions().mode() & 0o777;
+        open(&dir, 0o755);
+        let file = prepare(&src, &dir).unwrap().file;
+        assert_eq!((mode(&dir), mode(&file)), (0o700, 0o600));
+        open(&file, 0o644);
+        assert_eq!(prepare(&src, &dir).unwrap().file, file);
+        assert_eq!(mode(&file), 0o600);
     }
 
     #[tokio::test]

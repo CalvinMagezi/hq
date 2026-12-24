@@ -29,6 +29,7 @@ impl Bench {
             self.vault.path(),
             self.copies.path(),
             args,
+            false,
         )
     }
 
@@ -256,4 +257,13 @@ fn a_name_from_a_computer_is_safe_in_the_vault() {
     assert_eq!(vault_name("/x/.hidden"), "hidden");
     assert_eq!(vault_name("/x/a`b\"c.png"), "a_b_c.png");
     assert_eq!(vault_name("/x/..."), "file");
+}
+
+/// The owner's Skip permissions switch opens these too, by name and through a link.
+#[tokio::test]
+async fn with_permissions_skipped_no_file_of_the_owners_is_closed() {
+    let key = get("~/.ssh/config");
+    assert!(refusal(&key).is_some());
+    let through = hq_tool_api::skip_permissions::scoped(true, async { refusal(&key) });
+    assert_eq!(through.await, None);
 }

@@ -57,7 +57,7 @@ pub(crate) fn record(agent: Option<&str>, home: &Path, env: &[(String, String)],
 /// the folder above a plain `<root>/.git`. A git directory kept elsewhere with neither is not
 /// guessed at, so nothing but the worktree itself is trusted.
 fn repository_root(common: &Path) -> Option<PathBuf> {
-    let set = std::process::Command::new("git")
+    let set = std::process::Command::new(crate::host_git::program())
         .arg("config")
         .arg("--file")
         .arg(common.join("config"))
@@ -219,16 +219,8 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let base = dir.path().canonicalize().unwrap();
         let (root, worktree, home) = (base.join("app"), base.join("wt/helper"), base.join("home"));
-        let admin = root.join(".git/worktrees/helper");
-        std::fs::create_dir_all(&admin).unwrap();
-        std::fs::create_dir_all(&worktree).unwrap();
+        crate::linked_git::link_for_test(&root, "helper", &worktree);
         std::fs::create_dir_all(&home).unwrap();
-        std::fs::write(admin.join("commondir"), "../..\n").unwrap();
-        std::fs::write(
-            worktree.join(".git"),
-            format!("gitdir: {}\n", admin.display()),
-        )
-        .unwrap();
         Repo {
             _dir: dir,
             root,
