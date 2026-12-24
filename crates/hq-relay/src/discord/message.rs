@@ -11,19 +11,14 @@ use super::*;
 const TYPING_REFRESH: std::time::Duration = std::time::Duration::from_secs(8);
 const PLACEHOLDER_TEXT: &str = "Thinking\u{2026} \u{258D}";
 const SKILL_HINT_BUDGET: usize = 2000;
-/// A DM keeps `!login`'s reply and Discord won't let the owner delete it, so point at `/login`.
-const LOGIN_DM_WARNING: &str = "This link signs anyone on your Tailscale network in as you. It stays in this chat and only I can delete it, so next time use the /login slash command: only you see that reply and Discord doesn't keep it.";
-const LOGIN_EPHEMERAL_WARNING: &str =
-    "This link signs anyone on your Tailscale network in as you. Only you can see this reply.";
-
 /// Discord wording for a `/login` decision. `<...>` stops Discord fetching a link preview.
-fn login_text(reply: crate::chat_commands::LoginReply, cmd: &str, warning: &str) -> String {
-    use crate::chat_commands::{LOGIN_UNCONFIGURED_REPLY, LoginReply};
+fn login_text(reply: crate::chat_commands::LoginReply, cmd: &str) -> String {
+    use crate::chat_commands::{LOGIN_LINK_NOTE, LOGIN_UNCONFIGURED_REPLY, LoginReply};
     match reply {
         LoginReply::NotPrivate => format!("Send {cmd} to me in a direct message."),
         LoginReply::NotOwner => "Not authorized.".to_string(),
         LoginReply::NotConfigured => LOGIN_UNCONFIGURED_REPLY.to_string(),
-        LoginReply::Link(link) => format!("<{link}>\n\n{warning}"),
+        LoginReply::Link(link) => format!("<{link}>\n\n{LOGIN_LINK_NOTE}"),
     }
 }
 
@@ -136,7 +131,7 @@ impl Handler {
             let decision = self
                 .login_decision(msg.author.id.get(), !msg.author.bot, msg.guild_id.is_none())
                 .await;
-            let reply = login_text(decision, "!login", LOGIN_DM_WARNING);
+            let reply = login_text(decision, "!login");
             let _ = effective_channel.say(&ctx.http, reply).await;
             return true;
         }
@@ -367,7 +362,7 @@ impl Handler {
                 .login_decision(cmd.user.id.get(), !cmd.user.bot, cmd.guild_id.is_none())
                 .await;
             let reply = CreateInteractionResponseMessage::new()
-                .content(login_text(decision, "/login", LOGIN_EPHEMERAL_WARNING))
+                .content(login_text(decision, "/login"))
                 .ephemeral(true);
             let _ = cmd
                 .create_response(&ctx.http, CreateInteractionResponse::Message(reply))

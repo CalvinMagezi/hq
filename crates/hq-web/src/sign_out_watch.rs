@@ -142,7 +142,7 @@ mod tests {
         let (code, _) = state.device_codes.issue(1);
         state.end_web_sessions();
         assert_eq!(
-            state.device_codes.redeem(&code, "client", 2),
+            state.device_codes.redeem(&code, "client", 2, |_| false),
             crate::device_auth::Redeemed::Refused
         );
     }

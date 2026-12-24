@@ -89,7 +89,7 @@ describe('the exchange (checks 4 and 5)', () => {
   })
 
   test('refusals use the catalogue words, with no status number', () => {
-    expect(exchangeErrorMessage(401)).toBe('That code did not work. Codes last ten minutes and work once. Get a new one.')
+    expect(exchangeErrorMessage(401)).toBe('That code or link did not work. Each one works once, for a few minutes. Get a new one.')
     expect(exchangeErrorMessage(429)).toBe('Too many tries. Wait a few minutes, then get a new code.')
     expect(exchangeErrorMessage(500)).not.toMatch(/\d{3}/)
   })

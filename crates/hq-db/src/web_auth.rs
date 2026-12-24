@@ -15,6 +15,9 @@ pub const DEVICE_TOKEN_PREFIX: &str = "hqw_";
 /// `last_used_at` moves at most this often per device, so every request is not a write.
 pub const LAST_USED_RESOLUTION_SECS: i64 = 5 * 60;
 
+/// How long a login link sent through a chat can be used.
+pub const LINK_CODE_SECS: i64 = 15 * 60;
+
 /// A code sign-in not used for this long stops working, unless the owner keeps it.
 pub const IDLE_EXPIRY_SECS: i64 = 90 * 24 * 60 * 60;
 
@@ -93,13 +96,23 @@ fn immediate(conn: &Connection) -> Result<Transaction<'_>> {
 }
 
 fn insert(conn: &Connection, label: &str, now: i64, expires_at: Option<i64>) -> Result<Minted> {
+    insert_secret(conn, new_token(), label, now, expires_at)
+}
+
+fn insert_secret(
+    conn: &Connection,
+    token: String,
+    label: &str,
+    now: i64,
+    expires_at: Option<i64>,
+) -> Result<Minted> {
     conn.execute(
         "DELETE FROM web_device_tokens WHERE expires_at IS NOT NULL AND expires_at <= ?1",
         params![now],
     )?;
     let minted = Minted {
         id: uuid::Uuid::new_v4().simple().to_string(),
-        token: new_token(),
+        token,
     };
     conn.execute(
         "INSERT INTO web_device_tokens (id, token_hash, label, created_at, expires_at)
@@ -116,9 +129,38 @@ fn insert(conn: &Connection, label: &str, now: i64, expires_at: Option<i64>) -> 
 }
 
 /// A new device token labelled `label`. `expires_at` is for a token a local command needs for
-/// one call; these never expire from idleness (the operator link, `/login`, local commands).
+/// one call; these never expire from idleness (the operator link, local commands).
 pub fn mint(db: &Database, label: &str, now: i64, expires_at: Option<i64>) -> Result<Minted> {
     db.with_conn(|c| insert(c, label, now, expires_at))
+}
+
+/// The one-time code in a login link sent through a chat: it signs in one device, once, within
+/// [`LINK_CODE_SECS`], and is no credential itself, since [`verify`] takes only device tokens. It
+/// is listed among the devices while it waits, so the owner can void it, and signing out
+/// everywhere drops it. A new one replaces the one `label` still had waiting.
+pub fn mint_link_code(db: &Database, label: &str, now: i64) -> Result<Minted> {
+    db.with_conn(|c| {
+        let tx = immediate(c)?;
+        tx.execute(
+            "DELETE FROM web_device_tokens WHERE label = ?1 AND expires_at IS NOT NULL",
+            params![label],
+        )?;
+        let code = hq_core::pairing::random_code();
+        let minted = insert_secret(&tx, code, label, now, Some(now + LINK_CODE_SECS))?;
+        tx.commit()?;
+        Ok(minted)
+    })
+}
+
+/// Uses up a waiting login link's code. False for one that is unknown, used or too old. One
+/// statement, so of two devices opening the same link only one gets in.
+pub fn spend_link_code(db: &Database, code: &str, now: i64) -> Result<bool> {
+    db.with_conn(|c| {
+        Ok(c.execute(
+            "DELETE FROM web_device_tokens WHERE token_hash = ?1 AND expires_at > ?2",
+            params![hash_secret(code), now],
+        )? > 0)
+    })
 }
 
 /// A device that signed in with a one-time code: named, and signed out after
@@ -312,6 +354,34 @@ mod tests {
         assert!(delete(&db, &minted.id).unwrap());
         assert!(!delete(&db, &minted.id).unwrap());
         assert_eq!(verify(&db, &minted.token, T0).unwrap(), None);
+    }
+
+    #[test]
+    fn a_link_code_works_once_and_is_no_credential() {
+        let db = Database::open_memory().unwrap();
+        let link = mint_link_code(&db, "Telegram /login", T0).unwrap();
+        assert_eq!(verify(&db, &link.token, T0).unwrap(), None);
+        assert_eq!(list(&db, T0).unwrap()[0].label, "Telegram /login");
+        let last_second = T0 + LINK_CODE_SECS - 1;
+        assert!(spend_link_code(&db, &link.token, last_second).unwrap());
+        assert!(!spend_link_code(&db, &link.token, last_second).unwrap());
+        let device = mint(&db, "Phone", T0, None).unwrap();
+        assert!(!spend_link_code(&db, &device.token, T0).unwrap());
+        assert!(verify(&db, &device.token, T0).unwrap().is_some());
+    }
+
+    #[test]
+    fn a_link_code_ends_with_time_with_a_newer_one_and_with_a_sign_out_everywhere() {
+        let db = Database::open_memory().unwrap();
+        let works = |code: &Minted, now| spend_link_code(&db, &code.token, now).unwrap();
+        let old = mint_link_code(&db, "Telegram /login", T0).unwrap();
+        assert!(!works(&old, T0 + LINK_CODE_SECS));
+        let other = mint_link_code(&db, "Discord /login", T0).unwrap();
+        let newest = mint_link_code(&db, "Telegram /login", T0 + 1).unwrap();
+        assert!(!works(&old, T0 + 2), "replaced");
+        assert!(works(&newest, T0 + 2));
+        rotate(&db, None, "Sign out everywhere", T0 + 3).unwrap();
+        assert!(!works(&other, T0 + 4));
     }
 
     #[test]

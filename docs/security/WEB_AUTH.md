@@ -189,16 +189,19 @@ prints how to get a sign-in link (`hq web link`).
   service worker serves from its cache never trigger it, and neither does a 401 for a
   request sent with an older token than the one held now.
 - **`/login` from a chat.** The Telegram and Discord bots answer `/login` (and
-  `!login`) with a `#token=` link carrying a new device token ("Telegram /login" or
-  "Discord /login" in Settings, Devices), so that token lands in that chat's history.
-  It is minted only after the owner and private-chat checks pass, and only on a server
+  `!login`) with a `#code=` link. Its code signs in one device, once, within 15 minutes
+  (`hq_db::web_auth::mint_link_code`), so a link found in the chat's history later opens
+  nothing. The code is not a token: it is traded at the exchange, under the same limits on
+  wrong codes as any other. It waits in `web_device_tokens` as a hash, because the relay may
+  run in another process than the web server, and shows as "Telegram /login" or "Discord
+  /login" in Settings, Devices until it is used or runs out. A newer link from the same
+  chat app replaces it, and "Sign out everywhere" drops it.
+  It is made only after the owner and private-chat checks pass, and only on a server
   that already asks for a sign-in, so `/login` never turns sign-in on.
   That chat already drives the whole agent, so it gains no new reach. Only the
   owner gets the link, only in a private chat or DM (the relays answer no one else),
-  and the reply is never mirrored into HQ's thread store. Telegram
-  asks the owner to delete it. A Discord DM user can't delete the bot's
-  messages, so `!login` points at the `/login` slash command, whose ephemeral
-  reply Discord doesn't keep.
+  and the reply is never mirrored into HQ's thread store. Discord doesn't keep
+  the reply to its `/login` slash command, which only the owner sees.
 - **Replacing a model key.** `POST /api/settings/provider-key` refuses to run
   unless a web token is configured, like first-run setup, and needs the
   `X-HQ-Client` header. It tests the key with a one-token call and writes it to
@@ -317,8 +320,9 @@ stored or shown) and expire after 90 days without use (`idle_expires_after`,
 counted from `last_used_at`, or `created_at` when never used). The owner can choose
 Keep signed in for one device (`POST /api/auth/devices/{id}/keep`). An expired row is
 refused and hidden but stays in the table, so the last sign-in running out never
-turns sign-in off. The operator link, `/login` links and local one-call tokens have
-no idle expiry. Each new code sign-in puts a Needs you item in the owner's inbox
+turns sign-in off. The operator link and local one-call tokens have
+no idle expiry, and a device that signed in with a `/login` link starts with Keep signed in on,
+unless it is a shared computer. Each new code sign-in puts a Needs you item in the owner's inbox
 (dedup key `device-sign-in:<device id>`): "It was me" answers it, and signing the
 device out (`DELETE /api/auth/devices/{id}`) answers it too. The exchange may say
 `"shared": true` ("This is a shared computer"); the browser then keeps its token for

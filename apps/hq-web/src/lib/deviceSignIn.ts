@@ -27,6 +27,11 @@ export function normalizeCode(raw: string): string {
   return raw.replace(/[^a-z0-9]/gi, '').toUpperCase()
 }
 
+/** The one-time code in a pasted `#code=` link, or null when the text is no such link. */
+export function codeInLink(raw: string): string | null {
+  return /[#&]code=([^&\s]+)/.exec(raw)?.[1] ?? null
+}
+
 /**
  * The link the QR code carries: the one-time code, not a token, so a photo of the screen is worth
  * one sign-in for ten minutes and the new device gets a token of its own.
@@ -73,7 +78,7 @@ export function exchangeErrorMessage(status: number): string {
  * must not mark the stored token as rejected (nothing is wiped). The server names the device from the User-Agent.
  */
 export async function exchangeCode(raw: string, shared = false): Promise<string> {
-  const code = normalizeCode(raw)
+  const code = normalizeCode(codeInLink(raw) ?? raw)
   if (code.length !== CODE_LENGTH) throw new Error(t('signin_wrong_code'))
   const res = await fetch(EXCHANGE_URL, {
     method: 'POST',

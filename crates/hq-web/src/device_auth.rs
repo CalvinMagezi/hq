@@ -88,6 +88,8 @@ impl Ledger {
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum Redeemed {
     Accepted,
+    /// The code came from a login link sent through a chat.
+    AcceptedLink,
     Refused,
     Limited,
 }
@@ -123,8 +125,15 @@ impl DeviceCodes {
     }
 
     /// Checks `presented` against the pending code. A limited client is refused before any
-    /// comparison, and a match spends the code.
-    pub(crate) fn redeem(&self, presented: &str, client: &str, now: i64) -> Redeemed {
+    /// comparison, and a match spends the code. `spend_link` is asked about any other code, as
+    /// [`normalize`] leaves it, under the same limits.
+    pub(crate) fn redeem(
+        &self,
+        presented: &str,
+        client: &str,
+        now: i64,
+        spend_link: impl FnOnce(&str) -> bool,
+    ) -> Redeemed {
         let mut ledger = self.ledger();
         ledger.prune(now);
         if ledger.limited(client) {
@@ -133,6 +142,9 @@ impl DeviceCodes {
         let matched = ledger.pending.as_ref().is_some_and(|p| {
             p.expires_at > now && constant_time_eq(&hash_code(&p.salt, presented), &p.hash)
         });
+        if !matched && spend_link(&normalize(presented)) {
+            return Redeemed::AcceptedLink;
+        }
         if !matched {
             ledger.record_failure(client, now);
             return Redeemed::Refused;
@@ -234,8 +246,12 @@ pub(crate) async fn exchange_handler(
     let at = chrono::Utc::now();
     match state
         .device_codes
-        .redeem(&body.code, &client_key(&headers), at.timestamp())
-    {
+        .redeem(&body.code, &client_key(&headers), at.timestamp(), |code| {
+            hq_db::web_auth::spend_link_code(&state.db, code, at.timestamp()).unwrap_or_else(|e| {
+                tracing::error!("web: a login link could not be checked: {e}");
+                false
+            })
+        }) {
         Redeemed::Limited => no_store(
             StatusCode::TOO_MANY_REQUESTS,
             json!({ "error": "too many attempts, wait a few minutes" }),
@@ -244,7 +260,11 @@ pub(crate) async fn exchange_handler(
             StatusCode::UNAUTHORIZED,
             json!({ "error": "that code is not valid" }),
         ),
-        Redeemed::Accepted => sign_in_with_code(&state, at, &headers, body.shared),
+        Redeemed::Accepted => sign_in_with_code(&state, at, &headers, body.shared, false),
+        // A login link from the owner's own chat always meant "stay signed in".
+        Redeemed::AcceptedLink => {
+            sign_in_with_code(&state, at, &headers, body.shared, !body.shared)
+        }
     }
 }
 
@@ -253,6 +273,7 @@ fn sign_in_with_code(
     at: chrono::DateTime<chrono::Utc>,
     headers: &HeaderMap,
     shared: bool,
+    keep: bool,
 ) -> Response {
     let ua = headers
         .get(header::USER_AGENT)
@@ -275,6 +296,9 @@ fn sign_in_with_code(
                 .into_response();
         }
     };
+    if keep && let Err(e) = hq_db::web_auth::set_keep(&state.db, &minted.id, true, at.timestamp()) {
+        tracing::warn!("web: a sign-in could not be set to stay: {e}");
+    }
     tracing::info!(device = %minted.id, "web: a device signed in with a one-time code");
     ask_owner_about(state, &minted.id, &label, at);
     no_store(StatusCode::OK, json!({ "token": minted.token }))
