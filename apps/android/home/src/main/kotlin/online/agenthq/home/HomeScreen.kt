@@ -15,6 +15,10 @@ import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.compositionLocalOf
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -38,6 +42,7 @@ internal fun HomeScreen(
     setDrawerOpening: (DrawerOpening?) -> Unit,
     hq: HomeHqControls,
     wallpaper: HomeWallpaper,
+    returned: HomeReturn,
 ) {
     val snapshot = repository.snapshot
     val arrangement = rememberSaveable(saver = HomeArrangementSaver) { HomeArrangement() }
@@ -51,6 +56,7 @@ internal fun HomeScreen(
         }
     }
     val actions = rememberHomeActions(repository, arrangement, pager)
+    ReturnHome(returned, style, arrangement, pager, actions, snapshot?.layout?.reduceMotion == true)
     val drawerOpen = drawerOpening != null
     val closeDrawer = { setDrawerOpening(null) }
     val openDrawer = { setDrawerOpening(DrawerOpening.BROWSE) }
@@ -69,7 +75,7 @@ internal fun HomeScreen(
             arrangement.menu = HomePress(HomeTarget(), app, frame.localBoundingBoxOf(anchor).center)
         }
     }
-    CompositionLocalProvider(LocalAppMenu provides appMenu) {
+    CompositionLocalProvider(LocalAppMenu provides appMenu, LocalHomeReturns provides returned.times) {
         Box(
             Modifier.fillMaxSize().then(if (drawerOpen) Modifier.background(Tokens.Ground) else Modifier).semantics { testTagsAsResourceId = true }.homeGestures(
                 arrangement,
@@ -107,6 +113,37 @@ internal fun HomeScreen(
         val visiblePages = visibility.visibleHomePages(layoutPages, style)
         FlipPageAtEdge(arrangement, pager, visiblePages)
         ShowAddedWidgetPage(widgets, pager, visiblePages)
+    }
+}
+
+/** How often the home button has brought home back, and whether home was already in front the last time. */
+internal data class HomeReturn(val times: Int = 0, val alreadyHome: Boolean = false)
+
+internal val LocalHomeReturns = compositionLocalOf { 0 }
+
+/**
+ * Pressing home puts the menu and editing away. The Minimal home always comes back on Today; the Classic one
+ * keeps the page an app was opened from, and goes to its first page only when home was already in front.
+ */
+@Composable
+private fun ReturnHome(
+    returned: HomeReturn,
+    style: HomeStyle,
+    arrangement: HomeArrangement,
+    pager: PagerState,
+    actions: HomeActions,
+    reduceMotion: Boolean,
+) {
+    // Not again for a press already answered, when the style changes or the screen is built anew.
+    var answered by rememberSaveable { mutableStateOf(returned.times) }
+    LaunchedEffect(returned) {
+        if (returned.times == answered) return@LaunchedEffect
+        answered = returned.times
+        arrangement.menu = null
+        if (arrangement.editing) actions.finishEditing()
+        if (style != HomeStyle.Minimal && !returned.alreadyHome) return@LaunchedEffect
+        if (returned.alreadyHome && !reduceMotion) pager.animateScrollToPage(style.startPage)
+        else pager.scrollToPage(style.startPage)
     }
 }
 

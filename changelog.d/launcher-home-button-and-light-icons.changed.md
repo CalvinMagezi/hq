@@ -1,0 +1,1 @@
+**The home screen is lighter, and the home button goes home.** It now draws only the icons it is going to show, so starting it does less work, and drawing no longer makes a frame wait. Pressing home from the app list brings back Today.
