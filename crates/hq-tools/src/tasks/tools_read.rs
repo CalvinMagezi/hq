@@ -91,7 +91,9 @@ impl HqTool for TaskListTool {
                 .and_then(Value::as_bool)
                 .unwrap_or(false),
             shelf: t::Shelf::parse(&arg_str(&args, "shelf"))?,
-            assignee: opt_str(&args, "assignee"),
+            assignee: opt_str(&args, "assignee")
+                .map(|name| super::tools_lease::queue_name(&args, &name))
+                .transpose()?,
             search: opt_str(&args, "search"),
             updated_since: opt_str(&args, "updated_since")
                 .map(|s| t::normalize_since(&s))
@@ -376,7 +378,7 @@ impl HqTool for TaskGetTool {
         let mut value = task_json(&task);
         value["subtasks"] = json!(subtasks.iter().map(task_summary).collect::<Vec<_>>());
         value["dependents"] = json!(dependents.iter().map(task_summary).collect::<Vec<_>>());
-        value["lifecycle_events"] = json!(events);
+        value["lifecycle_events"] = lean(json!(events));
         value["time"] = json!(time);
         value["links"] = json!(links);
         value["stale"] = json!(stale);
@@ -406,12 +408,31 @@ impl HqTool for TaskGetTool {
             value["related_work"] = json!(related);
         }
         value["held_by"] = json!(sessions.iter().find(|s| s.ended_at.is_none()));
-        value["work_sessions"] = json!(sessions);
+        value["work_sessions"] = lean(json!(sessions));
         if scoped {
             hide_work_details_from_tasks_scope(&mut value);
         }
+        // A field with nothing in it says only that it is not set.
+        if let Some(obj) = value.as_object_mut() {
+            obj.retain(|_, v| !v.is_null());
+        }
         Ok(with_onboarding(&args, value))
     }
+}
+
+/// History rows without what a reader of one task cannot use: the task id it asked with, the
+/// rows' own ids, which no tool takes, and empty fields.
+fn lean(mut rows: Value) -> Value {
+    for row in rows.as_array_mut().into_iter().flatten() {
+        if let Some(obj) = row.as_object_mut() {
+            obj.retain(|key, v| {
+                !matches!(key.as_str(), "id" | "task_id" | "work_session_id")
+                    && !v.is_null()
+                    && v.as_str() != Some("")
+            });
+        }
+    }
+    rows
 }
 
 /// A tasks-scope caller runs on a machine the owner may not control, so it learns who holds a

@@ -863,7 +863,10 @@ impl AgentService {
         // A child that must read a page (a verifier, or any goal naming a URL) needs
         // `web_fetch`; without it the verifier could only echo the parent's numbers.
         if wants_web {
-            tools.push(Box::new(crate::web::WebFetchTool));
+            tools.push(Box::new(crate::web::WebFetchTool::new(
+                &self.vault_path,
+                self.db.as_ref(),
+            )));
         }
 
         // Recursion-guarded decomposition tool. A child at `depth + 1` may spawn

@@ -1,7 +1,9 @@
 //! Two-tool gateway: `hq_discover` browses the registry and `hq_call` invokes a
 //! tool by name, so the MCP token footprint stays near 1K whatever the registry size.
 
-use hq_core::microcompact::{MICROCOMPACT_THRESHOLD, MicrocompactStrategy, microcompact};
+use hq_core::microcompact::{
+    MICROCOMPACT_THRESHOLD, MicrocompactStrategy, PAGE_BUDGET_BYTES, microcompact,
+};
 use hq_core::tokens::count_tokens_fast;
 use hq_tool_api::registry::ToolRegistry;
 use hq_tool_api::traits::{self, Trait};
@@ -879,9 +881,7 @@ pub(crate) async fn handle_call_as(
         Ok(mut result) => {
             // A picture tool's files go back as pictures, so the agent sees them (`pictures`).
             let pictures = hq_tool_api::pictures::take(&args.tool, &mut result);
-            // Compact: the model reads this, and pretty printing adds about a quarter more tokens.
-            let text = serde_json::to_string(&result).unwrap_or_else(|_| result.to_string());
-            let mut content = vec![ContentBlock::text(compact_output(text, &args.tool))];
+            let mut content = vec![ContentBlock::text(compact_output(result, &args.tool))];
             content.extend(picture_blocks(&pictures));
             Ok(CallToolResult::success(content))
         }
@@ -1229,12 +1229,19 @@ fn picture_blocks(files: &[std::path::PathBuf]) -> Vec<ContentBlock> {
         .collect()
 }
 
-/// Large results are compressed so one call cannot flood the client's context window.
-fn compact_output(text: String, tool: &str) -> String {
+/// A large result is shortened so one call cannot flood the client's context window: as data
+/// where it can be (`fit`), so it stays readable and says what is missing, else as text.
+fn compact_output(result: Value, tool: &str) -> String {
+    // Compact: the model reads this, and pretty printing adds about a quarter more tokens.
+    let text = serde_json::to_string(&result).unwrap_or_else(|_| result.to_string());
     let tokens = count_tokens_fast(&text);
     debug!(tool, result_tokens = tokens, "tool call completed");
     if tokens <= MICROCOMPACT_THRESHOLD {
         return text;
+    }
+    if let Some(short) = crate::fit::fit(result, PAGE_BUDGET_BYTES) {
+        debug!(tool, original_tokens = tokens, "shortened a tool result");
+        return short;
     }
     let mc = microcompact(&text);
     debug!(
