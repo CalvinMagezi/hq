@@ -10,6 +10,7 @@ pub mod author;
 pub mod check;
 pub mod edit;
 pub mod fanout;
+mod fanout_canvas;
 pub mod open;
 
 use std::path::PathBuf;

@@ -201,6 +201,45 @@ card, and can list and stop each allowed folder in the chat's details.
   says so and offers helpers, and the model is told to offer the folder allow or a helper
   (`STREAK_NUDGE_AT`). Setting helpers up: `docs/HELPER_SETUP.md`.
 
+## Commands nobody listed
+
+The rule for a card is: it cannot be undone, or it reaches somebody other than the owner. A list of
+safe spellings cannot say that, so what is on no list is held to it by the wall it runs in
+(`crates/hq-tools/src/host_run/everyday.rs`). Four kinds run with no card in a chat the owner is in:
+
+- **Work** in a work folder, with a restore point before a delete, move or reset.
+- **A private save** in the owner's own Drive, once Google says nobody else can see the file.
+- **A push only the owner can see** (`own_repo.rs`): one feature branch to `origin`, or a
+  `gh pr create` that names no reviewer, in a private repository that belongs to a person and has no
+  other collaborator and no open invitation. GitHub is asked each time, and no answer means a card.
+  What a push sends goes through the outbound check first and again right before it goes, so a key,
+  a workflow file or a protected branch still asks, and so does any push once the chat read a cloud
+  account. The pull request runs behind the wall that leaves `gh` its login.
+  **HQ's own repository** (`agent_host.update.repo`) is public and is let through as well, for a push
+  only: the owner said yes to that one. The outbound check then also looks for private details in the
+  commit messages and added lines (`hq_core::private_details`, the shapes the personal-data scan in CI
+  uses, plus phone numbers and the owner's names from the settings), for every push there that
+  raises no card. A chat with hard outside text in view still asks, because no list of shapes knows a private
+  sentence from any other. The commit author's own name and email are not looked at.
+- **Sealed**: anything else that can be of use without sending or signing in. In a git project in a
+  work folder the wall has one opening (`ExecWall::Project`, `everyday::Changes`): the project
+  folder, after a restore point was taken. What a restore point does not hold stays closed for
+  writing: git's own files, what git ignores, a repository inside the project, a file also linked
+  from outside it, and the hook and settings files the helper wall protects. One of those the
+  command makes new gets another name when it ends (`crates/hq-host/src/planted.rs`). A command that is there to write does not run when no
+  point can be kept or the computer cannot make that wall; any other runs with no opening at all.
+  Its words are read only to spare a run that must fail, such as a copy to another folder. The wall
+  is what holds.
+
+Only governance marks a call as one of these (`_hq_native_sealed`, `_hq_native_private_save`,
+`_hq_native_own_repo` and the rule marker, each bound to the arguments; a caller's own is stripped), after the owner's allows and before the card. A
+sealed run fails closed: no wall, no run. Its output counts as outside text, softly, so what could
+carry it off the computer still asks. A turn HQ started by itself gets none of the four.
+
+What this does not hold back: work in a project runs the project's own code with the network on, as
+a test or a build always did, so a chat that read hostile text could have HQ write a script and run
+it. The wall hides logins and HQ's own files from it, not the project.
+
 ## Cloud commands and the push tripwire
 
 Three narrow rules for commands on a computer that talk to a cloud account as the owner
@@ -621,8 +660,10 @@ in-process run; revokes every
 command allow, folder allow, helper folder grant, sandbox grant and standing rule (for every chat:
 there is one long chat, nothing is scoped to one); declines every request still waiting (each tool
 call that asked for approval, and a helper's access, folder, command, merge or publish request); ends every
-approval to run a helper without its sandbox, which stops that helper; and stops every other
-running helper. There is no list of things to keep. A helper keeps its work and can be resumed, and
+approval to run a helper without its sandbox, which stops that helper; stops every other
+running helper; and then ends the background commands (`host_run` with `background`) and the
+programs helpers left running (`host_fix/left_running.rs`: only ones whose environment carries a
+helper's mark, only this user's, and never HQ itself). There is no list of things to keep. A helper keeps its work and can be resumed, and
 anything HQ needs again asks again.
 
 It is not reachable by a model: the route sits behind the web credential, Lite does not serve it,

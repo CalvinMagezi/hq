@@ -7,7 +7,7 @@ use std::path::Path;
 /// Reject paths that escape the vault root via `..` or absolute prefixes, and any path that
 /// does not parse as one vault path (a backslash, a NUL byte).
 pub(crate) fn validate_path(path: &str) -> Result<()> {
-    if path.contains("..") || path.starts_with('/') || path.starts_with('\\') {
+    if hq_vault::rel_path::climbs(path) || path.starts_with('/') || path.starts_with('\\') {
         bail!("path traversal not allowed: {}", path);
     }
     if path.ends_with('/') || path.ends_with('\\') {

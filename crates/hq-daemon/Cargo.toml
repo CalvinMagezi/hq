@@ -10,6 +10,7 @@ hq-vault = { workspace = true }
 hq-db = { workspace = true }
 hq-llm = { workspace = true }
 hq-memory = { workspace = true }
+hq-tools = { workspace = true }
 tokio = { workspace = true }
 anyhow = { workspace = true }
 tracing = { workspace = true }

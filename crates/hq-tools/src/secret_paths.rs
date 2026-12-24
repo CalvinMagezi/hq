@@ -78,17 +78,19 @@ pub const HOME_SECRET_PATHS: &[&str] = &[
     ".pgpass",
     ".my.cnf",
     ".android/adbkey",
-    // Password stores, and the browsers' cookies and saved passwords.
+    // Password stores. The browsers' cookies and saved passwords are in `BROWSER_DATA_DIRS`.
     ".password-store",
     ".local/share/keyrings",
-    ".config/google-chrome",
-    ".config/chromium",
-    ".mozilla",
     "Library/Keychains",
-    "Library/Cookies",
-    "Library/Application Support/Google/Chrome",
-    "Library/Application Support/Firefox",
 ];
+
+/// Every home-relative store: [`HOME_SECRET_PATHS`], and the browser folders no helper sees.
+fn home_secrets() -> impl Iterator<Item = &'static str> {
+    HOME_SECRET_PATHS
+        .iter()
+        .chain(hq_core::grants::BROWSER_DATA_DIRS)
+        .copied()
+}
 
 /// OpenSSH private key basenames. A trailing `.pub` is public and allowed.
 const PRIVATE_KEY_PREFIXES: &[&str] = &["id_rsa", "id_dsa", "id_ecdsa", "id_ed25519"];
@@ -155,7 +157,7 @@ pub fn always_denied_roots_with(
 ) -> Vec<PathBuf> {
     let home = dirs::home_dir();
     let mut roots: Vec<PathBuf> = match &home {
-        Some(home) => HOME_SECRET_PATHS.iter().map(|rel| home.join(rel)).collect(),
+        Some(home) => home_secrets().map(|rel| home.join(rel)).collect(),
         None => Vec::new(),
     };
     let gws_dir = std::env::var_os(GWS_CONFIG_DIR_ENV)
@@ -203,6 +205,31 @@ pub fn always_denied_roots_with(
 /// Where the GitHub tools keep each checkout's records and the app's key.
 pub fn github_records_root() -> PathBuf {
     hq_core::config::HqConfig::hq_dir().join("github")
+}
+
+/// Whether `path` is one of HQ's own: its config and keys, its host's tokens, the Google sign-ins it
+/// works with, another process's environment. What is left of [`SecretTier::Always`] are the owner's
+/// own logins, which their Skip permissions switch opens (`docs/security/SKIP_PERMISSIONS.md`).
+pub fn is_hqs_own(path: &Path) -> bool {
+    let resolved = resolve_for_check(path);
+    if is_proc_environ(path) || is_proc_environ(&resolved) {
+        return true;
+    }
+    let logins: Vec<PathBuf> = dirs::home_dir()
+        .map(|home| {
+            home_secrets()
+                .filter(|rel| !rel.starts_with(".hq/") && !rel.starts_with(".config/gws"))
+                .map(|rel| home.join(rel))
+                .collect()
+        })
+        .unwrap_or_default();
+    [path, resolved.as_path()].into_iter().any(|p| {
+        always_denied_roots()
+            .iter()
+            .any(|root| !logins.contains(root) && p.starts_with(root))
+            || is_gws_account_dir(p)
+            || is_hq_config_sibling(p)
+    })
 }
 
 fn is_always_secret_location(path: &Path, resolved: &Path) -> bool {

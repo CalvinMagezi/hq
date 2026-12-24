@@ -188,12 +188,8 @@ mod tests {
         let root = tmp.path().canonicalize().unwrap();
 
         // Create a linked worktree and a plain checkout.
-        let gitdir = root.join("main/.git/worktrees/wt1");
-        std::fs::create_dir_all(&gitdir).unwrap();
-        std::fs::write(gitdir.join("commondir"), "../..\n").unwrap();
         let wt = root.join("wt1");
-        std::fs::create_dir_all(&wt).unwrap();
-        std::fs::write(wt.join(".git"), format!("gitdir: {}\n", gitdir.display())).unwrap();
+        crate::linked_git::link_for_test(&root.join("main"), "wt1", &wt);
         let plain = root.join("plain");
         std::fs::create_dir_all(plain.join(".git")).unwrap();
 

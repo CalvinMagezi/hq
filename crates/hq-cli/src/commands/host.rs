@@ -144,16 +144,21 @@ fn hq_paths() -> HqPaths {
             vault.display()
         );
     }
-    let config_files = [
-        HqConfig::config_read_path(),
-        HqConfig::config_file_path(),
-        hq_core::approval_key::key_path(),
-    ];
-    HqPaths::new(Some(&vault), &config_files)
+    HqPaths::of_config(&config)
         .with_readonly_files(running_binary())
         .with_readonly_files(config.self_update.install_paths.iter().cloned())
         .with_readonly_files(mcp_client_configs())
         .with_served(super::start::served_static_dirs(&config))
+}
+
+/// Puts the git this process runs in repositories an agent can write behind the agents' wall.
+pub fn guard_git() {
+    hq_host::guard_git(|| {
+        Some(hq_host::Guarded {
+            run_dir: default_dir(),
+            hq: hq_paths(),
+        })
+    });
 }
 
 /// The binary this host runs from: where it really is, and the path it was started
@@ -221,6 +226,7 @@ async fn serve(dir: PathBuf, allow_unsandboxed: bool, caps: Caps) -> Result<()> 
     hq_host::set_build_version(super::update::VERSION);
     hq_host::set_build_sha(super::update::GIT_SHA);
     let updates = update_support(&dir)?;
+    std::thread::spawn(hq_host::browser_logins::seal_this_computers);
     let host = Arc::new(
         Host::with_detector(state_rules())
             .with_hq_paths(hq_paths())

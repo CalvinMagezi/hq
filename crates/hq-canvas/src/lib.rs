@@ -20,6 +20,7 @@ mod lint;
 mod model;
 mod paint;
 mod parse;
+mod parts;
 mod render;
 mod theme;
 mod widgets;
@@ -29,6 +30,7 @@ pub use error::CanvasError;
 pub use lint::Finding;
 pub use model::{Canvas, Element};
 pub use parse::{normalize, parse};
+pub use parts::{Part, Replaced, parts, pin, replace_part};
 pub use render::{Format, Picture, RenderOptions};
 
 pub use edit::apply;

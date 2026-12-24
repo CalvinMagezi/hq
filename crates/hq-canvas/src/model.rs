@@ -122,6 +122,11 @@ pub struct Canvas {
 }
 
 impl Canvas {
+    /// The theme and accent the whole canvas asks for.
+    pub fn look(&self) -> (Option<&str>, Option<&str>) {
+        (self.root.attr("theme"), self.root.attr("accent"))
+    }
+
     /// The first `name` a board, mind map or flow gives itself, for a title.
     pub fn first_name(&self) -> Option<&str> {
         self.root.children.iter().find_map(|el| el.attr("name"))

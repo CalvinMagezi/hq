@@ -712,10 +712,14 @@ impl HostBackend for NativeBackend {
             .collect();
         // No agent kind, so the host reads no state from it; the sandbox is the one every
         // agent on this host starts under. `meta` is left out when empty, for older hosts.
+        let sandbox = match &self.lift {
+            Some((wide, _)) if run.logins => Some(wide),
+            _ => self.sandbox.as_ref(),
+        };
         let mut params = json!({
             "name": run.name, "argv": run.argv,
             "cwd": run.cwd.as_deref().unwrap_or(SETUP_CWD), "agent": null,
-            "env": env, "sandbox": self.sandbox,
+            "env": env, "sandbox": sandbox,
         });
         if !meta.is_empty() {
             params["meta"] = Value::Object(meta);
@@ -1311,7 +1315,25 @@ impl HostBackend for NativeBackend {
         // The command may run as long as it was allowed to, plus the time to start and to answer.
         let within = Duration::from_secs(ask.timeout_secs.unwrap_or(EXEC_DEFAULT_SECS).min(600))
             + EXEC_SLACK;
-        let v = self.call_within("host.exec", params, within)?;
+        let v = match self.call_within("host.exec", params, within) {
+            // A host from before the wall runs the command as it always did, until it is updated.
+            // A sealed one is not run without its wall: nobody has said yes to it.
+            Err(e)
+                if e.unknown_field() == Some("wall")
+                    && !matches!(
+                        ask.wall,
+                        Some(super::ExecWall::Sealed | super::ExecWall::Project)
+                    ) =>
+            {
+                let plain = ExecAsk {
+                    wall: None,
+                    ..ask.clone()
+                };
+                let params = serde_json::to_value(plain).map_err(|e| bad_reply("host.exec", e))?;
+                self.call_within("host.exec", params, within)?
+            }
+            other => other?,
+        };
         serde_json::from_value(v).map_err(|e| bad_reply("host.exec", e))
     }
 

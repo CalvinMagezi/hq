@@ -3,6 +3,7 @@
 
 use std::path::{Path, PathBuf};
 
+pub(super) use hq_tools::secret_paths::is_hqs_own;
 #[cfg(test)]
 pub(crate) use hq_tools::secret_paths::{HOME_SECRET_PATHS, always_denied_roots_with};
 pub use hq_tools::secret_paths::{SecretTier, always_denied_roots, classify_path, strictest_tier};
@@ -387,6 +388,9 @@ mod tests {
             ".npmrc",
             ".cargo/credentials.toml",
             ".config/google-chrome/Default/Cookies",
+            ".config/BraveSoftware/Brave-Browser/Default/Cookies",
+            "snap/firefox/common/.mozilla/firefox/profiles.ini",
+            "Library/Safari/History.db",
             ".local/share/com.vercel.cli/auth.json",
             "Library/Application Support/com.vercel.cli/auth.json",
             "Library/Keychains/login.keychain-db",

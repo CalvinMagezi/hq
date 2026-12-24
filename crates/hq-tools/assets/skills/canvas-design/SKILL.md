@@ -26,6 +26,17 @@ Say to yourself in one line who will look at this and what it must get them to d
 
 Two rounds of look and fix are usually enough. Stop when the findings are empty and the pictures read well.
 
+## Several designers on one canvas
+
+Worth it from about four boards that each need real thought. For less, draw it yourself.
+
+1. `canvas` with `action: draw`: set `theme` and `accent` on `<canvas>`, and give one empty, named `<board>` per screen.
+2. `office_part` with `action: plan`, the note and a short `style` (who it is for, tone, what every screen shares).
+3. Start one helper per board, with the returned `helper_brief` at the start of its prompt. Say in the prompt what its screen must do.
+4. `office_part` with `action: status` to see who holds what. When all are done, `canvas_look` and fix what does not match between boards.
+
+An agent with its own connection to HQ can work on the same canvas without `office_part`: `canvas` `edit` changes elements by id on the latest version, so two agents do not undo each other. Drawing over a whole canvas needs the `hash` from your last look.
+
 ## What makes it look right
 
 - One clear thing per screen: a title, the key figure or list, one primary button.

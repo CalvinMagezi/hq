@@ -306,8 +306,10 @@ fn git_work_on_a_branch_is_covered_whatever_the_branch_or_the_message_says() {
         &["git", "checkout", "src/a.ts"],
         &["git", "commit"],
         &["git", "commit", "--no-verify", "-m", "x"],
-        &["git", "branch", "-D", "feature/old"],
+        &["git", "branch", "-D", "main"],
         &["git", "branch", "-d", "main"],
+        &["git", "tag", "-f", "v1"],
+        &["git", "tag", "-s", "v1", "-m", "x"],
         &["git", "worktree", "add", "../../elsewhere"],
         &["git", "worktree", "remove", "--force", "../app-fix"],
         &["git", "stash", "drop"],
@@ -390,10 +392,12 @@ fn a_shell_line_with_one_step_that_asks_asks_as_a_whole() {
         "pnpm test && curl http://example.com",
         "pnpm test | sh",
         "cat x | xargs rm",
-        "rm -rf build && pnpm build",
+        "rm -rf ../build && pnpm build",
         "git add -A && git commit -m x && git push origin feature/x",
         "gh pr create --fill && true",
-        "pnpm build > out.txt",
+        "pnpm build > ../out.txt",
+        "pnpm build > .env",
+        "cd web && make a; echo x > out.txt",
         "echo $HOME",
         "rg token",
         "grep -r token .",
@@ -410,6 +414,33 @@ fn a_shell_line_with_one_step_that_asks_asks_as_a_whole() {
         "true",
     ] {
         assert_eq!(kind(&line(script)), None, "{script}");
+    }
+}
+
+/// The whole line has one restore point, so what each step removes is named from its folder.
+#[test]
+fn a_shell_line_that_removes_or_writes_a_file_names_it_for_the_restore_point() {
+    for (script, folder, names) in [
+        ("rm -rf build && pnpm build", APP, vec!["build"]),
+        ("pnpm build > out.txt", APP, vec!["out.txt"]),
+        (
+            "rm a.txt && cd web && echo x >> b.txt",
+            APP,
+            vec!["a.txt", "web/b.txt"],
+        ),
+        (
+            "cd web && rm a.txt && pnpm test",
+            "/Users/alice/Documents/GitHub/app/web",
+            vec!["a.txt"],
+        ),
+    ] {
+        let paths = names.iter().map(|n| n.to_string()).collect();
+        assert_eq!(
+            kind(&line(script)),
+            Some(Kind::Reversible { paths }),
+            "{script}"
+        );
+        assert_eq!(super::folder(&line(script)), folder, "{script}");
     }
 }
 

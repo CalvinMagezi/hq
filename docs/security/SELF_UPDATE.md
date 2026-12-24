@@ -27,9 +27,8 @@ including one steered by injected content, to run new code as the HQ user.
    approved this exact run, tree and binary hash, it files an `action_needed`
    item showing the branch, tree, binary hash and diff stat, and returns
    `awaiting_owner_approval`.
-3. The owner approves with the Approve button in Telegram or Discord, in the
-   web notifications panel, or with `hq queue approve <id>` (interactive
-   terminal only, typed `yes`). Those paths sign the approval with an HMAC
+3. The owner approves with Approve in Needs you (web, desktop or phone),
+   or with `hq queue approve <id>` (interactive terminal only, typed `yes`). Those paths sign the approval with an HMAC
    keyed by `approval.key`, a 0600 file next to the HQ config (outside the vault
    and the database, masked from the bash sandbox). An item whose state was
    edited in the database has no valid signature and is treated as unanswered.

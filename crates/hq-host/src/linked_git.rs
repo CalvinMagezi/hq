@@ -5,13 +5,24 @@ use std::path::{Path, PathBuf};
 
 /// The git directories a linked worktree keeps outside itself: its own `<common>/worktrees/<id>`
 /// and the shared `<common>`. Without them a commit in the worktree fails under the strict wall.
+///
+/// An agent may be able to write the pointer (a folder that is no checkout yet), so it counts only
+/// when the other end agrees: the shared folder is a repository, the worktree's own folder sits in
+/// its `worktrees/`, and that folder names this project back.
 pub(crate) fn linked_git_dirs(project: &Path) -> Option<(PathBuf, PathBuf)> {
+    let project = &project.canonicalize().ok()?;
     let pointer = std::fs::read_to_string(project.join(".git")).ok()?;
     let gitdir = Path::new(pointer.trim().strip_prefix("gitdir:")?.trim());
     let gitdir = project.join(gitdir).canonicalize().ok()?;
     let common = std::fs::read_to_string(gitdir.join("commondir")).ok()?;
     let common = gitdir.join(common.trim()).canonicalize().ok()?;
-    (gitdir.starts_with(&common)).then_some((gitdir, common))
+    let back = std::fs::read_to_string(gitdir.join("gitdir")).ok()?;
+    let back = gitdir.join(back.trim()).canonicalize().ok()?;
+    let is_repository = common.join("HEAD").is_file() && common.join("objects").is_dir();
+    (is_repository
+        && gitdir.parent() == Some(&common.join("worktrees"))
+        && back == project.join(".git"))
+    .then_some((gitdir, common))
 }
 
 /// What a commit in a linked worktree writes: the worktree's own git directory and the shared
@@ -58,6 +69,28 @@ pub(crate) fn linked_protected(project: &Path, gitdir: &Path) -> Vec<PathBuf> {
         .collect()
 }
 
+/// Makes `worktree` a linked worktree named `id` of the repository at `main`, as `git worktree add`
+/// writes it, and returns its own git folder.
+#[cfg(test)]
+pub(crate) fn link_for_test(main: &Path, id: &str, worktree: &Path) -> PathBuf {
+    let common = main.join(".git");
+    let gitdir = common.join("worktrees").join(id);
+    std::fs::create_dir_all(&gitdir).unwrap();
+    std::fs::create_dir_all(common.join("objects")).unwrap();
+    std::fs::create_dir_all(worktree).unwrap();
+    let back = format!("{}/.git\n", worktree.display());
+    let pointer = format!("gitdir: {}\n", gitdir.display());
+    for (file, text) in [
+        (common.join("HEAD"), "ref: refs/heads/main\n"),
+        (gitdir.join("commondir"), "../..\n"),
+        (gitdir.join("gitdir"), back.as_str()),
+        (worktree.join(".git"), pointer.as_str()),
+    ] {
+        std::fs::write(file, text).unwrap();
+    }
+    gitdir
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -66,12 +99,8 @@ mod tests {
     fn a_linked_worktree_gets_its_git_dirs_and_a_plain_checkout_gets_none() {
         let root = tempfile::tempdir().unwrap();
         let root = root.path().canonicalize().unwrap();
-        let gitdir = root.join("main/.git/worktrees/wt");
-        std::fs::create_dir_all(&gitdir).unwrap();
-        std::fs::write(gitdir.join("commondir"), "../..\n").unwrap();
         let wt = root.join("wt");
-        std::fs::create_dir_all(&wt).unwrap();
-        std::fs::write(wt.join(".git"), format!("gitdir: {}\n", gitdir.display())).unwrap();
+        let gitdir = link_for_test(&root.join("main"), "wt", &wt);
         let (found_gitdir, common) = linked_git_dirs(&wt).expect("a linked worktree");
         assert_eq!(found_gitdir, gitdir);
         assert_eq!(common, root.join("main/.git"));
@@ -107,5 +136,35 @@ mod tests {
         let plain = root.join("plain");
         std::fs::create_dir_all(plain.join(".git")).unwrap();
         assert!(linked_git_dirs(&plain).is_none());
+    }
+
+    #[test]
+    fn a_pointer_the_other_end_does_not_agree_with_opens_nothing() {
+        let root = tempfile::tempdir().unwrap();
+        let root = root.path().canonicalize().unwrap();
+        let put = |path: &str, text: &str| {
+            let path = root.join(path);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, text).unwrap();
+        };
+        let project = root.join("base/work/project");
+        // The shared folder it names is the whole home.
+        put("base/work/project/meta/commondir", "../../..\n");
+        put("base/work/project/meta/gitdir", "../.git\n");
+        put("base/work/project/.git", "gitdir: meta\n");
+        assert!(linked_git_dirs(&project).is_none());
+        // Another repository's worktree, which belongs to another folder.
+        put("base/other/.git/HEAD", "ref: refs/heads/main\n");
+        put("base/other/.git/objects/x", "");
+        put("base/other/.git/worktrees/w/commondir", "../..\n");
+        put("base/elsewhere/.git", "gitdir: ../other/.git/worktrees/w\n");
+        let back = format!("{}/base/elsewhere/.git\n", root.display());
+        put("base/other/.git/worktrees/w/gitdir", &back);
+        put(
+            "base/work/project/.git",
+            "gitdir: ../../other/.git/worktrees/w\n",
+        );
+        assert!(linked_git_dirs(&project).is_none());
+        assert!(linked_git_dirs(&root.join("base/elsewhere")).is_some());
     }
 }

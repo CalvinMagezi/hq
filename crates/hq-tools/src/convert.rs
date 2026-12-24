@@ -153,7 +153,13 @@ fn file_to_read(given: &str, vault: &Path) -> Result<PathBuf> {
         anyhow::bail!("file not found: {}", path.display());
     }
     refuse_private_data(&path, vault)?;
-    if crate::secret_paths::classify_path(&path).is_some() {
+    // The owner's Skip permissions switch opens their own logins to the file tools, never HQ's.
+    let closed = if hq_tool_api::skip_permissions::on() {
+        crate::secret_paths::is_hqs_own(&path)
+    } else {
+        crate::secret_paths::classify_path(&path).is_some()
+    };
+    if closed {
         anyhow::bail!(
             "'{}' holds sign-ins or keys, which no tool reads out",
             path.display()
@@ -888,6 +894,13 @@ mod import_tests {
             let refused = tool(&dir).execute(json!({"path": name})).await.unwrap_err();
             assert!(refused.to_string().contains("no tool reads"), "{refused}");
         }
+        // The owner's Skip permissions switch opens their own files, never HQ's.
+        let own = json!({"path": "a.txt"});
+        let read = hq_tool_api::skip_permissions::scoped(true, tool(&dir).execute(own)).await;
+        assert!(read.is_ok(), "{read:?}");
+        let state = json!({"path": "_system/.state.json"});
+        let refused = hq_tool_api::skip_permissions::scoped(true, tool(&dir).execute(state)).await;
+        assert!(refused.unwrap_err().to_string().contains("no tool reads"));
     }
 
     #[tokio::test]
