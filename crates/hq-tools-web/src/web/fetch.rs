@@ -1,6 +1,5 @@
 use super::*;
 use hq_convert::ingest::page::{Page, parse_page};
-use std::path::PathBuf;
 
 pub(super) const JINA_READER_BASE: &str = "https://r.jina.ai/";
 // A genuinely empty extraction (nav labels only, no real copy) vs. a real
@@ -18,6 +17,7 @@ pub(super) const METHOD_TEXT: &str = "plain-text";
 pub(super) const METHOD_PDF_TEXT: &str = "pdf-text-layer";
 pub(super) const METHOD_PDF_OCR: &str = "pdf-ocr";
 pub(super) const METHOD_PICTURE: &str = "saved-picture";
+pub(super) const METHOD_SAVED: &str = "saved-file";
 pub(super) const METHOD_JINA: &str = "jina-reader";
 
 /// A fetched page with its provenance. `content` may be truncated; the cache
@@ -30,7 +30,7 @@ pub struct FetchedPage {
     pub final_url: String,
     pub content_type: String,
     /// `article-extract`, `html-to-text`, `embedded-data`, `plain-text`, `pdf-text-layer`,
-    /// `pdf-ocr`, `saved-picture` or `jina-reader`.
+    /// `pdf-ocr`, `saved-picture`, `saved-file` or `jina-reader`.
     pub method: &'static str,
     pub content: String,
     pub total_chars: usize,
@@ -38,6 +38,9 @@ pub struct FetchedPage {
     /// Partial or degraded extraction, e.g. OCR limits or a third-party render.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub notes: Vec<String>,
+    /// The file kept in the vault, when the caller asked for one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub saved: Option<SavedFile>,
 }
 
 impl FetchedPage {
@@ -53,6 +56,13 @@ impl FetchedPage {
     /// What to do about a page that was cut short; the full text is kept for a while, so asking
     /// again is quick.
     pub(super) fn how_to_read_the_rest(&self) -> Option<String> {
+        if self.truncated && self.saved.is_some() {
+            return Some(format!(
+                "text cut at {} of {} characters; the whole file is at the saved path",
+                self.content.len(),
+                self.total_chars
+            ));
+        }
         self.truncated.then(|| {
             format!(
                 "cut at {} of {} characters; for the rest, call again with max_chars {}",
@@ -63,8 +73,30 @@ impl FetchedPage {
         })
     }
 
-    /// Text for agent consumption: a provenance line, the content, and a truncation marker.
+    /// The answer for a call that saved a file: `files` draws the card the owner opens it from.
+    pub fn saved_reply(&self) -> Option<serde_json::Value> {
+        let saved = self.saved.as_ref()?;
+        let mut notes = self.notes.clone();
+        notes.extend(self.how_to_read_the_rest());
+        Some(serde_json::json!({
+            "files": [{ "path": saved.path }],
+            "saved_path": saved.path,
+            "bytes": saved.bytes,
+            "url": self.url,
+            "final_url": self.final_url,
+            "content_type": self.content_type,
+            "method": self.method,
+            "notes": notes,
+            "content": self.content,
+        }))
+    }
+
+    /// Text for agent consumption: a provenance line, the content, and a truncation marker. A saved
+    /// file answers as JSON, which the chat reads to draw its card.
     pub fn to_text(&self) -> String {
+        if let Some(reply) = self.saved_reply() {
+            return reply.to_string();
+        }
         let mut out = format!(
             "[Fetched {} | {} | extracted via {}]\n",
             self.final_url,
@@ -210,6 +242,9 @@ pub(super) enum BodyKind {
     Binary,
 }
 
+/// What to do about a file that has no text to show.
+const KEEP_HINT: &str = "To keep the file, call web_fetch again with save: true.";
+
 /// Media types rejected from headers alone, before downloading the body.
 pub(super) fn is_binary_media_type(content_type: &str) -> bool {
     ["image/", "audio/", "video/", "application/zip", "font/"]
@@ -316,8 +351,12 @@ pub(super) async fn extract_pdf_file(path: &Path) -> Result<(String, &'static st
 }
 
 /// Fetch a URL and return its text with provenance.
-/// Caches results for 15 minutes. Auto-upgrades HTTP to HTTPS.
-pub async fn web_fetch(url: &str, max_chars: usize) -> Result<FetchedPage> {
+/// Caches results for 15 minutes. Auto-upgrades HTTP to HTTPS. A picture is kept by `keeper`.
+pub async fn web_fetch(
+    url: &str,
+    max_chars: usize,
+    keeper: Option<&Keeper>,
+) -> Result<FetchedPage> {
     let url = upgrade_url(url);
     validate_url(&url)?;
 
@@ -330,11 +369,25 @@ pub async fn web_fetch(url: &str, max_chars: usize) -> Result<FetchedPage> {
         client: &FETCH_CLIENT,
         timeout: FETCH_TIMEOUT,
         jina_base: jina_base_from_env(),
-        pictures: super::picture::folder(),
+        keeper: keeper.cloned(),
     };
     let page = fetcher.fetch(&url).await?;
     cache_put(&url, &page);
     Ok(page.truncate_to(max_chars))
+}
+
+/// Keeps the file at a URL in the vault, whatever its type, and returns what can be read of it.
+/// Never cached: asking again fetches again.
+pub async fn web_save(url: &str, max_chars: usize, keeper: &Keeper) -> Result<FetchedPage> {
+    let url = upgrade_url(url);
+    validate_url(&url)?;
+    let fetcher = Fetcher {
+        client: &DOWNLOAD_CLIENT,
+        timeout: DOWNLOAD_TIMEOUT,
+        jina_base: jina_base_from_env(),
+        keeper: Some(keeper.clone()),
+    };
+    Ok(fetcher.keep(&url).await?.truncate_to(max_chars))
 }
 
 /// Like [`web_fetch`], but never through the third-party render fallback: a link the owner shared
@@ -346,7 +399,7 @@ pub async fn web_fetch_direct(url: &str, max_chars: usize) -> Result<FetchedPage
         client: &FETCH_CLIENT,
         timeout: FETCH_TIMEOUT,
         jina_base: "",
-        pictures: None,
+        keeper: None,
     };
     Ok(fetcher.fetch(&url).await?.truncate_to(max_chars))
 }
@@ -358,8 +411,15 @@ pub(super) struct Fetcher<'a> {
     pub(super) timeout: Duration,
     /// Empty disables the Jina fallback.
     pub(super) jina_base: &'a str,
-    /// The folder a picture is saved in; `None` refuses pictures.
-    pub(super) pictures: Option<PathBuf>,
+    /// Where files are saved; `None` saves nothing and refuses pictures.
+    pub(super) keeper: Option<Keeper>,
+}
+
+/// A successful answer, its body not yet read.
+pub(super) struct Answer {
+    pub(super) response: reqwest::Response,
+    pub(super) final_url: String,
+    pub(super) content_type: String,
 }
 
 /// reqwest's `Display` for a redirect error drops the policy's reason
@@ -375,7 +435,7 @@ pub(super) fn error_chain(e: &reqwest::Error) -> String {
 }
 
 impl Fetcher<'_> {
-    pub(super) async fn fetch(&self, url: &str) -> Result<FetchedPage> {
+    pub(super) async fn get(&self, url: &str) -> Result<Answer> {
         debug!(url = %url, "fetching web page");
         let response = self.client.get(url).send().await.map_err(|e| {
             if e.is_timeout() {
@@ -403,14 +463,27 @@ impl Fetcher<'_> {
             .and_then(|v| v.to_str().ok())
             .unwrap_or("")
             .to_lowercase();
+        Ok(Answer {
+            response,
+            final_url,
+            content_type,
+        })
+    }
+
+    pub(super) async fn fetch(&self, url: &str) -> Result<FetchedPage> {
+        let Answer {
+            response,
+            final_url,
+            content_type,
+        } = self.get(url).await?;
         let picture = content_type.starts_with("image/");
-        if is_binary_media_type(&content_type) && !(picture && self.pictures.is_some()) {
-            bail!("Cannot extract text from binary content type: {content_type}.");
+        if is_binary_media_type(&content_type) && !(picture && self.keeper.is_some()) {
+            bail!("Cannot extract text from binary content type: {content_type}. {KEEP_HINT}");
         }
 
         let bytes = read_limited(response, MAX_BODY_BYTES).await?;
-        if picture && let Some(folder) = &self.pictures {
-            let saved = super::picture::save(folder, &final_url, &bytes).await?;
+        if picture && let Some(keeper) = &self.keeper {
+            let saved = keeper.picture(&final_url, &bytes).await?;
             let content = format!(
                 "A picture ({} bytes), saved in the vault as {saved}. look_at_image shows it; brand_assets_add with from files it as a brand's logo.",
                 bytes.len()
@@ -424,11 +497,23 @@ impl Fetcher<'_> {
                 content,
                 truncated: false,
                 notes: Vec::new(),
+                saved: None,
             });
         }
+        self.page(url, final_url, content_type, &bytes).await
+    }
+
+    /// The page in `bytes`, read and cleaned.
+    pub(super) async fn page(
+        &self,
+        url: &str,
+        final_url: String,
+        content_type: String,
+        bytes: &[u8],
+    ) -> Result<FetchedPage> {
         let mut notes = Vec::new();
         let (text, method) = self
-            .extract(url, &final_url, &content_type, &bytes, &mut notes)
+            .extract(url, &final_url, &content_type, bytes, &mut notes)
             .await?;
         // Hidden characters in page text are a known way to smuggle instructions
         // past a human reader; the visible text is unchanged.
@@ -445,10 +530,11 @@ impl Fetcher<'_> {
             content: text,
             truncated: false,
             notes,
+            saved: None,
         })
     }
 
-    async fn extract(
+    pub(super) async fn extract(
         &self,
         url: &str,
         final_url: &str,
@@ -458,7 +544,7 @@ impl Fetcher<'_> {
     ) -> Result<(String, &'static str)> {
         match classify_body(content_type, bytes) {
             BodyKind::Binary => bail!(
-                "Cannot extract text from binary content ({}). Use bash + curl for binary downloads.",
+                "Cannot extract text from binary content ({}). {KEEP_HINT}",
                 if content_type.is_empty() {
                     "no content type"
                 } else {
@@ -490,7 +576,10 @@ impl Fetcher<'_> {
         notes: &mut Vec<String>,
     ) -> (String, &'static str) {
         let base = final_url.to_string();
-        let reading = tokio::task::spawn_blocking(move || read_page(&html, &base));
+        // A page that trips the parser is not read; it does not end HQ.
+        let reading = tokio::task::spawn_blocking(move || {
+            hq_panics::guarded(move || read_page(&html, &base))
+        });
         let Ok(Ok(page)) = tokio::time::timeout(READ_TIMEOUT, reading).await else {
             notes.push("this page could not be read: its HTML is too large or too tangled".into());
             return (String::new(), METHOD_HTML);

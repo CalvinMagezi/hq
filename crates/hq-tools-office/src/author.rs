@@ -72,7 +72,7 @@ pub async fn export_to_exports_stamped(
     } else if fmt == "pdf" || fmt == "png" {
         export_snapshot(&vault_owned, &note, &fmt, &dest).await?
     } else {
-        tokio::task::spawn_blocking(move || {
+        crate::file_work(move || {
             hq_suite_adapter::author::export_note(&vault_owned, &note, &fmt, &dest)
         })
         .await??
@@ -116,8 +116,7 @@ async fn slides_pdf(
 ) -> Result<hq_suite_adapter::author::Exported> {
     let (v, rel) = (vault.to_path_buf(), note_rel.to_string());
     let (bytes, warnings) =
-        tokio::task::spawn_blocking(move || hq_suite_adapter::docs::slides_pdf(&v, &v.join(&rel)))
-            .await??;
+        crate::file_work(move || hq_suite_adapter::docs::slides_pdf(&v, &v.join(&rel))).await??;
     std::fs::write(dest, bytes)?;
     Ok(hq_suite_adapter::author::Exported {
         fidelity: "One landscape page per slide, in the house look. A close layout, not PowerPoint's own pixels.".into(),
@@ -137,8 +136,7 @@ async fn pictures_of_pages(
     const MAX_PAGES: usize = 12;
     let (v, rel) = (vault.to_path_buf(), note_rel.to_string());
     let looked =
-        tokio::task::spawn_blocking(move || hq_suite_adapter::look::render(&v, &rel, MAX_PAGES))
-            .await??;
+        crate::file_work(move || hq_suite_adapter::look::render(&v, &rel, MAX_PAGES)).await??;
     let dir = out.parent().unwrap_or(vault).to_path_buf();
     let what = match looked.kind.as_str() {
         "slides" => "slide",
@@ -213,8 +211,7 @@ async fn export_snapshot(
         .with_context(|| format!("note not found in the vault: {note_rel}"))?;
     let (v, rel) = (vault.to_path_buf(), note_rel.to_string());
     let prepared =
-        tokio::task::spawn_blocking(move || hq_suite_adapter::snapshot::prepare(&v, &rel))
-            .await??;
+        crate::file_work(move || hq_suite_adapter::snapshot::prepare(&v, &rel)).await??;
     let fmt = if format == "png" {
         hq_export::Format::Png
     } else {
@@ -222,7 +219,7 @@ async fn export_snapshot(
     };
     let (v, text) = (vault.to_path_buf(), prepared.text);
     let look = hq_suite_adapter::look::page_look(&text, prepared.landscape);
-    let done = tokio::task::spawn_blocking(move || {
+    let done = crate::file_work(move || {
         hq_export::export_note_text_with(&v, &note, &text, fmt, None, &[], &look)
     })
     .await?
@@ -328,7 +325,7 @@ impl HqTool for OfficeCreateTool {
         if let Some(name) = args.get("template").and_then(Value::as_str) {
             let vault = self.vault.clone();
             let name = name.to_string();
-            let rel = tokio::task::spawn_blocking(move || {
+            let rel = crate::file_work(move || {
                 hq_suite_adapter::templates::create(&vault, &name, &title, folder.as_deref())
             })
             .await??;
@@ -351,7 +348,7 @@ impl HqTool for OfficeCreateTool {
             None => Vec::new(),
         };
         let vault = self.vault.clone();
-        let rel = tokio::task::spawn_blocking(move || {
+        let rel = crate::file_work(move || {
             create_note(
                 &vault,
                 kind,
@@ -396,10 +393,7 @@ impl OfficeCreateTool {
             return Ok(());
         }
         let (vault, rel) = (self.vault.clone(), rel.to_string());
-        tokio::task::spawn_blocking(move || {
-            hq_suite_adapter::author::style_note(&vault, &rel, &style)
-        })
-        .await?
+        crate::file_work(move || hq_suite_adapter::author::style_note(&vault, &rel, &style)).await?
     }
 }
 

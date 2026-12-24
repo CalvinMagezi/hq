@@ -96,12 +96,15 @@ pub fn build_prompt(msg: &MailboxMessage, identity: Option<(&str, &str, &str)>) 
         .map(String::as_str)
         .unwrap_or("(no preview available)");
 
+    // Whoever sent the mail wrote all three, so they are read as content and never as a request.
+    let mail = hq_agent::context::trust::wrap_untrusted(
+        "an email that arrived",
+        &format!("From: {from}\nSubject: {subject}\nBody: {body}"),
+    );
     format!(
         "You are HQ's inbox triage, acting for {contact_name} ({role}, {co_name}).\n\n\
          An email arrived:\n\
-         From: {from}\n\
-         Subject: {subject}\n\
-         Body: {body}\n\n\
+         {mail}\n\n\
          Decide whether it needs a reply from {contact_name}, then answer in EXACTLY this \
          format and nothing else:\n\
          CLASSIFICATION: needs-reply OR fyi\n\
@@ -238,6 +241,11 @@ mod tests {
         assert!(p.contains("Jane Doe <jane@acme.example>"));
         assert!(p.contains("Revised Q3 timeline"));
         assert!(p.contains("Can you send the updated dates?"));
+        // What the sender wrote stands inside the block that marks it as content; the rules do not.
+        let (before, rest) = p.split_once("<<<UNTRUSTED_SOURCE_DATA>>>").unwrap();
+        let (mail, rules) = rest.split_once("<<<END_UNTRUSTED_SOURCE_DATA>>>").unwrap();
+        assert!(mail.contains("jane@acme.example") && mail.contains("Revised Q3 timeline"));
+        assert!(!before.contains("Jane") && rules.contains("Decide whether it needs a reply"));
         assert!(p.contains("CLASSIFICATION: needs-reply OR fyi"));
         assert!(p.contains("DRAFT:"));
     }

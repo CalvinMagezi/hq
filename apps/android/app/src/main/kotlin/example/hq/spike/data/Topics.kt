@@ -152,7 +152,17 @@ data class TopicDetail(
     val related: List<RelatedTopic>, val summary: String?,
     /** The first notes of the topic and the folders bound to it (Vault V3); null and empty from a server that does not send them. */
     val notes: TopicNotes? = null, val folders: List<String> = emptyList(),
+    /** The last things said about it elsewhere, oldest first, while its own chat is empty. */
+    val recent: List<TopicSaidLine> = emptyList(),
+    /** Ready messages for its chat; null when HQ offers none. */
+    val starters: TopicStarters? = null,
 )
+
+/** One earlier message of a topic, cut short. */
+data class TopicSaidLine(val messageId: String, val byOwner: Boolean, val text: String, val createdAt: String)
+
+/** What the owner may want to say next in a topic's chat. They stand only while [after] is still its newest message (null: it is empty). */
+data class TopicStarters(val items: List<String>, val after: String?)
 
 /** The answer to every topic action. [undoEvent] is what the undo route takes; [topics] are the topics the action changed. */
 data class TopicActionResult(val rev: Long, val undoEvent: Long?, val topics: List<Topic>, val foldId: String?)
@@ -260,6 +270,12 @@ object TopicsWire {
             o.optStringOrNull("summary")?.takeIf { it.isNotBlank() },
             TopicNotesWire.notes(o.optJSONObject("notes")),
             o.optJSONArray("folders").strings(),
+            o.optJSONArray("recent").objectsLenient().mapNotNull { r ->
+                val id = r.optString("message_id", "").ifBlank { return@mapNotNull null }
+                val text = r.optString("text", "").ifBlank { return@mapNotNull null }
+                TopicSaidLine(id, r.optString("role") == "user", text, r.optString("created_at", ""))
+            },
+            o.optJSONObject("starters")?.let { s -> TopicStarters(s.optJSONArray("items").strings().filter { it.isNotBlank() }, s.optStringOrNull("after")) },
         )
     }
 

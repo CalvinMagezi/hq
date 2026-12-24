@@ -94,6 +94,9 @@ impl GovernedTool {
     /// only the owner wrote do not taint (`owner_notes_only`).
     fn taint_source_of_run(&self, args: &Value) -> Option<(&str, super::taint::TaintProvenance)> {
         let tool_name = self.inner.name();
+        if let Some(provenance) = self.local_read_provenance(args) {
+            return Some((tool_name, provenance));
+        }
         let spill = (tool_name == "tool_output_read")
             .then(|| args.get("ref").and_then(Value::as_str))
             .flatten()
@@ -126,17 +129,20 @@ impl GovernedTool {
                 super::taint::TaintProvenance::Soft,
             ));
         }
-        let provenance = self
-            .s1_ctx()
-            .tool_provenance(tool_name, args, self.vault_root.as_deref());
-        Some((tool_name, provenance))
+        Some((tool_name, self.provenance_of(tool_name, args)))
+    }
+
+    /// Where `tool`'s result came from, once it is known to be outside text.
+    pub(super) fn provenance_of(&self, tool: &str, args: &Value) -> super::taint::TaintProvenance {
+        self.s1_ctx()
+            .tool_provenance(tool, args, self.vault_root.as_deref())
     }
 
     /// Whether this call reads only notes whose every word is the owner's (`only_the_owners_words`):
     /// a note they typed themselves is not outside text. Decided from the paths the call names and
     /// the file as it is now, never from what the note says. Search and context tools, which
     /// return snippets of notes nobody named, always taint. Without a database or a vault: no.
-    fn owner_notes_only(&self, tool_name: &str, args: &Value) -> bool {
+    pub(super) fn owner_notes_only(&self, tool_name: &str, args: &Value) -> bool {
         let (Some(db), Some(root)) = (&self.note_provenance, &self.vault_root) else {
             return false;
         };
@@ -571,6 +577,9 @@ impl GovernedTool {
         {
             let provenance = super::fleet_s1::judged_by_reply(source, provenance, &result);
             self.taint.mark_with_provenance(source, provenance);
+        }
+        if self.shows_outside_task(&result) {
+            self.taint.mark_inherited(self.inner.name());
         }
         if result.is_ok() {
             self.denial_tracker.record_success(self.inner.name());

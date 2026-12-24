@@ -9,7 +9,7 @@ use tokio::sync::Mutex as TokioMutex;
 use super::caller_context::CallerContext;
 use crate::heartbeat::SharedActivityFeed;
 use crate::native_run::{AbortOnDrop, Mirror, TurnRow};
-use crate::relay_common::{ChannelState, split_message};
+use crate::relay_common::{ChannelState, Words, split_message};
 
 /// Telegram's per-message character limit.
 pub(super) const TG_MESSAGE_CHARS: usize = 4096;
@@ -85,7 +85,7 @@ pub(super) async fn dispatch_hq(
     threads: Arc<TokioMutex<HashMap<i64, ChannelState>>>,
     caller: Arc<CallerContext>,
     mirror: Mirror,
-    untrusted_input: Option<String>,
+    words: Words,
 ) -> String {
     let config = crate::native_run::load_config("telegram dispatch");
     let inputs = crate::native_run::turn_inputs(&threads, chat_key).await;
@@ -164,7 +164,8 @@ pub(super) async fn dispatch_hq(
             on_detached: Some(on_detached),
             on_child_completion: Some(row.child_sink(send.clone(), TG_PROGRESS_CHARS)),
             permission_preset: inputs.permission_preset,
-            untrusted_input,
+            untrusted_input: words.outside,
+            typed: words.typed,
             ..row.hooks(&config, caller.identity.clone(), send, TG_PROGRESS_CHARS)
         },
     )

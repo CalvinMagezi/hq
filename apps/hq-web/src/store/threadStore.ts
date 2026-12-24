@@ -11,6 +11,7 @@ import type { ReplyFile } from '~/lib/replyFiles'
 import type { RecordedVia } from '~/lib/threadApi'
 import type { NoticeMeta, WorkStamp } from '~/lib/workStamp'
 import type { TopicRef } from '~/lib/topicRef'
+import type { TopicCard } from '~/lib/topicCards'
 import type { QuickKind } from '~/lib/quickReplies'
 
 // What survives on the device for instant chat loads: recent threads and their latest messages.
@@ -116,6 +117,10 @@ export interface ThreadMessage {
   turn?: string
   /** HQ's offer to fold messages into a topic, on the message that makes it. */
   foldOffer?: { name: string; messageIds: string[] }
+  /** What HQ passed to topics in this reply, or offers to. A card it cannot read is null and keeps its place. */
+  topicCards?: (TopicCard | null)[]
+  /** The topic this line reports on. */
+  reportsOn?: TopicRef
 }
 
 /** A reply still streaming in one chat. Every chat has its own, so several run at once. */

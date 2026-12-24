@@ -15,7 +15,8 @@
 //!   its own right after, so it is answered and never dropped. Stop keeps it in the chat
 //!   unanswered, the way a message sent after a stopped reply would sit.
 //! - Only plain words steer. A message with files, an edit, an off-the-record message or one
-//!   with screen text waits for the reply to end, as before.
+//!   with screen text or something shared from another app waits for the reply to end, as before:
+//!   a running turn has no way to start again as one that holds outside text.
 
 use super::request::ChatRequest;
 use super::{ChatTurnSlot, SharedRecord};
@@ -191,7 +192,8 @@ pub(super) fn try_steer(
     let plain = req.files.is_empty()
         && req.replace_from.is_none()
         && !req.off_record
-        && req.screen.is_none();
+        && req.screen.is_none()
+        && req.shared.is_none();
     let Some(thread_id) = req.thread_id.clone() else {
         return Err(Box::new(req));
     };
