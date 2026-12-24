@@ -349,6 +349,18 @@ impl Workbook {
         self.grid.set_clock(days_since_1970);
     }
 
+    /// Every cell that holds anything, by (sheet, column, row), each worked out once.
+    pub fn calculate(&self) -> HashMap<(usize, u32, u32), Value> {
+        self.grid
+            .calculate()
+            .into_iter()
+            .map(|((col, row), value)| {
+                let sheet = (col / MAX_COLUMNS) as usize;
+                ((sheet, col % MAX_COLUMNS, row), value)
+            })
+            .collect()
+    }
+
     /// The value of one cell, calculated.
     pub fn get(&self, sheet: usize, col: u32, row: u32) -> Value {
         if sheet >= self.names.len() || col >= MAX_COLUMNS {

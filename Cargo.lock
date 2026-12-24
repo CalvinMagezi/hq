@@ -5199,6 +5199,7 @@ dependencies = [
  "hq-suite-governor",
  "hq-suite-ingest",
  "hq-suite-md",
+ "hq-suite-patch",
  "hq-suite-shrink",
  "hq-suite-sinks",
  "hq-suite-slides",
@@ -5290,6 +5291,18 @@ dependencies = [
  "serde_json",
  "serde_yaml",
  "sha2 0.10.9",
+]
+
+[[package]]
+name = "hq-suite-patch"
+version = "0.9.2"
+dependencies = [
+ "hq-convert",
+ "hq-suite-calc",
+ "roxmltree 0.21.1",
+ "thiserror 2.0.21",
+ "tokio",
+ "zip",
 ]
 
 [[package]]
