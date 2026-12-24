@@ -382,9 +382,7 @@ mod tests {
     const RETAIN_DAYS: i64 = 90;
 
     fn db() -> Connection {
-        let conn = Connection::open_in_memory().unwrap();
-        crate::migrations::run(&conn).unwrap();
-        conn
+        crate::test_template::memory()
     }
 
     fn put(conn: &Connection, at: i64, source: &str, origin: &str, cost: f64, cache: i64) {
