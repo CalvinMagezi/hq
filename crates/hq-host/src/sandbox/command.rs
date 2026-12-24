@@ -12,7 +12,7 @@ use hq_sandbox::Wrapped;
 /// The name the wall is made under. No agent has it, so none of an agent's own files open.
 const NAME: &str = "host-command";
 
-/// HQ's paths for one launch in `cwd` (see [`crate::owner_files`]).
+/// HQ's paths for one launch in `cwd` (see [`crate::guarded_files`]).
 pub(super) fn launch_paths(
     hq: &HqPaths,
     profile: Profile,
@@ -22,7 +22,7 @@ pub(super) fn launch_paths(
 ) -> HqPaths {
     let dirs: Vec<PathBuf> = std::env::split_paths(&crate::exec::search_path()).collect();
     let project = cwd.canonicalize().unwrap_or_else(|_| cwd.to_path_buf());
-    crate::owner_files::for_launch(hq, profile, home, &project, &dirs, bwrap)
+    crate::guarded_files::for_launch(hq, profile, home, &project, &dirs, bwrap)
 }
 
 /// Makes the protected folders that are not there yet, as a launch does: bubblewrap can only keep a
@@ -558,7 +558,7 @@ mod tests {
         let Some(backend) = backend() else { return };
         let mut p = place();
         let bwrap = matches!(backend, Backend::Bwrap(_));
-        p.hq = crate::owner_files::for_launch(
+        p.hq = crate::guarded_files::for_launch(
             &p.hq,
             Profile::Open,
             &p.home,
@@ -582,7 +582,7 @@ mod tests {
     #[test]
     fn a_folder_above_the_home_folder_is_no_project() {
         let p = place();
-        let hq = crate::owner_files::for_launch(
+        let hq = crate::guarded_files::for_launch(
             &p.hq,
             Profile::Open,
             &p.home,

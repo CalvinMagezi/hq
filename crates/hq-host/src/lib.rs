@@ -83,6 +83,8 @@ mod git_includes;
 #[cfg(unix)]
 mod git_wall;
 #[cfg(unix)]
+mod guarded_files;
+#[cfg(unix)]
 pub mod handoff;
 #[cfg(unix)]
 mod hooks;
@@ -230,6 +232,8 @@ pub use lockdown::{
 };
 #[cfg(unix)]
 pub use merge::{Report as MergeReport, Request as MergeRequest, merge as merge_pull_request};
+// The chat side splits a file into pieces on any system, also one that cannot be a host itself.
+pub use proto::{MAX_FILE_BYTES, MAX_PIECE_BYTES};
 #[cfg(unix)]
 pub use proto::{MAX_LINE_BYTES, PROTOCOL_VERSION, Request, Response};
 #[cfg(unix)]

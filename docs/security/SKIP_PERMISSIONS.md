@@ -66,6 +66,8 @@ takes the whole decision there. A tool that has rules of its own reads
 `hq_tool_api::skip_permissions::on()`, which is true only inside a call the gate let through. While it is:
 
 - `host_run` runs a command as written, with your logins and with no seal around it.
+- `host_file` moves any file between a computer and the chat, over one that is there too. Once the chat has
+  read text from outside, bringing in a login and replacing a file outside a project wait.
 - `bash` on HQ's own computer may write anywhere, use your logins and reach what is plugged in. It
   stays in its sandbox only to keep HQ's own places shut.
 - A repository list, a count of helpers or a word that looks like a secret stops nothing.

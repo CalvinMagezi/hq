@@ -16,6 +16,9 @@ import example.hq.spike.data.HqUnavailable
 import org.json.JSONObject
 import java.time.LocalDateTime
 import java.time.ZoneOffset
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.async
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -456,8 +459,11 @@ class HelpersViewModel(app: Application) : AndroidViewModel(app) {
             return@withLock
         }
         val live = rows.filter { it.status == "running" && it.reachable && it.alive != false }
-        val screens = live.filter { it.agentStatus == "blocked" || it.agentStatus == "working" }.associate { r ->
-            r.id to try { client.helperScreen(r.id).lines } catch (e: HqUnavailable) { emptyList() }
+        // Read together: a screen often comes from another computer, and one after another the list waited for the sum of them.
+        val screens = coroutineScope {
+            live.filter { it.agentStatus == "blocked" || it.agentStatus == "working" }
+                .map { r -> async { r.id to try { client.helperScreen(r.id).lines } catch (e: HqUnavailable) { emptyList<String>() } } }
+                .awaitAll().toMap()
         }
         // An answer finished while this read was out, so what it saw is older than the answer: drop it, the next poll is fresh.
         if (frozen || started != generation) return@withLock

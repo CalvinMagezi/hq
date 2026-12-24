@@ -136,7 +136,7 @@ pub(crate) fn find_program(
     }
     // A program HQ itself relies on comes from where only root can write, when there
     // is such a copy: the folders before it on the path may be ones an agent can write to.
-    if crate::owner_files::HQ_RUNS.contains(&name)
+    if crate::guarded_files::HQ_RUNS.contains(&name)
         && let Some(found) = hq_sandbox::root_owned_program(name, std::env::split_paths(path))
     {
         return Ok(found);

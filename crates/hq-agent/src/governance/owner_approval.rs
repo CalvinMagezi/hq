@@ -126,6 +126,9 @@ pub fn needs_owner(tool: &str, category: &str, args: &Value) -> bool {
     if tool == hq_tools::host_terminal::TOOL {
         return hq_tools::host_terminal::needs_yes(args);
     }
+    if tool == hq_tools::host_file::TOOL {
+        return hq_tools::host_file::asks(args).is_some();
+    }
     if tool == hq_tools::my_tool::TOOL {
         return hq_tools::my_tool::changes_hq(args);
     }
@@ -838,6 +841,10 @@ impl OwnerApproval {
         let taint = taint.or_else(|| {
             (because.tainted && tool == hq_tools::host_terminal::TOOL)
                 .then(|| hq_tools::host_terminal::TAINT_NOTE.to_string())
+        });
+        let taint = taint.or_else(|| {
+            (because.tainted && tool == hq_tools::host_file::TOOL)
+                .then(|| hq_tools::host_file::TAINT_NOTE.to_string())
         });
         let taint = taint.or_else(|| {
             (because.tainted && tool == hq_tools::desktop_mod::TOOL)

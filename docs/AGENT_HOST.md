@@ -1128,6 +1128,16 @@ One command at a time does not fit work on hardware: you ssh from one computer t
 - **What ends it.** `close`, eight hours without use, a host lockdown, a restart of the host, and **Stop everything**, which closes every one of them on the computers that answer and takes back the allows.
 - **On the host.** `host.terminal_open` (`crates/hq-host/src/terminal.rs`) takes a name and a folder, never a program. It is the one start that `require_sandbox` does not refuse, because it stands for the owner and not for an agent. The names start with `hqterm-`, which no agent can take, and `host_send` refuses them, so there is one way in. At most eight are open on a computer.
 
+### Files and pictures between a computer and the chat
+
+`host_file` (`crates/hq-tools/src/host_file/`) moves one file at a time, at most 64 MB.
+
+- **`get`** copies a file from a computer into the vault, under `_media/computers/<date>/`, and shows HQ's model a picture scaled down (`hq_tool_api::pictures`), so HQ can look at a screenshot or a photo of a board. You open it from the path in the reply. Something on a phone or a board first comes to the computer (`adb pull`, `adb exec-out screencap -p > shot.png`) with `host_run` or `host_terminal`.
+- **`put`** copies a file of the vault, such as one you attached in the chat, to a path or a folder on a computer. The computer checks its SHA-256 before the file takes its place.
+- **What asks.** `get` asks nobody. `put` of a new file into an ordinary folder of yours asks nobody either, since you can simply remove it. Replacing a file asks, and so does writing outside your own folders, into a hidden folder, `Library`, `Applications` or a `bin` folder. While the chat holds text from beyond your own computers, every `put` asks. The rules are in `host_file/rules.rs`.
+- **What never comes in.** Keys, logins, files whose name says they hold a secret, hidden folders of the home folder, and `~/Library` except its logs and build output. A link is judged by where it leads.
+- **On the host.** `host.file_look`, `host.file_read` and `host.file_write` (`crates/hq-host/src/owner_files.rs`) work in pieces of 256 KB, because one line of the control socket holds 1 MB. An unfinished file stands beside its target under a hidden name ending in `.hq-part`. Without `replace` the last step refuses a name that is in use. A locked-down host moves nothing.
+
 ## A host on another machine
 
 HQ on a server reaches a host on your laptop (or any machine) over ssh. Pair it with

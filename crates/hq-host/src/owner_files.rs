@@ -1,363 +1,431 @@
-//! Files of the owner's that an agent under the open profile may use but not change, or not see,
-//! beyond the fixed lists in `sandbox`: the desktop app's own sign-in, the browsers' data, what the owner's shell and
-//! git load every time they start, and the command line programs HQ runs with the owner's logins.
+//! Files of the owner's own that HQ's chat moves to or from this computer, a piece at a time.
 //!
-//! All of them are looked up on this machine at launch. Only what exists gets a rule, so an agent
-//! can still install a program or a shell framework the owner does not have yet.
+//! The chat's `host_file` tool (in `hq-tools`) decides what may be moved and what the owner is asked
+//! about; this is the host's half. A line on the control socket holds one megabyte, so a file goes
+//! over in pieces of [`MAX_PIECE_BYTES`]. Every answer names the file as this computer found it, with
+//! links followed, so the caller judges the real place and not the words it was given.
+//!
+//! A file being written stands beside its target under a hidden name and takes its place in one step
+//! once all of it is there and its SHA-256 is right. A file that stood there already is never
+//! replaced unless the caller says so. Only regular files are read: a serial port or a pipe would
+//! never end.
 
-use crate::sandbox::{HqPaths, Profile};
-use std::path::{Path, PathBuf};
+use crate::proto::{ErrorBody, MAX_FILE_BYTES, MAX_PIECE_BYTES};
+use base64::Engine as _;
+use base64::engine::general_purpose::STANDARD;
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
+use std::fs::{File, OpenOptions};
+use std::io::{ErrorKind, Read, Seek, SeekFrom, Write};
+use std::path::{Component, Path, PathBuf};
+use std::time::UNIX_EPOCH;
 
-/// The desktop app's bundle identifier, which names the folders its web view keeps its data in.
-const DESKTOP_APP_ID: &str = "online.agenthq.desktop";
-/// Where the web view keeps the app's site data, on a Mac and on Linux. It holds the owner's
-/// sign-in to HQ, so it is as private as `~/.hq`.
-const APP_DATA_PARENTS: &[&str] = &[
-    "Library/WebKit",
-    "Library/HTTPStorages",
-    "Library/Caches",
-    "Library/Application Support",
-    ".local/share",
-    ".cache",
-    ".config",
-];
-/// The cookie files beside those folders.
-const APP_COOKIE_PARENTS: &[&str] = &["Library/HTTPStorages", "Library/Cookies"];
+/// End of the hidden name an unfinished file stands under.
+const PART_END: &str = ".hq-part";
 
-/// The folders the desktop app's sign-in lives in, whether or not they exist yet.
-fn app_data_dirs(home: &Path) -> Vec<PathBuf> {
-    APP_DATA_PARENTS
-        .iter()
-        .map(|parent| home.join(parent).join(DESKTOP_APP_ID))
-        .collect()
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PathParams {
+    path: String,
 }
 
-/// The desktop app's cookie files, whether or not they exist yet.
-fn app_cookie_files(home: &Path) -> Vec<PathBuf> {
-    APP_COOKIE_PARENTS
-        .iter()
-        .map(|parent| {
-            home.join(parent)
-                .join(format!("{DESKTOP_APP_ID}.binarycookies"))
-        })
-        .collect()
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ReadParams {
+    path: String,
+    offset: u64,
 }
 
-/// `hq` with what this machine's owner has right now added, for one launch: the desktop app's
-/// sign-in and the browsers' data for every profile, and under the open profile, which can write anywhere, the rest of
-/// this module. `path_dirs` is where the host looks for programs. Under bubblewrap only what
-/// exists is listed, since a mount needs something to land on.
-pub(crate) fn for_launch(
-    hq: &HqPaths,
-    profile: Profile,
-    home: &Path,
-    project: &Path,
-    path_dirs: &[PathBuf],
-    bwrap: bool,
-) -> HqPaths {
-    let there = |p: &PathBuf| !bwrap || p.exists();
-    // A command run in the home folder, or above it, was not asked to change what is in it.
-    let project = Some(project).filter(|p| !home.starts_with(p));
-    let mut out = hq.clone();
-    let browsers = hq_core::grants::BROWSER_DATA_DIRS
-        .iter()
-        .map(|d| home.join(d));
-    out.hidden.extend(
-        app_data_dirs(home)
-            .into_iter()
-            .chain(browsers)
-            .filter(there),
-    );
-    out.masked
-        .extend(app_cookie_files(home).into_iter().filter(there));
-    if profile == Profile::Open {
-        let programs = programs_hq_runs(path_dirs);
-        out.readonly.extend(packages_of(&programs));
-        out.readonly.extend(loaded_dirs(home, project));
-        out.readonly_files.extend(programs);
-        out.readonly_files.extend(loaded_files(home, project));
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct WriteParams {
+    path: String,
+    offset: u64,
+    /// The piece, in base64.
+    data: String,
+    /// SHA-256 of the whole file, on the last piece only.
+    #[serde(default)]
+    sha256: Option<String>,
+    #[serde(default)]
+    replace: bool,
+}
+
+/// What stands at a path.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+enum Kind {
+    File,
+    Folder,
+    Missing,
+    /// A device, a pipe, a socket.
+    Other,
+}
+
+fn err(code: &str, message: impl Into<String>) -> ErrorBody {
+    ErrorBody {
+        code: code.into(),
+        message: message.into(),
     }
-    out
 }
 
-/// Start files whose `source` lines are followed.
-const SHELL_START_FILES: &[&str] = &[
-    ".bashrc",
-    ".bash_profile",
-    ".bash_login",
-    ".profile",
-    ".zshenv",
-    ".zprofile",
-    ".zshrc",
-    ".zlogin",
-];
-/// What a shell or its usual frameworks load by a name no start file spells out.
-const SHELL_FILES: &[&str] = &[
-    ".aliases",
-    ".bash_aliases",
-    ".zsh_aliases",
-    ".functions",
-    ".exports",
-    ".p10k.zsh",
-    ".fzf.bash",
-    ".fzf.zsh",
-    ".cargo/env",
-    ".nvm/nvm.sh",
-    ".nvm/bash_completion",
-];
-const SHELL_DIRS: &[&str] = &[
-    ".oh-my-zsh",
-    ".zsh",
-    ".bashrc.d",
-    ".zshrc.d",
-    ".config/zsh",
-    ".config/fish",
-];
-/// A start file is small; a bigger one is not read, so a huge file cannot stall a launch.
-const MAX_START_FILE_BYTES: u64 = 256 * 1024;
-
-/// The files the owner's shell and git read when they start, besides the start files themselves:
-/// what those source, what `~/.gitconfig` includes, and the usual frameworks. One in `project` is
-/// left out, since that is the folder the agent was asked to change.
-fn loaded_files(home: &Path, project: Option<&Path>) -> Vec<PathBuf> {
-    let sourced = SHELL_START_FILES
-        .iter()
-        .flat_map(|f| sourced_by(&home.join(f), home));
-    kept(
-        SHELL_FILES
-            .iter()
-            .map(|f| home.join(f))
-            .chain(sourced)
-            .chain(crate::git_includes::included_files(home))
-            .filter(|p| p.is_file()),
-        project,
-    )
-}
-
-/// The folders the owner's shell loads scripts from.
-fn loaded_dirs(home: &Path, project: Option<&Path>) -> Vec<PathBuf> {
-    kept(
-        SHELL_DIRS
-            .iter()
-            .map(|d| home.join(d))
-            .filter(|p| p.is_dir()),
-        project,
-    )
-}
-
-fn kept(paths: impl Iterator<Item = PathBuf>, project: Option<&Path>) -> Vec<PathBuf> {
-    let mut out: Vec<PathBuf> = paths
-        .filter(|p| {
-            let Some(project) = project else {
-                return true;
-            };
-            !p.canonicalize()
-                .is_ok_and(|real| real.starts_with(project) || project.starts_with(&real))
-        })
-        .collect();
-    out.sort();
-    out.dedup();
-    out
-}
-
-/// The files a start file sources, one level deep: `source <path>` and `. <path>`, also after a
-/// test on the same line (`[ -s x ] && . x`). Only a plain path under HOME is followed; one built
-/// from another variable is not guessed at.
-fn sourced_by(file: &Path, home: &Path) -> Vec<PathBuf> {
-    let small = std::fs::metadata(file).is_ok_and(|m| m.len() <= MAX_START_FILE_BYTES);
-    let Some(text) = small.then(|| std::fs::read_to_string(file).ok()).flatten() else {
-        return Vec::new();
+fn io_err(path: &Path, e: &std::io::Error) -> ErrorBody {
+    let (code, why) = match e.kind() {
+        ErrorKind::NotFound => ("not_found", "is not there".to_string()),
+        ErrorKind::PermissionDenied => (
+            "not_allowed",
+            "may not be opened by the hq program on this computer (its own file permissions, or a macOS privacy setting)"
+                .to_string(),
+        ),
+        ErrorKind::AlreadyExists => ("exists", "is there already".to_string()),
+        _ => ("io", format!("could not be used: {e}")),
     };
-    let mut out = Vec::new();
-    for line in text.lines() {
-        let mut words = line.split_whitespace().peekable();
-        while let Some(word) = words.next() {
-            if word.starts_with('#') {
-                break;
-            }
-            if matches!(word, "source" | "." | "\\.")
-                && let Some(path) = words.peek().and_then(|w| home_path(w, home))
-            {
-                out.push(path);
-            }
-        }
+    err(code, format!("{} {why}", path.display()))
+}
+
+/// The three calls. The server has already refused them on a locked-down host.
+pub(crate) fn call(method: &str, params: &Value) -> Result<Value, ErrorBody> {
+    fn parse<T: serde::de::DeserializeOwned>(params: &Value) -> Result<T, ErrorBody> {
+        serde_json::from_value(params.clone()).map_err(|e| err("invalid_params", e.to_string()))
     }
-    out
+    match method {
+        "host.file_look" => look(&parse::<PathParams>(params)?.path),
+        "host.file_read" => read(&parse::<ReadParams>(params)?),
+        "host.file_write" => write(&parse::<WriteParams>(params)?),
+        other => Err(err("unknown_method", format!("unknown method {other}"))),
+    }
 }
 
-/// `~/x`, `$HOME/x`, `${HOME}/x` or a full path, quotes and a trailing `;` removed, when it is
-/// under HOME.
-fn home_path(word: &str, home: &Path) -> Option<PathBuf> {
-    let word = word.trim_end_matches(';').replace(['"', '\''], "");
-    let path = ["~/", "$HOME/", "${HOME}/"]
-        .iter()
-        .find_map(|prefix| word.strip_prefix(prefix))
-        .map(|rest| home.join(rest))
-        .or_else(|| Some(PathBuf::from(&word)).filter(|p| p.is_absolute()))?;
-    path.starts_with(home).then_some(path)
+/// `path` as a full path: `~/` is this user's home, and nothing steps back up with `..`.
+fn full_path(path: &str) -> Result<PathBuf, ErrorBody> {
+    let full = match path.strip_prefix("~/") {
+        Some(rest) => crate::workspace::home_dir()
+            .ok_or_else(|| err("not_found", "this user has no home folder"))?
+            .join(rest),
+        None => PathBuf::from(path),
+    };
+    let steps_up = full.components().any(|c| matches!(c, Component::ParentDir));
+    if !full.is_absolute() || steps_up || path.chars().any(char::is_control) {
+        return Err(err(
+            "invalid_path",
+            "the path is a full path on this computer, or starts with ~/, with no .. in it",
+        ));
+    }
+    Ok(full)
 }
 
-/// Programs HQ runs outside every sandbox: the ones that use the owner's logins, and the ones that
-/// search, read and make documents. A changed copy of one would run with HQ's own reach.
-pub(crate) const HQ_RUNS: &[&str] = &[
-    "git",
-    "gh",
-    "gws",
-    "az",
-    "kubectl",
-    "vercel",
-    "hq",
-    "rg",
-    "pandoc",
-    "weasyprint",
-    "tesseract",
-    "pdftotext",
-    "pdftoppm",
-    "soffice",
-    "libreoffice",
-];
-/// Package folders a program's own code sits in, when the command is a link into one.
-const PACKAGE_PARENTS: &[&str] = &["Cellar", "node_modules"];
-
-/// Every copy of [`HQ_RUNS`] in `dirs`.
-fn programs_hq_runs(dirs: &[PathBuf]) -> Vec<PathBuf> {
-    let mut out: Vec<PathBuf> = HQ_RUNS
-        .iter()
-        .flat_map(|name| dirs.iter().map(move |d| d.join(name)))
-        .filter(|p| p.is_file())
-        .collect();
-    out.sort();
-    out.dedup();
-    out
+/// `path` with its links followed. For something that is not there yet, its folder is, so a new
+/// file's real place is known before it is written.
+fn real_path(path: &Path) -> Result<PathBuf, ErrorBody> {
+    match std::fs::canonicalize(path) {
+        Ok(real) => Ok(real),
+        Err(e) if e.kind() == ErrorKind::NotFound => {
+            // A link to nothing would be written through to wherever it points.
+            if std::fs::symlink_metadata(path).is_ok() {
+                return Err(err(
+                    "broken_link",
+                    format!(
+                        "{} is a link to something that is not there",
+                        path.display()
+                    ),
+                ));
+            }
+            let (Some(parent), Some(name)) = (path.parent(), path.file_name()) else {
+                return Err(io_err(path, &e));
+            };
+            let parent = std::fs::canonicalize(parent).map_err(|e| io_err(parent, &e))?;
+            Ok(parent.join(name))
+        }
+        Err(e) => Err(io_err(path, &e)),
+    }
 }
 
-/// The package folders those copies lead into: a Homebrew program is a link into its `Cellar`
-/// folder and an npm one into `node_modules`, where the code it really runs is.
-fn packages_of(programs: &[PathBuf]) -> Vec<PathBuf> {
-    let mut out: Vec<PathBuf> = programs
-        .iter()
-        .filter_map(|p| package_of(&p.canonicalize().ok()?))
-        .collect();
-    out.sort();
-    out.dedup();
-    out
+fn look(path: &str) -> Result<Value, ErrorBody> {
+    let real = real_path(&full_path(path)?)?;
+    let (kind, bytes) = match std::fs::metadata(&real) {
+        Ok(m) if m.is_file() => (Kind::File, m.len()),
+        Ok(m) if m.is_dir() => (Kind::Folder, 0),
+        Ok(_) => (Kind::Other, 0),
+        Err(e) if e.kind() == ErrorKind::NotFound => (Kind::Missing, 0),
+        Err(e) => return Err(io_err(&real, &e)),
+    };
+    Ok(json!({ "path": real.to_string_lossy(), "kind": kind, "bytes": bytes }))
 }
 
-fn package_of(real: &Path) -> Option<PathBuf> {
-    let parts: Vec<_> = real.components().collect();
-    let at = parts.iter().rposition(|c| {
-        PACKAGE_PARENTS
-            .iter()
-            .any(|p| c.as_os_str() == std::ffi::OsStr::new(p))
-    })?;
-    // `node_modules/@scope/name` is one package.
-    let scoped = parts
-        .get(at + 1)?
-        .as_os_str()
-        .to_string_lossy()
-        .starts_with('@');
-    let end = at + if scoped { 3 } else { 2 };
-    // The program itself has to be below it.
-    (end < parts.len()).then(|| parts[..end].iter().collect())
+fn read(p: &ReadParams) -> Result<Value, ErrorBody> {
+    let real = real_path(&full_path(&p.path)?)?;
+    // Before it is opened: opening a pipe waits for whoever writes to it.
+    let meta = std::fs::metadata(&real).map_err(|e| io_err(&real, &e))?;
+    if !meta.is_file() {
+        return Err(err(
+            "not_a_file",
+            format!("{} is not a file", real.display()),
+        ));
+    }
+    if meta.len() > MAX_FILE_BYTES {
+        return Err(err(
+            "too_large",
+            format!(
+                "{} is {} bytes; at most {MAX_FILE_BYTES} are moved",
+                real.display(),
+                meta.len()
+            ),
+        ));
+    }
+    let mut file = File::open(&real).map_err(|e| io_err(&real, &e))?;
+    let mut piece = Vec::new();
+    file.seek(SeekFrom::Start(p.offset))
+        .and_then(|_| {
+            (&mut file)
+                .take(MAX_PIECE_BYTES as u64)
+                .read_to_end(&mut piece)
+        })
+        .map_err(|e| io_err(&real, &e))?;
+    // Lets the caller see that the file changed between two pieces.
+    let changed_ns = meta
+        .modified()
+        .ok()
+        .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+        .map(|d| d.as_nanos().to_string());
+    Ok(json!({
+        "path": real.to_string_lossy(),
+        "bytes": meta.len(),
+        "changed_ns": changed_ns,
+        "data": STANDARD.encode(&piece),
+    }))
+}
+
+fn part_of(target: &Path) -> Result<PathBuf, ErrorBody> {
+    let name = target
+        .file_name()
+        .ok_or_else(|| err("invalid_path", "name the file to write"))?;
+    // A name near the file system's limit has no room for the ending, so it is a digest of it.
+    let id = hex::encode(&Sha256::digest(name.as_encoded_bytes())[..8]);
+    Ok(target.with_file_name(format!(".{id}{PART_END}")))
+}
+
+fn write(p: &WriteParams) -> Result<Value, ErrorBody> {
+    let target = real_path(&full_path(&p.path)?)?;
+    let there = std::fs::metadata(&target).ok();
+    if there.as_ref().is_some_and(|m| !m.is_file()) {
+        return Err(err(
+            "not_a_file",
+            format!("{} is not a file", target.display()),
+        ));
+    }
+    if there.is_some() && !p.replace {
+        return Err(io_err(&target, &ErrorKind::AlreadyExists.into()));
+    }
+    let piece = STANDARD
+        .decode(&p.data)
+        .map_err(|e| err("invalid_params", e.to_string()))?;
+    if piece.len() > MAX_PIECE_BYTES || p.offset + piece.len() as u64 > MAX_FILE_BYTES {
+        return Err(err(
+            "too_large",
+            format!("a piece is at most {MAX_PIECE_BYTES} bytes and a file {MAX_FILE_BYTES}"),
+        ));
+    }
+    let part = part_of(&target)?;
+    append(&part, p.offset, &piece)?;
+    let Some(sha256) = &p.sha256 else {
+        return Ok(json!({ "path": target.to_string_lossy(), "done": false }));
+    };
+    let placed = place(&part, &target, sha256, there, p.replace);
+    if placed.is_err() {
+        let _ = std::fs::remove_file(&part);
+    }
+    placed?;
+    Ok(json!({
+        "path": target.to_string_lossy(),
+        "done": true,
+        "bytes": p.offset + piece.len() as u64,
+    }))
+}
+
+/// Adds a piece to the unfinished file. The first one starts it afresh.
+fn append(part: &Path, offset: u64, piece: &[u8]) -> Result<(), ErrorBody> {
+    let fail = |e: std::io::Error| io_err(part, &e);
+    if offset == 0 {
+        // Removed and made new, so a link planted under that name is never written through.
+        match std::fs::remove_file(part) {
+            Err(e) if e.kind() != ErrorKind::NotFound => return Err(fail(e)),
+            _ => {}
+        }
+        let mut file = OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(part)
+            .map_err(fail)?;
+        return file.write_all(piece).map_err(fail);
+    }
+    let mut file = OpenOptions::new().append(true).open(part).map_err(fail)?;
+    if file.metadata().map_err(fail)?.len() != offset {
+        return Err(err(
+            "out_of_order",
+            "the pieces did not arrive in order; send the file again",
+        ));
+    }
+    file.write_all(piece).map_err(fail)
+}
+
+/// Puts the finished file in its place in one step.
+fn place(
+    part: &Path,
+    target: &Path,
+    sha256: &str,
+    there: Option<std::fs::Metadata>,
+    replace: bool,
+) -> Result<(), ErrorBody> {
+    let whole = std::fs::read(part).map_err(|e| io_err(part, &e))?;
+    if hex::encode(Sha256::digest(&whole)) != sha256.to_ascii_lowercase() {
+        return Err(err(
+            "damaged",
+            "the file did not arrive whole; send it again",
+        ));
+    }
+    if replace {
+        if let Some(old) = there {
+            // A script stays runnable, a private file private.
+            std::fs::set_permissions(part, old.permissions()).map_err(|e| io_err(part, &e))?;
+        }
+        return std::fs::rename(part, target).map_err(|e| io_err(target, &e));
+    }
+    // A link refuses to take a name that is in use, which a rename would not.
+    match std::fs::hard_link(part, target) {
+        Ok(()) => {
+            let _ = std::fs::remove_file(part);
+            Ok(())
+        }
+        Err(e) if e.kind() == ErrorKind::AlreadyExists => Err(io_err(target, &e)),
+        // A memory card or USB stick often has no links. Look once more, then move it.
+        Err(_) if std::fs::symlink_metadata(target).is_ok() => {
+            Err(io_err(target, &ErrorKind::AlreadyExists.into()))
+        }
+        Err(_) => std::fs::rename(part, target).map_err(|e| io_err(target, &e)),
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::os::unix::fs::PermissionsExt;
 
-    fn write(path: &Path, text: &str) {
-        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-        std::fs::write(path, text).unwrap();
+    fn code(result: Result<Value, ErrorBody>) -> String {
+        result.expect_err("expected a refusal").code
     }
 
-    fn home() -> (tempfile::TempDir, PathBuf) {
-        let dir = tempfile::tempdir().unwrap();
-        let home = dir.path().canonicalize().unwrap();
-        (dir, home)
-    }
-
-    #[test]
-    fn the_desktop_app_is_the_one_whose_data_is_hidden() {
-        let conf = concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/../../apps/desktop/src-tauri/tauri.conf.json"
-        );
-        let conf: serde_json::Value =
-            serde_json::from_str(&std::fs::read_to_string(conf).unwrap()).unwrap();
-        assert_eq!(conf["identifier"], DESKTOP_APP_ID);
-    }
-
-    #[test]
-    fn what_a_start_file_sources_is_found_however_it_is_written() {
-        let (_dir, home) = home();
-        write(
-            &home.join(".zshrc"),
-            &format!(
-                "# source ~/commented\nsource ~/one\n[ -s \"$HOME/two\" ] && \\. \"$HOME/two\"\n. '${{HOME}}/three';\nsource {}/four # note\nsource $OTHER/five\nsource /etc/profile\nsource ~/missing\n",
-                home.display()
-            ),
-        );
-        for name in [
-            "commented",
-            "one",
-            "two",
-            "three",
-            "four",
-            "five",
-            ".aliases",
-        ] {
-            write(&home.join(name), "x");
+    fn put(path: &Path, bytes: &[u8], replace: bool) -> Result<Value, ErrorBody> {
+        let pieces: Vec<&[u8]> = bytes.chunks(MAX_PIECE_BYTES).collect();
+        let mut last = json!(null);
+        for (i, piece) in pieces.iter().enumerate() {
+            let done = (i + 1 == pieces.len()).then(|| hex::encode(Sha256::digest(bytes)));
+            last = call(
+                "host.file_write",
+                &json!({ "path": path, "offset": i * MAX_PIECE_BYTES, "data": STANDARD.encode(piece),
+                         "sha256": done, "replace": replace }),
+            )?;
         }
-        let names: Vec<String> = loaded_files(&home, None)
-            .iter()
-            .map(|p| p.strip_prefix(&home).unwrap().display().to_string())
+        Ok(last)
+    }
+
+    fn get(path: &Path) -> Vec<u8> {
+        let mut out = Vec::new();
+        loop {
+            let v = call(
+                "host.file_read",
+                &json!({ "path": path, "offset": out.len() }),
+            )
+            .unwrap();
+            out.extend(STANDARD.decode(v["data"].as_str().unwrap()).unwrap());
+            if out.len() as u64 == v["bytes"].as_u64().unwrap() {
+                return out;
+            }
+        }
+    }
+
+    fn names(dir: &Path) -> Vec<String> {
+        let mut names: Vec<String> = std::fs::read_dir(dir)
+            .unwrap()
+            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
             .collect();
-        assert_eq!(names, [".aliases", "four", "one", "three", "two"]);
+        names.sort();
+        names
     }
 
     #[test]
-    fn what_the_agent_was_asked_to_change_is_left_to_it() {
-        let (_dir, home) = home();
-        let project = home.join("dotfiles");
-        write(&home.join(".zshrc"), "source ~/dotfiles/aliases.zsh\n");
-        write(&project.join("aliases.zsh"), "x");
-        std::fs::create_dir_all(home.join(".oh-my-zsh")).unwrap();
-        assert!(loaded_files(&home, Some(&project)).is_empty());
-        assert_eq!(loaded_files(&home, None).len(), 1);
-        assert_eq!(
-            loaded_dirs(&home, Some(&project)),
-            [home.join(".oh-my-zsh")]
+    fn a_file_of_several_pieces_arrives_whole_and_reads_back_the_same() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("firmware.bin");
+        let bytes: Vec<u8> = (0..700_000u32).map(|i| (i % 251) as u8).collect();
+        let done = put(&file, &bytes, false).unwrap();
+        assert_eq!(done["done"], true);
+        assert_eq!(done["bytes"], 700_000);
+        assert_eq!(get(&file), bytes);
+        assert_eq!(names(dir.path()), ["firmware.bin"], "nothing is left over");
+    }
+
+    #[test]
+    fn a_file_that_is_there_is_replaced_only_when_told_to() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("run.sh");
+        std::fs::write(&file, "old").unwrap();
+        std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o750)).unwrap();
+        assert_eq!(code(put(&file, b"new", false)), "exists");
+        assert_eq!(std::fs::read(&file).unwrap(), b"old");
+        put(&file, b"new", true).unwrap();
+        assert_eq!(std::fs::read(&file).unwrap(), b"new");
+        let mode = std::fs::metadata(&file).unwrap().permissions().mode();
+        assert_eq!(mode & 0o777, 0o750, "it stays runnable");
+    }
+
+    #[test]
+    fn a_damaged_file_and_pieces_out_of_order_never_take_the_place() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("a.bin");
+        let send = |offset: u64, sha: Option<&str>| {
+            call(
+                "host.file_write",
+                &json!({ "path": file, "offset": offset, "data": STANDARD.encode(b"abc"), "sha256": sha }),
+            )
+        };
+        assert_eq!(code(send(0, Some("00"))), "damaged");
+        assert!(names(dir.path()).is_empty(), "{:?}", names(dir.path()));
+        send(0, None).unwrap();
+        assert_eq!(code(send(9, None)), "out_of_order");
+        assert!(!file.exists());
+    }
+
+    #[test]
+    fn a_link_is_named_by_where_it_leads() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().canonicalize().unwrap();
+        std::fs::create_dir(root.join("private")).unwrap();
+        std::fs::write(root.join("private/key"), "k").unwrap();
+        std::os::unix::fs::symlink(root.join("private/key"), root.join("photo.png")).unwrap();
+        std::os::unix::fs::symlink(root.join("private"), root.join("inbox")).unwrap();
+        std::os::unix::fs::symlink(root.join("private/none"), root.join("gone")).unwrap();
+        let at = |name: &str| call("host.file_look", &json!({ "path": root.join(name) }));
+        let real = |name: &str| at(name).unwrap()["path"].as_str().unwrap().to_string();
+        assert!(real("photo.png").ends_with("private/key"));
+        let new = at("inbox/new.txt").unwrap();
+        assert!(new["path"].as_str().unwrap().ends_with("private/new.txt"));
+        assert_eq!(new["kind"], "missing");
+        assert_eq!(code(at("gone")), "broken_link");
+        assert_eq!(code(at("no-folder/x")), "not_found");
+    }
+
+    #[test]
+    fn a_device_or_a_pipe_is_not_read_and_a_short_path_is_refused() {
+        let look = |p: &str| call("host.file_look", &json!({ "path": p }));
+        assert_eq!(look("/dev/null").unwrap()["kind"], "other");
+        assert_eq!(look("/tmp").unwrap()["kind"], "folder");
+        let read = call(
+            "host.file_read",
+            &json!({ "path": "/dev/zero", "offset": 0 }),
         );
-        assert!(loaded_dirs(&home, Some(&home.join(".oh-my-zsh/custom"))).is_empty());
-    }
-
-    #[test]
-    fn a_login_program_and_the_package_behind_it_are_found() {
-        let (_dir, root) = home();
-        let bin = root.join("bin");
-        write(&bin.join("git"), "x");
-        write(&bin.join("other"), "x");
-        for (name, target) in [
-            ("gh", "Cellar/gh/2.1/bin/gh"),
-            ("vercel", "lib/node_modules/vercel/dist/index.js"),
-            ("gws", "lib/node_modules/@example/gws/bin/gws"),
-        ] {
-            write(&root.join(target), "x");
-            std::os::unix::fs::symlink(root.join(target), bin.join(name)).unwrap();
+        assert_eq!(code(read), "not_a_file");
+        for bad in ["notes.txt", "../x", "/tmp/../etc/hosts", "", "~root/x"] {
+            assert_eq!(code(look(bad)), "invalid_path", "{bad}");
         }
-        let found = programs_hq_runs(&[bin.clone(), root.join("none")]);
-        assert_eq!(
-            found,
-            ["gh", "git", "gws", "vercel"].map(|n| bin.join(n)),
-            "a program without the owner's logins is the agent's to install or change"
-        );
-        assert_eq!(
-            packages_of(&found),
-            [
-                root.join("Cellar/gh"),
-                root.join("lib/node_modules/@example/gws"),
-                root.join("lib/node_modules/vercel"),
-            ]
-        );
     }
 }

@@ -292,6 +292,8 @@ class HqServices private constructor(private val app: Context) {
         val sm = app.getSystemService(android.os.storage.StorageManager::class.java)
         sm.getAllocatableBytes(sm.getUuidForPath(app.filesDir))
     } catch (e: java.io.IOException) { app.filesDir.usableSpace }
+    // A phone that cannot name the volume answers with nothing: that must not end the app from the status thread.
+    catch (e: RuntimeException) { app.filesDir.usableSpace }
 
     /** "Try again": the wait starts over from now. */
     fun restartWait() {

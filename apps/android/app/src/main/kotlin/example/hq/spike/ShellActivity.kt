@@ -646,7 +646,9 @@ class ShellActivity : ComponentActivity() {
                     }
                 }
             }
-            val notifUi = notifFacts?.let { NotifUi(it, ::turnOnNotifications) }
+            // Remembered on purpose: LocalNotif is read by every screen under it, so a new object here redraws the whole app
+            // for every key typed and every streamed word (RedrawScopeTest).
+            val notifUi = remember(notifFacts) { notifFacts?.let { NotifUi(it, ::turnOnNotifications) } }
             var currentPlace by remember { mutableStateOf(start) }
             val watchedSessions = chatState.sessions.sessions.map { it.id }.toSet()
             val chatResolved = resolvedOfChat(inboxState.resolved, chatState.threadId, watchedSessions)

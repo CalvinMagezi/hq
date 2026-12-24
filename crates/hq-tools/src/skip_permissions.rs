@@ -174,6 +174,10 @@ fn sends_keys(tool: &str, remote_mcp: bool, args: &Value, lines: &Lines) -> bool
     {
         return looks_like_credential(&args.to_string());
     }
+    if tool == crate::host_file::TOOL && arg_str(args, "action") == "get" {
+        // What comes into the chat goes to the model.
+        return crate::host_file::private_place(&arg_str(args, "path")).is_some();
+    }
     let goes_out = lines.any(|program, _| CARRIES_OUT.contains(&program));
     let has_key = lines
         .commands
@@ -266,6 +270,10 @@ fn deletes_outside(tool: &str, args: &Value, lines: &Lines) -> bool {
     if tool == crate::phone_adb::TOOL {
         return arg_str(args, "action") == "uninstall";
     }
+    if tool == crate::host_file::TOOL {
+        // The file that stood there cannot be brought back.
+        return args["replace"] == true && !in_a_project(&arg_str(args, "path"), "~");
+    }
     if tool == "vault_bulk" {
         return arg_str(args, "action").contains("trash")
             || arg_str(args, "action").contains("delete");
@@ -317,12 +325,16 @@ fn changes_hq(tool: &str, args: &Value, lines: &Lines) -> bool {
     {
         return true;
     }
+    let hqs = |w: &str| {
+        let w = w.trim_matches(['"', '\'']);
+        w.contains("/.hq") || w.starts_with(".hq") || w.contains("authorized_keys")
+    };
+    if tool == crate::host_file::TOOL {
+        return arg_str(args, "action") == "put" && hqs(&arg_str(args, "path"));
+    }
     lines.any(|program, rest| {
         let has = |w: &str| rest.iter().any(|r| r == w);
-        let hq_place = rest.iter().any(|w| {
-            let w = w.trim_matches(['"', '\'']);
-            w.contains("/.hq") || w.starts_with(".hq") || w.contains("authorized_keys")
-        });
+        let hq_place = rest.iter().any(|w| hqs(w));
         let looks = matches!(program, "ls" | "stat" | "file" | "du");
         hq_place && !looks
             || matches!(program, "hq" | "hq-bridge")

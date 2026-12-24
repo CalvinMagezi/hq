@@ -467,6 +467,8 @@ mod charter_host_run_tests;
 #[cfg(test)]
 mod everyday_gate_tests;
 #[cfg(test)]
+mod host_file_tests;
+#[cfg(test)]
 mod skip_permissions_tests;
 #[cfg(test)]
 mod terminal_tests;
