@@ -88,7 +88,6 @@ pub struct Host {
     pub os: String,
     pub arch: String,
     pub ocr_available: bool,
-    pub pdf_tables_available: bool,
     pub legacy_office_available: bool,
     /// Whether per-file peak memory could be read. If false, `peak_rss_kib_max` is missing.
     pub memory_probe: bool,
@@ -674,7 +673,6 @@ pub async fn measure(
             os: std::env::consts::OS.to_string(),
             arch: std::env::consts::ARCH.to_string(),
             ocr_available: caps.ocr,
-            pdf_tables_available: caps.pdf_tables,
             legacy_office_available: caps.legacy_office,
             memory_probe,
         },

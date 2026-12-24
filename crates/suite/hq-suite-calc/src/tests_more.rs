@@ -304,6 +304,21 @@ fn weekday_matches_excels_calendar() {
 }
 
 #[test]
+fn a_date_far_outside_the_calendar_is_num_not_a_wrong_day() {
+    for f in [
+        "DATE(2026,-1E+300,30)",
+        "DATE(2026,1,1E+300)",
+        "DATE(1E+300,1,1)",
+        "EDATE(45366,1E+300)",
+        "EDATE(45366,-1E+300)",
+        "EDATE(1E+300,1)",
+        "EOMONTH(45366,1E+300)",
+    ] {
+        assert_eq!(ev(f), NUM, "{f}");
+    }
+}
+
+#[test]
 fn eomonth_and_datedif() {
     assert_eq!(ev("EOMONTH(45366,0)"), n(45382.0));
     assert_eq!(ev("EOMONTH(45366,1)"), n(45412.0));

@@ -8,7 +8,7 @@ import { useHQStore } from '~/store/hqStore'
 import { useWorkPane } from '~/store/workPaneStore'
 import { useVaultNoteStore } from '~/store/vaultNoteStore'
 import { useThreadStore } from '~/store/threadStore'
-import { useSharedConnection } from '~/lib/connection'
+import { hqAnswers, useSharedConnection } from '~/lib/connection'
 import { useEdition } from '~/lib/edition'
 import { openNewMeeting } from '~/lib/newMeeting'
 import { globalSessionsApi } from '~/lib/sessionsApi'
@@ -160,7 +160,7 @@ export function SearchPanel({ start, close }: { start: OpenDetail; close: () => 
   // HQ coming back runs a search that failed again, without a tap.
   const wasFailed = useRef(false)
   useEffect(() => {
-    if (connection === 'connected' && wasFailed.current) again()
+    if (hqAnswers(connection) && wasFailed.current) again()
     wasFailed.current = notes.failed
   }, [connection, notes.failed, again])
 

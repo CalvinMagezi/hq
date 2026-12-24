@@ -10,6 +10,7 @@ use std::io::{Cursor, Read};
 
 use roxmltree::{Document, Node, ParsingOptions};
 
+use super::xml_depth::too_deep;
 use crate::types::ConvertError;
 
 /// Caps applied to one conversion.
@@ -218,6 +219,11 @@ pub fn parse_xml(
     allow_dtd: bool,
     max_nodes: u32,
 ) -> Result<Document<'_>, ConvertError> {
+    if too_deep(text) {
+        return Err(ConvertError::TooLarge(
+            "its contents are nested too deeply".into(),
+        ));
+    }
     Document::parse_with_options(
         text,
         ParsingOptions {

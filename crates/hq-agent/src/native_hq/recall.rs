@@ -124,13 +124,7 @@ impl TurnRecall for MemoryTurnRecall {
         if let Some(thread_id) = self.thread_id.clone() {
             let db = self.db.clone();
             let (private, from_topic) = tokio::task::spawn_blocking(move || {
-                let private = db
-                    .with_conn(|conn| {
-                        Ok(hq_db::chat::thread_is_private(conn, &thread_id)
-                            || hq_db::chat::latest_user_off_record(conn, &thread_id))
-                    })
-                    .unwrap_or(true);
-                if private {
+                if super::ingest::off_the_record(&db, Some(&thread_id)) {
                     return (true, Vec::new());
                 }
                 // The topic the owner is in (filed, or the router was sure): what was said there

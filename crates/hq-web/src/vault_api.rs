@@ -979,7 +979,9 @@ pub(crate) async fn note_update_handler(
     }
     index_web_note(&state, &abs, &updated);
     record_owner_write(&state, &abs);
-    Json(json!({"success": true, "path": rel})).into_response()
+    // The version just written, so the editor's next save is compared with it and not with the one before.
+    let hash = hq_db::search::content_hash(&updated);
+    Json(json!({"success": true, "path": rel, "hash": hash})).into_response()
 }
 
 /// Set or clear `pinned: true` in a note's frontmatter, leaving the rest as is.

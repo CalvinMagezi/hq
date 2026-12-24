@@ -48,8 +48,8 @@ Notes for working under `crates/hq-agent/`, moved out of the root `CLAUDE.md` so
   message's `image_parts`. `limit_for_request` keeps at most four in a request and none from before the
   model last answered in words; the history keeps them. `hq_llm::tool_images::lift` moves them into a
   user turn for chat completions and Responses (the Anthropic wire puts them inside `tool_result`), or
-  swaps them for a line of words when `model_reads_tool_pictures` says no. That list is separate from
-  `model_supports_vision`, which still gates the owner's own photos. Only the native chat registers the
+  swaps them for a line of words when `model_sees_pictures` says no. The photos the owner attaches
+  follow the same rule on all three wires (the owner's choice of 2026-12-24). Only the native chat registers the
   tool, never the MCP registry. It is in `Trait::UntrustedSource`: a picture can carry words.
 - **The front of a chat request stays put.** A provider's cache reads tool schemas, then the
   system message, then the history, so the first byte that differs from the last request costs the

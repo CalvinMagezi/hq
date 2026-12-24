@@ -1,0 +1,1 @@
+Editing a task on the web no longer loses what you typed when a helper changes the task meanwhile, when you tap a priority or status in the same form, or when HQ does not take the save. Saving sends only the fields you changed, so it no longer undoes what a helper wrote in another one.

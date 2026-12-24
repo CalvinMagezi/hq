@@ -7,6 +7,7 @@ import { dayLabel, dayPart, stretchLine } from '~/lib/topicWords'
 import { Sheet } from '../ui/Sheet'
 import type { OpenTopicOptions } from './TopicsContext'
 import { longDay } from '~/lib/time'
+import { standsLine } from '~/lib/topicStands'
 
 interface Open {
   onOpen: (topic: TopicRef, options?: OpenTopicOptions) => void
@@ -16,12 +17,14 @@ interface Open {
 export function TopicCard({ item, onOpen }: { item: CardItem } & Open) {
   const state = item.needsOwner ? t('topic_state_needs_you') : item.running ? t('topic_state_running') : t('topic_state_quiet')
   const when = stretchLine(item.firstAt, item.lastActivityAt, item.count)
-  const line = item.line ?? ''
+  const line = standsLine(item.line)
+  // Read aloud as its own sentence, not run into the time after it.
+  const said = line && !/[.!?…]$/.test(line) ? `${line}.` : line
   return (
     <button
       type="button"
       className={`hq-tcard${item.needsOwner ? ' is-warn' : ''}`}
-      aria-label={t('topic_card_label', { name: item.topic.name, state, line, when })}
+      aria-label={t('topic_card_label', { name: item.topic.name, state, line: said, when })}
       data-topic-card={item.topic.id}
       data-at={Date.parse(item.lastActivityAt) || undefined}
       onClick={() => onOpen(item.topic, { messageId: item.firstMessageId || undefined })}

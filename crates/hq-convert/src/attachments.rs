@@ -177,13 +177,25 @@ async fn prepare_one(
 ) -> (String, FileStatus) {
     let ext = extension(path);
     if let Some(mime) = vision_mime(path) {
-        out.body
-            .push_str(&format!("\n\n[Image attached: {}]", path.display()));
-        push_ocr_text(out, path).await;
         // The prompt names the original; the model is sent a copy sized for it.
-        out.images
-            .push(crate::model_image::for_model(path, mime).await);
-        return (mime.to_string(), FileStatus::Image);
+        let shown = crate::model_image::for_model(path).await;
+        out.body.push_str(&match &shown {
+            Ok(_) => format!("\n\n[Image attached: {}]", path.display()),
+            Err(_) => format!(
+                "\n\n[Image attached, not viewable by the model: {}]",
+                path.display()
+            ),
+        });
+        let read = push_ocr_text(out, path).await;
+        let status = match shown {
+            Ok(image) => {
+                out.images.push(image);
+                FileStatus::Image
+            }
+            Err(_) if read => FileStatus::Ocr,
+            Err(reason) => failed(reason),
+        };
+        return (mime.to_string(), status);
     }
     if OCR_ONLY_IMAGES.contains(&ext.as_str()) {
         out.body.push_str(&format!(
@@ -300,18 +312,22 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let shot = dir.path().join("shot.png");
         let blob = dir.path().join("archive.bin");
-        std::fs::write(&shot, b"not really a png").unwrap();
+        image::RgbImage::new(4, 4).save(&shot).unwrap();
         std::fs::write(&blob, b"\0\x01").unwrap();
+        let broken = dir.path().join("broken.png");
+        std::fs::write(&broken, b"not really a png").unwrap();
 
         let prepared = prepare_attachments(&[
             ("shot.png".into(), shot.clone()),
             ("archive.bin".into(), blob.clone()),
+            ("broken.png".into(), broken),
         ])
         .await;
 
         assert_eq!(prepared.images, vec![(shot, "image/png")]);
         assert_eq!(prepared.files[0].status, FileStatus::Image);
         assert_eq!(prepared.files[1].status, FileStatus::Unsupported);
+        assert!(matches!(prepared.files[2].status, FileStatus::Failed(_)));
         assert!(
             prepared
                 .body

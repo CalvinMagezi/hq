@@ -2,8 +2,8 @@
 //!
 //! A file whose root holds a list of like records becomes a table, with the
 //! attributes and child elements as columns. Anything else becomes an outline
-//! of element names, attributes and text. A file that is not well-formed is
-//! kept verbatim in a code block instead of being refused.
+//! of element names, attributes and text. A file that is not well-formed, or
+//! nests too deeply, is kept verbatim in a code block instead of being refused.
 //!
 //! External entities are never loaded, and entity expansion and node counts
 //! are capped by the parser.
@@ -13,6 +13,7 @@ use roxmltree::{Document, Node, ParsingOptions};
 use super::ir::{Block, Inline, ListItem, Parsed, Run, Table};
 use super::report::{LossKind, Losses};
 use super::text::decode;
+use super::xml_depth::too_deep;
 use crate::types::ConvertError;
 
 const MAX_OUTLINE_ITEMS: usize = 5000;
@@ -22,21 +23,23 @@ const MAX_COLUMNS: usize = 60;
 pub fn read(bytes: &[u8], max_nodes: u32, max_rows: usize) -> Result<Parsed, ConvertError> {
     let (text, _) = decode(bytes, declared_encoding(bytes).as_deref());
     let mut losses = Losses::default();
-    let parsed = Document::parse_with_options(
-        &text,
-        ParsingOptions {
-            allow_dtd: true,
-            nodes_limit: max_nodes,
-            ..ParsingOptions::default()
-        },
-    );
+    let parsed = if too_deep(&text) {
+        Err("nested too deeply to read".to_string())
+    } else {
+        Document::parse_with_options(
+            &text,
+            ParsingOptions {
+                allow_dtd: true,
+                nodes_limit: max_nodes,
+                ..ParsingOptions::default()
+            },
+        )
+        .map_err(|e| format!("not well-formed XML ({e})"))
+    };
     let doc = match parsed {
         Ok(d) => d,
         Err(e) => {
-            losses.note(
-                LossKind::NotWellFormed,
-                format!("not well-formed XML ({e}); kept as written"),
-            );
+            losses.note(LossKind::NotWellFormed, format!("{e}; kept as written"));
             let mut raw: String = text.chars().take(MAX_RAW_CHARS).collect();
             if text.chars().count() > MAX_RAW_CHARS {
                 raw.push_str("\n...");

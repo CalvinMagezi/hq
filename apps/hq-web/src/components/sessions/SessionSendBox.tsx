@@ -1,8 +1,10 @@
 import { t } from '~/strings'
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { Loader2, Send } from 'lucide-react'
 import { ErrorText } from './ErrorText'
 import { INTERRUPT_KEY, QUICK_KEYS, globalSessionsApi, type HarnessSession } from '~/lib/sessionsApi'
+import { useHelperWords } from '~/lib/helperWords'
+import { useGrowingBox } from '~/lib/useGrowingBox'
 
 /** How long the interrupt button stays armed before it falls back to unarmed. */
 const INTERRUPT_CONFIRM_MS = 4_000
@@ -87,7 +89,9 @@ interface Props {
 
 /** A message box for an agent that is ready, with the raw keys tucked away. */
 export function SessionSendBox({ session, onSent }: Props) {
-  const [text, setText] = useState('')
+  const [text, setText] = useHelperWords(session.id)
+  const box = useRef<HTMLTextAreaElement>(null)
+  useGrowingBox(box, text)
   const { send, busy, error } = useSend(session.id, onSent)
 
   const submitText = async () => {
@@ -104,6 +108,7 @@ export function SessionSendBox({ session, onSent }: Props) {
             </label>
             <textarea
               id="helper-message"
+              ref={box}
               value={text}
               onChange={(e) => setText(e.target.value)}
               onKeyDown={(e) => {

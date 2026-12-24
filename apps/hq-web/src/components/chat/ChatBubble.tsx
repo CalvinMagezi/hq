@@ -349,7 +349,7 @@ function DriverLabel({ driver }: { driver: DriverMeta }) {
     <div className="a-cap a-muted hq-msg-label" title={drove ? t('chat_helper_acted') : t('chat_helper_update')}>
       <Terminal className="a-ic xs" aria-hidden="true" />
       <span>
-        {t('chat_helper_label', { id: shortId(driver.sessionId).short })}
+        {t('chat_helper_label', { id: shortId(driver.sessionId).short.replace(/^helper /, '') })}
         {driver.reason && ` · ${driver.reason}`}
       </span>
       {drove && <span className="a-warn-t">{t('chat_acted_for_you')}</span>}

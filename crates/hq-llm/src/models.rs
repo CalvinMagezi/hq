@@ -142,33 +142,18 @@ fn strip_date_snapshot_suffix(name: &str) -> &str {
     }
 }
 
-/// Vision-capable model ids (FR-017). A standalone allowlist rather than a
-/// `ModelInfo` field: `KNOWN_MODELS` has dozens of literal entries with no
-/// capability metadata today, and adding a required field to all of them
-/// would be far more invasive than this list. Extend as providers add
-/// vision support and it's verified against their docs.
-pub fn model_supports_vision(model_id: &str) -> bool {
-    const VISION_MODELS: &[&str] = &[
-        // Per DeepSeek's API docs: deepseek-flash accepts images alongside
-        // text (screenshots, charts, photos). This is the default model.
-        "deepseek-flash",
-    ];
-    VISION_MODELS.contains(&model_id)
-}
-
-/// Whether a model can be shown the pictures a tool returned (a rendered slide, a screenshot).
+/// Whether a model can be shown pictures: the photos the owner attaches to a message and the ones
+/// a tool returned (a rendered slide, a screenshot).
 ///
-/// Separate from [`model_supports_vision`] on purpose: that list gates the photos the owner
-/// attaches, which are read on the device first and sent as pictures only to a model they were
-/// verified on. A picture HQ itself rendered from the owner's files goes to the chat model that
-/// already reads the same files as text, so the families whose docs say they take images are
-/// enough. The provider prefix (`anthropic/`, `openai/`, `google/`) and a trailing `-preview` or
-/// date do not matter; an unknown id is not shown pictures and gets a line of words instead.
-pub fn model_reads_tool_pictures(model_id: &str) -> bool {
-    if model_supports_vision(model_id) {
+/// The families are the ones whose docs say they take images. The provider prefix (`anthropic/`,
+/// `openai/`, `google/`) and a trailing `-preview` or date do not matter. An unknown id is not
+/// shown pictures and gets a line of words instead (`tool_images`).
+pub fn model_sees_pictures(model_id: &str) -> bool {
+    let bare = model_id.rsplit_once('/').map_or(model_id, |(_, m)| m);
+    // Per DeepSeek's docs only this one of theirs takes images.
+    if bare == "deepseek-flash" {
         return true;
     }
-    let bare = model_id.rsplit_once('/').map_or(model_id, |(_, m)| m);
     const FAMILIES: &[&str] = &[
         "claude-", "gpt-4o", "gpt-4.1", "gpt-5", "gpt-6", "gemini-", "o3", "o4-",
     ];
@@ -745,7 +730,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn tool_pictures_reach_the_families_that_take_images_and_no_unknown_model() {
+    fn pictures_reach_the_families_that_take_images_and_no_unknown_model() {
         for id in [
             "deepseek-flash",
             "anthropic/claude-sonnet-4-6",
@@ -754,7 +739,7 @@ mod tests {
             "openai/gpt-4o-mini",
             "google/gemini-2.5-pro",
         ] {
-            assert!(model_reads_tool_pictures(id), "{id}");
+            assert!(model_sees_pictures(id), "{id}");
         }
         for id in [
             "unknown-model",
@@ -762,17 +747,8 @@ mod tests {
             "llama3.2",
             "qwen/qwen3-coder",
         ] {
-            assert!(!model_reads_tool_pictures(id), "{id}");
+            assert!(!model_sees_pictures(id), "{id}");
         }
-        // The owner's photos keep the narrow list.
-        assert!(!model_supports_vision("anthropic/claude-sonnet-4-6"));
-    }
-
-    #[test]
-    fn model_supports_vision_matches_the_allowlist_only() {
-        assert!(model_supports_vision("deepseek-flash"));
-        assert!(!model_supports_vision("unknown-model"));
-        assert!(!model_supports_vision("deepseek-v4-pro"));
     }
 
     #[test]

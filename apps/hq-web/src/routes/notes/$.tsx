@@ -12,7 +12,7 @@ import { toastAlert, toastUndo } from '~/lib/toast'
 import { isSharedComputer } from '~/lib/sharedComputer'
 import { useInHub } from '~/lib/hubWindow'
 import { useEdition } from '~/lib/edition'
-import { useSharedConnection } from '~/lib/connection'
+import { hqAnswers, useSharedConnection } from '~/lib/connection'
 import { AboutNote } from '~/components/notes/AboutNote'
 import { noteQuery, noteTreeQuery, vaultKeys } from '~/lib/queries'
 import { NoteBody } from '~/components/suite/NoteBody'
@@ -37,6 +37,8 @@ import { TopicChips } from '~/components/vault/TopicChips'
 import { useNameTheTab } from '~/lib/docTitle'
 import type { TopicRef } from '~/lib/topicRef'
 import { countNotes, existsInTree, parentPath } from '~/components/vault/noteRows'
+import { useNoteDraft } from '~/lib/noteDrafts'
+import { stripFrontmatter } from '~/lib/noteConflict'
 import '~/components/vault/notes.css'
 
 const MD_ZOOM_MIN = 0.7
@@ -162,6 +164,8 @@ function VaultFileView({ filePath, content, hash, topics }: {
     const [startTyping] = useState(() => wantsEdit(filePath))
     const [editing, setEditing] = useState(startTyping)
     useEffect(() => clearEdit(filePath), [filePath])
+    const draft = useNoteDraft(filePath)
+    const unsaved = isMd && !editing && draft !== null && draft.text !== stripFrontmatter(content)
     const [moving, setMoving] = useState(false)
     const [sideOpen, setSideOpen] = useState(false)
     // From 1400 px the About panel is docked beside the note and can be folded away for good; below that it is a sheet.
@@ -241,7 +245,7 @@ function VaultFileView({ filePath, content, hash, topics }: {
         setExportMenu(null)
         const gate = exportGate({
             inHub,
-            away: connection !== 'connected' && connection !== 'ai_down',
+            away: !hqAnswers(connection),
             shared: isSharedComputer(),
         })
         if (gate === 'window') setExportNote(t('note_window_export'))
@@ -389,6 +393,12 @@ ${safeHtml}
     const body = (
         <Suspense fallback={<span role="status" className="a-skel t" aria-label={t('notes_viewer_loading')} />}>
             <div className="an-md" style={{ '--note-w': noteWidthCss(noteWidth) } as CSSProperties}>
+                {unsaved && (
+                    <div role="status" className="a-banner">
+                        <span>{t('note_draft_waiting')}</span>
+                        <button type="button" className="a-link" onClick={() => setEditing(true)}>{t('note_leave_keep')}</button>
+                    </div>
+                )}
                 {isMd && <NoteMeta path={filePath} />}
                 {isMd && !editing && filePath.startsWith('Notebooks/') && <TopicChips path={filePath} kind="note" topics={topics} />}
                 {viewer}
