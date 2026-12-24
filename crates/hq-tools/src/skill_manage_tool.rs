@@ -281,6 +281,9 @@ impl HqTool for SkillManageTool {
         "skills"
     }
 
+    fn checks_arguments(&self) -> bool {
+        true
+    }
     async fn execute(&self, args: Value) -> Result<Value> {
         let action = args
             .get("action")

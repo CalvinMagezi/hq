@@ -303,12 +303,15 @@ in the reply, whose body is one JSON object: {\"type\": \"line\"|\"bar\"|\"pie\"
 \"labels\": [string], \"series\": [{\"name\": string, \"values\": [number]}]} with one value per label. \
 Use it instead of ASCII bars or Mermaid, and still state the key numbers in the text.";
 
-/// The apps turn one last line of a reply into tap buttons, so the owner does not type an answer.
-const QUICK_REPLY_GUIDANCE: &str = "\n\nWhen your reply ends by asking the owner to choose or confirm something, end it with one \
-last line `Quick replies: <answer> | <answer>` (two or three short, concrete answers, each under 60 characters, \
-written as the owner would say them, such as `Yes, restart it | No, leave it as it is`). The apps show them as buttons \
-and send the tapped text as the owner's reply. Leave the line out when the question is open-ended, and always for \
-anything that approves access, uses a credential, spends money, deletes or overwrites something, or goes to production: \
+/// The apps turn one last line of a reply into tap buttons, so the owner types as little as possible.
+const QUICK_REPLY_GUIDANCE: &str = "\n\nThe owner would rather tap than type. End a reply with one last line \
+`Quick replies: <option> | <option>`: two or three things they are most likely to say next, your recommendation first. \
+The apps show them as buttons and send the tapped text as the owner's message. When you ask something, they are the \
+answers (`Yes, restart it | No, leave it as it is`). When you suggest or report something, each is work you start the \
+moment it is tapped (`Get me the preview`, `Send a helper to finish it`), never advice repeated or something they must \
+go and do. Write each for this reply, under 60 characters, in the owner's words, with no links; never a stock line like \
+`Tell me more`. Leave the line out when nothing specific fits or the question is open-ended, and always for anything \
+that approves access, uses a credential, spends money, deletes or overwrites something, or goes to production: \
 those go through an approval, never a button.";
 
 /// When HQ asks and when it acts (brief 5.2). The tool itself is deferred on a phone, so this names it.

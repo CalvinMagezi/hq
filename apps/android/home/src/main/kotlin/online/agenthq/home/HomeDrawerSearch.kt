@@ -111,6 +111,8 @@ internal fun AppDrawer(
         )
     }
     val ask = query.trim().takeIf { it.isNotEmpty() && apps.any { app -> app.packageName == HQ_PACKAGE } }
+    val quick = remember(query) { quickAction(query) }
+    val screens = remember(query) { systemScreens(query) }
     val keyboard = LocalSoftwareKeyboardController.current
     val context = LocalContext.current
     val dismiss = { keyboard?.hide(); close() }
@@ -119,13 +121,26 @@ internal fun AppDrawer(
     val openNote: (HqRecentNote) -> Unit = { if (context.openHqLink(noteHqLink(it.path))) dismiss() }
     val openEvent: () -> Unit = { if (context.openCalendarApp()) dismiss() }
     val askHq: (String) -> Unit = { if (context.askHq(it)) dismiss() }
+    val done: (Boolean) -> Unit = { if (it) dismiss() else context.showMessage(R.string.search_action_failed) }
+    val openScreen: (SystemScreen) -> Unit = { done(context.openScreen(it)) }
+    val runQuick: (QuickAction) -> Unit = { action ->
+        done(
+            when (action) {
+                is QuickAction.Sum -> context.copySum(action.result)
+                is QuickAction.Dial -> context.dial(action.number)
+                is QuickAction.Timer -> context.startTimer(action.seconds)
+            },
+        )
+    }
     // Enter opens whatever is listed first.
     val submit: () -> Unit = {
         val app = matches.firstOrNull()
         val row = found.rows.firstOrNull()
         val note = found.notes.firstOrNull()
         when {
+            quick != null -> runQuick(quick)
             app != null -> launchMatch(app)
+            screens.isNotEmpty() -> openScreen(screens.first())
             row != null -> openRow(row)
             note != null -> openNote(note)
             found.events.isNotEmpty() -> openEvent()
@@ -147,21 +162,11 @@ internal fun AppDrawer(
             if (style == HomeStyle.Minimal) AlphabeticalApps(apps, reduceMotion, launchMatch)
             else AppDrawerGrid(apps, arrangement, dismiss, launch)
         } else {
-            DrawerSearchResults(query, matches, found, ask, reduceMotion, launchMatch, openRow, openNote, openEvent, askHq)
+            DrawerSearchResults(
+                query, matches, found, ask, reduceMotion, launchMatch, openRow, openNote, openEvent, askHq,
+                QuickRows(quick, screens, runQuick, openScreen),
+            )
         }
-    }
-}
-
-@Composable
-internal fun AlphabeticalApps(apps: List<LaunchableApp>, reduceMotion: Boolean, launch: (LaunchableApp) -> Unit) {
-    val title = stringResource(R.string.all_apps)
-    LazyColumn(
-        Modifier.fillMaxSize().semantics { paneTitle = title },
-        overscrollEffect = if (reduceMotion) null else rememberOverscrollEffect(),
-        flingBehavior = if (reduceMotion) NoScrollFling else ScrollableDefaults.flingBehavior(),
-    ) {
-        item { SearchHeading(title) }
-        appRows(apps, launch)
     }
 }
 
@@ -170,6 +175,14 @@ private data class HqMatches(
     val rows: List<HqSearchRow>,
     val notes: List<HqRecentNote>,
     val events: List<HqCalendarEvent>,
+)
+
+/** What the words themselves can do, and the phone's own screens they name. */
+private class QuickRows(
+    val action: QuickAction?,
+    val screens: List<SystemScreen>,
+    val run: (QuickAction) -> Unit,
+    val open: (SystemScreen) -> Unit,
 )
 
 @Composable
@@ -184,7 +197,9 @@ private fun DrawerSearchResults(
     openNote: (HqRecentNote) -> Unit,
     openEvent: () -> Unit,
     askHq: (String) -> Unit,
+    quick: QuickRows,
 ) {
+    val context = LocalContext.current
     val list = remember { LazyListState() }
     LaunchedEffect(query) { list.scrollToItem(0) }
     LazyColumn(
@@ -193,9 +208,26 @@ private fun DrawerSearchResults(
         overscrollEffect = if (reduceMotion) null else rememberOverscrollEffect(),
         flingBehavior = if (reduceMotion) NoScrollFling else ScrollableDefaults.flingBehavior(),
     ) {
+        quick.action?.let { action ->
+            item {
+                when (action) {
+                    is QuickAction.Sum -> SearchRow("= ${action.result}", stringResource(R.string.search_copy_result)) {
+                        quick.run(action)
+                    }
+                    is QuickAction.Dial -> SearchRow(stringResource(R.string.search_dial, action.number)) { quick.run(action) }
+                    is QuickAction.Timer -> SearchRow(
+                        stringResource(R.string.search_timer, context.timerLength(action.seconds)),
+                    ) { quick.run(action) }
+                }
+            }
+        }
         if (apps.isNotEmpty()) {
             item { SearchHeading(stringResource(R.string.search_apps)) }
             appRows(apps, launch)
+        }
+        if (quick.screens.isNotEmpty()) {
+            item { SearchHeading(stringResource(R.string.search_settings)) }
+            items(quick.screens) { screen -> SearchRow(stringResource(screen.label)) { quick.open(screen) } }
         }
         if (found.rows.isNotEmpty()) {
             item { SearchHeading(stringResource(R.string.search_hq)) }
@@ -225,12 +257,12 @@ private fun DrawerSearchResults(
     }
 }
 
-private fun LazyListScope.appRows(apps: List<LaunchableApp>, launch: (LaunchableApp) -> Unit) {
+internal fun LazyListScope.appRows(apps: List<LaunchableApp>, launch: (LaunchableApp) -> Unit) {
     items(apps, key = LaunchableApp::id) { app -> SearchRow(app.label, app = app) { launch(app) } }
 }
 
 @Composable
-private fun SearchHeading(label: String) {
+internal fun SearchHeading(label: String) {
     BasicText(
         label,
         Modifier.padding(Tokens.Gap).semantics { heading() },

@@ -184,6 +184,8 @@ export function ChatView({ active, threadId, openTopic }: Props) {
     liveTurn,
     connected,
     draft,
+    outboxChat,
+    offRecord,
     sendChat,
     setReplyTo,
     focusInput,

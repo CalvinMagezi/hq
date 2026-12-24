@@ -44,7 +44,8 @@ pub(crate) fn turn_ended() {
 pub(crate) const CHECK_IN: &str = "check-in";
 
 const MODE_UPDATE: &str = "update";
-const MODE_DRIVE: &str = "drive";
+pub(crate) use chain::MODE_CHAIN;
+pub(crate) const MODE_DRIVE: &str = "drive";
 
 pub(crate) fn spawn_session_driver(state: Arc<WsState>) {
     let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<String>();

@@ -1213,7 +1213,9 @@ impl ChatTurn {
             return;
         };
         let line = match failure {
-            None => hq_tools::routines::prompt::result_line(content),
+            None => hq_tools::routines::prompt::result_line(
+                &hq_core::quick_replies::split_trailer(content).0,
+            ),
             Some(reason) => format!("Did not finish: {reason}"),
         };
         if let Err(e) = hq_db::routines::finish_run(
@@ -1303,7 +1305,8 @@ impl ChatTurn {
         // A pulse turn that found nothing for the owner says `NO_REPLY`: nothing is saved or shown.
         let silent = failure.is_none() && {
             let mut record = self.record.lock().unwrap_or_else(|e| e.into_inner());
-            let silent = record.is_pulse_wrap() && content.trim() == crate::pulse::NO_REPLY;
+            let said = hq_core::quick_replies::split_trailer(content).0;
+            let silent = record.is_pulse_wrap() && said.trim() == crate::pulse::NO_REPLY;
             if silent {
                 record.silence();
             }
@@ -1329,7 +1332,7 @@ impl ChatTurn {
         let unseen = if streamed {
             unseen
         } else {
-            content.to_string()
+            hq_core::quick_replies::split_trailer(content).0
         };
         if !unseen.is_empty() {
             self.send(TextDelta {
@@ -1348,24 +1351,18 @@ impl ChatTurn {
         // A routine's answer is what the owner asked for in writing, so it notifies like a reply.
         // So does a pulse turn that says work is done, unless it asks something: that is a need.
         let said = failure.is_none() && !content.trim().is_empty();
-        let tells = self
-            .record
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .tells_owner()
-            && !crate::reply_notice::proposes_to_owner(content);
+        let (tells, wants) = {
+            let record = self.record.lock().unwrap_or_else(|e| e.into_inner());
+            (record.tells_owner(), record.wants_owner(content))
+        };
+        let tells = tells && !wants;
         let for_owner = self.is_owner_reply() || (said && (tells || self.routine_run().is_some()));
         self.send(TurnEnd {
             thread_id: self.tid.clone(),
             message_id,
             waiting_for_owner: Some(waiting),
             for_owner: Some(for_owner),
-            needs_owner: Some(
-                !for_owner
-                    && failure.is_none()
-                    && self.ask.is_none()
-                    && crate::reply_notice::proposes_to_owner(content),
-            ),
+            needs_owner: Some(!for_owner && failure.is_none() && self.ask.is_none() && wants),
             topic_chat: topic_chat::of(&self.db, self.tid.as_deref()),
             ..Default::default()
         });
@@ -1819,6 +1816,43 @@ mod tests {
         }
     }
 
+    /// The buttons' line is never text on a screen: not while the reply streams, not for a page
+    /// that joins part way, and words that only start like it are shown.
+    #[tokio::test]
+    async fn the_line_that_becomes_buttons_is_held_back_from_the_stream() {
+        let state = test_state();
+        let mut rx = state.tx.subscribe();
+        let mut stream = |parts: &[&str]| {
+            let turn = ChatTurn {
+                db: state.db.clone(),
+                tx: state.tx.clone(),
+                turns: state.active_chat_turns.clone(),
+                tid: Some("t".into()),
+                record: Arc::new(std::sync::Mutex::new(TurnRecord::default())),
+                ask: None,
+                spoken: None,
+                offer: None,
+                device: None,
+                secret_requests: state.secret_requests.clone(),
+            };
+            let sink = turn.event_sink(Arc::new(AtomicBool::new(false)));
+            for p in parts {
+                sink(SessionEvent::TextDelta(p.to_string()));
+            }
+            let mut shown = String::new();
+            while let Ok(ev) = rx.try_recv() {
+                let ev: serde_json::Value = serde_json::from_str(&ev).unwrap();
+                shown.push_str(ev["content"].as_str().unwrap());
+            }
+            let record = turn.record.lock().unwrap();
+            assert_eq!(record.content_so_far(), shown);
+            shown
+        };
+        let parts = ["Done", ".\nQui", "ck rep", "lies: Check it", " | Undo it"];
+        assert_eq!(stream(&parts), "Done.\n");
+        assert_eq!(stream(&["Quick", " note: é", " ok"]), "Quick note: é ok");
+    }
+
     /// A pulse wrap turn that says `NO_REPLY` leaves nothing in the chat and no alert; any other
     /// reply from the same turn is saved like one from a driver.
     #[tokio::test]
@@ -1827,6 +1861,13 @@ mod tests {
         for (text, tell, saved, for_owner, needs) in [
             ("NO_REPLY", false, false, false, false),
             ("NO_REPLY", true, false, false, false),
+            (
+                "NO_REPLY\nQuick replies: Start 023 | Not now",
+                true,
+                false,
+                false,
+                false,
+            ),
             ("Two helpers finished.", false, true, false, false),
             ("The fix is merged.", true, true, true, false),
             (

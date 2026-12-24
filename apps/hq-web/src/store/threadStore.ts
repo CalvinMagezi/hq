@@ -11,6 +11,7 @@ import type { ReplyFile } from '~/lib/replyFiles'
 import type { RecordedVia } from '~/lib/threadApi'
 import type { NoticeMeta, WorkStamp } from '~/lib/workStamp'
 import type { TopicRef } from '~/lib/topicRef'
+import type { QuickKind } from '~/lib/quickReplies'
 
 // What survives on the device for instant chat loads: recent threads and their latest messages.
 const SAVED_THREADS = 20
@@ -83,6 +84,8 @@ export interface ThreadMessage {
   nextSteps?: NextStep[]
   /** Two or three answers this card offers as buttons, chosen at the source (`meta.quick_replies`); a tap sends that text as the reply to this card. */
   quickReplies?: string[]
+  /** What those buttons are (`meta.quick_kind`); absent on a card from before kinds, which is a question. */
+  quickKind?: QuickKind
   /** The settings cards this reply shows, by id (`meta.settings_cards`); HQ describes each card when it is drawn. */
   settingsCards?: string[]
   /** Outside-text source that tainted this reply (`meta.taint`), when non-null. */

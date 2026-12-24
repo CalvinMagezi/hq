@@ -109,7 +109,7 @@ internal fun HomePages(
                         feed, locked, hq, hqApp, actions::launch, reduceMotion, minimal, openSearch, arrangement, actions.todayWidgets,
                         suggested, suggestedFits,
                     )
-                    minimal -> AlphabeticalApps(snapshot?.apps.orEmpty(), reduceMotion, actions::launch)
+                    minimal -> AlphabeticalApps(snapshot?.apps.orEmpty(), reduceMotion, actions::launch, openSearch)
                     page >= pages -> AddHomePage(
                         actions::addPage, Modifier.homeTarget(arrangement, HomeTarget(emptyPage = page)),
                     )
