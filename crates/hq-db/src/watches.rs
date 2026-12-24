@@ -1,4 +1,4 @@
-//! Watches (`sql/270_watchers.sql`): the `watcher` chat tool writes a row, the daemon looks at what
+//! Watches (`sql/271_watchers.sql`): the `watcher` chat tool writes a row, the daemon looks at what
 //! HQ can see and the phone reports what only it can, and each firing is an event said once.
 //! Never leaves the device.
 
