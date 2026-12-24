@@ -29,14 +29,8 @@ fn text<'a>(value: &'a Value, key: &str) -> &'a str {
 
 /// A stored UTC time on this machine's clock; anything else as it is.
 fn on_this_clock(at: &str) -> String {
-    chrono::DateTime::parse_from_rfc3339(at).map_or_else(
-        |_| at.to_string(),
-        |t| {
-            t.with_timezone(&chrono::Local)
-                .format("%Y-%m-%d %H:%M")
-                .to_string()
-        },
-    )
+    chrono::DateTime::parse_from_rfc3339(at)
+        .map_or_else(|_| at.to_string(), |t| super::own_clock(&t))
 }
 
 fn render(report: &Value, out: &mut dyn Write) -> Result<()> {

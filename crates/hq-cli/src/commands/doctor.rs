@@ -385,7 +385,16 @@ fn backup_lines(health: &hq_backup::health::Health) -> Vec<String> {
 fn report_agent_sandbox(config: &HqConfig) {
     let sb = &config.agent_host.sandbox;
     println!("\nCoding-agent sandbox");
-    println!("  --  default profile: {:?}", sb.profile);
+    use hq_core::config::SandboxProfile;
+    let profile = match sb.profile {
+        SandboxProfile::Open => {
+            "open: agents read and write your files, but not HQ's own keys or other accounts' logins"
+        }
+        SandboxProfile::Strict => {
+            "strict: agents reach their project and the allowed network addresses only"
+        }
+    };
+    println!("  --  default profile is {profile}");
     if sb.strict_paths.is_empty() {
         println!("  --  no strict_paths: every folder runs under the default profile");
         return;

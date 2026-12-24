@@ -149,6 +149,18 @@ pub mod vault_health;
 pub mod vault_import;
 pub mod verify;
 
+/// A moment on this machine's own clock, the way every command prints one.
+pub(crate) fn own_clock<Tz: chrono::TimeZone>(at: &chrono::DateTime<Tz>) -> String {
+    at.with_timezone(&chrono::Local)
+        .format("%Y-%m-%d %H:%M")
+        .to_string()
+}
+
+/// [`own_clock`] for a stored count of seconds; the bare number when it is no date.
+pub(crate) fn own_clock_secs(at: i64) -> String {
+    chrono::DateTime::from_timestamp(at, 0).map_or_else(|| at.to_string(), |t| own_clock(&t))
+}
+
 /// How a command ends after printing its list of words. Asked for (nothing typed, or "help") that
 /// is the answer; a word it does not know is a mistake, so a script or a typo does not pass for
 /// work done.
