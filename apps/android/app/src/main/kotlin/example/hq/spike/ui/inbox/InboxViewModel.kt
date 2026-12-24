@@ -18,6 +18,8 @@ import example.hq.spike.data.HqUnavailable
 import example.hq.spike.ui.helpers.AnswerCheck
 import example.hq.spike.ui.helpers.HelperWords
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.update
@@ -267,30 +269,35 @@ class InboxViewModel(app: Application) : AndroidViewModel(app) {
         refreshBanner()
         val turn = reads.begin()
         readAt = System.currentTimeMillis()
-        val pending = try { client.notifications("pending", PENDING_LIMIT) } catch (e: HqUnavailable) { null }
-        if (frozen) return
-        if (pending == null) {
-            if (reads.lands(turn)) _state.update { it.copy(loaded = true, offline = true) }
-            return
+        coroutineScope {
+            // Asked together: none of these needs another's answer, and one after the other the waiting cards came after their sum.
+            val historyRead = async { try { client.notifications("history", HISTORY_LIMIT) } catch (e: HqUnavailable) { null } }
+            // An HQ without the route (older build) says so: no requests. A link that failed says nothing, and the card stays with what was typed into it.
+            val secretsRead = async { try { client.pendingSecrets() } catch (e: HqUnavailable) { secretsAfter(e, _state.value.secrets) } }
+            if (_state.value.tab == InboxTab.Done) launch { loadSites() }
+            val pending = try { client.notifications("pending", PENDING_LIMIT) } catch (e: HqUnavailable) { null }
+            if (frozen) return@coroutineScope
+            if (pending == null) {
+                if (reads.lands(turn)) _state.update { it.copy(loaded = true, offline = true) }
+                return@coroutineScope
+            }
+            val history = historyRead.await()
+            if (frozen) return@coroutineScope
+            val lists = inboxLists(pending.items, history?.items.orEmpty()).let { l -> InboxLists(withGrantDetails(withDeviceNames(l.needs)), l.updates, l.done) }
+            val starters = if (lists.needs.any { it.kind == CardKind.SandboxGrant }) {
+                try { client.sandboxGrantStarters() } catch (e: HqUnavailable) { _state.value.sandboxStarters }
+            } else {
+                _state.value.sandboxStarters
+            }
+            // Asked only when two or more pieces of finished work wait; an HQ without the route has none to offer.
+            val handoffsSafe = if (lists.needs.count { it.sourceTask == HandoffDesk.SOURCE } < HandoffDesk.MIN) 0 else
+                try { HandoffDesk.safeCount(client.handoffs(), lists.needs) } catch (e: HqUnavailable) { 0 }
+            val secrets = secretsRead.await()
+            if (!reads.lands(turn)) return@coroutineScope
+            val leaving = queue.pending
+            // A poll that began before an answer landed must not bring its card back beside the receipt.
+            _state.update { it.copy(secrets = secrets.filter { s -> it.secretReceipts.none { r -> r.resolution.requestId == s.requestId } }, loaded = true, offline = false, needs = lists.needs.filter { n -> !leaving.containsAll(n.ids) }, updates = lists.updates.filter { u -> !leaving.containsAll(u.ids) }, done = lists.done, handoffsSafe = handoffsSafe, sandboxStarters = starters, details = it.details?.let { d -> lists.needs.firstOrNull { n -> n.id == d.id } }, ownerOnlyCount = pending.needsOwnerOnly, checkedAt = InboxWords.clock(java.time.OffsetDateTime.now().toString())) }
         }
-        val history = try { client.notifications("history", HISTORY_LIMIT) } catch (e: HqUnavailable) { null }
-        if (frozen) return
-        val lists = inboxLists(pending.items, history?.items.orEmpty()).let { l -> InboxLists(withGrantDetails(withDeviceNames(l.needs)), l.updates, l.done) }
-        val starters = if (lists.needs.any { it.kind == CardKind.SandboxGrant }) {
-            try { client.sandboxGrantStarters() } catch (e: HqUnavailable) { _state.value.sandboxStarters }
-        } else {
-            _state.value.sandboxStarters
-        }
-        if (_state.value.tab == InboxTab.Done) loadSites()
-        // Asked only when two or more pieces of finished work wait; an HQ without the route has none to offer.
-        val handoffsSafe = if (lists.needs.count { it.sourceTask == HandoffDesk.SOURCE } < HandoffDesk.MIN) 0 else
-            try { HandoffDesk.safeCount(client.handoffs(), lists.needs) } catch (e: HqUnavailable) { 0 }
-        // An HQ without the route (older build) says so: no requests. A link that failed says nothing, and the card stays with what was typed into it.
-        val secrets = try { client.pendingSecrets() } catch (e: HqUnavailable) { secretsAfter(e, _state.value.secrets) }
-        if (!reads.lands(turn)) return
-        val leaving = queue.pending
-        // A poll that began before an answer landed must not bring its card back beside the receipt.
-        _state.update { it.copy(secrets = secrets.filter { s -> it.secretReceipts.none { r -> r.resolution.requestId == s.requestId } }, loaded = true, offline = false, needs = lists.needs.filter { n -> !leaving.containsAll(n.ids) }, updates = lists.updates.filter { u -> !leaving.containsAll(u.ids) }, done = lists.done, handoffsSafe = handoffsSafe, sandboxStarters = starters, details = it.details?.let { d -> lists.needs.firstOrNull { n -> n.id == d.id } }, ownerOnlyCount = pending.needsOwnerOnly, checkedAt = InboxWords.clock(java.time.OffsetDateTime.now().toString())) }
     }
 
     /** Reads again after the owner answered something, and drops any read already on its way: that one still lists what was answered. */

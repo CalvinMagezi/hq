@@ -68,7 +68,9 @@ class KeysService : InputMethodService(), SavedStateRegistryOwner {
             setContent {
                 val panel = ClipPanel(clips, offeredClip, ::openClipboard, clipActions)
                 val mic = MicKey(micShown, voice, ::tapMic)
-                KeyboardView(typist.layout, typist.strip, { haptic(this) }, ::press, ::repeatDelete, typist::pick, panel, mic)
+                // No sliding in a password field: the cursor's way is found by reading the text, and that is never read.
+                val cursor = if (micShown) CursorSlide({ step -> slide(this, step) }) else CursorSlide.None
+                KeyboardView(typist.layout, { typist.strip }, { haptic(this) }, ::press, ::repeatDelete, typist::pick, panel, mic, cursor)
             }
         }
     }
@@ -175,6 +177,13 @@ class KeysService : InputMethodService(), SavedStateRegistryOwner {
     }
 
     private fun repeatDelete(repeat: Repeat) = typist.repeatDelete(repeat)
+
+    private fun slide(view: View, step: Int) {
+        dictator.cancel()
+        voice = VoiceState.Off
+        view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+        typist.moveCursor(step)
+    }
 
     override fun onDestroy() {
         dictator.cancel()
