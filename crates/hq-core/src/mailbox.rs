@@ -46,14 +46,6 @@ fn ensure_mailbox(vault_path: &Path, harness_id: &str) -> Result<PathBuf> {
 ///
 /// Uses atomic write (tmp file + rename) to prevent partial reads.
 pub fn send_message(vault_path: &Path, message: &MailboxMessage) -> Result<()> {
-    send_message_quietly(vault_path, message)?;
-    ARRIVALS.notify_waiters();
-    Ok(())
-}
-
-/// [`send_message`] without ringing [`arrivals`]: for a worker putting a message back after it
-/// failed, which must wait for the next timer and not wake itself into a loop.
-pub fn send_message_quietly(vault_path: &Path, message: &MailboxMessage) -> Result<()> {
     let mailbox_dir = ensure_mailbox(vault_path, &message.to)?;
 
     let filename = format!(
@@ -73,7 +65,7 @@ pub fn send_message_quietly(vault_path: &Path, message: &MailboxMessage) -> Resu
         msg_type = ?message.msg_type,
         "mailbox: message delivered"
     );
-
+    ARRIVALS.notify_waiters();
     Ok(())
 }
 
@@ -135,6 +127,90 @@ pub fn receive_messages(vault_path: &Path, harness_id: &str) -> Result<Vec<Mailb
     }
 
     Ok(messages)
+}
+
+/// Subdirectory holding the messages a worker has taken and not finished ([`take_each`]).
+pub const TAKEN_DIR: &str = "taken";
+
+/// A message a worker holds while it works on it. Its file waits in [`TAKEN_DIR`] until
+/// [`Taken::done`], so a process that stops half way through has not lost it.
+#[derive(Debug)]
+#[must_use = "a taken message stays set aside until it is finished or put back"]
+pub struct Taken {
+    pub message: MailboxMessage,
+    held: PathBuf,
+    home: PathBuf,
+}
+
+impl Taken {
+    /// The work is finished: the message is gone for good.
+    pub fn done(self) {
+        if let Err(e) = std::fs::remove_file(&self.held) {
+            warn!(path = %self.held.display(), error = %e, "mailbox: a finished message could not be removed");
+        }
+    }
+
+    /// The work failed: the message waits for the next look, without ringing [`arrivals`].
+    pub fn put_back(self) {
+        if let Err(e) = std::fs::rename(&self.held, &self.home) {
+            warn!(path = %self.held.display(), error = %e, "mailbox: a message could not be put back, it returns at the next start");
+        }
+    }
+}
+
+/// Takes a harness's messages one at a time, oldest first, for work that is slow enough to be
+/// interrupted. A message is moved aside only when its turn comes.
+pub fn take_each(
+    vault_path: &Path,
+    harness_id: &str,
+) -> Result<impl Iterator<Item = Taken> + use<>> {
+    let files = message_files(vault_path, harness_id)?;
+    let taken_dir = vault_path
+        .join(MAILBOX_DIR)
+        .join(harness_id)
+        .join(TAKEN_DIR);
+    if !files.is_empty() {
+        std::fs::create_dir_all(&taken_dir)?;
+    }
+    Ok(files.into_iter().filter_map(move |home| {
+        let message = match std::fs::read_to_string(&home)
+            .map_err(anyhow::Error::from)
+            .and_then(|text| Ok(serde_json::from_str::<MailboxMessage>(&text)?))
+        {
+            Ok(message) => message,
+            Err(e) => {
+                warn!(path = %home.display(), error = %e, "mailbox: a message could not be read");
+                return None;
+            }
+        };
+        let held = taken_dir.join(home.file_name()?);
+        // Whoever moves the file has the message.
+        if let Err(e) = std::fs::rename(&home, &held) {
+            warn!(path = %home.display(), error = %e, "mailbox: a message could not be taken");
+            return None;
+        }
+        Some(Taken {
+            message,
+            held,
+            home,
+        })
+    }))
+}
+
+/// Puts back what a worker had taken when its process stopped. Call it once, before the worker
+/// starts: a message taken by a worker that is still running would be worked on twice.
+pub fn put_back_unfinished(vault_path: &Path, harness_id: &str) -> Result<usize> {
+    validate_harness_id(harness_id)?;
+    let mailbox_dir = vault_path.join(MAILBOX_DIR).join(harness_id);
+    let mut back = 0;
+    for held in message_files_in(&mailbox_dir.join(TAKEN_DIR))? {
+        let Some(name) = held.file_name() else {
+            continue;
+        };
+        std::fs::rename(&held, mailbox_dir.join(name))?;
+        back += 1;
+    }
+    Ok(back)
 }
 
 /// Peek at messages without consuming them.
@@ -294,6 +370,36 @@ mod tests {
             (read(), other.join().unwrap())
         });
         assert_eq!(one + two, 50, "{one} and {two}");
+    }
+
+    #[test]
+    fn a_message_being_worked_on_survives_a_stop() {
+        let tmp = TempDir::new().unwrap();
+        for text in ["one", "two", "three"] {
+            let mut msg = new_message("a", "b", MailboxMessageType::Direct, None, text, None);
+            msg.timestamp += chrono::Duration::milliseconds(text.len() as i64 * 100);
+            send_message(tmp.path(), &msg).unwrap();
+        }
+        let waiting = || message_count(tmp.path(), "b").unwrap();
+        {
+            let mut each = take_each(tmp.path(), "b").unwrap();
+            each.next().unwrap().done();
+            // The process stops here, with the second in hand and the third not looked at.
+            let _in_hand = each.next().unwrap();
+            assert_eq!(waiting(), 1);
+        }
+        assert_eq!(put_back_unfinished(tmp.path(), "b").unwrap(), 1);
+        assert_eq!(waiting(), 2);
+        assert_eq!(put_back_unfinished(tmp.path(), "b").unwrap(), 0);
+
+        for taken in take_each(tmp.path(), "b").unwrap() {
+            taken.put_back();
+        }
+        assert_eq!(waiting(), 2, "a failed message waits for the next look");
+        take_each(tmp.path(), "b").unwrap().for_each(Taken::done);
+        assert_eq!(waiting(), 0);
+        assert_eq!(put_back_unfinished(tmp.path(), "b").unwrap(), 0);
+        assert_eq!(put_back_unfinished(tmp.path(), "nobody").unwrap(), 0);
     }
 
     #[test]
