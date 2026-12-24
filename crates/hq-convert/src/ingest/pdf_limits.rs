@@ -3,9 +3,6 @@
 //! `hayro` reads arrays and dictionaries by calling itself, and runs a drawing as often as the
 //! page asks. A few kilobytes can then use up the stack, which ends the whole program, or draw one
 //! line of text a billion times. These checks run first and need little memory themselves.
-//!
-//! Not covered: a page tree that lists the same branch over and over, which `hayro` unfolds while
-//! it opens the file. The time limit around the reader ends the wait for that one.
 
 use std::collections::HashMap;
 use std::io::Read;
@@ -25,28 +22,24 @@ const MAX_OPEN: usize = 10_000;
 const MAX_UNPACKED: u64 = 256 << 20;
 /// Most drawing states kept open at once: each one takes the reader about 600 bytes.
 const MAX_SAVED: usize = 10_000;
-/// Most branches in the page tree, which is read by calling itself for each level.
-const MAX_BRANCHES: usize = 4_000;
+/// Most bytes one piece of text may hold. The reader sets out all of its letters, at about 200
+/// bytes each, before it hands over the first.
+const MAX_TEXT: usize = 1 << 20;
 /// Most letter widths written out for one font, which can have 65,536 letters.
 const MAX_WIDTHS: u64 = 1_000_000;
 /// What running one drawing costs on top of its length, in bytes.
 const RUN_COST: u64 = 500;
 
-/// Counts how deep `[` and `<<` nest, and the branches of the page tree.
+/// Counts how deep `[` and `<<` nest.
 #[derive(Default)]
 struct Nesting {
     open: usize,
-    branches: usize,
     before: u8,
 }
 
 impl Nesting {
     /// Whether it stays below the limit.
     fn holds(&mut self, bytes: &[u8]) -> bool {
-        self.branches += memchr::memmem::find_iter(bytes, b"/Kids").count();
-        if self.branches > MAX_BRANCHES {
-            return false;
-        }
         for &byte in bytes {
             let pair = std::mem::replace(&mut self.before, byte) == byte;
             match byte {
@@ -158,7 +151,15 @@ pub struct Work {
     /// How long the parts of pages are, unpacked.
     sizes: HashMap<ObjectIdentifier, u64>,
     /// Drawings already added up. `None` while one is being added up: it draws itself.
-    known: HashMap<ObjectIdentifier, Option<u64>>,
+    known: HashMap<(ObjectIdentifier, Option<Names>), Option<u64>>,
+    pages: usize,
+}
+
+/// Whose list of names is in force. What a name stands for is not the same in another list.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+enum Names {
+    Page(usize),
+    Drawing(ObjectIdentifier),
 }
 
 impl Work {
@@ -187,19 +188,32 @@ impl Work {
         if !Nesting::default().holds(content) {
             return None;
         }
-        self.of(content, page.resources(), 0)
+        self.pages += 1;
+        self.of(content, page.resources(), Names::Page(self.pages), 0)
             .filter(|work| *work <= most)
     }
 
-    fn of(&mut self, content: &[u8], resources: &Resources<'_>, depth: u32) -> Option<u64> {
+    fn of(
+        &mut self,
+        content: &[u8],
+        resources: &Resources<'_>,
+        names: Names,
+        depth: u32,
+    ) -> Option<u64> {
         let mut total = RUN_COST + content.len() as u64;
-        let named = draws(resources);
+        let named = !resources.x_objects.is_empty();
         let mut saved = 0usize;
         let mut steps = UntypedIter::new(content);
         while let Some(step) = steps.next() {
             match &**step.operator {
                 b"q" => saved += 1,
                 b"Q" => saved = saved.saturating_sub(1),
+                b"Tj" | b"TJ" | b"'" | b"\""
+                    if content.len() > MAX_TEXT
+                        && step.operands().map(text_len).sum::<usize>() > MAX_TEXT =>
+                {
+                    return None;
+                }
                 _ => {}
             }
             if saved > MAX_SAVED {
@@ -212,12 +226,18 @@ impl Work {
             let Some(Object::Name(name)) = step.operands().next() else {
                 continue;
             };
-            total = total.saturating_add(self.of_drawing(name, resources, depth)?);
+            total = total.saturating_add(self.of_drawing(name, resources, names, depth)?);
         }
         Some(total)
     }
 
-    fn of_drawing(&mut self, name: &Name<'_>, all: &Resources<'_>, depth: u32) -> Option<u64> {
+    fn of_drawing(
+        &mut self,
+        name: &Name<'_>,
+        all: &Resources<'_>,
+        names: Names,
+        depth: u32,
+    ) -> Option<u64> {
         let Some(form) = all.get_x_object(name) else {
             return Some(0);
         };
@@ -225,25 +245,32 @@ impl Work {
             return Some(0);
         }
         let id = form.obj_id();
-        if let Some(known) = self.known.get(&id) {
+        // Without a list of its own, a drawing uses the names of what draws it.
+        let own = form.dict().get::<Dict<'_>>(RESOURCES).map(Resources::new);
+        let (inner, names, key) = match &own {
+            Some(own) => (own, Names::Drawing(id), (id, None)),
+            None => (all, names, (id, Some(names))),
+        };
+        if let Some(known) = self.known.get(&key) {
             return *known;
         }
-        self.known.insert(id, None);
-        let own = form.dict().get::<Dict<'_>>(RESOURCES).unwrap_or_default();
-        let inner = Resources::from_parent(own, all.clone());
+        self.known.insert(key, None);
         let total = match form.decoded() {
             Ok(content) if Nesting::default().holds(&content) => {
-                self.of(&content, &inner, depth + 1)?
+                self.of(&content, inner, names, depth + 1)?
             }
             Ok(_) => return None,
             Err(_) => 0,
         };
-        self.known.insert(id, Some(total));
+        self.known.insert(key, Some(total));
         Some(total)
     }
 }
 
-/// Whether there is anything to draw by name at all, here or further up.
-fn draws(resources: &Resources<'_>) -> bool {
-    !resources.x_objects.is_empty() || resources.parent().is_some_and(draws)
+fn text_len(shown: &Object<'_>) -> usize {
+    match shown {
+        Object::String(text) => text.as_bytes().len(),
+        Object::Array(parts) => parts.iter::<Object<'_>>().map(|p| text_len(&p)).sum(),
+        _ => 0,
+    }
 }

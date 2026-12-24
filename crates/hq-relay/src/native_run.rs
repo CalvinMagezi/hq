@@ -267,17 +267,21 @@ pub(crate) fn relay_fold_config(config: &HqConfig) -> hq_core::config::ContextFo
 
 /// What a relay turn reads before its own message: for the owner's own chat, the main thread's
 /// blocks and recent messages (what they said on the web too) and the taint they carry; for any
-/// other chat, its mirrored thread's blocks in front of the channel's own history.
+/// other chat, its mirrored thread's blocks in front of the channel's own history. The main chat's
+/// kept messages only name a file, but a channel's own history still shows what it said, so that one
+/// carries the mark on.
 pub(crate) fn turn_history(
     db: Option<&Database>,
     config: &HqConfig,
     mirror: &Mirror,
     channel_history: Vec<ChatMessage>,
 ) -> (Vec<ChatMessage>, Option<String>) {
+    let shown = crate::relay_common::shows_a_file(&channel_history)
+        .then(|| crate::relay_common::UNTRUSTED_FILE_SOURCE.to_string());
     if mirror.place.main {
         let Some(db) = db else {
             // No database: nothing to read the main chat from. Its own window is all there is.
-            return (channel_history, None);
+            return (channel_history, shown);
         };
         let asked = mirror.thread_sync.last_user_message(&mirror.place);
         let main = crate::main_chat::history(db, config, asked.as_deref());
@@ -287,7 +291,7 @@ pub(crate) fn turn_history(
         .into_iter()
         .chain(channel_history)
         .collect();
-    (history, None)
+    (history, shown)
 }
 
 /// The topic card for the owner's own message on a relay, as the web and the phone build it

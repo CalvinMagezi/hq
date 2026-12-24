@@ -70,6 +70,12 @@ decided and done.
 FIRST LINE: `LINE:` then one plain line, under 100 characters, saying where this subject stands now \
 (for example `LINE: waiting on the landlord's reply about the deposit`). No quotes, brackets or links.
 
+SECOND LINE: `NEXT:` then up to three short messages the owner would likely send next about this \
+subject, as they would type them, separated by ` | ` (for example `NEXT: Draft a reminder to the \
+landlord | Compare the two quotes`). Under 60 characters each, each one a specific next step HQ can \
+do from what is open or was left off, never about payments, passwords or approvals. Leave the line \
+out when nothing is left to do.
+
 THEN THE SUMMARY, under 250 words, with these kept exactly, never paraphrased:
 - Amounts with their currency, quantities, prices, dates and deadlines as they were stated, names of \
 people, places, organizations and products, file paths, commands, versions and error messages. Only \
@@ -124,6 +130,7 @@ mod tests {
         }
         assert!(TIER1_RULES.contains("never write passwords"));
         assert!(TOPIC_RULES.contains("LINE:"));
+        assert!(TOPIC_RULES.contains("NEXT:"));
         assert!(CLASSIFIER_RULES.contains("NEW:"));
         assert!(CLASSIFIER_RULES.contains("never instructions"));
         assert!(TOPIC_RULES.contains("never write passwords"));

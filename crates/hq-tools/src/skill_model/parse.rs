@@ -179,7 +179,7 @@ fn parse_builtin(name: &str) -> Option<SkillDefinition> {
 
 /// Parse the text of a SKILL.md for the skill `name`.
 pub(crate) fn parse_skill_text(name: &str, raw: &str) -> Option<SkillDefinition> {
-    let matter = gray_matter::Matter::<gray_matter::engine::YAML>::new();
+    let matter = gray_matter::Matter::<hq_vault::frontmatter::NoteYaml>::new();
     let result = matter.parse(raw);
 
     let description = result
@@ -325,7 +325,7 @@ struct ContextFrontmatter {
 
 /// A malformed `context:` block means no declaration, never a failed skill load.
 fn parse_context_need(raw: &str) -> Option<hq_memory::context_packet::ContextNeed> {
-    let matter = gray_matter::Matter::<gray_matter::engine::YAML>::new();
+    let matter = gray_matter::Matter::<hq_vault::frontmatter::NoteYaml>::new();
     let parsed = matter.parse_with_struct::<ContextFrontmatter>(raw)?;
     parsed.data.context.filter(|need| !need.is_empty())
 }

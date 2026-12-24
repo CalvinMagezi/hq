@@ -10,6 +10,11 @@ export const topicRunning = (t: Topic): boolean => t.running || t.chat?.running 
 /** HQ answered in the topic's own chat since the owner last looked at it. */
 export const topicUnread = (t: Topic): boolean => t.chat?.unread === true
 
+export type TopicNow = 'needs' | 'working' | 'unread'
+/** What goes on in a topic, for the card that leads there. What waits for the owner says so first. */
+export const topicCardNow = (t: Topic | undefined): TopicNow | null =>
+  !t ? null : topicNeedsOwner(t) ? 'needs' : topicRunning(t) ? 'working' : topicUnread(t) ? 'unread' : null
+
 const lastAt = (t: Topic): string => {
   const reply = t.chat?.lastReplyAt ?? ''
   return reply > t.lastActivityAt ? reply : t.lastActivityAt

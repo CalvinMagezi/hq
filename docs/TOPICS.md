@@ -26,8 +26,14 @@ and that line at once, and then at what was said: messages that hold your words 
 topic**, and a tap opens the topic at that message.
 
 Tap a topic to open it. It has a chat of its own, so a long piece of work runs beside the main chat
-instead of queuing behind it: it opens with where it stands, the way to everything said before, and a
-box to carry on in. On the phone Back returns to the list as you left it, and the Chat tab is always the main chat.
+instead of queuing behind it: it opens with where it stands, the last things said, up to three ready
+messages, and a box to carry on in. On the phone Back returns to the list as you left it, and the Chat tab is always the main chat.
+
+**Ready messages** are what you may want to say next, such as "Compare the two hosting plans" or "Catch
+me up on this". A tap sends exactly the words on the button. HQ writes them when it writes where the
+topic stands, in the same model call, and fills in the rest from the topic's tasks with no model at all,
+so opening a topic costs nothing. They show in an empty topic chat and after six quiet hours, never in
+the middle of a conversation.
 
 A request raised in a topic says so on its card, and so does the notice when HQ answers there while you
 are not looking: a tap opens that topic.
@@ -45,6 +51,21 @@ Topics are on unless you turn them off. Your own answer in the app wins over the
 - **Topics in the Vault.** A note or folder shows the topics it belongs to as chips. A topic has a page
   with its notes (and how each got there), the folders it follows, and a way back into the chat. Vault
   home shows your open topics in one row.
+
+## HQ and your topics, from the main chat
+
+HQ knows your topics: their names, where each stands, and which are working or waiting for you.
+
+- **Ask it to pass work on** ("have the website topic fix the contact form"). It goes to that topic's own
+  chat at once, and the reply carries a card, **Passed to Website**, that says how it goes there and opens
+  it. When the work ends HQ posts one line in the main chat, with the same way in.
+- **HQ offers it** when what you raise will take several steps and has a place of its own: **Carry on in
+  Website?**, or **Start a topic: New laptop?** when there is none yet. The card shows the exact words that
+  would be sent. **Send it there** makes the topic if it has to, starts the work and opens the chat. **Not
+  now** takes the card away, and HQ does not offer the same topic again for a week.
+
+HQ cannot do either once the main chat has read outside text (a web page, an email, a file from someone
+else) or for a message sent off the record.
 
 ## Tidying while you are away
 
@@ -79,6 +100,10 @@ one Undo on that reply ([Undo and Stop everything](UNDO_AND_STOP.md)).
 Type a topic's `#tag` in Search to see that topic first, then its notes. Words after the tag narrow
 the notes. In the chat part of Search, matching topics come first, and a message filed in a topic
 shows its tag.
+
+HQ searches the same way when you ask it something: by a topic's name, by where it stands and by meaning,
+so "what about the plumber?" finds a topic called Water tank repair. What it finds in old messages
+says which topic each came from.
 
 ## What follows the topic you are in
 

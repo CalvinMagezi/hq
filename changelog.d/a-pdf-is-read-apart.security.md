@@ -1,0 +1,1 @@
+**A PDF is read in a process of its own.** HQ starts a second, short-lived copy of itself for each PDF, with a limit on memory and time and with none of HQ's settings or keys, so a damaged file that asks for too much ends that copy and not HQ. The PDF library is also moved to its newest version, which reads more of the older and non-Latin PDFs than before.
