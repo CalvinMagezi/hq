@@ -5,7 +5,7 @@
 use crate::workspace::TERMINALS;
 use hq_desktop::Desktop;
 use hq_desktop::deskbar;
-use hq_desktop::menu::{Action, find, name, sections};
+use hq_desktop::menu::{Action, Route, find, name, route, sections};
 use hq_desktop::terminals::menu as terminals;
 use hq_desktop::view_menu;
 use hq_desktop::workspace::View;
@@ -201,10 +201,12 @@ pub fn handle(app: &AppHandle, event: MenuEvent) {
     }
     if id == CHECK_UPDATES_ID {
         app.state::<Arc<hq_desktop::update::Updater>>().check_now();
+        bring_window(app);
         let _ = app.emit_to(TERMINALS, "update-check", ());
         return;
     }
     if id == VERSIONS_ID {
+        bring_window(app);
         let _ = app.emit_to(TERMINALS, "update-versions", ());
         return;
     }
@@ -217,15 +219,15 @@ pub fn handle(app: &AppHandle, event: MenuEvent) {
         return;
     }
     if let Some(item) = terminals::find(id) {
-        send_to_terminals(app, item.command);
+        if item.command == terminals::Command::ToggleSidebar {
+            fold_or_bold(app);
+        } else {
+            send_to_terminals(app, item.command);
+        }
         return;
     }
-    // Cmd W closes the pane while the terminals are showing, and the covering view otherwise.
     if id == terminals::CLOSE_ID {
-        match (crate::workspace::current(app), terminals::for_hub_item(id)) {
-            (View::Terminals, Some(command)) => send_to_terminals(app, command),
-            _ => show(app, View::Terminals),
-        }
+        close(app);
         return;
     }
     if let Some(item) = view_menu::find(id) {
@@ -235,29 +237,76 @@ pub fn handle(app: &AppHandle, event: MenuEvent) {
     let Some(item) = find(id) else {
         return;
     };
-    match item.action {
-        Action::Go(path) => {
+    match route(item.action, &crate::workspace::current(app)) {
+        Route::Page => tell_page(app, item.action),
+        Route::Terminals(command) => {
+            let _ = app.emit_to(TERMINALS, "terminals-command", command);
+        }
+        Route::Open(path) => {
             let app = app.clone();
             let desktop = app.state::<Arc<Desktop>>().inner().clone();
             tauri::async_runtime::spawn(async move {
-                if let Err(e) = crate::workspace::show_main(&app, &desktop, path).await {
-                    eprintln!("menu: could not open {path}: {e}");
+                match crate::workspace::show_main(&app, &desktop, path).await {
+                    Ok(()) => tell_page(&app, item.action),
+                    Err(e) => eprintln!("menu: could not open {path}: {e}"),
                 }
             });
         }
-        Action::Web(event) => {
-            if let (Some(window), Some(script)) = (
-                app.get_webview(crate::workspace::MAIN),
-                hq_desktop::menu::web_event_script(event),
-            ) {
-                let _ = window.eval(script);
-            }
+        Route::Nothing => {}
+    }
+}
+
+/// Does in HQ's web page what an item asks of it.
+fn tell_page(app: &AppHandle, action: Action) {
+    let script = match action {
+        Action::Go(_) => None,
+        Action::Web(event) => hq_desktop::menu::web_event_script(event),
+        Action::Reload => Some(hq_desktop::menu::RELOAD_SCRIPT.to_string()),
+    };
+    if let (Some(view), Some(script)) = (app.get_webview(crate::workspace::MAIN), script) {
+        let _ = view.eval(script);
+    }
+}
+
+/// Opens the window, or brings it forward: an item whose answer shows in the sidebar needs one.
+fn bring_window(app: &AppHandle) {
+    if let Err(e) = crate::workspace::build(app) {
+        eprintln!("menu: could not open the window: {e}");
+    }
+}
+
+/// Cmd W closes the pane while the terminals are showing, and the covering view otherwise. It is
+/// for the window with the keyboard: over the desk bar it puts the bar away, and with the window
+/// minimized or closed it does nothing, rather than end a shell nobody is looking at.
+fn close(app: &AppHandle) {
+    let in_front = app
+        .get_window(crate::workspace::WINDOW)
+        .is_some_and(|w| w.is_focused().unwrap_or(false));
+    if !in_front {
+        return crate::deskbar::dismiss(app);
+    }
+    match crate::workspace::current(app) {
+        View::Terminals => send_to_terminals(app, terminals::Command::ClosePane),
+        _ => show(app, View::Terminals),
+    }
+}
+
+/// Cmd B: bold in a note being written, else it folds or opens the sidebar.
+fn fold_or_bold(app: &AppHandle) {
+    let page = matches!(crate::workspace::current(app), View::Web(_))
+        .then(|| app.get_webview(crate::workspace::MAIN))
+        .flatten();
+    let Some(page) = page else {
+        return send_to_terminals(app, terminals::Command::ToggleSidebar);
+    };
+    let handle = app.clone();
+    let asked = page.eval_with_callback(hq_desktop::menu::BOLD_SCRIPT, move |took| {
+        if took != "true" {
+            send_to_terminals(&handle, terminals::Command::ToggleSidebar);
         }
-        Action::Reload => {
-            if let Some(window) = app.get_webview(crate::workspace::MAIN) {
-                let _ = window.eval(hq_desktop::menu::RELOAD_SCRIPT);
-            }
-        }
+    });
+    if asked.is_err() {
+        send_to_terminals(app, terminals::Command::ToggleSidebar);
     }
 }
 

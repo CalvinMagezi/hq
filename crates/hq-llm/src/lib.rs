@@ -3,7 +3,6 @@
 pub mod anthropic;
 pub mod backend_chain;
 pub mod budget;
-pub mod cerebras;
 pub mod copilot;
 pub mod copilot_burn;
 pub mod copilot_catalog;
@@ -25,16 +24,17 @@ pub mod openrouter_usage;
 pub mod outcome_sink;
 pub mod prompted_tools;
 pub mod provider;
+mod provider_error;
 pub mod provider_usage;
 pub mod ratelimit;
 pub mod reconcile;
 pub mod responses;
 pub mod router;
+mod stream;
 mod tap;
 pub mod tool_images;
 
 pub use anthropic::AnthropicProvider;
-pub use cerebras::CerebrasProvider;
 pub use copilot::CopilotProvider;
 pub use instrument::{ExternalCall, InstrumentedProvider, Instruments, usage_from_openrouter};
 pub use ollama::OllamaProvider;

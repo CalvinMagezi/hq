@@ -246,23 +246,26 @@ pub async fn notify_audit_digest(vault_path: PathBuf, selected: usize, open: usi
     }
 }
 
-/// Best-effort: tells the owner a tier 2 task passed verification and completes at `release` (UTC)
-/// unless vetoed. One item per task, web-only; it is the owner's chance to say no, not a request
-/// to review.
-pub async fn notify_veto_window(vault_path: PathBuf, task: t::Task, release: String) {
-    let item = hq_core::types::ValueItem::new(
-        TASK_VETO_SOURCE,
-        hq_core::types::ValueKind::ActionNeeded,
-        format!("{} completes at {release} UTC unless you veto it", task.display_id),
-        format!(
-            "{}\n\nHQ verified this tier 2 task. If it should not be done, run `hq verify veto {}` before then.",
-            task.title, task.display_id
-        ),
-    )
-    .with_dedup_key(format!("task-veto-{}", task.id));
+/// Best-effort: tells the owner a tier 2 task passed verification and completes at `release`
+/// (unix seconds, said on the owner's clock) unless vetoed. One item per task, web-only; it is the
+/// owner's chance to say no, not a request to review.
+pub async fn notify_veto_window(vault_path: PathBuf, task: t::Task, release: i64) {
     let db_path = vault_path.join("_data").join("vault.db");
-    let emitted = hq_db::Database::open(&db_path)
-        .and_then(|db| hq_db::value_items::emit(&db, &item).map(|_| ()));
+    let emitted = hq_db::Database::open(&db_path).and_then(|db| {
+        let at = chrono::DateTime::from_timestamp(release, 0).unwrap_or_default();
+        let at = hq_db::owner_clock::local(&db, at).format("%a %-d %b, %H:%M");
+        let item = hq_core::types::ValueItem::new(
+            TASK_VETO_SOURCE,
+            hq_core::types::ValueKind::ActionNeeded,
+            format!("{} completes {at} unless you veto it", task.display_id),
+            format!(
+                "{}\n\nHQ verified this tier 2 task. If it should not be done, run `hq verify veto {}` before then.",
+                task.title, task.display_id
+            ),
+        )
+        .with_dedup_key(format!("task-veto-{}", task.id));
+        hq_db::value_items::emit(&db, &item)
+    });
     if let Err(e) = emitted {
         tracing::warn!(error = %e, "task-notify: failed to emit the veto window item");
     }

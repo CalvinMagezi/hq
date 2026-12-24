@@ -1,8 +1,7 @@
 package online.agenthq.keys
 
-import online.agenthq.lexicon.WordIndex
+import online.agenthq.lexicon.WordList
 import android.text.InputType
-import java.io.File
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -10,7 +9,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class AutocorrectTest {
-    private val index = realIndex
+    private val words = shippedWords
 
     private fun word(text: String, start: Boolean = false) = TypedWord(text, start)
     private fun texts(s: Suggestions) = s.candidates.map { it.text }
@@ -18,7 +17,7 @@ class AutocorrectTest {
     @Test
     fun commonTyposGetTheRightWordFirst() {
         for ((typo, fix) in listOf("teh" to "the", "recieve" to "receive", "becuase" to "because", "helo" to "hello")) {
-            val s = suggest(word(typo), index)
+            val s = suggest(word(typo), words)
             assertEquals("quotes the typed word", typo, s.candidates[0].text)
             assertTrue(s.candidates[0].typed)
             assertTrue("$typo -> $fix in ${texts(s)}", fix in texts(s).drop(1))
@@ -28,28 +27,68 @@ class AutocorrectTest {
 
     @Test
     fun clearTyposAutoCorrect() {
-        assertEquals("the", suggest(word("teh"), index).autoCorrect)
-        assertEquals("receive", suggest(word("recieve"), index).autoCorrect)
-        assertEquals("because", suggest(word("becuase"), index).autoCorrect)
+        assertEquals("the", suggest(word("teh"), words).autoCorrect)
+        assertEquals("receive", suggest(word("recieve"), words).autoCorrect)
+        assertEquals("because", suggest(word("becuase"), words).autoCorrect)
     }
 
     @Test
     fun correctWordsAreLeftAlone() {
-        for (w in listOf("the", "hello", "because", "keyboard")) assertEquals(Suggestions.None, suggest(word(w), index))
+        for (w in listOf("the", "hello", "because", "keyboard")) {
+            val s = suggest(word(w), words)
+            assertNull(s.autoCorrect)
+            assertTrue("only longer words: ${texts(s)}", s.candidates.all { !it.typed && it.text.startsWith(w) })
+        }
+    }
+
+    @Test
+    fun wordsTheListDoesNotHoldAreNotTurnedIntoOnesItDoes() {
+        // Made up, or a name: a letter from across the keyboard, an odd first letter, a plural, a rare word nearby.
+        for (w in listOf("wokka", "gwela", "tilapias", "zorp", "fimble", "blorts")) assertNull(w, suggest(word(w), words).autoCorrect)
+    }
+
+    @Test
+    fun placesAndChatWordsFromHereAreKnownAndWrittenRight() {
+        for (w in listOf("boda", "matooke", "webale", "ugx", "btw", "thx", "json", "async", "repos", "jinja")) {
+            assertNull(w, suggest(word(w), words).autoCorrect)
+        }
+        for ((typed, written) in listOf("kampala" to "Kampala", "monday" to "Monday", "whatsapp" to "WhatsApp", "Github" to "GitHub")) {
+            val s = suggest(word(typed), words)
+            assertEquals(written, texts(s).first())
+            assertNull("offered, not forced", s.autoCorrect)
+        }
+        texts(suggest(word("kampa"), words)).let { assertTrue("$it", "Kampala" in it) }
+        assertEquals("October", suggest(word("octobr"), words).autoCorrect)
+    }
+
+    @Test
+    fun aWordThatMayWantItsApostropheIsOnlyOffered() {
+        for ((typed, meant) in listOf("lets" to "let's", "well" to "we'll", "its" to "it's", "ill" to "I'll")) {
+            val s = suggest(word(typed), words)
+            assertEquals(meant, texts(s).first())
+            assertNull(s.autoCorrect)
+        }
+        assertEquals("they'll", suggest(word("theyll"), words).autoCorrect)
+        assertEquals("tomorrow", suggest(word("tommorow"), words).autoCorrect)
+    }
+
+    @Test
+    fun aCommonWordFarAwayDoesNotHoldBackAClearSlip() {
+        assertEquals("which", suggest(word("wich"), words).autoCorrect)
     }
 
     @Test
     fun singleLettersAreLeftAlone() {
-        assertEquals(Suggestions.None, suggest(word("x"), index))
-        assertEquals(Suggestions.None, suggest(word("I", true), index))
+        assertEquals(Suggestions.None, suggest(word("x"), words))
+        assertEquals(Suggestions.None, suggest(word("I", true), words))
     }
 
     @Test
     fun namesMidSentenceAreLeftAloneButSentenceStartsAreFixed() {
-        assertEquals(Suggestions.None, suggest(word("Calvn"), index))
-        assertEquals("The", suggest(word("Teh", true), index).autoCorrect)
-        assertEquals(Suggestions.None, suggest(word("iPhne"), index))
-        assertEquals(Suggestions.None, suggest(word("NASAA", true), index))
+        assertEquals(Suggestions.None, suggest(word("Calvn"), words))
+        assertEquals("The", suggest(word("Teh", true), words).autoCorrect)
+        assertEquals(Suggestions.None, suggest(word("iPhne"), words))
+        assertEquals(Suggestions.None, suggest(word("NASAA", true), words))
     }
 
     @Test
@@ -61,7 +100,7 @@ class AutocorrectTest {
 
     @Test
     fun auto_correct_is_withheld_when_two_words_are_close_in_frequency() {
-        val tiny = WordIndex(listOf("bat", "cat", "hat", "mat"))
+        val tiny = WordList(listOf("bat", "cat", "hat", "mat"))
         val s = suggest(word("zat"), tiny)
         assertNull(s.autoCorrect)
         assertEquals(listOf("zat", "bat", "cat"), texts(s))
@@ -116,19 +155,11 @@ class AutocorrectTest {
     @Test
     fun lookupsAreFast() {
         val typos = listOf("teh", "recieve", "becuase", "helo", "wnderful", "keybord", "definately", "seperate", "accomodate", "zzzzzz")
-        repeat(3) { for (t in typos) index.lookup(t) }
+        repeat(3) { for (t in typos) words.index.lookup(t) }
         val runs = 200
         val start = System.nanoTime()
-        repeat(runs) { for (t in typos) index.lookup(t) }
+        repeat(runs) { for (t in typos) words.index.lookup(t) }
         val perLookupMs = (System.nanoTime() - start) / 1e6 / (runs * typos.size)
         assertTrue("average lookup $perLookupMs ms", perLookupMs < 5.0)
-    }
-
-    private companion object {
-        // The shipped word list, read from the module so the test runs against the real data.
-        val realIndex: WordIndex by lazy {
-            val file = listOf("../lexicon/src/main/res/raw/words_en.txt", "lexicon/src/main/res/raw/words_en.txt").map(::File).first { it.exists() }
-            WordIndex(file.readLines().filter { it.isNotEmpty() })
-        }
     }
 }

@@ -61,12 +61,11 @@ class TodayRowsTest {
     @Test fun digestMapsAllSourceStates() = runBlocking {
         val counts = listOf(AppCount("App", 3), AppCount("Other", 2))
         val groups = listOf(DigestGroup("App", listOf(longTitle)))
-        val source = FakeDigestSource(DigestState.Rows(groups))
         assertNull(digestPanelRows(NoDigestSource.rows.first(), locked = false))
         assertEquals(DigestPanelRows.Counts(counts), digestPanelRows(DigestState.Counts(counts), locked = false))
         assertEquals(DigestPanelRows.Total(5), digestPanelRows(DigestState.Counts(counts), locked = true))
-        assertEquals(DigestPanelRows.Groups(groups), digestPanelRows(source.rows.first(), locked = false))
-        assertEquals(DigestPanelRows.Total(1), digestPanelRows(source.rows.first(), locked = true))
+        assertEquals(DigestPanelRows.Groups(groups), digestPanelRows(DigestState.Rows(groups), locked = false))
+        assertEquals(DigestPanelRows.Total(1), digestPanelRows(DigestState.Rows(groups), locked = true))
     }
 
     @Test fun actingChipOnlyExposesStopWhenActive() = runBlocking {

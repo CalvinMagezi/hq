@@ -34,6 +34,9 @@ pub(crate) enum Reaction {
         done_as: &'static str,
         say: Option<String>,
     },
+    /// No agent or computer can take the helper right now. The wake stays open and comes back by
+    /// itself (`pr_watch_wakes` hands an unfinished claim out again after a few minutes).
+    Later,
 }
 
 /// Where the failing pull request's work lives: the grant, the task, and the builder that wrote it.
@@ -151,6 +154,10 @@ pub(super) async fn react(
     let Some(target) = target(ctx, wake).await else {
         return Reaction::Fallback;
     };
+    let known = pr_watches::get(ctx.db, &wake.watch_id)
+        .ok()
+        .flatten()
+        .and_then(|w| w.last_signature);
     let verdict = match guards::judge(ctx.db, ci, wake, tail, ctx.now).await {
         Ok(v) => v,
         Err(e) => {
@@ -172,8 +179,50 @@ pub(super) async fn react(
                 say: Some(line),
             }
         }
-        Verdict::Spawn { round, .. } => spawn(ctx, wake, &target, round, tail).await,
+        Verdict::Spawn { round, .. } => {
+            let undo = || guards::give_back(ctx.db, wake, known.as_deref(), ctx.now);
+            spawn(ctx, wake, &target, round, tail, &undo).await
+        }
     }
+}
+
+/// Whether a helper that could not start for `why` is tried again later, which `undo` makes
+/// possible by giving its round back. The chat reads one line when the wait begins; after a day the
+/// caller gives up and says so.
+fn waits(
+    ctx: &Ctx<'_>,
+    wake: &Wake,
+    target: &Target,
+    why: &str,
+    what: &str,
+    undo: &(dyn Fn() -> anyhow::Result<()> + Sync),
+) -> bool {
+    let Some(passing) = later::passing(why, &target.scope.host) else {
+        return false;
+    };
+    if ctx.now - wake.created_at > later::WAIT_SECS {
+        return false;
+    }
+    if let Err(e) = undo() {
+        tracing::warn!(pr = %wake.pr(), error = %e, "ci fix: could not give the round back");
+        return false;
+    }
+    let first = hq_db::auto_fix_rounds::try_claim_round(
+        ctx.db,
+        &format!("ci-waiting:{}", wake.id),
+        1,
+        ctx.now,
+    );
+    if matches!(first, Ok(Ok(_))) {
+        queue_digest(
+            ctx.thread,
+            vec![format!(
+                "{what} on {pr} waits: {passing}. HQ starts it by itself as soon as it can.",
+                pr = wake.pr()
+            )],
+        );
+    }
+    true
 }
 
 fn block(ctx: &Ctx<'_>, target: &Target, why: &str) {
@@ -227,6 +276,7 @@ async fn spawn(
     target: &Target,
     round: u32,
     tail: &[String],
+    undo: &(dyn Fn() -> anyhow::Result<()> + Sync),
 ) -> Reaction {
     let pr = wake.pr();
     let prompt = words::ci_fix_prompt(
@@ -252,6 +302,7 @@ async fn spawn(
                 say: None,
             }
         }
+        Err(why) if waits(ctx, wake, target, &why, "The CI fix", undo) => Reaction::Later,
         Err(why) => {
             // The round was claimed, so the owner hears this once and the task waits for them.
             let said = guards::note_stopped(ctx.db, &wake.repo, wake.number, ctx.now);
@@ -311,6 +362,13 @@ pub(super) async fn rebase(ctx: &Ctx<'_>, wake: &Wake) -> Reaction {
                 done_as: "rebase",
                 say: None,
             }
+        }
+        Err(why)
+            if waits(ctx, wake, &target, &why, "The rebase", &|| {
+                hq_db::auto_fix_rounds::give_back_round(ctx.db, &key, ctx.now)
+            }) =>
+        {
+            Reaction::Later
         }
         Err(why) => {
             let line = format!(

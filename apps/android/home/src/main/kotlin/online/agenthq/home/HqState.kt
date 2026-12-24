@@ -83,11 +83,11 @@ internal data class HqState(
             }.getOrNull()
         }
 
-        private fun parseAgents(agents: JSONArray): List<HqAgent> = List(agents.length()) { index ->
-            val agent = agents.getJSONObject(index)
-            val state = agent.getString("state")
+        /** A helper in a state this launcher has no word for is left out: HQ may be newer, and the rest still holds. */
+        private fun parseAgents(agents: JSONArray): List<HqAgent> = agents.objects().mapNotNull { agent ->
+            val state = AgentState.entries.firstOrNull { it.wireValue == agent.optString("state") } ?: return@mapNotNull null
             HqAgent(
-                AgentState.entries.first { it.wireValue == state },
+                state,
                 agent.optionalText("name"),
                 agent.optionalText("task"),
                 agent.optionalText("id"),

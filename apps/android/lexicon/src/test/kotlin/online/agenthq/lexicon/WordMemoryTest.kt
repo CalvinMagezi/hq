@@ -2,6 +2,7 @@ package online.agenthq.lexicon
 
 import java.io.File
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -42,6 +43,14 @@ class WordMemoryTest {
         second.load(first.save())
         assertEquals(setOf("Marlowick"), second.names())
         assertEquals(setOf("marlow\tmarlowick"), second.rejected())
+    }
+
+    @Test fun itSaysWhenThereIsNothingNewToKeep() {
+        val memory = memory()
+        assertFalse(memory.learn("please send the invoice"))
+        assertTrue(memory.learn("ask Zentrava"))
+        assertTrue(memory.given("topics", listOf("Oduvale")))
+        assertFalse(memory.given("topics", listOf("Oduvale")))
     }
 
     @Test fun aFixFollowsItsWordsAndGoesWithThem() {

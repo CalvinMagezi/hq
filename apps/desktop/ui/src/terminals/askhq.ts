@@ -60,6 +60,12 @@ export class AskModel {
     }
   }
 
+  /** Back to nothing asked. An answer still on its way is for the desk left behind, and is dropped. */
+  reset(): void {
+    this.turn += 1
+    this.set({ kind: 'idle' })
+  }
+
   private set(state: AskState): void {
     this.state = state
     this.changed(state)
@@ -67,13 +73,15 @@ export class AskModel {
 }
 
 export interface AskPanel {
-  /** Opens the panel for a desk and puts the cursor in the question box. */
-  open(label: string, screen: () => string): void
+  /** Opens the panel for a desk (`id`, called `label`) and puts the cursor in the question box. The answer about
+   * another desk goes; the same desk keeps its own. */
+  open(id: string, label: string, screen: () => string): void
   close(): void
   readonly el: HTMLElement
 }
 
-export function createAskPanel(doc: Document, backend: Pick<Backend, 'hubAsk'>, plain?: (e: unknown) => string): AskPanel {
+/** `onClose` gives the keyboard back to the terminal. */
+export function createAskPanel(doc: Document, backend: Pick<Backend, 'hubAsk'>, onClose: () => void, plain?: (e: unknown) => string): AskPanel {
   const el = doc.createElement('aside')
   el.id = 'ask-panel'
   el.hidden = true
@@ -96,6 +104,7 @@ export function createAskPanel(doc: Document, backend: Pick<Backend, 'hubAsk'>, 
   el.append(title, box, out)
   title.append(name, close)
 
+  let about: string | undefined
   let label = ''
   let screen: () => string = () => ''
   const model = new AskModel(
@@ -117,7 +126,9 @@ export function createAskPanel(doc: Document, backend: Pick<Backend, 'hubAsk'>, 
   close.addEventListener('click', () => panel.close())
   const panel: AskPanel = {
     el,
-    open(next, read) {
+    open(id, next, read) {
+      if (id !== about) model.reset()
+      about = id
       label = next
       screen = read
       name.textContent = say('term_ask_titled', { name: next })
@@ -125,7 +136,11 @@ export function createAskPanel(doc: Document, backend: Pick<Backend, 'hubAsk'>, 
       box.focus()
     },
     close() {
+      if (el.hidden) return
       el.hidden = true
+      // Hidden is not blurred: without this the box keeps the keyboard in WebKit.
+      box.blur()
+      onClose()
     },
   }
   return panel

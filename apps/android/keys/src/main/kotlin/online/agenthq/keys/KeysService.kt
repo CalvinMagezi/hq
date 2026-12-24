@@ -130,6 +130,9 @@ class KeysService : InputMethodService(), SavedStateRegistryOwner {
         currentInputStarted && isPassword(currentInputEditorInfo?.inputType ?: InputType.TYPE_NULL)
 
     private fun openClipboard() {
+        // A paste would land on top of the words still being heard.
+        dictator.cancel()
+        voice = VoiceState.Off
         clipboard?.catchUp()
         clips = clipboard?.list().orEmpty()
     }

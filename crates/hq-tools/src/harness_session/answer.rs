@@ -185,6 +185,31 @@ pub fn answer(
     answer_with(db, &host, &row, seq, choice, who, chat)
 }
 
+/// Says so when the session's record shows dialog `seq` answered, so a second tap or a second
+/// caller hears that and not that the dialog changed.
+fn already_answered(db: &Database, session_id: &str, seq: u64) -> Option<String> {
+    let id = session_id.to_string();
+    let detail = db
+        .with_conn(move |c| registry::last_event_detail(c, &id, EVENT_ANSWERED))
+        .ok()
+        .flatten()?;
+    let last: Value = serde_json::from_str(&detail).ok()?;
+    (last["seq"].as_u64() == Some(seq) && last["registered"] == json!(true)).then(|| {
+        let by = last["by"].as_str().unwrap_or("someone");
+        format!("dialog {seq} of session {session_id} was already answered (by {by}).")
+    })
+}
+
+/// The host found the dialog gone or replaced when it came to press the answer.
+fn dialog_gone(e: &anyhow::Error) -> bool {
+    e.downcast_ref::<crate::agent_host::AgentHostError>()
+        .and_then(|e| e.code())
+        .is_some_and(|code| matches!(code, "no_dialog" | "stale_dialog"))
+}
+
+/// The session event that records who answered which dialog.
+const EVENT_ANSWERED: &str = "answered";
+
 /// `answer` against a host already found for `row`.
 pub(super) fn answer_with(
     db: &Arc<Database>,
@@ -196,10 +221,16 @@ pub(super) fn answer_with(
     chat: Option<&WatchingChat>,
 ) -> Result<Value> {
     let session_id = row.id.as_str();
-    let read = host.pending(&row.agent_name)?.ok_or_else(|| {
-        anyhow::anyhow!("session {session_id} is not waiting at a dialog HQ can read")
-    })?;
+    let Some(read) = host.pending(&row.agent_name)? else {
+        if let Some(said) = already_answered(db, session_id, seq) {
+            bail!(said);
+        }
+        bail!("session {session_id} is not waiting at a dialog HQ can read");
+    };
     if read.seq != seq {
+        if let Some(said) = already_answered(db, session_id, seq) {
+            bail!("{said} It waits at another one now (number {}).", read.seq);
+        }
         bail!(
             "session {session_id} is at a different dialog now (number {}); read it again with harness_session_pending before answering",
             read.seq
@@ -222,7 +253,15 @@ pub(super) fn answer_with(
             .map_err(anyhow::Error::from)
     });
     screen_changed(session_id);
-    let outcome = outcome?;
+    let outcome = match outcome {
+        Ok(outcome) => outcome,
+        // Two answers to one dialog: the other one won between our read and the key press.
+        Err(e) if dialog_gone(&e) => match already_answered(db, session_id, seq) {
+            Some(said) => bail!(said),
+            None => return Err(e),
+        },
+        Err(e) => return Err(e),
+    };
     // Who answered, for the session's record and the team's numbers (`harness_session_stats`).
     let by = match who {
         Answerer::Owner => "owner",
@@ -242,7 +281,8 @@ pub(super) fn answer_with(
     })
     .to_string();
     let id = session_id.to_string();
-    let _ = db.with_conn(move |c| registry::record_event(c, &id, "answered", by, Some(&detail)));
+    let _ =
+        db.with_conn(move |c| registry::record_event(c, &id, EVENT_ANSWERED, by, Some(&detail)));
     let mut report = json!({
         "session_id": session_id,
         "seq": seq,

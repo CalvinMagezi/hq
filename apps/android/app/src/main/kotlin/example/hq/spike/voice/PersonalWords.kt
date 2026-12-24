@@ -1,6 +1,7 @@
 package example.hq.spike.voice
 
 import android.content.Context
+import example.hq.spike.capture.writeAtomic
 import example.hq.spike.contacts.AndroidContactsReader
 import java.io.File
 import java.util.concurrent.Executors
@@ -12,7 +13,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import online.agenthq.lexicon.WordFix
 import online.agenthq.lexicon.WordFixer
-import online.agenthq.lexicon.WordIndex
+import online.agenthq.lexicon.WordList
 import online.agenthq.lexicon.WordMemory
 
 /**
@@ -22,11 +23,11 @@ import online.agenthq.lexicon.WordMemory
  */
 class PersonalWords internal constructor(
     private val file: File,
-    private val words: () -> List<String>,
+    private val words: () -> WordList,
     private val contacts: () -> List<String>,
     private val dispatcher: CoroutineDispatcher,
 ) {
-    private val english by lazy { WordIndex(words()) }
+    private val english by lazy { words().index }
     private val memory by lazy {
         WordMemory { english }.also { memory ->
             runCatching { if (file.exists()) memory.load(file.readText()) }
@@ -35,15 +36,18 @@ class PersonalWords internal constructor(
     }
     private val scope = CoroutineScope(SupervisorJob() + dispatcher)
 
+    /** Made from [memory] and kept until that changes: sorting out every name and contact again for each look is wasted work. */
+    private var fixer: WordFixer? = null
+
     /** Something the owner sent. The caller leaves out what must not be kept: off the record, private, or shaped like a key. */
     fun learn(text: String) {
-        scope.launch { memory.learn(text); keep() }
+        scope.launch { if (memory.learn(text)) keep() }
     }
 
     /** The names one [source] shows now (topics, chats). */
     fun given(source: String, names: Collection<String>) {
         val held = names.toList()
-        scope.launch { memory.given(source, held) }
+        scope.launch { if (memory.given(source, held)) fixer = null }
     }
 
     fun reject(heard: String, option: String) {
@@ -54,11 +58,13 @@ class PersonalWords internal constructor(
     suspend fun fixes(text: String, from: Int, to: Int): List<WordFix> = withContext(dispatcher) {
         val a = from.coerceIn(0, text.length)
         val b = to.coerceIn(a, text.length)
-        WordFixer(english, memory.names(), memory.rejected()).fixes(text.substring(a, b)).map { it.copy(start = it.start + a, end = it.end + a) }
+        val found = (fixer ?: WordFixer(english, memory.names(), memory.rejected().toSet()).also { fixer = it }).fixes(text.substring(a, b))
+        found.map { it.copy(start = it.start + a, end = it.end + a) }
     }
 
     private fun keep() {
-        runCatching { file.parentFile?.mkdirs(); file.writeText(memory.save()) }
+        fixer = null
+        runCatching { file.parentFile?.mkdirs(); writeAtomic(file, memory.save()) }
     }
 
     companion object {
@@ -70,7 +76,7 @@ class PersonalWords internal constructor(
 
         private fun build(app: Context) = PersonalWords(
             file = File(app.noBackupFilesDir, "speech/words.tsv"),
-            words = { app.resources.openRawResource(online.agenthq.lexicon.R.raw.words_en).bufferedReader().useLines { lines -> lines.filter { it.isNotEmpty() }.toList() } },
+            words = { WordList.load(app.resources) },
             contacts = { AndroidContactsReader.names(app) },
             dispatcher = Executors.newSingleThreadExecutor { Thread(it, "hq-words").apply { isDaemon = true; priority = Thread.MIN_PRIORITY } }.asCoroutineDispatcher(),
         )

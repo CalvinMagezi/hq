@@ -268,6 +268,7 @@ pub(crate) fn session_error(e: anyhow::Error) -> ApiError {
         || msg.contains("is not running")
         || msg.contains("is still running on")
         || msg.contains("at a different dialog now")
+        || msg.contains("was already answered")
         || msg.contains("only the owner may pick")
         || msg.contains("opens a text field")
         || msg.contains("the dialog has no option")

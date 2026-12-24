@@ -349,12 +349,13 @@ impl AcpPane {
         };
         match self.command(name, |ack| Cmd::Answer(wire_seq, choice, ack)) {
             // The dialog moved on between our read and the driver's turn: say which one is open now.
+            // Still showing `seq` means another answer to it got there first, so it is not open.
             Err(HostError::Io(_)) => match lock(&self.view).pending.as_ref() {
-                Some(open) => Err(HostError::StaleDialog {
+                Some(open) if open.host_seq != seq => Err(HostError::StaleDialog {
                     name: name.to_string(),
                     current: open.host_seq,
                 }),
-                None => Err(HostError::NoDialog(name.to_string())),
+                _ => Err(HostError::NoDialog(name.to_string())),
             },
             other => other,
         }

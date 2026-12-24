@@ -43,8 +43,10 @@ import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
@@ -351,7 +353,8 @@ private fun VoiceLine(state: VoiceState, modifier: Modifier) {
         VoiceState.Listening -> R.string.voice_listening
         is VoiceState.Problem -> state.message
     }
-    Box(modifier.padding(horizontal = Tokens.Gap), contentAlignment = Alignment.Center) {
+    // Read out as it changes: someone who cannot see the line needs to know when to speak.
+    Box(modifier.padding(horizontal = Tokens.Gap).semantics { liveRegion = LiveRegionMode.Polite }, contentAlignment = Alignment.Center) {
         BasicText(
             stringResource(text),
             maxLines = 2,

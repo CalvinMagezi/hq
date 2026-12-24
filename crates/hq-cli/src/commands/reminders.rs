@@ -9,7 +9,9 @@ use hq_core::config::HqConfig;
 use hq_db::Database;
 use hq_db::reminders::{self, Limits, NewReminder, OUTCOME_DISMISSED, STATUS_ACTIVE};
 use hq_tools::reminders::fire::when_words;
-use hq_tools::reminders::schedule::{Repeat, after_done, resolve_wall_clock, zone_of};
+use hq_tools::reminders::schedule::{
+    Repeat, after_done, first_occurrence, resolve_wall_clock, zone_of,
+};
 
 /// A reminder this far past its time means the daemon is not ringing.
 const OVERDUE_SECS: i64 = 300;
@@ -84,11 +86,11 @@ pub fn run(config: &HqConfig, action: RemindersAction) -> Result<()> {
             if due <= now {
                 bail!("that time has already passed");
             }
-            let rule = repeat
-                .as_deref()
-                .map(Repeat::from_spec)
-                .transpose()?
-                .map(|r| r.to_json());
+            let rule = repeat.as_deref().map(Repeat::from_spec).transpose()?;
+            let due = rule
+                .as_ref()
+                .map_or(due, |r| first_occurrence(r, due, zone));
+            let rule = rule.map(|r| r.to_json());
             let r = reminders::create(
                 &db,
                 &NewReminder {

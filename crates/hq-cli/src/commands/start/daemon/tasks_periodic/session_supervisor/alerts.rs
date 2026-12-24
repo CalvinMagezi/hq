@@ -427,11 +427,7 @@ pub(super) async fn alert_blocked(
 
 /// The key every alert about one block of a session carries: one per `state_change_seq`.
 fn blocked_key(session_id: &str, seq: u64) -> String {
-    format!("{}{seq}", blocked_prefix(session_id))
-}
-
-fn blocked_prefix(session_id: &str) -> String {
-    format!("session-blocked-{session_id}-")
+    format!("{}{seq}", hq_db::dialog_alerts::blocked_prefix(session_id))
 }
 
 /// A block that whoever drives the session did not clear in `grace` reaches the owner after
@@ -503,7 +499,10 @@ const SUPERVISOR_SOURCE: &str = "session-supervisor";
 /// A session that is no longer blocked asks nothing: its waiting "needs an answer" items leave
 /// the inbox, however the block was cleared (keys from a chat, the agent's own page, a timeout).
 pub(super) fn clear_blocked_alerts(db: &Database, session_id: &str) {
-    match hq_db::value_items::retire_waiting_numbered(db, &blocked_prefix(session_id)) {
+    match hq_db::value_items::retire_waiting_numbered(
+        db,
+        &hq_db::dialog_alerts::blocked_prefix(session_id),
+    ) {
         Ok(0) => {}
         Ok(n) => {
             tracing::info!(session = %session_id, retired = n, "session-supervisor: block cleared, its alerts left the inbox")

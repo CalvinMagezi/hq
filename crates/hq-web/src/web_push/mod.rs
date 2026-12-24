@@ -1012,7 +1012,7 @@ mod tests {
         let notice = ValueItem::new(
             hq_core::briefs::NOTICE_SOURCE,
             ValueKind::Fyi,
-            "Morning: 2 decisions, 1 failed overnight",
+            "Morning: 2 decisions, 1 helper failed",
             "",
         )
         .with_dedup_key("brief-notice-2030-01-02");
@@ -1026,7 +1026,7 @@ mod tests {
         assert_eq!(push(dir.path(), true).dispatch_once(&db).await.unwrap(), 1);
         assert_eq!(received.requests.lock().unwrap().len(), 1);
         let said = parsed(&notice, None, true);
-        assert_eq!(said["title"], "Morning: 2 decisions, 1 failed overnight");
+        assert_eq!(said["title"], "Morning: 2 decisions, 1 helper failed");
         assert_eq!(said["body"], "");
         assert_eq!(said["kind"], "updates");
         assert_eq!(said["url"], "/inbox");

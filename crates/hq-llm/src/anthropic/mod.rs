@@ -27,20 +27,16 @@
 
 use anyhow::Result;
 use async_trait::async_trait;
-use std::pin::Pin;
-use tokio_stream::Stream;
-use tokio_stream::wrappers::ReceiverStream;
+use std::sync::Arc;
 
-use crate::provider::{ChatRequest, ChatResponse, LlmError, LlmProvider, StreamChunk};
+use crate::provider::{ChatRequest, ChatResponse, ChunkStream, LlmError, LlmProvider};
+use crate::stream::{open_retried, pump, retried};
 
 mod stream;
 mod wire;
 
-pub(crate) use stream::{AnthropicStreamState, drain_sse};
-pub(crate) use wire::{
-    add_prompt_caching, build_messages_body, classify_anthropic_error, parse_messages_response,
-    parse_usage,
-};
+pub(crate) use stream::AnthropicStreamState;
+pub(crate) use wire::{add_prompt_caching, build_messages_body, parse_answer};
 
 /// Canonical base URL for the public Anthropic Messages API.
 pub const ANTHROPIC_BASE_URL: &str = "https://api.anthropic.com/v1";
@@ -57,6 +53,7 @@ pub const DEFAULT_MAX_TOKENS: u32 = 4096;
 /// Reuses the shared HTTP client so no new connection pool is introduced.
 /// Construct with [`AnthropicProvider::new`] for the canonical endpoint, or
 /// [`AnthropicProvider::new_with_base`] for a compatible gateway.
+#[derive(Clone)]
 pub struct AnthropicProvider {
     http: reqwest::Client,
     api_key: String,
@@ -127,160 +124,65 @@ impl LlmProvider for AnthropicProvider {
 
     async fn chat(&self, request: &ChatRequest) -> Result<ChatResponse> {
         let body = self.body_for(request, false);
+        let json = retried(|| async {
+            let resp = self
+                .post(&body)
+                .send()
+                .await
+                .map_err(|e| LlmError::from_request_error(&e))?;
+            read_answer(self.checked(resp).await?).await
+        })
+        .await?;
+        parse_answer(&json, &request.model)
+    }
 
-        let resp = self
-            .http
+    async fn chat_stream(&self, request: &ChatRequest) -> Result<ChunkStream> {
+        let body = self.body_for(request, true);
+        let provider = self.clone();
+        open_retried(Arc::new(move || {
+            let (provider, body) = (provider.clone(), body.clone());
+            Box::pin(async move {
+                let post = provider.post(&body).header("accept", "text/event-stream");
+                let resp =
+                    crate::stream::send(post, Some(crate::http::STREAM_START_TIMEOUT)).await?;
+                Ok(pump(
+                    provider.checked(resp).await?,
+                    Some(crate::http::STREAM_IDLE_TIMEOUT),
+                    AnthropicStreamState::default(),
+                ))
+            })
+        }))
+        .await
+    }
+}
+
+impl AnthropicProvider {
+    fn post(&self, body: &serde_json::Value) -> reqwest::RequestBuilder {
+        self.http
             .post(self.messages_url())
             .header("x-api-key", &self.api_key)
             .header("anthropic-version", &self.version)
-            .header("content-type", "application/json")
-            .json(&body)
-            .send()
-            .await
-            .map_err(|e| LlmError::from_request_error(&e))?;
-
-        crate::ratelimit::observe(&self.api_base, resp.headers());
-        let status = resp.status().as_u16();
-        let bytes = resp
-            .bytes()
-            .await
-            .map_err(|e| LlmError::Other(anyhow::anyhow!("failed to read response: {e}")))?;
-
-        if !(200..300).contains(&status) {
-            return Err(classify_anthropic_error(status, &bytes).into());
-        }
-
-        let json: serde_json::Value = serde_json::from_slice(&bytes).map_err(|e| {
-            LlmError::Other(anyhow::anyhow!("failed to parse Anthropic response: {e}"))
-        })?;
-
-        let message = parse_messages_response(&json)?;
-        let model = json
-            .get("model")
-            .and_then(|m| m.as_str())
-            .unwrap_or(&request.model)
-            .to_string();
-
-        let (input_tokens, output_tokens, cache_read_tokens, cache_write_tokens) =
-            parse_usage(json.get("usage"));
-
-        Ok(ChatResponse {
-            message,
-            input_tokens,
-            output_tokens,
-            cache_read_tokens,
-            cache_write_tokens,
-            reasoning_tokens: 0,
-            provider_cost_usd: None,
-            model,
-        })
+            .json(body)
     }
 
-    async fn chat_stream(
-        &self,
-        request: &ChatRequest,
-    ) -> Result<Pin<Box<dyn Stream<Item = Result<StreamChunk>> + Send>>> {
-        let body = self.body_for(request, true);
+    /// The response when it is a 2xx, else the error it stands for.
+    async fn checked(&self, resp: reqwest::Response) -> Result<reqwest::Response, LlmError> {
+        crate::ratelimit::observe(&self.api_base, resp.headers());
+        if resp.status().is_success() {
+            return Ok(resp);
+        }
+        Err(crate::provider_error::from_response(resp).await)
+    }
+}
 
-        let resp = crate::http::send_within(
-            self.http
-                .post(self.messages_url())
-                .header("x-api-key", &self.api_key)
-                .header("anthropic-version", &self.version)
-                .header("content-type", "application/json")
-                .header("accept", "text/event-stream")
-                .json(&body),
-            crate::http::STREAM_START_TIMEOUT,
-        )
+/// The JSON of a buffered 2xx answer.
+pub(crate) async fn read_answer(resp: reqwest::Response) -> Result<serde_json::Value> {
+    let bytes = resp
+        .bytes()
         .await
-        .map_err(crate::http::Stalled::into_error)?
-        .map_err(|e| LlmError::from_request_error(&e))?;
-
-        crate::ratelimit::observe(&self.api_base, resp.headers());
-        let status = resp.status().as_u16();
-        if !(200..300).contains(&status) {
-            let bytes = resp.bytes().await.unwrap_or_default();
-            return Err(classify_anthropic_error(status, &bytes).into());
-        }
-
-        // Pump the SSE byte stream on a task and forward normalized chunks over a
-        // bounded channel so backpressure flows to the transport. The line
-        // buffer preserves frames split across byte-chunk boundaries.
-        //
-        // Cancellation: the receiver ([`ReceiverStream`]) is dropped as soon as a
-        // consumer stops polling (turn cancelled, timeout, early `Done`). A plain
-        // `byte_stream.next().await` would keep this task parked on a hung or
-        // slow-trickling transport until the socket itself times out, leaking the
-        // connection. Racing `tx.closed()` against every `next()` makes the drop
-        // abort the pump immediately: the future returns, `byte_stream` (and its
-        // underlying reqwest response) is dropped, and the transport is torn down.
-        let (tx, rx) = tokio::sync::mpsc::channel::<Result<StreamChunk>>(64);
-        tokio::spawn(async move {
-            let mut byte_stream = resp.bytes_stream();
-            let mut buf: Vec<u8> = Vec::new();
-            let mut state = AnthropicStreamState::default();
-
-            loop {
-                let next = tokio::select! {
-                    biased;
-                    // Receiver gone: stop pumping now and drop the transport.
-                    _ = tx.closed() => return,
-                    next = crate::http::next_within(&mut byte_stream, crate::http::STREAM_IDLE_TIMEOUT) => next,
-                };
-                let next = match next {
-                    Ok(next) => next,
-                    Err(stalled) => {
-                        let _ = tx.send(Err(stalled.into_error().into())).await;
-                        return;
-                    }
-                };
-
-                match next {
-                    Some(Ok(bytes)) => {
-                        buf.extend_from_slice(&bytes);
-                        for chunk in drain_sse(&mut buf, &mut state) {
-                            let is_err = chunk.is_err();
-                            if tx.send(chunk).await.is_err() {
-                                return;
-                            }
-                            if is_err {
-                                return;
-                            }
-                        }
-                        if state.done_emitted {
-                            return;
-                        }
-                    }
-                    Some(Err(e)) => {
-                        let _ = tx.send(Err(LlmError::from_request_error(&e).into())).await;
-                        return;
-                    }
-                    None => {
-                        // Stream closed without an explicit `message_stop`. This
-                        // is a truncated turn, not a clean completion: surface a
-                        // typed, retryable transport error and — crucially — do
-                        // NOT synthesize a terminal `Done`. Fabricating `Done`
-                        // here would let the session mistake a cut-off stream for
-                        // a finished one; the unified consumer instead treats a
-                        // missing `Done` (or this explicit error) as a failure and
-                        // preserves any partial output under `SessionResult::Failed`.
-                        if !state.done_emitted {
-                            let _ = tx
-                                .send(Err(LlmError::Network(
-                                    "Anthropic stream closed before message_stop (truncated response)"
-                                        .to_string(),
-                                )
-                                .into()))
-                                .await;
-                        }
-                        return;
-                    }
-                }
-            }
-        });
-
-        Ok(Box::pin(ReceiverStream::new(rx)))
-    }
+        .map_err(|e| LlmError::Network(format!("failed to read response: {e}")))?;
+    serde_json::from_slice(&bytes)
+        .map_err(|e| LlmError::Other(anyhow::anyhow!("failed to parse the answer: {e}")).into())
 }
 
 #[cfg(test)]

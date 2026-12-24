@@ -241,7 +241,7 @@ describe('a dropped path for the shell', () => {
 
 describe('agent counts in words', () => {
   test('one agent, many agents', () => {
-    expect(agentsText(1)).toBe('1 agent')
-    expect(agentsText(3)).toBe('3 agents')
+    expect(agentsText(1)).toBe('1 helper')
+    expect(agentsText(3)).toBe('3 helpers')
   })
 })

@@ -902,12 +902,8 @@ async fn supervise(
         let token = row.resume_token.clone();
         tracing::info!(session = %row.id, harness = %row.harness, "session-supervisor: marked exited");
         // A session that is gone has no prompt left to answer.
-        clear_blocked_alerts(db, &row.id);
+        let _ = hq_db::dialog_alerts::end_session(db, &row.id);
         stall::forget(&row.id);
-        let _ = hq_db::value_items::retire_waiting_numbered(
-            db,
-            &format!("session-stalled-{}-", row.id),
-        );
         record_event(
             db,
             &row.id,

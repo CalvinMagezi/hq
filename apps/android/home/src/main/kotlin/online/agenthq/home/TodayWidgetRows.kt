@@ -92,7 +92,7 @@ internal fun todayWidgetRows(
         TaskWidgetRow(state.tasksRunning, state.activeTaskTitle?.takeIf { it.isNotBlank() })
     } else null
     val vault = if (visibility.shows(TodayWidget.RecentVault) && !locked) recentVaultRows(state.recentNotes, nowMs) else emptyList()
-    val events = if (held) state.calendarEvents.filter { it.endMs > nowMs } else state.calendarEvents
+    val events = state.calendarEvents.filter { maxOf(it.startMs, it.endMs) > nowMs }
     val calendar = if (visibility.shows(TodayWidget.Calendar) && !locked) calendarWidgetRows(events) else emptyList()
     return TodayWidgetRows(
         approvalCount = if (approvalShown) state.approvals else 0,
