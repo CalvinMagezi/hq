@@ -303,7 +303,7 @@ impl Screen for X11 {
         }
         let little = setup.image_byte_order == ImageOrder::LSB_FIRST;
         let mut rgb = Vec::with_capacity((w * h * 3) as usize);
-        for px in reply.data.chunks_exact(4).take((w * h) as usize) {
+        for px in reply.data.as_chunks::<4>().0.iter().take((w * h) as usize) {
             if little {
                 rgb.extend_from_slice(&[px[2], px[1], px[0]]);
             } else {
