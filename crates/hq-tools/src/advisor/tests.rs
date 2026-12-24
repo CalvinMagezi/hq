@@ -65,6 +65,7 @@ impl LlmProvider for Fake {
         tokio::time::sleep(self.delay).await;
         let text = self.reply.clone().map_err(anyhow::Error::msg)?;
         Ok(ChatResponse {
+            cut_short: false,
             message: ChatMessage {
                 image_parts: Vec::new(),
                 role: hq_core::types::MessageRole::Assistant,

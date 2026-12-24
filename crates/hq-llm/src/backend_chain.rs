@@ -321,6 +321,13 @@ impl LlmProvider for ChainProvider {
         true
     }
 
+    /// The first link only: the others are for when it fails.
+    async fn warm(&self) {
+        if let Some(link) = self.links.first() {
+            link.provider.warm().await;
+        }
+    }
+
     async fn chat(&self, request: &ChatRequest) -> Result<ChatResponse> {
         let mut last_err = None;
         for link in &self.links {
@@ -599,6 +606,7 @@ mod tests {
                 return Err(make().into());
             }
             Ok(ChatResponse {
+                cut_short: false,
                 message: ChatMessage {
                     role: MessageRole::Assistant,
                     content: "ok".into(),

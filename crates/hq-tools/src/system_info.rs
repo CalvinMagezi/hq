@@ -199,10 +199,7 @@ fn run_check(check: &str, binary: Option<&str>, vault_path: &std::path::Path) ->
         "all" => {
             // Serve a fresh cache rather than paying for a full re-probe.
             if let Some(cached) = machine::load_cached_profile(vault_path)
-                && chrono::Utc::now()
-                    .signed_duration_since(cached.generated_at)
-                    .to_std()
-                    .is_ok_and(|age| age < CACHE_MAX_AGE)
+                && machine::cached_age(vault_path).is_some_and(|age| age < CACHE_MAX_AGE)
             {
                 return Ok(json!({ "profile": cached, "source": "cache" }));
             }

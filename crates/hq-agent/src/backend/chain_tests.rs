@@ -132,6 +132,7 @@ impl hq_llm::provider::LlmProvider for CountingProvider {
         self.calls.fetch_add(1, Ordering::SeqCst);
         anyhow::ensure!(!self.fail, "503 service unavailable");
         Ok(hq_llm::provider::ChatResponse {
+            cut_short: false,
             message: hq_core::types::ChatMessage {
                 role: hq_core::types::MessageRole::Assistant,
                 content: "ok".into(),

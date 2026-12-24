@@ -105,6 +105,11 @@ pub const KEYS: &[Key] = &[
         what: "keep the system prompt the same every turn (memories and the tool list go in a note), so a provider's cache keeps the chat history",
     },
     Key {
+        path: "context_fold.stable_tools",
+        ty: Ty::Bool,
+        what: "keep the tool list the same when HQ loads a tool mid-reply, so a provider's cache keeps the chat (the tool is run through call_tool)",
+    },
+    Key {
         path: "context_fold.topic_aware",
         ty: Ty::Bool,
         what: "when the chat folds, keep a section per topic in the summary and keep the newest stretch of the topic the owner is in as it was said (off: fold by age and size only)",

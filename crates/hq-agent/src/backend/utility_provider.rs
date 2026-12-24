@@ -94,6 +94,7 @@ impl LlmProvider for BackendUtilityProvider {
         }
 
         Ok(ChatResponse {
+            cut_short: false,
             message: ChatMessage {
                 image_parts: Vec::new(),
                 role: MessageRole::Assistant,

@@ -57,6 +57,10 @@ impl LlmProvider for PromptedToolsProvider {
         self.inner.name()
     }
 
+    async fn warm(&self) {
+        self.inner.warm().await;
+    }
+
     async fn chat(&self, request: &ChatRequest) -> Result<ChatResponse> {
         if request.tools.is_empty() {
             return self.inner.chat(request).await;

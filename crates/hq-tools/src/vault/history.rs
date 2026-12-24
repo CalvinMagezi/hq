@@ -73,7 +73,7 @@ impl HqTool for NoteHistoryTool {
         "The last versions of a vault note (up to 20, 90 days), newest first: who wrote each, when, \
          the trace of the call, and lines added and removed against the version before. Pass \
          `version` (an id or the start of a hash) for that version's diff, and `text: true` for its \
-         text. To put one back, read its text and write it with `vault_write` and the `if_hash` \
+         text. To put one back, read its text and write it with `vault_write_note` and the `if_hash` \
          from `vault_read`."
     }
 

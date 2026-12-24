@@ -45,6 +45,15 @@ fn touch(path: &Path) {
     }
 }
 
+/// How long ago the cached profile was last found to be true.
+pub fn cached_age(vault_path: &Path) -> Option<Duration> {
+    std::fs::metadata(markdown_path(vault_path))
+        .and_then(|m| m.modified())
+        .ok()?
+        .elapsed()
+        .ok()
+}
+
 /// Read the cached structured profile, if the daemon has written one.
 pub fn load_cached_profile(vault_path: &Path) -> Option<MachineProfile> {
     let raw = std::fs::read_to_string(json_path(vault_path)).ok()?;
@@ -62,11 +71,7 @@ pub fn load_cached(vault_path: &Path, max_age: Duration) -> Option<String> {
     if content.trim().is_empty() {
         return None;
     }
-    let age = std::fs::metadata(&path)
-        .and_then(|m| m.modified())
-        .ok()
-        .and_then(|t| t.elapsed().ok());
-    match age {
+    match cached_age(vault_path) {
         Some(a) if a > max_age => {
             tracing::warn!(?path, age_secs = a.as_secs(), "machine profile is stale");
             Some(format!(

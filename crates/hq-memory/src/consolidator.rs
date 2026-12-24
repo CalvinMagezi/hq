@@ -323,7 +323,7 @@ impl MemoryConsolidator {
             updated
         };
 
-        std::fs::write(&memory_path, final_content)?;
+        hq_core::fs_atomic::write_atomic(&memory_path, final_content.as_bytes())?;
         info!("updated _system/MEMORY.md with agent insights");
         Ok(())
     }

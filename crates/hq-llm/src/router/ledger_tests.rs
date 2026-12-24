@@ -95,6 +95,7 @@ impl LlmProvider for Cached {
 
     async fn chat(&self, request: &ChatRequest) -> anyhow::Result<ChatResponse> {
         Ok(ChatResponse {
+            cut_short: false,
             message: assistant("hi"),
             input_tokens: 1000,
             output_tokens: 50,
@@ -372,6 +373,7 @@ async fn a_provider_billed_figure_is_recorded_and_beats_the_table() {
 async fn a_buffered_fallback_keeps_the_billed_cost_for_the_caller() {
     use super::strategy::response_to_stream;
     let resp = ChatResponse {
+        cut_short: false,
         message: assistant("hi"),
         input_tokens: 10,
         output_tokens: 5,

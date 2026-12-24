@@ -145,7 +145,7 @@ fn event(note: Option<&str>) -> ProgressEvent {
 fn soft_limit_replies_carry_an_incomplete_marker() {
     use hq_core::types::SessionResult;
     let broke = result_text(&SessionResult::BudgetExhausted(String::new()));
-    assert!(broke.starts_with("_[incomplete:"), "{broke}");
+    assert!(broke.starts_with("_HQ stopped here:"), "{broke}");
     assert_eq!(result_text(&SessionResult::Complete("done".into())), "done");
 }
 

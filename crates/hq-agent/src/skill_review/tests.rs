@@ -19,6 +19,7 @@ impl hq_llm::provider::LlmProvider for CannedProvider {
         _request: &hq_llm::provider::ChatRequest,
     ) -> anyhow::Result<hq_llm::provider::ChatResponse> {
         Ok(hq_llm::provider::ChatResponse {
+            cut_short: false,
             message: ChatMessage {
                 image_parts: Vec::new(),
                 role: MessageRole::Assistant,

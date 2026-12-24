@@ -30,7 +30,7 @@ use hq_db::topics::tidy::{self, Kind};
 use hq_db::topics::wire::Target;
 use hq_db::topics::{auto_fold, filing, index, loose, store};
 
-use super::{ReplyTaint, Summarizer, is_untrusted, reply_taint, rules};
+use super::{ReplyTaint, Summarizer, is_untrusted, model_text, reply_taint, rules};
 
 /// Fewest loose messages worth a model call.
 pub const MIN_BATCH: usize = 8;
@@ -42,6 +42,9 @@ pub const MIN_NEW_TOPIC: usize = 6;
 pub const MAX_NEW: usize = 3;
 /// Each message is cut to this before it is sent.
 const MESSAGE_TOKENS: usize = 120;
+/// Most loose messages looked through for one batch. More than a batch, because the ones that may not
+/// be sent (a reply written after outside reading) can fill a whole batch by themselves.
+const LOOK_THROUGH: usize = 10 * loose::MAX_BATCH;
 /// Longest proposed name, in characters.
 const NAME_CHARS: usize = 40;
 
@@ -78,7 +81,7 @@ pub fn parse(raw: &str, tags: &BTreeSet<String>, refs: &BTreeSet<String>) -> Par
     let mut used: BTreeSet<String> = BTreeSet::new();
     let mut grouped: BTreeSet<String> = BTreeSet::new();
     for line in raw.lines().map(str::trim) {
-        if let Some(rest) = line.strip_prefix("NEW:") {
+        if let Some(rest) = model_text::after_label(line, "NEW") {
             if out.new_topics.len() >= MAX_NEW {
                 continue;
             }
@@ -88,6 +91,7 @@ pub fn parse(raw: &str, tags: &BTreeSet<String>, refs: &BTreeSet<String>) -> Par
             let name = clean_name(name);
             let members: Vec<String> = members
                 .split_whitespace()
+                .map(|r| r.trim_matches(['[', ']', '`', ',']))
                 .filter(|r| refs.contains(*r) && !grouped.contains(*r))
                 .map(str::to_string)
                 .collect::<BTreeSet<_>>()
@@ -99,10 +103,12 @@ pub fn parse(raw: &str, tags: &BTreeSet<String>, refs: &BTreeSet<String>) -> Par
             }
             continue;
         }
-        let mut words = line.split_whitespace();
+        let mut words = model_text::bullet(line).unwrap_or(line).split_whitespace();
         let (Some(r), Some(tag), Some(conf)) = (words.next(), words.next(), words.next()) else {
             continue;
         };
+        // The refs are shown to it as `[m:1a2b3c4d]`, and it may copy the brackets.
+        let r = r.trim_matches(['[', ']', '`']);
         let tag = tag.trim_start_matches('#').to_lowercase();
         let Ok(conf) = conf.parse::<f64>() else {
             continue;
@@ -173,26 +179,40 @@ pub async fn classify(
     summarizer: &dyn Summarizer,
     max_calls: u32,
 ) -> Result<Outcome> {
-    let (batch, topics, calls_left) = db.with_conn(|conn| {
+    let (batch, topics, calls_left, active) = db.with_conn(|conn| {
         let left = tidy::calls_left(conn, thread_id, Kind::ClassifyCall, max_calls, Utc::now())?;
         let Some(active) = auto_fold::owner_last_active(conn, thread_id)? else {
-            return Ok((Vec::new(), index::TopicIndex::default(), left));
+            return Ok((Vec::new(), index::TopicIndex::default(), left, None));
         };
-        let all = loose::candidates(conn, thread_id, &active, loose::MAX_BATCH)?;
+        let all = loose::candidates(conn, thread_id, &active, LOOK_THROUGH)?;
         Ok((
             all,
             index::model_index(conn, thread_id, index::MAX_ENTRIES)?,
             left,
+            Some(active),
         ))
     })?;
-    let newest = batch.last().map(|m| m.message.message_id.clone());
-    let sent: Vec<StoredMessage> = batch.into_iter().filter(sendable).collect();
+    let looked_at = batch.len();
+    let mut newest = batch.last().map(|m| m.message.message_id.clone());
+    let mut sent: Vec<StoredMessage> = batch.into_iter().filter(sendable).collect();
+    if sent.len() > loose::MAX_BATCH {
+        sent.truncate(loose::MAX_BATCH);
+        // The rest is read next time.
+        newest = sent.last().map(|m| m.message.message_id.clone());
+    }
     let mut outcome = Outcome {
         considered: sent.len(),
         ..Default::default()
     };
     if sent.len() < MIN_BATCH {
         outcome.considered = 0;
+        // A small pile waits for more, but a long stretch with nothing to send must not be looked
+        // through again on every pass: nothing after it would ever be sorted.
+        if looked_at == LOOK_THROUGH
+            && let Some(newest) = &newest
+        {
+            db.with_conn(|conn| loose::advance(conn, thread_id, newest))?;
+        }
         return Ok(outcome);
     }
     if calls_left == 0 {
@@ -255,6 +275,11 @@ pub async fn classify(
         .filter(|(_, ids): &(String, Vec<String>)| ids.len() >= MIN_NEW_TOPIC)
         .collect();
     let summary = db.with_conn(|conn| {
+        // The owner came back while the model was reading. Nothing moves under them: the batch is
+        // read again once they have gone.
+        if auto_fold::owner_last_active(conn, thread_id)? != active {
+            return Ok((0, 0, 0, Vec::new()));
+        }
         let mut filed = 0;
         let mut filed_into = BTreeSet::new();
         for (tag, items) in &by_topic {
@@ -339,6 +364,12 @@ mod tests {
             ]
         );
         assert!(p.new_topics.is_empty());
+        let listed = parse(
+            "- [m:aaaaaaaa] #fees 0.95\n* `m:bbbbbbbb` #site 0.9",
+            &tags,
+            &refs,
+        );
+        assert_eq!(listed.filed.len(), 2, "a list is read too: {listed:?}");
     }
 
     #[test]
@@ -577,6 +608,54 @@ mod tests {
         }
         assert_eq!(*model.calls.lock().unwrap(), 4);
         assert_eq!(read, 4 * loose::MAX_BATCH);
+    }
+
+    #[tokio::test]
+    async fn a_long_run_of_replies_that_may_not_be_sent_does_not_stop_the_sorting() {
+        let (db, main) = chat(0);
+        db.with_conn(|c| {
+            for i in 0..LOOK_THROUGH + 20 {
+                hq_db::chat::add_message(c, &main, "assistant", &format!("report {i}"))?;
+            }
+            c.execute(
+                "UPDATE chat_messages SET meta = '{\"taint\":\"a web page\"}' WHERE role = 'assistant'",
+                [],
+            )?;
+            for i in 0..MIN_BATCH {
+                hq_db::chat::add_message(c, &main, "user", &format!("mine {i}"))?;
+            }
+            Ok(())
+        })
+        .unwrap();
+        let model = scripted(|input| {
+            assert!(!input.contains("report"));
+            String::new()
+        });
+        let mut read = 0;
+        for _ in 0..3 {
+            read += classify(&db, &main, &model, CAP).await.unwrap().considered;
+        }
+        assert_eq!(read, MIN_BATCH, "the owner's messages after the run");
+        assert_eq!(*model.calls.lock().unwrap(), 1);
+    }
+
+    #[tokio::test]
+    async fn nothing_moves_when_the_owner_comes_back_while_the_model_reads() {
+        let (db, main) = chat(12);
+        let (db2, main2) = (db.clone(), main.clone());
+        let model = scripted(move |input| {
+            db2.with_conn(|c| hq_db::topics::seen::mark(c, &main2, Utc::now()))
+                .unwrap();
+            let refs = refs_in(input);
+            format!(
+                "NEW: Shop site | {}\n{} #fees 0.9",
+                refs[..7].join(" "),
+                refs[8]
+            )
+        });
+        let out = classify(&db, &main, &model, CAP).await.unwrap();
+        assert_eq!((out.new_topics, out.filed), (0, 0));
+        assert!(db.with_conn(|c| loose::marker(c, &main)).unwrap().is_none());
     }
 
     #[tokio::test]

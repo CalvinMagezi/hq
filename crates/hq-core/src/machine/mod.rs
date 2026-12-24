@@ -15,9 +15,13 @@ mod render;
 mod tests;
 
 pub use bin_dirs::{HOME_BIN_DIRS, home_bin_dirs};
-pub use cache::{load_cached, load_cached_profile, refresh};
+pub use cache::{cached_age, load_cached, load_cached_profile, refresh};
 pub use probe::{probe_machine, probe_machine_fast, which_binary};
 pub use render::render_markdown;
+
+/// Past this a profile is called stale: longer than the longest time between two probes, which is
+/// a day on a phone.
+pub const STALE_AFTER: std::time::Duration = std::time::Duration::from_secs(36 * 3600);
 
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
