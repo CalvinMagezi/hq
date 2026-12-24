@@ -169,7 +169,7 @@ fun WebHostScreen(page: WebPage, onClose: () -> Unit, onStartHq: () -> Unit = {}
                 if (FollowSession.origin() == null) { failed = true; progress = 0; return@launch }
             } else {
                 if (!waitForHq(client, authed = newToken, giveUpMs = if (patient) PATIENT_MS else QUICK_MS)) { failed = true; progress = 0; return@launch }
-                token = try { HubService.token(context) } catch (e: IllegalStateException) { failed = true; return@launch }
+                token = try { HubService.token(context) } catch (e: IllegalStateException) { failed = true; progress = 0; return@launch }
                 // The page reads the token from its origin's storage, so it is written only once the server there has just proved it is this phone's hq.
                 if (!withContext(Dispatchers.IO) { ServerProof.proveNow(origin, token) }) { failed = true; progress = 0; return@launch }
             }

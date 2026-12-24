@@ -80,6 +80,7 @@ import example.hq.spike.bridge.FollowState
 import example.hq.spike.bridge.JoinState
 import example.hq.spike.ui.chat.blocks.IconAction
 import example.hq.spike.ui.shell.HqIcons
+import example.hq.spike.ui.shell.rememberLeaveTyped
 import example.hq.spike.ui.theme.HqType
 import example.hq.spike.ui.theme.asHeading
 import example.hq.spike.ui.theme.codeSize
@@ -240,7 +241,7 @@ private fun Home(vm: PairingViewModel, ui: PairingUi, bridge: BridgeState) {
         PillButton(if (bridge.edgeInfo == null) PairingWords.EDGE_REGISTER else PairingWords.EDGE_REPLACE, primary = false, tag = "edge-register") { vm.go(PairingScreen.Edge) }
         if (bridge.edgeInfo != null) {
             Spacer(Modifier.height(12.dp))
-            PillButton(PairingWords.EDGE_FORGET, primary = false, tag = "edge-forget") { vm.forgetEdge() }
+            ForgetEdge(vm::forgetEdge)
             ConnectorRow(vm, bridge)
         }
         Label("Paired with this phone")
@@ -255,6 +256,22 @@ private fun Home(vm: PairingViewModel, ui: PairingUi, bridge: BridgeState) {
             else -> peers.forEach { PeerRow(it, bridge, vm) { vm.askRemove(it) } }
         }
     }
+}
+
+/** Taking the phone off the edge ends its public name, and only a new link brings one back, so it asks first. */
+@Composable
+internal fun ForgetEdge(onForget: () -> Unit) {
+    var asking by remember { mutableStateOf(false) }
+    PillButton(PairingWords.EDGE_FORGET, primary = false, tag = "edge-forget") { asking = true }
+    if (!asking) return
+    androidx.compose.material3.AlertDialog(
+        onDismissRequest = { asking = false },
+        title = { Text(PairingWords.EDGE_FORGET_TITLE, style = HqType.BodyBold, color = Mts.Ink) },
+        text = { Text(PairingWords.EDGE_FORGET_BODY, style = HqType.BodySm, color = Mts.InkMuted) },
+        confirmButton = { TextButton(onClick = { asking = false; onForget() }, modifier = Modifier.testTag("edge-forget-yes")) { Text(PairingWords.EDGE_FORGET, style = HqType.BodyBold, color = Mts.DangerText) } },
+        dismissButton = { TextButton(onClick = { asking = false }) { Text(PairingWords.EDGE_FORGET_KEEP, style = HqType.BodyBold, color = Mts.InkMuted) } },
+        containerColor = Mts.Surface100,
+    )
 }
 
 /** The relay choice: n0's public relays by default, direct only, or the owner's own relay. */
@@ -279,10 +296,12 @@ private fun RelayRow() {
 
 @Composable
 private fun RelayDialog(current: String, onSave: (String?) -> Boolean, onClose: () -> Unit) {
-    var text by remember { mutableStateOf(if (current == "default") "" else current) }
+    val before = if (current == "default") "" else current
+    var text by remember { mutableStateOf(before) }
     var bad by remember { mutableStateOf(false) }
+    val leave = rememberLeaveTyped(text != before, busy = false, onClose)
     androidx.compose.material3.AlertDialog(
-        onDismissRequest = onClose,
+        onDismissRequest = leave,
         title = { Text(PairingWords.RELAY_TITLE, style = HqType.BodyBold, color = Mts.Ink) },
         text = {
             Column {
@@ -296,7 +315,7 @@ private fun RelayDialog(current: String, onSave: (String?) -> Boolean, onClose: 
             }
         },
         confirmButton = { TextButton(onClick = { if (onSave(text.trim().ifEmpty { null })) onClose() else bad = true }) { Text(PairingWords.RELAY_SAVE, style = HqType.BodyBold, color = Mts.BrandBlue) } },
-        dismissButton = { TextButton(onClick = onClose) { Text(PairingWords.RELAY_CANCEL, style = HqType.BodyBold, color = Mts.InkMuted) } },
+        dismissButton = { TextButton(onClick = leave) { Text(PairingWords.RELAY_CANCEL, style = HqType.BodyBold, color = Mts.InkMuted) } },
         containerColor = Mts.Surface100,
     )
 }
@@ -413,8 +432,9 @@ private fun PeerRow(peer: BridgePeer, bridge: BridgeState, vm: PairingViewModel,
 @Composable
 private fun TakeOverDialog(working: Boolean, planned: Boolean, step: String?, onGo: (String) -> Unit, onClose: () -> Unit) {
     var words by remember { mutableStateOf("") }
+    val leave = rememberLeaveTyped(words.isNotBlank(), working, onClose)
     androidx.compose.material3.AlertDialog(
-        onDismissRequest = { if (!working) onClose() },
+        onDismissRequest = leave,
         title = { Text(if (planned) PairingWords.MOVE_TITLE else PairingWords.TAKEOVER_TITLE, style = HqType.BodyBold, color = Mts.Ink) },
         text = {
             Column {
@@ -427,7 +447,7 @@ private fun TakeOverDialog(working: Boolean, planned: Boolean, step: String?, on
             }
         },
         confirmButton = { if (!working) TextButton(onClick = { onGo(words.also { words = "" }) }, enabled = words.isNotBlank()) { Text(if (planned) PairingWords.MOVE_BUTTON else PairingWords.TAKEOVER_GO, style = HqType.BodyBold, color = Mts.BrandBlue) } },
-        dismissButton = { if (!working) TextButton(onClick = onClose) { Text(PairingWords.RELAY_CANCEL, style = HqType.BodyBold, color = Mts.InkMuted) } },
+        dismissButton = { if (!working) TextButton(onClick = leave) { Text(PairingWords.RELAY_CANCEL, style = HqType.BodyBold, color = Mts.InkMuted) } },
         containerColor = Mts.Surface100,
     )
 }
@@ -562,22 +582,28 @@ private fun Scan(vm: PairingViewModel, ui: PairingUi) {
 
 // ---------------------------------------------------------------- paste, confirm, joining
 
+/** Where a link from another device is pasted: tall enough for the whole of it. */
+@Composable
+private fun LinkField(value: String, tag: String, hint: String = PairingWords.PASTE_HINT, onChange: (String) -> Unit) {
+    BasicTextField(
+        value = value, onValueChange = onChange, textStyle = HqType.BodySm.copy(color = Mts.Ink, fontFamily = FontFamily.Monospace),
+        cursorBrush = SolidColor(Mts.BrandGreen), maxLines = 6,
+        modifier = Modifier.fillMaxWidth().padding(top = 16.dp).testTag(tag),
+        decorationBox = { inner ->
+            Box(Modifier.fillMaxWidth().heightIn(min = 96.dp).clip(RoundedCornerShape(12.dp)).background(Mts.Surface100).padding(12.dp)) {
+                if (value.isEmpty()) Text(hint, style = HqType.BodySm, color = Mts.InkMuted)
+                inner()
+            }
+        },
+        keyboardOptions = HqKeyboard.Address,
+    )
+}
+
 @Composable
 private fun Paste(vm: PairingViewModel, ui: PairingUi) {
     Page {
         Body("Paste the link from the other device.")
-        BasicTextField(
-            value = ui.link, onValueChange = vm::editLink, textStyle = HqType.BodySm.copy(color = Mts.Ink, fontFamily = FontFamily.Monospace),
-            cursorBrush = SolidColor(Mts.BrandGreen), maxLines = 6,
-            modifier = Modifier.fillMaxWidth().padding(top = 16.dp).testTag("link-field"),
-            decorationBox = { inner ->
-                Box(Modifier.fillMaxWidth().heightIn(min = 96.dp).clip(RoundedCornerShape(12.dp)).background(Mts.Surface100).padding(12.dp)) {
-                    if (ui.link.isEmpty()) Text(PairingWords.PASTE_HINT, style = HqType.BodySm, color = Mts.Line)
-                    inner()
-                }
-            },
-            keyboardOptions = HqKeyboard.Address,
-        )
+        LinkField(ui.link, "link-field", onChange = vm::editLink)
         Spacer(Modifier.height(16.dp))
         val context = LocalContext.current
         PillButton(PairingWords.PASTE_FROM_CLIPBOARD, primary = false, tag = "paste-clipboard") {
@@ -593,18 +619,7 @@ private fun Paste(vm: PairingViewModel, ui: PairingUi) {
 private fun Finish(vm: PairingViewModel, ui: PairingUi) {
     Page {
         Body(PairingWords.FINISH_BODY)
-        BasicTextField(
-            value = ui.link, onValueChange = vm::editLink, textStyle = HqType.BodySm.copy(color = Mts.Ink, fontFamily = FontFamily.Monospace),
-            cursorBrush = SolidColor(Mts.BrandGreen), maxLines = 6,
-            modifier = Modifier.fillMaxWidth().padding(top = 16.dp).testTag("finish-field"),
-            decorationBox = { inner ->
-                Box(Modifier.fillMaxWidth().heightIn(min = 96.dp).clip(RoundedCornerShape(12.dp)).background(Mts.Surface100).padding(12.dp)) {
-                    if (ui.link.isEmpty()) Text(PairingWords.PASTE_HINT, style = HqType.BodySm, color = Mts.Line)
-                    inner()
-                }
-            },
-            keyboardOptions = HqKeyboard.Address,
-        )
+        LinkField(ui.link, "finish-field", PairingWords.FINISH_HINT, vm::editLink)
         Spacer(Modifier.height(16.dp))
         PillButton(PairingWords.FINISH_GO, enabled = ui.link.isNotBlank(), tag = "finish-go") { vm.finishConnection(ui.link) }
     }
@@ -701,18 +716,7 @@ private fun EdgeForm(vm: PairingViewModel, ui: PairingUi) {
     Body(PairingWords.EDGE_INTRO)
     Spacer(Modifier.height(12.dp))
     Body(PairingWords.EDGE_PASTE_HELP)
-    BasicTextField(
-        value = ui.link, onValueChange = vm::editLink, textStyle = HqType.BodySm.copy(color = Mts.Ink, fontFamily = FontFamily.Monospace),
-        cursorBrush = SolidColor(Mts.BrandGreen), maxLines = 6,
-        modifier = Modifier.fillMaxWidth().padding(top = 16.dp).testTag("edge-link-field"),
-        decorationBox = { inner ->
-            Box(Modifier.fillMaxWidth().heightIn(min = 96.dp).clip(RoundedCornerShape(12.dp)).background(Mts.Surface100).padding(12.dp)) {
-                if (ui.link.isEmpty()) Text(PairingWords.PASTE_HINT, style = HqType.BodySm, color = Mts.Line)
-                inner()
-            }
-        },
-        keyboardOptions = HqKeyboard.Address,
-    )
+    LinkField(ui.link, "edge-link-field", onChange = vm::editLink)
     Spacer(Modifier.height(16.dp))
     PillButton("Register", enabled = ui.link.isNotBlank(), tag = "edge-register-go") { vm.registerEdge(ui.link) }
 }
