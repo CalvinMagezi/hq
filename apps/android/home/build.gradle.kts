@@ -52,6 +52,11 @@ android {
     }
     buildFeatures { compose = true }
     lint { abortOnError = true }
+    testOptions {
+        unitTests.isIncludeAndroidResources = true
+        // The Android images the tests run on come from Google's copy of Maven Central, which turns away busy build machines (see :app).
+        unitTests.all { it.systemProperty("robolectric.dependency.repo.url", "https://maven-central.storage-download.googleapis.com/maven2") }
+    }
 }
 
 kotlin {
@@ -76,6 +81,9 @@ dependencies {
     baselineProfile(project(":baselineprofile"))
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.json:json:20250517")
+    testImplementation("org.robolectric:robolectric:4.17")
+    testImplementation("androidx.compose.ui:ui-test-junit4")
+    debugImplementation("androidx.compose.ui:ui-test-manifest")
 }
 
 // A library can pull INTERNET in through its own manifest, so the merged manifest is what gets checked.
