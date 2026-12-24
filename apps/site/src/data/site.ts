@@ -2,6 +2,8 @@ export const SITE_URL = 'https://agent-hq.online';
 export const REPO = 'https://github.com/CalvinMagezi/hq';
 export const REPO_BLOB = `${REPO}/blob/main`;
 export const LATEST_VERSION_NOTE = '0.9.x';
+// The Android build the screenshots and the "Test version" marks were checked against.
+export const CHECKED_BUILD = 1619;
 
 export const links = {
   repo: REPO,
@@ -31,6 +33,7 @@ export const links = {
   nativeTasks: `${REPO_BLOB}/docs/plans/native-tasks.md`,
   officialKey: `${REPO_BLOB}/release/minisign.pub`,
   sec: {
+    egress: `${REPO_BLOB}/docs/security/EGRESS.md`,
     webAuth: `${REPO_BLOB}/docs/security/WEB_AUTH.md`,
     bashSandbox: `${REPO_BLOB}/docs/security/BASH_SANDBOX.md`,
     promptInjection: `${REPO_BLOB}/docs/security/PROMPT_INJECTION.md`,
@@ -81,5 +84,27 @@ async function lookupBuild(): Promise<{ tag: string; date: string }> {
     return { tag: latest.tag_name, date: today };
   } catch {
     return { tag: LATEST_VERSION_NOTE, date: today };
+  }
+}
+
+const STABLE_POINTER = `${REPO}/releases/download/channel-stable/channel-stable.json`;
+
+// The build number the main download serves, so a page can mark what it does not have yet. An
+// offline build returns 0, which marks everything newer rather than promising it.
+let stableLookup: Promise<number> | undefined;
+export function stableBuild(): Promise<number> {
+  stableLookup ??= lookupStable();
+  return stableLookup;
+}
+
+async function lookupStable(): Promise<number> {
+  try {
+    const res = await fetch(STABLE_POINTER, { signal: AbortSignal.timeout(BUILD_LOOKUP_MS) });
+    const { version } = (await res.json()) as { version: string };
+    const build = version.match(/-main\.(\d+)$/);
+    // A plain version is a release cut after every numbered build of its line.
+    return build ? Number(build[1]) : Infinity;
+  } catch {
+    return 0;
   }
 }

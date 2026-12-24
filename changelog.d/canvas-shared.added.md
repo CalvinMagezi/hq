@@ -1,0 +1,1 @@
+**Several agents on one canvas.** Helpers each take a board with `office_part`, see only their own, and cannot write over each other. Agents connected over MCP now receive canvas pictures as images, and agent keys can use `canvas` and `canvas_look`.

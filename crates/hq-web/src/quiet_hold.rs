@@ -42,7 +42,11 @@ pub(crate) fn mark(
         .ok()
         .flatten()
         .map(|(row, end)| (row.created_at, end));
-    if !quiet && away.is_none() {
+    let skipping = hq_db::skip_permissions::last(db)
+        .inspect_err(|e| tracing::warn!(%e, "quiet hold: reading skip permissions failed"))
+        .ok()
+        .flatten();
+    if !quiet && away.is_none() && skipping.is_none() {
         return;
     }
     for item in list.iter_mut().filter(|n| n.alert) {
@@ -53,28 +57,30 @@ pub(crate) fn mark(
         let walk_holds = away
             .is_some_and(|(from, end)| now < end || (from..=end).contains(&raised))
             && !walk_away_rings(item);
-        item.held = (quiet && !gets_through(item)) || walk_holds;
+        // Skip permissions holds only the approvals raised while it was on: the one line at the end
+        // of the reply speaks for them. A question HQ really has still buzzes.
+        let skip_holds = source(item) == hq_db::owner_approvals::SOURCE
+            && skipping
+                .is_some_and(|(from, end)| raised >= from && end.is_none_or(|end| raised <= end));
+        item.held = (quiet && !gets_through(item)) || walk_holds || skip_holds;
     }
 }
 
-fn walk_away_rings(item: &NotificationItem) -> bool {
-    let source = item
-        .metadata
+fn source(item: &NotificationItem) -> &str {
+    item.metadata
         .extra
         .get("source_task")
-        .map_or("", String::as_str);
-    crate::web_push::walk_away_rings(source)
+        .map_or("", String::as_str)
+}
+
+fn walk_away_rings(item: &NotificationItem) -> bool {
+    crate::web_push::walk_away_rings(source(item))
 }
 
 /// What may buzz inside quiet hours.
 fn gets_through(item: &NotificationItem) -> bool {
-    let source = item
-        .metadata
-        .extra
-        .get("source_task")
-        .map_or("", String::as_str);
     if matches!(
-        source,
+        source(item),
         hq_core::types::DUE_REMINDER_SOURCE | hq_core::types::REMINDER_SOURCE
     ) {
         return true;

@@ -6499,6 +6499,20 @@
         <item quantity="other">%1$s files</item>
     </plurals>
     <string name="edge_diff_merge_prompt">Please run pr_merge to review and merge %1$s.</string>
+    <string name="skip_perm_title">Skip permissions</string>
+    <string name="skip_perm_on_title">Skip permissions is on</string>
+    <string name="skip_perm_chip">Skipping permissions</string>
+    <string name="skip_perm_body">HQ runs what you ask for on every computer and phone it can reach, and asks you nothing. Leave it off for sensitive work.</string>
+    <string name="skip_perm_on_body">It stays on until you turn it off.</string>
+    <string name="skip_perm_on_until">It turns itself off at %1$s.</string>
+    <plurals name="skip_perm_ran">
+        <item quantity="one">%1$s step ran without a question.</item>
+        <item quantity="other">%1$s steps ran without a question.</item>
+    </plurals>
+    <string name="skip_perm_turn_on">Turn on</string>
+    <string name="skip_perm_turn_off">Turn off</string>
+    <string name="skip_perm_timer_title">Or only for a while</string>
+    <string name="skip_perm_waits_title">Still waits for you</string>
     <string name="walk_away_open">Walk away</string>
     <string name="walk_away_on_label">Walking away, %1$s left</string>
     <string name="walk_away_strip">HQ is carrying on without asking. Ends %1$s.</string>

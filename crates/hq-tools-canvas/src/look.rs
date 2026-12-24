@@ -16,12 +16,12 @@ use crate::write::MAX_FINDINGS;
 /// Pictures handed to the model by one look (a request carries at most this many).
 const SHOWN: usize = 4;
 /// The longest side of a picture a model looks at.
-const MODEL_SIDE: u32 = 1568;
+pub(crate) const MODEL_SIDE: u32 = 1568;
 /// The longest side of a page picture in the apps.
 const PAGE_SIDE: u32 = 2000;
 /// Most lines of the element list.
 const MAX_OUTLINE: usize = 300;
-const CHECKS_DIR: &str = "Exports/Checks";
+pub(crate) const CHECKS_DIR: &str = "Exports/Checks";
 
 pub(crate) fn findings(laid: &Layout) -> Vec<String> {
     let mut out: Vec<String> = laid
@@ -53,14 +53,14 @@ pub(crate) fn board<'a>(laid: &'a Layout, name: &str) -> Result<&'a Board> {
         })
 }
 
-fn lay(vault: &Path, rel: &str) -> Result<Layout> {
+pub(crate) fn lay(vault: &Path, rel: &str) -> Result<Layout> {
     let note_text = std::fs::read_to_string(vault.join(rel))
         .with_context(|| format!("note not found in the vault: {rel}"))?;
     let canvas = hq_canvas::parse(note::markup(&note_text, rel)?)?;
     Ok(hq_canvas::layout(&canvas, &VaultPictures(vault))?)
 }
 
-fn png(laid: &Layout, board: Option<&str>, max_side: u32) -> Result<Vec<u8>> {
+pub(crate) fn png(laid: &Layout, board: Option<&str>, max_side: u32) -> Result<Vec<u8>> {
     let opts = RenderOptions {
         max_side: Some(max_side),
         ..Default::default()
@@ -168,6 +168,7 @@ pub(crate) fn run(vault: &Path, args: &Value) -> Result<Value> {
     lines.truncate(MAX_OUTLINE);
     let mut out = json!({
         "path": rel,
+        "hash": crate::shared::note_hash(vault, &rel),
         "findings": findings(&laid),
         "elements": lines.join("\n"),
         "picture_files": saved,

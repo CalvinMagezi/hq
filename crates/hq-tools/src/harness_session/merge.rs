@@ -212,8 +212,14 @@ pub(super) async fn request_merge_for(
     if !ready.repo.eq_ignore_ascii_case(&repo) || ready.number != number {
         bail!("the host answered for a different pull request than the one asked about");
     }
-    let (gate_db, seen) = (db.clone(), ready.clone());
-    match agent_host::blocking(move || gate(&gate_db, &seen)).await?? {
+    let (gate_db, seen, asker) = (db.clone(), ready.clone(), session_id.to_string());
+    let answer = agent_host::blocking(move || {
+        if super::skip_cover::covers_now(&gate_db, &asker) {
+            return Ok(Gate::Merge);
+        }
+        gate(&gate_db, &seen)
+    });
+    match answer.await?? {
         Gate::Wait => Ok(waiting(&ready)),
         Gate::Declined => bail!(
             "the owner declined merging {}#{} at {}; do not ask again for this commit, tell the owner what you need",

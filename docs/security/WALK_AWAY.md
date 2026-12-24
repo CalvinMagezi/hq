@@ -8,10 +8,11 @@ wait for you. Design brief: vault note `HQ-Walk-Away-Hosts-Tiny-Models-Kibiina-2
 
 ## Turning it on and off
 
-- Phone and web (so the Mac app too): the clock in the chat header opens "Walk away for how long?":
+- Phone: the clock in the chat header opens "Walk away for how long?":
   1 h, 3 h or until 7 AM. Nothing is open-ended: 5 minutes to 24 hours. An optional line says what the
   work is. While it is on the header says how long is left and a strip under it has **+1 h** and
-  **Stop**. One walk-away, so what you start on one screen shows on the others.
+  **Stop**. The web shows a walk-away the phone started, and starts none itself: it has Skip permissions
+  (`docs/security/SKIP_PERMISSIONS.md`), and turning that on ends walk-away.
 - Server: `GET/POST /api/walk-away`, `POST /api/walk-away/extend` (one more hour, never past a day from
   now) and `POST /api/walk-away/stop`. All behind the owner's web token.
 - **Stop everything** ends it with every other charter. When the time is up it ends by itself, whether

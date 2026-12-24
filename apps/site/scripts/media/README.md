@@ -13,6 +13,16 @@ same-origin files in `public/media/`, never a video host.
   "save to share" link.
 - Only invented names on screen: seed a demo Vault, never record real notes, hosts or people.
 
+## Screenshots
+
+The phone and web stills in `public/media/` come from a throwaway HQ on an Android emulator, never
+from a real one. `scripts/media/demo/seed-vault.sh <vault>` writes the notes, and
+`python3 -I scripts/media/demo/seed.py <main thread id> <YYYY-MM-DD> [calm]` prints the SQL for the
+chats, topics, tasks and one approval (`calm` leaves nothing waiting). Every name in them is
+invented. Set the clock to 9:41 with Android's demo mode, capture at 1080 wide, and save phone
+stills at 540x1140 and web stills at 1440x900. When the screens change, retake them and raise
+`CHECKED_BUILD` in `src/data/site.ts`.
+
 ## The pipeline
 
 1. **Demo instance.** `scripts/media/seed-demo-vault.sh /tmp/hq-demo-vault`, then start a throwaway
@@ -41,5 +51,5 @@ same-origin files in `public/media/`, never a video host.
 3 Your first note and first question. 4 Connect your laptop. 5 Install on a Mac. 6 Windows, Full or
 Lite. 7 Back up your Vault. 8 Approve or decline what HQ asks. 9 Start a coding helper. 10 Code from
 your phone with your own GitHub. 11 Make a big document small. 12 Update HQ and keep it running.
-Guides 1 to 3, 5 and 7 have text pages already (`src/data/guides.ts`). Record only after the first-run
+The text pages are in `src/data/guides.ts`; a guide with no clip shows a still instead. Record only after the first-run
 flow has settled, and re-record from what the first five real testers stumble on.
