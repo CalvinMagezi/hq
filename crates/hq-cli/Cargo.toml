@@ -31,6 +31,7 @@ suite = [
 [dependencies]
 hq-panics = { workspace = true }
 hq-lockbox = { workspace = true }
+zeroize = "1"
 hq-core = { workspace = true }
 hq-vault = { workspace = true }
 hq-db = { workspace = true }
@@ -117,7 +118,6 @@ hq-tunnel = { workspace = true, optional = true }
 hq-bridge = { workspace = true, optional = true }
 # Only the tunnel commands use it: a terminal check.
 libc = { version = "0.2", optional = true }
-zeroize = "1"
 
 # The phone app runs `hq` as a child process, which has no JVM. See `android_runtime.rs`.
 [target.'cfg(target_os = "android")'.dependencies]
