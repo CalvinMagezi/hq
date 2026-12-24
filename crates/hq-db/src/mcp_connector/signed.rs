@@ -186,7 +186,7 @@ pub(super) fn refresh(
     if !usable {
         return Ok(Refresh::Refused);
     }
-    let tx = conn.unchecked_transaction()?;
+    let tx = crate::write_tx::immediate(conn)?;
     if !advance(&tx, &parsed.grant_id, state.counter, next, now, replay)? {
         return Ok(Refresh::Refused);
     }

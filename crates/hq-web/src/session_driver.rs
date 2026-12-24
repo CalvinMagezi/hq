@@ -540,7 +540,7 @@ fn edge_terminal_summary(
         "stopped" => format!("**Session {name} stopped.**{task_note}"),
         _ => format!("**Needs you: session {name} is blocked.**{task_note}"),
     };
-    let mut lines = vec![headline, format!("- Outcome: {outcome}")];
+    let mut lines = vec![headline];
     if let Some(pr) = er.pr_url.as_deref().filter(|s| !s.is_empty()) {
         lines.push(format!("- PR: {pr}"));
     }
@@ -569,8 +569,8 @@ fn edge_terminal_summary(
         ));
     }
     lines.push(format!(
-        "- Spend: {} in / {} out, ${:.4}, {} fix attempt(s)",
-        er.tokens_in, er.tokens_out, er.cost_usd, er.fix_attempts
+        "- Spend: {}",
+        hq_tools::harness_session::edge::spend(er)
     ));
     if let Some(reason) = er
         .blocked_reason
@@ -916,8 +916,14 @@ fn switch_off(
         .last_agent_status
         .as_deref()
         .map_or(String::new(), |s| format!(" Its agent status was {s}."));
+    let next = match row.status == registry::STATUS_RUNNING {
+        true => {
+            "It stays running. Write to it, here or in Helpers, and HQ drives it again with a fresh budget."
+        }
+        false => "Resume it, here or in Helpers, to carry on where it stopped.",
+    };
     let note = format!(
-        "**HQ stopped driving session {}.** {stop} The session last reported {reported}.{status}{} It stays running. Write to it, here or in Helpers, and HQ drives it again with a fresh budget.",
+        "**HQ stopped driving session {}.** {stop} The session last reported {reported}.{status}{} {next}",
         session_name(row),
         task_sentence(task)
     );
@@ -934,6 +940,8 @@ fn switch_off(
 /// Another one right after it adds nothing, so it is not posted until something else about the
 /// session has been said (a block, a driver reply, a stop notice).
 fn last_post_was_finished_update(state: &WsState, session_id: &str) -> bool {
+    // An update a week old is no longer the news. The bound also keeps this off the whole history.
+    let since = (chrono::Utc::now() - chrono::Duration::days(7)).to_rfc3339();
     state
         .db
         .with_conn(|c| {
@@ -941,9 +949,10 @@ fn last_post_was_finished_update(state: &WsState, session_id: &str) -> bool {
                 .query_row(
                     "SELECT json_extract(meta, '$.driver.reason'), json_extract(meta, '$.driver.mode')
                      FROM chat_messages
-                     WHERE json_extract(meta, '$.driver.session_id') = ?1
+                     WHERE role = 'assistant' AND created_at > ?2
+                       AND json_extract(meta, '$.driver.session_id') = ?1
                      ORDER BY created_at DESC, rowid DESC LIMIT 1",
-                    [session_id],
+                    rusqlite::params![session_id, since],
                     |r| Ok((r.get(0)?, r.get(1)?)),
                 )
                 .ok();
@@ -984,7 +993,8 @@ pub(crate) fn drive_turns_today(state: &WsState, session_id: &str) -> i64 {
         .with_conn(|c| {
             Ok(c.query_row(
                 "SELECT COUNT(*) FROM chat_messages
-                 WHERE json_extract(meta, '$.driver.session_id') = ?1
+                 WHERE role = 'assistant'
+                   AND json_extract(meta, '$.driver.session_id') = ?1
                    AND json_extract(meta, '$.driver.mode') = 'drive'
                    AND created_at > ?2",
                 rusqlite::params![session_id, since],

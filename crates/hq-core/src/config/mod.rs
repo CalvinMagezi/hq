@@ -39,6 +39,7 @@ mod reminders;
 pub mod safe_write;
 mod self_tools;
 mod self_update;
+mod set_key;
 mod skills;
 mod stack;
 mod suite;
@@ -57,7 +58,7 @@ pub use agent_host::{
     KeepAwake, LOCAL_HOST, MAX_LAUNCH_BOUND_SECS, MIN_LAUNCH_BOUND_SECS, MergeConfig, NATIVE_HOST,
     PrePrReviewConfig, PublishConfig, QuotaCommandConfig, RemoteHostConfig, SandboxConfig,
     SandboxMode, SandboxProfile, SpawnLimitsConfig, TEAM_MAX_LIVE_CHILDREN_CEILING, TeamsConfig,
-    desktop_terminals_dir, detect_overrides_dir, native_host_dir, valid_allow_domain,
+    desktop_terminals_dir, detect_overrides_dir, is_own_host, native_host_dir, valid_allow_domain,
 };
 pub use agent_routing::RoutingConfig;
 pub use autonomy::AutonomyConfig;
@@ -562,6 +563,19 @@ fn effective_profile(configured: Profile, platform: Platform) -> Profile {
     }
 }
 
+/// The `HQ_` variables. An empty HQ_VAULT_PATH (a script whose own variable was not set) counts as
+/// not set: read as a path it is the folder HQ was started in, which would become a second vault.
+fn env_layer() -> Env {
+    let env = Env::prefixed("HQ_");
+    let blank = std::env::var_os("HQ_VAULT_PATH").is_some_and(|v| v.is_empty());
+    let env = if blank {
+        env.ignore(&["vault_path"])
+    } else {
+        env
+    };
+    env.split("__")
+}
+
 fn home_vault_path() -> PathBuf {
     dirs::home_dir()
         .unwrap_or_else(|| PathBuf::from("."))
@@ -813,17 +827,10 @@ impl HqConfig {
     }
 
     /// The defaults → config-file layers of the merge chain, without the
-    /// final env-var layer. Shared by `load_from_path()` (which adds env on
-    /// top) and `load_file_layer_only()` (which doesn't) — the latter is
-    /// what `save()` rewrites from, so an env-supplied secret never gets
-    /// written back into the committed-shaped YAML file.
-    fn file_layer_figment(config_path: &std::path::Path) -> Figment {
-        Self::file_layer_figment_from(std::fs::read_to_string(config_path).ok().as_deref())
-    }
-
-    /// [`Self::file_layer_figment`] over file text the caller already read, so one load reads the
-    /// file once.
-    fn file_layer_figment_from(text: Option<&str>) -> Figment {
+    /// final env-var layer, over the file's text (`None` when there is no file). Shared by
+    /// `load_from_path()`, which adds env on top, and `save_patch_to_path()`, which doesn't, so
+    /// an env-supplied secret never gets written back into the YAML file.
+    fn file_layer_figment(text: Option<&str>) -> Figment {
         let mut probe = Figment::new();
         if let Some(layer) = text.map(config_yaml) {
             probe = probe.merge(layer);
@@ -888,15 +895,18 @@ impl HqConfig {
     /// The guts of `load()`, parameterized on the config file path so it's
     /// testable without touching `HQ_CONFIG_PATH`/`~/.hq/config.yaml`.
     pub fn load_from_path(config_path: &std::path::Path) -> anyhow::Result<Self> {
-        let text = std::fs::read_to_string(config_path).ok();
-        let figment = Self::file_layer_figment_from(text.as_deref())
+        let text = safe_write::read_config_text(config_path)?;
+        let figment = Self::file_layer_figment(text.as_deref())
             // HQ_VAULT_PATH, HQ_OPENROUTER_API_KEY, HQ_RELAY__DISCORD_TOKEN, etc.
             // `.split("__")` maps a double underscore to nesting, so secrets on
             // nested config sections (relay/remote_mcp) can be
             // set via env instead of committed-shaped plaintext YAML.
-            .merge(Env::prefixed("HQ_").split("__"));
+            .merge(env_layer());
 
         let mut config: HqConfig = figment.extract()?;
+        if config.vault_path.as_os_str().is_empty() {
+            config.vault_path = default_vault_path();
+        }
         config.profile = effective_profile(config.profile, Platform::current());
         set_http_referer(config.http_referer.clone());
         if let Some(raw) = text.as_deref() {
@@ -960,11 +970,9 @@ impl HqConfig {
         config_path: &std::path::Path,
         patch: impl FnOnce(&mut HqConfig),
     ) -> anyhow::Result<HqConfig> {
-        let mut updated: HqConfig = Self::file_layer_figment(config_path).extract()?;
+        let (text, _held) = safe_write::open_for_edit(config_path)?;
+        let mut updated: HqConfig = Self::file_layer_figment(Some(&text)).extract()?;
         patch(&mut updated);
-        if let Some(parent) = config_path.parent() {
-            crate::fs_private::create_private_dir_all(parent)?;
-        }
         let mut doc = serde_yaml::to_value(&updated)?;
         topics::drop_default_values(&mut doc);
         let yaml = serde_yaml::to_string(&doc)?;
@@ -1106,38 +1114,6 @@ impl HqConfig {
     /// Path to the SQLite database
     pub fn db_path(&self) -> PathBuf {
         self.vault_path.join("_data").join("vault.db")
-    }
-
-    /// Write a top-level key = value into the config YAML file.
-    /// Creates the file if it doesn't exist. Simple line-based patch — works
-    /// for scalar string/bool/int fields at the top level.
-    pub fn set_key(key: &str, value: &str) -> anyhow::Result<()> {
-        let config_path = Self::config_file_path();
-        let mut content = if config_path.exists() {
-            std::fs::read_to_string(&config_path)?
-        } else {
-            String::new()
-        };
-
-        let pattern = format!("{key}: ");
-        let new_line = format!("{key}: \"{value}\"");
-
-        if let Some(pos) = content.find(&pattern) {
-            let line_end = content[pos..]
-                .find('\n')
-                .map(|i| pos + i)
-                .unwrap_or(content.len());
-            content.replace_range(pos..line_end, &new_line);
-        } else {
-            if !content.ends_with('\n') && !content.is_empty() {
-                content.push('\n');
-            }
-            content.push_str(&new_line);
-            content.push('\n');
-        }
-
-        safe_write::write_config_text(&config_path, &content)?;
-        Ok(())
     }
 
     pub fn company_by_id(&self, id: &str) -> Option<&CompanyConfig> {

@@ -9,8 +9,6 @@ import { parseRef, type TopicRef } from './topicRef'
 
 export { parseRef, type TopicRef }
 
-export const CONTRACT = 1
-
 export interface TopicsConfig {
   contract: number
   enabled: boolean

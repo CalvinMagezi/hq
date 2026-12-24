@@ -1168,9 +1168,8 @@ answer a dialog, an Adopt button, and the command that lists the agents on that 
 (`hq host status`, or `ssh <host> hq host status` for a remote host; the page notes that this
 assumes the host name is an ssh alias on your machine). `ctrl+c` sits apart from the other keys and needs a
 second tap. A task's drawer lists its sessions and links here. All of it sits behind the same
-web auth as the rest of `/api`, and `send` and `adopt` under `/api/harness-sessions/` must
-also carry `X-HQ-Client` (the web app sends it; scripts must add it, or get a 403). `drive`, `goal` and
-`unwatch` predate the header and stay open to cached PWAs that do not send it yet. Errors the
+web auth as the rest of `/api`, and a request that changes a session must also carry `X-HQ-Client`
+(the web app sends it; scripts must add it, or get a 403). Errors the
 endpoints do not recognise are logged and answered generically, never with ssh or the host stderr.
 
 - `POST /api/harness-sessions` starts an agent: `{harness, host?, folder?, new_folder?, prompt?, label?,
@@ -1559,7 +1558,7 @@ still write anywhere you can. A prod deploy, a delete, spending and printing a s
 policy and your own ask. A change a helper makes to a login it can see (`az account set`) is a change to
 yours.
 
-**Seeing it and taking it back.** While an approval is in force the sessions list, the detail and a chat's helper panel carry `unsandboxed: {level, since, expires_at}` and show a red badge with the time left (`UNSANDBOXED`, or `NO WALLS AT ALL` for the second level). The helper's inspector has a button, `POST /api/harness-sessions/{id}/revoke-unsandboxed` and `hq sessions revoke-unsandboxed <id|all>` do the same: because a sandbox cannot be applied to a running process, taking it back stops the session, which stays resumable and resumes sandboxed. The session supervisor does it for approvals that ran out or whose switch (`enabled`, `full_enabled`) was turned off, records `unsandboxed_ended` with the reason and leaves an inbox note. A stop that fails keeps the approval, so the next sweep tries again. The phone shows the same badge on the helper card, the helper page and a chat's helper list, and the helper's menu has the same take-back action.
+**Seeing it and taking it back.** While an approval is in force the sessions list, the detail and a chat's helper panel carry `unsandboxed: {level, since, expires_at}` and show a red badge with the time left (`UNSANDBOXED`, or `NO WALLS AT ALL` for the second level). The helper's inspector has a button, `POST /api/harness-sessions/{id}/revoke-unsandboxed` and `hq sessions revoke-unsandboxed <id|all>` do the same: because a sandbox cannot be applied to a running process, taking it back stops the session, which stays resumable and resumes sandboxed. The session supervisor does it for approvals that ran out or whose switch (`enabled`, `full_enabled`) was turned off, records `unsandboxed_ended` with the reason and leaves an inbox note. When the helper cannot be stopped (its computer is asleep), the approval counts for nothing from then on (`unsandboxed_taken_back`), every sweep tries the stop again, and a restarted host's copy of the helper is ended instead of brought back. The phone shows the same badge on the helper card, the helper page and a chat's helper list, and the helper's menu has the same take-back action.
 
 ## Publishing a helper's work (`harness_session_publish`)
 

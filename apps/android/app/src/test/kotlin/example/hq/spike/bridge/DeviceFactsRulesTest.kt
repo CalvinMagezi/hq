@@ -64,12 +64,14 @@ class DeviceFactsRulesTest {
         assertEquals("""{"schema":1,"platform":"android","taken_at":9,"parts_at":{}}""", none)
     }
 
-    @Test fun aWriteWaitsThirtySecondsUnlessTheHubAsked() {
-        assertTrue(DeviceFactsRules.mayWrite(0, 100, false))
-        assertFalse(DeviceFactsRules.mayWrite(1_000, 20_000, false))
-        assertTrue(DeviceFactsRules.mayWrite(1_000, 31_000, false))
-        assertTrue(DeviceFactsRules.mayWrite(1_000, 7_000, true))
-        assertFalse(DeviceFactsRules.mayWrite(1_000, 3_000, true))
+    @Test fun aReportWaitsForItsGapAndSoonerWhenTheHubAsked() {
+        assertEquals("the first one", 0L, DeviceFactsRules.waitMs(0, 100, asked = false, changed = false))
+        assertEquals(299_000L, DeviceFactsRules.waitMs(1_000, 2_000, asked = false, changed = false))
+        assertEquals("a change", 11_000L, DeviceFactsRules.waitMs(1_000, 20_000, asked = false, changed = true))
+        assertEquals(0L, DeviceFactsRules.waitMs(1_000, 31_000, asked = false, changed = true))
+        assertEquals("an ask keeps a short gap and is not dropped", 3_000L, DeviceFactsRules.waitMs(1_000, 3_000, asked = true, changed = false))
+        assertEquals(0L, DeviceFactsRules.waitMs(1_000, 7_000, asked = true, changed = false))
+        assertEquals("the clock was set back", 0L, DeviceFactsRules.waitMs(9_000, 2_000, asked = false, changed = false))
     }
 
     @Test fun dataUseCountsEachSliceInThePeriodsItsMiddleFallsIn() {

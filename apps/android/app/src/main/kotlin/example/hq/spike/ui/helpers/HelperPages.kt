@@ -52,6 +52,7 @@ import example.hq.spike.ui.chat.ActionRow
 import example.hq.spike.ui.chat.SheetFrame
 import example.hq.spike.ui.chat.Spinner
 import example.hq.spike.ui.chat.blocks.IconAction
+import example.hq.spike.ui.inbox.AnswerPair
 import example.hq.spike.ui.inbox.PrimaryButton
 import example.hq.spike.ui.pairing.PairingActivity
 import example.hq.spike.ui.shell.ConfirmCopy
@@ -117,7 +118,7 @@ private fun statusOf(w: example.hq.spike.ui.shell.Words, card: HelperCard): Pair
 private fun Modifier.page() = fillMaxSize().background(Mts.Surface000).consumeTouches().statusBarsPadding().imePadding().navigationBarsPadding()
 
 @Composable
-private fun Caps(text: String) = Text(text.uppercase(), style = HqType.Group.copy(letterSpacing = 0.06.em), color = Mts.InkMuted)
+internal fun Caps(text: String) = Text(text.uppercase(), style = HqType.Group.copy(letterSpacing = 0.06.em), color = Mts.InkMuted)
 
 // ---------------------------------------------------------------- one helper
 
@@ -258,12 +259,9 @@ private fun AskPage(card: HelperCard, open: HelperOpen, actions: HelpersActions)
                 Text(ask.question, style = HqType.BodySm, color = Mts.InkMuted)
             }
             Outcome(HqIcons.Check, Mts.BrandBlue, stringResource(R.string.helpers_if_you_allow), HelperWords.ifAllowed(example.hq.spike.ui.shell.rememberWords(), ask, card.where))
-            Outcome(HqIcons.Pause, Mts.InkMuted, stringResource(R.string.helpers_if_you_say_not_now), HelperWords.ifNotNow(example.hq.spike.ui.shell.rememberWords()))
+            Outcome(HqIcons.Close, Mts.InkMuted, stringResource(R.string.helpers_if_you_say_not_now), HelperWords.ifNotNow(example.hq.spike.ui.shell.rememberWords()))
             open.error?.let { Text(it, style = HqType.BodySm, color = Mts.Amber) }
-            Row(Modifier.padding(top = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                PrimaryButton(stringResource(if (open.answering) R.string.helpers_answering else R.string.notice_action_allow_once), Modifier.weight(1f), enabled = !open.answering) { actions.onAllow(card.sessionId, ask) }
-                OutlineButton(stringResource(R.string.confirm_not_now), Modifier.weight(1f), enabled = !open.answering) { actions.onNotNow(card.sessionId, ask) }
-            }
+            AnswerPair(stringResource(R.string.notice_action_allow_once), enabled = !open.answering, sending = open.answering, onDecline = { actions.onNotNow(card.sessionId, ask) }, onAllow = { actions.onAllow(card.sessionId, ask) })
             Row(
                 Modifier.heightIn(min = 48.dp).clip(RoundedCornerShape(12.dp)).clickable(role = Role.Button, onClick = actions.onToggleRaw).padding(end = 12.dp),
                 horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically,
@@ -320,7 +318,7 @@ private fun TechnicalPage(card: HelperCard, open: HelperOpen, actions: HelpersAc
                 }
             }
         }
-        Box(Modifier.padding(start = 8.dp, end = 8.dp, bottom = 8.dp)) { MessageRow(open, actions) }
+        Box(Modifier.padding(start = 16.dp, end = 16.dp, bottom = 8.dp)) { MessageRow(open, actions) }
     }
 }
 
@@ -357,8 +355,8 @@ private fun MenuSheet(card: HelperCard, actions: HelpersActions) {
     SheetFrame({ actions.onMenu(false) }, top = null) {
         ActionRow(HqIcons.Edit, stringResource(R.string.helpers_rename), null, { actions.onRename(card.title) })
         ActionRow(HqIcons.Chat, stringResource(R.string.helpers_follow_in_chat), stringResource(R.string.helpers_follow_in_chat_hint), actions.onFollow)
-        if (running && card.unsandboxed != null) ActionRow(HqIcons.Pause, stringResource(R.string.helpers_revoke_unsandboxed, card.agent), stringResource(R.string.helpers_revoke_unsandboxed_hint), actions.onRevokeUnsandboxed, tint = Mts.DangerText)
-        if (running) ActionRow(HqIcons.Pause, stringResource(R.string.chat_stop), stringResource(R.string.helpers_stop_hint), { actions.onAskStop(true) }, tint = Mts.Ink)
+        if (running && card.unsandboxed != null) ActionRow(HqIcons.Stop, stringResource(R.string.helpers_revoke_unsandboxed, card.agent), stringResource(R.string.helpers_revoke_unsandboxed_hint), actions.onRevokeUnsandboxed, tint = Mts.DangerText)
+        if (running) ActionRow(HqIcons.Stop, stringResource(R.string.chat_stop), stringResource(R.string.helpers_stop_hint), { actions.onAskStop(true) }, tint = Mts.Ink)
     }
 }
 
@@ -375,7 +373,6 @@ private fun StartSheet(form: StartForm, actions: HelpersActions) {
                 Text(stringResource(R.string.helpers_what_should_it_do), style = HqType.Caption.copy(fontWeight = androidx.compose.ui.text.font.FontWeight.Bold), color = Mts.InkMuted)
                 BasicTextField(form.job, actions.onJob, Modifier.fillMaxWidth(), textStyle = HqType.Body.copy(color = Mts.Ink), cursorBrush = SolidColor(Mts.Ink), keyboardOptions = HqKeyboard.Sentences)
             }
-            Caps(stringResource(R.string.helpers_which_helper))
             WhichHelper(form, actions)
             AttachChoices(form, actions)
             if (HelperWords.needsComputer(form.hosts)) PairComputer(actions) else StartWhere(form, shape, actions)
@@ -386,7 +383,7 @@ private fun StartSheet(form: StartForm, actions: HelpersActions) {
 @Composable
 private fun StartWhere(form: StartForm, shape: RoundedCornerShape, actions: HelpersActions) {
     Row(
-        Modifier.fillMaxWidth().heightIn(min = 64.dp).clip(shape).clickable(role = Role.Button, onClickLabel = stringResource(R.string.helpers_change_computer), onClick = actions.onNextHost).padding(horizontal = 4.dp),
+        Modifier.fillMaxWidth().heightIn(min = 64.dp).clip(shape).clickable(role = Role.Button, onClickLabel = stringResource(R.string.helpers_change_computer), onClick = actions.onNextHost),
         horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically,
     ) {
         Column(Modifier.weight(1f)) {

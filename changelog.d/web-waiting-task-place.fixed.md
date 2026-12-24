@@ -1,0 +1,1 @@
+A task added on the web while HQ cannot take it waits at the top of the list instead of squeezing the page into two narrow columns, and it is sent again within seconds instead of only after the next reconnect.

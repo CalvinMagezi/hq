@@ -35,14 +35,10 @@ fn plain(text: &str) -> String {
         .collect()
 }
 
-fn is_this_computer(host: &str) -> bool {
-    host == hq_core::config::NATIVE_HOST || host == hq_core::config::LOCAL_HOST
-}
-
 /// The item for one computer: how low it is, what HQ could give back and how to ask for it.
 pub fn item_for(host: &str, look: &CleanLook) -> ValueItem {
     let name = plain(host);
-    let (subject, where_) = if is_this_computer(host) {
+    let (subject, where_) = if hq_core::config::is_own_host(host) {
         (
             "This computer is low on disk space".to_string(),
             "this computer".to_string(),

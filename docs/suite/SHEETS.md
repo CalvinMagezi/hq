@@ -175,6 +175,10 @@ The writer sets the look itself, so a sheet made in chat opens ready to send: th
 ## Charts in the `.xlsx`
 
 A `plot` block that reads a plain range (no `where`, no `group`) is written as a native chart: bar, line, pie, donut, area (`c:areaChart`), stacked bar (`c:barChart` with `grouping=stacked`, `overlap=100`) or scatter (`c:scatterChart` with a numeric x), with the chart reading the sheet's own cells (so changing a cell in Excel moves the chart) and carrying a cached copy so a viewer that does not recalculate still draws it. Series colours are written explicitly so every program draws the same chart. A plot that filters or groups has no single range, so it is left out and the export's one-line statement says how many. `hq-suite-xlsx::write_xlsx_with_charts` is the writer; `hq-suite-adapter::charts` maps a note's plots onto it. Checked in LibreOffice (`cargo test -p hq-suite-xlsx --test libreoffice -- --ignored`, set `XLSX_KEEP=<dir>` to keep the PDF); not yet opened in Excel.
+## Changing a workbook in place
+
+A workbook from somewhere else can be changed without becoming a note, so it keeps its look. See [EDIT_IN_PLACE.md](EDIT_IN_PLACE.md).
+
 ## Editing more than a cell: `office_edit` and `POST /api/suite/edit`
 
 The agent's `office_edit` tool and the apps' `POST /api/suite/edit` run the same code (`hq-suite-adapter::edit`). Every action reads the note, builds the note as it would be after the change, and writes it back as one hqmd patch, so a block that changed since it was read is refused and every other byte of the note stays as it was.

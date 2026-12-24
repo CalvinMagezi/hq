@@ -46,4 +46,10 @@ class BridgeSupervisorTest {
             executor.shutdownNow()
         }
     }
+
+    @Test fun aBridgeThatKeepsEndingIsStartedLessAndLessOften() {
+        assertEquals(4_000L, BridgeSupervisor.nextBackoff(ranMs = 500, last = 2_000))
+        assertEquals(60_000L, BridgeSupervisor.nextBackoff(ranMs = 500, last = 45_000))
+        assertEquals(2_000L, BridgeSupervisor.nextBackoff(ranMs = 60_000, last = 60_000))
+    }
 }

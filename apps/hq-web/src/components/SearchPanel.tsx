@@ -47,6 +47,8 @@ import { useVaultSearch } from './useVaultSearch'
 import { rememberSearch } from '~/lib/searchBack'
 import { parseTagQuery, searchByTag } from '~/lib/tagSearch'
 import { useVaultTopicsOn } from '~/lib/vaultTopics'
+import { useKeyWords } from '~/lib/keyWords'
+import { snippetWords } from '~/lib/snippetWords'
 
 type Kind = Exclude<SearchScope, 'all'> | 'do'
 /** A `#tag` search groups the topic, its notes and its messages. */
@@ -111,6 +113,7 @@ function Found({ text, query }: { text: string; query: string }) {
 
 
 export function SearchPanel({ start, close }: { start: OpenDetail; close: () => void }) {
+  const keys = useKeyWords()
   const lite = useEdition() === 'lite'
   const scopes = lite ? LITE_SCOPES : SCOPES
   const navigate = useNavigate()
@@ -290,11 +293,11 @@ export function SearchPanel({ start, close }: { start: OpenDetail; close: () => 
           id: `note:${h.notePath}`,
           title: h.title,
           trail: folderTrail(h.notePath.split('/').slice(0, -1).join('/')),
-          sub: h.snippet,
+          sub: snippetWords(h.snippet),
           open: () => void navigate({ to: '/notes/$', params: { _splat: h.notePath } }),
           // A Peek over the chat, so the person can read the note and drop straight back into the thread.
           openInPane: inChat ? () => void useVaultNoteStore.getState().openNote(h.notePath) : undefined,
-          preview: { kind: t('chat_kind_note'), note: h.notePath, text: h.snippet },
+          preview: { kind: t('chat_kind_note'), note: h.notePath, text: snippetWords(h.snippet) },
         })),
       ],
       tasks: taskHits.map((x) => ({
@@ -523,7 +526,9 @@ export function SearchPanel({ start, close }: { start: OpenDetail; close: () => 
         )}
 
         <div className="sr-split">
-        <div ref={listRef} id={listId} role="listbox" aria-label={t('search_results_label')} className="sr-body">
+        {/* The rows sit in sections with buttons of their own, so the list names its rows instead of holding them. */}
+        <div id={listId} role="listbox" aria-label={t('search_results_label')} aria-owns={flat.length > 0 ? flat.map((_, i) => `hq-search-row-${i}`).join(' ') : undefined} />
+        <div ref={listRef} className="sr-body">
           {!typed && (
             <div>
               {recent.length > 0 && (
@@ -642,7 +647,7 @@ export function SearchPanel({ start, close }: { start: OpenDetail; close: () => 
                             </span>
                           )}
                         </span>
-                        {r.keys && <span className="a-cap a-muted sr-keys">{r.keys}</span>}
+                        {r.keys && <span className="a-cap a-muted sr-keys">{keys(r.keys)}</span>}
                         {r.pill && <span className="a-state needs">{r.pill}</span>}
                       </div>
                     )
@@ -682,8 +687,8 @@ export function SearchPanel({ start, close }: { start: OpenDetail; close: () => 
         <div className="sr-foot">
           <span>{t('search_key_up_down')}</span>
           <span>{t('search_key_enter')}</span>
-          {inChat && <span>{t('search_key_pane')}</span>}
-          {!lite && <span>{t('search_key_ask')}</span>}
+          {inChat && <span>{keys(t('search_key_pane'))}</span>}
+          {!lite && <span>{keys(t('search_key_ask'))}</span>}
           <span>{t('search_key_tab')}</span>
           <span>{t('search_key_esc')}</span>
         </div>

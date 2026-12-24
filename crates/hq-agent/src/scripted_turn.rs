@@ -124,6 +124,7 @@ impl LlmProvider for Script {
             None => ("(script ended)".to_string(), Vec::new()),
         };
         Ok(ChatResponse {
+            cut_short: false,
             message: ChatMessage {
                 image_parts: Vec::new(),
                 role: MessageRole::Assistant,

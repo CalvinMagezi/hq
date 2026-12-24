@@ -212,8 +212,7 @@ pub fn read_formulas(
     // Nothing reaches calamine before this: see `sheet_guard`.
     super::sheet_guard::scan(&mut pkg, caps)?;
     // The scan bounds what can abort the process; a panic is still turned into a plain refusal.
-    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| read_sheets(bytes, caps)))
-        .unwrap_or(Err(FormulaReadError::Malformed))
+    hq_panics::catch(|| read_sheets(bytes, caps)).unwrap_or(Err(FormulaReadError::Malformed))
 }
 
 fn read_sheets(bytes: &[u8], caps: &FormulaCaps) -> Result<Vec<FormulaSheet>, FormulaReadError> {

@@ -227,7 +227,7 @@ fn accept(shared: &Arc<Shared>, stream: TcpStream) {
         .name("hq-gate-connection".into())
         .spawn(move || {
             let _slot = slot;
-            if let Err(why) = connection(&shared, stream, peer) {
+            if let Err(why) = hq_panics::guarded(|| connection(&shared, stream, peer)) {
                 tracing::debug!(%peer, %why, "gate connection ended");
             }
         });

@@ -269,8 +269,8 @@ fn markdown_at(content: &str, p: usize, embed: bool) -> Option<LinkRef> {
         Some(h) => (&raw_dest[..h], Some(&raw_dest[h + 1..])),
         None => (raw_dest, None),
     };
-    let target = percent_decode(raw_path);
-    let (heading, block) = split_fragment(frag.map(percent_decode).as_deref());
+    let target = hq_core::text::percent_decode(raw_path);
+    let (heading, block) = split_fragment(frag.map(hq_core::text::percent_decode).as_deref());
     Some(LinkRef {
         syntax: Syntax::Markdown,
         embed,
@@ -295,32 +295,6 @@ fn trimmed_range(content: &str, start: usize, end: usize) -> (usize, usize) {
         return (start, start);
     }
     (start + lead, end - trail)
-}
-
-fn percent_decode(s: &str) -> String {
-    if !s.contains('%') {
-        return s.to_string();
-    }
-    let b = s.as_bytes();
-    let mut out = Vec::with_capacity(b.len());
-    let mut i = 0;
-    while i < b.len() {
-        if b[i] == b'%'
-            && i + 2 < b.len()
-            && let (Some(h), Some(l)) = (hex(b[i + 1]), hex(b[i + 2]))
-        {
-            out.push(h * 16 + l);
-            i += 3;
-            continue;
-        }
-        out.push(b[i]);
-        i += 1;
-    }
-    String::from_utf8(out).unwrap_or_else(|_| s.to_string())
-}
-
-fn hex(c: u8) -> Option<u8> {
-    (c as char).to_digit(16).map(|d| d as u8)
 }
 
 // ─── Code ────────────────────────────────────────────────────────────────────
@@ -385,7 +359,7 @@ fn code_ranges(content: &str, body_start: usize) -> Vec<Range<usize>> {
 
 /// A fence-opening line: up to three spaces, then three or more backticks or tildes. A
 /// backtick fence's info string may not contain a backtick (that is inline code).
-fn opening_fence(line: &str) -> Option<(u8, usize)> {
+pub(crate) fn opening_fence(line: &str) -> Option<(u8, usize)> {
     let trimmed = line.trim_start_matches(' ');
     if line.len() - trimmed.len() > 3 {
         return None;
@@ -401,7 +375,7 @@ fn opening_fence(line: &str) -> Option<(u8, usize)> {
     Some((ch, len))
 }
 
-fn is_closing_fence(line: &str, ch: u8, len: usize) -> bool {
+pub(crate) fn is_closing_fence(line: &str, ch: u8, len: usize) -> bool {
     let trimmed = line.trim_start_matches(' ');
     if line.len() - trimmed.len() > 3 {
         return false;

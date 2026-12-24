@@ -64,19 +64,6 @@ pub fn signin_target(helper: &str, link: &str) -> Option<String> {
         .then(|| String::from(url))
 }
 
-/// The title of the control window.
-pub const CONTROL_TITLE: &str = "HQ Hub";
-
-/// The title of the window that shows HQ's web app: plain "HQ", or with a note that it is the
-/// HQ on the person's phone when a paired hub replaces the one on this computer.
-pub fn main_title(hub_web: bool) -> String {
-    if hub_web {
-        crate::words::word("hub_window_phone")
-    } else {
-        "HQ".to_string()
-    }
-}
-
 /// The page of HQ's web app a notice or a card may open, or none. Only these are allowed:
 /// `/`, `/chat`, `/notes`, `/inbox`, `/tasks`, `/helpers`, `/settings/devices`, `/helpers/<id>`,
 /// `/inbox/<id>` and one vault note (`note_path_allowed`), with no query, no fragment and an id of
@@ -351,13 +338,6 @@ mod tests {
         ] {
             assert!(!main_page_allowed(bad, ORIGIN), "{bad}");
         }
-    }
-
-    #[test]
-    fn the_windows_are_titled_for_what_they_show() {
-        assert_eq!(CONTROL_TITLE, "HQ Hub");
-        assert_eq!(main_title(false), "HQ");
-        assert_eq!(main_title(true), "HQ · HQ on your phone");
     }
 
     #[test]

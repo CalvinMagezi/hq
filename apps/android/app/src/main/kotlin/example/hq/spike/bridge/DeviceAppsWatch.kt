@@ -6,6 +6,7 @@ import android.util.Log
 import example.hq.spike.usage.Usage
 import example.hq.spike.usage.UsageReady
 import example.hq.spike.usage.UsageWindow
+import example.hq.spike.Bell
 import java.io.File
 import java.util.function.BooleanSupplier
 
@@ -18,7 +19,10 @@ import java.util.function.BooleanSupplier
  */
 object DeviceAppsWatch {
     private const val TAG = "DeviceAppsWatch"
-    private const val TICK_MS = 1_000L
+    private val bell = Bell()
+
+    /** The service is ending: the loop looks at once and ends. */
+    @JvmStatic fun wake() = bell.ring()
 
     @JvmStatic
     fun watch(context: Context, alive: BooleanSupplier) {
@@ -26,14 +30,21 @@ object DeviceAppsWatch {
         val want = File(dir, DeviceAppsRules.WANT)
         val file = File(dir, DeviceAppsRules.FILE)
         var seen = want.lastModified()
-        while (alive.getAsBoolean()) {
-            val stamp = want.lastModified()
-            if (stamp != seen) {
-                seen = stamp
-                val kind = runCatching { DeviceAppsRules.kindOf(want.readText()) }.getOrNull()
-                if (kind != null) write(context, file, kind)
+        val asks = HubAsk(dir, DeviceAppsRules.WANT, bell).apply { startWatching() }
+        try {
+            while (alive.getAsBoolean()) {
+                val stamp = want.lastModified()
+                if (stamp != seen) {
+                    seen = stamp
+                    val kind = runCatching { DeviceAppsRules.kindOf(want.readText()) }.getOrNull()
+                    if (kind != null) write(context, file, kind)
+                }
+                bell.await(HubAsk.LOOK_MS)
             }
-            try { Thread.sleep(TICK_MS) } catch (_: InterruptedException) { return }
+        } catch (_: InterruptedException) {
+            // The service ended.
+        } finally {
+            asks.stopWatching()
         }
     }
 

@@ -4,9 +4,9 @@ import { t } from '~/strings'
 import { usePersistedState } from '~/lib/usePersistedState'
 import { INTERRUPT_ARM_MS, interruptStep, terminalAction, INTERRUPT } from '~/lib/terminalKeys'
 import { agentName } from '~/lib/workbench'
-import type { HarnessSession } from '~/lib/sessionsApi'
 import { SessionTerminal } from './SessionTerminal'
 import { SendError, useSend } from './SessionSendBox'
+import { isAway, type HarnessSession } from '~/lib/sessionsApi'
 
 type SentHandler = Parameters<typeof useSend>[1]
 
@@ -47,7 +47,7 @@ export function TechnicalDetails({ session: s, refreshKey, pollMs, onText, onSen
   }
 
   return (
-    <section aria-label={t('helpers_technical_details')} className="a-wrap shrink-0">
+    <section aria-label={t('helpers_technical_details')} className="shrink-0">
       <button
         ref={toggle}
         type="button"
@@ -56,8 +56,10 @@ export function TechnicalDetails({ session: s, refreshKey, pollMs, onText, onSen
         className="flex w-full items-center gap-2 min-h-11 text-left a-body-sm"
       >
         {open ? <ChevronDown className="a-ic" aria-hidden="true" /> : <ChevronRight className="a-ic" aria-hidden="true" />}
-        <span className="a-body-b">{t('helpers_technical_details')}</span>
-        {!open && <span className="a-muted">{t('helpers_technical_hint')}</span>}
+        <span className="min-w-0">
+          <b className="a-body-b block">{t('helpers_technical_details')}</b>
+          {!open && <small className="a-body-sm a-muted block">{t('helpers_technical_hint')}</small>}
+        </span>
       </button>
       {open && (
         <div onKeyDown={onKeyDown} className="flex flex-col">
@@ -68,7 +70,7 @@ export function TechnicalDetails({ session: s, refreshKey, pollMs, onText, onSen
             </span>
             <button type="button" role="switch" aria-checked={typing} aria-labelledby="typing-label" onClick={() => setTyping((v) => !v)} className="a-sw" />
           </div>
-          <SessionTerminal sessionId={s.id} refreshKey={refreshKey} active pollMs={pollMs} onText={onText} helper={helper} />
+          <SessionTerminal sessionId={s.id} refreshKey={refreshKey} active pollMs={pollMs} onText={onText} helper={helper} away={isAway(s)} />
           {typing && armed && (
             <p role="status" className="a-cap a-warn-t py-2">
               <strong>{t('helpers_interrupt_press_again')}</strong> {t('helpers_interrupt_armed', { helper })}

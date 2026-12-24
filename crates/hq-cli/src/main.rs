@@ -1,4 +1,4 @@
-use anyhow::Result;
+use anyhow::{Context, Result};
 use clap::Parser;
 use cli::{Cli, Commands};
 #[cfg(test)]
@@ -15,9 +15,11 @@ mod cli;
 mod commands;
 mod dispatch;
 mod log_redact;
+mod own_log;
 mod render;
 
 fn main() -> Result<()> {
+    hq_panics::end_the_process_unless_guarded();
     // The engine worker comes first, before any env file, config, tracing or runtime: it reads web
     // pages, so it gets none of HQ's state, and its stdout carries protocol lines only.
     if std::env::args().nth(1).as_deref() == Some("e2e-worker") {
@@ -103,7 +105,15 @@ async fn async_main() -> Result<()> {
     }) = &cli.command
         && matches!(
             sub.as_str(),
-            "report" | "gate" | "relay" | "sandbox-init" | "lockdown" | "unlock" | "sign"
+            "report"
+                | "gate"
+                | "relay"
+                | "sandbox-init"
+                | "lockdown"
+                | "unlock"
+                | "sign"
+                | "reload"
+                | "handoff-version"
         )
     {
         return commands::host::run(commands::host::HostArgs {
@@ -131,7 +141,13 @@ async fn async_main() -> Result<()> {
     if matches!(cli.command, Some(Commands::Start { .. } | Commands::Web(_))) {
         restore_broken_config();
     }
-    let mut config = HqConfig::load()?;
+    let mut config = HqConfig::load().with_context(|| {
+        format!(
+            "HQ cannot use its config, {}. Fix what is named below; `hq start` goes back to the \
+             last copy that worked, if there is one",
+            HqConfig::config_read_path().display()
+        )
+    })?;
     if let Some(vault) = cli.vault {
         config.vault_path = vault.into();
     }
@@ -231,76 +247,76 @@ const EDGE_LOG_FILTER: &str = "info,iroh=warn,iroh_relay=warn,iroh_base=warn,noq
 /// varies by destination" every few seconds: 235,000 of the 265,000 lines in one Mac's bridge log
 /// in seven weeks, burying the forward and pairing lines that matter. It is a fact about the
 /// network, not about the bridge, and a path through a relay works regardless.
-const BRIDGE_SERVE_LOG_FILTER: &str = "info,iroh::net_report=error";
+///
+/// `iroh::protocol` and `iroh::socket` say several times a minute that a late duplicate packet of a
+/// connection already over was dropped, or that its last path could not be closed twice; the relay
+/// actor says each time it prefers another relay. None of them means anything is wrong.
+const BRIDGE_SERVE_LOG_FILTER: &str = "info,iroh::net_report=error,iroh::protocol=error,\
+     iroh::socket::remote_map=error,iroh::socket::transports::relay=warn";
 
-/// MCP stdio uses stdout for JSON-RPC, so `mcp-serve` logs to stderr; chat
-/// (bare `hq` or `hq chat`) silences library logs. Both are read from the raw
-/// args because tracing must be set up before clap parses.
+/// The log filter of everything else that a person types or a program reads: only what went wrong.
+/// "database opened" and the migrations of a fresh one say nothing to somebody who searched a note.
+const COMMAND_LOG_FILTER: &str = "warn";
+
+/// What these arguments log, and whether to standard output.
+///
+/// A service logs at info on standard output, which its service manager keeps. Every other command
+/// prints its own answer there, for a person or for a program to read, so its log is warnings only
+/// and goes to standard error. Read from the raw arguments because tracing must be set up before
+/// clap parses them.
+fn log_plan(args: &[String]) -> (&'static str, bool) {
+    let words = own_log::words(args);
+    let word = |n: usize| words.get(n).copied();
+    if own_log::is_service(args) {
+        let bridge = word(0) == Some("bridge");
+        return (
+            if bridge {
+                BRIDGE_SERVE_LOG_FILTER
+            } else {
+                "info"
+            },
+            true,
+        );
+    }
+    match (word(0), word(1)) {
+        // iroh logs full endpoint ids at info; the edge keeps them out of its log unless asked.
+        (Some("edge"), Some("run")) => (EDGE_LOG_FILTER, true),
+        // Run by a service manager's timer, whose journal is the only place to look afterwards.
+        (Some("update" | "update-db" | "self-apply" | "notify-restart"), _) => ("info", true),
+        // Standard output carries JSON-RPC, and the client keeps standard error as its log.
+        (Some("mcp-serve"), _) => ("info", false),
+        // A log line would land in the middle of the conversation on the screen.
+        (None | Some("chat"), _) => ("off", false),
+        // The tunnel peer runs as a child whose output nobody may be reading; it reports through
+        // its status file and event log, and a pipe nobody drains would block it once it filled.
+        (Some("net"), _) if words.contains(&"tunnel") && words.contains(&"run") => ("off", false),
+        _ => (COMMAND_LOG_FILTER, false),
+    }
+}
+
 fn init_tracing() {
+    use std::io::IsTerminal;
     let args: Vec<String> = std::env::args().collect();
-    let is_mcp = args.iter().any(|a| a == "mcp-serve");
-    let is_chat = args.len() <= 1 || args.iter().any(|a| a == "chat");
-    // The tunnel peer runs as a child whose output nobody may be reading; it reports through its
-    // status file and event log, and a pipe nobody drains would block it once it filled.
-    let is_tunnel_run = args.get(1).is_some_and(|a| a == "net")
-        && args.iter().any(|a| a == "tunnel")
-        && args.iter().any(|a| a == "run");
-    // `hq bridge run` talks to the phone app in JSON lines on stdout; its logs must stay out of it.
-    let is_bridge_run = args.windows(2).any(|w| w[0] == "bridge" && w[1] == "run");
-    // `hq backup phrase` prints the words as its only stdout line, for the phone app to read.
-    let is_phrase = args
-        .windows(2)
-        .any(|w| w[0] == "backup" && w[1] == "phrase");
-    // `hq task` and `--json` print data for another program: logs go to stderr, quietly.
-    let before_dashes = args.iter().skip(1).take_while(|a| *a != "--");
-    let is_data = is_phrase
-        || before_dashes.clone().take(4).any(|a| a == "task")
-        || (args
-            .get(1)
-            .is_some_and(|a| a == "search" || a == "vault" || a == "web")
-            && before_dashes.clone().any(|a| a == "--json"))
-        || (args.get(1).is_some_and(|a| a == "web") && before_dashes.clone().any(|a| a == "link"))
-        // Adoption reports are read over `adb` and piped; their logs stay out of the numbers.
-        || args.get(1).is_some_and(|a| a == "adoption" || a == "offers" || a == "approvals");
-    // iroh logs full endpoint ids at info; the edge keeps them out of its log unless asked.
-    let is_edge = args
-        .iter()
-        .skip(1)
-        .take_while(|a| *a != "--")
-        .any(|a| a == "edge");
-    // Reports print their own findings; startup and migration logs would bury them.
-    let is_report = args
-        .get(1)
-        .is_some_and(|a| matches!(a.as_str(), "doctor" | "health" | "ps" | "status"))
-        // Pairing walks a person through a code and six digits; a fresh database's migrations
-        // would scroll the code off the screen.
-        || (args.get(1).is_some_and(|a| a == "bridge")
-            && args.get(2).is_some_and(|a| a == "pair" || a == "join"));
-    let is_bridge_serve = args.windows(2).any(|w| w[0] == "bridge" && w[1] == "serve");
-    let default_level = if is_chat || is_tunnel_run {
-        "off"
-    } else if is_edge {
-        EDGE_LOG_FILTER
-    } else if is_bridge_serve {
-        BRIDGE_SERVE_LOG_FILTER
-    } else if is_data || is_bridge_run || is_report {
-        "warn"
-    } else {
-        "info"
-    };
+    if own_log::is_service(&args) {
+        own_log::trim();
+    }
+    let (default_level, to_stdout) = log_plan(&args);
     let filter =
         EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new(default_level));
-    if is_mcp || is_data || is_tunnel_run || is_bridge_run {
+    // Colour codes in a log file only make it larger and harder to search.
+    if to_stdout {
         fmt()
             .with_env_filter(filter)
             .with_target(false)
-            .with_writer(log_redact::Redacting::new(log_redact::Stderr))
+            .with_ansi(std::io::stdout().is_terminal())
+            .with_writer(log_redact::Redacting::new(log_redact::Stdout))
             .init();
     } else {
         fmt()
             .with_env_filter(filter)
             .with_target(false)
-            .with_writer(log_redact::Redacting::new(log_redact::Stdout))
+            .with_ansi(std::io::stderr().is_terminal())
+            .with_writer(log_redact::Redacting::new(log_redact::Stderr))
             .init();
     }
 }
@@ -310,7 +326,7 @@ fn init_tracing() {
 /// Without this, an unscaffolded vault gets a silent `create_dir_all` and the
 /// user lands in chat against nothing, never told `hq install` was needed.
 fn require_scaffolded_vault(config: &HqConfig) {
-    if config.vault_path.join("_system/SOUL.md").exists() {
+    if commands::health::vault_in_use(&config.vault_path) {
         return;
     }
     eprintln!();
@@ -490,6 +506,23 @@ mod mcp_args_tests {
         assert_eq!(sub_of(&["hq", "mcp"]), "status");
         assert_eq!(sub_of(&["hq", "mcp", "install"]), "install");
     }
+
+    #[test]
+    fn a_part_of_hq_that_does_not_exist_is_refused_before_anything_stops() {
+        for verb in ["start", "stop", "restart"] {
+            for part in ["all", "daemon", "relay", "discord", "telegram"] {
+                assert!(
+                    Cli::try_parse_from(["hq", verb, part]).is_ok(),
+                    "{verb} {part}"
+                );
+            }
+            assert!(Cli::try_parse_from(["hq", verb]).is_ok(), "{verb}");
+            assert!(
+                Cli::try_parse_from(["hq", verb, "deamon"]).is_err(),
+                "{verb}"
+            );
+        }
+    }
 }
 
 #[cfg(test)]
@@ -631,8 +664,8 @@ mod net_args_tests {
 }
 
 #[cfg(test)]
-mod bridge_serve_filter_tests {
-    use super::BRIDGE_SERVE_LOG_FILTER;
+mod log_plan_tests {
+    use super::{BRIDGE_SERVE_LOG_FILTER, COMMAND_LOG_FILTER, EDGE_LOG_FILTER, log_plan};
     use std::sync::{Arc, Mutex};
     use tracing_subscriber::{EnvFilter, fmt};
 
@@ -672,5 +705,39 @@ mod bridge_serve_filter_tests {
         assert!(!out.contains("varies by destination"), "{out}");
         assert!(out.contains("a path closed"), "{out}");
         assert!(out.contains("the peer did not answer"), "{out}");
+    }
+
+    #[test]
+    fn only_a_service_logs_where_a_command_prints_its_answer() {
+        let plan = |line: &str| {
+            let args: Vec<String> = line.split(' ').map(str::to_string).collect();
+            log_plan(&args)
+        };
+        for line in [
+            "hq start all",
+            "hq --config c start",
+            "hq host serve",
+            "hq web",
+        ] {
+            assert_eq!(plan(line), ("info", true), "{line}");
+        }
+        assert_eq!(plan("hq bridge serve"), (BRIDGE_SERVE_LOG_FILTER, true));
+        assert_eq!(plan("hq edge run"), (EDGE_LOG_FILTER, true));
+        assert_eq!(plan("hq mcp-serve"), ("info", false));
+        for line in ["hq", "hq chat", "hq net tunnel run"] {
+            assert_eq!(plan(line), ("off", false), "{line}");
+        }
+        for line in [
+            "hq search chat",
+            "hq bridge run",
+            "hq bridge peers",
+            "hq backup phrase --key-out k",
+            "hq web status",
+            "hq vault list",
+            "hq task list --json",
+            "hq edge id",
+        ] {
+            assert_eq!(plan(line), (COMMAND_LOG_FILTER, false), "{line}");
+        }
     }
 }

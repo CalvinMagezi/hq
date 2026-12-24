@@ -47,6 +47,7 @@ import example.hq.spike.data.suiteShrink
 import example.hq.spike.data.suiteSinks
 import example.hq.spike.data.suiteUndo
 import example.hq.spike.ui.theme.HqKeyboard
+import androidx.compose.ui.window.DialogProperties
 
 /** What a note says about the file it was made from, read from its front matter. */
 data class SuiteSource(val path: String)
@@ -76,6 +77,7 @@ fun SuiteBar(source: SuiteSource, onNotice: (String) -> Unit, onChanged: () -> U
     var busy by remember(source.path) { mutableStateOf(false) }
     var refusal by remember(source.path) { mutableStateOf<String?>(null) }
     val failed = stringResource(R.string.suite_bar_failed)
+    val unread = stringResource(R.string.cold_unavailable)
     var keeping by remember(source.path) { mutableStateOf<List<SinkInfo>?>(null) }
     var bringingBack by remember(source.path) { mutableStateOf(false) }
 
@@ -99,6 +101,16 @@ fun SuiteBar(source: SuiteSource, onNotice: (String) -> Unit, onChanged: () -> U
         }
     }
 
+    fun askSinks() {
+        if (busy) return
+        busy = true
+        scope.launch {
+            // Not asked is not "none": the empty list tells the person to go and add a store.
+            runCatching { client.suiteSinks() }.onSuccess { all -> keeping = all.filter { it.reachable } }.onFailure { onNotice(unread) }
+            busy = false
+        }
+    }
+
     val fixed = SuiteBarFixture.state
     val f = fixed?.first ?: file ?: return
     SuiteBarView(
@@ -106,7 +118,7 @@ fun SuiteBar(source: SuiteSource, onNotice: (String) -> Unit, onChanged: () -> U
         onShrink = { run { client.suiteShrink(source.path) } },
         onConfirm = { run { client.suiteConfirm(f.job.orEmpty()) } },
         onAbandon = { run { client.suiteAbandon(f.job.orEmpty()) } },
-        onKeep = { scope.launch { keeping = runCatching { client.suiteSinks() }.getOrDefault(emptyList()).filter { it.reachable } } },
+        onKeep = ::askSinks,
         onUndo = { if (f.originalInSink) bringingBack = true else run { client.suiteUndo(f.job.orEmpty()) } },
     )
     if (bringingBack) {
@@ -174,14 +186,12 @@ private fun KeepInSinkDialog(sinks: List<SinkInfo>, onDismiss: () -> Unit, onKee
     var chosen by remember { mutableStateOf(sinks.firstOrNull()?.id) }
     var code by remember { mutableStateOf("") }
     AlertDialog(
-        onDismissRequest = onDismiss,
+        onDismissRequest = onDismiss, properties = DialogProperties(dismissOnClickOutside = false),
         title = { Text(stringResource(R.string.suite_keep_title)) },
         text = {
             Column {
                 if (sinks.isEmpty()) Text(stringResource(R.string.suite_keep_none), style = HqType.BodySm, color = Mts.InkMuted)
-                sinks.forEach { s ->
-                    BarButton((if (s.id == chosen) "● " else "○ ") + s.id) { chosen = s.id }
-                }
+                Choices(sinks.map { it.id }, chosen, { it.orEmpty() }) { chosen = it }
                 if (sinks.isNotEmpty()) OutlinedTextField(code, { code = it.uppercase() }, label = { Text(stringResource(R.string.cold_code_label)) }, singleLine = true, modifier = Modifier.fillMaxWidth(), keyboardOptions = HqKeyboard.Code)
             }
         },
@@ -196,7 +206,7 @@ private fun KeepInSinkDialog(sinks: List<SinkInfo>, onDismiss: () -> Unit, onKee
 private fun RecoveryCodeDialog(title: String, go: String, onDismiss: () -> Unit, onGo: (String) -> Unit) {
     var code by remember { mutableStateOf("") }
     AlertDialog(
-        onDismissRequest = onDismiss,
+        onDismissRequest = onDismiss, properties = DialogProperties(dismissOnClickOutside = false),
         title = { Text(title) },
         text = { OutlinedTextField(code, { code = it.uppercase() }, label = { Text(stringResource(R.string.cold_code_label)) }, singleLine = true, modifier = Modifier.fillMaxWidth(), keyboardOptions = HqKeyboard.Code) },
         confirmButton = { TextButton(onClick = { onGo(code.trim()) }, enabled = code.isNotBlank()) { Text(go) } },

@@ -9,7 +9,8 @@ export function preferredItem(items: NotificationItem[]): NotificationItem | nul
   const waiting = items.filter((n) => n.state === 'pending')
   const signIn = waiting.find((n) => n.metadata.sign_in)
   if (signIn) return signIn
-  return [...waiting].sort((a, b) => Date.parse(a.created_at) - Date.parse(b.created_at))[0] ?? null
+  // The top row of the list, so the open item is the one the eye lands on; never one folded away with the helpers'.
+  return splitHelpers(waiting).mine[0] ?? null
 }
 
 /**

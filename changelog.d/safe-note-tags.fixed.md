@@ -1,0 +1,1 @@
+**Tags HQ adds to a note can no longer break it.** A suggested tag with a colon or a `#` in it, or a note that already had a category, made the note's header unreadable. The change is also written whole or not at all, so a power cut in that moment cannot leave a note empty.

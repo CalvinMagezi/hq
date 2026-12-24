@@ -5,6 +5,7 @@
 //! read from the value item by [`state`], so a dismissal from any path counts as a decline and a
 //! lapsed card is never reported as waiting.
 
+use crate::rows::RowsExt;
 use anyhow::Result;
 use rusqlite::{OptionalExtension, params};
 
@@ -257,8 +258,7 @@ pub fn waiting(c: &rusqlite::Connection, now: i64) -> Result<Vec<WaitingAsk>> {
                 item_id: r.get(18)?,
             })
         })?
-        .filter_map(|r| r.ok())
-        .collect();
+        .readable()?;
     Ok(rows)
 }
 

@@ -1184,7 +1184,7 @@ mod tests {
         let item = hq_core::types::ValueItem::new(
             "session-supervisor",
             hq_core::types::ValueKind::ActionNeeded,
-            "Harness session 'hs-ask' is waiting for you",
+            "Helper 'hs-ask' is waiting for you",
             "x",
         );
         hq_db::value_items::insert(&state.db, &item).unwrap();

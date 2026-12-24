@@ -506,6 +506,7 @@ mod tests {
             Request::post("/api/chat/uploads?name=scan.pdf")
                 .header(header::HOST, "hq.example:8443")
                 .header(header::ORIGIN, origin)
+                .header("x-hq-client", "web")
                 .header(header::AUTHORIZATION, "Bearer s3cret")
                 .header(header::CONTENT_TYPE, "application/pdf")
                 .body(Body::from(vec![7u8; FIVE_MB]))

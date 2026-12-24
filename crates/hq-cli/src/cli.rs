@@ -29,8 +29,26 @@ Run it on a public machine you control, off by default. Set in config.yaml:
 
 Then: `hq edge id` (give this id to each device), `hq edge allow <device id>`, `hq edge run`. Full guide: docs/EDGE.md. Threats and limits: docs/security/EDGE.md.";
 
+/// The parts of HQ that `hq start`, `stop` and `restart` know. A name with a typing mistake is
+/// refused before anything is stopped.
+const COMPONENTS: [&str; 5] = ["all", "daemon", "relay", "discord", "telegram"];
+
+/// Shown last in `hq --help`, so it is what a terminal still shows after the long list.
+const EVERYDAY: &str = "\
+Every day:
+  hq                  Chat in this terminal
+  hq status           The vault and what is running
+  hq doctor           Look for problems and say how to fix them
+  hq logs -f          Follow the log
+  hq restart          Stop and start HQ
+  hq update           Look for a new release
+  hq backup create    Back up the vault
+  hq stop-everything  Take back every permission and stop every helper
+
+`hq <command> --help` explains one command.";
+
 #[derive(Parser)]
-#[command(name = "hq", version = commands::update::LONG_VERSION, about = "Agent-HQ: Local-first AI agent hub")]
+#[command(name = "hq", version = commands::update::LONG_VERSION, about = "Agent-HQ: your assistant, on your own machines", after_help = EVERYDAY)]
 pub(crate) struct Cli {
     #[command(subcommand)]
     pub(crate) command: Option<Commands>,
@@ -89,7 +107,7 @@ pub(crate) enum EnvAction {
 #[derive(Subcommand)]
 pub(crate) enum Commands {
     // ─── Getting Started ─────────────────────────────────────────────
-    /// Full install: scaffold vault, seed soul content, detect tools, write config
+    /// Set HQ up on this machine: make the vault, find installed tools, write the config
     #[command(alias = "setup")]
     Install {
         /// Vault path override
@@ -106,9 +124,9 @@ pub(crate) enum Commands {
         minimal: bool,
     },
 
-    /// Interactive onboarding walkthrough (API keys, tools, integrations)
+    /// Walk through keys, tools and connections, step by step
     Onboard {
-        /// Jump to a specific step (1-6)
+        /// Jump to a specific step (1-5)
         #[arg(long)]
         step: Option<u8>,
         /// Reset onboarding progress
@@ -123,8 +141,10 @@ pub(crate) enum Commands {
         dry_run: bool,
     },
 
-    /// Manage long-lived agent sessions: coding agents (claude-code, cursor, opencode, antigravity, pi...)
-    /// and general-purpose agents (hermes, openclaw), which never take code work
+    /// Manage helpers that keep running (Claude Code, Cursor, OpenCode and others)
+    ///
+    /// Coding agents (claude-code, cursor, opencode, antigravity, pi and others) and
+    /// general-purpose agents (hermes, openclaw), which never take code work.
     Sessions {
         /// Subcommand: list (default), spawn <harness>, status <id>, logs <id>, send <id>, stop <id>, resume <id>, revoke-unsandboxed <id|all> (takes back a start with the sandbox off: stops the session, which resumes sandboxed), stats [<root id>] [--task <id>], watch (one JSON line per event) or channel (a Claude Code channel server)
         #[arg(default_value = "list")]
@@ -177,7 +197,7 @@ pub(crate) enum Commands {
         watch: Box<commands::sessions_watch::WatchArgs>,
     },
 
-    /// The Agentic Stack: general-purpose agents that run the tasks assigned to them (config `stack:`)
+    /// General-purpose agents that run the tasks assigned to them (config `stack:`)
     Stack {
         /// list (default) or run <specialist> <task>
         #[arg(default_value = "list")]
@@ -191,7 +211,7 @@ pub(crate) enum Commands {
         json: bool,
     },
 
-    /// How far HQ's verification of finished tasks can be trusted, the audits you answer, and sweeps that clear a queue
+    /// How far HQ's checks of finished tasks can be trusted, and the audits you answer
     Verify {
         /// status (default), rollout, audits, pull [n], agree <id>, disagree <id>, holds, veto <task>, briefing [hours], queue or sweep <verb>
         #[arg(default_value = "status")]
@@ -218,7 +238,7 @@ pub(crate) enum Commands {
         json: bool,
     },
 
-    /// Run a WireGuard private plane for HQ: init, peer add|revoke|list, link add|remove|list, status, apply (`hq net --help`)
+    /// Run a private WireGuard network between your devices
     Net {
         #[command(subcommand)]
         action: NetAction,
@@ -230,29 +250,29 @@ pub(crate) enum Commands {
         spool: Option<PathBuf>,
     },
 
-    /// Run a blind public forwarder for your devices: run, id, allow, revoke, list (`hq edge --help`)
+    /// Run the public forwarder that reaches your devices without reading their traffic
     #[command(long_about = EDGE_HELP)]
     Edge {
         #[command(subcommand)]
         action: EdgeAction,
     },
 
-    /// Pair machines with a QR code and reach them by key: pair, join, serve, ping, peers, revoke (`hq bridge --help`)
+    /// Pair your machines with a QR code: pair, join, ping, peers, revoke
     #[cfg(all(unix, feature = "bridge"))]
     #[command(subcommand)]
     Bridge(commands::bridge::BridgeAction),
 
-    /// Model access from someone you trust, with no card of your own: give (shows a one-time code) or receive (`hq provision --help`)
+    /// Give model access to someone you trust, or receive it, with a one-time code
     #[cfg(all(unix, feature = "bridge"))]
     #[command(subcommand)]
     Provision(commands::provision::ProvisionAction),
 
-    /// Add HQ to Claude Code and Claude Desktop through the paired hub: add, status, remove (`hq claude --help`)
+    /// Add HQ to Claude Code and Claude Desktop through the paired machine
     #[cfg(all(unix, feature = "bridge"))]
     #[command(subcommand)]
     Claude(commands::claude::ClaudeAction),
 
-    /// Run or inspect the built-in agent host (long-lived coding agents in pseudo-terminals)
+    /// Run or look into the host that holds terminals and coding agents
     Host {
         /// serve (run the host in this terminal), status, stop, lockdown [reason] (stop every agent and refuse new ones), unlock (lift a lockdown; only on this machine), install (run it as a login service), sign <path> (macOS: give an hq binary the stable local signature when this machine has one), join (print this machine's join code), add <code> (pair a machine, on the HQ side), check <host>, authorize (pin a remote key to the gate; with --gate-key, a server's key for the TCP gate), gate-key <host> (make this server's key for a host's TCP gate), report (used by agent hooks), or gate (the ssh forced command for remote access)
         #[arg(default_value = "status")]
@@ -321,7 +341,7 @@ pub(crate) enum Commands {
         sha: Option<String>,
     },
 
-    /// Check for, apply or roll back a signed release (pull-based updater)
+    /// Look for, install or roll back a signed release
     Update(commands::update::UpdateArgs),
 
     /// Internal: vault DB snapshot/restore/count, run as the service user by `hq update`
@@ -332,17 +352,17 @@ pub(crate) enum Commands {
         args: Vec<String>,
     },
 
-    /// System health check (alias for doctor)
+    /// The same as `hq doctor`
     Health,
 
-    /// Print a one-time code that makes the first chat to present it the relay owner
+    /// Print a one-time code that makes a Telegram or Discord chat yours
     Pair {
         /// Relay to pair: telegram or discord
         #[arg(long, default_value = "telegram")]
         platform: String,
     },
 
-    /// Diagnose common issues
+    /// Look for problems and say how to fix them
     Doctor {
         /// List every outbound destination this config can reach, and (under `profile: lite`)
         /// exit non-zero if any is not allowed
@@ -365,7 +385,7 @@ pub(crate) enum Commands {
         folder: Option<std::path::PathBuf>,
     },
 
-    /// Encrypted backup and restore of the vault and its database: create, verify, restore, keygen, prune (`hq backup --help`)
+    /// Back up the vault, encrypted: create, verify, restore, keygen, prune
     Backup {
         #[command(subcommand)]
         command: BackupCommand,
@@ -374,13 +394,13 @@ pub(crate) enum Commands {
     /// Restore an encrypted backup into a new or empty folder (the same as `hq backup restore`)
     Restore(RestoreArgs),
 
-    /// Personal finance from mobile-money messages, on this machine only (`hq finance --help`)
+    /// Personal finance from mobile-money messages, on this machine only
     Finance {
         #[command(subcommand)]
         command: commands::finance::FinanceCommand,
     },
 
-    /// The HQ Suite (documents, storage): measure, shrink, undo (`hq suite --help`)
+    /// Documents and storage: measure, shrink, undo
     Suite {
         #[command(subcommand)]
         command: commands::suite::SuiteCommand,
@@ -421,7 +441,7 @@ pub(crate) enum Commands {
     },
 
     // ─── Chat & Agents ───────────────────────────────────────────────
-    /// Interactive terminal chat with an LLM (default command)
+    /// Chat in this terminal (what plain `hq` does)
     Chat {
         /// Model to use (e.g., anthropic/claude-sonnet-4)
         #[arg(short, long)]
@@ -449,29 +469,29 @@ pub(crate) enum Commands {
     },
 
     // ─── Services ────────────────────────────────────────────────────
-    /// Show vault status and system info
+    /// Show the vault and what is running
     #[command(alias = "s")]
     Status,
 
     /// Start HQ components
     Start {
-        /// Component: all, daemon, relay, telegram
-        #[arg(default_value = "all")]
+        /// Which part
+        #[arg(default_value = "all", value_parser = COMPONENTS)]
         component: String,
     },
 
     /// Stop HQ components
     Stop {
-        /// Component: all, daemon, relay, telegram
-        #[arg(default_value = "all")]
+        /// Which part
+        #[arg(default_value = "all", value_parser = COMPONENTS)]
         component: String,
     },
 
     /// Restart HQ components (stop + start)
     #[command(alias = "r")]
     Restart {
-        /// Component: all, agent, daemon, relay
-        #[arg(default_value = "all")]
+        /// Which part
+        #[arg(default_value = "all", value_parser = COMPONENTS)]
         component: String,
     },
 
@@ -479,7 +499,7 @@ pub(crate) enum Commands {
     /// View recent log lines (journald under systemd, log files otherwise)
     #[command(alias = "l")]
     Logs {
-        /// Service target: relay, daemon, all
+        /// Which log: daemon (with the chat relays), host, bridge, web, all
         #[arg(default_value = "daemon")]
         target: String,
         /// Number of lines
@@ -509,11 +529,11 @@ pub(crate) enum Commands {
         target: String,
     },
 
-    /// Show all managed processes
+    /// Show every process HQ runs
     #[command(alias = "p")]
     Ps,
 
-    /// Who else is working in this desktop-app space: the other agents, where, and what they are doing
+    /// Who else is working in this space of the desktop app, and on what
     Space {
         /// Print the note as JSON instead of text
         #[arg(long)]
@@ -545,7 +565,7 @@ pub(crate) enum Commands {
         json: bool,
     },
 
-    /// Force a full rebuild of the vault's FTS search index
+    /// Build the search index again from the notes
     Reindex,
 
     /// Show/manage memory and system context
@@ -557,7 +577,7 @@ pub(crate) enum Commands {
         args: Vec<String>,
     },
 
-    /// Generate quality profiles (anti-slop)
+    /// Make writing-quality profiles
     Profile(commands::profile::ProfileArgs),
 
     // ─── Agents ──────────────────────────────────────────────────────
@@ -571,7 +591,7 @@ pub(crate) enum Commands {
         args: Vec<String>,
     },
 
-    /// List/inspect agent definitions
+    /// List agent definitions, or show one
     Agents {
         /// Subcommand: list, show
         #[arg(default_value = "list")]
@@ -589,7 +609,7 @@ pub(crate) enum Commands {
         value: Option<String>,
     },
 
-    /// Show, install or remove the MCP config for Claude, Cursor, VS Code, Copilot, OpenCode, Antigravity
+    /// Give other AI apps HQ's tools: install, status, remove, doctor
     Mcp {
         /// Subcommand: status, install, remove, doctor. Only install and remove change files
         #[arg(default_value = "status")]
@@ -635,7 +655,7 @@ pub(crate) enum Commands {
     },
 
     // ─── Advanced ────────────────────────────────────────────────────
-    /// Force-kill all processes
+    /// End every HQ process at once, without a clean stop
     #[command(alias = "k")]
     Kill,
 
@@ -647,7 +667,7 @@ pub(crate) enum Commands {
     #[command(subcommand)]
     Browser(commands::browser_login::BrowserAction),
 
-    /// Set up the Agent HQ Chrome extension: `install` registers the Native Messaging host and unpacks the extension
+    /// Set up the Agent HQ Chrome extension
     Chrome {
         /// Subcommand: install
         #[arg(default_value = "install")]
@@ -657,7 +677,7 @@ pub(crate) enum Commands {
         hosts_dir: Option<std::path::PathBuf>,
     },
 
-    /// Manage service daemons (launchd/systemd)
+    /// Run HQ in the background from sign-in (launchd or systemd)
     Service {
         /// Subcommand: install, uninstall, status
         #[arg(default_value = "status")]
@@ -667,7 +687,7 @@ pub(crate) enum Commands {
         target: String,
     },
 
-    /// Remove service daemons (same as `hq service uninstall`)
+    /// Stop running in the background (same as `hq service uninstall`)
     Uninstall {
         /// Target: all, agent, relay, daemon
         #[arg(default_value = "all")]
@@ -722,9 +742,11 @@ pub(crate) enum Commands {
         json: bool,
     },
 
-    /// Take back everything HQ was allowed to do, now: every computer permission and standing
-    /// rule, every waiting request (declined), every approval to run without a sandbox, and every
-    /// running helper. Nothing is kept. Only you can run it: no tool a model can call does
+    /// Take back every permission HQ has and stop every helper, now
+    ///
+    /// Every computer permission and standing rule, every waiting request (declined), every
+    /// approval to run without a sandbox, and every running helper. Nothing is kept. Only you can
+    /// run it: no tool a model can call does.
     StopEverything,
 
     // ─── Usage ───────────────────────────────────────────────────────
@@ -735,8 +757,10 @@ pub(crate) enum Commands {
         sub: String,
     },
 
-    /// Show what left this machine: model calls per provider, notes sent to each, and what the
-    /// folder rules (`egress.rules`) held back
+    /// Show what left this machine
+    ///
+    /// Model calls per provider, notes sent to each, and what the folder rules (`egress.rules`)
+    /// held back.
     Egress {
         /// How far back: 24h, 7d or a time (default 7d)
         #[arg(long)]
@@ -750,7 +774,7 @@ pub(crate) enum Commands {
     },
 
     // ─── Web Dashboard ───────────────────────────────────────────────
-    /// Host the web UI: start it, open the browser (`hq web --help` for more)
+    /// Start the web app and open it in the browser
     #[command(alias = "pwa", alias = "dashboard")]
     Web(commands::web::WebArgs),
 
@@ -772,7 +796,7 @@ pub(crate) enum Commands {
     #[command(alias = "skill", subcommand)]
     Skills(SkillsAction),
 
-    /// List/clear the value-bus notification queue
+    /// List or clear the notifications waiting to go out
     #[command(alias = "q", subcommand)]
     Queue(QueueAction),
 
@@ -788,7 +812,7 @@ pub(crate) enum Commands {
     #[command(subcommand)]
     Github(commands::github::GithubAction),
 
-    /// Show what the structured-decision gates did (counts, scores, cost, what was hidden)
+    /// Show what HQ's quick yes-or-no checks decided, and what they cost
     Decisions {
         /// How many days back to summarize
         #[arg(long, default_value = "7")]
@@ -798,7 +822,7 @@ pub(crate) enum Commands {
         site: Option<String>,
     },
 
-    /// How the tiny on-device shadow heads compare with the calls they watch (nothing acts on them)
+    /// How the small on-device models compare with the calls they watch
     #[command(subcommand)]
     Tiny(commands::tiny::TinyAction),
 
@@ -813,33 +837,35 @@ pub(crate) enum Commands {
     #[command(subcommand)]
     Focus(commands::focus::FocusAction),
 
-    /// Tidy the inbox: `hq inbox tidy` counts (and with --apply moves) stale helper requests,
-    /// `hq inbox restore` brings them back
+    /// Tidy the inbox
+    ///
+    /// `hq inbox tidy` counts (and with --apply moves) stale helper requests, `hq inbox restore`
+    /// brings them back.
     #[command(subcommand)]
     Inbox(commands::inbox::InboxAction),
 
-    /// Domains HQ may fetch without asking you (never skips the untrusted-text marking)
+    /// Domains HQ may fetch without asking you
     #[command(subcommand)]
     Trust(commands::trust::TrustAction),
 
-    /// Rules HQ learned from your approvals (push one branch to one repository): list or remove
+    /// Rules HQ learned from your approvals: list or remove
     #[command(subcommand)]
     Rules(commands::rules::RulesAction),
 
-    /// Write `HQ/Scorecard.md`: counts that say whether HQ is getting better (never chat text)
+    /// Write `HQ/Scorecard.md`: counts that say whether HQ is getting better
     Scorecard {
         /// Print the numbers instead of writing the note
         #[arg(long)]
         print: bool,
     },
 
-    /// How HQ is used on this machine: capabilities, corrections, return visits (counts only)
+    /// How HQ is used on this machine (counts only)
     Adoption {
         /// Print JSON
         #[arg(long)]
         json: bool,
     },
-    /// Audit local tool and model usage: counts only, never arguments, messages or paths
+    /// Count tool and model use on this machine (never arguments, messages or paths)
     Audit {
         /// How many days back to read (default 30)
         #[arg(long)]
@@ -849,11 +875,11 @@ pub(crate) enum Commands {
         json: bool,
     },
 
-    /// Inspect local owner-approval records (`hq approvals census`, `hq approvals stats`)
+    /// Look into past approvals: `hq approvals census`, `hq approvals stats`
     #[command(subcommand)]
     Approvals(commands::approvals::ApprovalsAction),
 
-    /// The machine registry: `hq machines list`, `look`, `set <id> --roles ...`, `forget <id>`
+    /// Your machines: list, look, set roles, forget
     #[command(subcommand)]
     Machines(commands::machines::MachinesAction),
 

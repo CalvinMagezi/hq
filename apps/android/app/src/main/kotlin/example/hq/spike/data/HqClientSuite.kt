@@ -106,12 +106,15 @@ private suspend fun HqClient.suiteAction(route: String, body: JSONObject): Suite
     }
 }
 
+/** Not a failure to reach hq, which is status 0. */
+private const val NO_SUCH_SHEET = 404
+
 /**
  * One edit through hq's edit route (`POST /api/suite/edit`), quoting the hash of the `sheet` block read just before so hq refuses
  * a change made from a screen that is out of date. [sheet] counts `sheet` blocks from zero. A refusal throws with hq's sentence.
  */
 private suspend fun HqClient.suiteSheetEdit(path: String, sheet: Int, action: String, build: (JSONObject) -> Unit) {
-    val hash = suiteBlocks(path).filter { it.kind == "sheet" }.getOrNull(sheet)?.hash ?: throw HqUnavailable("that note has no such sheet")
+    val hash = suiteBlocks(path).filter { it.kind == "sheet" }.getOrNull(sheet)?.hash ?: throw HqUnavailable("that note has no such sheet", status = NO_SUCH_SHEET)
     val body = JSONObject().put("path", path).put("action", action).put("sheet", sheet).put("hash", hash)
     build(body)
     postJson("/api/suite/edit", body)

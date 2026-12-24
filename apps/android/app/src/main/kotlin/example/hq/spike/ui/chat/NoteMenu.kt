@@ -246,7 +246,7 @@ private fun ReadySheet(state: ExportState.Ready, actions: ExportActions) {
         }
     }
     val kind = Attachment(state.name, "", state.mime, state.size)
-    SheetFrame(actions.onClose, top = null) {
+    SheetFrame(actions.onClose, top = null, scrolls = true) {
         Row(Modifier.padding(start = 16.dp, end = 16.dp, bottom = 8.dp), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
             Box(Modifier.size(48.dp).background(Mts.Surface200, RoundedCornerShape(10.dp)), contentAlignment = Alignment.Center) { Icon(HqIcons.File, null, Modifier.size(26.dp), tint = Mts.Ink) }
             Column {

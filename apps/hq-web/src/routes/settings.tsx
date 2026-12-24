@@ -93,7 +93,7 @@ function useTrailing(hub: boolean, phone: boolean, backup: BackupStatus | null, 
   const helpers = useQuery({ queryKey: ['search', 'helpers'], queryFn: () => globalSessionsApi.list({}), staleTime: 30_000, retry: false }).data
   return {
     notifications: hub ? '' : t(notif),
-    time: !hqZone ? zoneCity(zone) : zonesDiffer(hqZone, zone) ? t('tz_row_differ', { city: zoneCity(zone), hqCity: zoneCity(hqZone) }) : t('tz_row_same', { city: zoneCity(zone) }),
+    time: !hqZone ? zoneCity(zone) : zonesDiffer(hqZone, zone) ? t('tz_row_differ', { city: zoneCity(zone), hq_city: zoneCity(hqZone) }) : t('tz_row_same', { city: zoneCity(zone) }),
     version: hello ? t('trail_version', { version: hello.version }) : '',
     data: phone ? t('data_used_row_window') : used === null ? '' : t('data_used_row', { size: formatSize(used) }),
     signout: t(hub ? 'trail_sign_out_window' : 'trail_sign_out_browser'),
@@ -187,7 +187,7 @@ function SettingsLayout() {
   )
   return (
     <>
-      <Panes list={list} detail={detail} showDetail={!home} listLabel={t('settings_title')} detailLabel={titleKey ? t(titleKey) : t('settings_title')} />
+      <Panes list={list} detail={detail} showDetail={!home} listLabel={t('settings_title')} detailLabel={titleKey ? t(titleKey) : t('inbox_details')} />
       {signingOut && <SignOutDialog onClose={() => setSigningOut(false)} />}
     </>
   )

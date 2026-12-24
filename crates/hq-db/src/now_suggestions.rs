@@ -241,9 +241,7 @@ mod tests {
     use super::*;
 
     fn conn() -> Connection {
-        let c = Connection::open_in_memory().unwrap();
-        crate::migrations::run(&c).unwrap();
-        c
+        crate::test_template::memory()
     }
 
     const NOW: i64 = 100 * DAY_SECS;

@@ -43,7 +43,7 @@ export function TimeZonePage() {
       {now && (
         <p className="a-body">
           {hq && differ
-            ? t('tz_now_two', { time: readClock(now, zone).time, city: zoneCity(zone), hqTime: readClock(now, hq).time, hqCity: zoneCity(hq) })
+            ? t('tz_now_two', { time: readClock(now, zone).time, city: zoneCity(zone), hq_time: readClock(now, hq).time, hq_city: zoneCity(hq) })
             : t('time_now', { time: readClock(now, zone).time, city: zoneCity(zone) })}
         </p>
       )}

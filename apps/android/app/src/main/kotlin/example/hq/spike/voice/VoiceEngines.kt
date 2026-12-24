@@ -9,6 +9,7 @@ import android.content.ComponentName
 import android.os.Process
 import android.os.SystemClock
 import android.service.voice.VoiceInteractionService
+import example.hq.spike.NoticeIds
 import example.hq.spike.AlertPoster
 import example.hq.spike.HubService
 import example.hq.spike.R
@@ -28,7 +29,6 @@ import java.util.concurrent.TimeUnit
  */
 object VoiceEngines {
     const val READY_LINK = "hq://settings/speech"
-    private const val READY_NOTICE_ID = 7_960
     @Volatile private var ears: Ears? = null
     @Volatile private var listening = false
 
@@ -103,6 +103,6 @@ object VoiceEngines {
         val b = Notification.Builder(c, AlertPoster.APP_UPDATES).setSmallIcon(HubService.statIcon(c)).setContentTitle(w.s(R.string.speech_ready_notice))
             .setContentIntent(AlertPoster.open(c, READY_LINK)).setAutoCancel(true).setOnlyAlertOnce(true)
         if (isAssistant(c)) b.setContentText(w.s(R.string.speech_ready_notice_body))
-        c.getSystemService(NotificationManager::class.java)?.notify(READY_NOTICE_ID, b.build())
+        c.getSystemService(NotificationManager::class.java)?.notify(NoticeIds.SPEECH_READY, b.build())
     }
 }

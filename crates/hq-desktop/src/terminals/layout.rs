@@ -226,6 +226,23 @@ impl Node {
         }
     }
 
+    /// The pane next to `id` in the half that grows when `id` goes: where the person's eye already is,
+    /// so where the keyboard lands. None when `id` is the only pane, or not here.
+    fn heir(&self, id: &str) -> Option<&str> {
+        let Node::Split { a, b, .. } = self else {
+            return None;
+        };
+        let is = |n: &Node| matches!(n, Node::Pane(p) if p.id == id);
+        let next = if is(a) {
+            b.panes().first().copied()
+        } else if is(b) {
+            a.panes().last().copied()
+        } else {
+            return a.heir(id).or_else(|| b.heir(id));
+        };
+        next.map(|p| p.id.as_str())
+    }
+
     /// Removes the pane `id`; its sibling takes the split's place. `None` when the tree held only
     /// that pane (the tab is empty), `Some(false)` when the pane is not here.
     fn remove_pane(self, id: &str) -> (Option<Node>, bool) {
@@ -408,14 +425,13 @@ impl Layout {
                     continue;
                 }
                 let tab = self.spaces[si].tabs.remove(ti);
+                let heir = tab.root.heir(pane).map(str::to_owned);
                 let (rest, _) = tab.root.clone().remove_pane(pane);
                 match rest {
                     Some(root) => {
-                        let focus = if tab.focus == pane {
-                            root.panes()[0].id.clone()
-                        } else {
-                            tab.focus.clone()
-                        };
+                        let focus = heir
+                            .filter(|_| tab.focus == pane)
+                            .unwrap_or_else(|| tab.focus.clone());
                         self.spaces[si].tabs.insert(ti, Tab { root, focus, ..tab });
                     }
                     None => {
@@ -428,7 +444,9 @@ impl Layout {
                         if s.tabs.is_empty() {
                             let gone = self.spaces.remove(si);
                             if self.active.as_deref() == Some(gone.id.as_str()) {
-                                self.active = self.spaces.first().map(|s| s.id.clone());
+                                // The one that moved up into its place, as with tabs.
+                                let next = si.min(self.spaces.len().saturating_sub(1));
+                                self.active = self.spaces.get(next).map(|s| s.id.clone());
                             }
                         }
                     }
@@ -651,13 +669,14 @@ impl Layout {
                 if tab.root.panes().len() < 2 {
                     return Err(LayoutError::Alone(pane.to_string()));
                 }
+                let heir = tab.root.heir(pane).map(str::to_owned);
                 let (rest, _) = tab.root.clone().remove_pane(pane);
                 let rest = rest.expect("a tab with two panes keeps one");
                 let tab_id = self.fresh("b");
                 let space = &mut self.spaces[si];
                 let old = &mut space.tabs[ti];
                 if old.focus == pane {
-                    old.focus = rest.panes()[0].id.clone();
+                    old.focus = heir.unwrap_or_else(|| rest.panes()[0].id.clone());
                 }
                 old.root = rest;
                 space.tabs.insert(
@@ -877,6 +896,41 @@ mod tests {
     }
 
     #[test]
+    fn closing_a_pane_gives_the_keyboard_to_the_one_beside_it() {
+        // [a | [b / [c | d]]]
+        let mut l = Layout::default();
+        let a = l.new_space(dir("/w/one"), None, None).unwrap();
+        let b = l.split(&a.id, Dir::Right, None).unwrap();
+        let c = l.split(&b.id, Dir::Down, None).unwrap();
+        let d = l.split(&c.id, Dir::Right, None).unwrap();
+        let focus = |l: &Layout| l.spaces[0].tabs[0].focus.clone();
+        l.close_pane(&d.id).unwrap();
+        assert_eq!(focus(&l), c.id, "not the first pane of the tab");
+        l.close_pane(&c.id).unwrap();
+        assert_eq!(focus(&l), b.id);
+        // One that did not have the keyboard takes nothing with it.
+        l.close_pane(&a.id).unwrap();
+        assert_eq!(focus(&l), b.id);
+    }
+
+    #[test]
+    fn closing_a_space_shows_the_one_that_takes_its_place() {
+        let mut l = Layout::default();
+        for name in ["/w/one", "/w/two", "/w/three"] {
+            l.new_space(dir(name), None, None).unwrap();
+        }
+        let id = |l: &Layout, at: usize| l.spaces[at].id.clone();
+        let (one, two, three) = (id(&l, 0), id(&l, 1), id(&l, 2));
+        l.show_space(&two).unwrap();
+        l.close_space(&two).unwrap();
+        assert_eq!(l.active.as_ref(), Some(&three));
+        l.close_space(&three).unwrap();
+        assert_eq!(l.active.as_ref(), Some(&one), "the last one goes back");
+        l.close_space(&one).unwrap();
+        assert_eq!(l.active, None);
+    }
+
+    #[test]
     fn closing_the_last_pane_removes_its_tab_then_its_space() {
         let mut l = Layout::default();
         let a = l.new_space(dir("/w"), None, None).unwrap();
@@ -1076,7 +1130,7 @@ mod tests {
                 .collect::<Vec<_>>(),
             [&a, &c]
         );
-        assert_eq!(tabs[0].focus, a);
+        assert_eq!(tabs[0].focus, c, "the pane beside the one that left");
         assert_eq!(tabs[1].root.panes()[0].id, b);
         assert_eq!(tabs[2].root.panes()[0].id, other.id);
         assert_eq!(l.spaces[0].active_tab, tabs[1].id);

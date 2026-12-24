@@ -251,7 +251,9 @@ fn write_lines(vault: &VaultClient, path: &str, lines: &[String]) -> Result<()> 
     if has_section {
         return vault.patch_section(path, FACTS_HEADING, &body);
     }
-    vault.append_to_note(path, &format!("## {FACTS_HEADING}\n{body}"), None)
+    vault
+        .append_to_note(path, &body, Some(FACTS_HEADING))
+        .map(drop)
 }
 
 /// Writes the fact, then re-reads the note to confirm it landed.

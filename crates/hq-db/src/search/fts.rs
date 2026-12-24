@@ -7,6 +7,8 @@ use rusqlite::{Connection, OptionalExtension};
 
 use hq_core::types::{MatchType, SearchResult};
 
+use crate::write_tx::atomically;
+
 use super::{notebook_from_path, title_from_path};
 
 // ─── FTS5 Query Sanitization ─────────────────────────────────────────────────
@@ -79,7 +81,7 @@ fn is_private_data(path: &str) -> bool {
 }
 
 /// Index a note into FTS5 for full-text search.
-/// Performs DELETE + INSERT (FTS5 doesn't support UPSERT).
+/// Performs DELETE + INSERT (FTS5 doesn't support UPSERT), as one unit.
 pub fn index_note(
     conn: &Connection,
     path: &str,
@@ -87,20 +89,22 @@ pub fn index_note(
     content: &str,
     tags: &str,
 ) -> Result<()> {
-    delete_fts_row(conn, path)?;
-    if is_private_data(path) {
-        return Ok(());
-    }
-    conn.execute(
-        "INSERT INTO notes_fts (path, title, content, tags) VALUES (?1, ?2, ?3, ?4)",
-        rusqlite::params![path, title, content, tags],
-    )?;
-    conn.execute(
-        "INSERT INTO notes_fts_rows (path, fts_rowid) VALUES (?1, ?2)
-         ON CONFLICT(path) DO UPDATE SET fts_rowid = excluded.fts_rowid",
-        rusqlite::params![path, conn.last_insert_rowid()],
-    )?;
-    Ok(())
+    atomically(conn, "index_note", || {
+        delete_fts_row(conn, path)?;
+        if is_private_data(path) {
+            return Ok(());
+        }
+        conn.execute(
+            "INSERT INTO notes_fts (path, title, content, tags) VALUES (?1, ?2, ?3, ?4)",
+            rusqlite::params![path, title, content, tags],
+        )?;
+        conn.execute(
+            "INSERT INTO notes_fts_rows (path, fts_rowid) VALUES (?1, ?2)
+             ON CONFLICT(path) DO UPDATE SET fts_rowid = excluded.fts_rowid",
+            rusqlite::params![path, conn.last_insert_rowid()],
+        )?;
+        Ok(())
+    })
 }
 
 /// Delete a note's FTS row through its row id (`notes_fts_rows`), not a scan on the `path`
@@ -130,7 +134,8 @@ pub fn remove_note(conn: &Connection, path: &str) -> Result<()> {
 
 /// Get total number of FTS-indexed notes.
 pub fn indexed_count(conn: &Connection) -> Result<usize> {
-    let count: usize = conn.query_row("SELECT COUNT(*) FROM notes_fts", [], |row| row.get(0))?;
+    let count: usize =
+        conn.query_row("SELECT COUNT(*) FROM notes_fts_rows", [], |row| row.get(0))?;
     Ok(count)
 }
 
@@ -350,38 +355,34 @@ pub fn recent_notes(conn: &Connection, limit: usize) -> Result<Vec<SearchResult>
 /// Rebuild the full-text index by scanning all `.md` files under `notebooks_dir`.
 /// Returns (indexed_count, error_count).
 ///
-/// Walks the same way `sync_index` does: hidden folders, the trash and symlinks are skipped.
+/// Walks the same way `sync_index` does: hidden folders, the trash and symlinks are skipped. It is
+/// one transaction, so a search meanwhile sees the old index and a stop half way leaves it as it
+/// was. An absent folder is a missing mount as likely as an empty vault: nothing is cleared.
 pub fn rebuild_index(conn: &Connection, notebooks_dir: &std::path::Path) -> Result<(usize, usize)> {
-    // Clear existing FTS data
-    conn.execute_batch("DELETE FROM notes_fts; DELETE FROM notes_fts_rows;")?;
-
     if !notebooks_dir.exists() {
         return Ok((0, 0));
     }
-
-    let mut indexed = 0usize;
-    let mut errors = 0usize;
-
-    for (path, rel_path) in super::reconcile::indexable_files(notebooks_dir) {
-        let Ok(raw) = std::fs::read_to_string(&path) else {
-            errors += 1;
-            continue;
-        };
-        let content = strip_frontmatter(&raw);
-        let title = path
-            .file_stem()
-            .and_then(|s| s.to_str())
-            .unwrap_or("")
-            .to_string();
-        let tags = extract_tags_from_frontmatter(&raw);
-        if index_note(conn, &rel_path, &title, &content, &tags).is_ok() {
-            indexed += 1;
-        } else {
-            errors += 1;
+    let files = super::reconcile::indexable_files(notebooks_dir);
+    atomically(conn, "rebuild_index", || {
+        conn.execute_batch("DELETE FROM notes_fts; DELETE FROM notes_fts_rows;")?;
+        let mut indexed = 0usize;
+        let mut errors = 0usize;
+        for (path, rel_path) in &files {
+            let Ok(raw) = std::fs::read_to_string(path) else {
+                errors += 1;
+                continue;
+            };
+            let title = path.file_stem().and_then(|s| s.to_str()).unwrap_or("");
+            let content = strip_frontmatter(&raw);
+            let tags = extract_tags_from_frontmatter(&raw);
+            if index_note(conn, rel_path, title, &content, &tags).is_ok() {
+                indexed += 1;
+            } else {
+                errors += 1;
+            }
         }
-    }
-
-    Ok((indexed, errors))
+        Ok((indexed, errors))
+    })
 }
 
 /// Strip YAML frontmatter from markdown content. Delegates to `hq_core::frontmatter_utils`.

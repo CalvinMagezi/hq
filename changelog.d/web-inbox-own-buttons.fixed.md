@@ -1,0 +1,1 @@
+The Inbox details page gives a stuck or paused helper, a task to check, a desk at its cap and a key request their own buttons, as their cards do. It offered "Allow once" and "Decline", which only cleared the notice. "Open it to see" now opens the right helper.

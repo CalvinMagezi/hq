@@ -44,7 +44,6 @@ object AlertPoster {
     /** The running notice's first channel: Low, and importance cannot change after creation, so it was replaced. */
     const val OLD_HUB = "hub"
     const val EXTRA_NOTICE_TAP = "notice_tap"
-    private const val ID_BASE = 100
     private const val ID_SPAN = 100_000
     private const val SDK_AUTH_ACTION = 31
     private const val ASK_QUICK_BUTTONS = 2
@@ -64,7 +63,6 @@ object AlertPoster {
     private const val RESULT_KEEP_MS = 15_000L
     private const val UPDATES_PER_HOUR = 3
     private const val HOUR_MS = 3_600_000L
-    private const val UPDATES_FOLD_ID = ID_BASE - 2
     private const val UPD_START = "updates_window_start"
     private const val UPD_COUNT = "updates_window_count"
     /** Asks that carry the watch's line may have their own notice this many times an hour, and this many from one poll; the rest fold into one line. */
@@ -76,8 +74,6 @@ object AlertPoster {
     private const val REPOSTED_CAP = 50
     /** This many asks arriving together while the phone is locked make one notice instead of one each. */
     internal const val LOCK_BATCH_AT = 3
-    /** The one "N waiting" notice's number: next to the folded-line numbers below [ID_BASE], clear of every hashed id. */
-    internal const val LOCK_BATCH_ID = ID_BASE - 3
     private const val LOCK_BATCH_TIMEOUT_MS = 30 * 60_000L
     private val answeredAt = java.util.concurrent.ConcurrentHashMap<String, Long>()
 
@@ -148,7 +144,7 @@ object AlertPoster {
     @JvmStatic
     fun notificationId(id: String): Int {
         loadReposted(appContext)
-        return ID_BASE + Math.abs((if (id in reposted) "$id#2" else id).hashCode() % ID_SPAN)
+        return NoticeIds.FIRST_HASHED + Math.abs((if (id in reposted) "$id#2" else id).hashCode() % ID_SPAN)
     }
 
     private fun loadReposted(c: Context?) {
@@ -168,6 +164,8 @@ object AlertPoster {
     internal fun forgetPostingState() {
         reposted.clear()
         arrivedGeneral.clear()
+        waiting.clear()
+        answeredAt.clear()
         repostedLoaded = true
     }
 
@@ -357,13 +355,13 @@ object AlertPoster {
             Counters.get(c).apply { bump(Counter.NoticePosted); if (ServerHq.isServer(card.id)) bump(Counter.NoticeServerTapped, 1) }
         }
         if (folded > 0) {
-            nm.notify(UPDATES_FOLD_ID, simple(c, UPDATES, c.getString(R.string.updates_folded, folded.toString()), c.getString(R.string.updates_folded_body), open(c)))
+            nm.notify(NoticeIds.UPDATES_FOLDED, simple(c, UPDATES, c.getString(R.string.updates_folded, folded.toString()), c.getString(R.string.updates_folded_body), open(c)))
         }
         recordUpdates(c, postedUpdates)
         recordWrist(c, wristPosted)
         if (fresh.size > shown.size || wristFolded > 0) {
             val more = fresh.size - shown.size + wristFolded
-            nm.notify(ID_BASE - 1, simple(c, NEEDS, c.getString(R.string.needs_folded, more.toString()), c.getString(R.string.needs_folded_body), open(c)))
+            nm.notify(NoticeIds.NEEDS_FOLDED, simple(c, NEEDS, c.getString(R.string.needs_folded, more.toString()), c.getString(R.string.needs_folded_body), open(c)))
         }
         return own
     }
@@ -397,7 +395,7 @@ object AlertPoster {
         val icon = Icon.createWithResource(c, HubService.statIcon(c))
         if (allLow) b.addAction(Notification.Action.Builder(icon, c.getString(R.string.notice_action_allow_low), AnswerReceiver.batchIntent(c, cards.map { it.id })).build())
         b.addAction(Notification.Action.Builder(icon, c.getString(R.string.notice_action_open), open(c)).build())
-        nm.notify(LOCK_BATCH_ID, b.build())
+        nm.notify(NoticeIds.LOCK_BATCH, b.build())
     }
 
     /** Updates still allowed to have their own notice in this hour; past that they fold into one line. */
@@ -441,7 +439,7 @@ object AlertPoster {
         val details = !forceGeneral && detailsNow(c)
         appContext = c.applicationContext
         // The "N waiting" notice is for a locked phone: once the owner is in, the asks are in Needs you.
-        if (!forceGeneral && unlockedNow(c)) nm.cancel(LOCK_BATCH_ID)
+        if (!forceGeneral && unlockedNow(c)) nm.cancel(NoticeIds.LOCK_BATCH)
         for ((id, item) in items) {
             val nid = notificationId(id)
             if (nid !in active || now - (answeredAt[id] ?: Long.MIN_VALUE / 2) <= RESULT_KEEP_MS) continue
@@ -475,6 +473,29 @@ object AlertPoster {
         }
     }
 
+    /** How many questions wait in each list of the alert loop (this phone's HQ, the server's), as last read. */
+    private val waiting = java.util.concurrent.ConcurrentHashMap<String, Int>()
+
+    /**
+     * [list] now holds [count] questions for the owner. "N more need you" and "N waiting" stand for several questions, so no single
+     * answer takes them down: they go when the last question in every list is gone. [lists] is how many lists there are to hear from.
+     */
+    @JvmStatic
+    fun waitingNow(c: Context, list: String, count: Int, lists: Int) {
+        val before = waiting.put(list, count)
+        if (before == count || waiting.size < lists || waiting.values.any { it > 0 }) return
+        val nm = c.getSystemService(NotificationManager::class.java)
+        nm.cancel(NoticeIds.NEEDS_FOLDED)
+        // The answer to "Allow low risk" is shown under the same number for a few seconds.
+        if (SystemClock.elapsedRealtime() - (answeredAt[AnswerReceiver.BATCH] ?: Long.MIN_VALUE / 2) > RESULT_KEEP_MS) nm.cancel(NoticeIds.LOCK_BATCH)
+    }
+
+    /** The list of a server HQ the phone signed out of (or in to again) says nothing any more. */
+    @JvmStatic
+    fun forgetWaiting(list: String) {
+        waiting.remove(list)
+    }
+
     /** Records that [id] was just answered from its notification, so the sweep leaves the card that replaced the question alone. */
     internal fun answeredNow(id: String) {
         answeredAt[id] = SystemClock.elapsedRealtime()
@@ -502,7 +523,7 @@ object AlertPoster {
     @JvmStatic
     fun serverSignedOut(c: Context) {
         c.getSystemService(NotificationManager::class.java).notify(
-            ID_BASE - 2,
+            NoticeIds.SERVER_SIGNED_OUT,
             simple(c, NEEDS, c.getString(R.string.notice_server_signed_out_title), c.getString(R.string.notice_server_signed_out_body), open(c)),
         )
     }

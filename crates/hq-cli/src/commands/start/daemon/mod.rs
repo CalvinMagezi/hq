@@ -6,6 +6,7 @@
 //! - Task timeouts: hung tasks get killed, tick continues
 
 pub mod helpers;
+mod last_runs;
 mod note_repair;
 mod schedule;
 pub mod tasks_periodic;
@@ -45,6 +46,9 @@ pub struct DaemonTask {
     /// A due time that replaces `last_run + interval` while it is set, for a task whose next
     /// work is in the database (a reminder). Cleared when the task runs.
     pub deadline: Option<tokio::time::Instant>,
+    /// When it last ran by the wall clock (epoch seconds, 0 for never). `last_run` stands still
+    /// while a phone sleeps, so it cannot say whether the task ran since a time on the calendar.
+    pub last_run_ts: i64,
 }
 
 impl DaemonTask {
@@ -63,7 +67,7 @@ impl DaemonTask {
             name,
             interval,
             timeout,
-            // Set last_run to past so all tasks fire on first tick
+            // In the past, so it fires on the first tick; `last_runs::resume` moves the long ones.
             last_run: tokio::time::Instant::now() - interval - Duration::from_secs(1),
             run_count: 0,
             error_count: 0,
@@ -71,6 +75,7 @@ impl DaemonTask {
             skipped_count: 0,
             last_error: None,
             deadline: None,
+            last_run_ts: 0,
         }
     }
 
@@ -95,6 +100,7 @@ impl DaemonTask {
             skipped_count: 0,
             last_error: None,
             deadline: None,
+            last_run_ts: 0,
         }
     }
 }
@@ -117,9 +123,6 @@ impl std::error::Error for TaskUnconfigured {}
 
 /// How often to check for config changes (seconds).
 const CONFIG_RELOAD_INTERVAL_SECS: u64 = 60;
-
-/// How often task state is persisted (seconds), rather than on every tick.
-const STATE_SAVE_INTERVAL_SECS: u64 = 60;
 
 /// How often `DAEMON-STATUS.md` and `_system/.daemon-metrics.json` are rewritten (seconds). They
 /// used to be rewritten on every 5 second tick: about 12 KB a time, 140 KB a minute, forever, and
@@ -197,8 +200,8 @@ pub async fn run_daemon(
         run_startup_hooks(&config, &vault_path, &db);
     }
     let mut tasks = scheduled_tasks(&config);
-    let (mut task_state, missed) = load_task_state(&vault_path, &tasks);
-    let mut save_ticker = Every::secs(STATE_SAVE_INTERVAL_SECS);
+    let mut sleep_clock = last_runs::SleepClock::start();
+    let (mut task_state, missed) = load_task_state(&vault_path, &mut tasks, &config);
     let mut status_ticker = Every::secs_first_now(STATUS_WRITE_INTERVAL_SECS);
     let mut lock_ticker = Every::secs(LOCK_TOUCH_INTERVAL_SECS);
     let mut status_files = StatusFiles::default();
@@ -222,7 +225,6 @@ pub async fn run_daemon(
         let wake = schedule::earliest(
             tasks.iter().map(DaemonTask::due_at).chain([
                 lock_ticker.next(),
-                save_ticker.next(),
                 status_ticker.next(),
                 reloader.next(),
             ]),
@@ -235,13 +237,9 @@ pub async fn run_daemon(
                 {
                     warn!("daemon: lock heartbeat failed: {e}");
                 }
+                sleep_clock.catch_up(&mut tasks);
                 run_due_tasks(&mut tasks, &mut task_state, &vault_path, &db, &config).await;
                 set_deadlines(&mut tasks, &db);
-                if save_ticker.fire()
-                    && let Err(e) = task_state.save(&vault_path)
-                {
-                    warn!("daemon: failed to save task state: {e}");
-                }
                 reloader.poll(&mut config);
                 if status_ticker.fire() {
                     status_files.write(
@@ -347,17 +345,20 @@ fn set_deadlines(tasks: &mut [DaemonTask], db: &Database) {
             continue;
         }
         let next = hq_db::reminders::next_due_at(db).unwrap_or(None);
-        task.deadline = Some(now + reminder_wait(next, now_ts));
+        task.deadline = Some(now + reminder_wait(next, task.last_run_ts, now_ts));
     }
 }
 
-/// How long until the reminders task should look, given the soonest active reminder's time.
-fn reminder_wait(next_due_at: Option<i64>, now_ts: i64) -> Duration {
+/// How long until the reminders task should look, given the soonest active reminder's time and
+/// when the task last looked. One that came due since then rings at once: the timer this wait
+/// feeds stands still while a phone sleeps, so the loop can find out late.
+fn reminder_wait(next_due_at: Option<i64>, looked_at: i64, now_ts: i64) -> Duration {
     const RETRY: Duration = Duration::from_secs(30);
     const NONE_WAITING: Duration = Duration::from_secs(3600);
     match next_due_at {
         None => NONE_WAITING,
-        // Due already: it was tried (or is being) and is still active, so try again in a bit.
+        Some(at) if at <= now_ts && looked_at < at => Duration::ZERO,
+        // It was tried and is still active, so try again in a bit.
         Some(at) if at <= now_ts => RETRY,
         Some(at) => Duration::from_secs((at - now_ts) as u64).min(NONE_WAITING),
     }
@@ -664,26 +665,30 @@ fn default_tasks() -> Vec<DaemonTask> {
     ]
 }
 
-/// Load persisted task state, log tasks missed during downtime, and mark startup.
-/// Returns the state and how many tasks were missed.
-fn load_task_state(vault_path: &Path, tasks: &[DaemonTask]) -> (TaskState, usize) {
+/// Loads when each task last ran, lets the long ones go on from there and records this start.
+/// Returns the state and how many tasks were missed while HQ was down.
+fn load_task_state(
+    vault_path: &Path,
+    tasks: &mut [DaemonTask],
+    config: &HqConfig,
+) -> (TaskState, usize) {
     let mut task_state = TaskState::load(vault_path);
-    let task_intervals: Vec<(&str, Duration)> =
-        tasks.iter().map(|t| (t.name, t.interval)).collect();
-    let missed = task_state.find_missed_tasks(&task_intervals);
-    if !missed.is_empty() {
-        info!(
-            count = missed.len(),
-            "daemon: detected missed tasks during downtime"
-        );
-        for (name, overdue_secs) in &missed {
-            let hours = *overdue_secs as f64 / 3600.0;
-            info!(task = %name, overdue_hours = format!("{hours:.1}"), "daemon: missed task — will fire on first tick");
-        }
-    }
+    let missed = last_runs::resume(
+        tasks,
+        &mut task_state,
+        last_runs::setup_of(config),
+        tokio::time::Instant::now(),
+        chrono::Utc::now(),
+    );
     task_state.mark_startup();
-    let _ = task_state.save(vault_path);
-    (task_state, missed.len())
+    save_task_state(&task_state, vault_path);
+    (task_state, missed)
+}
+
+fn save_task_state(task_state: &TaskState, vault_path: &Path) {
+    if let Err(e) = task_state.save(vault_path) {
+        warn!("daemon: failed to save task state: {e}");
+    }
 }
 
 /// Run every task whose interval has elapsed, one after another.
@@ -702,6 +707,7 @@ async fn run_due_tasks(
             continue;
         }
         task.last_run = now;
+        task.last_run_ts = chrono::Utc::now().timestamp();
         task.deadline = None;
         if config.profile.is_mobile()
             && MOBILE_NEEDS_HOST_DAEMON_TASKS.contains(&task.name)
@@ -724,6 +730,11 @@ async fn run_due_tasks(
             outcome,
             start.elapsed().as_millis() as u64,
         );
+        // Only the long tasks go on from the saved state, so only they are worth a write, and at
+        // once: a phone may end HQ at any moment.
+        if last_runs::is_long(task) {
+            save_task_state(task_state, vault_path);
+        }
     }
 }
 
@@ -1429,23 +1440,29 @@ mod status_tests {
     #[test]
     fn a_plain_timer_still_waits_a_full_period_before_its_first_fire() {
         let t0 = tokio::time::Instant::now();
-        let mut timer = Every::secs_from(STATE_SAVE_INTERVAL_SECS, t0);
+        let mut timer = Every::secs_from(LOCK_TOUCH_INTERVAL_SECS, t0);
         assert!(!timer.fire_at(t0 + Duration::from_secs(10)));
-        assert!(timer.fire_at(t0 + Duration::from_secs(STATE_SAVE_INTERVAL_SECS)));
+        assert!(timer.fire_at(t0 + Duration::from_secs(LOCK_TOUCH_INTERVAL_SECS)));
     }
 
     /// Nothing waiting means an hour's sleep, since setting a reminder wakes the daemon; a due one
     /// that is still active is retried in 30 s and not in a tight loop; a later one is waited for.
     #[test]
     fn the_reminders_task_wakes_when_the_next_reminder_is_due() {
-        assert_eq!(reminder_wait(None, 1000), Duration::from_secs(3600));
-        assert_eq!(reminder_wait(Some(900), 1000), Duration::from_secs(30));
-        assert_eq!(reminder_wait(Some(1000), 1000), Duration::from_secs(30));
-        assert_eq!(reminder_wait(Some(1090), 1000), Duration::from_secs(90));
-        assert_eq!(
-            reminder_wait(Some(1_000_000), 1000),
-            Duration::from_secs(3600)
-        );
+        let wait = |next, looked_at| reminder_wait(next, looked_at, 1000);
+        assert_eq!(wait(None, 990), Duration::from_secs(3600));
+        assert_eq!(wait(Some(900), 990), Duration::from_secs(30));
+        assert_eq!(wait(Some(1000), 1000), Duration::from_secs(30));
+        assert_eq!(wait(Some(1090), 990), Duration::from_secs(90));
+        assert_eq!(wait(Some(1_000_000), 990), Duration::from_secs(3600));
+    }
+
+    /// A phone that slept past a reminder's time finds it due and not yet tried: it rings on that
+    /// wake, not after the retry wait.
+    #[test]
+    fn a_reminder_that_came_due_while_the_phone_slept_rings_at_once() {
+        assert_eq!(reminder_wait(Some(900), 600, 1000), Duration::ZERO);
+        assert_eq!(reminder_wait(Some(900), 0, 1000), Duration::ZERO);
     }
 
     /// A phone with no computer paired skips the host tasks; a paired one, and every other

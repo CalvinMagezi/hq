@@ -51,4 +51,39 @@ class ReminderWakeTest {
         assertTrue(ReminderWake.answeredBy(server, Alerts.LOCAL_OK or Alerts.SERVER_OK))
         assertFalse(ReminderWake.answeredBy(local, 0))
     }
+
+    @Test fun thisPhonesOwnReminderWakesItJustAfterItsTimeAndTheServersOnceItHasRung() {
+        assertEquals(now + 600_000 + ReminderWake.LOCAL_LATE_MS, ReminderWake.nextWake(listOf(due(600, source = ReminderWake.SOURCE_LOCAL)), now))
+        assertEquals(now + 600_000 + ReminderWake.LATE_MS, ReminderWake.nextWake(listOf(due(600)), now))
+        val local = due(0, source = ReminderWake.SOURCE_LOCAL)
+        assertEquals(listOf(local), ReminderWake.justRung(listOf(local), now + ReminderWake.LOCAL_LATE_MS))
+    }
+
+    /** Runs [ReminderWake.awaitRing] on a clock that only its pauses move. Returns how long it waited. */
+    private fun waited(due: List<Due>, list: (Long) -> List<Due>): Long {
+        var t = 0L
+        ReminderWake.awaitRing(due, { list(t) }, { t += 700 }, { t })
+        return t
+    }
+
+    @Test fun theWakeWaitsUntilThisPhonesHqHasRungWhatIsDue() {
+        val call = due(0, source = ReminderWake.SOURCE_LOCAL)
+        val later = due(3600, "Water the coffee", ReminderWake.SOURCE_LOCAL)
+        // Rung: it left the list, or a repeating one moved to its next time.
+        assertEquals(1400L, waited(listOf(call)) { t -> if (t < 1000) listOf(call, later) else listOf(later) })
+        assertEquals(1400L, waited(listOf(call)) { t -> if (t < 1000) listOf(call) else listOf(call.copy(epoch = call.epoch + 86_400)) })
+        assertEquals("nothing of this phone's is due", 0L, waited(emptyList()) { throw AssertionError("asked for nothing") })
+    }
+
+    @Test fun anHqThatNeverRingsOrCannotBeReadDoesNotHoldThePhoneAwake() {
+        val call = due(0, source = ReminderWake.SOURCE_LOCAL)
+        assertTrue(waited(listOf(call)) { listOf(call) } in 10_000L..11_000L)
+        assertEquals(0L, waited(listOf(call)) { throw java.io.IOException("down") })
+    }
+
+    @Test fun aListIsReadAgainAfterFiveMinutesAndAlwaysTheFirstTime() {
+        assertTrue(ReminderWake.stale(-300_000L, 0L))
+        assertFalse(ReminderWake.stale(1_000L, 200_000L))
+        assertTrue(ReminderWake.stale(1_000L, 301_000L))
+    }
 }

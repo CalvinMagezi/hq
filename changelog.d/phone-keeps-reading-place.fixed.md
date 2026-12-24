@@ -1,0 +1,1 @@
+**The phone's chat stays where you were reading.** Going to the Vault or into a topic's chat and back used to land on the newest message, or run to an old search result again. If you were already at the newest message, you still come back to what is new.

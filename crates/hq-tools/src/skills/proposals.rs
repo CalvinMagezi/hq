@@ -54,7 +54,7 @@ pub fn write_proposal_text(skills_dir: &Path, name: &str, text: &str) -> Result<
     let dir = skills_dir.join("_proposed").join(name);
     std::fs::create_dir_all(&dir)?;
     let path = dir.join("SKILL.md");
-    std::fs::write(&path, text)?;
+    hq_core::fs_atomic::write_atomic(&path, text.as_bytes())?;
     Ok(path)
 }
 

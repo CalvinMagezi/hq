@@ -1,7 +1,6 @@
 #[test]
 fn event_for_status_only_names_real_task_columns() {
-    let conn = rusqlite::Connection::open_in_memory().unwrap();
-    crate::migrations::run(&conn).unwrap();
+    let conn = crate::test_template::memory();
     for status in STATUSES {
         let (event, column) = event_for_status(status).unwrap();
         assert!(event.starts_with("entered_"), "{event}");

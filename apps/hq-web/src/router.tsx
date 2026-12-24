@@ -5,6 +5,7 @@ import { lastKnownEdition } from './lib/edition'
 import { currentHref } from './lib/routes'
 import { installStaleBuildRecovery } from './lib/staleBuild'
 import { RouteError } from './components/RouteError'
+import { warmScreens } from './lib/warmScreens'
 
 /**
  * The root route's `beforeLoad` sends an old address to its new home, but the page shell was built
@@ -33,6 +34,7 @@ export function getRouter() {
     defaultPendingMinMs: 0,
     defaultErrorComponent: RouteError,
   })
+  if (typeof window !== 'undefined') warmScreens(router)
   return router
 }
 

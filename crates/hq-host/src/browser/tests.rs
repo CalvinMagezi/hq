@@ -619,6 +619,24 @@ fn the_batch_clock_and_the_grant_are_checked_before_a_step() {
 }
 
 #[test]
+fn a_bridge_another_host_holds_is_taken_over_when_it_lets_go() {
+    let dir = short_dir();
+    let socket = dir.path().join("b.sock");
+    let mut other = ProbeServer::bind(socket.clone()).unwrap();
+    let first = start_at(socket, Duration::from_millis(20));
+    assert!(matches!(first, Err(ChromeBridgeError::AlreadyServing(_))));
+    assert!(BRIDGE.lock().unwrap().is_none());
+    other.shutdown();
+    let since = Instant::now();
+    while BRIDGE.lock().unwrap().is_none() {
+        assert!(since.elapsed() < Duration::from_secs(5), "never taken over");
+        thread::sleep(Duration::from_millis(10));
+    }
+    stop();
+    assert!(BRIDGE.lock().unwrap().is_none());
+}
+
+#[test]
 fn a_revoke_does_not_wait_for_the_bridge() {
     let held = BRIDGE.lock().unwrap();
     let (tx, rx) = std::sync::mpsc::channel();

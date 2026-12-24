@@ -4,6 +4,7 @@ use super::from_note::{
 use super::placement::prefix_slug;
 use super::*;
 use hq_core::config::{DecisionMode, SITE_TASK_PLACEMENT};
+use hq_core::types::ValidationResult;
 use hq_db::tasks as t;
 use hq_llm::decision::Decisions;
 use hq_tool_api::util::generate_id;
@@ -298,6 +299,20 @@ async fn task_create_with_an_external_id_is_idempotent_per_space() {
     let same_title = create.execute(json!({ "title": "no key!" })).await.unwrap();
     assert_eq!(same_title["already_filed"], true);
     assert_eq!(same_title["id"], plain["id"]);
+    assert!(!same_title["note"].as_str().unwrap().contains("you gave"));
+    let with_date = create
+        .execute(
+            json!({ "title": "No key", "due_date": "2099-01-02", "priority": "high", "tags": [] }),
+        )
+        .await
+        .unwrap();
+    assert!(
+        with_date["note"]
+            .as_str()
+            .unwrap()
+            .contains("does not have the priority, due_date you gave"),
+        "{with_date}"
+    );
     let plain_again = create
         .execute(json!({ "title": "No key", "allow_duplicate": true }))
         .await
@@ -2152,6 +2167,14 @@ async fn task_list_pages_and_reports_the_total() {
             .unwrap();
     }
 
+    for (bad, words) in [
+        (json!({ "status": "done" }), "ready_for_review"),
+        (json!({ "priority": "p1" }), "urgent"),
+    ] {
+        let refused = tool("task_list").execute(bad).await.unwrap_err();
+        assert!(refused.to_string().contains(words), "{refused}");
+    }
+
     let first = tool("task_list")
         .execute(json!({ "limit": 2 }))
         .await
@@ -3390,6 +3413,58 @@ async fn blocking_a_task_over_mcp_needs_a_reason_and_leaving_blocked_clears_it()
         .await
         .is_err()
     );
+}
+
+#[tokio::test]
+async fn a_blank_or_endless_title_is_refused_and_a_padded_one_is_trimmed() {
+    let tools = tools_with(hq_core::config::LeaseMode::Off);
+    let long = "x".repeat(501);
+    for bad in ["", "   ", long.as_str()] {
+        assert!(
+            call_tool(&tools, "task_create", json!({ "title": bad }))
+                .await
+                .is_err()
+        );
+    }
+    let task = call_tool(&tools, "task_create", json!({ "title": "  Call Ana " }))
+        .await
+        .unwrap();
+    let id = task["display_id"].clone();
+    let kept = |v: serde_json::Value| v["title"].as_str().map(str::to_string);
+    let got = call_tool(&tools, "task_get", json!({ "id": id })).await;
+    assert_eq!(kept(got.unwrap()).as_deref(), Some("Call Ana"));
+    let blank = call_tool(&tools, "task_update", json!({ "id": id, "title": " " })).await;
+    assert!(blank.is_err(), "an edit cannot blank it either");
+}
+
+#[tokio::test]
+async fn a_delete_that_could_only_fail_is_refused_before_the_owner_is_asked() {
+    let tools = tools_with(hq_core::config::LeaseMode::Off);
+    let tool = tools.iter().find(|t| t.name() == "task_delete").unwrap();
+    let parent = call_tool(&tools, "task_create", json!({ "title": "Parent" }))
+        .await
+        .unwrap()["display_id"]
+        .clone();
+    call_tool(
+        &tools,
+        "task_create",
+        json!({ "title": "Child", "parent_id": parent }),
+    )
+    .await
+    .unwrap();
+    for (args, why) in [
+        (json!({}), "id"),
+        (json!({ "id": "HQ-999" }), "not found"),
+        (json!({ "id": parent }), "pass cascade"),
+        (json!({ "id": parent, "purge": true }), "archive it first"),
+    ] {
+        match tool.validate(&args).await {
+            ValidationResult::Err { message, .. } => assert!(message.contains(why), "{message}"),
+            ValidationResult::Ok => panic!("{args} would have asked the owner"),
+        }
+    }
+    let good = json!({ "id": parent, "cascade": true });
+    assert_eq!(tool.validate(&good).await, ValidationResult::Ok);
 }
 
 #[tokio::test]

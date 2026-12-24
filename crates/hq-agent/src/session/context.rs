@@ -18,6 +18,11 @@ const KEEP_RECENT: usize = 10;
 /// this many tokens, instead of dropping them.
 const RESTORE_ON_FAILURE_TOKENS: usize = 8_000;
 
+/// Room for the owner's own words beside a summary, in tokens, and how many of their newest
+/// messages it is shared by.
+const OWN_WORDS_TOKENS: usize = 2_000;
+const OWN_WORDS_MESSAGES: usize = 3;
+
 /// Characters of a tool call's arguments shown to the summarizer.
 const TOOL_ARGS_CHARS: usize = 300;
 
@@ -75,6 +80,51 @@ fn render_for_summary(messages: &[ChatMessage]) -> String {
         }
     }
     out
+}
+
+/// The owner's newest messages among `messages`, word for word, to stand under a summary of them.
+/// In a long run the request itself is the oldest message, and a summary of it is a retelling:
+/// "only the March ones" is exactly the kind of thing a retelling drops.
+fn own_words(messages: &[ChatMessage]) -> String {
+    let asked: Vec<&ChatMessage> = messages
+        .iter()
+        .filter(|m| m.role == MessageRole::User && !m.content.trim().is_empty())
+        .filter(|m| !is_summary(m) && !hq_core::types::is_context_meter_message(m))
+        .filter(|m| !m.content.starts_with("[HQ]"))
+        .collect();
+    let mut left = OWN_WORDS_TOKENS;
+    let mut kept = Vec::new();
+    for m in asked.iter().rev().take(OWN_WORDS_MESSAGES) {
+        // What came with the words from elsewhere stays in the summary and the spilled text.
+        let own = m.content.split(crate::context::trust::UNTRUSTED_HEADER);
+        let own = own.map(str::trim).next().unwrap_or_default();
+        if own.is_empty() || left == 0 {
+            continue;
+        }
+        let own = hq_core::tokens::truncate_with_strategy(
+            own,
+            left,
+            hq_core::tokens::TruncationStrategy::MiddleOut,
+        );
+        left = left.saturating_sub(estimate_token_count(&own));
+        kept.push(own);
+    }
+    if kept.is_empty() {
+        return String::new();
+    }
+    kept.reverse();
+    format!(
+        "\n\n## The newest requests in this part, word for word\n{}",
+        kept.join("\n\n")
+    )
+}
+
+/// The text of a summary call, or why there is none. An empty answer is a failed one: kept, it
+/// would replace the messages with nothing.
+fn written(response: anyhow::Result<hq_llm::provider::ChatResponse>) -> anyhow::Result<String> {
+    let text = response?.message.content;
+    anyhow::ensure!(!text.trim().is_empty(), "the summary came back empty");
+    Ok(text)
 }
 
 /// Build a summary-request ChatRequest from a slice of messages.
@@ -202,13 +252,18 @@ impl AgentSession {
         let mut older: Vec<ChatMessage> = self.messages.drain(start..cut).collect();
         self.message_tokens.drain(start..cut);
         self.compaction_generation += 1;
+        // A summary still being written is of messages that have moved; the next one may start.
+        if let Some(handle) = self.preemptive_handle.take() {
+            handle.abort();
+        }
+        let own_words = own_words(&older);
         let kept = self.spill_note(&older);
 
         if let Some(summary) = precomputed {
             self.insert_message(
                 start,
                 summary_message(format!(
-                    "{SUMMARY_PREFIX} - {} earlier messages compacted (preemptive).{kept}]\n{}",
+                    "{SUMMARY_PREFIX} - {} earlier messages compacted (preemptive).{kept}]\n{}{own_words}",
                     older.len(),
                     summary.text,
                 )),
@@ -261,17 +316,16 @@ impl AgentSession {
 
         let summary_request = build_summary_request(&self.config.model, &older);
         let ctx = self.session_context();
-        match hq_llm::SESSION_CONTEXT
+        let summary = hq_llm::SESSION_CONTEXT
             .scope(ctx, self.provider.chat(&summary_request))
-            .await
-        {
-            Ok(response) => {
+            .await;
+        match written(summary) {
+            Ok(summary) => {
                 self.insert_message(
                     start,
                     summary_message(format!(
-                        "{SUMMARY_PREFIX} - {} earlier messages compacted.{kept}]\n{}",
+                        "{SUMMARY_PREFIX} - {} earlier messages compacted.{kept}]\n{summary}{own_words}",
                         older.len(),
-                        response.message.content
                     )),
                 );
                 self.finish_compaction(old_len, "compacted via LLM summarization");
@@ -296,7 +350,7 @@ impl AgentSession {
                 self.insert_message(
                     start,
                     summary_message(format!(
-                        "{SUMMARY_PREFIX} - {} earlier messages could not be summarized and are shown cut.{kept}]\n{gist}",
+                        "{SUMMARY_PREFIX} - {} earlier messages could not be summarized and are shown cut.{kept}]\n{gist}{own_words}",
                         older.len(),
                     )),
                 );
@@ -331,6 +385,7 @@ impl AgentSession {
         } else {
             false
         };
+        let estimated = self.estimate_tokens();
 
         if self.preemptive_handle.is_none() {
             let preemptive_threshold =
@@ -371,14 +426,14 @@ impl AgentSession {
                 turn_idx: turn,
                 origin,
             };
-            match hq_llm::SESSION_CONTEXT
+            let summary = hq_llm::SESSION_CONTEXT
                 .scope(ctx, provider.chat(&request))
-                .await
-            {
-                Ok(response) => {
+                .await;
+            match written(summary) {
+                Ok(text) => {
                     let mut lock = precomputed.lock().await;
                     *lock = Some(PrecomputedSummary {
-                        text: response.message.content,
+                        text,
                         start,
                         covers_up_to,
                         generation,

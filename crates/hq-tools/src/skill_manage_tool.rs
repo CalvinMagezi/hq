@@ -153,7 +153,7 @@ impl SkillManageTool {
         };
 
         let archived = self.archive_if_live(name)?;
-        tokio::fs::write(&path, body).await?;
+        hq_core::fs_atomic::write_atomic(&path, body.as_bytes())?;
         self.keep_and_audit(name, archived, "create")?;
         self.ask_owner(name);
         Ok(json!({
@@ -173,11 +173,11 @@ impl SkillManageTool {
         tokio::fs::create_dir_all(&dir).await?;
         let path = dir.join(file);
         if file != "SKILL.md" {
-            tokio::fs::write(&path, content).await?;
+            hq_core::fs_atomic::write_atomic(&path, content.as_bytes())?;
             return Ok(json!({ "status": "written", "path": path.to_string_lossy() }));
         }
         let archived = self.archive_if_live(name)?;
-        tokio::fs::write(&path, content).await?;
+        hq_core::fs_atomic::write_atomic(&path, content.as_bytes())?;
         self.keep_and_audit(name, archived, "write_file")?;
         self.ask_owner(name);
         Ok(json!({

@@ -2,6 +2,7 @@
 // from the stylesheet itself so a colour changed there is checked here.
 import { describe, expect, test } from 'bun:test'
 import { readFileSync } from 'node:fs'
+import { legible, ratio } from './contrast'
 
 const css = readFileSync(new URL('../../terminals.css', import.meta.url), 'utf8')
 
@@ -9,21 +10,6 @@ function variable(name: string): string {
   const m = css.match(new RegExp(`--${name}:\\s*(#[0-9a-fA-F]{6})`))
   if (!m) throw new Error(`--${name} not found in terminals.css`)
   return m[1]
-}
-
-function channel(c: number): number {
-  const v = c / 255
-  return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4
-}
-
-function luminance(hex: string): number {
-  const n = Number.parseInt(hex.slice(1), 16)
-  return 0.2126 * channel((n >> 16) & 255) + 0.7152 * channel((n >> 8) & 255) + 0.0722 * channel(n & 255)
-}
-
-export function ratio(a: string, b: string): number {
-  const [hi, lo] = [luminance(a), luminance(b)].sort((x, y) => y - x)
-  return (hi + 0.05) / (lo + 0.05)
 }
 
 // Where text sits: the sidebar, the stage, a lit row, and a menu.
@@ -47,5 +33,21 @@ describe('text colours', () => {
 
   test('a spinner holds still for a person who asked for less motion', () => {
     expect(css).toMatch(/prefers-reduced-motion: reduce\)\s*\{\s*\.spin\s*\{\s*animation: none/)
+  })
+})
+
+describe('a colour made readable', () => {
+  test('one that already reads is left as it is', () => {
+    expect(legible('#ffb300', '#ffffff', ['#000000'])).toBe('#ffb300')
+  })
+
+  test('one that does not is moved toward the text only as far as it takes', () => {
+    const amber = legible('#ffb300', '#2b2620', ['#fbf7ee'])
+    expect(ratio(amber, '#fbf7ee')).toBeGreaterThanOrEqual(4.5)
+    expect(amber).not.toBe('#2b2620')
+  })
+
+  test('when nothing on the way reads, it is the text colour', () => {
+    expect(legible('#808080', '#909090', ['#888888'])).toBe('#909090')
   })
 })

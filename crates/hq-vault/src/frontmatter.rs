@@ -245,14 +245,35 @@ pub fn merge_leading_frontmatter(title: String, content: &str, tags: Vec<String>
     }
 }
 
-/// Tags from a frontmatter value: a list, or one comma-separated string.
+/// Whether the properties pin the note: `pinned: true`, or `yes`.
+pub fn is_pinned(fm: &HashMap<String, serde_yaml::Value>) -> bool {
+    is_yes(fm.get("pinned"))
+}
+
+/// A property a person set to `true` or `yes`, quoted or not. YAML reads a bare `yes` as text.
+pub fn is_yes(value: Option<&serde_yaml::Value>) -> bool {
+    match value {
+        Some(serde_yaml::Value::Bool(b)) => *b,
+        Some(serde_yaml::Value::String(s)) => {
+            s.eq_ignore_ascii_case("yes") || s.eq_ignore_ascii_case("true")
+        }
+        _ => false,
+    }
+}
+
+/// Tags from a frontmatter value: a list, or one comma-separated string. A tag that is a number
+/// (`2026`) is still a tag.
 pub fn yaml_tags(value: Option<&serde_yaml::Value>) -> Vec<String> {
     match value {
         Some(serde_yaml::Value::Sequence(items)) => items
             .iter()
-            .filter_map(|v| v.as_str())
-            .map(str::to_string)
+            .filter_map(|v| match v {
+                serde_yaml::Value::String(s) => Some(s.clone()),
+                serde_yaml::Value::Number(n) => Some(n.to_string()),
+                _ => None,
+            })
             .collect(),
+        Some(serde_yaml::Value::Number(n)) => vec![n.to_string()],
         Some(serde_yaml::Value::String(s)) => s
             .split(',')
             .map(|t| t.trim().to_string())
@@ -285,6 +306,21 @@ pub fn pod_to_yaml_value(pod: &gray_matter::Pod) -> serde_yaml::Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn tags_are_read_from_a_list_or_one_line_and_yes_means_yes() {
+        let value = |text: &str| serde_yaml::from_str::<serde_yaml::Value>(text).unwrap();
+        assert_eq!(yaml_tags(Some(&value("[rent, 2026]"))), ["rent", "2026"]);
+        assert_eq!(yaml_tags(Some(&value("rent, water"))), ["rent", "water"]);
+        assert_eq!(yaml_tags(Some(&value("2026"))), ["2026"]);
+        assert!(yaml_tags(None).is_empty());
+        for yes in ["true", "yes", "'True'"] {
+            assert!(is_yes(Some(&value(yes))), "{yes}");
+        }
+        for no in ["false", "no", "1", "[yes]"] {
+            assert!(!is_yes(Some(&value(no))), "{no}");
+        }
+    }
 
     #[test]
     fn parse_frontmatter_and_content() {

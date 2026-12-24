@@ -169,6 +169,11 @@ export class EndDeskDialog {
     this.backdrop.hidden = true
   }
 
+  /** The safe answer, as Escape gives it. */
+  keep(): void {
+    this.finish(false)
+  }
+
   private finish(confirmed: boolean): void {
     const cb = this.active
     if (!cb) return

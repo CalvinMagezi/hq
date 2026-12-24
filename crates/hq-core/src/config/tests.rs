@@ -403,12 +403,9 @@ fn debug_output_of_config_types_never_contains_a_secret() {
         "vault_path: /tmp/v\nopenrouter_api_key: {}\nweb_auth_token: {}\nrelay:\n  discord_token: {}\n  telegram_token: {}\nremote_mcp:\n  - name: d\n    url: https://example.com/mcp\n    api_key: {}\n",
         SECRETS[0], SECRETS[1], SECRETS[2], SECRETS[4], SECRETS[3]
     );
-    let path = std::env::temp_dir().join(format!("hq-debug-redact-{}.yaml", std::process::id()));
-    std::fs::write(&path, yaml).unwrap();
-    let cfg = HqConfig::file_layer_figment(&path)
+    let cfg = HqConfig::file_layer_figment(Some(&yaml))
         .extract::<HqConfig>()
         .unwrap();
-    std::fs::remove_file(&path).ok();
 
     let (logs, _guard) = crate::test_util::capture_logs();
     tracing::warn!(config = ?cfg, "loaded");

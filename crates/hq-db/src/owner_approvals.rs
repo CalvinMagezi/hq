@@ -5,6 +5,7 @@ use anyhow::Result;
 use rusqlite::{OptionalExtension, params};
 
 use crate::Database;
+use crate::approval_requests::HeldCall;
 
 /// Rows older than this are dropped when a new one is written; their items expired long ago.
 const KEEP_DAYS: i64 = 30;
@@ -39,10 +40,11 @@ impl Why {
     }
 }
 
-/// Records the call `item_id` asks about. `args` is the JSON the runtime holds.
 /// The `source_task` of every approval request, written by the governance layer.
 pub const SOURCE: &str = "owner-approval";
 
+/// Records the call `item_id` asks about. `args` is the JSON the runtime holds. A producer files
+/// the call and its card together with [`crate::approval_requests::file_call`].
 pub fn record(db: &Database, item_id: &str, tool: &str, args: &serde_json::Value) -> Result<()> {
     record_why(db, item_id, tool, args, Why::Unknown, false)
 }
@@ -56,33 +58,42 @@ pub fn record_why(
     why: Why,
     tainted: bool,
 ) -> Result<()> {
-    let args = serde_json::to_string(args)?;
-    db.with_conn(|c| {
-        c.execute(
-            "DELETE FROM owner_approvals WHERE created_at < datetime('now', ?1)",
-            params![format!("-{KEEP_DAYS} days")],
-        )?;
-        c.execute(
-            "INSERT OR IGNORE INTO owner_approvals (item_id, tool, args, why, tainted)
-             VALUES (?1, ?2, ?3, ?4, ?5)",
-            params![item_id, tool, args, why.stored(), tainted],
-        )?;
-        Ok(())
-    })
+    let call = HeldCall {
+        tool,
+        args,
+        why,
+        tainted,
+        taint_source: None,
+    };
+    db.with_conn(|c| record_on(c, item_id, &call))
 }
 
-/// Records the taint source tool name on an existing `owner_approvals` row, when tainted.
-pub fn record_taint_source(db: &Database, item_id: &str, taint_source: Option<&str>) -> Result<()> {
-    let Some(source) = taint_source.map(str::trim).filter(|s| !s.is_empty()) else {
-        return Ok(());
-    };
-    db.with_conn(|c| {
-        c.execute(
-            "UPDATE owner_approvals SET taint_source = ?2 WHERE item_id = ?1 AND taint_source IS NULL",
-            params![item_id, source],
-        )?;
-        Ok(())
-    })
+/// Writes the call on a connection the caller holds, with the taint source tool name when there
+/// is one, and drops rows too old to matter.
+pub(crate) fn record_on(
+    c: &rusqlite::Connection,
+    item_id: &str,
+    call: &HeldCall<'_>,
+) -> Result<()> {
+    let args = serde_json::to_string(call.args)?;
+    let taint_source = call.taint_source.map(str::trim).filter(|s| !s.is_empty());
+    c.execute(
+        "DELETE FROM owner_approvals WHERE created_at < datetime('now', ?1)",
+        params![format!("-{KEEP_DAYS} days")],
+    )?;
+    c.execute(
+        "INSERT OR IGNORE INTO owner_approvals (item_id, tool, args, why, tainted, taint_source)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+        params![
+            item_id,
+            call.tool,
+            args,
+            call.why.stored(),
+            call.tainted,
+            taint_source
+        ],
+    )?;
+    Ok(())
 }
 
 /// The tool, arguments and key of the approval behind `item_id`.

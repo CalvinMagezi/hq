@@ -35,6 +35,7 @@ mod tests;
 
 use crate::agent_host::{AgentInfo, AgentStatus};
 use anyhow::{Result, bail};
+use hq_core::text::counted;
 use hq_db::Database;
 use hq_db::harness_sessions_registry::{self as registry, HarnessSessionRow};
 use machine::{Limits, Machine, Steps};
@@ -508,6 +509,20 @@ pub async fn spawn_watched(
         watch,
     )
     .await
+}
+
+/// What a session used, in a line: tokens, the cost once it is a cent, and how often HQ sent it back
+/// over a failed check.
+pub fn spend(row: &hq_db::edge_sessions::EdgeRow) -> String {
+    let mut line = format!("{} tokens in, {} out", row.tokens_in, row.tokens_out);
+    if row.cost_usd >= 0.005 {
+        line.push_str(&format!(", ${:.2}", row.cost_usd));
+    }
+    if row.fix_attempts > 0 {
+        let n = counted(row.fix_attempts as usize, "repair");
+        line.push_str(&format!(", {n} after a failed check"));
+    }
+    line
 }
 
 fn edge_row(db: &Arc<Database>, id: &str) -> Result<hq_db::edge_sessions::EdgeRow> {

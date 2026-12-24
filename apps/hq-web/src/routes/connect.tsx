@@ -41,7 +41,7 @@ function Card({ title, children }: { title: string; children: ReactNode }) {
 
 /** K2 to K5 and the loading line: the states with no choice to make. */
 export function ConnectNotice({ kind }: { kind: 'none' | 'loading' | 'expired' | 'signed_out' | 'closed' }) {
-  if (kind === 'none') return <Card title={t('connect_title')}><p className="a-body-sm a-muted">{t('connect_none')}</p></Card>
+  if (kind === 'none') return <Card title={t('connect_title')}><p className="a-body-sm a-muted">{t('connect_none')}</p><a href="/chat" className="a-btn secondary self-start">{t('palette_go_chat')}</a></Card>
   if (kind === 'loading') {
     return (
       <Card title={t('connect_title')}>

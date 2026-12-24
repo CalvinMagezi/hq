@@ -285,6 +285,9 @@ async fn confirmation(
         Some(Gate::Run) => return unchanged(state, call, stored.as_deref()),
         Some(Gate::Declined) => return Some(declined()),
         Some(Gate::Ask) => {
+            if let Some(stop) = cannot_run(registry, grant, call).await {
+                return Some(stop);
+            }
             if let Err(stop) = ask_owner(state, grant, call, &key, &prefix, stored.as_deref()) {
                 return Some(stop);
             }
@@ -294,6 +297,33 @@ async fn confirmation(
     match wait_for_owner(&state.db, &key, &call.tool).await {
         None => unchanged(state, call, stored.as_deref()),
         stop => stop,
+    }
+}
+
+/// The tool's own check of the call, made before a card: the owner is not asked to approve a call
+/// the tool would then refuse. An old name's arguments are filled in by the gateway, so those are
+/// left to it.
+async fn cannot_run(
+    registry: &hq_tool_api::registry::ToolRegistry,
+    grant: &GrantAccess,
+    call: &Call,
+) -> Option<Stop> {
+    use hq_core::types::ValidationResult;
+    if hq_tool_api::aliases::alias_for(&call.tool).is_some() {
+        return None;
+    }
+    let mut args = call.args.clone();
+    if let Some(args) = args.as_object_mut() {
+        args.insert("_hq_connector".into(), json!(grant.label));
+    }
+    let tool = registry.get(&call.tool)?;
+    match hq_tool_api::registry::check_before_asking(tool, &args).await {
+        ValidationResult::Err { message, .. } => Some(Stop {
+            outcome: "refused",
+            is_error: true,
+            text: format!("{message} Nothing ran and the owner was not asked."),
+        }),
+        _ => None,
     }
 }
 
@@ -454,15 +484,17 @@ fn ask_owner(
         batch::title(&grant.label, call),
         format!(
             "The connection \"{}\" asks to run {} with exactly these arguments:\n\n{shown}\n\n\
-             {note}Approve to let it run once. Dismiss to refuse. If you did not ask for this, \
+             {note}{} If you did not ask for this, \
              dismiss it and disconnect the connection in Settings.",
-            grant.label, call.tool
+            grant.label,
+            call.tool,
+            hq_tools::approval_note::closing(&call.tool)
         ),
     )
     .with_dedup_key(key.to_string())
     .owner_only(true);
     item.expires_at = Some(chrono::Utc::now() + chrono::Duration::hours(APPROVAL_TTL_HOURS));
-    value_items::insert(&state.db, &item).map_err(|_| lookup_failed())?;
+    hq_db::approval_requests::file(&state.db, &item).map_err(|_| lookup_failed())?;
     Ok(())
 }
 

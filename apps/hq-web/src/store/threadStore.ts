@@ -138,6 +138,8 @@ const freshTurn = (): LiveTurn => ({ ...EMPTY_TURN, startedAt: Date.now() })
 
 interface ThreadState {
   threads: Thread[]
+  /** HQ has answered with the chat list since this page opened; not saved. */
+  listed: boolean
   activeThreadId: string | null
   threadMessages: Record<string, ThreadMessage[]>
   /** In-flight turns keyed by thread id; a key's presence means that chat is running. */
@@ -263,12 +265,13 @@ export const useThreadStore = create<ThreadState>()(
 
       return {
         threads: [],
+        listed: false,
         activeThreadId: null,
         threadMessages: {},
         live: {},
         olderAvailable: {},
 
-        setThreads: (threads) => set({ threads: sortThreads(threads) }),
+        setThreads: (threads) => set({ threads: sortThreads(threads), listed: true }),
         setActiveThread: (threadId) =>
           set((s) => ({
             activeThreadId: threadId,

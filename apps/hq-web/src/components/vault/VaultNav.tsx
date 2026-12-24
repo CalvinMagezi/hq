@@ -47,6 +47,7 @@ import {
   type TreeKey,
   type TreeRow,
 } from './noteRows'
+import { Menu } from '~/components/ui/Menu'
 import './notes.css'
 
 const NOTEBOOKS = 'Notebooks'
@@ -61,94 +62,43 @@ const REMEMBER = 200
 /** A crumb menu with more folders than this gets a filter field. */
 const FILTER_FROM = 8
 
+/** What the location bar calls the Vault's own pages. */
+const SPECIAL_NAME = { trash: 'notes_trash', topic: 'vault_topics_hd', pins: 'notes_pins_page', health: 'notes_health_page' } as const
+
 type PathSet = ReadonlySet<string>
 
 /** One part of the location bar as a link to the folder or note it opens; Vault home is `/notes`. */
-function PartLink({ part, className, onClick }: { part: TrailPart; className?: string; onClick?: () => void }) {
+function PartLink({ part, className, role }: { part: TrailPart; className?: string; role?: 'menuitem' }) {
   if (part.path === '') {
     return (
-      <Link to="/notes" className={className} onClick={onClick}>
+      <Link to="/notes" className={className} role={role}>
         {part.name}
       </Link>
     )
   }
   return (
-    <Link to="/notes/$" params={{ _splat: part.path }} className={className} onClick={onClick}>
+    <Link to="/notes/$" params={{ _splat: part.path }} className={className} role={role}>
       {part.name}
     </Link>
   )
 }
 
-/** A menu that opens under a button, in fixed position so the bar's own clipping cannot hide it. */
-function useFloatingMenu() {
-  const [at, setAt] = useState<{ left: number; top: number } | null>(null)
-  const root = useRef<HTMLDivElement>(null)
-  const trigger = useRef<HTMLButtonElement>(null)
-  const open = at !== null
-  const close = useCallback(() => setAt(null), [])
-  useEffect(() => {
-    if (!open) return
-    const outside = (e: Event) => {
-      if (root.current?.contains(e.target as Node)) return
-      setAt(null)
-    }
-    const onKey = (e: globalThis.KeyboardEvent) => {
-      if (e.key !== 'Escape') return
-      setAt(null)
-      trigger.current?.focus()
-    }
-    document.addEventListener('pointerdown', outside)
-    document.addEventListener('keydown', onKey)
-    return () => {
-      document.removeEventListener('pointerdown', outside)
-      document.removeEventListener('keydown', onKey)
-    }
-  }, [open])
-  const toggle = () => {
-    if (open) return setAt(null)
-    const r = trigger.current?.getBoundingClientRect()
-    setAt(r ? { left: r.left, top: r.bottom + 4 } : { left: 0, top: 0 })
-  }
-  return { at, open, close, toggle, root, trigger }
-}
-
-/** Arrow keys move between the items of a menu, and Home and End jump to its ends. */
-function menuKeys(e: KeyboardEvent<HTMLElement>) {
-  if (!['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(e.key)) return
-  const items = Array.from(e.currentTarget.querySelectorAll('[role="menuitem"],[role="menuitemcheckbox"]')) as HTMLElement[]
-  if (items.length === 0) return
-  const at = items.indexOf(document.activeElement as HTMLElement)
-  const last = items.length - 1
-  let next = 0
-  if (e.key === 'End') next = last
-  else if (e.key === 'ArrowDown') next = at < last ? at + 1 : 0
-  else if (e.key === 'ArrowUp') next = at > 0 ? at - 1 : last
-  e.preventDefault()
-  items[next].focus()
-}
-
 /** The middle of a long trail, folded into one menu. */
 function TrailMore({ hidden }: { hidden: TrailPart[] }) {
-  const menu = useFloatingMenu()
   return (
-    <div ref={menu.root} className="vn-more">
-      <button ref={menu.trigger} type="button" className="vn-crumb vn-crumb-btn" aria-haspopup="menu" aria-expanded={menu.open} aria-label={t('vault_trail_more')} onClick={menu.toggle}>
-        <MoreHorizontal className="a-ic xs" aria-hidden="true" />
-      </button>
-      {menu.at && (
-        <div className="a-menu vn-menu" role="menu" aria-label={t('vault_trail_more')} style={menu.at} onKeyDown={menuKeys}>
-          {hidden.map((part) => (
-            <PartLink key={part.path} part={part} className="a-menu-item" onClick={menu.close} />
-          ))}
-        </div>
-      )}
+    <div className="vn-more">
+      <Menu align="start" label={t('vault_trail_more')} button={<MoreHorizontal className="a-ic xs" aria-hidden="true" />} buttonClass="vn-crumb vn-crumb-btn" className="vn-menu">
+        {hidden.map((part) => (
+          <PartLink key={part.path} part={part} role="menuitem" className="a-menu-item" />
+        ))}
+      </Menu>
     </div>
   )
 }
 
-function SiblingLink({ item, current, onPick }: { item: SiblingItem; current: boolean; onPick: () => void }) {
+function SiblingLink({ item, current }: { item: SiblingItem; current: boolean }) {
   return (
-    <Link to="/notes/$" params={{ _splat: item.path }} role="menuitem" aria-current={current ? 'page' : undefined} className="a-menu-item vn-sibling" onClick={onPick}>
+    <Link to="/notes/$" params={{ _splat: item.path }} role="menuitem" aria-current={current ? 'page' : undefined} className="a-menu-item vn-sibling">
       <span className="vn-sibling-mark" aria-hidden="true">
         {current && <Check className="a-ic xs" />}
       </span>
@@ -160,7 +110,6 @@ function SiblingLink({ item, current, onPick }: { item: SiblingItem; current: bo
 
 /** The chevron on a crumb: the folders (or notes) beside it, with a filter when there are many. */
 function CrumbMenu({ part, root, isFile }: { part: TrailPart; root: NoteTreeNode | undefined; isFile: boolean }) {
-  const menu = useFloatingMenu()
   const [filter, setFilter] = useState('')
   const { parent, items } = useMemo(() => siblingsOf(root, part.path), [root, part.path])
   if (items.length < 2) return null
@@ -170,33 +119,28 @@ function CrumbMenu({ part, root, isFile }: { part: TrailPart; root: NoteTreeNode
   const openLabel = t('vault_open_folder', { name: folder })
   const filterable = FILTER_FROM < items.length
   return (
-    <div ref={menu.root} className="vn-more vn-crumb-more">
-      <button
-        ref={menu.trigger}
-        type="button"
-        className="vn-chev-btn"
-        aria-haspopup="menu"
-        aria-expanded={menu.open}
-        aria-label={label}
-        onClick={() => {
-          setFilter('')
-          menu.toggle()
-        }}
+    <div className="vn-more vn-crumb-more">
+      <Menu
+        align="start"
+        label={label}
+        button={<ChevronDown className="a-ic xs" aria-hidden="true" />}
+        buttonClass="vn-chev-btn"
+        className="vn-menu"
+        onOpen={() => setFilter('')}
+        head={
+          <>
+            <p className="a-label vn-menu-head">{t('vault_siblings_in', { folder })}</p>
+            {filterable && (
+              <input type="search" className="a-input vn-filter" aria-label={t('vault_filter')} placeholder={t('vault_filter')} value={filter} onChange={(e) => setFilter(e.target.value)} />
+            )}
+          </>
+        }
       >
-        <ChevronDown className="a-ic xs" aria-hidden="true" />
-      </button>
-      {menu.at && (
-        <div className="a-menu vn-menu" role="menu" aria-label={label} style={menu.at} onKeyDown={menuKeys}>
-          <p className="a-label vn-menu-head">{t('vault_siblings_in', { folder })}</p>
-          {filterable && (
-            <input type="search" className="a-input vn-filter" aria-label={t('vault_filter')} placeholder={t('vault_filter')} value={filter} onChange={(e) => setFilter(e.target.value)} />
-          )}
-          {shown.map((item) => (
-            <SiblingLink key={item.path} item={item} current={item.path === part.path} onPick={menu.close} />
-          ))}
-          {parent && parent !== NOTEBOOKS && <PartLink part={{ name: openLabel, path: parent }} className="a-menu-item vn-menu-open" onClick={menu.close} />}
-        </div>
-      )}
+        {shown.map((item) => (
+          <SiblingLink key={item.path} item={item} current={item.path === part.path} />
+        ))}
+        {parent && parent !== NOTEBOOKS && <PartLink part={{ name: openLabel, path: parent }} role="menuitem" className="a-menu-item vn-menu-open" />}
+      </Menu>
     </div>
   )
 }
@@ -371,33 +315,21 @@ type TreeMenuProps = Pick<FolderTreeProps, 'showSystem' | 'onShowSystem' | 'onCo
 
 /** The "..." menu in the tree's head: collapse everything, find the open note, show system folders. */
 function TreeMenu({ showSystem, onShowSystem, onCollapseAll, onReveal }: TreeMenuProps) {
-  const menu = useFloatingMenu()
-  const run = (fn: () => void) => () => {
-    fn()
-    menu.close()
-  }
   return (
-    <div ref={menu.root} className="vn-more">
-      <button ref={menu.trigger} type="button" className="a-ib sm" aria-haspopup="menu" aria-expanded={menu.open} aria-label={t('vault_tree_menu')} onClick={menu.toggle}>
-        <MoreHorizontal className="a-ic sm" aria-hidden="true" />
+    <Menu align="start" label={t('vault_tree_menu')} button={<MoreHorizontal className="a-ic sm" aria-hidden="true" />} buttonClass="a-ib sm" className="vn-menu">
+      <button type="button" role="menuitem" className="a-menu-item" onClick={onCollapseAll}>
+        {t('vault_collapse_all')}
       </button>
-      {menu.at && (
-        <div className="a-menu vn-menu" role="menu" aria-label={t('vault_tree_menu')} style={menu.at} onKeyDown={menuKeys}>
-          <button type="button" role="menuitem" className="a-menu-item" onClick={run(onCollapseAll)}>
-            {t('vault_collapse_all')}
-          </button>
-          <button type="button" role="menuitem" className="a-menu-item" onClick={run(onReveal)}>
-            {t('vault_reveal_open')}
-          </button>
-          <button type="button" role="menuitemcheckbox" aria-checked={showSystem} className="a-menu-item" onClick={run(() => onShowSystem(!showSystem))}>
-            <span className="vn-sibling-mark" aria-hidden="true">
-              {showSystem && <Check className="a-ic xs" />}
-            </span>
-            {t('vault_show_system')}
-          </button>
-        </div>
-      )}
-    </div>
+      <button type="button" role="menuitem" className="a-menu-item" onClick={onReveal}>
+        {t('vault_reveal_open')}
+      </button>
+      <button type="button" role="menuitemcheckbox" aria-checked={showSystem} className="a-menu-item" onClick={() => onShowSystem(!showSystem)}>
+        <span className="vn-sibling-mark" aria-hidden="true">
+          {showSystem && <Check className="a-ic xs" />}
+        </span>
+        {t('vault_show_system')}
+      </button>
+    </Menu>
   )
 }
 
@@ -827,7 +759,7 @@ export function VaultShell({ children }: { children?: ReactNode }) {
       <LocationBar
         path={path}
         isFile={isFile}
-        extra={special === 'trash' ? t('notes_trash') : special === 'topic' ? t('vault_topics_hd') : undefined}
+        extra={special === null || special === 'id' ? undefined : t(SPECIAL_NAME[special])}
         root={root}
         treeOpen={treeMode === 'sheet' ? sheetOpen : treeOpen}
         treeMode={treeMode}

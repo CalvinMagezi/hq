@@ -154,7 +154,7 @@ fn rotate_log_if_large(path: &Path) {
         let lines: Vec<&str> = content.lines().collect();
         let start = lines.len().saturating_sub(KEEP_LINES);
         let kept = lines[start..].join("\n");
-        let _ = std::fs::write(path, format!("{kept}\n"));
+        let _ = hq_core::fs_atomic::write_atomic(path, format!("{kept}\n").as_bytes());
     }
 }
 

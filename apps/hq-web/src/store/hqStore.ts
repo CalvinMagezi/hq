@@ -10,6 +10,8 @@ const NOT_LOADED: never[] = []
 
 interface HQState {
   wsConnected: boolean
+  /** The socket has been open at least once since this page loaded; not saved. */
+  connectedOnce: boolean
   setWsConnected: (v: boolean) => void
 
   globalChatOpen: boolean
@@ -88,7 +90,8 @@ export const useHQStore = create<HQState>()(
   persist(
     (set) => ({
       wsConnected: false,
-      setWsConnected: (wsConnected) => set({ wsConnected }),
+      connectedOnce: false,
+      setWsConnected: (wsConnected) => set((s) => ({ wsConnected, connectedOnce: s.connectedOnce || wsConnected })),
 
       globalChatOpen: false,
       setGlobalChatOpen: (v) => set({ globalChatOpen: v }),

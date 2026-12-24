@@ -1,11 +1,12 @@
 import { t, tn } from '~/strings'
 import { useCallback, useEffect, useState } from 'react'
 import { ArrowLeft, Loader2, PanelLeftOpen, PanelRight } from 'lucide-react'
-import { attachCommand, canSend, globalSessionsApi, isBlocked, type HarnessSession } from '~/lib/sessionsApi'
+import { attachCommand, globalSessionsApi, isAway, isBlocked, type HarnessSession } from '~/lib/sessionsApi'
 import { autoAnswers, type AutoAnswer } from '~/lib/autoAnswers'
 import { parseSqliteUtc } from '~/lib/tasksApi'
 import { clockTime, relTime } from '~/lib/time'
 import { computerName, screenPollMs, sessionTitle } from '~/lib/workbench'
+import { AwayNote } from './AwayNote'
 import { helperState } from './SessionRow'
 import { TechnicalDetails } from './TechnicalDetails'
 import { PaneHead } from '../ui/Panes'
@@ -101,16 +102,18 @@ export function SessionDetail({ session: s, onBack, onChanged, onToggleSide, onE
           </button>
         )}
       </PaneHead>
-      <div className="a-wrap flex flex-col gap-2">
-        <span className="a-body-sm a-muted">{computerName(s.host)}</span>
-        <SessionTaskLink session={s} />
-        <ActionError error={action.error} />
+      <div className="a-helper">
+        <div className="flex flex-col items-start gap-1 min-w-0">
+          <span className="a-body-sm a-muted">{computerName(s.host)}</span>
+          <SessionTaskLink session={s} />
+          <ActionError error={action.error} />
+        </div>
+        <Body session={s} screenText={screenText} pendingGrant={pendingGrant} onSent={afterSend} onChanged={onChanged} />
+        <TechnicalDetails session={s} refreshKey={sentCount} pollMs={screenPollMs(s)} onText={setScreenText} onSent={afterSend} />
+        <SessionGrantsTimeline grants={grants} revokingId={revokingId} error={grantError} onRevoke={(id) => void handleRevokeGrant(id)} />
+        <Answers sessionId={s.id} />
+        <Advanced session={s} />
       </div>
-      <Body session={s} screenText={screenText} pendingGrant={pendingGrant} onSent={afterSend} onChanged={onChanged} />
-      <TechnicalDetails session={s} refreshKey={sentCount} pollMs={screenPollMs(s)} onText={setScreenText} onSent={afterSend} />
-      <SessionGrantsTimeline grants={grants} revokingId={revokingId} error={grantError} onRevoke={(id) => void handleRevokeGrant(id)} />
-      <Answers sessionId={s.id} />
-      <Advanced session={s} />
     </div>
   )
 }
@@ -125,13 +128,8 @@ interface BodyProps {
 
 function Body({ session: s, screenText, pendingGrant, onSent, onChanged }: BodyProps) {
   if (s.status !== 'running') return <ResumePanel session={s} onChanged={onChanged} />
-  if (!canSend(s)) {
-    const lost = helperState(s) === 'lost'
-    return (
-      <p role="status" className="px-3 py-3 text-xs" style={{ color: 'var(--warn)' }}>
-        {lost ? t('helpers_lost_note') : t('helpers_offline_note', { computer: computerName(s.host) })}
-      </p>
-    )
+  if (isAway(s)) {
+    return <AwayNote session={s} />
   }
   if (isBlocked(s)) return <BlockedCallout session={s} screenText={screenText} pendingGrant={pendingGrant} onSent={onSent} />
   return (
@@ -241,9 +239,7 @@ function Advanced({ session: s }: { session: HarnessSession }) {
   return (
     <details>
       <summary className="a-btn quiet compact">{t('helpers_new_advanced')}</summary>
-      <div>
-        <pre className="a-quote">{attachCommand(s)}</pre>
-      </div>
+      <pre className="a-quote mt-2">{attachCommand(s)}</pre>
     </details>
   )
 }

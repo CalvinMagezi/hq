@@ -54,7 +54,18 @@ data class TaskDetail(
     val busy: Boolean = false,
     /** Goes with a new sub-task, so sending it again after a lost answer cannot add it twice. */
     val subKey: String = newKey(),
+    /** HQ did not say what its sub-tasks are, so the page counts none. */
+    val subsUnread: Boolean = false,
 ) {
+    /** The rest of the page once HQ answered. A part it did not answer for (null) is said to be missing, never shown as empty. */
+    fun read(subs: List<TaskItem>?, said: List<TaskComment>?, checkpoint: HqClient.TaskCheckpoint?, missing: String): TaskDetail = copy(
+        subtasks = subs ?: subtasks, comments = said ?: comments, checkpoint = checkpoint, loading = false, subsUnread = subs == null,
+        error = if (subs == null || said == null) missing else error,
+    )
+
+    /** Whether the sub-task count is known. */
+    val subsKnown: Boolean get() = subtasks.isNotEmpty() || (!loading && !subsUnread)
+
     val draft: String get() = drafts[prompt ?: COMMENT_DRAFT] ?: ""
 
     /** The draft kept for [place] once [sent] has gone out, unless more was typed meanwhile. */
@@ -127,18 +138,19 @@ data class TasksUi(
     val visibleIds: Set<String> get() = groups.flatMapTo(HashSet()) { g -> g.tasks.map { it.id } }
     val workingIds: Set<String> get() = sessions.mapTo(HashSet()) { it.taskId }
     val shown: List<TaskItem> get() = tasks.filter { it.id !in hidden }
-    val groups: List<TaskGroup> get() = words?.let { w ->
+    /** Sorted and grouped once for each state, however often the screen asks. */
+    val groups: List<TaskGroup> by lazy(LazyThreadSafetyMode.NONE) { words?.let { w ->
         when (tab) {
             TaskTab.Today -> TasksLogic.today(w, shown, today)
             TaskTab.Upcoming -> TasksLogic.upcoming(w, shown, today)
             TaskTab.All -> TasksLogic.allList(w, shown.filter(keep), chip, archived.filter(keep))
         }
-    } ?: emptyList()
+    } ?: emptyList() }
 
     /** Initiative sub-groups for the Waiting on you section on the Today tab. */
-    val waitingGroups: List<WaitingGroup> get() = words?.let { w ->
+    val waitingGroups: List<WaitingGroup> by lazy(LazyThreadSafetyMode.NONE) { words?.let { w ->
         groups.firstOrNull { it.key == "waiting" }?.let { WaitingGroups.group(w, it.tasks, tree) }
-    } ?: emptyList()
+    } ?: emptyList() }
 }
 
 /** The briefing read from this phone's HQ and a server HQ, each with when the phone last read it. A server part read from the saved copy is [serverStale]. */
@@ -620,10 +632,10 @@ class TasksViewModel(app: Application) : AndroidViewModel(app) {
         _state.update { it.copy(detail = TaskDetail(t, drafts = keptDrafts.of(t.id))) }
         if (t.archivedAt != null) { detailOf(t.id) { it.copy(loading = false) }; return }
         viewModelScope.launch {
-            val subs = try { client.tasks(parentId = t.id) } catch (e: HqUnavailable) { emptyList() }
-            val comments = try { client.taskComments(t.id) } catch (e: HqUnavailable) { emptyList() }
+            val subs = try { client.tasks(parentId = t.id) } catch (e: HqUnavailable) { null }
+            val comments = try { client.taskComments(t.id) } catch (e: HqUnavailable) { null }
             val checkpoint = try { client.taskCheckpoint(t.id) } catch (e: HqUnavailable) { null }
-            detailOf(t.id) { it.copy(subtasks = subs, comments = comments, checkpoint = checkpoint, loading = false) }
+            detailOf(t.id) { it.read(subs, comments, checkpoint, w().s(R.string.tasks_detail_no_reply)) }
         }
     }
 
@@ -739,10 +751,10 @@ class TasksViewModel(app: Application) : AndroidViewModel(app) {
             try {
                 client.archiveTask(t.id)
                 succeeded(t.id)
-                say(w().s(R.string.tasks_task_archived), w().s(R.string.undo)) { client.restoreTask(t.id); refresh() }
+                say(w().s(R.string.undo_task_archived), w().s(R.string.undo)) { client.restoreTask(t.id); refresh() }
             } catch (e: HqUnavailable) {
                 failed(t.id)
-                say(if (e.status == HTTP_BAD_REQUEST && t.subtaskCount > 0) w().s(R.string.tasks_archive_subs_first) else why(e, R.string.tasks_archive_no_reply))
+                say(if (e.status == HTTP_BAD_REQUEST && t.subtaskCount > 0) w().s(R.string.tasks_delete_subs_first) else why(e, R.string.tasks_delete_no_reply))
             }
         }
     }

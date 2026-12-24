@@ -449,7 +449,8 @@ impl HistoryRestoreTool {
             };
             let around = around.clamp(0, 20);
             let before = context_before(conn, &message, around)?;
-            let after = on_record(thread_folds::messages_after(conn, &message.thread_id, Some(&message.message_id), 10_000)?)
+            // A few more than asked for, since messages off the record and notices are left out.
+            let after = on_record(hq_db::chat::get_messages_after(conn, &message.thread_id, &message.message_id, around + 50)?)
                 .into_iter()
                 .take(around as usize);
             let mut all = before;
@@ -476,7 +477,7 @@ pub(crate) fn find_message(
     }
     let row = conn.query_row(
         "SELECT message_id, thread_id, role, content, created_at FROM chat_messages
-          WHERE substr(message_id, 1, length(?1)) = ?1 AND (?2 IS NULL OR thread_id = ?2)
+          WHERE message_id >= ?1 AND message_id < ?1 || 'g' AND (?2 IS NULL OR thread_id = ?2)
             AND off_record = 0
           ORDER BY created_at DESC LIMIT 1",
         params![prefix, thread_id],

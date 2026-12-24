@@ -625,6 +625,7 @@ mod tests {
             prompts.extend(request.messages.iter().map(|m| m.content.clone()));
 
             Ok(hq_llm::provider::ChatResponse {
+                cut_short: false,
                 message: ChatMessage {
                     image_parts: Vec::new(),
                     role: MessageRole::Assistant,

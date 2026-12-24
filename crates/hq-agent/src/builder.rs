@@ -92,6 +92,9 @@ impl AgentTool for HqToolAdapter {
     fn requires_live_user_turn(&self) -> bool {
         self.inner.requires_live_user_turn()
     }
+    async fn validate(&self, args: &serde_json::Value) -> hq_core::types::ValidationResult {
+        hq_tool_api::registry::check_before_asking(self.inner.as_ref(), args).await
+    }
     async fn execute(
         &self,
         _id: &str,
@@ -675,6 +678,7 @@ impl SessionBuilder {
             shared_db.as_ref(),
             turn,
         )?;
+        backends.warm();
         // Sub-agents report to a parent whose own review covers the work.
         if self.subagent_depth > 0 {
             session_config.background_review = false;
@@ -760,6 +764,8 @@ impl SessionBuilder {
         // A read-only session cannot write a plan, so it is not told to.
         let plans_in_hq = self.permission_mode != PermissionMode::DontAsk
             && prompt::plans_in_hq(&governed_registry.names().collect(), self.subagent_depth);
+        let sent = governed_registry.active_definitions();
+        let reads_code = prompt::reads_code(sent.iter().map(|d| d.name.as_str()));
         let weak_catalog = matches!(self.session_profile, SessionProfile::Weak)
             .then(|| governed_registry.catalog_block_by_category())
             .filter(|b| !b.is_empty());
@@ -801,6 +807,7 @@ impl SessionBuilder {
         session.set_vault_path(vault_path.clone());
         session.set_drop_tool_output(self.config.context_fold.drop_tool_output);
         session.set_read_script(self.config.agent.read_script);
+        session.set_stable_tools(self.config.context_fold.stable_tools);
 
         self.apply_system_prompt(
             &mut session,
@@ -812,6 +819,7 @@ impl SessionBuilder {
                 weak_catalog: weak_catalog.as_deref(),
                 capability_block,
                 plans_in_hq,
+                reads_code,
                 context_window: session_config.context_window,
                 identity: hq_core::config::runtime_identity_block(&self.config),
             },

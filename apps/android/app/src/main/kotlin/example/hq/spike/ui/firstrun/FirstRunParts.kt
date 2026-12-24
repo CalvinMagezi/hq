@@ -40,11 +40,11 @@ import example.hq.spike.ui.theme.HqKeyboard
 @Composable
 fun GreenPill(text: String, enabled: Boolean = true, busy: Boolean = false, onClick: () -> Unit) {
     Row(
-        Modifier.fillMaxWidth().heightIn(min = 48.dp).clip(CircleShape).background(if (enabled || busy) Mts.BrandGreen else Mts.Surface200).clickable(enabled = enabled && !busy, role = Role.Button, onClick = onClick),
+        Modifier.fillMaxWidth().heightIn(min = 48.dp).clip(CircleShape).background(if (enabled || busy) Mts.BrandGreen else Mts.Surface200).clickable(enabled = enabled && !busy, role = Role.Button, onClick = onClick).padding(horizontal = 20.dp, vertical = 8.dp),
         horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally), verticalAlignment = Alignment.CenterVertically,
     ) {
         if (busy) Spinner(18, Mts.OnGreen)
-        Text(text, style = HqType.BodySmBold, color = if (enabled || busy) Mts.OnGreen else Mts.InkMuted)
+        Text(text, style = HqType.BodySmBold, color = if (enabled || busy) Mts.OnGreen else Mts.InkMuted, textAlign = TextAlign.Center)
     }
 }
 
@@ -52,9 +52,9 @@ fun GreenPill(text: String, enabled: Boolean = true, busy: Boolean = false, onCl
 @Composable
 fun OutlinePill(text: String, enabled: Boolean = true, onClick: () -> Unit) {
     Box(
-        Modifier.fillMaxWidth().heightIn(min = 48.dp).clip(CircleShape).border(1.dp, Mts.Line, CircleShape).clickable(enabled = enabled, role = Role.Button, onClick = onClick),
+        Modifier.fillMaxWidth().heightIn(min = 48.dp).clip(CircleShape).border(1.dp, Mts.Line, CircleShape).clickable(enabled = enabled, role = Role.Button, onClick = onClick).padding(horizontal = 20.dp, vertical = 8.dp),
         contentAlignment = Alignment.Center,
-    ) { Text(text, style = HqType.BodySmBold, color = if (enabled) Mts.Ink else Mts.InkMuted) }
+    ) { Text(text, style = HqType.BodySmBold, color = if (enabled) Mts.Ink else Mts.InkMuted, textAlign = TextAlign.Center) }
 }
 
 /** A text-only action, such as Back or Skip. */

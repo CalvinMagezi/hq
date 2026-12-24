@@ -1,0 +1,1 @@
+**Clearer answers from the command line.** `hq status` and `hq ps` say HQ is starting, not that another program holds its port. `hq vault list` shows the folders and how many notes they hold, where it said there were none. `hq adoption`, `hq egress`, `hq verify` and `hq usage` say things in words rather than program names, and every command prints times on your own clock.

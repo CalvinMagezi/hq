@@ -435,6 +435,8 @@ class ShellActivity : ComponentActivity() {
     private fun tryStartAgain() {
         HqServices.get(applicationContext).restartWait()
         HqServices.ensureHubRunning(this)
+        // The hub may be up and hq not: then it is waiting out a crash, for up to a minute.
+        HubService.startNow()
     }
 
     private fun openBatterySettings() {
@@ -543,7 +545,7 @@ class ShellActivity : ComponentActivity() {
             countNoticeTap(intent)
             takeGiftLink(intent)
             linkOf(intent)?.let(::applyLink)
-            example.hq.spike.capture.CaptureActivity.takeDraft()?.let(chat.actions.onDraft)
+            example.hq.spike.capture.CaptureActivity.takeDraft()?.let(chat::addToDraft)
         }
         if (fixtureName == "a-alerts") sampleAlerts()
         val notesFixture = notesFixture(fixtureName)
@@ -711,6 +713,7 @@ class ShellActivity : ComponentActivity() {
                         }
                     },
                     topActions = { place ->
+                        if (place == Place.Helpers) example.hq.spike.ui.helpers.StopEverythingButton { helpers.actions.onStopEverythingAsk(true) }
                         if (place == Place.Chat && shown is Connection.Connected) example.hq.spike.ui.walkaway.WalkAwayButton(walkAwayUi, walkAway::open)
                         if (place == Place.Tasks && tasksState.tab == TaskTab.All) IconButton({ tasks.actions.onFilter(true) }, Modifier.size(48.dp)) { Icon(HqIcons.Filter, "Filter", Modifier.size(24.dp), tint = if (tasksState.scope == TaskScope.Everything) Mts.Ink else Mts.BrandGreen) }
                     },
@@ -784,7 +787,7 @@ class ShellActivity : ComponentActivity() {
     private fun NotesPlace(notesState: NotesUi) {
         val go = LocalGoTo.current
         NotesHome(
-            notesState, notes.actions, onAskHq = { go(Place.Chat); chat.actions.onDraft("Write me a note about ") },
+            notesState, notes.actions, onAskHq = { go(Place.Chat); chat.addToDraft(getString(R.string.vault_ask_hq_draft) + " "); chat.focusComposer() },
             onImport = { uris -> go(Place.Chat); chat.actions.onFiles(uris); chat.addToDraft(getString(R.string.vault_import_draft)) },
         )
     }

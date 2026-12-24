@@ -186,6 +186,16 @@ const backend: Backend = {
     return { confidence: 'live', account: 'max', windows: [{ label: '5 hours', kind: 'five_hour', used_percent: 42, resets_at: at(130) }, { label: '7 days', kind: 'weekly', used_percent: 83, resets_at: at(60 * 70) }] }
   },
   hubAsk: async () => new Promise((resolve) => setTimeout(() => resolve('This is a sample answer from the dev mock.'), 600)),
+  onFront: async (handler) => {
+    const on = () => handler(true)
+    const off = () => handler(false)
+    window.addEventListener('focus', on)
+    window.addEventListener('blur', off)
+    return () => {
+      window.removeEventListener('focus', on)
+      window.removeEventListener('blur', off)
+    }
+  },
   onWaiting: async (handler) => {
     handler(3)
     return () => undefined

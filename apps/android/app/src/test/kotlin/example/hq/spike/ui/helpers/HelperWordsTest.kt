@@ -464,8 +464,8 @@ class HelperWordsTest {
         assertEquals("That helper is gone.", HelperWords.followFailed(w, 404))
         assertEquals("HQ didn't answer in time.", HelperWords.followFailed(w, 0))
         assertEquals("HQ didn't answer in time.", HelperWords.followFailed(w, 503))
-        assertEquals("Could not open the chat.", HelperWords.followFailed(w, 500))
-        assertEquals("Could not open the chat.", HelperWords.followFailed(w, null))
+        assertEquals("Couldn't open the chat.", HelperWords.followFailed(w, 500))
+        assertEquals("Couldn't open the chat.", HelperWords.followFailed(w, null))
     }
 
     @Test

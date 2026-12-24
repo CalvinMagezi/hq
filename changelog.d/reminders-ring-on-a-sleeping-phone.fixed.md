@@ -1,0 +1,1 @@
+**Reminders ring on time when the phone is asleep.** HQ keeps time on a clock that stops while the phone sleeps, so a reminder could wait until the phone was next used. The phone's alarm now gets HQ to ring it within a couple of seconds, and a reminder set in the chat has its alarm at once instead of up to five minutes later.

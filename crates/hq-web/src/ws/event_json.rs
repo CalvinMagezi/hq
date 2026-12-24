@@ -123,7 +123,7 @@ pub(super) fn session_event_json(
         .into(),
         SessionEvent::BudgetExhausted { spent, budget } => Failed {
             thread_id: tid.clone(),
-            content: format!("Budget exhausted: spent ${spent:.2} of ${budget:.2}"),
+            content: format!("This reply reached its spending limit: ${spent:.2} of ${budget:.2}."),
         }
         .into(),
         _ => return None,

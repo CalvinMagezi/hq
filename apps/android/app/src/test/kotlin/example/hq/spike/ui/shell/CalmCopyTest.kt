@@ -28,6 +28,9 @@ class CalmCopyTest {
         "tasks_not_accepted",
         "tasks_task_gone",
         "tasks_marked_reviewed",
+        "undo_task_archived",
+        "tasks_delete_subs_first",
+        "tasks_delete_no_reply",
         "tasks_marked_reviewed_partial",
         "search_recent_cleared",
         "chat_send_retry",
@@ -50,7 +53,7 @@ class CalmCopyTest {
         "task_stuck",
         "tasks_status_ready",
         "tasks_status_complete",
-        "tasks_chip_archived",
+        "tasks_chip_deleted",
         "tasks_filtered",
     )
 

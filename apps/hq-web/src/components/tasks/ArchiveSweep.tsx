@@ -3,6 +3,7 @@ import { Archive, Loader2 } from 'lucide-react'
 import { shelveCompletedClient, type SweepScope } from '~/lib/tasksApi'
 import { t, tn } from '~/strings'
 import { DEFAULT_SWEEP_DAYS, SWEEP_AGE_OPTIONS } from './shelf'
+import { usePopover } from '~/components/ui/Menu'
 import './tasks.css'
 
 interface Props {
@@ -21,7 +22,7 @@ const errorText = (e: unknown) => (e instanceof Error ? e.message : t('tasks_swe
  * only on the second click, so the person always sees how many tasks a sweep will hide.
  */
 export function ArchiveSweep({ scope, label, onArchived, onError }: Props) {
-  const [open, setOpen] = useState(false)
+  const { open, close, dismiss, toggle, trigger, panel } = usePopover()
   const [days, setDays] = useState<number>(DEFAULT_SWEEP_DAYS)
   const [matched, setMatched] = useState<number | null>(null)
   const [running, setRunning] = useState(false)
@@ -34,7 +35,7 @@ export function ArchiveSweep({ scope, label, onArchived, onError }: Props) {
       .then((r) => current && setMatched(r.matched))
       .catch((e) => {
         if (!current) return
-        setOpen(false)
+        close()
         onError(errorText(e))
       })
     return () => {
@@ -48,7 +49,7 @@ export function ArchiveSweep({ scope, label, onArchived, onError }: Props) {
     setRunning(true)
     try {
       const result = await shelveCompletedClient(days, false, scope)
-      setOpen(false)
+      dismiss()
       await onArchived(result.changed)
     } catch (e) {
       onError(errorText(e))
@@ -58,10 +59,11 @@ export function ArchiveSweep({ scope, label, onArchived, onError }: Props) {
   }
 
   return (
-    <div className="tk-menu-at">
+    <>
       <button
+        ref={trigger}
         type="button"
-        onClick={() => setOpen((o) => !o)}
+        onClick={toggle}
         aria-haspopup="dialog"
         aria-expanded={open}
         title={t('tasks_sweep_hint')}
@@ -71,7 +73,7 @@ export function ArchiveSweep({ scope, label, onArchived, onError }: Props) {
         {t('tasks_sweep_button')}
       </button>
       {open && (
-        <div role="dialog" aria-label={t('tasks_sweep_dialog')} className="a-menu tk-pop a-pad tk-stack">
+        <div ref={panel} role="dialog" aria-label={t('tasks_sweep_dialog')} className="a-menu a-pad tk-stack">
           <p className="a-body-sm">{t('tasks_sweep_prompt', { label })}</p>
           <select
             value={days}
@@ -93,7 +95,7 @@ export function ArchiveSweep({ scope, label, onArchived, onError }: Props) {
                 : tn('tasks_sweep_count', matched)}
           </p>
           <div className="tk-add">
-            <button type="button" onClick={() => setOpen(false)} className="a-btn compact quiet">
+            <button type="button" onClick={dismiss} className="a-btn compact quiet">
               {t('dl_btn_cancel')}
             </button>
             <button
@@ -108,6 +110,6 @@ export function ArchiveSweep({ scope, label, onArchived, onError }: Props) {
           </div>
         </div>
       )}
-    </div>
+    </>
   )
 }

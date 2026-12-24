@@ -19,8 +19,10 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -34,6 +36,7 @@ import kotlin.math.sin
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
@@ -54,6 +57,8 @@ fun StartSteps(step: Int, seconds: Long, modifier: Modifier = Modifier, showCoun
     // Driven by frame time, not an animator, so it still pulses when the phone asks for less motion (that setting zeroes animators).
     var pulse by remember { mutableFloatStateOf(1f) }
     LaunchedEffect(Unit) { while (true) withFrameNanos { pulse = PULSE_LOW + (1f - PULSE_LOW) * (0.5f + 0.5f * sin(it / NANOS * 2.0 * Math.PI / PULSE_SECONDS).toFloat()) } }
+    val blue = Mts.BrandBlue
+    val line = Mts.Line
     Column(modifier, verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Row(Modifier.fillMaxWidth().height(4.dp).clip(RoundedCornerShape(2.dp)).background(Mts.Surface200)) {
             if (done > 0) Box(Modifier.weight(done.toFloat()).fillMaxHeight().background(Mts.BrandBlue))
@@ -65,7 +70,8 @@ fun StartSteps(step: Int, seconds: Long, modifier: Modifier = Modifier, showCoun
             val current = n == step
             Row(Modifier.heightIn(min = 28.dp).clearAndSetSemantics { contentDescription = label }, horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
                 if (n < step) Icon(HqIcons.Check, null, Modifier.size(18.dp), tint = Mts.BrandGreen)
-                else Box(Modifier.size(18.dp).padding(5.dp).background(if (current) Mts.BrandBlue.copy(alpha = pulse) else Mts.Line, CircleShape))
+                // Read while drawing, so a frame of the pulse redraws one dot and not the whole list.
+                else Box(Modifier.size(18.dp).padding(5.dp).drawBehind { drawCircle(if (current) blue.copy(alpha = pulse) else line) })
                 Text(name, style = if (current) HqType.BodySmBold else HqType.BodySm, color = if (n > step) Mts.InkMuted else Mts.Ink)
             }
         }
@@ -81,7 +87,7 @@ private const val NANOS = 1e9
 @Composable
 fun StartingScreen(step: Int, seconds: Long, onCapture: () -> Unit) {
     Column(
-        Modifier.fillMaxSize().background(Mts.Surface000).padding(horizontal = 32.dp),
+        Modifier.fillMaxSize().background(Mts.Surface000).verticalScroll(rememberScrollState()).padding(horizontal = 32.dp, vertical = 16.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp, Alignment.CenterVertically), horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         Image(painterResource(R.drawable.hq_mark), null, Modifier.size(88.dp))

@@ -166,19 +166,25 @@ fn insight_notes_listing(vault_path: &Path, id: i64) -> Vec<String> {
         .collect()
 }
 
-/// Rewrites the insight lines in `MEMORY.md` from the insights that are left. The usual refresh
-/// leaves the file alone when none are left, which would keep the removed lines, so that case is
-/// handled here.
+/// Rewrites the insight lines in `MEMORY.md` from the insights that are left. A file without that
+/// section is left alone: it is the owner's own, and forgetting one thing must not add what a model
+/// inferred to it. The usual refresh leaves the file alone when no insights are left, which would
+/// keep the removed lines, so that case is handled here.
 fn refresh_memory_md(db: &Database, vault_path: &Path) -> Result<()> {
     let memory_md = vault_path.join("_system").join("MEMORY.md");
     if !memory_md.is_file() {
         return Ok(());
     }
+    let text = std::fs::read_to_string(&memory_md)?;
+    if !text.contains(INSIGHTS_HEADER) {
+        return Ok(());
+    }
     if crate::get_consolidation_history(db, 1)?.is_empty() {
+        let _held = hq_vault::note_lock::lock_note(crate::consolidator::MEMORY_NOTE);
         let text = std::fs::read_to_string(&memory_md)?;
         let without = without_insights_section(&text);
         if without != text {
-            std::fs::write(&memory_md, without)?;
+            hq_core::fs_atomic::write_atomic(&memory_md, without.as_bytes())?;
         }
         return Ok(());
     }
@@ -289,7 +295,7 @@ fn drop_from_archive(vault_path: &Path, id: i64) -> Result<usize> {
             if !out.is_empty() {
                 out.push('\n');
             }
-            std::fs::write(&path, out)?;
+            hq_core::fs_atomic::write_atomic(&path, out.as_bytes())?;
             removed += dropped;
         }
     }
@@ -407,6 +413,20 @@ mod tests {
             .unwrap();
         assert_eq!(hash, content_hash("Acme Feeds delivers on Thursdays"));
         assert!(!hash.contains("Acme"), "the words themselves are not kept");
+    }
+
+    #[test]
+    fn forgetting_never_adds_insights_to_the_owners_memory_file() {
+        let v = Vault::new();
+        let gone = v.memory("Acme Feeds delivers on Thursdays", &["Acme Feeds"]);
+        let kept = v.memory("The loan is due on the 15th", &["Loan"]);
+        store_consolidation(&v.db, &[kept], "The loan is the thing to watch", &[]).unwrap();
+        let own = "# HQ Memory\n\n## Key Facts\n\n- I keep bees\n";
+        v.write("_system/MEMORY.md", own);
+
+        forget(&v.db, v.path(), gone).unwrap().unwrap();
+
+        assert_eq!(v.read("_system/MEMORY.md"), own);
     }
 
     #[test]

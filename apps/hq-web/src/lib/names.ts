@@ -20,4 +20,7 @@ export const agentName = (harness: string) => AGENT_NAMES[harness] ?? harness
 /** The host id the server uses for the computer HQ itself runs on. */
 export const isThisComputer = (host: string) => host === 'native' || host === 'local'
 
+/** The same, inside a sentence: "HQ cannot reach this computer right now". */
+export const computerInSentence = (host: string) => (isThisComputer(host) ? 'this computer' : host)
+
 export const computerName = (host: string) => (isThisComputer(host) ? 'This computer' : host)

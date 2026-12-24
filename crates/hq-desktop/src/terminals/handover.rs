@@ -74,8 +74,14 @@ impl Moved {
             1 => "1 terminal".to_string(),
             n => format!("{n} terminals"),
         };
+        // Nothing ended: the host took the new build with its shells running.
+        let how = if self.ended == 0 {
+            "kept running"
+        } else {
+            "back"
+        };
         let mut out = vec![format!(
-            "terminal host moved to the new build, {shells} back"
+            "terminal host moved to the new build, {shells} {how}"
         )];
         if !self.resumed.is_empty() {
             out.push(format!(

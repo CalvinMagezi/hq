@@ -2,6 +2,7 @@
 
 use anyhow::{Result, bail};
 use async_trait::async_trait;
+use hq_core::types::ValidationResult;
 use serde_json::{Value, json};
 use std::process::Stdio;
 use std::time::Duration;
@@ -25,6 +26,21 @@ impl Default for GoogleWorkspaceTool {
     fn default() -> Self {
         Self::new()
     }
+}
+
+/// The command line the call names, refused when it is missing or tries to run another.
+fn command(args: &Value) -> Result<&str> {
+    let command = args
+        .get("command")
+        .and_then(Value::as_str)
+        .unwrap_or_default();
+    if command.is_empty() {
+        bail!("command is required");
+    }
+    if command.contains('`') || command.contains("$(") {
+        bail!("shell injection not allowed in gws command");
+    }
+    Ok(command)
 }
 
 #[async_trait]
@@ -54,21 +70,13 @@ impl HqTool for GoogleWorkspaceTool {
         "workspace"
     }
 
+    async fn validate(&self, args: &Value) -> ValidationResult {
+        ValidationResult::of(command(args))
+    }
+
     async fn execute(&self, args: Value) -> Result<Value> {
         {
-            let command = args
-                .get("command")
-                .and_then(|v| v.as_str())
-                .unwrap_or_default();
-
-            if command.is_empty() {
-                bail!("command is required");
-            }
-
-            // Safety: reject obviously dangerous shell metacharacters
-            if command.contains('`') || command.contains("$(") {
-                bail!("shell injection not allowed in gws command");
-            }
+            let command = command(&args)?;
 
             // `kill_on_drop` ends the process when the wait below gives up, so a `gws` that
             // hangs on a stuck network never holds a tool call (or a phone's CPU) forever.

@@ -21,15 +21,11 @@ function TaskLine({ task, onOpen, children }: { task: TaskItem; onOpen: () => vo
   return (
     <div className="a-drow l-tall">
       {children}
-      <button type="button" onClick={onOpen} className="l-row l-grow l-plain">
-        <span className="a-cap a-muted shrink-0">{task.display_id}</span>
-        <span className={`a-body-sm l-clip ${task.status === 'complete' ? 'l-line' : ''}`}>
-          {task.title}
-        </span>
+      <button type="button" onClick={onOpen} className="l-grow l-plain">
+        <b className={`a-body-sm-b block l-break ${task.status === 'complete' ? 'l-line' : ''}`}>{task.title}</b>
+        <small className="a-cap a-muted block">{task.display_id}</small>
       </button>
-      <span className="a-kind sm">
-        {STATUS_LABELS[task.status]}
-      </span>
+      <span className="a-kind sm">{STATUS_LABELS[task.status]}</span>
     </div>
   )
 }
@@ -38,7 +34,7 @@ export function TaskRelations({ task, allTasks, busy, onUpdate, onSelectTask, on
   const [subtaskTitle, setSubtaskTitle] = useState('')
   const [dependencyQuery, setDependencyQuery] = useState('')
 
-  const byId = useMemo(() => new Map(allTasks.map((t) => [t.id, t])), [allTasks])
+  const byId = useMemo(() => new Map(allTasks.map((other) => [other.id, other])), [allTasks])
   const subtasks = useMemo(
     () => allTasks.filter((t) => t.parent_task_id === task.id).sort((a, b) => a.display_id.localeCompare(b.display_id)),
     [allTasks, task.id]
@@ -69,26 +65,28 @@ export function TaskRelations({ task, allTasks, busy, onUpdate, onSelectTask, on
           <h3 className={SECTION_TITLE_CLASS}>
             {t('task_rel_subtasks', { done: task.subtask_done, total: task.subtask_count })}
           </h3>
-          <div className="a-card l-lines mb-2">
-            {subtasks.map((sub) => {
-              const done = sub.status === 'complete'
-              return (
-                <TaskLine key={sub.id} task={sub} onOpen={() => onSelectTask(sub.id)}>
-                  <button
-                    type="button"
-                    disabled={busy}
-                    title={done ? t('task_reopen') : t('task_mark_complete')}
-                    onClick={() => onUpdate(sub.id, { status: done ? 'to_do' : 'complete', expected_status: sub.status })}
-                    role="checkbox"
-                    aria-checked={done}
-                    className="a-chk"
-                  >
-                    <u />
-                  </button>
-                </TaskLine>
-              )
-            })}
-          </div>
+          {subtasks.length > 0 && (
+            <div className="a-card l-lines mb-2">
+              {subtasks.map((sub) => {
+                const done = sub.status === 'complete'
+                return (
+                  <TaskLine key={sub.id} task={sub} onOpen={() => onSelectTask(sub.id)}>
+                    <button
+                      type="button"
+                      disabled={busy}
+                      title={done ? t('task_reopen') : t('task_mark_complete')}
+                      onClick={() => onUpdate(sub.id, { status: done ? 'to_do' : 'complete', expected_status: sub.status })}
+                      role="checkbox"
+                      aria-checked={done}
+                      className="a-chk"
+                    >
+                      <u />
+                    </button>
+                  </TaskLine>
+                )
+              })}
+            </div>
+          )}
           <div className="flex items-center gap-2">
             <input
               value={subtaskTitle}
@@ -106,22 +104,24 @@ export function TaskRelations({ task, allTasks, busy, onUpdate, onSelectTask, on
 
       <div>
         <h3 className={SECTION_TITLE_CLASS}>{t('task_rel_waiting_on', { n: waitingOn.length })}</h3>
-        <div className="a-card l-lines mb-2">
-          {waitingOn.map((dep) => (
-            <TaskLine key={dep.id} task={dep} onOpen={() => onSelectTask(dep.id)}>
-              <button
-                type="button"
-                disabled={busy}
-                title={t('task_rel_remove_dep')}
-                onClick={() => onUpdate(task.id, { remove_depends_on: [dep.id] })}
-                aria-label={t('task_rel_remove_dep')}
-                className="a-ib sm"
-              >
-                <X className="a-ic sm" aria-hidden="true" />
-              </button>
-            </TaskLine>
-          ))}
-        </div>
+        {waitingOn.length > 0 && (
+          <div className="a-card l-lines mb-2">
+            {waitingOn.map((dep) => (
+              <TaskLine key={dep.id} task={dep} onOpen={() => onSelectTask(dep.id)}>
+                <button
+                  type="button"
+                  disabled={busy}
+                  title={t('task_rel_remove_dep')}
+                  onClick={() => onUpdate(task.id, { remove_depends_on: [dep.id] })}
+                  aria-label={t('task_rel_remove_dep')}
+                  className="a-ib sm"
+                >
+                  <X className="a-ic sm" aria-hidden="true" />
+                </button>
+              </TaskLine>
+            ))}
+          </div>
+        )}
         <div className="flex items-center gap-2">
           <input
             list={`dependency-candidates-${task.id}`}
@@ -144,10 +144,10 @@ export function TaskRelations({ task, allTasks, busy, onUpdate, onSelectTask, on
 
       {blocking.length > 0 && (
         <div>
-          <h3 className={SECTION_TITLE_CLASS}>Blocking ({blocking.length})</h3>
+          <h3 className={SECTION_TITLE_CLASS}>{t('task_rel_blocking', { n: blocking.length })}</h3>
           <div className="a-card l-lines">
-            {blocking.map((t) => (
-              <TaskLine key={t.id} task={t} onOpen={() => onSelectTask(t.id)} />
+            {blocking.map((other) => (
+              <TaskLine key={other.id} task={other} onOpen={() => onSelectTask(other.id)} />
             ))}
           </div>
         </div>

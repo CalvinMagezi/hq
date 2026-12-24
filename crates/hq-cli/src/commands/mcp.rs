@@ -1,6 +1,9 @@
 use anyhow::Result;
 use hq_core::config::HqConfig;
-use std::path::PathBuf;
+use std::io::{BufRead, Write};
+use std::path::{Path, PathBuf};
+use std::sync::mpsc::RecvTimeoutError;
+use std::time::{Duration, Instant};
 
 use super::cursor_mcp_config::{self, EntryOptions, ServeScope, Target};
 
@@ -27,11 +30,11 @@ pub async fn run(config: &HqConfig, sub: &str, scope: Scope) -> Result<()> {
         "status" | "" => status(config, &scope),
         "remove" => remove(&scope),
         "doctor" => doctor(config).await,
-        _ => {
+        other => {
             println!(
                 "Usage: hq mcp [status|install|remove|doctor] [path] [--target <client>] [--global]"
             );
-            Ok(())
+            super::unknown_unless_help(other)
         }
     }
 }
@@ -223,7 +226,7 @@ fn remove(scope: &Scope) -> Result<()> {
 }
 
 /// Removes the context blocks and Cursor rule the retired `hq link` wrote into a repo.
-fn strip_legacy_context(project: &std::path::Path) {
+fn strip_legacy_context(project: &Path) {
     for rel in LEGACY_CONTEXT_FILES {
         let path = project.join(rel);
         let Ok(text) = std::fs::read_to_string(&path) else {
@@ -248,7 +251,7 @@ fn strip_legacy_context(project: &std::path::Path) {
         let result = if rest.is_empty() {
             std::fs::remove_file(&path)
         } else {
-            std::fs::write(&path, rest)
+            hq_core::fs_atomic::write_atomic(&path, rest.as_bytes())
         };
         match result {
             Ok(()) => println!("  Removed old HQ context from: {}", path.display()),
@@ -261,163 +264,174 @@ fn strip_legacy_context(project: &std::path::Path) {
     }
 }
 
-/// Diagnose MCP connection issues.
+/// How long `doctor` waits for the server's first answer. A phone needs several seconds to open
+/// a large vault.
+const HANDSHAKE_WAIT: Duration = Duration::from_secs(30);
+
+/// Starts `hq mcp-serve` the way an app does and waits for its answer to `initialize`. Returns the
+/// version it says it is, or why there was none.
+fn handshake(binary: &Path, vault: &Path, wait: Duration) -> std::result::Result<String, String> {
+    use std::process::{Command, Stdio};
+    const INITIALIZE: &str = r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2024-11-05","capabilities":{},"clientInfo":{"name":"doctor","version":"1.0"}}}"#;
+    let log = tempfile::NamedTempFile::new().map_err(|e| e.to_string())?;
+    let stderr = log.reopen().map_err(|e| e.to_string())?;
+    let mut server = Command::new(binary)
+        .arg("mcp-serve")
+        .env("HQ_VAULT_PATH", vault)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(stderr)
+        .spawn()
+        .map_err(|e| format!("it did not start: {e}"))?;
+    // Kept open until the answer is in: the server ends when its input does.
+    let mut stdin = server.stdin.take();
+    if let Some(pipe) = stdin.as_mut() {
+        let _ = writeln!(pipe, "{INITIALIZE}");
+    }
+    let (tx, rx) = std::sync::mpsc::channel();
+    if let Some(out) = server.stdout.take() {
+        std::thread::spawn(move || {
+            for line in std::io::BufReader::new(out).lines().map_while(|l| l.ok()) {
+                let Ok(answer) = serde_json::from_str::<serde_json::Value>(&line) else {
+                    continue;
+                };
+                if answer["id"] == 1 {
+                    let _ = tx.send(answer);
+                    break;
+                }
+            }
+        });
+    }
+    let answer = rx.recv_timeout(wait);
+    let _ = server.kill();
+    let _ = server.wait();
+    drop(stdin);
+    match answer {
+        Ok(a) if a.get("result").is_some() => Ok(a["result"]["serverInfo"]["version"]
+            .as_str()
+            .unwrap_or("unknown version")
+            .to_string()),
+        Ok(a) => Err(format!("it refused: {}", a["error"]["message"])),
+        Err(RecvTimeoutError::Timeout) => {
+            Err(format!("no answer within {} seconds", wait.as_secs()))
+        }
+        Err(RecvTimeoutError::Disconnected) => {
+            let said = std::fs::read_to_string(log.path()).unwrap_or_default();
+            let last = said.lines().rev().find(|l| !l.trim().is_empty());
+            Err(format!(
+                "it ended without answering{}",
+                last.map(|l| format!(": {}", l.trim())).unwrap_or_default()
+            ))
+        }
+    }
+}
+
+/// Checks that HQ's tools can reach the apps on this machine: the program, the vault, each app's
+/// entry and a real first exchange with the server.
 async fn doctor(config: &HqConfig) -> Result<()> {
     println!("HQ MCP Doctor");
     println!("=============\n");
+    let mut problems: Vec<String> = Vec::new();
 
-    let mut issues: Vec<String> = Vec::new();
-
-    let system_bin = HqConfig::bin_path();
-    let bin_label = system_bin.display();
-    if system_bin.exists() {
-        let output = std::process::Command::new(&system_bin)
-            .arg("version")
-            .output();
-        match output {
-            Ok(o) if o.status.success() => {
-                let ver = String::from_utf8_lossy(&o.stdout).trim().to_string();
-                println!("  {bin_label}: OK ({ver})");
-            }
-            Ok(o) => {
-                let code = o.status.code().unwrap_or(-1);
-                println!("  {bin_label}: FAIL (exit code {code})");
-                issues.push(format!(
-                    "Binary at {bin_label} is broken. Rebuild and reinstall."
-                ));
-            }
-            Err(e) => {
-                println!("  {bin_label}: ERROR ({e})");
-                issues.push(format!("Cannot execute {bin_label}."));
-            }
-        }
+    let installed = HqConfig::bin_path();
+    let binary = if installed.exists() {
+        println!("  Program: {}", installed.display());
+        installed
     } else {
-        println!("  {bin_label}: NOT FOUND");
-        issues.push(format!(
-            "No binary at {bin_label}. Run: sudo cp target/release/hq {bin_label} (or set HQ_BIN_PATH)"
+        problems.push(format!(
+            "HQ is not installed at {}, where the apps look for it. From a copy of the source run ./scripts/install-hq.sh, or set HQ_BIN_PATH.",
+            installed.display()
+        ));
+        std::env::current_exe().unwrap_or(installed)
+    };
+    if config.vault_path.exists() {
+        println!("  Vault: {}", config.vault_path.display());
+    } else {
+        problems.push(format!(
+            "The vault folder {} is not there. Check vault_path in the config, or run `hq install`.",
+            config.vault_path.display()
         ));
     }
 
+    let mut entries = 0;
+    for t in selected_targets(&Scope::default())? {
+        if t.legacy {
+            continue;
+        }
+        match cursor_mcp_config::check_target(&t) {
+            None => {}
+            Some(Ok(what)) => {
+                println!("  {}: {what}", t.path.display());
+                entries += 1;
+            }
+            Some(Err(why)) => {
+                problems.push(format!("{}: {why}", t.path.display()));
+                entries += 1;
+            }
+        }
+    }
+    if entries == 0 {
+        println!("  No app here is set up to use HQ. `hq mcp install` sets up the ones it finds.");
+    }
+
+    // Without a vault the server would make one, so there is nothing to try yet.
     if config.vault_path.exists() {
-        println!("  Vault path: OK ({})", config.vault_path.display());
-    } else {
-        println!("  Vault path: MISSING ({})", config.vault_path.display());
-        issues.push("Vault path in ~/.hq/config.yaml does not exist.".into());
-    }
-
-    let db_path = config.db_path();
-    if db_path.exists() {
-        println!("  Database: OK ({})", db_path.display());
-    } else {
-        println!("  Database: will be created on first run");
-    }
-
-    let cwd = std::env::current_dir().unwrap_or_default();
-    for (label, path) in [
-        (".mcp.json", cwd.join(".mcp.json")),
-        (".cursor/mcp.json", cwd.join(".cursor/mcp.json")),
-    ] {
-        let file_issues = cursor_mcp_config::check_mcp_file(&path, label);
-        if file_issues.is_empty() {
-            println!("  {label}: OK");
-        } else {
-            for issue in &file_issues {
-                println!("  {issue}");
-            }
-            issues.extend(file_issues);
+        let started = Instant::now();
+        match handshake(&binary, &config.vault_path, HANDSHAKE_WAIT) {
+            Ok(version) => println!(
+                "  Server: answers in {:.1} s (version {version})",
+                started.elapsed().as_secs_f32()
+            ),
+            Err(why) => problems.push(format!("The server did not answer: {why}")),
         }
     }
 
-    if let Some(home) = dirs::home_dir() {
-        let global = home.join(".cursor/mcp.json");
-        let global_issues = cursor_mcp_config::check_mcp_file(&global, "~/.cursor/mcp.json");
-        if global_issues.is_empty() && global.exists() {
-            println!("  ~/.cursor/mcp.json: OK");
-        } else if !global.exists() {
-            println!(
-                "  ~/.cursor/mcp.json: not configured (optional; use `hq mcp install --target cursor`)"
-            );
-        } else {
-            for issue in &global_issues {
-                println!("  {issue}");
-            }
-            issues.extend(global_issues);
-        }
-    }
-
-    println!("\n  Testing MCP handshake...");
-    let binary = if system_bin.exists() {
-        system_bin
-    } else {
-        std::env::current_exe().unwrap_or_else(|_| PathBuf::from("hq"))
-    };
-
-    let child = std::process::Command::new(&binary)
-        .arg("mcp-serve")
-        .env(
-            "HQ_VAULT_PATH",
-            config.vault_path.to_string_lossy().as_ref(),
-        )
-        .stdin(std::process::Stdio::piped())
-        .stdout(std::process::Stdio::piped())
-        .stderr(std::process::Stdio::piped())
-        .spawn();
-
-    match child {
-        Ok(mut proc) => {
-            use std::io::Write;
-            let init_msg = r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2024-11-05","capabilities":{},"clientInfo":{"name":"doctor","version":"1.0"}}}"#;
-
-            if let Some(stdin) = proc.stdin.as_mut() {
-                let framed = format!("Content-Length: {}\r\n\r\n{}", init_msg.len(), init_msg);
-                let _ = stdin.write_all(framed.as_bytes());
-                let _ = stdin.flush();
-                drop(proc.stdin.take());
-            }
-
-            std::thread::sleep(std::time::Duration::from_secs(2));
-            let _ = proc.kill();
-            let output = proc.wait_with_output();
-
-            match output {
-                Ok(o) => {
-                    let stdout = String::from_utf8_lossy(&o.stdout);
-                    let stderr = String::from_utf8_lossy(&o.stderr);
-                    let combined = format!("{stdout}{stderr}");
-                    if combined.contains("agent-hq") || combined.contains("protocolVersion") {
-                        println!("  MCP handshake: OK (server responds correctly)");
-                    } else if stdout.is_empty() && stderr.is_empty() {
-                        println!("  MCP handshake: NO RESPONSE");
-                        issues.push(
-                            "MCP server produced no output. Check vault path and database.".into(),
-                        );
-                    } else {
-                        println!("  MCP handshake: UNEXPECTED RESPONSE");
-                        issues.push("MCP server responded but not with expected protocol.".into());
-                    }
-                }
-                Err(e) => {
-                    println!("  MCP handshake: ERROR ({e})");
-                    issues.push("Could not read MCP server output.".into());
-                }
-            }
-        }
-        Err(e) => {
-            println!("  MCP handshake: SPAWN FAILED ({e})");
-            issues.push("Could not start MCP server process.".into());
-        }
-    }
-
-    println!();
-    if issues.is_empty() {
-        println!("  All checks passed. Restart Cursor to pick up MCP changes.");
-    } else {
-        println!("  Found {} issue(s):", issues.len());
-        for issue in &issues {
-            println!("    - {issue}");
-        }
+    if problems.is_empty() {
+        println!(
+            "\nEverything works. An app that was already open needs a restart to see a change."
+        );
+        return Ok(());
     }
     println!();
+    for problem in &problems {
+        println!("  ✗ {problem}");
+    }
+    match problems.len() {
+        1 => anyhow::bail!("1 thing to fix"),
+        n => anyhow::bail!("{n} things to fix"),
+    }
+}
 
-    Ok(())
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+
+    fn server(dir: &Path, script: &str) -> PathBuf {
+        use std::os::unix::fs::PermissionsExt;
+        let path = dir.join("hq");
+        std::fs::write(&path, format!("#!/bin/sh\n{script}\n")).unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        path
+    }
+
+    #[test]
+    fn the_doctor_tells_a_server_that_answers_from_one_that_does_not() {
+        let dir = tempfile::tempdir().unwrap();
+        let wait = Duration::from_secs(10);
+        // Answers the first line it is given, and only that: the framing has to be a line.
+        let good = server(
+            dir.path(),
+            r#"read -r line; case "$line" in *'"initialize"'*) echo '{"jsonrpc":"2.0","id":1,"result":{"serverInfo":{"name":"agent-hq","version":"9.9"}}}';; esac; read -r more"#,
+        );
+        assert_eq!(handshake(&good, dir.path(), wait).unwrap(), "9.9");
+        let broken = server(
+            dir.path(),
+            "echo 'agent-hq: the database is locked' >&2; exit 1",
+        );
+        let why = handshake(&broken, dir.path(), wait).unwrap_err();
+        assert!(why.contains("the database is locked"), "{why}");
+        let silent = server(dir.path(), "exec sleep 60");
+        let why = handshake(&silent, dir.path(), Duration::from_millis(200)).unwrap_err();
+        assert!(why.contains("no answer"), "{why}");
+    }
 }

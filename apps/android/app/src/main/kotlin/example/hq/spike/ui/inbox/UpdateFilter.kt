@@ -44,6 +44,15 @@ object UpdateKinds {
         return UpdateFilter.entries.associateWith { if (it == UpdateFilter.All) updates.size else by[it] ?: 0 }
     }
 
+    /**
+     * The chips worth showing: All, each kind that holds something, and the one that is on even when its last update has just been
+     * cleared. With one kind only there is nothing to choose between, so there are none.
+     */
+    fun chips(counts: Map<UpdateFilter, Int>, on: UpdateFilter): List<UpdateFilter> {
+        val kinds = UpdateFilter.entries.filter { it != UpdateFilter.All && ((counts[it] ?: 0) > 0 || it == on) }
+        return if (kinds.size > 1 || on != UpdateFilter.All) listOf(UpdateFilter.All) + kinds else emptyList()
+    }
+
     /** The updates a chip shows, in their own order. */
     fun shown(updates: List<InboxCard>, filter: UpdateFilter): List<InboxCard> =
         if (filter == UpdateFilter.All) updates else updates.filter { of(it) == filter }

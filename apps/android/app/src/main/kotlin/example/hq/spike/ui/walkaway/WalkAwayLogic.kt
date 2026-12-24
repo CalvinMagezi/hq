@@ -21,6 +21,7 @@ data class WalkAwayStatus(
 }
 
 object WalkAwayLogic {
+    private const val SECS_PER_MINUTE = 60L
     const val ONE_HOUR = 60
     const val THREE_HOURS = 180
     /** "Until 7 AM" is the morning hour the owner is back. */
@@ -35,6 +36,13 @@ object WalkAwayLogic {
             floor = if (floor == null) emptyList() else (0 until floor.length()).map { floor.getString(it) },
             maxMinutes = o.optInt("max_minutes", WalkAwayStatus.MAX_MINUTES),
         )
+    }
+
+    /** What the phone may still say when HQ did not answer: the last word, but never past the end it gave. */
+    fun unheard(last: WalkAwayStatus, nowSecs: Long): WalkAwayStatus = when {
+        !last.active || last.endsAtSecs <= 0 -> last
+        nowSecs >= last.endsAtSecs -> last.copy(active = false, minutesLeft = 0)
+        else -> last.copy(minutesLeft = ((last.endsAtSecs - nowSecs + SECS_PER_MINUTE - 1) / SECS_PER_MINUTE).toInt())
     }
 
     /** Minutes from [now] to the next [hour]:00 in [zone]; a morning that is under five minutes away means tomorrow's. */

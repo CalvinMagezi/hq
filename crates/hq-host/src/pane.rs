@@ -5,8 +5,10 @@ use crate::emu::{Emulator, FirstPaint, Row};
 use crate::error::HostError;
 use nix::sys::signal::{Signal, killpg};
 use nix::unistd::Pid;
-use portable_pty::{ChildKiller, CommandBuilder, MasterPty, PtySize, native_pty_system};
+use portable_pty::{ChildKiller, CommandBuilder, PtySize, native_pty_system};
+use std::fs::File;
 use std::io::{Read, Write};
+use std::os::fd::OwnedFd;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{Receiver, SyncSender, TrySendError, sync_channel};
@@ -19,6 +21,8 @@ const KILL_GRACE: Duration = Duration::from_secs(2);
 /// After the process exits, how long to wait for the reader to drain what it
 /// printed last. Descendants that keep the terminal open must not block this.
 const DRAIN_GRACE: Duration = Duration::from_millis(300);
+/// Long enough for a program to see the first of two size changes.
+const REDRAW_PAUSE: Duration = Duration::from_millis(30);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PaneStatus {
@@ -187,8 +191,15 @@ pub(crate) struct Pane {
     writer: Arc<Mutex<Box<dyn Write + Send>>>,
     /// A write is in flight and has not finished: the program is not reading.
     writing: Arc<AtomicBool>,
-    master: Mutex<Box<dyn MasterPty + Send>>,
-    killer: Mutex<Box<dyn ChildKiller + Send + Sync>>,
+    /// The controlling side of the terminal.
+    pub(crate) tty: OwnedFd,
+    /// The library's way to end the child; a pane taken over from another host has none.
+    killer: Mutex<Option<Box<dyn ChildKiller + Send + Sync>>>,
+    /// The egress listener this pane's sandbox is allowed to reach.
+    pub(crate) egress_port: Option<u16>,
+    /// A private copy of a login made for this pane, removed when it ends.
+    pub(crate) staged: Option<PathBuf>,
+    pub(crate) scrollback_rows: usize,
 }
 
 pub(crate) struct LaunchArgs {
@@ -205,6 +216,45 @@ pub(crate) struct LaunchArgs {
     pub env: Vec<(String, String)>,
     pub rows: u16,
     pub cols: u16,
+    pub egress_port: Option<u16>,
+    pub staged: Option<PathBuf>,
+    pub scrollback_rows: usize,
+}
+
+/// A running (or finished) pane another host image left for this one. `emu` already holds its
+/// screen.
+pub(crate) struct AdoptArgs {
+    pub tty: OwnedFd,
+    pub pid: Option<u32>,
+    pub exit: Option<u32>,
+    pub bytes: u64,
+    pub quiet: Duration,
+    pub age: Duration,
+    pub argv: Vec<String>,
+    pub sandbox: Option<crate::sandbox::SandboxSpec>,
+    pub idle_ttl: Option<Duration>,
+    pub meta: std::collections::BTreeMap<String, String>,
+    pub resume: Option<Resume>,
+    pub agent: Option<String>,
+    pub cwd: PathBuf,
+    pub egress_port: Option<u16>,
+    pub staged: Option<PathBuf>,
+    pub scrollback_rows: usize,
+    pub on_exit: Option<ExitHook>,
+}
+
+/// What a pane remembers about its agent, which a new host image must not have to work out again.
+#[derive(Default)]
+pub(crate) struct Memory {
+    pub state_seq: u64,
+    pub done: bool,
+    pub announced: Option<crate::detect::AgentState>,
+    pub resume_argv: Option<Vec<String>>,
+    pub detect_as: Option<String>,
+    pub reported: Option<Reported>,
+    pub session_id: Option<String>,
+    /// The announced dialog, as `(identity, number)`.
+    pub dialog_seq: Option<(u64, u64)>,
 }
 
 impl Pane {
@@ -237,16 +287,14 @@ impl Pane {
                 pixel_height: 0,
             })
             .map_err(|e| spawn_err(e.to_string()))?;
-        // Take both ends before starting the process, so a failure here cannot
-        // leave an untracked child behind.
-        let reader = pair
+        // Take our own hold on the terminal before starting the process, so a failure here
+        // cannot leave an untracked child behind.
+        let tty = pair
             .master
-            .try_clone_reader()
-            .map_err(|e| spawn_err(e.to_string()))?;
-        let writer = pair
-            .master
-            .take_writer()
-            .map_err(|e| spawn_err(e.to_string()))?;
+            .as_raw_fd()
+            .ok_or_else(|| spawn_err("the terminal has no descriptor".into()))
+            .and_then(|raw| crate::tty::duplicate(raw).map_err(|e| spawn_err(e.to_string())))?;
+        let (reader, writer) = ends(&tty).map_err(|e| spawn_err(e.to_string()))?;
         let mut builder = CommandBuilder::new(program);
         builder.args(rest);
         builder.cwd(&args.cwd);
@@ -262,19 +310,16 @@ impl Pane {
         let pid = child.process_id();
         let killer = child.clone_killer();
 
-        let shared = Arc::new(Shared {
-            emu: Mutex::new(emu),
-            state: Mutex::new(State {
-                last_output: Instant::now(),
-                bytes: 0,
-                exit: None,
-                reader_done: false,
-            }),
-            changed: Condvar::new(),
-            viewers: Mutex::new(Vec::new()),
-        });
+        let shared = Shared::new(emu, Instant::now(), 0, None);
         spawn_reader(reader, shared.clone());
-        spawn_waiter(child, shared.clone(), args.on_exit);
+        spawn_waiter(
+            move || {
+                let mut child = child;
+                child.wait().map(|s| s.exit_code()).unwrap_or(u32::MAX)
+            },
+            shared.clone(),
+            args.on_exit,
+        );
 
         Ok(Self {
             argv: args.argv,
@@ -297,11 +342,106 @@ impl Pane {
             session_id: Mutex::new(None),
             dialog_read: Mutex::new(None),
             dialog_seq: Mutex::new(None),
-            writer: Arc::new(Mutex::new(writer)),
+            writer: Arc::new(Mutex::new(Box::new(writer))),
             writing: Arc::new(AtomicBool::new(false)),
-            master: Mutex::new(pair.master),
-            killer: Mutex::new(killer),
+            tty,
+            killer: Mutex::new(Some(killer)),
+            egress_port: args.egress_port,
+            staged: args.staged,
+            scrollback_rows: args.scrollback_rows,
         })
+    }
+
+    /// Takes over a pane whose process was started by an earlier image of this same process,
+    /// which is why it can still be waited for.
+    pub(crate) fn adopt(
+        args: AdoptArgs,
+        emu: Box<dyn Emulator>,
+        memory: Memory,
+    ) -> std::io::Result<Self> {
+        let (reader, writer) = ends(&args.tty)?;
+        let now = Instant::now();
+        let back = |d: Duration| now.checked_sub(d).unwrap_or(now);
+        let shared = Shared::new(emu, back(args.quiet), args.bytes, args.exit);
+        if args.exit.is_none() {
+            spawn_reader(reader, shared.clone());
+            let pid = args.pid.and_then(|p| i32::try_from(p).ok());
+            spawn_waiter(move || wait_for(pid), shared.clone(), args.on_exit);
+        }
+        Ok(Self {
+            argv: args.argv,
+            resume: args.resume,
+            agent: args.agent,
+            sandbox: args.sandbox,
+            idle_ttl: args.idle_ttl,
+            meta: args.meta,
+            cwd: args.cwd,
+            pid: args.pid,
+            started: back(args.age),
+            shared,
+            stopping: AtomicBool::new(false),
+            state_seq: AtomicU64::new(memory.state_seq),
+            done: AtomicBool::new(memory.done),
+            announced: Mutex::new(memory.announced),
+            resume_argv: Mutex::new(memory.resume_argv),
+            detect_as: Mutex::new(memory.detect_as),
+            reported: Mutex::new(memory.reported),
+            session_id: Mutex::new(memory.session_id),
+            dialog_read: Mutex::new(None),
+            dialog_seq: Mutex::new(memory.dialog_seq),
+            writer: Arc::new(Mutex::new(Box::new(writer))),
+            writing: Arc::new(AtomicBool::new(false)),
+            tty: args.tty,
+            killer: Mutex::new(None),
+            egress_port: args.egress_port,
+            staged: args.staged,
+            scrollback_rows: args.scrollback_rows,
+        })
+    }
+
+    /// What the agent has told the host so far, to hand to the next image.
+    pub(crate) fn memory(&self) -> Memory {
+        Memory {
+            state_seq: self.state_seq(),
+            done: self.is_done(),
+            announced: *lock(&self.announced),
+            resume_argv: lock(&self.resume_argv).clone(),
+            detect_as: lock(&self.detect_as).clone(),
+            reported: self.reported(),
+            session_id: self.agent_session_id(),
+            dialog_seq: *lock(&self.dialog_seq),
+        }
+    }
+
+    /// The screen, held still: while the guard lives, nothing more is read from the terminal.
+    pub(crate) fn freeze(&self) -> MutexGuard<'_, Box<dyn Emulator>> {
+        lock(&self.shared.emu)
+    }
+
+    /// Makes a full-screen program draw itself again, by changing the terminal's size and
+    /// changing it back: its scroll margins are not carried between images. A program on the
+    /// normal screen is left alone, since drawing again there can repeat lines in the scrollback.
+    pub(crate) fn redraw(&self) {
+        let (rows, cols) = self.size();
+        if self.with_emu(|e| e.alt_screen())
+            && rows > 1
+            && crate::tty::set_size(&self.tty, rows - 1, cols).is_ok()
+        {
+            std::thread::sleep(REDRAW_PAUSE);
+            let _ = crate::tty::set_size(&self.tty, rows, cols);
+        }
+    }
+
+    /// Waits a moment for a write in flight to finish. False when it has not.
+    pub(crate) fn drain_writes(&self, timeout: Duration) -> bool {
+        let deadline = Instant::now() + timeout;
+        while self.writing.load(Ordering::SeqCst) {
+            if Instant::now() >= deadline {
+                return false;
+            }
+            std::thread::sleep(WRITE_RETRY);
+        }
+        true
     }
 
     pub(crate) fn status(&self) -> PaneStatus {
@@ -389,22 +529,12 @@ impl Pane {
     }
 
     pub(crate) fn resize(&self, rows: u16, cols: u16) -> Result<(), HostError> {
-        lock(&self.master)
-            .resize(PtySize {
-                rows,
-                cols,
-                pixel_width: 0,
-                pixel_height: 0,
-            })
-            .map_err(|e| HostError::Io(e.to_string()))?;
+        crate::tty::set_size(&self.tty, rows, cols).map_err(|e| HostError::Io(e.to_string()))?;
         lock(&self.shared.emu).resize(rows, cols);
         Ok(())
     }
 
-    /// Stops the process and everything it started: SIGHUP to the process
-    /// group (the agent is its own session leader), then SIGKILL to the group
-    /// if the leader is still alive after a grace period. Does nothing once
-    /// the process has exited, so a recycled pid is never signalled.
+    /// Keeps what an agent's own hook said: its state, and the session to resume it by.
     pub(crate) fn record_report(
         &self,
         state: Option<crate::detect::AgentState>,
@@ -544,13 +674,19 @@ impl Pane {
         self.stopping.load(Ordering::SeqCst)
     }
 
+    /// Stops the process and everything it started: SIGHUP to the process
+    /// group (the agent is its own session leader), then SIGKILL to the group
+    /// if the leader is still alive after a grace period. Does nothing once
+    /// the process has exited, so a recycled pid is never signalled.
     pub(crate) fn kill(&self) {
         self.stopping.store(true, Ordering::SeqCst);
         if lock(&self.shared.state).exit.is_some() {
             return;
         }
         let Some(pid) = self.pid.and_then(|p| i32::try_from(p).ok()) else {
-            let _ = lock(&self.killer).kill();
+            if let Some(killer) = lock(&self.killer).as_mut() {
+                let _ = killer.kill();
+            }
             return;
         };
         let group = Pid::from_raw(pid);
@@ -578,7 +714,9 @@ impl Pane {
                 let _ = killpg(Pid::from_raw(pid), Signal::SIGKILL);
             }
             None => {
-                let _ = lock(&self.killer).kill();
+                if let Some(killer) = lock(&self.killer).as_mut() {
+                    let _ = killer.kill();
+                }
             }
         }
     }
@@ -616,18 +754,69 @@ impl Drop for Pane {
     }
 }
 
-fn spawn_reader(mut reader: Box<dyn Read + Send>, shared: Arc<Shared>) {
+impl Shared {
+    fn new(
+        emu: Box<dyn Emulator>,
+        last_output: Instant,
+        bytes: u64,
+        exit: Option<u32>,
+    ) -> Arc<Self> {
+        Arc::new(Shared {
+            emu: Mutex::new(emu),
+            state: Mutex::new(State {
+                last_output,
+                bytes,
+                exit,
+                reader_done: exit.is_some(),
+            }),
+            changed: Condvar::new(),
+            viewers: Mutex::new(Vec::new()),
+        })
+    }
+}
+
+/// The reading and writing ends of a terminal, each its own descriptor.
+fn ends(tty: &OwnedFd) -> std::io::Result<(File, File)> {
+    Ok((File::from(tty.try_clone()?), File::from(tty.try_clone()?)))
+}
+
+/// Waits for a child of this process to end and gives the code the terminal library would.
+fn wait_for(pid: Option<i32>) -> u32 {
+    let Some(pid) = pid.and_then(rustix::process::Pid::from_raw) else {
+        return u32::MAX;
+    };
+    loop {
+        match rustix::process::waitpid(Some(pid), rustix::process::WaitOptions::empty()) {
+            Ok(Some((_, status))) => {
+                return status
+                    .exit_status()
+                    .and_then(|c| u32::try_from(c).ok())
+                    .unwrap_or(1);
+            }
+            Ok(None) | Err(rustix::io::Errno::INTR) => {}
+            Err(_) => return u32::MAX,
+        }
+    }
+}
+
+/// Output is read only while the screen is locked, so whoever holds that lock knows nothing has
+/// been taken from the terminal that the screen does not show.
+fn spawn_reader(mut tty: File, shared: Arc<Shared>) {
     std::thread::spawn(move || {
         let mut buf = vec![0u8; READ_CHUNK];
-        while let Ok(n) = reader.read(&mut buf) {
-            if n == 0 {
-                break;
-            }
-            {
+        while crate::tty::wait_readable(&tty) {
+            let n = {
                 let mut emu = lock(&shared.emu);
+                let n = match tty.read(&mut buf) {
+                    Ok(0) => break,
+                    Ok(n) => n,
+                    Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
+                    Err(_) => break,
+                };
                 emu.process(&buf[..n]);
                 shared.broadcast(&buf[..n]);
-            }
+                n
+            };
             let mut state = lock(&shared.state);
             state.last_output = Instant::now();
             state.bytes += n as u64;
@@ -640,12 +829,12 @@ fn spawn_reader(mut reader: Box<dyn Read + Send>, shared: Arc<Shared>) {
 }
 
 fn spawn_waiter(
-    mut child: Box<dyn portable_pty::Child + Send + Sync>,
+    wait: impl FnOnce() -> u32 + Send + 'static,
     shared: Arc<Shared>,
     on_exit: Option<ExitHook>,
 ) {
     std::thread::spawn(move || {
-        let code = child.wait().map(|s| s.exit_code()).unwrap_or(u32::MAX);
+        let code = wait();
         // Publish the exit only after the reader has taken the last output, so
         // a caller that sees the exit also sees everything the process printed.
         let deadline = Instant::now() + DRAIN_GRACE;

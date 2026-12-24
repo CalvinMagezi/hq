@@ -150,7 +150,7 @@ pub fn write_custom_command(
         description.replace('"', "'"),
         template.trim()
     );
-    std::fs::write(&path, body)?;
+    hq_core::fs_atomic::write_atomic(&path, body.as_bytes())?;
     Ok(path)
 }
 

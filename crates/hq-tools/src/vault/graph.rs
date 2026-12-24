@@ -122,6 +122,10 @@ impl HqTool for VaultSearchTool {
             .get("mode")
             .and_then(|v| v.as_str())
             .unwrap_or("hybrid");
+        // With no words to look for, a search finds nothing, which reads as "there is no such
+        // note". The newest notes, held to the same notebook and tags, are what such a call wants.
+        let no_query = mode != "recent" && query.trim().is_empty();
+        let mode = if no_query { "recent" } else { mode };
         let sort_by = args
             .get("sort_by")
             .and_then(|v| v.as_str())
@@ -253,7 +257,12 @@ impl HqTool for VaultSearchTool {
             })
             .collect();
 
-        Ok(json!({ "results": result_values, "count": result_values.len() }))
+        let mut found = json!({ "results": result_values, "count": result_values.len() });
+        if no_query {
+            found["note"] =
+                json!("There was no `query`, so these are the most recently touched notes.");
+        }
+        Ok(found)
     }
 }
 
@@ -602,7 +611,7 @@ impl HqTool for VaultReindexTool {
 
     fn behavioral_prompt(&self) -> Option<&str> {
         Some(
-            "Call this right after writing many notes at once (a migration, a bulk import) if vault_search comes back empty for content you just wrote — the background indexer only runs every 30 minutes.",
+            "Call this right after writing many notes at once (a migration, a bulk import) if vault_search comes back empty for content you just wrote — HQ picks new notes up by itself, but that can take up to 30 minutes.",
         )
     }
 

@@ -11,7 +11,7 @@ use async_openai::types::{
 };
 use hq_core::types::{ChatMessage, MessageRole, ToolCall};
 
-use crate::provider::ChatRequest;
+use crate::provider::{ChatRequest, tool_arguments};
 
 pub fn build_request(req: &ChatRequest) -> Result<CreateChatCompletionRequest> {
     // The owner's photos go with their message and a tool's pictures in a user turn after the tool
@@ -131,7 +131,7 @@ pub fn build_request(req: &ChatRequest) -> Result<CreateChatCompletionRequest> {
         messages,
         tools,
         temperature: req.temperature,
-        max_completion_tokens: req.max_tokens,
+        max_completion_tokens: crate::output_cap::on_wire(&req.model, req.max_tokens),
         stream: Some(false),
         ..Default::default()
     })
@@ -185,9 +185,8 @@ pub(crate) fn parse_flexible_response(json: &serde_json::Value) -> Result<ChatMe
                     let id = tc.get("id")?.as_str()?.to_string();
                     let func = tc.get("function")?;
                     let name = func.get("name")?.as_str()?.to_string();
-                    let args_str = func.get("arguments")?.as_str().unwrap_or("{}");
-                    let arguments = serde_json::from_str(args_str)
-                        .unwrap_or(serde_json::Value::String(args_str.to_string()));
+                    let arguments =
+                        tool_arguments(func.get("arguments")?.as_str().unwrap_or_default());
                     Some(ToolCall {
                         id,
                         name,
@@ -219,8 +218,7 @@ pub fn parse_assistant_message(choice: &async_openai::types::ChatChoice) -> Resu
                 .map(|tc| ToolCall {
                     id: tc.id.clone(),
                     name: tc.function.name.clone(),
-                    arguments: serde_json::from_str(&tc.function.arguments)
-                        .unwrap_or(serde_json::Value::String(tc.function.arguments.clone())),
+                    arguments: tool_arguments(&tc.function.arguments),
                 })
                 .collect()
         })

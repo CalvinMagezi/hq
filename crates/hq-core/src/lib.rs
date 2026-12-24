@@ -19,6 +19,7 @@ pub mod envelope;
 pub mod frames;
 pub mod frontmatter_utils;
 pub mod fs_atomic;
+pub mod fs_lock;
 pub mod fs_private;
 pub mod grants;
 pub mod handoff;

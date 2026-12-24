@@ -105,6 +105,15 @@ fn observe(
     Look::Quiet
 }
 
+/// Starts the clock again on the same screen: it was spoken to, and if it still does not move the
+/// next look that finds it still is told.
+fn give_time(id: &str) {
+    if let Some(watch) = WATCHES.lock().ok().as_mut().and_then(|m| m.get_mut(id)) {
+        watch.since = Instant::now();
+        watch.told = false;
+    }
+}
+
 /// Forget a session that is gone.
 pub(super) fn forget(id: &str) {
     if let Ok(mut map) = WATCHES.lock() {
@@ -225,7 +234,7 @@ pub(super) async fn check(
                 && redirects_sent(db, &row.id) < MAX_REDIRECTS
                 && redirect(db, row, still, resolve).await
             {
-                // It has been spoken to; the clock runs again before anyone else hears.
+                give_time(&row.id);
                 return;
             }
             tell(db, row, agent, screen, still, tried.as_deref());
@@ -249,6 +258,16 @@ fn tell(
         serde_json::json!({ "minutes": minutes, "status": agent.status.as_str() }),
     );
     tracing::info!(session = %row.id, minutes, status = agent.status.as_str(), "session-supervisor: screen unchanged, session may be stuck");
+    // Whoever started it is waiting for it, and a team that hears once, when it has settled, never
+    // settles while this one sits. Told as a block is: a monitor watching for blocks means this too.
+    let event = format!("may be stuck: its screen has not changed for {minutes} minutes");
+    let excerpt = tail_excerpt(screen, MAX_TAIL_BYTES);
+    if row.parent_session_id.is_some()
+        && let Err(e) = hq_tools::a2a::report_to_parent(db, row, &event, &excerpt)
+    {
+        tracing::warn!(session = %row.id, error = %e, "session-supervisor: could not tell the lead about the stall");
+    }
+    report_to_observers(db, row, "blocked", &event, &excerpt);
     if hand_to_chat(db, row, registry::WAKE_STALLED) {
         return;
     }
@@ -264,7 +283,7 @@ fn tell(
     let item = ValueItem::new(
         "session-supervisor",
         ValueKind::ActionNeeded,
-        format!("Harness session '{label}' may be stuck"),
+        format!("Helper '{label}' may be stuck"),
         format!(
             "Session {} on {} has shown the same screen for {minutes} minutes and is not at a prompt HQ can read. It may wait for a key, or a command may have hung:\n{OUTPUT_OPEN}\n{}\n{OUTPUT_CLOSE}\nRead it with `harness_session_logs`, press a key with `harness_session_send`, or end it with `harness_session_stop`.{diagnosis}",
             row.id,

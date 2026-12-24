@@ -1,6 +1,7 @@
 //! `hq host`: run or inspect the built-in agent host.
 
 use anyhow::{Context, Result, bail};
+use hq_host::handoff::Inherited;
 use hq_host::{BurstLimit, Client, Detector, Host, HqPaths, Server, socket_path};
 use serde_json::json;
 use std::os::unix::fs::DirBuilderExt;
@@ -70,6 +71,11 @@ pub async fn run(args: HostArgs) -> Result<()> {
         }
         "status" => status(&dir),
         "stop" => stop(&dir),
+        "reload" => reload(&dir),
+        "handoff-version" => {
+            println!("{}", hq_host::handoff::VERSION);
+            Ok(())
+        }
         "lockdown" => lockdown(&dir, arg.as_deref()),
         "unlock" => unlock(&dir),
         "report" => report(dir_arg),
@@ -91,7 +97,7 @@ pub async fn run(args: HostArgs) -> Result<()> {
         "authorize" => super::host_install::authorize(key.as_deref(), from.as_deref()),
         "gate-key" => gate_key_command(arg.as_deref()),
         other => bail!(
-            "unknown subcommand '{other}': use serve, status, stop, lockdown, unlock, install, sign, update, authorize, gate-key, report, policy-check or gate"
+            "unknown subcommand '{other}': use serve, status, stop, reload, lockdown, unlock, install, sign, update, authorize, gate-key, report, policy-check or gate"
         ),
     }
 }
@@ -200,6 +206,18 @@ async fn serve(dir: PathBuf, allow_unsandboxed: bool, caps: Caps) -> Result<()> 
     if caps.max_agents == 0 || caps.max_starts == 0 {
         bail!("--max-agents and --max-starts must be at least 1");
     }
+    // Before anything is started, so no program inherits the terminals handed over.
+    let inherited = match Inherited::from_env() {
+        None => None,
+        Some(Ok(inherited)) => Some(inherited),
+        Some(Err(e)) => {
+            // Exiting closes them; the service manager starts afresh and resumes what it can.
+            eprintln!("hq host: could not take over the running terminals: {e}");
+            std::process::exit(hq_host::update::RESTART_EXIT_CODE);
+        }
+    };
+    // The path as it is now: after an update the file there is the new build.
+    let exe = super::host_update::host_exe()?;
     hq_host::set_build_version(super::update::VERSION);
     hq_host::set_build_sha(super::update::GIT_SHA);
     let updates = update_support(&dir)?;
@@ -222,9 +240,18 @@ async fn serve(dir: PathBuf, allow_unsandboxed: bool, caps: Caps) -> Result<()> 
     }
     let gate_config = plan_gate()?;
     refresh_chrome_extension();
-    let mut server = Server::bind(&dir, host.clone())
-        .with_context(|| format!("starting the host in {}", dir.display()))?
-        .with_chrome_bridge();
+    let mut server = match &inherited {
+        Some(inherited) => Server::bind_inherited(&dir, host.clone(), inherited),
+        None => Server::bind(&dir, host.clone()),
+    }
+    .with_context(|| format!("starting the host in {}", dir.display()))?
+    .with_reload(exe.clone());
+    if serves_chrome(
+        std::env::var(hq_host::NO_GATE_ENV).ok().as_deref(),
+        std::env::var_os(hq_host::chrome_bridge::SOCKET_ENV).is_some(),
+    ) {
+        server = server.with_chrome_bridge();
+    }
     match updates {
         UpdateSetup::On(support, probation) => server = server.with_updates(support, probation),
         UpdateSetup::Off(off) => server = server.with_updates_off(off),
@@ -233,6 +260,13 @@ async fn serve(dir: PathBuf, allow_unsandboxed: bool, caps: Caps) -> Result<()> 
     match hq_host::ensure_workspace() {
         Ok(root) => println!("hq host workspace {}", root.display()),
         Err(e) => eprintln!("hq host could not prepare the HQ folder: {e}"),
+    }
+    if let Some(inherited) = inherited {
+        let taken = host.adopt(inherited);
+        println!("hq host kept {} running terminals", taken.adopted.len());
+        for (name, why) in &taken.failed {
+            eprintln!("hq host could not keep {name}: {why}");
+        }
     }
     let report = host.restore();
     for name in &report.restored {
@@ -248,7 +282,7 @@ async fn serve(dir: PathBuf, allow_unsandboxed: bool, caps: Caps) -> Result<()> 
     }
     super::host_hello::spawn();
     println!("hq host serving {}", socket_path(&dir).display());
-    let serving = tokio::task::spawn_blocking(move || server.serve());
+    let serving = tokio::task::spawn_blocking(move || server.serve_until_replaced());
 
     let mut term = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())?;
     let mut serving = serving;
@@ -263,11 +297,14 @@ async fn serve(dir: PathBuf, allow_unsandboxed: bool, caps: Caps) -> Result<()> 
     if let Some(awake) = awake {
         awake.stop();
     }
-    result?;
-    if stop.restart_requested() {
+    if let Some(handover) = result? {
+        // Becomes the build now on disk (new, or the old one put back) with the terminals still
+        // running. Only returns when it could not.
+        println!("hq host reloading");
+        let why = handover.exec(&exe);
         // The agents are stopped and listed for the next start; the service manager starts the
-        // host again, with the new build or with the old one put back.
-        println!("hq host restarting");
+        // host again.
+        eprintln!("hq host restarting: {why}");
         std::process::exit(hq_host::update::RESTART_EXIT_CODE);
     }
     Ok(())
@@ -428,6 +465,13 @@ fn keep_awake(host: Arc<Host>) -> (Option<AwakeThread>, Option<Arc<hq_host::Awak
 /// Whether the environment asks this host to leave the TCP gate alone (the desktop app's own terminal host).
 fn gate_off(value: Option<&str>) -> bool {
     value == Some("1")
+}
+
+/// Whether this host opens the bridge to Chrome. The desktop app's terminal host does not: started
+/// first (at login, say) it held the one socket, and HQ's own host then could not reach the
+/// browser. A host given a socket of its own always does.
+fn serves_chrome(no_gate: Option<&str>, own_socket: bool) -> bool {
+    own_socket || !gate_off(no_gate)
 }
 
 /// What `agent_host` asks of the TCP gate, checked before the host starts anything. A gate that
@@ -608,13 +652,25 @@ const STATUS_CONNECT_POLL: std::time::Duration = std::time::Duration::from_milli
 
 fn connect_with_grace(dir: &std::path::Path) -> Result<Client> {
     let deadline = std::time::Instant::now() + STATUS_CONNECT_WAIT;
+    let mut said = false;
     loop {
         match Client::connect(dir) {
             Ok(client) => return Ok(client),
             Err(e) if std::time::Instant::now() >= deadline => {
-                anyhow::bail!("host not running in {}: {e}", dir.display())
+                anyhow::bail!(
+                    "{e}\nThe terminal host is not answering in {}. `hq host install` starts it and keeps it running.",
+                    dir.display()
+                )
             }
-            Err(_) => std::thread::sleep(STATUS_CONNECT_POLL),
+            Err(_) => {
+                if !std::mem::replace(&mut said, true) {
+                    eprintln!(
+                        "No answer yet. Trying for {} seconds, in case it is just starting.",
+                        STATUS_CONNECT_WAIT.as_secs()
+                    );
+                }
+                std::thread::sleep(STATUS_CONNECT_POLL)
+            }
         }
     }
 }
@@ -696,6 +752,20 @@ fn stop(dir: &std::path::Path) -> Result<()> {
         .map_err(|e| anyhow::anyhow!("host not running in {}: {e}", dir.display()))?;
     client.call("host.stop", json!({}))?;
     println!("hq host stopping");
+    Ok(())
+}
+
+/// `hq host reload`: the running host becomes the build now on disk, keeping its terminals.
+fn reload(dir: &std::path::Path) -> Result<()> {
+    let mut client = Client::connect(dir)
+        .map_err(|e| anyhow::anyhow!("host not running in {}: {e}", dir.display()))?;
+    let answer = client.call("host.reload", json!({}))?;
+    let count = |key: &str| answer[key].as_array().map_or(0, Vec::len);
+    println!(
+        "hq host reloading: {} terminals keep running, {} are stopped and resumed",
+        count("kept"),
+        count("restarted")
+    );
     Ok(())
 }
 
@@ -955,6 +1025,13 @@ mod wall_tests {
         assert!(!gate_off(None));
         assert!(!gate_off(Some("0")));
         assert!(!gate_off(Some("")));
+    }
+
+    #[test]
+    fn the_terminal_host_leaves_chrome_to_the_machines_own_host() {
+        assert!(serves_chrome(None, false));
+        assert!(!serves_chrome(Some("1"), false));
+        assert!(serves_chrome(Some("1"), true));
     }
 
     #[test]

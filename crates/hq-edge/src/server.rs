@@ -467,7 +467,14 @@ async fn accept_loop(shared: Arc<Shared>, listener: TcpListener) {
             accepted = listener.accept() => match accepted {
                 Ok((tcp, peer)) => {
                     inc(&shared.stats.accepted);
-                    tokio::spawn(shared.clone().handle(tcp, peer));
+                    // Taken here, in the order connections arrive: a source over its cap is the one
+                    // refused, and a flood is dropped without starting a task for each connection.
+                    match shared.pending.try_enter(peer.ip()) {
+                        Some(pending) => {
+                            tokio::spawn(shared.clone().handle(tcp, peer, pending));
+                        }
+                        None => inc(&shared.stats.refused_busy),
+                    }
                 }
                 Err(e) => {
                     tracing::warn!("accept failed: {e}");
@@ -531,12 +538,8 @@ async fn sweep_revoked(shared: Arc<Shared>) {
 impl Shared {
     /// Everything that happens to one inbound connection. Every early return drops the socket
     /// without writing a byte: a refused client learns nothing, not even that a TLS server is here.
-    async fn handle(self: Arc<Self>, mut tcp: TcpStream, peer: SocketAddr) {
+    async fn handle(self: Arc<Self>, mut tcp: TcpStream, peer: SocketAddr, pending: PendingGuard) {
         let _ = tcp.set_nodelay(true);
-        let Some(pending) = self.pending.try_enter(peer.ip()) else {
-            inc(&self.stats.refused_busy);
-            return;
-        };
         let Some(hello) = self.read_hello(&mut tcp, pending).await else {
             return;
         };

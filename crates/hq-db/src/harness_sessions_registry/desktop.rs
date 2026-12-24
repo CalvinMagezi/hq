@@ -5,6 +5,7 @@
 //! functions with what the host listed; they keep one running row per placement.
 
 use super::*;
+use crate::rows::RowsExt;
 
 /// [`list`], desktop rows included.
 pub fn list_with_desktop(
@@ -39,12 +40,10 @@ pub(super) fn list_filtered(
     let mut stmt = conn.prepare(&sql)?;
     let rows = if has_status {
         stmt.query_map(params![status.unwrap(), limit as i64], row_to_session)?
-            .filter_map(|r| r.ok())
-            .collect()
+            .readable()?
     } else {
         stmt.query_map(params![limit as i64], row_to_session)?
-            .filter_map(|r| r.ok())
-            .collect()
+            .readable()?
     };
     Ok(rows)
 }

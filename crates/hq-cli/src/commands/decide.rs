@@ -60,14 +60,18 @@ pub fn run(config: &HqConfig, action: DecideAction) -> Result<()> {
             );
         }
         DecideAction::List => {
-            for d in owner_decisions::list_open(&db)? {
+            let open = owner_decisions::list_open(&db)?;
+            if open.is_empty() {
+                println!("No open questions.");
+            }
+            for d in open {
                 println!(
                     "{}  {}  [{}]  default {}  due {}",
                     d.id,
                     d.question,
                     d.options.join("/"),
                     d.default_option,
-                    d.deadline_at.format("%Y-%m-%d %H:%M")
+                    super::own_clock(&d.deadline_at)
                 );
             }
         }

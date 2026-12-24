@@ -51,4 +51,10 @@ class SheetMotionTest {
         assertEquals(250f, SheetMotion.backOffset(1f, h), 0.001f)
         assertEquals(250f, SheetMotion.backOffset(3f, h), 0.001f)
     }
+
+    @Test fun aTallSheetTakesNearlyAllOfAScreenHeldSideways() {
+        assertEquals(152f, SheetMotion.topDp(152f, screenHeightDp = 760), 0f)
+        assertEquals(24f, SheetMotion.topDp(152f, screenHeightDp = 360), 0f)
+        assertEquals(8f, SheetMotion.topDp(8f, screenHeightDp = 360), 0f)
+    }
 }

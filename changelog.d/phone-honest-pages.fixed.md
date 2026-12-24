@@ -1,0 +1,1 @@
+**The phone says when it does not know.** Settings, Access no longer says "No standing rules yet" while it is loading or when HQ could not answer. Reminder buttons are no longer cut to "Tomorr". Topics, What HQ suggests and first run say what is happening, and first run fits at large text.

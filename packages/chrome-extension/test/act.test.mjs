@@ -559,3 +559,37 @@ test("a step that leads a helper off its sites hands back nothing from the new p
   assert.deepEqual(res.result.diff.added, []);
   assert.deepEqual(res.result.diff.dialogs, []);
 });
+
+test("a step the page took but never answered is not run a second time", async () => {
+  const ext = boot({
+    onFrame: frames({ act: () => new Promise(() => {}), locate: () => ({ ok: true, x: 1, y: 1 }) }),
+  });
+  const res = await ext.run({ op: "act", step: click }, 7000);
+  assert.equal(res.result.ok, false);
+  assert.equal(res.result.error.code, "unconfirmed");
+  assert.match(res.result.error.message, /may have worked/);
+  assert.deepEqual(mouseTypes(ext.cdpCalls), [], "the button was pressed again");
+  assert.equal(ext.frameCalls.filter((c) => c.hq === "act").length, 1);
+});
+
+test("a page with no reader left to take the step still gets it through the debugger", async () => {
+  const ext = boot({
+    onFrame: frames({
+      act: () => {
+        throw new Error("Could not establish connection. Receiving end does not exist.");
+      },
+      locate: () => ({ ok: true, x: 1, y: 1, checked: false }),
+    }),
+  });
+  const res = await ext.run({ op: "act", step: click });
+  assert.equal(res.result.ok, true);
+  assert.equal(res.result.steps[0].tier, "B");
+});
+
+test("a page stopped by a message box is named as busy instead of hanging the read", async () => {
+  const ext = boot();
+  ext.chrome.tabs.sendMessage = () => new Promise(() => {});
+  ext.chrome.scripting.executeScript = () => new Promise(() => {});
+  const res = await ext.run({ op: "look", tab_id: 7 }, 8000);
+  assert.equal(res.error.code, "page_busy");
+});

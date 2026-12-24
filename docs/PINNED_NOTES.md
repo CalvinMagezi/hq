@@ -56,7 +56,7 @@ of it HQ would not read it; the Memory card says so when that happens.
 
 HQ loads at most 10 pins into a chat (`hq_vault::system::PINNED_CAP`), found by one walk,
 `hq_vault::system::get_pinned_notes_report`, over `Notebooks`, `_system`, `_plans` and `_moc` in that
-order and in directory order inside each. With more than 10 pins, which ten depends on that order, not
+order and in name order inside each. With more than 10 pins, which ten depends on that order, not
 on recency, so the apps ask the same function instead of guessing. `hq_db::provenance::pin_is_trusted`
 is the owner filter both the prompt and the apps pass to it, so a suggested pin is never read.
 

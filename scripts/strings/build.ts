@@ -11,6 +11,8 @@ export const ANDROID_OUT = join(ROOT, 'apps/android/app/src/main/res/values/stri
 
 const KEY = /^[a-z][a-z0-9_]*$/
 const PLACEHOLDER = /\{([a-z][a-z0-9_]*)\}/g
+/** Anything in braces that looks like a name, so one the apps would print as it stands is refused. */
+const NAME_IN_BRACES = /\{(\w+)\}/g
 const PLURAL_FORMS = new Set(['zero', 'one', 'two', 'few', 'many', 'other'])
 
 export const ANDROID_STEPS_OUT = join(ROOT, 'apps/android/app/src/main/kotlin/example/hq/spike/ui/chat/StepStrings.gen.kt')
@@ -18,13 +20,22 @@ export const ANDROID_STEPS_OUT = join(ROOT, 'apps/android/app/src/main/kotlin/ex
 export type Entry = string | Record<string, string>
 export type Catalogue = Record<string, Entry>
 
-/** Reads and checks the catalogue: snake_case keys, plurals with an `other` form, no fragments. */
+function checkNames(key: string, s: string) {
+  for (const [, name] of s.matchAll(NAME_IN_BRACES)) if (!KEY.test(name)) throw new Error(`${key}: {${name}} is never filled in, names are snake_case`)
+}
+
+/** Reads and checks the catalogue: snake_case keys and names, plurals with an `other` form, no fragments. */
 export function load(text = readFileSync(CATALOGUE, 'utf8')): Catalogue {
+  // YAML keeps the last of two lines with one name, so the first person's words would vanish without a sound.
+  const names = [...text.matchAll(/^([a-z0-9_]+):/gim)].map((m) => m[1])
+  const twice = names.filter((name, i) => names.indexOf(name) !== i)
+  if (twice.length > 0) throw new Error(`en.yaml has these names twice: ${twice.join(', ')}`)
   const raw = Bun.YAML.parse(text) as Record<string, unknown>
   const out: Catalogue = {}
   for (const [key, value] of Object.entries(raw ?? {})) {
     if (!KEY.test(key)) throw new Error(`${key}: keys are snake_case`)
     if (typeof value === 'string') {
+      checkNames(key, value)
       out[key] = value
       continue
     }
@@ -32,6 +43,7 @@ export function load(text = readFileSync(CATALOGUE, 'utf8')): Catalogue {
     const forms = value as Record<string, unknown>
     for (const [form, s] of Object.entries(forms)) {
       if (!PLURAL_FORMS.has(form) || typeof s !== 'string') throw new Error(`${key}.${form}: not a plural form`)
+      checkNames(key, s)
     }
     if (typeof forms.other !== 'string') throw new Error(`${key}: a plural needs an other form`)
     out[key] = forms as Record<string, string>

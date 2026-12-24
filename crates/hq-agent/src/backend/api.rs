@@ -127,7 +127,11 @@ impl SessionBackend for ApiBackend {
                     index,
                     id: Some(call.id),
                     name: Some(call.name),
-                    arguments_delta: call.arguments.to_string(),
+                    // Arguments that are not JSON were kept as the text they came as.
+                    arguments_delta: match call.arguments {
+                        serde_json::Value::String(text) => text,
+                        arguments => arguments.to_string(),
+                    },
                 }));
             }
 
@@ -145,6 +149,9 @@ impl SessionBackend for ApiBackend {
                 }));
             }
             events.push(Ok(BackendEvent::ModelInfo(response.model)));
+            if response.cut_short {
+                events.push(Ok(BackendEvent::CutShort));
+            }
             events.push(Ok(BackendEvent::Done));
 
             Ok(Box::pin(futures::stream::iter(events)))
@@ -178,6 +185,10 @@ impl ModelOverrideProvider {
 impl LlmProvider for ModelOverrideProvider {
     fn name(&self) -> &str {
         self.inner.name()
+    }
+
+    async fn warm(&self) {
+        self.inner.warm().await;
     }
 
     async fn chat(
@@ -300,6 +311,7 @@ mod tests {
 
     fn response(content: &str, tool_calls: Vec<ToolCall>) -> ChatResponse {
         ChatResponse {
+            cut_short: false,
             message: ChatMessage {
                 image_parts: Vec::new(),
                 role: MessageRole::Assistant,

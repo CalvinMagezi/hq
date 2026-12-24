@@ -3038,7 +3038,8 @@ async fn a_spawn_from_inside_a_session_is_a_delegation_and_a_handoff_is_refused(
     assert!(err.contains("a chat starts sessions without it"), "{err}");
 }
 
-#[tokio::test]
+// The clock is paused: a real one waits 30 seconds for an owner who never answers.
+#[tokio::test(start_paused = true)]
 async fn a_connector_claiming_a_session_still_meets_its_own_folder_fence() {
     let db = Arc::new(Database::open_memory().unwrap());
     db.with_conn(|c| {
@@ -4163,7 +4164,7 @@ fn an_answer_from_the_agent_page_closes_the_dialog_notice() {
     let item = hq_core::types::ValueItem::new(
         "session-supervisor",
         hq_core::types::ValueKind::ActionNeeded,
-        "Harness session 'hs-a' is waiting for you",
+        "Helper 'hs-a' is waiting for you",
         "x",
     );
     hq_db::value_items::insert(&db, &item).unwrap();
@@ -4413,6 +4414,22 @@ async fn a_writer_that_reported_done_frees_the_folder_for_the_next_stage() {
     start(writer(&[]))
         .await
         .expect("a finished writer no longer holds the folder");
+}
+
+#[tokio::test]
+async fn a_writer_that_only_waits_is_refused_with_the_shorter_way_out() {
+    let db = Arc::new(Database::open_memory().unwrap());
+    let (_dir, host) = startable_host();
+    let first = spawn_on(&db, Arc::new(host), writer(&[])).await.unwrap();
+    let id = first["session_id"].as_str().unwrap();
+    for (status, waits) in [("working", false), ("done", true)] {
+        let list = live_list(id).replace("idle", status);
+        let (_dir, host) = fake_host(&[("agent list", list, None)]);
+        let err = spawn_on(&db, Arc::new(host), writer(&[])).await;
+        let err = err.unwrap_err().to_string();
+        assert!(err.contains("already writes in /t"), "{err}");
+        assert_eq!(err.contains("harness_session_send"), waits, "{err}");
+    }
 }
 
 #[tokio::test]
@@ -5349,7 +5366,7 @@ fn a_task_lists_the_dialogs_its_agents_wait_on_you_for() {
     let item = hq_core::types::ValueItem::new(
         "session-supervisor",
         hq_core::types::ValueKind::ActionNeeded,
-        "Harness session 'hs-worker' is waiting for you",
+        "Helper 'hs-worker' is waiting for you",
         "x",
     );
     hq_db::value_items::insert(&db, &item).unwrap();

@@ -41,9 +41,10 @@ const JPEG_QUALITY: u8 = 82;
 /// shown to one.
 pub async fn for_model(path: &Path) -> Result<(PathBuf, &'static str), String> {
     let work = path.to_path_buf();
-    let sized = tokio::task::spawn_blocking(move || prepare(&work, &copy_dir()))
-        .await
-        .map_err(|e| format!("picture sizing did not finish: {e}"))?;
+    let sized =
+        tokio::task::spawn_blocking(move || hq_panics::guarded(|| prepare(&work, &copy_dir())))
+            .await
+            .map_err(|e| format!("picture sizing did not finish: {e}"))?;
     if let Err(reason) = &sized {
         tracing::debug!(file = %path.display(), %reason, "picture not sent");
     }

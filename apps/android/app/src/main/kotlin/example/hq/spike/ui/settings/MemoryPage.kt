@@ -77,6 +77,11 @@ internal object MemoryFacts {
     }
 
     /** Whether an edit can be saved: it says something, it is not too long, and it is not what the note already said. */
+    /** "20 Dec 2026" for the "2026-12-20" HQ sends, in the phone's own order; anything else as it came. */
+    fun dayWords(day: String): String = runCatching {
+        java.time.LocalDate.parse(day).format(java.time.format.DateTimeFormatter.ofLocalizedDate(java.time.format.FormatStyle.MEDIUM))
+    }.getOrDefault(day)
+
     fun canSave(draft: String, original: String): Boolean {
         val d = draft.trim()
         return d.isNotEmpty() && d.length <= MAX_NOTE_CHARS && d != original.trim()
@@ -336,7 +341,7 @@ private fun NoteRow(
         if (note.origin != "owner") add(stringResource(R.string.memory_badge_shared))
     }
     val used = if (note.used > 0) pluralStringResource(R.plurals.memory_used, note.used, note.used) else null
-    val meta = (listOf(note.day) + badges + listOfNotNull(used)).filter { it.isNotBlank() }.joinToString(" · ")
+    val meta = (listOf(MemoryFacts.dayWords(note.day)) + badges + listOfNotNull(used)).filter { it.isNotBlank() }.joinToString(" · ")
     Column(Modifier.fillMaxWidth().clickable(role = Role.Button) { onOpen() }.padding(horizontal = 16.dp, vertical = 8.dp)) {
         Text(note.summary, style = HqType.BodyBold, color = Mts.Ink)
         Text(meta, style = HqType.BodySm, color = Mts.InkMuted)

@@ -3,9 +3,9 @@ package example.hq.spike.share
 import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
-import android.provider.OpenableColumns
 import android.widget.Toast
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -16,12 +16,14 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -49,9 +51,11 @@ import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.lifecycleScope
@@ -59,10 +63,12 @@ import example.hq.spike.R
 import example.hq.spike.ShellActivity
 import example.hq.spike.data.ChatOutbox
 import example.hq.spike.data.HqServices
+import example.hq.spike.data.describeFile
 import example.hq.spike.ui.chat.ComposerController
 import example.hq.spike.ui.chat.blocks.Attachment
 import example.hq.spike.ui.shell.HqIcons
 import example.hq.spike.ui.shell.SheetBackHandler
+import example.hq.spike.ui.shell.SheetMotion
 import example.hq.spike.ui.shell.SheetScrim
 import example.hq.spike.ui.shell.rememberSheetDrag
 import example.hq.spike.ui.shell.sheetDrag
@@ -73,12 +79,14 @@ import example.hq.spike.ui.theme.Mts
 import example.hq.spike.voice.MainChat
 import java.util.UUID
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import example.hq.spike.ui.theme.HqKeyboard
+import example.hq.spike.ui.shell.LeaveTypedDialog
 
 /**
  * Hand HQ something from another app: pictures, PDFs and other files shared to HQ, or a passage selected in any app and sent with
@@ -139,12 +147,15 @@ class ShareActivity : ComponentActivity() {
     }
 
     private fun begin(uri: Uri) {
-        val (name, size) = describe(uri)
-        val mime = contentResolver.getType(uri).orEmpty()
-        val reject = when { size == 0L -> SharedStatus.Empty; size > ComposerController.MAX_BYTES -> SharedStatus.TooBig; else -> null }
-        val file = SharedFile(UUID.randomUUID().toString(), uri, name, size, mime, reject ?: SharedStatus.Uploading)
-        files.value = files.value + file
-        if (reject == null) upload(file.id)
+        // The row is there at once and gets its name when the other app answers, so the sheet never waits on a slow one to open.
+        val id = UUID.randomUUID().toString()
+        files.value = files.value + SharedFile(id, uri, "", -1L, "", SharedStatus.Uploading)
+        lifecycleScope.launch {
+            val about = contentResolver.describeFile(uri)
+            val reject = when { about.size == 0L -> SharedStatus.Empty; about.size > ComposerController.MAX_BYTES -> SharedStatus.TooBig; else -> null }
+            change(id) { it.copy(name = about.name, size = about.size, mime = about.mime, status = reject ?: SharedStatus.Uploading) }
+            if (reject == null) upload(id)
+        }
     }
 
     private fun retry(id: String) {
@@ -178,15 +189,6 @@ class ShareActivity : ComponentActivity() {
         files.value = files.value.map { if (it.id == id) edit(it) else it }
     }
 
-    private fun describe(uri: Uri): Pair<String, Long> {
-        runCatching {
-            contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE), null, null, null)?.use { c ->
-                if (c.moveToFirst()) return (c.getString(0) ?: "file") to (if (c.isNull(1)) -1L else c.getLong(1))
-            }
-        }
-        return (uri.lastPathSegment ?: "file") to -1L
-    }
-
     private fun send(question: String, selected: String?) {
         if (sending.value) return
         sending.value = true
@@ -197,7 +199,8 @@ class ShareActivity : ComponentActivity() {
         } else {
             ShareRules.fileMessage(question, getString(R.string.share_default_files))
         }
-        lifecycleScope.launch {
+        // Send was pressed, so the message goes even when the sheet is closed while the main chat is being looked up.
+        lifecycleScope.launch(NonCancellable) {
             val services = HqServices.get(app)
             val where = withTimeoutOrNull(MAIN_LOOKUP_MS) { MainChat.lookup(app, services.client) } ?: MainChat.cached(app)
             val entry = ChatOutbox.Entry("local-" + UUID.randomUUID(), where, text, text, ready, System.currentTimeMillis(), shared = fromApp)
@@ -208,6 +211,7 @@ class ShareActivity : ComponentActivity() {
             }
             services.chatSender.pump()
             Toast.makeText(app, app.getString(R.string.share_sent_toast), Toast.LENGTH_SHORT).show()
+            if (isFinishing || isDestroyed) return@launch
             startActivity(Intent(this@ShareActivity, ShellActivity::class.java).putExtra(Links.EXTRA, "hq://chat").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP))
             finish()
         }
@@ -235,6 +239,8 @@ internal data class SharedFile(
 )
 
 private const val SCRIM_ALPHA = 0.62f
+private const val QUESTION_LINES = 4
+private const val QUESTION_LINES_SHORT = 2
 
 @Composable
 private fun ShareSheet(
@@ -249,20 +255,24 @@ private fun ShareSheet(
     val gate = ShareRules.gate(files.map { it.status })
     // A passage needs no upload; files need at least one that went up, none still going and none left failed.
     val canSend = !sending && (if (selected != null) true else gate == SendGate.Go)
+    val dirty = question.isNotBlank() && question != prefill
+    var leaving by rememberSaveable { mutableStateOf(false) }
     val drag = rememberSheetDrag(onClose)
-    SheetBackHandler(drag)
+    // Back and Close ask before they throw typed words away; with nothing typed they just close.
+    SheetBackHandler(drag, enabled = !dirty)
+    BackHandler(enabled = dirty) { leaving = true }
     Box(Modifier.fillMaxSize()) {
         // A tap outside closes the sheet only while nothing is typed; after that it just puts the keyboard away. A drag follows the same rule.
-        SheetScrim(drag, strength = SCRIM_ALPHA, onTap = { if (question.isNotBlank() && question != prefill) focusManager.clearFocus() else drag.dismiss() })
+        SheetScrim(drag, strength = SCRIM_ALPHA, onTap = { if (dirty) focusManager.clearFocus() else drag.dismiss() })
         Column(
-            Modifier.align(Alignment.BottomCenter).fillMaxWidth().sheetDrag(drag, enabled = !(question.isNotBlank() && question != prefill)).clip(shape).background(Mts.Surface100).clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) {}
+            Modifier.align(Alignment.BottomCenter).statusBarsPadding().padding(top = 8.dp).fillMaxWidth().sheetDrag(drag, enabled = !dirty).clip(shape).background(Mts.Surface100).clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) {}
                 .imePadding().navigationBarsPadding().padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             Box(Modifier.align(Alignment.CenterHorizontally).width(32.dp).heightIn(min = 4.dp).clip(RoundedCornerShape(2.dp)).background(Mts.Line))
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(stringResource(R.string.share_title), style = HqType.H2, color = Mts.Ink, modifier = Modifier.weight(1f))
-                Box(Modifier.size(48.dp).clickable(role = Role.Button, onClickLabel = stringResource(R.string.share_close), onClick = onClose), contentAlignment = Alignment.Center) { Icon(HqIcons.Close, null, Modifier.size(24.dp), tint = Mts.Ink) }
+                Box(Modifier.size(48.dp).clickable(role = Role.Button, onClickLabel = stringResource(R.string.share_close), onClick = { if (dirty) leaving = true else onClose() }), contentAlignment = Alignment.Center) { Icon(HqIcons.Close, null, Modifier.size(24.dp), tint = Mts.Ink) }
             }
             Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 if (selected != null) {
@@ -271,22 +281,23 @@ private fun ShareSheet(
                 }
                 files.forEach { f -> FileRow(f, onRetry = { onRetry(f.id) }, onDrop = { onDrop(f.id) }) }
             }
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 AskChip(stringResource(R.string.share_chip_summarize)) { question = summarize }
                 AskChip(stringResource(R.string.share_chip_keep)) { question = keep }
             }
             // "Ask HQ" on a passage is a question: the keyboard is up on the field. Files may just be sent, so there it waits for a tap.
             QuestionField(question, { question = it }, stringResource(if (selected != null) R.string.share_question_hint_selection else R.string.share_question_hint_files), focusAtStart = selected != null, canSend = canSend) { onSend(question, selected) }
             Box(
-                Modifier.fillMaxWidth().heightIn(min = 48.dp).clip(CircleShape).background(if (canSend) Mts.BrandGreen else Mts.Surface200).clickable(enabled = canSend, role = Role.Button) { onSend(question, selected) },
+                Modifier.fillMaxWidth().heightIn(min = 48.dp).clip(CircleShape).background(if (canSend) Mts.BrandGreen else Mts.Surface200).clickable(enabled = canSend, role = Role.Button) { onSend(question, selected) }.padding(horizontal = 20.dp, vertical = 8.dp),
                 contentAlignment = Alignment.Center,
             ) {
                 Text(
                     stringResource(if (sending) R.string.share_sending else if (selected == null && gate == SendGate.Uploading) R.string.share_uploading else if (selected == null && gate == SendGate.Fix) R.string.share_fix_files else R.string.share_send),
-                    style = HqType.BodySmBold, color = if (canSend) Mts.OnGreen else Mts.InkMuted,
+                    style = HqType.BodySmBold, color = if (canSend) Mts.OnGreen else Mts.InkMuted, textAlign = TextAlign.Center,
                 )
             }
         }
+        if (leaving) LeaveTypedDialog(onKeep = { leaving = false }, onDiscard = onClose)
     }
 }
 
@@ -335,6 +346,8 @@ private fun QuestionField(value: String, onChange: (String) -> Unit, hint: Strin
         if (value.isEmpty()) Text(hint, style = HqType.Body, color = Mts.InkMuted)
         BasicTextField(
             value, onChange, Modifier.fillMaxWidth().focusRequester(focus).onFocusChanged { focused = it.isFocused }, textStyle = HqType.Body.copy(color = Mts.Ink), cursorBrush = SolidColor(Mts.Ink),
+            // A long shared text scrolls inside the box, so the files above and Send below stay in sight.
+            maxLines = if (LocalConfiguration.current.screenHeightDp < SheetMotion.SHORT_SCREEN_DP) QUESTION_LINES_SHORT else QUESTION_LINES,
             // The keyboard's own Send key sends, as it does in the voice sheet.
             keyboardOptions = HqKeyboard.Sentences.copy(imeAction = ImeAction.Send),
             keyboardActions = KeyboardActions(onSend = { if (canSend) onSend() }),

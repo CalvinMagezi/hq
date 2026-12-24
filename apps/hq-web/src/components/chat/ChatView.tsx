@@ -62,6 +62,7 @@ import { useChatActions } from './useChatActions'
 import { usePolled } from '~/components/sessions/usePolled'
 import { globalSessionsApi } from '~/lib/sessionsApi'
 import { useTopBarSlot } from '~/lib/topBarSlot'
+import { useOpening } from '~/lib/useOpening'
 
 const DESK_POLL_MS = 10_000
 const DESK_EVENTS = ['helpers:change', 'sessions:sync'] as const
@@ -92,7 +93,8 @@ export function ChatView({ active, threadId, openTopic }: Props) {
   const liveSteps = useLiveSteps(activeThreadId)
   const { send, connected } = useWS()
   const connState = useSharedConnection()
-  const banner = bannerKey(connState, isSharedComputer(), liveTurn)
+  const opening = useOpening()
+  const banner = opening && connState === 'reconnecting' ? null : bannerKey(connState, isSharedComputer(), liveTurn)
   const inHub = useInHub()
   const savedLine = savedBannerLine(connState, isSharedComputer(), inHub, messages.reduce<number | null>((m, x) => (m === null || x.createdAt > m ? x.createdAt : m), null))
   const outboxChat = useChatOutbox(activeThreadId)
@@ -131,7 +133,7 @@ export function ChatView({ active, threadId, openTopic }: Props) {
       caretToEndOfKeptDraft(inputRef.current)
     }, FOCUS_DELAY_MS)
 
-  useChatOpen(active, threadId, activeThreadId, focusInput)
+  const loading = useChatOpen(active, threadId, activeThreadId, focusInput)
 
   useEffect(() => {
     setEditing(null)
@@ -379,6 +381,8 @@ export function ChatView({ active, threadId, openTopic }: Props) {
         onQuickReply={pickQuickReply}
         workInfo={(id) => sessionWorkInfo(watched.sessions, id)}
         topics={topics.list}
+        openFailed={loading.failed}
+        onRetryOpen={loading.retry}
         onQuickOther={(card) => {
           setReplyTo(card)
           focusInput()

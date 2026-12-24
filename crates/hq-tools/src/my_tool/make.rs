@@ -350,7 +350,7 @@ impl MyTool {
             enabled: true,
         };
         let path = self.path();
-        let mut text = std::fs::read_to_string(&path)?;
+        let (mut text, held) = hq_core::config::safe_write::open_for_edit(&path)?;
         if existing.iter().any(|t| t.name == approved.name) {
             text = crate::config_edit::remove_entry_text(
                 &text,
@@ -367,6 +367,7 @@ impl MyTool {
             &config_entry(&approved),
         )?;
         let done_edit = crate::config_edit::commit(&path, &text)?;
+        drop(held);
         hq_db::self_tools::prune_sources(&self.db, &approved.name, &approved.digest)?;
         hq_db::self_tools::start_state(&self.db, &approved.name, now())?;
         // A config that loads is the point: read it back as the run path will.

@@ -41,6 +41,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
@@ -49,6 +50,7 @@ import example.hq.spike.R
 import example.hq.spike.data.HqClient.NoteItem
 import example.hq.spike.ui.chat.blocks.NoteRefs
 import example.hq.spike.ui.shell.HqIcons
+import example.hq.spike.ui.shell.NewButton
 import example.hq.spike.ui.theme.HqType
 import example.hq.spike.ui.theme.Mts
 
@@ -110,7 +112,7 @@ private fun NotesList(ui: NotesUi, actions: NotesActions) {
                 }
             }
         }
-        NewNoteButton(stringResource(R.string.vault_new), Modifier.align(Alignment.BottomEnd).padding(16.dp), onLongClick = { actions.onNew(INBOX) }) { actions.onNewSheet(true) }
+        NewButton(stringResource(R.string.vault_new), list, Modifier.align(Alignment.BottomEnd).padding(16.dp), stringResource(R.string.vault_create_empty), onLongClick = { actions.onNew(INBOX) }) { actions.onNewSheet(true) }
     }
 }
 
@@ -144,12 +146,7 @@ private fun ChatRow(icon: ImageVector, label: String, count: String, onClick: ()
 private fun StateLine(ui: NotesUi, actions: NotesActions) {
     val said = ui.loaded && (ui.offline || ui.error)
     if (!said) return
-    Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
-        Text(stringResource(if (ui.error) R.string.vault_error_line else R.string.vault_offline_line), style = HqType.BodySm, color = Mts.InkMuted, modifier = Modifier.weight(1f))
-        Box(Modifier.heightIn(min = 48.dp).clip(CircleShape).clickable(role = Role.Button, onClick = actions.onRefresh).padding(horizontal = 12.dp), contentAlignment = Alignment.Center) {
-            Text(stringResource(R.string.notice_action_try_again), style = HqType.BodySmBold, color = Mts.BrandBlue)
-        }
-    }
+    example.hq.spike.ui.shell.NotAnsweringLine(stringResource(if (ui.error) R.string.vault_error_line else R.string.vault_offline_line), actions.onRefresh)
 }
 
 @Composable
@@ -182,7 +179,7 @@ private fun FolderChips(chips: VaultRules.Chips, onOpen: (String) -> Unit, onTra
         Chip(HqIcons.Trash, if (chips.trash > 0) "$trash ${chips.trash}" else trash, trash, onTrash)
     }
     // At large text the chips wrap onto more lines instead of running off the edge.
-    if (large) androidx.compose.foundation.layout.FlowRow(Modifier.padding(start = 16.dp, top = 14.dp, end = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) { all() }
+    if (large) androidx.compose.foundation.layout.FlowRow(Modifier.padding(start = 16.dp, top = 14.dp, end = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) { all() }
     else Row(Modifier.horizontalScroll(rememberScrollState()).padding(start = 16.dp, top = 14.dp, end = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) { all() }
 }
 
@@ -233,9 +230,9 @@ private fun AllPinsCard(count: Int, onClick: () -> Unit) {
     ) { Text(stringResource(R.string.vault_pins_all, count), style = HqType.ChipTitle, color = Mts.BrandBlue) }
 }
 
-/** A note in a list: its name, how long ago it changed, and the folders it sits in. */
+/** A note in a list: its name, how long ago it changed, and the folders it sits in ([showTrail] is off on a folder's own page, where every row would repeat it). */
 @Composable
-internal fun NoteRow(item: NoteItem, onClick: () -> Unit) {
+internal fun NoteRow(item: NoteItem, showTrail: Boolean = true, onClick: () -> Unit) {
     Column(
         Modifier.fillMaxWidth().clickable(role = Role.Button, onClick = onClick).drawBehind { drawLine(Mts.Hairline, Offset(0f, size.height), Offset(size.width, size.height), 1.dp.toPx()) }
             .padding(horizontal = 16.dp, vertical = 12.dp),
@@ -244,7 +241,7 @@ internal fun NoteRow(item: NoteItem, onClick: () -> Unit) {
             Text(item.title.ifBlank { NoteRefs.title(item.path) }, style = HqType.BodyBold, color = Mts.Ink, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
             Text(NoteTime.short(item.mtime), style = HqType.Caption.copy(lineHeight = 24.sp), color = Mts.InkMuted, modifier = Modifier.padding(start = 12.dp))
         }
-        val trail = NoteRefs.folderTrail(item.path)
+        val trail = if (showTrail) NoteRefs.folderTrail(item.path) else ""
         val mark = VaultRules.markOf(item.review)
         val hq = VaultRules.writtenByHq(item)
         if (trail.isNotBlank() || hq || mark != ReviewMark.None) {
@@ -264,21 +261,6 @@ private fun NewMark() {
     Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
         Box(Modifier.size(8.dp).background(Mts.BrandGreen, CircleShape))
         Text(stringResource(R.string.vault_mark_new), style = SmallText, color = Mts.Ink, maxLines = 1)
-    }
-}
-
-@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
-@Composable
-internal fun NewNoteButton(label: String, modifier: Modifier, onLongClick: (() -> Unit)? = null, onClick: () -> Unit) {
-    val longLabel = stringResource(R.string.vault_create_empty)
-    val haptic = androidx.compose.ui.platform.LocalHapticFeedback.current
-    Row(
-        modifier.heightIn(min = 56.dp).clip(CircleShape).background(Mts.BrandGreen)
-            .combinedClickable(role = Role.Button, onLongClickLabel = longLabel, onLongClick = onLongClick?.let { go -> { haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.LongPress); go() } }, onClick = onClick).padding(start = 20.dp, end = 24.dp),
-        horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Icon(HqIcons.Plus, null, Modifier.size(24.dp), tint = Mts.OnGreen)
-        Text(label, style = HqType.BodySmBold, color = Mts.OnGreen)
     }
 }
 
@@ -358,9 +340,9 @@ private fun FoldersSheet(ui: NotesUi, actions: NotesActions) {
 private fun EmptyNotes(actions: NotesActions, onAskHq: () -> Unit) {
     Column(Modifier.fillMaxSize().padding(horizontal = 32.dp), verticalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterVertically), horizontalAlignment = Alignment.CenterHorizontally) {
         Box(Modifier.size(72.dp).background(Mts.Surface200, RoundedCornerShape(20.dp)), contentAlignment = Alignment.Center) { Icon(HqIcons.Notes, null, Modifier.size(36.dp), tint = Mts.Ink) }
-        Text(stringResource(R.string.notes_your_notes_will_show), style = HqType.H2, color = Mts.Ink)
-        Text(stringResource(R.string.notes_write_one_yourself_or), style = HqType.BodySm, color = Mts.InkMuted)
-        Box(Modifier.padding(top = 8.dp)) { NewNoteButton(stringResource(R.string.quick_note_title), Modifier) { actions.onNew(INBOX) } }
+        Text(stringResource(R.string.notes_your_notes_will_show), style = HqType.H2, color = Mts.Ink, textAlign = TextAlign.Center)
+        Text(stringResource(R.string.notes_write_one_yourself_or), style = HqType.BodySm, color = Mts.InkMuted, textAlign = TextAlign.Center)
+        Box(Modifier.padding(top = 8.dp)) { NewButton(stringResource(R.string.quick_note_title), null) { actions.onNew(INBOX) } }
         Box(
             Modifier.heightIn(min = 48.dp).clip(CircleShape).border(1.dp, Mts.Line, CircleShape).clickable(role = Role.Button, onClick = onAskHq).padding(horizontal = 24.dp),
             contentAlignment = Alignment.Center,

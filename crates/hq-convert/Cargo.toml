@@ -5,6 +5,7 @@ edition.workspace = true
 description = "Bidirectional file conversion: any-format→Markdown (native readers with a conversion report) and Markdown→any-format (via pandoc)"
 
 [dependencies]
+hq-panics = { workspace = true }
 thiserror = { workspace = true }
 tracing = { workspace = true }
 tokio = { workspace = true }

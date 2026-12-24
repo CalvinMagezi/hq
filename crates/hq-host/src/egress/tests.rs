@@ -220,6 +220,77 @@ fn connect_to_allowed_host_tunnels_and_logs() {
     assert!(log[0].allowed && log[0].host == "localhost");
 }
 
+/// Opens a tunnel for `a` to a server run by `serve`, past the proxy's own answer.
+fn open_tunnel(egress: &Egress, serve: impl FnOnce(TcpStream) + Send + 'static) -> TcpStream {
+    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+    let up = listener.local_addr().unwrap().port();
+    std::thread::spawn(move || serve(listener.accept().unwrap().0));
+    let rule = Rule::new("localhost").port(up).private().any_protocol();
+    let proxy = egress.open("a", vec![rule]).unwrap();
+    let mut c = TcpStream::connect((Ipv4Addr::LOCALHOST, proxy)).unwrap();
+    c.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
+    c.write_all(format!("CONNECT localhost:{up} HTTP/1.1\r\n\r\n").as_bytes())
+        .unwrap();
+    let mut answer = [0u8; 39];
+    c.read_exact(&mut answer).unwrap();
+    assert!(answer.ends_with(b"\r\n\r\n"));
+    c
+}
+
+#[test]
+fn a_download_does_not_wait_for_the_side_that_is_quiet() {
+    const SIZE: usize = 4 * 1024 * 1024;
+    let egress = Egress::new();
+    let mut c = open_tunnel(&egress, |mut s| s.write_all(&vec![7u8; SIZE]).unwrap());
+    let started = Instant::now();
+    let mut got = Vec::new();
+    c.read_to_end(&mut got).unwrap();
+    assert_eq!(got.len(), SIZE);
+    // It was 16 KB per 200 ms: 51 seconds.
+    assert!(
+        started.elapsed() < Duration::from_secs(10),
+        "{:?}",
+        started.elapsed()
+    );
+}
+
+#[test]
+fn an_upload_ends_and_still_gets_its_answer() {
+    const SIZE: usize = 4 * 1024 * 1024;
+    let egress = Egress::new();
+    let mut c = open_tunnel(&egress, |mut s| {
+        let mut sent = Vec::new();
+        s.read_to_end(&mut sent).unwrap();
+        s.write_all(sent.len().to_string().as_bytes()).unwrap();
+    });
+    let started = Instant::now();
+    c.write_all(&vec![7u8; SIZE]).unwrap();
+    c.shutdown(Shutdown::Write).unwrap();
+    let mut answer = String::new();
+    c.read_to_string(&mut answer).unwrap();
+    assert_eq!(answer, SIZE.to_string());
+    assert!(started.elapsed() < Duration::from_secs(10));
+}
+
+#[test]
+fn closing_the_listener_ends_an_open_tunnel() {
+    let egress = Egress::new();
+    let (say, said) = std::sync::mpsc::channel::<()>();
+    let mut c = open_tunnel(&egress, move |mut s| {
+        s.write_all(b"one").unwrap();
+        said.recv().unwrap();
+        let _ = s.write_all(b"two");
+        let _ = s.read(&mut [0u8; 8]);
+    });
+    let mut one = [0u8; 3];
+    c.read_exact(&mut one).unwrap();
+    egress.close("a");
+    say.send(()).unwrap();
+    let mut rest = Vec::new();
+    let _ = c.read_to_end(&mut rest);
+    assert!(rest.is_empty(), "nothing passes once it is closed");
+}
+
 #[test]
 fn denied_hosts_get_403_and_are_logged() {
     let egress = Egress::new();
@@ -354,7 +425,7 @@ fn each_agent_has_its_own_rules_and_close_stops_the_listener() {
     assert_eq!(egress.decisions("a").len(), 1);
     assert!(egress.decisions("b").is_empty());
     egress.close("a");
-    std::thread::sleep(ACCEPT_POLL * 4);
+    std::thread::sleep(Duration::from_millis(100));
     assert!(
         TcpStream::connect_timeout(
             &SocketAddr::from((Ipv4Addr::LOCALHOST, a)),
@@ -376,7 +447,7 @@ fn reopening_replaces_the_earlier_listener() {
     let egress = Egress::new();
     let first = egress.open("a", vec![]).unwrap();
     let second = egress.open("a", vec![]).unwrap();
-    std::thread::sleep(ACCEPT_POLL * 4);
+    std::thread::sleep(Duration::from_millis(100));
     assert!(
         TcpStream::connect_timeout(
             &SocketAddr::from((Ipv4Addr::LOCALHOST, first)),

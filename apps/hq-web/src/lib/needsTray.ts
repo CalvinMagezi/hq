@@ -2,6 +2,7 @@
 // which items wait, which of them hold work up, and what each button does (`waiting`).
 import type { NotificationItem } from '~/lib/notificationsApi'
 import type { Waiting } from '~/lib/waiting'
+import { t } from '~/strings'
 
 export type TrayItem = NotificationItem & { waiting: Waiting }
 
@@ -24,9 +25,18 @@ export function stripCanDraw(waiting: Waiting): boolean {
   return waiting.buttons.every((b) => b.call.type === 'action' || b.call.type === 'open')
 }
 
-/** The one line under the title: what would be sent, else HQ's line of the request, else the first line of it. */
+/** How HQ opens the notice of a helper at a prompt. It names a session id, which nobody can use. */
+const HELPER_AT_PROMPT = /^Session \S+ on \S+ is (blocked on a prompt or approval|waiting at a prompt)/
+
+/**
+ * The one line under the title: what would be sent, else what a helper asks to do, else HQ's line of
+ * the request, else the first line of it.
+ */
 export function trayLine(item: NotificationItem): string {
   const quote = item.waiting?.quote
   if (quote) return [quote.to, quote.lines.join(' ')].filter(Boolean).join(': ')
+  const dialog = item.metadata.dialog
+  if (dialog?.command || dialog?.question) return (dialog.command ?? dialog.question)!.replace(/\s+/g, ' ').trim()
+  if (HELPER_AT_PROMPT.test(item.description)) return t('tray_helper_asks')
   return item.reach?.line ?? item.description.split('\n').map((l) => l.trim()).find(Boolean) ?? ''
 }
