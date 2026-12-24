@@ -14,7 +14,7 @@ rules:
       - windows-lite.yml:11
       # personal-data-pr.yml runs main's scan script on a pull request's files read as text
       # (head_repository is checked, nothing from the pull request is executed, no cache).
-      - personal-data-pr.yml:17
+      - personal-data-pr.yml:20
 
   # `install-tools.sh` prints the directory it just created under RUNNER_TEMP; the job holds the
   # signing key but runs no build code (the same pattern as release.yml, which zizmor accepts).

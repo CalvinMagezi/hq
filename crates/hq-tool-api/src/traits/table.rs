@@ -136,6 +136,7 @@ pub(super) const TABLE: &[(&str, &[Trait])] = &[
     ("sandbox_denials", &[KeySession, OwnToolNoAsk]),
     ("sandbox_request", &[KeySession, OwnToolNoAsk]),
     ("task_decisions", &[UntrustedSource, ReadOnly]),
+    ("trail_marks", &[KeySession, KeyAgent, OwnToolNoAsk, UntrustedSource]),
     ("wait_for_host", &[]),
     ("work_intake", &[KeyHandoff, NarrowedStart, NoAskDenied]),
     // memory

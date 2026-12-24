@@ -27,10 +27,9 @@ placeholders (`example.com`, `hq.example.ts.net`, `<owner>/<repo>`).
 - Tests that need external state go behind `#[ignore]` with a reason and a
   documented opt-in command: a real vault, Ollama, an authenticated harness
   binary, the network. They are diagnostics, not regression gates.
-- CI fails on unformatted Rust. Run `./scripts/install-hooks.sh` at the start of
-  a session (fresh clones, cloud sessions included, don't have it): the
-  pre-commit hook then rustfmts staged `.rs` files on every commit. Without it,
-  run `cargo fmt --all` before committing.
+- Run `./scripts/install-hooks.sh` at the start of a session (a fresh clone has no hooks). They
+  rustfmt staged `.rs` files (CI fails on unformatted Rust) and check commits, messages and pushes
+  for personal data and keys. A push is publication: never use `--no-verify`.
 - CI runs tests with `cargo nextest` (install once: `cargo install cargo-nextest --locked`), which
   runs every test and does not stop at the first failing binary. `cargo nextest run -p <crate>` is
   the fast local loop. Plain `cargo test --workspace` still works but aborts at the first failing

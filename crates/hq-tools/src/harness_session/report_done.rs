@@ -129,6 +129,21 @@ impl HqTool for ReportDoneTool {
                     "type": "array",
                     "items": { "type": "string" },
                     "description": "What you could not save, and why. Leave empty when everything is saved."
+                },
+                "traps": {
+                    "type": "array",
+                    "items": { "type": "string" },
+                    "description": "Up to three things that cost you time and would cost the next agent in this repository too: what happens and what to do instead, one line each, no secrets."
+                },
+                "marks_helped": {
+                    "type": "array",
+                    "items": { "type": "string" },
+                    "description": "Ids of trail marks you were shown that saved you time."
+                },
+                "marks_wrong": {
+                    "type": "array",
+                    "items": { "type": "string" },
+                    "description": "Ids of trail marks you were shown that no longer hold."
                 }
             },
             "required": ["summary"]
@@ -146,6 +161,9 @@ impl HqTool for ReportDoneTool {
         let told = told(&args)?;
         let db = self.db.clone();
         tokio::task::spawn_blocking(move || -> Result<Value> {
+            let row = super::control::get_row(&db, &session)?;
+            // What it learned about the trail is kept whether it finished or got stuck.
+            let trail = crate::trail_marks::from_report(&db, &session, &row.cwd, &args);
             if !told.not_saved.is_empty() {
                 let reason = format!(
                     "I finished but could not save: {}",
@@ -154,12 +172,12 @@ impl HqTool for ReportDoneTool {
                 let note = block_note("files", &reason, &[])?;
                 let link = record_block(&db, &session, &note)?;
                 return Ok(json!({
+                    "trail": trail,
                     "recorded": "blocked",
                     "task": link.as_ref().map(|l| l.display_id.clone()),
                     "next": "Because part of your result was not saved, HQ has been told you are blocked, not done. Put the full text in a task comment if you can, then end your turn; HQ resumes you when the way to save it is open.",
                 }));
             }
-            let row = super::control::get_row(&db, &session)?;
             // A member of a team that folds into one branch is not done until its commits are on
             // it: a conflict or uncommitted work sends it back to work.
             let mut note = done_note(&told.report);
@@ -199,6 +217,9 @@ impl HqTool for ReportDoneTool {
             });
             if let Some(detail) = folded {
                 answer["integration"] = detail["integration"].clone();
+            }
+            if let Some(trail) = trail {
+                answer["trail"] = trail;
             }
             Ok(answer)
         })

@@ -6,7 +6,11 @@
 //! [`Request::replace`] (`--force-with-lease` pinned to that commit). The pull request is opened by `gh` run from a folder that is not the
 //! agent's repository, so nothing the agent wrote into that repository's configuration runs.
 
+mod private;
+pub use private::check_outgoing;
+
 use crate::worktree::{WORKTREES_DIR, WorktreeError, check_ours, current_branch, git};
+use hq_core::private_words::PrivateWords;
 use hq_core::publish_check::{
     MAX_BODY_CHARS, MAX_TITLE_CHARS, check_branch, env_secrets, holds_secret, is_protected_branch,
     refused_path, repo_slug_of_url,
@@ -79,6 +83,8 @@ pub struct Report {
 struct Change {
     status: String,
     mode: String,
+    /// The version before, all zeros for a new file.
+    old_sha: String,
     sha: String,
     path: String,
 }
@@ -87,15 +93,17 @@ fn refuse<T>(why: impl Into<String>) -> Result<T, WorktreeError> {
     Err(WorktreeError::Refused(why.into()))
 }
 
-/// [`publish`] with the host's own `gh`.
+/// [`publish_with`] with the host's own `gh` and the owner's private words.
 pub fn publish(root: &Path, req: &Request) -> Result<Report, WorktreeError> {
-    publish_with(root, req, hq_sandbox::trusted_program("gh").as_deref())
+    let gh = hq_sandbox::trusted_program("gh");
+    publish_with(root, req, gh.as_deref(), PrivateWords::load())
 }
 
 pub fn publish_with(
     root: &Path,
     req: &Request,
     gh: Option<&Path>,
+    words: Result<PrivateWords, String>,
 ) -> Result<Report, WorktreeError> {
     check_text(req)?;
     let holder = root.join(WORKTREES_DIR).canonicalize()?;
@@ -145,6 +153,13 @@ pub fn publish_with(
     let changes = changes_since(&path, &merge_base, &head)?;
     let bytes = check_changes(&path, &changes, req)?;
     check_history(&path, &base_tip, &head, req)?;
+    let sent = repo_commits(&path, &[&format!("{base_tip}..{head}")])?;
+    let texts = [
+        ("the title", req.title),
+        ("the description", req.body),
+        ("the branch name", req.branch),
+    ];
+    private::check(&path, &sent, &slug, &texts, gh, words)?;
     // Only a pre-PR review reads these facts; with the gate off the host does no more than before.
     let review = if req.review {
         facts_of(&path, &changes, &merge_base, &head)?
@@ -440,19 +455,24 @@ fn changes_since(path: &Path, fork: &str, head: &str) -> Result<Vec<Change>, Wor
     parse_raw(&raw)
 }
 
-/// Git's raw diff output (`-z`) as a list of changes.
+/// Git's raw diff output (`-z`) as a list of changes. A merge's entry starts with one colon for
+/// each parent and lists that many old modes and versions; the first parent's is kept.
 fn parse_raw(raw: &str) -> Result<Vec<Change>, WorktreeError> {
     let mut tokens = raw.split('\0').filter(|t| !t.is_empty());
     let mut out = Vec::new();
     while let Some(meta) = tokens.next() {
         let Some(file) = tokens.next() else { break };
-        let fields: Vec<&str> = meta.trim_start_matches(':').split_whitespace().collect();
-        let [_, mode, _, sha, status] = fields[..] else {
+        let parents = meta.len() - meta.trim_start_matches(':').len();
+        let fields: Vec<&str> = meta[parents..].split_whitespace().collect();
+        if parents == 0 || fields.len() != 2 * parents + 3 {
             return refuse("could not read the list of changed files");
-        };
+        }
+        let (mode, old_sha) = (fields[parents], fields[parents + 1]);
+        let (sha, status) = (fields[2 * parents + 1], fields[2 * parents + 2]);
         out.push(Change {
             status: status.chars().take(1).collect(),
             mode: mode.into(),
+            old_sha: old_sha.into(),
             sha: sha.into(),
             path: file.into(),
         });
@@ -506,7 +526,8 @@ fn check_changes(path: &Path, changes: &[Change], req: &Request) -> Result<u64, 
 }
 
 /// Every file version in every commit a push would carry, whatever the final diff shows: a
-/// credential added in one commit and removed in the next is still in the history that goes up.
+/// credential added in one commit and removed in the next is still in the history that goes up, and
+/// so is every commit message (a squash merge copies those to the default branch).
 fn check_history(path: &Path, base: &str, head: &str, req: &Request) -> Result<(), WorktreeError> {
     let range = format!("{base}..{head}");
     if git(path, &["rev-list", "--merges", "--count", &range])? != "0" {
@@ -514,22 +535,14 @@ fn check_history(path: &Path, base: &str, head: &str, req: &Request) -> Result<(
     }
     let secrets = env_secrets();
     let mut seen = 0usize;
-    for commit in git(path, &["rev-list", &range])?.lines() {
-        let raw = git(
-            path,
-            &[
-                "diff-tree",
-                "--root",
-                "-r",
-                "--raw",
-                "-z",
-                "--no-renames",
-                "--no-textconv",
-                "--no-commit-id",
-                commit,
-            ],
-        )?;
-        for c in parse_raw(&raw)?
+    for commit in &repo_commits(path, &[&range])? {
+        if holds_secret(&git(path, &["log", "-1", "--format=%B", commit])?, &secrets) {
+            return refuse(format!(
+                "the message of commit {} holds something shaped like a credential; reword it",
+                commit.get(..10).unwrap_or(commit)
+            ));
+        }
+        for c in changes_in(path, commit)?
             .iter()
             .filter(|c| c.status != STATUS_DELETED)
         {
@@ -558,6 +571,33 @@ fn check_history(path: &Path, base: &str, head: &str, req: &Request) -> Result<(
         }
     }
     Ok(())
+}
+
+/// The commits a push would carry, newest first.
+fn repo_commits(path: &Path, range: &[&str]) -> Result<Vec<String>, WorktreeError> {
+    let list = git(path, &[&["rev-list"], range].concat())?;
+    Ok(list.lines().map(str::to_string).collect())
+}
+
+/// The files one commit changed; for a merge, those that are as neither side had them.
+fn changes_in(path: &Path, commit: &str) -> Result<Vec<Change>, WorktreeError> {
+    let raw = git(
+        path,
+        &[
+            "diff-tree",
+            "--root",
+            "-r",
+            "-c",
+            "--raw",
+            "-z",
+            "--no-abbrev",
+            "--no-renames",
+            "--no-textconv",
+            "--no-commit-id",
+            commit,
+        ],
+    )?;
+    parse_raw(&raw)
 }
 
 fn blob_size(path: &Path, sha: &str) -> Result<u64, WorktreeError> {
@@ -774,6 +814,7 @@ mod tests {
             &gh,
             format!(
                 "#!/bin/sh\nd='{d}'\nif [ \"$1 $2\" = \"auth status\" ]; then [ -e \"$d/noauth\" ] && exit 1; exit 0; fi\n\
+                 if [ \"$1\" = api ]; then [ -e \"$d/private\" ] && echo true || echo false; exit 0; fi\n\
                  cat > \"$d/body\"\necho \"$@\" > \"$d/args\"\necho '{PR_URL}'\n",
                 d = gh_dir.display()
             ),
@@ -817,7 +858,13 @@ mod tests {
         }
 
         fn publish(&self, req: &Request) -> Result<Report, WorktreeError> {
-            publish_with(&self.root, req, Some(&self.gh))
+            self.publish_knowing("", req)
+        }
+
+        /// With this text as the owner's private list.
+        fn publish_knowing(&self, list: &str, req: &Request) -> Result<Report, WorktreeError> {
+            let words = PrivateWords::new(list, &[]);
+            publish_with(&self.root, req, Some(&self.gh), words)
         }
 
         fn remote_has(&self, branch: &str) -> bool {
@@ -974,6 +1021,140 @@ mod tests {
         let newer = "1".repeat(40);
         old.replace = Some(&newer);
         assert!(refusal(f.publish(&old)).contains("not rebased"));
+    }
+
+    #[test]
+    fn a_key_in_a_commit_message_is_refused_wherever_the_repository_is() {
+        let f = fixture();
+        fs::write(f.gh_dir.join("private"), "").unwrap();
+        fs::write(f.worktree.join("a.txt"), "one\n").unwrap();
+        run(&f.worktree, &["add", "-A"]);
+        let key = format!("ghp_{}", "aB3".repeat(12));
+        run(&f.worktree, &["commit", "-q", "-m", &format!("Use {key}")]);
+        let msg = refusal(f.publish(&f.req("feat/x")));
+        assert!(msg.contains("message") && !msg.contains(&key), "{msg}");
+        assert!(!f.remote_has("feat/x"));
+    }
+
+    #[test]
+    fn a_private_word_never_goes_to_a_public_repository_and_is_never_repeated() {
+        let list = "zorblatt";
+        // In a file one commit adds and the next takes away.
+        let f = fixture();
+        f.commit("a.txt", "For Zorblatt\n");
+        f.commit("a.txt", "For them\n");
+        let msg = refusal(f.publish_knowing(list, &f.req("feat/x")));
+        assert!(msg.contains("a.txt in commit"), "{msg}");
+        assert!(!msg.to_lowercase().contains(list), "{msg}");
+        assert!(!f.remote_has("feat/x"));
+        // The same branch may go to a private repository, and the list says nothing when empty.
+        fs::write(f.gh_dir.join("private"), "").unwrap();
+        assert!(f.publish_knowing(list, &f.req("feat/x")).is_ok());
+
+        // In a file name, a commit message, the title and the description.
+        let f = fixture();
+        f.commit("zorblatt.txt", "one\n");
+        let msg = refusal(f.publish_knowing(list, &f.req("feat/x")));
+        assert!(msg.contains("a file name"), "{msg}");
+        let f = fixture();
+        f.commit("a.txt", "one\n");
+        let mut req = f.req("feat/x");
+        req.title = "Zorblatt fix";
+        assert!(refusal(f.publish_knowing(list, &req)).contains("the title"));
+        req.title = "Fix";
+        req.body = "Asked by zorblatt";
+        assert!(refusal(f.publish_knowing(list, &req)).contains("the description"));
+        run(
+            &f.worktree,
+            &["commit", "-q", "--amend", "-m", "For zorblatt"],
+        );
+        assert!(refusal(f.publish_knowing(list, &f.req("feat/x"))).contains("the message"));
+        assert!(!f.remote_has("feat/x"));
+    }
+
+    #[test]
+    fn a_file_that_is_public_with_the_word_in_it_can_still_be_edited() {
+        let f = fixture();
+        f.commit("a.txt", "zorblatt\n");
+        f.publish(&f.req("feat/x")).unwrap();
+        run(&f.worktree, &["push", "-q", "origin", "HEAD:main"]);
+        run(&f.worktree, &["fetch", "-q", "origin"]);
+        run(&f.worktree, &["checkout", "-q", "-b", "feat/y"]);
+        f.commit("a.txt", "zorblatt\nmore\n");
+        assert!(f.publish_knowing("zorblatt", &f.req("feat/y")).is_ok());
+    }
+
+    #[test]
+    fn a_private_list_that_cannot_be_used_stops_a_public_push_only() {
+        let f = fixture();
+        f.commit("a.txt", "one\n");
+        let msg = refusal(f.publish_knowing("broken(", &f.req("feat/x")));
+        assert!(msg.contains("line 1 of the private list"), "{msg}");
+        fs::write(f.gh_dir.join("private"), "").unwrap();
+        assert!(f.publish_knowing("broken(", &f.req("feat/x")).is_ok());
+    }
+
+    #[test]
+    fn a_real_mailbox_as_author_is_refused_for_a_public_repository() {
+        let f = fixture();
+        f.commit("a.txt", "one\n");
+        run(
+            &f.worktree,
+            &[
+                "commit",
+                "-q",
+                "--amend",
+                "--no-edit",
+                "--author=t <t@quill.example>",
+            ],
+        );
+        let msg = refusal(f.publish(&f.req("feat/x")));
+        assert!(msg.contains("no-reply"), "{msg}");
+        assert!(!msg.contains("quill"), "{msg}");
+        assert!(!f.remote_has("feat/x"));
+        fs::write(f.gh_dir.join("private"), "").unwrap();
+        assert!(f.publish(&f.req("feat/x")).is_ok());
+    }
+
+    #[test]
+    fn a_push_outside_a_worktree_is_held_to_the_same_checks() {
+        let f = fixture();
+        let sends = |texts: &[(&str, &str)], push: bool, list: &str| {
+            let words = PrivateWords::new(list, &[]);
+            private::outgoing(&f.worktree, texts, push, Some(&f.gh), words)
+        };
+        let refused = |r: Result<(), WorktreeError>| match r {
+            Err(WorktreeError::Refused(m)) => m,
+            other => panic!("expected a refusal, got {other:?}"),
+        };
+        f.commit("a.txt", "for Zorblatt\n");
+        assert!(sends(&[("the title", "Add")], true, "").is_ok());
+        assert!(refused(sends(&[], true, "zorblatt")).contains("a.txt in commit"));
+        // Without a push only the texts leave.
+        assert!(sends(&[("the title", "Add")], false, "zorblatt").is_ok());
+        assert!(refused(sends(&[("the title", "Zorblatt")], false, "zorblatt")).contains("title"));
+        fs::write(f.gh_dir.join("private"), "").unwrap();
+        assert!(sends(&[], true, "zorblatt").is_ok());
+        let key = format!("ghp_{}", "aB3".repeat(12));
+        assert!(refused(sends(&[("the title", &key)], false, "")).contains("credential"));
+
+        // A merge: what the other side brought is not read again, what the merge itself wrote is.
+        run(
+            &f.worktree,
+            &["checkout", "-q", "-b", "side", "origin/main"],
+        );
+        f.commit("b.txt", &format!("{key}\n"));
+        run(
+            &f.worktree,
+            &["update-ref", "refs/remotes/origin/side", "HEAD"],
+        );
+        run(&f.worktree, &["checkout", "-q", "feat/x"]);
+        run(&f.worktree, &["merge", "-q", "--no-edit", "side"]);
+        assert!(sends(&[], true, "").is_ok());
+        fs::write(f.worktree.join("a.txt"), format!("{key}\n")).unwrap();
+        run(&f.worktree, &["commit", "-q", "-a", "--amend", "--no-edit"]);
+        let msg = refused(sends(&[], true, ""));
+        assert!(msg.contains("a.txt in commit"), "{msg}");
     }
 
     #[test]
@@ -1171,7 +1352,8 @@ mod tests {
     fn a_missing_or_logged_out_gh_is_a_plain_code_after_the_push_checks() {
         let f = fixture();
         f.commit("a.txt", "one\n");
-        let err = publish_with(&f.root, &f.req("feat/x"), None).unwrap_err();
+        let err =
+            publish_with(&f.root, &f.req("feat/x"), None, PrivateWords::new("", &[])).unwrap_err();
         assert_eq!(err.code(), "gh_missing");
         fs::write(f.gh_dir.join("noauth"), "").unwrap();
         let err = f.publish(&f.req("feat/x")).unwrap_err();
