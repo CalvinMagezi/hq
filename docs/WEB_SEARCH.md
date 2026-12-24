@@ -78,6 +78,9 @@ when installed. Measured on 64 real pages, the native path returned a useful pag
 78%; most of the rest were sites that refuse non-browser clients, not pages that need
 JavaScript (`docs/plans/agent-browser-stage0.md`).
 
+With `save: true` it keeps the file itself in the vault (any type, up to 50 MB) and returns its
+path; see "Saving a file" in `docs/security/WEB_FETCH.md`.
+
 ## Checking it
 
 - `hq doctor` runs one test query per backend.
