@@ -28,7 +28,7 @@ impl AgentSession {
     /// Execute a single tool call with harness policy enforcement.
     /// Run one tool call and note how long it took, from its own start (a call that waited behind
     /// a mutating one in its batch is not charged for the wait).
-    pub(super) async fn execute_tool(&self, tc: &ToolCall) -> Result<hq_core::types::ToolResult> {
+    pub(crate) async fn execute_tool(&self, tc: &ToolCall) -> Result<hq_core::types::ToolResult> {
         let started_at = super::timing::unix_ms();
         let clock = std::time::Instant::now();
         let result = {
@@ -147,6 +147,11 @@ impl AgentSession {
                         },
                         &tc.name,
                     );
+                    // A chat that used the shell on another device, or before this one stopped
+                    // offering it, still reads of it in its history.
+                    if tc.name == crate::governance::folder_scope::BASH_TOOL {
+                        anyhow::bail!("{}", crate::bash_sandbox::REFUSAL_NO_SANDBOX);
+                    }
                     return Err(anyhow::anyhow!("unknown tool: {}.{suggestion}", tc.name));
                 }
             }
@@ -497,7 +502,10 @@ impl AgentSession {
         );
 
         // Calls that would each put a card on the owner's phone can share one (`run_steps.rs`).
-        let batch = Self::batch_of(tool_calls, &is_readonly);
+        let batch = {
+            let tools = self.tools.lock().await;
+            Self::batch_of(tool_calls, &is_readonly, |name| tools.get_shared(name))
+        };
         let mut results: Vec<Option<(String, Option<String>)>> = vec![None; tool_calls.len()];
         let mut i = 0;
         while i < tool_calls.len() {

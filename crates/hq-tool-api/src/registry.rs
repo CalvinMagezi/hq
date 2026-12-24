@@ -53,6 +53,16 @@ pub trait HqTool: Send + Sync {
         ValidationResult::ok()
     }
 
+    /// Why this well-formed call could not run on this device or on its computer right now: a
+    /// program that is not here, a computer that is off or locked down. Asked just before the
+    /// owner is asked and before an approval is spent, never for a call that needs no approval, so
+    /// it may look (a short question to a computer) but must change nothing. `None` when the call
+    /// can run or when that cannot be told: the call itself then says what is wrong. The words say
+    /// what is missing and what to do instead; the caller adds [`NOT_ASKED`].
+    async fn cannot_run_now(&self, _args: &Value) -> Option<String> {
+        None
+    }
+
     /// Execute the tool with the given arguments, returning a JSON result.
     /// Only called when `validate` returns `ValidationResult::Ok`.
     async fn execute(&self, args: Value) -> Result<Value>;
@@ -176,6 +186,11 @@ pub trait HqTool: Send + Sync {
         None
     }
 }
+
+/// What follows the reason from [`HqTool::cannot_run_now`], in every place that asks the owner.
+pub const NOT_ASKED: &str = "Nothing ran and the owner was not asked about it. If they already \
+    approved exactly this call, that approval is still unused: make the same call again once it \
+    can run.";
 
 /// Run `validate`, then `execute` only when it passes. Every caller of an
 /// `HqTool` goes through here, so a tool's validation is never skipped.

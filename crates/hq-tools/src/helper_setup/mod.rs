@@ -102,28 +102,6 @@ pub fn describe(args: &Value) -> Option<String> {
     Some(text)
 }
 
-/// The one computer to set up when the owner named none: the only one that answers. More than
-/// one is the owner's call, so it errors with the names.
-pub fn only_reachable_host() -> Result<Host> {
-    let mut up: Vec<Host> = crate::agent_host::all_hosts()?
-        .into_iter()
-        .filter(|h| h.version().is_ok())
-        .collect();
-    match up.len() {
-        0 => bail!(
-            "No computer is connected to HQ right now, so there is nowhere to set helpers up. Pair a computer or start HQ's host on this one."
-        ),
-        1 => Ok(up.remove(0)),
-        _ => bail!(
-            "More than one computer is connected ({}). Say which one to set up.",
-            up.iter()
-                .map(|h| h.name().to_string())
-                .collect::<Vec<_>>()
-                .join(", ")
-        ),
-    }
-}
-
 /// Starts `action` for `ids` (empty: every helper in the catalog) on `host` in the background and
 /// returns at once: an install and a sign-in take minutes, longer than a tool call may. The
 /// result is in `helper_status` and `helper_setup_runs`, and an inbox note says when it ends.
@@ -390,6 +368,13 @@ impl HqTool for HelperSetupTool {
     fn category(&self) -> &str {
         "harness"
     }
+    async fn cannot_run_now(&self, args: &Value) -> Option<String> {
+        if !changes_computer(&arg_str(args, "action")) {
+            return None;
+        }
+        crate::host_ready::blocked(&arg_str(args, "host"), crate::host_ready::Needs::Unlocked).await
+    }
+
     async fn execute(&self, args: Value) -> Result<Value> {
         let action = match arg_str(&args, "action").as_str() {
             "" => "status".to_string(),
@@ -409,7 +394,7 @@ impl HqTool for HelperSetupTool {
             .unwrap_or_default();
         let named = arg_str(&args, "host");
         let host = if named.is_empty() {
-            blocking(only_reachable_host).await??
+            blocking(crate::host_ready::only_reachable_host).await??
         } else {
             let name = named.clone();
             blocking(move || crate::agent_host::host(Some(&name))).await??

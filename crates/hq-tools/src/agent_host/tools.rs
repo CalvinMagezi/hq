@@ -400,6 +400,14 @@ impl HqTool for HostSendTool {
     fn requires_live_user_turn(&self) -> bool {
         true
     }
+    async fn cannot_run_now(&self, args: &Value) -> Option<String> {
+        let host = arg_str(args, "host");
+        if host.is_empty() {
+            return None;
+        }
+        crate::host_ready::blocked(&host, crate::host_ready::Needs::Unlocked).await
+    }
+
     async fn execute(&self, args: Value) -> Result<Value> {
         let host_arg = arg_str(&args, "host");
         let target = arg_str(&args, "target");

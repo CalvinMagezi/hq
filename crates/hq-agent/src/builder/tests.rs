@@ -219,6 +219,8 @@ pub(super) async fn build_measurement_session_with(
         ..Default::default()
     };
     config.relay.model = Some("relay".to_string());
+    // The shell is offered whether or not the machine running the tests has a sandbox.
+    config.governance.bash.sandbox = hq_core::config::BashSandboxMode::BestEffort;
     adjust(&mut config);
 
     let session_config = SessionConfig {
@@ -270,6 +272,35 @@ async fn a_mobile_chat_session_offers_neither_git_nor_the_self_updater() {
     // What a phone is for is still there, including the tools that drive remote coding hosts.
     for name in ["bash", "read_file", "task_list"] {
         assert!(mobile.iter().any(|n| n == name), "{name} missing on mobile");
+    }
+}
+
+/// Where a sandbox is required and there is none (a phone), no command could ever run: `bash` is
+/// not offered, the prompt does not name it, and a call to it says which ways work.
+#[tokio::test]
+async fn a_device_with_no_sandbox_is_never_offered_the_shell() {
+    use crate::bash_sandbox::{BashSettings, SandboxStatus, host_sandbox_status};
+    let session = build_measurement_session_with(SessionProfile::Full, |config| {
+        config.governance.bash.sandbox = hq_core::config::BashSandboxMode::Required;
+    })
+    .await;
+    let refusing = host_sandbox_status(&BashSettings::default()) == SandboxStatus::Refusing;
+    let names = session.tool_names().await;
+    assert_eq!(names.iter().any(|n| n == "bash"), !refusing);
+    if refusing {
+        let prompt = session.system_prompt().unwrap_or_default();
+        assert!(!prompt.contains(hq_core::machine::SHELL_LINE), "{prompt}");
+        let call = hq_core::types::ToolCall {
+            id: "c1".into(),
+            name: "bash".into(),
+            arguments: serde_json::json!({"command": "curl https://example.com/logo.png"}),
+        };
+        let told = session.execute_tool(&call).await.unwrap_err().to_string();
+        assert!(
+            told.contains("host_run") && told.contains("web_fetch"),
+            "{told}"
+        );
+        assert!(!told.contains("best_effort"), "no config file: {told}");
     }
 }
 
@@ -950,7 +981,7 @@ async fn a_mobile_turn_sends_a_small_fixed_prompt() {
     assert!(deferred.contains(&"harness_session_spawn".to_string()));
     assert!(
         deferred.contains(&"bash".to_string()),
-        "the shell is refused by default there, so it is loaded only when asked for"
+        "the shell is loaded only when asked for, on a device that has a sandbox for it"
     );
     assert!(!deferred.contains(&"vault_search".to_string()));
 }

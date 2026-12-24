@@ -90,11 +90,13 @@ async fn chat_session_with(
     adjust: impl FnOnce(SessionBuilder) -> SessionBuilder,
 ) -> crate::session::AgentSession {
     let vault = tempfile::TempDir::new().unwrap();
-    let config = HqConfig {
+    let mut config = HqConfig {
         openrouter_api_key: Some("test-key-no-network".to_string()),
         vault_path: vault.path().to_path_buf(),
         ..HqConfig::default()
     };
+    // The shell is offered whether or not the machine running the tests has a sandbox.
+    config.governance.bash.sandbox = hq_core::config::BashSandboxMode::BestEffort;
     let cwd = vault.path().to_path_buf();
     adjust(SessionBuilder::from_config(&config))
         .permission_mode(mode)
@@ -456,7 +458,7 @@ async fn every_listed_tool_name() -> std::collections::BTreeSet<String> {
     use hq_tool_catalogue::{ChatTurn, FileState, ToolServices, build_tools};
     use hq_tools_coding::file_edit::{FileHistory, FileStateCache};
     let dir = tempfile::TempDir::new().unwrap();
-    let config = HqConfig {
+    let mut config = HqConfig {
         vault_path: dir.path().to_path_buf(),
         self_update: hq_core::config::SelfUpdateConfig {
             enabled: true,
@@ -468,6 +470,8 @@ async fn every_listed_tool_name() -> std::collections::BTreeSet<String> {
         },
         ..HqConfig::default()
     };
+    // The shell is offered whether or not the machine running the tests has a sandbox.
+    config.governance.bash.sandbox = hq_core::config::BashSandboxMode::BestEffort;
     let mcp = ToolServices::mcp(
         std::sync::Arc::new(hq_vault::VaultClient::new(dir.path().to_path_buf()).unwrap()),
         std::sync::Arc::new(hq_db::Database::open_memory().unwrap()),

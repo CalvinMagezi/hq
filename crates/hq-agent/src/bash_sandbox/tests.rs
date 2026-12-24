@@ -359,8 +359,8 @@ fn default_policy_refuses_bash_when_no_backend_exists() {
         panic!("default settings must refuse without a backend");
     };
     assert!(
-        reason.contains("best_effort"),
-        "refusal must name the opt-out: {reason}"
+        reason.contains("host_run") && !reason.contains("best_effort"),
+        "the refusal names a way that works, not a config file: {reason}"
     );
 }
 
