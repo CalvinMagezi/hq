@@ -52,8 +52,15 @@ pub const BRIEFS_SUGGEST_WORK: &str = "briefs.suggest_work";
 /// turned on).
 pub const BRIEFS_SAY_NOTHING: &str = "briefs.say_nothing";
 
+/// How HQ speaks first: `message` (one morning message in the chat, and otherwise only when work is
+/// done or blocked) or `cards` (the three daily cards and the repeated asks). `message` unless the
+/// owner chose.
+pub const BRIEFS_STYLE: &str = "briefs.style";
+pub const STYLE_MESSAGE: &str = "message";
+pub const STYLE_CARDS: &str = "cards";
+
 /// Every key that may be stored.
-pub const KNOWN: [&str; 14] = [
+pub const KNOWN: [&str; 15] = [
     TOPICS_ENABLED,
     MEMORY_LEARNING,
     MEMORY_CONSOLIDATION,
@@ -68,6 +75,7 @@ pub const KNOWN: [&str; 14] = [
     BRIEFS_EVENING,
     BRIEFS_SUGGEST_WORK,
     BRIEFS_SAY_NOTHING,
+    BRIEFS_STYLE,
 ];
 
 /// Whether `value` is one this key accepts.
@@ -78,6 +86,7 @@ pub fn valid(key: &str, value: &str) -> bool {
             matches!(value, "true" | "false")
         }
         BRIEFS_MORNING | BRIEFS_MIDDAY | BRIEFS_EVENING => hq_core::briefs::valid_slot_pref(value),
+        BRIEFS_STYLE => matches!(value, STYLE_MESSAGE | STYLE_CARDS),
         HELPERS_ASK_LEVEL => matches!(value, "nothing" | "loses_work" | "everything"),
         FOCUS_MAX_LANES => matches!(value, "1" | "2" | "3" | "4" | "5"),
         OWNER_TIMEZONE => value.parse::<chrono_tz::Tz>().is_ok(),
@@ -123,6 +132,11 @@ pub fn set(db: &Database, key: &str, value: &str) -> Result<()> {
         )?;
         Ok(())
     })
+}
+
+/// Whether HQ keeps to the three moments ([`BRIEFS_STYLE`]) and not to the daily cards.
+pub fn three_moments(db: &Database) -> bool {
+    !matches!(get(db, BRIEFS_STYLE), Ok(Some(v)) if v == STYLE_CARDS)
 }
 
 /// Whether topics are on: the owner's answer when they gave one (on or off), else the config key.

@@ -325,6 +325,14 @@ impl TurnRecord {
             .unwrap_or_default()
     }
 
+    /// A pulse turn whose reply is news for the owner (work is done, or the day's summary), so it
+    /// alerts even when it asks nothing.
+    pub(super) fn tells_owner(&self) -> bool {
+        self.driver
+            .as_ref()
+            .is_some_and(|d| d.get("tell").and_then(Value::as_bool) == Some(true))
+    }
+
     /// Whether the pulse started this reply to see if anything is left for the owner.
     pub(super) fn is_pulse_wrap(&self) -> bool {
         self.driver

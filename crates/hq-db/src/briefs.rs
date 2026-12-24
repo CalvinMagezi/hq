@@ -239,6 +239,20 @@ pub fn current(db: &Database, today: &str, now: i64) -> Result<Option<Stored>> {
     })
 }
 
+/// Today's morning brief, whatever the owner did with it.
+pub fn morning_of(db: &Database, today: &str) -> Result<Option<Stored>> {
+    db.with_conn(|c| {
+        Ok(c.query_row(
+            &format!(
+                "SELECT {COLS} FROM briefs WHERE day = ?1 AND slot = 'morning' AND state <> 'held'"
+            ),
+            params![today],
+            read,
+        )
+        .optional()?)
+    })
+}
+
 pub fn get(db: &Database, id: &str) -> Result<Option<Stored>> {
     db.with_conn(|c| {
         Ok(c.query_row(

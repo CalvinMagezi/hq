@@ -5,6 +5,8 @@ use hq_core::types::{ValueItem, ValueKind};
 fn state() -> (tempfile::TempDir, Arc<WsState>) {
     let dir = tempfile::tempdir().unwrap();
     let state = Arc::new(WsState::new(dir.path().to_path_buf(), None));
+    use hq_db::owner_prefs::{BRIEFS_STYLE, STYLE_CARDS, set};
+    set(&state.db, BRIEFS_STYLE, STYLE_CARDS).unwrap();
     (dir, state)
 }
 
@@ -172,6 +174,18 @@ async fn tomorrow_morning_carries_the_task_and_restore_takes_it_back() {
     assert!(store::carry_for(&st.db, &tomorrow).unwrap().is_empty());
     let res = suggestion_handler(State(st), AxumPath(id), Json(choose("explode"))).await;
     assert_eq!(res.status(), axum::http::StatusCode::BAD_REQUEST);
+}
+
+#[tokio::test]
+async fn there_is_no_card_when_the_summary_is_a_chat_message() {
+    use hq_db::owner_prefs::{BRIEFS_STYLE, clear};
+    let (_d, st) = state();
+    seed(&st);
+    let out = json_of(current_handler(State(st.clone())).await).await;
+    assert!(out["brief"].is_object());
+    clear(&st.db, BRIEFS_STYLE).unwrap();
+    let out = json_of(current_handler(State(st)).await).await;
+    assert_eq!(out["brief"], Value::Null);
 }
 
 #[tokio::test]

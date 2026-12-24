@@ -1,11 +1,35 @@
 ---
 audience: owner
 order: 83
-summary: "Three short cards a day, built on the device with no model."
-updated: 2026-12-17
+summary: "One morning message in the chat, or three short cards a day."
+updated: 2026-12-24
 ---
 
 # Daily briefs
+
+HQ speaks first at three moments: when work you walked away from is done, when it is truly blocked, and
+once a day in the morning. The first two are in `docs/WEB_PUSH.md` ("The three moments"). This page is
+about the third, and about the three daily cards it replaced.
+
+## The morning message
+
+One ordinary message in your chat: at most three things that matter, what HQ would do first, and
+buttons that answer it. It scrolls away like any reply.
+
+- **When.** At `briefs.morning` (07:30 unless you chose another time), whether or not you are in the app.
+  It waits for a reply that is being written and for a walk-away to end, and it is skipped when it would be more than three hours late.
+- **Whether.** The same rules as the morning card below: an empty day, an unchanged day and three
+  mornings nobody read are all silent. It counts as read once HQ sees any sign of you after it.
+- **Cost.** One short turn of your usual model. The model is given task ids and counts and reads the
+  rest through its tools, so the card's own rows still never leave the device. When no lane has room, or
+  that turn is lost, HQ says the counts in fixed words and calls no model.
+- **Overnight.** What finished in quiet hours, or in the small hours before it, goes in it and is not a
+  message of its own.
+
+`briefs.style` is `message` (the default) or `cards`. The Briefs card in Settings changes it. With
+`cards`, everything below applies, and the pulse repeats an unanswered question as it used to.
+
+## The three daily cards
 
 Three short cards a day: a morning look at what can be done today, a midday look at what moved, and an
 evening look back with up to three things a helper could take overnight. Design and the reasons for
@@ -123,7 +147,7 @@ nothing started.
 
 ## Settings
 
-Owner preferences (`hq_db::owner_prefs`): `briefs.morning`, `briefs.midday`, `briefs.evening` (`HH:MM` or
+Owner preferences (`hq_db::owner_prefs`): `briefs.style` (`message` or `cards`), `briefs.morning`, `briefs.midday`, `briefs.evening` (`HH:MM` or
 `off`), `briefs.suggest_work` and `briefs.say_nothing` (`true` or `false`). `daemon.daily_brief` is the
 master switch.
 

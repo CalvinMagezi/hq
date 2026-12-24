@@ -208,7 +208,22 @@ each item's `alert` field, so the phone posts a notice only for those.
 No setting was added. The Updates switch on a browser (and the phone's Updates channel) controls the
 reply notice, and Needs you controls the "needs you" one.
 
-### The pulse: what HQ does while you are away
+### The three moments
+
+`hq_core::pulse::moments` is how the pulse decides unless the owner picked the daily cards
+(`briefs.style: cards`, `docs/BRIEFS.md`). HQ reaches out:
+
+- **When work is done.** Helpers finished since HQ last told you, nothing is running and you have been away for
+  20 minutes: one turn says the outcome with a link. It alerts even when it asks nothing. At most 8 in one away stretch.
+- **When it is blocked.** The card's own first push, and nothing after it. Neither 30 minutes nor 2 hours
+  later is there another. A question with a reversible default is still answered with it as late as before.
+- **Once a day.** The morning message (`docs/BRIEFS.md`).
+
+Everything else is silent: tasks that only wait are left for the morning (`left_for_summary` in the
+ledger), and there is no "While you were away" card when you come back. During a walk-away nothing is
+said, and the summary raised when it or a charter ends counts as "done", so it is not said twice.
+
+### The pulse with the daily cards: what HQ does while you are away
 
 `hq_core::pulse` (pure planner), `hq_db::pulse` (tables `pulse_episodes` and `pulse_ledger`, facts)
 and `hq_web::pulse` (the runner, the last step of each driver pass) are HQ's one answer to "the
