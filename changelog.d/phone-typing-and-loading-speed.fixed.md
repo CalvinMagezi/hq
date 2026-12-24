@@ -1,0 +1,1 @@
+**The phone app is quicker under your thumb.** Every letter you typed and every word of a reply redrew the whole app; now only what changed is drawn, so typing, streaming and editing notes are lighter. A note opens as soon as HQ sends it, and Needs you, Tasks and Helpers ask their questions together instead of one after another.

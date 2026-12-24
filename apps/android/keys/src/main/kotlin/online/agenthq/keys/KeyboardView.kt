@@ -2,6 +2,7 @@ package online.agenthq.keys
 
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.AnimationVector1D
+import androidx.compose.animation.core.Easing
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -24,15 +25,23 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.PointerInputScope
@@ -45,9 +54,11 @@ import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.onClick
+import androidx.compose.ui.semantics.onLongClick
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
@@ -58,6 +69,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlin.math.floor
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -65,13 +77,14 @@ import kotlinx.coroutines.launch
 @Composable
 internal fun KeyboardView(
     layout: KeyboardLayout,
-    strip: Strip,
+    strip: () -> Strip,
     onPress: () -> Unit,
     onKey: (Key) -> Unit,
     onRepeat: (Repeat) -> Unit,
     onPick: (Candidate) -> Unit,
     panel: ClipPanel = ClipPanel.None,
     mic: MicKey = MicKey.None,
+    cursor: CursorSlide = CursorSlide.None,
 ) {
     val top = if (layout.compact) Tokens.CompactTouchTarget else Tokens.TouchTarget
     val keyHeight = keyHeight(LocalConfiguration.current.screenHeightDp.dp, layout.rows.size, top)
@@ -82,6 +95,7 @@ internal fun KeyboardView(
         Column(
             // From Android 15 the keyboard's window runs under the navigation bar.
             Modifier.fillMaxWidth().background(Tokens.Ground)
+                .drawBehind { horizon() }
                 .windowInsetsPadding(WindowInsets.navigationBars.union(WindowInsets.displayCutout).only(WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom))
                 .padding(Tokens.KeyInset),
         ) {
@@ -89,7 +103,7 @@ internal fun KeyboardView(
             if (panel.clips != null) {
                 ClipboardPanel(panel.clips, (keyHeight + Tokens.KeyInset * 2) * layout.rows.size, panel.actions)
             } else {
-                CompositionLocalProvider(LocalDensity provides keyDensity) { Keys(layout, keyHeight, onPress, onKey, onRepeat) }
+                CompositionLocalProvider(LocalDensity provides keyDensity) { Keys(layout, keyHeight, onPress, onKey, onRepeat, cursor) }
             }
         }
     }
@@ -102,33 +116,59 @@ private fun keyHeight(screen: Dp, rows: Int, top: Dp): Dp {
 }
 
 @Composable
-private fun Keys(layout: KeyboardLayout, height: Dp, onPress: () -> Unit, onKey: (Key) -> Unit, onRepeat: (Repeat) -> Unit) {
+private fun Keys(layout: KeyboardLayout, height: Dp, onPress: () -> Unit, onKey: (Key) -> Unit, onRepeat: (Repeat) -> Unit, cursor: CursorSlide) {
     val rows by rememberUpdatedState(layout.rows)
     val press by rememberUpdatedState(onPress)
     val type by rememberUpdatedState(onKey)
     val repeat by rememberUpdatedState(onRepeat)
+    val arrows by rememberUpdatedState(cursor)
+    var sliding by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     val glows = remember { HashMap<KeyPosition, Animatable<Float, AnimationVector1D>>() }
     val touches = remember {
-        KeyTouches({ rows }, object : KeyTouches.Listener {
+        lateinit var made: KeyTouches
+        made = KeyTouches({ rows }, object : KeyTouches.Listener {
             private var held: Job? = null
+            private var hold: Job? = null
 
             override fun landed(at: KeyPosition) {
+                hold?.cancel()
                 press()
                 scope.launch { glows[at]?.snapTo(1f) }
             }
 
             override fun lifted(at: KeyPosition) {
-                scope.launch { glows[at]?.animateTo(0f, tween(GLOW_FADE_MS)) }
+                scope.launch { glows[at]?.animateTo(0f, tween(GLOW_FADE_MS, easing = GlowSteps)) }
             }
 
             override fun type(key: Key) = type(key)
+
+            override fun mayHold(finger: Long) {
+                hold = scope.launch {
+                    delay(HOLD_MS)
+                    made.held(finger)
+                }
+            }
+
+            override fun slideStarted(): Boolean {
+                sliding = arrows.step != null
+                return sliding
+            }
+
+            override fun slide(step: Int) {
+                arrows.step?.invoke(step)
+            }
+
+            override fun slideEnded() {
+                sliding = false
+            }
 
             override fun backspaceHeld(held: Boolean) {
                 this.held?.cancel()
                 this.held = if (held) scope.launch { repeatDeletes { repeat(it) } } else null
             }
         })
+        made
     }
     Column(Modifier.fillMaxWidth().pointerInput(touches) { follow(touches) }) {
         for ((rowIndex, row) in rows.withIndex()) {
@@ -145,6 +185,13 @@ private fun Keys(layout: KeyboardLayout, height: Dp, onPress: () -> Unit, onKey:
                             capsLock = shift && layout.capsLock,
                         ),
                         glow,
+                        rail = if (key.label == " " && cursor.step != null) ({ sliding }) else null,
+                        holdHint = key.hint?.let { mark ->
+                            {
+                                press()
+                                type(Key(mark))
+                            }
+                        },
                         // The screen reader's way in.
                         click = {
                             press()
@@ -175,6 +222,7 @@ private suspend fun PointerInputScope.follow(touches: KeyTouches) = awaitPointer
             val x = change.position.x / size.width
             val y = change.position.y / size.height
             when {
+                change.pressed && change.previousPressed -> touches.move(finger, x)
                 change.changedToDownIgnoreConsumed() -> touches.down(finger, x, y)
                 // Compose reports a touch the system took back as an up that is already used.
                 change.changedToUpIgnoreConsumed() -> if (change.isConsumed) touches.cancel(finger) else touches.up(finger, x, y)
@@ -192,6 +240,9 @@ private fun KeyboardKey(
     key: Key,
     look: KeyLook,
     glow: Animatable<Float, AnimationVector1D>,
+    /** Set on a space bar that can be slid, and says whether it is being. */
+    rail: (() -> Boolean)?,
+    holdHint: (() -> Unit)?,
     click: () -> Unit,
     modifier: Modifier,
 ) {
@@ -209,6 +260,7 @@ private fun KeyboardKey(
         KeyAction.ENTER -> ({ enterIcon(look.enter, ink) })
         else -> null
     }
+    val holdLabel = key.hint?.let { stringResource(R.string.type_mark, it) }
     Box(
         modifier = modifier
             .semantics(mergeDescendants = true) {
@@ -219,6 +271,12 @@ private fun KeyboardKey(
                     click()
                     true
                 }
+                if (holdHint != null) {
+                    onLongClick(holdLabel) {
+                        holdHint()
+                        true
+                    }
+                }
             }
             .clip(RoundedCornerShape(Tokens.SmallRadius))
             .background(if (look.shifted) Tokens.BrandGreen else Tokens.Panel)
@@ -226,6 +284,7 @@ private fun KeyboardKey(
             .drawBehind {
                 glow(glow.value)
                 icon?.invoke(this)
+                if (rail != null) rail(rail())
             },
         contentAlignment = Alignment.Center,
     ) {
@@ -237,6 +296,15 @@ private fun KeyboardKey(
             }
             BasicText(key.label, maxLines = 1, softWrap = false, style = TextStyle(color = ink, fontSize = size))
         }
+        key.hint?.let {
+            // A fixed size: with large text it would run into the letter, which does grow.
+            val small = with(LocalDensity.current) { 11.dp.toSp() }
+            BasicText(
+                it,
+                Modifier.align(Alignment.TopEnd).padding(end = 5.dp, top = 2.dp).clearAndSetSemantics {},
+                style = TextStyle(color = ink.copy(alpha = QUIET), fontSize = small),
+            )
+        }
     }
 }
 
@@ -245,6 +313,24 @@ private fun DrawScope.glow(strength: Float) {
     drawRect(Tokens.BrandGreen, alpha = GLOW_FILL * strength)
     // Half of the stroke falls outside the clip, so this shows as a 2 dp edge.
     drawRoundRect(Tokens.BrandGreen, alpha = strength, cornerRadius = CornerRadius(Tokens.SmallRadius.toPx()), style = Stroke(width = 4.dp.toPx()))
+}
+
+/** A thin line on the space bar that says it can be slid, lit while it is. */
+private fun DrawScope.rail(lit: Boolean) {
+    val y = size.height / 2
+    val half = size.width * if (lit) 0.4f else 0.16f
+    drawLine(
+        if (lit) Tokens.BrandGreen else Tokens.Muted.copy(alpha = QUIET),
+        Offset(size.width / 2 - half, y),
+        Offset(size.width / 2 + half, y),
+        strokeWidth = 2.dp.toPx(),
+        cap = StrokeCap.Round,
+    )
+}
+
+/** A hairline of light along the top edge, brightest in the middle. */
+private fun DrawScope.horizon() {
+    drawRect(Brush.horizontalGradient(listOf(Color.Transparent, Tokens.BrandGreen.copy(alpha = 0.55f), Color.Transparent)), size = Size(size.width, 1.dp.toPx()))
 }
 
 private val EnterKey.label: Int
@@ -257,11 +343,22 @@ private val EnterKey.label: Int
         EnterKey.DONE -> R.string.enter_done
     }
 
+/** How strongly the marks that are only hints are drawn. */
+private const val QUIET = 0.5f
 private const val SMALL_MARKS = ".,'"
 private const val MOST_OF_SCREEN = 0.55f
 private const val MAX_KEY_TEXT_SCALE = 1.3f
 private const val GLOW_FILL = 0.4f
-private const val GLOW_FADE_MS = 220
+private const val GLOW_FADE_MS = 200
+private const val GLOW_STEPS = 4
+/** Long enough that a slow thumb still types its letter. */
+private const val HOLD_MS = 350L
+
+/**
+ * The glow goes out in a few steps and not on every frame. A value that has not changed repaints nothing, so a
+ * key is painted four times as it fades instead of a dozen or more.
+ */
+private val GlowSteps = Easing { floor(it * GLOW_STEPS) / GLOW_STEPS }
 
 /** The clipboard's side of the keyboard. [clips] is null while the keys are showing. */
 internal class ClipPanel(
@@ -275,6 +372,13 @@ internal class ClipPanel(
     }
 }
 
+/** Sliding along the space bar. [step] moves the cursor by one, and is null where that cannot be done. */
+internal class CursorSlide(val step: ((Int) -> Unit)?) {
+    companion object {
+        val None = CursorSlide(null)
+    }
+}
+
 /** The mic button. [shown] is false in password fields. */
 internal class MicKey(val shown: Boolean, val state: VoiceState, val tap: () -> Unit) {
     companion object {
@@ -284,7 +388,7 @@ internal class MicKey(val shown: Boolean, val state: VoiceState, val tap: () -> 
 
 /** The row above the keys: the clipboard button, then suggestions or the last copy, then the mic. */
 @Composable
-private fun TopRow(strip: Strip, onPick: (Candidate) -> Unit, panel: ClipPanel, mic: MicKey, height: Dp, onPress: () -> Unit) {
+private fun TopRow(strip: () -> Strip, onPick: (Candidate) -> Unit, panel: ClipPanel, mic: MicKey, height: Dp, onPress: () -> Unit) {
     val half = Tokens.KeyInset
     val button = Modifier.padding(half).size(Tokens.TouchTarget, height).clip(RoundedCornerShape(Tokens.SmallRadius))
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
@@ -300,10 +404,14 @@ private fun TopRow(strip: Strip, onPick: (Candidate) -> Unit, panel: ClipPanel, 
         )
         val offered = panel.offered
         val voice = mic.state
+        // Each letter changes the words, but seldom which of these shows, and only that is read here.
+        val current by rememberUpdatedState(strip)
+        val suggesting by remember { derivedStateOf { current().visible } }
+        val idle by remember { derivedStateOf { current().candidates.all { it.next } } }
         when {
             voice != VoiceState.Off -> VoiceLine(voice, Modifier.weight(1f).height(height))
             panel.clips != null -> Box(Modifier.weight(1f))
-            strip.candidates.all { it.next } && offered != null -> {
+            offered != null && idle -> {
                 val shown = stringResource(R.string.paste_clip, offered.text.take(60).replace('\n', ' '))
                 Box(
                     Modifier.weight(1f).padding(half).height(height)
@@ -318,11 +426,13 @@ private fun TopRow(strip: Strip, onPick: (Candidate) -> Unit, panel: ClipPanel, 
                     BasicText(shown, maxLines = 1, overflow = TextOverflow.Ellipsis, style = TextStyle(color = Tokens.BrandGreen, fontSize = 16.sp))
                 }
             }
-            strip.visible -> SuggestionStrip(
-                strip,
-                {
-                    onPress()
-                    onPick(it)
+            suggesting -> SuggestionStrip(
+                current,
+                remember(onPress, onPick) {
+                    { picked: Candidate ->
+                        onPress()
+                        onPick(picked)
+                    }
                 },
                 height,
                 Modifier.weight(1f),
@@ -364,7 +474,8 @@ private fun VoiceLine(state: VoiceState, modifier: Modifier) {
 }
 
 @Composable
-private fun SuggestionStrip(strip: Strip, onPick: (Candidate) -> Unit, height: Dp, modifier: Modifier) {
+private fun SuggestionStrip(words: () -> Strip, onPick: (Candidate) -> Unit, height: Dp, modifier: Modifier) {
+    val strip = words()
     val half = Tokens.KeyInset
     val label = stringResource(R.string.suggestions)
     Row(

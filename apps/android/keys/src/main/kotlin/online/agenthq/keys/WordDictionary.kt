@@ -4,6 +4,7 @@ import online.agenthq.lexicon.WordList
 import android.content.res.Resources
 import android.os.Handler
 import android.os.Looper
+import android.os.Process
 
 /**
  * Loads the bundled word lists once, on a background thread, the first time a field wants suggestions.
@@ -19,10 +20,7 @@ internal class WordDictionary(private val resources: Resources, private val onRe
     fun current(): WordList? {
         if (!started && !released) {
             started = true
-            Thread({ load() }, "keys-dictionary").apply {
-                isDaemon = true
-                priority = Thread.MIN_PRIORITY
-            }.start()
+            Thread({ load() }, "keys-dictionary").apply { isDaemon = true }.start()
         }
         return loaded
     }
@@ -33,6 +31,9 @@ internal class WordDictionary(private val resources: Resources, private val onRe
     }
 
     private fun load() {
+        // A little below the keys, but not in the background group, where the list takes many times as long to
+        // be ready for the same work.
+        Process.setThreadPriority(Process.THREAD_PRIORITY_LESS_FAVORABLE)
         val built = runCatching { WordList.load(resources).also { it.completions } }.getOrNull() ?: return
         if (released) return
         loaded = built

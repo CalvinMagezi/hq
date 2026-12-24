@@ -3,6 +3,7 @@ package example.hq.spike.ui.chat
 import example.hq.spike.data.Advice
 import example.hq.spike.data.AdviceRunning
 import example.hq.spike.data.Offer
+import example.hq.spike.data.QuickKind
 import example.hq.spike.data.ToolStep
 import example.hq.spike.data.WorkMeta
 import example.hq.spike.ui.chat.blocks.Attachment
@@ -32,6 +33,8 @@ data class UiMessage(
     val offer: Offer? = null,
     /** The answers this card offers as buttons, chosen at the source; a tap sends one as the reply to this card. */
     val quickReplies: List<String> = emptyList(),
+    /** Whether those buttons are a question's answers, steps to tick off, or what to say next. */
+    val quickKind: QuickKind = QuickKind.Ask,
     /** The settings cards under this reply, by id; each is read from HQ when it is drawn. */
     val settingsCards: List<String> = emptyList(),
     /** Outside-text source that tainted this reply (`meta.taint`), when non-null. */
@@ -59,9 +62,9 @@ data class UiMessage(
 ) {
     companion object {
         /** A saved message: the attachment marker the server appends is split off into [files]. */
-        fun saved(id: String, speaker: Speaker, content: String, tools: List<ToolStep> = emptyList(), createdAt: String = "", spoken: Boolean = false, offer: Offer? = null, clientId: String? = null, replyFiles: List<Attachment> = emptyList(), marks: Marks = Marks(), quickReplies: List<String> = emptyList(), work: WorkMeta = WorkMeta(), settingsCards: List<String> = emptyList(), taint: String? = null, advice: List<Advice> = emptyList()): UiMessage {
+        fun saved(id: String, speaker: Speaker, content: String, tools: List<ToolStep> = emptyList(), createdAt: String = "", spoken: Boolean = false, offer: Offer? = null, clientId: String? = null, replyFiles: List<Attachment> = emptyList(), marks: Marks = Marks(), quickReplies: List<String> = emptyList(), work: WorkMeta = WorkMeta(), settingsCards: List<String> = emptyList(), taint: String? = null, advice: List<Advice> = emptyList(), quickKind: QuickKind = QuickKind.Ask): UiMessage {
             // Only the user's own messages carry the marker; a model reply that contains one is just text.
-            if (speaker != Speaker.User) return UiMessage(id, speaker, content, tools, createdAt = createdAt, files = replyFiles, offer = offer, quickReplies = quickReplies, settingsCards = settingsCards, taint = taint, clientId = clientId, replyTo = marks.replyTo, starred = marks.starred, offRecord = marks.offRecord, work = work, advice = advice)
+            if (speaker != Speaker.User) return UiMessage(id, speaker, content, tools, createdAt = createdAt, files = replyFiles, offer = offer, quickReplies = quickReplies, quickKind = quickKind, settingsCards = settingsCards, taint = taint, clientId = clientId, replyTo = marks.replyTo, starred = marks.starred, offRecord = marks.offRecord, work = work, advice = advice)
             val (text, files) = Attachments.split(content)
             return UiMessage(id, speaker, text, tools, createdAt = createdAt, files = files, spoken = spoken, clientId = clientId, replyTo = marks.replyTo, starred = marks.starred, offRecord = marks.offRecord, work = work)
         }

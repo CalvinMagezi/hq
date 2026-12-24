@@ -201,6 +201,9 @@ impl HqTool for WatchCreateTool {
     fn tool_policy(&self) -> ToolPolicy {
         ToolPolicy::Weak
     }
+    fn checks_arguments(&self) -> bool {
+        true
+    }
     async fn execute(&self, args: Value) -> Result<Value> {
         let origin = require_origin(&self.origin)?;
         let prompt = arg_str(&args, "prompt");

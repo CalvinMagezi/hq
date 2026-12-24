@@ -8,7 +8,7 @@ use super::*;
 pub(super) const MAX_CHAIN_DEPTH: i64 = 5;
 
 pub(super) const EVENT_CHAIN_WAKE: &str = "chain_wake";
-pub(super) const MODE_CHAIN: &str = "chain";
+pub(crate) const MODE_CHAIN: &str = "chain";
 
 /// A task another one was waiting on that this close frees.
 #[derive(Debug, PartialEq, Eq)]

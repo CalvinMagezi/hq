@@ -111,7 +111,7 @@ export function useTopicChat({ topicId, known, connected, connState, send, outbo
   const last = messages.length > 0 ? messages[messages.length - 1] : null
   const quick = !running && last ? quickState(messages, last) : null
   const pickQuick = (text: string) => {
-    if (threadId && last && connected && !running) sendTo(threadId, text, [], last.messageId)
+    if (threadId && last && connected && !running) sendTo(threadId, text, [], last.quickKind === 'next' ? undefined : last.messageId)
     else draft.setText(text)
   }
 
