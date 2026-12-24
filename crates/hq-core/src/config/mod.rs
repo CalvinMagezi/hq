@@ -563,6 +563,19 @@ fn effective_profile(configured: Profile, platform: Platform) -> Profile {
     }
 }
 
+/// The `HQ_` variables. An empty HQ_VAULT_PATH (a script whose own variable was not set) counts as
+/// not set: read as a path it is the folder HQ was started in, which would become a second vault.
+fn env_layer() -> Env {
+    let env = Env::prefixed("HQ_");
+    let blank = std::env::var_os("HQ_VAULT_PATH").is_some_and(|v| v.is_empty());
+    let env = if blank {
+        env.ignore(&["vault_path"])
+    } else {
+        env
+    };
+    env.split("__")
+}
+
 fn home_vault_path() -> PathBuf {
     dirs::home_dir()
         .unwrap_or_else(|| PathBuf::from("."))
@@ -888,9 +901,12 @@ impl HqConfig {
             // `.split("__")` maps a double underscore to nesting, so secrets on
             // nested config sections (relay/remote_mcp) can be
             // set via env instead of committed-shaped plaintext YAML.
-            .merge(Env::prefixed("HQ_").split("__"));
+            .merge(env_layer());
 
         let mut config: HqConfig = figment.extract()?;
+        if config.vault_path.as_os_str().is_empty() {
+            config.vault_path = default_vault_path();
+        }
         config.profile = effective_profile(config.profile, Platform::current());
         set_http_referer(config.http_referer.clone());
         if let Some(raw) = text.as_deref() {
