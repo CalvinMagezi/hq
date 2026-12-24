@@ -83,6 +83,7 @@ pub mod night;
 pub mod note_index;
 pub mod notify;
 pub mod owner_attestation;
+pub mod pdf_form;
 pub mod phone_adb;
 pub mod pr_merge;
 pub mod pr_watch;

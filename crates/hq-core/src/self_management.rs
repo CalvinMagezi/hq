@@ -90,6 +90,14 @@ pub const TOOLS: &[Entry] = &[
         in_chat: true,
         instead: "ask in the main chat what you can change",
     },
+    // Puts the owner's saved signature on a file, so only their own typed turn has it.
+    Entry {
+        tool: "pdf_sign",
+        class: Class::Read,
+        withheld_on: NOT_TYPED,
+        in_chat: true,
+        instead: "ask in the main chat to sign it",
+    },
     Entry {
         tool: "task_lifecycle_set",
         class: Class::Change,

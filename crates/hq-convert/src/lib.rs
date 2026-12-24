@@ -26,6 +26,7 @@ pub mod note_pdf;
 pub mod ocr;
 pub mod outbound;
 pub mod pandoc;
+pub mod pdf_form;
 pub mod types;
 pub mod vault_guard;
 

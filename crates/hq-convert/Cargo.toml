@@ -21,6 +21,13 @@ regex = { workspace = true }
 # itself once.
 hayro-interpret = "0.10"
 kurbo = "0.13"
+# Filling and signing PDF forms (`pdf_form`). `lopdf` reads and writes the file; `hayro` draws a
+# page so HQ can look at it (its version must match `hayro-interpret` above).
+lopdf = { version = "0.48", default-features = false }
+hayro = "0.10"
+# Letters Helvetica cannot write (such as ŋ) are drawn from the outlines of a font HQ already ships.
+ttf-parser = "0.25"
+typst-assets = { version = "=0.15.1", features = ["fonts"] }
 # `ingest/pdf_limits.rs` looks inside packed parts before the reader does; both already there too.
 flate2 = { workspace = true }
 memchr = "2"

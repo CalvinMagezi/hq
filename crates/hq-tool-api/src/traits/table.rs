@@ -57,6 +57,8 @@ pub(super) const TABLE: &[(&str, &[Trait])] = &[
     ("convert_to_markdown", &[ConnectorConfirm, UntrustedSource]),
     ("file_deliver", &[]),
     ("look_at_image", &[UntrustedSource]),
+    ("pdf_form", &[UntrustedSource]),
+    ("pdf_sign", &[UntrustedSource]),
     ("ocr_extract_text", &[ConnectorConfirm, UntrustedSource]),
     ("vault_export", &[Export]),
     ("vault_export_pdf", &[Export]),

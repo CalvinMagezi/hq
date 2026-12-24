@@ -71,6 +71,13 @@
   tools: [vault_import]
   needs: [model]
 
+- id: fill-form
+  group: documents
+  says: Fill in and sign a PDF form
+  example: Fill in the PDF form I just sent
+  tools: [pdf_form, pdf_sign]
+  needs: [model]
+
 - id: tidy-notes
   group: notes
   says: Find broken links in your notes

@@ -277,6 +277,8 @@ fn chat_routes(router: Router<Arc<WsState>>) -> Router<Arc<WsState>> {
         .route("/api/pin", axum::routing::post(api::pin_toggle_handler))
         .route("/api/vault-asset", get(api::vault_asset_handler))
         .route("/api/chat/uploads", chat_uploads::route())
+        .route("/api/signature", signature_api::route())
+        .route("/api/signature/photo", signature_api::photo_route())
         .route(
             "/api/threads",
             get(threads_api::list_threads_handler).post(threads_api::create_thread_handler),
