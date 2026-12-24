@@ -19,12 +19,15 @@
 # handoff only stages a finished note under Notebooks/ and files one owner card; nothing is applied until the owner taps Approve, and the apply code is unreachable from any tool.
 # task_bulk parks, unparks and restores with no card, as task_shelve, task_unshelve and task_restore do; applying an archive asks (needs_owner), with the whole list on the card, and an undo only reverses the caller's own batch.
 # initiative_merge is the owner's own tidy: it refuses every agent and helper, only counts unless told to apply, keeps every task and id, and undo takes it back.
+# canvas only writes a canvas note under the owner's own folders (never _ or . or instruction folders) and picture files under Exports/, and an edit keeps the text it replaces; canvas_look only saves the pictures it shows under Exports/Checks/. Nothing leaves the device.
 # Add a line only after deciding the tool needs no approval.
 # pr_watch only reads pull request checks through the owner's computer and posts one chat line and one notification when they settle: no model call, at most 10 watches, closed to unattended turns (`requires_live_user_turn`), and the text it writes carries only repository names and numbers.
 # trace_export copies ledger rows the owner can already read with `trace` into a new file on the owner's own disk (`_data/ledger/exports/`, mode 0600). It sends nothing out, changes no existing file and reaches only the MCP door on the full key.
 agent_delegate
 session_message_send
 brand_assets_add
+canvas
+canvas_look
 command_request
 context_note_write
 convert_from_markdown

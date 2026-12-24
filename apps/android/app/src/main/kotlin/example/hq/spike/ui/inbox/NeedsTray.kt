@@ -89,6 +89,7 @@ fun NeedsTrayStrip(ui: InboxUi, actions: InboxActions, onReview: (InboxCard?) ->
                 Text(card?.title ?: stringResource(R.string.approval_banner_label), style = HqType.BodyBold, color = Mts.Ink, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 val line = card?.sends?.lines?.joinToString(" ")?.ifBlank { null } ?: card?.body?.ifBlank { null }
                 line?.let { Text(it, style = HqType.BodySm, color = Mts.InkMuted, maxLines = 2, overflow = TextOverflow.Ellipsis) }
+                card?.topic?.let { InTopicLine(it) }
             }
             IconAction(HqIcons.Close, stringResource(R.string.close), iconSize = 20.dp) { onHide() }
         }

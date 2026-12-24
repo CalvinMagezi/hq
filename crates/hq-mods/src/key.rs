@@ -15,6 +15,7 @@ pub const RESERVED: &[&str] = &[
     "Alt+CmdOrCtrl+R",
     "Alt+Shift+CmdOrCtrl+R",
     "Shift+CmdOrCtrl+D",
+    "Shift+CmdOrCtrl+F",
     "Shift+CmdOrCtrl+O",
     "Shift+CmdOrCtrl+R",
     "Shift+CmdOrCtrl+T",

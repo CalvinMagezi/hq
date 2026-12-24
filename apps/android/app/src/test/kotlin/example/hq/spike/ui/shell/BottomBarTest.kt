@@ -68,6 +68,13 @@ class BottomBarTest {
         rule.onNodeWithContentDescription("Topics, HQ is working on one").assertIsDisplayed()
     }
 
+    @Test fun theTopicsTabCountsNewAnswersInPlaceOfTheDot() {
+        rule.setContent { HqTheme { BottomBar(Place.Chat, chatCount = 0, topicsDot = true, topicsUnread = 2) {} } }
+        rule.onNodeWithTag("topics-count", useUnmergedTree = true).assertIsDisplayed()
+        assertEquals(0, rule.onAllNodesWithTagCount("topics-dot"))
+        rule.onNodeWithContentDescription("Topics, 2 have new answers").assertIsDisplayed()
+    }
+
     @Test fun noDotUnlessAsked() {
         rule.setContent { HqTheme { BottomBar(Place.Chat, chatCount = 0) {} } }
         assertEquals(0, rule.onAllNodesWithTagCount("notes-dot"))

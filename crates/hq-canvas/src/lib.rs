@@ -1,0 +1,120 @@
+//! HQ's design canvas.
+//!
+//! An agent writes what is on the canvas (boards, rows, columns, text, parts of a screen, mind
+//! maps, flowcharts) and never where. This crate does the geometry, draws it, and says what a
+//! person would see wrong. The markup is described in [`REFERENCE`].
+//!
+//! The path from words to pixels is one way: `parse` (markup to a tree) then `scene` (tree to
+//! laid out drawing, with every element's box) then `render` (drawing to PNG, JPG or SVG).
+//! `lint` reads the laid out scene, and `edit` changes the markup by element id.
+//!
+//! Nothing here opens a file or a socket: pictures come in through [`Assets`].
+
+mod diagram;
+mod edit;
+mod error;
+pub mod fonts;
+mod icons;
+mod layout;
+mod lint;
+mod model;
+mod paint;
+mod parse;
+mod render;
+mod theme;
+mod widgets;
+
+pub use edit::{Edit, outline};
+pub use error::CanvasError;
+pub use lint::Finding;
+pub use model::{Canvas, Element};
+pub use parse::{normalize, parse};
+pub use render::{Format, Picture, RenderOptions};
+
+pub use edit::apply;
+
+/// The names [`Edit`] and `<icon name="…">` accept.
+pub fn icon_names() -> impl Iterator<Item = &'static str> {
+    icons::ICONS.iter().map(|(n, _)| *n)
+}
+
+/// The markup, for the model that writes it. Short on purpose: it is read on demand.
+pub const REFERENCE: &str = include_str!("../assets/REFERENCE.md");
+
+/// Where pictures named by `<image src="…">` and `<avatar src="…">` come from. The caller decides
+/// what may be read; `None` means the picture is not available, which the check reports.
+pub trait Assets {
+    fn read(&self, src: &str) -> Option<Vec<u8>>;
+}
+
+/// No pictures at all.
+pub struct NoAssets;
+
+impl Assets for NoAssets {
+    fn read(&self, _src: &str) -> Option<Vec<u8>> {
+        None
+    }
+}
+
+/// One element's place on its board, for outlines and edits.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Placed {
+    pub id: String,
+    pub kind: &'static str,
+    pub depth: usize,
+    /// Position and size on the board, in canvas units.
+    pub x: f32,
+    pub y: f32,
+    pub w: f32,
+    pub h: f32,
+    /// The first words of the element's text, if it has any.
+    pub text: String,
+}
+
+/// A laid out board.
+#[derive(Debug)]
+pub struct Board {
+    pub id: String,
+    pub name: String,
+    /// Where the board sits on the infinite plane.
+    pub x: f32,
+    pub y: f32,
+    pub w: f32,
+    pub h: f32,
+    /// How many pixels a unit is drawn at unless asked otherwise.
+    pub scale: f32,
+    pub(crate) bg: theme::Rgba,
+    pub(crate) scene: paint::Scene,
+}
+
+impl Board {
+    /// Every element on the board, outermost first.
+    pub fn elements(&self) -> &[Placed] {
+        &self.scene.placed
+    }
+}
+
+/// A laid out canvas: every board placed on the plane, with what is wrong on it.
+#[derive(Debug)]
+pub struct Layout {
+    pub boards: Vec<Board>,
+    pub findings: Vec<Finding>,
+    pub(crate) background: String,
+}
+
+/// Lays every board out and checks it.
+pub fn layout(canvas: &Canvas, assets: &dyn Assets) -> Result<Layout, CanvasError> {
+    layout::layout(canvas, assets)
+}
+
+/// Draws one board (by id or name) or, with `None`, the whole canvas.
+pub fn render(
+    laid: &Layout,
+    board: Option<&str>,
+    opts: &RenderOptions,
+) -> Result<Picture, CanvasError> {
+    render::render(laid, board, opts)
+}
+
+#[cfg(test)]
+mod tests;

@@ -284,6 +284,9 @@ pub struct TopicChat {
     pub running: bool,
     /// An approval or a question raised in it waits for the owner.
     pub needs_owner: bool,
+    /// HQ has written in it since the owner last had it in front of them, on any device.
+    #[serde(default)]
+    pub unread: bool,
     /// When HQ last wrote in it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub last_reply_at: Option<String>,

@@ -249,6 +249,10 @@ pub(crate) struct NotificationItem {
     pub(crate) held: bool,
     /// The web chat this notification belongs to, or `null` when it does not belong to one chat.
     pub(crate) chat: Option<String>,
+    /// The topic whose own chat that is, so a card can say what it is about. Absent for the main
+    /// chat, and from an older HQ.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) chat_topic: Option<hq_db::topics::wire::TopicRef>,
     /// Why it left Needs you by itself (`auto_tidy:<rule>`), for the Done list's "No longer
     /// waiting". Absent for every other item.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -563,6 +567,7 @@ fn notification_from_row(
         ),
         held: false,
         chat,
+        chat_topic: None,
         expired_reason: row.get(23)?,
         notice_words,
         reach: None,

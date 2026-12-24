@@ -38,6 +38,7 @@ pub mod edges;
 pub mod filing;
 pub mod index;
 pub mod initiative;
+pub mod listing;
 pub mod loose;
 pub mod note_actions;
 pub mod note_gate;

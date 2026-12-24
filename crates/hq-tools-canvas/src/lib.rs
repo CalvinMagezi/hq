@@ -1,0 +1,150 @@
+//! The canvas tools. `canvas` writes and changes the markup in a vault note and exports pictures;
+//! `canvas_look` shows what it looks like and what is wrong with it. The drawing is `hq-canvas`.
+
+mod look;
+mod note;
+mod write;
+
+use std::path::PathBuf;
+
+use anyhow::{Context, Result};
+use async_trait::async_trait;
+use hq_tool_api::office::SharedSeam;
+use hq_tool_api::registry::HqTool;
+use serde_json::{Value, json};
+
+pub use look::{Pages, pages};
+pub use note::is_canvas;
+
+/// The category both tools are listed under.
+const CATEGORY: &str = "creative";
+
+/// The canvas tools over the vault at `vault`. With a `seam`, writes to a note are locked, keep
+/// the text they replace and record who made them.
+pub fn create_canvas_tools(vault: PathBuf, seam: Option<SharedSeam>) -> Vec<Box<dyn HqTool>> {
+    vec![
+        Box::new(CanvasTool {
+            vault: vault.clone(),
+            seam,
+        }),
+        Box::new(CanvasLookTool { vault }),
+    ]
+}
+
+fn text<'a>(args: &'a Value, name: &str) -> Result<&'a str> {
+    args.get(name)
+        .and_then(Value::as_str)
+        .filter(|s| !s.trim().is_empty())
+        .with_context(|| format!("`{name}` is required"))
+}
+
+struct CanvasTool {
+    vault: PathBuf,
+    seam: Option<SharedSeam>,
+}
+
+#[async_trait]
+impl HqTool for CanvasTool {
+    fn name(&self) -> &str {
+        "canvas"
+    }
+
+    fn search_hint(&self) -> Option<&str> {
+        Some(
+            "Design UI and UX mockups, app screens, wireframes, mind maps, flowcharts, diagrams, posters, brainstorm boards; export PNG JPG SVG image",
+        )
+    }
+
+    fn description(&self) -> &str {
+        "HQ's design canvas: app screens, mockups, mind maps, flowcharts, posters, brainstorms. You \
+         write markup (boards, rows, parts, nodes), never coordinates; it lives in a vault note. \
+         Actions: `help` (the markup, call it first), `draw` (path or title, markup), `edit` (path, \
+         changes by element id: replace, remove, append, before, after, set, text), `export` (path, \
+         format png|jpg|svg, board name or `all` or `sheet`). Draw and edit return findings. Look \
+         with `canvas_look` before you say it is ready."
+    }
+
+    fn parameters(&self) -> Value {
+        json!({
+            "type": "object",
+            "required": ["action"],
+            "properties": {
+                "action": { "type": "string", "enum": ["help", "draw", "edit", "export"] },
+                "path": { "type": "string", "description": "The canvas note, vault-relative. draw picks Notebooks/Design/<title>.md without one." },
+                "title": { "type": "string", "description": "draw: the title of a new canvas." },
+                "markup": { "type": "string", "description": "draw: the whole canvas (see help). Replaces the note's canvas." },
+                "changes": {
+                    "type": "array",
+                    "description": "edit: applied in order.",
+                    "items": {
+                        "type": "object",
+                        "required": ["op", "id"],
+                        "properties": {
+                            "op": { "type": "string", "enum": ["replace", "remove", "append", "before", "after", "set", "text"] },
+                            "id": { "type": "string" },
+                            "markup": { "type": "string" },
+                            "text": { "type": "string" },
+                            "attrs": { "type": "object", "description": "set: attribute values; null removes one." }
+                        }
+                    }
+                },
+                "format": { "type": "string", "enum": ["png", "jpg", "svg"], "description": "export: default png." },
+                "board": { "type": "string", "description": "export: a board's name or id, `all` (default, one file each) or `sheet` (the whole canvas in one)." },
+                "scale": { "type": "number", "description": "export: pixels per unit; default is the board's own." }
+            }
+        })
+    }
+
+    fn category(&self) -> &str {
+        CATEGORY
+    }
+
+    async fn execute(&self, args: Value) -> Result<Value> {
+        let (vault, seam) = (self.vault.clone(), self.seam.clone());
+        tokio::task::spawn_blocking(move || write::run(&vault, seam.as_ref(), &args)).await?
+    }
+}
+
+struct CanvasLookTool {
+    vault: PathBuf,
+}
+
+#[async_trait]
+impl HqTool for CanvasLookTool {
+    fn name(&self) -> &str {
+        "canvas_look"
+    }
+
+    fn search_hint(&self) -> Option<&str> {
+        Some("See a canvas design, mockup, mind map or flowchart: pictures, element ids, problems")
+    }
+
+    fn description(&self) -> &str {
+        "Look at a canvas note made with `canvas`: the elements with their ids and sizes, the \
+         problems found (text cut off, things off the board, low contrast, targets too small to \
+         tap) and pictures of up to four boards. Give `board` to see one board closely."
+    }
+
+    fn parameters(&self) -> Value {
+        json!({
+            "type": "object",
+            "required": ["path"],
+            "properties": {
+                "path": { "type": "string", "description": "The canvas note, vault-relative." },
+                "board": { "type": "string", "description": "One board, by name or id." }
+            }
+        })
+    }
+
+    fn category(&self) -> &str {
+        CATEGORY
+    }
+
+    async fn execute(&self, args: Value) -> Result<Value> {
+        let vault = self.vault.clone();
+        tokio::task::spawn_blocking(move || look::run(&vault, &args)).await?
+    }
+}
+
+#[cfg(test)]
+mod tests;

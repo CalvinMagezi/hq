@@ -112,6 +112,7 @@ export interface ReplyNoticeFrame {
   thread_id?: string
   count: number
   needs: boolean
+  topic?: unknown
 }
 
 export interface ThreadTitleFrame {

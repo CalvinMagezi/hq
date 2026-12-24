@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test'
 import { parseChat, parseDetail, parseTopic, type Topic } from './topicsApi'
-import { isNewTopic, matchingTopics, topicSections } from './topicSections'
+import { isNewTopic, matchingTopics, topicOfThread, topicSections } from './topicSections'
 
 const topic = (id: string, over: Record<string, unknown> = {}): Topic => {
   const t = parseTopic({ id, tag: id, name: id.toUpperCase(), state: 'open', last_activity_at: '2026-01-01T10:00:00Z', ...over })
@@ -11,7 +11,7 @@ const chat = (over: Record<string, unknown> = {}) => ({ thread_id: 'th', running
 
 describe('a topic chat on the wire', () => {
   test('a row carries it inside, a topic page beside', () => {
-    expect(topic('a', { chat: chat({ running: true }) }).chat).toEqual({ threadId: 'th', running: true, needsOwner: false, lastReplyAt: undefined })
+    expect(topic('a', { chat: chat({ running: true }) }).chat).toEqual({ threadId: 'th', running: true, needsOwner: false, unread: false, lastReplyAt: undefined })
     const detail = parseDetail({ topic: { id: 'a', tag: 'a', name: 'A' }, chat: chat() })
     expect(detail?.topic.chat?.threadId).toBe('th')
   })
@@ -28,13 +28,22 @@ describe('the topics list', () => {
   const working = topic('working', { chat: chat({ running: true }) })
   const tags = (list: Topic[]) => list.map((t) => t.tag)
 
-  test('keeps what waits apart from what HQ is working on, the rest newest first, taking the chat state from the chat list', () => {
-    const all = [quiet, newer, working, topic('b'), topic('done', { state: 'settled' })]
-    const out = topicSections(all, [topic('b', { chat: chat({ needs_owner: true }) })])
+  test('keeps what waits, new answers and what HQ is working on apart, the rest newest first', () => {
+    const unread = { unread: true }
+    const all = [quiet, newer, working, topic('b', { chat: chat({ needs_owner: true, ...unread }) }), topic('new', { chat: chat(unread) }), topic('busy', { running: true, chat: chat(unread) }), topic('done', { state: 'settled' })]
+    const out = topicSections(all)
+    // Each topic is in one place only: a request comes first, and one still at work is not done answering.
     expect(tags(out.needs)).toEqual(['b'])
-    expect(tags(out.working)).toEqual(['working'])
+    expect(tags(out.unread)).toEqual(['new'])
+    expect(tags(out.working)).toEqual(['working', 'busy'])
     expect(tags(out.recent)).toEqual(['newer', 'quiet'])
     expect(tags(out.settled)).toEqual(['done'])
+  })
+  test('a chat address of a topic\'s own thread finds the topic', () => {
+    expect(topicOfThread([topic('b'), working], 'th')?.id).toBe('working')
+    expect(topicOfThread([working], 'main')).toBeUndefined()
+    expect(topicOfThread(undefined, 'th')).toBeUndefined()
+    expect(topicOfThread([topic('b')], undefined)).toBeUndefined()
   })
   test('a search looks at the name, the tag and where it stands', () => {
     const all = [topic('farm'), topic('house', { line: 'Waiting for the Farm quote' }), topic('other')]

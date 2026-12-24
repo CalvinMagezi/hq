@@ -833,6 +833,14 @@ impl SessionBuilder {
             },
         )
         .await;
+        // What this chat still waits on the owner for, so a card that is no longer needed is closed.
+        if let Some(note) = self
+            .owner_approval
+            .as_ref()
+            .and_then(|a| a.open_cards_note())
+        {
+            session.append_turn_context(note);
+        }
 
         Ok(session)
     }

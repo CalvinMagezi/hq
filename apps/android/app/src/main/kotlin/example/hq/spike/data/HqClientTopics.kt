@@ -46,7 +46,11 @@ suspend fun HqClient.topicDetail(id: String): TopicDetail? =
 suspend fun HqClient.listTopics(state: String = "all", query: String? = null, limit: Int = 50): List<Topic> =
     send(authed("/api/topics?state=${enc(state)}&limit=$limit" + (query?.takeIf { it.isNotBlank() }?.let { "&q=${enc(it)}" } ?: "")).build(), parse = TopicsWire::topics)
 
-/** The open topics that have a chat of their own, for the strip over the chat. */
+/** Every topic for the Topics screen, with the chats of those that have one when this HQ sends them on the list. */
+suspend fun HqClient.topicSet(limit: Int): TopicSet =
+    send(authed("/api/topics?state=all&limit=$limit").build(), parse = TopicsWire::topicSet)
+
+/** The open topics that have a chat of their own: a second read, for an HQ whose list does not carry the chats ([TopicSet.withChats]). */
 suspend fun HqClient.topicChats(limit: Int = 30): List<Topic> =
     send(authed("/api/topics?state=open&has_chat=1&limit=$limit").build(), parse = TopicsWire::topics)
 

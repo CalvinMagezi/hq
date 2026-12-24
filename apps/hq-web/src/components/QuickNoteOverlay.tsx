@@ -157,7 +157,7 @@ export function QuickNoteOverlay() {
         >
             <div className="a-field">
                 <input
-                    autoFocus
+                    autoFocus data-autofocus
                     type="text"
                     className="a-input"
                     aria-label={t('notes_title')}

@@ -548,6 +548,7 @@ impl GovernedTool {
             return Ok(text_result(why));
         }
         super::batch::mark_ran();
+        self.close_answered_card(&args, self.narrows_helper_start(&args));
         let warning = self.track_read_before_write(&args);
         let taint_source = self.taint_source_of_run(&args);
         // Here, where every allowed call ends up, so no permission mode starts a helper wide.

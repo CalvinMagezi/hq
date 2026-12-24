@@ -16,6 +16,7 @@ pub mod bridge_setup;
 pub mod briefs;
 pub mod builder_outcomes;
 pub mod calendar;
+pub mod card_withdraw;
 pub mod changes;
 pub mod charters;
 pub mod chat;

@@ -37,6 +37,8 @@ pub(crate) struct SearchQuery {
     thread_id: Option<String>,
     /// Restrict to one topic (id or tag), while topics are on. A `#tag` in `q` does the same.
     topic: Option<String>,
+    /// `1`: only messages filed in some topic, wherever they were written (the Topics screen).
+    in_topics: Option<u8>,
     limit: Option<i64>,
 }
 
@@ -151,6 +153,7 @@ pub(crate) async fn search_threads_handler(
         as_you_type: true,
         include_private,
         topic_id: None,
+        in_topics: topics_on && q.in_topics == Some(1),
         limit: q.limit.unwrap_or(DEFAULT_LIMIT),
     };
     let found = state.db.with_conn(|conn| {
@@ -198,7 +201,8 @@ pub(crate) async fn search_threads_handler(
         let narrowed = filters.role.is_some()
             || filters.after.is_some()
             || filters.before.is_some()
-            || filters.has.is_some();
+            || filters.has.is_some()
+            || filters.in_topics;
         let matters =
             if narrowed || unknown_topic || only_topic.is_some() || filters.topic_id.is_some() {
                 Vec::new()
@@ -345,6 +349,7 @@ mod tests {
             before: None,
             thread_id: None,
             topic: None,
+            in_topics: None,
             limit: None,
         }
     }

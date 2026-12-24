@@ -43,7 +43,9 @@ pub(crate) async fn send(
             .map_err(crate::http::Stalled::into_error)?,
         None => request.send().await,
     };
-    sent.map_err(|e| LlmError::from_request_error(&e))
+    let response = sent.map_err(|e| LlmError::from_request_error(&e))?;
+    crate::warm::replied_from(response.url());
+    Ok(response)
 }
 
 /// Read an SSE response on a task and hand its chunks over a bounded channel, so a slow reader

@@ -570,6 +570,105 @@ fn needs_owner_and_running_follow_the_topics_tasks_and_sessions() {
 }
 
 #[test]
+fn a_whole_list_reads_the_same_as_each_topic_alone() {
+    let conn = migrated();
+    let (thread, m) = main_with_messages(&conn, 9);
+    let check = |step: &str| {
+        let all = store::list(&conn, None, None, 100).unwrap();
+        let alone: Vec<_> = all
+            .iter()
+            .map(|t| store::to_wire(&conn, t).unwrap())
+            .collect();
+        assert_eq!(
+            super::listing::to_wire(&conn, &all).unwrap(),
+            alone,
+            "{step}"
+        );
+        alone
+    };
+    assert!(check("no topics").is_empty());
+    let fees = fold_ids(&conn, &[1, 2, 3], &m, &new("Fees")).topics[0]
+        .id
+        .clone();
+    fold_ids(&conn, &[5, 6], &m, &new("Garden"));
+    super::summary::save(
+        &conn,
+        &fees,
+        "Text",
+        "Waiting on the quote",
+        &m[3],
+        false,
+        "m",
+    )
+    .unwrap();
+    initiative_with_task(&conn, "in-1", "Website");
+    crate::tasks::create_task(
+        &conn,
+        "tk-1",
+        "in-1",
+        &crate::tasks::NewTask {
+            title: "T",
+            created_by: "test",
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    stamped(&conn, &thread, "in-1", "started");
+    let run = |sql: &str| assert_eq!(conn.execute(sql, []).unwrap(), 1, "{sql}");
+    assert_eq!(check("three quiet topics").len(), 3);
+
+    let session = |id: &str, mission: &str| {
+        run(&format!(
+            "INSERT INTO harness_sessions (id, harness, label, host, agent_name, workspace_id, pane_id, cwd, logfile, mission_id, purpose, status)
+             VALUES ('{id}', 'claude', 'l', 'h', 'a', 'w', 'p', '/', '/l', {mission}, 'code', 'running')"
+        ));
+    };
+    // `stamped` names session `s`: running by its messages, with no task of its own.
+    session("s", "NULL");
+    assert_eq!(
+        check("a session at work")
+            .iter()
+            .filter(|t| t.running)
+            .count(),
+        1
+    );
+    run("UPDATE harness_sessions SET status = 'done' WHERE id = 's'");
+    session("s2", "'tk-1'");
+    assert_eq!(
+        check("a task at work").iter().filter(|t| t.running).count(),
+        1
+    );
+    run("UPDATE tasks SET status = 'blocked' WHERE id = 'tk-1'");
+    assert_eq!(
+        check("a task waits")
+            .iter()
+            .filter(|t| t.needs_owner)
+            .count(),
+        1
+    );
+    run("UPDATE tasks SET status = 'to_do' WHERE id = 'tk-1'");
+    run(
+        "INSERT INTO value_items (id, source_task, kind, title, body, created_at) VALUES ('v', 'tk-1', 'k', 't', 'b', 'x')",
+    );
+    assert_eq!(
+        check("a request waits")
+            .iter()
+            .filter(|t| t.needs_owner)
+            .count(),
+        1
+    );
+    run("UPDATE value_items SET expires_at = '2020-01-01T00:00:00+00:00'");
+    assert_eq!(
+        check("it ran out").iter().filter(|t| t.needs_owner).count(),
+        0
+    );
+    conn.execute("DELETE FROM topic_messages WHERE message_id = ?1", [&m[1]])
+        .unwrap();
+    let after = check("a message left, so its line is out of date");
+    assert!(after.iter().all(|t| t.line.is_none()));
+}
+
+#[test]
 fn a_topic_says_where_it_stands_until_the_messages_it_was_written_from_change() {
     let conn = migrated();
     let (_, m) = main_with_messages(&conn, 6);

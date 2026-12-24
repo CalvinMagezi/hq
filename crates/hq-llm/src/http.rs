@@ -3,7 +3,7 @@
 //! A single `reqwest::Client` preserves TCP connection pools and TLS sessions
 //! across all providers, eliminating per-request handshake overhead.
 
-use std::sync::LazyLock;
+use std::sync::{LazyLock, PoisonError, RwLock};
 use std::time::Duration;
 
 /// Global HTTP client shared by all LLM providers.
@@ -23,6 +23,34 @@ pub static SHARED_HTTP_CLIENT: LazyLock<reqwest::Client> = LazyLock::new(|| {
         .build()
         .expect("failed to build global HTTP client")
 });
+
+/// The client chat replies are asked over. It is apart from [`SHARED_HTTP_CLIENT`] only so that its
+/// connections can be thrown away (see [`drop_chat_connections`]).
+static CHAT_HTTP_CLIENT: LazyLock<RwLock<reqwest::Client>> = LazyLock::new(|| {
+    RwLock::new(
+        builder()
+            .build()
+            .expect("failed to build the chat HTTP client"),
+    )
+});
+
+/// The client for a provider that is about to be asked for a chat reply.
+pub(crate) fn chat_client() -> reqwest::Client {
+    CHAT_HTTP_CLIENT
+        .read()
+        .unwrap_or_else(PoisonError::into_inner)
+        .clone()
+}
+
+/// Forget every open chat connection, so the next request opens its own. For a connection that
+/// stopped answering: a phone that changed networks keeps one that looks open and is not.
+pub(crate) fn drop_chat_connections() {
+    if let Ok(fresh) = builder().build() {
+        *CHAT_HTTP_CLIENT
+            .write()
+            .unwrap_or_else(PoisonError::into_inner) = fresh;
+    }
+}
 
 fn builder() -> reqwest::ClientBuilder {
     reqwest::Client::builder()

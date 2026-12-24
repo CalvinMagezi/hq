@@ -102,7 +102,7 @@ export function ChatView({ active, threadId, openTopic }: Props) {
 
   // The search sheet: the only way back to anything said before.
   const [findOpen, setFindOpen] = useState(false)
-  const { pane, panes, waitingRequests } = useChatPane(active, activeThreadId)
+  const { pane, panes, waitingRequests } = useChatPane(active, activeThreadId, () => setFindOpen(true))
   const topBarSlot = useTopBarSlot()
   // Which AI answers, read from the same settings the Settings page and its picker show, so the three never disagree.
   const modelName = useQuery({ queryKey: ['settings'], queryFn: fetchSettings, staleTime: 60_000, retry: false, select: (s) => s.model.active }).data

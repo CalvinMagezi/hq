@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, expect, test } from 'bun:test'
+import { chatsShown, showTopicChat } from './chatsShown'
 import { HEARTBEAT_MS, presenceFrame, startPresence } from './presence'
 
 const listeners: Record<string, () => void> = {}
@@ -18,7 +19,7 @@ test('a device that looks says so at once, repeats each heartbeat, and says when
   const sent: Array<{ looking: boolean }> = []
   let looking = false
   let clock = 0
-  const stop = startPresence((f) => (sent.push(f as { looking: boolean }), true), () => looking, () => clock)
+  const stop = startPresence((f) => (sent.push(f as { looking: boolean }), true), () => (looking ? ['main'] : null), () => clock)
   expect(sent).toHaveLength(0)
   looking = true
   listeners['visibilitychange']()
@@ -39,7 +40,7 @@ test('a device that looks says so at once, repeats each heartbeat, and says when
 test('a frame the socket could not take is tried again', () => {
   let open = false
   const sent: unknown[] = []
-  const stop = startPresence((f) => (open ? (sent.push(f), true) : false), () => true, () => 0)
+  const stop = startPresence((f) => (open ? (sent.push(f), true) : false), () => ['main'], () => 0)
   expect(sent).toHaveLength(0)
   open = true
   listeners['visibilitychange']()
@@ -47,6 +48,30 @@ test('a frame the socket could not take is tried again', () => {
   stop()
 })
 
-test('the frame names the device, never the chat', () => {
-  expect(presenceFrame(true, 'web-x')).toEqual({ type: 'presence', client: 'web-x', looking: true })
+test('opening a topic says so at once, and closing it too', () => {
+  const sent: unknown[] = []
+  ;(globalThis as { document?: unknown }).document = { ...(globalThis as { document?: object }).document, visibilityState: 'visible' }
+  ;(globalThis as { window?: unknown }).window = { location: { pathname: '/topics' } }
+  const stop = startPresence((f) => (sent.push(f), true), () => chatsShown(false), () => 0)
+  expect(sent).toHaveLength(0)
+  const close = showTopicChat('th-1')
+  expect(sent.at(-1)).toMatchObject({ looking: true, chats: ['th-1'] })
+  close()
+  expect(sent.at(-1)).toMatchObject({ looking: false })
+  // A topic nobody has written in has no chat yet: a chat is on screen, and it is not the main one.
+  const early = showTopicChat(undefined)
+  expect(sent.at(-1)).toMatchObject({ looking: true, chats: [] })
+  early()
+  // Beside the main chat on a wide screen, both are in front of the owner.
+  ;(globalThis as { window?: unknown }).window = { location: { pathname: '/chat' } }
+  const beside = showTopicChat('th-1')
+  expect(sent.at(-1)).toMatchObject({ chats: ['main', 'th-1'] })
+  beside()
+  stop()
+  delete (globalThis as { window?: unknown }).window
+})
+
+test('the frame names the device and what is on screen', () => {
+  expect(presenceFrame(['main'], 'web-x')).toEqual({ type: 'presence', client: 'web-x', looking: true, chats: ['main'] })
+  expect(presenceFrame(null, 'web-x')).toEqual({ type: 'presence', client: 'web-x', looking: false })
 })
