@@ -119,7 +119,7 @@ fn shrink(src: &Path, out_dir: &Path) -> Result<Option<(PathBuf, &'static str)>,
         return Ok(None);
     }
 
-    std::fs::create_dir_all(out_dir).map_err(|e| e.to_string())?;
+    hq_core::fs_private::ensure_private_dir(out_dir).map_err(|e| e.to_string())?;
     tidy(out_dir);
     let modified = bytes
         .modified()
@@ -130,7 +130,7 @@ fn shrink(src: &Path, out_dir: &Path) -> Result<Option<(PathBuf, &'static str)>,
     let key = Sha256::digest(format!("{}|{}|{}", src.display(), bytes.len(), modified));
     let name: String = key.iter().take(10).map(|b| format!("{b:02x}")).collect();
     let copy = out_dir.join(format!("{name}.{ext}"));
-    std::fs::write(&copy, &out).map_err(|e| e.to_string())?;
+    hq_core::fs_private::write_private(&copy, &out).map_err(|e| e.to_string())?;
     tracing::info!(
         from = bytes.len(),
         to = out.len(),
@@ -191,6 +191,27 @@ mod tests {
         let (w, h) = image::image_dimensions(&copy).unwrap();
         assert_eq!((w, h), (MAX_EDGE, 1500));
         assert!(src.exists(), "the original stays");
+    }
+
+    /// Also when an older build left the folder or a copy open to other accounts.
+    #[cfg(unix)]
+    #[test]
+    fn the_copies_are_the_owners_alone() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let (src, out) = (dir.path().join("photo.jpg"), dir.path().join("out"));
+        write_jpeg(&src, &noisy(3000, 2000), 95);
+        std::fs::create_dir(&out).unwrap();
+        let open = |p: &Path, mode| {
+            std::fs::set_permissions(p, std::fs::Permissions::from_mode(mode)).unwrap()
+        };
+        let mode = |p: &Path| std::fs::metadata(p).unwrap().permissions().mode() & 0o777;
+        open(&out, 0o755);
+        let (copy, _) = shrink(&src, &out).unwrap().unwrap();
+        assert_eq!((mode(&out), mode(&copy)), (0o700, 0o600));
+        open(&copy, 0o644);
+        let (again, _) = shrink(&src, &out).unwrap().unwrap();
+        assert_eq!((again, mode(&copy)), (copy.clone(), 0o600));
     }
 
     #[test]

@@ -19,14 +19,13 @@ use std::path::{Path, PathBuf};
 
 mod command;
 mod links;
+mod logins;
 pub(crate) use command::{make_protected, wall_command};
 use links::{parent_is_real, pinned_parents, through_a_link_in, with_link_targets};
+pub(crate) use logins::{SECRET_HOME_DIRS, SECRET_HOME_FILES};
 
 /// HQ's own directory under HOME, which no setting reveals.
 pub(crate) const HQ_HOME_DIR: &str = ".hq";
-/// Directories under HOME that hold credentials and have no place in an agent.
-pub(crate) const SECRET_HOME_DIRS: &[&str] =
-    &[".ssh", ".gnupg", ".aws", ".kube", ".docker", ".config/gh"];
 /// What an agent may read under HOME. Everything else there is unreadable, so a
 /// token or note the operator keeps in some other directory cannot be read and
 /// sent to an allowed host. Tool installs, shell and git configuration, and the
@@ -71,8 +70,6 @@ const OUTER_READ_SHARED: &[&str] = &["/Users/Shared"];
 
 /// Other Claude profiles (`~/.claude-<name>`) hold their own logins.
 const OTHER_PROFILE_PREFIX: &str = ".claude-";
-/// Credential files directly under HOME.
-pub(crate) const SECRET_HOME_FILES: &[&str] = &[".netrc", ".npmrc", ".git-credentials"];
 /// Files and directories the operator's own tools run code from later, outside
 /// the sandbox. Writable roots must not let an agent plant anything in them.
 /// Inside the Claude config directory (`~/.claude`, or the profile's `CLAUDE_CONFIG_DIR`).
@@ -480,6 +477,15 @@ impl SandboxSpec {
     }
 }
 
+impl SandboxSpec {
+    /// Whether the owner's saved logins are kept from the agent. The strict profile reads nothing
+    /// under HOME that it does not list, so it always hides them; the setting is the open
+    /// profile's.
+    fn hides_logins(&self) -> bool {
+        self.hide_credentials || self.profile == Profile::Strict
+    }
+}
+
 /// The name an agent kind goes by in the tables here and in `agent_readable`.
 fn agent_kind(agent: &str) -> &str {
     if agent == "antigravity" { "agy" } else { agent }
@@ -560,6 +566,7 @@ struct Wall {
     secret_dirs: Vec<PathBuf>,
     /// The ones the spec names for this agent, readable and never writable.
     revealed: Vec<PathBuf>,
+    revealed_files: Vec<PathBuf>,
     /// The paths the spec names for this agent, resolved.
     agent_readable: Vec<PathBuf>,
     hidden: Vec<HiddenDir>,
@@ -623,9 +630,7 @@ fn other_agent_state_dirs(home: &Path, kind: Option<&str>) -> Vec<PathBuf> {
 fn wall(spec: &SandboxSpec, t: &Target, bridge: Option<&Bridge>) -> Result<Wall, HostError> {
     let home = t.home;
     let claude_dir: &Path = &t.claude.dir;
-    // The strict profile reads nothing under HOME that it does not list, so it
-    // always hides these; the setting is the open profile's.
-    let hide_credentials = spec.hide_credentials || spec.profile == Profile::Strict;
+    let hide_credentials = spec.hides_logins();
     let run_dir = t
         .run_dir
         .canonicalize()
@@ -649,7 +654,7 @@ fn wall(spec: &SandboxSpec, t: &Target, bridge: Option<&Bridge>) -> Result<Wall,
     let default_dir = (!t.claude.is_default).then(|| home.join(DEFAULT_CLAUDE_DIR));
     let (other_codex, default_codex) = other_codex_seats(home, t.kind, t.codex_home);
     let credentials = if hide_credentials {
-        under(home, SECRET_HOME_DIRS)
+        logins::dirs(home)
     } else {
         Vec::new()
     };
@@ -737,10 +742,10 @@ fn wall(spec: &SandboxSpec, t: &Target, bridge: Option<&Bridge>) -> Result<Wall,
         dir: dir.clone(),
         allow: Vec::new(),
     }));
-    let mut masked_files = if hide_credentials {
-        under(home, SECRET_HOME_FILES)
+    let (mut masked_files, revealed_files) = if hide_credentials {
+        logins::files(home, &agent_readable)
     } else {
-        Vec::new()
+        Default::default()
     };
     masked_files.extend(hq_masked.iter().cloned());
     // The owner's own MCP servers and personal instructions are not a strict helper's (see
@@ -756,6 +761,7 @@ fn wall(spec: &SandboxSpec, t: &Target, bridge: Option<&Bridge>) -> Result<Wall,
         socket,
         secret_dirs,
         revealed,
+        revealed_files,
         agent_readable,
         hidden,
         masked_files,
@@ -810,6 +816,7 @@ fn strict_policy(
         socket,
         secret_dirs,
         revealed,
+        revealed_files,
         agent_readable,
         hidden,
         masked_files,
@@ -980,6 +987,7 @@ fn strict_policy(
                 .into_iter()
                 .chain(project_files)
                 .chain(hq_readonly_files)
+                .chain(revealed_files)
                 .collect(),
         ),
         readonly_subpaths: keep(
@@ -1051,6 +1059,7 @@ fn open_policy(t: &Target, wall: Wall) -> AgentSandbox {
     let Wall {
         project,
         revealed,
+        revealed_files,
         hidden,
         masked_files,
         claude_files,
@@ -1073,6 +1082,7 @@ fn open_policy(t: &Target, wall: Wall) -> AgentSandbox {
     let mut files = claude_files;
     files.extend(under(home, OPEN_READONLY_HOME_FILES));
     files.extend(hq_readonly_files);
+    files.extend(revealed_files);
     // The default account's trust file lies beside its directory, not in it: its own
     // to read but not write, and another account's to neither.
     let mut masked_files = masked_files;
@@ -1346,8 +1356,11 @@ pub(crate) fn confine(
         }
     }
     // A revealed Azure login is staged as a private writable copy, not mounted (see `cloud_login`).
+    // Where logins are not hidden the agent uses the real one, as the owner's terminal does.
     let staged = match home() {
-        Some(h) if strict => crate::cloud_login::take_azure(&mut own_spec.agent_readable, &h, cwd),
+        Some(h) if own_spec.hides_logins() => {
+            crate::cloud_login::take_azure(&mut own_spec.agent_readable, &h, cwd)
+        }
         _ => None,
     };
     let spec = &own_spec;
@@ -2254,6 +2267,72 @@ mod tests {
             hidden.contains(&f.home.join(".hq").as_path()),
             "HQ's directory is never revealed"
         );
+    }
+
+    /// The owner said yes on a card to a tool that keeps its login in one file.
+    #[test]
+    fn a_login_file_given_to_the_agent_can_be_read_and_not_changed() {
+        let f = fixture();
+        let claude = f.claude();
+        let token = f.home.join(".cargo/credentials.toml");
+        std::fs::create_dir_all(token.parent().unwrap()).unwrap();
+        std::fs::write(&token, "x").unwrap();
+        for profile in [Profile::Open, Profile::Strict] {
+            let port = (profile == Profile::Strict).then_some(18080);
+            let mut spec = spec_with(profile);
+            let s = policy(&spec, &f.target(&claude, false), port, None).unwrap();
+            assert!(s.masked_files.contains(&token), "{profile:?}: hidden");
+            spec.agent_readable
+                .insert("claude".into(), vec![token.clone()]);
+            let s = policy(&spec, &f.target(&claude, false), port, None).unwrap();
+            assert!(!s.masked_files.contains(&token), "{profile:?}: given");
+            assert!(s.readonly_files.contains(&token), "{profile:?}: read-only");
+            assert!(
+                s.masked_files.contains(&f.home.join(".pypirc")),
+                "{profile:?}: the others stay hidden"
+            );
+        }
+    }
+
+    #[test]
+    fn the_browsers_data_is_hidden_under_every_profile_and_setting() {
+        let f = fixture();
+        let claude = f.claude();
+        let data = f.home.join(".config/google-chrome");
+        std::fs::create_dir_all(&data).unwrap();
+        for (profile, hide) in [
+            (Profile::Open, true),
+            (Profile::Open, false),
+            (Profile::Strict, true),
+        ] {
+            let mut spec = spec_with(profile);
+            spec.hide_credentials = hide;
+            // Not even when a config names it for the agent.
+            spec.agent_readable
+                .insert("claude".into(), vec![data.clone()]);
+            let mut t = f.target(&claude, false);
+            let hq = command::launch_paths(t.hq, profile, &f.home, &f.project, false);
+            t.hq = &hq;
+            let port = (profile == Profile::Strict).then_some(18080);
+            let s = policy(&spec, &t, port, None).unwrap();
+            assert!(
+                hidden_dirs(&s).contains(&data.as_path()),
+                "{profile:?} {hide}"
+            );
+        }
+    }
+
+    #[test]
+    fn logins_are_hidden_unless_the_open_profile_shows_them() {
+        for (profile, hide, want) in [
+            (Profile::Open, true, true),
+            (Profile::Open, false, false),
+            (Profile::Strict, false, true),
+        ] {
+            let mut spec = spec_with(profile);
+            spec.hide_credentials = hide;
+            assert_eq!(spec.hides_logins(), want, "{profile:?} {hide}");
+        }
     }
 
     #[test]

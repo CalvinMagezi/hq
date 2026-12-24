@@ -1,5 +1,5 @@
 //! Files of the owner's that an agent under the open profile may use but not change, or not see,
-//! beyond the fixed lists in `sandbox`: the desktop app's own sign-in, what the owner's shell and
+//! beyond the fixed lists in `sandbox`: the desktop app's own sign-in, the browsers' data, what the owner's shell and
 //! git load every time they start, and the command line programs HQ runs with the owner's logins.
 //!
 //! All of them are looked up on this machine at launch. Only what exists gets a rule, so an agent
@@ -44,7 +44,7 @@ fn app_cookie_files(home: &Path) -> Vec<PathBuf> {
 }
 
 /// `hq` with what this machine's owner has right now added, for one launch: the desktop app's
-/// sign-in for every profile, and under the open profile, which can write anywhere, the rest of
+/// sign-in and the browsers' data for every profile, and under the open profile, which can write anywhere, the rest of
 /// this module. `path_dirs` is where the host looks for programs. Under bubblewrap only what
 /// exists is listed, since a mount needs something to land on.
 pub(crate) fn for_launch(
@@ -59,8 +59,15 @@ pub(crate) fn for_launch(
     // A command run in the home folder, or above it, was not asked to change what is in it.
     let project = Some(project).filter(|p| !home.starts_with(p));
     let mut out = hq.clone();
-    out.hidden
-        .extend(app_data_dirs(home).into_iter().filter(there));
+    let browsers = hq_core::grants::BROWSER_DATA_DIRS
+        .iter()
+        .map(|d| home.join(d));
+    out.hidden.extend(
+        app_data_dirs(home)
+            .into_iter()
+            .chain(browsers)
+            .filter(there),
+    );
     out.masked
         .extend(app_cookie_files(home).into_iter().filter(there));
     if profile == Profile::Open {

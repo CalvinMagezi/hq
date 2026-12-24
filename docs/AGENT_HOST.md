@@ -372,13 +372,21 @@ What it cannot do:
   and `~/.claude.json` when a launch profile sets its own `CLAUDE_CONFIG_DIR`; and the login
   and history directories of the other coding agents (`~/.codex`, `~/.gemini`, `~/.cursor`,
   `~/.hermes` and so on). Each agent keeps its own and none can read another's.
-- **Read or write the credential stores** (by default): `~/.ssh`, `~/.gnupg`, `~/.aws`,
-  `~/.kube`, `~/.docker`, `~/.config/gh`, `~/.netrc`, `~/.npmrc` and `~/.git-credentials`.
-  This is the one default kept on purpose: anything an agent can read it can send anywhere,
+- **Read or write your saved logins** (by default): `~/.ssh`, `~/.gnupg`, `~/.aws`, `~/.azure`,
+  `~/.kube`, `~/.docker`, `~/.config/gh`, `~/.config/gcloud`, `~/.config/gws` (and `gws-<name>`),
+  the Vercel folder (`com.vercel.cli`), and the files `~/.netrc`, `~/.npmrc`, `~/.git-credentials`,
+  `~/.pypirc`, `~/.cargo/credentials` (and `.toml`) and `~/.terraform.d/credentials.tfrc.json`.
+  This default is kept on purpose: anything an agent can read it can send anywhere,
   and a prompt-injected agent would use your keys as readily as you would. The cost is that
-  `git` over ssh, `gh`, `aws` and `kubectl` do not work from an agent until you allow them.
-  `hide_credentials: false` lifts it for every agent. `agent_readable` reveals one
-  directory, read-only, to one kind of agent without that.
+  `git` over ssh, `gh`, `aws`, `az` and `kubectl` do not work from an agent until you allow them.
+  An agent that needs a cloud or package login asks for that one with `sandbox_request`, and you
+  answer on a card (`docs/AGENT_SESSIONS.md`, "Cloud logins"). `hide_credentials: false` lifts the
+  default for every agent. `agent_readable` reveals one directory or file, read-only, to one kind of
+  agent without that. `~/.azure` is given as a private copy, since `az` writes to its folder.
+- **Read your browsers' data**: the profile folders of Chrome, Chromium, Brave, Edge, Firefox,
+  Safari, Arc, Vivaldi and Opera, which hold your cookies and saved passwords, whatever
+  `hide_credentials` says. A browser an agent starts for a test needs a profile of its own (Playwright
+  makes one). For a page you are signed in to, it asks for your browser through HQ.
 - **Write the files your own tools run later, outside the sandbox**: shell startup files
   (`~/.zshrc`, `~/.bashrc`, `~/.profile` and the others), `~/.gitconfig` and `~/.config/git`,
   login items (`~/.config/autostart`, `~/.config/systemd/user`, `~/Library/LaunchAgents`),

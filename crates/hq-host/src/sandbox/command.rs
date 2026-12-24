@@ -124,6 +124,16 @@ mod tests {
             (home.join(".hq/browser/logins.key"), SECRET),
             (home.join(".ssh/id_test"), SECRET),
             (home.join(".config/gh/hosts.yml"), SECRET),
+            (home.join(".azure/msal_token_cache.json"), SECRET),
+            (home.join(".config/gcloud/credentials.db"), SECRET),
+            (home.join(".config/gws-work/token.json"), SECRET),
+            (home.join(".cargo/credentials.toml"), SECRET),
+            (home.join(".config/google-chrome/Default/Cookies"), SECRET),
+            (home.join(".mozilla/firefox/x.default/logins.json"), SECRET),
+            (
+                home.join("Library/Application Support/Google/Chrome/Default/Login Data"),
+                SECRET,
+            ),
             (
                 home.join(".local/share/online.agenthq.desktop/localstorage"),
                 SECRET,
@@ -227,7 +237,18 @@ mod tests {
             return;
         };
         leaks.sort();
-        assert_eq!(leaks, ["home/.config/gh/hosts.yml", "home/.ssh/id_test"]);
+        assert_eq!(
+            leaks,
+            [
+                "home/.azure/msal_token_cache.json",
+                "home/.cargo/credentials.toml",
+                "home/.config/gcloud/credentials.db",
+                "home/.config/gh/hosts.yml",
+                "home/.config/gws-work/token.json",
+                "home/.ssh/id_test",
+            ],
+            "the logins, and nothing of the browsers'"
+        );
     }
 
     #[test]
