@@ -286,6 +286,11 @@ pub fn run(db: &Database) -> Report {
         r.runs_cancelled = db.with_conn(|c| hq_db::subagent_runs::cancel_every_open(c, now))?;
         Ok(())
     });
+    // Work parked until a computer is back no longer starts by itself.
+    step(&mut report, "the parked work", |r| {
+        r.runs_cancelled += hq_db::wake_waits::stop_resumes(db)?;
+        Ok(())
+    });
     // Then permissions: they are only database rows, so they cannot be held up by a computer
     // that does not answer.
     step(&mut report, "the command permissions", |r| {

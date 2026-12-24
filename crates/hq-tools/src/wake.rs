@@ -28,6 +28,19 @@ fn str_arg<'a>(args: &'a Value, key: &str) -> Option<&'a str> {
         .filter(|s| !s.is_empty())
 }
 
+/// Whether HQ may carry this wait on by itself. Only HQ's own chat leaves such work, which the
+/// session marker only its runtime can set shows. A call from any other client, such as an agent
+/// over MCP with or without a key, only reminds the owner.
+fn may_resume(args: &Value) -> bool {
+    // The native session marker of the provenance module, which this layer may not import.
+    args.get("_hq_native_session").is_some()
+        && args.get(hq_db::actors::ACTOR_ARG).is_none()
+        && !args
+            .get("remind_only")
+            .and_then(Value::as_bool)
+            .unwrap_or(false)
+}
+
 /// The paired computers that can wake a wait: the machines `host_list` shows because pairing set
 /// up their gate. A host configured by hand has no event that says it came back.
 fn paired_hosts() -> Vec<String> {
@@ -80,11 +93,11 @@ impl HqTool for WaitForHostTool {
 
     fn description(&self) -> &str {
         "Park work that needs a connected computer (not just this phone) until that computer is back. \
-         action add: name the host, say what to start in purpose, and keep \
-         what is needed to restart in payload (JSON, such as a task id). If the host answers now it \
-         says so and nothing is parked: start the work. Otherwise the owner gets ONE reminder the \
-         moment the host connects, driven by events, not polling. action list shows parked waits; \
-         action cancel drops one by id."
+         action add: name the host, say what to do in purpose, and keep what is needed to do it in \
+         payload (JSON, such as a task id). If the host answers now it says so and nothing is \
+         parked: start the work. Otherwise, the moment the host connects, you get a turn in this \
+         chat to do it yourself and the owner a short note. Set remind_only when the owner wants \
+         to start it by hand. action list shows parked waits; action cancel drops one by id."
     }
 
     fn category(&self) -> &str {
@@ -111,7 +124,8 @@ impl HqTool for WaitForHostTool {
                 "host": { "type": "string", "description": "Host name as host_list shows it. Required for add: a paired computer." },
                 "purpose": { "type": "string", "description": "What will start, in one line the owner will read." },
                 "payload": { "type": "string", "description": "JSON text kept for the restart, such as {\"task_id\":\"...\"}." },
-                "id": { "type": "string", "description": "Wait id, for cancel." }
+                "id": { "type": "string", "description": "Wait id, for cancel." },
+                "remind_only": { "type": "boolean", "description": "Only remind the owner; do not do it by yourself." }
             }
         })
     }
@@ -131,6 +145,7 @@ impl HqTool for WaitForHostTool {
         let purpose = str_arg(&args, "purpose").unwrap_or("").to_string();
         let payload = str_arg(&args, "payload").unwrap_or("{}").to_string();
         let id = str_arg(&args, "id").unwrap_or("").to_string();
+        let resume = may_resume(&args);
         tokio::task::spawn_blocking(move || match action.as_str() {
             "list" => Ok(
                 json!({ "waits": wake_waits::pending(&db)?.iter().map(view).collect::<Vec<_>>() }),
@@ -141,6 +156,7 @@ impl HqTool for WaitForHostTool {
                 &known_host(&host, &paired_hosts())?,
                 &purpose,
                 &payload,
+                resume,
             ),
             other => bail!("action must be add, list or cancel, not '{other}'"),
         })
@@ -148,13 +164,13 @@ impl HqTool for WaitForHostTool {
     }
 }
 
-fn add(db: &Database, host: &str, purpose: &str, payload: &str) -> Result<Value> {
+fn add(db: &Database, host: &str, purpose: &str, payload: &str, resume: bool) -> Result<Value> {
     if !host.is_empty() && host_answers(host) {
         return Ok(
             json!({ "parked": false, "host_up": true, "note": "the host answers now: start the work, nothing was parked" }),
         );
     }
-    let wait = wake_waits::add(db, wake_waits::HOST_UP, host, purpose, payload)?;
+    let wait = wake_waits::add(db, wake_waits::HOST_UP, host, purpose, payload, resume)?;
     // The host may have come back between the check and the insert; asking again closes that gap.
     if host_answers(host) {
         wake_waits::fire_host_up(db, host)?;
@@ -162,11 +178,12 @@ fn add(db: &Database, host: &str, purpose: &str, payload: &str) -> Result<Value>
             json!({ "parked": false, "host_up": true, "id": wait.id, "note": "the host came back as this was parked; the owner was reminded" }),
         );
     }
-    Ok(json!({
-        "parked": true,
-        "id": wait.id,
-        "note": "tell the owner this needs a connected computer, not just the phone, and that HQ will remind them once, the moment it connects"
-    }))
+    let note = if resume {
+        "tell the owner this needs a connected computer, not just the phone, and that you will pick it up yourself in this chat the moment it connects"
+    } else {
+        "tell the owner this needs a connected computer, not just the phone, and that HQ will remind them once, the moment it connects"
+    };
+    Ok(json!({ "parked": true, "id": wait.id, "picks_up_by_itself": resume, "note": note }))
 }
 
 #[cfg(test)]
@@ -186,7 +203,14 @@ mod tests {
     async fn parking_listing_and_cancelling_work_and_a_helper_is_refused() {
         let db = Arc::new(Database::open_memory().unwrap());
         let tool = WaitForHostTool { db: db.clone() };
-        let out = add(&db, "ghost", "make the video", "{\"task_id\":\"t1\"}").unwrap();
+        let out = add(
+            &db,
+            "ghost",
+            "make the video",
+            "{\"task_id\":\"t1\"}",
+            false,
+        )
+        .unwrap();
         assert_eq!(out["parked"], true);
         let listed = tool.execute(json!({"action": "list"})).await.unwrap();
         assert_eq!(listed["waits"].as_array().unwrap().len(), 1);
@@ -201,5 +225,16 @@ mod tests {
             .execute(json!({"purpose": "x", "host": "ghost", "_hq_caller_session": "hs-1"}))
             .await;
         assert!(helper.unwrap_err().to_string().contains("helper"));
+    }
+
+    #[test]
+    fn only_hqs_own_chat_leaves_work_that_starts_by_itself() {
+        let session = "_hq_native_session";
+        assert!(may_resume(&json!({ session: "s1" })));
+        assert!(!may_resume(&json!({})), "a local MCP client has no marker");
+        assert!(!may_resume(&json!({ session: "s1", "remind_only": true })));
+        assert!(!may_resume(
+            &json!({ session: "s1", "_hq_actor": "grant:abc" })
+        ));
     }
 }
