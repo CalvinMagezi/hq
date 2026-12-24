@@ -43,7 +43,9 @@ pub(crate) async fn run(
             }
             None => ("this step is not a call".into(), false),
         };
-        done.push(json!({ "step": i + 1, "tool": tool, "ok": ok, "result": text }));
+        // As data, not as a quoted string: escaping it again costs the reader a fifth more.
+        let result = serde_json::from_str::<Value>(&text).unwrap_or(Value::String(text));
+        done.push(json!({ "step": i + 1, "tool": tool, "ok": ok, "result": result }));
         if !ok {
             stopped = true;
             break;
