@@ -405,6 +405,32 @@ mod tests {
         assert!(body.contains("Details here."));
     }
 
+    /// Mutation: the note waits for the vault watcher. A search in the same reply then says there
+    /// is no such note.
+    #[tokio::test]
+    async fn a_note_just_written_is_found_by_the_next_search() {
+        let tmp = tempfile::tempdir().unwrap();
+        let db = Arc::new(Database::open_memory().unwrap());
+        let tool = VaultNoteShortcut::new(tmp.path().to_path_buf()).with_recorder(
+            crate::provenance::Recorder::new(db.clone(), tmp.path().to_path_buf()),
+        );
+        tool.execute(json!({"content": "# Heron count\n\nEleven at the lake."}))
+            .await
+            .unwrap();
+        let hits = db
+            .with_conn(|c| hq_db::search::keyword_search(c, "heron eleven", 5))
+            .unwrap();
+        assert_eq!(hits.len(), 1, "{hits:?}");
+        assert_eq!(hits[0].note_path, "Notebooks/Inbox/Heron count.md");
+        // The watcher that comes by later has nothing left to do.
+        let again = db
+            .with_conn(|c| {
+                hq_db::search::reconcile_path(c, tmp.path(), "Notebooks/Inbox/Heron count.md")
+            })
+            .unwrap();
+        assert_eq!(again, hq_db::search::PathOutcome::Unchanged);
+    }
+
     #[tokio::test]
     async fn note_uses_explicit_title_over_inferred_one() {
         let tmp = tempfile::tempdir().unwrap();

@@ -33,11 +33,9 @@ internal class IconRenderer(
     private val dpi: Int,
     private val glyphs: Map<String, HqGlyph>,
 ) {
-    // Activity aliases can supply distinct icons inside the same package.
-    private data class Key(val packageName: String, val style: IconStyle, val activity: String)
-
-    private val cache = object : LruCache<Key, Bitmap>(CACHE_BYTES) {
-        override fun sizeOf(key: Key, value: Bitmap): Int = value.allocationByteCount
+    // By the app as it was loaded, so an app that changed is drawn again.
+    private val cache = object : LruCache<LaunchableApp, Bitmap>(CACHE_BYTES) {
+        override fun sizeOf(key: LaunchableApp, value: Bitmap): Int = value.allocationByteCount
     }
     private val bounds = RectF(0f, 0f, pixels.toFloat(), pixels.toFloat())
     private val isHq = style == IconStyle.Hq
@@ -60,10 +58,9 @@ internal class IconRenderer(
     /** Synchronized because the warm-up thread and composition share the cache and the paints. */
     @Synchronized
     fun bitmapFor(app: LaunchableApp): Bitmap? {
-        val key = Key(app.packageName, style, app.info.componentName.className)
-        cache.get(key)?.let { return it }
+        cache.get(app)?.let { return it }
         val bitmap = runCatching { render(app) }.getOrNull() ?: return null
-        cache.put(key, bitmap)
+        cache.put(app, bitmap)
         return bitmap
     }
 

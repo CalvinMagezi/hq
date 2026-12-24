@@ -147,7 +147,7 @@ private class HomeSession(
         activity.enableEdgeToEdge(statusBarStyle = bars, navigationBarStyle = bars)
         activity.setContent {
             CompositionLocalProvider(LocalNotified provides notified) {
-                HomeIcons(repository.iconStyle, repository.snapshot?.apps) {
+                HomeIcons(repository.iconStyle, repository.snapshot) {
                     HomeScreen(
                         repository, widgets, hqFeed, locked, drawerOpening, { drawerOpening = it },
                         HomeHqControls(mode, ::persistMode, digest, hqFeed.isActing(), onStopActing),

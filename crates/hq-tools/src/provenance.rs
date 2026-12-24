@@ -455,6 +455,35 @@ impl Recorder {
         if let Err(e) = result {
             tracing::warn!(path = rel, error = %e, "provenance: could not record the write");
         }
+        self.index_now(rel, &raw);
+    }
+
+    /// Puts the note into search as it is on disk, so a search in the same reply finds it. Every
+    /// tool that writes a note records it here, so none has to remember to; the vault watcher then
+    /// finds nothing left to do.
+    fn index_now(&self, rel: &str, raw: &str) {
+        let result = self.db.with_conn(|conn| {
+            use hq_db::search::PathOutcome;
+            if hq_db::search::reconcile_path(conn, &self.vault_path, rel)? != PathOutcome::Ignored {
+                return Ok(());
+            }
+            // Outside `Notebooks`, which the scan does not cover, a written note (`_system/...`)
+            // is still searchable. Archives and hidden folders are not.
+            if !rel.ends_with(".md")
+                || hq_db::search::is_background(rel)
+                || rel.split('/').any(|part| part.starts_with('.'))
+            {
+                return Ok(());
+            }
+            let title = hq_db::search::title_from_path(rel);
+            let tags = hq_core::frontmatter_utils::extract_tags_from_frontmatter(raw).join(" ");
+            let text = hq_core::frontmatter_utils::strip_frontmatter(raw);
+            hq_db::search::index_note(conn, rel, &title, text, &tags)?;
+            hq_db::vault_cache::write_note_cached(conn, rel, raw, &title, None, None)
+        });
+        if let Err(e) = result {
+            tracing::warn!(path = rel, error = %e, "could not put the note into search");
+        }
     }
 
     /// The hash of each note as it is now, taken before something that may rewrite them.

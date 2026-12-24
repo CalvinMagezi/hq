@@ -67,6 +67,14 @@ fn plain(name: &str) -> String {
         .to_lowercase()
 }
 
+/// Undoes a [`Verdict::Spawn`] whose fix never started, so the same failure can be judged again:
+/// the round is given back and the watch forgets the fingerprint it had just learned. `before` is
+/// the fingerprint the watch held until then.
+pub fn give_back(db: &Database, wake: &Wake, before: Option<&str>, now: i64) -> Result<()> {
+    auto_fix_rounds::give_back_round(db, &round_key(&wake.repo, wake.number), now)?;
+    pr_watches::set_signature(db, &wake.watch_id, before)
+}
+
 /// Decides one real failure. `tail` is the failure output as lines. Claims the fix round when it
 /// says [`Verdict::Spawn`]; a stop is recorded when it is first reached. A guard that cannot be
 /// checked (the default branch could not be read) does not stop a fix: the round cap still does.
@@ -122,7 +130,7 @@ pub async fn judge(
     )? {
         Ok(round) => {
             if let Some(w) = watch {
-                pr_watches::set_signature(db, &w.id, &signature)?;
+                pr_watches::set_signature(db, &w.id, Some(&signature))?;
             }
             Ok(Verdict::Spawn { round, signature })
         }

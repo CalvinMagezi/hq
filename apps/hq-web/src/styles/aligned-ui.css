@@ -426,7 +426,15 @@ textarea.a-input{min-height:96px;resize:vertical}
 .hq-needs-tray{flex-wrap:wrap}
 .hq-needs-tray>span{display:flex;flex-direction:column;gap:2px}
 .hq-needs-tray-line{overflow:hidden;text-overflow:ellipsis;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;word-break:break-word}
-.hq-needs-tray .a-card-actions{margin:0}
+.hq-needs-tray .a-card-actions{flex:1 0 100%;flex-wrap:nowrap;margin:0;padding:0 8px 4px 0}
+.hq-needs-tray .a-card-actions .a-btn{flex:1 1 0;min-width:0;min-height:44px;padding:0 12px}
+.hq-needs-tray-more{padding:0 8px}
+@container app (min-width:768px){
+  .hq-needs-tray{flex-wrap:nowrap}
+  .hq-needs-tray .a-card-actions{flex:none;padding:0}
+  .hq-needs-tray .a-card-actions .a-btn{flex:none;padding:0 20px}
+  .hq-needs-tray-line{-webkit-line-clamp:1}
+}
 .hq-tray-steps{display:flex;align-items:center;justify-content:space-between;gap:8px}
 /* a cached list says when it was last updated */
 .a-stale{display:flex;align-items:center;gap:8px;margin:8px 16px;min-height:40px;padding:8px 12px;border-radius:var(--radius-md);background:var(--surface-100);font:400 14px/20px var(--font-sans);color:var(--ink-muted)}

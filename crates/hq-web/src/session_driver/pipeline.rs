@@ -24,12 +24,14 @@ mod advisory;
 pub(crate) mod ci_fix;
 mod exit;
 mod followups;
+mod later;
 mod merged;
 mod orphans;
 mod publish;
 mod scope;
 
 pub(super) use advisory::{advisory_waiting, advisory_wake};
+pub(super) use later::not_due;
 pub(super) use merged::sweep as sweep_merged;
 pub(super) use orphans::sweep;
 use scope::Scope;
@@ -492,6 +494,9 @@ async fn builder_done(
     if has_event(ctx.db, &row.id, EVENT_REVIEW_STARTED) {
         return Outcome::default();
     }
+    if later::overtaken(ctx.db, &row.id, task) {
+        return Outcome::default();
+    }
     let checkout = ctx
         .db
         .with_conn(|c| session_checkouts::get(c, &row.id))
@@ -525,6 +530,17 @@ async fn builder_done(
     let started = match ctx.ops.call(SPAWN_TOOL, args).await {
         Ok(v) => v,
         Err(e) => {
+            if let Some(why) = later::passing(&e.to_string(), &scope.host) {
+                let line = format!(
+                    "{} is built and its review waits: {why}. HQ starts it by itself as soon as it can.",
+                    task.display_id
+                );
+                if let Some(out) = later::put_off(ctx, &row.id, &line) {
+                    // It is done and waits for its review: nobody has to decide on it meanwhile.
+                    let _ = ctx.db.with_conn(|c| settle::keep(c, &row.id));
+                    return out;
+                }
+            }
             let why = format!("The reviewer could not start: {e}.");
             return park(ctx, task, &row.id, &why).await;
         }
@@ -580,6 +596,10 @@ async fn review_reported(
     if has_event(ctx.db, &reviewer.id, EVENT_SETTLED) {
         return Outcome::default();
     }
+    if task.is_some_and(|t| later::overtaken(ctx.db, &reviewer.id, t)) {
+        settled(ctx, &reviewer.id);
+        return Outcome::default();
+    }
     // A grant that cannot be read now (the computer is out of reach) must not drop an approved
     // review that is waiting to publish: it is looked at again, for as long as the wait lasts.
     if scope.is_none()
@@ -600,7 +620,7 @@ async fn review_reported(
         if ctx.now < wait.next_at {
             let _ = ctx
                 .db
-                .with_conn(|c| registry::set_wake(c, &reviewer.id, WAKE_PUBLISH_RETRY));
+                .with_conn(|c| registry::hand_back_wake(c, &reviewer.id, WAKE_PUBLISH_RETRY));
             return Outcome {
                 deferred: true,
                 ..Outcome::default()
@@ -636,7 +656,6 @@ async fn review_reported(
             out
         }
         Action::Fix { .. } => {
-            settled(ctx, &reviewer.id);
             let findings = match verdict {
                 Some(Verdict::ChangesNeeded(f)) => f,
                 Some(Verdict::Unsettled(points)) => {
@@ -644,7 +663,11 @@ async fn review_reported(
                 }
                 _ => "the reviewer filed no readable verdict".to_string(),
             };
-            fix(ctx, task, scope, &builder_id, &findings).await
+            let out = fix(ctx, task, scope, (&builder_id, &reviewer.id), &findings).await;
+            if !out.deferred {
+                settled(ctx, &reviewer.id);
+            }
+            out
         }
         Action::Park => {
             settled(ctx, &reviewer.id);
@@ -660,7 +683,32 @@ fn settled(ctx: &Ctx<'_>, reviewer: &str) {
     });
 }
 
-async fn fix(ctx: &Ctx<'_>, task: &Task, scope: &Scope, builder: &str, findings: &str) -> Outcome {
+/// A fix that cannot start for a passing reason: its round is given back and the verdict is acted
+/// on again later. `None` when the reason will not pass, or the wait has lasted its day.
+fn fix_later(
+    ctx: &Ctx<'_>,
+    task: &Task,
+    scope: &Scope,
+    reviewer: &str,
+    error: &str,
+) -> Option<Outcome> {
+    let why = later::passing(error, &scope.host)?;
+    let line = format!(
+        "{} needs changes and the fix waits: {why}. HQ starts it by itself as soon as it can.",
+        task.display_id
+    );
+    let out = later::put_off(ctx, reviewer, &line)?;
+    let _ = auto_fix_rounds::give_back_round(ctx.db, &round_key(task), ctx.now);
+    Some(out)
+}
+
+async fn fix(
+    ctx: &Ctx<'_>,
+    task: &Task,
+    scope: &Scope,
+    (builder, reviewer): (&str, &str),
+    findings: &str,
+) -> Outcome {
     let round =
         match auto_fix_rounds::try_claim_round(ctx.db, &round_key(task), MAX_FIX_ROUNDS, ctx.now) {
             Ok(Ok(n)) => n,
@@ -670,8 +718,18 @@ async fn fix(ctx: &Ctx<'_>, task: &Task, scope: &Scope, builder: &str, findings:
                 return park(ctx, task, builder, &why).await;
             }
         };
-    // The branch can be checked out in one worktree only: the builder lets go first.
-    if let Err(e) = ctx.ops.stop(builder).await {
+    // The branch can be checked out in one worktree only: the builder lets go first. One that was
+    // stopped at an earlier try has let go already.
+    let stopped = ctx
+        .db
+        .with_conn(|c| registry::get(c, builder))
+        .ok()
+        .flatten()
+        .is_some_and(|b| b.status == registry::STATUS_STOPPED);
+    if !stopped && let Err(e) = ctx.ops.stop(builder).await {
+        if let Some(out) = fix_later(ctx, task, scope, reviewer, &e.to_string()) {
+            return out;
+        }
         let why = format!("The builder's worktree could not be released for the fix: {e}.");
         return park(ctx, task, builder, &why).await;
     }
@@ -693,6 +751,11 @@ async fn fix(ctx: &Ctx<'_>, task: &Task, scope: &Scope, builder: &str, findings:
         ),
     );
     let started = ctx.ops.call(SPAWN_TOOL, args).await;
+    if let Err(e) = &started
+        && let Some(out) = fix_later(ctx, task, scope, reviewer, &e.to_string())
+    {
+        return out;
+    }
     let Some(fixer) = started.as_ref().ok().and_then(session_id_of) else {
         let why = match started {
             Err(e) => format!("The fix could not start: {e}."),
@@ -811,6 +874,21 @@ pub(super) async fn route(
     task: Option<&Task>,
     reason: &str,
 ) -> Option<Outcome> {
+    let out = route_step(ctx, row, task, reason).await;
+    // A step HQ put off is the pipeline's own business: when it no longer applies (Drive was
+    // switched off meanwhile) it ends here, with nothing for the chat to read.
+    if reason == later::WAKE_STEP_RETRY {
+        return Some(out.unwrap_or_default());
+    }
+    out
+}
+
+async fn route_step(
+    ctx: &Ctx<'_>,
+    row: &HarnessSessionRow,
+    task: Option<&Task>,
+    reason: &str,
+) -> Option<Outcome> {
     if row.purpose == "review" {
         return route_review(ctx, row, task, reason).await;
     }
@@ -830,13 +908,15 @@ pub(super) async fn route(
     ) && report.is_some();
     // An exit switches Drive off by itself, which says nothing about what the owner chose.
     let exited = reason == WAKE_EXITED && row.status == registry::STATUS_EXITED;
+    // Its work was judged ready for review before; only the start had to wait.
+    let retry = reason == later::WAKE_STEP_RETRY && later::waiting(ctx.db, &row.id).is_some();
     let driven = row.drive
-        || (exited
+        || ((exited || retry)
             && ctx
                 .db
                 .with_conn(|c| Ok(chain::driven_until_close(c, row)))
                 .unwrap_or(false));
-    if !builds || !driven || !(said_done || exited) {
+    if !builds || !driven || !(said_done || exited || retry) {
         return None;
     }
     let task = task?;
@@ -845,10 +925,16 @@ pub(super) async fn route(
         .with_conn(|c| session_checkouts::get(c, &row.id))
         .ok()
         .flatten();
-    let scope = scope::resolve(ctx, row, checkout.as_ref()).await?;
+    let scope = match scope::find(ctx, row, checkout.as_ref()).await {
+        Ok(scope) => scope,
+        Err(scope::Missing::Unreadable) if retry => {
+            return later::put_off(ctx, &row.id, "");
+        }
+        Err(_) => return None,
+    };
     // Said done: the commit HQ saw it make. An exit without that word is reviewed only when the
     // worktree proves the work is committed.
-    let head = if report.is_some() {
+    let head = if report.is_some() || retry {
         None
     } else {
         match exit::check(ctx, row, checkout.as_ref()).await {
@@ -877,13 +963,15 @@ async fn route_review(
     task: Option<&Task>,
     reason: &str,
 ) -> Option<Outcome> {
-    let reported = matches!(reason, settle::WAKE_REVIEW_REPORTED | WAKE_PUBLISH_RETRY)
-        || ctx
-            .db
-            .with_conn(|c| settle::review_verdict_of(c, &row.id))
-            .ok()
-            .flatten()
-            .is_some();
+    let reported = matches!(
+        reason,
+        settle::WAKE_REVIEW_REPORTED | WAKE_PUBLISH_RETRY | later::WAKE_STEP_RETRY
+    ) || ctx
+        .db
+        .with_conn(|c| settle::review_verdict_of(c, &row.id))
+        .ok()
+        .flatten()
+        .is_some();
     if !reported {
         return None;
     }
@@ -913,7 +1001,24 @@ async fn route_review(
             .with_conn(|c| session_checkouts::get(c, &builder.id))
             .ok()
             .flatten();
-        scope = scope::resolve(ctx, builder, checkout.as_ref()).await;
+        match scope::find(ctx, builder, checkout.as_ref()).await {
+            Ok(found) => scope = Some(found),
+            // A computer that went to sleep is no reason to drop a verdict: ask again later. A push
+            // that waits has its own wait (`review_reported`).
+            Err(scope::Missing::Unreadable)
+                if !has_event(ctx.db, &row.id, EVENT_SETTLED)
+                    && publish::waiting(ctx.db, &row.id).is_none() =>
+            {
+                let line = format!(
+                    "Review `{}` finished; {} is out of reach, so HQ acts on it once it is back.",
+                    row.id, builder.host
+                );
+                if let Some(out) = later::put_off(ctx, &row.id, &line) {
+                    return Some(out);
+                }
+            }
+            Err(_) => {}
+        }
     }
     let builder_task = builder
         .as_ref()
@@ -1022,6 +1127,9 @@ pub(super) async fn dispatch(
 
 /// What a pipeline step has to say: a parked task at once, everything else in the next digest.
 fn deliver(state: &Arc<WsState>, thread: &str, session: &str, out: Outcome) {
+    if out.notices.is_empty() && out.digest.is_empty() {
+        return;
+    }
     for notice in &out.notices {
         crate::ws::post_assistant_message(
             state,
@@ -1034,6 +1142,8 @@ fn deliver(state: &Arc<WsState>, thread: &str, session: &str, out: Outcome) {
     broadcast_sync(state, thread);
 }
 
+#[cfg(test)]
+mod later_tests;
 #[cfg(test)]
 mod merged_tests;
 #[cfg(test)]

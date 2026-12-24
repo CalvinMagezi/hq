@@ -17,7 +17,7 @@ import { fromHelperRun, helperStatusLabel } from '~/lib/subagentHelpers'
 import { STATUS_LABELS } from '~/lib/tasksApi'
 import { agentName, computerName } from '~/lib/names'
 import { sessionTitle, statusInfo } from '~/lib/workbench'
-import { relTime } from '~/lib/time'
+import { clockTime, dayAndTime, relTime } from '~/lib/time'
 import { toastUndo } from '~/lib/toast'
 import { currentHqId } from '~/lib/savedCopy'
 import { mainDraftKey, restoreDraft } from '~/components/chat/draftStore'
@@ -47,7 +47,6 @@ import { useVaultSearch } from './useVaultSearch'
 import { rememberSearch } from '~/lib/searchBack'
 import { parseTagQuery, searchByTag } from '~/lib/tagSearch'
 import { useVaultTopicsOn } from '~/lib/vaultTopics'
-import { shortDateTime } from '~/lib/topicWords'
 
 type Kind = Exclude<SearchScope, 'all'> | 'do'
 /** A `#tag` search groups the topic, its notes and its messages. */
@@ -101,8 +100,6 @@ const NONE_KEYS = {
   chats: 'search_none_chats',
   helpers: 'search_none_helpers',
 } as const
-
-const clock = (ms: number) => new Date(ms).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
 
 function Found({ text, query }: { text: string; query: string }) {
   return (
@@ -371,7 +368,7 @@ export function SearchPanel({ start, close }: { start: OpenDetail; close: () => 
     const topicId = tagData.topic?.id
     out.messages = tagData.messages.map((m) => ({
       id: `tagmsg:${m.messageId}`,
-      title: t('topic_search_hit', { tag: tagData.topic?.tag ?? '', date: shortDateTime(m.createdAt) }),
+      title: t('topic_search_hit', { tag: tagData.topic?.tag ?? '', date: dayAndTime(m.createdAt) }),
       sub: m.snippet.map((part) => part.text).join(''),
       open: () => void navigate({ to: '/chat', search: topicId ? { topic: topicId, at: m.messageId } : {} }),
       preview: { kind: t('search_chip_messages'), text: m.snippet.map((part) => part.text).join('') },
@@ -447,7 +444,7 @@ export function SearchPanel({ start, close }: { start: OpenDetail; close: () => 
       : scope === 'notes' && topicsOn
         ? t('search_field_notes_tag')
         : t(FIELD_KEYS[scope])
-  const savedAt = helpersQuery.dataUpdatedAt ? clock(helpersQuery.dataUpdatedAt) : null
+  const savedAt = helpersQuery.dataUpdatedAt ? clockTime(helpersQuery.dataUpdatedAt) : null
   const countOf = (s: SearchScope) => (s === 'all' ? total : rows[s].length)
   const countKnown = (s: SearchScope) => typed && !(notesFailed && (s === 'notes' || s === 'chats'))
   const listId = 'hq-search-list'

@@ -66,5 +66,6 @@ class HqFeedTest {
         assertTrue(rows.asks.single().choices.isEmpty())
         assertEquals(false, rows.approvalFailed)
         assertEquals(listOf("Next"), rows.calendar.map { it.title })
+        assertEquals(listOf("Next"), todayWidgetRows(state.copy(updatedAt = now), false, now, TodayWidgetVisibility())!!.calendar.map { it.title })
     }
 }
