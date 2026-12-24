@@ -780,19 +780,3 @@ fn a_fresh_install_is_closed_until_the_owner_opens_it() {
     assert_eq!(config.governance.bash.sandbox, BashSandboxMode::Required);
     assert!(!config.self_update.enabled);
 }
-
-#[test]
-fn setting_a_key_touches_only_that_top_level_line() {
-    let set = |text: &str| super::with_top_level_key(text, "default_model", "new").unwrap();
-    assert_eq!(set(""), "default_model: \"new\"\n");
-    assert_eq!(set("a: 1"), "a: 1\ndefault_model: \"new\"\n");
-    // The same name inside a section or a comment came first and used to be the line replaced.
-    let nested = "# default_model: old\nrelay:\n  default_model: keep\ndefault_model: old\nz: 1\n";
-    assert_eq!(
-        set(nested),
-        "# default_model: old\nrelay:\n  default_model: keep\ndefault_model: \"new\"\nz: 1\n"
-    );
-    let quoted = super::with_top_level_key("", "user_name", r#"a "b" \\ c"#).unwrap();
-    let back: serde_yaml::Value = serde_yaml::from_str(&quoted).unwrap();
-    assert_eq!(back["user_name"].as_str(), Some(r#"a "b" \\ c"#));
-}

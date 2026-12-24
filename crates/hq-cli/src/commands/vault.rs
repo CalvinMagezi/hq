@@ -287,6 +287,15 @@ mod lite_tests {
         assert!(dir.path().join("Notebooks/c.md").is_file());
     }
 
+    #[test]
+    fn folders_are_counted_with_everything_below_them() {
+        let notes = ["N/a.md", "N/Work/b.md", "N/Work/Deep/c.md", "N/Home/d.md"]
+            .map(String::from)
+            .to_vec();
+        let folders: Vec<_> = folders_below("N", notes.iter()).into_iter().collect();
+        assert_eq!(folders, [("N/Home".into(), 1), ("N/Work".into(), 2)]);
+    }
+
     #[tokio::test]
     async fn the_full_profile_is_unchanged() {
         let (_dir, mut cfg) = vault_with_notes();
@@ -307,15 +316,53 @@ fn list(cx: &Cx<'_>, args: &[String]) -> Result<()> {
         .collect();
     if cx.json {
         println!("{}", serde_json::json!({ "dir": dir, "notes": notes }));
-    } else if notes.is_empty() {
-        println!("No notes in {}/", dir);
-    } else {
-        println!("Notes in {}/ ({}):", dir, notes.len());
+        return Ok(());
+    }
+    let below = cx.vault.list_notes_recursive(dir)?;
+    let folders = folders_below(dir, below.iter().filter(|n| cx.visible(n)));
+    if notes.is_empty() && folders.is_empty() {
+        println!("No notes in {dir}/");
+    }
+    if !notes.is_empty() {
+        println!("Notes in {dir}/ ({}):", notes.len());
         for note in &notes {
-            println!("  {}", note);
+            println!("  {note}");
+        }
+    }
+    if !folders.is_empty() {
+        println!("Folders in {dir}/ (`hq vault list <folder>` opens one):");
+        for (folder, count) in folders {
+            println!(
+                "  {folder}/  {count} {}",
+                if count == 1 { "note" } else { "notes" }
+            );
         }
     }
     Ok(())
+}
+
+/// Each folder directly under `dir` with how many notes it and everything below it hold.
+fn folders_below<'a>(
+    dir: &str,
+    notes: impl Iterator<Item = &'a String>,
+) -> std::collections::BTreeMap<String, usize> {
+    let dir = dir.trim_matches('/');
+    let mut out = std::collections::BTreeMap::new();
+    for note in notes {
+        let below = note
+            .strip_prefix(dir)
+            .unwrap_or(note)
+            .trim_start_matches('/');
+        if let Some((folder, _)) = below.split_once('/') {
+            let path = if dir.is_empty() {
+                folder.to_string()
+            } else {
+                format!("{dir}/{folder}")
+            };
+            *out.entry(path).or_insert(0) += 1;
+        }
+    }
+    out
 }
 
 /// Lists every note under a folder.

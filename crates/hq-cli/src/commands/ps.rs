@@ -22,6 +22,7 @@ pub(super) async fn answering(config: &HqConfig) -> (Probe, String) {
     let probe = probe(([127, 0, 0, 1], port).into()).await;
     let said = match probe {
         Probe::Hq => format!("running, answers on port {port}"),
+        Probe::Starting => format!("starting on port {port}, ready in a moment"),
         Probe::Other => format!("not answering: another program holds port {port}"),
         Probe::Free => format!("not running (nothing on port {port}; `hq start` starts it)"),
     };
@@ -48,7 +49,7 @@ pub async fn run(config: &HqConfig) -> Result<()> {
                 );
             }
             // `hq start` serves the web page itself; `hq web` is only for a machine without it.
-            if !any && label == "Web" && matches!(probe, Probe::Hq) {
+            if !any && label == "Web" && matches!(probe, Probe::Hq | Probe::Starting) {
                 println!("  {label:<8} served by the daemon");
             } else if !any {
                 println!("  {label:<8} not running");
