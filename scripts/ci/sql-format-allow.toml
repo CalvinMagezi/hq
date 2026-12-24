@@ -506,3 +506,9 @@ file = "crates/hq-db/src/thread_folds.rs"
 id = "eda492736505"
 kind = "fragment"
 reason = "`only` is one of two fixed conditions, private to the file; the thread, the place and the limit are bound."
+
+[[allow]]
+file = "crates/hq-web/src/notifications_api/rows.rs"
+id = "670314e0aa24"
+kind = "fragment"
+reason = "`settled_where` answers one of four fixed WHERE clauses for a list's state filter; the filter's own text never reaches it."

@@ -18,7 +18,7 @@ ignore = [
     { id = "RUSTSEC-2024-0384", reason = "instant is unmaintained (no vulnerability). Transitive via backoff, same exit as RUSTSEC-2025-0012. [reviewed 2026-12-18, owner: hq-llm]" },
     { id = "RUSTSEC-2024-0436", reason = "paste is an unmaintained proc-macro that runs at build time only. Transitive via tokenizers, netlink-packet-core and Typst's hayagriva. [reviewed 2026-12-18, owner: hq-export]" },
     { id = "RUSTSEC-2026-0173", reason = "proc-macro-error2 is an unmaintained build-time proc-macro. Transitive via aquamarine/teloxide. [reviewed 2026-12-18, owner: hq-relay]" },
-    { id = "RUSTSEC-2026-0192", reason = "ttf-parser is unmaintained (no vulnerability). Transitive via fontdb and lopdf/pdf-extract. [reviewed 2026-12-18, owner: hq-convert]" },
+    { id = "RUSTSEC-2026-0192", reason = "ttf-parser is unmaintained (no vulnerability). Transitive via Typst (fontdb, rustybuzz). [reviewed 2026-12-24, owner: hq-export]" },
     { id = "RUSTSEC-2026-0543", reason = "chrono is flagged unmaintained on 2026-11-17 (no vulnerability). It is in nearly every dependency tree here; revisit when the maintainers or a successor settle. [reviewed 2026-12-18, owner: hq-core]" },
     { id = "RUSTSEC-2026-0555", reason = "chrono-tz is flagged unmaintained on 2026-11-17 (no vulnerability), same exit as RUSTSEC-2026-0543. [reviewed 2026-12-18, owner: hq-core]" },
     { id = "RUSTSEC-2024-0449", reason = "unsafe-libyaml is unmaintained (no vulnerability). Comes with serde_yaml 0.9, which HQ's config and frontmatter code uses directly and figment and hayagriva also pull in; moving off serde_yaml is tracked in TECHDEBT.md. [reviewed 2026-12-18, owner: hq-core]" },

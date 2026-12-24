@@ -1151,6 +1151,17 @@ pub fn claim_push(db: &Database, id: &str) -> Result<bool> {
     })
 }
 
+/// Gives back a push nobody received, so a later pass sends it.
+pub fn release_push(db: &Database, id: &str) -> Result<()> {
+    db.with_conn(|c| {
+        c.execute(
+            "UPDATE value_items SET pushed_at = NULL WHERE id = ?1",
+            params![id],
+        )?;
+        Ok(())
+    })
+}
+
 /// How many items any of `sources` created since `since`.
 pub fn count_from_sources_since(
     db: &Database,

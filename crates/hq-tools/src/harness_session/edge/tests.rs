@@ -154,6 +154,46 @@ async fn start(db: &Arc<Database>, script: Arc<Script>, args: Value) -> Result<S
     Ok(report["session_id"].as_str().unwrap().to_string())
 }
 
+#[tokio::test]
+async fn the_coder_reads_the_prompt_the_task_and_the_criteria_not_only_the_goal() {
+    let db = db();
+    let task = task(&db);
+    let script = Arc::new(Script::default());
+    let id = start(
+        &db,
+        script.clone(),
+        json!({
+            "repo": "example/app",
+            "task_id": task,
+            "goal": "Fix the plant log",
+            "prompt": "Flush the writer in src/log.rs before it is dropped.",
+            "done_criteria": "a test reads the last line back",
+        }),
+    )
+    .await
+    .unwrap();
+    finished(&id).await;
+    let told = script.code_runs.lock().unwrap()[0].goal.clone();
+    assert!(told.starts_with("Fix the plant log"), "{told}");
+    for part in [
+        "Flush the writer in src/log.rs",
+        "The log drops the last line.",
+        "Done when: a test reads the last line back",
+    ] {
+        assert!(told.contains(part), "missing {part:?} in {told}");
+    }
+    let goal = db
+        .with_conn(|c| registry::get(c, &id))
+        .unwrap()
+        .unwrap()
+        .goal
+        .unwrap();
+    assert!(
+        goal.ends_with("Fix the plant log"),
+        "the goal still names the work: {goal}"
+    );
+}
+
 async fn finished(id: &str) {
     for _ in 0..400 {
         if !is_driving(id) {

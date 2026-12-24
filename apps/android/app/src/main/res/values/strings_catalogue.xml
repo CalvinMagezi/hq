@@ -5779,6 +5779,7 @@
     <string name="reminders_empty">Nothing is scheduled. Ask HQ in a chat, for example: remind me at 4 to call Moses.</string>
     <string name="reminders_empty_done">Nothing has finished yet.</string>
     <string name="reminders_load_failed">Your reminders could not be loaded.</string>
+    <string name="reminders_maybe_old">Couldn\'t read your reminders just now. This is the last list HQ sent.</string>
     <string name="reminders_in_zone">Times are in %1$s.</string>
     <string name="reminders_no_zone">HQ does not know your time zone yet. Times use this device\'s zone.</string>
     <string name="reminders_keeps_asking">Keeps reminding you</string>
@@ -5830,7 +5831,7 @@
     <string name="grants_tile_asked">Asked you</string>
     <string name="grants_tile_refused">Refused</string>
     <string name="grants_tile_days">In the last 7 days</string>
-    <string name="grants_allowed_intro">What HQ and its helpers may do without asking you. Take any of it back and HQ asks again.</string>
+    <string name="grants_allowed_intro">What HQ and its helpers may do without asking you. Take any of it back and HQ asks again. A helper already at work keeps it until its turn ends or it is restarted.</string>
     <string name="vault_back_to_chat">Back to chat</string>
     <string name="note_reply_open_chat">Open in chat</string>
     <string name="note_ask_label">Ask HQ about this note</string>
@@ -6310,6 +6311,8 @@
     <string name="brief_got_it">Got it</string>
     <string name="brief_details">Details</string>
     <string name="brief_hide_details">Hide details</string>
+    <string name="brief_fold">Fold to one line</string>
+    <string name="brief_unfold">Show the whole card</string>
     <string name="brief_snooze">Later today</string>
     <string name="brief_skip">Skip today</string>
     <plurals name="brief_start">

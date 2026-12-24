@@ -1,6 +1,7 @@
 //! End-to-end renders through the embedded Typst engine.
 
 use hq_export::{Document, RenderOptions, render};
+use hq_export::{ExportOptions, Format, export};
 
 /// A valid 1x1 RGBA PNG.
 const PNG_1X1: &[u8] = &[
@@ -250,5 +251,35 @@ fn other_writers_show_the_chart_as_a_table() {
     for fmt in [Format::Docx, Format::Xlsx, Format::Csv, Format::Jira] {
         let out = export(&doc, fmt, &opts);
         assert!(out.is_ok(), "{fmt:?}: {:?}", out.err());
+    }
+}
+
+/// The writers call themselves for each level, and one that runs out of stack ends the program.
+#[test]
+fn a_note_that_nests_without_end_is_written_in_every_format() {
+    let of = |open: &str, close: &str| {
+        [3_000, 60_000].map(|n| format!("{}words{}", open.repeat(n), close.repeat(n)))
+    };
+    let deep = [
+        of("> ", ""),
+        of("- ", ""),
+        of("*a _b ", "_ c*"),
+        of("[", "](https://example.com)"),
+        of("![", "](a.png)"),
+        of("(", ")"),
+    ];
+    let maths = [3_000, 60_000].map(|n| format!("$${}x{}$$", "{".repeat(n), "}".repeat(n)));
+    for text in deep.iter().flatten().chain(&maths) {
+        let doc = Document::from_markdown("T", text);
+        for format in [
+            Format::Docx,
+            Format::Html,
+            Format::Md,
+            Format::Latex,
+            Format::Jira,
+        ] {
+            // Refusing it is an answer too.
+            let _ = export(&doc, format, &ExportOptions::default());
+        }
     }
 }

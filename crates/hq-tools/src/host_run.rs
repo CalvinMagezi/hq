@@ -631,6 +631,10 @@ impl HqTool for HostRunTool {
         hq_core::types::ValidationResult::unless(refusal(args))
     }
 
+    async fn cannot_run_now(&self, args: &Value) -> Option<String> {
+        crate::host_ready::blocked(&host_of(args), crate::host_ready::Needs::Unlocked).await
+    }
+
     async fn execute(&self, args: Value) -> Result<Value> {
         if let Some(why) = refusal(&args) {
             bail!(why);

@@ -829,7 +829,6 @@ impl AgentService {
         let state_cache = hq_tools_coding::file_edit::FileStateCache::default();
         let history = hq_tools_coding::file_edit::FileHistory::default();
         let mut tools: Vec<Box<dyn crate::tools::AgentTool>> = vec![
-            Box::new(crate::coding::BashTool::new(self.bash_settings.clone())),
             Box::new(crate::coding::ReadTool::new(state_cache.clone())),
             Box::new(crate::coding::DocumentOutlineTool),
             Box::new(crate::coding::ReadSymbolTool::new(state_cache.clone())),
@@ -857,6 +856,9 @@ impl AgentService {
                 )),
             }),
         ];
+        if let Some(bash) = crate::coding::BashTool::if_usable(self.bash_settings.clone()) {
+            tools.push(Box::new(bash));
+        }
 
         // A child that must read a page (a verifier, or any goal naming a URL) needs
         // `web_fetch`; without it the verifier could only echo the parent's numbers.

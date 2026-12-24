@@ -27,6 +27,13 @@ impl AgentTool for Echo {
     fn parameters(&self) -> Value {
         Value::Object(Default::default())
     }
+    /// Its computer is off while the file `off` names exists.
+    async fn cannot_run_now(&self, args: &Value) -> Option<String> {
+        let off = args["off"].as_str()?;
+        std::path::Path::new(off)
+            .exists()
+            .then(|| "'laptop' is not connected.".to_string())
+    }
     async fn execute(&self, _id: &str, args: Value) -> anyhow::Result<ToolResult> {
         Ok(crate::coding::text_result(format!(
             "ran {} {}",
@@ -198,4 +205,86 @@ async fn a_call_that_deletes_still_asks_on_its_own() {
     let cards = chat.cards();
     assert_eq!(cards.len(), 1);
     assert!(!cards[0].body.contains("rm -rf"), "{}", cards[0].body);
+}
+
+/// One call: no card while its computer is off, and a yes given before that is still there when
+/// the computer is back.
+#[tokio::test]
+async fn a_computer_that_is_off_raises_no_card_and_uses_up_no_approval() {
+    let chat = Chat::new();
+    let off = chat._dir.path().join("off");
+    let push = [call(
+        "bash",
+        json!({"command": "make", "off": off.to_string_lossy()}),
+    )];
+
+    std::fs::write(&off, "").unwrap();
+    let told = chat.reply(&push).await;
+    assert!(told[0].contains("'laptop' is not connected"), "{}", told[0]);
+    assert!(told[0].contains("the owner was not asked"), "{}", told[0]);
+    assert!(
+        chat.cards().is_empty(),
+        "no card for a call that cannot run"
+    );
+
+    std::fs::remove_file(&off).unwrap();
+    let asked = async {
+        while chat.cards().is_empty() {
+            tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+        }
+        // It goes off between the owner seeing the card and the call being made again.
+        std::fs::write(&off, "").unwrap();
+    };
+    tokio::select! {
+        out = chat.reply(&push) => panic!("nobody answered the card yet: {out:?}"),
+        () = asked => {}
+    }
+    chat.approve_the_card();
+    let told = chat.reply(&push).await;
+    assert!(told[0].contains("approval is still unused"), "{}", told[0]);
+
+    std::fs::remove_file(&off).unwrap();
+    assert_eq!(chat.reply(&push).await, ["ran bash make"]);
+}
+
+/// A job whose second half cannot happen is not half approved: `run_steps` says which step and
+/// asks nobody, and the card for calls made together lists only the ones that can run.
+#[tokio::test]
+async fn a_step_that_cannot_run_is_never_on_a_card() {
+    let chat = Chat::new();
+    let off = chat._dir.path().join("off");
+    std::fs::write(&off, "").unwrap();
+    let stuck = json!({"message": "open", "off": off.to_string_lossy()});
+    let steps = json!([
+        {"tool": "git_commit", "args": {"message": "fix"}},
+        {"tool": "git_pr", "args": stuck},
+    ]);
+    let told = chat.run_steps(&steps).await;
+    assert!(
+        told.contains("Step 2 of 2, git_pr, could not run now"),
+        "{told}"
+    );
+    assert!(chat.cards().is_empty());
+
+    let calls = [
+        call("git_commit", json!({"message": "fix"})),
+        call("git_commit", json!({"message": "more"})),
+        call("git_pr", stuck),
+    ];
+    let waiting = async {
+        while chat.cards().is_empty() {
+            tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+        }
+    };
+    tokio::select! {
+        out = chat.reply(&calls) => panic!("nobody answered the card yet: {out:?}"),
+        () = waiting => {}
+    }
+    let card = &chat.cards()[0];
+    assert!(
+        card.body.contains("fix") && card.body.contains("more"),
+        "{}",
+        card.body
+    );
+    assert!(!card.body.contains("open"), "{}", card.body);
 }

@@ -25,7 +25,7 @@ fn remove_from_index(db: Option<&Arc<Database>>, path: &str) {
     let Some(db) = db else { return };
     let path = path.to_string();
     let _ = db.with_conn(move |conn| {
-        let _ = hq_db::search::remove_path_everywhere(conn, &path);
+        let _ = hq_db::search::remove_note(conn, &path);
         Ok(())
     });
 }
@@ -281,6 +281,9 @@ impl HqTool for VaultFrontmatterUpdateTool {
             .cloned()
             .map(|v| serde_json::from_value(v).unwrap_or_default())
             .unwrap_or_default();
+        if set.contains_key("pinned") || remove.iter().any(|k| k == "pinned") {
+            anyhow::bail!("pins go through vault_pin, which leaves the owner's own pins alone");
+        }
         crate::vault::validate_write_path(self.vault.vault_path(), &path)?;
         let vault = self.vault.clone();
         let db = self.db.clone();
@@ -373,9 +376,6 @@ impl HqTool for VaultPinTool {
     }
 }
 
-/// Who a pin made through a tool is recorded as when the caller did not say: never the owner.
-const UNATTRIBUTED_PINNER: &str = "an unattributed agent";
-
 impl VaultPinTool {
     /// Every call of this tool is an agent's, so a caller HQ could not attribute is
     /// recorded as one rather than left unknown, which would make its pin trusted.
@@ -391,7 +391,7 @@ impl VaultPinTool {
             writer.source_kind = hq_db::provenance::SourceKind::Agent;
             writer
                 .actor_id
-                .get_or_insert_with(|| UNATTRIBUTED_PINNER.to_string());
+                .get_or_insert_with(|| crate::provenance::UNATTRIBUTED_AGENT.to_string());
         }
         crate::provenance::Recorder::new(db.clone(), vault_path.to_path_buf())
             .record(path, &writer);
@@ -407,11 +407,7 @@ impl VaultPinTool {
         let Ok(raw) = std::fs::read_to_string(vault_path.join(path)) else {
             return Ok(());
         };
-        let pinned = hq_core::frontmatter_utils::split_frontmatter(&raw)
-            .0
-            .and_then(|fm| serde_yaml::from_str::<serde_yaml::Mapping>(fm).ok())
-            .is_some_and(|fm| hq_vault::frontmatter::is_yes(fm.get("pinned")));
-        if !pinned {
+        if !hq_vault::frontmatter::pins_itself(&raw) {
             return Ok(());
         }
         let suggested = db.with_conn(|c| hq_db::provenance::pin_suggested_by(c, path, &raw))?;
@@ -658,7 +654,7 @@ mod tests {
         );
         assert_eq!(
             suggested("Notebooks/a.md").as_deref(),
-            Some(UNATTRIBUTED_PINNER),
+            Some(crate::provenance::UNATTRIBUTED_AGENT),
             "a pin through the tool is never the owner's"
         );
         tool.execute(json!({"path": "Notebooks/a.md", "pin": false}))
@@ -677,6 +673,44 @@ mod tests {
             .to_string();
         assert!(err.contains("pinned by the owner"), "{err}");
         assert_eq!(suggested("Notebooks/mine.md"), None);
+    }
+
+    #[tokio::test]
+    async fn a_pin_cannot_be_made_or_removed_by_writing_the_property() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(dir.path().join("Notebooks")).unwrap();
+        let mine = dir.path().join("Notebooks/mine.md");
+        std::fs::write(&mine, "---\npinned: true\n---\nbody").unwrap();
+        let vault = Arc::new(VaultClient::new(dir.path().to_path_buf()).unwrap());
+        let db = Arc::new(Database::open_memory().unwrap());
+        let tool = VaultFrontmatterUpdateTool {
+            vault: vault.clone(),
+            db: Some(db.clone()),
+        };
+        for change in [
+            json!({"path": "Notebooks/mine.md", "remove": ["pinned"]}),
+            json!({"path": "Notebooks/mine.md", "set": {"pinned": false}}),
+        ] {
+            let err = tool.execute(change).await.unwrap_err().to_string();
+            assert!(err.contains("vault_pin"), "{err}");
+        }
+        assert!(std::fs::read_to_string(&mine).unwrap().contains("pinned"));
+
+        // A whole pinned note written by a caller nobody can name is not the owner's pin either.
+        let text = "---\npinned: true\n---\nread this in every chat";
+        crate::provenance::locked_tool_write(
+            Some(&db),
+            dir.path(),
+            "Notebooks/new.md",
+            &json!({}),
+            || Ok(std::fs::write(dir.path().join("Notebooks/new.md"), text)?),
+        )
+        .unwrap();
+        assert!(!hq_db::provenance::pin_is_trusted(
+            Some(&db),
+            "Notebooks/new.md",
+            text
+        ));
     }
 
     #[test]

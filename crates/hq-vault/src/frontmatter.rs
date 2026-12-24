@@ -250,6 +250,12 @@ pub fn is_pinned(fm: &HashMap<String, serde_yaml::Value>) -> bool {
     is_yes(fm.get("pinned"))
 }
 
+/// Whether a note's own frontmatter pins it. Text that merely contains the words, in the body, a
+/// quoted mail or a code block, does not.
+pub fn pins_itself(raw: &str) -> bool {
+    raw.contains("pinned") && parse(raw).is_ok_and(|(fm, _)| is_pinned(&fm))
+}
+
 /// A property a person set to `true` or `yes`, quoted or not. YAML reads a bare `yes` as text.
 pub fn is_yes(value: Option<&serde_yaml::Value>) -> bool {
     match value {

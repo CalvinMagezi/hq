@@ -98,6 +98,21 @@ class SearchScreenTest {
         assertEquals(1, started)
     }
 
+    @Test fun aSearchHqDidNotAnswerInTimeCanBeTriedAgain() {
+        var again: String? = null
+        show(SearchUi(open = true, query = "road", notesFail = NotesFail.Timeout), SearchActions(onQuery = { again = it }))
+        rule.onNodeWithText("Try again").performClick()
+        assertEquals("road", again)
+    }
+
+    @Test fun theFirstLookAtChatsHoldsFiveRowsHoweverTheyWereFound() {
+        val topic = example.hq.spike.data.TopicHit(example.hq.spike.data.TopicRef("t1", "rent", "Rent"), settled = false, messageCount = 3, matches = 2, lastActivityAt = "", settledAt = null)
+        val chats = (1..5).map { example.hq.spike.ui.chat.ChatRow("c$it", "Rent chat $it", "") }
+        show(SearchUi(open = true, query = "rent", topics = listOf(topic), chats = chats))
+        rule.onNodeWithText("Rent chat 4").assertExists()
+        rule.onNodeWithText("Rent chat 5").assertDoesNotExist()
+    }
+
     @Test fun aMessageFoundByWhatItSaysShowsItsSnippetAndOpensAtThatMessage() {
         var opened: String? = null
         val said = example.hq.spike.data.MessageHit(

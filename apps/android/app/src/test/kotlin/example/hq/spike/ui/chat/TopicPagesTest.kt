@@ -46,4 +46,10 @@ class TopicPagesTest {
         assertEquals(true, starred.topics.page?.messages?.single()?.starred)
         assertEquals(true, starred.messages.single().starred)
     }
+
+    @Test fun whereItStandsLeavesOutTheMessageCodesAndKeepsTheRest() {
+        assertEquals("## Open\n- Rent is due (Friday)\n- Paid twice.", TopicPages.stands("## Open\n- Rent is due (Friday) (m:1a2b3c4d)\n- Paid twice [m:1a2b3c4d, m:5e6f7a8b]."))
+        assertNull(TopicPages.stands("(m:1a2b3c4d)"))
+        assertNull(TopicPages.stands(null))
+    }
 }

@@ -579,9 +579,10 @@ async fn post_turn_callback_fires_once_with_the_prompt_and_final_reply() {
 
     agent.prompt("use the tool").await.unwrap();
 
-    let exchange = rx.recv().await.expect("callback fired");
+    let turn = rx.recv().await.expect("callback fired");
+    assert!(!turn.tainted);
     assert_eq!(
-        exchange,
+        turn.exchange,
         vec![
             ("user".to_string(), "use the tool".to_string()),
             ("assistant".to_string(), "continued after tool".to_string()),
@@ -634,7 +635,7 @@ async fn each_model_and_tool_call_reports_its_own_timing() {
 }
 
 #[tokio::test]
-async fn post_turn_callback_skips_a_tainted_session() {
+async fn post_turn_callback_says_when_the_session_is_tainted() {
     let provider = Arc::new(MockProvider::new(
         vec![BufferedReply::Complete("reply".to_string())],
         vec![],
@@ -651,7 +652,8 @@ async fn post_turn_callback_skips_a_tainted_session() {
     agent.prompt("summarise that page").await.unwrap();
 
     drop(agent);
-    assert!(rx.recv().await.is_none(), "tainted turn reached memory");
+    let turn = rx.recv().await.expect("callback fired");
+    assert!(turn.tainted, "memory was not told the turn is tainted");
 }
 
 #[tokio::test]
@@ -2562,7 +2564,7 @@ async fn turn_context_goes_just_before_the_message_once_and_the_exchange_stays_c
     assert_eq!(users[1], "when is the rent due?");
     assert_eq!(agent.system_prompt.as_deref(), Some("stable prompt"));
     assert!(agent.turn_context().is_none(), "used once");
-    let exchange = rx.recv().await.unwrap();
+    let exchange = rx.recv().await.unwrap().exchange;
     assert_eq!(
         exchange[0].1, "when is the rent due?",
         "memory ingestion sees the owner's words only"
