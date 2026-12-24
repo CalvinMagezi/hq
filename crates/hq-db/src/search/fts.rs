@@ -125,13 +125,6 @@ pub(super) fn delete_fts_row(conn: &Connection, path: &str) -> Result<usize> {
     Ok(removed)
 }
 
-/// Remove everything derived from a note's text: its FTS row, embedding, sync state and cached
-/// copy. Link rows stay, so a move can keep them; use `remove_path_everywhere` for a delete.
-pub fn remove_note(conn: &Connection, path: &str) -> Result<()> {
-    super::reconcile::delete_content_rows(conn, path)?;
-    Ok(())
-}
-
 /// Get total number of FTS-indexed notes.
 pub fn indexed_count(conn: &Connection) -> Result<usize> {
     let count: usize =
