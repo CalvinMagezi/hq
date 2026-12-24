@@ -1018,6 +1018,7 @@ fn strict_policy(
             .chain([ReadRestriction {
                 root: home.to_path_buf(),
                 allow: read_allow,
+                list_root: false,
             }])
             .collect(),
         hide_other_processes: true,
@@ -1255,6 +1256,7 @@ pub(crate) fn outer_restrictions(allow: &[PathBuf]) -> Vec<ReadRestriction> {
                 .filter(|a| a.starts_with(&root))
                 .collect(),
             root,
+            list_root: false,
         })
         .collect()
 }

@@ -34,6 +34,10 @@ pub struct HiddenDir {
 pub struct ReadRestriction {
     pub root: PathBuf,
     pub allow: Vec<PathBuf>,
+    /// Whether `root` itself can be listed (the names in it, nothing of what they hold). A program
+    /// started there cannot tell its own folder on macOS without it. Seatbelt only: bubblewrap's
+    /// `root` is a new folder that holds what is let in and nothing else.
+    pub list_root: bool,
 }
 
 /// What the agent may reach over the network.
@@ -257,6 +261,10 @@ pub fn seatbelt_profile(s: &AgentSandbox) -> String {
             .allow
             .iter()
             .map(|a| format!("(subpath {})", sbpl_string(a)))
+            .chain(
+                r.list_root
+                    .then(|| format!("(literal {})", sbpl_string(&r.root))),
+            )
             .collect();
         if !allowed.is_empty() {
             p.push_str(&format!("(allow file-read-data {})", allowed.join(" ")));

@@ -591,7 +591,15 @@ fn reads_under_a_restricted_root_are_limited_to_the_allowed_paths() {
     s.read_restrictions = vec![ReadRestriction {
         root: root.clone(),
         allow: vec![root.join("tools"), project.clone()],
+        list_root: true,
     }];
+    // The names in it, and not one folder more.
+    let profile = seatbelt_profile(&s);
+    let listed = format!("(literal {})", sbpl_string(&root));
+    assert_eq!(profile.matches(&listed).count(), 1, "{profile}");
+    s.read_restrictions[0].list_root = false;
+    assert!(!seatbelt_profile(&s).contains(&listed));
+    s.read_restrictions[0].list_root = true;
     s.hidden_dirs = vec![HiddenDir {
         dir: root.join("tools/secret"),
         allow: vec![],

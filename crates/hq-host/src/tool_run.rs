@@ -199,8 +199,13 @@ fn copy_matches(dir: &Path, files: &[SourceFile]) -> bool {
 /// every run; a copy that no longer matches is refused, not repaired, because something changed it.
 fn bundle_dir(tool_dir: &Path, p: &Params) -> Result<PathBuf, WorktreeError> {
     let dir = tool_dir.join(&p.digest);
+    let lock = || {
+        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o555))
+            .map_err(|e| io_err("locking the tool folder", e))
+    };
     if dir.exists() {
         if copy_matches(&dir, &p.files) {
+            lock()?;
             return Ok(dir);
         }
         return refuse(
@@ -213,9 +218,9 @@ fn bundle_dir(tool_dir: &Path, p: &Params) -> Result<PathBuf, WorktreeError> {
     for f in &p.files {
         write_file(&tmp, f)?;
     }
-    std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o555))
-        .map_err(|e| io_err("locking the tool folder", e))?;
+    // Moved first and locked after: macOS does not move a folder its owner cannot write.
     std::fs::rename(&tmp, &dir).map_err(|e| io_err("placing the tool", e))?;
+    lock()?;
     // An older approved version of this tool is not kept.
     if let Ok(read) = std::fs::read_dir(tool_dir) {
         for entry in read.flatten() {
@@ -313,6 +318,7 @@ pub(crate) fn policy(l: &Layout, bwrap: bool) -> AgentSandbox {
             .chain([ReadRestriction {
                 root: l.home.clone(),
                 allow,
+                list_root: false,
             }])
             .collect(),
         hide_other_processes: true,

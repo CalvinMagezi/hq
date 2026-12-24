@@ -278,6 +278,7 @@ fn sealed_policy(t: &Target, wall: Wall, scratch: &Path) -> AgentSandbox {
             .chain([ReadRestriction {
                 root: home.to_path_buf(),
                 allow: read_allow,
+                list_root: true,
             }])
             .collect(),
         hide_other_processes: true,
@@ -564,6 +565,15 @@ mod tests {
                 Command::new(&w.program)
                     .args(&w.args)
                     .current_dir(cwd)
+                    // As `exec` does: its own folder on macOS, bubblewrap's empty one on Linux.
+                    .env(
+                        "TMPDIR",
+                        if cfg!(target_os = "macos") {
+                            scratch.path()
+                        } else {
+                            Path::new("/tmp")
+                        },
+                    )
                     .stdin(Stdio::null())
                     .output()
                     .unwrap(),
@@ -643,21 +653,21 @@ mod tests {
     fn a_sealed_command_reaches_no_other_program_and_still_works() {
         let p = place();
         let mut other = Command::new("sleep").arg("60").spawn().unwrap();
-        let out = p.sealed_sh(
-            &p.project,
-            &format!(
-                "kill {} 2>/dev/null && echo KILLED; echo x > /dev/null && echo null; \
-                 sleep 30 & kill $! && echo own; awk 'BEGIN {{ print 1 + 1 }}'; \
-                 bash -c 'cat <(echo pipe)'",
-                other.id()
-            ),
+        let script = format!(
+            "kill {} 2>/dev/null && echo KILLED; echo x > /dev/null && echo null; \
+             sleep 30 & kill $! && echo own; awk 'BEGIN {{ print 1 + 1 }}'; \
+             bash -c 'cat <(echo pipe)'",
+            other.id()
         );
+        let out = p.sealed(&p.project, &["sh", "-c", &script]);
         let running = other.try_wait().unwrap().is_none();
         other.kill().unwrap();
         other.wait().unwrap();
         assert!(running, "it stopped a program outside");
         if let Some(out) = out {
-            assert_eq!(out, "null\nown\n2\npipe\n");
+            // Only what it prints: the Mac's shell also reports the stopped `sleep` as an error.
+            let printed = String::from_utf8_lossy(&out.stdout);
+            assert_eq!(printed, "null\nown\n2\npipe\n", "{out:?}");
         }
     }
 

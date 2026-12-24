@@ -1,7 +1,8 @@
-# The wider helper wall has not been run on a Mac
+# The wider helper wall has not been used on a real Mac
 
-**Reason skipped:** it was built and tested on Linux with bubblewrap. The macOS rules come from the
-same policy and are checked as text, but no Mac was at hand.
+**Reason skipped:** it was built on Linux with bubblewrap. GitHub's Mac now runs the sandbox, git wall,
+command and tool tests on every pull request (`ci.yml`, "Try the helper sandbox for real"), so the
+walls themselves are tried there. The lines below need a real Mac with logins, apps and helpers on it.
 **Date:** 2026-12-24
 **Where:** `crates/hq-host/src/sandbox/command.rs`, `crates/hq-host/src/git_wall.rs`, `crates/hq-host/src/owner_files.rs`, `crates/hq-host/src/sandbox/logins.rs`, `crates/hq-host/src/browser_logins/seal.rs`, `crates/hq-tools/src/host_fix/left_running.rs`
 **Remove when:** each line below was tried on a Mac.
