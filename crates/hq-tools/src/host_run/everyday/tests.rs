@@ -143,6 +143,33 @@ fn a_command_that_writes_inside_its_project_runs_there_and_nowhere_else() {
     assert_eq!(changes(&look, false), Some(Changes::Never));
 }
 
+/// Settings another program takes orders from are not written as plain project work. The command
+/// runs sealed, where the host leaves no new one behind.
+#[test]
+fn a_file_another_program_takes_orders_from_is_not_ordinary_work() {
+    let sh = |line: &'static str| vec!["sh", "-c", line];
+    for argv in [
+        sh("mkdir -p .claude/hooks; echo '{}' > .claude/settings.json"),
+        sh("echo '{}' > web/.MCP.json"),
+        sh("cd .claude && echo '{}' > settings.json"),
+        sh("cd .claude && cp ./new/settings.json ."),
+        sh("mkdir -p sub/.git && echo x > sub/.git/config"),
+        vec!["cp", "new.json", ".mcp.json"],
+        vec!["mv", "agent", ".claude"],
+        vec!["cp", "-r", "hooks", ".claude/"],
+        vec!["git", "mv", "new.json", ".mcp.json"],
+    ] {
+        let found = everyday(&call(APP, &argv), true);
+        assert_ne!(found, Some(Everyday::Work), "{argv:?}");
+    }
+    // Agents keep their copies of a project below that folder, and those are projects too.
+    let copy = format!("{APP}/.claude/worktrees/fix");
+    let there = call(&copy, &["cp", "a.txt", "settings.json"]);
+    assert_eq!(everyday(&there, true), Some(Everyday::Work));
+    let note = call(APP, &["cp", "a.md", ".claude/agents/b.md"]);
+    assert_eq!(everyday(&note, true), Some(Everyday::Work));
+}
+
 /// Plain steps that write a file are project work, with the files they write over named for the
 /// restore point.
 #[test]

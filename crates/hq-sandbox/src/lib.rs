@@ -190,6 +190,8 @@ const ALONE_DENIALS: &str = concat!(
     r##" (regex #"^/dev/(cu|tty)\.") (regex #"^/dev/r?disk"))"##,
     // Whatever the script calls it, a project's own secrets.
     r##"(deny file-read-data file-write* (regex #"/\.env(\.[^/]*)?$"))"##,
+    // A second name inside a folder it may write would open a file outside it.
+    "(deny file-link)",
     "(deny iokit-open)",
     "(deny signal)(allow signal (target same-sandbox))",
     "(deny mach-lookup)(allow mach-lookup",

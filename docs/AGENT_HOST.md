@@ -1042,7 +1042,8 @@ and `crates/hq-tools/src/host_undo.rs`; the record of points is `restore_points`
 **What a point holds.** A picture of the repository's working tree before the command and another after
 it, each every file git does not ignore (tracked files with their unsaved changes, and new files git has
 not been told about), made with a private copy of the index so the repository's own index, branch and
-files are never touched. Both are kept under `refs/hq/restore/<id>` in the repository itself, so git
+files are never touched. It holds the bytes on the disk: a file git was told to overlook
+(`skip-worktree`, `assume-unchanged`) or converts (line endings, Git LFS) is in it as it is. Both are kept under `refs/hq/restore/<id>` in the repository itself, so git
 keeps them, for 14 days or the newest 200. Nothing leaves the computer.
 
 **Undo changes only what the command changed, and only where nobody has changed it since.** For each
@@ -1065,6 +1066,13 @@ other command a walk-away covers gets a point when it can (it never decides whet
 command that changed nothing leaves no point), `host.restore_list` and `host.restore_undo`
 (a fenced method, refused on a locked-down host). An older host answers `unknown_method`: a command
 that needs a point then does not run, and the tool says to update it with `host_update`.
+
+**A command nobody approved** (`exec::Wall::Project`) may change what a point holds and nothing else.
+Closed to it are git's own files, what git ignores, nested repositories, files that are also linked
+from outside the folder, and what another program runs from later: any `.git`, and a coding agent's
+settings, hooks and tool servers at any depth. Those cannot be closed before they exist, so when the
+command ends the host looks again and gives a new one another name (`<name>.set-aside-by-hq`), says so
+in the output, and only then is the second picture taken (`crates/hq-host/src/planted.rs`).
 
 **`host_undo`** (`list` asks nobody; `undo` always asks, names the point and the computer, and carries
 `_hq_native_host_undo`, the digest of the approved arguments). The computer and folder come from HQ's

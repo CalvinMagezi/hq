@@ -149,12 +149,26 @@ fn read(args: &Value) -> Option<Read> {
 
 /// One command, no shell.
 fn one(argv: &[&str], cwd: &str) -> Option<Kind> {
+    if argv.iter().any(|w| gives_orders(cwd, w)) {
+        return None;
+    }
     match argv.split_first()? {
         (&"git", rest) => git(rest, cwd),
         (&"gh", rest) => pull_request(rest).then_some(Kind::PullRequest),
         (program @ (&"rm" | &"mv" | &"cp"), rest) => files(program, rest, cwd),
         _ => tools::ordinary(argv, cwd).then_some(Kind::Command),
     }
+}
+
+/// Whether `word`, as a path from `cwd`, is or is in what another program takes orders from later
+/// (git, a coding agent). A command that writes one is not ordinary work: it runs sealed, where the
+/// host sees to it that nothing of the kind is left behind.
+fn gives_orders(cwd: &str, word: &str) -> bool {
+    let path = std::path::Path::new(cwd).join(word);
+    path.ancestors().any(hq_core::restore_point::runs_later)
+        || path
+            .file_name()
+            .is_some_and(|name| name.eq_ignore_ascii_case(".claude"))
 }
 
 /// A shell line whose every step is ordinary work or a look, in one project folder.
@@ -175,7 +189,12 @@ fn script(line: &str, cwd: &str) -> Option<Read> {
         let argv = shell::without_settings(&step.argv)?;
         let argv: Vec<&str> = argv.iter().map(String::as_str).collect();
         if !step.writes.is_empty() {
-            if unsure || step.writes.iter().any(|w| !inside_path(w)) {
+            if unsure
+                || step
+                    .writes
+                    .iter()
+                    .any(|w| !inside_path(w) || gives_orders(&here, w))
+            {
                 return None;
             }
             started = true;

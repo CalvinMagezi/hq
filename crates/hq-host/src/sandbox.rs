@@ -76,7 +76,7 @@ const OTHER_PROFILE_PREFIX: &str = ".claude-";
 const CLAUDE_DIR_READONLY_FILES: &[&str] =
     &["settings.json", "settings.local.json", ".claude.json"];
 const CLAUDE_DIR_READONLY_DIRS: &[&str] = &["hooks"];
-const PROJECT_READONLY: &[&str] = &[
+pub(crate) const PROJECT_READONLY: &[&str] = &[
     ".git/hooks",
     ".git/config",
     ".mcp.json",
@@ -85,7 +85,7 @@ const PROJECT_READONLY: &[&str] = &[
     ".claude/hooks",
 ];
 /// The folders those sit in, which must stay where they are.
-const PROJECT_PINNED: &[&str] = &[".git", ".claude"];
+pub(crate) const PROJECT_PINNED: &[&str] = &[".git", ".claude"];
 /// The open profile's one guard on writes: what the operator's own tools run
 /// from later, outside the sandbox, and so what an agent could plant code in to
 /// get past the wall around HQ's directory. Nothing an agent needs for

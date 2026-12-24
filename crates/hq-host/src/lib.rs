@@ -134,6 +134,8 @@ mod pane;
 mod phone_adb;
 pub mod phone_allow;
 #[cfg(unix)]
+mod planted;
+#[cfg(unix)]
 mod programs;
 mod proto;
 #[cfg(unix)]

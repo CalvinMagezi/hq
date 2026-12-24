@@ -300,13 +300,9 @@ fn behind(
     args: &[String],
     cwd: &Path,
     scratch: &Path,
+    opening: Option<&crate::sandbox::Opening>,
 ) -> Result<Option<hq_sandbox::Wrapped>, WorktreeError> {
     if walled.wall.alone() {
-        let opening = (walled.wall == Wall::Project)
-            .then(|| crate::restore::not_kept(cwd))
-            .transpose()
-            .map_err(|why| WorktreeError::Step("project_unsafe", why))?
-            .map(|closed| crate::sandbox::Opening { closed });
         let argv: Vec<String> = std::iter::once(program.display().to_string())
             .chain(args.iter().cloned())
             .collect();
@@ -315,7 +311,7 @@ fn behind(
             walled.hq,
             cwd,
             scratch,
-            opening.as_ref(),
+            opening,
             &argv,
         )
         .map(Some)
@@ -375,8 +371,21 @@ fn run_in(
         .transpose()
         .map_err(|e| WorktreeError::Step("seal_failed", format!("no temporary folder: {e}")))?;
     let scratch = scratch.as_ref().map_or(Path::new("/tmp"), |d| d.path());
+    let project = walled
+        .filter(|w| w.wall == Wall::Project)
+        .map(|_| crate::planted::before(cwd))
+        .transpose()
+        .map_err(|why| WorktreeError::Step("project_unsafe", why))?;
+    let (opening, before) = project.unzip();
     let wrapped = match walled {
-        Some(walled) => behind(walled, &program, &req.argv[1..], cwd, scratch)?,
+        Some(walled) => behind(
+            walled,
+            &program,
+            &req.argv[1..],
+            cwd,
+            scratch,
+            opening.as_ref(),
+        )?,
         None => None,
     };
     let mut cmd = match &wrapped {
@@ -414,7 +423,18 @@ fn run_in(
     cmd.env(crate::ops::STARTED_BY_ENV, "chat");
     // From here `supervise` owns the bytes and wipes them; before this, `input` wipes on drop.
     let input = input.as_mut().map(|z| std::mem::take(&mut **z));
-    supervise_with(cmd, input, timeout_of(req), &program, redact)
+    let ran = supervise_with(cmd, input, timeout_of(req), &program, redact);
+    // However it ended, and before HQ takes the second picture.
+    let notes = before.map_or_else(Vec::new, |before| before.set_aside_new());
+    ran.map(|mut report| {
+        for note in notes {
+            if !report.stderr.is_empty() && !report.stderr.ends_with('\n') {
+                report.stderr.push('\n');
+            }
+            report.stderr.push_str(&note);
+        }
+        report
+    })
 }
 
 /// Starts a command whose program, arguments, folder and environment are already set, feeds it
@@ -761,6 +781,26 @@ mod tests {
         assert!(!ran.stdout.contains("TOP-SECRET-VALUE"), "{ran:?}");
         assert_eq!(std::fs::read_to_string(repo.join("made")).unwrap(), "x\n");
         assert!(!tmp.path().join("beside").exists());
+
+        // What a later program would act on, and a file that is also somewhere else.
+        let out = tmp.path().canonicalize().unwrap().join("out.txt");
+        std::fs::write(&out, "outside").unwrap();
+        std::fs::hard_link(&out, repo.join("shared.txt")).unwrap();
+        let script = format!(
+            "mkdir -p sub/.git; echo x > sub/.git/config; (echo '{{}}' > .mcp.json) 2>/dev/null; \
+             (echo w > shared.txt) 2>/dev/null; (ln {0} mine && echo w > mine) 2>/dev/null; \
+             (ln shared.txt mine && echo w > mine) 2>/dev/null; echo said >&2",
+            out.display()
+        );
+        let argv = words(&["sh", "-c", &script]);
+        let ran = run_walled(&ask(&argv, &cwd, None), &walled).unwrap();
+        assert_eq!(std::fs::read_to_string(&out).unwrap(), "outside");
+        assert!(!repo.join(".mcp.json").exists() && !repo.join("sub/.git").exists());
+        assert!(
+            ran.stderr.starts_with("said\nHQ renamed ")
+                && ran.stderr.contains("HQ renamed sub/.git to "),
+            "{ran:?}"
+        );
     }
 
     /// Git that keeps the owner's logins never runs where the repository could send them away or

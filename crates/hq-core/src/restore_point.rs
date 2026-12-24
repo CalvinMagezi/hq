@@ -38,6 +38,24 @@ pub const KEEP_DAYS: i64 = 14;
 /// Changed paths a report names.
 pub const MAX_NAMED: usize = 12;
 
+/// Whether `path` ends in a name another program takes orders from: git, in any folder that holds
+/// a `.git`, and a coding agent in its settings, hooks and tool servers. Those run later and with
+/// none of a command's limits, so a command nobody approved does not get to write one. In any
+/// case, as a Mac's disk does not tell them apart.
+pub fn runs_later(path: &std::path::Path) -> bool {
+    let mut names = path
+        .components()
+        .rev()
+        .map(|c| c.as_os_str().to_string_lossy().to_ascii_lowercase());
+    match names.next().as_deref() {
+        Some(".git" | ".mcp.json") => true,
+        Some("settings.json" | "settings.local.json" | "hooks") => {
+            names.next().as_deref() == Some(".claude")
+        }
+        _ => false,
+    }
+}
+
 /// Whether `id` is a point id a host made.
 pub fn valid_id(id: &str) -> bool {
     !id.is_empty()

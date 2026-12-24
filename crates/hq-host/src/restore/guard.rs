@@ -7,6 +7,7 @@
 
 use std::ffi::OsStr;
 use std::os::unix::ffi::OsStrExt;
+use std::os::unix::fs::MetadataExt;
 use std::path::{Component, Path, PathBuf};
 
 use hq_core::restore_point::{
@@ -67,8 +68,8 @@ pub(super) fn paths(top: &Path, dir: &Path, words: &[String]) -> Result<(), Why>
     }
 }
 
-/// Counts what lies under `path` without following links; refuses a nested repository, a file too
-/// big to hold and a tree bigger than the host keeps.
+/// Counts what lies under `path` without following links; refuses a nested repository, a file with
+/// another name somewhere else, one too big to hold and a tree bigger than the host keeps.
 fn walk(path: &Path, files: &mut usize, bytes: &mut u64) -> Result<(), Why> {
     let Ok(md) = std::fs::symlink_metadata(path) else {
         return Ok(()); // not there yet (a copy's destination)
@@ -82,6 +83,12 @@ fn walk(path: &Path, files: &mut usize, bytes: &mut u64) -> Result<(), Why> {
         if md.len() > MAX_FILE_BYTES {
             return Err(format!(
                 "{} is larger than a restore point holds",
+                path.display()
+            ));
+        }
+        if md.nlink() > 1 {
+            return Err(format!(
+                "{} is one file under several names, and writing it changes them all",
                 path.display()
             ));
         }

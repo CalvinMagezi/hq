@@ -204,8 +204,9 @@ safe spellings cannot say that, so what is on no list is held to it by the wall 
 - **Sealed**: anything else that can be of use without sending or signing in. In a git project in a
   work folder the wall has one opening (`ExecWall::Project`, `everyday::Changes`): the project
   folder, after a restore point was taken. What a restore point does not hold stays closed for
-  writing: git's own files, what git ignores, a repository inside the project, and the hook and
-  settings files the helper wall protects. A command that is there to write does not run when no
+  writing: git's own files, what git ignores, a repository inside the project, a file also linked
+  from outside it, and the hook and settings files the helper wall protects. One of those the
+  command makes new gets another name when it ends (`crates/hq-host/src/planted.rs`). A command that is there to write does not run when no
   point can be kept or the computer cannot make that wall; any other runs with no opening at all.
   Its words are read only to spare a run that must fail, such as a copy to another folder. The wall
   is what holds.
