@@ -172,9 +172,7 @@ fn render_audit(rows: &[hq_db::machine_grants::Audit], out: &mut impl Write) -> 
         return Ok(());
     }
     for a in rows {
-        let when = chrono::DateTime::from_timestamp(a.at, 0)
-            .map(|t| t.format("%Y-%m-%d %H:%M UTC").to_string())
-            .unwrap_or_default();
+        let when = super::own_clock_secs(a.at);
         let how = match a.outcome.as_str() {
             "allowed" => "was shown",
             "no_grant" | "not_covered" => "was refused",

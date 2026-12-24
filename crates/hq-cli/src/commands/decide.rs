@@ -71,9 +71,7 @@ pub fn run(config: &HqConfig, action: DecideAction) -> Result<()> {
                     d.question,
                     d.options.join("/"),
                     d.default_option,
-                    d.deadline_at
-                        .with_timezone(&chrono::Local)
-                        .format("%Y-%m-%d %H:%M")
+                    super::own_clock(&d.deadline_at)
                 );
             }
         }
