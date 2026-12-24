@@ -7,6 +7,7 @@ use std::time::Instant;
 
 use hq_core::step_words::StepWords;
 use hq_core::types::SessionEvent;
+use hq_db::topics::cards::{self as topic_cards, TopicCard};
 use serde_json::{Map, Value, json};
 
 /// Caps on what one reply stores, so a 50-step turn stays small on a phone.
@@ -135,6 +136,11 @@ pub(crate) struct TurnRecord {
     /// Settings cards this reply asked for (`settings_show`), by id, in order. Saved as
     /// `meta.settings_cards`; the app asks the server for each card's rows when it draws it.
     settings_cards: Vec<String>,
+    /// Cards of `send_to_topic`: work passed to a topic, or offered to one. Saved as
+    /// `meta.topic_cards`.
+    topic_cards: Vec<TopicCard>,
+    /// The arguments of the `send_to_topic` calls still running, by call: the prompt a card shows.
+    topic_calls: Vec<(String, Value)>,
     /// HQ wrote this turn's message, passing on what the owner asked for in the main chat.
     dispatched: bool,
     /// Where messages the owner sends while this reply runs are taken in (`steer`).
@@ -526,6 +532,10 @@ impl TurnRecord {
                 tool_call_id,
                 arguments,
             } if self.steps.len() < MAX_STEPS => {
+                if tool_name == hq_tools::send_to_topic::TOOL {
+                    self.topic_calls
+                        .push((tool_call_id.clone(), arguments.clone()));
+                }
                 if self.focus_topic.is_some()
                     && self.notes_used.len() < MAX_NOTES_SEEN
                     && NOTE_TOOLS.contains(&tool_name.as_str())
@@ -587,6 +597,22 @@ impl TurnRecord {
                     &self.settings_cards,
                 ) {
                     self.settings_cards.push(card);
+                }
+                if let Some(i) = self
+                    .topic_calls
+                    .iter()
+                    .position(|(id, _)| id == tool_call_id)
+                {
+                    let (_, args) = self.topic_calls.swap_remove(i);
+                    // One card per subject: a second offer of it, or an offer of what was sent, is noise.
+                    if let Some(card) =
+                        hq_tools::send_to_topic::card_in_result(tool_name, &args, result)
+                        && self.topic_cards.len() < topic_cards::MAX_PER_REPLY
+                        && !(card.kind == topic_cards::Kind::Offer
+                            && self.topic_cards.iter().any(|c| c.name == card.name))
+                    {
+                        self.topic_cards.push(card);
+                    }
                 }
                 if let Some(step) = self.steps.iter_mut().find(|s| &s.id == tool_call_id) {
                     step.result = Some(result_preview(result, MAX_STEP_RESULT_CHARS));
@@ -767,6 +793,15 @@ impl TurnRecord {
         // finished.
         if !self.settings_cards.is_empty() && !stopped {
             meta.insert("settings_cards".into(), json!(self.settings_cards));
+        }
+        // Work already passed on keeps its way there even when the reply was stopped; an offer goes.
+        let cards: Vec<_> = self
+            .topic_cards
+            .iter()
+            .filter(|c| !stopped || c.kind == topic_cards::Kind::Sent)
+            .collect();
+        if !cards.is_empty() {
+            meta.insert(topic_cards::META_KEY.into(), json!(cards));
         }
         if stopped {
             meta.insert("stopped".into(), Value::Bool(true));
@@ -1454,6 +1489,35 @@ mod tests {
         rec.observe(&SessionEvent::TextDelta("Here it is.".into()));
         let meta = rec.take(None, false).unwrap().meta.unwrap();
         assert_eq!(meta["settings_cards"], json!(["model"]));
+    }
+
+    #[test]
+    fn a_reply_that_passed_or_offered_work_to_a_topic_carries_its_cards() {
+        let record = || {
+            let mut rec = TurnRecord::default();
+            let calls = [("c1", "offer"), ("c2", "offer"), ("c3", "sent")];
+            for (id, kind) in calls {
+                rec.observe(&SessionEvent::ToolStart {
+                    tool_name: "send_to_topic".into(),
+                    tool_call_id: id.into(),
+                    arguments: json!({"new_topic": "Laptop", "prompt": "Compare three"}),
+                });
+                let result = json!({"topic_card": {"kind": kind, "name": "Laptop"}});
+                rec.observe(&end_for("send_to_topic", id, &result.to_string()));
+            }
+            rec.observe(&SessionEvent::TextDelta("Done.".into()));
+            rec
+        };
+        let meta = record().take(None, false).unwrap().meta.unwrap();
+        assert_eq!(
+            meta["topic_cards"],
+            json!([
+                {"kind": "offer", "name": "Laptop", "prompt": "Compare three"},
+                {"kind": "sent", "name": "Laptop", "prompt": "Compare three"},
+            ])
+        );
+        let meta = record().take(None, true).unwrap().meta.unwrap();
+        assert_eq!(meta["topic_cards"].as_array().unwrap().len(), 1);
     }
 
     #[test]

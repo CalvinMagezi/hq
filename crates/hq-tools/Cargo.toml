@@ -10,6 +10,7 @@ hq-host = { workspace = true }
 hq-lease = { workspace = true }
 hq-mods = { workspace = true }
 hq-core = { workspace = true }
+hq-panics = { workspace = true }
 hq-tool-api = { workspace = true }
 hq-finance = { workspace = true }
 hq-vault = { workspace = true }

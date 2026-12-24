@@ -173,6 +173,10 @@ fun ReplyBubble(
     message.work.changedNotes?.let { if (!lifted && !message.id.startsWith("local-")) ChangedNotesLine(it) }
     // What HQ saved on its own while answering: one quiet line each, with Forget. Only a saved reply knows its turn.
     message.work.turn?.let { if (!lifted && !message.id.startsWith("local-")) SavedMemoriesLine(it, message.createdAt) }
+    if (!lifted && !message.id.startsWith("local-")) blocks.onTopicChat?.let { open ->
+        message.work.topicCards.forEachIndexed { i, card -> if (card != null) TopicCardHost(message.id, i, card, blocks.topicNow, open) }
+        message.work.reportsOn?.let { TopicOpenButton(it, open, Modifier.padding(top = 8.dp)) }
+    }
     if (quick != null && !lifted) QuickReplyRow(quick, { text -> onQuickReply(message.id, text) }, { onQuickOther(message.id) })
     // A settings card is HQ's own drawing of a setting, never text from the reply: only a saved reply names one.
     if (!lifted && !message.id.startsWith("local-")) message.settingsCards.forEach { id -> SettingsCardHost(id, blocks.onOpenLink, Modifier.padding(top = 12.dp)) }

@@ -1,14 +1,20 @@
 # Generic personal-data patterns for scripts/personal-data-scan.sh.
 # Plain lines are extended regexes that count as findings. Lines starting with
 # "!" are benign shapes removed from a line before the findings are matched
-# (documentation placeholders, public no-reply addresses).
+# (documentation placeholders, public no-reply addresses). Lines starting with "%" are benign
+# only where a word starts, so `me@` is a placeholder and `jo.me@` is still an address.
 # Instance-specific names, hosts and addresses belong in the optional
 # PERSONAL_DENYLIST (Actions secret or variable), never in this file.
 
 /Users/[A-Za-z]
 /home/[A-Za-z]
+[A-Za-z]:\\{1,2}Users\\{1,2}[A-Za-z]
 \.ts\.net
+# A Mac names itself after its owner on the local network.
+-(MacBook|Mac-mini|iMac|Mac-Studio)[A-Za-z0-9-]*\.(local|lan)
 [A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}
+# A phone number in international form.
+\+[1-9][0-9]{0,2}[ -]?[0-9]{2,3}[ -]?[0-9]{3}[ -]?[0-9]{3,4}([^0-9]|$)
 
 !/Users/(user|username|you|example|runner|Shared|Public)([^A-Za-z0-9_-]|$)
 !/home/(user|username|you|example|runner|gha-runner|ubuntu|hq|git|linuxbrew)([^A-Za-z0-9_-]|$)
@@ -16,12 +22,22 @@
 !/(Users|home)/\$[{A-Za-z]
 !/(Users|home)/\*
 !@(example\.(com|org|net)|users\.noreply\.github\.com|localhost|domain\.tld)([^A-Za-z0-9_-]|$)
-!(noreply|no-reply|git|me|you|user|admin|name|email|alerts?|ops|security|hello|test|foo|someone)@[A-Za-z0-9.-]+
+%(noreply|no-reply|git|me|you|user|admin|name|email|alerts?|ops|security|hello|test|foo|someone)@[A-Za-z0-9.-]+
 !@anthropic\.com([^A-Za-z0-9_-]|$)
+%(support@github|cursoragent@cursor)\.com
+%this@[A-Z][A-Za-z]*
 !@[a-z]+\.(png|jpg|jpeg|webp|svg|gif)([^A-Za-z0-9_-]|$)
 !@[0-9]+x([^A-Za-z0-9_-]|$)
+![A-Za-z]:\\{1,2}Users\\{1,2}(user|you|example|me|runneradmin|Public)([^A-Za-z0-9_-]|$)
+!Dev-MacBook-Pro\.local
+# Made-up phone numbers: the range kept for them, a run of zeros, or one that counts up.
+!\+1[ -]?555[0-9 -]*
+!\+[0-9][0-9 -]*000[0-9 -]*
+!\+[0-9][0-9 -]*(123 ?456|01 ?234)[0-9 -]*
 # Placeholder users, hosts and addresses used in tests and docs.
-!/(Users|home)/(test|testuser|alice|u|me)([^A-Za-z0-9_-]|$)
+# The Android app has a module called home.
+!(android|agenthq)/home/[a-z]
+!/(Users|home)/(test|testuser|alice|u|me|x)([^A-Za-z0-9_-]|$)
 !@(b\.com|y\.com|co\.com|evil\.test|[a-z0-9-]+\.example)([^A-Za-z0-9-]|$)
 !example\.ts\.net
 !gserviceaccount\.com

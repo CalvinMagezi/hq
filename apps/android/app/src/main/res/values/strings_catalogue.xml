@@ -5999,6 +5999,19 @@
         <item quantity="one">Read the %1$s message so far</item>
         <item quantity="other">Read all %1$s messages so far</item>
     </plurals>
+    <string name="topic_last_said">Last said</string>
+    <string name="topic_starters_label">Ready to send</string>
+    <string name="topic_card_offer">Carry on in %1$s\?</string>
+    <string name="topic_card_offer_new">Start a topic: %1$s\?</string>
+    <string name="topic_card_send">Send it there</string>
+    <string name="topic_card_not_now">Not now</string>
+    <string name="topic_card_sent">Passed to %1$s</string>
+    <string name="topic_card_open">Open %1$s</string>
+    <string name="topic_card_working">HQ is working on it.</string>
+    <string name="topic_card_needs_you">It waits for you.</string>
+    <string name="topic_card_answered">HQ has answered.</string>
+    <string name="topic_card_failed">That didn\'t start. Try again.</string>
+    <string name="topic_card_done_elsewhere">You already answered this on another device.</string>
     <string name="topic_queue_note">HQ is replying in main. This sends when it finishes.</string>
     <string name="topic_waiting_heading">Waiting to send</string>
     <string name="topic_load_older">Load earlier messages</string>

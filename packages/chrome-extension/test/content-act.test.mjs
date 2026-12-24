@@ -56,7 +56,7 @@ class FakeInput {
   }
 }
 
-function page(children, at = {}) {
+function page(children, at = {}, extra = {}) {
   const body = { nodeType: 1, tagName: "BODY", childNodes: children, getAttribute: () => null, hasAttribute: () => false, shadowRoot: null };
   children.forEach((c) => (c.parentElement = body));
   let handler;
@@ -86,6 +86,7 @@ function page(children, at = {}) {
     location: { href: "https://example.com/login", origin: "https://example.com", ...at },
     URL,
     globalThis: {},
+    ...extra,
   };
   vm.runInNewContext(source, context);
   const ask = (hq, msg = {}) => {
@@ -428,4 +429,83 @@ test("HQ's own app is read and scrolled, never pressed or typed in", () => {
   assert.equal(ask("origin").hq_app, true);
   assert.equal(ask("act", { step: { kind: "scroll", ref: "e1" } }).ok, true);
   assert.equal(allow.clicks, 0);
+});
+
+test("a code from the page before this one names nothing on the next", () => {
+  const loadedAt = (timeOrigin) => page([el("button", {}, "Save")], {}, { performance: { timeOrigin } });
+  const first = loadedAt(1_700_000_000_000);
+  const next = loadedAt(1_700_000_004_321);
+  const code = /\[(e\d+)\]/.exec(first.ask("look").lines[0])[1];
+  next.ask("act_begin");
+  assert.equal(next.ask("act", { step: { kind: "click", ref: code } }).code, "not_found");
+});
+
+test("check and uncheck read a drawn switch's state, and refuse what has none", () => {
+  const on = el("div", { role: "switch", "aria-checked": "true" }, "Wifi");
+  const plain = el("button", {}, "Next");
+  const { ask } = page([on, plain]);
+  ask("look");
+  assert.equal(ask("act", { step: { kind: "check", ref: "e1" } }).ok, true);
+  assert.equal(on.clicks, 0, "it was already on");
+  assert.equal(ask("act", { step: { kind: "uncheck", ref: "e1" } }).ok, true);
+  assert.equal(on.clicks, 1);
+  assert.equal(ask("act", { step: { kind: "check", ref: "e2" } }).code, "wrong_control");
+  assert.equal(plain.clicks, 0);
+});
+
+test("a step that would do nothing says why instead of ok", () => {
+  const off = el("button", {}, "Send");
+  off.disabled = true;
+  const fixed = el("input", { type: "text" });
+  fixed.readOnly = true;
+  const pick = el("select", {}, "");
+  pick.options = [
+    { value: "ug", textContent: "Uganda" },
+    { value: "ke", textContent: "Kenya" },
+  ];
+  const drawn = el("div", { role: "combobox" }, "Country");
+  const { ask } = page([off, fixed, pick, drawn]);
+  ask("look");
+  const step = (s) => ask("act", { step: s });
+  assert.equal(step({ kind: "click", ref: "e1" }).code, "disabled");
+  assert.equal(off.clicks, 0);
+  assert.equal(ask("locate", { ref: "e1", kind: "click" }).code, "disabled");
+  assert.equal(step({ kind: "fill", ref: "e2", text: "x" }).code, "read_only");
+  assert.match(step({ kind: "select", ref: "e3", value: "Peru" }).message, /"Uganda", "Kenya"/);
+  assert.match(step({ kind: "select", ref: "e4", value: "Peru" }).message, /not a native drop-down/);
+});
+
+test("a scroll that moves nothing says so", () => {
+  const { ask } = page([el("button", {}, "Next")], {}, { window: { scrollX: 0, scrollY: 0, scrollBy() {} } });
+  assert.match(ask("act", { step: { kind: "scroll", dy: 400 } }).note, /nothing moved/);
+});
+
+test("a look marks dialogs, states, unnamed controls and link addresses", () => {
+  const tab = el("div", { role: "tab", "aria-selected": "true" }, "Files");
+  const menu = el("button", { "aria-expanded": "false", "data-testid": "more" }, "");
+  const link = el("a", { href: "/x" }, "Docs");
+  link.href = "https://example.com/docs";
+  link.closest = () => link;
+  const dialog = el("div", { role: "dialog", "aria-label": "Share" }, "");
+  dialog.childNodes = [el("button", {}, "Done")];
+  const { ask } = page([tab, menu, link, dialog]);
+  assert.deepEqual(ask("look", { links: true }).lines, [
+    '[e1] tab "Files" (selected)',
+    '[e2] button "" (collapsed, id="more")',
+    '[e3] link "Docs" -> https://example.com/docs',
+    'dialog "Share" open',
+    '[e4] button "Done"',
+    "end of dialog",
+  ]);
+});
+
+test("a long page is read in parts, and a part does not become the baseline", () => {
+  const buttons = Array.from({ length: 5 }, (_, i) => el("button", {}, `B${i}`));
+  const { ask } = page(buttons);
+  ask("look");
+  const rest = ask("look", { from: 3 });
+  assert.equal(rest.skipped, 3);
+  assert.deepEqual(rest.lines.map((l) => l.split('"')[1]), ["B3", "B4"]);
+  assert.equal(ask("changes").first, false);
+  assert.deepEqual(ask("changes", { reader: "helper-1" }).first, true, "each reader has its own baseline");
 });

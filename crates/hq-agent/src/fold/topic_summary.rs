@@ -6,12 +6,16 @@
 //! any fold: off-the-record messages and notices never reach it (the due list already leaves them
 //! out), secrets are redacted before anything is stored, and a failed call stores nothing.
 //!
+//! The same answer carries what the owner may want to say next, in a `NEXT:` line. An opened topic
+//! offers those as ready messages (`hq_db::topics::starters`), so opening one costs no model call.
+//!
 //! Taint (`docs/security/PROMPT_INJECTION.md`): a summary built from a question by someone other
 //! than the owner, a reply written after untrusted reading, or a message about a task marked
 //! `origin_tainted` is stored `tainted` and stays so until it is rebuilt, and its line is never
 //! shown to a model.
 
 use anyhow::{Result, bail};
+use hq_core::quick_replies::{is_sensitive, sanitize};
 use hq_core::tokens::truncate_to_tokens;
 use hq_db::Database;
 use hq_db::chat::StoredMessage;
@@ -124,6 +128,23 @@ fn first_sentence(line: &str) -> &str {
     line[..end.map_or(line.len(), |(i, _)| i)].trim()
 }
 
+/// Takes the `NEXT:` line out of the answer: what is left, and the messages it suggests. A tap sends
+/// one as the owner's own words, so they pass the filters every quick reply does.
+fn split_next(raw: &str) -> (String, Vec<String>) {
+    let mut suggested = Vec::new();
+    let mut kept = Vec::new();
+    for line in raw.lines() {
+        match model_text::after_label(line, "NEXT") {
+            Some(next) if suggested.is_empty() => {
+                suggested.extend(next.split('|').map(str::to_string));
+            }
+            _ => kept.push(line),
+        }
+    }
+    let safe = suggested.into_iter().filter(|s| !is_sensitive(s));
+    (kept.join("\n"), sanitize(safe))
+}
+
 /// What the model is sent: the summary so far, then what is new.
 fn input_for(due: &Due, messages: &[StoredMessage]) -> String {
     let mut out = String::new();
@@ -168,6 +189,7 @@ async fn write_one(db: &Database, due: &Due, summarizer: &dyn Summarizer) -> Res
         .summarize(rules::TOPIC_RULES, &input_for(due, messages))
         .await?;
     let raw = hq_core::redact::redact_secrets(raw.trim());
+    let (raw, prompts) = split_next(&raw);
     let (line, body) = split_line(&raw);
     let body = truncate_to_tokens(body.trim(), MAX_SUMMARY_TOKENS);
     if body.trim().is_empty() {
@@ -190,7 +212,8 @@ async fn write_one(db: &Database, due: &Due, summarizer: &dyn Summarizer) -> Res
             &upto,
             is_tainted,
             &model,
-        )
+        )?;
+        summary::save_prompts(conn, &due.topic.id, &prompts)
     })
 }
 
@@ -308,6 +331,24 @@ mod tests {
                 .unwrap()
                 .is_empty()
         );
+    }
+
+    #[tokio::test]
+    async fn the_next_line_becomes_ready_messages_and_never_part_of_the_summary() {
+        let (db, topic) = db_with_topic(6, |_| None);
+        let main = db.with_conn(hq_db::chat::main_thread).unwrap().thread_id;
+        let model = Fixed::new(
+            "LINE: waiting on the school\n**NEXT:** Draft a note to the bursar | Pay the fees now | See example.com | \"List the dates\"\nStatus: asked.",
+        );
+        let d = due(&db, &main, later(), &Default::default()).unwrap();
+        write(&db, d, &model).await;
+        let s = db
+            .with_conn(|c| hq_db::topics::summary::valid(c, &topic))
+            .unwrap()
+            .unwrap();
+        assert_eq!(s.line, "waiting on the school");
+        assert_eq!(s.summary, "Status: asked.");
+        assert_eq!(s.prompts, ["Draft a note to the bursar", "List the dates"]);
     }
 
     #[tokio::test]

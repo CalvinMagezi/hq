@@ -56,6 +56,14 @@ export interface TopicDetail {
   notes?: TopicNotes
   /** Vault folders bound to the topic, sorted; empty from a server without them. */
   folders: string[]
+  /** Ready messages for its chat; absent when HQ offers none. */
+  starters?: TopicStarters
+}
+
+/** What the owner may want to say next. They stand only while `after` is still the chat's newest message; absent, the chat was empty. */
+export interface TopicStarters {
+  items: string[]
+  after?: string
 }
 
 /** How a note is in a topic. A note in by several ways shows its strongest: owner, then task, then folder. */
@@ -250,7 +258,19 @@ export function parseDetail(raw: unknown): TopicDetail | null {
     summary: str(r.summary),
     notes: parseNotes(r.notes) ?? undefined,
     folders: Array.isArray(r.folders) ? r.folders.filter((x): x is string => typeof x === 'string') : [],
+    starters: parseStarters(r.starters),
   }
+}
+
+function parseStarters(raw: unknown): TopicStarters | undefined {
+  const r = obj(raw)
+  const items = Array.isArray(r?.items) ? r.items.filter((x): x is string => typeof x === 'string' && x.trim() !== '') : []
+  return items.length > 0 ? { items, after: str(r?.after) } : undefined
+}
+
+/** The ready messages to show over the box: none once anything was said after HQ chose them. */
+export function startersNow(starters: TopicStarters | undefined, newest: string | undefined): string[] {
+  return starters && starters.after === newest ? starters.items : []
 }
 
 export function parseNotes(raw: unknown): TopicNotes | null {
@@ -354,6 +374,12 @@ export const topicsApi = {
     const threadId = str(r?.thread_id)
     if (!threadId) throw new HqHttpError('bad_answer', 502)
     return threadId
+  },
+
+  /** The owner's answer to a topic HQ offered under a reply. HQ sends the words it saved, not ours; the topic they went to comes back. */
+  answerCard: async (messageId: string, index: number, take: boolean): Promise<TopicRef | undefined> => {
+    const r = obj(await hqJson<unknown>(`/api/topics/cards/${enc(messageId)}`, 'POST', { index, take }))
+    return parseRef(r?.topic) ?? undefined
   },
 
   /** What to open for a deep link to one message. */

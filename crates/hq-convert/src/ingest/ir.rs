@@ -8,11 +8,13 @@
 
 use std::fmt::Write as _;
 
+use serde::{Deserialize, Serialize};
+
 use super::report::Losses;
 
 /// What a reader hands back: the blocks it found, a title if the file names
 /// one, and what it had to leave out.
-#[derive(Debug, Default)]
+#[derive(Debug, Default, Serialize, Deserialize)]
 pub struct Parsed {
     pub blocks: Vec<Block>,
     pub title: Option<String>,
@@ -46,7 +48,7 @@ pub fn is_mono_font(name: &str) -> bool {
 }
 
 /// A run of text with one set of character formatting.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Run {
     pub text: String,
     pub bold: bool,
@@ -74,7 +76,7 @@ impl Run {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Inline {
     Run(Run),
     /// A line break inside a paragraph.
@@ -95,7 +97,7 @@ impl Inline {
 /// deeper one is wrong, and its indent could fill the memory.
 pub(super) const MAX_LIST_LEVEL: usize = 8;
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ListItem {
     /// Nesting depth, 0 for the outermost list.
     pub level: usize,
@@ -103,13 +105,13 @@ pub struct ListItem {
     pub content: Vec<Inline>,
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Table {
     /// Every row is a list of cells; a cell is a list of inline runs.
     pub rows: Vec<Vec<Vec<Inline>>>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Block {
     /// Level 0 is a document title; 1 to 6 are ordinary headings.
     Heading(u8, Vec<Inline>),
@@ -131,7 +133,7 @@ pub enum Block {
 }
 
 /// A comment from the source file, ready to be written as a `comment` block.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DocComment {
     /// Author label, already cleaned; empty when the file names none.
     pub by: String,

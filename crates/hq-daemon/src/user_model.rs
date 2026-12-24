@@ -80,7 +80,7 @@ pub fn load_user_model(vault_path: &Path) -> Result<UserModel> {
         return Ok(UserModel::default());
     }
     let raw = std::fs::read_to_string(&path)?;
-    let matter = gray_matter::Matter::<gray_matter::engine::YAML>::new();
+    let matter = gray_matter::Matter::<hq_vault::frontmatter::NoteYaml>::new();
     let result = matter.parse(&raw);
     let traits = match result.data.as_ref() {
         Some(gray_matter::Pod::Hash(map)) => map

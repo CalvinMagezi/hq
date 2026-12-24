@@ -308,6 +308,10 @@ fn chat_routes(router: Router<Arc<WsState>>) -> Router<Arc<WsState>> {
             "/api/topics",
             get(topics_api::list_handler).post(topic_notes_api::create_handler),
         )
+        .route(
+            "/api/topics/cards/{message_id}",
+            post(topic_cards_api::answer_handler),
+        )
         .route("/api/topics/locate", get(topics_api::locate_handler))
         .route("/api/topics/fold", post(topics_api::fold_handler))
         .route(

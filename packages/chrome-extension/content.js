@@ -14,6 +14,9 @@
   const MAX_LINE_CHARS = 300;
   const MAX_NAME_CHARS = 80;
   const MAX_VALUE_CHARS = 60;
+  const MAX_HREF_CHARS = 200;
+  const MAX_OPTIONS = 20;
+  const MAX_READERS = 16;
   const SKIP_TAGS = new Set([
     "SCRIPT", "STYLE", "NOSCRIPT", "TEMPLATE", "HEAD", "META", "LINK", "IFRAME", "FRAME",
     "SVG", "CANVAS", "OBJECT", "EMBED",
@@ -43,10 +46,14 @@
   // the field into, for as long as this document lives. Page script cannot see either list.
   const filled = new WeakSet();
   const filledRefs = [];
-  let nextId = 1;
-  // The last read of this frame: what `changes` compares against. It is only valid for the same
-  // scope, query and address, so a different one starts over instead of reporting a bogus delta.
-  let baseline = null;
+  // Numbers start somewhere new in every document. A code from the page before this one then
+  // names nothing, instead of whatever element happens to sit at the same count now.
+  const born = typeof performance === "object" ? Math.floor(performance.timeOrigin ?? 0) : 0;
+  let nextId = (born % 997) * 1000 + 1;
+  // Each reader's last read of this frame: what its `changes` compares against. It is only valid
+  // for the same scope, query and address, so a different one starts over instead of reporting a
+  // bogus delta. One per reader, so two agents on a page do not eat each other's changes.
+  const baselines = new Map();
 
   function refOf(el, prefix) {
     let n = ids.get(el);
@@ -110,6 +117,12 @@
       .join(" ");
   }
 
+  // What names a control that shows no words: the picture or icon inside it.
+  function innerName(el) {
+    const inner = el.querySelector?.("img[alt]:not([alt='']),[aria-label]");
+    return inner?.getAttribute("aria-label") || inner?.getAttribute("alt") || "";
+  }
+
   function nameOf(el) {
     const direct =
       el.getAttribute("aria-label") ||
@@ -126,7 +139,7 @@
     }
     const text = tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" ? "" : el.textContent || "";
     return clip(
-      text || el.getAttribute("title") || el.getAttribute("placeholder") || "",
+      text.trim() || el.getAttribute("title") || el.getAttribute("placeholder") || innerName(el),
       MAX_NAME_CHARS,
     );
   }
@@ -141,15 +154,44 @@
       // The fields a screenshot masks: a password shown as plain text, a card, a code, a key.
       if (el.value) bits.push("card, code or password, value withheld");
     } else if (role === "textbox" || role === "searchbox" || role === "combobox") {
-      const value = el.isContentEditable ? el.textContent : el.value;
+      // A drop-down says the words of its choice, which is what `select` takes too.
+      const chosen = el.tagName === "SELECT" ? el.selectedOptions?.[0]?.textContent : null;
+      const value = chosen || (el.isContentEditable ? el.textContent : el.value);
       if (value) bits.push(`value="${clip(String(value), MAX_VALUE_CHARS)}"`);
     }
     if (role === "checkbox" || role === "radio" || role === "switch") {
-      bits.push(el.checked || el.getAttribute("aria-checked") === "true" ? "checked" : "unchecked");
+      bits.push(isOn(el) ? "checked" : "unchecked");
     }
-    if (el.disabled || el.getAttribute("aria-disabled") === "true") bits.push("disabled");
+    const aria = (name) => el.getAttribute(name);
+    if (aria("aria-expanded")) bits.push(aria("aria-expanded") === "true" ? "expanded" : "collapsed");
+    if (aria("aria-pressed") === "true") bits.push("pressed");
+    if (aria("aria-selected") === "true") bits.push("selected");
+    if (aria("aria-current") && aria("aria-current") !== "false") bits.push("current");
+    if (el.required || aria("aria-required") === "true") bits.push("required");
+    if (aria("aria-invalid") === "true" || matches(el, ":user-invalid")) bits.push("invalid");
+    if (el.readOnly) bits.push("read-only");
+    if (el.disabled || aria("aria-disabled") === "true") bits.push("disabled");
+    if (INTERACTIVE_ROLES.has(role) && !nameOf(el)) {
+      const hook = aria("data-testid") || aria("name") || el.id;
+      if (hook) bits.push(`id="${clip(String(hook), MAX_VALUE_CHARS)}"`);
+    }
     if (el === document.activeElement) bits.push("focused");
     return bits.length ? ` (${bits.join(", ")})` : "";
+  }
+
+  // Whether `el` matches a selector, including the states `:disabled` covers for a whole fieldset.
+  function matches(el, selector) {
+    try {
+      return el.matches?.(selector) === true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  // A native box, or a component that acts as one, says so itself; a drawn one says so in ARIA.
+  function isOn(el) {
+    if (typeof el.checked === "boolean") return el.checked;
+    return el.getAttribute("aria-checked") === "true" || el.getAttribute("aria-pressed") === "true";
   }
 
   function scopeRoot(scope) {
@@ -175,14 +217,20 @@
 
   // `query` keeps only matching lines and is applied before the budget, so a match deep in a long
   // page is found rather than cut off with the rest of the page.
-  function collect(root, prefix, budget, query) {
+  // `skip` passes over that many kept lines first, which is how a long page is read in parts.
+  function collect(root, prefix, budget, query, { skip = 0, links = false } = {}) {
     const needle = query ? query.toLowerCase() : "";
     const lines = [];
     let chars = 0;
+    let skipped = 0;
     let truncated = false;
 
     function push(line) {
       if (needle && !line.toLowerCase().includes(needle)) {
+        return true;
+      }
+      if (skipped < skip) {
+        skipped += 1;
         return true;
       }
       if (lines.length >= MAX_LINES || chars + line.length > budget) {
@@ -213,9 +261,22 @@
         return;
       }
       if (role && INTERACTIVE_ROLES.has(role)) {
-        push(`${refOf(node, prefix)} ${role} "${nameOf(node)}"${stateOf(node, role)}`);
+        const to = links && role === "link" && webLink(node);
+        const address = to ? ` -> ${clip(to.href, MAX_HREF_CHARS)}` : "";
+        push(`${refOf(node, prefix)} ${role} "${nameOf(node)}"${stateOf(node, role)}${address}`);
         return;
       }
+      // A dialog is marked at both ends, so it is plain what is on top and what is behind it.
+      const dialog = role === "dialog" || role === "alertdialog" || isDialog(node);
+      if (dialog) {
+        const title = node.getAttribute("aria-label") || labelledBy(node);
+        push(`dialog "${clip(title, MAX_NAME_CHARS)}" open`);
+      }
+      walkInside(node);
+      if (dialog) push("end of dialog");
+    }
+
+    function walkInside(node) {
       if (node.shadowRoot) {
         for (const child of node.shadowRoot.childNodes) walk(child);
       }
@@ -223,7 +284,11 @@
     }
 
     for (const child of root.childNodes) walk(child);
-    return { lines, truncated };
+    return { lines, truncated, skipped };
+  }
+
+  function isDialog(el) {
+    return (el.tagName === "DIALOG" && el.hasAttribute("open")) || el.getAttribute("aria-modal") === "true";
   }
 
   function snapshot(msg) {
@@ -232,12 +297,22 @@
     if (!root) {
       return { ...head, found: false, lines: [] };
     }
-    const { lines, truncated } = collect(root, msg.prefix || "", msg.max_chars || 12000, msg.query);
-    return { ...head, found: true, lines, truncated };
+    const budget = msg.max_chars || 12000;
+    const read = collect(root, msg.prefix || "", budget, msg.query, { skip: msg.from, links: msg.links });
+    return { ...head, found: true, ...read };
   }
 
   function keyOf(msg, snap) {
-    return JSON.stringify([msg.scope || "", msg.query || "", snap.url]);
+    return JSON.stringify([msg.scope || "", msg.query || "", Boolean(msg.links), snap.url]);
+  }
+
+  // Swaps in this read as the reader's baseline and hands back the one before.
+  function remember(msg, snap) {
+    const reader = msg.reader || "";
+    const before = baselines.get(reader);
+    baselines.set(reader, { key: keyOf(msg, snap), lines: snap.lines });
+    if (baselines.size > MAX_READERS) baselines.delete(baselines.keys().next().value);
+    return before;
   }
 
   function diff(oldLines, newLines) {
@@ -256,16 +331,15 @@
 
   function look(msg) {
     const snap = snapshot(msg);
-    baseline = { key: keyOf(msg, snap), lines: snap.lines };
+    // A later part of a page is not what `changes` should compare the whole page with.
+    if (!msg.from) remember(msg, snap);
     return snap;
   }
 
   function changes(msg) {
     const snap = snapshot(msg);
-    const before = baseline;
-    const key = keyOf(msg, snap);
-    baseline = { key, lines: snap.lines };
-    if (before === null || before.key !== key) {
+    const before = remember(msg, snap);
+    if (before === undefined || before.key !== keyOf(msg, snap)) {
       return { ...snap, first: true, added: [], removed: [] };
     }
     const { added, removed } = diff(before.lines, snap.lines);
@@ -412,6 +486,12 @@
     el.dispatchEvent(new Event("change", { bubbles: true }));
   }
 
+  function optionNames(el) {
+    const names = [...(el.options || [])].map((o) => `"${clip(o.textContent || o.value, MAX_VALUE_CHARS)}"`);
+    const more = names.length - MAX_OPTIONS;
+    return names.slice(0, MAX_OPTIONS).join(", ") + (more > 0 ? ` and ${more} more` : "");
+  }
+
   function chooseOption(el, wanted) {
     const want = String(wanted).trim().toLowerCase();
     const option = [...(el.options || [])].find(
@@ -452,6 +532,38 @@
     return `${role || (top.tagName || "element").toLowerCase()}${name ? ` "${clip(name, 60)}"` : ""}`;
   }
 
+  const CHECKABLE_ROLES = new Set(["checkbox", "radio", "switch", "menuitemcheckbox", "menuitemradio"]);
+  const PRESSED_KINDS = new Set(["click", "fill", "select", "check", "uncheck"]);
+
+  // Why a step that would look like it worked can do nothing here, or null. A silent "ok" sends
+  // an agent on as if the page had changed.
+  function wouldDoNothing(step, el, { plain = true } = {}) {
+    const settled = (step.kind === "check" && isOn(el)) || (step.kind === "uncheck" && !isOn(el));
+    if (!settled && PRESSED_KINDS.has(step.kind) && (el.disabled || matches(el, ":disabled"))) {
+      return fail("disabled", "that control is disabled: the page wants something else first");
+    }
+    if (step.kind === "fill") {
+      if (el.readOnly) return fail("read_only", "that field is read-only");
+      // Real keystrokes may still reach an editor that draws itself.
+      if (plain && el.tagName !== "INPUT" && el.tagName !== "TEXTAREA" && !el.isContentEditable) {
+        return fail("wrong_control", `a ${roleOf(el) || "control"} does not take text`);
+      }
+    }
+    if (step.kind === "check" || step.kind === "uncheck") {
+      const toggles =
+        el.getAttribute("aria-checked") !== null ||
+        el.getAttribute("aria-pressed") !== null ||
+        (el.tagName !== "INPUT" && typeof el.checked === "boolean");
+      if (!toggles && !CHECKABLE_ROLES.has(roleOf(el))) {
+        return fail("wrong_control", `a ${roleOf(el) || "control"} has no checked state: use click`);
+      }
+      if (step.kind === "uncheck" && roleOf(el) === "radio" && isOn(el)) {
+        return fail("wrong_control", "a radio button is turned off by choosing another one");
+      }
+    }
+    return null;
+  }
+
   function perform(step, el) {
     switch (step.kind) {
       case "click":
@@ -479,16 +591,50 @@
         setValue(el, step.text);
         return { ok: true };
       case "select":
+        if (el.tagName !== "SELECT") {
+          return fail("wrong_control", "not a native drop-down: click it, then click the choice `changes` shows");
+        }
         return chooseOption(el, step.value ?? step.text ?? "")
           ? { ok: true }
-          : fail("option_not_found", `no option matching "${step.value ?? step.text ?? ""}"`);
+          : fail("option_not_found", `no option matching "${step.value ?? step.text ?? ""}"; there are ${optionNames(el)}`);
       case "check":
       case "uncheck":
-        if ((el.checked === true) !== (step.kind === "check")) el.click();
+        if (isOn(el) !== (step.kind === "check")) el.click();
         return { ok: true };
       default:
         return fail("unsupported_step", `${step.kind} is not a page step`);
     }
+  }
+
+  // The part of the page that scrolls `el`: itself, or the nearest thing around it that can.
+  function scroller(el) {
+    const scrolls = (node) => {
+      if (node.scrollHeight <= node.clientHeight && node.scrollWidth <= node.clientWidth) return false;
+      const style = getComputedStyle(node);
+      return /auto|scroll|overlay/.test(`${style.overflow} ${style.overflowX} ${style.overflowY}`);
+    };
+    let node = el;
+    while (node && node !== document.body && node !== document.documentElement) {
+      if (scrolls(node)) return node;
+      node = node.parentElement;
+    }
+    return null;
+  }
+
+  // Scrolls, and says so when nothing moved.
+  function scrollStep(el, dx, dy) {
+    const box = el ? scroller(el) : null;
+    const target = box || window;
+    const where = () => [box ? box.scrollLeft : window.scrollX, box ? box.scrollTop : window.scrollY].join();
+    const before = where();
+    target.scrollBy?.({ left: dx, top: dy, behavior: "instant" });
+    if ((dx || dy) && where() === before) {
+      const why = el
+        ? "nothing moved: that part is already at its end"
+        : "nothing moved: the page is at its end, or a part inside it scrolls (give the `ref` of something in it)";
+      return { ok: true, note: why };
+    }
+    return { ok: true };
   }
 
   function act(msg) {
@@ -511,15 +657,14 @@
     if (risk && step.sensitive !== true) {
       return fail("approval_required", `${risk} needs the owner's approval: repeat the step with sensitive: true`);
     }
-    if (scroll) {
-      (el || window).scrollBy?.({ left: step.dx || 0, top: step.dy || 0 });
-      return { ok: true };
-    }
+    if (scroll) return scrollStep(el, step.dx || 0, step.dy || 0);
     if (keyboard) {
       if (step.dry === true) return { ok: true };
       pressKey(el || document.body, step.key || "");
       return { ok: true };
     }
+    const idle = wouldDoNothing(step, el);
+    if (idle) return idle;
     el.scrollIntoView?.({ block: "center", inline: "center" });
     if ((step.kind === "click" || step.kind === "hover") && !actionable(el)) {
       // A card or preview laid over a plain link: a click on the link's own element goes to that
@@ -561,12 +706,14 @@
     el.scrollIntoView?.({ block: "center", inline: "center" });
     const spot = center(el);
     if (isHqApp()) return fail("hq_own_page", HQ_APP_REFUSAL);
+    const idle = msg.kind ? wouldDoNothing({ kind: msg.kind }, el, { plain: false }) : null;
+    if (idle) return idle;
     const cover = covering(el, spot);
     const link = webLink(el);
     return {
       ok: true,
       ...spot,
-      checked: el.checked === true,
+      checked: isOn(el),
       sensitive: sensitiveReason(el),
       covered: cover !== null,
       cover: cover && cover !== el ? describeCover(cover) : undefined,
