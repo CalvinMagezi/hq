@@ -217,24 +217,27 @@ fn remind(db: &Database, host: &str, wait: &Wait) -> Result<()> {
     set_item(db, &wait.id, &item.id)
 }
 
-/// Which fired waits are still to be carried on, as a condition on a row: `?1` is now.
-fn resume_due() -> String {
-    format!(
-        "resume = 1 AND resumed_at IS NULL AND item_id IS NOT NULL \
-         AND fired_at >= ?1 - {RESUME_OFFER_SECS} AND created_at >= ?1 - {RESUME_PARKED_WITHIN_SECS} \
-         AND (resume_claimed_at IS NULL OR resume_claimed_at < ?1 - {STALE_RESUME_SECS})"
-    )
+/// Which fired waits are still to be carried on, as a condition on a row: `?1` is now, and
+/// [`resume_params`] gives the rest.
+const RESUME_DUE: &str = "resume = 1 AND resumed_at IS NULL AND item_id IS NOT NULL \
+     AND fired_at >= ?1 - ?2 AND created_at >= ?1 - ?3 \
+     AND (resume_claimed_at IS NULL OR resume_claimed_at < ?1 - ?4)";
+
+fn resume_params(now: i64) -> [i64; 4] {
+    [
+        now,
+        RESUME_OFFER_SECS,
+        RESUME_PARKED_WITHIN_SECS,
+        STALE_RESUME_SECS,
+    ]
 }
 
 /// Whether a fired wait is due to be carried on, a cheap check for the web driver's pass.
 pub fn any_resume_due(db: &Database, now: i64) -> bool {
     db.with_conn(|c| {
         Ok(c.query_row(
-            &format!(
-                "SELECT EXISTS(SELECT 1 FROM wake_waits WHERE {})",
-                resume_due()
-            ),
-            params![now],
+            &format!("SELECT EXISTS(SELECT 1 FROM wake_waits WHERE {RESUME_DUE})"),
+            rusqlite::params_from_iter(resume_params(now)),
             |r| r.get::<_, bool>(0),
         )?)
     })
@@ -247,14 +250,13 @@ pub fn claim_resumes(db: &Database, now: i64) -> Result<Vec<Wait>> {
     db.with_conn(|c| {
         let mut stmt = c.prepare(&format!(
             "UPDATE wake_waits SET resume_claimed_at = ?1 WHERE id IN ( \
-               SELECT id FROM wake_waits WHERE {} ORDER BY created_at, id \
+               SELECT id FROM wake_waits WHERE {RESUME_DUE} ORDER BY created_at, id \
                LIMIT MAX(0, {MAX_RESUMED_PER_DAY} - \
                  (SELECT COUNT(*) FROM wake_waits WHERE resumed_at > ?1 - 86400))) \
-             RETURNING {COLS}",
-            resume_due()
+             RETURNING {COLS}"
         ))?;
         let mut waits = stmt
-            .query_map(params![now], row)?
+            .query_map(rusqlite::params_from_iter(resume_params(now)), row)?
             .collect::<rusqlite::Result<Vec<_>>>()?;
         waits.sort_by(|a, b| (a.created_at, &a.id).cmp(&(b.created_at, &b.id)));
         Ok(waits)
