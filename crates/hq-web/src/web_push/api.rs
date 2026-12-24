@@ -193,7 +193,7 @@ pub(crate) async fn test_handler(
             super::PushOutcome::Removed => {
                 json!({ "sent": false, "error": "the push service no longer knows this subscription; it was removed" })
             }
-            super::PushOutcome::Failed(e) => json!({ "sent": false, "error": e }),
+            super::PushOutcome::Failed(e) | super::PushOutcome::Unreached(e) => json!({ "sent": false, "error": e }),
         });
     }
     let sent = results.iter().filter(|r| r["sent"] == true).count();
