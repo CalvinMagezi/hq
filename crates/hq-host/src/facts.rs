@@ -57,8 +57,29 @@ pub(crate) fn parse_df(text: &str) -> Vec<Disk> {
         });
     }
     out.sort_by_key(|d| std::cmp::Reverse(d.total_bytes));
+    if cfg!(target_os = "android") {
+        out = android_volumes(out);
+    }
     out.truncate(MAX_DISKS);
     out
+}
+
+/// Android mounts a dozen read-only system images that are always full. Only the owner's storage
+/// (`/data`, the shared storage and a card) is disk room; `/storage/...` showing the same pool as
+/// `/data` is told once.
+pub(crate) fn android_volumes(disks: Vec<Disk>) -> Vec<Disk> {
+    let data = disks
+        .iter()
+        .find(|d| d.mount == "/data")
+        .map(|d| (d.total_bytes, d.free_bytes));
+    disks
+        .into_iter()
+        .filter(|d| {
+            let shared =
+                d.mount.starts_with("/storage/") || d.mount.starts_with("/mnt/media_rw/");
+            d.mount == "/data" || (shared && data != Some((d.total_bytes, d.free_bytes)))
+        })
+        .collect()
 }
 
 /// macOS keeps a dozen small system volumes beside the data volume; only the data volume and
@@ -385,7 +406,8 @@ pub(crate) fn parse_ps(text: &str, take: usize) -> Vec<Process> {
             let (cpu, comm) = l.split_once(char::is_whitespace)?;
             let cpu: f32 = cpu.parse().ok()?;
             let name = comm.trim().rsplit('/').next()?.trim();
-            (cpu > 0.0 && !name.is_empty()).then(|| Process {
+            // `ps` is this look itself, and on a quiet machine it tops its own list.
+            (cpu > 0.0 && !name.is_empty() && name != "ps").then(|| Process {
                 name: name.chars().take(48).collect(),
                 cpu_percent: cpu,
             })
@@ -511,6 +533,7 @@ fn measure(hq: Option<HqHost>) -> MachineFacts {
         network: iface.map(|i| network_of(&i, wifi_device.as_deref())),
         hq,
         installed,
+        attached: crate::attached::read(),
         top_processes: run(&["ps", "-Ao", "pcpu=,comm="])
             .as_deref()
             .map(|t| parse_ps(t, MAX_PROCESSES))
@@ -572,6 +595,26 @@ mod tests {
         assert!(parse_df("").is_empty());
         assert!(parse_df("df: unknown option").is_empty());
         assert!(parse_df("h\n/dev/x notanumber 1 2 3% /").is_empty());
+    }
+
+    #[test]
+    fn a_phone_keeps_only_the_owners_storage_and_tells_one_pool_once() {
+        let line = |mount: &str, total: u64, free: u64| {
+            format!("/dev/x {total} 0 {free} 0% {mount}\n")
+        };
+        let text = [
+            "Filesystem 1024-blocks Used Available Capacity Mounted on\n".to_string(),
+            line("/", 4800, 0),
+            line("/product", 1300, 0),
+            line("/apex/com.android.vndk.v30@1", 100, 0),
+            line("/data", 107_000, 69_000),
+            line("/storage/emulated", 107_000, 69_000),
+            line("/storage/1A2B-3C4D", 64_000, 60_000),
+        ]
+        .concat();
+        let disks = android_volumes(parse_df(&text));
+        let mounts: Vec<&str> = disks.iter().map(|d| d.mount.as_str()).collect();
+        assert_eq!(mounts, ["/data", "/storage/1A2B-3C4D"]);
     }
 
     #[test]
@@ -770,7 +813,7 @@ mod tests {
 
     #[test]
     fn processes_are_busiest_first_by_program_name_only() {
-        let text = " 55.2 /Applications/Xcode.app/Contents/MacOS/Xcode\n 12.0 cargo\n 30.1 cargo\n  0.0 idle\n  8.5 /usr/bin/ssh\n";
+        let text = " 90.0 ps\n 55.2 /Applications/Xcode.app/Contents/MacOS/Xcode\n 12.0 cargo\n 30.1 cargo\n  0.0 idle\n  8.5 /usr/bin/ssh\n";
         let p = parse_ps(text, 3);
         let names: Vec<&str> = p.iter().map(|p| p.name.as_str()).collect();
         assert_eq!(names, ["Xcode", "cargo", "ssh"]);

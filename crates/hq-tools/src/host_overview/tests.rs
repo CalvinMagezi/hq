@@ -376,3 +376,20 @@ fn an_unreachable_host_names_its_reason_from_a_closed_list_and_a_host_too_old_sa
     assert!(why.contains("9.9.9"), "names the build it runs: {why}");
     assert!(m["next_step"].as_str().unwrap().contains("host_update"));
 }
+
+#[test]
+fn an_outside_agent_sees_which_machines_answer_and_not_their_state() {
+    let mut out = json!({
+        "machines": [{
+            "id": "laptop", "name": "laptop", "kind": "laptop", "status": "ok",
+            "reachable": true, "last_seen": 5, "why": "Answered its last look.",
+            "facts": {"battery_percent": 40}, "breaches": ["Battery low."],
+        }],
+        "hosts": [],
+    });
+    withhold_machine_state(&mut out);
+    let m = out["machines"][0].as_object().unwrap();
+    assert!(!m.contains_key("facts") && !m.contains_key("breaches"));
+    assert_eq!(m["status"], "ok");
+    assert!(out["machine_state"].as_str().unwrap().contains("device_state"));
+}

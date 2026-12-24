@@ -352,3 +352,35 @@ fn a_report_from_an_older_host_without_the_new_fields_is_still_read() {
     let f: MachineFacts = serde_json::from_str(newer).unwrap();
     assert_eq!(f.power.unwrap().battery_percent, Some(50));
 }
+
+#[test]
+fn what_is_plugged_in_is_told_when_asked_and_one_line_each_finds_the_computer() {
+    use hq_core::machine_facts::{AndroidDevice, Attached};
+    let mut f = facts();
+    f.platform = "macos".into();
+    f.attached = Some(Attached {
+        serial_ports: vec!["/dev/cu.usbserial-0001".into()],
+        android: Some(vec![AndroidDevice {
+            state: "ready".into(),
+            model: Some("SM_N975F".into()),
+            over_network: false,
+        }]),
+    });
+    let db = db_with("air", f, 1000);
+    let one = answer(&db, &ask(Some("air"), &["attached"], false), vec![], false);
+    assert_eq!(one["attached"]["serial_ports"][0], "/dev/cu.usbserial-0001");
+    assert_eq!(one["attached"]["android"][0]["model"], "SM_N975F");
+
+    let all = answer(&db, &ask(Some("all"), &["attached"], false), vec![], false);
+    assert_eq!(all["machines"][0]["attached"]["android"][0]["state"], "ready");
+    // Not asked for, not told: an approval for the basic readings does not cover it.
+    let basic = answer(&db, &ask(Some("all"), &[], false), vec![], false);
+    assert!(basic["machines"][0].get("attached").is_none());
+}
+
+#[test]
+fn a_machine_that_cannot_say_what_is_plugged_in_says_why() {
+    let db = db_with("laptop", facts(), 1000);
+    let out = answer(&db, &ask(Some("laptop"), &["attached"], false), vec![], false);
+    assert_eq!(out["attached"]["why"], "not_reported");
+}

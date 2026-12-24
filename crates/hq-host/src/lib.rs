@@ -30,6 +30,8 @@ mod acp_pane;
 #[cfg(unix)]
 pub mod attach;
 #[cfg(unix)]
+mod attached;
+#[cfg(unix)]
 mod awake;
 #[cfg(unix)]
 mod browser;
