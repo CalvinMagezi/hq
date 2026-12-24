@@ -7,7 +7,7 @@ use std::sync::Arc;
 use hayro::hayro_interpret::InterpreterSettings;
 use hayro::hayro_syntax::Pdf;
 use hayro::vello_cpu::color::palette::css::WHITE;
-use hayro::{RenderCache, RenderSettings, render};
+use hayro::{PixmapSettings, RenderCache, RenderSettings, render};
 use image::{ImageFormat, Rgba, RgbaImage};
 
 use super::fields::{self, Found, acro_form};
@@ -223,11 +223,11 @@ fn draw(bytes: Vec<u8>, page: u32, max_edge: u32, marks: &Marks) -> Result<Vec<u
         sheet,
         &cache,
         &InterpreterSettings::default(),
-        &RenderSettings {
+        &RenderSettings::default(),
+        &PixmapSettings {
             x_scale: scale,
             y_scale: scale,
             bg_color: WHITE,
-            ..Default::default()
         },
     );
     let (pw, ph) = (u32::from(pixmap.width()), u32::from(pixmap.height()));
