@@ -101,6 +101,9 @@ sealed interface ChatEvent {
     /** Topics of a chat changed (a fold, a rename, a merge, a settle): a client holding a smaller [rev] refetches what it shows. */
     data class TopicsSync(val threadId: String?, val rev: Long, val topicIds: List<String>) : ChatEvent
 
+    /** The daily brief changed: made, answered or taken back, here or on another device. */
+    data object BriefsChanged : ChatEvent
+
     /** An HQ Suite edit (the phone's, the web's or an agent's) wrote the note at [path]; [hash] is its new revision. */
     data class NoteEdited(val path: String, val hash: String?) : ChatEvent
 
@@ -131,6 +134,7 @@ sealed interface ChatEvent {
             val thread = o.optStringOrNull("thread_id")
             return when (o.optString("type")) {
                 "topics:sync" -> TopicsSync(thread, o.optLong("rev", 0), o.optJSONArray("topic_ids").strings())
+                "briefs:change" -> BriefsChanged
                 "device_action" -> deviceAction(o)
                 "note_changed" -> o.optStringOrNull("path")?.let { NoteEdited(it,o.optStringOrNull("hash")) }
                 "edge:progress" -> edgeProgress(o)

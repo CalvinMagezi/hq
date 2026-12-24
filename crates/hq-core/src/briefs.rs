@@ -1415,6 +1415,10 @@ pub fn overnight_minutes(slot: Slot, local_minute: u32) -> Option<i64> {
         .then_some(minutes)
 }
 
+/// The longest task id a kickoff names. An id is its list's prefix and a number, and a prefix made
+/// from a long list name runs well past forty characters.
+pub const MAX_ID_CHARS: usize = 80;
+
 /// The chat message a kickoff sends, naming task ids and nothing else the owner did not write.
 /// `None` when an id is not a plain id or there are none, so no text from a task, a model or a page
 /// can reach the message.
@@ -1432,7 +1436,7 @@ pub fn kickoff_prompt_until(ids: &[String], window_minutes: Option<i64>) -> Opti
     }
     let plain = |id: &String| {
         !id.is_empty()
-            && id.len() <= 40
+            && id.len() <= MAX_ID_CHARS
             && id
                 .chars()
                 .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
@@ -2270,7 +2274,10 @@ mod tests {
         assert!(ok.ends_with("INB-12, task_9."));
         assert!(kickoff_prompt(&[]).is_none());
         assert!(kickoff_prompt(&["INB 12; rm -rf".into()]).is_none());
-        assert!(kickoff_prompt(&["a".repeat(41)]).is_none());
+        assert!(kickoff_prompt(&["a".repeat(MAX_ID_CHARS + 1)]).is_none());
+        // A long list name makes a long id, and it is as startable as a short one.
+        let long = "PROFESSIONAL-A-LIST-WITH-A-RATHER-LONG-NAME-AND-A-YEAR-2030-017";
+        assert!(kickoff_prompt(&[long.into()]).unwrap().contains(long));
         assert!(kickoff_prompt(&["A".into(), "B".into(), "C".into(), "D".into()]).is_none());
     }
 

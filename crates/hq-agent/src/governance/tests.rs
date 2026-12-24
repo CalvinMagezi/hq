@@ -802,6 +802,12 @@ async fn an_unattended_turn_puts_what_needs_the_owner_on_a_card() {
             .map(|c| c.text.clone())
             .unwrap_or_default()
     };
+    // What could not run now is not put on a card, and says so.
+    let mut off = call(0);
+    off["computer_off"] = serde_json::json!(true);
+    let told = say(governed.execute("0", off).await.unwrap());
+    assert!(told.contains("the owner was not asked"), "{told}");
+    assert!(hq_db::parked_calls::list_parked(&db).unwrap().is_empty());
     let first = say(governed.execute("1", call(1)).await.unwrap());
     assert!(first.contains("put exactly this call on a card"), "{first}");
     assert!(
@@ -1961,6 +1967,10 @@ impl AgentTool for NamedTool {
     }
     fn parameters(&self) -> Value {
         Value::Object(Default::default())
+    }
+    async fn cannot_run_now(&self, args: &serde_json::Value) -> Option<String> {
+        args.get("computer_off")
+            .map(|_| "'laptop' is not connected.".to_string())
     }
     async fn execute(&self, _id: &str, _args: Value) -> Result<ToolResult> {
         Ok(ToolResult {

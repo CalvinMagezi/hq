@@ -31,6 +31,8 @@ In plain words, HQ asks before it:
 - exports a note to a place on disk;
 - changes or deletes an event on your phone's calendar. This one always asks, even in a clean chat, and the card shows the event and the change.
 
+HQ looks before it asks: when a computer is off or locked, or a program is missing, there is no card, and HQ tries another way or tells you what is in the way. A yes you gave just before a computer went off is kept for a day, so HQ does not ask again for the same step once it is back.
+
 The card shows the exact tool and the exact details, and your answer covers that one request only. Approving one thing never approves the next.
 
 While walk-away mode is on, none of these cards appear. HQ does the ordinary work by itself, sets aside what it may not do alone, and shows it as one list when the time ends. See `docs/WALK_AWAY.md`.

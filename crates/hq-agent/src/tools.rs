@@ -30,6 +30,12 @@ pub trait AgentTool: Send + Sync {
         ValidationResult::ok()
     }
 
+    /// Why this call could not run here right now; see
+    /// `hq_tool_api::registry::HqTool::cannot_run_now`. Default `None`.
+    async fn cannot_run_now(&self, _args: &Value) -> Option<String> {
+        None
+    }
+
     /// Execute the tool with the given arguments.
     /// `id` is the tool_call_id from the LLM response.
     /// Only called after `validate` returns `ValidationResult::Ok`.

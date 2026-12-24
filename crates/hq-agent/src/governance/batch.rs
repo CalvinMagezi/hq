@@ -29,6 +29,8 @@ tokio::task_local! {
 /// The calls that belong together and what the owner has said about them.
 pub(crate) struct Batch {
     steps: Vec<Step>,
+    /// The tool of each step, to ask whether it can run before a card lists it.
+    tools: Vec<Option<Arc<dyn AgentTool>>>,
     state: Mutex<State>,
 }
 
@@ -45,7 +47,11 @@ struct State {
 }
 
 impl Batch {
-    pub(crate) fn new(mut steps: Vec<Step>) -> Arc<Self> {
+    /// `find` gives the tool of a name, `None` for one this chat does not have.
+    pub(crate) fn new(
+        mut steps: Vec<Step>,
+        find: impl Fn(&str) -> Option<Arc<dyn AgentTool>>,
+    ) -> Arc<Self> {
         // As the gate reads each call (`execute_governed`), so the card's words are the call's.
         for step in &mut steps {
             if step.tool == hq_tools::host_run::TOOL {
@@ -53,9 +59,27 @@ impl Batch {
             }
         }
         Arc::new(Self {
+            tools: steps.iter().map(|s| find(&s.tool)).collect(),
             steps,
             state: Mutex::default(),
         })
+    }
+
+    /// Why step `at` could not run now (`ready.rs`).
+    async fn cannot_run(&self, at: usize) -> Option<String> {
+        let tool = self.tools.get(at)?.as_ref()?;
+        tool.cannot_run_now(&self.steps.get(at)?.args).await
+    }
+
+    /// The first step that could not run now, and why. Asked before a `run_steps` starts, so the
+    /// owner is not asked for the first half of a job whose second half cannot happen.
+    pub(crate) async fn first_that_cannot_run(&self) -> Option<(usize, String)> {
+        for at in 0..self.steps.len() {
+            if let Some(why) = self.cannot_run(at).await {
+                return Some((at, why));
+            }
+        }
+        None
     }
 
     fn state(&self) -> MutexGuard<'_, State> {
@@ -83,17 +107,22 @@ impl Batch {
     }
 
     /// The steps one card from `at` can stand for: those a card row is enough to judge, and the
-    /// reads between them, up to the first that is neither.
-    fn card_from(&self, approval: &OwnerApproval, at: usize) -> Vec<Step> {
-        self.steps[at..]
-            .iter()
-            .take_while(|s| {
-                let listed =
-                    run_steps::batchable(&s.tool, &s.args) || traits::has(&s.tool, Trait::ReadOnly);
-                listed && matches!(approval.stored_text(&s.tool, &s.args), Ok(None))
-            })
-            .cloned()
-            .collect()
+    /// reads between them, up to the first that is neither or that could not run now. The gate
+    /// has already looked at step `at` itself.
+    async fn card_from(&self, approval: &OwnerApproval, at: usize) -> Vec<Step> {
+        let mut card = Vec::new();
+        for (i, s) in self.steps.iter().enumerate().skip(at) {
+            let listed =
+                run_steps::batchable(&s.tool, &s.args) || traits::has(&s.tool, Trait::ReadOnly);
+            if !listed
+                || !matches!(approval.stored_text(&s.tool, &s.args), Ok(None))
+                || (i > at && self.cannot_run(i).await.is_some())
+            {
+                break;
+            }
+            card.push(s.clone());
+        }
+        card
     }
 }
 
@@ -129,7 +158,7 @@ pub(super) async fn answer(
             return Some(None);
         }
     }
-    let card = batch.card_from(approval, at);
+    let card = batch.card_from(approval, at).await;
     if card.len() < 2 {
         return None;
     }

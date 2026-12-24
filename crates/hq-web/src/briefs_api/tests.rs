@@ -174,6 +174,19 @@ async fn tomorrow_morning_carries_the_task_and_restore_takes_it_back() {
     assert_eq!(res.status(), axum::http::StatusCode::BAD_REQUEST);
 }
 
+#[tokio::test]
+async fn a_task_put_off_yesterday_is_on_todays_card_and_one_put_off_today_is_not() {
+    let (_d, st) = state();
+    seed(&st);
+    let offers = |out: Value| out["brief"]["brief"]["suggestions"].as_i64().unwrap_or(0);
+    store::carry_add(&st.db, "T-1", "2020-01-01").unwrap();
+    let out = json_of(current_handler(State(st.clone())).await).await;
+    assert_eq!(offers(out), 1, "it was put off to today");
+    store::carry_add(&st.db, "T-1", &today(&st)).unwrap();
+    let out = json_of(current_handler(State(st)).await).await;
+    assert_eq!(offers(out), 0);
+}
+
 /// A stored morning brief whose only row is the cleanup row, and `n` in-progress tasks that sat
 /// for `days` days with nobody on them.
 fn seed_park(state: &WsState, n: usize, days: i64) -> String {
