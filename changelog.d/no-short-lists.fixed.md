@@ -1,0 +1,1 @@
+**A list that could not be read in full now says so.** When a read of the database stopped half way, lists of helpers, projects, comments and running turns came back short and looked complete. They now report the failure.

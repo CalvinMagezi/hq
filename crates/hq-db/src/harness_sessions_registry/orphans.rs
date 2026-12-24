@@ -4,6 +4,7 @@
 //! `hq/*` branch with a commit it made. This is the query for finding them again.
 
 use super::{HarnessSessionRow, STATUS_EXITED, STATUS_STOPPED, row_to_session};
+use crate::rows::RowsExt;
 use anyhow::Result;
 use rusqlite::{Connection, params};
 
@@ -50,8 +51,7 @@ pub fn closed_builders(
             ],
             row_to_session,
         )?
-        .filter_map(|r| r.ok())
-        .collect();
+        .readable()?;
     Ok(rows)
 }
 
@@ -99,7 +99,6 @@ pub fn closed_by_hq(
             ],
             row_to_session,
         )?
-        .filter_map(|r| r.ok())
-        .collect();
+        .readable()?;
     Ok(rows)
 }

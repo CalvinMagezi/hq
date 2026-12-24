@@ -3,6 +3,7 @@
 //! completion callback, the prompt, lifecycle status, and the harness child
 //! sessions that did the work. Timestamps are unix epoch seconds.
 
+use crate::rows::RowsExt;
 use anyhow::Result;
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::Serialize;
@@ -184,10 +185,7 @@ pub fn list_due_watches(conn: &Connection, now: i64) -> Result<Vec<BackgroundTur
            AND COALESCE(watch_last_fired, created_at) + watch_interval_secs <= ?1
          ORDER BY created_at ASC"
     ))?;
-    let rows = stmt
-        .query_map(params![now], row_to_turn)?
-        .filter_map(|r| r.ok())
-        .collect();
+    let rows = stmt.query_map(params![now], row_to_turn)?.readable()?;
     Ok(rows)
 }
 
@@ -359,10 +357,7 @@ pub fn list_running(conn: &Connection) -> Result<Vec<BackgroundTurnRow>> {
     let mut stmt = conn.prepare(&format!(
         "SELECT {COLS} FROM background_turns WHERE status = 'running' ORDER BY created_at ASC"
     ))?;
-    let rows = stmt
-        .query_map([], row_to_turn)?
-        .filter_map(|r| r.ok())
-        .collect();
+    let rows = stmt.query_map([], row_to_turn)?.readable()?;
     Ok(rows)
 }
 
@@ -423,8 +418,7 @@ pub fn list_recent_interrupted(
     ))?;
     let rows = stmt
         .query_map(params![platform, chat_id, limit as i64], row_to_turn)?
-        .filter_map(|r| r.ok())
-        .collect();
+        .readable()?;
     Ok(rows)
 }
 

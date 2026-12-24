@@ -67,7 +67,7 @@ highest() { # highest number among the names on stdin
     while IFS= read -r name; do
         [ -n "$name" ] || continue
         n=$(number_of "$name" | sed 's/^0*//')
-        n=${n:-0}
+        case ${n:=0} in *[!0-9]*) continue ;; esac # not a migration, such as README.md
         [ "$n" -gt "$max" ] && max=$n
     done
     echo "$max"

@@ -13,6 +13,7 @@
 //! +/-20, ageing out with the window. Nothing is written, so there is no second source of truth
 //! and no store to settle. Counts only: no prompt, diff or finding text is read.
 
+use crate::rows::RowsExt;
 use std::collections::HashMap;
 
 use anyhow::Result;
@@ -53,7 +54,7 @@ fn first_reads(c: &Connection, since: i64) -> Result<HashMap<(String, i64), Ci>>
         Ok((r.get::<_, String>(0)?, r.get::<_, Option<String>>(1)?))
     })?;
     let mut first = HashMap::new();
-    for (prs, kind) in rows.flatten() {
+    for (prs, kind) in rows.readable()? {
         let Ok(list) = serde_json::from_str::<Vec<crate::pr_watches::WatchedPr>>(&prs) else {
             continue;
         };
@@ -90,7 +91,7 @@ pub fn rollup(c: &Connection, now: i64, days: u32) -> Result<Vec<LaneBuilds>> {
         ))
     })?;
     let mut lanes: HashMap<String, LaneBuilds> = HashMap::new();
-    for (harness, verdict, repo, pr) in rows.flatten() {
+    for (harness, verdict, repo, pr) in rows.readable()? {
         let harness = hq_core::harness_alias::canonical_name(&harness).to_string();
         let lane = lanes.entry(harness.clone()).or_insert_with(|| LaneBuilds {
             harness,

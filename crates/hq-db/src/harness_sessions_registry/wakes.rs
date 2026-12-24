@@ -75,7 +75,6 @@ pub fn list_due_for_driver(
             params![format!("-{every_minutes} minutes"), CHECKIN_SEEN_WITHIN],
             row_to_session,
         )?
-        .filter_map(|r| r.ok())
-        .collect();
+        .readable()?;
     Ok(rows)
 }
