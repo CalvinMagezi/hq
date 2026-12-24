@@ -585,6 +585,70 @@ fn a_tainted_turn_teaches_only_what_the_owner_typed() {
     );
 }
 
+/// An off the record message stays off it when the owner sends an ordinary one while HQ is still
+/// answering: by the end of the turn that ordinary one is the latest in the chat.
+#[tokio::test]
+async fn an_off_the_record_turn_teaches_nothing_even_when_another_message_follows_it() {
+    use crate::governance::{LiveUserTurn, ToolGuardian};
+    use crate::session::{AgentSession, PostTurn};
+
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("vault.db");
+    let db = hq_db::Database::open(&path).unwrap();
+    let say = |thread: &str, text: &str, off_record: bool| {
+        let marks = hq_db::chat::Marks {
+            off_record,
+            ..Default::default()
+        };
+        db.with_conn(|c| {
+            hq_db::chat::add_message_marked(c, thread, "user", text, None, None, &marks)
+        })
+        .unwrap();
+    };
+    let learned = || {
+        db.with_conn(hq_db::standing_rules::all)
+            .unwrap()
+            .into_iter()
+            .map(|r| r.text)
+            .collect::<Vec<_>>()
+    };
+    for (off_record, review) in [(true, false), (false, true)] {
+        let thread = db
+            .with_conn(|c| hq_db::chat::create_thread(c, "t", "user", "web"))
+            .unwrap()
+            .thread_id;
+        let typed = "From now on, always answer me in short sentences.";
+        say(&thread, typed, off_record);
+        let tools = ToolGuardian::with_default_mode(
+            vec![dir.path().to_path_buf()],
+            hq_core::types::SecurityProfile::Guarded,
+        )
+        .build_registry(Vec::new(), LiveUserTurn::unattended());
+        let mut session = AgentSession::new(
+            Arc::new(hq_llm::router::LlmRouter::from_env()),
+            tools,
+            SessionConfig::default(),
+        );
+        let source = TurnSource {
+            thread_id: Some(thread.clone()),
+            ..TurnSource::cli()
+        };
+        wire_post_turn_ingestion(&mut session, dir.path(), &path, source);
+        assert_eq!(session.config.background_review, review);
+
+        say(&thread, "and what is the time?", false);
+        let done = session.post_turn_callback.clone().unwrap();
+        done(PostTurn {
+            exchange: vec![
+                ("user".to_string(), typed.to_string()),
+                ("assistant".to_string(), "Fine.".to_string()),
+            ],
+            tainted: false,
+        });
+        assert_eq!(learned().is_empty(), off_record, "{:?}", learned());
+    }
+}
+
 /// Where the typed words cannot be told from the rest of the prompt, only the request that opens
 /// it is kept: a line further down may be pasted.
 #[test]

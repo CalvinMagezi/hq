@@ -186,6 +186,18 @@ pub(super) fn learn_standing_rules(db: &hq_db::Database, exchange: &[(String, St
     }
 }
 
+/// Whether this chat teaches HQ nothing and looks nothing up right now: the owner marked it Private,
+/// or sent their latest message off the record. When it cannot be read the answer is yes.
+pub(super) fn off_the_record(db: &hq_db::Database, thread_id: Option<&str>) -> bool {
+    thread_id.is_some_and(|thread_id| {
+        db.with_conn(|conn| {
+            Ok(hq_db::chat::thread_is_private(conn, thread_id)
+                || hq_db::chat::latest_user_off_record(conn, thread_id))
+        })
+        .unwrap_or(true)
+    })
+}
+
 /// Wire memory extraction: after each completed prompt, the user message and
 /// final reply go (fire-and-forget, so it never delays a reply) through the
 /// turn gate and one `MemoryIngester` call. `source` says which interface and
@@ -199,6 +211,13 @@ pub fn wire_post_turn_ingestion(
     let Ok(db) = hq_db::Database::open(db_path) else {
         return;
     };
+    // Read now too: a message the owner sends while the reply runs is the latest one by the end, and
+    // must not put what they said before it on the record. The review that turns a session into
+    // skills reads the whole transcript, so it is left out as well.
+    let began_off_the_record = off_the_record(&db, source.thread_id.as_deref());
+    if began_off_the_record {
+        session.config.background_review = false;
+    }
     let vault_path = vault_path.to_path_buf();
     let session_id = session.session_id.clone();
     // Built once per session; the router reads config from disk. `None` extracts without a model.
@@ -221,14 +240,7 @@ pub fn wire_post_turn_ingestion(
         }
         // A chat the owner marked Private, or a turn sent off the record, teaches HQ nothing.
         // Read every turn, like the pause.
-        if let Some(thread_id) = &source.thread_id
-            && db
-                .with_conn(|conn| {
-                    Ok(hq_db::chat::thread_is_private(conn, thread_id)
-                        || hq_db::chat::latest_user_off_record(conn, thread_id))
-                })
-                .unwrap_or(true)
-        {
+        if began_off_the_record || off_the_record(&db, source.thread_id.as_deref()) {
             return;
         }
         if source.owner_typed && !tainted {
