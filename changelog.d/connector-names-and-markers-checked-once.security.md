@@ -1,0 +1,1 @@
+**A connected assistant is judged by the tool it really calls.** An older name for a tool now goes through the same approval check as its present name, and markers only HQ may set are dropped whoever sends them.

@@ -117,3 +117,22 @@ fn a_session_limit_refuses_recovers_after_the_window_and_is_per_session() {
         "the limit lifts once the window passes"
     );
 }
+
+/// Mutation: read the tool's name as sent in `Call::of`; an old name is then judged by rules that
+/// list only current names.
+#[test]
+fn an_old_tool_name_is_judged_as_the_tool_it_became() {
+    for alias in hq_tool_api::aliases::ALIASES {
+        let body = json!({"params": {
+            "name": "hq_call",
+            "arguments": {"tool": alias.old, "args": {"view": "as sent"}},
+        }});
+        let call = Call::of(&body);
+        assert_eq!(call.tool, alias.new);
+        assert_eq!(call.args["view"], "as sent");
+        let bare = json!({"params": {"name": "hq_call", "arguments": {"tool": alias.old}}});
+        for (key, value) in alias.preset {
+            assert_eq!(Call::of(&bare).args[*key], *value, "{}", alias.old);
+        }
+    }
+}
