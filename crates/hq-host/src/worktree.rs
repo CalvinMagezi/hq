@@ -50,11 +50,24 @@ pub struct Head {
     pub branch: Option<String>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
 pub struct Removed {
     pub removed: bool,
     /// It has changes nobody committed, so it was kept.
     pub dirty: bool,
+    /// It was kept because of these: files git ignores that its helper wrote and no build makes
+    /// again (`crate::worktree_leftovers`).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub ignored: Vec<String>,
+}
+
+impl Removed {
+    fn gone() -> Self {
+        Self {
+            removed: true,
+            ..Default::default()
+        }
+    }
 }
 
 #[derive(Debug)]
@@ -313,6 +326,7 @@ pub fn add_with(
     } else {
         Default::default()
     };
+    crate::worktree_leftovers::mark_ready(&path);
     Ok(Worktree {
         branch: current_branch(&path),
         path,
@@ -419,39 +433,42 @@ pub fn status(root: &Path, path: &Path, against: Option<&str>) -> Result<Status,
     })
 }
 
-/// Removes a worktree HQ made, unless it has changes nobody committed: those are kept, and the
-/// caller says where. The branch stays, with every commit on it. A path that is already gone
+/// Whether the working tree at `path` has changes nobody committed, new files included whatever
+/// the owner's own git settings leave out of a status.
+pub(crate) fn uncommitted(path: &Path) -> Result<bool, WorktreeError> {
+    git(path, &["status", "--porcelain", "--untracked-files=normal"]).map(|s| !s.is_empty())
+}
+
+/// Removes a worktree HQ made, unless it has changes nobody committed or finished files git
+/// ignores: those are kept, and the caller says where. The branch stays, with every commit on it. A path that is already gone
 /// counts as removed.
 pub fn remove(root: &Path, path: &Path) -> Result<Removed, WorktreeError> {
     let holder = root.join(WORKTREES_DIR);
     let Ok(holder) = holder.canonicalize() else {
-        return Ok(Removed {
-            removed: true,
-            dirty: false,
-        });
+        return Ok(Removed::gone());
     };
     let Ok(path) = path.canonicalize() else {
-        return Ok(Removed {
-            removed: true,
-            dirty: false,
-        });
+        return Ok(Removed::gone());
     };
     check_ours(&holder, &path)?;
-    let status = git(&path, &["status", "--porcelain"])?;
-    if !status.is_empty() {
+    if uncommitted(&path)? {
         return Ok(Removed {
-            removed: false,
             dirty: true,
+            ..Default::default()
+        });
+    }
+    let ignored = crate::worktree_leftovers::left_behind(&path)?;
+    if !ignored.is_empty() {
+        return Ok(Removed {
+            ignored,
+            ..Default::default()
         });
     }
     git(&path, &["worktree", "remove", path_arg(&path)?])?;
     if let Some(parent) = path.parent() {
         let _ = fs::remove_dir(parent);
     }
-    Ok(Removed {
-        removed: true,
-        dirty: false,
-    })
+    Ok(Removed::gone())
 }
 
 #[cfg(test)]
@@ -685,6 +702,94 @@ mod tests {
         assert!(again.copied.is_empty(), "a retry copies nothing");
         let gone = remove(&root, &wt.path).unwrap();
         assert!(gone.removed, "ignored copies do not make it dirty");
+    }
+
+    /// A worktree whose repository ignores `exports/`, `target/`, `.env` and `*.log`.
+    fn ignoring(base: &Base, session: &str) -> (tempfile::TempDir, PathBuf, PathBuf) {
+        let (t, repo, root) = setup();
+        fs::write(
+            repo.join(".git/info/exclude"),
+            "exports/\ntarget/\nweb/dist/\n.env\n*.log\n",
+        )
+        .unwrap();
+        fs::write(repo.join(".env"), "KEY=1").unwrap();
+        fs::write(root.join("default.worktreeinclude"), ".env\n").unwrap();
+        let wt = add(&root, &repo, session, base).unwrap();
+        assert_eq!(wt.copied, [".env"]);
+        (t, root, wt.path)
+    }
+
+    #[test]
+    fn finished_files_git_ignores_keep_the_worktree_and_are_named() {
+        let (_t, root, wt) = ignoring(&branch("work"), "hs-1");
+        fs::create_dir_all(wt.join("exports/2026")).unwrap();
+        fs::write(wt.join("exports/2026/report.csv"), "a,b").unwrap();
+        fs::write(wt.join("run.log"), "x").unwrap();
+        let kept = remove(&root, &wt).unwrap();
+        assert!(!kept.removed && !kept.dirty, "{kept:?}");
+        assert_eq!(kept.ignored, ["exports/", "run.log"]);
+        assert!(wt.join("exports/2026/report.csv").is_file());
+
+        fs::remove_dir_all(wt.join("exports")).unwrap();
+        fs::remove_file(wt.join("run.log")).unwrap();
+        assert!(remove(&root, &wt).unwrap().removed);
+    }
+
+    #[test]
+    fn what_a_build_makes_again_does_not_keep_a_worktree() {
+        let (_t, root, wt) = ignoring(&branch("work"), "hs-1");
+        fs::create_dir_all(wt.join("target/debug")).unwrap();
+        fs::write(wt.join("target/debug/app"), "x").unwrap();
+        fs::create_dir_all(wt.join("web/dist")).unwrap();
+        fs::write(wt.join("web/dist/index.html"), "x").unwrap();
+        // An ignored folder that holds only a build's leavings, and one with nothing in it.
+        fs::create_dir_all(wt.join("exports/node_modules/x")).unwrap();
+        fs::write(wt.join("exports/node_modules/x/i.js"), "x").unwrap();
+        let gone = remove(&root, &wt).unwrap();
+        assert!(gone.removed, "{gone:?}");
+    }
+
+    #[test]
+    fn a_copied_file_the_helper_changed_keeps_the_worktree() {
+        let (_t, root, wt) = ignoring(&branch("work"), "hs-1");
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        fs::write(wt.join(".env"), "KEY=2").unwrap();
+        assert_eq!(remove(&root, &wt).unwrap().ignored, [".env"]);
+    }
+
+    /// An unpacked archive gives its files the dates they had in it.
+    #[cfg(unix)]
+    #[test]
+    fn a_new_file_with_an_old_date_still_counts() {
+        let (_t, root, wt) = ignoring(&branch("work"), "hs-1");
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        fs::create_dir_all(wt.join("exports")).unwrap();
+        let old = wt.join("exports/old.csv");
+        fs::write(&old, "a").unwrap();
+        let long_ago = std::time::SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(1 << 30);
+        fs::File::options()
+            .write(true)
+            .open(&old)
+            .and_then(|f| f.set_modified(long_ago))
+            .unwrap();
+        assert_eq!(remove(&root, &wt).unwrap().ignored, ["exports/"]);
+    }
+
+    #[test]
+    fn a_reviewers_checkout_goes_whatever_its_test_run_left() {
+        let (_t, root, wt) = ignoring(&Base::Detached("HEAD".into()), "hs-1");
+        fs::write(wt.join("run.log"), "x").unwrap();
+        assert!(remove(&root, &wt).unwrap().removed);
+    }
+
+    #[test]
+    fn a_setting_that_hides_new_files_does_not_lose_them() {
+        let (_t, repo, root) = setup();
+        let wt = add(&root, &repo, "hs-1", &branch("work")).unwrap();
+        git(&repo, &["config", "status.showUntrackedFiles", "no"]).unwrap();
+        fs::write(wt.path.join("notes.txt"), "x").unwrap();
+        assert!(remove(&root, &wt.path).unwrap().dirty);
+        assert!(wt.path.join("notes.txt").is_file());
     }
 
     #[test]

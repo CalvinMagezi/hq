@@ -172,6 +172,7 @@ mod workspace;
 mod worktree;
 #[cfg(unix)]
 mod worktree_copy;
+mod worktree_leftovers;
 
 #[cfg(unix)]
 pub use awake::{AwakeBook, HOLD_LEASE_SECS, Hold, KeepAwake, assertion_command};

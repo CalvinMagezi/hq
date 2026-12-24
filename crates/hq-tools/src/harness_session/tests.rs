@@ -4629,6 +4629,23 @@ fn a_stopped_sessions_worktree_goes_unless_something_is_uncommitted() {
     )
     .unwrap();
     assert_eq!(said["kept"], "/h/HQ/worktrees/t/x");
+    assert!(said.get("ignored").is_none());
+
+    record("hs-exports");
+    let (_d, exports) = fake_host(&[(
+        "worktree remove",
+        r#"{"removed":false,"dirty":false,"ignored":["exports/"]}"#.into(),
+        None,
+    )]);
+    let said = checkout::release(
+        &db,
+        &(Arc::new(exports) as crate::agent_host::Host),
+        "hs-exports",
+    )
+    .unwrap();
+    assert_eq!(said["kept"], "/h/HQ/worktrees/t/x");
+    assert_eq!(said["ignored"], json!(["exports/"]));
+    assert!(said["note"].as_str().unwrap().contains("git ignores"));
     assert!(checkout::release(&db, &clean, "nobody").is_none());
 }
 
