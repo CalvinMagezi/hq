@@ -3,6 +3,7 @@ package example.hq.spike.ui.shell
 import androidx.activity.ComponentActivity
 import androidx.compose.material3.Text
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.hasContentDescription
@@ -13,17 +14,19 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.text.TextLayoutResult
 import example.hq.spike.data.Connection
 import example.hq.spike.ui.theme.HqTheme
 import example.hq.spike.ui.usage.ChipTarget
 import example.hq.spike.ui.usage.LineTone
 import example.hq.spike.ui.usage.UsageLine
 import org.junit.Assert.assertEquals
-import org.junit.Test
 import org.junit.Rule
+import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
 
 /** Under 360 dp Search, Spending and Settings fold into one More menu (board N-R-340-Chat); from 360 dp up the buttons stay. */
 @RunWith(RobolectricTestRunner::class)
@@ -145,4 +148,13 @@ class MoreMenuTest {
         assertEquals(0, count(more))
     }
 
+    @Test @Config(fontScale = 1.6f) @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun atLargeTextTheHintGivesWayAndTheNameStaysWhole() {
+        shell()
+        rule.onNodeWithTag("more-button").performClick()
+        rule.waitForIdle()
+        val name = mutableListOf<TextLayoutResult>()
+        rule.onNodeWithText("Spending", useUnmergedTree = true).fetchSemanticsNode().config[SemanticsActions.GetTextLayoutResult].action!!(name)
+        assertEquals("Spending".length, name.single().getLineEnd(0, visibleEnd = true))
+    }
 }

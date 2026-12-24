@@ -122,7 +122,7 @@ export function SessionSendBox({ session, onSent }: Props) {
           </button>
         </div>
       </div>
-      <div className="a-wrap">
+      <div>
         <MoreKeys send={send} disabled={busy} />
         <SendError error={error} />
       </div>

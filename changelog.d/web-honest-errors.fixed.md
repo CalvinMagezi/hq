@@ -1,0 +1,1 @@
+When HQ does not answer, web pages say so and offer Try again. Tasks no longer says "No tasks yet", a topic no longer says "Topics are off", and the Trash, pins, reminders, Inbox, backups and notifications pages no longer show an empty or switched-off state they could not check.

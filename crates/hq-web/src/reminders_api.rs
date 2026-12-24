@@ -92,6 +92,14 @@ pub(crate) async fn list_handler(
     };
     let at = now();
     let rows = reminders::list(&state.db, statuses, LIST_LIMIT).map_err(ApiError::internal)?;
+    // An active one whose time has passed has not been rung: the daemon's timer stands still while
+    // a phone sleeps. The phone's alarm reads this list on waking, so that read gets it rung.
+    if rows
+        .iter()
+        .any(|r| r.status == STATUS_ACTIVE && r.due_at <= at)
+    {
+        state.db.wake_watchers();
+    }
     let zone = hq_db::owner_prefs::timezone(&state.db);
     Ok(Json(json!({
         "time_zone": zone.map(|z| z.name()),
@@ -350,6 +358,31 @@ mod tests {
             .unwrap_err()
         };
         assert_eq!(past_snooze.status(), StatusCode::BAD_REQUEST);
+    }
+
+    /// The phone's alarm reads this list on waking. A reminder it shows as overdue is one the
+    /// daemon slept through, so the read wakes the daemon; a list with nothing overdue does not.
+    #[tokio::test]
+    async fn reading_an_overdue_reminder_wakes_the_daemon() {
+        let (_dir, state) = state();
+        create_handler(
+            State(state.clone()),
+            Json(json!({"title": "Call Moses", "in_minutes": 10})),
+        )
+        .await
+        .unwrap();
+        let read = || list_handler(State(state.clone()), Query(ListQuery { status: None }));
+        let mut changes = state.db.changes();
+        read().await.unwrap();
+        assert!(!changes.wait(std::time::Duration::from_millis(200)).await);
+
+        state
+            .db
+            .with_conn(|c| Ok(c.execute("UPDATE reminders SET due_at = ?1", [now() - 40])?))
+            .unwrap();
+        let mut changes = state.db.changes();
+        read().await.unwrap();
+        assert!(changes.wait(std::time::Duration::from_millis(200)).await);
     }
 
     #[tokio::test]

@@ -8,8 +8,10 @@ import { Sheet } from '~/components/ui/Sheet'
 import { folderChoices } from '~/components/vault/noteRows'
 import '~/components/vault/notes.css'
 import { opensQuickNote, savesQuickNote } from '~/lib/quickNote'
+import { useKeyWords } from '~/lib/keyWords'
 
 export function QuickNoteOverlay() {
+    const keys = useKeyWords()
     const [open, setOpen] = useState(false)
     const [title, setTitle] = useState('')
     const [content, setContent] = useState('')
@@ -126,7 +128,7 @@ export function QuickNoteOverlay() {
             footer={
                 <>
                     <span className="a-body-sm a-muted" style={{ marginRight: 'auto' }}>
-                        {failed ? <span role="alert">{t('quick_note_fail')}</span> : t('quick_note_hint')}
+                        {failed ? <span role="alert">{t('quick_note_fail')}</span> : <span className="a-keyhint">{keys(t('quick_note_hint'))}</span>}
                     </span>
                     <button type="button" className="a-btn secondary" onClick={close} disabled={saving}>{t('notes_cancel')}</button>
                     <button type="button" className="a-btn" onClick={handleSave} disabled={saving || (!title && !content)}>

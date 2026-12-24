@@ -154,6 +154,26 @@ pub(super) fn has_waiting(record: &SharedRecord) -> bool {
     !port_of(record).lock().pending.is_empty()
 }
 
+pub(super) fn waiting_count(record: &SharedRecord) -> usize {
+    port_of(record).lock().pending.len()
+}
+
+/// The messages waiting for the session to take them, as they would be saved.
+pub(super) fn waiting(record: &SharedRecord) -> Vec<super::journal::Waiting> {
+    port_of(record)
+        .lock()
+        .pending
+        .iter()
+        .map(|p| super::journal::Waiting {
+            text: super::request::stored_text(&p.req),
+            meta: super::request::user_meta(&p.req),
+            via: p.req.via.to_string(),
+            reply_to: p.req.reply_to.clone(),
+            claimed: p.claimed.clone(),
+        })
+        .collect()
+}
+
 /// What the session calls with its inbox, the moment it has one.
 pub(super) fn inbox_hook(record: &SharedRecord) -> Box<dyn FnOnce(SteerInbox) + Send> {
     let port = port_of(record);

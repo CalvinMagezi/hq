@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
@@ -44,6 +45,7 @@ import example.hq.spike.ui.theme.HqType
 import example.hq.spike.ui.theme.Mts
 
 private val ChipShape = RoundedCornerShape(24.dp)
+private val CHIP_WORDS = 168.dp
 
 /**
  * Where am I, and what else is going: the main chat and the topic chats on one line. A dot is a reply running, "!" waits on the
@@ -87,7 +89,8 @@ private fun Chip(text: String, on: Boolean, label: String?, onClick: () -> Unit,
             Modifier.heightIn(min = 32.dp).clip(ChipShape).background(if (on) Mts.Surface200 else Mts.Surface000).border(1.dp, if (on) Mts.Ink else Mts.Line, ChipShape).padding(horizontal = 14.dp),
             horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically,
         ) {
-            Text(text, style = HqType.BodySmBold, color = Mts.Ink, maxLines = 1)
+            // A long tag is cut with dots, so the next topic still shows on the line.
+            Text(text, style = HqType.BodySmBold, color = Mts.Ink, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.widthIn(max = CHIP_WORDS))
             mark()
         }
     }

@@ -217,7 +217,7 @@ pub async fn doctor(config: &HqConfig) {
     };
     let unknown = lane_quotas::unknown_lanes(&report);
     println!("\nLane quotas");
-    if unknown.is_empty() {
+    if unknown.is_empty() && !report.lanes.is_empty() {
         println!("  every lane read here has a reading");
     }
     for (lane, why) in unknown {

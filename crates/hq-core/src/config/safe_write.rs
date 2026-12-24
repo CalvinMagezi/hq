@@ -3,13 +3,54 @@
 //! the start-up recovery (`recovery.rs`) can go back to. A bad edit can then fail, but it can no
 //! longer leave a file HQ cannot start from, which a phone has no way to repair.
 
+use std::fs::File;
 use std::io;
 use std::path::Path;
+use std::sync::{Mutex, MutexGuard};
 
 use anyhow::{Context, bail};
 
 use super::recovery::{LAST_GOOD, file_error};
+use crate::fs_lock::{LOCK_WAIT, lock_exclusive};
 use crate::fs_private::{create_private_dir_all, write_private, write_private_atomic};
+
+/// Held while a change to the config is read, made and written.
+pub struct ConfigLock {
+    // Declared first: the file lock goes before the in-process one, so another thread that gets
+    // the mutex does not find the file still locked by this one.
+    _file: Option<File>,
+    _guard: MutexGuard<'static, ()>,
+}
+
+/// The config's text now, to change and write back, and the lock that keeps every other writer
+/// out until it is dropped, in this process and the others. Without it two writers (a model pick
+/// and a settings card) each start from the old text and the last one drops the other's change.
+///
+/// A missing file is empty text. One that is there but cannot be read is an error: treating it as
+/// empty would replace every setting with the one being changed.
+///
+/// Drop the lock before calling another writer; it is not re-entrant.
+pub fn open_for_edit(path: &Path) -> anyhow::Result<(String, ConfigLock)> {
+    static WRITER: Mutex<()> = Mutex::new(());
+    let guard = WRITER.lock().unwrap_or_else(|p| p.into_inner());
+    if let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
+        create_private_dir_all(parent)?;
+    }
+    let lock = ConfigLock {
+        _file: lock_exclusive(&path.with_extension("yaml.lock"), LOCK_WAIT),
+        _guard: guard,
+    };
+    Ok((read_config_text(path)?.unwrap_or_default(), lock))
+}
+
+/// The config's text, `None` when there is no file, and an error when it cannot be read.
+pub(super) fn read_config_text(path: &Path) -> anyhow::Result<Option<String>> {
+    match std::fs::read_to_string(path) {
+        Ok(text) => Ok(Some(text)),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(e).with_context(|| format!("cannot read {}", path.display())),
+    }
+}
 
 /// The file as it was before the most recent write that changed it.
 const PREVIOUS: &str = "yaml.bak-prev";
@@ -75,6 +116,7 @@ fn keep_previous(path: &Path, new_text: &str) {
 
 #[cfg(test)]
 mod tests {
+    use super::super::HqConfig;
     use super::*;
 
     fn setup(text: &str) -> (tempfile::TempDir, std::path::PathBuf) {
@@ -86,6 +128,41 @@ mod tests {
 
     fn read(path: &Path) -> String {
         std::fs::read_to_string(path).unwrap()
+    }
+
+    #[test]
+    fn writers_at_the_same_time_all_keep_their_change() {
+        let (_dir, path) = setup("default_model: a\n");
+        let keys = ["web_search_peer", "task_peer", "user_name", "searxng_url"];
+        std::thread::scope(|s| {
+            for key in keys {
+                let path = &path;
+                s.spawn(move || {
+                    let (text, _held) = open_for_edit(path).unwrap();
+                    std::thread::sleep(std::time::Duration::from_millis(5));
+                    write_config_text(path, &format!("{text}{key}: x\n")).unwrap();
+                });
+            }
+        });
+        let text = read(&path);
+        for key in keys {
+            assert!(text.contains(key), "{key} was lost:\n{text}");
+        }
+    }
+
+    #[test]
+    fn a_file_that_cannot_be_read_is_never_taken_for_an_empty_one() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.yaml");
+        assert_eq!(open_for_edit(&path).unwrap().0, "");
+        let bytes = b"default_model: \xff\n";
+        std::fs::write(&path, bytes).unwrap();
+        assert!(open_for_edit(&path).is_err());
+        let err = HqConfig::save_patch_to_path(&path, |c| c.default_model = "b".into());
+        assert!(err.is_err());
+        assert_eq!(std::fs::read(&path).unwrap(), bytes);
+        let err = HqConfig::load_from_path(&path).unwrap_err().to_string();
+        assert!(err.contains("cannot read"), "{err}");
     }
 
     #[test]

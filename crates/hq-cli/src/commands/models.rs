@@ -9,13 +9,13 @@ pub async fn run(_config: &HqConfig, sub: &str) -> Result<()> {
         "status" => status().await,
         "setup" => setup().await,
         "recommend" => recommend(),
-        _ => {
+        other => {
             println!("Usage: hq models <status|setup|recommend>");
             println!();
             println!("  status     Show installed vs recommended models");
             println!("  setup      Pull recommended models for your hardware");
             println!("  recommend  Show what would be pulled (dry run)");
-            Ok(())
+            super::unknown_unless_help(other)
         }
     }
 }
@@ -111,15 +111,25 @@ async fn setup() -> Result<()> {
     );
     println!();
 
+    let mut failed = 0;
     for model in &to_pull {
         println!("Pulling {}...", model);
         let status = Command::new("ollama").args(["pull", model]).status();
 
         match status {
             Ok(s) if s.success() => println!("  {} pulled successfully.\n", model),
-            Ok(s) => println!("  Failed to pull {} (exit code: {:?})\n", model, s.code()),
-            Err(e) => println!("  Error pulling {}: {}\n", model, e),
+            Ok(_) => {
+                println!("  {model} was not pulled; `ollama` said why above.\n");
+                failed += 1;
+            }
+            Err(e) => {
+                println!("  Could not run `ollama`: {e}\n");
+                failed += 1;
+            }
         }
+    }
+    if failed > 0 {
+        anyhow::bail!("{failed} of {} not pulled", to_pull.len());
     }
 
     println!("Done. Run `hq models status` to verify.");

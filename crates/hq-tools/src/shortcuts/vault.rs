@@ -74,6 +74,19 @@ fn notebook_folder(raw: &str) -> String {
     }
 }
 
+/// The folder under `Notebooks/` that a `vault_note` call with these arguments writes into.
+fn asked_folder(args: &Value) -> String {
+    let folder = args.get("folder").and_then(Value::as_str);
+    notebook_folder(folder.unwrap_or("Inbox"))
+}
+
+/// The vault folder a `vault_note` call would write into, for a caller that is held out of some.
+/// It is read by the same code the write uses, so no spelling is judged as one folder and written
+/// to another.
+pub fn vault_note_folder(args: &Value) -> String {
+    format!("Notebooks/{}", asked_folder(args))
+}
+
 /// Longest title, in characters, that becomes a file name.
 const MAX_TITLE_CHARS: usize = 120;
 
@@ -184,13 +197,7 @@ impl HqTool for VaultNoteShortcut {
             .and_then(|v| v.as_str())
             .ok_or_else(|| anyhow::anyhow!("missing required parameter: content"))?
             .to_string();
-        let folder = args
-            .get("folder")
-            .and_then(|v| v.as_str())
-            .unwrap_or("Inbox")
-            .to_string();
-
-        let folder = notebook_folder(&folder);
+        let folder = asked_folder(&args);
 
         // Content that arrives with its own frontmatter keeps one block, merged with ours: wrapping
         // it in a second block is what left nested and unreadable properties in notes.
@@ -214,12 +221,14 @@ impl HqTool for VaultNoteShortcut {
             title
         };
 
-        // Strip path traversal sequences
-        let title: String = title.replace("..", "").replace(['/', '\\'], "");
-        let title = if title.trim().is_empty() {
+        // A slash cannot be in a file name. A hyphen in its place keeps the words apart:
+        // "Rent/water" is "Rent-water", not "Rentwater".
+        let title: String = title.replace("..", "").replace(['/', '\\'], "-");
+        let title = title.trim_matches(|c: char| c == '-' || c.is_whitespace());
+        let title = if title.is_empty() {
             "Untitled".to_string()
         } else {
-            title
+            title.to_string()
         };
 
         // A file name has a limit, and a pasted paragraph is not a name.
@@ -449,6 +458,23 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(result["path"], json!("Notebooks/Inbox/Untitled.md"));
+    }
+
+    #[tokio::test]
+    async fn a_slash_in_a_title_keeps_the_words_apart() {
+        let tmp = tempfile::tempdir().unwrap();
+        let tool = VaultNoteShortcut::new(tmp.path().to_path_buf());
+        for (title, path) in [
+            ("Rent/water bill", "Notebooks/Inbox/Rent-water bill.md"),
+            ("2026/27 budget", "Notebooks/Inbox/2026-27 budget.md"),
+            ("/", "Notebooks/Inbox/Untitled.md"),
+        ] {
+            let result = tool
+                .execute(json!({"content": "body", "title": title}))
+                .await
+                .unwrap();
+            assert_eq!(result["path"], json!(path));
+        }
     }
 
     #[tokio::test]

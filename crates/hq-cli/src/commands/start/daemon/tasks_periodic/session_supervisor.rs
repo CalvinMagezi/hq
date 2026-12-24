@@ -478,7 +478,7 @@ async fn end_unsandboxed(db: &Database, config: &HqConfig) {
         let now = chrono::Utc::now().timestamp();
         let ended = hq_tools::harness_session::unsandboxed::sweep(&db, &cfg, now);
         for e in ended.iter().filter(|e| e.stopped) {
-            tell_unsandboxed_ended(&db, e);
+            hq_tools::harness_session::unsandboxed::tell_ended(&db, e);
         }
         ended.len()
     })
@@ -488,32 +488,6 @@ async fn end_unsandboxed(db: &Database, config: &HqConfig) {
         Ok(n) => tracing::info!(count = n, "session-supervisor: unsandboxed approvals ended"),
         Err(e) => tracing::warn!(error = %e, "session-supervisor: unsandboxed sweep failed"),
     }
-}
-
-fn tell_unsandboxed_ended(db: &Database, e: &hq_tools::harness_session::unsandboxed::Ended) {
-    let why = match e.why.as_str() {
-        "disabled" => "the setting that allows it was switched off",
-        _ => "its time ran out",
-    };
-    let row = db
-        .with_conn(|c| registry::get(c, &e.session))
-        .ok()
-        .flatten();
-    let label = row
-        .as_ref()
-        .map_or_else(|| e.session.clone(), alerts::session_label);
-    let item = ValueItem::new(
-        "session-supervisor",
-        ValueKind::Fyi,
-        format!("Helper '{label}' was stopped: its sandbox-off approval ended"),
-        format!(
-            "Session {} was running with its sandbox off, and {why}, so HQ stopped it. It stays resumable and resumes with its sandbox on. Start it unsandboxed again only if you need to, which asks you again.",
-            e.session
-        ),
-    )
-    .with_dedup_key(format!("unsandboxed-ended:{}:{}", e.session, e.why))
-    .with_link(alerts::session_page(&e.session));
-    let _ = hq_db::value_items::emit(db, &item);
 }
 
 /// How one sweep treats its hosts.
@@ -742,7 +716,7 @@ async fn deliver_messages(db: &Database, row: &registry::HarnessSessionRow, agen
 
 /// Keeps a session resumable into its own conversation: stores the id the
 /// agent's hooks reported and, when it is new, gives the host the matching
-/// restart command. Best effort; the next sweep tries again.
+/// restart command. The id is kept even when the host could not be told: HQ's own resume uses it.
 async fn keep_resume_current(
     db: &Database,
     row: &registry::HarnessSessionRow,
@@ -763,7 +737,7 @@ async fn keep_resume_current(
     };
     let (row_c, agent_c) = (row.clone(), agent.clone());
     let refreshed = tokio::task::spawn_blocking(move || {
-        hq_tools::harness_session::refresh_restart_command(&host, &row_c, &agent_c)
+        hq_tools::harness_session::refresh_restart_command(&db_arc, &host, &row_c, &agent_c)
     })
     .await;
     match refreshed {
@@ -777,67 +751,37 @@ async fn keep_resume_current(
     }
 }
 
-async fn supervise(
-    db: &Database,
-    summarizer: Option<&Summarizer>,
+/// What one sweep holds while it goes through its sessions.
+struct Look {
+    db: Arc<Database>,
+    phase: HostPhase,
     resolve: HostResolver,
     sweep: Sweep,
-) -> Result<()> {
-    let db_arc = Arc::new(db.clone());
-    // A helper that was driven, ended and came back running must not be left unlistened to.
-    match db.with_conn(registry::restore_lost_drives) {
-        Ok(back) => {
-            for id in back {
-                tracing::info!(session = %id, "session-supervisor: a resumed session is driven again");
-            }
-        }
-        Err(e) => tracing::warn!(error = %e, "session-supervisor: could not restore Drive"),
-    }
-    // Drive a guard switched off for the task's state comes back when the task does.
-    match db.with_conn(registry::restore_drives_after_task_resumed) {
-        Ok(back) => {
-            for id in back {
-                tracing::info!(session = %id, "session-supervisor: its task is back in progress, Drive is on again");
-            }
-        }
-        Err(e) => {
-            tracing::warn!(error = %e, "session-supervisor: could not restore Drive for a resumed task")
-        }
-    }
-    // A failover move the sweep timeout cut off is finished or reported before this sweep's work.
-    failover::recover_interrupted(db, sweep.config.as_deref(), &resolve).await;
-    // Messages that can no longer arrive (older than their 24 hours) are told to their senders.
-    hq_tools::harness_session::finish_record::note_undelivered(db, None);
-    let running = db.with_conn(|c| registry::list(c, Some(registry::STATUS_RUNNING), 100))?;
-    let (rows, resolver, host_budget) = (running.clone(), resolve.clone(), sweep.host_budget);
-    let tracked: HashSet<String> = running
-        .iter()
-        .filter(|r| checkout::tracked(&db_arc, &r.id))
-        .map(|r| r.id.clone())
-        .collect();
-    let sweep_db = Arc::new(db.clone());
-    let phase = tokio::task::spawn_blocking(move || {
-        gather_hosts(&sweep_db, &rows, &resolver, host_budget, &tracked)
-    })
-    .await?;
-    hosts::watch_hosts(
-        db,
-        &phase.polled,
-        &running,
-        sweep.unreachable_after,
-        chrono::Utc::now().timestamp(),
-    );
-    // Started after the host phase so a slow host cannot spend the summaries' time.
-    let summary_deadline = Instant::now() + SUMMARY_SWEEP_BUDGET;
+    summarizer: Option<Summarizer>,
+    summary_deadline: Instant,
+}
 
-    // Sessions seen alive this sweep, for message delivery once every report
-    // (a child finishing, for instance) has been queued.
-    let mut alive: Vec<(registry::HarnessSessionRow, AgentInfo)> = Vec::new();
-    for row in running {
+/// Runs `work` as a task of its own and waits for it. The scheduler drops a sweep that runs past
+/// its timeout, at whatever step it has reached. An exit or a finished turn is claimed in the
+/// registry before it is acted on, so a drop in between would lose it for good: no restart, no
+/// word to the task, the chat or the owner. A task outlives the sweep that waits for it.
+async fn to_the_end<T: Send + 'static>(
+    work: impl Future<Output = Result<T>> + Send + 'static,
+) -> Result<T> {
+    tokio::spawn(work).await?
+}
+
+impl Look {
+    /// Acts on what the hosts said about one session, and returns it when it is alive.
+    async fn follow(
+        &self,
+        row: registry::HarnessSessionRow,
+    ) -> Result<Option<(registry::HarnessSessionRow, AgentInfo)>> {
+        let (db, phase, resolve, sweep) = (&*self.db, &self.phase, &self.resolve, &self.sweep);
         match liveness(&phase.polled, &row) {
             Liveness::HostUnreachable(detail) => {
                 tracing::debug!(session = %row.id, host = %row.host, %detail, "session-supervisor: host unreachable, session left as is");
-                continue;
+                Ok(None)
             }
             Liveness::Alive(agent) => {
                 let screen = phase.screens.get(&row.id).map_or("", String::as_str);
@@ -846,7 +790,7 @@ async fn supervise(
                     &row,
                     screen,
                     matches!(agent.status, AgentStatus::Working),
-                    &resolve,
+                    resolve,
                 )
                 .await;
                 let head = phase.heads.get(&row.id);
@@ -857,7 +801,7 @@ async fn supervise(
                     head,
                     files: phase.files.get(&row.id).map(Vec::as_slice),
                 };
-                let held = sweep_alive(db, &row, seen, &resolve, &sweep).await;
+                let held = sweep_alive(db, &row, seen, resolve, sweep).await;
                 // A helper waiting for its connection is not stuck.
                 if !held {
                     stall::check(
@@ -867,16 +811,26 @@ async fn supervise(
                         screen,
                         sweep.stall_after,
                         sweep.config.as_deref(),
-                        &resolve,
+                        resolve,
                     )
                     .await;
                 }
-                keep_resume_current(db, &row, &agent, &resolve).await;
-                alive.push((row, *agent));
-                continue;
+                keep_resume_current(db, &row, &agent, resolve).await;
+                Ok(Some((row, *agent)))
             }
-            Liveness::Gone => {}
+            Liveness::Gone => {
+                self.ended(row).await?;
+                Ok(None)
+            }
         }
+    }
+
+    /// A session whose agent is gone: its last screen is kept, its exit claimed, and then it is
+    /// moved, held, started again or told, in that order.
+    async fn ended(&self, row: registry::HarnessSessionRow) -> Result<()> {
+        let (db, phase, resolve, sweep) = (&*self.db, &self.phase, &self.resolve, &self.sweep);
+        let db_arc = self.db.clone();
+        let (summarizer, summary_deadline) = (self.summarizer.as_ref(), self.summary_deadline);
 
         // A pane whose process ended keeps its final screen until it is closed:
         // store it as the last snapshot, then close the pane so the host does not
@@ -891,13 +845,13 @@ async fn supervise(
                     tracing::warn!(session = %row.id, error = %e, "session-supervisor: final snapshot store failed");
                 }
             }
-            close_exited_pane(&row, exited.as_ref(), &resolve);
+            close_exited_pane(&row, exited.as_ref(), resolve);
         }
         // Claim the transition inside the UPDATE. Two overlapping sweeps would
         // otherwise both see `running` and both notify.
         let id = row.id.clone();
         if !db.with_conn(move |c| registry::set_status_exited_if_running(c, &id))? {
-            continue;
+            return Ok(());
         }
         let token = row.resume_token.clone();
         tracing::info!(session = %row.id, harness = %row.harness, "session-supervisor: marked exited");
@@ -917,11 +871,11 @@ async fn supervise(
             .get(&row.id)
             .and_then(|screen| hq_tools::harness_session::failover::classify(screen))
             && matches!(
-                failover::try_move(db, sweep.config.as_deref(), &row, &failure, &resolve).await,
+                failover::try_move(db, sweep.config.as_deref(), &row, &failure, resolve).await,
                 failover::Tried::Moved | failover::Tried::Pending
             )
         {
-            continue;
+            return Ok(());
         }
         // A helper whose connection dropped is held, not finished: no exit is told to its task,
         // chat, the review pipeline or the owner until it is parked.
@@ -930,11 +884,11 @@ async fn supervise(
             &row,
             phase.screens.get(&row.id).map_or("", String::as_str),
         ) {
-            continue;
+            return Ok(());
         }
         // A helper lost with its computer's power or network is started again where it left off.
         if power_cut::try_resume(db, &row).await {
-            continue;
+            return Ok(());
         }
         hq_tools::harness_session::policy::post_summary(&db_arc, &row);
         // Before the summarizer: the daemon may kill this sweep at its timeout,
@@ -990,7 +944,7 @@ async fn supervise(
         }
         alerts::report_to_observers(db, &row, "exited", "exited", &last_output);
         if hand_to_chat(db, &row, WAKE_EXITED) {
-            continue;
+            return Ok(());
         }
         let task_line = task_line(link.as_ref());
 
@@ -1047,7 +1001,7 @@ async fn supervise(
         if sweep.fleet.digest_on() && !failed && !exit_interrupts(link.as_ref()) {
             // A quiet exit is counted in the day's digest, not given a row of its own.
             refresh_digest(db);
-            continue;
+            return Ok(());
         }
         // An exit that left its task blocked needs the owner; any other exit is news.
         let kind = if exit_interrupts(link.as_ref()) {
@@ -1058,14 +1012,102 @@ async fn supervise(
         let item = ValueItem::new(
             "session-supervisor",
             kind,
-            format!("Harness session '{label}' ended"),
+            format!("Helper '{label}' ended"),
             body,
         )
         .with_dedup_key(format!("session-exit-{}", row.id));
         let _ = hq_db::value_items::emit(db, &item);
+        Ok(())
+    }
+}
+
+async fn supervise(
+    db: &Database,
+    summarizer: Option<&Summarizer>,
+    resolve: HostResolver,
+    sweep: Sweep,
+) -> Result<()> {
+    let db_arc = Arc::new(db.clone());
+    // A helper that was driven, ended and came back running must not be left unlistened to.
+    match db.with_conn(registry::restore_lost_drives) {
+        Ok(back) => {
+            for id in back {
+                tracing::info!(session = %id, "session-supervisor: a resumed session is driven again");
+            }
+        }
+        Err(e) => tracing::warn!(error = %e, "session-supervisor: could not restore Drive"),
+    }
+    // Drive a guard switched off for the task's state comes back when the task does.
+    match db.with_conn(registry::restore_drives_after_task_resumed) {
+        Ok(back) => {
+            for id in back {
+                tracing::info!(session = %id, "session-supervisor: its task is back in progress, Drive is on again");
+            }
+        }
+        Err(e) => {
+            tracing::warn!(error = %e, "session-supervisor: could not restore Drive for a resumed task")
+        }
+    }
+    // A failover move that was cut off is finished or reported before this sweep's work.
+    let (move_db, cfg, hosts) = (db.clone(), sweep.config.clone(), resolve.clone());
+    to_the_end(async move {
+        failover::recover_interrupted(&move_db, cfg.as_deref(), &hosts).await;
+        Ok(())
+    })
+    .await?;
+    // Messages that can no longer arrive (older than their 24 hours) are told to their senders.
+    hq_tools::harness_session::finish_record::note_undelivered(db, None);
+    let running = db.with_conn(|c| registry::list(c, Some(registry::STATUS_RUNNING), 100))?;
+    let (rows, resolver, host_budget) = (running.clone(), resolve.clone(), sweep.host_budget);
+    let tracked: HashSet<String> = running
+        .iter()
+        .filter(|r| checkout::tracked(&db_arc, &r.id))
+        .map(|r| r.id.clone())
+        .collect();
+    let sweep_db = Arc::new(db.clone());
+    let phase = tokio::task::spawn_blocking(move || {
+        gather_hosts(&sweep_db, &rows, &resolver, host_budget, &tracked)
+    })
+    .await?;
+    hosts::watch_hosts(
+        db,
+        &phase.polled,
+        &running,
+        sweep.unreachable_after,
+        chrono::Utc::now().timestamp(),
+    );
+    let look = Arc::new(Look {
+        db: db_arc,
+        phase,
+        resolve,
+        sweep,
+        summarizer: summarizer.cloned(),
+        // Started after the host phase so a slow host cannot spend the summaries' time.
+        summary_deadline: Instant::now() + SUMMARY_SWEEP_BUDGET,
+    });
+    // Sessions seen alive this sweep, for message delivery once every report
+    // (a child finishing, for instance) has been queued.
+    let mut alive: Vec<(registry::HarnessSessionRow, AgentInfo)> = Vec::new();
+    for row in running {
+        let (look, id) = (look.clone(), row.id.clone());
+        match to_the_end(async move { look.follow(row).await }).await {
+            Ok(Some(seen)) => alive.push(seen),
+            Ok(None) => {}
+            Err(e) => {
+                tracing::error!(session = %id, error = %e, "session-supervisor: one session's sweep failed");
+            }
+        }
     }
 
-    network::resume_exited(db, &sweep.link).await;
+    let (net_db, link) = (db.clone(), look.sweep.link.clone());
+    if let Err(e) = to_the_end(async move {
+        network::resume_exited(&net_db, &link).await;
+        Ok(())
+    })
+    .await
+    {
+        tracing::error!(error = %e, "session-supervisor: held helpers not looked at");
+    }
     for (row, agent) in &alive {
         deliver_messages(db, row, agent).await;
     }

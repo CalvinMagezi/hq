@@ -4,7 +4,9 @@
 //! This is opt-in per tool (`HqTool::checks_arguments`). Many tools read their arguments with
 //! helpers that quietly fall back to a default, so a wrong key does nothing and the model never
 //! learns why. A tool that opts in gets a specific message instead: what is missing, which
-//! argument name does not exist and which one was probably meant, and the call shape.
+//! argument name does not exist and which one was probably meant, and the call shape. A tool that
+//! does not opt in runs as asked, and [`likely_ignored`] says beside its answer what it probably
+//! passed over.
 //!
 //! Offline and deterministic: the schema and the arguments are all it reads.
 
@@ -15,6 +17,16 @@ use crate::tool_rank::nearest;
 /// Argument names the runtime adds (`_hq_connector`, `_hq_caller_session`, ...). They are not the
 /// model's and are never checked.
 const RESERVED_PREFIX: &str = "_hq_";
+
+/// The names without that prefix HQ itself sets on a call: the gateway's batch id, what governance
+/// says of the turn, what the browser card was approved for, and a search passed on by a peer.
+const SET_BY_HQ: [&str; 5] = [
+    "batch_id",
+    "expect_url_origin",
+    "peer_hop",
+    "sign_in",
+    "untrusted_turn",
+];
 
 /// The arguments with safe type slips fixed, and what is still wrong with them.
 #[derive(Debug, Clone, PartialEq)]
@@ -103,6 +115,49 @@ pub fn check(parameters: &Value, args: Value) -> Checked {
         args: Value::Object(map),
         problems,
     }
+}
+
+/// What of `args` a tool that reads them leniently is likely to have ignored: names the schema does
+/// not have, and values of a type it does not list. Nothing is changed and nothing is refused, so
+/// what was approved is what runs. A missing argument is left to the tool, which knows its defaults.
+pub fn likely_ignored(parameters: &Value, args: &Value) -> Vec<String> {
+    let (Some(props), Some(map)) = (
+        parameters.get("properties").and_then(Value::as_object),
+        args.as_object(),
+    ) else {
+        return Vec::new();
+    };
+    let open = parameters
+        .get("additionalProperties")
+        .is_some_and(|v| v != &Value::Bool(false));
+    let free: Vec<&str> = props
+        .keys()
+        .map(String::as_str)
+        .filter(|name| !map.contains_key(*name))
+        .collect();
+    map.iter()
+        .filter(|(key, value)| {
+            !value.is_null()
+                && !key.starts_with(RESERVED_PREFIX)
+                && !(SET_BY_HQ.contains(&key.as_str()) && !props.contains_key(*key))
+        })
+        .filter_map(|(key, value)| {
+            let Some(schema) = props.get(key) else {
+                return (!open).then(|| match nearest(&free, key, 1).first() {
+                    Some(&i) => format!("`{key}` is not an argument (did you mean `{}`?)", free[i]),
+                    None => format!("`{key}` is not an argument"),
+                });
+            };
+            let types = allowed_types(schema);
+            (!types.is_empty() && !types.iter().any(|t| matches(t, value))).then(|| {
+                format!(
+                    "`{key}` should be {}, not {}",
+                    describe(&types),
+                    type_of(value)
+                )
+            })
+        })
+        .collect()
 }
 
 /// The JSON Schema type names a property allows.
@@ -244,6 +299,29 @@ mod tests {
             },
             "required": ["path"],
         })
+    }
+
+    #[test]
+    fn what_a_lenient_tool_would_pass_over_is_named_and_what_the_runtime_adds_is_not() {
+        let said = |args: Value| likely_ignored(&schema(), &args);
+        assert_eq!(
+            said(json!({"path": "a.md", "limit": "5", "recursve": true})),
+            [
+                "`limit` should be a whole number, not a string",
+                "`recursve` is not an argument (did you mean `recursive`?)",
+            ]
+        );
+        // Fine as sent, left to the tool, or not the model's.
+        for quiet in [
+            json!({"path": "a.md", "limit": 5, "mode": "nonsense"}),
+            json!({"limit": null}),
+            json!({"path": "a.md", "_hq_trace_id": 1, "batch_id": "b", "untrusted_turn": true}),
+            json!("a.md"),
+        ] {
+            assert!(said(quiet.clone()).is_empty(), "{quiet}");
+        }
+        let open = json!({"properties": {"a": {"type": "string"}}, "additionalProperties": true});
+        assert!(likely_ignored(&open, &json!({"b": 1})).is_empty());
     }
 
     fn problems(args: Value) -> Vec<String> {

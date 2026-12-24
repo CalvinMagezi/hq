@@ -32,7 +32,7 @@ test('dateByAge: a clock time today, yesterday, a date, a date with the year', (
   expect(dateByAge('nonsense', NOW)).toBe('Not known')
 })
 
-import { displayZone, namedTime, noteHqTimeZone, spendResetLine, utcMidnightIn, zonesDiffer } from './time'
+import { dayNumber, displayZone, namedTime, noteHqTimeZone, spendResetLine, utcMidnightIn, zonesDiffer } from './time'
 
 test('check 1: HQ in Nairobi, browser in London: a daily watch names its zone, an ordinary time has no city', () => {
   const now = Date.UTC(2026, 10, 5, 12, 0, 0)
@@ -81,4 +81,21 @@ test('a calendar day is a day in every zone, and other text stays as written', (
   expect(calendarDay('2026-12-19', now)).toBe('19 Dec')
   expect(calendarDay('2027-01-02', now)).toBe('2 Jan 2027')
   expect(calendarDay('soon', now)).toBe('soon')
+})
+
+test('formatters are built once per zone, however many dates are read', () => {
+  const real = Intl.DateTimeFormat
+  let built = 0
+  Intl.DateTimeFormat = new Proxy(real, {
+    construct(target, args) {
+      built++
+      return new target(...(args as []))
+    },
+  })
+  try {
+    for (let i = 0; i < 200; i++) dayNumber(Date.UTC(2026, 9, 1) + i * 3_600_000, 'Pacific/Auckland')
+  } finally {
+    Intl.DateTimeFormat = real
+  }
+  expect(built).toBe(1)
 })

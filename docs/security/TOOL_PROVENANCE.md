@@ -51,7 +51,9 @@ the table above). `governance.orchestrator_role` no longer exists; a config.yaml
   read-only, fine-grained token.
 
 `github_read` and `github_clone` results count as untrusted input, like
-  `web_fetch`.
+  `web_fetch`. CI results of a repository the owner allows count as inside text, which lets HQ start a
+  sandboxed helper on them without a card, unless a run was for a pull request from somebody else's
+  fork (`from_fork`), whose job names and output that person wrote.
 
 ## Protecting identity and config
 

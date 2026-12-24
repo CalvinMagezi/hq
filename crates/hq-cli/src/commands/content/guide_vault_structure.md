@@ -21,11 +21,6 @@ The vault is a directory of markdown files with YAML frontmatter. Every file is 
 │   ├── ONBOARD.md            # Onboarding progress tracker
 │   └── guides/               # Reference documentation (this file is here)
 │
-│
-├── _threads/                 # Conversation continuity
-│   ├── active/               # Ongoing conversation threads
-│   └── archived/             # Past conversations (searchable)
-│
 ├── _plans/                   # Multi-step execution plans
 │   ├── active/               # In-progress plans
 │   └── archive/              # Completed/abandoned plans

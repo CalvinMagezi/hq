@@ -32,6 +32,7 @@ object ChatReducer {
         is ChatEvent.Titled -> if (event.threadId == state.threadId) state.copy(title = event.title) else state
         is ChatEvent.SteerAccepted -> steerAccepted(state, event)
         is ChatEvent.SteerApplied -> steerApplied(state, event)
+        is ChatEvent.ReplySoFar -> replySoFar(state, event)
         is ChatEvent.Starred -> if (event.threadId == state.threadId) state.copy(messages = state.messages.map { if (it.id == event.messageId) it.copy(starred = event.starredAt != null) else it }) else state
         else -> if (event.threadOf() != null && event.threadOf() == state.threadId) reply(state, event) else state
     }
@@ -57,6 +58,16 @@ object ChatReducer {
             else -> state.messages
         }
         return state.copy(messages = messages)
+    }
+
+    /**
+     * HQ's answer to "what has this reply said so far", asked when the phone joins a reply part way (a chat opened, a socket that came back).
+     * It is the whole text, so it takes the place of what is shown; the words that follow are added to it as usual. When no reply is
+     * running, what is shown stays until the caller has read the saved one, so a finished reply never blinks out.
+     */
+    private fun replySoFar(state: ChatUiState, e: ChatEvent.ReplySoFar): ChatUiState {
+        if (!e.running || e.threadId == null || e.threadId != state.threadId) return state
+        return state.copy(live = (state.live ?: LiveReply()).copy(text = e.content), failed = false)
     }
 
     private fun turnStart(state: ChatUiState, e: ChatEvent.TurnStart, pending: Set<String>): ChatUiState {

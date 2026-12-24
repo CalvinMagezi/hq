@@ -119,12 +119,11 @@ pub fn item_for(row: &HostBuild, own: &Build, why: Stale) -> ValueItem {
             format!("It runs {theirs}, an older release line than HQ's {ours}."),
         ),
     };
-    let subject =
-        if row.host == hq_core::config::NATIVE_HOST || row.host == hq_core::config::LOCAL_HOST {
-            format!("The host on this computer {title}")
-        } else {
-            format!("The host on {name} {title}")
-        };
+    let subject = if hq_core::config::is_own_host(&row.host) {
+        format!("The host on this computer {title}")
+    } else {
+        format!("The host on {name} {title}")
+    };
     let mut item = ValueItem::new(
         HOST_BEHIND_SOURCE,
         ValueKind::Fyi,

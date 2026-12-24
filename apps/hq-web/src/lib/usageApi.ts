@@ -122,8 +122,6 @@ export interface ProvidersResponse {
   backends: ProviderRow[]
 }
 
-export const USAGE_POLL_MS = 60_000
-
 export const budgetsQuery = queryOptions({
   queryKey: ['usage-budgets'],
   queryFn: (): Promise<BudgetsResponse> => hqJson('/api/budgets'),

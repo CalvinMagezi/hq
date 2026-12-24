@@ -131,7 +131,8 @@ export function NoteMeta({ path }: { path: string }) {
     return (
         <div className="an-meta">
             {now && <span>{t('notes_saved_by', { who: whoText(whoWrote(now)), when: relTime(now.written_at) })}</span>}
-            {versions.data && <ReviewTag kind={reviewTag(now)} />}
+            {/* A note HQ never saw saved has nothing to say here; About this note explains it. */}
+            {now && reviewTag(now) !== 'unknown' && <ReviewTag kind={reviewTag(now)} />}
         </div>
     )
 }

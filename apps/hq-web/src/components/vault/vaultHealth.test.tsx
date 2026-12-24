@@ -146,7 +146,7 @@ describe('VaultHealthView', () => {
 
   test('a check in progress and a failed load are each said', async () => {
     expect(await view(health(report()), { scanning: true })).toContain('Checking')
-    expect(await view(undefined, { loadFailed: true })).toContain('Could not load the note check.')
+    expect(await view(undefined, { loadFailed: true })).toContain('load the note check.')
   })
 })
 

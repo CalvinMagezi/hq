@@ -1,3 +1,4 @@
+use super::content::{MEMORY, PREFERENCES};
 use anyhow::Result;
 use hq_core::config::HqConfig;
 use std::io::{self, BufRead, Write};
@@ -5,7 +6,7 @@ use std::process::Command;
 
 /// Interactive onboarding walkthrough.
 ///
-/// Guides users through 6 steps of progressive feature activation.
+/// Goes through five steps of progressive feature activation.
 /// Progress is tracked in `_system/ONBOARD.md` and can be resumed.
 pub async fn run(config: &HqConfig, step: Option<u8>, reset: bool) -> Result<()> {
     let vault_path = &config.vault_path;
@@ -13,7 +14,7 @@ pub async fn run(config: &HqConfig, step: Option<u8>, reset: bool) -> Result<()>
 
     // Ensure vault is scaffolded
     if !vault_path.join("_system/SOUL.md").exists() {
-        println!("\n  Vault not scaffolded. Run `hq install` first.\n");
+        println!("\n  HQ has no notes folder yet. Run `hq setup` first.\n");
         return Ok(());
     }
 
@@ -37,9 +38,12 @@ pub async fn run(config: &HqConfig, step: Option<u8>, reset: bool) -> Result<()>
 
     // Determine starting step
     let start = match step {
-        Some(s) if (1..=6).contains(&s) => s,
+        Some(s) if (1..=STEP_NAMES.len() as u8).contains(&s) => s,
         Some(s) => {
-            println!("  Invalid step {s}. Valid range: 1-6.");
+            println!(
+                "  There is no step {s}. Steps go from 1 to {}.",
+                STEP_NAMES.len()
+            );
             return Ok(());
         }
         None => {
@@ -60,14 +64,13 @@ pub async fn run(config: &HqConfig, step: Option<u8>, reset: bool) -> Result<()>
 
     let mut updated_progress = progress.clone();
 
-    for step_num in start..=6 {
+    for step_num in start..=STEP_NAMES.len() as u8 {
         let result = match step_num {
             1 => step_api_keys(config).await,
-            2 => step_agent_harnesses().await,
-            3 => step_google_workspace().await,
-            4 => step_mcp_server(config).await,
-            5 => step_relay_setup(config).await,
-            6 => step_personalization(vault_path).await,
+            2 => step_google_workspace().await,
+            3 => step_mcp_server(config).await,
+            4 => step_relay_setup(config).await,
+            5 => step_personalization(vault_path).await,
             _ => unreachable!(),
         };
 
@@ -124,7 +127,7 @@ enum StepResult {
 // ── Step 1: API Keys ────────────────────────────────────────────────────────
 
 async fn step_api_keys(config: &HqConfig) -> Result<StepResult> {
-    println!("  Step 1 of 6: API Keys");
+    println!("  Step 1 of 5: API Keys");
     println!("  ---------------------");
     println!();
 
@@ -147,7 +150,7 @@ async fn step_api_keys(config: &HqConfig) -> Result<StepResult> {
 
     if keys.iter().any(|k| is_set(k, config)) {
         println!("    At least one API key is configured.");
-        match prompt_choice("    Reconfigure? [y/N/s(kip)/q(uit)]: ")? {
+        match prompt_choice("    Reconfigure? [y/N/s(kip)/q(uit)]: ", 'n')? {
             'y' => {}
             'q' => return Ok(StepResult::Quit),
             _ => return Ok(StepResult::Done),
@@ -181,30 +184,10 @@ async fn step_api_keys(config: &HqConfig) -> Result<StepResult> {
     Ok(StepResult::Done)
 }
 
-// ── Step 2: Agent Harnesses ─────────────────────────────────────────────────
-
-async fn step_agent_harnesses() -> Result<StepResult> {
-    println!("  Step 2 of 6: LLM Router");
-    println!("  -----------------------");
-    println!();
-    println!("    HQ uses a built-in LLM router for all agent sessions.");
-    println!("    External harnesses (claude, gemini, opencode, codex) have been retired.");
-    println!();
-    println!("    [OK] HQ built-in LLM router: ready");
-    println!("         Supports OpenRouter, Anthropic, Google AI, and Ollama.");
-    println!();
-
-    match prompt_choice("    Continue? [y/s(kip)/q(uit)]: ")? {
-        'q' => Ok(StepResult::Quit),
-        's' => Ok(StepResult::Skipped),
-        _ => Ok(StepResult::Done),
-    }
-}
-
-// ── Step 3: Google Workspace ────────────────────────────────────────────────
+// ── Step 2: Google Workspace ────────────────────────────────────────────────
 
 async fn step_google_workspace() -> Result<StepResult> {
-    println!("  Step 3 of 6: Google Workspace (gws CLI)");
+    println!("  Step 2 of 5: Google Workspace (gws CLI)");
     println!("  ----------------------------------------");
     println!();
     println!("    The gws CLI connects HQ to Google Drive, Gmail, Calendar, and Sheets.");
@@ -222,12 +205,12 @@ async fn step_google_workspace() -> Result<StepResult> {
         println!("    gws CLI is not installed.");
         println!();
         println!("    Install it with:");
-        println!("      brew install nicholasgasior/tap/gws     # macOS");
-        println!("      # or download from https://github.com/nicholasgasior/gws/releases");
+        println!("      brew install googleworkspace-cli");
+        println!("      # or download from https://github.com/googleworkspace/cli/releases");
         println!();
         println!("    Install gws now and press Enter when ready, or skip this step.");
 
-        match prompt_choice("    [Enter when ready / s(kip) / q(uit)]: ")? {
+        match prompt_choice("    [Enter when ready / s(kip) / q(uit)]: ", 'y')? {
             'q' => return Ok(StepResult::Quit),
             's' => return Ok(StepResult::Skipped),
             _ => {}
@@ -283,7 +266,7 @@ async fn step_google_workspace() -> Result<StepResult> {
     println!("    Grant access to Drive, Gmail, Calendar, and Sheets when prompted.");
     println!();
 
-    match prompt_choice("    Launch authentication? [y/s(kip)/q(uit)]: ")? {
+    match prompt_choice("    Launch authentication? [y/s(kip)/q(uit)]: ", 'y')? {
         'q' => return Ok(StepResult::Quit),
         's' => return Ok(StepResult::Skipped),
         _ => {}
@@ -328,14 +311,14 @@ async fn step_google_workspace() -> Result<StepResult> {
     Ok(StepResult::Done)
 }
 
-// ── Step 4: MCP Server ─────────────────────────────────────────────────────
+// ── Step 3: MCP Server ─────────────────────────────────────────────────────
 
 async fn step_mcp_server(config: &HqConfig) -> Result<StepResult> {
-    println!("  Step 4 of 6: MCP Server");
+    println!("  Step 3 of 5: MCP Server");
     println!("  -----------------------");
     println!();
-    println!("    The MCP server connects HQ's 51 tools to Claude Desktop or VS Code.");
-    println!("    After setup, Claude Desktop can access your vault, jobs, search, and more.");
+    println!("    This adds HQ to Claude Desktop, so a chat there can search your notes,");
+    println!("    write to them and work on your tasks.");
     println!();
 
     // Check current status
@@ -346,14 +329,14 @@ async fn step_mcp_server(config: &HqConfig) -> Result<StepResult> {
         && (content.contains("agent-hq") || content.contains("hq-rs"))
     {
         println!("    [OK] MCP server already configured for Claude Desktop.");
-        match prompt_choice("    Reinstall? [y/N/s(kip)/q(uit)]: ")? {
+        match prompt_choice("    Reinstall? [y/N/s(kip)/q(uit)]: ", 'n')? {
             'y' => {}
             'q' => return Ok(StepResult::Quit),
             _ => return Ok(StepResult::Done),
         }
     }
 
-    match prompt_choice("    Install MCP server? [y/s(kip)/q(uit)]: ")? {
+    match prompt_choice("    Install MCP server? [y/s(kip)/q(uit)]: ", 'y')? {
         'q' => return Ok(StepResult::Quit),
         's' => return Ok(StepResult::Skipped),
         _ => {}
@@ -367,10 +350,10 @@ async fn step_mcp_server(config: &HqConfig) -> Result<StepResult> {
     Ok(StepResult::Done)
 }
 
-// ── Step 5: Relay Setup ─────────────────────────────────────────────────────
+// ── Step 4: Relay Setup ─────────────────────────────────────────────────────
 
 async fn step_relay_setup(config: &HqConfig) -> Result<StepResult> {
-    println!("  Step 5 of 6: Relay Setup (Discord / Telegram)");
+    println!("  Step 4 of 5: Relay Setup (Discord / Telegram)");
     println!("  ----------------------------------------------");
     println!();
     println!("    Relays let you interact with HQ from Discord or Telegram.");
@@ -407,7 +390,7 @@ async fn step_relay_setup(config: &HqConfig) -> Result<StepResult> {
     );
     println!();
 
-    match prompt_choice("    Configure relays? [y/s(kip)/q(uit)]: ")? {
+    match prompt_choice("    Configure relays? [y/s(kip)/q(uit)]: ", 'y')? {
         'q' => return Ok(StepResult::Quit),
         's' => return Ok(StepResult::Skipped),
         _ => {}
@@ -456,16 +439,16 @@ async fn step_relay_setup(config: &HqConfig) -> Result<StepResult> {
     Ok(StepResult::Done)
 }
 
-// ── Step 6: Personalization ─────────────────────────────────────────────────
+// ── Step 5: Personalization ─────────────────────────────────────────────────
 
 async fn step_personalization(vault_path: &std::path::Path) -> Result<StepResult> {
-    println!("  Step 6 of 6: Personalization");
+    println!("  Step 5 of 5: Personalization");
     println!("  ----------------------------");
     println!();
     println!("    Tell HQ about yourself so agents can personalize their responses.");
     println!();
 
-    match prompt_choice("    Configure now? [y/s(kip)/q(uit)]: ")? {
+    match prompt_choice("    Configure now? [y/s(kip)/q(uit)]: ", 'y')? {
         'q' => return Ok(StepResult::Quit),
         's' => return Ok(StepResult::Skipped),
         _ => {}
@@ -495,89 +478,34 @@ async fn step_personalization(vault_path: &std::path::Path) -> Result<StepResult
         _ => "general-purpose (knowledge, coding, and operations)",
     };
 
-    // Update PREFERENCES.md
-    let prefs_path = vault_path.join("_system/PREFERENCES.md");
-    let prefs_content = format!(
-        r#"---
-noteType: system-file
-fileName: preferences
-version: 2
-pinned: true
----
-# User Preferences
-
-## User Profile
-
-- **Name**: {name}
-- **Role**: {role}
-- **Primary use case**: {use_case_text}
-
-## Communication Style
-
-- Concise responses preferred over verbose explanations
-- Show reasoning when making non-obvious decisions
-- Use structured output (tables, lists) for comparisons
-
-## Workflow Defaults
-
-- Local-first: all data stays on this machine
-- Markdown vault for knowledge management
-- Frontmatter on every note for metadata consistency
-
-## Custom Instructions
-
-- _Add any agent-specific instructions here. These are read at every session start._
-"#,
-        name = if name.is_empty() {
-            "(not set)"
-        } else {
-            name.trim()
-        },
-        role = if role.is_empty() {
-            "(not set)"
-        } else {
-            role.trim()
-        },
-        use_case_text = use_case_text,
-    );
-    std::fs::write(&prefs_path, prefs_content)?;
-
-    // Seed MEMORY.md with initial facts
-    if !name.is_empty() || !role.is_empty() {
-        let memory_path = vault_path.join("_system/MEMORY.md");
-        let mut facts = Vec::new();
-        if !name.trim().is_empty() {
-            facts.push(format!("- User's name is {}.", name.trim()));
-        }
-        if !role.trim().is_empty() {
-            facts.push(format!("- User's role: {}.", role.trim()));
-        }
-        facts.push(format!("- Primary use case: {use_case_text}."));
-
-        let memory_content = format!(
-            r#"---
-noteType: system-file
-fileName: memory
-version: 2
-pinned: true
----
-# Agent Memory
-
-## Key Facts
-
-{facts}
-
-## Active Goals
-
-_No active goals. Goals are set through conversation._
-
-## Session History
-
-_Recent session summaries will appear here after the first agent interaction._
-"#,
-            facts = facts.join("\n"),
-        );
-        std::fs::write(&memory_path, memory_content)?;
+    // Both files hold what the person and HQ wrote since, so only these lines change in them.
+    let system = vault_path.join("_system");
+    let profile = [
+        ("Name", name.as_str()),
+        ("Role", role.as_str()),
+        ("Primary use case", use_case_text),
+    ];
+    rewrite(&system.join("PREFERENCES.md"), PREFERENCES, |text| {
+        with_profile(text, &profile)
+    })?;
+    let mut facts = Vec::new();
+    if !name.is_empty() {
+        facts.push(format!("User's name is {name}."));
+    }
+    if !role.is_empty() {
+        facts.push(format!("User's role: {role}."));
+    }
+    if !facts.is_empty() {
+        facts.push(format!("Primary use case: {use_case_text}."));
+        rewrite(&system.join("MEMORY.md"), MEMORY, |text| {
+            facts.iter().rev().fold(text.to_string(), |text, fact| {
+                if text.contains(fact.as_str()) {
+                    text
+                } else {
+                    super::memory::with_fact(&text, fact)
+                }
+            })
+        })?;
     }
 
     println!();
@@ -587,11 +515,55 @@ _Recent session summaries will appear here after the first agent interaction._
     Ok(StepResult::Done)
 }
 
+/// Changes a system file in place; one that is not there yet starts from `template`.
+fn rewrite(
+    path: &std::path::Path,
+    template: &str,
+    change: impl FnOnce(&str) -> String,
+) -> Result<()> {
+    let text = match std::fs::read_to_string(path) {
+        Ok(text) => text,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => template.to_string(),
+        Err(e) => return Err(e.into()),
+    };
+    hq_vault::notes::write_atomic(path, change(&text).as_bytes())
+}
+
+/// `text` with these lines under "User Profile". A line that is there already is replaced, an
+/// empty answer changes nothing, and a missing section goes above the first one.
+fn with_profile(text: &str, profile: &[(&str, &str)]) -> String {
+    const HEADING: &str = "## User Profile";
+    let mut lines: Vec<String> = text.lines().map(str::to_string).collect();
+    let mut missing = Vec::new();
+    for (label, value) in profile.iter().filter(|(_, value)| !value.is_empty()) {
+        let start = format!("- **{label}**:");
+        match lines.iter_mut().find(|l| l.starts_with(&start)) {
+            Some(line) => *line = format!("{start} {value}"),
+            None => missing.push(format!("{start} {value}")),
+        }
+    }
+    if !missing.is_empty() {
+        let at = match lines.iter().position(|l| l.trim_end() == HEADING) {
+            Some(heading) => {
+                let blank = lines.get(heading + 1).is_some_and(|l| l.trim().is_empty());
+                heading + 1 + usize::from(blank)
+            }
+            None => {
+                let first = lines.iter().position(|l| l.starts_with("## "));
+                missing.splice(0..0, [HEADING.to_string(), String::new()]);
+                missing.push(String::new());
+                first.unwrap_or(lines.len())
+            }
+        };
+        lines.splice(at..at, missing);
+    }
+    lines.join("\n") + "\n"
+}
+
 // ── Progress tracking ───────────────────────────────────────────────────────
 
-const STEP_NAMES: [&str; 6] = [
+const STEP_NAMES: [&str; 5] = [
     "API Keys",
-    "LLM Router",
     "Google Workspace",
     "MCP Server",
     "Relay Setup",
@@ -599,29 +571,22 @@ const STEP_NAMES: [&str; 6] = [
 ];
 
 fn load_progress(path: &std::path::Path) -> Vec<String> {
-    let default = vec!["pending".to_string(); 6];
+    let content = std::fs::read_to_string(path).unwrap_or_default();
+    read_progress(&content)
+}
 
-    let content = match std::fs::read_to_string(path) {
-        Ok(c) => c,
-        Err(_) => return default,
+/// Rows like `| 1 | API Keys | done | 2026-03-22 |`, found by name: an older HQ had other steps.
+fn read_progress(content: &str) -> Vec<String> {
+    let status_of = |step: &str| {
+        content.lines().find_map(|line| {
+            let cols: Vec<&str> = line.split('|').map(str::trim).collect();
+            (cols.len() >= 5 && cols[2] == step).then(|| cols[3].to_string())
+        })
     };
-
-    let mut progress = Vec::new();
-    for line in content.lines() {
-        // Parse table rows like: | 1 | API Keys | done | 2026-03-22 |
-        if line.starts_with('|') && !line.contains("Step") && !line.contains("---") {
-            let cols: Vec<&str> = line.split('|').map(|s| s.trim()).collect();
-            if cols.len() >= 4 {
-                progress.push(cols[3].to_string());
-            }
-        }
-    }
-
-    if progress.len() == 6 {
-        progress
-    } else {
-        default
-    }
+    STEP_NAMES
+        .iter()
+        .map(|step| status_of(step).unwrap_or_else(|| "pending".to_string()))
+        .collect()
 }
 
 fn save_progress(path: &std::path::Path, progress: &[String]) -> Result<()> {
@@ -685,7 +650,62 @@ fn prompt_secret(prompt: &str) -> Result<String> {
     Ok(secret.trim().to_string())
 }
 
-fn prompt_choice(prompt: &str) -> Result<char> {
+/// The first letter typed, or `enter` when only Enter was pressed.
+fn prompt_choice(prompt: &str, enter: char) -> Result<char> {
     let input = prompt_line(prompt)?;
-    Ok(input.chars().next().unwrap_or('y').to_ascii_lowercase())
+    Ok(choice(&input, enter))
+}
+
+fn choice(input: &str, enter: char) -> char {
+    match input.chars().next().map(|c| c.to_ascii_lowercase()) {
+        // "No" to a step that offers yes, skip and quit means skip it.
+        Some('n') if enter == 'y' => 's',
+        Some(c) => c,
+        None => enter,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn telling_hq_about_yourself_again_keeps_everything_else_you_wrote() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("PREFERENCES.md");
+        let tell = |role: &'static str| {
+            rewrite(&path, PREFERENCES, |text| {
+                with_profile(text, &[("Name", "Ada"), ("Role", role)])
+            })
+            .unwrap();
+            std::fs::read_to_string(&path).unwrap()
+        };
+        let first = tell("engineer");
+        assert!(first.contains("## User Profile\n\n- **Name**: Ada\n- **Role**: engineer\n\n## "));
+        std::fs::write(&path, format!("{first}- Never call before nine.\n")).unwrap();
+        let again = tell("teacher");
+        assert!(again.contains("- **Role**: teacher") && !again.contains("engineer"));
+        assert!(again.ends_with("- Never call before nine.\n"));
+        assert_eq!(again.matches("User Profile").count(), 1);
+        assert_eq!(tell(""), again, "an empty answer changes nothing");
+    }
+
+    #[test]
+    fn no_and_enter_never_start_what_was_not_asked_for() {
+        assert_eq!(choice("no", 'y'), 's');
+        assert_eq!(choice("", 'n'), 'n');
+        assert_eq!((choice("", 'y'), choice("Quit", 'n')), ('y', 'q'));
+    }
+
+    #[test]
+    fn progress_of_an_older_hq_is_read_by_the_name_of_the_step() {
+        let old = "| Step | Name | Status | Completed |\n|---|---|---|---|\n\
+                   | 1 | API Keys | done | 2026-03-22 |\n| 2 | LLM Router | done | 2026-03-22 |\n\
+                   | 3 | Google Workspace | skipped | |\n";
+        assert_eq!(
+            read_progress(old),
+            ["done", "skipped", "pending", "pending", "pending"]
+        );
+        assert_eq!(read_progress(""), ["pending"; 5]);
+    }
 }

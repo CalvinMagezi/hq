@@ -20,6 +20,7 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
+use super::text;
 use anyhow::{Context, Result, bail};
 use async_trait::async_trait;
 use chrono::{DateTime, Duration, Utc};
@@ -178,13 +179,6 @@ fn caller(args: &Value) -> Option<String> {
         .and_then(Value::as_str)
         .filter(|s| !s.is_empty())
         .map(str::to_string)
-}
-
-fn text<'a>(args: &'a Value, key: &str) -> Result<&'a str> {
-    args.get(key)
-        .and_then(Value::as_str)
-        .filter(|s| !s.trim().is_empty())
-        .with_context(|| format!("`{key}` is needed for this action"))
 }
 
 /// The brief HQ pastes into each helper's start prompt: short on purpose.
@@ -575,16 +569,16 @@ impl HqTool for OfficePartTool {
     }
 
     fn description(&self) -> &str {
-        "Let several helpers fill one document, deck or sheet at once, each its own part, with no \\
-         collisions. HQ: `plan` (`note`, optional `style`, at most 800 characters: tone, audience, \\
-         colour) opens the note for helpers and returns a short `helper_brief` to put at the start of \\
-         each helper's prompt; `status` shows who holds what; `assign` (`part`, `session`) and \\
-         `release` (`part`) move a part; `close` ends it. Helper: `claim` (optionally a `part`) \\
-         returns one part's text, the pictures it still needs and the style brief and nothing else of the note; `write` (`markdown`, \\
-         the text under the part's heading) fills it; `picture` (`slot`, `file`) puts an image file the \\
-         helper made in its own working folder into one of its part's picture slots; `read` reads it again; `done` finishes it; `parts` \\
-         lists the parts. A part is held for 30 minutes and every call renews it. A write is refused if \\
-         HQ changed the part since the helper read it. Parts are named like `section:Budget` or \\
+        "Let several helpers fill one document, deck or sheet at once, each its own part, with no \
+         collisions. HQ: `plan` (`note`, optional `style`, at most 800 characters: tone, audience, \
+         colour) opens the note for helpers and returns a short `helper_brief` to put at the start of \
+         each helper's prompt; `status` shows who holds what; `assign` (`part`, `session`) and \
+         `release` (`part`) move a part; `close` ends it. Helper: `claim` (optionally a `part`) \
+         returns one part's text, the pictures it still needs and the style brief and nothing else of the note; `write` (`markdown`, \
+         the text under the part's heading) fills it; `picture` (`slot`, `file`) puts an image file the \
+         helper made in its own working folder into one of its part's picture slots; `read` reads it again; `done` finishes it; `parts` \
+         lists the parts. A part is held for 30 minutes and every call renews it. A write is refused if \
+         HQ changed the part since the helper read it. Parts are named like `section:Budget` or \
          `card:Q3 results` (see `office_edit` action `parts`)."
     }
 

@@ -1,0 +1,1 @@
+The Helpers page starts with your helpers. "Set up your coding programs" and GitHub are one line each once you have a helper, with how many programs are ready and whether GitHub is connected. A helper's task shows its whole name, helper cards no longer run into the edges of the list, and the approval strip on a phone no longer breaks words in the middle.

@@ -10,6 +10,7 @@ use serde::Serialize;
 use std::collections::HashMap;
 use std::path::Path;
 
+use crate::note_lock::lock_note;
 use crate::rel_path::RelPath;
 use crate::relink::{self, LeftLink};
 
@@ -117,6 +118,18 @@ fn require_md(rel: &str) -> Result<()> {
     Ok(())
 }
 
+/// Whether something other than `src` is at `dst`. On a disk that ignores case (a Mac's), `plan.md`
+/// is already "there" when it is being renamed to `Plan.md`, and that rename must go through.
+fn is_taken(src: &Path, dst: &Path) -> bool {
+    if std::fs::symlink_metadata(dst).is_err() {
+        return false;
+    }
+    let only_case_differs =
+        src != dst && src.to_string_lossy().to_lowercase() == dst.to_string_lossy().to_lowercase();
+    let same_file = || matches!((src.canonicalize(), dst.canonicalize()), (Ok(a), Ok(b)) if a == b);
+    !(only_case_differs && same_file())
+}
+
 /// Move a note and keep every link in the vault pointing at it.
 ///
 /// Wikilinks, markdown links and embeds are rewritten wherever a move would change what they
@@ -138,7 +151,7 @@ pub(crate) fn move_note(
     if !src.is_file() {
         bail!("source note '{from}' does not exist");
     }
-    if dst.exists() {
+    if is_taken(&src, &dst) {
         bail!("destination '{to}' already exists");
     }
 
@@ -159,7 +172,16 @@ pub(crate) fn move_note(
     if let Some(parent) = dst.parent() {
         std::fs::create_dir_all(parent)?;
     }
-    std::fs::rename(&src, &dst)?;
+    {
+        // Held so a writer of this note finishes first. Without it, one that read the note before
+        // the move would write it back at the old path and leave two of it. Let go before the
+        // links are rewritten, which takes one note lock at a time.
+        let _held = lock_note(from);
+        if is_taken(&src, &dst) {
+            bail!("destination '{to}' already exists");
+        }
+        std::fs::rename(&src, &dst)?;
+    }
 
     let applied = relink::apply(vault_path, &plan);
     report.links_rewritten = applied.rewritten.len() as u32;
@@ -207,11 +229,11 @@ pub(crate) fn move_folder(
     if !src.is_dir() {
         bail!("source folder '{from}' does not exist");
     }
-    if dst.exists() {
-        bail!("destination '{to}' already exists");
-    }
     if to == from || to.starts_with(&format!("{from}/")) {
         bail!("a folder cannot be moved into itself");
+    }
+    if is_taken(&src, &dst) {
+        bail!("destination '{to}' already exists");
     }
     let notes: Vec<String> = {
         let mut n = notes_under(vault_path, from);
@@ -589,7 +611,7 @@ pub(crate) fn update_frontmatter(
 /// Delete `_trash/YYYY-MM-DD/` folders older than `retention_days`.
 /// Returns the number of dated folders removed.
 pub fn purge_trash(vault_path: &Path, retention_days: i64) -> Result<u32> {
-    let trash = vault_path.join("_trash");
+    let trash = vault_path.join(TRASH_DIR);
     let Ok(entries) = std::fs::read_dir(&trash) else {
         return Ok(0);
     };
@@ -603,11 +625,15 @@ pub fn purge_trash(vault_path: &Path, retention_days: i64) -> Result<u32> {
         let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
             continue;
         };
-        let Ok(date) = chrono::NaiveDate::parse_from_str(name, "%Y-%m-%d") else {
+        let Ok(date) = chrono::NaiveDate::parse_from_str(name, TRASH_DAY_FORMAT) else {
             continue;
         };
-        if date < cutoff && std::fs::remove_dir_all(&path).is_ok() {
-            removed += 1;
+        if date >= cutoff {
+            continue;
+        }
+        match std::fs::remove_dir_all(&path) {
+            Ok(()) => removed += 1,
+            Err(e) => tracing::warn!("could not empty old trash {}: {e}", path.display()),
         }
     }
     Ok(removed)
@@ -634,6 +660,41 @@ mod tests {
         .unwrap();
         std::fs::write(nb.join("Beta.md"), "# Beta\n\nBody.").unwrap();
         tmp
+    }
+
+    #[test]
+    fn a_note_can_change_only_its_case_where_the_disk_ignores_case() {
+        let tmp = setup();
+        let dir = tmp.path().join("Notebooks/Projects");
+        let (beta, upper) = (dir.join("Beta.md"), dir.join("BETA.md"));
+        assert!(!is_taken(&beta, &upper) || upper.exists());
+        // Another note, and the note itself, are taken.
+        assert!(is_taken(&beta, &dir.join("Alpha.md")));
+        assert!(is_taken(&beta, &beta));
+        // A second file that differs only in case is another note.
+        if !upper.exists() {
+            std::fs::write(&upper, "another").unwrap();
+            assert!(is_taken(&beta, &upper));
+        }
+    }
+
+    #[test]
+    fn a_move_waits_for_a_writer_of_the_note() {
+        let tmp = setup();
+        let vault = tmp.path().to_path_buf();
+        let rel = "Notebooks/Projects/Beta.md";
+        let held = lock_note(rel);
+        let mover = std::thread::spawn({
+            let vault = vault.clone();
+            move || move_note(&vault, rel, "Notebooks/Beta.md", false).unwrap()
+        });
+        std::thread::sleep(std::time::Duration::from_millis(50));
+        std::fs::write(vault.join(rel), "written under the lock").unwrap();
+        drop(held);
+        mover.join().unwrap();
+        assert!(!vault.join(rel).exists());
+        let moved = std::fs::read_to_string(vault.join("Notebooks/Beta.md")).unwrap();
+        assert_eq!(moved, "written under the lock");
     }
 
     #[test]

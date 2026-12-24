@@ -18,3 +18,9 @@ the old hub steps aside when it hears it (`crates/hq-cli/src/commands/bridge_mov
 loop on phones needs a third voter first, since a leader steps down after 60 seconds without two.
 
 The follower's watch (`crates/hq-cli/src/commands/bridge_watch.rs`) uses `Tiebreak::None` and never takes over by itself: a silent hub is a question to the owner after 3 minutes. Asking the Mac or the edge as a tie-breaker, and the "take over by itself" switch, wait for this loop.
+
+Before the loop is started on a phone or a laptop, change its clock. `hq_lease::driver` counts with
+`Instant`, which stands still while the device sleeps, so a leader that slept past its lease still
+believes it leads for up to a minute after it wakes. The voters go by the wall clock and may have
+given the seat away. Use a clock that runs through sleep (`CLOCK_BOOTTIME` on Android and Linux,
+`CLOCK_MONOTONIC` on a Mac).

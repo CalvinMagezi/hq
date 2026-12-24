@@ -51,6 +51,7 @@ import example.hq.spike.ui.shell.Words
 import example.hq.spike.ui.shell.rememberSheetDrag
 import example.hq.spike.ui.shell.rememberWords
 import example.hq.spike.ui.shell.sheetDrag
+import example.hq.spike.ui.shell.sheetTop
 import example.hq.spike.ui.theme.HqType
 import example.hq.spike.ui.theme.Mts
 
@@ -128,7 +129,7 @@ fun HelperDetailSheet(sessions: SessionsUi, actions: ChatActions, onOpenHelper: 
     val name = SessionsReducer.name(s, stringResource(R.string.sessions_unnamed))
     Box(Modifier.fillMaxSize().testTag("helper-detail")) {
         SheetScrim(drag)
-        Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(top = SheetTop).sheetDrag(drag).clip(SheetShape).background(Mts.Surface100).navigationBarsPadding()) {
+        Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(top = sheetTop(SheetTop)).sheetDrag(drag).clip(SheetShape).background(Mts.Surface100).navigationBarsPadding()) {
             Box(Modifier.padding(top = 12.dp, bottom = 12.dp).size(width = 32.dp, height = 4.dp).align(Alignment.CenterHorizontally).background(Mts.Line, RoundedCornerShape(2.dp)))
             Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {

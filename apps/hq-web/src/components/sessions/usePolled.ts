@@ -1,5 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { useWSOptional } from '~/context/WebSocketContext'
+import { useCatchUp } from '~/lib/useRefreshOn'
+import { failWords } from '~/lib/failWords'
+import { HqHttpError } from '~/lib/hqAuth'
 
 interface Polled<T> {
   data: T | null
@@ -12,6 +15,11 @@ interface Polled<T> {
 /** Ceiling for the delay between polls while requests keep failing. */
 export const MAX_BACKOFF_MS = 30_000
 const MAX_BACKOFF_DOUBLINGS = 10
+/** The first wait before an events-only load that failed is tried again is twice this; it grows to the ceiling. */
+const RETRY_MS = 2_500
+
+/** A refusal (4xx) says the same again; a lost connection or a fault in HQ may be over by the next try. */
+const worthRetrying = (err: unknown) => !(err instanceof HqHttpError) || err.status >= 500
 
 /** Delay before the next poll: the normal period, doubled per consecutive failure. */
 export function backoffDelay(everyMs: number, failures: number): number {
@@ -24,6 +32,8 @@ interface PollerOptions<T> {
   onError: (message: string) => void
   /** A function lets the period change (fast to slow) without restarting the poller. 0 means no timer at all. */
   everyMs: number | (() => number)
+  /** With no timer: half the first wait before a failed load is tried again. */
+  retryMs?: number
   isVisible?: () => boolean
 }
 
@@ -32,9 +42,10 @@ interface PollerOptions<T> {
  * one settles, so a slow host can never stack requests. A refresh asked for
  * mid-flight runs once more right after it, so a send is never shown stale.
  */
-export function createPoller<T>({ load, onData, onError, everyMs, isVisible = () => true }: PollerOptions<T>) {
+export function createPoller<T>({ load, onData, onError, everyMs, retryMs = RETRY_MS, isVisible = () => true }: PollerOptions<T>) {
   let stopped = false
   let failures = 0
+  let canRetry = true
   let queued = false
   let current: Promise<void> | null = null
   let timer: ReturnType<typeof setTimeout> | undefined
@@ -42,7 +53,9 @@ export function createPoller<T>({ load, onData, onError, everyMs, isVisible = ()
   const schedule = () => {
     clearTimeout(timer)
     if (stopped) return
-    const period = typeof everyMs === 'function' ? everyMs() : everyMs
+    const own = typeof everyMs === 'function' ? everyMs() : everyMs
+    // One that waits for events has no timer, but a load that failed is tried again: no event may come for hours.
+    const period = own > 0 ? own : failures > 0 && canRetry ? retryMs : 0
     if (period <= 0) return
     timer = setTimeout(tick, backoffDelay(period, failures))
   }
@@ -67,7 +80,8 @@ export function createPoller<T>({ load, onData, onError, everyMs, isVisible = ()
         if (!stopped) onData(data)
       } catch (err) {
         failures += 1
-        if (!stopped) onError(err instanceof Error ? err.message : 'Request failed')
+        canRetry = worthRetrying(err)
+        if (!stopped) onError(failWords(err))
       } finally {
         current = null
       }
@@ -141,7 +155,6 @@ export function usePolled<T>(
   const eventKey = events?.join('|') ?? ''
   const ws = useWSOptional()
   const subscribe = ws?.subscribe
-  const connected = ws?.connected
   useEffect(() => {
     if (!enabled || !eventKey || !subscribe) return
     const wanted = eventKey.split('|')
@@ -150,9 +163,9 @@ export function usePolled<T>(
     })
   }, [enabled, eventKey, subscribe])
   // Events sent while the socket was down are gone: a reconnect loads once.
-  useEffect(() => {
-    if (enabled && eventKey && connected) void pollerRef.current?.refresh()
-  }, [enabled, eventKey, connected])
+  useCatchUp(() => {
+    if (enabled && eventKey) void pollerRef.current?.refresh()
+  })
 
   const refresh = useCallback(() => pollerRef.current?.refresh() ?? Promise.resolve(), [])
   const current = state?.key === key ? state : null

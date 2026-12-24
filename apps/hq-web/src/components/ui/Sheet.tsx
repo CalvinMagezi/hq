@@ -1,6 +1,7 @@
 import { useEffect, useId, useRef, type ReactNode } from 'react'
 import { X } from 'lucide-react'
 import { t } from '~/strings'
+import { useOpener } from '~/lib/useOpener'
 
 /** Where the sheet sits from 768 px: beside the page (`side`, 440 wide), in the middle (`center`), or still from the bottom (`bottom`). Below 768 it always rises from the bottom. */
 export type SheetPlacement = 'side' | 'center' | 'bottom'
@@ -31,17 +32,17 @@ export function Sheet({ title, onClose, children, placement = 'center', footer, 
   const titleId = useId()
   const closeRef = useRef(onClose)
   const busyRef = useRef(!!busy)
+  const opener = useOpener()
   closeRef.current = onClose
   busyRef.current = !!busy
 
   useEffect(() => {
     const el = ref.current
     if (!el) return
-    const trigger = document.activeElement as HTMLElement | null
     if (!el.open) el.showModal()
     return () => {
       if (el.open) el.close()
-      trigger?.focus?.()
+      opener?.focus?.()
     }
   }, [])
 

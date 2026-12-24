@@ -36,7 +36,7 @@ object BackupSetupRunner {
         home.mkdirs()
         val pending = File(app.filesDir, BackupSetup.NEW_KEY_FILE)
         pending.delete()
-        val lib = File(app.applicationInfo.nativeLibraryDir, "libhq.so")
+        val lib = example.hq.spike.engine.HqBinary.current(app)
         // The words are only ever on the output pipe. What the child logs goes to a file that is deleted at once.
         val log = File(app.cacheDir, "backup-phrase.log")
         val pb = ProcessBuilder(BackupSetup.command(lib.path, pending.path)).redirectError(log)

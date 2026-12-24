@@ -1,6 +1,8 @@
 import { describe, expect, test } from 'bun:test'
-import { THEME_VARS, actionForKey, cssVars, fullFolder, mix, spaceFor, xtermTheme } from './mods'
-import type { ModAction, View } from './types'
+import { readFileSync } from 'node:fs'
+import { THEME_VARS, actionForKey, cssVars, fullFolder, spaceFor, xtermTheme } from './mods'
+import { mix, ratio } from './contrast'
+import type { ModAction, ModTheme, View } from './types'
 
 const theme = { background: '#1b1612', foreground: '#eadfcf', accent: '#d79a55' }
 
@@ -22,6 +24,32 @@ describe('desktop mod themes', () => {
     expect(vars['--side']).toBe('#1b1612')
     expect(cssVars({ ...theme, sidebar: '#141110' })['--side']).toBe('#141110')
     expect(Object.values(vars).every((v) => /^#[0-9a-f]{6}$/i.test(v))).toBe(true)
+  })
+
+  const looks: Record<string, ModTheme> = {
+    dark: theme,
+    light: { background: '#fbf7ee', foreground: '#2b2620', accent: '#a4561a', sidebar: '#f1eadb' },
+    'only just readable': { background: '#444444', foreground: '#c4c4c4', accent: '#a0a0a0' },
+  }
+  for (const [name, look] of Object.entries(looks)) {
+    test(`a ${name} theme keeps every word readable on every surface`, () => {
+      const vars = cssVars(look)
+      const most = (surface: string) => ratio(look.foreground, vars[surface])
+      for (const surface of ['--bg', '--side', '--row', '--menu', '--hover', '--press']) {
+        for (const word of ['--muted', '--dim', '--accent', '--warn', '--danger', '--good']) {
+          expect(ratio(vars[word], vars[surface]), `${word} on ${surface}`).toBeGreaterThanOrEqual(Math.min(4.5, most(surface)) - 0.01)
+        }
+      }
+    })
+  }
+
+  test('no surface or line of the window keeps its built-in grey under a theme', () => {
+    const css = readFileSync(new URL('../../terminals.css', import.meta.url), 'utf8')
+    const block = css.slice(css.indexOf('tokens:start'), css.indexOf('tokens:end'))
+    const own = [...block.matchAll(/(--[a-z-]+):/g)].map((m) => m[1])
+    // Colours with one meaning on every look: the text on a filled button, the agent's mark, HQ's green.
+    const fixed = ['--on-color', '--crab', '--brand', '--indigo']
+    expect(own.filter((v) => !THEME_VARS.includes(v)).sort()).toEqual(fixed.sort())
   })
 
   test('the terminal gets the colors, and the 16 terminal colors only when all are given', () => {

@@ -18,6 +18,8 @@ use anyhow::Result;
 use hq_db::Database;
 use hq_db::thread_folds::{self, Fold};
 
+use super::model_text;
+
 /// Where the note lives, relative to the vault.
 pub const NOTE_PATH: &str = "Notebooks/Open matters.md";
 
@@ -89,24 +91,21 @@ pub struct Matter {
 pub fn open_objectives(summary: &str) -> Vec<String> {
     let mut out = Vec::new();
     let mut in_section = false;
+    let mut at_heading = false;
     for line in summary.lines() {
-        let trimmed = line.trim();
-        let lower = trimmed.to_ascii_lowercase();
-        let lower = lower.trim_start_matches(['-', '*', ' ']);
-        if let Some(rest) = lower.strip_prefix("open objectives:") {
+        if let Some(rest) = model_text::after_label(line, "Open objectives") {
             // One entry on the heading line is the whole section; an empty heading opens a list.
-            let at = trimmed.len() - rest.len();
-            in_section = rest.trim().is_empty();
-            push_item(&mut out, &trimmed[at..]);
+            in_section = rest.is_empty();
+            at_heading = in_section;
+            push_item(&mut out, rest);
             continue;
         }
-        if !in_section {
+        // A blank line between the heading and its list is not the end of the list.
+        if !in_section || (at_heading && line.trim().is_empty()) {
             continue;
         }
-        match trimmed
-            .strip_prefix("- ")
-            .or_else(|| trimmed.strip_prefix("* "))
-        {
+        at_heading = false;
+        match model_text::bullet(line) {
             Some(item) => push_item(&mut out, item),
             None => in_section = false,
         }
@@ -237,9 +236,7 @@ fn replace_note(path: &Path, empty: bool, text: &str) -> Result<()> {
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir)?;
     }
-    let tmp = path.with_extension("md.tmp");
-    std::fs::write(&tmp, text)?;
-    std::fs::rename(&tmp, path)?;
+    hq_core::fs_atomic::write_atomic(path, text.as_bytes())?;
     Ok(())
 }
 
@@ -312,6 +309,8 @@ mod tests {
             open_objectives(list),
             ["call Sarah about the van (m:aaaa1111)", "book the clinic"]
         );
+        let marked = "**Goal as of this block:** x\n\n**Open objectives:**\n\n• call Sarah\n* book the clinic\n\n**Decisions:**\n- y";
+        assert_eq!(open_objectives(marked), ["call Sarah", "book the clinic"]);
         assert!(open_objectives("Open objectives: none").is_empty());
         assert!(open_objectives("Nothing open here").is_empty());
     }

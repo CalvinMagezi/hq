@@ -1,0 +1,1 @@
+The small "more" menus in Tasks, Helpers, Settings and the Vault stay inside the window, close with Escape, move with the arrow keys, and give the focus back to their button. The Tidy up box in Tasks is a normal height again.

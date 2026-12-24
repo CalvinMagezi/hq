@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import { Link } from '@tanstack/react-router'
 import { isSharedComputer } from '~/lib/sharedComputer'
 import { readClock, deviceTimeZone, useClockZone } from '~/lib/clock'
@@ -14,6 +14,8 @@ import {
 } from '~/lib/webPush'
 import { t, type StringKey } from '~/strings'
 import { SilenceSection } from './SilenceSection'
+import { LoadFailed } from '~/components/ui/LoadFailed'
+import { useCatchUp } from '~/lib/useRefreshOn'
 
 export type NotificationsMode = PushState | 'shared' | 'hub' | null
 
@@ -114,7 +116,7 @@ export function NotificationsView({ mode, prefs, busy, host, testLine, onToggle,
         <span className="a-cap a-muted">{t('notif_specimen_head')}</span>
         <b>{t('notif_specimen_title')}</b>
         <span>{t('notif_specimen_body')}</span>
-        <span className="a-kind sm">{t('notif_specimen_open')}</span>
+        <span className="a-kind sm st-self">{t('notif_specimen_open')}</span>
       </div>
       <p className="a-muted a-body-sm">{t('notif_specimen_note')}</p>
       <h2 className="a-label">{t('notif_good_title')}</h2>
@@ -147,12 +149,21 @@ export function NotificationsPage() {
   const [testLine, setTestLine] = useState<string | null>(null)
   const [failed, setFailed] = useState(false)
 
-  useEffect(() => {
-    setPrefs(readPushPrefs())
+  const [loadFailed, setLoadFailed] = useState(false)
+  const look = useCallback(() => {
+    setLoadFailed(false)
     getPushState()
       .then(setState)
-      .catch(() => setState('server-off'))
+      .catch(() => setLoadFailed(true))
   }, [])
+  useEffect(() => {
+    setPrefs(readPushPrefs())
+    look()
+  }, [look])
+
+  useCatchUp(() => {
+    if (loadFailed) look()
+  })
 
   const toggle = async (key: keyof PushPrefs) => {
     const base = state === 'on' ? prefs : { needs: false, updates: false, details: prefs.details }
@@ -185,6 +196,7 @@ export function NotificationsPage() {
   return (
     <>
       <NotificationsView mode={mode} phone={phone} prefs={prefs} busy={busy} host={typeof location === 'undefined' ? '' : location.host} testLine={testLine} onToggle={(k) => void toggle(k)} onTest={() => void test()} />
+      {loadFailed && mode === null && <LoadFailed text={t('notif_load_failed')} onRetry={look} />}
       {failed && <p className="a-muted a-body-sm" role="alert">{t('notif_failed')}</p>}
       <div className="mt-6">
         <SilenceSection />

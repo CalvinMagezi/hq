@@ -19,19 +19,56 @@ export function displayZone(): string {
   return readClockZone() || deviceTimeZone()
 }
 
-function zoneParts(ms: number, zone: string) {
-  const parts = new Intl.DateTimeFormat('en-US', {
-    timeZone: zone,
-    hourCycle: 'h23',
-    year: 'numeric',
-    month: 'numeric',
-    day: 'numeric',
-    hour: 'numeric',
-    minute: 'numeric',
-    second: 'numeric',
-  }).formatToParts(ms)
-  const get = (type: string) => Number(parts.find((p) => p.type === type)?.value ?? 0)
-  return { year: get('year'), month: get('month'), day: get('day'), hour: get('hour'), minute: get('minute'), second: get('second') }
+const formats = new Map<string, Intl.DateTimeFormat>()
+
+/** Building a formatter costs far more than using one, and a long list or chat reads hundreds of dates. */
+function formatter(locale: string, zone: string, options: Intl.DateTimeFormatOptions): Intl.DateTimeFormat {
+  const key = `${locale} ${zone} ${JSON.stringify(options)}`
+  let format = formats.get(key)
+  if (!format) {
+    format = new Intl.DateTimeFormat(locale, { timeZone: zone, ...options })
+    formats.set(key, format)
+  }
+  return format
+}
+
+const PARTS: Intl.DateTimeFormatOptions = {
+  hourCycle: 'h23',
+  year: 'numeric',
+  month: 'numeric',
+  day: 'numeric',
+  hour: 'numeric',
+  minute: 'numeric',
+  second: 'numeric',
+  weekday: 'short',
+}
+const WEEKDAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun']
+
+export interface ZoneParts {
+  year: number
+  month: number
+  day: number
+  hour: number
+  minute: number
+  second: number
+  /** 1 is Monday, 7 is Sunday. */
+  weekday: number
+}
+
+/** What the wall clock and calendar in `zone` read at `ms`. */
+export function zoneParts(ms: number, zone: string): ZoneParts {
+  const parts = formatter('en-US', zone, PARTS).formatToParts(ms)
+  const text = (type: string) => parts.find((p) => p.type === type)?.value
+  const num = (type: string) => Number(text(type) ?? 0)
+  return {
+    year: num('year'),
+    month: num('month'),
+    day: num('day'),
+    hour: num('hour'),
+    minute: num('minute'),
+    second: num('second'),
+    weekday: WEEKDAYS.indexOf(text('weekday') ?? 'Mon') + 1,
+  }
 }
 
 /** Minutes `zone` is ahead of UTC at `ms`. */
@@ -49,18 +86,8 @@ export const dayNumber = (ms: number, zone: string = displayZone()): number => {
 
 /** Every time and date on a screen is written by the helpers below, one way: 24-hour, day before month, in the display zone. */
 const LOCALE = 'en-GB'
-const formats = new Map<string, Intl.DateTimeFormat>()
 
-/** Building a formatter costs far more than using one, and a long chat writes hundreds of times. */
-function formatIn(zone: string, options: Intl.DateTimeFormatOptions, ms: number): string {
-  const key = `${zone} ${JSON.stringify(options)}`
-  let format = formats.get(key)
-  if (!format) {
-    format = new Intl.DateTimeFormat(LOCALE, { timeZone: zone, ...options })
-    formats.set(key, format)
-  }
-  return format.format(ms)
-}
+const formatIn = (zone: string, options: Intl.DateTimeFormatOptions, ms: number): string => formatter(LOCALE, zone, options).format(ms)
 
 /** How many calendar days before `nowMs` the moment was, in `zone`: 0 today, 1 yesterday, negative ahead. */
 export function daysAgo(when: string | number | Date, nowMs: number = Date.now(), zone: string = displayZone()): number {

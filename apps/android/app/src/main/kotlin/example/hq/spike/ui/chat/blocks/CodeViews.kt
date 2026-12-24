@@ -101,8 +101,9 @@ fun ListView(items: List<ListItem>, onOpenNote: (String) -> Unit, onOpenId: ((St
             val indent = 24.dp * item.depth.coerceAtMost(3)
             val done = item.checked
             if (done == null) {
-                Row(Modifier.padding(start = indent, top = if (i == 0) 0.dp else 8.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Text(item.number?.toString() ?: "•", style = HqType.BodyBold, color = Mts.InkMuted, modifier = Modifier.widthIn(min = 20.dp))
+                Row(Modifier.padding(start = indent, top = if (i == 0) 0.dp else 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    // A dot needs less room than a number, and every step to the right is a word lost on a narrow phone.
+                    Text(item.number?.toString() ?: "•", style = HqType.BodyBold, color = Mts.InkMuted, modifier = Modifier.widthIn(min = if (item.number == null) 12.dp else 20.dp))
                     RichText(item.text, HqType.Body, Mts.Ink, onOpenNote, Modifier.weight(1f), onOpenId)
                 }
             } else {

@@ -11,7 +11,7 @@
 use chrono::Utc;
 use hq_db::machine_grants::{self, ALL, Audit, Grant, Tier};
 use hq_db::machines::Machine;
-use hq_db::{Database, actors, value_items};
+use hq_db::{Database, actors, approval_requests, value_items};
 use serde_json::{Value, json};
 use value_items::RequestState;
 
@@ -235,7 +235,9 @@ pub fn authorize_apps(
         )
         .with_dedup_key(key.clone());
         item.expires_at = Some(chrono::Utc::now() + chrono::Duration::hours(REQUEST_TTL_HOURS));
-        value_items::insert(db, &item).map_err(|_| "The request could not be filed.".to_string())
+        approval_requests::file(db, &item)
+            .map(|_| ())
+            .map_err(|_| "The request could not be filed.".to_string())
     }))
 }
 
@@ -298,7 +300,9 @@ fn file_request(
     )
     .with_dedup_key(key_for(actor, target, tier));
     item.expires_at = Some(chrono::Utc::now() + chrono::Duration::hours(REQUEST_TTL_HOURS));
-    value_items::insert(db, &item).map_err(|_| "The request could not be filed.".to_string())
+    approval_requests::file(db, &item)
+        .map(|_| ())
+        .map_err(|_| "The request could not be filed.".to_string())
 }
 
 #[cfg(test)]

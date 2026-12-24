@@ -60,6 +60,10 @@ pub struct PageLook {
     /// A cover page (`suite_cover`): the lines under the title, separated by `|`; empty for a
     /// cover with the title alone. `None` for no cover.
     pub cover: Option<String>,
+    /// A table of contents after the title (`suite_toc`).
+    pub toc: bool,
+    /// Plain text at the top of every page (`suite_header`). Empty for none.
+    pub header: String,
 }
 
 impl PageLook {
@@ -67,6 +71,8 @@ impl PageLook {
         Theme {
             landscape: self.landscape,
             cover: self.cover.clone(),
+            toc: self.toc,
+            header: self.header.clone(),
             accent: self
                 .accent
                 .as_deref()

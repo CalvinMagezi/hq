@@ -40,6 +40,8 @@
   <queries>
     <package android:name="online.agenthq.home"/>
     <package android:name="online.agenthq.keys"/>
+    <!-- hq and the web pages on their own (engine/HqBinary.kt). -->
+    <package android:name="online.agenthq.engine"/>
     <!-- So the apps in Screen time can be named: only apps with a launcher icon are visible to this app. -->
     <intent><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/></intent>
     <intent><action android:name="android.settings.VOICE_INPUT_SETTINGS"/></intent>
@@ -80,7 +82,7 @@
         <data android:mimeType="text/plain"/>
       </intent-filter>
     </activity>
-    <activity android:name=".share.ShareActivity" android:exported="true" android:theme="@style/Theme.AgentHQ.Capture" android:excludeFromRecents="true" android:taskAffinity="" android:windowSoftInputMode="adjustResize" android:configChanges="orientation|screenSize|keyboardHidden" android:label="@string/share_label">
+    <activity android:name=".share.ShareActivity" android:exported="true" android:theme="@style/Theme.AgentHQ.Capture" android:excludeFromRecents="true" android:taskAffinity="" android:windowSoftInputMode="adjustResize" android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboard|keyboardHidden|uiMode" android:label="@string/share_label">
       <intent-filter>
         <action android:name="android.intent.action.SEND"/>
         <category android:name="android.intent.category.DEFAULT"/>

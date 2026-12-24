@@ -47,7 +47,7 @@ export function LiveLine({ steps, startedAt, writing, thinking = false, runningH
       {0 < seconds && <span className="a-cap a-muted hq-live-time">{t('chat_live_seconds', { n: String(seconds) })}</span>}
       {onStop && stopOffered(startedAt, now) && (
         <button type="button" className="a-btn quiet compact hq-live-stop" onClick={onStop}>
-          <Square className="a-ic xs" aria-hidden="true" />
+          <Square className="a-ic xs solid" aria-hidden="true" />
           {t('chat_stop')}
         </button>
       )}

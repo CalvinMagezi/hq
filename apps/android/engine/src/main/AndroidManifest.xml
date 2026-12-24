@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The HQ engine: hq and the web pages, with no screen and no code of its own. The HQ app runs the hq inside it
+     (engine/HqBinary.kt), so an update that changes only hq replaces this package and leaves the app running.
+     It asks for no permission and holds no data. -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+  <application android:label="HQ engine" android:hasCode="false" android:allowBackup="false"/>
+</manifest>

@@ -1,7 +1,12 @@
 package example.hq.spike.ui.search
 
 import androidx.activity.ComponentActivity
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsFocused
+import androidx.compose.ui.test.assertIsNotFocused
+import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.assertIsNotSelected
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
@@ -10,6 +15,7 @@ import androidx.compose.ui.test.performClick
 import example.hq.spike.ui.notes.SearchHit
 import example.hq.spike.ui.theme.HqTheme
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -43,6 +49,27 @@ class SearchScreenTest {
         rule.setContent { HqTheme { SearchScreen(SearchUi(open = true, query = "note", scope = SearchScope.Notes, notes = notes), SearchActions(), SearchGoes({}, {}, {}, {}, {}, {}), stopped = false, scrollAt = 25 to 0) } }
         rule.onNodeWithText("Note 27").assertIsDisplayed()
         rule.onNodeWithText("Note 0").assertDoesNotExist()
+    }
+
+    private val many = (0 until 30).map { SearchHit("Notebooks/Projects/N$it.md", "Note $it", "Projects", "") }
+
+    @Test fun otherWordsStartTheListAtItsTopAndTheScrollIsStillRemembered() {
+        val ui = mutableStateOf(SearchUi(open = true, query = "note", scope = SearchScope.Notes, notes = many))
+        var at = 0 to 0
+        rule.setContent { HqTheme { SearchScreen(ui.value, SearchActions(onScrolled = { i, o -> at = i to o }), SearchGoes({}, {}, {}, {}, {}, {}), stopped = false, scrollAt = 25 to 0) } }
+        rule.waitForIdle()
+        assertTrue("where the list stands is told, at $at", at.first > 10)
+        ui.value = ui.value.copy(query = "notes")
+        rule.onNodeWithText("Note 0").assertIsDisplayed()
+        assertEquals(0, at.first)
+    }
+
+    @Test fun theKeyboardComesUpToTypeAndNotOverResults() {
+        val ui = mutableStateOf(SearchUi(open = true, query = "note", scope = SearchScope.Notes, notes = many))
+        rule.setContent { HqTheme { key(ui.value.query) { SearchScreen(ui.value, SearchActions(), SearchGoes({}, {}, {}, {}, {}, {}), stopped = false) } } }
+        rule.onNode(hasSetTextAction()).assertIsNotFocused()
+        ui.value = SearchUi(open = true)
+        rule.onNode(hasSetTextAction()).assertIsFocused()
     }
 
     @Test fun theFieldNamesWhereItLooks() {

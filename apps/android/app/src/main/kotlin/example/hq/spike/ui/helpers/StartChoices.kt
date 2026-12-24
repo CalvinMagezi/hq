@@ -41,8 +41,11 @@ private const val CHIP_NAME_LINES = 1
 internal fun WhichHelper(form: StartForm, actions: HelpersActions) {
     val w = rememberWords()
     val shape = RoundedCornerShape(12.dp)
-    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        HelperWords.startChoices(form).forEach { key ->
+    val choices = HelperWords.startChoices(form)
+    // No heading over nothing: a computer that cannot be reached has no helpers to pick from.
+    if (choices.isNotEmpty()) Caps(stringResource(R.string.helpers_which_helper))
+    if (choices.isNotEmpty()) FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        choices.forEach { key ->
             val label = HelperWords.agentName(w, key)
             val on = form.harness == key
             Box(
@@ -61,7 +64,7 @@ internal fun WhichHelper(form: StartForm, actions: HelpersActions) {
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun AttachChoices(form: StartForm, actions: HelpersActions) {
-    Text(stringResource(R.string.helpers_attach_title), style = HqType.BodySmBold, color = Mts.InkMuted)
+    Caps(stringResource(R.string.helpers_attach_title))
     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         AttachKind.entries.forEach { AttachChip(it, form, actions) }
     }
@@ -92,7 +95,7 @@ private fun AttachPicker(kind: AttachKind, form: StartForm, actions: HelpersActi
             if (form.pickQuery.isEmpty()) Text(stringResource(hintWords(kind)), style = HqType.Body, color = Mts.InkMuted)
             BasicTextField(form.pickQuery, actions.onAttachQuery, Modifier.fillMaxWidth(), textStyle = HqType.Body.copy(color = Mts.Ink), cursorBrush = SolidColor(Mts.Ink), singleLine = true, keyboardOptions = HqKeyboard.Search, keyboardActions = HqKeyboard.searchActions())
         }
-        if (form.pickQuery.isNotBlank() && form.pickResults.isEmpty()) Text(stringResource(R.string.helpers_attach_none), style = HqType.BodySm, color = Mts.InkMuted)
+        form.pickSays?.let { Text(stringResource(it), style = HqType.BodySm, color = Mts.InkMuted) }
         form.pickResults.forEach { found ->
             Text(
                 found.title, style = HqType.BodySmBold, color = Mts.Ink, maxLines = CHIP_NAME_LINES, overflow = TextOverflow.Ellipsis,

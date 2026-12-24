@@ -1,0 +1,1 @@
+**The phone's connection to your computers rests when nothing happens.** The bridge used to look at the database and two small files several times a second, day and night. It now waits to be told that something changed. A revoke still takes effect as quickly as before.

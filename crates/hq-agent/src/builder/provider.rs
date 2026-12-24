@@ -42,6 +42,21 @@ pub(super) struct Backends {
     pub(super) has_override: bool,
 }
 
+impl Backends {
+    /// Opens the connection the turn's first request will use while the session is still being
+    /// built. On a mobile link the handshakes take most of a second, and connections are not kept
+    /// open between messages.
+    pub(super) fn warm(&self) {
+        let provider = match &self.chain {
+            Some(chain) if !self.has_override => chain.utility_provider(),
+            _ => Some(self.provider.clone()),
+        };
+        if let Some(provider) = provider {
+            tokio::spawn(async move { provider.warm().await });
+        }
+    }
+}
+
 pub(super) fn resolve_backends(
     config: &HqConfig,
     provider_override: Option<Arc<dyn LlmProvider>>,
@@ -332,9 +347,9 @@ pub(super) fn build_provider_from_config(
 
     if router.is_empty() {
         anyhow::bail!(
-            "No LLM providers available. Configure at least one API key (openrouter_api_key, \
-             anthropic_api_key, deepseek_api_key, etc. — via config.yaml or its HQ_* env var) \
-             or run a local Ollama instance (ollama serve)."
+            "HQ has no model to answer with yet. `hq env` sets one up (an API key such as \
+             openrouter_api_key or anthropic_api_key), or run a model on this machine with Ollama \
+             (`ollama serve`)."
         );
     }
 

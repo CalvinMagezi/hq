@@ -9,6 +9,7 @@
 //! never reach HQ about a helper that moved on. Nothing here pushes to the owner.
 
 use super::*;
+use crate::rows::RowsExt;
 
 /// The wake a repeated ping leaves on the row, answered by a driver turn like any other wake.
 pub const WAKE_FINISH_PING: &str = "finish_ping";
@@ -326,8 +327,7 @@ pub fn due_escalation(conn: &Connection, limits: &SettleLimits) -> Result<Vec<Ha
             ],
             row_to_session,
         )?
-        .filter_map(|r| r.ok())
-        .collect();
+        .readable()?;
     Ok(rows)
 }
 
@@ -381,8 +381,7 @@ pub fn due_close(conn: &Connection, limits: &SettleLimits) -> Result<Vec<Harness
             params![format!("-{} seconds", limits.close_secs)],
             row_to_session,
         )?
-        .filter_map(|r| r.ok())
-        .collect();
+        .readable()?;
     Ok(rows)
 }
 
@@ -402,8 +401,7 @@ pub fn reported_idle(conn: &Connection, limit: usize) -> Result<Vec<HarnessSessi
             params![i64::try_from(limit).unwrap_or(i64::MAX)],
             row_to_session,
         )?
-        .filter_map(|r| r.ok())
-        .collect();
+        .readable()?;
     Ok(rows)
 }
 

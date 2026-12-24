@@ -1064,21 +1064,25 @@ fn choose_worker_agent(
     allowed.extend(teams.harnesses.iter().cloned());
     let cfg = hq_core::config::HqConfig::load_cached()?;
     let host = crate::agent_host::host(Some(slot.parent.host.as_str()))?;
-    let choice = crate::harness_session::choose::resolve_auto(
+    let choice = crate::harness_session::choose::resolve_auto_for(
         db,
         &cfg,
         &*host,
         request.purpose,
         &[],
         Some(&allowed),
+        &request.work(),
     )?;
     Ok((choice.harness.clone(), choice))
 }
 
 /// Longest title taken from a spawn's label, goal or prompt.
 const SPAWN_TITLE_CHARS: usize = 120;
-/// Spawn arguments that belong to the team, not the worker, when a session delegates by spawning.
-const TEAM_OWNED_SPAWN_ARGS: &[&str] = &["cwd", "host", "task_id", "observe"];
+/// Spawn arguments that belong to the team, not the worker, when a session delegates by spawning,
+/// and the ones a worker cannot be given this way. Named back to the caller when it passed one.
+const TEAM_OWNED_SPAWN_ARGS: &[&str] = &[
+    "cwd", "host", "task_id", "observe", "team", "repo", "skills", "job_card", "sandbox",
+];
 
 /// `harness_session_spawn` called from inside a launched session: the same
 /// delegation `agent_delegate` makes, built from the spawn's own arguments.
@@ -1090,7 +1094,7 @@ pub async fn delegate_from_spawn(db: Arc<Database>, from: String, args: &Value) 
         .map_err(|e| anyhow::anyhow!("the delegation task failed: {e}"))??;
     if !ignored.is_empty() {
         report["note"] = json!(format!(
-            "started as your worker on a new sub-task in your folder and host ({} ignored); its result comes back to you as a message when it finishes",
+            "started as your worker on a new sub-task, on your host and from your folder ({} ignored); its result comes back to you as a message when it finishes",
             ignored.join(", ")
         ));
         report["ignored"] = json!(ignored);
@@ -1130,8 +1134,15 @@ fn spawn_as_delegation(args: &Value) -> Result<(Delegation, Vec<&'static str>)> 
         "objective": args.get("objective").cloned().unwrap_or(Value::Null),
         "inputs": args.get("inputs").cloned().unwrap_or(Value::Null),
         "deliverable": args.get("deliverable").cloned().unwrap_or(Value::Null),
+        // Where it writes and under which rules: dropping one would put two writers in one folder,
+        // or run a worker asked for as a reviewer with a builder's rights.
+        "worktree": args.get("worktree").cloned().unwrap_or(Value::Null),
+        "owns": args.get("owns").cloned().unwrap_or(Value::Null),
+        "policy": args.get("policy").cloned().unwrap_or(Value::Null),
+        "weight": args.get("weight").cloned().unwrap_or(Value::Null),
     }))?;
-    let given = |v: &Value| !v.is_null() && v != "" && v != &json!([]);
+    let given =
+        |v: &Value| !(v.is_null() || v == "" || v == "on" || v == &json!([]) || v == &json!(false));
     let ignored = TEAM_OWNED_SPAWN_ARGS
         .iter()
         .copied()

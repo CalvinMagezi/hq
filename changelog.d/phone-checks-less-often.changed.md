@@ -1,0 +1,1 @@
+**HQ on the phone wakes the processor far less while idle.** Two background loops looked for a file every second, all day, about 170,000 looks. They now wait for the file to appear and answer at once, with one look a minute as a fallback.

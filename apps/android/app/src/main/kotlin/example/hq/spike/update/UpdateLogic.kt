@@ -30,14 +30,24 @@ data class ChannelManifest(
 /** The supported secondary packages and their stable release asset names. */
 enum class SecondaryPackage(val manifestKey: String) {
     Home("home"),
-    Keys("keys");
+    Keys("keys"),
+    /** hq and the web pages on their own (engine/HqBinary.kt): offered when only they changed. */
+    Engine("engine");
 
     val packageName: String get() = "online.agenthq.$manifestKey"
     val apkName: String get() = "agent-hq-$manifestKey-android.apk"
 }
 
 /** The manifest's withdrawal list and rollout also govern each of these builds. */
-data class SecondaryEntry(val versionCode: Long, val url: String, val sha256: String, val minSdk: Int, val size: Long)
+data class SecondaryEntry(
+    val versionCode: Long,
+    val url: String,
+    val sha256: String,
+    val minSdk: Int,
+    val size: Long,
+    /** The engine only: the oldest app build it runs with. */
+    val minApp: Long = 0,
+)
 
 /** Why a downloaded secondary APK is refused before Android's installer sees it. */
 enum class SecondaryRefusal { Hash, Package, Version }
@@ -209,9 +219,12 @@ object UpdateLogic {
     /** A missing or malformed package entry is ignored independently of the other APKs. */
     private fun parseSecondary(o: JSONObject?, pkg: SecondaryPackage): SecondaryEntry? = try {
         o?.let {
-            SecondaryEntry(it.getLong("versionCode"), it.getString("url"), it.getString("sha256").lowercase(), it.getInt("minSdk"), it.getLong("size"))
+            SecondaryEntry(
+                it.getLong("versionCode"), it.getString("url"), it.getString("sha256").lowercase(), it.getInt("minSdk"), it.getLong("size"),
+                it.optLong("minApp", 0),
+            )
         }?.takeIf { entry ->
-            entry.versionCode > 0 && entry.minSdk > 0 && entry.size in 1..APK_MAX_BYTES &&
+            entry.versionCode > 0 && entry.minSdk > 0 && entry.size in 1..APK_MAX_BYTES && (pkg != SecondaryPackage.Engine || entry.minApp > 0) &&
                 entry.sha256.length == SHA256_HEX_CHARS && entry.sha256.all { it in '0'..'9' || it in 'a'..'f' } &&
                 apkUrlOk(entry.url) && secondaryAssetPath(entry.url, pkg)
         }
@@ -234,6 +247,34 @@ object UpdateLogic {
         val entry = m.secondary[pkg] ?: return null
         val blocked = m.versionCode in m.withdrawn || entry.versionCode in m.withdrawn || (!ignoreRollout && bucket >= m.rollout)
         return entry.takeIf { installed != null && installed < it.versionCode && sdk >= it.minSdk && !blocked }
+    }
+
+    /**
+     * The engine is offered only when it is newer than both the app on the phone and the app in this manifest (else the
+     * app update brings the same hq), and the phone's app is new enough to run it. It need not be installed yet.
+     */
+    fun engineOffer(m: ChannelManifest, appCode: Long, installed: Long?, sdk: Int, bucket: Int = 0, ignoreRollout: Boolean = true): SecondaryEntry? {
+        val entry = m.secondary[SecondaryPackage.Engine] ?: return null
+        val blocked = m.versionCode in m.withdrawn || entry.versionCode in m.withdrawn || (!ignoreRollout && bucket >= m.rollout)
+        return entry.takeIf {
+            !blocked && sdk >= it.minSdk && it.versionCode > m.versionCode && it.versionCode > appCode && appCode >= it.minApp &&
+                (installed == null || installed < it.versionCode)
+        }
+    }
+
+    /**
+     * Whether the keyboard, the launcher or the engine may update without a tap. Only an update of a package the app
+     * itself installed, on Android 12 or newer (older ones always ask), on a free network, with the app out of sight
+     * as long as for its own update. The keyboard and launcher also wait for the screen to be off, so neither vanishes
+     * under a thumb; the engine waits until HQ is doing nothing, and no more often than the app restarts itself.
+     */
+    fun secondaryAutoOk(
+        pkg: SecondaryPackage, allowed: Boolean, sdk: Int, installedByUs: Boolean, freeNetwork: Boolean,
+        visible: Boolean, hiddenSince: Long, screenOn: Boolean, hubBusy: Boolean, lastAutoAt: Long, now: Long,
+    ): Boolean {
+        if (!allowed || sdk < 31 || !installedByUs || !freeNetwork) return false
+        if (visible || (hiddenSince in 1..now && now - hiddenSince < AUTO_AWAY_MS)) return false
+        return if (pkg == SecondaryPackage.Engine) !hubBusy && !(lastAutoAt in 1..now && now - lastAutoAt < AUTO_GAP_MS) else !screenOn
     }
 
     /** Match the signed digest, the requested package and the exact signed build. */

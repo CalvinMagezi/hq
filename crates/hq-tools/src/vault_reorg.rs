@@ -62,12 +62,14 @@ pub async fn trash_and_forget(
     by_owner: bool,
 ) -> Result<String> {
     let client = vault.clone();
-    let p = path.to_string();
-    let trashed_to = tokio::task::spawn_blocking(move || client.trash_note(&p, false)).await??;
-    // `trash_note` accepted the path, so it parses.
-    let path = hq_vault::rel_path::RelPath::parse(path)
-        .map(|p| p.normalized())
-        .unwrap_or_else(|_| path.to_string());
+    let path = hq_vault::rel_path::RelPath::parse(path)?.normalized();
+    let p = path.clone();
+    let trashed_to = tokio::task::spawn_blocking(move || {
+        // A writer of this note finishes first, or it would write the note back after the delete.
+        let _held = hq_vault::note_lock::lock_note(&p);
+        client.trash_note(&p, false)
+    })
+    .await??;
     forget_trashed(
         vault.vault_path(),
         db.as_ref(),
@@ -408,8 +410,7 @@ impl VaultPinTool {
         let pinned = hq_core::frontmatter_utils::split_frontmatter(&raw)
             .0
             .and_then(|fm| serde_yaml::from_str::<serde_yaml::Mapping>(fm).ok())
-            .and_then(|fm| fm.get("pinned").and_then(serde_yaml::Value::as_bool))
-            .unwrap_or(false);
+            .is_some_and(|fm| hq_vault::frontmatter::is_yes(fm.get("pinned")));
         if !pinned {
             return Ok(());
         }
@@ -632,7 +633,7 @@ mod tests {
         .unwrap();
         std::fs::write(
             dir.path().join("Notebooks/mine.md"),
-            "---\ntitle: Mine\npinned: true\n---\nbody",
+            "---\ntitle: Mine\npinned: yes\n---\nbody",
         )
         .unwrap();
         let vault = Arc::new(VaultClient::new(dir.path().to_path_buf()).unwrap());

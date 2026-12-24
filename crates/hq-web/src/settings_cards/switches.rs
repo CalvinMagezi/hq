@@ -20,6 +20,7 @@ pub(super) const SWITCHES: &[(&str, &str)] = &[
     ("daemon.helper_setup_offer", "Helper setup offer"),
     ("daemon.inbox_tidy", "Daily inbox tidy"),
     ("context_fold.stable_prompt", "Steady prompt"),
+    ("context_fold.stable_tools", "Steady tool list"),
 ];
 
 pub(super) fn view(_state: &WsState) -> CardView {

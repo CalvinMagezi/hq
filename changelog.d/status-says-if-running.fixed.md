@@ -1,0 +1,1 @@
+**`hq status`, `hq ps` and `hq doctor` agree on whether HQ runs.** `hq status` now says it first. Doctor asks on the port you set instead of always 5678, no longer calls a vault made by a phone or a first start broken, and says when another program holds HQ's port. `hq ps` no longer lists the web page as off while the daemon serves it.

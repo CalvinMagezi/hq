@@ -48,7 +48,7 @@ pub struct Spec {
     pub target: Option<&'static str>,
     /// The npm package whose `package.json` names its version.
     pub package: Option<&'static str>,
-    /// The line its project publishes, shown to copy. HQ Hub never runs it.
+    /// The line its project publishes, shown to copy. AgentHQ never runs it.
     pub install: Option<&'static str>,
     /// Its own trust prompt is answered by the host, so it is not "needs you".
     pub trusts: bool,
@@ -785,11 +785,11 @@ pub fn safe_try_dir(dir: &Path, home: &Path) -> bool {
     dir.is_absolute() && dir.components().count() >= 3 && dir != home && !home.starts_with(dir)
 }
 
-/// The file that marks a Try it folder as HQ Hub's own. Only a folder holding it is ever emptied.
+/// The file that marks a Try it folder as AgentHQ's own. Only a folder holding it is ever emptied.
 pub const TRY_MARKER: &str = ".hq-try-it";
 
-/// Makes `dir` ready for a try and HQ Hub's own: a new folder, or an empty one, gets the marker; a
-/// folder that holds files HQ Hub did not put there, or that is a link, is refused, so a try can
+/// Makes `dir` ready for a try and AgentHQ's own: a new folder, or an empty one, gets the marker; a
+/// folder that holds files AgentHQ did not put there, or that is a link, is refused, so a try can
 /// never empty a folder of the person's.
 pub fn prepare_try_dir(dir: &Path) -> std::io::Result<()> {
     use std::io::{Error, ErrorKind};
@@ -811,28 +811,28 @@ pub fn prepare_try_dir(dir: &Path) -> std::io::Result<()> {
     if std::fs::read_dir(dir)?.next().is_some() {
         return Err(Error::new(
             ErrorKind::InvalidInput,
-            "the Try it folder already holds files HQ Hub did not put there",
+            "the Try it folder already holds files AgentHQ did not put there",
         ));
     }
     std::fs::write(
         marker,
-        b"HQ Hub's Try it folder. HQ Hub empties it before and after each try.\n",
+        b"AgentHQ's Try it folder. AgentHQ empties it before and after each try.\n",
     )
 }
 
-/// Whether `dir` is HQ Hub's own Try it folder: not a link, and holding the marker.
+/// Whether `dir` is AgentHQ's own Try it folder: not a link, and holding the marker.
 pub fn owns_try_dir(dir: &Path) -> bool {
     std::fs::symlink_metadata(dir).is_ok_and(|m| m.is_dir() && !m.file_type().is_symlink())
         && dir.join(TRY_MARKER).is_file()
 }
 
-/// Removes everything inside HQ Hub's own `dir` except its marker, and leaves the folder. Links are
+/// Removes everything inside AgentHQ's own `dir` except its marker, and leaves the folder. Links are
 /// removed, never followed. A folder without the marker is refused.
 pub fn empty_dir(dir: &Path) -> std::io::Result<()> {
     if !owns_try_dir(dir) {
         return Err(std::io::Error::new(
             std::io::ErrorKind::PermissionDenied,
-            "not HQ Hub's Try it folder",
+            "not AgentHQ's Try it folder",
         ));
     }
     for entry in std::fs::read_dir(dir)? {

@@ -46,7 +46,7 @@ pub fn add_peer(
     addrs: &[String],
 ) -> Result<()> {
     db.with_conn(|c| {
-        let tx = c.unchecked_transaction()?;
+        let tx = crate::write_tx::immediate(c)?;
         tx.execute(
             "INSERT INTO bridge_peers (id, label, relays, addrs, paired_at) \
              VALUES (?1, ?2, ?3, ?4, ?5) \
@@ -112,7 +112,7 @@ pub fn standing(db: &Database, id: &str) -> Result<Standing> {
 /// setup made are swept by whoever owns them. Returns whether it was paired and active.
 pub fn revoke(db: &Database, id: &str) -> Result<bool> {
     db.with_conn(|c| {
-        let tx = c.unchecked_transaction()?;
+        let tx = crate::write_tx::immediate(c)?;
         let n = tx.execute(
             "UPDATE bridge_peers SET revoked_at = ?2 WHERE id = ?1 AND revoked_at IS NULL",
             params![id, now()],

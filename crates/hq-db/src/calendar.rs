@@ -138,8 +138,7 @@ mod tests {
 
     #[test]
     fn a_moved_event_moves_and_a_vanished_one_goes() {
-        let conn = Connection::open_in_memory().unwrap();
-        crate::migrations::run(&conn).unwrap();
+        let conn = crate::test_template::memory();
         let c = &conn;
         let check = || -> Result<()> {
             replace_window(c, "work", 0, 1000, &[ev("a", 100), ev("b", 200)], true, 1)?;

@@ -111,7 +111,7 @@ pub enum UpdateOp {
 }
 
 /// The sentence that goes beside a host whose running code is older than what is installed.
-pub const STALE_HOST_NOTE: &str = "A newer hq is installed on this machine than the one this host is running, so fixes made since it started (folder trust, sandbox, dialogs) are not in effect. Restart the host service when no agent is mid-task (rerun scripts/install-hq.sh with HQ_RESTART_HOST=1); that stops the agents it runs, and they stay resumable.";
+pub const STALE_HOST_NOTE: &str = "A newer hq is installed on this machine than the one this host is running, so fixes made since it started (folder trust, sandbox, dialogs) are not in effect. Move it over with `hq host reload` (or rerun scripts/install-hq.sh with HQ_RESTART_HOST=1), which keeps open terminals. A host too old to reload has to be restarted when no agent is mid-task; that stops the agents it runs, and they stay resumable.";
 
 /// A picture file a host read from an agent's folder.
 #[derive(Debug, Clone, PartialEq, Eq)]

@@ -6,6 +6,7 @@ import {
   agentCategory,
   agentName,
   agentsOn,
+  computerInSentence,
   computerName,
   computerUnavailableReason,
   fitAgent,
@@ -268,7 +269,7 @@ export function NewAgentDialog({ onClose, onStarted, task }: Props) {
                 </label>
                 <select
                   id="agent-computer"
-                  value={host}
+                  value={host || (hosts.hosts[0]?.host ?? '')}
                   onChange={(e) => {
                     setHost(e.target.value)
                     setFolder('')
@@ -283,7 +284,7 @@ export function NewAgentDialog({ onClose, onStarted, task }: Props) {
                 </select>
                 {noneReachable && (
                   <p role="status" className="a-cap a-warn-t">
-                    {t('helpers_new_none_reachable', { computer: computerName(hosts.hosts[0]?.host ?? '') })} {t('helpers_new_needs_computer')}
+                    {t('helpers_new_none_reachable', { computer: computerInSentence(hosts.hosts[0]?.host ?? '') })} {t('helpers_new_needs_computer')}
                   </p>
                 )}
               </div>

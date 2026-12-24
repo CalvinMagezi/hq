@@ -3,6 +3,7 @@
 //! registry so the cap rules read in one place.
 
 use super::*;
+use crate::rows::RowsExt;
 
 /// What a session is told when the cap held it back at its start; `promotable` matches on it so
 /// only a session the cap held back is ever promoted, never one the owner switched off.
@@ -33,8 +34,7 @@ pub fn promotable(conn: &Connection) -> Result<Vec<HarnessSessionRow>> {
             ],
             row_to_session,
         )?
-        .filter_map(|r| r.ok())
-        .collect::<Vec<_>>();
+        .readable()?;
     Ok(rows
         .into_iter()
         .filter(|r| goal_gaps(r).is_empty())
@@ -67,10 +67,7 @@ pub fn release_idle(conn: &Connection, idle_minutes: u64) -> Result<Vec<String>>
            AND NOT EXISTS (SELECT 1 FROM harness_session_events e
                            WHERE e.session_id = s.id AND e.created_at > datetime('now', ?1))",
     )?;
-    let ids: Vec<String> = stmt
-        .query_map(params![cutoff], |r| r.get(0))?
-        .filter_map(|r| r.ok())
-        .collect();
+    let ids: Vec<String> = stmt.query_map(params![cutoff], |r| r.get(0))?.readable()?;
     let mut released = Vec::new();
     for id in ids {
         if stop_drive(conn, &id, ACTOR_GUARD, IDLE_RELEASE_REASON)? {
@@ -85,10 +82,7 @@ pub fn list_running(conn: &Connection) -> Result<Vec<HarnessSessionRow>> {
     let mut stmt = conn.prepare(&format!(
         "SELECT {COLS} FROM harness_sessions WHERE status = 'running' AND origin <> 'desktop' ORDER BY created_at, id"
     ))?;
-    let rows = stmt
-        .query_map([], row_to_session)?
-        .filter_map(|r| r.ok())
-        .collect();
+    let rows = stmt.query_map([], row_to_session)?.readable()?;
     Ok(rows)
 }
 

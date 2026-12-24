@@ -46,8 +46,10 @@ pub fn follow(
     let [old] = gone.as_slice() else {
         return Ok(None);
     };
-    crate::topics::notes::note_moved(conn, old, rel)?;
-    crate::provenance::move_path(conn, old, rel)?;
+    crate::write_tx::atomically(conn, "follow_move", || {
+        crate::topics::notes::note_moved(conn, old, rel)?;
+        crate::provenance::move_path(conn, old, rel)
+    })?;
     tracing::info!(from = %old, to = %rel, "a note moved outside HQ: its links followed");
     Ok(Some((*old).clone()))
 }

@@ -6,10 +6,6 @@
 .hq-chat-find-hint{padding:16px 24px}
 /* The list rises 120 px down on a phone (AlignedChat, frame 3). */
 dialog.hq-sheet.hq-chats-sheet{top:120px;max-height:none}
-.hq-swrow{display:flex;align-items:flex-start;gap:12px;padding:12px 0}
-.hq-swrow>span{flex:1 1 0;min-width:0}
-.hq-swrow b{display:block;font:700 14px/20px var(--font-sans)}
-.hq-swrow i{display:block;font:400 12px/16px var(--font-sans);font-style:normal;color:var(--ink-muted)}
 .hq-chat-side{padding:0 16px 24px;display:flex;flex-direction:column;gap:12px;overflow:auto}
 .hq-chat-side .a-grp{padding:16px 0 0;margin:0}
 .hq-chat-side .a-card{display:flex;flex-direction:column;gap:8px}
@@ -68,13 +64,14 @@ dialog.hq-sheet.hq-chats-sheet{top:120px;max-height:none}
 .hq-scard-done b{flex:1 1 auto}
 .hq-nextsteps{display:flex;flex-wrap:wrap;align-items:center;gap:8px;max-width:760px;margin:0 auto}
 .hq-offer>span:first-child{flex:1 1 12rem}
+.hq-chat-wait{display:flex;flex-direction:column;gap:10px;padding:24px 0}
+.hq-chat-wait .a-skel{margin:0}
+.hq-chat-wait .mine{align-self:flex-end;width:45%;height:44px;border-radius:var(--radius-md);margin-bottom:12px}
 .hq-start{display:flex;flex-direction:column;gap:24px;padding:24px 0}
 .hq-start-head{display:flex;flex-direction:column;align-items:center;gap:16px;text-align:center}
 .hq-start-mark{display:block;width:72px;height:72px}
 .hq-start-picks{justify-content:center}
 .hq-scrolldebug{position:fixed;left:0;top:0;z-index:2147483647;max-width:50vw;margin:0;padding:6px 8px;font:11px/1.35 ui-monospace,monospace;background:var(--surface-100);color:var(--ink);pointer-events:none;white-space:pre-wrap}
-.hq-draft-mark{font-weight:700;margin-right:6px}
-.hq-draft-mark::after{content:" ·"}
 
 /* The chat's panes at desktop width: a narrow list, the thread, and the work pane when it is open. */
 @container app (min-width:1024px){.hq-chat-panes{--list-w:280px}}
@@ -87,7 +84,6 @@ dialog.hq-sheet.hq-chats-sheet{top:120px;max-height:none}
 .hq-live-text{flex:0 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .hq-live-time{flex:none}
 .hq-live-stop{margin-left:auto}
-.hq-sources{margin-top:8px;padding:0;flex-wrap:wrap;overflow:visible}
 .hq-made{display:flex;align-items:center;gap:12px;margin-top:8px;padding:8px 8px 8px 12px;border-radius:var(--radius-md);background:var(--surface-100);text-align:left}
 .hq-made-main{flex:1 1 0;min-width:0;display:flex;flex-direction:column}
 .hq-made-main b{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
@@ -111,9 +107,6 @@ dialog.hq-sheet.hq-chats-sheet{top:120px;max-height:none}
 .hq-pane-tab[aria-selected="true"]::after{content:"";position:absolute;left:10px;right:10px;bottom:0;height:3px;border-radius:3px 3px 0 0;background:var(--brand-green)}
 .hq-pane-body{flex:1 1 auto;min-height:0;overflow-y:auto;display:flex;flex-direction:column}
 .hq-pane-empty{padding:24px 16px;display:flex;flex-direction:column;gap:4px}
-.hq-result{padding:12px 16px 24px;display:flex;flex-direction:column;gap:12px}
-.hq-result-head{display:flex;align-items:center;gap:8px}
-.hq-result-head .a-h3{flex:1 1 0;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .hq-ctx{padding-bottom:24px}
 .hq-ctx .a-grp{padding:16px 16px 8px}
 .hq-ctx-list{margin:0;padding:0;list-style:none}
@@ -125,8 +118,6 @@ dialog.hq-sheet.hq-chats-sheet{top:120px;max-height:none}
 .hq-ctx-detail{margin:12px 16px 0;padding:12px;border-radius:var(--radius-md);background:var(--surface-100);display:flex;flex-direction:column;gap:8px}
 .hq-ctx-detail-head{display:flex;align-items:center;gap:8px}
 .hq-ctx-detail-head b{flex:1 1 0;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.hq-ctx-facts{display:flex;flex-wrap:wrap;gap:4px 16px;margin:0;padding:0 16px}
-.hq-result .an-bar{flex-wrap:wrap;overflow:visible;padding:0}
 
 /* The list above the box for @ and #. */
 .hq-trig{position:absolute;left:16px;right:16px;bottom:100%;margin-bottom:8px;max-width:760px;margin-inline:auto;max-height:320px;overflow-y:auto;z-index:50;padding:4px 0 8px;border:1px solid var(--line);border-radius:var(--radius-md);background:var(--surface-100)}
@@ -390,3 +381,5 @@ dialog.hq-sheet.a-sheet.hq-table-full .a-scroll-x{overflow:auto;max-height:calc(
 /* Walk-away: the clock is green while it is on. */
 .hq-walk-on{color:var(--brand-green)}
 .hq-walk-strip{flex-wrap:wrap}
+.hq-driving{align-self:flex-start;max-width:100%}
+.hq-driving span{min-width:0;overflow:hidden;text-overflow:ellipsis}

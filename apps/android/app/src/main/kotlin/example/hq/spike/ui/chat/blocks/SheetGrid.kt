@@ -7,13 +7,10 @@ import androidx.compose.foundation.text.selection.DisableSelection
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material3.Text
 import kotlinx.coroutines.launch
@@ -30,11 +27,13 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.produceState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
 import example.hq.spike.R
 import example.hq.spike.data.HqServices
@@ -50,6 +49,11 @@ import example.hq.spike.data.suitePlot
 import example.hq.spike.data.suiteSheet
 import example.hq.spike.data.suiteTile
 import example.hq.spike.ui.theme.HqKeyboard
+import example.hq.spike.ui.shell.rememberLeaveTyped
+import example.hq.spike.ui.notes.editProblem
+import example.hq.spike.ui.notes.keepShown
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.mutableIntStateOf
 
 /** Counts the sheet edits made in the note being read, so its tiles and plots ask hq again. Null where nothing can be edited. */
 val LocalBlocksRevision = compositionLocalOf<androidx.compose.runtime.MutableIntState?> { null }
@@ -89,18 +93,25 @@ fun SheetBlockView(block: Block.Sheet, onCopied: () -> Unit) {
     val revision = LocalBlocksRevision.current
     // The revision moves when the note was written by someone else (a `note_changed` event), so the cells are asked for again.
     val outside = revision?.intValue
-    val loaded by produceState<Result<SheetView>?>(fixed?.let { Result.success(it) }, path, block.index, outside) {
-        if (fixed == null && path != null) value = runCatching { client.suiteSheet(path, block.index) }
-    }
-    // What hq sent back after an edit replaces what was first loaded.
-    var edited by remember(path, block.index, outside) { mutableStateOf<SheetView?>(null) }
+    var loaded by remember(path, block.index) { mutableStateOf(fixed?.let { Result.success(it) }) }
     var editing by remember { mutableStateOf<EditTarget?>(null) }
     val scope = rememberCoroutineScope()
+    var again by remember { mutableIntStateOf(0) }
+    LaunchedEffect(path, block.index, outside, again) {
+        if (fixed == null && path != null) loaded = keepShown(loaded, runCatching { client.suiteSheet(path, block.index) })
+    }
+    val offline = stringResource(R.string.notes_edit_offline)
+    val refused = stringResource(R.string.suite_sheet_edit_failed)
+    fun saved(fresh: SheetView?) {
+        fresh?.let { loaded = Result.success(it) }
+        editing = null
+        if (revision != null) revision.intValue++ else again++
+    }
     when (val r = loaded) {
         null -> BlockFrame { Text(stringResource(R.string.suite_sheet_drawing), style = HqType.BodySm, color = Mts.InkMuted, modifier = Modifier.padding(12.dp)) }
         else -> r.fold({
             val canEdit = path != null && fixed == null
-            SheetGrid(edited ?: it, canEdit) { row, col, cell -> editing = EditTarget(row, col, cell.raw) }
+            SheetGrid(it, canEdit) { row, col, cell -> editing = EditTarget(row, col, cell.raw) }
             // The note reader's text selection reaches into a dialog (a different window), and its sorting then fails; selection is off for it.
             editing?.let { target ->
                 DisableSelection {
@@ -111,19 +122,19 @@ fun SheetBlockView(block: Block.Sheet, onCopied: () -> Unit) {
                         scope.launch {
                             runCatching {
                                 // Table row 1 is the first row under the header, so "below this row" is before row + 1.
-                                if (column) client.suiteAddColumn(path!!, block.index, context.getString(R.string.suite_sheet_new_column, (edited ?: it).rows.firstOrNull()?.size?.plus(1) ?: 1))
-                                else client.suiteAddRow(path!!, block.index, (target.row + 1).takeIf { row -> row <= (edited ?: it).rowCount })
-                                client.suiteSheet(path, block.index)
+                                if (column) client.suiteAddColumn(path!!, block.index, context.getString(R.string.suite_sheet_new_column, it.rows.firstOrNull()?.size?.plus(1) ?: 1))
+                                else client.suiteAddRow(path!!, block.index, (target.row + 1).takeIf { row -> row <= it.rowCount })
                             }
-                                .onSuccess { fresh -> edited = fresh; editing = null; revision?.let { r -> r.intValue++ } }
-                                .onFailure { failed() }
+                                // It is in the note now. A failed read after this is no reason to say otherwise, or the next tap adds a second one.
+                                .onSuccess { saved(null) }
+                                .onFailure { e -> failed(editProblem(e, offline, refused)) }
                         }
                     },
                     onSave = { text, failed ->
                         scope.launch {
                             runCatching { client.suiteEditCell(path!!, block.index, target.row, target.col, target.raw, text) }
-                                .onSuccess { fresh -> edited = fresh; editing = null; revision?.let { it.intValue++ } }
-                                .onFailure { failed() }
+                                .onSuccess { fresh -> saved(fresh) }
+                                .onFailure { e -> failed(editProblem(e, offline, refused)) }
                         }
                     },
                 )
@@ -147,23 +158,25 @@ private fun columnLetters(col: Int): String {
 }
 
 @Composable
-private fun CellEditDialog(target: EditTarget, onDismiss: () -> Unit, onStructure: (column: Boolean, failed: () -> Unit) -> Unit, onSave: (String, () -> Unit) -> Unit) {
+private fun CellEditDialog(target: EditTarget, onDismiss: () -> Unit, onStructure: (column: Boolean, failed: (String) -> Unit) -> Unit, onSave: (String, (String) -> Unit) -> Unit) {
     var text by remember(target) { mutableStateOf(target.raw) }
-    var failed by remember(target) { mutableStateOf(false) }
+    var failed by remember(target) { mutableStateOf<String?>(null) }
     var saving by remember(target) { mutableStateOf(false) }
+    val typed = text != target.raw
+    val leave = rememberLeaveTyped(typed, saving, onDismiss)
     AlertDialog(
-        onDismissRequest = onDismiss,
+        onDismissRequest = leave,
         title = { Text(stringResource(R.string.suite_sheet_edit_title, columnLetters(target.col) + (target.row + 1)), style = HqType.BodyBold, color = Mts.Ink) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedTextField(text, { text = it; failed = false }, singleLine = true, modifier = Modifier.fillMaxWidth(), keyboardOptions = HqKeyboard.Plain)
-                if (failed) Text(stringResource(R.string.suite_sheet_edit_failed), style = HqType.BodySm, color = Mts.InkMuted)
+                OutlinedTextField(text, { text = it; failed = null }, singleLine = true, modifier = Modifier.fillMaxWidth(), keyboardOptions = HqKeyboard.Plain)
+                failed?.let { Text(it, style = HqType.BodySm, color = Mts.Amber) }
                 // Structure: the header row has no "row below" that means anything to a person, so it only offers a column.
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    if (target.row > 0) TextButton({ saving = true; onStructure(false) { saving = false; failed = true } }, Modifier.heightIn(min = 48.dp), enabled = !saving) {
+                    if (target.row > 0) TextButton({ saving = true; onStructure(false) { why -> saving = false; failed = why } }, Modifier.heightIn(min = 48.dp), enabled = !saving && !typed) {
                         Text(stringResource(R.string.suite_sheet_add_row), style = HqType.BodySmBold, color = Mts.BrandBlue)
                     }
-                    TextButton({ saving = true; onStructure(true) { saving = false; failed = true } }, Modifier.heightIn(min = 48.dp), enabled = !saving) {
+                    TextButton({ saving = true; onStructure(true) { why -> saving = false; failed = why } }, Modifier.heightIn(min = 48.dp), enabled = !saving && !typed) {
                         Text(stringResource(R.string.suite_sheet_add_column), style = HqType.BodySmBold, color = Mts.BrandBlue)
                     }
                 }
@@ -171,36 +184,43 @@ private fun CellEditDialog(target: EditTarget, onDismiss: () -> Unit, onStructur
         },
         confirmButton = {
             TextButton(
-                onClick = { saving = true; onSave(text) { saving = false; failed = true } },
-                enabled = !saving && text != target.raw,
+                onClick = { saving = true; onSave(text) { why -> saving = false; failed = why } },
+                enabled = !saving && typed,
                 modifier = Modifier.heightIn(min = 48.dp),
             ) { Text(stringResource(R.string.suite_sheet_save), style = HqType.BodyBold, color = Mts.BrandBlue) }
         },
-        dismissButton = { TextButton(onDismiss, Modifier.heightIn(min = 48.dp)) { Text(stringResource(R.string.suite_sheet_cancel), style = HqType.BodyBold, color = Mts.InkMuted) } },
+        dismissButton = { TextButton(leave, Modifier.heightIn(min = 48.dp)) { Text(stringResource(R.string.suite_sheet_cancel), style = HqType.BodyBold, color = Mts.InkMuted) } },
         containerColor = Mts.Surface100,
     )
 }
 
+/** True when every filled cell under the heading is a number. */
+internal fun isNumberColumn(cells: List<SheetCell>): Boolean = cells.any { it.number } && cells.all { it.number || it.text.isBlank() }
+
 @Composable
-private fun SheetGrid(view: SheetView, editable: Boolean, onEdit: (row: Int, col: Int, cell: SheetCell) -> Unit) {
+internal fun SheetGrid(view: SheetView, editable: Boolean, onEdit: (row: Int, col: Int, cell: SheetCell) -> Unit) {
     val summary = view.text
     val columns = view.rows.maxOfOrNull { it.size } ?: 0
     BlockFrame(Modifier.semantics { contentDescription = summary }) {
-        // Column by column, each as wide as its widest cell, so every row lines up under the header.
-        Row(Modifier.horizontalScroll(rememberScrollState())) {
-            for (c in 0 until columns) {
-                Column(Modifier.width(IntrinsicSize.Max)) {
-                    view.rows.forEachIndexed { r, row ->
-                        val header = r == 0 && view.row0 == 0
+        val across = rememberScrollState()
+        Box {
+            GridLayout(columns, Modifier.horizontalScroll(across)) {
+                // A heading sits over its numbers, not at the other side of the column.
+                val numbers = (0 until columns).map { c -> view.row0 == 0 && isNumberColumn(view.rows.drop(1).mapNotNull { it.getOrNull(c) }) }
+                view.rows.forEachIndexed { r, row ->
+                    val header = r == 0 && view.row0 == 0
+                    for (c in 0 until columns) {
                         val cell = row.getOrNull(c) ?: SheetCell("", false, false, false)
                         GridCell(
-                            cell, header,
+                            cell, header, numbers[c],
                             Modifier.background(if (header) Mts.Surface100 else Mts.Surface000),
                             if (editable) ({ onEdit(view.row0 + r, view.col0 + c, cell) }) else null,
                         )
                     }
                 }
             }
+            // A last column cut at the edge can read as a whole number that is wrong, so the edge fades while there is more.
+            if (across.canScrollForward) RightFade()
         }
         if (editable) {
             Text(stringResource(R.string.suite_sheet_edit_hint), style = HqType.Caption, color = Mts.InkMuted, modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp))
@@ -215,10 +235,30 @@ private fun SheetGrid(view: SheetView, editable: Boolean, onEdit: (row: Int, col
     }
 }
 
+/** Cells row by row: each column as wide as its widest cell, each row as high as its tallest, so a name on two lines keeps its own numbers beside it. */
 @Composable
-private fun GridCell(cell: SheetCell, header: Boolean, modifier: Modifier, onLongPress: (() -> Unit)?) {
+private fun GridLayout(columns: Int, modifier: Modifier, cells: @Composable () -> Unit) {
+    Layout(cells, modifier) { all, _ ->
+        if (columns == 0) return@Layout layout(0, 0) {}
+        val rows = all.chunked(columns)
+        val widths = (0 until columns).map { c -> rows.maxOf { it[c].maxIntrinsicWidth(Constraints.Infinity) }.coerceIn(CellMinWidth.roundToPx(), CellMaxWidth.roundToPx()) }
+        val heights = rows.map { row -> row.indices.maxOf { c -> row[c].minIntrinsicHeight(widths[c]) } }
+        val placed = rows.mapIndexed { r, row -> row.mapIndexed { c, cell -> cell.measure(Constraints.fixed(widths[c], heights[r])) } }
+        layout(widths.sum(), heights.sum()) {
+            var y = 0
+            placed.forEachIndexed { r, row ->
+                var x = 0
+                row.forEachIndexed { c, cell -> cell.place(x, y); x += widths[c] }
+                y += heights[r]
+            }
+        }
+    }
+}
+
+@Composable
+private fun GridCell(cell: SheetCell, header: Boolean, numbers: Boolean, modifier: Modifier, onLongPress: (() -> Unit)?) {
     val press = if (onLongPress == null) Modifier else Modifier.combinedClickable(onLongClickLabel = stringResource(R.string.suite_sheet_edit_label), onLongClick = onLongPress, onClick = {})
-    Box(modifier.then(press).fillMaxWidth().widthIn(min = CellMinWidth, max = CellMaxWidth).heightIn(min = 40.dp).padding(horizontal = 12.dp, vertical = 8.dp), contentAlignment = if (cell.number && !header) Alignment.CenterEnd else Alignment.CenterStart) {
+    Box(modifier.then(press).heightIn(min = 40.dp).padding(horizontal = 12.dp, vertical = 8.dp), contentAlignment = if (if (header) numbers else cell.number) Alignment.CenterEnd else Alignment.CenterStart) {
         // A press and hold on a cell edits it, so the cell's text is not selectable.
         DisableSelection {
             Text(

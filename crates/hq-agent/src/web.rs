@@ -135,9 +135,8 @@ impl AgentTool for WebFetchTool {
             "- max_chars (optional): Max characters to return (default 50000)\n\n",
             "Output starts with a provenance line: final URL, content type and extraction ",
             "method. HTML is reduced to the article or main content with its links. ",
-            "Client-rendered pages are recovered from data embedded in the HTML, then from ",
-            "the third-party Jina Reader, which receives only the URL; either is noted in ",
-            "the output.\n\n",
+            "Client-rendered pages are recovered from data embedded in the HTML, which is ",
+            "noted in the output.\n\n",
             "Security: Blocks file://, localhost, and private IP addresses, including via redirects.\n",
             "Images, audio, video and archives are rejected. Use bash + curl for those.",
         )

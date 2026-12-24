@@ -1,0 +1,1 @@
+**Tags written on one line are found.** `tags: rent, water` in a note's properties now counts as two tags in search and in the lists, as it already did when a note is read. A tag that is a number, such as a year, counts too.

@@ -108,7 +108,7 @@ class NoteFileController(
                 val send = Intent(Intent.ACTION_SEND).setType(entry.optString("mime", "").ifBlank { "*/*" })
                     .putExtra(Intent.EXTRA_STREAM, uri).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
                 app.startActivity(Intent.createChooser(send, name).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-                state.update { it.copy(notice = Notice(made.optString("fidelity", ""))) }
+                state.update { it.copy(notice = made.optString("fidelity", "").takeIf { it.isNotBlank() }?.let { text -> Notice(text) }) }
             } catch (e: HqUnavailable) {
                 state.update { it.copy(notice = Notice(app.getString(R.string.chat_file_export_failed))) }
             } catch (e: JSONException) {

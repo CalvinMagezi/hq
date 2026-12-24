@@ -9,6 +9,7 @@ import android.net.Uri
 import android.os.BatteryManager
 import android.os.PowerManager
 import android.provider.DocumentsContract
+import example.hq.spike.NoticeIds
 import example.hq.spike.AlertPoster
 import example.hq.spike.HubService
 import example.hq.spike.R
@@ -172,12 +173,11 @@ object BackupMirror {
         val tap = AlertPoster.open(app, LINK)
         val n = Notification.Builder(app, AlertPoster.UPDATES).setSmallIcon(HubService.statIcon(app)).setContentTitle(w.s(R.string.bk_notice_title))
             .setContentText(body).setContentIntent(tap).setAutoCancel(true).setOnlyAlertOnce(true).build()
-        app.getSystemService(NotificationManager::class.java)?.notify(NOTICE_ID, n)
+        app.getSystemService(NotificationManager::class.java)?.notify(NoticeIds.BACKUP, n)
         runCatching { File(files, REMINDED).writeText(now.toString()) }
     }
 
     const val LINK = "hq://settings/backup"
-    private const val NOTICE_ID = 7_960
 
     /** The owner's chosen folder as a [MirrorFolder] over the system's document tree. */
     private class SafFolder(private val app: Context, private val tree: Uri) : MirrorFolder {

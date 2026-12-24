@@ -99,8 +99,14 @@ pub struct Client {
 impl Client {
     /// Connects to `<dir>/host.sock` with the token from `<dir>/operator.token`.
     pub fn connect(dir: &Path) -> Result<Self, ClientError> {
-        let token = token::load_trusted(dir)
-            .map_err(|e| ClientError::Unreachable(format!("operator token: {e}")))?;
+        let token = token::load_trusted(dir).map_err(|e| {
+            // "operator token" stays in both texts: `hq_tools::machines` looks for it.
+            ClientError::Unreachable(if e.kind() == std::io::ErrorKind::NotFound {
+                "it has not been started on this computer yet (no operator token)".into()
+            } else {
+                format!("operator token: {e}")
+            })
+        })?;
         Self::connect_with_token(dir, &token)
     }
 

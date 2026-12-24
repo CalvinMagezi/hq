@@ -130,9 +130,7 @@ mod tests {
     use crate::chat;
 
     fn db() -> Connection {
-        let conn = Connection::open_in_memory().unwrap();
-        crate::migrations::run(&conn).unwrap();
-        conn
+        crate::test_template::memory()
     }
 
     fn session(conn: &Connection, id: &str, mission: Option<&str>) {

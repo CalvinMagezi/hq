@@ -181,11 +181,21 @@ fn series_xml(spec: &ChartSpec, sheet: &str, i: usize) -> String {
     )
 }
 
+/// How an axis writes its numbers: `5,000,000` once they reach the thousands, plain below that.
+fn axis_format(values: impl Iterator<Item = f64>) -> &'static str {
+    if values.fold(0.0f64, |m, v| m.max(v.abs())) >= 1000.0 {
+        "#,##0"
+    } else {
+        "General"
+    }
+}
+
 fn axis_xml(spec: &ChartSpec) -> String {
     let cat_title = spec.x_title.as_deref().map(title_xml).unwrap_or_default();
     let val_title = spec.y_title.as_deref().map(title_xml).unwrap_or_default();
     format!(
-        r#"<c:catAx><c:axId val="111"/><c:scaling><c:orientation val="minMax"/></c:scaling><c:delete val="0"/><c:axPos val="b"/>{cat_title}<c:numFmt formatCode="General" sourceLinked="0"/><c:tickLblPos val="nextTo"/><c:crossAx val="222"/><c:crosses val="autoZero"/><c:auto val="1"/><c:lblAlgn val="ctr"/><c:lblOffset val="100"/></c:catAx><c:valAx><c:axId val="222"/><c:scaling><c:orientation val="minMax"/></c:scaling><c:delete val="0"/><c:axPos val="l"/><c:majorGridlines/>{val_title}<c:numFmt formatCode="General" sourceLinked="1"/><c:tickLblPos val="nextTo"/><c:crossAx val="111"/><c:crosses val="autoZero"/></c:valAx>"#
+        r#"<c:catAx><c:axId val="111"/><c:scaling><c:orientation val="minMax"/></c:scaling><c:delete val="0"/><c:axPos val="b"/>{cat_title}<c:numFmt formatCode="General" sourceLinked="0"/><c:tickLblPos val="nextTo"/><c:crossAx val="222"/><c:crosses val="autoZero"/><c:auto val="1"/><c:lblAlgn val="ctr"/><c:lblOffset val="100"/></c:catAx><c:valAx><c:axId val="222"/><c:scaling><c:orientation val="minMax"/></c:scaling><c:delete val="0"/><c:axPos val="l"/><c:majorGridlines/>{val_title}<c:numFmt formatCode="{}" sourceLinked="0"/><c:tickLblPos val="nextTo"/><c:crossAx val="111"/><c:crosses val="autoZero"/></c:valAx>"#,
+        axis_format(spec.series.iter().flat_map(|s| s.values.iter().copied()))
     )
 }
 
@@ -193,8 +203,10 @@ fn axis_xml(spec: &ChartSpec) -> String {
 fn scatter_axes(spec: &ChartSpec) -> String {
     let x_title = spec.x_title.as_deref().map(title_xml).unwrap_or_default();
     let y_title = spec.y_title.as_deref().map(title_xml).unwrap_or_default();
+    let x_fmt = axis_format(spec.x_numbers().unwrap_or_default().into_iter());
+    let y_fmt = axis_format(spec.series.iter().flat_map(|s| s.values.iter().copied()));
     format!(
-        r#"<c:valAx><c:axId val="111"/><c:scaling><c:orientation val="minMax"/></c:scaling><c:delete val="0"/><c:axPos val="b"/>{x_title}<c:numFmt formatCode="General" sourceLinked="0"/><c:tickLblPos val="nextTo"/><c:crossAx val="222"/><c:crosses val="autoZero"/><c:crossBetween val="midCat"/></c:valAx><c:valAx><c:axId val="222"/><c:scaling><c:orientation val="minMax"/></c:scaling><c:delete val="0"/><c:axPos val="l"/><c:majorGridlines/>{y_title}<c:numFmt formatCode="General" sourceLinked="0"/><c:tickLblPos val="nextTo"/><c:crossAx val="111"/><c:crosses val="autoZero"/><c:crossBetween val="midCat"/></c:valAx>"#
+        r#"<c:valAx><c:axId val="111"/><c:scaling><c:orientation val="minMax"/></c:scaling><c:delete val="0"/><c:axPos val="b"/>{x_title}<c:numFmt formatCode="{x_fmt}" sourceLinked="0"/><c:tickLblPos val="nextTo"/><c:crossAx val="222"/><c:crosses val="autoZero"/><c:crossBetween val="midCat"/></c:valAx><c:valAx><c:axId val="222"/><c:scaling><c:orientation val="minMax"/></c:scaling><c:delete val="0"/><c:axPos val="l"/><c:majorGridlines/>{y_title}<c:numFmt formatCode="{y_fmt}" sourceLinked="0"/><c:tickLblPos val="nextTo"/><c:crossAx val="111"/><c:crosses val="autoZero"/><c:crossBetween val="midCat"/></c:valAx>"#
     )
 }
 
@@ -247,14 +259,16 @@ pub(crate) fn chart_xml(spec: &ChartSpec, sheet: &str) -> String {
 }
 
 /// The drawing part for one sheet: each chart is placed to the right of the data, stacked down.
-/// `columns` is how many columns the sheet's data uses; `ids` are the relationship ids, one per chart.
-pub(crate) fn drawing_xml(columns: usize, count: usize) -> String {
+/// `columns` is how many columns the sheet's data uses. The first chart starts at row `first_row`,
+/// which must be below the header: a header row repeated on every printed page takes with it a strip
+/// of whatever lies across it.
+pub(crate) fn drawing_xml(columns: usize, first_row: usize, count: usize) -> String {
     let mut s = format!(
         r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><xdr:wsDr xmlns:xdr="{SPREAD_DRAW_NS}" xmlns:a="{DRAW_NS}">"#
     );
     let left = columns + 1;
     for i in 0..count {
-        let top = i * 20;
+        let top = first_row + i * 20;
         s.push_str(&format!(
             r#"<xdr:twoCellAnchor><xdr:from><xdr:col>{left}</xdr:col><xdr:colOff>0</xdr:colOff><xdr:row>{top}</xdr:row><xdr:rowOff>0</xdr:rowOff></xdr:from><xdr:to><xdr:col>{}</xdr:col><xdr:colOff>0</xdr:colOff><xdr:row>{}</xdr:row><xdr:rowOff>0</xdr:rowOff></xdr:to><xdr:graphicFrame macro=""><xdr:nvGraphicFramePr><xdr:cNvPr id="{}" name="Chart {}"/><xdr:cNvGraphicFramePr/></xdr:nvGraphicFramePr><xdr:xfrm><a:off x="0" y="0"/><a:ext cx="0" cy="0"/></xdr:xfrm><a:graphic><a:graphicData uri="{CHART_NS}"><c:chart xmlns:c="{CHART_NS}" xmlns:r="{REL_NS}" r:id="rId{}"/></a:graphicData></a:graphic></xdr:graphicFrame><xdr:clientData/></xdr:twoCellAnchor>"#,
             left + 8,

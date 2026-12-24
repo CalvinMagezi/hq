@@ -71,6 +71,13 @@ class ChatBLogicTest {
         assertNull(secondTarget)
     }
 
+    @Test fun aQuestionIsRunAgainFromMemoryOnlyWhenItIsTheOneThatFailed() {
+        // HQ's saved copy has its own id, so it is known by its words.
+        assertTrue(MessageSendState.isSame("Check the backup\n", UiMessage("m7", Speaker.User, "Check the backup")))
+        // A later question that waited behind that reply failed instead: the older one must not go out in its place.
+        assertFalse(MessageSendState.isSame("Check the backup", UiMessage("m9", Speaker.User, "And the disk")))
+    }
+
     @Test fun shouldReloadOnRejectOnlyWhenTailWasReplaced() {
         assertTrue(MessageSendState.shouldReloadOnReject(replacedId = "u1", threadId = "t1"))
         assertFalse(MessageSendState.shouldReloadOnReject(replacedId = null, threadId = "t1"))

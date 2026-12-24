@@ -99,7 +99,7 @@ fn standing(own: &Build, host: &Build) -> Standing {
 }
 
 fn label(host: &str) -> &str {
-    if host == hq_core::config::NATIVE_HOST || host == hq_core::config::LOCAL_HOST {
+    if hq_core::config::is_own_host(host) {
         "this computer's host"
     } else {
         host

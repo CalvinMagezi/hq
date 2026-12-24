@@ -1,6 +1,7 @@
 use super::MachineProfile;
 use super::probe::probe_machine;
 use super::render::render_markdown;
+use crate::fs_atomic::write_atomic;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -30,11 +31,12 @@ pub(super) fn store(vault_path: &Path, profile: &MachineProfile) -> anyhow::Resu
         touch(&markdown_path(vault_path));
         return Ok(());
     }
-    std::fs::write(markdown_path(vault_path), markdown)?;
-    std::fs::write(
-        json_path(vault_path),
-        serde_json::to_string_pretty(profile)?,
+    // The markdown is compared above, so it goes last: a stop between the two writes both again.
+    write_atomic(
+        &json_path(vault_path),
+        serde_json::to_string_pretty(profile)?.as_bytes(),
     )?;
+    write_atomic(&markdown_path(vault_path), markdown.as_bytes())?;
     Ok(())
 }
 
@@ -43,6 +45,15 @@ fn touch(path: &Path) {
     if let Ok(file) = std::fs::OpenOptions::new().write(true).open(path) {
         let _ = file.set_modified(std::time::SystemTime::now());
     }
+}
+
+/// How long ago the cached profile was last found to be true.
+pub fn cached_age(vault_path: &Path) -> Option<Duration> {
+    std::fs::metadata(markdown_path(vault_path))
+        .and_then(|m| m.modified())
+        .ok()?
+        .elapsed()
+        .ok()
 }
 
 /// Read the cached structured profile, if the daemon has written one.
@@ -62,11 +73,7 @@ pub fn load_cached(vault_path: &Path, max_age: Duration) -> Option<String> {
     if content.trim().is_empty() {
         return None;
     }
-    let age = std::fs::metadata(&path)
-        .and_then(|m| m.modified())
-        .ok()
-        .and_then(|t| t.elapsed().ok());
-    match age {
+    match cached_age(vault_path) {
         Some(a) if a > max_age => {
             tracing::warn!(?path, age_secs = a.as_secs(), "machine profile is stale");
             Some(format!(

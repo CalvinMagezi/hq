@@ -116,7 +116,7 @@ impl PendingStore {
         if let Some(p) = path.parent() {
             std::fs::create_dir_all(p)?;
         }
-        std::fs::write(&path, serde_json::to_string_pretty(self)?)?;
+        hq_core::fs_atomic::write_atomic(&path, serde_json::to_string_pretty(self)?.as_bytes())?;
         Ok(())
     }
 }

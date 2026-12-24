@@ -85,6 +85,6 @@ What is not done: the forward and the pairing are set up by hand today (the serv
 
 ## On the phone
 
-Settings, Backup and about, has a Cold storage card. It lists the sinks and whether each answers now, **Add a paired machine** makes a peer sink (a name and the forwarded address, such as `127.0.0.1:5700`) and shows its recovery code once with an "I wrote it down" button, and **Check it** asks for the recovery code and fetches a spread of the sink's originals to prove each still opens. The phone sends the code for that one call; HQ keeps it nowhere, and a wrong code is refused before anything is read.
+Settings, Backup and about, has a Cold storage card. It lists the sinks and whether each answers now, **Add a paired computer** makes a peer sink (a name and the forwarded address, such as `127.0.0.1:5700`) and shows its recovery code once with an "I wrote it down" button, and **Check it** asks for the recovery code and fetches a spread of the sink's originals to prove each still opens. The phone sends the code for that one call; HQ keeps it nowhere, and a wrong code is refused before anything is read.
 
 A folder on a card or drive needs Android's folder picker, so it is still made on a computer (`hq suite sink add`). `GET /api/suite/sinks`, `POST /api/suite/sinks/peer` and `POST /api/suite/sinks/check` are the routes behind the card.

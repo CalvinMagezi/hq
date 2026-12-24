@@ -2,7 +2,7 @@
 
 use anyhow::Result;
 use async_trait::async_trait;
-use hq_core::types::ValidationResult;
+use hq_core::types::{ValidationBehavior, ValidationResult};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::borrow::Cow;
@@ -180,15 +180,58 @@ pub trait HqTool: Send + Sync {
 /// Run `validate`, then `execute` only when it passes. Every caller of an
 /// `HqTool` goes through here, so a tool's validation is never skipped.
 pub async fn validate_and_execute(tool: &dyn HqTool, args: Value) -> Result<Value> {
-    let args = if tool.checks_arguments() {
-        checked_arguments(tool, args)?
-    } else {
-        args
-    };
+    if tool.checks_arguments() {
+        return validated(tool, checked_arguments(tool, args)?).await;
+    }
+    let ignored = crate::arg_check::likely_ignored(&tool.parameters(), &args);
+    let result = validated(tool, args).await;
+    if ignored.is_empty() {
+        return result;
+    }
+    let ignored = ignored.join("; ");
+    match result {
+        Ok(Value::Object(mut answer)) => {
+            answer.insert(
+                IGNORED_KEY.to_string(),
+                Value::String(format!(
+                    "{ignored}. That part of the call was probably not used."
+                )),
+            );
+            Ok(Value::Object(answer))
+        }
+        Ok(answer) => Ok(answer),
+        Err(e) => {
+            let said = format!("{e} ({ignored})");
+            Err(e.context(said))
+        }
+    }
+}
+
+/// Where the answer of a tool that does not check its arguments says which of them it probably
+/// passed over. Without it a call with a wrong name does nothing and looks like it worked.
+const IGNORED_KEY: &str = "arguments_ignored";
+
+async fn validated(tool: &dyn HqTool, args: Value) -> Result<Value> {
     if let ValidationResult::Err { message, .. } = tool.validate(&args).await {
         anyhow::bail!("{message}");
     }
     tool.execute(args).await
+}
+
+/// What [`validate_and_execute`] would refuse before running anything. The chat asks this before it
+/// puts a call on the owner's card, so nobody approves a call that could never have run.
+pub async fn check_before_asking(tool: &dyn HqTool, args: &Value) -> ValidationResult {
+    if !tool.checks_arguments() {
+        return tool.validate(args).await;
+    }
+    match checked_arguments(tool, args.clone()) {
+        Ok(args) => tool.validate(&args).await,
+        Err(e) => ValidationResult::Err {
+            message: format!("{e:#}"),
+            error_code: 0,
+            behavior: ValidationBehavior::Block,
+        },
+    }
 }
 
 /// The arguments with harmless slips fixed, or an error naming everything still wrong and the
@@ -1116,6 +1159,23 @@ mod tests {
         }
     }
 
+    struct Fails;
+    #[async_trait::async_trait]
+    impl HqTool for Fails {
+        fn name(&self) -> &str {
+            "fails"
+        }
+        fn description(&self) -> &str {
+            "test"
+        }
+        fn parameters(&self) -> Value {
+            serde_json::json!({"type": "object", "properties": {"path": {"type": "string"}}})
+        }
+        async fn execute(&self, _: Value) -> Result<Value> {
+            Err(anyhow::Error::new(std::fmt::Error).context("cannot read it"))
+        }
+    }
+
     #[tokio::test]
     async fn a_tool_that_opts_in_gets_a_specific_error_and_slips_fixed() {
         let tool = Strict { strict: true };
@@ -1147,10 +1207,31 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_tool_that_does_not_opt_in_is_left_exactly_as_it_was() {
+    async fn a_tool_that_does_not_opt_in_runs_as_asked_and_says_what_it_passed_over() {
         let tool = Strict { strict: false };
         let args = serde_json::json!({"file": "a.md", "limit": "5"});
-        let out = validate_and_execute(&tool, args.clone()).await.unwrap();
-        assert_eq!(out, args, "no check, no fix");
+        let mut out = validate_and_execute(&tool, args.clone()).await.unwrap();
+        let said = out.as_object_mut().unwrap().remove(IGNORED_KEY).unwrap();
+        assert_eq!(
+            out, args,
+            "nothing is fixed, so what was approved is what ran"
+        );
+        assert_eq!(
+            said,
+            "`file` is not an argument; `limit` should be a whole number, not a string. That part \
+             of the call was probably not used."
+        );
+
+        let fine = serde_json::json!({"path": "a.md", "limit": 5});
+        let out = validate_and_execute(&tool, fine.clone()).await.unwrap();
+        assert_eq!(out, fine, "a good call gets nothing extra");
+    }
+
+    #[tokio::test]
+    async fn an_error_names_the_wrong_argument_and_keeps_its_type() {
+        let args = serde_json::json!({"file": "a.md"});
+        let e = validate_and_execute(&Fails, args).await.unwrap_err();
+        assert_eq!(e.to_string(), "cannot read it (`file` is not an argument)");
+        assert!(e.downcast_ref::<std::fmt::Error>().is_some());
     }
 }

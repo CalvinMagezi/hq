@@ -180,7 +180,7 @@ async fn check_provider_health(config: &HqConfig, model_override: Option<&str>, 
                     dim = render::fg(&theme.text_dim),
                 );
                 println!(
-                    "\x1b[{dim}m  Or switch to cloud: `hq config set local_only false` then restart\x1b[0m",
+                    "\x1b[{dim}m  Or switch to cloud: `hq config local_only false` then restart\x1b[0m",
                     dim = render::fg(&theme.text_dim),
                 );
             }
@@ -495,9 +495,11 @@ async fn run_agent_chat(
                             err = render::fg(&theme.error),
                         );
                     }
-                    SessionResult::TimeLimitReached(_) => {
+                    SessionResult::TimeLimitReached(text) => {
+                        // The last line says which limit it was.
                         println!(
-                            "\x1b[{warn}m  [time limit reached]\x1b[0m",
+                            "\x1b[{warn}m  [{why}]\x1b[0m",
+                            why = text.lines().last().unwrap_or_default().trim_matches('_'),
                             warn = render::fg(&theme.warning),
                         );
                     }

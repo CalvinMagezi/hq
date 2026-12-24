@@ -1,4 +1,5 @@
 import { expect, test } from 'bun:test'
+import { HqHttpError } from '~/lib/hqAuth'
 import { MAX_BACKOFF_MS, backoffDelay, createPoller } from './usePolled'
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
@@ -147,4 +148,17 @@ test('a period of 0 means no timer: it loads on start and on refresh only', asyn
   await poller.refresh()
   expect(loads).toBe(2)
   poller.stop()
+})
+
+test('with no timer, a load that failed is tried again on its own, but a refusal is not', async () => {
+  const run = async (err: Error) => {
+    const errors: string[] = []
+    const poller = createPoller({ load: async () => Promise.reject(err), onData: () => {}, onError: (m) => errors.push(m), everyMs: 0, retryMs: 5 })
+    poller.start()
+    await sleep(60)
+    poller.stop()
+    return errors
+  }
+  expect((await run(new HqHttpError('HQ is starting', 503))).length).toBeGreaterThan(1)
+  expect(await run(new HqHttpError('No such helper', 404))).toEqual(['No such helper'])
 })

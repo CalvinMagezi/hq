@@ -7,9 +7,11 @@ mod catalog;
 pub mod context;
 mod credits;
 mod drop_output;
+mod loaded_tools;
 pub mod r#loop;
 mod meter;
 mod read_script;
+mod repeats;
 pub mod routing;
 mod run_steps;
 mod skills;
@@ -23,7 +25,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64};
 use std::time::{Duration, Instant};
 use tokio::sync::Mutex;
 
-use hq_core::types::{ChatMessage, EnvelopeKind, EventSource, SessionEventEnvelope};
+use hq_core::types::{ChatMessage, EnvelopeKind, EventSource, MessageRole, SessionEventEnvelope};
 use hq_llm::provider::LlmProvider;
 
 use crate::backend::{ApiBackend, SessionBackend};
@@ -297,6 +299,9 @@ pub struct AgentSession {
     /// Offer the model `read_script` (see `read_script.rs`). Fixed for the session, like
     /// `drop_tool_output`.
     pub(super) read_script: bool,
+    /// Leave the declared tools as they are when `tool_search` loads one, and have the model run it
+    /// through `call_tool` (see `loaded_tools.rs`). Set with `context_fold.stable_tools`.
+    pub(super) stable_tools: bool,
     /// The taint its governed tools share, so the skill review knows whether the session read
     /// text an outsider could have written. `None` (a session not built by `SessionBuilder`)
     /// counts as tainted.
@@ -379,6 +384,7 @@ impl AgentSession {
             vault_path: None,
             drop_tool_output: false,
             read_script: false,
+            stable_tools: false,
             taint: None,
             egress_gate: None,
             start_time: Instant::now(),
@@ -561,6 +567,24 @@ impl AgentSession {
     /// Context for the next prompt only; see the `turn_context` field.
     pub fn set_turn_context(&mut self, context: String) {
         self.turn_context = (!context.trim().is_empty()).then_some(context);
+    }
+
+    /// Puts `text` before what the next prompt's note already says.
+    pub(crate) fn prepend_turn_context(&mut self, text: String) {
+        let note = match self.turn_context.take() {
+            Some(existing) => format!("{text}\n{existing}"),
+            None => text,
+        };
+        self.set_turn_context(note);
+    }
+
+    /// Puts `text` after what the next prompt's note already says.
+    pub(crate) fn append_turn_context(&mut self, text: String) {
+        let note = match self.turn_context.take() {
+            Some(existing) => format!("{existing}\n{text}"),
+            None => text,
+        };
+        self.set_turn_context(note);
     }
 
     /// Keep the deferred-tool list out of the system message; see the `catalog_in_note` field.
@@ -784,28 +808,62 @@ impl AgentSession {
         Arc::clone(&self.pending_steer)
     }
 
+    /// What a run that did not get to its end leaves behind: what it wrote between its steps, then
+    /// `last_words`, then the files it changed. The oldest text goes first when there is too much.
+    pub(crate) fn unfinished_work(&self, last_words: &str) -> String {
+        const MAX_CHARS: usize = 8_000;
+        let last_words = last_words.trim();
+        let mut parts: Vec<&str> = Vec::new();
+        let mut size = last_words.chars().count();
+        if !last_words.is_empty() {
+            parts.push(last_words);
+        }
+        for m in self.messages.iter().rev() {
+            let text = m.content.trim();
+            if m.role != MessageRole::Assistant || text.is_empty() || last_words.contains(text) {
+                continue;
+            }
+            size += text.chars().count();
+            if size > MAX_CHARS && !parts.is_empty() {
+                break;
+            }
+            parts.push(text);
+        }
+        parts.reverse();
+        let mut report = parts.join("\n\n");
+        if !self.files_touched.is_empty() {
+            if !report.is_empty() {
+                report.push_str("\n\n");
+            }
+            report.push_str("Files changed: ");
+            report.push_str(&self.files_touched.join(", "));
+        }
+        report
+    }
+
     /// Builds a human-readable summary of what the session accomplished before cancellation.
     pub fn build_cancel_summary(&self) -> String {
-        let elapsed = self.start_time.elapsed();
-        let secs = elapsed.as_secs();
-        let (h, m, s) = (secs / 3600, (secs % 3600) / 60, secs % 60);
-        let time_str = if h > 0 {
-            format!("{h}h {m}m {s}s")
+        let after = spell_duration(self.start_time.elapsed());
+        if self.files_touched.is_empty() {
+            format!("Stopped after {after}. No files were changed.")
         } else {
-            format!("{m}m {s}s")
-        };
-
-        let files = if self.files_touched.is_empty() {
-            "none".to_string()
-        } else {
-            self.files_touched.join(", ")
-        };
-
-        format!(
-            "Cancelled after {time_str} / {} tool calls.\nFiles modified: {files}",
-            self.tool_call_count
-        )
+            format!(
+                "Stopped after {after}. Files changed: {}",
+                self.files_touched.join(", ")
+            )
+        }
     }
+}
+
+/// A length of time in words, as long as it needs to be: "45 seconds", "3 minutes", "5 hours".
+fn spell_duration(d: Duration) -> String {
+    let secs = d.as_secs();
+    let (n, unit) = match secs {
+        0..60 => (secs, "second"),
+        60..3600 => (secs / 60, "minute"),
+        _ => (secs / 3600, "hour"),
+    };
+    format!("{n} {unit}{}", if n == 1 { "" } else { "s" })
 }
 
 #[cfg(test)]
@@ -860,8 +918,11 @@ pub(super) fn message_token_estimate(msg: &ChatMessage) -> usize {
         .iter()
         .map(|c| estimate_token_count(&c.name) + estimate_token_count(&c.arguments.to_string()))
         .sum();
-    estimate_token_count(&msg.content) + calls
+    estimate_token_count(&msg.content) + calls + msg.image_parts.len() * PICTURE_TOKENS
 }
+
+/// What a picture is counted as. Services charge by size, from a few hundred to a few thousand.
+const PICTURE_TOKENS: usize = 1_500;
 
 #[cfg(test)]
 mod token_estimate_tests {

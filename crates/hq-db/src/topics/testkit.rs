@@ -3,9 +3,8 @@
 use rusqlite::{Connection, params};
 
 pub fn migrated() -> Connection {
-    let conn = Connection::open_in_memory().unwrap();
+    let conn = crate::test_template::memory();
     conn.execute_batch("PRAGMA foreign_keys=ON;").unwrap();
-    crate::migrations::run(&conn).unwrap();
     conn
 }
 

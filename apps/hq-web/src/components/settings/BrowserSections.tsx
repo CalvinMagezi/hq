@@ -103,12 +103,12 @@ export function DataUsedPage() {
       <div className={idleOver ? 'a-card warn' : 'a-card'}>
         <b>{t('data_idle_title')}</b>
         <span className="a-muted">{t('data_idle_body')}</span>
-        <span className="a-muted">{numbers?.idle != null ? formatSize(numbers.idle) : ''}</span>
+        {numbers?.idle != null && <span className="a-muted">{formatSize(numbers.idle)}</span>}
         {idleOver && <span className="a-muted">{t('data_idle_over')}</span>}
       </div>
       <div className="a-card">
         <b>{t('data_chat_first')}</b>
-        <span className="a-muted">{numbers?.first != null ? formatSize(numbers.first) : ''}</span>
+        <span className="a-muted">{numbers?.first != null ? formatSize(numbers.first) : t('data_not_measured')}</span>
       </div>
       <p className="a-muted a-body-sm">{t('data_note')}</p>
     </div>

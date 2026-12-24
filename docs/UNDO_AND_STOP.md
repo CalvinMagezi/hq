@@ -2,7 +2,7 @@
 audience: owner
 order: 86
 summary: "Take back what one reply changed with Undo, or take back every permission at once with Stop everything."
-updated: 2026-12-08
+updated: 2026-12-23
 ---
 
 # Undo and Stop everything
@@ -35,8 +35,11 @@ command run on a computer: those are the things HQ asks you about before it does
 **Stop everything** is on the Helpers page on the web and the phone (`hq stop-everything` in a
 terminal). One press, and HQ:
 
-- takes back every command and folder you allowed on a computer, every folder allowed for helpers,
-  every sandbox grant and every standing rule;
+- stops what it is doing: every reply it is in the middle of, in any chat, and the work it started
+  inside itself. What a reply had written so far stays (from a terminal, a reply in progress goes on;
+  stop it in the app);
+- takes back every command and folder you allowed on a computer, every command and folder allowed for
+  helpers, every sandbox grant and every standing rule;
 - declines every request still waiting for your yes or no;
 - ends every approval to run a helper without its sandbox;
 - stops every running helper. Helpers keep their work and can be resumed.
@@ -48,7 +51,7 @@ No model can press it. The route sits behind your own sign-in, and a test fails 
 can call ever names it. HQ can tell you where the button is.
 
 Not covered on purpose: a computer's own lockdown (`host_lockdown`, which is undone only at that
-machine), what the claude.ai connector was granted, and the sites HQ may read without asking (those are
+machine), a reply being written in Telegram or Discord, what the claude.ai connector was granted, and the sites HQ may read without asking (those are
 on the Access page).
 
 The exact order of steps and the code are in [Owner approval](security/OWNER_APPROVAL.md#stop-everything).

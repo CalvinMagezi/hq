@@ -2,7 +2,7 @@
 // browser's, so "this evening" is the evening where they are. Pure: every function takes the clock.
 
 import { t, type StringKey } from '~/strings'
-import { clockTime, daysAgo, shortDay, weekday, zoneOffsetMinutes } from './time'
+import { clockTime, daysAgo, shortDay, weekday, zoneOffsetMinutes, zoneParts, type ZoneParts } from './time'
 
 const MINUTE_MS = 60_000
 const HOUR_MS = 60 * MINUTE_MS
@@ -11,34 +11,6 @@ const EVENING_HOUR = 18
 const MORNING_HOUR = 9
 /** An evening choice that is nearly now is not offered: it would ring while the person is still looking. */
 const EVENING_MIN_LEAD_MS = 30 * MINUTE_MS
-
-export interface ZoneParts {
-  year: number
-  month: number
-  day: number
-  hour: number
-  minute: number
-  /** 1 is Monday, 7 is Sunday. */
-  weekday: number
-}
-
-const WEEKDAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun']
-
-export function zoneParts(ms: number, zone: string): ZoneParts {
-  const parts = new Intl.DateTimeFormat('en-US', {
-    timeZone: zone,
-    hourCycle: 'h23',
-    year: 'numeric',
-    month: 'numeric',
-    day: 'numeric',
-    hour: 'numeric',
-    minute: 'numeric',
-    weekday: 'short',
-  }).formatToParts(ms)
-  const num = (type: string) => Number(parts.find((p) => p.type === type)?.value ?? 0)
-  const weekday = WEEKDAYS.indexOf(parts.find((p) => p.type === 'weekday')?.value ?? 'Mon') + 1
-  return { year: num('year'), month: num('month'), day: num('day'), hour: num('hour'), minute: num('minute'), weekday }
-}
 
 const HALF_HOUR_MS = 30 * MINUTE_MS
 

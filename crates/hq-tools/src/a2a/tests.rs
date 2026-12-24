@@ -1130,6 +1130,53 @@ fn a_spawn_from_a_session_becomes_a_delegation_of_the_same_work() {
 }
 
 #[test]
+fn a_spawn_from_inside_a_session_keeps_its_worktree_paths_policy_and_weight() {
+    use crate::harness_session::weight::Weight;
+    let (request, ignored) = spawn_as_delegation(&json!({
+        "prompt": "Rewrite the parser",
+        "done_criteria": "all parser tests pass",
+        "worktree": { "branch": "hq/parser" },
+        "owns": ["crates/x/src"],
+        "policy": "reviewer",
+        "weight": "heavy",
+        "skills": ["rust"],
+        "sandbox": "on",
+        "job_card": false,
+    }))
+    .unwrap();
+    assert!(
+        matches!(request.worktree, delegation::DelegatedTree::Base(_)),
+        "a worker asked for in its own worktree never lands in the lead's folder"
+    );
+    assert_eq!(request.owns, ["crates/x/src"]);
+    assert_eq!(request.policy.as_deref(), Some("reviewer"));
+    assert_eq!(request.work().weight, Weight::Heavy);
+    assert_eq!(
+        ignored,
+        ["skills"],
+        "what cannot be passed on is named, and defaults are not"
+    );
+}
+
+#[test]
+fn a_delegation_is_weighed_from_its_brief_when_nobody_says() {
+    use crate::harness_session::weight::Weight;
+    let weigh = |description: String| {
+        Delegation::from_args(&json!({
+            "title": "Parser",
+            "description": description,
+            "purpose": "code",
+            "done_criteria": ["all parser tests pass"],
+        }))
+        .unwrap()
+        .work()
+        .weight
+    };
+    assert_eq!(weigh("Fix the parser".into()), Weight::Standard);
+    assert_eq!(weigh("detail ".repeat(500)), Weight::Heavy);
+}
+
+#[test]
 fn a_delegation_without_done_criteria_is_refused_and_says_what_to_pass() {
     let bare = json!({ "title": "Audit CI", "description": "Look at the slow CI jobs." });
     let err = Delegation::from_args(&bare).unwrap_err().to_string();
@@ -1997,7 +2044,7 @@ async fn the_roll_up_and_the_lead_say_what_did_not_run_and_do_not_say_finished()
     let lead = messages(&w);
     assert_eq!(lead.len(), 1, "{lead:?}");
     assert!(
-        lead[0].contains("1 part(s) you asked for did not run")
+        lead[0].contains("1 part you asked for did not run")
             && lead[0].contains("Part two was asked for and never started"),
         "{}",
         lead[0]
@@ -2018,11 +2065,11 @@ async fn the_roll_up_and_the_lead_say_what_did_not_run_and_do_not_say_finished()
         })
         .unwrap();
     assert!(
-        title.starts_with("Team stopped short, 1 part(s) did not run"),
+        title.starts_with("Team stopped short, 1 part did not run"),
         "{title}"
     );
     assert!(
-        summary.contains("1 part(s) did not run: Part two"),
+        summary.contains("1 part did not run: Part two"),
         "{summary}"
     );
 

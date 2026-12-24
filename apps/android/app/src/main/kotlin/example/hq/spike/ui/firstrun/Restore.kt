@@ -249,7 +249,7 @@ object Restore {
                 is BackupSecret.Words -> secretFile.writeText(RestoreLogic.wordsFileText(secret.text))
             }
             wipe(into)
-            val lib = File(app.applicationInfo.nativeLibraryDir, "libhq.so")
+            val lib = example.hq.spike.engine.HqBinary.current(app)
             val args = RestoreLogic.args(lib.path, File(work, ARCHIVE).path, into.path, secretFile.path, kindOf(secret))
             val output = File(work, OUTPUT)
             val pb = ProcessBuilder(args).redirectErrorStream(true).redirectOutput(output)

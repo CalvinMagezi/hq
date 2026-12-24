@@ -35,6 +35,7 @@ import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -48,13 +49,16 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import example.hq.spike.R
 import example.hq.spike.ui.chat.Spinner
+import example.hq.spike.ui.inbox.AnswerPair
 import example.hq.spike.ui.inbox.PrimaryButton
 import example.hq.spike.ui.shell.HqIcons
+import example.hq.spike.ui.shell.NewButton
 import example.hq.spike.ui.shell.pressClick
 import example.hq.spike.ui.shell.pressFrame
 import example.hq.spike.ui.theme.HqType
@@ -69,15 +73,14 @@ private const val LINE_MS = 4_000L
 @Composable
 fun HelpersScreen(shownUi: HelpersUi, actions: HelpersActions) {
     val ui = shownUi.copy(words = example.hq.spike.ui.shell.rememberWords())
+    val list = androidx.compose.foundation.lazy.rememberLazyListState()
+    example.hq.spike.ui.shell.ReselectEffect(example.hq.spike.ui.shell.Place.Helpers, list)
     Box(Modifier.fillMaxSize()) {
         Column(Modifier.fillMaxSize()) {
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Box(Modifier.weight(1f)) { Chips(ui, actions) }
-                StopEverythingPill(Modifier.padding(end = 16.dp)) { actions.onStopEverythingAsk(true) }
-            }
-            Feed(ui, actions)
+            Chips(ui, actions)
+            Feed(ui, list, actions)
         }
-        StartButton(Modifier.align(Alignment.BottomEnd).padding(16.dp), actions.onStartOpen)
+        NewButton(stringResource(R.string.helpers_start_a_helper), list, Modifier.align(Alignment.BottomEnd).padding(16.dp), onClick = actions.onStartOpen)
         ui.line?.let { Snack(it, actions.onDismissLine, Modifier.align(Alignment.BottomCenter).padding(bottom = 4.dp)) }
     }
 }
@@ -87,7 +90,7 @@ private fun Chips(ui: HelpersUi, actions: HelpersActions) {
     Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 10.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         HelperFilter.entries.forEach { f ->
             val on = f == ui.filter
-            val count = if (f == HelperFilter.All) null else ui.count(f)
+            val count = if (f == HelperFilter.All) null else ui.count(f).takeIf { it > 0 }
             val label = stringResource(when (f) { HelperFilter.All -> R.string.helpers_filter_all; HelperFilter.Needs -> R.string.helpers_needs_your_ok; HelperFilter.Working -> R.string.helpers_filter_working; HelperFilter.Finished -> R.string.helpers_finished })
             Box(
                 Modifier.heightIn(min = 48.dp).clip(CircleShape).selectable(selected = on, role = Role.Tab, onClick = { actions.onFilter(f) }),
@@ -102,23 +105,21 @@ private fun Chips(ui: HelpersUi, actions: HelpersActions) {
     }
 }
 
-/** Always there at the top of Helpers, whatever the filter and whether or not any helper runs: the one control that takes everything back. */
+/** Always there in the top bar of Helpers, whatever the filter and whether or not any helper runs: the one control that takes everything back. It asks first. */
 @Composable
-private fun StopEverythingPill(modifier: Modifier, onClick: () -> Unit) {
-    OutlineButton(stringResource(R.string.stop_everything_act), modifier.testTag("stop-everything"), color = Mts.DangerText, onClick = onClick)
+fun StopEverythingButton(onClick: () -> Unit) {
+    IconButton(onClick, Modifier.size(48.dp).testTag("stop-everything")) { Icon(HqIcons.Stop, stringResource(R.string.stop_everything_act), Modifier.size(24.dp), tint = Mts.DangerText) }
 }
 
 @Composable
-private fun Feed(ui: HelpersUi, actions: HelpersActions) {
+private fun Feed(ui: HelpersUi, list: androidx.compose.foundation.lazy.LazyListState, actions: HelpersActions) {
     val shown = ui.cards.filter { matches(it, ui.filter) }
     val live = shown.filter { it.state != HelperState.Finished && it.state != HelperState.Stopped }
     val past = shown.filter { it.state == HelperState.Finished || it.state == HelperState.Stopped }
-    val list = androidx.compose.foundation.lazy.rememberLazyListState()
-    example.hq.spike.ui.shell.ReselectEffect(example.hq.spike.ui.shell.Place.Helpers, list)
     LazyColumn(Modifier.fillMaxSize(), state = list, contentPadding = PaddingValues(start = 16.dp, top = 4.dp, end = 16.dp, bottom = 104.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         if (ui.unanswered) item(key = "unanswered") { example.hq.spike.ui.shell.NotAnsweringLine(stringResource(R.string.helpers_offline_line), actions.onRefresh) }
         val board = ui.laneBoard
-        if (ui.filter == HelperFilter.All && ui.loaded && !ui.unanswered && (board.lines.isNotEmpty() || board.quiet.isNotEmpty())) item(key = "lanes") { LanesBlock(board, picked = ui.lane, onPick = actions.onLane, onShowNeeds = { actions.onLane(null); actions.onFilter(HelperFilter.Needs) }) }
+        if (ui.filter == HelperFilter.All && ui.loaded && !ui.unanswered && (board.lines.isNotEmpty() || board.quiet.isNotEmpty())) item(key = "lanes") { LanesBlock(board, picked = ui.lane, onPick = actions.onLane) }
         ui.lane?.let { lane -> item(key = "lane-picked") { LanePickedLine(lane, onClear = { actions.onLane(null) }) } }
         if (shown.isEmpty() && ui.loaded && !ui.unanswered) item { Text(emptyWords(ui.filter), style = HqType.BodySm, color = Mts.InkMuted, modifier = Modifier.padding(vertical = 8.dp)) }
         items(live, key = { it.id }) { HelperCardView(it, actions) }
@@ -159,10 +160,7 @@ private fun HelperCardView(c: HelperCard, actions: HelpersActions) {
             if (c.ask.kind == AskKind.Command) Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).background(Mts.Surface000).padding(horizontal = 10.dp, vertical = 8.dp)) {
                 c.ask.detail.forEach { Text(it, style = HqType.Caption.copy(fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace, fontSize = 12.sp, lineHeight = 17.sp), color = Mts.Ink) }
             }
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                PrimaryButton(stringResource(R.string.notice_action_allow_once), Modifier.weight(1f)) { actions.onAllow(c.sessionId, c.ask) }
-                OutlineButton(stringResource(R.string.confirm_not_now), Modifier.weight(1f)) { actions.onNotNow(c.sessionId, c.ask) }
-            }
+            AnswerPair(stringResource(R.string.notice_action_allow_once), enabled = true, sending = false, onDecline = { actions.onNotNow(c.sessionId, c.ask) }, onAllow = { actions.onAllow(c.sessionId, c.ask) })
             Text(HelperWords.allowHint(example.hq.spike.ui.shell.rememberWords(), c.ask), style = SmallText, color = Mts.InkMuted)
         } else if (waiting) {
             // What it asks is too long to read here, or cannot be read at all: the owner reads all of it on the helper's own page.
@@ -192,9 +190,9 @@ private const val SWEEP_SHARE = 0.4f
 internal fun OutlineButton(label: String, modifier: Modifier = Modifier, enabled: Boolean = true, color: Color = Mts.Ink, maxLines: Int = 1, onClick: () -> Unit) {
     val press = example.hq.spike.ui.shell.rememberPress()
     Box(
-        modifier.heightIn(min = 48.dp).pressFrame(press, enabled).clip(CircleShape).border(1.dp, Mts.Line, CircleShape).pressClick(press, enabled, onClick = onClick).padding(horizontal = 24.dp),
+        modifier.heightIn(min = 48.dp).pressFrame(press, enabled).clip(CircleShape).border(1.dp, Mts.Line, CircleShape).pressClick(press, enabled, onClick = onClick).padding(horizontal = 16.dp, vertical = 8.dp),
         contentAlignment = Alignment.Center,
-    ) { Text(label, style = HqType.BodySmBold, color = color, maxLines = maxLines) }
+    ) { Text(label, style = HqType.BodySmBold, color = if (enabled) color else Mts.InkMuted, maxLines = maxLines, textAlign = TextAlign.Center) }
 }
 
 @Composable
@@ -240,14 +238,6 @@ private fun PastRow(c: HelperCard, onClick: () -> Unit) {
         c.said?.let { Text(it, style = SmallText, color = Mts.InkMuted, maxLines = 3, overflow = TextOverflow.Ellipsis) }
         c.unsure?.let { Text(it, style = SmallText, color = Mts.Amber, maxLines = 3, overflow = TextOverflow.Ellipsis) }
     }
-}
-
-@Composable
-private fun StartButton(modifier: Modifier, onClick: () -> Unit) {
-    Row(
-        modifier.heightIn(min = 56.dp).clip(CircleShape).background(Mts.BrandGreen).clickable(role = Role.Button, onClick = onClick).padding(start = 20.dp, end = 24.dp),
-        horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically,
-    ) { Icon(HqIcons.Plus, null, Modifier.size(24.dp), tint = Mts.OnGreen); Text(stringResource(R.string.helpers_start_a_helper), style = HqType.BodySmBold, color = Mts.OnGreen) }
 }
 
 @Composable

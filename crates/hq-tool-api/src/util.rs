@@ -74,6 +74,21 @@ pub fn lexically_normalize(path: &Path) -> std::path::PathBuf {
     out
 }
 
+/// An error as the model should read it: what was being done, then why it failed. Printing an error
+/// plainly gives only the first part, so "reading note: a.md" never said there is no such note. A
+/// reason already said is not repeated, and one that names a web address is left out, since the
+/// address of a failed request can hold a key.
+pub fn error_text(error: &anyhow::Error) -> String {
+    let mut said = error.to_string();
+    for cause in error.chain().skip(1).map(ToString::to_string) {
+        if !cause.is_empty() && !said.contains(&cause) && !cause.contains("://") {
+            said.push_str(": ");
+            said.push_str(&cause);
+        }
+    }
+    said
+}
+
 /// Generate a unique ID with a customizable prefix.
 ///
 /// Format: `{prefix}-{timestamp_ms}-{uuid_fragment}`
@@ -86,6 +101,22 @@ pub fn generate_id(prefix: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_error_says_why_once_and_never_repeats_a_web_address() {
+        let gone = std::fs::read_to_string("/no/such/file").unwrap_err();
+        let e = anyhow::Error::new(gone).context("reading note: a.md");
+        let said = error_text(&e);
+        assert!(
+            said.starts_with("reading note: a.md: No such file"),
+            "{said}"
+        );
+        assert_eq!(error_text(&e.context(said.clone())), said);
+
+        let e = anyhow::anyhow!("error sending request for url (https://example.com/?key=abc)")
+            .context("the page did not load");
+        assert_eq!(error_text(&e), "the page did not load");
+    }
 
     #[test]
     fn assert_within_vault_rejects_dotdot_traversal_to_a_not_yet_existing_target() {

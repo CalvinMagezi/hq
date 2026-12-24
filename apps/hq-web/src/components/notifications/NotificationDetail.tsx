@@ -4,7 +4,7 @@ import { useState } from 'react'
 import { PaneHead } from '~/components/ui/Panes'
 import { allowLabel, allowTone, quoteArgs } from '~/components/ui/ApprovalCard'
 import { SandboxGrantActions } from '~/components/ui/SandboxGrantCard'
-import { answerErrorLine, lapsed, REQUEST_LIFETIME_MS, serverHqLine } from '~/lib/inboxCard'
+import { answerErrorLine, cardKind, lapsed, REQUEST_LIFETIME_MS, serverHqLine } from '~/lib/inboxCard'
 import { silenceTopicOf, type NotificationActionOpts, type NotificationItem, type SilenceTopic } from '~/lib/notificationsApi'
 import { ReminderActions } from '~/components/reminders/ReminderActions'
 import {
@@ -24,8 +24,9 @@ import { downloadVaultFile } from '~/lib/vaultApi'
 import { AskAnswer, openAsk } from './AskAnswer'
 import { DialogAnswer, openDialog } from './DialogAnswer'
 import { SignInActions, SignInBody } from './SignInItem'
-import { SignOffActions, signOffKind } from './SignOffItem'
+import { OwnAnswer, hasOwnAnswer } from './OwnAnswer'
 import { dayAndTime } from '~/lib/time'
+import { noticeWords } from '~/lib/noticeWords'
 
 interface Props {
   notification: NotificationItem | null
@@ -104,11 +105,14 @@ export function NotificationDetail({ notification, onAction, onAnswered, loading
   const answering = (action: string) => loadingAction === `${action}-${n.id}`
   const busy = loadingAction !== null
   // What the footer offers: a dialog and a sign-in have their own answers; a plain request is allowed or declined; an update is cleared.
-  const plainBody = signInId ? <SignInBody device={device} createdAt={n.created_at} /> : <p className="hq-inbox-text">{n.description}</p>
-  const signOff = signOffKind(n)
-  const askable = !dialog && !signInId && !isSandboxGrant && approvable
+  const plainBody = signInId ? <SignInBody device={device} createdAt={n.created_at} /> : <p className="hq-inbox-text">{noticeWords(n.description)}</p>
+  // The item's own buttons, where Allow would say yes to something its words do not ask.
+  const own = !dialog && !ask && hasOwnAnswer(n)
+  // The footer already opens the helper or the task.
+  const ownLink = own && ['stuck', 'task_check'].includes(cardKind(n))
+  const askable = !dialog && !signInId && !isSandboxGrant && !own && approvable
   // An ask is answered on its own card, never cleared or snoozed like a reminder.
-  const clearable = !dialog && !ask && !n.metadata.ask && !signInId && !isSandboxGrant && !approvable && !signOff
+  const clearable = !dialog && !ask && !n.metadata.ask && !signInId && !isSandboxGrant && !approvable && !own
   // A reminder's ping carries `snooze`: only HQ's own reminders do.
   const isReminder = clearable && n.actions.includes('snooze')
   const act = async (action: string, opts?: NotificationActionOpts) => {
@@ -211,7 +215,7 @@ export function NotificationDetail({ notification, onAction, onAnswered, loading
               {t('chat_file_download')} · {fileNameOf(file)}
             </button>
           )}
-          {link && onOpenLink && (
+          {link && onOpenLink && !ownLink && (
             <button type="button" className="a-btn secondary" onClick={() => onOpenLink(link)}>
               <ArrowUpRight className="a-ic sm" aria-hidden="true" />
               {t('inbox_d_open')}
@@ -234,7 +238,7 @@ export function NotificationDetail({ notification, onAction, onAnswered, loading
             )}
           </div>
           {isPending && topic && n.silenced && (
-            <p className="a-cap a-muted">
+            <p className="a-cap a-muted hq-inbox-silenced">
               <BellOff className="a-ic sm" aria-hidden="true" /> {t('inbox_silenced')}
             </p>
           )}
@@ -263,7 +267,7 @@ export function NotificationDetail({ notification, onAction, onAnswered, loading
               }}
             />
           )}
-          {signOff && <SignOffActions notification={n} kind={signOff} busy={busy} onAction={(a) => void act(a)} />}
+          {own && <OwnAnswer notification={n} busy={busy} onAction={(a) => void act(a)} />}
           {isSandboxGrant && parsedGrant && (
             <div className="w-full">
               <SandboxGrantActions

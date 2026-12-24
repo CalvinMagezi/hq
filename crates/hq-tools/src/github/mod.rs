@@ -23,10 +23,12 @@ mod ci_failure;
 pub mod edge;
 mod preview;
 pub mod repos;
+mod runs;
 mod tarball;
 pub mod vault_note;
 mod write;
 
+pub use runs::has_outside_ci_text;
 pub use write::{GithubWriteTool, resolved_branch as resolved_write_branch};
 
 /// CI reads and the one bounded write the reactive `pr_watch` uses (see `crate::pr_watch::react`).
@@ -57,6 +59,7 @@ const MAX_LIMIT: u64 = 100;
 const API_HOST_URL: &str = "https://api.github.com/";
 const API_PREFIXES: [&str; 5] = ["repos/", "search/", "orgs/", "users/", "rate_limit"];
 const SEARCH_KINDS: [&str; 4] = ["repos", "code", "issues", "prs"];
+const RUN_LIST_ACTION: &str = "run_list";
 const WAIT_CI_ACTION: &str = "wait_ci";
 const CI_FAILURE_TAIL_ACTION: &str = "ci_failure_tail";
 const CI_POLL: Duration = Duration::from_secs(20);
@@ -139,7 +142,7 @@ pub(crate) fn build_call(args: &Value) -> Result<GhCall> {
     let action = text(args, "action").context("`action` is required")?;
     let call = match action {
         "repo_view" => GhCall::ApiGet(format!("repos/{}", repo(args)?)),
-        "pr_list" | "issue_list" | "release_list" | "run_list" => {
+        "pr_list" | "issue_list" | "release_list" => {
             let noun = action.trim_end_matches("_list");
             gh(&[
                 noun,
@@ -443,6 +446,9 @@ impl HqTool for GithubReadTool {
         if text(&args, "action") == Some(WAIT_CI_ACTION) {
             return wait_ci(&args).await;
         }
+        if text(&args, "action") == Some(RUN_LIST_ACTION) {
+            return runs::run_list(&args).await;
+        }
         if text(&args, "action") == Some(CI_FAILURE_TAIL_ACTION) {
             return ci_failure::ci_failure_tail(&args).await;
         }
@@ -481,7 +487,6 @@ fn rest_path(args: &Value) -> Option<String> {
         "pr_list" => format!("repos/{repo}/pulls?state=open&per_page={per}"),
         "issue_list" => format!("repos/{repo}/issues?state=open&per_page={per}"),
         "release_list" => format!("repos/{repo}/releases?per_page={per}"),
-        "run_list" => format!("repos/{repo}/actions/runs?per_page={per}"),
         "pr_view" | "pr_diff" => format!("repos/{repo}/pulls/{}", number(args).ok()?),
         "issue_view" => format!("repos/{repo}/issues/{}", number(args).ok()?),
         _ => return None,
@@ -518,12 +523,11 @@ async fn read_rest(args: &Value, path: &str) -> Result<String> {
     http_get_as(path, accept, MAX_OUTPUT_CHARS, secret).await
 }
 
-async fn read_api(path: &str) -> Result<String> {
-    if which::which("gh").is_ok() {
-        let argv = ["api".into(), "--method".into(), "GET".into(), path.into()];
-        return run("gh", &argv, COMMAND_TIMEOUT).await;
-    }
-    read_without_gh(path).await
+/// One API reply, parsed. It is read whole: a commit with many changed files, or a page of runs, is
+/// longer than a tool reply may be, and a cut one does not parse.
+async fn read_json(path: &str) -> Result<Value> {
+    let body = ci_failure::read_big(path).await?;
+    serde_json::from_str(&body).with_context(|| format!("GitHub's answer for {path} was not JSON"))
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -560,15 +564,14 @@ async fn wait_ci(args: &Value) -> Result<Value> {
     if !ENDPOINT.is_match(git_ref) || git_ref.contains("..") {
         bail!("`ref` must be a plain branch, tag or commit");
     }
-    let commit: Value =
-        serde_json::from_str(&read_api(&format!("repos/{repo}/commits/{git_ref}")).await?)?;
+    let commit = read_json(&format!("repos/{repo}/commits/{git_ref}")).await?;
     let sha = commit["sha"]
         .as_str()
         .context("GitHub returned no commit")?;
     let started = std::time::Instant::now();
     let path = format!("repos/{repo}/actions/runs?head_sha={sha}&per_page={MAX_LIMIT}");
     loop {
-        let body: Value = serde_json::from_str(&read_api(&path).await?)?;
+        let body = read_json(&path).await?;
         let runs = body["workflow_runs"]
             .as_array()
             .cloned()
@@ -583,11 +586,16 @@ async fn wait_ci(args: &Value) -> Result<Value> {
             _ => None,
         };
         if let Some(ci) = verdict {
+            let from_fork = runs::any_from_fork(&runs, &repo);
             let runs: Vec<Value> = runs
                 .iter()
                 .map(|r| json!({"id": r["id"], "name": r["name"], "conclusion": r["conclusion"]}))
                 .collect();
-            return Ok(json!({ "ci": ci, "commit": sha, "runs": runs }));
+            let mut reply = json!({ "ci": ci, "commit": sha, "runs": runs });
+            if from_fork {
+                reply[runs::FROM_FORK] = json!(true);
+            }
+            return Ok(reply);
         }
         tokio::time::sleep(CI_POLL).await;
     }

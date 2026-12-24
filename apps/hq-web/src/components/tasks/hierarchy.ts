@@ -14,19 +14,30 @@ export function parentLabelFor(task: TaskItem, byId: Map<string, TaskItem>): str
   return parent ? `${parent.display_id} ${parent.title}` : undefined
 }
 
-function taskActivityTime(task: TaskItem): number {
-  const raw = task.updated_at || task.created_at
-  if (!raw) return 0
-  const t = parseSqliteUtc(raw).getTime()
-  return Number.isNaN(t) ? 0 : t
+function readTime(raw: string | null | undefined): number {
+  const at = raw ? parseSqliteUtc(raw).getTime() : 0
+  return Number.isNaN(at) ? 0 : at
 }
 
-function taskCreatedTime(task: TaskItem): number {
-  const raw = task.created_at
-  if (!raw) return 0
-  const t = parseSqliteUtc(raw).getTime()
-  return Number.isNaN(t) ? 0 : t
+interface TaskTimes {
+  activity: number
+  created: number
 }
+
+/** Each task's times, read once: a sort of 900 tasks asked for them 18,000 times. Tasks are replaced, never changed in place. */
+const timesOf = new WeakMap<TaskItem, TaskTimes>()
+
+function times(task: TaskItem): TaskTimes {
+  let known = timesOf.get(task)
+  if (!known) {
+    known = { activity: readTime(task.updated_at || task.created_at), created: readTime(task.created_at) }
+    timesOf.set(task, known)
+  }
+  return known
+}
+
+const taskActivityTime = (task: TaskItem): number => times(task).activity
+const taskCreatedTime = (task: TaskItem): number => times(task).created
 
 /**
  * Compares tasks by latest activity descending (updated_at, then created_at),

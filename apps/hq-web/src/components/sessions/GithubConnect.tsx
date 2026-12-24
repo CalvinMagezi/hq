@@ -3,6 +3,7 @@ import { useQueryClient } from '@tanstack/react-query'
 import { ErrorText } from '~/components/sessions/ErrorText'
 import { GITHUB_QUERY_KEY, githubApi, type GithubLink, type GithubRepo, type GithubRun } from '~/lib/github'
 import { t } from '~/strings'
+import { FoldCard } from '~/components/ui/FoldCard'
 
 const open = (url: string | null | undefined) => {
   if (url) window.open(url, '_blank', 'noopener')
@@ -29,8 +30,17 @@ function Repo({ repo, onAllow }: { repo: GithubRepo; onAllow: () => void }) {
   )
 }
 
-/** GitHub connection on the web, in the same words and steps as the phone's sheet. */
-export function GithubConnect() {
+/** What a folded card says about the connection. */
+function standingNote(link: GithubLink | null): string | undefined {
+  if (link?.standing === 'connected') return link.owner ?? undefined
+  return link?.standing === 'not_connected' ? t('trail_github_off') : undefined
+}
+
+/**
+ * GitHub connection on the web, in the same words and steps as the phone's sheet. `folded` is for a page about
+ * something else: one line, unless the connection has a step left to finish.
+ */
+export function GithubConnect({ folded = false }: { folded?: boolean }) {
   const [link, setLink] = useState<GithubLink | null>(null)
   const [failed, setFailed] = useState(false)
   const client = useQueryClient()
@@ -54,9 +64,9 @@ export function GithubConnect() {
   const connect = () => run(async () => open((await githubApi.connect()).url))
   const disconnect = () => run(async () => open((await githubApi.disconnect()).settings_url))
 
+  const unfinished = failed || link?.standing === 'needs_install' || link?.standing === 'reconnect'
   return (
-    <section className="a-card mx-4 mb-3">
-      <b className="a-body-b">{t('github_title')}</b>
+    <FoldCard title={t('github_title')} note={standingNote(link)} open={!folded || unfinished}>
       <p className="a-body-sm">{t('github_what_it_does')}</p>
       {failed && <ErrorText>{t('github_failed')}</ErrorText>}
       {!link && !failed && <p className="a-body-sm">{t('github_looking')}</p>}
@@ -104,6 +114,6 @@ export function GithubConnect() {
           {t('github_disconnect')}
         </button>
       )}
-    </section>
+    </FoldCard>
   )
 }

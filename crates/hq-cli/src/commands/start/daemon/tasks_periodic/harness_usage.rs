@@ -1,6 +1,9 @@
 //! Every few minutes, record what the coding agents on this machine and on configured `hq-host`
 //! instances report about their own token use.
 
+use std::collections::HashMap;
+use std::sync::Mutex;
+
 use anyhow::Result;
 use hq_db::Database;
 use hq_tools::agent_host::{AgentHostError, Host};
@@ -9,6 +12,23 @@ use tracing::{debug, warn};
 
 /// Maximum `host.usage` pages pulled per host in one periodic pass.
 const MAX_HOST_PAGES: usize = 10;
+
+/// What went wrong with each host the last time it was asked.
+static LAST_TROUBLE: Mutex<Option<HashMap<String, String>>> = Mutex::new(None);
+
+/// Remembers how asking `host` went (`None` for well) and says whether that trouble is new. A
+/// computer that sleeps all night fails the same way every five minutes: once in the log is enough.
+fn is_new_trouble(host: &str, trouble: Option<&str>) -> bool {
+    let mut last = LAST_TROUBLE.lock().unwrap_or_else(|e| e.into_inner());
+    let last = last.get_or_insert_default();
+    match trouble {
+        None => {
+            last.remove(host);
+            false
+        }
+        Some(now) => last.insert(host.into(), now.into()).as_deref() != Some(now),
+    }
+}
 
 /// Pulls incremental harness usage deltas from one `hq-host` into `task_outcomes`.
 pub fn sync_host(db: &Database, host: &Host) -> Result<ScanReport> {
@@ -68,7 +88,10 @@ pub async fn run_harness_usage(db: &Database) -> Result<()> {
             }
         };
         for host in hosts {
-            match sync_host(&remote_db, &host) {
+            let synced = sync_host(&remote_db, &host);
+            let trouble = synced.as_ref().err().map(|e| e.to_string());
+            let new_trouble = is_new_trouble(host.name(), trouble.as_deref());
+            match synced {
                 Ok(report) if report.calls_recorded > 0 => {
                     debug!(
                         host = host.name(),
@@ -78,7 +101,12 @@ pub async fn run_harness_usage(db: &Database) -> Result<()> {
                     );
                 }
                 Ok(_) => {}
-                Err(e) => warn!(host = host.name(), error = %e, "host harness usage sync failed"),
+                Err(e) if new_trouble => {
+                    warn!(host = host.name(), error = %e, "host harness usage sync failed")
+                }
+                Err(e) => {
+                    debug!(host = host.name(), error = %e, "host harness usage sync still failing")
+                }
             }
         }
     })
@@ -88,4 +116,19 @@ pub async fn run_harness_usage(db: &Database) -> Result<()> {
         Err(e) => warn!(error = %e, "host harness usage sync task was cancelled"),
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::is_new_trouble;
+
+    #[test]
+    fn a_computer_that_stays_away_is_logged_once_until_it_answers_or_fails_another_way() {
+        let host = "trouble-test-host";
+        assert!(is_new_trouble(host, Some("unreachable")));
+        assert!(!is_new_trouble(host, Some("unreachable")));
+        assert!(is_new_trouble(host, Some("refused")));
+        assert!(!is_new_trouble(host, None));
+        assert!(is_new_trouble(host, Some("refused")));
+    }
 }

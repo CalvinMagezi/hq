@@ -67,6 +67,18 @@ object UpdateNotices {
         c.getSystemService(NotificationManager::class.java)?.notify(ID, b.build())
     }
 
+    /** The engine's first install waits for one OK. */
+    fun engineOffered(c: Context) {
+        val w = Words.of(c)
+        post(c, w.s(R.string.engine_n_title), w.s(R.string.engine_n_body))
+    }
+
+    /** The engine kept stopping, so the app went back to its own hq. */
+    fun engineSetAside(c: Context) {
+        val w = Words.of(c)
+        post(c, w.s(R.string.engine_n_back_title), w.s(R.string.engine_n_back_body))
+    }
+
     fun withdrawn(c: Context, version: String) {
         val w = Words.of(c)
         post(c, w.s(R.string.update_withdrawn_title, version), w.s(R.string.upd_n_withdrawn_body))

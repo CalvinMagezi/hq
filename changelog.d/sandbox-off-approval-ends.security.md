@@ -1,0 +1,1 @@
+**An approval to run a helper without its sandbox now always ends.** A helper that started a new conversation just after its time ran out could keep running without its sandbox. One on a computer that was asleep when you took the approval back, or that restarted after it ran out, could come back that way. HQ now keeps trying until the helper is stopped, and tells you when it is.

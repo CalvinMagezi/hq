@@ -15,6 +15,8 @@ mod copilot;
 pub use copilot::CopilotSetup;
 #[path = "bridge_apps.rs"]
 mod apps_pull;
+#[path = "bridge_asks.rs"]
+mod asks;
 #[path = "bridge_connector.rs"]
 mod connector;
 #[path = "bridge_edge.rs"]

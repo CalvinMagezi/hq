@@ -18,6 +18,7 @@ import {
   type SignedInDevice,
 } from '~/lib/deviceSignIn'
 import { clockTime, daysAgo, shortDay } from '~/lib/time'
+import { Menu } from '~/components/ui/Menu'
 
 const TICK_MS = 1000
 const MS_PER_SECOND = 1000
@@ -153,29 +154,12 @@ export function deviceLine(d: SignedInDevice, nowMs: number): string {
 
 /** One device's row menu: today it holds Keep signed in. */
 function RowMenu({ device, busy, onKeep }: { device: SignedInDevice; busy: boolean; onKeep: () => void }) {
-  const [open, setOpen] = useState(false)
   return (
-    <div className="st-menu-anchor">
-      <button type="button" className="a-ib" aria-haspopup="menu" aria-expanded={open} aria-label={t('device_menu', { device: device.label })} onClick={() => setOpen(!open)}>
-        <MoreHorizontal className="a-ic" aria-hidden="true" />
+    <Menu label={t('device_menu', { device: device.label })} button={<MoreHorizontal className="a-ic" aria-hidden="true" />}>
+      <button type="button" role="menuitem" className="a-menu-item" disabled={busy} onClick={onKeep}>
+        {t('device_keep')}
       </button>
-      {open && (
-        <div role="menu" className="a-menu st-menu">
-          <button
-            type="button"
-            role="menuitem"
-            className="a-menu-item"
-            disabled={busy}
-            onClick={() => {
-              setOpen(false)
-              onKeep()
-            }}
-          >
-            {t('device_keep')}
-          </button>
-        </div>
-      )}
-    </div>
+    </Menu>
   )
 }
 

@@ -2148,6 +2148,7 @@ version = "0.9.2"
 dependencies = [
  "base64 0.22.1",
  "ed25519-dalek",
+ "hq-panics",
  "libc",
  "rand 0.8.8",
  "sha2 0.10.9",
@@ -2168,12 +2169,14 @@ dependencies = [
  "hq-gate",
  "hq-lease",
  "hq-mods",
+ "hq-panics",
  "hq-sandbox",
  "nix",
  "portable-pty",
  "rand 0.8.8",
  "regex",
  "reqwest 0.12.28",
+ "rustix",
  "serde",
  "serde_json",
  "sha2 0.10.9",
@@ -2207,6 +2210,10 @@ dependencies = [
  "sha2 0.10.9",
  "thiserror 2.0.21",
 ]
+
+[[package]]
+name = "hq-panics"
+version = "0.9.2"
 
 [[package]]
 name = "hq-sandbox"
@@ -6104,7 +6111,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "32497e9a4c7b38532efcdebeef879707aa9f794296a4f0244f6f69e9bc8574bd"
 dependencies = [
  "fastrand",
- "getrandom 0.3.4",
+ "getrandom 0.4.2",
  "once_cell",
  "rustix",
  "windows-sys 0.61.2",
@@ -6776,9 +6783,9 @@ dependencies = [
 
 [[package]]
 name = "vt100"
-version = "0.16.2"
+version = "0.18.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "054ff75fb8fa83e609e685106df4faeffdf3a735d3c74ebce97ec557d5d36fd9"
+checksum = "eb05cdd19ae8707bf6a0a269972c07e6358103a7079faec749dec318a5b3dc23"
 dependencies = [
  "itoa",
  "unicode-width",

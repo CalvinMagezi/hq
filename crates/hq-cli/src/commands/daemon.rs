@@ -31,7 +31,10 @@ pub async fn run(config: &HqConfig, sub: &str, arg: Option<&str>) -> Result<()> 
                 .unwrap_or(DEFAULT_LOG_LINES);
             super::logs::run("daemon", n, false, false)?;
         }
-        _ => println!("Usage: hq daemon [stop|status|logs [N]]"),
+        other => {
+            println!("Usage: hq daemon [stop|status|logs [N]]");
+            return super::unknown_unless_help(other);
+        }
     }
     Ok(())
 }
