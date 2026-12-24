@@ -3,6 +3,7 @@
 
 mod look;
 mod note;
+mod shared;
 mod write;
 
 use std::path::PathBuf;
@@ -15,6 +16,13 @@ use serde_json::{Value, json};
 
 pub use look::{Pages, pages};
 pub use note::is_canvas;
+pub use shared::{PartRow, PartView, part_rows, read_part, write_part};
+
+/// The markup rules and icon names, for a writer who cannot call `canvas`.
+pub fn reference() -> String {
+    let icons: Vec<&str> = hq_canvas::icon_names().collect();
+    format!("{}\nIcons: {}\n", hq_canvas::REFERENCE, icons.join(" "))
+}
 
 /// The category both tools are listed under.
 const CATEGORY: &str = "creative";
@@ -61,7 +69,8 @@ impl HqTool for CanvasTool {
          Actions: `help` (the markup, call it first), `draw` (path or title, markup), `edit` (path, \
          changes by element id: replace, remove, append, before, after, set, text), `export` (path, \
          format png|jpg|svg, board name or `all` or `sheet`). Draw and edit return findings. Look \
-         with `canvas_look` before you say it is ready."
+         with `canvas_look` before you say it is ready. Several agents can share a canvas: `edit` \
+         by id is safe at any time, and for helpers each takes a board with `office_part`."
     }
 
     fn parameters(&self) -> Value {
@@ -72,6 +81,7 @@ impl HqTool for CanvasTool {
                 "action": { "type": "string", "enum": ["help", "draw", "edit", "export"] },
                 "path": { "type": "string", "description": "The canvas note, vault-relative. draw picks Notebooks/Design/<title>.md without one." },
                 "title": { "type": "string", "description": "draw: the title of a new canvas." },
+                "if_hash": { "type": "string", "description": "The note's hash from your last draw, edit or look: refused if it changed since. Needed to draw over a canvas." },
                 "markup": { "type": "string", "description": "draw: the whole canvas (see help). Replaces the note's canvas." },
                 "changes": {
                     "type": "array",
