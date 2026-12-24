@@ -134,3 +134,58 @@ fn names_and_titles_are_read_from_a_document_name() {
     );
     assert_eq!(task_title("Book the room. Then tell Ada."), "Book the room");
 }
+
+#[test]
+fn the_end_of_a_named_day_is_that_day_not_the_meetings() {
+    // A Thursday.
+    let met = NaiveDate::from_ymd_opt(2026, 12, 17).unwrap();
+    let due = |text: &str| when(text, met).due.map(|d| d.to_string());
+    for text in [
+        "Send it by end of day Friday",
+        "Send it by the end of the day on Friday",
+        "Send it by EOD Friday",
+        "Send it by COB on Friday",
+        "Send it by close of business Friday",
+        "Send it by 5pm Friday",
+        "Send it by 17:00 on Friday",
+        "Send it by noon tomorrow",
+        "Send it by end of day tomorrow",
+    ] {
+        assert_eq!(due(text).as_deref(), Some("2026-12-18"), "{text}");
+    }
+    for text in [
+        "Send it by end of day",
+        "Send it by the end of the day.",
+        "Send it by EOD",
+        "Send it by close of business",
+        "Send it by 5 pm today",
+    ] {
+        assert_eq!(due(text).as_deref(), Some("2026-12-17"), "{text}");
+    }
+    for text in ["Have it running by day 3", "Be there by 10", "Done by 5pm"] {
+        assert_eq!(due(text), None, "{text}");
+    }
+}
+
+#[test]
+fn a_task_title_is_not_cut_at_a_time_a_link_or_a_persons_title() {
+    assert_eq!(
+        task_title("Call the bank at 10:30 about the loan. Then write it up."),
+        "Call the bank at 10:30 about the loan"
+    );
+    assert_eq!(
+        task_title("Read https://example.com/plan before the call."),
+        "Read https://example.com/plan before the call"
+    );
+    assert_eq!(
+        task_title("Meet Dr. Lovelace and J. Hopper. Bring the plan."),
+        "Meet Dr. Lovelace and J. Hopper"
+    );
+    assert_eq!(task_title("Fix it. Then tell Ada."), "Fix it");
+}
+
+#[test]
+fn a_sentence_may_name_the_owner_by_first_name() {
+    let notes = parse("## Next steps\n- Sam will send the plan\n", &names());
+    assert!(is_owners(&notes.actions[0].owners, &names()), "{notes:?}");
+}

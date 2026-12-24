@@ -163,6 +163,7 @@ async fn asked(state: &Arc<WsState>, multi: bool) -> String {
     let said = tool
         .call(&json!({
             "title": "Next for the launcher",
+            "wait_seconds": 0,
             "questions": [{
                 "id": "next",
                 "header": "Next step",

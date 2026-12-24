@@ -16,6 +16,11 @@ on:
       - ".github/workflows/suite-size.yml"
   workflow_dispatch:
 
+# A newer push replaces the run of the one before it, so it does not hold a machine to its end.
+concurrency:
+  group: suite-size-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 permissions:
   contents: read
 

@@ -86,11 +86,27 @@ pub enum Inline {
     Emph(Vec<Inline>),
     Strong(Vec<Inline>),
     Strike(Vec<Inline>),
+    /// `==words==`, a highlight as Obsidian writes it.
+    Mark(Vec<Inline>),
     Code(String),
-    Link { url: String, content: Vec<Inline> },
-    Image { alt: String, src: String },
+    Link {
+        url: String,
+        content: Vec<Inline>,
+    },
+    Image {
+        alt: String,
+        src: String,
+    },
     SoftBreak,
     HardBreak,
+}
+
+/// `<br>`, `<br/>` or `<br />`, in any case.
+fn is_line_break(tag: &str) -> bool {
+    tag.strip_prefix('<')
+        .and_then(|t| t.strip_suffix('>'))
+        .map(|t| t.trim_end_matches('/').trim())
+        .is_some_and(|t| t.eq_ignore_ascii_case("br"))
 }
 
 /// Flatten inline content to plain text, the way a cell or a title wants it.
@@ -99,7 +115,9 @@ pub fn plain_text(inlines: &[Inline]) -> String {
     for inline in inlines {
         match inline {
             Inline::Text(t) | Inline::Code(t) => out.push_str(t),
-            Inline::Emph(c) | Inline::Strong(c) | Inline::Strike(c) => out.push_str(&plain_text(c)),
+            Inline::Emph(c) | Inline::Strong(c) | Inline::Strike(c) | Inline::Mark(c) => {
+                out.push_str(&plain_text(c))
+            }
             Inline::Link { content, .. } => out.push_str(&plain_text(content)),
             Inline::Image { alt, .. } => out.push_str(alt),
             Inline::SoftBreak => out.push(' '),
@@ -224,9 +242,56 @@ fn push_text(target: &mut Vec<Inline>, text: &str) {
     }
 }
 
+/// `==words==` inside a piece of text as a highlight. The marks must hug the words, so a
+/// comparison (`a == b`) stays text.
+fn with_marks(inlines: Vec<Inline>) -> Vec<Inline> {
+    let mut out = Vec::with_capacity(inlines.len());
+    for inline in inlines {
+        let Inline::Text(text) = inline else {
+            out.push(match inline {
+                Inline::Emph(c) => Inline::Emph(with_marks(c)),
+                Inline::Strong(c) => Inline::Strong(with_marks(c)),
+                other => other,
+            });
+            continue;
+        };
+        let mut rest = text.as_str();
+        while let Some((before, words, after)) = next_mark(rest) {
+            if !before.is_empty() {
+                out.push(Inline::Text(before.to_owned()));
+            }
+            out.push(Inline::Mark(vec![Inline::Text(words.to_owned())]));
+            rest = after;
+        }
+        if !rest.is_empty() {
+            out.push(Inline::Text(rest.to_owned()));
+        }
+    }
+    out
+}
+
+/// The first `==words==` of `text`: what is before it, the words, what is after it.
+fn next_mark(text: &str) -> Option<(&str, &str, &str)> {
+    let mut from = 0;
+    while let Some(at) = text[from..].find("==").map(|i| i + from) {
+        let inner = &text[at + 2..];
+        let hugs = |c: Option<char>| c.is_some_and(|c| !c.is_whitespace() && c != '=');
+        let stands_alone = !text[..at].ends_with(|c: char| c.is_alphanumeric() || c == '=');
+        if stands_alone
+            && hugs(inner.chars().next())
+            && let Some(end) = inner.find("==")
+            && hugs(inner[..end].chars().next_back())
+        {
+            return Some((&text[..at], &inner[..end], &inner[end + 2..]));
+        }
+        from = at + 2;
+    }
+    None
+}
+
 fn flush_item_inlines(blocks: &mut Vec<Block>, inlines: &mut Vec<Inline>) {
     if !inlines.is_empty() {
-        blocks.push(Block::Paragraph(std::mem::take(inlines)));
+        blocks.push(Block::Paragraph(with_marks(std::mem::take(inlines))));
     }
 }
 
@@ -317,6 +382,8 @@ fn parse_blocks(markdown: &str) -> Vec<Block> {
                     svg_raw = Some(t.into_string());
                 }
             }
+            // The only way to write two lines in a table cell.
+            Event::InlineHtml(t) if is_line_break(&t) => push_inline(&mut stack, Inline::HardBreak),
             Event::Start(tag) => start(&mut stack, tag),
             Event::End(TagEnd::FootnoteDefinition) => {
                 if let Some(Frame::Footnote(label, blocks)) = stack.pop() {
@@ -336,7 +403,12 @@ fn parse_blocks(markdown: &str) -> Vec<Block> {
             Event::HardBreak => push_inline(&mut stack, Inline::HardBreak),
             Event::Rule => push_block(&mut stack, Block::Rule),
             Event::TaskListMarker(done) => {
-                if let Some(Frame::Item { checked, .. }) = stack.last_mut() {
+                // In a list with blank lines between its items the box sits in a paragraph.
+                let item = stack.iter_mut().rev().find_map(|f| match f {
+                    Frame::Item { checked, .. } => Some(checked),
+                    _ => None,
+                });
+                if let Some(checked) = item {
                     *checked = Some(done);
                 }
             }
@@ -491,8 +563,14 @@ fn finish(stack: &mut Vec<Frame>, end: TagEnd) {
     let Some(frame) = stack.pop() else { return };
     match frame {
         Frame::Para(content) if content.is_empty() => {}
-        Frame::Para(content) => push_block(stack, Block::Paragraph(content)),
-        Frame::Heading(level, content) => push_block(stack, Block::Heading { level, content }),
+        Frame::Para(content) => push_block(stack, Block::Paragraph(with_marks(content))),
+        Frame::Heading(level, content) => push_block(
+            stack,
+            Block::Heading {
+                level,
+                content: with_marks(content),
+            },
+        ),
         Frame::Quote(blocks) => push_block(stack, into_quote_or_callout(blocks)),
         Frame::List {
             ordered,
@@ -546,7 +624,7 @@ fn finish(stack: &mut Vec<Frame>, end: TagEnd) {
         ),
         Frame::Cell(content) => {
             if let Some(Frame::Table { row, .. }) = stack.last_mut() {
-                row.push(content);
+                row.push(with_marks(content));
             }
         }
         Frame::Span(kind, content) => push_inline(

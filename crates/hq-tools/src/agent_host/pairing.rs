@@ -7,6 +7,7 @@
 use anyhow::{Context, Result, bail};
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+use hq_core::config::safe_write::open_for_edit;
 use hq_core::config::{HqConfig, LOCAL_HOST, NATIVE_HOST};
 use serde::{Deserialize, Serialize};
 use std::os::unix::fs::PermissionsExt;
@@ -230,7 +231,7 @@ pub fn add_host_at(
     }
     let identity = ssh_dir.join(format!("hq_gate_{}", join.name));
     let ssh = format!("{}@{}", join.user, join.addr);
-    let existing = std::fs::read_to_string(config_path).unwrap_or_default();
+    let (existing, _held) = open_for_edit(config_path)?;
     let identity_text = identity.display().to_string();
     // Before a key is made, so a refusal leaves nothing behind. A join code names its host
     // itself, so without this one code could quietly repoint a host the owner already uses.
@@ -256,7 +257,7 @@ pub fn add_host_at(
     let public_key = ensure_key(&identity, &join.name)?;
     let changed = match insert_host(&existing, &join.name, &ssh, &identity_text)? {
         Some(updated) => {
-            write_config(config_path, &existing, &updated)?;
+            crate::config_edit::commit(config_path, &updated)?;
             true
         }
         None => false,
@@ -466,38 +467,6 @@ pub(crate) fn insert_host(
         bail!("could not add the host to the config cleanly; add it by hand");
     }
     Ok(Some(updated))
-}
-
-/// Keeps a copy of the config as it was, then replaces it, keeping it private.
-fn write_config(path: &Path, before: &str, after: &str) -> Result<()> {
-    use std::io::Write;
-    use std::os::unix::fs::OpenOptionsExt;
-    if let Some(dir) = path.parent() {
-        std::fs::create_dir_all(dir)?;
-    }
-    if !before.is_empty() {
-        let stamp = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map_or(0, |d| d.as_secs());
-        let backup = path.with_file_name(format!(
-            "{}.bak-{stamp}",
-            path.file_name()
-                .map_or("config".into(), |n| n.to_string_lossy())
-        ));
-        std::fs::write(&backup, before)?;
-        std::fs::set_permissions(&backup, std::fs::Permissions::from_mode(0o600))?;
-    }
-    let tmp = path.with_extension("hq-tmp");
-    let _ = std::fs::remove_file(&tmp);
-    let mut file = std::fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .mode(0o600)
-        .open(&tmp)?;
-    file.write_all(after.as_bytes())?;
-    file.sync_all()?;
-    std::fs::rename(&tmp, path)?;
-    Ok(())
 }
 
 #[cfg(test)]

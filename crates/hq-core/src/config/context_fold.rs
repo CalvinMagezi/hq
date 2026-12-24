@@ -41,6 +41,14 @@ pub struct ContextFoldConfig {
     #[serde(default)]
     pub stable_prompt: bool,
 
+    /// Keep the declared tools the same through a reply: a tool HQ looks up mid-reply is described
+    /// in the answer to that look-up and run through one tool that is always there (`call_tool`),
+    /// instead of being added to the list in front of the chat. A provider's prompt cache then
+    /// keeps the whole chat when a tool is loaded. Off by default: not every model handles the
+    /// extra step equally well, so try it on yours.
+    #[serde(default)]
+    pub stable_tools: bool,
+
     /// Let a fold use the owner's topics: label messages with their `#tag` so a block's summary
     /// keeps a section per subject, and keep the newest stretch of the topic in front as it was
     /// said, up to half a tail more than the target. On by default; off, a fold goes by age and
@@ -92,6 +100,7 @@ impl Default for ContextFoldConfig {
             blocks_budget_tokens: default_blocks_budget_tokens(),
             model: default_model(),
             stable_prompt: false,
+            stable_tools: false,
             topic_aware: default_topic_aware(),
             drop_tool_output: default_drop_tool_output(),
         }

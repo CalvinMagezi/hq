@@ -141,7 +141,7 @@ pub fn save_user_model(vault_path: &Path, model: &UserModel) -> Result<()> {
     } else {
         rendered.push_str(&model.notes);
     }
-    std::fs::write(&path, rendered)?;
+    hq_vault::notes::write_atomic(&path, rendered.as_bytes())?;
     Ok(())
 }
 

@@ -176,8 +176,12 @@ impl Live {
             .count()
     }
 
-    /// Closes every open connection of `id`. Returns how many were still alive.
+    /// Closes every open connection of `id` as revoked. Returns how many were still alive.
     pub(crate) fn close_all(&self, id: &EndpointId) -> usize {
+        self.close_all_as(id, REJECT_REVOKED, REASON_REVOKED)
+    }
+
+    fn close_all_as(&self, id: &EndpointId, code: u32, reason: &[u8]) -> usize {
         let handles: Vec<WeakConnectionHandle> = self
             .conns
             .lock()
@@ -188,7 +192,7 @@ impl Live {
         handles
             .into_iter()
             .filter_map(|h| h.upgrade())
-            .map(|c| c.close(REJECT_REVOKED.into(), REASON_REVOKED))
+            .map(|c| c.close(code.into(), reason))
             .count()
     }
 }
@@ -559,6 +563,13 @@ pub struct Dialer {
 impl Dialer {
     pub(crate) fn db(&self) -> &Database {
         &self.db
+    }
+
+    /// Closes every open connection to `peer`, for a peer the list no longer admits.
+    pub(crate) fn close_all(&self, peer: &str, code: u32, reason: &[u8]) {
+        if let Ok(id) = peer.parse() {
+            self.live.close_all_as(&id, code, reason);
+        }
     }
 
     /// Where `peer` stands on the list now.
@@ -995,8 +1006,6 @@ impl Bridge {
         self.dialer().dial(peer, alpn).await
     }
 
-    /// Sets the callback run when a peer tells us it revoked us, before this side's revoke. A
-    /// revoke made here through [`Bridge::revoke`] does not run it: that caller cleans up itself.
     /// Keeps `thing` alive until this bridge is dropped.
     pub fn hold<T: Send + Sync + 'static>(&self, thing: T) {
         self.held.lock().unwrap().push(Box::new(thing));
@@ -1018,6 +1027,8 @@ impl Bridge {
             .find_map(|v| v.clone().downcast::<T>().ok())
     }
 
+    /// Sets the callback run when a peer tells us it revoked us, before this side's revoke. A
+    /// revoke made here through [`Bridge::revoke`] does not run it: that caller cleans up itself.
     pub fn set_on_revoked(&self, callback: RevokeCallback) {
         *self.revoker.on_revoked.lock().unwrap() = Some(callback);
     }
@@ -1197,8 +1208,6 @@ pub fn device_label(id: &EndpointId) -> String {
         .collect()
 }
 
-/// "direct" when the selected path of a connection is an IP address, "relay" when it goes through
-/// a relay, "none" while there is no selected path.
 /// The IP address the connection's selected path leads to, if it is a direct one.
 pub(crate) fn direct_addr(conn: &Connection) -> Option<std::net::SocketAddr> {
     let paths = conn.paths();
@@ -1209,6 +1218,8 @@ pub(crate) fn direct_addr(conn: &Connection) -> Option<std::net::SocketAddr> {
     }
 }
 
+/// "direct" when the selected path of a connection is an IP address, "relay" when it goes through
+/// a relay, "none" while there is no selected path.
 pub fn path_kind(conn: &Connection) -> &'static str {
     let paths = conn.paths();
     let selected = paths.iter().find(|p| p.is_selected());

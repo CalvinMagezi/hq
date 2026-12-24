@@ -481,7 +481,7 @@ impl Pacing {
 }
 
 /// The day a dated to-do names, as of `today`: tomorrow, the next such weekday (today when it is
-/// that day), or the end of the month. `None` for "next week", which names no day.
+/// that day, a week on when it says "next"), or the end of the month. `None` for "next week", which names no day.
 pub fn due_day(text: &str, today: NaiveDate) -> Option<NaiveDate> {
     let words = word_text(split_attachments(text).0);
     if words.contains(" tomorrow ") {
@@ -496,12 +496,15 @@ pub fn due_day(text: &str, today: NaiveDate) -> Option<NaiveDate> {
         ("saturday", Weekday::Sat),
         ("sunday", Weekday::Sun),
     ];
-    if let Some((_, day)) = WEEKDAYS
+    // The day named first: "call them Friday about Monday's order" is for Friday.
+    let named = WEEKDAYS
         .iter()
-        .find(|(w, _)| words.contains(&format!(" {w} ")))
-    {
+        .filter_map(|(w, day)| Some((words.find(&format!(" {w} "))?, *w, *day)))
+        .min_by_key(|(at, ..)| *at);
+    if let Some((_, name, day)) = named {
         let ahead = (day.num_days_from_monday() + 7 - today.weekday().num_days_from_monday()) % 7;
-        return Some(today + Duration::days(i64::from(ahead)));
+        let next_week = ahead == 0 && words.contains(&format!(" next {name} "));
+        return Some(today + Duration::days(if next_week { 7 } else { i64::from(ahead) }));
     }
     if words.contains(" end of the month ") || words.contains(" end of month ") {
         let first_next = if today.month() == 12 {
@@ -1115,6 +1118,17 @@ mod tests {
         assert_eq!(
             due_day("pay by end of month", day("2026-12-10")),
             Some(day("2026-12-31"))
+        );
+        // Said on the day itself, "next" means a week on; the day named first is the one meant.
+        let friday = day("2026-12-11");
+        assert_eq!(
+            due_day("pay rent next Friday", friday),
+            Some(day("2026-12-18"))
+        );
+        assert_eq!(due_day("pay rent on Friday", friday), Some(friday));
+        assert_eq!(
+            due_day("call them Friday about the Monday order", day("2026-12-09")),
+            Some(friday)
         );
         assert_eq!(due_day("sometime next week", today), None);
     }

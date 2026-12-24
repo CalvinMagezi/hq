@@ -126,10 +126,9 @@ Run `hq onboard --reset` to start fresh.
 | Step | Name | Status | Completed |
 |------|------|--------|-----------|
 | 1 | API Keys | pending | — |
-| 2 | Agent Harnesses | pending | — |
-| 3 | Google Workspace | pending | — |
-| 4 | MCP Server | pending | — |
-| 5 | Relay Setup | pending | — |
-| 6 | Personalization | pending | — |
+| 2 | Google Workspace | pending | — |
+| 3 | MCP Server | pending | — |
+| 4 | Relay Setup | pending | — |
+| 5 | Personalization | pending | — |
 "#
 }

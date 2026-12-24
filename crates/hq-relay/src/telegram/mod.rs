@@ -15,4 +15,4 @@ mod session;
 mod supervisor;
 
 pub use send::send_message;
-pub use supervisor::{TELEGRAM_RELAY_SOURCE, run_telegram_relay};
+pub use supervisor::run_telegram_relay;

@@ -103,7 +103,7 @@ impl AskTurn {
 
 /// What the caller is told when a run did not complete. The run's own text can carry provider error bodies, so it is logged and not passed on.
 pub(super) fn failure_reason(text: &str) -> String {
-    tracing::warn!(detail = %text.trim().chars().take(500).collect::<String>(), "an hq_ask reply did not complete");
+    tracing::warn!(detail = %text.trim().chars().take(500).collect::<String>(), "a reply did not complete");
     asks::INCOMPLETE_REASON.to_string()
 }
 
@@ -201,6 +201,7 @@ async fn start_ask_turn(state: &Arc<WsState>, req: &AskStart<'_>) -> Result<Stri
     );
 
     let record: SharedRecord = Arc::new(std::sync::Mutex::new(TurnRecord::default()));
+    super::journal::keep(state, req.thread_id, &record);
     let turn = ChatTurn {
         db: state.db.clone(),
         tx: state.tx.clone(),

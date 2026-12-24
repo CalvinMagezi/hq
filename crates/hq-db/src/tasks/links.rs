@@ -1,4 +1,5 @@
 use super::*;
+use crate::rows::RowsExt;
 
 pub(super) fn resolve_pair(
     conn: &Connection,
@@ -83,8 +84,7 @@ pub(super) fn tasks_by_ids(conn: &Connection, sql: &str, id: &str) -> Result<Vec
     let mut stmt = conn.prepare(sql)?;
     let ids: Vec<String> = stmt
         .query_map(params![id], |r| r.get::<_, String>(0))?
-        .filter_map(|r| r.ok())
-        .collect();
+        .readable()?;
     let mut tasks = Vec::with_capacity(ids.len());
     for task_id in ids {
         if let Some(task) = get_task(conn, &task_id)? {
@@ -156,7 +156,6 @@ pub fn list_comments(conn: &Connection, task_id: &str) -> Result<Vec<TaskComment
     )?;
     let rows = stmt
         .query_map(params![task_id], row_to_comment)?
-        .filter_map(|r| r.ok())
-        .collect();
+        .readable()?;
     Ok(rows)
 }

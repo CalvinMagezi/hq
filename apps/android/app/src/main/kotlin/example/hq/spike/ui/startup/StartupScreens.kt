@@ -6,7 +6,6 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
@@ -19,12 +18,12 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -38,6 +37,7 @@ import kotlin.math.sin
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
@@ -58,6 +58,8 @@ fun StartSteps(step: Int, seconds: Long, modifier: Modifier = Modifier, showCoun
     // Driven by frame time, not an animator, so it still pulses when the phone asks for less motion (that setting zeroes animators).
     var pulse by remember { mutableFloatStateOf(1f) }
     LaunchedEffect(Unit) { while (true) withFrameNanos { pulse = PULSE_LOW + (1f - PULSE_LOW) * (0.5f + 0.5f * sin(it / NANOS * 2.0 * Math.PI / PULSE_SECONDS).toFloat()) } }
+    val blue = Mts.BrandBlue
+    val line = Mts.Line
     Column(modifier, verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Row(Modifier.fillMaxWidth().height(4.dp).clip(RoundedCornerShape(2.dp)).background(Mts.Surface200)) {
             if (done > 0) Box(Modifier.weight(done.toFloat()).fillMaxHeight().background(Mts.BrandBlue))
@@ -69,7 +71,8 @@ fun StartSteps(step: Int, seconds: Long, modifier: Modifier = Modifier, showCoun
             val current = n == step
             Row(Modifier.heightIn(min = 28.dp).clearAndSetSemantics { contentDescription = label }, horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
                 if (n < step) Icon(HqIcons.Check, null, Modifier.size(18.dp), tint = Mts.BrandGreen)
-                else Box(Modifier.size(18.dp).padding(5.dp).background(if (current) Mts.BrandBlue.copy(alpha = pulse) else Mts.Line, CircleShape))
+                // Read while drawing, so a frame of the pulse redraws one dot and not the whole list.
+                else Box(Modifier.size(18.dp).padding(5.dp).drawBehind { drawCircle(if (current) blue.copy(alpha = pulse) else line) })
                 Text(name, style = if (current) HqType.BodySmBold else HqType.BodySm, color = if (n > step) Mts.InkMuted else Mts.Ink)
             }
         }
@@ -83,10 +86,10 @@ private const val NANOS = 1e9
 
 /** The first start: nothing is cached yet, so a screen that says HQ is starting, the four steps, and that a thought can still be saved. */
 @Composable
-fun StartingScreen(step: Int, seconds: Long, onCapture: () -> Unit) = BoxWithConstraints(Modifier.fillMaxSize().background(Mts.Surface000).safeDrawingPadding()) {
+fun StartingScreen(step: Int, seconds: Long, onCapture: () -> Unit) {
     // In the middle while it fits; at large text or with the phone on its side it scrolls, so the button is never out of reach.
     Column(
-        Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).heightIn(min = maxHeight).padding(horizontal = 32.dp, vertical = 16.dp),
+        Modifier.fillMaxSize().background(Mts.Surface000).safeDrawingPadding().verticalScroll(rememberScrollState()).padding(horizontal = 32.dp, vertical = 16.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp, Alignment.CenterVertically), horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         Image(painterResource(R.drawable.hq_mark), null, Modifier.size(88.dp))

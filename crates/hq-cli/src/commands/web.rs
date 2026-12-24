@@ -159,7 +159,7 @@ async fn start(config: &HqConfig, mut args: StartArgs) -> Result<()> {
 
     // Ask before doing any work: an instance that is up needs no UI build or token.
     match probe(probe_addr(&bind, port)?).await {
-        Probe::Hq => return report_running(config, &args, &bind, port),
+        Probe::Hq | Probe::Starting => return report_running(config, &args, &bind, port),
         Probe::Other => bail!(
             "port {port} is taken by something that is not HQ. Pick another with `hq web --port <n>`."
         ),
@@ -268,7 +268,7 @@ const STEP_ALMOST_READY: usize = 2;
 /// run's flags would have made it. Asking for a different address than the
 /// running one is refused rather than silently ignored.
 fn report_running(config: &HqConfig, args: &StartArgs, bind: &str, port: u16) -> Result<()> {
-    let ours = read_state().filter(|s| s.port == port && super::stop::is_alive(s.pid));
+    let ours = read_state().filter(|s| s.port == port && super::processes::is_alive(s.pid));
     let running = ours
         .as_ref()
         .map_or_else(|| config.web_bind.clone(), |s| s.bind.clone());
@@ -412,7 +412,7 @@ async fn status(config: &HqConfig, json: bool) -> Result<()> {
         .map(|s| s.bind.clone())
         .unwrap_or_else(|| config.web_bind.clone());
     let running = match probe_addr(&bind, port) {
-        Ok(addr) => matches!(probe(addr).await, Probe::Hq),
+        Ok(addr) => matches!(probe(addr).await, Probe::Hq | Probe::Starting),
         Err(_) => false,
     };
     let url = format!("http://{}:{port}", local_host(&bind));
@@ -443,7 +443,7 @@ fn stop(_config: &HqConfig, json: bool) -> Result<()> {
     // since the server died, so only a process that still looks like `hq web` is signalled.
     let stopped = match read_state() {
         Some(s) if is_our_server(s.pid) => {
-            super::stop::kill_tree(s.pid);
+            super::processes::end(s.pid, super::stop::PATIENCE);
             true
         }
         _ => false,
@@ -639,7 +639,7 @@ async fn spawn_detached(
         }
         tokio::time::sleep(Duration::from_millis(250)).await;
     }
-    super::stop::kill_tree(child.id());
+    super::processes::end(child.id(), Duration::from_secs(1));
     bail!(
         "the background server did not answer within 20s. See {}",
         log.display()
@@ -670,15 +670,17 @@ fn stop_inheriting_std_handles() {
 
 // ─── Small helpers ──────────────────────────────────────────────────────
 
-enum Probe {
+pub(super) enum Probe {
     Hq,
+    /// HQ holds the port and is still opening the vault.
+    Starting,
     Other,
     Free,
 }
 
 /// Is an HQ server listening on `addr`? Only an `agent-hq` `/health` counts,
 /// so another program on the port is never mistaken for HQ.
-async fn probe(addr: SocketAddr) -> Probe {
+pub(super) async fn probe(addr: SocketAddr) -> Probe {
     let client = match reqwest::Client::builder()
         .timeout(Duration::from_secs(2))
         .no_proxy()
@@ -689,12 +691,14 @@ async fn probe(addr: SocketAddr) -> Probe {
     };
     match client.get(format!("http://{addr}/health")).send().await {
         Ok(resp) => {
-            let is_hq = resp
-                .json::<serde_json::Value>()
-                .await
-                .ok()
-                .is_some_and(|v| v["service"] == "agent-hq");
-            if is_hq { Probe::Hq } else { Probe::Other }
+            let said: serde_json::Value = resp.json().await.unwrap_or_default();
+            if said["service"] == hq_web::HEALTH_SERVICE {
+                Probe::Hq
+            } else if said["starting"] == true {
+                Probe::Starting
+            } else {
+                Probe::Other
+            }
         }
         // Refused is the normal "free" case; a timeout means something is there, unless the port
         // can be taken: Windows does not refuse a closed local port at once but retries for
@@ -764,7 +768,7 @@ fn same_bind(a: &str, b: &str) -> bool {
 /// Is `pid` still a server this command started? `kill -0` alone would accept
 /// any process that inherited a dead server's pid.
 pub(crate) fn is_our_server(pid: u32) -> bool {
-    if !super::stop::is_alive(pid) {
+    if !super::processes::is_alive(pid) {
         return false;
     }
     #[cfg(unix)]
@@ -1393,8 +1397,8 @@ mod tests {
         assert!(matches!(probe(addr).await, Probe::Free));
     }
 
-    #[tokio::test]
-    async fn a_non_hq_listener_is_not_mistaken_for_hq() {
+    /// A listener that answers one request with `status` and `body`.
+    async fn answers_once(status: &'static str, body: &'static str) -> SocketAddr {
         use tokio::io::{AsyncReadExt, AsyncWriteExt};
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let addr = listener.local_addr().unwrap();
@@ -1402,11 +1406,10 @@ mod tests {
             if let Ok((mut sock, _)) = listener.accept().await {
                 let mut buf = [0u8; 512];
                 let _ = sock.read(&mut buf).await;
-                let body = r#"{"service":"other"}"#;
                 let _ = sock
                     .write_all(
                         format!(
-                            "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+                            "HTTP/1.1 {status}\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
                             body.len()
                         )
                         .as_bytes(),
@@ -1414,6 +1417,21 @@ mod tests {
                     .await;
             }
         });
+        addr
+    }
+
+    #[tokio::test]
+    async fn a_non_hq_listener_is_not_mistaken_for_hq() {
+        let addr = answers_once("200 OK", r#"{"service":"other"}"#).await;
         assert!(matches!(probe(addr).await, Probe::Other));
+        let addr = answers_once("503 Service Unavailable", "busy").await;
+        assert!(matches!(probe(addr).await, Probe::Other));
+    }
+
+    #[tokio::test]
+    async fn hq_opening_its_vault_is_not_another_program() {
+        let body = r#"{"starting":true,"error":"HQ is still starting."}"#;
+        let addr = answers_once("503 Service Unavailable", body).await;
+        assert!(matches!(probe(addr).await, Probe::Starting));
     }
 }

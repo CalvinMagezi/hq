@@ -9,7 +9,7 @@
 //! instance without a web token also checks `Host` against the names it is
 //! reachable under, because a rebound DNS name makes the attacker same-origin.
 
-use axum::http::{Method, StatusCode, header};
+use axum::http::{HeaderMap, Method, StatusCode, header};
 use axum::response::IntoResponse;
 use std::net::IpAddr;
 
@@ -102,6 +102,7 @@ pub(crate) fn rejection(
     path: &str,
     host: Option<&str>,
     origin: Option<&str>,
+    fetch: FetchSite,
     allowed: &[String],
     has_web_token: bool,
 ) -> Option<&'static str> {
@@ -115,68 +116,99 @@ pub(crate) fn rejection(
         Some(origin) if !origin_allowed(origin, host, allowed) => {
             Some("cross-origin request refused")
         }
+        None if fetch.is_foreign_embed() => Some("cross-origin request refused"),
         _ => None,
     }
 }
 
-/// Header every browser request that changes a harness session must carry. A
-/// hostile page on another origin cannot set it without a CORS preflight, and
-/// the CORS layer does not list it, so the preflight fails. It is a second wall
-/// behind [`origin_allowed`].
+/// What the browser itself says about where a request came from. Only a browser sends these, and a
+/// page cannot set or remove them.
+#[derive(Default, Clone, Copy)]
+pub(crate) struct FetchSite<'a> {
+    /// `Sec-Fetch-Site`: `same-origin`, `same-site`, `cross-site`, or `none` for an address the
+    /// person typed.
+    site: Option<&'a str>,
+    /// `Sec-Fetch-Dest`: `document` is a page the person opened.
+    dest: Option<&'a str>,
+}
+
+impl<'a> FetchSite<'a> {
+    fn of(headers: &'a HeaderMap) -> Self {
+        let text = |name: &str| headers.get(name).and_then(|v| v.to_str().ok());
+        Self {
+            site: text("sec-fetch-site"),
+            dest: text("sec-fetch-dest"),
+        }
+    }
+
+    /// Another site's page asked for this without an `Origin`, as an `<img>` or a script tag does.
+    /// Another local port is `same-site` to a browser and is no more this server than any other
+    /// page. A link the person followed is their own act, and opens nothing a token guards.
+    fn is_foreign_embed(self) -> bool {
+        matches!(self.site, Some("cross-site" | "same-site")) && self.dest != Some("document")
+    }
+}
+
+/// Header every browser request that changes something must carry. A hostile page on another
+/// origin cannot set it without a CORS preflight, and the CORS layer does not list it, so the
+/// preflight fails. It is a second wall behind [`origin_allowed`].
 pub(crate) const CLIENT_HEADER: &str = "x-hq-client";
 
-const SESSION_API_PREFIX: &str = "/api/harness-sessions/";
-/// First-run setup writes a credential, so its POSTs need the header too.
-const SETUP_API_PREFIX: &str = "/api/setup/";
-/// Approving a claude.ai connection, arming and revoking grant or end remote access.
-const OAUTH_API_PREFIX: &str = "/api/oauth/";
-/// Issuing a sign-in code and trading one for the web token hand out a credential.
-const AUTH_API_PREFIX: &str = "/api/auth/";
-/// Replacing a model key from Settings writes a credential, like setup.
-const PROVIDER_KEY_PATH: &str = "/api/settings/provider-key";
-
-/// Endpoints that type into, take over or answer for a session. A cached PWA older than the
-/// header loses `drive`, `goal` and `unwatch` until its worker updates the shell, which is a
-/// smaller risk than any page on the internet driving a session.
-const HEADER_GUARDED_ACTIONS: [&str; 9] = [
-    "send", "adopt", "stop", "resume", "rename", "archive", "goal", "unwatch", "answer",
+/// Routes where the header is asked of every caller, a script included: they start or type into an
+/// agent, answer for the owner, or hand out a credential. `*` is one path segment and a trailing
+/// `/` is everything below.
+const ALWAYS_NEEDS_HEADER: &[&str] = &[
+    "/api/harness-sessions",
+    "/api/harness-sessions/*/send",
+    "/api/harness-sessions/*/adopt",
+    "/api/harness-sessions/*/stop",
+    "/api/harness-sessions/*/resume",
+    "/api/harness-sessions/*/rename",
+    "/api/harness-sessions/*/archive",
+    "/api/harness-sessions/*/goal",
+    "/api/harness-sessions/*/unwatch",
+    "/api/harness-sessions/*/answer",
+    "/api/workbench/",
+    "/api/notifications/*/answer",
+    "/api/notifications/*/action",
+    // The owner's "I checked this, it is safe" clears what taints the chat's next turn.
+    "/api/chat/threads/*/reviewed",
+    "/api/setup/",
+    "/api/settings/provider-key",
+    "/api/oauth/",
+    "/api/auth/",
 ];
 
-/// Answering an Inbox item approves or declines on the owner's behalf.
-const NOTIFICATIONS_API_PREFIX: &str = "/api/notifications/";
-const NOTIFICATION_GUARDED_ACTIONS: [&str; 2] = ["answer", "action"];
+fn matches_route(route: &str, path: &str) -> bool {
+    if route.ends_with('/') {
+        return path.starts_with(route);
+    }
+    let (mut want, mut got) = (route.split('/'), path.split('/'));
+    loop {
+        match (want.next(), got.next()) {
+            (None, None) => return true,
+            (Some(w), Some(g)) if w == g || (w == "*" && !g.is_empty()) => {}
+            _ => return false,
+        }
+    }
+}
 
-/// The owner's "I checked this, it is safe" on a chat clears what taints its next turn, which is as
-/// much an answer on the owner's behalf as approving an item: `/api/chat/threads/{id}/reviewed`.
-const CHAT_THREADS_PREFIX: &str = "/api/chat/threads/";
-const REVIEWED_ACTION: &str = "/reviewed";
-
-/// Starting an agent and creating its folders are new endpoints, so they are guarded from the start.
-const SPAWN_API_PATH: &str = "/api/harness-sessions";
-const WORKBENCH_API_PREFIX: &str = "/api/workbench/";
-
-/// Whether the request types into or adopts a harness session without the client header.
-pub(crate) fn missing_client_header(method: &Method, path: &str, has_header: bool) -> bool {
-    let guarded = path.strip_prefix(SESSION_API_PREFIX).is_some_and(|rest| {
-        rest.rsplit('/')
-            .next()
-            .is_some_and(|action| HEADER_GUARDED_ACTIONS.contains(&action))
-    });
-    let answers_item = path
-        .strip_prefix(NOTIFICATIONS_API_PREFIX)
-        .and_then(|rest| rest.split_once('/'))
-        .is_some_and(|(_, action)| NOTIFICATION_GUARDED_ACTIONS.contains(&action));
-    let marks_reviewed = path.starts_with(CHAT_THREADS_PREFIX) && path.ends_with(REVIEWED_ACTION);
-    let guarded = guarded
-        || answers_item
-        || marks_reviewed
-        || path == SPAWN_API_PATH
-        || path.starts_with(WORKBENCH_API_PREFIX)
-        || path.starts_with(SETUP_API_PREFIX)
-        || path.starts_with(OAUTH_API_PREFIX)
-        || path.starts_with(AUTH_API_PREFIX)
-        || path == PROVIDER_KEY_PATH;
-    guarded && !matches!(*method, Method::GET | Method::HEAD | Method::OPTIONS) && !has_header
+/// Whether a request that changes something lacks the client header it needs: any one a browser
+/// sent, and any caller's on the routes above.
+pub(crate) fn missing_client_header(
+    method: &Method,
+    path: &str,
+    from_browser: bool,
+    has_header: bool,
+) -> bool {
+    let reads = matches!(*method, Method::GET | Method::HEAD | Method::OPTIONS);
+    if has_header || reads {
+        return false;
+    }
+    (from_browser && path.starts_with("/api/"))
+        || ALWAYS_NEEDS_HEADER
+            .iter()
+            .any(|route| matches_route(route, path))
 }
 
 fn request_host(request: &axum::extract::Request) -> Option<String> {
@@ -201,18 +233,26 @@ pub(crate) async fn origin_guard(
         .headers()
         .get(header::ORIGIN)
         .and_then(|v| v.to_str().ok());
+    let fetch = FetchSite::of(request.headers());
     let refused = rejection(
         request.method(),
         request.uri().path(),
         host.as_deref(),
         origin,
+        fetch,
         &state.allowed_origins,
         has_token,
     );
+    let from_browser = origin.is_some() || fetch.site.is_some();
     let has_client_header = request.headers().contains_key(CLIENT_HEADER);
     let refused = refused.or_else(|| {
-        missing_client_header(request.method(), request.uri().path(), has_client_header)
-            .then_some("missing X-HQ-Client header")
+        missing_client_header(
+            request.method(),
+            request.uri().path(),
+            from_browser,
+            has_client_header,
+        )
+        .then_some("missing X-HQ-Client header")
     });
     if let Some(reason) = refused {
         tracing::warn!(path = %request.uri().path(), reason, "web: request refused by origin guard");
@@ -224,6 +264,19 @@ pub(crate) async fn origin_guard(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The guard's answer to a request that carries no `Sec-Fetch` headers.
+    fn rejection(
+        method: &Method,
+        path: &str,
+        host: Option<&str>,
+        origin: Option<&str>,
+        allowed: &[String],
+        has_web_token: bool,
+    ) -> Option<&'static str> {
+        let fetch = FetchSite::default();
+        super::rejection(method, path, host, origin, fetch, allowed, has_web_token)
+    }
 
     const LOCAL: Option<&str> = Some("127.0.0.1:5678");
     const EVIL: Option<&str> = Some("https://evil.example");
@@ -395,7 +448,8 @@ mod tests {
 
     #[test]
     fn session_posts_need_the_client_header() {
-        let post = |path: &str, header: bool| missing_client_header(&Method::POST, path, header);
+        let post =
+            |path: &str, header: bool| missing_client_header(&Method::POST, path, false, header);
         for path in ["send", "adopt", "goal", "unwatch", "answer"] {
             let full = format!("/api/harness-sessions/hs-1/{path}");
             assert!(post(&full, false), "{path} without the header");
@@ -416,6 +470,7 @@ mod tests {
         assert!(!missing_client_header(
             &Method::GET,
             "/api/harness-sessions/hs-1",
+            true,
             false
         ));
         assert!(
@@ -431,6 +486,7 @@ mod tests {
         assert!(!missing_client_header(
             &Method::GET,
             "/api/setup/status",
+            true,
             false
         ));
         for path in [
@@ -445,13 +501,68 @@ mod tests {
         assert!(!missing_client_header(
             &Method::GET,
             "/api/oauth/requests/r1",
+            true,
             false
         ));
         for path in ["/api/auth/device-code", "/api/auth/exchange"] {
             assert!(post(path, false), "{path} without the header");
             assert!(!post(path, true), "{path} with the header");
         }
-        assert!(!post("/api/tasks", false), "other routes are unchanged");
+        assert!(!post("/api/tasks", false), "a script may call other routes");
+        assert!(
+            !post("/api/harness-sessions/hs-1/drive/send", false),
+            "a pattern matches whole paths"
+        );
+    }
+
+    /// Every route that changes something, without a list to keep up: a browser's request needs the
+    /// header, a script's does not.
+    #[test]
+    fn a_browser_needs_the_client_header_on_every_change() {
+        for method in [Method::POST, Method::PUT, Method::PATCH, Method::DELETE] {
+            for path in [
+                "/api/tasks",
+                "/api/approvals/approve-low-risk",
+                "/api/anything-added-later",
+            ] {
+                assert!(missing_client_header(&method, path, true, false), "{path}");
+                assert!(!missing_client_header(&method, path, true, true), "{path}");
+                assert!(
+                    !missing_client_header(&method, path, false, false),
+                    "{path}"
+                );
+            }
+        }
+        assert!(!missing_client_header(
+            &Method::GET,
+            "/api/tasks",
+            true,
+            false
+        ));
+        assert!(
+            !missing_client_header(&Method::POST, "/mcp", true, false),
+            "/mcp has its own key"
+        );
+    }
+
+    /// An `<img>` on another page sends no `Origin`, but the browser says where it came from.
+    #[test]
+    fn another_pages_embed_is_refused_and_the_owners_own_requests_pass() {
+        let get = |site: &str, dest: &str| {
+            let fetch = FetchSite {
+                site: Some(site),
+                dest: Some(dest),
+            };
+            super::rejection(&Method::GET, "/api/tasks", LOCAL, None, fetch, &[], false)
+        };
+        for site in ["cross-site", "same-site"] {
+            for dest in ["image", "script", "iframe", "empty"] {
+                assert!(get(site, dest).is_some(), "{site} {dest}");
+            }
+            assert_eq!(get(site, "document"), None, "a link the owner followed");
+        }
+        assert_eq!(get("same-origin", "image"), None);
+        assert_eq!(get("none", "document"), None);
     }
 
     #[test]

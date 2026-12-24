@@ -7,6 +7,8 @@ use futures::StreamExt;
 use hq_core::types::{ChatMessage, MessageRole, ToolCall, ToolDefinition};
 use serde_json::json;
 
+const TEST_LIMIT: u32 = 4096;
+
 fn msg(role: MessageRole, content: &str) -> ChatMessage {
     ChatMessage {
         image_parts: Vec::new(),
@@ -36,11 +38,11 @@ fn system_turns_are_hoisted_and_ordering_is_preserved() {
         max_tokens: None,
     };
 
-    let body = build_messages_body(&req, DEFAULT_MAX_TOKENS, false);
+    let body = build_messages_body(&req, TEST_LIMIT, false);
 
     // Both system turns joined in order, hoisted out of `messages`.
     assert_eq!(body["system"], json!("you are helpful\n\nbe terse"));
-    assert_eq!(body["max_tokens"], json!(DEFAULT_MAX_TOKENS));
+    assert_eq!(body["max_tokens"], json!(TEST_LIMIT));
 
     let messages = body["messages"].as_array().unwrap();
     assert_eq!(messages.len(), 3);
@@ -76,8 +78,9 @@ fn assistant_tool_calls_map_to_tool_use_blocks() {
         max_tokens: Some(1024),
     };
 
-    let body = build_messages_body(&req, DEFAULT_MAX_TOKENS, false);
-    assert_eq!(body["max_tokens"], json!(1024));
+    let body = build_messages_body(&req, TEST_LIMIT, false);
+    // 1,024 plus room to think would pass what this model may write, so the model's own limit holds.
+    assert_eq!(body["max_tokens"], json!(TEST_LIMIT));
 
     let content = &body["messages"][1]["content"];
     assert_eq!(content[0]["type"], "text");
@@ -129,7 +132,7 @@ fn consecutive_tool_results_coalesce_into_one_user_message() {
         max_tokens: None,
     };
 
-    let body = build_messages_body(&req, DEFAULT_MAX_TOKENS, false);
+    let body = build_messages_body(&req, TEST_LIMIT, false);
     let messages = body["messages"].as_array().unwrap();
     // user(go) | assistant(2 tool_use) | user(2 tool_result coalesced)
     assert_eq!(messages.len(), 3);
@@ -157,7 +160,7 @@ fn tools_and_stream_serialize_and_temperature_is_dropped() {
         max_tokens: None,
     };
 
-    let body = build_messages_body(&req, DEFAULT_MAX_TOKENS, true);
+    let body = build_messages_body(&req, TEST_LIMIT, true);
     assert_eq!(body["stream"], json!(true));
     // Claude 4.7+ rejects sampling parameters, so a caller's temperature is dropped.
     assert!(body.get("temperature").is_none());
@@ -183,7 +186,7 @@ fn request_for(model: &str) -> ChatRequest {
 #[test]
 fn the_wire_body_keeps_the_model_id_it_is_given() {
     // Copilot's Messages endpoint shares this builder and publishes dotted ids.
-    let body = build_messages_body(&request_for("claude-haiku-4.5"), DEFAULT_MAX_TOKENS, false);
+    let body = build_messages_body(&request_for("claude-haiku-4.5"), TEST_LIMIT, false);
     assert_eq!(body["model"], "claude-haiku-4.5");
 }
 
@@ -774,4 +777,39 @@ fn a_users_own_pictures_still_do_not_go_out_on_this_wire() {
     req.messages = vec![user];
     let body = build_messages_body(&req, 1024, false);
     assert_eq!(body["messages"][0]["content"].as_array().unwrap().len(), 1);
+}
+
+// ─── Limits ─────────────────────────────────────────────────
+
+#[test]
+fn the_output_limit_leaves_room_for_a_long_answer() {
+    assert_eq!(output_limit("claude-haiku-5-5", true), 64_000);
+    assert_eq!(output_limit("claude-haiku-5-5", false), 16_000);
+    assert_eq!(output_limit("claude-opus-4-1", true), 32_000);
+    assert_eq!(output_limit("claude-opus-4-8", true), 64_000);
+    assert_eq!(output_limit("claude-3-haiku-20240307", true), 4_096);
+    // Another vendor behind the same wire format: its limit is not known.
+    assert_eq!(output_limit("glm-5", true), 8_192);
+}
+
+#[test]
+fn a_stop_at_the_limit_is_told_apart_from_an_ending_and_a_refusal() {
+    let stop = |reason: &str| {
+        let mut state = AnthropicStreamState::default();
+        let mut chunks = Vec::new();
+        for frame in [
+            json!({"type": "message_delta", "delta": {"stop_reason": reason}, "usage": {"output_tokens": 3}}),
+            json!({"type": "message_stop"}),
+        ] {
+            chunks.extend(state.payload(&frame.to_string())?);
+        }
+        anyhow::Ok(chunks.iter().any(|c| matches!(c, StreamChunk::CutShort)))
+    };
+    assert!(stop("max_tokens").unwrap());
+    assert!(!stop("end_turn").unwrap());
+    let refused = stop("refusal").unwrap_err();
+    assert!(matches!(
+        refused.downcast_ref::<LlmError>(),
+        Some(LlmError::Refused { .. })
+    ));
 }

@@ -260,7 +260,9 @@ impl Server {
     }
 
     /// Opens the Chrome bridge socket so the Agent HQ extension can connect and `browser.*` works.
-    /// Only `hq host serve` calls it; a failure is reported and the host carries on without it.
+    /// Only the machine's own `hq host serve` calls it, never the desktop app's terminal host: Chrome
+    /// has one bridge, and it belongs to the host HQ asks. A failure is reported and the host carries
+    /// on without it.
     pub fn with_chrome_bridge(self) -> Self {
         if let Err(e) = crate::browser::start() {
             eprintln!("hq host: Chrome bridge not started: {e}");
@@ -399,7 +401,8 @@ impl Server {
         // stays right and the accept loop keeps running.
         let _ = std::thread::Builder::new().spawn(move || {
             let _slot = slot;
-            conn.run(stream, pending);
+            // A panic while one request is answered ends that connection, not the host.
+            hq_panics::guarded(|| conn.run(stream, pending));
         });
     }
 }

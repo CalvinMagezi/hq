@@ -144,21 +144,31 @@ pub struct Due {
     pub messages: Vec<StoredMessage>,
 }
 
-/// Topics whose summary is missing or behind: open, quiet for `quiet`, with at least `min_new`
-/// unread messages. At most `limit` topics, the most recently active first, each with at most
-/// `max_messages` of the messages after what its summary has read (the rest is caught up on later
-/// passes).
+/// What makes a topic due, and how much one pass takes on.
+#[derive(Debug, Clone, Copy)]
+pub struct Limits {
+    /// How long the topic must have been quiet.
+    pub quiet: Duration,
+    /// The fewest unread messages worth a summary.
+    pub min_new: usize,
+    /// The most messages read for one topic; the rest is caught up on later passes.
+    pub max_messages: usize,
+    /// The most topics in one pass.
+    pub topics: usize,
+}
+
+/// Topics whose summary is missing or behind, within `limits`: open ones, the most recently
+/// active first, each with the messages after what its summary has read. The ones in `skip` are
+/// passed over and take no place in the pass.
 pub fn due(
     conn: &Connection,
     thread_id: &str,
     now: DateTime<Utc>,
-    quiet: Duration,
-    min_new: usize,
-    max_messages: usize,
-    limit: usize,
+    limits: Limits,
+    skip: &std::collections::HashSet<String>,
 ) -> Result<Vec<Due>> {
     drop_invalid(conn, thread_id)?;
-    let cutoff = (now - quiet).to_rfc3339();
+    let cutoff = (now - limits.quiet).to_rfc3339();
     let mut stmt = conn.prepare(&format!(
         "SELECT {} FROM topics t
           WHERE t.thread_id = ?1 AND t.state = 'open' AND t.merged_into IS NULL
@@ -180,8 +190,11 @@ pub fn due(
         .join(", ");
     let mut out = Vec::new();
     for topic in topics {
-        if out.len() >= limit {
+        if out.len() >= limits.topics {
             break;
+        }
+        if skip.contains(&topic.id) {
+            continue;
         }
         let prior = valid(conn, &topic.id)?;
         let mut stmt = conn.prepare(&format!(
@@ -199,13 +212,13 @@ pub fn due(
             .into_iter()
             .filter(|m| !m.is_notice())
             .collect();
-        if messages.len() < min_new {
+        if messages.len() < limits.min_new {
             continue;
         }
         out.push(Due {
             topic,
             prior,
-            messages: messages.into_iter().take(max_messages).collect(),
+            messages: messages.into_iter().take(limits.max_messages).collect(),
         });
     }
     Ok(out)
@@ -241,10 +254,13 @@ mod tests {
             conn,
             thread,
             Utc::now() + Duration::days(1),
-            Duration::minutes(15),
-            min_new,
-            50,
-            10,
+            Limits {
+                quiet: Duration::minutes(15),
+                min_new,
+                max_messages: 50,
+                topics: 10,
+            },
+            &Default::default(),
         )
         .unwrap()
     }
@@ -302,10 +318,13 @@ mod tests {
             &conn,
             &thread,
             at("2026-12-01T10:08:00Z"),
-            Duration::minutes(15),
-            1,
-            50,
-            10,
+            Limits {
+                quiet: Duration::minutes(15),
+                min_new: 1,
+                max_messages: 50,
+                topics: 10,
+            },
+            &Default::default(),
         )
         .unwrap();
         assert!(d.is_empty());

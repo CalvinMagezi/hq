@@ -16,6 +16,7 @@
 //! - Turn-aligned. A fold ends on a reply and the tail starts on the owner's next message.
 
 pub mod history;
+mod model_text;
 pub mod open_matters;
 pub mod rules;
 pub mod topic_card;
@@ -31,8 +32,9 @@ pub use history::{
     mcp_caller, quote_prefix, unreadable_history, untrusted_question, view_messages,
 };
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 use anyhow::{Result, bail};
 use async_trait::async_trait;
@@ -114,22 +116,12 @@ pub fn hide_ended_off_record(tail: &mut Vec<StoredMessage>, next_on_record: bool
     });
 }
 
-/// Drops the owner-facing notices ([`hq_db::chat::NOTICE_KEY`]) from messages about to become a
-/// model's history or a summary: a line HQ posted for the owner is not something HQ said in a turn.
-fn without_notices(mut messages: Vec<StoredMessage>) -> Vec<StoredMessage> {
-    messages.retain(|m| !m.is_notice());
-    messages
-}
-
+/// The owner-facing notices ([`hq_db::chat::NOTICE_KEY`]) are left out (`history_after`): a line HQ
+/// posted for the owner is not something HQ said in a turn.
 fn load_raw_view(db: &Database, thread_id: &str, cfg: &ContextFoldConfig) -> Result<ThreadView> {
     db.with_conn(|conn| {
         if !cfg.enabled {
-            let tail = without_notices(hq_db::chat::get_messages_page(
-                conn,
-                thread_id,
-                UNFOLDED_WINDOW,
-                None,
-            )?);
+            let tail = thread_folds::history_after(conn, thread_id, None, UNFOLDED_WINDOW)?;
             return Ok(ThreadView {
                 blocks: Vec::new(),
                 tail,
@@ -138,14 +130,8 @@ fn load_raw_view(db: &Database, thread_id: &str, cfg: &ContextFoldConfig) -> Res
         let blocks = thread_folds::active(conn, thread_id)?;
         let after = blocks.last().map(|b| b.last_msg_id.as_str());
         let cap = (cfg.target_messages() * 3) as i64;
-        let tail = match after {
-            Some(_) => thread_folds::messages_after(conn, thread_id, after, cap)?,
-            None => hq_db::chat::get_messages_page(conn, thread_id, cap, None)?,
-        };
-        Ok(ThreadView {
-            blocks,
-            tail: without_notices(tail),
-        })
+        let tail = thread_folds::history_after(conn, thread_id, after, cap)?;
+        Ok(ThreadView { blocks, tail })
     })
 }
 
@@ -406,6 +392,12 @@ impl Summarizer for LlmSummarizer {
         };
         let response =
             hq_llm::with_origin(hq_llm::origin::COMPACTION, self.provider.chat(&request)).await?;
+        // Every caller asks for text. Taking silence for "nothing to say" would mark messages as
+        // read that no model ever sorted.
+        anyhow::ensure!(
+            !response.message.content.trim().is_empty(),
+            "the model's answer came back empty"
+        );
         Ok(response.message.content)
     }
 }
@@ -441,6 +433,12 @@ pub fn split_relations(raw: &str, range: &[StoredMessage]) -> (String, Vec<Relat
         return (raw.to_string(), Vec::new());
     };
     let (summary, section) = raw.split_at(at);
+    // The marks of a bold or heading `RELATIONS:` belong to it, not to the summary's last line.
+    let last_line = summary.rfind('\n').map_or(0, |n| n + 1);
+    let summary = match summary[last_line..].trim().trim_matches(['*', '#', ' ']) {
+        "" => &summary[..last_line],
+        _ => summary,
+    };
     let mut out = Vec::new();
     for line in section.lines().skip(1) {
         let Some(rel) = parse_relation_line(line.trim(), range) else {
@@ -454,7 +452,7 @@ pub fn split_relations(raw: &str, range: &[StoredMessage]) -> (String, Vec<Relat
 }
 
 fn parse_relation_line(line: &str, range: &[StoredMessage]) -> Option<Relation> {
-    let rest = line.strip_prefix("- ")?;
+    let rest = model_text::bullet(line)?;
     let (relation, rest) = rest.split_once(':')?;
     let relation = relation.trim();
     if !RELATIONS.contains(&relation) {
@@ -534,7 +532,10 @@ fn tokens_of(m: &StoredMessage) -> usize {
 
 /// How many of the tail's oldest messages to fold now, or `None` when the tail is within its
 /// trigger. The kept part reaches the tail target; the cut is moved back until it ends on a
-/// reply that the owner's next message follows.
+/// reply that the owner's next message follows. A stretch without such a place (HQ's own turns
+/// save a reply and no question) is cut between two replies, and one with no reply at all between
+/// two messages: with no cut, nothing after that stretch would ever be folded, and what falls out
+/// of the view would be neither in it nor in a summary.
 pub fn plan_cut(tail: &[StoredMessage], cfg: &ContextFoldConfig) -> Option<usize> {
     let total: usize = tail.iter().map(tokens_of).sum();
     let over = tail.len() > cfg.target_messages() * 2 || total > cfg.target_tokens() * 2;
@@ -556,11 +557,16 @@ pub fn plan_cut(tail: &[StoredMessage], cfg: &ContextFoldConfig) -> Option<usize
         input += tokens_of(&tail[limit]).min(MAX_MESSAGE_TOKENS);
         limit += 1;
     }
-    let mut cut = cut.min(limit.max(MIN_FOLD_MESSAGES));
-    while cut >= MIN_FOLD_MESSAGES && !turn_boundary(tail, cut) {
-        cut -= 1;
-    }
-    (cut >= MIN_FOLD_MESSAGES).then_some(cut)
+    let cut = cut.min(limit.max(MIN_FOLD_MESSAGES));
+    let last_where = |fits: &dyn Fn(usize) -> bool| {
+        (MIN_FOLD_MESSAGES..=cut)
+            .rev()
+            .find(|&at| at < tail.len() && fits(at))
+    };
+    let is = |at: usize, role: &str| tail[at].message.role == role;
+    last_where(&|at| turn_boundary(tail, at))
+        .or_else(|| last_where(&|at| is(at - 1, "assistant")))
+        .or_else(|| last_where(&|at| !(is(at - 1, "user") && is(at, "assistant"))))
 }
 
 /// Whether a fold of `tail[..cut]` ends on a reply and leaves the owner's next message first.
@@ -656,7 +662,7 @@ pub async fn fold_thread(
         let tail = db.with_conn(|conn| {
             let blocks = thread_folds::active(conn, thread_id)?;
             let after = blocks.last().map(|b| b.last_msg_id.as_str());
-            thread_folds::messages_after(conn, thread_id, after, 5_000).map(without_notices)
+            thread_folds::history_after(conn, thread_id, after, 5_000)
         })?;
         let Some(cut) = plan_cut(&tail, cfg) else {
             break;
@@ -817,15 +823,47 @@ pub fn needs_fold(db: &Database, thread_id: &str, cfg: &ContextFoldConfig) -> Re
             return Ok(true);
         }
         let after = blocks.last().map(|b| b.last_msg_id.as_str());
-        let tail = without_notices(thread_folds::messages_after(conn, thread_id, after, 5_000)?);
+        let tail = thread_folds::history_after(conn, thread_id, after, 5_000)?;
         Ok(plan_cut(&tail, cfg).is_some())
     })
+}
+
+/// Threads whose last fold failed: how often in a row, and when it may be tried again. Every try
+/// is a model call over the whole tail, so one that keeps failing must not be made after every
+/// reply. Kept in memory: a restart tries again at once.
+static FAILED: Mutex<Option<HashMap<String, (u32, Instant)>>> = Mutex::new(None);
+
+/// The wait after a first failure; it doubles with each one after it.
+const FIRST_WAIT: Duration = Duration::from_secs(5 * 60);
+const LONGEST_WAIT: Duration = Duration::from_secs(6 * 60 * 60);
+
+/// Whether a fold of this thread failed too recently to try again.
+fn resting(thread_id: &str, now: Instant) -> bool {
+    let guard = FAILED.lock().unwrap_or_else(|e| e.into_inner());
+    guard
+        .as_ref()
+        .and_then(|f| f.get(thread_id))
+        .is_some_and(|(_, again)| now < *again)
+}
+
+/// Notes how a fold went. After a failure, returns how long this thread rests.
+fn note_outcome(thread_id: &str, worked: bool, now: Instant) -> Option<Duration> {
+    let mut guard = FAILED.lock().unwrap_or_else(|e| e.into_inner());
+    let failed = guard.get_or_insert_with(HashMap::new);
+    if worked {
+        failed.remove(thread_id);
+        return None;
+    }
+    let times = failed.get(thread_id).map_or(0, |(n, _)| *n);
+    let wait = (FIRST_WAIT * 2u32.saturating_pow(times.min(16))).min(LONGEST_WAIT);
+    failed.insert(thread_id.to_string(), (times + 1, now + wait));
+    Some(wait)
 }
 
 /// Runs [`fold_thread`] in the background with the model from config, logging instead of
 /// failing. Chat surfaces call this after a reply is saved.
 pub fn spawn_fold(db: Database, thread_id: String, cfg: ContextFoldConfig) {
-    if !cfg.enabled {
+    if !cfg.enabled || resting(&thread_id, Instant::now()) {
         return;
     }
     tokio::spawn(async move {
@@ -842,7 +880,9 @@ pub fn spawn_fold(db: Database, thread_id: String, cfg: ContextFoldConfig) {
             }
         }
         let summarizer = LlmSummarizer::from_config(&cfg);
-        match fold_thread(&db, &thread_id, &cfg, &summarizer).await {
+        let folded = fold_thread(&db, &thread_id, &cfg, &summarizer).await;
+        let rests = note_outcome(&thread_id, folded.is_ok(), Instant::now()).unwrap_or_default();
+        match folded {
             Ok(done) if !done.is_empty() => {
                 tracing::info!(thread_id, ?done, "chat history folded");
                 embed_folds(&db, &done).await;
@@ -852,7 +892,8 @@ pub fn spawn_fold(db: Database, thread_id: String, cfg: ContextFoldConfig) {
             Ok(_) => {}
             Err(e) => tracing::warn!(
                 thread_id,
-                "chat fold skipped, will retry after the next reply: {e:#}"
+                "chat fold failed, will be tried again in {} minutes: {e:#}",
+                rests.as_secs() / 60
             ),
         }
     });

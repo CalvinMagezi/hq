@@ -25,6 +25,8 @@ pub(crate) struct AnthropicStreamState {
     pub(super) tool_index_by_block: HashMap<u64, usize>,
     pub(super) next_tool_index: usize,
     pub(super) done_emitted: bool,
+    /// The model reached `max_tokens` or the end of its context window.
+    pub(super) cut_short: bool,
 }
 
 impl AnthropicStreamState {
@@ -46,6 +48,9 @@ impl Decoder for AnthropicStreamState {
             .map_err(|e| LlmError::Network(format!("unreadable stream frame: {e}")))?;
         if json["type"] == "error" {
             return Err(crate::provider_error::classify(None, None, data).into());
+        }
+        if json["type"] == "message_delta" {
+            self.cut_short |= super::wire::stopped_early(&json["delta"])?;
         }
         Ok(handle_stream_json(&json, self))
     }
@@ -166,6 +171,9 @@ pub(super) fn handle_stream_json(
                 cache_read_tokens: state.cache_read_tokens,
                 cache_write_tokens: state.cache_write_tokens,
             });
+            if state.cut_short {
+                out.push(StreamChunk::CutShort);
+            }
             out.push(StreamChunk::Done);
             state.done_emitted = true;
         }

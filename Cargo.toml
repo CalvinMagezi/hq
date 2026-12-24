@@ -4,6 +4,7 @@ members = [
     "crates/hq-cli",
     "crates/hq-gate",
     "crates/hq-lease",
+    "crates/hq-panics",
     "crates/hq-bridge",
     "crates/hq-net",
     "crates/hq-mods",
@@ -84,7 +85,7 @@ async-openai = "0.27"
 rmcp = { version = "3", features = ["server", "transport-io"] }
 
 # SQLite
-rusqlite = { version = "0.41", features = ["bundled", "vtab", "fallible_uint"] }
+rusqlite = { version = "0.41", features = ["bundled", "backup", "vtab", "fallible_uint"] }
 r2d2 = "0.8"
 
 # Serialization
@@ -200,11 +201,11 @@ hq-books = { path = "crates/hq-books" }
 hq-host = { path = "crates/hq-host" }
 hq-gate = { path = "crates/hq-gate" }
 hq-lease = { path = "crates/hq-lease" }
+hq-panics = { path = "crates/hq-panics" }
 hq-bridge = { path = "crates/hq-bridge" }
 hq-net = { path = "crates/hq-net" }
 hq-mods = { path = "crates/hq-mods" }
 hq-tunnel = { path = "crates/hq-tunnel" }
-hq-desktop = { path = "crates/hq-desktop" }
 hq-edge = { path = "crates/hq-edge" }
 hq-suite-md = { path = "crates/suite/hq-suite-md" }
 hq-suite-ingest = { path = "crates/suite/hq-suite-ingest" }
@@ -225,7 +226,8 @@ hq-suite-adapter = { path = "crates/suite/hq-suite-adapter" }
 lto = "thin"
 codegen-units = 1
 strip = true
-panic = "abort"
+# Not `panic = "abort"`: a panic still ends the process, but `hq-panics` lets the few places that
+# run guarded catch theirs (a chat reply, the Telegram relay, a file somebody sent).
 
 # Debug and test builds (the test profile inherits dev) keep only line tables for workspace crates
 # and no debug info for dependencies. Full debug info in each of the ~100 integration test binaries
@@ -240,6 +242,27 @@ debug = 0
 
 # Debug builds run the Mojeek proof of work (thousands of PBKDF2 tries) too slowly otherwise.
 [profile.dev.package.ring]
+opt-level = 3
+
+# Nearly every database test opens a new one and runs every migration, a second each with an
+# unoptimised SQLite (its C code is compiled at this package's level).
+[profile.dev.package.libsqlite3-sys]
+opt-level = 3
+
+# The command rules are regular expressions, compiled again in every test process.
+[profile.dev.package.regex-automata]
+opt-level = 3
+[profile.dev.package.regex-syntax]
+opt-level = 3
+[profile.dev.package.aho-corasick]
+opt-level = 3
+[profile.dev.package.memchr]
+opt-level = 3
+
+# Sealing a backup is slow on purpose, and many times slower unoptimised.
+[profile.dev.package.argon2]
+opt-level = 3
+[profile.dev.package.blake2]
 opt-level = 3
 
 [profile.release-small]

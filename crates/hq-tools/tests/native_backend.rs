@@ -204,6 +204,27 @@ fn an_agent_that_answers_without_a_working_state_gets_no_second_enter() {
 }
 
 #[test]
+fn a_message_to_an_agent_that_starts_at_once_is_not_waited_on_for_quiet() {
+    let host = Running::start();
+    let b = host.backend();
+    let mut req = cat("hs-busy", "claude");
+    // Works with a spinner that never holds still, as the real one does.
+    req.command = Some(
+        r#"f() { echo started; read -r l; while :; do printf '\033[2J\033[H\342\234\273 Thinking\342\200\246 (1s \302\267 esc to interrupt)\n'; sleep 0.1; done; }; f"#.into(),
+    );
+    b.launch(&req).unwrap();
+    let began = Instant::now();
+    let outcome = b.submit("hs-busy", "hello").unwrap();
+    assert!(matches!(outcome, PromptOutcome::Submitted), "{outcome:?}");
+    // Two seconds for a quiet screen that never comes, plus the steady-state wait, was 2.7 s.
+    assert!(
+        began.elapsed() < Duration::from_millis(2_400),
+        "{:?}",
+        began.elapsed()
+    );
+}
+
+#[test]
 fn waiting_for_a_state_that_never_comes_times_out() {
     let host = Running::start();
     let b = host.backend();

@@ -19,6 +19,7 @@ manifest-darwin-x86_64.json.minisig
 agent-hq-android.apk
 agent-hq-home-android.apk
 agent-hq-keys-android.apk
+agent-hq-engine-android.apk
 android-channel.json
 android-channel.json.minisig"
 

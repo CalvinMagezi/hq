@@ -175,7 +175,9 @@ pub fn apply(vault: &Path, fixes: &[&Fix], ctx: &Context, opts: &Options) -> Res
         day: opts.day.clone(),
         ..Manifest::default()
     };
-    let mut failed: BTreeSet<String> = BTreeSet::new();
+    // A disk that fills up part way ends the run, but what was already written still goes in the
+    // manifest below, or it could not be undone.
+    let mut stopped: Option<anyhow::Error> = None;
     for (note, note_edits) in &edits {
         let base = accepted
             .iter()
@@ -184,7 +186,6 @@ pub fn apply(vault: &Path, fixes: &[&Fix], ctx: &Context, opts: &Options) -> Res
             .unwrap_or_default();
         let _held = lock_note(note);
         let Some(current) = read(vault, note) else {
-            failed.insert(note.to_string());
             continue;
         };
         // Judged again with the note held: the check above was a moment ago.
@@ -193,20 +194,16 @@ pub fn apply(vault: &Path, fixes: &[&Fix], ctx: &Context, opts: &Options) -> Res
                 note: note.to_string(),
                 why: SkipReason::Changed,
             });
-            failed.insert(note.to_string());
             continue;
         }
         let Some(new_text) = apply_edits(&current, note_edits) else {
-            failed.insert(note.to_string());
             continue;
         };
         let backup = format!("{run_dir}/{note}");
-        let backup_path = vault.join(&backup);
-        if let Some(parent) = backup_path.parent() {
-            std::fs::create_dir_all(parent)?;
+        if let Err(e) = replace_keeping(vault, note, &backup, &current, &new_text) {
+            stopped = Some(e.context(format!("rewriting {note}")));
+            break;
         }
-        write_atomic(&backup_path, current.as_bytes())?;
-        write_atomic(&vault.join(note), new_text.as_bytes())?;
         manifest.entries.push(Entry {
             note: note.to_string(),
             before: base,
@@ -217,12 +214,13 @@ pub fn apply(vault: &Path, fixes: &[&Fix], ctx: &Context, opts: &Options) -> Res
     }
 
     // 4. Remove what a merge made unnecessary, only if every note that pointed at it moved on.
-    for fix in &accepted {
-        let all_written = fix.edits.keys().all(|n| !failed.contains(n));
-        if !all_written {
-            continue;
-        }
+    let written: BTreeSet<&str> = manifest.entries.iter().map(|e| e.note.as_str()).collect();
+    let finished = |f: &Fix| f.edits.keys().all(|n| written.contains(n.as_str()));
+    for fix in accepted.iter().filter(|f| finished(f)) {
         for gone in &fix.trash {
+            if stopped.is_some() {
+                break;
+            }
             let _held = lock_note(gone);
             let Some(current) = read(vault, gone) else {
                 continue;
@@ -235,25 +233,29 @@ pub fn apply(vault: &Path, fixes: &[&Fix], ctx: &Context, opts: &Options) -> Res
                 });
                 continue;
             }
-            let trash_path = crate::reorg::trash_note(vault, gone, false)?;
-            manifest.trashed.push(Trashed {
-                note: gone.clone(),
-                trash_path,
-                hash,
-            });
-            done.trashed.push(gone.clone());
+            match crate::reorg::trash_note(vault, gone, false) {
+                Ok(trash_path) => {
+                    manifest.trashed.push(Trashed {
+                        note: gone.clone(),
+                        trash_path,
+                        hash,
+                    });
+                    done.trashed.push(gone.clone());
+                }
+                Err(e) => stopped = Some(e.context(format!("moving {gone} to the trash"))),
+            }
         }
     }
 
     // 5. Say what was done, so it can be undone.
     manifest.fixes = accepted
         .iter()
-        .filter(|f| f.edits.keys().all(|n| !failed.contains(n)))
+        .filter(|f| finished(f))
         .map(|f| f.id.clone())
         .collect();
     done.fixes = manifest.fixes.clone();
     if manifest.entries.is_empty() && manifest.trashed.is_empty() {
-        return Ok(done);
+        return stopped.map_or(Ok(done), Err);
     }
     let manifest_path = vault.join(&run_dir).join(MANIFEST);
     if let Some(parent) = manifest_path.parent() {
@@ -263,8 +265,23 @@ pub fn apply(vault: &Path, fixes: &[&Fix], ctx: &Context, opts: &Options) -> Res
         &manifest_path,
         serde_json::to_string_pretty(&manifest)?.as_bytes(),
     )?;
+    if let Some(e) = stopped {
+        return Err(e.context(format!(
+            "the run stopped part way; what it changed can be taken back from {run_dir}"
+        )));
+    }
     done.dir = run_dir;
     Ok(done)
+}
+
+/// Copy a note's text to `backup`, then replace the note.
+fn replace_keeping(vault: &Path, note: &str, backup: &str, old: &str, new: &str) -> Result<()> {
+    let backup = vault.join(backup);
+    if let Some(parent) = backup.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    write_atomic(&backup, old.as_bytes())?;
+    write_atomic(&vault.join(note), new.as_bytes())
 }
 
 /// What [`undo`] did.
@@ -407,6 +424,33 @@ mod tests {
             ),
             ("Notebooks/M.md", "also [[Old/Plan]]"),
         ])
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_run_that_stops_part_way_can_still_be_undone() {
+        let v = broken_vault();
+        let before = tree(v.path());
+        let p = plan(&snapshot(v.path()), &Context::default());
+        let all: Vec<&Fix> = p.fixes.iter().collect();
+        // A folder sits where the second note's saved copy has to go, so that write fails.
+        let o = opts();
+        let run = format!("{TRASH}/{}/{REPAIR_DIR}/{}", o.day, o.run_id);
+        fs::create_dir_all(v.path().join(&run).join("Notebooks/M.md")).unwrap();
+
+        let err = format!(
+            "{:#}",
+            apply(v.path(), &all, &Context::default(), &o).unwrap_err()
+        );
+        assert!(
+            err.contains(&run) && err.contains("Notebooks/M.md"),
+            "{err}"
+        );
+        assert_ne!(tree(v.path()), before, "the first note was rewritten");
+
+        let undone = undo(v.path(), &run).unwrap();
+        assert_eq!(undone.restored, ["Notebooks/L.md"]);
+        assert_eq!(tree(v.path()), before);
     }
 
     #[test]

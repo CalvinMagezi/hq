@@ -7,3 +7,8 @@ jobs = 4
 # The main thread gets 1 MB on Windows against 8 MB on Linux, which the CLI's large futures
 # overflow, so ask for 8 MB.
 rustflags = ["-C", "target-feature=+crt-static", "-C", "link-arg=/STACK:8388608"]
+
+# The phone's program. A position independent binary this size carries 7 MB of address fix-ups;
+# Android has read them packed since 6.0 (the app needs 8.0), which leaves a fraction of that.
+[target.aarch64-linux-android]
+rustflags = ["-C", "link-arg=-Wl,--pack-dyn-relocs=android"]

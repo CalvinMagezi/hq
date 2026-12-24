@@ -103,7 +103,7 @@ fn run_with_output(
             writeln!(
                 out,
                 "Open until {}. Press Connect in Claude now.",
-                clock(until)
+                super::own_clock_secs(until)
             )?;
             Ok(())
         }
@@ -131,7 +131,7 @@ fn run_with_output(
                 writeln!(
                     out,
                     "{}  {}  {}  {}",
-                    clock(c.at),
+                    super::own_clock_secs(c.at),
                     c.grant_id,
                     c.tool,
                     c.outcome
@@ -242,7 +242,11 @@ fn status(config: &HqConfig, db: &hq_db::Database, now: i64, out: &mut dyn Write
         }
     }
     match db.with_conn(|c| store::armed_until(c, now))? {
-        Some(until) => writeln!(out, "Accepting a new connection until {}.", clock(until))?,
+        Some(until) => writeln!(
+            out,
+            "Accepting a new connection until {}.",
+            super::own_clock_secs(until)
+        )?,
         None => writeln!(out, "Not accepting new connections (`hq connector arm`).")?,
     }
     grants(db, false, now, out)
@@ -255,11 +259,14 @@ fn grants(db: &hq_db::Database, all: bool, now: i64, out: &mut dyn Write) -> Res
         return Ok(());
     }
     for g in grants {
-        let used = g.last_used_at.map(clock).unwrap_or_else(|| "never".into());
+        let used = g
+            .last_used_at
+            .map(super::own_clock_secs)
+            .unwrap_or_else(|| "never".into());
         let state = match (&g.revoked_at, &g.revoked_reason) {
             (Some(at), reason) => format!(
                 "revoked {} ({})",
-                clock(*at),
+                super::own_clock_secs(*at),
                 reason.as_deref().unwrap_or("no reason")
             ),
             (None, _) => "stays connected until you disconnect it".to_string(),
@@ -271,12 +278,6 @@ fn grants(db: &hq_db::Database, all: bool, now: i64, out: &mut dyn Write) -> Res
         )?;
     }
     Ok(())
-}
-
-fn clock(unix: i64) -> String {
-    chrono::DateTime::from_timestamp(unix, 0)
-        .map(|t| t.format("%Y-%m-%d %H:%M UTC").to_string())
-        .unwrap_or_else(|| unix.to_string())
 }
 
 #[cfg(test)]

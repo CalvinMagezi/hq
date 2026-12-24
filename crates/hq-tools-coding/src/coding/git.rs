@@ -1,5 +1,6 @@
 use anyhow::Result;
 use async_trait::async_trait;
+use hq_core::types::ValidationResult;
 use serde_json::{Value, json};
 
 /// Git in `dir` (the process's own directory when `None`), with every program a repository can
@@ -77,6 +78,13 @@ pub fn folder_arg(args: &Value) -> Result<Option<std::path::PathBuf>> {
     Ok(Some(canonical))
 }
 
+/// A text argument the tool cannot do without.
+fn named<'a>(args: &'a Value, key: &str) -> Result<&'a str> {
+    args[key]
+        .as_str()
+        .ok_or_else(|| anyhow::anyhow!("missing {key}"))
+}
+
 /// The `folder` property the two tools that change things take (`git_commit`, `git_pr`). The read
 /// tools stay in HQ's own directory: they run with no card, so they must not reach another repo.
 fn folder_property() -> Value {
@@ -136,10 +144,12 @@ impl HqTool for GitCommitTool {
         "git"
     }
 
+    async fn validate(&self, args: &Value) -> ValidationResult {
+        ValidationResult::of(named(args, "message").and_then(|_| folder_arg(args)))
+    }
+
     async fn execute(&self, args: Value) -> Result<Value> {
-        let message = args["message"]
-            .as_str()
-            .ok_or_else(|| anyhow::anyhow!("missing message"))?;
+        let message = named(&args, "message")?;
         let files = args
             .get("files")
             .and_then(|v| v.as_array())
@@ -558,10 +568,12 @@ impl HqTool for GitPrTool {
         "git"
     }
 
+    async fn validate(&self, args: &Value) -> ValidationResult {
+        ValidationResult::of(named(args, "title").and_then(|_| folder_arg(args)))
+    }
+
     async fn execute(&self, args: Value) -> Result<Value> {
-        let title = args["title"]
-            .as_str()
-            .ok_or_else(|| anyhow::anyhow!("missing title"))?;
+        let title = named(&args, "title")?;
         let body = args.get("body").and_then(|v| v.as_str()).unwrap_or("");
         let draft = args.get("draft").and_then(|v| v.as_bool()).unwrap_or(false);
         let push = args.get("push").and_then(|v| v.as_bool()).unwrap_or(true);

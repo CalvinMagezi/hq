@@ -322,6 +322,7 @@ impl LlmProvider for OllamaProvider {
         );
 
         Ok(ChatResponse {
+            cut_short: json["choices"][0]["finish_reason"] == "length",
             message,
             input_tokens,
             output_tokens,

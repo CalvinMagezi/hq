@@ -70,9 +70,7 @@ mod tests {
     use hq_core::types::{ADOPTION_DIGEST_SOURCE, BACKUP_DIGEST_SOURCE, DAILY_BRIEF_SOURCE};
 
     fn conn() -> Connection {
-        let c = Connection::open_in_memory().unwrap();
-        crate::migrations::run(&c).unwrap();
-        c
+        crate::test_template::memory()
     }
 
     fn put(c: &Connection, source: &str, age_days: i64, read: bool, now: DateTime<Utc>) {

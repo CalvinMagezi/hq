@@ -63,6 +63,7 @@ impl LlmProvider for Recorder {
             .into());
         }
         Ok(ChatResponse {
+            cut_short: false,
             message: ChatMessage {
                 image_parts: Vec::new(),
                 role: MessageRole::Assistant,

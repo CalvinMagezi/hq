@@ -59,7 +59,7 @@ pub fn send_message_quietly(vault_path: &Path, message: &MailboxMessage) -> Resu
     let filename = format!(
         "msg-{}-{}.json",
         message.timestamp.timestamp_millis(),
-        &message.id[..8]
+        message.id.get(..8).unwrap_or(&message.id)
     );
     let target_path = mailbox_dir.join(&filename);
 
@@ -87,39 +87,43 @@ pub fn arrivals() -> &'static tokio::sync::Notify {
     &ARRIVALS
 }
 
+/// The message files waiting for a harness, oldest first (their names start with the time).
+fn message_files(vault_path: &Path, harness_id: &str) -> Result<Vec<PathBuf>> {
+    validate_harness_id(harness_id)?;
+    message_files_in(&vault_path.join(MAILBOX_DIR).join(harness_id))
+}
+
+fn message_files_in(mailbox_dir: &Path) -> Result<Vec<PathBuf>> {
+    if !mailbox_dir.exists() {
+        return Ok(Vec::new());
+    }
+    let mut files: Vec<PathBuf> = std::fs::read_dir(mailbox_dir)?
+        .filter_map(|e| Some(e.ok()?.path()))
+        .filter(|p| {
+            let name = p.file_name().unwrap_or_default().to_string_lossy();
+            name.starts_with("msg-") && name.ends_with(".json")
+        })
+        .collect();
+    files.sort();
+    Ok(files)
+}
+
 /// Read and consume all messages in a harness's mailbox (FIFO order).
 ///
 /// Messages are deleted after reading. Returns empty vec if no messages.
 pub fn receive_messages(vault_path: &Path, harness_id: &str) -> Result<Vec<MailboxMessage>> {
-    validate_harness_id(harness_id)?;
-    let mailbox_dir = vault_path.join(MAILBOX_DIR).join(harness_id);
-    if !mailbox_dir.exists() {
-        return Ok(Vec::new());
-    }
-
-    let mut entries: Vec<_> = std::fs::read_dir(&mailbox_dir)?
-        .filter_map(|e| e.ok())
-        .filter(|e| {
-            let name = e.file_name().to_string_lossy().to_string();
-            name.starts_with("msg-") && name.ends_with(".json")
-        })
-        .collect();
-
-    // Sort by filename (timestamp-based, ensures FIFO)
-    entries.sort_by_key(|e| e.file_name());
-
     let mut messages = Vec::new();
-    for entry in entries {
-        let path = entry.path();
+    for path in message_files(vault_path, harness_id)? {
         match std::fs::read_to_string(&path) {
             Ok(content) => match serde_json::from_str::<MailboxMessage>(&content) {
-                Ok(msg) => {
-                    // Consume (delete) the message
-                    if let Err(e) = std::fs::remove_file(&path) {
+                // Whoever deletes the file has the message. One that is gone was taken by another
+                // process, and one that cannot be deleted would come back on every look.
+                Ok(msg) => match std::fs::remove_file(&path) {
+                    Ok(()) => messages.push(msg),
+                    Err(e) => {
                         warn!(path = %path.display(), error = %e, "failed to consume mailbox message");
                     }
-                    messages.push(msg);
-                }
+                },
                 Err(e) => {
                     warn!(path = %path.display(), error = %e, "malformed mailbox message");
                 }
@@ -135,25 +139,9 @@ pub fn receive_messages(vault_path: &Path, harness_id: &str) -> Result<Vec<Mailb
 
 /// Peek at messages without consuming them.
 pub fn peek_messages(vault_path: &Path, harness_id: &str) -> Result<Vec<MailboxMessage>> {
-    validate_harness_id(harness_id)?;
-    let mailbox_dir = vault_path.join(MAILBOX_DIR).join(harness_id);
-    if !mailbox_dir.exists() {
-        return Ok(Vec::new());
-    }
-
-    let mut entries: Vec<_> = std::fs::read_dir(&mailbox_dir)?
-        .filter_map(|e| e.ok())
-        .filter(|e| {
-            let name = e.file_name().to_string_lossy().to_string();
-            name.starts_with("msg-") && name.ends_with(".json")
-        })
-        .collect();
-
-    entries.sort_by_key(|e| e.file_name());
-
     let mut messages = Vec::new();
-    for entry in entries {
-        if let Ok(content) = std::fs::read_to_string(entry.path())
+    for path in message_files(vault_path, harness_id)? {
+        if let Ok(content) = std::fs::read_to_string(&path)
             && let Ok(msg) = serde_json::from_str::<MailboxMessage>(&content)
         {
             messages.push(msg);
@@ -251,13 +239,8 @@ fn archive_one_mailbox(
     cutoff: chrono::DateTime<Utc>,
     dry_run: bool,
 ) -> Result<usize> {
-    let stale: Vec<PathBuf> = std::fs::read_dir(mailbox_dir)?
-        .filter_map(|e| e.ok())
-        .map(|e| e.path())
-        .filter(|p| {
-            let name = p.file_name().unwrap_or_default().to_string_lossy();
-            name.starts_with("msg-") && name.ends_with(".json")
-        })
+    let stale: Vec<PathBuf> = message_files_in(mailbox_dir)?
+        .into_iter()
         .filter(|p| match std::fs::read_to_string(p) {
             Ok(content) => serde_json::from_str::<MailboxMessage>(&content)
                 .map(|m| m.timestamp < cutoff)
@@ -289,27 +272,29 @@ fn archive_one_mailbox(
 
 /// Count pending messages for a harness.
 pub fn message_count(vault_path: &Path, harness_id: &str) -> Result<usize> {
-    validate_harness_id(harness_id)?;
-    let mailbox_dir = vault_path.join(MAILBOX_DIR).join(harness_id);
-    if !mailbox_dir.exists() {
-        return Ok(0);
-    }
-
-    let count = std::fs::read_dir(&mailbox_dir)?
-        .filter_map(|e| e.ok())
-        .filter(|e| {
-            let name = e.file_name().to_string_lossy().to_string();
-            name.starts_with("msg-") && name.ends_with(".json")
-        })
-        .count();
-
-    Ok(count)
+    Ok(message_files(vault_path, harness_id)?.len())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use tempfile::TempDir;
+
+    #[test]
+    fn two_readers_at_once_never_both_get_a_message() {
+        let tmp = TempDir::new().unwrap();
+        for i in 0..50 {
+            let text = i.to_string();
+            let msg = new_message("a", "b", MailboxMessageType::Direct, None, &text, None);
+            send_message(tmp.path(), &msg).unwrap();
+        }
+        let read = || receive_messages(tmp.path(), "b").unwrap().len();
+        let (one, two) = std::thread::scope(|s| {
+            let other = s.spawn(read);
+            (read(), other.join().unwrap())
+        });
+        assert_eq!(one + two, 50, "{one} and {two}");
+    }
 
     #[test]
     fn test_send_and_receive() {

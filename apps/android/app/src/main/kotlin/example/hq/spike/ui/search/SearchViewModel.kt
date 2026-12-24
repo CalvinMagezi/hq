@@ -287,7 +287,7 @@ class SearchViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     private suspend fun plainNotes(q: String, limit: Int, folder: String?, byHq: Boolean, tag: String?): List<SearchHit> =
-        client.searchNoteHits(q, limit, folder, byHq, tag).map { SearchHit(it.path, it.title.ifBlank { NoteRefs.title(it.path) }, it.notebook, it.snippet) }
+        client.searchNoteHits(q, limit, folder, byHq, tag).distinctBy { it.path }.map { SearchHit(it.path, it.title.ifBlank { NoteRefs.title(it.path) }, it.notebook, it.snippet) }
 
     /**
      * The notes of the topic [t] names: all of them with no other word, or the ones among them that the other words find.

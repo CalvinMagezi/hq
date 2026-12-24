@@ -36,12 +36,17 @@ class WalkAwayViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch { pollWhileShown(POLL_MS) { read() } }
     }
 
+    /** Counts the taps that change walk-away, so a read that was out during one does not put the old state back. */
+    private var changes = 0
+
     private suspend fun read() {
+        val before = changes
         try {
             val status = WalkAwayLogic.parse(client.json("/api/walk-away"))
-            _ui.update { it.copy(status = status) }
+            if (before == changes) _ui.update { it.copy(status = status) }
         } catch (_: HqUnavailable) {
-            // Keep what was last known: a dropped connection does not end walking away.
+            // A dropped connection does not end walking away, but its own end time does.
+            _ui.update { it.copy(status = WalkAwayLogic.unheard(it.status, Instant.now().epochSecond)) }
         }
     }
 
@@ -69,10 +74,12 @@ class WalkAwayViewModel(app: Application) : AndroidViewModel(app) {
 
     private fun call(path: String, body: JSONObject, closeSheet: Boolean) {
         if (_ui.value.busy) return
+        changes++
         _ui.update { it.copy(busy = true, failed = false) }
         viewModelScope.launch {
             try {
                 val status = WalkAwayLogic.parse(client.postJson(path, body))
+                changes++
                 _ui.update { it.copy(status = status, busy = false, sheetOpen = if (closeSheet) false else it.sheetOpen, note = if (closeSheet) "" else it.note) }
             } catch (_: HqUnavailable) {
                 _ui.update { it.copy(busy = false, failed = true) }

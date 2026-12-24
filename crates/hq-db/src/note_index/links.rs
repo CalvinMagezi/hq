@@ -203,8 +203,7 @@ mod tests {
 
     #[test]
     fn links_resolve_both_ways_and_name_clashes_answer_with_every_note() {
-        let conn = Connection::open_in_memory().unwrap();
-        crate::migrations::run(&conn).unwrap();
+        let conn = crate::test_template::memory();
         for path in [
             "Notebooks/Teams/t/Plan.md",
             "Notebooks/Teams/t/Report.md",

@@ -181,9 +181,8 @@ pub async fn join_recording(
         ),
     )
     .await?;
-    let reply: Reply = serde_json::from_str(
-        &tokio::time::timeout(opts.hello_timeout, read_line(&mut recv)).await??,
-    )?;
+    let reply = within(opts.hello_timeout, read_line(&mut recv)).await?;
+    let reply: Reply = serde_json::from_str(&reply)?;
     if !reply.ok {
         return Ok(JoinResult::Refused(printable(
             &reply.why,
@@ -215,13 +214,13 @@ pub async fn join_recording(
         host_nonce: &host_nonce,
     });
     show_sas(&sas);
-    let last: Final = serde_json::from_str(
-        &tokio::time::timeout(
-            opts.decision_timeout.saturating_add(opts.hello_timeout),
-            read_line(&mut recv),
-        )
-        .await??,
-    )?;
+    let decided = tokio::time::timeout(
+        opts.decision_timeout.saturating_add(opts.hello_timeout),
+        read_line(&mut recv),
+    )
+    .await
+    .map_err(|_| anyhow!("nobody typed the digits on the other machine in time; start again"))??;
+    let last: Final = serde_json::from_str(&decided)?;
     if last.result != Outcome::Accepted {
         conn.close(0u32.into(), b"done");
         return Ok(JoinResult::Declined { sas });

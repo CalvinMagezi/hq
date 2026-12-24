@@ -111,8 +111,13 @@ pub fn detect(host: &dyn HostBackend, names: &[&str]) -> Result<HashSet<String>>
         env: Vec::new(),
         ..Default::default()
     };
-    let out = run_to_end(host, &run, DETECT_TIMEOUT, |_, _| {})
-        .map_err(|e| anyhow::anyhow!("could not look at that computer: {e}"))?;
+    let out = run_to_end(host, &run, DETECT_TIMEOUT, |_, _| {}).map_err(|e| {
+        if e.is_unreachable() {
+            anyhow::anyhow!("That computer did not answer. Ask again when it is on.")
+        } else {
+            anyhow::anyhow!("Could not look at that computer: {e}")
+        }
+    })?;
     found.extend(
         out.tail
             .lines()

@@ -41,14 +41,14 @@ struct ProbeFile {
 pub async fn run(config: &HqConfig, sub: &str) -> Result<()> {
     match sub {
         "test" => run_test(config).await,
-        _ => {
+        other => {
             println!("Usage: hq shortcuts <subcommand>");
             println!();
             println!("Subcommands:");
             println!(
                 "  test    Run shortcut smoke tests (built-in, or the vault's shortcut_probes.yaml)"
             );
-            Ok(())
+            super::unknown_unless_help(other)
         }
     }
 }

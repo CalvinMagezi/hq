@@ -564,6 +564,7 @@ impl GovernedTool {
         if let Some((source, provenance)) = taint_source
             && !self.owner_results_only(&result)
         {
+            let provenance = super::fleet_s1::judged_by_reply(source, provenance, &result);
             self.taint.mark_with_provenance(source, provenance);
         }
         if result.is_ok() {
@@ -583,6 +584,26 @@ impl GovernedTool {
             }
             (_, result) => result,
         }
+    }
+
+    /// What the model is told when the tool itself says these arguments cannot work. Asked before
+    /// any I/O and before any card: a call that could never run is not put to the owner.
+    async fn invalid_call(&self, args: &Value) -> Option<ToolResult> {
+        let ValidationResult::Err {
+            message,
+            error_code,
+            ..
+        } = self.inner.validate(args).await
+        else {
+            return None;
+        };
+        debug!(
+            tool = self.inner.name(),
+            error_code, "tool validation failed"
+        );
+        Some(text_result(format!(
+            "Validation error (code {error_code}): {message}"
+        )))
     }
 
     /// BypassPermissions skips the permission-mode checks but still enforces
@@ -636,8 +657,13 @@ impl GovernedTool {
         if let Some(denial) = self.unasked_denial(&args) {
             return Ok(text_result(denial));
         }
-        if askable && let Some(waiting) = self.ask_instead(&mut args).await {
-            return Ok(text_result(waiting));
+        if askable {
+            if let Some(refused) = self.invalid_call(&args).await {
+                return Ok(refused);
+            }
+            if let Some(waiting) = self.ask_instead(&mut args).await {
+                return Ok(text_result(waiting));
+            }
         }
         debug!(
             tool = tool_name,
@@ -1218,19 +1244,9 @@ impl GovernedTool {
             return Ok(text_result(denial));
         }
 
-        // Run tool-level input validation before any I/O.
-        // Distilled from claude-code's Tool.validateInput() pipeline.
         // AcceptEdits auto-approves edits but still validates inputs structurally.
-        if let ValidationResult::Err {
-            message,
-            error_code,
-            ..
-        } = self.inner.validate(&args).await
-        {
-            debug!(tool = tool_name, error_code, "tool validation failed");
-            return Ok(text_result(format!(
-                "Validation error (code {error_code}): {message}"
-            )));
+        if let Some(refused) = self.invalid_call(&args).await {
+            return Ok(refused);
         }
 
         // HQ's own identity note takes nothing from a session that read outside text.

@@ -210,7 +210,7 @@ object MovedPhone {
         val app = context.applicationContext
         val home = File(app.filesDir, "hqhome")
         val target = vault ?: File(home, ".vault")
-        val lib = File(app.applicationInfo.nativeLibraryDir, "libhq.so")
+        val lib = example.hq.spike.engine.HqBinary.current(app)
         return try {
             val pb = ProcessBuilder(args(lib.path)).redirectErrorStream(true).redirectOutput(java.io.File(app.cacheDir, "moved.out"))
             pb.environment().apply {

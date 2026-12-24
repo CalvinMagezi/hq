@@ -247,6 +247,8 @@ pub enum BackendEvent {
     /// failed, so a caller that only sees the eventual `BackendSelected` winner
     /// can still tell the turn didn't run cleanly on the declared primary.
     Failover(String),
+    /// The model reached its output limit: what came is not the whole answer. Before `Done`.
+    CutShort,
     /// Terminal marker — the backend has finished this turn.
     Done,
 }
@@ -266,6 +268,7 @@ impl BackendEvent {
             | BackendEvent::ModelInfo(_)
             | BackendEvent::BackendSelected(_)
             | BackendEvent::Failover(_)
+            | BackendEvent::CutShort
             | BackendEvent::Done => false,
         }
     }
@@ -310,6 +313,7 @@ impl BackendEvent {
                 reasoning_tokens,
             },
             StreamChunk::ModelInfo(m) => BackendEvent::ModelInfo(m),
+            StreamChunk::CutShort => BackendEvent::CutShort,
             StreamChunk::Done => BackendEvent::Done,
         }
     }

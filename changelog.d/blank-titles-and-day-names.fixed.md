@@ -1,0 +1,1 @@
+A task can no longer be made or renamed with a blank title, a title over 500 characters is sent back with a reason, and spaces around one are trimmed. A weekly reminder can be asked for by day name (`weekly:mon,thu`), and a repeat that cannot be read says what to write instead.

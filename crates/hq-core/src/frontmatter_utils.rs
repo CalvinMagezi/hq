@@ -1,5 +1,4 @@
-//! Frontmatter helpers shared by every crate that reads vault notes, including
-//! `hq-db`, which cannot depend on `hq-vault` without a cycle.
+//! Frontmatter helpers shared by every crate that reads vault notes.
 
 /// Split a note into its YAML frontmatter (without the fences) and its body.
 ///
@@ -31,7 +30,8 @@ pub fn strip_frontmatter(raw: &str) -> &str {
 
 /// Extract tags from YAML frontmatter as a list of strings.
 ///
-/// Supports both inline (`tags: [foo, bar]`) and block list formats:
+/// Reads the text line by line, so a mistake elsewhere in the block does not cost the tags.
+/// Supports inline (`tags: [foo, bar]`), plain (`tags: foo, bar`) and block list formats:
 /// ```yaml
 /// tags:
 ///   - foo
@@ -48,8 +48,8 @@ pub fn extract_tags_from_frontmatter(raw: &str) -> Vec<String> {
         let trimmed = line.trim();
         if trimmed.starts_with("tags:") {
             let inline = trimmed.strip_prefix("tags:").unwrap().trim();
-            if inline.starts_with('[') {
-                // Inline array: tags: [foo, bar]
+            if !inline.is_empty() && !inline.starts_with('#') {
+                // On the same line: `tags: [foo, bar]` or `tags: foo, bar`.
                 let inner = inline.trim_start_matches('[').trim_end_matches(']');
                 for tag in inner.split(',') {
                     let t = tag.trim().trim_matches('"').trim_matches('\'');
@@ -105,6 +105,14 @@ mod tests {
             extract_tags_from_frontmatter(raw),
             vec!["rust", "hq", "test"]
         );
+    }
+
+    #[test]
+    fn extract_plain_tags() {
+        let tags = |line: &str| extract_tags_from_frontmatter(&format!("---\n{line}\n---\nx"));
+        assert_eq!(tags("tags: rust, hq"), vec!["rust", "hq"]);
+        assert_eq!(tags("tags: \"rust, hq\""), vec!["rust", "hq"]);
+        assert_eq!(tags("tags: # none yet\n  - rust"), vec!["rust"]);
     }
 
     #[test]

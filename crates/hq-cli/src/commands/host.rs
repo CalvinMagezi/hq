@@ -245,8 +245,13 @@ async fn serve(dir: PathBuf, allow_unsandboxed: bool, caps: Caps) -> Result<()> 
         None => Server::bind(&dir, host.clone()),
     }
     .with_context(|| format!("starting the host in {}", dir.display()))?
-    .with_chrome_bridge()
     .with_reload(exe.clone());
+    if serves_chrome(
+        std::env::var(hq_host::NO_GATE_ENV).ok().as_deref(),
+        std::env::var_os(hq_host::chrome_bridge::SOCKET_ENV).is_some(),
+    ) {
+        server = server.with_chrome_bridge();
+    }
     match updates {
         UpdateSetup::On(support, probation) => server = server.with_updates(support, probation),
         UpdateSetup::Off(off) => server = server.with_updates_off(off),
@@ -462,6 +467,13 @@ fn gate_off(value: Option<&str>) -> bool {
     value == Some("1")
 }
 
+/// Whether this host opens the bridge to Chrome. The desktop app's terminal host does not: started
+/// first (at login, say) it held the one socket, and HQ's own host then could not reach the
+/// browser. A host given a socket of its own always does.
+fn serves_chrome(no_gate: Option<&str>, own_socket: bool) -> bool {
+    own_socket || !gate_off(no_gate)
+}
+
 /// What `agent_host` asks of the TCP gate, checked before the host starts anything. A gate that
 /// is configured but invalid stops the host from starting: a typo must not leave the owner
 /// thinking the gate is closed or open when it is not. No `gate_listen` means no listener and no
@@ -640,13 +652,25 @@ const STATUS_CONNECT_POLL: std::time::Duration = std::time::Duration::from_milli
 
 fn connect_with_grace(dir: &std::path::Path) -> Result<Client> {
     let deadline = std::time::Instant::now() + STATUS_CONNECT_WAIT;
+    let mut said = false;
     loop {
         match Client::connect(dir) {
             Ok(client) => return Ok(client),
             Err(e) if std::time::Instant::now() >= deadline => {
-                anyhow::bail!("host not running in {}: {e}", dir.display())
+                anyhow::bail!(
+                    "{e}\nThe terminal host is not answering in {}. `hq host install` starts it and keeps it running.",
+                    dir.display()
+                )
             }
-            Err(_) => std::thread::sleep(STATUS_CONNECT_POLL),
+            Err(_) => {
+                if !std::mem::replace(&mut said, true) {
+                    eprintln!(
+                        "No answer yet. Trying for {} seconds, in case it is just starting.",
+                        STATUS_CONNECT_WAIT.as_secs()
+                    );
+                }
+                std::thread::sleep(STATUS_CONNECT_POLL)
+            }
         }
     }
 }
@@ -1001,6 +1025,13 @@ mod wall_tests {
         assert!(!gate_off(None));
         assert!(!gate_off(Some("0")));
         assert!(!gate_off(Some("")));
+    }
+
+    #[test]
+    fn the_terminal_host_leaves_chrome_to_the_machines_own_host() {
+        assert!(serves_chrome(None, false));
+        assert!(!serves_chrome(Some("1"), false));
+        assert!(serves_chrome(Some("1"), true));
     }
 
     #[test]

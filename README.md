@@ -275,7 +275,7 @@ The `hq` binary ships the commands below. Run `hq help` for full usage.
 | `hq install` | Full install: scaffold vault, seed soul content, detect tools, write config (alias `hq setup`) |
 | `hq onboard` | Interactive onboarding walkthrough (API keys, tools, integrations) |
 | `hq health` | System health check |
-| `hq doctor` | Diagnose common issues |
+| `hq doctor` | Look for problems and say how to fix them |
 | `hq env` | Set up API keys interactively |
 | `hq env set <provider>` | Save one key from standard input or `--from-env VAR` (no terminal needed), then test the default model |
 | `hq version` | Show version and build info |
@@ -301,12 +301,12 @@ The `hq` binary ships the commands below. Run `hq help` for full usage.
 
 | Command | Description |
 |---------|-------------|
-| `hq logs [target] [-n N]` | View the last N log lines (target: daemon, relay, all; journald under systemd) |
+| `hq logs [target] [-n N]` | View the last N log lines (target: daemon, host, bridge, web, all; journald under systemd) |
 | `hq logs --errors` | Only error lines |
 | `hq logs -f` | Keep streaming new lines |
 | `hq ps` | Show all managed processes |
 
-On macOS, `hq service install` (or `scripts/install-launchagent.sh` from a checkout) installs a LaunchAgent that runs `hq start all` at login, restarts it when it exits, and logs to `~/Library/Logs/hq-agent.log`, so read it with `hq logs agent`. `hq service status` shows the job and whether `/health` answers; `hq service uninstall` removes it. Plain `hq logs` reads the `daemon` target (`hq-daemon.log`).
+On macOS, `hq service install` (or `scripts/install-launchagent.sh` from a checkout) installs a LaunchAgent that runs `hq start all` at login, restarts it when it exits, and logs to `~/Library/Logs/hq-agent.log`, so read it with `hq logs`. `hq service status` shows the job and whether `/health` answers; `hq service uninstall` removes it.
 
 ### Vault Operations
 
@@ -347,7 +347,7 @@ Tasks have no CLI command: they are MCP tools (`task_list`, `task_create` and fr
 
 | Command | Description |
 |---------|-------------|
-| `hq kill` | Force-kill all managed processes |
+| `hq kill` | End every HQ process at once, without a clean stop |
 | `hq clean` | Remove stale locks and orphaned files |
 | `hq service [install\|uninstall\|status] [target]` | Manage system services (launchd on macOS, systemd on Linux) |
 | `hq uninstall [target]` | Remove system services |

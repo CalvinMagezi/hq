@@ -37,3 +37,4 @@ libc = "0.2"
 rusqlite = { workspace = true }
 # A relay on loopback, so tests can make a connection that only a relay carries.
 iroh-relay = { version = "=1.4.1", features = ["server"] }
+tokio = { workspace = true, features = ["test-util"] }

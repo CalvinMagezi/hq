@@ -361,6 +361,10 @@ impl LlmProvider for InstrumentedProvider {
         true
     }
 
+    async fn warm(&self) {
+        self.inner.warm().await;
+    }
+
     async fn chat(&self, request: &ChatRequest) -> Result<ChatResponse> {
         let downgraded = self.admit(request).await?;
         let request = downgraded.as_ref().unwrap_or(request);

@@ -416,11 +416,12 @@ pub async fn convert_bytes(
     })
 }
 
-/// Runs a synchronous reader on the blocking pool.
+/// Runs a synchronous reader on the blocking pool. A file that trips a parser (a panic) is an
+/// error for that file, not the end of HQ.
 async fn blocking<T: Send + 'static>(
     f: impl FnOnce() -> Result<T, ConvertError> + Send + 'static,
 ) -> Result<T, ConvertError> {
-    tokio::task::spawn_blocking(f)
+    tokio::task::spawn_blocking(|| hq_panics::guarded(f))
         .await
         .map_err(|e| ConvertError::Other(format!("reader stopped: {e}")))?
 }
@@ -432,12 +433,11 @@ async fn native(
     read: impl FnOnce(&mut package::Package<'_>) -> Result<ir::Parsed, ConvertError> + Send + 'static,
 ) -> Result<ir::Parsed, ConvertError> {
     let limits = opts.limits.clone();
-    tokio::task::spawn_blocking(move || {
+    blocking(move || {
         let mut pkg = package::Package::open(&bytes, &limits)?;
         read(&mut pkg)
     })
     .await
-    .map_err(|e| ConvertError::Other(format!("reader stopped: {e}")))?
 }
 
 /// A PDF whose text is mostly short lines carrying several numbers is probably a table.

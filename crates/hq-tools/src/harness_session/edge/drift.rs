@@ -6,6 +6,7 @@
 use super::scope::{self, DiffStats};
 use crate::harness_session::answer::Choice;
 use anyhow::{Result, bail};
+use hq_core::text::counted;
 use hq_db::Database;
 use hq_db::edge_sessions::{self, EdgeRow};
 use hq_db::harness_sessions_registry as registry;
@@ -120,8 +121,8 @@ pub fn pending(db: &Arc<Database>, session_id: &str) -> Result<Option<Value>> {
         "seq": drift.seq,
         "kind": "scope_drift",
         "question": format!(
-            "Session {session_id} stopped before publishing: {} file(s) changed outside its declared scope. Publish them anyway?",
-            drift.files.len()
+            "Session {session_id} stopped before publishing: {} changed outside its declared scope. Publish them anyway?",
+            counted(drift.files.len(), "file")
         ),
         "scope": declared.paths(),
         "out_of_scope": drift.files,

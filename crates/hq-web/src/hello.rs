@@ -37,7 +37,8 @@ pub fn hq_id(vault_path: &Path) -> Result<String> {
     }
     std::fs::create_dir_all(&dir).with_context(|| format!("creating {}", dir.display()))?;
     let id = uuid::Uuid::new_v4().simple().to_string();
-    std::fs::write(&path, &id).with_context(|| format!("writing {}", path.display()))?;
+    hq_core::fs_atomic::write_atomic(&path, id.as_bytes())
+        .with_context(|| format!("writing {}", path.display()))?;
     Ok(id)
 }
 

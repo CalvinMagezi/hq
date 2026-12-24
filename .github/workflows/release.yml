@@ -508,6 +508,7 @@ jobs:
       apk_sha256: ${{ steps.apk.outputs.apk_sha256 }}
       home_apk_sha256: ${{ steps.apk.outputs.home_apk_sha256 }}
       keys_apk_sha256: ${{ steps.apk.outputs.keys_apk_sha256 }}
+      engine_apk_sha256: ${{ steps.apk.outputs.engine_apk_sha256 }}
     env:
       VERSION: ${{ needs.version.outputs.version }}
     steps:
@@ -566,7 +567,7 @@ jobs:
         run: |
           export JAVA_HOME="$JAVA_HOME_21_X64"
           # versionCode rises with every release run, which is all Android needs to accept the update.
-          bash "$GITHUB_WORKSPACE/scripts/ci/retry.sh" ./gradlew :app:assembleRelease :home:assembleRelease :keys:assembleRelease --no-daemon --console=plain \
+          bash "$GITHUB_WORKSPACE/scripts/ci/retry.sh" ./gradlew :app:assembleRelease :home:assembleRelease :keys:assembleRelease :engine:assembleRelease --no-daemon --console=plain \
             -Phq.bin="$GITHUB_WORKSPACE/android-in/hq/hq-android-arm64" \
             -Phq.web="$GITHUB_WORKSPACE/android-in/web" \
             -Phq.versionCode="$RUN_NUMBER" -Phq.versionName="$VERSION" \
@@ -578,7 +579,7 @@ jobs:
           export JAVA_HOME="$JAVA_HOME_21_X64"
           export PATH="$JAVA_HOME/bin:$PATH"
           mkdir -p android-out
-          for package in app home keys; do
+          for package in app home keys engine; do
             apks=(apps/android/*/build/outputs/apk/release/"$package-release.apk")
             [ "${#apks[@]}" -eq 1 ] && [ -f "${apks[0]}" ] || { echo "expected exactly one $package APK" >&2; exit 1; }
             bash scripts/release/android-check.sh "${apks[0]}" "online.agenthq.$package"
@@ -600,6 +601,7 @@ jobs:
             android-out/agent-hq-android.apk
             android-out/agent-hq-home-android.apk
             android-out/agent-hq-keys-android.apk
+            android-out/agent-hq-engine-android.apk
           if-no-files-found: error
           retention-days: 7
 
@@ -655,27 +657,53 @@ jobs:
           APK_SHA256: ${{ needs.android-apk.outputs.apk_sha256 }}
           HOME_APK_SHA256: ${{ needs.android-apk.outputs.home_apk_sha256 }}
           KEYS_APK_SHA256: ${{ needs.android-apk.outputs.keys_apk_sha256 }}
+          ENGINE_APK_SHA256: ${{ needs.android-apk.outputs.engine_apk_sha256 }}
+          RUN_NUMBER: ${{ github.run_number }}
+          # The switch back: set the repository variable ANDROID_ENGINE to "off" and every release
+          # builds the app anew and names no engine, so phones run the hq inside the app.
+          ANDROID_ENGINE: ${{ vars.ANDROID_ENGINE }}
         run: |
           export JAVA_HOME="$JAVA_HOME_21_X64"
           export PATH="$JAVA_HOME/bin:$PATH"
-          [ "$(find android-out -mindepth 1 -maxdepth 1 -type f -printf '%f\n' | LC_ALL=C sort | tr '\n' ' ')" = "agent-hq-android.apk agent-hq-home-android.apk agent-hq-keys-android.apk " ] || { echo "android-out is missing expected APKs or contains extra files" >&2; exit 1; }
+          [ "$(find android-out -mindepth 1 -maxdepth 1 -type f -printf '%f\n' | LC_ALL=C sort | tr '\n' ' ')" = "agent-hq-android.apk agent-hq-engine-android.apk agent-hq-home-android.apk agent-hq-keys-android.apk " ] || { echo "android-out is missing expected APKs or contains extra files" >&2; exit 1; }
           [ -z "$(find android-out -mindepth 1 ! -type f)" ] || { echo "android-out must contain regular files only" >&2; exit 1; }
           # Trust the build job outputs as the expected hashes, independently of the artifact.
-          for package in app home keys; do
+          for package in app home keys engine; do
             case "$package" in
               app) asset=agent-hq-android.apk; expected=$APK_SHA256 ;;
               home) asset=agent-hq-home-android.apk; expected=$HOME_APK_SHA256 ;;
               keys) asset=agent-hq-keys-android.apk; expected=$KEYS_APK_SHA256 ;;
+              engine) asset=agent-hq-engine-android.apk; expected=$ENGINE_APK_SHA256 ;;
             esac
             [[ "$expected" =~ ^[0-9a-f]{64}$ ]] || { echo "android-apk did not publish the $package APK hash" >&2; exit 1; }
             echo "$expected  android-out/$asset" | sha256sum --check --strict -
-            (cd android-out && sha256sum "$asset" > "$asset.sha256")
           done
+          # An APK whose inputs did not change since the last release is that release's file again,
+          # so phones are offered only what is new. What was built from is read from the previous
+          # signed manifest; without one, or with one that does not verify, everything is new.
+          previous=()
+          mkdir previous
+          if gh release download channel-main --dir previous --pattern android-channel.json --pattern android-channel.json.minisig &&
+            minisign -V -p release/minisign.pub -m previous/android-channel.json -x previous/android-channel.json.minisig -q; then
+            previous=(--previous previous/android-channel.json)
+          else
+            echo "::warning::no verified previous Android manifest; every APK is published as new"
+          fi
+          engine=${ANDROID_ENGINE:-on}
+          bash scripts/release/android-reuse.sh --dir android-out --repo "$GH_REPO" --code "$RUN_NUMBER" \
+            --engine "$engine" --plan plan.json "${previous[@]}"
+          cat plan.json
+          for asset in android-out/*.apk; do
+            (cd android-out && sha256sum "${asset##*/}" > "${asset##*/}.sha256")
+          done
+          offer_engine=()
+          [ "$engine" != on ] || offer_engine=(--engine-apk android-out/agent-hq-engine-android.apk)
           # seq is the signing time in seconds, so it rises across release, promote and withdraw, and a
           # phone refuses a replayed older manifest (resolutions.md D-3).
           bash scripts/release/android-channel.sh --apk android-out/agent-hq-android.apk --version "$VERSION" --tag "$TAG" \
             --repo "$GH_REPO" --out android-out/android-channel.json --seq "$(date -u +%s)" \
-            --home-apk android-out/agent-hq-home-android.apk --keys-apk android-out/agent-hq-keys-android.apk
+            --home-apk android-out/agent-hq-home-android.apk --keys-apk android-out/agent-hq-keys-android.apk \
+            --plan plan.json "${offer_engine[@]}"
           cat android-out/android-channel.json
 
       - name: Sign the update manifest
@@ -691,6 +719,7 @@ jobs:
           gh release upload "$TAG" android-out/agent-hq-android.apk android-out/agent-hq-android.apk.sha256 \
             android-out/agent-hq-home-android.apk android-out/agent-hq-home-android.apk.sha256 \
             android-out/agent-hq-keys-android.apk android-out/agent-hq-keys-android.apk.sha256 \
+            android-out/agent-hq-engine-android.apk android-out/agent-hq-engine-android.apk.sha256 \
             android-out/android-channel.json android-out/android-channel.json.minisig
           gh release upload channel-main android-out/android-channel.json android-out/android-channel.json.minisig --clobber
 

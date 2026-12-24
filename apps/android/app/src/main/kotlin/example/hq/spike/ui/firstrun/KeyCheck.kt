@@ -112,11 +112,15 @@ object ConfigYaml {
      */
     fun withBackend(existing: String, baseUrl: String, model: String, credential: String): Result {
         val marked = existing.indexOf(MARKER)
-        val kept = if (marked >= 0) existing.substring(0, marked) else existing
+        val kept = if (marked >= 0) existing.substring(0, marked) + afterBlock(existing.substring(marked)) else existing
         if (TOP_LEVEL_BACKENDS.containsMatchIn(kept)) return Result.HasBackends
         val lead = if (kept.isEmpty() || kept.endsWith("\n")) kept else kept + "\n"
         return Result.Written(lead + block(baseUrl, model, credential))
     }
+
+    /** What follows the block this flow wrote: from the first line that is neither part of it nor blank. */
+    private fun afterBlock(fromMarker: String): String =
+        fromMarker.lineSequence().drop(2).dropWhile { it.isBlank() || it.startsWith(" ") }.joinToString("\n")
 
     /** Writes the block to [file] through a temp file and a rename. Returns the reason it did not, or null. */
     fun apply(file: File, baseUrl: String, model: String, credential: String): String? {

@@ -211,14 +211,14 @@ impl HandoffTool {
             bail!("there is no note at {staged_path}; write it first, then stage it");
         }
         match (&target_path, replace) {
+            (Some(t), _) if t == &staged_path => {
+                bail!("target is the staged note itself; leave target out to keep it where it is")
+            }
             (Some(t), false) if vault.note_exists(t) => {
                 bail!("{t} already exists; pass replace=true to have Keep replace it")
             }
             (Some(t), true) if !vault.note_exists(t) => {
                 bail!("replace=true but there is no note at {t}")
-            }
-            (Some(t), _) if t == &staged_path => {
-                bail!("target is the staged note itself")
             }
             _ => {}
         }

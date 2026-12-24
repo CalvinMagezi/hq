@@ -52,6 +52,7 @@ import example.hq.spike.ui.theme.HqType
 import example.hq.spike.ui.theme.Mts
 import example.hq.spike.update.ChannelManifest
 import example.hq.spike.update.SecondaryPackage
+import example.hq.spike.engine.EngineStatus
 import example.hq.spike.update.SecondaryState
 import example.hq.spike.update.ProblemKind
 import example.hq.spike.update.UpdateLogic
@@ -214,10 +215,28 @@ internal fun UpdatePage(ui: SettingsUi, actions: SettingsActions) {
 
 @Composable
 private fun SecondaryUpdateRows(ui: SettingsUi, actions: SettingsActions, onPermission: () -> Unit) {
+    EngineRow(ui.engine, actions.onEngineSetAside)
     for (pkg in SecondaryPackage.entries) {
         val state = ui.secondaryUpdates[pkg] ?: continue
         if (state == SecondaryState.None) continue
         SecondaryUpdateRow(pkg, state, ui.downloads, onPermission) { actions.onInstallSecondary(pkg) }
+    }
+}
+
+/** Which hq is running, when it is not simply the app's own, with the way back and the way forward again. */
+@Composable
+private fun EngineRow(engine: EngineStatus, onSetAside: (Boolean) -> Unit) {
+    if (engine == EngineStatus.None) return
+    val w = rememberWords()
+    Column(Modifier.padding(horizontal = 16.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        val line = when (engine) {
+            is EngineStatus.InUse -> w.s(R.string.engine_in_use, engine.code.toString())
+            is EngineStatus.SetAside -> stringResource(R.string.engine_set_aside)
+            else -> stringResource(R.string.engine_cannot_run)
+        }
+        Text(line, style = HqType.BodySm, color = if (engine is EngineStatus.CannotRun) Mts.Amber else Mts.InkMuted)
+        if (engine is EngineStatus.InUse) CardButton(stringResource(R.string.engine_back), false) { onSetAside(true) }
+        if (engine is EngineStatus.SetAside) CardButton(stringResource(R.string.engine_use_again), false) { onSetAside(false) }
     }
 }
 
@@ -235,6 +254,7 @@ private fun SecondaryUpdateRow(
     val (title, ready, updating, button) = when (pkg) {
         SecondaryPackage.Home -> SecondaryWords(R.string.home_upd_title, R.string.home_upd_body, R.string.home_upd_working, R.string.home_upd_button)
         SecondaryPackage.Keys -> SecondaryWords(R.string.keys_upd_title, R.string.keys_upd_body, R.string.keys_upd_working, R.string.keys_upd_button)
+        SecondaryPackage.Engine -> SecondaryWords(R.string.engine_upd_title, R.string.engine_upd_body, R.string.engine_upd_working, R.string.engine_upd_button)
     }
     Column(Modifier.padding(horizontal = 16.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text(stringResource(title), style = HqType.BodyBold, color = Mts.Ink, modifier = Modifier.semantics { heading() })

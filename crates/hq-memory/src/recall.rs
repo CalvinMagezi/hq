@@ -26,6 +26,10 @@ pub const BLOCK_CHARS: usize = 2000;
 const ITEM_CHARS: usize = 280;
 /// A memory must hold at least this share of the question's meaningful words.
 const MIN_COVERAGE: f64 = 0.5;
+/// The share is taken of the best stretch of this many meaningful words. A question is one stretch;
+/// a long message (dictated, or several things at once) is read stretch by stretch, or no memory
+/// could ever hold half of it.
+const STRETCH: usize = 8;
 /// Two memories this alike say the same thing: only the newest is kept.
 const DUPLICATE_OVERLAP: f64 = 0.6;
 /// How fast a memory's age counts against it, in days. A pinned memory does not age.
@@ -644,25 +648,29 @@ struct Scored {
     when: Option<DateTime<Utc>>,
 }
 
+fn count(hits: &[(bool, bool)], which: impl Fn(&(bool, bool)) -> bool) -> usize {
+    hits.iter().filter(|h| which(h)).count()
+}
+
 /// Judge one candidate: does it cover enough of the question, and how good a match is it?
 fn score(row: Row, lexical: f64, terms: &[Term], now: DateTime<Utc>) -> Option<Scored> {
     let summary_stems: HashSet<String> = words_of(&row.summary).iter().map(|w| stem(w)).collect();
     let entity_stems: HashSet<String> = words_of(&row.entities).iter().map(|w| stem(w)).collect();
     let topic_stems: HashSet<String> = words_of(&row.topics).iter().map(|w| stem(w)).collect();
 
-    let mut matched = 0usize;
-    let mut named = 0usize;
-    for t in terms {
-        let in_entities = entity_stems.contains(&t.stem);
-        if in_entities || summary_stems.contains(&t.stem) || topic_stems.contains(&t.stem) {
-            matched += 1;
-        }
-        if in_entities {
-            named += 1;
-        }
-    }
-    let coverage = matched as f64 / terms.len() as f64;
-    if matched == 0 || coverage < MIN_COVERAGE {
+    let hits: Vec<(bool, bool)> = terms
+        .iter()
+        .map(|t| {
+            let named = entity_stems.contains(&t.stem);
+            let held = named || summary_stems.contains(&t.stem) || topic_stems.contains(&t.stem);
+            (held, named)
+        })
+        .collect();
+    let best = hits
+        .windows(STRETCH.min(hits.len()).max(1))
+        .max_by_key(|w| (count(w, |h| h.0), count(w, |h| h.1)))?;
+    let coverage = count(best, |h| h.0) as f64 / best.len() as f64;
+    if coverage < MIN_COVERAGE {
         return None;
     }
 
@@ -675,7 +683,7 @@ fn score(row: Row, lexical: f64, terms: &[Term], now: DateTime<Utc>) -> Option<S
     } else {
         0.5_f64.powf(age_days / HALF_LIFE_DAYS)
     };
-    let named_share = named as f64 / terms.len() as f64;
+    let named_share = count(best, |h| h.1) as f64 / best.len() as f64;
     // What the question shares with the memory counts most; how important HQ thought it was
     // counts least, because that score is a model's guess and noisy.
     let score = (0.40 * lexical
@@ -943,6 +951,33 @@ mod tests {
         let r = ask(&db, "Explain how compound interest works");
         assert!(r.block.is_empty());
         assert_eq!(r.silent_because, Some("nothing fits"));
+    }
+
+    #[test]
+    fn a_long_message_brings_up_what_one_part_of_it_is_about() {
+        let db = db();
+        add(
+            &db,
+            "Acme Feeds delivers layer mash on Thursdays",
+            &["Acme Feeds"],
+            &["supplier"],
+            0.5,
+        );
+        add(
+            &db,
+            "The roof was painted green in the summer",
+            &[],
+            &["house"],
+            0.9,
+        );
+        let r = ask(
+            &db,
+            "Morning, I spent yesterday sorting the invoices and the accountant wants totals before \
+             the month closes, also check whether Acme Feeds delivers the layer mash this week, and \
+             remind me to call the plumber about the kitchen tap that keeps dripping",
+        );
+        let found: Vec<_> = r.items.iter().map(|i| i.summary.as_str()).collect();
+        assert_eq!(found, ["Acme Feeds delivers layer mash on Thursdays"]);
     }
 
     #[test]

@@ -468,6 +468,10 @@ fn set_pinned_round_trips_without_blank_lines() {
 fn preview_drops_headings_code_and_wikilinks() {
     let body = "# Title\nSee [[Other Note]] now.\n```\ncode\n```\nEnd.";
     assert_eq!(preview_text(body), "See  now.\nEnd.");
+    assert_eq!(
+        preview_text("a [[slip and the rest"),
+        "a [[slip and the rest"
+    );
 }
 
 #[test]

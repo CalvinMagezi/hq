@@ -95,7 +95,7 @@ fn compile(
         Err(ExportError::Layout(msg)) if opts.asset_root.is_some() && msg.contains("image") => {
             // An attachment the engine cannot decode (corrupt, truncated, or a
             // format it does not support) must not cost the reader the whole
-            // note. Retry with images off: they print as "[alt unavailable]".
+            // note. Retry with images off: they print as "[image unavailable: alt]".
             tracing::warn!(error = %msg, "export retried without images");
             compile_once(doc, opts, mode, None, fonts())
         }

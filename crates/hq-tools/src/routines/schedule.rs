@@ -64,7 +64,8 @@ pub fn parse_times(text: &str) -> Result<Vec<String>> {
         .collect())
 }
 
-fn day_number(name: &str) -> Option<u8> {
+/// 1 (Monday) to 7 (Sunday) from a name (`mon`, `Monday`) or the number itself.
+pub(crate) fn day_number(name: &str) -> Option<u8> {
     let n = name.trim().to_lowercase();
     if let Ok(d) = n.parse::<u8>() {
         return (1..=7).contains(&d).then_some(d);

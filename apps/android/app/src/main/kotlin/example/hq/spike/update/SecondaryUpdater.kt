@@ -7,6 +7,7 @@ import android.content.pm.PackageInfo
 import android.content.pm.PackageInstaller
 import android.content.pm.PackageManager
 import android.os.Build
+import android.os.PowerManager
 import android.util.Log
 import example.hq.spike.R
 import example.hq.spike.download.DlState
@@ -32,12 +33,19 @@ sealed interface SecondaryState {
     data class Failed(val kind: ProblemKind, val entry: SecondaryEntry) : SecondaryState
 }
 
-/** Downloads an owner-requested upgrade, verifies the archive, and hands it to Android for confirmation. */
+/**
+ * Downloads an upgrade, verifies the archive and hands it to Android's installer. The owner's tap starts it, or
+ * [tryAuto] does when [UpdateLogic.secondaryAutoOk] says nobody would notice.
+ */
 class SecondaryUpdater private constructor(private val pkg: SecondaryPackage) {
     companion object {
         private const val TAG = "hq-secondary-update"
         private const val HOME_REQUEST_CODE = 7002
         private const val KEYS_REQUEST_CODE = 7003
+        private const val ENGINE_REQUEST_CODE = 7004
+        private const val KEY_ENGINE_AUTO_AT = "engine_auto_at"
+        private const val KEY_ENGINE_NOTICED = "engine_noticed"
+        private const val RESTART_WAIT_MS = 10L * 60 * 1000
         private const val NO_SESSION = -1
         private const val BUFFER_BYTES = 64 * 1024
 
@@ -51,7 +59,10 @@ class SecondaryUpdater private constructor(private val pkg: SecondaryPackage) {
     private val requestCode = when (pkg) {
         SecondaryPackage.Home -> HOME_REQUEST_CODE
         SecondaryPackage.Keys -> KEYS_REQUEST_CODE
+        SecondaryPackage.Engine -> ENGINE_REQUEST_CODE
     }
+    /** True while the update in flight was started by itself: Android is told not to ask, and nothing is popped up. */
+    @Volatile private var auto = false
     private val flow = MutableStateFlow<SecondaryState>(SecondaryState.None)
     val state: StateFlow<SecondaryState> = flow
     private val listening = java.util.concurrent.atomic.AtomicBoolean()
@@ -61,12 +72,53 @@ class SecondaryUpdater private constructor(private val pkg: SecondaryPackage) {
     /** Refresh the offer using an already verified channel manifest. */
     fun consider(context: Context, m: ChannelManifest, sdk: Int, bucket: Int, ignoreRollout: Boolean) {
         val entry = try {
-            UpdateLogic.secondaryOffer(m, pkg, installedCode(context), sdk, bucket, ignoreRollout)
+            if (pkg == SecondaryPackage.Engine) {
+                UpdateLogic.engineOffer(m, ownCode(context), installedCode(context), sdk, bucket, ignoreRollout)
+            } else {
+                UpdateLogic.secondaryOffer(m, pkg, installedCode(context), sdk, bucket, ignoreRollout)
+            }
         } catch (e: RuntimeException) {
             Log.w(TAG, "package check stopped: ${e.javaClass.simpleName}")
             null
         }
         setOffer(entry)
+        // The first install of the engine needs the owner's OK, so it is told once; later ones go on by themselves.
+        if (pkg == SecondaryPackage.Engine && entry != null && installedCode(context) == null && prefs(context).getLong(KEY_ENGINE_NOTICED, 0) == 0L) {
+            prefs(context).edit().putLong(KEY_ENGINE_NOTICED, entry.versionCode).apply()
+            UpdateNotices.engineOffered(context)
+        }
+    }
+
+    /** True while this package has a newer build to offer or is installing one. */
+    val offered: Boolean get() = flow.value != SecondaryState.None
+
+    /** Starts the offered update without a tap when the rules allow it. Blocking; call it off the main thread. */
+    fun tryAuto(context: Context) {
+        val app = context.applicationContext
+        if (flow.value !is SecondaryState.Offered || !autoOk(app)) return
+        if (pkg == SecondaryPackage.Engine) prefs(app).edit().putLong(KEY_ENGINE_AUTO_AT, System.currentTimeMillis()).apply()
+        start(app, byItself = true)
+    }
+
+    private fun autoOk(context: Context): Boolean = UpdateLogic.secondaryAutoOk(
+        pkg,
+        allowed = Updater.autoAllowedNow(context),
+        sdk = Build.VERSION.SDK_INT,
+        installedByUs = installedByUs(context),
+        freeNetwork = UpdateLogic.autoDownloadOk(example.hq.spike.download.AndroidDownloadEnv(context).net()),
+        visible = AppVisibility.visible,
+        hiddenSince = AppVisibility.hiddenSince,
+        screenOn = context.getSystemService(PowerManager::class.java)?.isInteractive != false,
+        hubBusy = pkg == SecondaryPackage.Engine && Updater.busyNow(context) != null,
+        lastAutoAt = prefs(context).getLong(KEY_ENGINE_AUTO_AT, 0),
+        now = System.currentTimeMillis(),
+    )
+
+    /** Android lets an update go on without asking only for a package this app installed. */
+    private fun installedByUs(context: Context): Boolean = Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && try {
+        context.packageManager.getInstallSourceInfo(pkg.packageName).installingPackageName == context.packageName
+    } catch (_: PackageManager.NameNotFoundException) {
+        false
     }
 
     /** Invalidate offers from the previously selected update channel. */
@@ -86,9 +138,11 @@ class SecondaryUpdater private constructor(private val pkg: SecondaryPackage) {
     }
 
     /** Start the download in response to the owner's tap. Call off the main thread. */
-    fun install(context: Context) {
+    fun install(context: Context) = start(context, byItself = false)
+
+    private fun start(context: Context, byItself: Boolean) {
         val current = flow.value
-        if (current is SecondaryState.Working && current.confirm != null) {
+        if (!byItself && current is SecondaryState.Working && current.confirm != null) {
             showConfirm(context, current.confirm)
             return
         }
@@ -101,6 +155,7 @@ class SecondaryUpdater private constructor(private val pkg: SecondaryPackage) {
         val item = Item(itemId, app.getString(label), entry.url, entry.size, entry.sha256, DataPurpose.AppUpdates, entry.size, pkg.apkName)
         val working = SecondaryState.Working(entry, item)
         if (!flow.compareAndSet(current, working)) return
+        auto = byItself
         try {
             if (!app.packageManager.canRequestPackageInstalls()) {
                 settle(entry, ProblemKind.NotAllowed)
@@ -114,6 +169,11 @@ class SecondaryUpdater private constructor(private val pkg: SecondaryPackage) {
             if (listening.compareAndSet(false, true)) {
                 Downloads.listen { changed, state -> if (changed.id == itemId) onDownload(app, changed, state) }
             }
+            // A file fetched earlier and not installed (the phone was in use by then) goes straight to the check.
+            if (File(Downloads.dirOf(app), pkg.apkName).length() == entry.size && flow.compareAndSet(working, working.copy(verifying = true))) {
+                Thread({ verifyThenCommit(app, entry) }, TAG).start()
+                return
+            }
             Downloads.engine(app, item).request()
         } catch (e: RuntimeException) {
             Log.w(TAG, "download request stopped: ${e.javaClass.simpleName}")
@@ -124,6 +184,7 @@ class SecondaryUpdater private constructor(private val pkg: SecondaryPackage) {
     private val label: Int get() = when (pkg) {
         SecondaryPackage.Home -> R.string.home_upd_title
         SecondaryPackage.Keys -> R.string.keys_upd_title
+        SecondaryPackage.Engine -> R.string.engine_upd_title
     }
 
     private fun onDownload(app: Context, item: Item, state: DlState) {
@@ -146,9 +207,16 @@ class SecondaryUpdater private constructor(private val pkg: SecondaryPackage) {
                 settle(entry, ProblemKind.NotVerified)
                 return
             }
-            if (installedCode(app)?.let { it < entry.versionCode } != true) {
+            val installed = installedCode(app)
+            val older = if (installed == null) pkg == SecondaryPackage.Engine else installed < entry.versionCode
+            if (!older) {
                 discard(apk)
                 retire(entry)
+                return
+            }
+            // The download can take a while: an update that started by itself looks again before it replaces anything.
+            if (auto && !autoOk(app)) {
+                settle(entry)
                 return
             }
             if (!commit(app, apk, entry)) {
@@ -188,8 +256,10 @@ class SecondaryUpdater private constructor(private val pkg: SecondaryPackage) {
         val params = PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL)
         params.setSize(apk.length())
         params.setAppPackageName(pkg.packageName)
-        // Secondary packages always require the owner's confirmation.
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) params.setRequireUserAction(PackageInstaller.SessionParams.USER_ACTION_REQUIRED)
+        // An update the owner started is confirmed by the owner; one that started by itself asks Android not to interrupt.
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            params.setRequireUserAction(if (auto) PackageInstaller.SessionParams.USER_ACTION_NOT_REQUIRED else PackageInstaller.SessionParams.USER_ACTION_REQUIRED)
+        }
         val id = installer.createSession(params)
         var committed = false
         try {
@@ -220,12 +290,13 @@ class SecondaryUpdater private constructor(private val pkg: SecondaryPackage) {
         when (status) {
             PackageInstaller.STATUS_PENDING_USER_ACTION -> {
                 flow.update { current -> if (current is SecondaryState.Working) current.copy(confirm = confirm) else current }
-                showConfirm(context, confirm)
+                if (!auto) showConfirm(context, confirm)
             }
             PackageInstaller.STATUS_SUCCESS -> {
                 val entry = (flow.value as? SecondaryState.Working)?.entry
                 done(context)
                 retire(entry)
+                if (pkg == SecondaryPackage.Engine) restartOnNewEngine(context.applicationContext)
             }
             else -> {
                 val entry = (flow.value as? SecondaryState.Working)?.entry
@@ -233,6 +304,17 @@ class SecondaryUpdater private constructor(private val pkg: SecondaryPackage) {
                 if (entry != null) settle(entry, UpdateLogic.problemOf(status, message) ?: ProblemKind.NotInstalled)
             }
         }
+    }
+
+    /** The new engine is on the phone: hq and the bridge are started again from it, once HQ is doing nothing. */
+    private fun restartOnNewEngine(context: Context) {
+        Thread({
+            val until = System.currentTimeMillis() + RESTART_WAIT_MS
+            while (Updater.busyNow(context) != null && System.currentTimeMillis() < until) {
+                try { Thread.sleep(UpdateLogic.BUSY_POLL_MS) } catch (_: InterruptedException) { break }
+            }
+            HqRestart.now(context)
+        }, TAG).start()
     }
 
     private fun retire(entry: SecondaryEntry?) = synchronized(policyLock) {
@@ -259,6 +341,8 @@ class SecondaryUpdater private constructor(private val pkg: SecondaryPackage) {
         Build.VERSION.SDK_INT >= Build.VERSION_CODES.P -> info.longVersionCode
         else -> @Suppress("DEPRECATION") info.versionCode.toLong()
     }
+
+    private fun ownCode(context: Context): Long = codeOf(context.packageManager.getPackageInfo(context.packageName, 0))
 
     /** The package's installed build, if present. */
     private fun installedCode(context: Context): Long? = try {

@@ -17,6 +17,7 @@ mod main_chat;
 mod native_run;
 pub mod relay_common;
 pub mod relay_health;
+mod relay_supervisor;
 mod session_info;
 mod session_runner;
 mod subagent_followup;

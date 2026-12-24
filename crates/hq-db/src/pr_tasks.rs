@@ -1,6 +1,7 @@
 //! Tasks whose pull request HQ opened and nobody has seen merge yet, and how much of an
 //! initiative is still open. Read-only queries for the pipeline's merge step.
 
+use crate::rows::RowsExt;
 use anyhow::Result;
 use rusqlite::{Connection, params};
 
@@ -29,8 +30,7 @@ pub fn open_pr_tasks(conn: &Connection, window_days: u32, limit: usize) -> Resul
                 pr_url: r.get(1)?,
             })
         })?
-        .filter_map(|r| r.ok())
-        .collect();
+        .readable()?;
     Ok(rows)
 }
 
@@ -79,8 +79,7 @@ pub fn epic_rows(conn: &Connection, initiative: &str) -> Result<Vec<EpicRow>> {
                 },
             ))
         })?
-        .filter_map(|r| r.ok())
-        .collect();
+        .readable()?;
     let mut deps = conn.prepare(
         "SELECT b.display_id FROM task_dependencies d JOIN tasks b ON b.id = d.depends_on_task_id
          WHERE d.task_id = ?1 ORDER BY b.rowid",
@@ -89,8 +88,7 @@ pub fn epic_rows(conn: &Connection, initiative: &str) -> Result<Vec<EpicRow>> {
     for (id, mut row) in base {
         row.waits_on = deps
             .query_map(params![id], |r| r.get::<_, String>(0))?
-            .filter_map(|r| r.ok())
-            .collect();
+            .readable()?;
         rows.push(row);
     }
     Ok(rows)

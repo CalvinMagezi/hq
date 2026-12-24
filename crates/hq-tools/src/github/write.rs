@@ -7,10 +7,11 @@ use std::path::{Path, PathBuf};
 use anyhow::{Context, Result, bail};
 use async_trait::async_trait;
 use base64::Engine;
+use hq_core::types::ValidationResult;
 use reqwest::Method;
 use serde_json::{Value, json};
 
-use super::app::{AppClient, Step, Store};
+use super::app::{AppClient, AppRecord, Step, Store};
 use super::changes::{Change, changes};
 use super::tarball::{Base, load_base};
 use super::{API_HOST_URL, InFlight, clone_root, records_root, repo, text};
@@ -109,17 +110,12 @@ impl HqTool for GithubWriteTool {
         })
     }
 
+    async fn validate(&self, args: &Value) -> ValidationResult {
+        ValidationResult::of(self.request(args))
+    }
+
     async fn execute(&self, args: Value) -> Result<Value> {
-        let app = AppClient::new(Store::at(self.records.clone()), &self.api_base)?;
-        let record = app.store().load();
-        // GitHub refuses a token for a repository the person did not pick, so with an App the
-        // installation is the allowlist; the config list is for running without one.
-        let installation_decides = record.is_some();
-        let allowed = match installation_decides {
-            true => vec![repo(&args)?],
-            false => self.repos.clone(),
-        };
-        let mut request = Request::parse(&args, &allowed)?;
+        let (app, record, mut request) = self.request(&args)?;
         if let Some(line) = self.credit_for(&request.repo) {
             // Commits HQ writes itself carry the owner's contributor trailer, and so does the
             // pull request description a squash merge may use.
@@ -144,6 +140,20 @@ fn env_token() -> Result<String> {
 }
 
 impl GithubWriteTool {
+    /// The call as a checked request, and the App that will carry it out if one is connected.
+    fn request(&self, args: &Value) -> Result<(AppClient, Option<AppRecord>, Request)> {
+        let app = AppClient::new(Store::at(self.records.clone()), &self.api_base)?;
+        let record = app.store().load();
+        // GitHub refuses a token for a repository the person did not pick, so with an App the
+        // installation is the allowlist; the config list is for running without one.
+        let allowed = match record.is_some() {
+            true => vec![repo(args)?],
+            false => self.repos.clone(),
+        };
+        let request = Request::parse(args, &allowed)?;
+        Ok((app, record, request))
+    }
+
     async fn run(&self, request: Request, token: String) -> Result<Value> {
         let mut secrets = env_secrets();
         secrets.push(token.clone());

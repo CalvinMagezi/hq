@@ -66,8 +66,10 @@ pub(super) fn try_pair_dm(
         tracing::warn!(user_id, "discord: pairing attempt refused");
         return false;
     }
-    let written = std::fs::create_dir_all(owner_path.parent().unwrap_or(vault_path))
-        .and_then(|()| std::fs::write(&owner_path, user_id.to_string()));
+    let written =
+        std::fs::create_dir_all(owner_path.parent().unwrap_or(vault_path)).and_then(|()| {
+            hq_core::fs_atomic::write_atomic(&owner_path, user_id.to_string().as_bytes())
+        });
     if let Err(e) = written {
         tracing::error!(error = %e, "discord: pairing code accepted but owner file could not be written");
         return false;

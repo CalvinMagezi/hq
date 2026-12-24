@@ -31,6 +31,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.Alignment
@@ -101,8 +102,14 @@ fun SearchScreen(ui: SearchUi, actions: SearchActions, goes: SearchGoes, stopped
     val focus = remember { FocusRequester() }
     // Back from a result brings the list back where the finger left it, not at the top.
     val list = rememberLazyListState(scrollAt.first, scrollAt.second)
-    LaunchedEffect(Unit) { focus.requestFocus() }
-    LaunchedEffect(list.firstVisibleItemIndex, list.firstVisibleItemScrollOffset) { actions.onScrolled(list.firstVisibleItemIndex, list.firstVisibleItemScrollOffset) }
+    // The keyboard comes up to type. A search that arrives with its words, or that Back brings back, shows its results, not a keyboard over them.
+    LaunchedEffect(Unit) { if (ui.query.isBlank()) focus.requestFocus() }
+    // Read outside the drawing of the screen: read in it, every step of a scroll drew the whole search again.
+    LaunchedEffect(list) { snapshotFlow { list.firstVisibleItemIndex to list.firstVisibleItemScrollOffset }.collect { (index, offset) -> actions.onScrolled(index, offset) } }
+    // Other words or another scope is another list, and it starts at its top.
+    val asked = listOf(ui.query, ui.scope, ui.folder, ui.writtenByHq, ui.tag, ui.topicTag)
+    val listFor = remember { arrayOf(asked) }
+    LaunchedEffect(asked) { if (listFor[0] != asked) { listFor[0] = asked; list.scrollToItem(0) } }
     val searching = ui.query.isNotBlank()
     val askable = if (ui.scope == SearchScope.All || ui.scope == SearchScope.Notes) ui.notes.take(SearchWords.ASK_MAX) else emptyList()
     Column(Modifier.fillMaxSize().background(Mts.Surface000).consumeTouches().statusBarsPadding().imePadding()) {

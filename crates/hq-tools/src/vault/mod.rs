@@ -339,6 +339,21 @@ mod vault_tools_tests {
         let res = tool.execute(json!({ "mode": "recent" })).await.unwrap();
         assert_eq!(res["count"], 1);
     }
+
+    #[tokio::test]
+    async fn a_vault_search_with_no_words_lists_the_newest_notes_and_says_so() {
+        let db = Arc::new(Database::open_memory().unwrap());
+        seed_vault_cache_row(&db, "Notebooks/only.md", "Only", 100);
+
+        let tool = VaultSearchTool::new(db);
+        for args in [json!({}), json!({ "query": "  ", "mode": "keyword" })] {
+            let res = tool.execute(args).await.unwrap();
+            assert_eq!(res["count"], 1);
+            assert!(res["note"].as_str().unwrap().contains("no `query`"));
+        }
+        let asked = tool.execute(json!({ "mode": "recent" })).await.unwrap();
+        assert!(asked.get("note").is_none());
+    }
 }
 
 #[cfg(test)]

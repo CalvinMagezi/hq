@@ -57,24 +57,37 @@ impl Repeat {
     }
 
     /// The short form a person types: `daily`, `every:3` (days), `weekdays`, `weekly:1,4`
-    /// (Monday and Thursday), `monthly:15`.
+    /// or `weekly:mon,thu` (Monday and Thursday), `monthly:15`.
     pub fn from_spec(spec: &str) -> Result<Self> {
+        fn number<T: std::str::FromStr>(arg: &str, example: &str) -> Result<T> {
+            arg.trim()
+                .parse()
+                .map_err(|_| anyhow::anyhow!("'{arg}' is not a number; write it like {example}"))
+        }
         let spec = spec.trim().to_lowercase();
         let (name, arg) = spec.split_once(':').unwrap_or((spec.as_str(), ""));
         let rule = match name {
             "daily" => Self::Daily { every: 1 },
             "every" => Self::Daily {
-                every: arg.parse()?,
+                every: number(arg, "every:3 (days)")?,
             },
             "weekdays" => Self::Weekdays,
             "weekly" => Self::Weekly {
                 days: arg
                     .split(',')
-                    .map(|d| d.trim().parse::<u8>())
-                    .collect::<Result<_, _>>()?,
+                    .map(|d| {
+                        crate::routines::schedule::day_number(d).ok_or_else(|| {
+                            anyhow::anyhow!(
+                                "'{d}' is not a day; write weekly:mon,thu or weekly:1,4 (1 is Monday)"
+                            )
+                        })
+                    })
+                    .collect::<Result<_>>()?,
             },
-            "monthly" => Self::Monthly { day: arg.parse()? },
-            _ => bail!("repeat is one of daily, every:N, weekdays, weekly:1,4, monthly:15"),
+            "monthly" => Self::Monthly {
+ day: number(arg, "monthly:15")?,
+ },
+            _ => bail!("repeat is one of daily, every:N, weekdays, weekly:mon,thu, monthly:15"),
         };
         rule.validate()?;
         Ok(rule)
@@ -509,6 +522,19 @@ mod tests {
             Repeat::from_spec("monthly:15").unwrap(),
             Repeat::Monthly { day: 15 }
         );
+        assert_eq!(
+            Repeat::from_spec("weekly:Mon, thursday").unwrap(),
+            Repeat::Weekly { days: vec![1, 4] }
+        );
+        for (bad, says) in [
+            ("weekly:9", "1 is Monday"),
+            ("weekly:soon", "'soon' is not a day"),
+            ("monthly:first", "monthly:15"),
+            ("every:week", "every:3"),
+        ] {
+            let e = Repeat::from_spec(bad).unwrap_err().to_string();
+            assert!(e.contains(says), "{e}");
+        }
         for bad in ["", "hourly", "weekly:", "weekly:9", "monthly:40", "every:0"] {
             assert!(Repeat::from_spec(bad).is_err(), "{bad}");
         }

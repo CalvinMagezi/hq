@@ -12,7 +12,7 @@ use std::sync::Arc;
 use anyhow::Result;
 use async_trait::async_trait;
 use chrono::{DateTime, Utc};
-use hq_core::config::{HqConfig, KeepAwake, LOCAL_HOST, NATIVE_HOST};
+use hq_core::config::{HqConfig, KeepAwake, is_own_host};
 use hq_core::night::{self, CardFact, HostFact, HubFact, NightFacts, Power, Readiness};
 use hq_db::Database;
 use hq_db::host_builds::HostBuild;
@@ -77,12 +77,8 @@ fn power_of(status: &str) -> Power {
     }
 }
 
-fn own_host(name: &str) -> bool {
-    name == NATIVE_HOST || name == LOCAL_HOST
-}
-
 fn host_fact(row: &HostBuild, own: &Build, config: &HqConfig, now: i64) -> HostFact {
-    let name = if own_host(&row.host) {
+    let name = if is_own_host(&row.host) {
         "this computer".to_string()
     } else {
         row.host.clone()
@@ -94,7 +90,7 @@ fn host_fact(row: &HostBuild, own: &Build, config: &HqConfig, now: i64) -> HostF
         answering,
         out_of_date: row.reachable && behind::is_stale(row, own, now),
         // Only this machine's own setting is in the config HQ reads; a remote computer keeps its own.
-        keep_awake: own_host(&row.host)
+        keep_awake: is_own_host(&row.host)
             .then_some(config.agent_host.keep_awake == KeepAwake::WhileSessions),
     }
 }
@@ -137,7 +133,7 @@ pub fn gather(db: &Database, config: &HqConfig, now: DateTime<Utc>) -> NightFact
         .unwrap_or_default()
         .iter()
         // A host this phone never ran helpers on is not a computer that failed to answer.
-        .filter(|r| !(phone && own_host(&r.host) && !r.reachable))
+        .filter(|r| !(phone && is_own_host(&r.host) && !r.reachable))
         .filter(|r| {
             r.answered_at
                 .is_some_and(|a| now_ts - a <= FORGET_OFFLINE_SECS)

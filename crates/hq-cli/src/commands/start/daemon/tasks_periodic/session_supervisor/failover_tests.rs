@@ -277,17 +277,49 @@ async fn a_helper_sitting_still_at_its_prompt_is_spoken_to_once_before_anyone_he
         "nobody is told while the redirect has a chance"
     );
     // Still the same screen: the owner or chat hears, and no second redirect goes.
-    host_reset_clock("hs-sit");
-    sweep_stalled(&db, &host).await;
     sweep_stalled(&db, &host).await;
     assert_eq!(event_count(&db, "hs-sit", "stall_redirect"), 1);
     assert_eq!(event_count(&db, "hs-sit", "stalled"), 1);
 }
 
-/// The stall memory is the process's own and the first redirect left the watch told: forget it so
-/// the next two looks count again from the same unchanged screen.
-fn host_reset_clock(id: &str) {
-    stall::forget(id);
+#[tokio::test]
+async fn the_lead_of_a_stuck_worker_hears_that_it_is_stuck() {
+    let tmp = tempfile::tempdir().unwrap();
+    let db = Database::open_memory().unwrap();
+    let task = seed_failing(&db, "hs-still");
+    db.with_conn(|c| {
+        c.execute(
+            "UPDATE harness_sessions SET parent_session_id = 'hs-lead' WHERE id = 'hs-still'",
+            [],
+        )?;
+        Ok(())
+    })
+    .unwrap();
+    let host = host(
+        tmp.path(),
+        "hs-still",
+        "working",
+        "Running the migration",
+        0,
+    );
+    for _ in 0..4 {
+        sweep_stalled(&db, &host).await;
+    }
+    let told: Vec<(String, String)> = db
+        .with_conn(move |c| {
+            let mut stmt = c.prepare(
+                "SELECT to_session_id, body FROM task_comments WHERE task_id = ?1 AND to_session_id IS NOT NULL",
+            )?;
+            let rows = stmt
+                .query_map([task], |r| Ok((r.get(0)?, r.get(1)?)))?
+                .collect::<rusqlite::Result<Vec<_>>>()?;
+            Ok(rows)
+        })
+        .unwrap();
+    assert_eq!(told.len(), 1, "once per stall: {told:?}");
+    assert_eq!(told[0].0, "hs-lead");
+    assert!(told[0].1.contains("may be stuck"), "{told:?}");
+    assert!(told[0].1.contains("Running the migration"), "{told:?}");
 }
 
 #[tokio::test]
@@ -429,12 +461,19 @@ fn slow_start(dir: &Path) {
     std::fs::write(&path, format!("{first}{hook}case \"$*\" in{rest}")).unwrap();
 }
 
-/// Runs a sweep and drops it as soon as the host is asked to start the replacement, the way the
-/// daemon's 60-second timeout drops one mid-move.
-async fn sweep_cut_off_mid_move(db: &Database, host: &ScriptedHost, dir: &Path) {
+/// Begins the move of `id` and drops it as soon as the host is asked to start the replacement, the
+/// way a daemon that stops mid-move does. (A sweep that is cut off no longer drops it.)
+async fn move_cut_off(db: &Database, host: &ScriptedHost, dir: &Path, id: &str) {
     let entered = dir.join("entered");
+    let row = db.with_conn(|c| registry::get(c, id)).unwrap().unwrap();
+    let failure = hq_tools::harness_session::failover::classify(
+        "Error: You've hit your usage limit. Try again at 9pm.",
+    )
+    .unwrap();
+    let (cfg, host) = (config(), host.clone());
+    let resolve: HostResolver = Arc::new(move |_| Ok(Arc::new(host.clone()) as Host));
     tokio::select! {
-        _ = sweep_with_failover(db, host) => panic!("the sweep finished before the move was cut off"),
+        _ = failover::try_move(db, Some(&cfg), &row, &failure, &resolve) => panic!("the move finished before it was cut off"),
         _ = async { while !entered.exists() { tokio::time::sleep(Duration::from_millis(10)).await } } => {}
     }
 }
@@ -450,6 +489,10 @@ async fn next_pass(db: &Database, host: &ScriptedHost) {
         Ok(())
     })
     .unwrap();
+    recover_now(db, host).await;
+}
+
+async fn recover_now(db: &Database, host: &ScriptedHost) {
     let host = host.clone();
     let resolve: HostResolver = Arc::new(move |_| Ok(Arc::new(host.clone()) as Host));
     failover::recover_interrupted(db, Some(&config()), &resolve).await;
@@ -476,7 +519,7 @@ async fn a_move_cut_off_after_its_replacement_started_is_adopted_not_doubled() {
     slow_start(tmp.path());
     std::fs::write(tmp.path().join("slow"), "").unwrap();
 
-    sweep_cut_off_mid_move(&db, &host, tmp.path()).await;
+    move_cut_off(&db, &host, tmp.path(), "hs-cut-a").await;
     assert_eq!(attempt_of(&db, "hs-cut-a").status, "started");
     // The launch runs on its own task and lands after its caller is gone, with nothing written
     // on either session about the move.
@@ -525,7 +568,7 @@ async fn a_move_cut_off_before_anything_started_is_retried_once_on_the_next_pass
     std::fs::write(tmp.path().join("slow"), "").unwrap();
     std::fs::write(tmp.path().join("fail"), "").unwrap();
 
-    sweep_cut_off_mid_move(&db, &host, tmp.path()).await;
+    move_cut_off(&db, &host, tmp.path(), "hs-cut-b").await;
     // Let the abandoned launch finish and clean up after itself.
     tokio::time::sleep(Duration::from_millis(1800)).await;
     assert_eq!(
@@ -538,7 +581,7 @@ async fn a_move_cut_off_before_anything_started_is_retried_once_on_the_next_pass
     std::fs::remove_file(tmp.path().join("slow")).unwrap();
 
     // Too soon: the first launch could still land, so the next pass leaves it alone.
-    sweep_with_failover(&db, &host).await;
+    recover_now(&db, &host).await;
     assert_eq!(sessions(&db).len(), 1);
 
     next_pass(&db, &host).await;

@@ -60,9 +60,9 @@ pub async fn run(config: &HqConfig, component: &str) -> Result<()> {
             start_telegram(config, vault, db).await
         }
         other => {
-            println!("Unknown component: {other}");
-            println!("Options: all, daemon, relay, discord, telegram");
-            Ok(())
+            anyhow::bail!(
+                "no part of HQ is called '{other}': use all, daemon, relay, discord or telegram"
+            )
         }
     }
 }
@@ -133,7 +133,10 @@ fn ensure_no_running_daemon(config: &HqConfig) -> Result<()> {
         Ok(None) => anyhow::bail!(
             "another hq daemon is already running (instance lock held) — stop it first"
         ),
-        Ok(Some(_lock)) => Ok(()),
+        Ok(Some(lock)) => {
+            lock.release();
+            Ok(())
+        }
     }
 }
 
@@ -370,6 +373,7 @@ pub(crate) fn build_web_state(
         tracing::error!("ws: web push stays off: {e}");
         eprintln!("web push not enabled: {e}");
     }
+    state.open_reply_journal();
     let state = Arc::new(state);
     hq_web::install_ask_runner(&state);
     state

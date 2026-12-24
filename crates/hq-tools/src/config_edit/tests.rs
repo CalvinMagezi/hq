@@ -640,3 +640,28 @@ fn a_config_put_back_after_a_failed_reload_is_owner_only() {
     );
     assert_eq!(mode_of(&path), 0o600);
 }
+
+#[tokio::test]
+async fn a_setting_that_cannot_be_written_is_refused_before_the_owner_is_asked() {
+    let ok = |args: Value| async move { ConfigEditTool.validate(&args).await.is_ok() };
+    let set = |key: &str, value: Value| json!({"action": "set", "key": key, "value": value});
+    assert!(ok(json!({"action": "get"})).await);
+    assert!(ok(set("github_write.repos", json!(["acme/app"]))).await);
+    assert!(!ok(set("github_write.repos", json!("acme/app"))).await);
+    assert!(!ok(set("no.such.key", json!(true))).await);
+    assert!(!ok(json!({"action": "set", "key": "github_write.repos"})).await);
+}
+
+#[test]
+fn a_server_that_cannot_be_added_or_removed_is_found_without_writing() {
+    let (_dir, path) =
+        file_with("remote_mcp:\n  - name: notes\n    url: https://example.com/mcp\n");
+    let before = std::fs::read_to_string(&path).unwrap();
+    let server = |name: &str, url: &str| json!({"name": name, "url": url});
+    assert!(added(&before, &server("other", "https://example.com/other")).is_ok());
+    assert!(added(&before, &server("other", "http://example.com/other")).is_err());
+    assert!(added(&before, &server("notes", "https://example.com/other")).is_err());
+    assert!(removed(&before, &json!({"name": "notes"})).is_ok());
+    assert!(removed(&before, &json!({"name": "gone"})).is_err());
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), before);
+}

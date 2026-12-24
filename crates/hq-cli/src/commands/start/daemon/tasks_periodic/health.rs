@@ -52,7 +52,14 @@ pub async fn run_heartbeat(vault_path: &Path, db: &Database) -> Result<()> {
     let sys_dir = vault_path.join("_system");
     ensure_dir(&sys_dir);
     let heartbeat_path = sys_dir.join("HEARTBEAT.md");
-    let existing = std::fs::read_to_string(&heartbeat_path).unwrap_or_default();
+    // The Pending list is an agent's to keep, so a line it adds while this runs must not be lost,
+    // and a note that is there but cannot be read is left alone rather than replaced without it.
+    let _held = hq_vault::note_lock::lock_note("_system/HEARTBEAT.md");
+    let existing = match std::fs::read_to_string(&heartbeat_path) {
+        Ok(text) => text,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
+        Err(e) => return Err(e.into()),
+    };
     let pending = preserved_pending(&existing);
     let pulse = pulse_section(db);
     let now = chrono::Utc::now().to_rfc3339();
@@ -69,7 +76,7 @@ pub async fn run_heartbeat(vault_path: &Path, db: &Database) -> Result<()> {
          - **Components**: daemon, agent-worker\n\n\
          {pulse}{pending}"
     );
-    std::fs::write(heartbeat_path, content)?;
+    hq_core::fs_atomic::write_atomic(&heartbeat_path, content.as_bytes())?;
     Ok(())
 }
 

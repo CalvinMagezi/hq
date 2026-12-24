@@ -126,7 +126,7 @@ fn append_done_today(vault_path: &Path, day: &str, line: &str) -> std::io::Resul
         head
     };
     text.push_str(line);
-    std::fs::write(&path, text)
+    hq_core::fs_atomic::write_atomic(&path, text.as_bytes())
 }
 
 /// Best-effort: records a completion HQ made (a passing verdict, or a closed veto window). `how` is

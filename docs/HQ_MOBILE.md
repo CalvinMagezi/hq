@@ -274,7 +274,7 @@ app. The code is `crates/hq-cli/src/commands/bridge_control.rs` (the loop works 
 writer and is tested end to end with two machines) and `apps/android/.../bridge/BridgeWire.kt`.
 
 **Why a child process needed a fix.** iroh reads Android's DNS servers through JNI (`ndk-context`),
-and a child process has no JVM. The call panics, the release profiles abort on panic, so the first
+and a child process has no JVM. The call panics, and a panic ends the process, so the first
 endpoint bind ended `hq` with SIGABRT (measured on an Android 16 emulator; the spike's unwinding build only
 printed the panic). `hq` now sets a null `ndk-context` on Android (`crates/hq-cli/src/android_runtime.rs`;
 `netdev`, which also asks, checks it and skips what needs the JVM) and gives every bridge endpoint a

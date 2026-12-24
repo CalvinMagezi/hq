@@ -12,6 +12,8 @@ const OPENERS: &[&str] = &[
     "remember: ",
     "don't forget that ",
     "dont forget that ",
+    // The apostrophe some keyboards type.
+    "don’t forget that ",
     "keep in mind that ",
 ];
 
@@ -26,7 +28,7 @@ pub fn explicit_request(owner_text: &str) -> Option<String> {
         let lower = line.to_lowercase();
         for opener in OPENERS {
             if lower.starts_with(opener) {
-                // The openers are ASCII, so their length is the same in the original line.
+                // Lower-casing an opener does not change its length, so it is the same in the line.
                 let rest = line.get(opener.len()..)?.trim();
                 let rest: String = rest.chars().take(MAX_CHARS).collect();
                 let rest = rest.trim().trim_end_matches(['.', '!']).trim().to_string();
@@ -52,6 +54,10 @@ mod tests {
         assert_eq!(
             explicit_request("hi\nPlease remember: the shop closes at 6pm on Saturdays").as_deref(),
             Some("the shop closes at 6pm on Saturdays")
+        );
+        assert_eq!(
+            explicit_request("Don’t forget that the gate code changes in May").as_deref(),
+            Some("the gate code changes in May")
         );
     }
 
