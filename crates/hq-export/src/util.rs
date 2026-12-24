@@ -18,6 +18,15 @@ pub(crate) fn safe_url(url: &str) -> bool {
     }
 }
 
+/// What stands in the place of a picture that could not be loaded.
+pub(crate) fn picture_missing(alt: &str) -> String {
+    if alt.is_empty() {
+        "[image unavailable]".to_owned()
+    } else {
+        format!("[image unavailable: {alt}]")
+    }
+}
+
 pub(crate) fn callout_color(kind: &str) -> &'static str {
     match kind {
         "tip" | "hint" | "success" | "check" | "done" => "#2e7d32",

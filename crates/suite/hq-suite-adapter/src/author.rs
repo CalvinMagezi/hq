@@ -103,6 +103,24 @@ pub(crate) fn yaml_quoted(s: &str) -> String {
     )
 }
 
+/// The type of a column that names none: numbers when every cell given is a number or a formula
+/// beside one, words otherwise. Left as words, a column of numbers would add up to 0 in Excel.
+fn type_from_cells(input: &SheetInput, column: usize) -> &'static str {
+    let mut numbers = false;
+    for cell in input.rows.iter().filter_map(|row| row.get(column)) {
+        match cell {
+            serde_json::Value::Number(_) => numbers = true,
+            serde_json::Value::Null => {}
+            serde_json::Value::String(s) if s.trim().is_empty() || s.trim().starts_with('=') => {}
+            _ => return "text",
+        }
+    }
+    if numbers { "num" } else { "text" }
+}
+
+/// Uneven rows named in one refusal.
+const FAULTS_SHOWN: usize = 8;
+
 fn sheet_block(input: &SheetInput, index: usize) -> Result<String> {
     let name = input
         .name
@@ -111,27 +129,59 @@ fn sheet_block(input: &SheetInput, index: usize) -> Result<String> {
     let types: Vec<String> = input
         .columns
         .iter()
-        .map(|c| c.ty.clone().unwrap_or_else(|| "text".into()).to_lowercase())
+        .enumerate()
+        .map(|(i, c)| match &c.ty {
+            Some(ty) => ty.to_lowercase(),
+            None => type_from_cells(input, i).into(),
+        })
         .collect();
-    for t in &types {
+    // Every fault at once, so a long sheet is put right in one go.
+    let mut faults = Vec::new();
+    for (t, c) in types.iter().zip(&input.columns) {
         if ColType::parse(t).is_none() {
-            bail!(
-                "column type `{t}` is not one of text, int, num, bool, date, pct or a three-letter currency code"
-            );
+            faults.push(format!(
+                "column type `{t}` (column \"{}\") is not one of text, int, num, bool, date, pct or a three-letter currency code",
+                c.name
+            ));
+        }
+    }
+    let mut seen = std::collections::BTreeSet::new();
+    for c in &input.columns {
+        if !seen.insert(c.name.trim()) {
+            faults.push(format!(
+                "two columns are called \"{}\": give each its own name",
+                c.name.trim()
+            ));
         }
     }
     let width = input.columns.len();
-    let mut rows = Vec::new();
-    for (i, row) in input.rows.iter().enumerate() {
-        if row.len() != width {
-            bail!(
-                "row {} has {} cells but there are {width} columns",
-                i + 1,
-                row.len()
-            );
-        }
-        rows.push(row.iter().map(cell_text).collect::<Vec<_>>());
+    let uneven: Vec<String> = input
+        .rows
+        .iter()
+        .enumerate()
+        .filter(|(_, row)| row.len() != width)
+        .map(|(i, row)| format!("row {} has {}", i + 1, row.len()))
+        .collect();
+    if !uneven.is_empty() {
+        let more = uneven.len().saturating_sub(FAULTS_SHOWN);
+        let shown = uneven[..uneven.len().min(FAULTS_SHOWN)].join(", ");
+        let more = if more > 0 {
+            format!(" and {more} more like it")
+        } else {
+            String::new()
+        };
+        faults.push(format!(
+            "every row needs {width} cells, one for each column, with null for a blank one: {shown}{more}"
+        ));
     }
+    if !faults.is_empty() {
+        bail!("sheet \"{name}\": {}", faults.join("; "));
+    }
+    let rows = input
+        .rows
+        .iter()
+        .map(|row| row.iter().map(cell_text).collect::<Vec<_>>())
+        .collect();
     let grid = Grid {
         header: input.columns.iter().map(|c| c.name.clone()).collect(),
         rows,
@@ -345,8 +395,17 @@ fn sheets_of(text: &str) -> Result<Vec<SheetSpec>> {
 }
 
 fn csv_cell(s: &str) -> String {
-    // A text that a spreadsheet program would run as a formula is kept as text.
-    let guarded = if s.starts_with(['=', '+', '@']) {
+    // A text that a spreadsheet program would run as a formula is kept as text. A phone number
+    // (`+256 772 000 001`) is no formula, and an apostrophe in front would spoil it for whatever
+    // reads the file.
+    let phone = s
+        .strip_prefix('+')
+        .is_some_and(|d| !d.is_empty() && d.chars().all(|c| c.is_ascii_digit() || c == ' '));
+    let formula = s.starts_with(['=', '+', '@'])
+        || (s.starts_with('-')
+            && s[1..].starts_with(|c: char| c.is_alphanumeric() || c == '(')
+            && s.parse::<f64>().is_err());
+    let guarded = if formula && !phone {
         format!("'{s}")
     } else {
         s.to_string()
@@ -365,7 +424,9 @@ fn csv_of(spec: &SheetSpec) -> String {
     for (r, row) in spec.rows.iter().enumerate() {
         for (c, text) in row.iter().enumerate() {
             if !text.trim().is_empty() {
-                book.set(si, c as u32, r as u32 + 1, text);
+                let at = (c as u32, r as u32 + 1);
+                let ty = spec.types.get(c).filter(|_| r >= spec.heading_rows);
+                crate::sheets::set_typed(&mut book, si, at, text, ty);
             }
         }
     }
@@ -379,6 +440,8 @@ fn csv_of(spec: &SheetSpec) -> String {
     for (r, row) in spec.rows.iter().enumerate() {
         let cells: Vec<String> = (0..row.len())
             .map(|c| match book.get(si, c as u32, r as u32 + 1) {
+                // A phone or account number is written as it was typed, never as an amount.
+                _ if crate::sheets::is_code(&row[c]) => csv_cell(row[c].trim()),
                 Value::Empty => String::new(),
                 v => csv_cell(&v.to_string()),
             })
@@ -491,17 +554,20 @@ pub fn export_note(vault: &Path, note_rel: &str, format: &str, out: &Path) -> Re
             warnings.extend(crate::quality::diagrams(&text));
             warnings.extend(crate::quality::accent(&text));
             Ok(Exported {
-                fidelity: "Headings, text, tables, pictures and charts were kept. Sheets appear as plain text.".into(),
+                fidelity: "Headings, text, tables, pictures and charts were kept. Sheets appear as tables of their calculated values.".into(),
                 warnings,
             })
         }
         "pptx" => {
             let made = docs::render_slides(vault, &note, Some(out))?;
-            let mut line = format!("{} slide(s) after the title.", made.cards);
+            let mut line = format!(
+                "{} after the title.",
+                crate::edit_plan::plural(made.cards, "slide", "slides")
+            );
             if made.pictures_left_out > 0 {
                 line.push_str(&format!(
-                    " {} picture(s) could not be placed.",
-                    made.pictures_left_out
+                    " {} could not be placed.",
+                    crate::edit_plan::plural(made.pictures_left_out, "picture", "pictures")
                 ));
             }
             let mut warnings = made.warnings;
@@ -534,6 +600,36 @@ mod style_tests {
     use super::*;
 
     #[test]
+    fn a_csv_cell_that_would_run_is_text_and_a_phone_number_is_left_alone() {
+        assert_eq!(csv_cell("+256 772 000001"), "+256 772 000001");
+        assert_eq!(csv_cell("+cmd|x"), "'+cmd|x");
+        assert_eq!(csv_cell("=1+1"), "'=1+1");
+        assert_eq!(csv_cell("-2+3+cmd"), "'-2+3+cmd");
+        assert_eq!(csv_cell("-4200"), "-4200");
+        assert_eq!(csv_cell("- none"), "- none");
+        assert_eq!(csv_cell("-"), "-");
+    }
+
+    #[test]
+    fn a_word_file_shows_a_sheet_as_values_and_a_vault_link_as_words() {
+        let v = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(v.path().join("Notebooks")).unwrap();
+        let note = "---\ntitle: Visit\nsuite_kind: doc\n---\n# Visit\n\nSee [[Projects/Kitende]].\n\n```sheet name=S types=\"text,ugx\"\n| item | cost |\n|---|---|\n| Sand | 1200 |\n| Total | =SUM(B2:B2) |\n```\n";
+        std::fs::write(v.path().join("Notebooks/v.md"), note).unwrap();
+        let out = v.path().join("Notebooks/v.docx");
+        export_note(v.path(), "Notebooks/v.md", "docx", &out).unwrap();
+        let mut zip = zip::ZipArchive::new(std::fs::File::open(&out).unwrap()).unwrap();
+        let mut xml = String::new();
+        std::io::Read::read_to_string(&mut zip.by_name("word/document.xml").unwrap(), &mut xml)
+            .unwrap();
+        assert!(xml.contains("See Kitende."), "{xml}");
+        assert!(
+            xml.contains("UGX\u{a0}1,200") && !xml.contains("=SUM"),
+            "{xml}"
+        );
+    }
+
+    #[test]
     fn a_brand_colour_toc_and_header_are_written_to_the_frontmatter_and_a_bad_colour_is_refused() {
         let v = tempfile::tempdir().unwrap();
         let rel = write_note(v.path(), "doc", "Report", None, "# Report\n\nHello.\n").unwrap();
@@ -561,5 +657,35 @@ mod style_tests {
         };
         let err = style_note(v.path(), &rel, &bad).unwrap_err().to_string();
         assert!(err.contains("#0B6E4F"), "{err}");
+    }
+
+    #[test]
+    fn every_fault_in_a_sheet_is_named_in_one_refusal() {
+        let input: SheetInput = serde_json::from_value(serde_json::json!({
+            "name": "Stock",
+            "columns": [{"name": "Item"}, {"name": "Item"}, {"name": "Qty", "type": "percent"}],
+            "rows": [["a", "b", 1], ["c"], ["d", "e", 2, "f"]]
+        }))
+        .unwrap();
+        let e = sheet_block(&input, 0).unwrap_err().to_string();
+        for part in [
+            "sheet \"Stock\"",
+            "`percent` (column \"Qty\")",
+            "two columns are called \"Item\"",
+            "row 2 has 1, row 3 has 4",
+        ] {
+            assert!(e.contains(part), "{part}: {e}");
+        }
+    }
+
+    #[test]
+    fn a_column_of_numbers_with_no_type_is_a_column_of_numbers() {
+        let input: SheetInput = serde_json::from_value(serde_json::json!({
+            "columns": [{"name": "Item"}, {"name": "Qty"}, {"name": "Twice"}, {"name": "Code"}],
+            "rows": [["a", 2, "=B2*2", "007"], ["b", 3.5, "=B3*2", null], ["Total", "=SUM(B2:B3)", null, null]]
+        }))
+        .unwrap();
+        let block = sheet_block(&input, 0).unwrap();
+        assert!(block.contains("types=\"text,num,text,text\""), "{block}");
     }
 }

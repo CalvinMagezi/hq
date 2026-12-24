@@ -61,6 +61,8 @@ fn part(bytes: &[u8], name: &str) -> String {
     s
 }
 
+const MAIN: &str = "http://schemas.openxmlformats.org/spreadsheetml/2006/main";
+
 fn opts() -> ConvertOptions {
     ConvertOptions {
         ocr: OcrMode::Off,
@@ -112,6 +114,70 @@ fn types_become_number_formats_and_date_serials() {
         "{sheet}"
     );
     assert!(sheet.contains(r#"state="frozen""#));
+}
+
+#[test]
+fn a_long_table_prints_its_header_on_every_page_and_words_keep_clear_of_figures() {
+    let long = "A note that runs on well past the widest a column is allowed to grow to.";
+    let spec = SheetSpec {
+        heading_rows: 0,
+        name: "Sam's ledger".into(),
+        header: vec!["on".into(), "amount".into(), "note".into(), "n".into()],
+        types: vec![
+            ColType::Date,
+            ColType::Money("ugx".into()),
+            ColType::Text,
+            ColType::Num,
+        ],
+        rows: vec![
+            vec![
+                "2026-11-04".into(),
+                "-500".into(),
+                "Salt".into(),
+                "2.5".into(),
+            ],
+            vec!["2026-11-05".into(), "900".into(), long.into(), "3".into()],
+        ],
+    };
+    let (bytes, _) = write_xlsx(&[spec]).unwrap();
+    let book = part(&bytes, "xl/workbook.xml");
+    assert!(
+        book.contains(r#"localSheetId="0">'Sam''s ledger'!$1:$1</definedName>"#),
+        "{book}"
+    );
+    let styles = part(&bytes, "xl/styles.xml");
+    assert!(
+        styles.contains("&quot;UGX&quot; #,##0;&quot;UGX&quot; -#,##0"),
+        "{styles}"
+    );
+    let doc = roxmltree::Document::parse(&styles).unwrap();
+    let xfs: Vec<_> = doc
+        .descendants()
+        .find(|n| n.has_tag_name((MAIN, "cellXfs")))
+        .unwrap()
+        .children()
+        .collect();
+    let sheet = part(&bytes, "xl/worksheets/sheet1.xml");
+    let sheet = roxmltree::Document::parse(&sheet).unwrap();
+    let align = |at: &str| {
+        let cell = sheet
+            .descendants()
+            .find(|n| n.attribute("r") == Some(at) && n.has_tag_name((MAIN, "c")))
+            .unwrap();
+        let i: usize = cell.attribute("s").unwrap().parse().unwrap();
+        let a = xfs[i].first_element_child().unwrap();
+        (
+            a.attribute("horizontal").unwrap_or("").to_string(),
+            a.attribute("indent").is_some(),
+            a.attribute("wrapText").is_some(),
+        )
+    };
+    assert_eq!(align("A2"), ("left".into(), true, false));
+    assert_eq!(align("B2"), (String::new(), false, false));
+    assert_eq!(align("C2"), ("left".into(), true, false));
+    assert_eq!(align("C3"), ("left".into(), true, true));
+    assert_eq!(align("A1").0, "left");
+    assert_eq!(align("B1").0, "right");
 }
 
 #[test]
@@ -513,4 +579,21 @@ fn a_clean_sheet_has_no_warnings_and_a_flood_is_capped() {
         report.warnings
     );
     assert!(report.warnings.last().unwrap().contains("14 more"));
+}
+
+#[test]
+fn charts_start_under_the_header_and_only_a_long_table_beside_them_repeats_it() {
+    let chart = [stock_chart(ChartKind::Bar, 1)];
+    let (bytes, _) = write_xlsx_with_charts(&[stock_sheet()], &chart).unwrap();
+    let drawing = part(&bytes, "xl/drawings/drawing1.xml");
+    assert!(
+        drawing.contains("<xdr:row>1</xdr:row>") && !drawing.contains("<xdr:row>0</xdr:row>"),
+        "{drawing}"
+    );
+    assert!(!part(&bytes, "xl/workbook.xml").contains("Print_Titles"));
+
+    let mut long = stock_sheet();
+    long.rows = (0..40).map(|_| long.rows[0].clone()).collect();
+    let (bytes, _) = write_xlsx_with_charts(&[long], &chart).unwrap();
+    assert!(part(&bytes, "xl/workbook.xml").contains("Print_Titles"));
 }

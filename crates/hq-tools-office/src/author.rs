@@ -11,14 +11,8 @@ use anyhow::{Context, Result, bail};
 use async_trait::async_trait;
 use serde_json::{Value, json};
 
+use super::text;
 use hq_tool_api::registry::HqTool;
-
-fn text<'a>(args: &'a Value, key: &str) -> Result<&'a str> {
-    args.get(key)
-        .and_then(Value::as_str)
-        .filter(|s| !s.trim().is_empty())
-        .with_context(|| format!("`{key}` is needed for this action"))
-}
 
 pub fn create_author_tools(
     vault: PathBuf,
@@ -167,10 +161,14 @@ async fn pictures_of_pages(
         entry["note"] = json!(note_rel);
         files.push(entry);
     }
+    let (shown, pages) = (looked.images.len(), looked.pages);
+    let made = match (shown, pages) {
+        (1, 1) => format!("The {what} as a picture"),
+        _ if shown == pages => format!("All {pages} {what}s as pictures"),
+        _ => format!("The first {shown} of {pages} {what}s as pictures"),
+    };
     let fidelity = format!(
-        "{} of {} {what}(s) as pictures, drawn here: a close look at the layout, not the pixels Word, Excel or PowerPoint draw.",
-        looked.images.len(),
-        looked.pages
+        "{made}, drawn here: a close look at the layout, not the pixels Word, Excel or PowerPoint draw."
     );
     let mut result = json!({
         "files": files,
@@ -266,8 +264,8 @@ impl HqTool for OfficeCreateTool {
          write a deliverable anywhere else. To start from a ready-made note instead, give \
          `template` (invoice, stock, savings-group, school-fees, sales-dashboard or board-deck) \
          and a `title`; give `accent` (a colour like #0B6E4F) to put the owner's brand colour on \
-         the Word, Excel, PowerPoint and PDF files made from it; money is in UGX and the owner overwrites the sample rows. For a \
-         dashboard, start from `sales-dashboard`: its tiles and charts follow the table and \
+         the Word, Excel, PowerPoint and PDF files made from it. The templates hold sample rows \
+         and UGX prices for you or the owner to replace. For a dashboard, start from `sales-dashboard`: its tiles and charts follow the table and \
          export to PDF and PNG. Do not hand-write an HTML page and save it with \
          `vault_write_note`; only if the owner asks for a custom HTML page, make it one \
          self-contained document with inline style and markup (the viewer allows no outside \
@@ -423,7 +421,7 @@ fn add_check_state(vault: &Path, note: &str, out: &mut Value) {
         hq_tool_api::office_qa::Hold::Changed =>
             "This note changed after its last check. Call office_check again before you tell the owner the file is ready.".to_string(),
         hq_tool_api::office_qa::Hold::Faults(n) =>
-            format!("The last check of this note found {n} fault(s) still open. Fix them and call office_check again before you tell the owner the file is ready."),
+            format!("The last check of this note left {n} to fix. Fix what it lists and call office_check again before you tell the owner the file is ready."),
     });
 }
 
@@ -707,7 +705,10 @@ mod tests {
             assert!(bytes.starts_with(&[0x89, b'P', b'N', b'G']));
         }
         assert!(
-            pngs["fidelity"].as_str().unwrap().contains("3 of 3 slide"),
+            pngs["fidelity"]
+                .as_str()
+                .unwrap()
+                .starts_with("All 3 slides as pictures"),
             "{pngs}"
         );
 

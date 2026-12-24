@@ -169,7 +169,11 @@ fn rewrite_pictures(markdown: &str, place: impl Fn(&str) -> Option<String>) -> S
 }
 
 fn from_root(note_dir: &str, url: &str) -> Option<String> {
-    if url.is_empty() || url.contains("://") || url.starts_with(['/', '#']) || url.contains('\\') {
+    if url.is_empty()
+        || url.contains("://")
+        || url.starts_with(['/', '#', '<'])
+        || url.contains('\\')
+    {
         return None;
     }
     let mut parts: Vec<&str> = note_dir.split('/').filter(|p| !p.is_empty()).collect();
@@ -272,6 +276,11 @@ fn normalise_block(b: Block) -> Block {
 
 fn normalise_inlines(inlines: Vec<Inline>) -> Vec<Inline> {
     let mut out: Vec<Inline> = Vec::with_capacity(inlines.len());
+    // A highlight is a look, not words: what it covers is compared as plain text.
+    let inlines = inlines.into_iter().flat_map(|i| match i {
+        Inline::Mark(c) => c,
+        other => vec![other],
+    });
     for i in inlines {
         let i = match i {
             Inline::Image { alt, .. } => Inline::Image {
