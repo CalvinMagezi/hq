@@ -351,6 +351,9 @@ fn mail_ids(senses: &Senses, host: Option<&str>, query: &str) -> Result<Vec<Stri
             .to_vec(),
             cwd: "/".into(),
             timeout_secs: Some(60),
+            // Reading mail needs the computer's own gws sign-in; the command is fixed here and
+            // the owner's search travels as data inside `--params`.
+            wall: None,
         })
         .map_err(|e| e.to_string())?;
     if out.exit_code != Some(0) {
