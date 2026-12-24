@@ -8,6 +8,7 @@ import android.view.inputmethod.InputConnection
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import online.agenthq.lexicon.WordList
 
 /**
  * What each key does to the text box, and the keys and suggestions to show for it. The words come from
@@ -16,7 +17,7 @@ import androidx.compose.runtime.setValue
 internal class Typist(
     private val connection: () -> InputConnection?,
     private val sendKey: (Int) -> Unit,
-    private val dictionary: () -> WordDictionary.Loaded?,
+    private val dictionary: () -> WordList?,
     private val personal: () -> Personal?,
 ) {
     var layout by mutableStateOf(KeyboardLayout())
@@ -275,10 +276,10 @@ internal class Typist(
     }
 
     // A key press and the correction that follows it ask about the same word, so it is looked up once.
-    private fun suggestionsFor(word: TypedWord, words: WordDictionary.Loaded): Suggestions {
+    private fun suggestionsFor(word: TypedWord, words: WordList): Suggestions {
         val key = "${word.atSentenceStart}:${word.text}"
         suggested?.let { (asked, answer) -> if (asked == key) return answer }
-        return suggest(word, words.index, words.completions, personal()).also { suggested = key to it }
+        return suggest(word, words, personal()).also { suggested = key to it }
     }
 }
 
