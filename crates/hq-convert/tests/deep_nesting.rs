@@ -1,4 +1,4 @@
-//! Files built to nest far deeper than any real document. A few kilobytes can hold thousands of
+//! Files built or damaged to nest far deeper than any real document. A few kilobytes can hold thousands of
 //! levels, and a reader that runs out of stack takes the whole of HQ down with it, so each format
 //! has to give an answer: a refusal, or the text.
 
@@ -198,4 +198,57 @@ async fn a_page_of_nothing_but_opening_tags_is_read_up_to_where_it_goes_deep() {
             .iter()
             .any(|w| w.detail.contains("read only up to there"))
     );
+}
+
+/// A list level is a number in the file, so a damaged one can name any depth. Each used to become
+/// that much indent, or a place in a list of nought.
+#[tokio::test]
+async fn a_list_level_no_program_has_does_not_fill_the_memory() {
+    const FAR: &str = "4000000000";
+    let item = |text: &str| {
+        format!(
+            r#"<w:p><w:pPr><w:numPr><w:ilvl w:val="{FAR}"/><w:numId w:val="1"/></w:numPr></w:pPr><w:r><w:t>{text}</w:t></w:r></w:p>"#
+        )
+    };
+    let document = format!(
+        "<w:document {W}><w:body>{}</w:body></w:document>",
+        item("hello")
+    );
+    let numbering = format!(
+        r#"<w:numbering {W}><w:abstractNum w:abstractNumId="0"><w:lvl w:ilvl="{FAR}"><w:numFmt w:val="decimal"/></w:lvl></w:abstractNum><w:num w:numId="1"><w:abstractNumId w:val="0"/></w:num></w:numbering>"#
+    );
+    let word = zip_of(&[
+        ("[Content_Types].xml", "<Types/>"),
+        ("word/document.xml", &document),
+        ("word/numbering.xml", &numbering),
+    ]);
+    assert!(read(word, "docx").await.unwrap().markdown.contains("hello"));
+
+    let slide = format!(
+        r#"<p:sld xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><p:cSld><p:spTree><p:sp><p:txBody><a:p><a:pPr lvl="{FAR}"><a:buChar char="x"/></a:pPr><a:r><a:t>hello</a:t></a:r></a:p></p:txBody></p:sp></p:spTree></p:cSld></p:sld>"#
+    );
+    let deck = zip_of(&[
+        ("[Content_Types].xml", "<Types/>"),
+        (
+            "ppt/presentation.xml",
+            r#"<p:presentation xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><p:sldIdLst><p:sldId id="256" r:id="rId1"/></p:sldIdLst></p:presentation>"#,
+        ),
+        (
+            "ppt/_rels/presentation.xml.rels",
+            r#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/slide" Target="slides/slide1.xml"/></Relationships>"#,
+        ),
+        ("ppt/slides/slide1.xml", &slide),
+    ]);
+    assert!(read(deck, "pptx").await.unwrap().markdown.contains("hello"));
+
+    for level in ["0", FAR] {
+        let content = format!(
+            r#"<office:document-content xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" xmlns:style="urn:oasis:names:tc:opendocument:xmlns:style:1.0"><office:automatic-styles><text:list-style style:name="L1"><text:list-level-style-number text:level="{level}"/></text:list-style></office:automatic-styles><office:body><office:text><text:list text:style-name="L1"><text:list-item><text:p>hello</text:p></text:list-item></text:list></office:text></office:body></office:document-content>"#
+        );
+        let odt = zip_of(&[
+            ("mimetype", "application/vnd.oasis.opendocument.text"),
+            ("content.xml", &content),
+        ]);
+        assert!(read(odt, "odt").await.unwrap().markdown.contains("hello"));
+    }
 }

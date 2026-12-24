@@ -243,9 +243,11 @@ impl ListStyles {
             let mut levels: Vec<bool> = Vec::new();
             for l in ls.children().filter(|c| c.is_element()) {
                 let ordered = l.tag_name().name() == "list-level-style-number";
+                // Counted from one; the format has ten.
                 let level = attr(l, TEXT, "level")
                     .and_then(|v| v.parse::<usize>().ok())
-                    .unwrap_or(1);
+                    .unwrap_or(1)
+                    .clamp(1, 10);
                 if levels.len() < level {
                     levels.resize(level, false);
                 }

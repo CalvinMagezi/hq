@@ -91,6 +91,10 @@ impl Inline {
     }
 }
 
+/// The deepest list level Word and PowerPoint have, counted from nought. A file that names a
+/// deeper one is wrong, and its indent could fill the memory.
+pub(super) const MAX_LIST_LEVEL: usize = 8;
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ListItem {
     /// Nesting depth, 0 for the outermost list.
