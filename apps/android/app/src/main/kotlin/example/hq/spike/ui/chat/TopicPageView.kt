@@ -82,7 +82,7 @@ object TopicPages {
  */
 @Composable
 fun TopicPageView(state: ChatUiState, page: TopicPage, actions: ChatActions, blocks: BlockActions, modifier: Modifier = Modifier) {
-    val coveredBySheet = state.pressed != null || state.used != null || state.addOpen || state.picker != null || state.page != null || state.note != null || state.topics.groupOpen != null || state.topics.all != null || state.sessions.open || state.export != null
+    val coveredBySheet = state.pressed != null || state.used != null || state.addOpen || state.picker != null || state.page != null || state.note != null || state.topics.groupOpen != null || state.sessions.open || state.export != null
     BackHandler(enabled = !coveredBySheet, onBack = actions.onCloseTopic)
     Column(modifier.fillMaxSize().background(Mts.Surface000)) {
         TopicHeader(page, actions.onCloseTopic) { actions.topicEdits.onOpenFix(page.topic) }
@@ -209,15 +209,19 @@ private fun TopicTop(page: TopicPage, blocks: BlockActions) {
                 if (helpers > 0) Pill(pluralStringResource(R.plurals.topic_chip_helpers, helpers, helpers))
             }
         }
-        val summary = remember(page.detail) { TopicPages.stands(page.detail?.summary) }
-        if (summary != null) {
-            val shape = RoundedCornerShape(12.dp)
-            Column(Modifier.fillMaxWidth().clip(shape).background(Mts.Surface100).border(1.dp, Mts.Hairline, shape).padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text(stringResource(R.string.topic_where_it_stands).uppercase(), style = HqType.Group.copy(letterSpacing = 0.06.em), color = Mts.InkMuted)
-                ReplyBody(summary, blocks)
-            }
-        }
+        TopicStandsBox(page.detail, blocks)
         Text(stringResource(R.string.topic_edit_off), style = HqType.Caption, color = Mts.InkMuted)
+    }
+}
+
+/** "Where it stands", as HQ last wrote it. Nothing until it has. */
+@Composable
+internal fun TopicStandsBox(detail: TopicDetail?, blocks: BlockActions) {
+    val summary = remember(detail) { TopicPages.stands(detail?.summary) } ?: return
+    val shape = RoundedCornerShape(12.dp)
+    Column(Modifier.fillMaxWidth().clip(shape).background(Mts.Surface100).border(1.dp, Mts.Hairline, shape).padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Text(stringResource(R.string.topic_where_it_stands).uppercase(), style = HqType.Group.copy(letterSpacing = 0.06.em), color = Mts.InkMuted)
+        ReplyBody(summary, blocks)
     }
 }
 

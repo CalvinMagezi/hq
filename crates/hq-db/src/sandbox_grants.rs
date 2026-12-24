@@ -180,15 +180,19 @@ pub fn decide(
 }
 
 /// Sessions with a request still waiting, a grant in force they have not been restarted to
-/// carry, or a decline they have not been told of.
+/// carry, a decline they have not been told of, or access taken back while they run with it.
 pub fn sessions_awaiting(db: &Database, now: i64) -> Result<Vec<String>> {
     db.with_conn(|c| {
         let mut stmt = c.prepare(
             "SELECT DISTINCT session_id FROM sandbox_grants
-             WHERE capability <> ?1 AND (expires_at IS NULL OR expires_at > ?2)
-               AND (state = ?3 OR (state IN (?4, ?5) AND restart_due = 1))",
+             WHERE capability <> ?1 AND (
+               ((expires_at IS NULL OR expires_at > ?2)
+                 AND (state = ?3 OR (state IN (?4, ?5) AND restart_due = 1)))
+               OR (state = ?6 AND restart_due = 1 AND EXISTS (
+                 SELECT 1 FROM harness_sessions s
+                 WHERE s.id = sandbox_grants.session_id AND s.status = 'running')))",
         )?;
-        let args = params![PROFILE, now, PENDING, ACTIVE, DECLINED];
+        let args = params![PROFILE, now, PENDING, ACTIVE, DECLINED, REVOKED];
         let rows = stmt.query_map(args, |r| r.get(0))?;
         Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
     })
@@ -267,6 +271,31 @@ pub fn set_restart_due(db: &Database, session_id: &str) -> Result<()> {
     })
 }
 
+/// Whether the owner took back access this session may still be running with. A profile binding is
+/// left out: changing one never restarts a session.
+pub fn taken_back_due(db: &Database, session_id: &str) -> Result<bool> {
+    db.with_conn(|c| {
+        Ok(c.query_row(
+            "SELECT EXISTS(SELECT 1 FROM sandbox_grants
+             WHERE session_id = ?1 AND state = ?2 AND restart_due = 1 AND capability <> ?3)",
+            params![session_id, REVOKED, PROFILE],
+            |r| r.get(0),
+        )?)
+    })
+}
+
+/// Records that the process holding the taken back access is gone. Only for a caller that has
+/// stopped it or is starting a new one: until then the access is still in use.
+pub fn clear_taken_back(db: &Database, session_id: &str) -> Result<()> {
+    db.with_conn(|c| {
+        c.execute(
+            "UPDATE sandbox_grants SET restart_due = 0 WHERE session_id = ?1 AND state = ?2",
+            params![session_id, REVOKED],
+        )?;
+        Ok(())
+    })
+}
+
 /// Declines the owner made that this session has not been told of, oldest first.
 pub fn untold_declines(db: &Database, session_id: &str) -> Result<Vec<Grant>> {
     db.with_conn(|c| {
@@ -297,16 +326,17 @@ pub fn rule_note(rule_id: &str) -> String {
 }
 
 /// Revokes a request or a standing rule. Revoking a rule also revokes what it approved, so the
-/// access stops at the next launch instead of lingering for the life of those grants.
+/// access does not linger for the life of those grants. A session started with it owes a
+/// restart ([`taken_back_due`]); one that only asked, or was never restarted to carry it, does not.
 pub fn revoke(db: &Database, id: &str, now: i64) -> Result<bool> {
     db.with_conn(|c| {
         let n = c.execute(
-            "UPDATE sandbox_grants SET state = ?2, revoked_at = ?3 WHERE id = ?1 AND state IN (?4, ?5)",
+            "UPDATE sandbox_grants SET state = ?2, revoked_at = ?3, restart_due = (state = 'active' AND restart_due = 0) WHERE id = ?1 AND state IN (?4, ?5)",
             params![id, REVOKED, now, ACTIVE, PENDING],
         )?;
         if n == 1 {
             c.execute(
-                "UPDATE sandbox_grants SET state = ?2, revoked_at = ?3 WHERE decision_note = ?1 AND state IN (?4, ?5)",
+                "UPDATE sandbox_grants SET state = ?2, revoked_at = ?3, restart_due = (state = 'active' AND restart_due = 0) WHERE decision_note = ?1 AND state IN (?4, ?5)",
                 params![rule_note(id), REVOKED, now, ACTIVE, PENDING],
             )?;
         }
@@ -317,7 +347,7 @@ pub fn revoke(db: &Database, id: &str, now: i64) -> Result<bool> {
 pub fn revoke_session(db: &Database, session_id: &str, now: i64) -> Result<usize> {
     db.with_conn(|c| {
         Ok(c.execute(
-            "UPDATE sandbox_grants SET state = ?2, revoked_at = ?3 WHERE session_id = ?1 AND state IN (?4, ?5)",
+            "UPDATE sandbox_grants SET state = ?2, revoked_at = ?3, restart_due = (state = 'active' AND restart_due = 0) WHERE session_id = ?1 AND state IN (?4, ?5)",
             params![session_id, REVOKED, now, ACTIVE, PENDING],
         )?)
     })
@@ -357,7 +387,7 @@ pub fn end_all(db: &Database, now: i64) -> Result<EndedAll> {
             params![PENDING, DECLINED, BY_OWNER, now],
         )?;
         let revoked = c.execute(
-            "UPDATE sandbox_grants SET state = ?2, revoked_at = ?3 WHERE state = ?1",
+            "UPDATE sandbox_grants SET state = ?2, revoked_at = ?3, restart_due = (state = 'active' AND restart_due = 0) WHERE state = ?1",
             params![ACTIVE, REVOKED, now],
         )?;
         Ok(EndedAll {
@@ -787,6 +817,79 @@ mod tests {
         assert_eq!(revoke_session(&db, "s1", 9).unwrap(), 2);
         assert_eq!(setbacks(&db, "s1").unwrap(), 2);
         assert_eq!(for_session(&db, "s1", 10).unwrap().len(), 4);
+    }
+
+    #[test]
+    fn taking_back_access_a_session_runs_with_owes_it_a_restart_and_nothing_else_does() {
+        let db = Database::open_memory().unwrap();
+        let d = delta("/a");
+        let carried = file(&db, &at("/r/1", new("s1", &d, ACTIVE)), 1).unwrap();
+        clear_restart_due(&db, "s1").unwrap();
+        let never_carried = file(&db, &at("/r/2", new("s1", &d, ACTIVE)), 2).unwrap();
+        let waiting = file(&db, &at("/r/3", new("s1", &d, PENDING)), 3).unwrap();
+        assert!(revoke(&db, &never_carried, 9).unwrap());
+        assert!(revoke(&db, &waiting, 9).unwrap());
+        assert!(!taken_back_due(&db, "s1").unwrap(), "it never had these");
+        assert!(revoke(&db, &carried, 9).unwrap());
+        assert!(taken_back_due(&db, "s1").unwrap());
+        // Planning a restart for something else is not proof that the old process is gone.
+        clear_restart_due(&db, "s1").unwrap();
+        assert!(taken_back_due(&db, "s1").unwrap());
+        clear_taken_back(&db, "s1").unwrap();
+        assert!(!taken_back_due(&db, "s1").unwrap());
+    }
+
+    #[test]
+    fn a_running_session_is_swept_for_access_taken_back_even_past_its_time() {
+        use crate::harness_sessions_registry::{NewSession, Placement, insert};
+        let db = Database::open_memory().unwrap();
+        let placement = Placement {
+            host: "local",
+            agent_name: "a1",
+            workspace_id: "w1",
+            pane_id: "p1",
+        };
+        let session = NewSession {
+            id: "s1",
+            harness: "claude",
+            label: "",
+            cwd: "/r",
+            mission_id: None,
+            placement,
+            purpose: None,
+        };
+        db.with_conn(|c| insert(c, &session)).unwrap();
+        let d = delta("/a");
+        // "s2" is not running, so its next start is all it needs.
+        for s in ["s1", "s2"] {
+            let mut g = new(s, &d, ACTIVE);
+            g.expires_at = Some(100);
+            let id = file(&db, &g, 1).unwrap();
+            clear_restart_due(&db, s).unwrap();
+            assert!(revoke(&db, &id, 9).unwrap());
+        }
+        assert_eq!(sessions_awaiting(&db, 10).unwrap(), ["s1"]);
+        assert_eq!(sessions_awaiting(&db, 500).unwrap(), ["s1"]);
+        clear_taken_back(&db, "s1").unwrap();
+        assert!(sessions_awaiting(&db, 10).unwrap().is_empty());
+    }
+
+    #[test]
+    fn a_rule_taken_back_and_a_whole_session_taken_back_owe_a_restart_too() {
+        let db = Database::open_memory().unwrap();
+        let d = delta("/a");
+        let rule = add_rule(&db, "repo:/r", "fs_write", "/a", "x", 1, None)
+            .unwrap()
+            .unwrap();
+        let ask = file(&db, &at("/r/1", new("s1", &d, PENDING)), 1).unwrap();
+        assert!(approve_by_rule(&db, &ask, &rule, 2, 9999).unwrap());
+        file(&db, &at("/r/2", new("s2", &d, ACTIVE)), 1).unwrap();
+        clear_restart_due(&db, "s1").unwrap();
+        clear_restart_due(&db, "s2").unwrap();
+        assert!(revoke(&db, &rule, 9).unwrap());
+        assert!(taken_back_due(&db, "s1").unwrap());
+        assert_eq!(revoke_session(&db, "s2", 9).unwrap(), 1);
+        assert!(taken_back_due(&db, "s2").unwrap());
     }
 
     #[test]

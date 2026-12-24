@@ -588,6 +588,21 @@ impl HqTool for E2eTool {
     async fn validate(&self, args: &Value) -> hq_core::types::ValidationResult {
         hq_core::types::ValidationResult::unless(refusal(args))
     }
+    async fn cannot_run_now(&self, args: &Value) -> Option<String> {
+        if !changes_computer(args) {
+            return None;
+        }
+        let host = word(args, "host");
+        crate::host_ready::blocked_then(&host, crate::host_ready::Needs::Unlocked, |host| {
+            let asked = host.lane("e2e.list", &json!({})).err();
+            // A host too old to know how says so to any call, so a look finds out.
+            asked
+                .filter(crate::host_ready::too_old)
+                .map(|e| host_error(host, &e).to_string())
+        })
+        .await
+    }
+
     async fn execute(&self, args: Value) -> Result<Value> {
         if let Some(why) = refusal(&args) {
             bail!(why);
@@ -599,7 +614,7 @@ impl HqTool for E2eTool {
         owner_attestation::require_when(action == "start", &args)?;
         let named = word(&args, "host");
         let host = if named.is_empty() {
-            blocking(crate::helper_setup::only_reachable_host).await??
+            blocking(crate::host_ready::only_reachable_host).await??
         } else {
             blocking(move || crate::agent_host::host(Some(&named))).await??
         };

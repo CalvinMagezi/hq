@@ -862,6 +862,11 @@ pub(super) fn worktree_line(released: Option<&serde_json::Value>) -> String {
     let Some(v) = released else {
         return String::new();
     };
+    let ignored: Vec<&str> = v
+        .get("ignored")
+        .and_then(|i| i.as_array())
+        .map(|i| i.iter().filter_map(|n| n.as_str()).collect())
+        .unwrap_or_default();
     match (
         v.get("removed").and_then(|p| p.as_str()),
         v.get("kept").and_then(|p| p.as_str()),
@@ -869,6 +874,10 @@ pub(super) fn worktree_line(released: Option<&serde_json::Value>) -> String {
         (Some(path), _) => {
             format!("\nIts worktree {path} was removed; its branch keeps every commit.")
         }
+        (None, Some(path)) if !ignored.is_empty() => format!(
+            "\nIts worktree {path} was kept: git ignores these files, so they are on no branch: {}.",
+            ignored.join(", ")
+        ),
         (None, Some(path)) => format!(
             "\nIts worktree {path} was kept: it has changes nobody committed. `harness_session_resume` continues there."
         ),
@@ -978,5 +987,21 @@ mod owner_choice_tests {
             base.with_owner_choice(Some("sometimes")).policy,
             HelperPolicy::Everything
         );
+    }
+}
+
+#[cfg(test)]
+mod worktree_line_tests {
+    use super::worktree_line;
+    use serde_json::json;
+
+    #[test]
+    fn a_worktree_kept_for_ignored_files_names_them() {
+        let dirty = worktree_line(Some(&json!({ "kept": "/w" })));
+        assert!(dirty.contains("changes nobody committed"), "{dirty}");
+        let left = worktree_line(Some(
+            &json!({ "kept": "/w", "ignored": ["exports/", "a.log"] }),
+        ));
+        assert!(left.contains("on no branch: exports/, a.log."), "{left}");
     }
 }

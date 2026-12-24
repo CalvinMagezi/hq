@@ -1,6 +1,7 @@
 package online.agenthq.home
 
 import android.app.Application
+import android.content.Intent
 import android.content.pm.ActivityInfo
 import android.content.pm.ApplicationInfo
 import android.content.pm.LauncherActivityInfo
@@ -9,12 +10,16 @@ import android.content.res.Configuration
 import android.os.Looper
 import android.os.Process
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsNotDisplayed
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipeLeft
 import androidx.test.core.app.ApplicationProvider
 import java.io.File
 import java.util.concurrent.AbstractExecutorService
@@ -116,6 +121,40 @@ class HomeActivityTest {
             assertSame(before, home.get())
             compose.onNodeWithText("map").assertIsDisplayed()
             compose.onNodeWithText("Maps").assertIsDisplayed()
+        }
+    }
+
+    private fun shown(text: String) = compose.onAllNodesWithText(text).fetchSemanticsNodes().isNotEmpty()
+
+    private fun waitFor(text: String) = compose.waitUntil(5_000) {
+        shadowOf(Looper.getMainLooper()).idle()
+        shown(text)
+    }
+
+    @Test fun theLetterRailJumpsAndTheHomeButtonComesBackToToday() {
+        for (letter in 'a'..'z') install("$letter", "${letter.uppercaseChar()} app")
+        Robolectric.buildActivity(HomeActivity::class.java).use { home ->
+            home.setup()
+            waitFor("Search")
+            compose.onNodeWithTag("home-pager").performTouchInput { swipeLeft() }
+            waitFor("All apps")
+            compose.onNodeWithTag("home-rail").performTouchInput { down(bottomCenter.copy(y = bottom - 1f)); up() }
+            waitFor("Z app")
+            compose.onNodeWithText("All apps").assertDoesNotExist()
+            home.newIntent(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME))
+            compose.waitForIdle()
+            compose.onNodeWithTag("home-rail").assertIsNotDisplayed()
+        }
+    }
+
+    @Test fun searchWorksOutASum() {
+        install("maps", "Maps")
+        Robolectric.buildActivity(HomeActivity::class.java).use { home ->
+            home.setup()
+            waitFor("Search")
+            compose.onNodeWithText("Search").performClick()
+            compose.onNode(hasSetTextAction()).performTextInput("250,000*1.18")
+            waitFor("= 295,000")
         }
     }
 }

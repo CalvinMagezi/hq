@@ -31,6 +31,7 @@ internal class Typist(
     private var suggests = false
     private var corrects = false
     private var multiLine = false
+    private var secret = false
     /** Off where an app asks for no learning, as private windows do. */
     var learns = false
         private set
@@ -49,6 +50,7 @@ internal class Typist(
         options = editor?.imeOptions ?: 0
         capsModes = requestedCapsMode(inputType)
         suggests = suggestionsAllowed(inputType)
+        secret = isPassword(inputType)
         corrects = correctsUnasked(inputType)
         multiLine = inputType and InputType.TYPE_MASK_CLASS == InputType.TYPE_CLASS_TEXT &&
             inputType and InputType.TYPE_TEXT_FLAG_MULTI_LINE != 0
@@ -96,6 +98,23 @@ internal class Typist(
     fun wordsChanged() {
         suggested = null
         refreshSuggestions()
+    }
+
+    /**
+     * Moves the cursor one character, left for -1 and right for 1. The end of the text is looked for first: an
+     * arrow key past it would take the focus somewhere else. Passwords are never looked at, so not there.
+     */
+    fun moveCursor(step: Int) {
+        if (secret) return
+        val now = connection() ?: return
+        val there = if (step < 0) now.getTextBeforeCursor(1, 0) else now.getTextAfterCursor(1, 0)
+        if (there.isNullOrEmpty()) return
+        lastAuto = null
+        spaceIsOurs = false
+        lastSpaceAt = 0L
+        lastShiftAt = 0L
+        sendKey(if (step < 0) KeyEvent.KEYCODE_DPAD_LEFT else KeyEvent.KEYCODE_DPAD_RIGHT)
+        box.forget()
     }
 
     fun paste(text: String) {

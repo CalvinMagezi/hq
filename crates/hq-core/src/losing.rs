@@ -35,6 +35,8 @@ const WORD_VERBS: &[(&str, &str)] = &[
 
 /// Tools whose `command` argument is a shell command line.
 const SHELL_TOOLS: &[&str] = &["bash"];
+/// The tool that types its `text` into an open terminal.
+const TERMINAL_TOOL: &str = "host_terminal";
 /// Tools whose `command` argument is a line of another program's words (`gws`).
 const WORDS_TOOLS: &[&str] = &["google_workspace"];
 
@@ -43,6 +45,11 @@ pub fn tool_verb(tool: &str, args: &Value) -> Option<&'static str> {
     let command = args.get("command").and_then(Value::as_str);
     if SHELL_TOOLS.contains(&tool) {
         return command.and_then(crate::command_policy::losing_verb);
+    }
+    // A line for a shell HQ keeps open: only its words count, not the tool's `close`.
+    if tool == TERMINAL_TOOL {
+        let text = args.get("text").and_then(Value::as_str);
+        return text.and_then(crate::command_policy::losing_verb);
     }
     if WORDS_TOOLS.contains(&tool)
         && let Some(verb) = command.and_then(words_verb)
@@ -196,6 +203,17 @@ mod tests {
         assert_eq!(tool_verb("write_file", &json!({"path": "a"})), None);
         assert_eq!(
             tool_verb("git_commit", &json!({"message": "delete old files"})),
+            None
+        );
+    }
+
+    #[test]
+    fn a_line_for_a_terminal_loses_by_what_it_runs() {
+        let line = |text: &str| json!({"action": "type", "text": text});
+        assert_eq!(tool_verb("host_terminal", &line("rm -r x")), Some("delete"));
+        assert_eq!(tool_verb("host_terminal", &line("adb devices")), None);
+        assert_eq!(
+            tool_verb("host_terminal", &json!({"action": "close"})),
             None
         );
     }

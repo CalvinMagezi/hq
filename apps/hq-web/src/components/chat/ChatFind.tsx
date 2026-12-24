@@ -38,7 +38,7 @@ export function ChatFind({ onClose, onOpenChat }: Props) {
               {placeholder}
             </label>
             <Search className="a-ic sm" aria-hidden="true" />
-            <input id="hq-chat-find" type="search" autoFocus value={query} onChange={(e) => setQuery(e.target.value)} placeholder={placeholder} />
+            <input id="hq-chat-find" type="search" autoFocus data-autofocus value={query} onChange={(e) => setQuery(e.target.value)} placeholder={placeholder} />
           </div>
           <button type="button" className="a-btn quiet compact hq-shelf-open" onClick={() => setShelfOpen(true)}>
             <Library className="a-ic sm" aria-hidden="true" />

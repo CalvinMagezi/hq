@@ -86,8 +86,12 @@ pub fn run_pass(db: &Database, config: &HqConfig, now: DateTime<Utc>) -> Result<
     let day = today.format("%Y-%m-%d").to_string();
     let now_ts = now.timestamp();
 
+    // With the three moments there is one summary a day, said in the chat by the pulse
+    // (`hq_web::pulse`) from the row stored here. No card, no notice and no question of its own.
+    let as_message = hq_db::owner_prefs::three_moments(db);
     let minutes: Vec<(Slot, Option<u32>)> = Slot::ALL
         .into_iter()
+        .filter(|s| !as_message || *s == Slot::Morning)
         .map(|s| (s, pref_minute(db, s)))
         .collect();
     let enabled_slots = minutes.iter().filter(|m| m.1.is_some()).count();
@@ -133,6 +137,12 @@ pub fn run_pass(db: &Database, config: &HqConfig, now: DateTime<Utc>) -> Result<
                         if hq_db::briefs::insert_held(db, &day, slot, rule, now_ts)? {
                             record(db, Outcome::Withheld, rule.as_str(), now_ts);
                             out.held.push((slot, rule));
+                        }
+                    }
+                    Plan::Build(brief) if as_message => {
+                        if hq_db::briefs::insert_built(db, &brief, None, now_ts)?.is_some() {
+                            record(db, Outcome::Shown, "", now_ts);
+                            out.built.push(slot);
                         }
                     }
                     Plan::Build(brief) => {

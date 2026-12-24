@@ -52,7 +52,7 @@ export function NotePages({ path }: { path: string }) {
       {open && info.isError && <p className="a-body-sm a-muted">{t('pages_failed')}</p>}
       {open && info.data && (
         <>
-          <p className="a-body-sm a-muted">{t('pages_caption')}</p>
+          {info.data.kind !== 'canvas' && <p className="a-body-sm a-muted">{t('pages_caption')}</p>}
           {info.data.warnings.map((w) => (
             <p key={w} className="a-body-sm a-muted">
               {w}

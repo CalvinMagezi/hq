@@ -477,10 +477,11 @@ class NotesViewModel(app: Application) : AndroidViewModel(app) {
         _state.update { it.copy(reader = ReaderPhase.Loading) }
         checkExplainSkill()
         viewModelScope.launch {
+            // Asked for beside the note and not waited on: HQ reads every pinned note to answer, and only the menu's Pin word needs it.
+            val pins = async { try { client.pinned() } catch (e: HqUnavailable) { null } }
             val phase = try {
                 val body = client.note(path)
-                val pins = try { client.pinned() } catch (e: HqUnavailable) { emptySet() }
-                val sheet = sheetOf(body, body.path in pins)
+                val sheet = sheetOf(body, _state.value.pinned.any { it.path == body.path })
                 if (body.review == "new") markSeen(body.path)
                 val edited = (_state.value.recent + _state.value.pinned).firstOrNull { it.path == body.path }?.let { NoteTime.edited(it.mtime) }.orEmpty()
                 ReaderPhase.Ready(sheet, edited)
@@ -490,7 +491,15 @@ class NotesViewModel(app: Application) : AndroidViewModel(app) {
                 ReaderPhase.Failed
             }
             _state.update { if (it.top == NotesRoute.Reader(path)) it.copy(reader = phase) else it }
-            if (phase is ReaderPhase.Ready) loadNearby(path, stepping)
+            if (phase !is ReaderPhase.Ready) return@launch
+            loadNearby(path, stepping)
+            val pinned = pins.await() ?: return@launch
+            _state.update { s ->
+                val now = s.reader as? ReaderPhase.Ready
+                // A pin tapped while HQ was still answering stands.
+                if (now == null || now.note.path != phase.note.path || now.note.pinned != phase.note.pinned) s
+                else s.copy(reader = now.copy(note = now.note.copy(pinned = now.note.path in pinned)))
+            }
         }
     }
 

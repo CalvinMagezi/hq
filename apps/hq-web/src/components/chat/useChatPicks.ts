@@ -2,6 +2,7 @@ import { type Dispatch, type SetStateAction } from 'react'
 import { useHQStore } from '~/store/hqStore'
 import type { ThreadMessage } from '~/store/threadStore'
 import { t } from '~/strings'
+import { type useChatOutbox } from './useChatOutbox'
 import { answerOffer } from '~/lib/offersApi'
 import { type ChatAttachment } from '~/lib/chatUploads'
 import { type useDraft } from './draftStore'
@@ -13,13 +14,15 @@ interface Args {
   liveTurn: boolean
   connected: boolean
   draft: ReturnType<typeof useDraft>
+  outboxChat: ReturnType<typeof useChatOutbox>
+  offRecord: boolean
   sendChat: (tid: string, content: string, files: ChatAttachment[], replaceFrom?: string, marks?: SendMarks) => void
   setReplyTo: Dispatch<SetStateAction<ThreadMessage | null>>
   focusInput: () => void
 }
 
 /** What a tap on a suggestion does: answer an offer, press a quick reply, take a next step. Each sends, or fills the composer when it cannot send. */
-export function useChatPicks({ activeThreadId, liveTurn, connected, draft, sendChat, setReplyTo, focusInput }: Args) {
+export function useChatPicks({ activeThreadId, liveTurn, connected, draft, outboxChat, offRecord, sendChat, setReplyTo, focusInput }: Args) {
   /** Yes sends the offer's request, or puts it in the composer when it needs the person's words. */
   const answerOfferOn = (m: ThreadMessage, yes: boolean) => {
     const offer = m.offer
@@ -36,14 +39,26 @@ export function useChatPicks({ activeThreadId, liveTurn, connected, draft, sendC
     focusInput()
   }
 
-  /** A quick-reply button sends its text as the reply to its card, or fills the composer on that card when the socket is busy or down. */
-  const pickQuickReply = (card: ThreadMessage, text: string) => {
+  /**
+   * A quick-reply button sends its text as the reply to its card. While HQ is busy or out of reach a suggestion waits in line, so
+   * several can be tapped one after the other; an answer to a question goes to the composer on that card instead.
+   */
+  const pickQuickReply = async (card: ThreadMessage, text: string) => {
     if (!activeThreadId) return
+    const suggested = card.quickKind === 'next' || card.quickKind === 'steps'
     if (connected && !liveTurn) {
-      sendChat(activeThreadId, text, [], undefined, { replyTo: card.messageId })
+      sendChat(activeThreadId, text, [], undefined, { replyTo: card.quickKind === 'next' ? undefined : card.messageId, offRecord })
       return
     }
-    setReplyTo(card)
+    // What waits in line is plain words, so an off-the-record tap waits in the composer.
+    if (suggested && !offRecord && outboxChat.enabled) {
+      // It is waiting already: a second tap must not ask twice.
+      if (outboxChat.entries.some((e) => (e.payload as { content?: string }).content === text)) return
+      const refused = await outboxChat.queue(activeThreadId, text)
+      if (refused) useHQStore.getState().setSystemNotice(refused)
+      return
+    }
+    if (!suggested) setReplyTo(card)
     draft.setText(text)
     focusInput()
   }

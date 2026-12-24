@@ -23,7 +23,6 @@ use serde_json::{Value, json};
 
 use super::walk_away::{self, Kind};
 use crate::agent_host::{AgentHostError, Host};
-use hq_tool_api::util::arg_str;
 
 /// Set by the governance layer on a call a charter covered; never by a caller.
 pub const RESTORE_ARG: &str = "_hq_native_restore";
@@ -104,7 +103,7 @@ pub fn around(
     if need == Mode::Off {
         return run();
     }
-    let cwd = arg_str(args, "cwd");
+    let cwd = walk_away::folder(args);
     let begun = link
         .call(
             "host.restore_begin",

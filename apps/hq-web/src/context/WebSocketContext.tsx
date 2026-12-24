@@ -7,6 +7,7 @@ import type { ServerFrame } from '~/gen/serverFrames.gen'
 import { addSocketBytes } from '~/lib/dataUsage'
 import { socketUrl } from '../lib/hqAuth'
 import { onUnlockChange, unlockFrame } from '~/lib/unlockToken'
+import { chatsShown } from '~/lib/chatsShown'
 import { alertReplyNotice, chatOnScreen } from '~/lib/replyAlerts'
 import { startPresence } from '~/lib/presence'
 import { clearRestarting, noteRestarting, onSocketKick, returningSoon, socketDelayMs } from '~/lib/reconnect'
@@ -16,7 +17,7 @@ type MessageHandler = (msg: Record<string, unknown>) => void
 /** Chat events subscribers also hear: a reply ending, and HQ's answer about a sent message (the outbox waits on these). */
 export const SHARED_CHAT_EVENTS = new Set(['turn_end', 'turn_start', 'chat_duplicate', 'chat_rejected', 'steer_accepted', 'steer_applied'])
 /** What changed on HQ: a page that shows it refetches instead of polling (data budget, rule 5). */
-export const CHANGE_EVENTS = new Set(['inbox:change', 'walk_away:change', 'notes:change', 'helpers:change', 'budget:change', 'settings:change', 'task:sync', 'sessions:sync', 'note_changed'])
+export const CHANGE_EVENTS = new Set(['inbox:change', 'walk_away:change', 'notes:change', 'helpers:change', 'budget:change', 'briefs:change', 'settings:change', 'task:sync', 'sessions:sync', 'note_changed'])
 
 /** Whether a frame that chat handling consumed is still one subscribers must hear. */
 export function sharedWithSubscribers(type: unknown): boolean {
@@ -142,7 +143,7 @@ export function WebSocketProvider({ children }: { children: ReactNode }) {
           // HQ decided this reply is worth an alert (it heard that no device shows the chat).
           const frame = msg as unknown as ServerFrame
           if (frame.type === 'reply_notice' && !chatOnScreen(useHQStore.getState().globalChatOpen)) {
-            void alertReplyNotice(Number(frame.count) || 1, frame.needs === true)
+            void alertReplyNotice(Number(frame.count) || 1, frame.needs === true, frame.topic)
           }
 
           if (msg.type === 'system:restarting') noteRestarting(msg.expected_secs)
@@ -188,14 +189,14 @@ export function WebSocketProvider({ children }: { children: ReactNode }) {
       if (ws?.readyState === WebSocket.OPEN) ws.send(JSON.stringify(unlockFrame()))
     })
 
-    // This device shows the chat when the page is in front and on the chat (or its overlay).
+    // This device shows a chat when the page is in front and on the chat (or its overlay), or on a topic.
     const stopPresence = startPresence(
       (frame) => {
         if (ws?.readyState !== WebSocket.OPEN) return false
         sendCounted(ws, frame)
         return true
       },
-      () => chatOnScreen(useHQStore.getState().globalChatOpen),
+      () => chatsShown(useHQStore.getState().globalChatOpen),
     )
 
     void connect()

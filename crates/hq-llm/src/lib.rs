@@ -34,6 +34,7 @@ pub mod router;
 mod stream;
 mod tap;
 pub mod tool_images;
+pub mod warm;
 
 pub use anthropic::AnthropicProvider;
 pub use copilot::CopilotProvider;

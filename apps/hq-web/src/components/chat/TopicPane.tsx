@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { ArrowLeft, GitBranch, Loader2, Settings2, X } from 'lucide-react'
 import { t, tn } from '~/strings'
 import { feedMessages, feedRows, pendingTail } from '~/lib/topicsFeed'
@@ -27,6 +27,7 @@ import { loadMessages } from '~/lib/threadApi'
 import type { useChatOutbox } from './useChatOutbox'
 import type { useSharedConnection } from '~/lib/connection'
 import { TopicStands } from './TopicStands'
+import { showTopicChat } from '~/lib/chatsShown'
 
 interface Props {
   opened: OpenedTopic
@@ -37,8 +38,8 @@ interface Props {
   outbox: ReturnType<typeof useChatOutbox>
   /** Changes when the main chat saves a message, so the topic's page is read again. */
   latestSaved: string
-  /** The topic strip, shown here too where this pane covers the chat. */
-  strip?: ReactNode
+  /** Where the arrow leads on a narrow screen: the main chat this pane lies over, or the list of topics. */
+  backTo?: 'main' | 'topics'
   onClose: () => void
   /** Opens another topic here (after a merge). */
   onOpen: (topic: TopicRef) => void
@@ -53,7 +54,7 @@ const atEnd = (body: HTMLElement) => FOLLOW_PX > body.scrollHeight - body.scroll
  * One topic beside the chat: where it stands, everything said about it, and its own chat at the bottom. Replies here run
  * beside the main chat's, so neither waits for the other. Edit and regenerate are off here.
  */
-export function TopicPane({ opened, sessions, connected, connState, send, outbox, latestSaved, strip, onClose, onOpen }: Props) {
+export function TopicPane({ opened, sessions, connected, connState, send, outbox, latestSaved, backTo = 'main', onClose, onOpen }: Props) {
   const { topic } = opened
   // The chat's newest saved message: a reply ending there reads the topic's page again.
   const [chatSaved, setChatSaved] = useState('')
@@ -63,8 +64,13 @@ export function TopicPane({ opened, sessions, connected, connState, send, outbox
   const liveRef = useRef<HTMLDivElement>(null)
   const inputRef = useRef<HTMLTextAreaElement>(null)
   const placed = useRef(false)
+  // Whether the reader was at the end when they last scrolled: what grows or shrinks after that does not change it.
+  const following = useRef(true)
   const picking = usePicking()
   const [fixing, setFixing] = useState(false)
+
+  // HQ is told this topic is in front of the owner, so what it says here is not new to them anywhere.
+  useEffect(() => showTopicChat(chat.threadId), [chat.threadId])
 
   const newest = newestSaved(chat.messages)
   useEffect(() => setChatSaved(String(newest ?? '')), [newest])
@@ -89,20 +95,21 @@ export function TopicPane({ opened, sessions, connected, connState, send, outbox
     }
     // New words at the end follow the reader only when they were already at the end, or wrote them.
     const own = tail.length > 0 && tail[tail.length - 1].messageId.startsWith('local-')
-    if (own || atEnd(body)) body.scrollTop = body.scrollHeight
+    if (own || following.current) body.scrollTop = body.scrollHeight
   }, [view.load.status, rows.length, opened.messageId, opened.focus])
   useEffect(() => {
     placed.current = false
   }, [topic.id, opened.messageId])
-  // A streaming reply grows without redrawing this pane: watch its size instead.
+  // A streaming reply grows, and a request that waits takes room below, without redrawing this pane: watch their sizes instead.
   useEffect(() => {
     const body = bodyRef.current
     const live = liveRef.current
     if (!body || !live || typeof ResizeObserver === 'undefined') return
     const watch = new ResizeObserver(() => {
-      if (atEnd(body)) body.scrollTop = body.scrollHeight
+      if (placed.current && following.current) body.scrollTop = body.scrollHeight
     })
     watch.observe(live)
+    watch.observe(body)
     return () => watch.disconnect()
   }, [view.load.status])
 
@@ -116,7 +123,7 @@ export function TopicPane({ opened, sessions, connected, connState, send, outbox
   return (
     <section className="hq-topic" aria-label={topic.name} data-topic-pane={topic.id}>
       <div className="a-pane-head hq-topic-head">
-        <button type="button" className="a-ib sm hq-topic-back" aria-label={t('topic_back_main')} onClick={onClose}>
+        <button type="button" className="a-ib sm hq-topic-back" aria-label={t(backTo === 'topics' ? 'topic_chat_back' : 'topic_back_main')} onClick={onClose}>
           <ArrowLeft className="a-ic sm" aria-hidden="true" />
         </button>
         <GitBranch className="a-ic sm hq-topic-icon" aria-hidden="true" />
@@ -138,13 +145,12 @@ export function TopicPane({ opened, sessions, connected, connState, send, outbox
             <Settings2 className="a-ic sm" aria-hidden="true" />
           </button>
         )}
-        <button type="button" className="a-ib sm hq-topic-close" aria-label={t('topic_return_main')} title={t('topic_return_main')} onClick={onClose}>
+        <button type="button" className="a-ib sm hq-topic-close" aria-label={t(backTo === 'topics' ? 'close' : 'topic_return_main')} title={t(backTo === 'topics' ? 'close' : 'topic_return_main')} onClick={onClose}>
           <X className="a-ic sm" aria-hidden="true" />
         </button>
       </div>
 
-      {strip}
-      <div ref={bodyRef} className="hq-topic-body">
+      <div ref={bodyRef} className="hq-topic-body" onScroll={(e) => (following.current = atEnd(e.currentTarget))}>
         {view.load.status === 'loading' && (
           <p className="a-body-sm a-muted hq-topic-state" role="status">
             <Loader2 className="a-ic sm animate-spin" aria-hidden="true" /> {t('topic_loading')}

@@ -124,7 +124,7 @@ export function TopicFixSheet({ topic, onClose, onChanged, onMovePick, onGone }:
           >
             <label className="a-field">
               <span className="a-cap a-muted">{t('topic_fix_rename_label')}</span>
-              <input className="a-input" type="text" value={name} maxLength={80} autoFocus onChange={(e) => setName(e.target.value)} />
+              <input className="a-input" type="text" value={name} maxLength={80} autoFocus data-autofocus onChange={(e) => setName(e.target.value)} />
             </label>
             <span className="a-cap a-muted">{t('topic_fix_rename_about')}</span>
             <div className="hq-fix-actions">

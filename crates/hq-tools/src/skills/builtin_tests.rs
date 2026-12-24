@@ -24,6 +24,7 @@ const CONTACTS: &str = CONTACTS_LOOKUP_SKILL;
 const FINANCE: &str = FINANCE_IMPORT_SKILL;
 const OFFICE: &str = "office-authoring";
 const PRICE_RESEARCH: &str = "local-price-research";
+const CANVAS: &str = "canvas-design";
 
 fn assets_dir() -> std::path::PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("assets/skills")
@@ -125,7 +126,8 @@ fn a_built_in_is_active_unless_it_is_turned_off() {
             "project-profiles",
             PRICE_RESEARCH,
             CONTACTS,
-            FINANCE
+            FINANCE,
+            CANVAS
         ],
         "every built-in is active on a fresh config"
     );
@@ -148,7 +150,8 @@ fn a_built_in_is_active_unless_it_is_turned_off() {
             "project-profiles",
             PRICE_RESEARCH,
             CONTACTS,
-            FINANCE
+            FINANCE,
+            CANVAS
         ]
     );
     assert_eq!(
@@ -169,7 +172,8 @@ fn a_built_in_is_active_unless_it_is_turned_off() {
             "project-profiles",
             PRICE_RESEARCH,
             CONTACTS,
-            FINANCE
+            FINANCE,
+            CANVAS
         ]
     );
     assert_eq!(

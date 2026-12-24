@@ -382,6 +382,10 @@ where
     }
 }
 
+/// Who a pinned note written through a tool is recorded as when the caller did not say: never the
+/// owner.
+pub(crate) const UNATTRIBUTED_AGENT: &str = "an unattributed agent";
+
 /// Records writes. Best effort: a failure here is logged and never fails the write it describes.
 #[derive(Clone)]
 pub struct Recorder {
@@ -395,9 +399,24 @@ impl Recorder {
     }
 
     /// A note was written by the tool call whose arguments are `args`.
+    ///
+    /// A tool call is never the owner's own hand, so a pinned note written by a caller HQ cannot
+    /// name is recorded as an agent's. Left unknown, its pin would count as the owner's and the
+    /// note would be read into every chat.
     pub fn after_write(&self, rel: &str, args: &Value) {
-        let writer = resolve(args, &self.db);
+        let mut writer = resolve(args, &self.db);
+        if writer.source_kind == SourceKind::Unknown && self.is_pinned(rel) {
+            writer.source_kind = SourceKind::Agent;
+            writer
+                .actor_id
+                .get_or_insert_with(|| UNATTRIBUTED_AGENT.to_string());
+        }
         self.record_traced(rel, &writer, text_arg(args, hq_db::actors::TRACE_ARG));
+    }
+
+    fn is_pinned(&self, rel: &str) -> bool {
+        std::fs::read_to_string(self.vault_path.join(rel))
+            .is_ok_and(|raw| hq_vault::frontmatter::pins_itself(&raw))
     }
 
     /// A note was written by `writer`, which the caller already knows (the web app, a command).

@@ -32,7 +32,7 @@ data class LinkTarget(
     val reviewDiff: Boolean = false,
 )
 
-/** The links of the design's "Navigation and Back" table: hq://chat/{id}, inbox/{id}, tasks/{id}, vault/{path}, vault/n/{id}, notes/{path}, notes/n/{id}, tasks/away, helpers[/{id}], helpers/github, settings/{screen}, search[/{scope}]. hq://web/{usage|board|timeline|activity} opens a web page in the app's own screen; hq://web/home and vault open Vault. */
+/** The links of the design's "Navigation and Back" table: hq://chat/{id}, topics[/{id}], inbox/{id}, tasks/{id}, vault/{path}, vault/n/{id}, notes/{path}, notes/n/{id}, tasks/away, helpers[/{id}], helpers/github, settings/{screen}, search[/{scope}]. hq://web/{usage|board|timeline|activity} opens a web page in the app's own screen; hq://web/home and vault open Vault. */
 object Links {
     const val SCHEME = "hq"
     const val EXTRA = "link"
@@ -50,6 +50,7 @@ object Links {
         val rest = (u.path ?: "").removePrefix("/").removeSuffix("/")
         return when (host) {
             "chat" -> LinkTarget(Place.Chat, id = id(rest), compose = u.query == "compose=1")
+            "topics" -> LinkTarget(Place.Topics, id = id(rest))
             "inbox" -> LinkTarget(Place.Inbox, id = id(rest))
             "tasks" -> if (rest == "away") LinkTarget(Place.Tasks, away = true) else LinkTarget(Place.Tasks, id = id(rest))
             "helpers" -> if (rest == "github") LinkTarget(Place.Helpers, github = true) else LinkTarget(Place.Helpers, id = id(rest), reviewDiff = u.query == "diff=1")

@@ -17,7 +17,7 @@
 //!
 //! Plan and policy: `docs/WEB_PUSH.md`, "What notifies you".
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -33,6 +33,10 @@ const MIN_GAP: Duration = Duration::from_secs(60);
 /// Devices remembered at once; an owner has a handful.
 const MAX_DEVICES: usize = 32;
 const MAX_CLIENT_ID: usize = 64;
+/// Chats one device can show at once: the main chat with a topic open beside it, and room to spare.
+const MAX_SHOWN: usize = 4;
+/// How a presence frame names the main chat, whose id a client may not know yet.
+pub(crate) const MAIN_CHAT: &str = "main";
 
 /// What the listener learned from one `turn_end` frame.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -90,41 +94,82 @@ struct Pending {
     count: usize,
     needs: usize,
     thread_id: Option<String>,
+    /// Replies of more than one chat are in it, so the notice names no topic.
+    mixed: bool,
     /// A task is already waiting out the window.
     scheduled: bool,
 }
 
+struct Looking {
+    at: Instant,
+    /// Thread ids, or [`MAIN_CHAT`].
+    chats: Vec<String>,
+}
+
+impl Looking {
+    fn believed(&self, now: Instant) -> bool {
+        now.duration_since(self.at) < PRESENCE_TTL
+    }
+}
+
 #[derive(Default)]
 pub(crate) struct ReplyNotices {
-    /// Devices that said they show the chat, with when they last said so.
-    looking: Mutex<HashMap<String, Instant>>,
+    /// Devices that said they show a chat, with when they last said so and which chats.
+    looking: Mutex<HashMap<String, Looking>>,
     pending: Mutex<Pending>,
     last_sent: Mutex<Option<Instant>>,
 }
 
 impl ReplyNotices {
-    /// A device reports whether it is showing the chat right now.
-    pub(crate) fn presence(&self, client: &str, looking: bool, now: Instant) {
+    /// A device reports whether it is showing a chat right now, and which: `None` from an app that
+    /// does not say, which only ever meant the main chat. Returns every chat the owner has seen up
+    /// to this moment: the ones on screen now, and the ones this device was showing until now.
+    pub(crate) fn presence(
+        &self,
+        client: &str,
+        looking: bool,
+        chats: Option<Vec<String>>,
+        now: Instant,
+    ) -> Vec<String> {
         let client: String = client.chars().take(MAX_CLIENT_ID).collect();
         if client.is_empty() {
-            return;
+            return Vec::new();
         }
+        let mut chats = chats.unwrap_or_else(|| vec![MAIN_CHAT.to_string()]);
+        chats.retain(|c| !c.is_empty() && c.len() <= MAX_CLIENT_ID);
+        chats.truncate(MAX_SHOWN);
         let mut map = self.looking.lock().unwrap_or_else(|e| e.into_inner());
-        map.retain(|_, at| now.duration_since(*at) < PRESENCE_TTL);
-        if !looking {
-            map.remove(&client);
-        } else if map.contains_key(&client) || map.len() < MAX_DEVICES {
-            map.insert(client, now);
+        map.retain(|_, l| l.believed(now));
+        let mut seen = map.remove(&client).map_or(Vec::new(), |l| l.chats);
+        if looking {
+            seen.extend(chats.iter().cloned());
+            if map.len() < MAX_DEVICES {
+                map.insert(client, Looking { at: now, chats });
+            }
         }
+        seen.sort_unstable();
+        seen.dedup();
+        seen
     }
 
-    /// Whether any device is showing the chat at `now`.
+    /// Whether any device is showing a chat at `now`.
     pub(crate) fn is_looking(&self, now: Instant) -> bool {
         self.looking
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .values()
-            .any(|at| now.duration_since(*at) < PRESENCE_TTL)
+            .any(|l| l.believed(now))
+    }
+
+    /// The chats some device is showing at `now`, by thread id ([`MAIN_CHAT`] for the main one).
+    pub(crate) fn shown(&self, now: Instant) -> HashSet<String> {
+        self.looking
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .values()
+            .filter(|l| l.believed(now))
+            .flat_map(|l| l.chats.iter().cloned())
+            .collect()
     }
 
     /// Records a reply. Returns how long to wait before the notice goes out, when this reply
@@ -136,6 +181,7 @@ impl ReplyNotices {
         let mut p = self.pending.lock().unwrap_or_else(|e| e.into_inner());
         p.count += 1;
         p.needs += usize::from(reply.needs);
+        p.mixed |= p.count > 1 && p.thread_id != reply.thread_id;
         p.thread_id = reply.thread_id.clone().or(p.thread_id.take());
         if p.scheduled {
             return None;
@@ -164,6 +210,7 @@ impl ReplyNotices {
             // One question among the replies makes the whole notice a need: it is the line that matters.
             needs: gathered.needs > 0,
             thread_id: gathered.thread_id,
+            mixed: gathered.mixed,
         })
     }
 }
@@ -173,6 +220,7 @@ struct Notice {
     count: usize,
     needs: bool,
     thread_id: Option<String>,
+    mixed: bool,
 }
 
 /// Starts the listener: it hears every frame the chat sends and folds the replies for the owner
@@ -210,16 +258,38 @@ fn schedule(state: &Arc<WsState>, reply: &Reply) {
 }
 
 async fn deliver(state: &Arc<WsState>, notice: Notice) {
+    // A reply in a topic's own chat: the notice names the topic and opens it. The phone draws the
+    // name itself; a push carries only the address, never the name.
+    let topic = match notice.thread_id.clone().filter(|_| !notice.mixed) {
+        Some(thread) => state
+            .db_blocking(move |c| hq_db::topics::chat::topic_of(c, &thread))
+            .await
+            .inspect_err(|e| tracing::debug!("reply notice: no topic: {e:#}"))
+            .ok()
+            .flatten(),
+        None => None,
+    };
     state.broadcast(
         &hq_core::frames::ReplyNotice {
             thread_id: notice.thread_id.clone(),
             count: notice.count as u64,
             needs: notice.needs,
+            topic: topic
+                .as_ref()
+                .map_or(serde_json::Value::Null, |t| serde_json::json!(t.as_ref())),
         }
         .wire(),
     );
     if let Some(push) = state.web_push.clone() {
-        match push.push_reply(&state.db, notice.count, notice.needs).await {
+        match push
+            .push_reply(
+                &state.db,
+                notice.count,
+                notice.needs,
+                topic.map(|t| t.id).as_deref(),
+            )
+            .await
+        {
             Ok(n) => tracing::debug!(delivered = n, count = notice.count, "reply notice pushed"),
             Err(e) => tracing::warn!("web push: a reply notice was not sent: {e:#}"),
         }
@@ -278,7 +348,7 @@ mod tests {
     fn a_device_showing_the_chat_silences_every_notice_until_it_stops() {
         let n = ReplyNotices::default();
         let t0 = Instant::now();
-        n.presence("laptop", true, t0);
+        n.presence("laptop", true, None, t0);
         assert!(n.is_looking(t0 + Duration::from_secs(30)));
         assert!(
             n.note(&reply(false), t0 + Duration::from_secs(30))
@@ -291,13 +361,13 @@ mod tests {
         // Heartbeats stopped (a closed lid): after the ttl it no longer counts.
         assert!(!n.is_looking(t0 + PRESENCE_TTL + Duration::from_secs(1)));
         // Another device keeps it alive; one that says it left does not.
-        n.presence("phone", true, t0);
-        n.presence("phone", false, t0 + Duration::from_secs(5));
+        n.presence("phone", true, None, t0);
+        n.presence("phone", false, None, t0 + Duration::from_secs(5));
         assert!(
             n.is_looking(t0 + Duration::from_secs(10)),
             "the laptop still looks"
         );
-        n.presence("laptop", false, t0 + Duration::from_secs(10));
+        n.presence("laptop", false, None, t0 + Duration::from_secs(10));
         assert!(!n.is_looking(t0 + Duration::from_secs(11)));
     }
 
@@ -343,10 +413,10 @@ mod tests {
         let n = ReplyNotices::default();
         let t0 = Instant::now();
         let wait = n.note(&reply(false), t0).unwrap();
-        n.presence("phone", true, t0 + Duration::from_secs(5));
+        n.presence("phone", true, None, t0 + Duration::from_secs(5));
         assert!(n.take(t0 + wait).is_none());
         // The window closed with the take: the next reply opens a fresh one.
-        n.presence("phone", false, t0 + wait);
+        n.presence("phone", false, None, t0 + wait);
         assert!(
             n.note(&reply(false), t0 + wait + Duration::from_secs(1))
                 .is_some()
@@ -358,10 +428,10 @@ mod tests {
         let n = ReplyNotices::default();
         let t0 = Instant::now();
         for i in 0..100 {
-            n.presence(&format!("c{i}"), true, t0);
+            n.presence(&format!("c{i}"), true, None, t0);
         }
         assert_eq!(n.looking.lock().unwrap().len(), MAX_DEVICES);
-        n.presence("", true, t0);
+        n.presence("", true, None, t0);
         assert_eq!(n.looking.lock().unwrap().len(), MAX_DEVICES);
     }
 
@@ -405,9 +475,54 @@ mod tests {
         assert_eq!(notices[0]["thread_id"], "main");
 
         // A device that shows the chat: the next reply alerts nobody.
-        state.reply_notices.presence("laptop", true, Instant::now());
+        state
+            .reply_notices
+            .presence("laptop", true, None, Instant::now());
         state.broadcast(&end(r#","for_owner":true"#));
         tokio::time::sleep(MIN_GAP + COALESCE).await;
         assert!(frames(&mut rx).iter().all(|f| f["type"] != "reply_notice"));
+    }
+
+    #[test]
+    fn a_device_that_leaves_a_chat_has_seen_it_up_to_then() {
+        let n = ReplyNotices::default();
+        let t0 = Instant::now();
+        let at = |s: u64| t0 + Duration::from_secs(s);
+        let chats = |c: &[&str]| Some(c.iter().map(|c| c.to_string()).collect::<Vec<_>>());
+        assert_eq!(n.presence("phone", true, None, t0), [MAIN_CHAT]);
+        // From the main chat to a topic's: both are seen up to this moment.
+        assert_eq!(
+            n.presence("phone", true, chats(&["t1"]), at(5)),
+            [MAIN_CHAT, "t1"]
+        );
+        assert_eq!(n.shown(at(6)), HashSet::from(["t1".to_string()]));
+        assert_eq!(n.presence("phone", false, None, at(10)), ["t1"]);
+        assert!(n.shown(at(11)).is_empty());
+        assert!(n.presence("phone", false, None, at(12)).is_empty());
+        // A phone that went quiet for longer than HQ believes it has not been reading since.
+        n.presence("phone", true, chats(&["t1"]), at(20));
+        assert!(n.presence("phone", false, None, at(120)).is_empty());
+        // The Topics list on screen with a topic that has no chat yet: looking, at no chat.
+        assert!(n.presence("web", true, chats(&[]), at(130)).is_empty());
+        assert!(n.is_looking(at(131)));
+    }
+
+    #[test]
+    fn replies_of_two_chats_in_one_notice_name_no_topic() {
+        let from = |thread: &str| Reply {
+            thread_id: Some(thread.into()),
+            needs: false,
+        };
+        let t0 = Instant::now();
+        let n = ReplyNotices::default();
+        let wait = n.note(&from("t1"), t0).unwrap();
+        n.note(&from("t1"), t0);
+        let one = n.take(t0 + wait).unwrap();
+        assert_eq!((one.count, one.mixed), (2, false));
+        let n = ReplyNotices::default();
+        n.note(&from("t1"), t0);
+        n.note(&from("main"), t0);
+        n.note(&from("main"), t0);
+        assert!(n.take(t0 + wait).unwrap().mixed);
     }
 }

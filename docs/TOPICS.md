@@ -2,7 +2,7 @@
 audience: owner
 order: 15
 summary: "One long chat, kept tidy: how HQ files your chat into topics, and how to fold, fix or undo them."
-updated: 2026-12-22
+updated: 2026-12-24
 ---
 
 # Topics
@@ -11,10 +11,26 @@ HQ has one main chat. There is no New chat and no list of old chats, on the phon
 desktop app, Telegram or Discord. Topics keep it readable: HQ files stretches of the chat under a
 name, folds them behind a card, and brings them back when you return to them.
 
-A topic can also have a chat of its own, so a long piece of work runs beside the main chat instead
-of queuing behind it. Open a topic and write in the box at the bottom: that is its chat. On the
-phone the chat then takes the screen, with **History** for everything said about the topic and Back
-for the main chat.
+**Topics is a place of its own**, beside Vault and Chat: the third tab at the bottom of the phone and
+of a narrow web page, and a link in the side rail on a wide one and in the desktop app. It lists
+
+- **Needs you**: something in that topic waits for your answer,
+- **New answers**: HQ answered in that topic's chat and you have not looked yet, on any device (the tab
+  shows how many),
+- **HQ is working on**: a reply or a helper is running there (the tab has a green dot while one is),
+- **Recent**: the other open topics, newest first, with **New** on those made in the last day,
+- **Settled**: the quiet ones, behind one tap.
+
+Each row says where the topic stands, once HQ has written that. The search field looks at names, tags
+and that line at once, and then at what was said: messages that hold your words come under **Said in a
+topic**, and a tap opens the topic at that message.
+
+Tap a topic to open it. It has a chat of its own, so a long piece of work runs beside the main chat
+instead of queuing behind it: it opens with where it stands, the way to everything said before, and a
+box to carry on in. On the phone Back returns to the list as you left it, and the Chat tab is always the main chat.
+
+A request raised in a topic says so on its card, and so does the notice when HQ answers there while you
+are not looking: a tap opens that topic.
 
 Topics are on unless you turn them off. Your own answer in the app wins over the config file.
 
@@ -24,10 +40,6 @@ Topics are on unless you turn them off. Your own answer in the app wins over the
   with the topic's name, where it stands, when it happened and how many messages it holds. Tap it to
   read the whole topic beside the chat (on the phone, as its own page) and write inside it.
 - **"5 topics".** Quiet neighbouring cards collapse into one row so a busy day stays short.
-- **A strip under the chat header**: Main, then your topic chats (on the phone it appears once you
-  have one). A dot means a reply
-  is running there, `!` means it is waiting for you. The list button shows every topic, running ones
-  first, with search.
 - **A day label** above the first message of each day.
 - **A From chip** on a reply that drew on another topic, with Continue there.
 - **Topics in the Vault.** A note or folder shows the topics it belongs to as chips. A topic has a page

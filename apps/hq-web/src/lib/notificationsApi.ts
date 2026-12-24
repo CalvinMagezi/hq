@@ -1,6 +1,7 @@
 import { HqHttpError, hqJson } from './hqAuth'
 import { t } from '~/strings'
 import type { AskMeta } from './askApi'
+import type { TopicRef } from './topicRef'
 import type { Waiting } from './waiting'
 
 export type NotificationKind = 'action_needed' | 'value_item'
@@ -97,6 +98,8 @@ export interface NotificationItem {
   source_group?: string
   /** The web chat this item belongs to, or null when it does not belong to one chat. Absent from an older HQ. */
   chat?: string | null
+  /** The topic whose own chat that is; absent for the main chat and from an older HQ. */
+  chat_topic?: TopicRef
   /** Why it left Needs you by itself: `auto_tidy:<rule>`, or `hq_cleared:<rule>: <HQ's note>` when HQ cleared it. */
   expired_reason?: string
   /** The kind of ask in plain words, its risk tier and whether it may sit in "Approve all". Absent from an older HQ. */

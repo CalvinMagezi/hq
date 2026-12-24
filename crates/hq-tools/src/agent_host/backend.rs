@@ -341,6 +341,30 @@ pub trait HostBackend: Send + Sync + std::fmt::Debug {
         })
     }
 
+    /// Opens a shell of the owner's own, with their logins and no sandbox, that stays open between
+    /// calls (`host_terminal`). `name` starts with `hq_host::TERMINAL_PREFIX`; `cwd` is the
+    /// home folder when `None`. Returns the folder it starts in. Only the built-in host can.
+    fn terminal_open(&self, _name: &str, _cwd: Option<&str>) -> Result<String, AgentHostError> {
+        Err(AgentHostError::Api {
+            code: "unsupported".into(),
+            message: format!("host '{}' cannot open a terminal", self.name()),
+        })
+    }
+
+    /// One of the three file methods (`host.file_look`, `_read`, `_write`): a file of the owner's
+    /// own moved to or from this machine, a piece at a time (`host_file`). Only the built-in host
+    /// can, and only a build that knows them.
+    fn owner_file(
+        &self,
+        _method: &str,
+        _params: &serde_json::Value,
+    ) -> Result<serde_json::Value, AgentHostError> {
+        Err(AgentHostError::Api {
+            code: "unsupported".into(),
+            message: format!("host '{}' cannot move files", self.name()),
+        })
+    }
+
     /// Runs a self-made tool in the host's sandbox, with no network and only the folders it names.
     /// Only the built-in host can.
     fn tool_run(&self, _ask: &super::ToolRunAsk) -> Result<ExecOutcome, AgentHostError> {
@@ -884,6 +908,16 @@ impl<T: HostBackend + ?Sized> HostBackend for Arc<T> {
     }
     fn exec(&self, ask: &ExecAsk) -> Result<ExecOutcome, AgentHostError> {
         (**self).exec(ask)
+    }
+    fn terminal_open(&self, name: &str, cwd: Option<&str>) -> Result<String, AgentHostError> {
+        (**self).terminal_open(name, cwd)
+    }
+    fn owner_file(
+        &self,
+        method: &str,
+        params: &serde_json::Value,
+    ) -> Result<serde_json::Value, AgentHostError> {
+        (**self).owner_file(method, params)
     }
     fn tool_run(&self, ask: &super::ToolRunAsk) -> Result<ExecOutcome, AgentHostError> {
         (**self).tool_run(ask)

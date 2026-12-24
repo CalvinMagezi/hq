@@ -21,6 +21,7 @@ import * as spine from './spine'
 import { agentMark } from './agentmark'
 import { layoutCommand, nextPane, paneArrangeItems, tabArrangeItems } from './commands'
 import { Dividers, place } from './dividers'
+import { Maximized } from './maximize'
 import { ContextMenu, guardedClose, type MenuItem } from './menu'
 import { createOpenFolder } from './openfolder'
 import { renameIn } from './rename'
@@ -36,7 +37,7 @@ import { scrollToShow } from './inview'
 import { visibleOnly } from '../visible'
 import { reorderable } from './reorder'
 import { spendBySession, type DeskSpend } from './spend'
-import { activeSpace, activeTab, layoutOf, panesOf } from './tree'
+import { activeSpace, activeTab, panesOf } from './tree'
 import type { Action, BrowserLane, ModAction, ModsView, Space, Tab, View } from './types'
 
 /** Remembers how far each list is scrolled, and returns what puts it back after the list was redrawn. */
@@ -412,8 +413,19 @@ export function startPage(backend: Backend, doc: Document = document): { stop():
     if (focused() === pane) return
     const tab = activeTab(activeSpace(view?.layout ?? { spaces: [] }))
     if (tab) tab.focus = pane
-    markFocus()
+    // With one pane full size, the focus moving is another pane to draw.
+    if (view && tab && maximized.of(tab).hiding) drawStage(view, true)
+    else markFocus()
     void act({ type: 'focus', pane })
+  }
+
+  const maximized = new Maximized()
+  function toggleMaximized(pane: string): void {
+    const tab = activeTab(activeSpace(view?.layout ?? { spaces: [] }))
+    if (!view || !tab) return
+    focusPane(pane)
+    maximized.toggle(tab)
+    drawStage(view, true)
   }
 
   /** Opens the centred confirmation modal before ending a pane that runs an agent. */
@@ -502,6 +514,10 @@ export function startPage(backend: Backend, doc: Document = document): { stop():
     if (command === 'clear_scrollback') {
       // Cmd K, which the menu takes before the terminal can. A terminal under a panel or a helper's view is left alone.
       if (!tests && (!watched || helperView.hidden)) terms.get(pane)?.clearScrollback()
+      return
+    }
+    if (command === 'maximize_pane') {
+      if (!tests && (!watched || helperView.hidden)) toggleMaximized(pane)
       return
     }
     if (command === 'next_pane' || command === 'prev_pane') {
@@ -700,6 +716,13 @@ export function startPage(backend: Backend, doc: Document = document): { stop():
     return items
   }
 
+  function maximizeItems(pane: string): MenuItem[] {
+    const tab = activeTab(activeSpace(view?.layout ?? { spaces: [] }))
+    if (!tab || panesOf(tab.root).length < 2) return []
+    const label = maximized.of(tab).hiding ? say('term_max_off') : say('term_max_on')
+    return [{ label, run: () => toggleMaximized(pane) }]
+  }
+
   // Right-click in a terminal: its own short menu, in place of the web view's (which offers Reload).
   // Paste is the keyboard's job (Cmd V): a page cannot read the clipboard without asking each time.
   stage.addEventListener('contextmenu', (e) => {
@@ -713,6 +736,7 @@ export function startPage(backend: Backend, doc: Document = document): { stop():
       { label: say('term_select_all'), run: () => t.selectAll() },
       { label: say('term_find_more'), run: () => t.openFind() },
       { label: say('term_clear_scrollback'), run: () => t.clearScrollback() },
+      ...maximizeItems(box?.dataset.pane ?? ''),
       ...(view ? paneArrangeItems(view.layout, box?.dataset.pane ?? '', (a) => void act(a)) : []),
     ])
   })
@@ -942,7 +966,7 @@ export function startPage(backend: Backend, doc: Document = document): { stop():
    * the keyboard from wherever the person put it. */
   function markFocus(asked = true): void {
     const tab = activeTab(activeSpace(view?.layout ?? { spaces: [] }))
-    const solo = tab ? panesOf(tab.root).length === 1 : true
+    const solo = tab ? panesOf(tab.root).length === 1 || maximized.of(tab).hiding > 0 : true
     for (const [id, t] of terms) {
       t.el.classList.toggle('focus', id === tab?.focus)
       t.el.classList.toggle('solo', solo)
@@ -970,11 +994,13 @@ export function startPage(backend: Backend, doc: Document = document): { stop():
     const tab: Tab | undefined = activeTab(space)
     empty.hidden = v.layout.spaces.length > 0
     if (v.layout.spaces.length === 0) newFolder.open()
-    const want = tab ? layoutOf(tab.root) : { panes: [], dividers: [] }
+    const want = tab ? maximized.of(tab) : { panes: [], dividers: [], hiding: 0 }
     const wantIds = new Set(want.panes.map((p) => p.id))
+    // Panes out of sight behind a full size one still belong to this terminal: they are kept.
+    const here = new Set(tab ? panesOf(tab.root) : [])
     const existing = new Set(v.layout.spaces.flatMap((s) => s.tabs.flatMap((t) => panesOf(t.root))))
     const now = Date.now()
-    for (const id of wantIds) used.set(id, now)
+    for (const id of here) used.set(id, now)
     for (const [id, t] of terms) {
       if (!existing.has(id)) {
         // Closed for good.
@@ -987,7 +1013,7 @@ export function startPage(backend: Backend, doc: Document = document): { stop():
       }
     }
     // Only so many may wait out of sight; the ones used longest ago go first. Their shells run on.
-    const waiting = [...terms.keys()].filter((id) => !wantIds.has(id)).sort((a, b) => (used.get(a) ?? 0) - (used.get(b) ?? 0))
+    const waiting = [...terms.keys()].filter((id) => !here.has(id)).sort((a, b) => (used.get(a) ?? 0) - (used.get(b) ?? 0))
     for (const id of waiting.slice(0, Math.max(0, waiting.length - KEEP_HIDDEN))) {
       terms.get(id)?.dispose()
       terms.delete(id)
@@ -1005,6 +1031,7 @@ export function startPage(backend: Backend, doc: Document = document): { stop():
             finished: () => void act({ type: 'close_pane', pane: box.id }, { stay: true }),
             focused: () => focusPane(box.id),
             ask: () => openAsk(box.id),
+            maximize: () => toggleMaximized(box.id),
           },
           doc,
         )
@@ -1015,6 +1042,7 @@ export function startPage(backend: Backend, doc: Document = document): { stop():
         const hdr = paneHeaderData(v, tab, box.id, rows)
         t.setHeader(doc, hdr.agent, hdr.label, hdr.edge)
       }
+      t.setHiding(doc, want.hiding)
       place(t.el, box)
       t.reveal()
       if (fresh) t.start(hostReady)

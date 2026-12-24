@@ -44,6 +44,8 @@ data class Topic(
     val running: Boolean,
     /** The topic's own chat (contract section 11); null until its first message there, and from an HQ without topic chats. */
     val chat: TopicChat? = null,
+    /** One line of where it stands; null until HQ has written one, and from an HQ that does not send it. */
+    val line: String? = null,
 ) {
     val id: String get() = ref.id
     val name: String get() = ref.name
@@ -66,6 +68,7 @@ data class Topic(
                 needsOwner = o.optBoolean("needs_owner", false),
                 running = o.optBoolean("running", false),
                 chat = TopicChat.from(o.optJSONObject("chat")),
+                line = o.optStringOrNull("line"),
             )
         }
 
@@ -74,14 +77,21 @@ data class Topic(
 }
 
 /** A topic's own chat: an ordinary thread whose replies run beside the main chat's. */
-data class TopicChat(val threadId: String, val running: Boolean, val needsOwner: Boolean, val lastReplyAt: String?) {
+data class TopicChat(
+    val threadId: String, val running: Boolean, val needsOwner: Boolean, val lastReplyAt: String?,
+    /** HQ answered in it since the owner last had it on screen, on any device. False from an HQ that does not say. */
+    val unread: Boolean = false,
+) {
     companion object {
         fun from(o: JSONObject?): TopicChat? {
             val id = o?.optString("thread_id", "")?.ifBlank { null } ?: return null
-            return TopicChat(id, o.optBoolean("running", false), o.optBoolean("needs_owner", false), o.optStringOrNull("last_reply_at"))
+            return TopicChat(id, o.optBoolean("running", false), o.optBoolean("needs_owner", false), o.optStringOrNull("last_reply_at"), o.optBoolean("unread", false))
         }
     }
 }
+
+/** Every topic. [withChats]: each one that has a chat of its own carries it, so the chats need no read of their own; false from an older HQ. */
+data class TopicSet(val topics: List<Topic>, val withChats: Boolean)
 
 /** `GET /api/topics/config`. A 404 means an old server: the app shows the flat chat and no topic UI. */
 data class TopicsConfig(val contract: Int, val enabled: Boolean, val foldAfterMinutes: Int, val settleAfterDays: Int) {
@@ -254,6 +264,8 @@ object TopicsWire {
     }
 
     fun topics(body: String): List<Topic> = Topic.listFrom(JSONObject(body).optJSONArray("topics"))
+
+    fun topicSet(body: String): TopicSet = JSONObject(body).let { TopicSet(Topic.listFrom(it.optJSONArray("topics")), it.optBoolean("chats", false)) }
 
     fun action(o: JSONObject) = TopicActionResult(
         rev = o.optLong("rev", 0),

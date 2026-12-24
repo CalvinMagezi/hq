@@ -339,11 +339,13 @@ async fn a_read_only_preset_denies_mutating_tools_and_keeps_the_reads() {
     let vault = tempfile::TempDir::new().unwrap();
     std::fs::create_dir_all(vault.path().join("Notebooks")).unwrap();
     std::fs::write(vault.path().join("Notebooks/a.md"), "# A\nhello").unwrap();
-    let config = HqConfig {
+    let mut config = HqConfig {
         openrouter_api_key: Some("test-key-no-network".to_string()),
         vault_path: vault.path().to_path_buf(),
         ..HqConfig::default()
     };
+    // The shell is offered whether or not the machine running the tests has a sandbox.
+    config.governance.bash.sandbox = hq_core::config::BashSandboxMode::BestEffort;
     let web = hq_core::identity::RequestIdentity::from_proxy_user("web", vec!["*".into()], None);
 
     let build = |preset: Option<PermissionPreset>| {

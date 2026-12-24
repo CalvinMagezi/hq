@@ -21,6 +21,8 @@ pub fn is_fenced_method(method: &str) -> bool {
             | "agent.send_keys"
             | "agent.answer"
             | "host.exec"
+            | "host.terminal_open"
+            | "host.file_write"
             | "host.tool_run"
             | "host.clean_apply"
             | "host.ops_apply"
@@ -152,6 +154,8 @@ mod tests {
             "agent.spawn",
             "agent.send_text",
             "host.exec",
+            "host.terminal_open",
+            "host.file_write",
             "phone.run",
             "phone.start",
             "phone.stop",

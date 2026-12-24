@@ -18,7 +18,7 @@ pub mod space_events;
 mod spawn_params;
 mod turn_record;
 pub use file_facts::{FileFact, FileState, MAX_HASHED_BYTES, MAX_PATHS as MAX_FILE_FACT_PATHS};
-pub use names::check_folder_name;
+pub use names::{TERMINAL_PREFIX, check_folder_name, is_terminal_name};
 pub use session_mcp::{
     OPENCODE_CONFIG_ENV, SESSION_MCP_SERVER, SESSION_TOKEN_ENV, SessionMcp, codex_flags,
     opencode_config, session_mcp, supports_session_mcp,
@@ -123,6 +123,8 @@ mod merge;
 #[cfg(unix)]
 mod ops;
 #[cfg(unix)]
+mod owner_files;
+#[cfg(unix)]
 mod pane;
 #[cfg(unix)]
 mod phone_adb;
@@ -158,6 +160,8 @@ mod state;
 #[cfg(unix)]
 mod term_fence;
 #[cfg(unix)]
+pub mod terminal;
+#[cfg(unix)]
 mod token;
 #[cfg(unix)]
 mod trust;
@@ -172,6 +176,8 @@ mod workspace;
 mod worktree;
 #[cfg(unix)]
 mod worktree_copy;
+#[cfg(unix)]
+mod worktree_leftovers;
 
 #[cfg(unix)]
 pub use awake::{AwakeBook, HOLD_LEASE_SECS, Hold, KeepAwake, assertion_command};
@@ -218,6 +224,8 @@ pub use lockdown::{
 };
 #[cfg(unix)]
 pub use merge::{Report as MergeReport, Request as MergeRequest, merge as merge_pull_request};
+// The chat side splits a file into pieces on any system, also one that cannot be a host itself.
+pub use proto::{MAX_FILE_BYTES, MAX_PIECE_BYTES};
 #[cfg(unix)]
 pub use proto::{MAX_LINE_BYTES, PROTOCOL_VERSION, Request, Response};
 #[cfg(unix)]

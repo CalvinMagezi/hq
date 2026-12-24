@@ -5,9 +5,10 @@ import { useWorkPane, usePane } from '~/store/workPaneStore'
 import { readAutoOpened, shouldAutoOpen, writeAutoOpened } from '~/lib/workPane'
 import { readPaneMode } from '~/lib/paneMode'
 import { DOCKED_QUERY } from './chatViewTypes'
+import { findsChat } from '~/lib/keyWords'
 
-/** The work pane beside the chat: its state, when it opens by itself, and the keys that reach it and the last reply. */
-export function useChatPane(active: boolean, activeThreadId: string | null) {
+/** The work pane beside the chat: its state, when it opens by itself, and the keys that reach it, find and the last reply. */
+export function useChatPane(active: boolean, activeThreadId: string | null, openFind: () => void) {
   // The work pane lies over the chat below 1400 px; from 1400 it sits beside it.
   const [docked, setDocked] = useState(false)
   const pane = usePane(activeThreadId)
@@ -38,6 +39,13 @@ export function useChatPane(active: boolean, activeThreadId: string | null) {
   useEffect(() => {
     if (!active) return
     const onKey = (e: KeyboardEvent) => {
+      // Find searches everything said, not only the messages on screen. The desktop window has no find
+      // of its own, and a browser's would only see the loaded part of one very long chat.
+      if (!e.defaultPrevented && findsChat(e)) {
+        e.preventDefault()
+        openFind()
+        return
+      }
       const mod = e.ctrlKey || e.metaKey
       if (mod && !e.shiftKey && !e.altKey && e.key === '.') {
         e.preventDefault()

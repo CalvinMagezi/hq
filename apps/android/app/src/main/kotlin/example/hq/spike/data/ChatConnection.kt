@@ -5,7 +5,6 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.withTimeoutOrNull
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
@@ -30,14 +29,21 @@ data class SendMarks(
     val confirmDrop: Boolean = false,
 )
 
-/** When the phone tells HQ it is looking at the chat, and when it has nothing to say. */
+/** When the phone tells HQ which chat is in front of the owner, and when it has nothing to say. [last] is what HQ was told last. */
 object PresenceRules {
     /** A change goes out at once, and a phone that keeps looking repeats it, because HQ believes a device for 45 seconds. */
-    fun shouldSend(looking: Boolean, last: Boolean, sentAt: Long, now: Long): Boolean =
-        looking != last || (looking && now - sentAt >= ChatConnection.HEARTBEAT_MS)
+    fun shouldSend(chat: String?, last: String?, sentAt: Long, now: Long): Boolean =
+        chat != last || (chat != null && now - sentAt >= ChatConnection.HEARTBEAT_MS)
 
-    /** True when the screen is away and HQ was already told the phone is not looking: only the screen coming back changes that. */
-    fun restsWhileAway(visible: Boolean, last: Boolean): Boolean = !visible && !last
+    /**
+     * How long nothing needs doing unless the owner moves: until the next repeat while a chat is in front, a short wait when a frame
+     * could not be sent, and null (until the owner moves) when no chat is and HQ knows it.
+     */
+    fun restMs(chat: String?, last: String?, sentAt: Long, now: Long): Long? = when {
+        chat != last -> ChatConnection.PRESENCE_RETRY_MS
+        chat == null -> null
+        else -> (ChatConnection.HEARTBEAT_MS - (now - sentAt)).coerceIn(1, ChatConnection.HEARTBEAT_MS)
+    }
 }
 
 /** How long to wait before the next try. Pure, so it is tested without a socket. */
@@ -124,31 +130,28 @@ class ChatConnection(private val client: HqClient, private val scope: CoroutineS
     private fun write(frame: JSONObject): Boolean = socket?.send(frame.toString()) ?: false
 
     /**
-     * Tells HQ whether this phone shows the chat, so a reply the owner reads here does not also buzz the laptop, and the other way
-     * round. A change goes out at once and a phone that keeps looking repeats it, because HQ believes a device for 45 seconds.
+     * Tells HQ which chat this phone has in front of the owner, so a reply read here does not also buzz the laptop, and the other way
+     * round, and so a topic whose answer was seen stops saying it has a new one. A change goes out at once: a chat opened and left
+     * within a moment was still seen. A phone that keeps looking repeats it, because HQ believes a device for 45 seconds.
      */
     private suspend fun keepPresence() {
-        var last = false
+        var last: String? = null
         var sentAt = 0L
         while (true) {
-            // Screen away and "not looking" already told: nothing can change until the app is in front again, so the loop sleeps
-            // instead of waking every few seconds all night.
-            if (PresenceRules.restsWhileAway(AppVisibility.visible, last)) {
-                AppVisibility.onScreen.first { it }
-                continue
-            }
-            val looking = AppVisibility.visible && AppVisibility.inChat
+            val chat = AppVisibility.chatInFront.first()
             val now = System.currentTimeMillis()
-            if (PresenceRules.shouldSend(looking, last, sentAt, now)) {
-                if (write(presenceFrame(looking))) {
-                    last = looking
+            if (PresenceRules.shouldSend(chat, last, sentAt, now)) {
+                if (write(presenceFrame(chat))) {
+                    last = chat
                     sentAt = now
-                } else if (!looking && socket == null) {
+                } else if (chat == null && socket == null) {
                     // No socket to tell: HQ has dropped this phone's presence with it, so there is nothing left to retract.
-                    last = false
+                    last = null
                 }
             }
-            delay(PRESENCE_WATCH_MS)
+            val moved: suspend () -> Unit = { AppVisibility.chatInFront.first { it != chat } }
+            val rest = PresenceRules.restMs(chat, last, sentAt, now)
+            if (rest == null) moved() else withTimeoutOrNull(rest) { moved() }
         }
     }
 
@@ -243,12 +246,12 @@ class ChatConnection(private val client: HqClient, private val scope: CoroutineS
         /** One id for this run of the app; never shown, never stored. */
         private val CLIENT_ID = "android-" + java.util.UUID.randomUUID().toString().take(8)
 
-        /** The presence frame: this phone shows the chat, or stopped. It names the device, never the chat. */
-        fun presenceFrame(looking: Boolean, client: String = CLIENT_ID): JSONObject =
-            JSONObject().put("type", "presence").put("client", client).put("looking", looking)
+        /** The presence frame: this phone shows [chat] ([AppVisibility.MAIN_CHAT] or a topic chat's thread), or no chat any more. */
+        fun presenceFrame(chat: String?, client: String = CLIENT_ID): JSONObject =
+            JSONObject().put("type", "presence").put("client", client).put("looking", chat != null).put("chats", JSONArray(listOfNotNull(chat)))
 
         internal const val HEARTBEAT_MS = 20_000L
-        private const val PRESENCE_WATCH_MS = 3_000L
+        internal const val PRESENCE_RETRY_MS = 3_000L
         private const val EVENT_BUFFER = 512
         /** A connection that lasted this long was a working one; a shorter one keeps the growing wait. */
         private const val STABLE_OPEN_MS = 5_000L

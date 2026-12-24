@@ -2,6 +2,7 @@ package example.hq.spike.ui.chat
 
 import example.hq.spike.data.ChatConnection
 import example.hq.spike.data.ChatEvent
+import example.hq.spike.data.TopicRef
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -26,6 +27,24 @@ class ReplyNoticeDecisionTest {
         val plain = ChatEvent.parse("""{"type":"reply_notice"}""") as ChatEvent.ReplyNotice
         assertEquals(1, plain.count)
         assertFalse(plain.needs)
+        assertEquals(null, plain.topic)
+        val named = ChatEvent.parse("""{"type":"reply_notice","thread_id":"th-1","count":1,"topic":{"id":"tp-1","tag":"shop","name":"Shop website"}}""") as ChatEvent.ReplyNotice
+        assertEquals("Shop website", named.topic?.name)
+    }
+
+    @Test
+    fun aTapOpensTheTopicThatWasAnswered() {
+        assertEquals("hq://topics/tp-1", noticeLink(TopicRef("tp-1", "shop", "Shop website"), "th-1"))
+        assertEquals("hq://chat/main-1", noticeLink(null, "main-1"))
+        assertEquals("hq://chat", noticeLink(null, null))
+    }
+
+    @Test
+    fun aTopicsNoticeStaysUntilThatTopicIsOnScreen() {
+        assertFalse(noticeAnswered(about = "th-1", shown = "main"))
+        assertTrue(noticeAnswered(about = "th-1", shown = "th-1"))
+        assertTrue(noticeAnswered(about = null, shown = "main"))
+        assertFalse(noticeAnswered(about = null, shown = null))
     }
 
     @Test
@@ -35,12 +54,15 @@ class ReplyNoticeDecisionTest {
     }
 
     @Test
-    fun presenceNamesTheDeviceAndNeverTheChat() {
-        val frame = ChatConnection.presenceFrame(true, "android-x")
+    fun presenceNamesTheDeviceAndTheChatOnScreen() {
+        val frame = ChatConnection.presenceFrame("th-1", "android-x")
         assertEquals("presence", frame.getString("type"))
         assertEquals("android-x", frame.getString("client"))
         assertTrue(frame.getBoolean("looking"))
-        assertFalse(frame.has("thread_id"))
+        assertEquals("th-1", frame.getJSONArray("chats").getString(0))
+        val away = ChatConnection.presenceFrame(null, "android-x")
+        assertFalse(away.getBoolean("looking"))
+        assertEquals(0, away.getJSONArray("chats").length())
     }
 
     @Test

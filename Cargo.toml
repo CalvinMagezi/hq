@@ -2,6 +2,8 @@
 resolver = "2"
 members = [
     "crates/hq-cli",
+    "crates/hq-canvas",
+    "crates/hq-tools-canvas",
     "crates/hq-gate",
     "crates/hq-lease",
     "crates/hq-panics",
@@ -189,6 +191,8 @@ hq-tool-api = { path = "crates/hq-tool-api" }
 hq-tool-catalogue = { path = "crates/hq-tool-catalogue" }
 hq-syntax = { path = "crates/hq-syntax" }
 hq-tools-office = { path = "crates/hq-tools-office" }
+hq-canvas = { path = "crates/hq-canvas" }
+hq-tools-canvas = { path = "crates/hq-tools-canvas" }
 hq-tools-web = { path = "crates/hq-tools-web" }
 hq-tools-coding = { path = "crates/hq-tools-coding" }
 hq-web = { path = "crates/hq-web" }

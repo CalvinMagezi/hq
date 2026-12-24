@@ -1,6 +1,6 @@
 //! Topics that fold by themselves once the owner has been away (`hq_db::topics::auto_fold`).
 //!
-//! Two small pieces of live state feed the plain SQL: a device that shows the chat marks it seen
+//! Two small pieces of live state feed the plain SQL: a device that shows a chat marks it seen
 //! (every presence frame), and a tick every few minutes folds what has been quiet long enough. The
 //! tick does nothing while a device is showing the chat or a reply is streaming, so the list never
 //! changes under someone reading it. Off unless Topics is on.
@@ -19,22 +19,40 @@ use crate::WsState;
 /// invisible next to it.
 const TICK: Duration = Duration::from_secs(5 * 60);
 
-/// A device says it is showing the chat: remember the owner has seen everything so far.
-pub(crate) async fn note_presence(state: &Arc<WsState>, looking: bool) {
-    if !looking || !crate::topics_api::enabled(state) {
+/// The owner has these chats in front of them on some device, or did until this moment
+/// ([`crate::reply_notice::ReplyNotices::presence`]): remember they have seen everything in them so
+/// far. The main chat's mark is what folding reads; a topic chat's says whether its row in the
+/// Topics list has something new. Every device hears when a topic stops being new.
+pub(crate) async fn note_seen(state: &Arc<WsState>, chats: Vec<String>) {
+    if chats.is_empty() || !crate::topics_api::enabled(state) {
         return;
     }
     let at = chrono::Utc::now();
     let marked = state
         .db_blocking(move |c| {
             let Some(main) = hq_db::chat::find_main_thread(c)? else {
-                return Ok(());
+                return Ok(None);
             };
-            seen::mark(c, &main.thread_id, at)
+            let mut read = Vec::new();
+            for chat in chats {
+                if chat == crate::reply_notice::MAIN_CHAT || chat == main.thread_id {
+                    seen::mark(c, &main.thread_id, at)?;
+                } else if let Some(topic) = hq_db::topics::chat::topic_of(c, &chat)? {
+                    if seen::has_unseen(c, &chat)? {
+                        read.push(topic.id);
+                    }
+                    seen::mark(c, &chat, at)?;
+                }
+            }
+            Ok((!read.is_empty()).then_some((main.thread_id, store::rev(c)?, read)))
         })
         .await;
-    if let Err(e) = marked {
-        tracing::debug!("topics: could not mark the chat seen: {e:#}");
+    match marked {
+        Ok(Some((main, rev, read))) => {
+            crate::topics_api::broadcast_sync(state, &main, rev, read);
+        }
+        Ok(None) => {}
+        Err(e) => tracing::debug!("topics: could not mark a chat seen: {e:#}"),
     }
 }
 
@@ -402,11 +420,11 @@ mod tests {
         old_chat_with_a_topic(&state);
         state
             .reply_notices
-            .presence("web-1", true, std::time::Instant::now());
+            .presence("web-1", true, None, std::time::Instant::now());
         assert_eq!(tick(&state).await, 0, "someone is looking");
         state
             .reply_notices
-            .presence("web-1", false, std::time::Instant::now());
+            .presence("web-1", false, None, std::time::Instant::now());
         assert_eq!(tick(&state).await, 1);
         assert_eq!(folds(&state), 1);
         assert_eq!(tick(&state).await, 0, "already folded");
@@ -500,7 +518,7 @@ mod tests {
             .db
             .with_conn(|c| Ok(hq_db::chat::main_thread(c)?.thread_id))
             .unwrap();
-        note_presence(&state, true).await;
+        note_seen(&state, vec!["main".into()]).await;
         assert!(
             state
                 .db
@@ -509,7 +527,7 @@ mod tests {
                 .is_none()
         );
         hq_db::owner_prefs::set(&state.db, hq_db::owner_prefs::TOPICS_ENABLED, "true").unwrap();
-        note_presence(&state, false).await;
+        note_seen(&state, Vec::new()).await;
         assert!(
             state
                 .db
@@ -518,7 +536,7 @@ mod tests {
                 .is_none(),
             "a device that is not looking marks nothing"
         );
-        note_presence(&state, true).await;
+        note_seen(&state, vec!["main".into()]).await;
         assert!(
             state
                 .db
@@ -526,6 +544,37 @@ mod tests {
                 .unwrap()
                 .is_some()
         );
+    }
+
+    #[tokio::test]
+    async fn a_topic_chat_on_screen_is_marked_and_the_main_chat_is_not() {
+        let state = state();
+        hq_db::owner_prefs::set(&state.db, hq_db::owner_prefs::TOPICS_ENABLED, "true").unwrap();
+        let (main, topic, thread) = state
+            .db
+            .with_conn(|c| {
+                let main = hq_db::chat::main_thread(c)?.thread_id;
+                let topic = store::create(c, &main, "Website", store::NameSource::Owner, None)?;
+                let chat = hq_db::topics::chat::open(c, &topic.id)?.unwrap().thread_id;
+                hq_db::chat::add_message(c, &chat, "assistant", "Done")?;
+                Ok((main, topic.id, chat))
+            })
+            .unwrap();
+        let mut rx = state.tx.subscribe();
+        note_seen(&state, vec![thread.clone(), "no-such-chat".into()]).await;
+        let seen_at = |t: &str| state.db.with_conn(|c| seen::seen_at(c, t)).unwrap();
+        assert!(seen_at(&thread).is_some());
+        assert!(
+            seen_at(&main).is_none(),
+            "what the main chat says is unread until it is looked at"
+        );
+        assert!(seen_at("no-such-chat").is_none());
+        // Every device's list drops the mark, once.
+        let frame: serde_json::Value = serde_json::from_str(&rx.try_recv().unwrap()).unwrap();
+        assert_eq!(frame["type"], "topics:sync");
+        assert_eq!(frame["topic_ids"], serde_json::json!([topic]));
+        note_seen(&state, vec![thread]).await;
+        assert!(rx.try_recv().is_err());
     }
 
     #[tokio::test]
@@ -712,7 +761,7 @@ mod tests {
         tick_with(&state, Some(&sorter)).await;
         state
             .reply_notices
-            .presence("phone", true, std::time::Instant::now());
+            .presence("phone", true, None, std::time::Instant::now());
         tick_with(&state, Some(&sorter)).await;
         assert!(last_line(&state).0.starts_with("Tidied 8 messages"));
         assert_eq!(

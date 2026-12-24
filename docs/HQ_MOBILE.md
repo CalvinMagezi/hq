@@ -17,7 +17,8 @@ for people who pay for every megabyte. An Android build runs as this profile by 
 |---|---|---|---|
 | Web app, tasks, vault, search, import | yes | yes | yes |
 | Chat with a model, sub-agents | yes | no | yes |
-| Telegram and Discord relays (they only dial out) | yes | no | yes |
+| Telegram relay (it only dials out) | yes | no | yes |
+| Discord relay (it only dials out) | yes | no | no (the released Android app does not include it) |
 | Drives coding agents on remote hosts (a laptop, a server) | yes | no | yes |
 | Agent shell inside an OS sandbox | yes | no | no (a phone has no sandbox backend, so the shell is refused) |
 | Git tools, the binary self-updater | yes | no | no |

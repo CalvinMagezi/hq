@@ -32,10 +32,11 @@ class BottomBarTest {
         rule.onNodeWithText("9+", useUnmergedTree = true).assertIsDisplayed()
     }
 
-    @Test fun theBarIsVaultAndChatOnly() {
+    @Test fun theBarIsVaultChatAndTopics() {
         rule.setContent { HqTheme { BottomBar(Place.Chat, chatCount = 0) {} } }
         rule.onNodeWithText("Vault").assertIsDisplayed()
         rule.onNodeWithText("Chat").assertIsDisplayed()
+        rule.onNodeWithText("Topics").assertIsDisplayed()
         assertEquals(0, rule.onAllNodes(androidx.compose.ui.test.hasText("Inbox")).fetchSemanticsNodes().size)
     }
 
@@ -59,6 +60,19 @@ class BottomBarTest {
     @Test fun notesDotShowsWithoutANumber() {
         rule.setContent { HqTheme { BottomBar(Place.Chat, chatCount = 0, notesDot = true) {} } }
         rule.onNodeWithTag("notes-dot", useUnmergedTree = true).assertIsDisplayed()
+    }
+
+    @Test fun theTopicsTabSaysWhenHqIsWorkingOnOne() {
+        rule.setContent { HqTheme { BottomBar(Place.Chat, chatCount = 0, topicsDot = true) {} } }
+        rule.onNodeWithTag("topics-dot", useUnmergedTree = true).assertIsDisplayed()
+        rule.onNodeWithContentDescription("Topics, HQ is working on one").assertIsDisplayed()
+    }
+
+    @Test fun theTopicsTabCountsNewAnswersInPlaceOfTheDot() {
+        rule.setContent { HqTheme { BottomBar(Place.Chat, chatCount = 0, topicsDot = true, topicsUnread = 2) {} } }
+        rule.onNodeWithTag("topics-count", useUnmergedTree = true).assertIsDisplayed()
+        assertEquals(0, rule.onAllNodesWithTagCount("topics-dot"))
+        rule.onNodeWithContentDescription("Topics, 2 have new answers").assertIsDisplayed()
     }
 
     @Test fun noDotUnlessAsked() {

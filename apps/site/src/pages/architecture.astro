@@ -48,15 +48,15 @@ const sourceMap = [
 
 const crateRows = [
   ['Apps', ['hq-cli', 'hq-desktop']],
-  ['Host, network', ['hq-host', 'hq-sandbox', 'hq-gate', 'hq-bridge', 'hq-edge', 'hq-net', 'hq-tunnel']],
+  ['Host, network', ['hq-host', 'hq-sandbox', 'hq-gate', 'hq-bridge', 'hq-edge', 'hq-lease', 'hq-net', 'hq-tunnel']],
   ['Services', ['hq-web', 'hq-relay', 'hq-mcp', 'hq-daemon', 'hq-update', 'hq-backup']],
   ['Intelligence', ['hq-agent', 'hq-tools', 'hq-memory', 'hq-convert', 'hq-export']],
   ['Foundations', ['hq-core', 'hq-vault', 'hq-db', 'hq-llm']],
 ] as const;
 
-const MCP_TOOL_DOTS = 100;
+const MCP_DOT_COUNT = 100;
 const MCP_HITS = [7, 23, 38, 41, 56, 62, 77, 85, 94];
-const mcpDots = Array.from({ length: MCP_TOOL_DOTS }, (_, i) => MCP_HITS.indexOf(i));
+const mcpDots = Array.from({ length: MCP_DOT_COUNT }, (_, i) => MCP_HITS.indexOf(i));
 
 const updateSteps = [
   'Timer fires every 10 minutes, under a lock',
@@ -90,13 +90,12 @@ const updateSteps = [
           </h1>
           <div class="rule rule-in" aria-hidden="true"></div>
           <p class="lede fade-in hero-lede">
-            HQ is one Rust binary around one folder of markdown. This page walks through each part in the
-            order you would meet it, with the code paths to read. Everything here comes from the repository documentation. Where a
-            document and the code could drift, the page points at the file.
+            The <code>hq</code> binary runs the core services. Your vault holds your notes and the database
+            keeps chats, topics and tasks. A phone can run HQ and send work to helpers on paired computers.
           </p>
         </div>
         <div class="pm-panel glass-heavy shine">
-          <div class="pm" role="img" aria-label="One hq binary of about 150 MB on disk takes six roles: terminal chat, the daemon, the Discord and Telegram relays, the web server and the MCP server.">
+          <div class="pm" role="img" aria-label="One hq binary takes six roles: terminal chat, the daemon, the Discord and Telegram relays, the web server and the MCP server.">
             <svg class="pm-lines" viewBox="0 0 520 440" aria-hidden="true" focusable="false">
               <path d="M260 220 L260 46"></path>
               <path d="M260 220 L440 122"></path>
@@ -106,7 +105,7 @@ const updateSteps = [
               <path d="M260 220 L80 122"></path>
             </svg>
             {[1, 2, 3, 4, 5, 6].map((n) => <span class={`ray ry${n}`}></span>)}
-            <span class="hub glass-heavy"><span class="hub-name">hq</span><span class="label">about 150 MB</span></span>
+            <span class="hub glass-heavy"><span class="hub-name">hq</span><span class="label">Rust binary</span></span>
             <span class="role pill glass-light r1">Terminal <code>hq chat</code></span>
             <span class="role pill glass-light r2">Daemon</span>
             <span class="role pill glass-light r3">Discord relay</span>
@@ -137,16 +136,13 @@ const updateSteps = [
           <p class="eyebrow">01</p>
           <h2 id="process-h" class="h2-sm">Process model and the single binary</h2>
           <p>
-            The <code>hq</code> binary is built from the <code>hq-cli</code> crate. A release build is about
-            150 MB on disk (the signed download is about 50 to 60 MB). The same file runs the terminal chat, the daemon, the
-            Discord and Telegram relays, the web server and the MCP server. You pick the role with a
-            subcommand.
+            The <code>hq-cli</code> crate builds <code>hq</code>. The same binary runs terminal chat,
+            the daemon, the web and MCP servers, and any chat relays included in the build.
           </p>
           <p>
             <code>hq start all</code> starts the long-lived components and <code>hq ps</code> lists the
             managed processes. An MCP client does not need any of that: it launches
-            <code>hq mcp-serve</code> over stdio itself. <code>hq chat</code> runs the agent in process, so the
-            terminal works with nothing else running.
+            <code>hq mcp-serve</code> over stdio itself. <code>hq chat</code> can run locally in process or connect to a running HQ.
           </p>
           <p>
             Configuration lives in <code>~/.hq/config.yaml</code>, or the file named by
@@ -170,31 +166,23 @@ const updateSteps = [
           <p class="eyebrow">02</p>
           <h2 id="crates-h" class="h2-sm">Crate map</h2>
           <p>
-            The workspace is Rust edition 2024 with 24 crates and about 289,000 lines of Rust. Foundations
-            hold types, storage and the LLM clients. The agent crate holds the session loop, sub-agents,
-            governance and the context engine. Services wrap those for a transport, and
-            <code>hq-backup</code> writes and restores encrypted backups of the vault and its database.
-            <code>hq-host</code> and <code>hq-sandbox</code> run and confine coding agents, and
-            <code>hq-gate</code> is the signed TCP transport for the host gate over a private tunnel.
+            The Cargo workspace uses Rust edition 2024. This map highlights the crates behind the
+            main services. The agent crate runs the chat loop, helpers and governance. Storage lives
+            in <code>hq-vault</code> and <code>hq-db</code>, with encrypted backup and restore in <code>hq-backup</code>.
           </p>
           <p>
-            Four crates connect devices. <code>hq-bridge</code> pairs machines with a one-time QR code and
-            reconnects them by key. <code>hq-edge</code> is a blind public forwarder that routes by TLS server
-            name to a registered device. <code>hq-net</code> sets up an optional private WireGuard network, and
-            <code>hq-tunnel</code> is a userspace WireGuard peer for a phone. <code>hq-cli</code> ties them into
-            the binary, and <code>hq-desktop</code> holds the macOS desktop app's logic with no GUI dependency.
+            <code>hq-bridge</code> pairs devices and reconnects them by key. <code>hq-lease</code> defines hub
+            terms and leases. <code>hq-edge</code> forwards TLS to devices behind routers.
+            <code>hq-net</code> and <code>hq-tunnel</code> support an optional WireGuard network.
+            The macOS app uses <code>hq-desktop</code> for its HQ and pairing logic.
           </p>
           <p>
-            The stack, in short: Tokio for async, Axum and tower-http for the web server, rusqlite (bundled,
-            WAL mode) for storage, rmcp for MCP, serenity for Discord, teloxide for Telegram, clap for the CLI
-            and figment for configuration. LLM calls go through async-openai with a swappable base URL, which
-            is how OpenRouter, Ollama and other OpenAI-compatible backends plug in. A direct Anthropic Messages
-            client sits beside it, with prompt caching. Every call is priced in one place, and spend shows on
-            the <code>/usage</code> page.
+            The web server uses Axum and the MCP server uses rmcp. Model calls go through <code>hq-llm</code>,
+            with OpenAI-compatible backends such as OpenRouter and Ollama, and a direct Anthropic client.
           </p>
         </div>
         <div class="doc-viz">
-          <div class="viz crates" role="img" aria-label="The 24 crates in five layers, lighting up from the foundations to the binary.">
+          <div class="viz crates" role="img" aria-label="Selected workspace crates, grouped by role.">
             {
               crateRows.map(([layer, crates], i) => (
                 <span class={`crow cr${i}`}>
@@ -217,41 +205,34 @@ const updateSteps = [
           <p class="eyebrow">03</p>
           <h2 id="vault-h" class="h2-sm">The vault and the memory layers</h2>
           <p>
-            The vault is a folder, <code>.vault/</code>, and it is the single source of truth. Notes, memory
-            and skills are markdown with YAML frontmatter. The one long chat and its topics live in the
-            database, and a topic's notes stay ordinary notes. One SQLite file,
-            <code>.vault/_data/vault.db</code> in WAL mode, holds the indexes: FTS5 full-text search, embedding
-            vectors, link graphs and the registries the daemon and relays need. Delete the database and the
-            notes are still there.
+            The vault is a folder, <code>.vault/</code>. Notes and skills are Markdown with YAML frontmatter.
+            SQLite in <code>.vault/_data/vault.db</code> holds chats, topics, tasks and indexes for full-text
+            search, embeddings and links. <code>_mailboxes/relay/</code> still holds some background notices.
           </p>
           <p>
-            Embeddings come from OpenRouter when a key is set, and from Ollama (<code>nomic-embed-text</code>
-            by default) when it is not. Memory, consolidation and skill review call the router under the
-            aliases <code>dream</code>, <code>bulk</code> and <code>ingest</code>. Point those at a local model
-            with a <code>backends:</code> block and they stay on your machine.
+            HQ has one long main chat. A <a href={`${REPO_BLOB}/docs/TOPICS.md`}>topic</a> groups related
+            work and can have a live chat of its own beside the main chat. Its linked notes stay ordinary vault notes.
           </p>
           <h3>Memory</h3>
           <p>
-            The <code>hq-memory</code> crate has an ingester, a consolidator, a querier, a forgetter and an
-            entity graph. The daemon runs embedding, note tagging and forgetting on its memory tier. Consolidation,
-            which sends saved notes to a model to write summaries, is off until the owner turns it on, so memory
-            is something the vault tidies for itself over time, not a log that grows forever.
+            <code>hq-memory</code> records and retrieves facts. The daemon runs embedding, note tagging
+            and forgetting. Consolidation sends saved notes to a model for summaries and runs only when
+            the owner enables it.
           </p>
           <h3>Context frames</h3>
           <p>
-            Each turn, the context engine builds a token-budgeted frame from five layers: system, the user
-            message, memory, thread and injections. Surplus tokens cascade between layers, with the thread
-            getting 50 percent, injections 35 percent and memory 15 percent. Private tags are stripped from
-            the memory layer, and older thread messages are compacted.
+            A turn uses system instructions, your message, long-term memory, chat history and selected
+            material such as pinned notes. The context engine selects and trims material to fit the model's
+            input budget. Older chat messages can be compacted.
           </p>
         </div>
         <div class="doc-viz">
-          <div class="viz budget-viz" role="img" aria-label="Surplus context budget per turn: thread 50 percent, injections 35 percent, memory 15 percent.">
-            <span class="label">Surplus budget per turn</span>
+          <div class="viz budget-viz" role="img" aria-label="The context budget includes chat history, selected notes and memory.">
+            <span class="label">Context per turn</span>
             <span class="budget">
-              <span class="b-thread">Thread 50%</span>
-              <span class="b-inj">Injections 35%</span>
-              <span class="b-mem">15%</span>
+              <span class="b-thread">History</span>
+              <span class="b-inj">Notes</span>
+              <span class="b-mem">Memory</span>
             </span>
             <span class="tags">
               <span class="pill glass-light">vault.db</span>
@@ -271,8 +252,8 @@ const updateSteps = [
           <p>
             The daemon is a plain interval scheduler. It ticks every 5 seconds and runs whichever tasks are
             due, one after another, each with a timeout derived from its interval tier. A missed task is
-            detected on the next start. After every tick it writes <code>DAEMON-STATUS.md</code> at the vault
-            root, so you can read what ran with <code>cat</code>.
+            detected on the next start. It checks once a minute whether to refresh
+            <code>_data/daemon-status.md</code>.
           </p>
           <p>
             The fast tier handles approvals, harness-session supervision, the heartbeat, value-bus delivery
@@ -301,17 +282,13 @@ const updateSteps = [
           <p class="eyebrow">05</p>
           <h2 id="relays-h" class="h2-sm">Chat relays</h2>
           <p>
-            Discord and Telegram are built into <code>hq-relay</code> as feature-gated bridges behind one
-            unified bot. They share commands and watch firing, so behavior matches. Send <code>!cancel</code>
-            in either and the agent stops at the next tool boundary and replies with a summary of turns and
-            files touched. A heartbeat message shows the turn count and the tool currently running.
+            <code>hq-relay</code> has optional Discord and Telegram bridges. Use <code>!cancel</code> in Discord
+            or <code>/cancel</code> in Telegram to stop a turn. Both support background turns and watches.
           </p>
           <p>
-            Chat bridges answer the owner and nobody else, and what they receive lands in the same one chat
-            as the phone and the web. Run <code>hq pair</code>, then send
-            <code>/pair &lt;code&gt;</code> in a private Telegram chat or <code>!pair &lt;code&gt;</code> in a
-            Discord DM. Earlier versions let the first sender become the owner. That was changed because it
-            hands the agent to whoever messages first.
+            Each relay checks its configured allowlist or paired owner. For pairing, use
+            <code>hq pair --platform telegram</code> and <code>/pair &lt;code&gt;</code> in a private Telegram chat, or
+            <code>hq pair --platform discord</code> and <code>!pair &lt;code&gt;</code> in a Discord DM.
           </p>
           <h3>Turns that outlive the chat</h3>
           <p>
@@ -349,10 +326,9 @@ const updateSteps = [
           <p class="eyebrow">06</p>
           <h2 id="web-h" class="h2-sm">The web PWA</h2>
           <p>
-            The web app is a React 19 app on TanStack Start and Vite, built to a static single-page
-            bundle. <code>hq start all</code> serves it from <code>:5678</code> along with the REST API and the
-            chat socket, from <code>web/dist</code> next to the vault or the directory in
-            <code>web_static_dir</code>. There is no separate web server process.
+            HQ serves the React app as a static bundle alongside the REST API and chat socket.
+            The standard web port is <code>5678</code>. HQ looks for the installed or built bundle
+            automatically, or you can set <code>web_static_dir</code>.
           </p>
           <p>
             It streams the agent live, browses and searches the vault, shows daemon status, runs the tasks
@@ -387,13 +363,11 @@ const updateSteps = [
       <section id="mcp" class="doc glass-heavy shine reveal" aria-labelledby="mcp-h">
         <div class="prose">
           <p class="eyebrow">07</p>
-          <h2 id="mcp-h" class="h2-sm">The MCP server and the two-tool gateway</h2>
+          <h2 id="mcp-h" class="h2-sm">The MCP gateway</h2>
           <p>
-            HQ is an MCP server so the agents you already use can reach your vault, tasks and sessions. A
-            client always sees exactly two tools. <code>hq_discover</code> searches the registry by keyword
-            and returns matching tools with their descriptions. <code>hq_call</code> runs a tool by name with
-            JSON input. The registry behind them holds about a hundred tools, and a client that calls
-            <code>hq_discover</code> at runtime always sees the live list.
+            Outside tools can reach HQ over stdio or HTTP. <code>hq_discover</code> finds tools available to
+            the caller. <code>hq_call</code> runs a named tool with JSON input. Clients can use
+            <code>hq_read</code> for read-only calls and <code>hq_write</code> for other calls.
           </p>
           <p>
             <code>hq mcp install --target claude-code</code> writes the client config for Claude Code, Claude
@@ -402,12 +376,11 @@ const updateSteps = [
           </p>
           <h3>Keys and scopes</h3>
           <p>
-            Over HTTP, <code>/mcp</code> refuses every call unless a key is configured. There are three scopes.
-            A full key sees everything. A read-only key sees an allowlist. A handoff key gets that read-only
-            set, minus session logs, plus filing tasks, starting sessions and asking questions in read-only
-            mode, and nothing else. The gateway sets the scope itself, so a client cannot claim a wider one.
-            Treat the handoff key as the power to start a coding agent anywhere you allow it, and set
-            <code>agent_host.handoff_cwd_allow</code> to bound where.
+            Public HTTP calls to <code>/mcp</code> need an accepted credential. Owner keys can be full, read-only
+            or handoff-scoped. Handoff can start coding sessions within the configured bounds. Outside agents
+            can have individual keys with a tool profile, so you can pause or revoke one without affecting
+            the others. The <code>trace</code> tool shows recorded actions by agent.
+            See <a href={`${REPO_BLOB}/docs/security/AGENT_PRINCIPALS.md`}>agent keys and the ledger</a>.
           </p>
           <h3>Both directions</h3>
           <p>
@@ -419,9 +392,9 @@ const updateSteps = [
           </p>
         </div>
         <div class="doc-viz">
-          <div class="viz mcp-viz" role="img" aria-label="Two gateway tools, hq_discover and hq_call, in front of a registry of about a hundred tools.">
+          <div class="viz mcp-viz" role="img" aria-label="MCP gateway in front of a tool registry filtered for the caller.">
             <span class="mcp-tools"><code class="pill pill-blue">hq_discover</code><code class="pill pill-green">hq_call</code></span>
-            <span class="label">Registry, about 100 tools</span>
+            <span class="label">Discover the tools available to you</span>
             <span class="dots">
               {mcpDots.map((h) => <span class={h >= 0 ? `md hit hd${h}` : 'md'}></span>)}
             </span>
@@ -452,16 +425,11 @@ const updateSteps = [
           </p>
           <h3>Hosts</h3>
           <p>
-            A host is a machine running <code>hq host</code>. <code>native</code> is the machine HQ runs on. Any
-            other host is a machine you paired with <code>hq host join</code> and is reached over ssh with a
-            dedicated key that is pinned to one source address and to a forced command,
-            <code>hq host gate</code>, which accepts one request as JSON on stdin and refuses every method
-            outside an allowlist. Agents run in a process sandbox. The default profile, <code>open</code>, walls
-            off only HQ itself: the host's tokens, <code>~/.hq</code>, other processes' environments, other
-            agents' logins and, unless you turn it off, your credential stores. <code>strict</code> adds an
-            egress allowlist and read and write allowlists. That is how HQ on a
-            VPS can run and watch agents on a laptop, whenever the laptop is on and reachable. Connections are
-            reused between calls, and a write is never retried because the gate may already have run it.
+            A host is a machine running <code>hq host</code>. HQ uses a local socket on its own machine
+            and a restricted host gate on remote machines. A paired machine can expose that gate over the
+            bridge. An SSH setup uses a dedicated key restricted to the gate command.
+            The default <code>open</code> process sandbox protects HQ and hides credential stores by default.
+            <code>strict</code> adds file and network allowlists.
           </p>
           <h3>Spawning and watching</h3>
           <p>
@@ -472,9 +440,8 @@ const updateSteps = [
             exited: a sleeping laptop leaves its sessions running and they are watched again when it answers.
           </p>
           <p>
-            HQ does not answer dialogs for you. Claude Code's workspace-trust prompt defaults to "No, exit", so
-            pressing Enter would quit it. A blocked launch is reported with the screen, and you answer with
-            explicit keys.
+            A blocked launch can show the prompt to you. When a workspace-trust prompt is waiting,
+            check the selection before sending a key.
           </p>
           <h3>Sessions that work on a task</h3>
           <p>
@@ -520,7 +487,7 @@ const updateSteps = [
                 loading="lazy"
                 decoding="async"
               />
-              <p class="toast glass-heavy"><span class="dot dot-blue"></span><span><strong>codex is waiting on a trust prompt.</strong> HQ tells you and never answers it for you.</span></p>
+              <p class="toast glass-heavy"><span class="dot dot-blue"></span><span><strong>codex is waiting on a trust prompt.</strong> HQ shows you what needs attention.</span></p>
               <ul class="sess glass-heavy" aria-label="Example supervised sessions">
                 <li class="srow"><span class="dot dot-green"></span><code>claude-code</code><span class="s-run">running</span></li>
                 <li class="srow"><span class="dot dot-blue pinging"></span><code>codex</code><span class="s-block">blocked</span></li>
@@ -577,17 +544,14 @@ const updateSteps = [
             applies in permissive modes too.
           </p>
           <p>
-            Credential files such as <code>~/.ssh</code>, cloud credentials and the HQ config are unreachable
-            always. A session becomes tainted once a tool returns untrusted content: web fetch and search, mail,
-            converted documents, other agents' mailboxes, session logs, pane reads, vault reads and any remote
-            MCP result. Taint is shared with every sub-agent the session spawns, so delegating cannot launder
-            it. After taint, project secrets such as <code>.env</code> files and outbound network from bash
-            (<code>curl</code>, <code>ssh</code>, <code>nc</code> and similar) are denied.
+            Governance blocks tool access to credential paths. When a turn sees untrusted content such as a
+            web page, mail or a remote MCP result, HQ marks it as tainted. Taint can carry across turns and is
+            shared with sub-agents. It tightens rules for project secrets, shell network access and actions
+            such as starting helpers.
           </p>
           <p>
-            For bash, three layers follow. Text checks catch honest mistakes and cheap tricks, but about 100
-            known obfuscation shapes are pinned in tests and some still get through, so they are speed bumps.
-            An environment allowlist starts the child with an empty environment and a short list of variables.
+            Bash adds command text checks, an environment allowlist and an OS sandbox.
+            The child starts with a short list of allowed environment variables.
             HQ's own keys are refused even if you list them. Then the OS sandbox: bubblewrap on Linux,
             <code>sandbox-exec</code> on macOS. On Linux it gives a read-only root, a fresh <code>/proc</code>
             in a new pid namespace, writable binds only for home, the working directory, temp and the vault, and
@@ -595,8 +559,8 @@ const updateSteps = [
           </p>
           <p>
             <code>governance.bash.sandbox</code> takes <code>off</code>, <code>best_effort</code> or
-            <code>required</code>. After 0.9.0 the default is <code>required</code>: if no sandbox backend
-            works, every bash command is refused and <code>hq doctor</code> says so.
+            <code>required</code>. By default HQ refuses bash commands when it cannot apply the sandbox.
+            Host sessions have a separate process sandbox with the <code>open</code> profile by default.
           </p>
           <p class="small">What this does not cover is on the <a href="/security/">security page</a>.</p>
         </div>
@@ -622,26 +586,25 @@ const updateSteps = [
           </p>
           <h3>Build side</h3>
           <p>
-            Every merge to <code>main</code> runs tests, builds on an older Ubuntu image so the binary needs
-            only an older glibc, and publishes a signed prerelease named like <code>0.9.1-main.6</code>. The job
-            that runs repository build code never sees the signing key: a separate sign job does. Each release
-            carries a binary archive per platform (Linux x86_64, Linux ARM, Apple Silicon and, since
-            <code>0.9.1-main.243</code>, Intel macOS), the web bundle,
-            <code>SHA256SUMS</code>, a <code>manifest.json</code> and its <code>.minisig</code>. Channel pointers
-            (<code>channel-main</code>, <code>channel-stable</code>) are small signed JSON files that say which
-            release a channel currently means. Promoting to stable signs a new pointer for an existing release.
-            Nothing is rebuilt.
+            The release workflow tests, builds and packages Linux, web and Android artifacts. A separate job
+            signs them. The server updater defaults to <code>stable</code>, while <code>main</code>
+            carries prereleases. Promotion points stable at an existing build.
+          </p>
+          <p>
+            Mac CLI builds publish separately with a signed manifest and pointer per processor. The macOS
+            app uses its own signed descriptions on <code>channel-main</code>. Android offers stable and main
+            in Settings, Updates, using signed APK manifests.
           </p>
           <h3>Instance side</h3>
           <ol class="facts">
             <li>A systemd timer fires every 10 minutes with a short random delay and runs <code>hq update --apply</code> under an exclusive lock.</li>
             <li>It verifies the pointer signature, checks that the manifest URL lives under the configured repository, then verifies the manifest signature and its SHA-256, the schema and the minimum updater version.</li>
-            <li>Equal or lower versions do nothing. A pointer with a lower sequence number than one already accepted is refused as a replay.</li>
+            <li>By default, equal or lower versions do nothing. A pointer with a lower sequence number than one already accepted is refused as a replay.</li>
             <li>It downloads with hard size caps, verifies each artifact's SHA-256 against the signed manifest, and unpacks with a strict tar reader that rejects links, devices, absolute and parent paths and duplicates.</li>
-            <li>It snapshots the vault database with <code>VACUUM INTO</code>, as the service user, never as root.</li>
+            <li>It attempts a vault database snapshot with <code>VACUUM INTO</code> as the service user.</li>
             <li>It runs the staged binary as the service user with <code>--version</code> and requires the exact build. This is the only downloaded code that runs before the swap.</li>
             <li>It swaps the binary and web files by rename, keeping the last three binaries and one old web tree, restarts the service and polls <code>/health</code> until it reports the new git sha.</li>
-            <li>On success it runs <code>hq install --upgrade</code>. On failure it rolls back, restores the database only if migrations ran, blocks that version for 24 hours and sends an alert. A crash mid-update is recovered from a journal on the next run.</li>
+            <li>On success it runs <code>hq install --upgrade</code>. On failure it rolls back, can restore the database snapshot if migrations ran or the manifest requires it, blocks that version for 24 hours and sends an alert. A crash mid-update is recovered from a journal on the next run.</li>
           </ol>
           <p>
             Signatures are minisign (Ed25519), verified in process. The key is read from a root-owned file or
@@ -663,13 +626,16 @@ const updateSteps = [
           <p class="eyebrow">12</p>
           <h2 id="topologies-h" class="h2-sm">Deployment topologies</h2>
           <p>
-            <strong>Phone as home base.</strong> The phone runs HQ and holds the vault. A laptop, a desktop or a
-            VPS joins it by QR code and six digits (<code>hq bridge pair</code>), then reaches it directly over
-            an encrypted peer-to-peer link: iroh dials by key, punches through routers, and uses a relay only as
-            a fallback. No Tailscale, WireGuard or VPN is needed between your own machines. The phone starts
-            coding agents on the paired machines and answers their questions, and the laptop opens the phone's
-            web app and HQ tools. Claude Code, Claude Desktop and Claude Code Remote Control reach HQ through the
-            laptop while it is on. See <a href={links.pairing}>docs/PAIRING.md</a>.
+            <strong>Phone as home base.</strong> The hub phone runs HQ and holds the vault and main chat.
+            A laptop, desktop or server can pair by QR code and six digits. HQ uses an encrypted iroh link
+            to reach helpers on those computers, with a relay as fallback.
+            See <a href={links.pairing}>pairing</a>.
+          </p>
+          <p>
+            <strong>Standby phone.</strong> A second phone can follow the hub and keep an encrypted backup.
+            If the hub is off, you can choose Take over and restore the latest copy with your backup words.
+            The old hub steps aside when it learns about the newer term. This switch needs you to act.
+            See <a href={`${REPO_BLOB}/docs/HUB_LEASE.md`}>hub terms and leases</a>.
           </p>
           <p>
             <strong>Laptop only.</strong> Run <code>hq start all</code>. The web server binds to loopback. Set
@@ -697,17 +663,14 @@ const updateSteps = [
             <a href={`${REPO_BLOB}/docs/HQ_LITE.md`}>docs/HQ_LITE.md</a>.
           </p>
           <p>
-            <strong>An Android phone.</strong> The <code>mobile</code> profile is Full HQ for
-            a machine with no shell sandbox, no <code>git</code> and no self-updater, plus a data saver. Install
-            the signed app from the download link; the source is in <code>apps/android</code>. It is not yet verified that a sleeping,
-            unplugged phone answers in time. See <a href={`${REPO_BLOB}/docs/HQ_MOBILE.md`}>docs/HQ_MOBILE.md</a>
+            <strong>An Android phone.</strong> The <code>mobile</code> profile leaves out the local agent shell,
+            local git tools and the server updater. Install the signed APK and use Settings, Updates for app updates. See <a href={`${REPO_BLOB}/docs/HQ_MOBILE.md`}>docs/HQ_MOBILE.md</a>
             and <a href={`${REPO_BLOB}/apps/android/README.md`}>apps/android/README.md</a>.
           </p>
           <p>
-            <strong>A device behind NAT, with <code>hq edge</code>.</strong> A public forwarder you run yourself
-            on a machine you control. It reads only the TLS server name, never decrypts, and passes the bytes
-            to the registered device over an iroh stream. TLS ends on the device, which holds its own
-            certificate. It is off by default and there is no project-run edge. See
+            <strong>A device behind NAT, with <code>hq edge</code>.</strong> A public forwarder you run yourself.
+            It routes by TLS server name and passes the encrypted connection over iroh to the registered
+            device. The device terminates TLS with its own certificate. See
             <a href={`${REPO_BLOB}/docs/EDGE.md`}>docs/EDGE.md</a>.
           </p>
           <p>
@@ -718,15 +681,14 @@ const updateSteps = [
             it from source. See <a href={`${REPO_BLOB}/docs/PRIVATE_NETWORK.md`}>docs/PRIVATE_NETWORK.md</a>.
           </p>
           <p>
-            Only one shape publishes anything: a plain MCP endpoint goes through a proxy that exposes
-            <code>/mcp</code> and <code>/health</code> and nothing else, with an API key set. <code>/ws</code>
-            and <code>/api</code> must never be public. A host runs one deploy path only: the pull updater, or a
-            manual build, not both. Steps are on the <a href="/install/">install page</a> and in
+            To publish MCP through a reverse proxy, expose <code>/mcp</code> and <code>/health</code>, require
+            authentication for MCP and keep <code>/ws</code> and <code>/api</code> private. Use one update path
+            per host, either the pull updater or a manual build. Steps are on the <a href="/install/">install page</a> and in
             <a href={links.deployReadme}>deploy/README.md</a>.
           </p>
         </div>
         <div class="doc-viz">
-          <div class="viz topo-viz" role="img" aria-label="A laptop or server pairs with the phone, then reaches HQ over an encrypted peer-to-peer link. Only a keyed MCP endpoint may be public.">
+          <div class="viz topo-viz" role="img" aria-label="A laptop or server pairs with the phone, then reaches HQ over an encrypted peer-to-peer link. A public MCP proxy requires a key.">
             <span class="label">Phone as home base</span>
             <span class="tp-track"><span class="tpk"></span></span>
             <span class="topo">
@@ -735,7 +697,7 @@ const updateSteps = [
               <span class="pill glass-light">QR + six digits</span><span class="arrow" aria-hidden="true">&#8250;</span>
               <span class="pill pill-green">Phone (HQ)</span>
             </span>
-            <span class="public glass-light"><strong>Public:</strong> only <code>/mcp</code> and <code>/health</code> with a key, and nothing else.</span>
+            <span class="public glass-light"><strong>Public MCP proxy</strong> exposes <code>/mcp</code> and <code>/health</code>. MCP needs a key.</span>
           </div>
           <details class="more"><summary>Full diagram and text description</summary><Diagram d={topologies} /></details>
         </div>

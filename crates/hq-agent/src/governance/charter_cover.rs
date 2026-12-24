@@ -18,6 +18,8 @@ use std::path::PathBuf;
 
 use hq_core::charter::Class;
 use hq_core::envelope::Cover;
+use hq_tools::host_run::repo_facts::{self, RepoFacts};
+use hq_tools::host_run::{outbound, rule, walk_away};
 use serde_json::Value;
 
 use super::OwnerApproval;
@@ -43,16 +45,32 @@ fn working_dir() -> Option<String> {
 }
 
 impl OwnerApproval {
+    /// When the owner's walk-away ends, while one is on. A store that cannot be read says none.
+    pub fn walking_away(&self) -> Option<i64> {
+        hq_db::charters::walk_away_now(&self.db, chrono::Utc::now().timestamp())
+            .inspect_err(|e| tracing::warn!(%e, "owner approval: reading the walk-away failed"))
+            .ok()
+            .flatten()
+            .map(|row| row.ends_at)
+    }
+
     /// Whether the chat's charter covers `tool` with `args`, so it runs with no card. Everything
     /// that is not covered, floor or outside the scope, asks as it always did. A store that cannot
     /// be read covers nothing. Every covered call, and every call left to the owner, is logged.
-    pub fn charter_cover(&self, tool: &str, args: &Value, tainted: bool) -> Option<CharterCover> {
+    /// `repo` is what the computer a `host_run` names said about the folder (`repo_facts`).
+    pub fn charter_cover(
+        &self,
+        tool: &str,
+        args: &Value,
+        tainted: bool,
+        repo: Option<&RepoFacts>,
+    ) -> Option<CharterCover> {
         let now = chrono::Utc::now().timestamp();
         // The chat's own charter first, then the owner's walk-away mode (`hq_core::walk_away`),
         // which covers every chat. Either may cover the call; the floor is checked in both.
         [self.scope.as_str(), hq_core::walk_away::SCOPE]
             .into_iter()
-            .find_map(|scope| self.cover_in(scope, tool, args, tainted, now))
+            .find_map(|scope| self.cover_in(scope, tool, args, tainted, repo, now))
     }
 
     fn cover_in(
@@ -61,6 +79,7 @@ impl OwnerApproval {
         tool: &str,
         args: &Value,
         tainted: bool,
+        repo: Option<&RepoFacts>,
         now: i64,
     ) -> Option<CharterCover> {
         let row = match hq_db::charters::active_for_scope(&self.db, scope, now) {
@@ -93,6 +112,7 @@ impl OwnerApproval {
             args,
             working_dir().as_deref(),
             charter.is_walk_away(),
+            repo,
         ) else {
             // A tool no class names: only a grant the owner answered "for this charter".
             let granted =
@@ -116,8 +136,6 @@ impl OwnerApproval {
             log(&class_name, &subject, verdict.verdict(), verdict.why());
             return None;
         };
-        // Walk-away's own reach (settings, scripts, installs, feature-branch pushes) is steered by
-        // text from outside as easily as a file edit, so it stops with the chat's first read of it.
         // Walk-away is the owner's own decision to leave HQ running and not be asked: what the
         // chat read does not stop it (their word, 2026-12-21). A chat's own charter keeps the rule.
         // The floor above, and every rule that forces a card by itself, still apply.
@@ -190,7 +208,7 @@ impl GovernedTool {
     /// is refused because the turn read outside text still waits for the owner.
     ///
     /// Returns `true` when the call is covered (and marks it the way an approval would).
-    pub(super) fn unattended_charter_cover(&self, args: &mut Value) -> bool {
+    pub(super) async fn unattended_charter_cover(&self, args: &mut Value) -> bool {
         let tool = self.inner.name();
         if tool != hq_tools::host_run::TOOL || !self.taint.is_unattended() {
             return false;
@@ -198,19 +216,65 @@ impl GovernedTool {
         let Some(raiser) = &self.park_raiser else {
             return false;
         };
-        if host_probe_asks(tool, args, &self.taint)
+        let approval = raiser.approval();
+        // A look outside what such a turn may do by itself waits, except while the owner is away.
+        if (host_probe_asks(tool, args, &self.taint) && approval.walking_away().is_none())
             || tainted_reason_for(tool, self.inner.category(), args, &self.taint).is_some()
         {
             return false;
         }
-        let Some(cover) = raiser.charter_cover(tool, args, self.taint.is_tainted()) else {
-            return false;
+        self.charter_covers(approval, args).await
+    }
+
+    /// Whether a charter covers this call, which then carries every mark its tool needs to run it.
+    pub(super) async fn charter_covers(&self, approval: &OwnerApproval, args: &mut Value) -> bool {
+        let tool = self.inner.name();
+        let away = tool == hq_tools::host_run::TOOL && approval.walking_away().is_some();
+        // What is checked out and where `origin` goes are the computer's to say, not the hub's disk.
+        let repo = if away && walk_away::needs_repo_facts(args) {
+            repo_facts::read(args).await
+        } else {
+            None
         };
+        let cover = approval.charter_cover(tool, args, self.taint.is_tainted(), repo.as_ref());
+        let Some(cover) = cover else {
+            return away && self.clean_push_while_away(approval, args).await;
+        };
+        if let Some(roots) = &cover.confine
+            && let Some(map) = args.as_object_mut()
+        {
+            map.insert(
+                folder_scope::CONFINE_ARG.into(),
+                roots.iter().map(|r| r.to_string_lossy()).collect(),
+            );
+        }
         if cover.host_run {
             Self::mark_host_run(args);
             Self::mark_pushed_scanned(tool, args);
             hq_tools::host_run::restore::mark_cover(args);
         }
+        true
+    }
+
+    /// A push of a feature branch to a repository the walk-away does not list, which is most of the
+    /// owner's: it goes when everything it would send was read on its computer and is clean, the
+    /// same check a standing rule needs, and only while the owner is still away when it goes. Not
+    /// once the chat has read from a cloud account.
+    async fn clean_push_while_away(&self, approval: &OwnerApproval, args: &mut Value) -> bool {
+        if !rule::pushes_one_branch(args) || self.taint.used_cloud() || approval.push_tripped() {
+            return false;
+        }
+        let Some((Some(project), outbound::Verdict::Clear(_))) =
+            outbound::check_rule_push(args).await
+        else {
+            return false;
+        };
+        let db = approval.db.clone();
+        rule::vouch(args, move || {
+            hq_db::charters::walking_away(&db, chrono::Utc::now().timestamp())
+        });
+        Self::mark_host_run(args);
+        Self::mark_rule(args, &project);
         true
     }
 }

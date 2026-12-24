@@ -35,7 +35,12 @@ const CLOCK_SLACK: Duration = Duration::from_secs(2);
 /// Tools whose own result names a source note or takes one as `path`. The other tools in
 /// `hq_tools::deliver::FILE_TOOLS` (`file_deliver`, `convert_from_markdown`) name no source, so
 /// nothing can say their file is free of private words.
-const SOURCED_TOOLS: &[&str] = &["office_export", "vault_export", "vault_export_pdf"];
+const SOURCED_TOOLS: &[&str] = &[
+    "office_export",
+    "canvas",
+    "vault_export",
+    "vault_export_pdf",
+];
 
 /// One file ready to send: where it is, and the name the chat shows.
 #[derive(Debug, Clone, PartialEq, Eq)]
