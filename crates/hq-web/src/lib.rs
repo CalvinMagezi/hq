@@ -92,6 +92,7 @@ mod settings_api;
 mod settings_cards;
 mod setup_api;
 mod shelf_api;
+mod signature_api;
 mod standing_allow;
 mod star_api;
 pub mod stop_everything;

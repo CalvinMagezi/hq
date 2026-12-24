@@ -76,8 +76,8 @@ async fn view_of(state: &WsState, card: Card) -> Option<CardView> {
         Card::Notifications => Some(notifications::view(state)),
         Card::Briefs => Some(briefs::view(state)),
         Card::Spending => Some(spending::view(state)),
-        // The phone holds this one (`Home::Device`); the server has no side of it.
-        Card::Calendar => None,
+        // The app draws these (`Home::Device`); the card routes have no side of them.
+        Card::Calendar | Card::Signature => None,
     }
 }
 
@@ -91,7 +91,7 @@ async fn apply_to(state: &WsState, card: Card, change: Change) -> Result<Applied
         Card::Notifications => notifications::write,
         Card::Briefs => briefs::write,
         Card::Spending => spending::write,
-        Card::Calendar => return Err(Refusal::UnknownRow),
+        Card::Calendar | Card::Signature => return Err(Refusal::UnknownRow),
     };
     apply_row(state, card, change, write).await
 }

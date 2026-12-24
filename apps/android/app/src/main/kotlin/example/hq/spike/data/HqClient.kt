@@ -412,6 +412,10 @@ class HqClient(private val token: () -> String, private val base: String = LOCAL
     /** A PUT with a JSON body whose answer is a JSON object, or none. */
     suspend fun putJson(path: String, body: JSONObject): JSONObject = send(authed(path).put(json(body)).build()) { if (it.isBlank()) JSONObject() else JSONObject(it) }
 
+    /** A POST of a file's own bytes, for a route that reads them as they are, with a JSON object back. */
+    suspend fun postBytes(path: String, bytes: ByteArray, mime: String): JSONObject =
+        send(authed(path).post(bytes.toRequestBody(mime.toMediaTypeOrNull())).build()) { if (it.isBlank()) JSONObject() else JSONObject(it) }
+
     suspend fun deleteAt(path: String) { send(authed(path).delete().build()) { } }
 
     suspend fun deleteJson(path: String): JSONObject = send(authed(path).delete().build()) { if (it.isBlank()) JSONObject() else JSONObject(it) }
