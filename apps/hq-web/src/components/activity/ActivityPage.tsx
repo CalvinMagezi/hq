@@ -6,6 +6,8 @@ import { disconnect, fetchActivity, fetchReach, setKeyPaused, type When } from '
 import { toastNotice } from '~/lib/toast'
 import { t } from '~/strings'
 import { DoneView, ReachView } from './ActivityViews'
+import { LoadFailed } from '~/components/ui/LoadFailed'
+import { failWords } from '~/lib/failWords'
 
 const POLL_MS = 30_000
 
@@ -16,7 +18,7 @@ interface Change {
   run(): Promise<unknown>
 }
 
-const why = (e: unknown) => (e as { message?: string } | null)?.message ?? ''
+const why = (e: unknown) => failWords(e, '')
 
 export interface ActivitySearch {
   when?: When
@@ -73,12 +75,7 @@ export function ActivityPage({ search, onSearch }: { search: ActivitySearch; onS
           <div className="hq-inbox-body">
             <div className="a-wrap flex flex-col gap-4">
               {shown.isError && (
-                <p role="alert" className="a-body-sm a-warn-t">
-                  {t('act_load_failed', { reason: why(shown.error) })}{' '}
-                  <button type="button" className="a-link" onClick={() => void shown.refetch()}>
-                    {t('act_retry')}
-                  </button>
-                </p>
+                <LoadFailed text={t('act_load_failed', { reason: why(shown.error) })} onRetry={() => void shown.refetch()} />
               )}
               {tab === 'done' ? (
                 <DoneView

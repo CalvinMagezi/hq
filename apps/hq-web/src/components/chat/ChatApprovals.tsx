@@ -6,7 +6,6 @@ import { SandboxGrantCard } from '~/components/ui/SandboxGrantCard'
 import { SecretRequestCard } from '~/components/ui/SecretRequestCard'
 import {
   PENDING_SECRETS_QUERY_KEY,
-  listPendingSecrets,
   secretReceiptText,
   type SecretResolution,
 } from '~/lib/secretsApi'
@@ -16,7 +15,7 @@ import { WaitingButtons } from '~/components/notifications/WaitingButtons'
 import { SignOffActions, signOffKind } from '~/components/notifications/SignOffItem'
 import { ReviewedSafeButton } from './ReviewedSafeButton'
 import { HqHttpError } from '~/lib/hqAuth'
-import { approvalsForThread, liveAndStubs, mustReadFirst, otherChatApprovals, splitSaid } from '~/lib/chatApprovals'
+import { approvalsForThread, foldOthers, liveAndStubs, mustReadFirst, otherChatApprovals, runsSomething, splitSaid } from '~/lib/chatApprovals'
 import { executeNotificationAction, fetchNotificationsClient, type NotificationItem, type ThreadRefresh } from '~/lib/notificationsApi'
 import {
   SANDBOX_GRANTS_QUERY_KEY,
@@ -35,10 +34,10 @@ import { paneShowsRequests } from '~/lib/workPane'
 import { useWorkPane, usePane } from '~/store/workPaneStore'
 import { useHQStore } from '~/store/hqStore'
 import { useLiveRunning } from '~/store/threadStore'
-import { useWS } from '~/context/WebSocketContext'
-import { useRefreshOn } from '~/lib/useRefreshOn'
+import { useCatchUp, useRefreshOn } from '~/lib/useRefreshOn'
 import { t, tn } from '~/strings'
 import { clockTime } from '~/lib/time'
+import { usePendingSecrets } from '~/lib/usePendingSecrets'
 
 type ApprovalAction =
   | 'approve'
@@ -57,10 +56,8 @@ type ApprovalAction =
 
 /** Fallbacks only: the socket says when something changed (see the events below). */
 export const APPROVALS_FALLBACK_MS = 30_000
-export const SECRETS_IDLE_FALLBACK_MS = 180_000
 /** A new, answered or put-back item, here or on another screen. */
 export const APPROVAL_EVENTS = ['inbox:change', 'notification:resolved', 'notification:restored'] as const
-export const SECRET_EVENTS = ['secret_request_created', 'secret_request_resolved'] as const
 /** Answered cards kept on screen with their outcome, newest first, so the slot never fills with old answers. */
 const RESOLVED_SHOWN = 3
 /** Delay before an answered approval card clears itself from the slot above the composer. */
@@ -103,34 +100,14 @@ export function ChatApprovals({ threadId, sessionIds = [], waiting, onKeepGoing,
     enabled: !!threadId,
     refetchInterval: APPROVALS_FALLBACK_MS,
   })
-  const pendingSecretsQuery = useQuery({
-    queryKey: PENDING_SECRETS_QUERY_KEY,
-    queryFn: listPendingSecrets,
-    enabled: !!threadId,
-    // A secret is asked for mid-reply or by a running helper, and is rare: the socket says so, this only covers a missed event.
-    refetchInterval: (q) => ((q.state.data?.length ?? 0) > 0 ? APPROVALS_FALLBACK_MS : SECRETS_IDLE_FALLBACK_MS),
-    retry: false,
-  })
+  const pendingSecretsQuery = usePendingSecrets(!!threadId)
   const refreshList = useCallback(
     () => (threadId ? client.invalidateQueries({ queryKey: ['chat-approvals', threadId] }) : undefined),
     [threadId, client],
   )
-  const refreshSecrets = useCallback(
-    () => (threadId ? client.invalidateQueries({ queryKey: PENDING_SECRETS_QUERY_KEY }) : undefined),
-    [threadId, client],
-  )
   useRefreshOn(APPROVAL_EVENTS, refreshList)
-  useRefreshOn(SECRET_EVENTS, refreshSecrets)
   // Events sent while the socket was down are gone, so a reconnect looks once.
-  const { connected } = useWS()
-  const wasConnected = useRef(connected)
-  useEffect(() => {
-    if (connected && !wasConnected.current) {
-      void refreshList()
-      void refreshSecrets()
-    }
-    wasConnected.current = connected
-  }, [connected, refreshList, refreshSecrets])
+  useCatchUp(refreshList)
   const [secretReceipts, setSecretReceipts] = useState<SecretResolution[]>([])
   const [busy, setBusy] = useState<string | null>(null)
   const [errors, setErrors] = useState<Record<string, string | null>>({})
@@ -178,6 +155,8 @@ export function ChatApprovals({ threadId, sessionIds = [], waiting, onKeepGoing,
   const pane = usePane(threadId)
   const paneOpen = paneShowsRequests(pane)
   const { live, stubs: waitingStubs } = liveAndStubs(pending, paneOpen)
+  const others = foldOthers(otherPending, paneOpen, live.length > 0)
+  const showNeeds = () => threadId && useWorkPane.getState().showTab(threadId, 'needs')
   const hasSandboxGrant = pending.some(isSandboxGrantNotification) || otherPending.some(isSandboxGrantNotification)
   const grants = useQuery({
     queryKey: SANDBOX_GRANTS_QUERY_KEY,
@@ -275,8 +254,8 @@ export function ChatApprovals({ threadId, sessionIds = [], waiting, onKeepGoing,
     return otherwise ? <div className="hq-slot">{otherwise}</div> : null
   }
   return (
-    <div className="shrink-0 max-h-[45dvh] overflow-y-auto overscroll-contain px-3 sm:px-6 pb-2">
-      <div className="max-w-4xl mx-auto space-y-2">
+    <div className="hq-slot max-h-[45dvh] overflow-y-auto overscroll-contain">
+      <div className="max-w-[728px] mx-auto space-y-2">
         {resolved.map((item) => (
           <section key={item.id} className="a-card" data-testid="approval-resolved" aria-label={item.title}>
             <div className="flex items-center justify-between gap-2">
@@ -323,7 +302,7 @@ export function ChatApprovals({ threadId, sessionIds = [], waiting, onKeepGoing,
             error={errors[item.id] ?? null}
             onAnswer={(a, opts) => void answer(item, a, opts)}
             onDialogAnswered={onDialogAnswered}
-                    onAskAnswered={onAskAnswered}
+            onAskAnswered={onAskAnswered}
             reviewedThrough={reviewedThrough}
             streaming={isStreaming}
             onReviewed={() => void client.invalidateQueries({ queryKey: key })}
@@ -331,60 +310,35 @@ export function ChatApprovals({ threadId, sessionIds = [], waiting, onKeepGoing,
           />
         ))}
         {waitingStubs.map((item) => (
-          <button
-            key={item.id}
-            type="button"
-            className="hq-stub"
-            aria-label={t('chat_stub_open', { title: item.title })}
-            onClick={() => threadId && useWorkPane.getState().showTab(threadId, 'needs')}
-          >
-            <span className="a-dot warn" aria-hidden="true" />
-            <span className="hq-stub-main">
-              <b>{item.title}</b>
-              <span className="a-body-sm a-muted">{t('chat_stub_waiting')}</span>
-            </span>
-            <ChevronRight className="a-ic sm a-muted" aria-hidden="true" />
-          </button>
+          <Stub key={item.id} title={item.title} line={t('chat_stub_waiting')} onOpen={showNeeds} />
         ))}
-        {otherPending.length > 0 && (
+        {others.live && (
           <>
             <p className="text-xs a-muted px-1 pt-1" data-testid="chat-other-approvals-header">
               {t('chat_approval_other_header')}
             </p>
-            {paneOpen
-              ? otherPending.map((item) => (
-                  <button
-                    key={item.id}
-                    type="button"
-                    className="hq-stub"
-                    aria-label={t('chat_stub_open', { title: item.title })}
-                    onClick={() => threadId && useWorkPane.getState().showTab(threadId, 'needs')}
-                  >
-                    <span className="a-dot warn" aria-hidden="true" />
-                    <span className="hq-stub-main">
-                      <b>{item.title}</b>
-                      <span className="a-body-sm a-muted">{t('chat_stub_waiting')}</span>
-                    </span>
-                    <ChevronRight className="a-ic sm a-muted" aria-hidden="true" />
-                  </button>
-                ))
-              : otherPending.map((item) => (
-                  <ApprovalEntry
-                    key={item.id}
-                    item={item}
-                    threadId={threadId}
-                    canReview={false}
-                    grants={grants.data?.grants}
-                    starters={starters.data?.starters}
-                    busy={busy === item.id}
-                    error={errors[item.id] ?? null}
-                    onAnswer={(a, opts) => void answer(item, a, opts)}
-                    onDialogAnswered={onDialogAnswered}
-                    onAskAnswered={onAskAnswered}
-                    onReviewed={() => void client.invalidateQueries({ queryKey: key })}
-                  />
-                ))}
+            <ApprovalEntry
+              key={others.live.id}
+              item={others.live}
+              threadId={threadId}
+              canReview={false}
+              grants={grants.data?.grants}
+              starters={starters.data?.starters}
+              busy={busy === others.live.id}
+              error={errors[others.live.id] ?? null}
+              onAnswer={(a, opts) => others.live && void answer(others.live, a, opts)}
+              onDialogAnswered={onDialogAnswered}
+              onAskAnswered={onAskAnswered}
+              onReviewed={() => void client.invalidateQueries({ queryKey: key })}
+            />
           </>
+        )}
+        {others.behind.length > 0 && (
+          <Stub
+            title={others.behind.length === 1 ? others.behind[0].title : t('approval_banner_more', { n: others.behind.length })}
+            line={t('chat_approval_other_header')}
+            onOpen={showNeeds}
+          />
         )}
         {pending.length === 0 && waiting && answered === 0 && (
           <section className="a-card" aria-label={t('chat_approval_head')}>
@@ -405,6 +359,20 @@ export function ChatApprovals({ threadId, sessionIds = [], waiting, onKeepGoing,
         {showSummary && <p className="text-xs a-muted px-1">{tn('chat_approval_summary', answered)}</p>}
       </div>
     </div>
+  )
+}
+
+/** A request that waits its turn: one line that opens Needs you beside the chat. */
+function Stub({ title, line, onOpen }: { title: string; line: string; onOpen: () => void }) {
+  return (
+    <button type="button" className="hq-stub" aria-label={t('chat_stub_open', { title })} onClick={onOpen}>
+      <span className="a-dot warn" aria-hidden="true" />
+      <span className="hq-stub-main">
+        <b>{title}</b>
+        <span className="a-body-sm a-muted">{line}</span>
+      </span>
+      <ChevronRight className="a-ic sm a-muted" aria-hidden="true" />
+    </button>
   )
 }
 
@@ -506,7 +474,7 @@ function ApprovalEntry({ item, threadId, canReview = true, grants, starters, bus
   return (
     <div>
       <p className="text-xs font-semibold px-1 pb-1">
-        {item.metadata.approval ? t('chat_approval_head') : item.title} · <span style={{ color: 'var(--warn)' }}>{t('chat_approval_state')}</span>
+        {item.metadata.approval && canReview ? t('chat_approval_head') : item.title} · <span style={{ color: 'var(--warn)' }}>{t('chat_approval_state')}</span>
       </p>
       {said && (
         <p className="text-xs" data-testid="approval-said">
@@ -514,9 +482,11 @@ function ApprovalEntry({ item, threadId, canReview = true, grants, starters, bus
         </p>
       )}
       <ApprovalCard
+        title={item.title}
         quoteTitle={t('approval_quote_chat')}
         summary={item.metadata.approval?.summary}
         message={item.waiting?.quote}
+        runs={runsSomething(item)}
         tool={item.metadata.approval?.tool}
         args={item.metadata.approval?.args}
         inWords={item.metadata.approval?.words ?? (rest || item.description)}

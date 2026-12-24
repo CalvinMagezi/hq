@@ -21,6 +21,9 @@ type State =
   | { kind: 'shown'; card: Card; said?: 'moved' | 'failed'; busy?: boolean }
   | { kind: 'done'; card: Card; summary: string; undo?: CardUndo; busy?: boolean }
 
+/** Cards only the phone holds the value of (`Home::Device` in crates/hq-core/src/settings_cards.rs). */
+const PHONE_CARDS = new Set(['calendar'])
+
 /**
  * A settings card under a reply. It reads the card from HQ every time it is drawn, so an old card shows what is true now. A tap changes
  * exactly one row and is the owner's approval; the card then collapses to one line with Undo. A row that moved on since the card was
@@ -57,7 +60,7 @@ export function SettingsCard({ id }: { id: string }) {
   return (
     <section className="hq-scard a-card" aria-label={state.kind === 'shown' || state.kind === 'done' ? state.card.title : undefined}>
       {state.kind === 'loading' && <p className="a-cap a-muted">{t('settings_card_loading')}</p>}
-      {state.kind === 'unreadable' && <p className="a-cap a-muted">{t('settings_card_unreadable')}</p>}
+      {state.kind === 'unreadable' && <p className="a-cap a-muted">{t(PHONE_CARDS.has(id) ? 'settings_card_on_phone' : 'settings_card_unreadable')}</p>}
       {state.kind === 'shown' && body(state.card, !!state.busy, state.said)}
       {state.kind === 'done' && (
         <>

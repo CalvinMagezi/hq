@@ -257,8 +257,8 @@ export function DrivingStrip({ sessions, onOpen }: { sessions: WatchedSession[];
         ? t('chat_driving_one', { agent: agentName(one.harness), task: one.task.display_id })
         : t('chat_driving_one_no_task', { agent: agentName(one.harness) })
   return (
-    <button type="button" className="a-btn quiet compact" style={{ alignSelf: 'flex-start' }} onClick={onOpen}>
-      {text}
+    <button type="button" className="a-btn quiet compact hq-driving" onClick={onOpen}>
+      <span>{text}</span>
     </button>
   )
 }

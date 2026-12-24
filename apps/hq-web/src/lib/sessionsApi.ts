@@ -191,6 +191,9 @@ export const isBlocked = (s: Pick<HarnessSession, 'status' | 'agent_status'>) =>
 export const canSend = (s: Pick<HarnessSession, 'status' | 'alive' | 'reachable'>) =>
   s.status === 'running' && s.alive !== false && s.reachable !== false
 
+/** Still running as far as HQ knows, but it cannot be read or written to now. */
+export const isAway = (s: Pick<HarnessSession, 'status' | 'alive' | 'reachable'>) => s.status === 'running' && !canSend(s)
+
 export interface HostWorkspace {
   root: string
   os: string

@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState, useRef } from 'react'
 import { marked } from 'marked'
 import DOMPurify from 'dompurify'
+import { ChevronRight } from 'lucide-react'
 import { t, tn } from '~/strings'
 import { SelectionToolbar } from './SelectionToolbar'
 import { Sheet } from './ui/Sheet'
@@ -80,7 +81,10 @@ function configureMarked() {
                 const highlighted = coloured ?? `<pre><code>${escapeHtml(token.text)}</code></pre>`
                 // Not coloured yet only because the highlighter is still on its way: the viewer draws the block again then.
                 const waiting = coloured === null && !highlighterIfLoaded() ? ` ${PENDING_COLOUR}` : ''
-                return `<div class="code-block-wrapper"${waiting}>${langLabel ? `<div class="code-block-header">${langLabel}</div>` : ''}<button class="code-copy-btn" data-copy-text="${encodeURIComponent(token.text)}">Copy</button>${highlighted}</div>`
+                return `<div class="code-block-wrapper"${waiting}>${langLabel ? `<div class="code-block-header">${langLabel}</div>` : ''}<button class="code-copy-btn" data-copy-text="${encodeURIComponent(token.text)}">${escapeHtml(t('chat_copy'))}</button>${highlighted}</div>`
+            },
+            checkbox(token: any) {
+                return `<input type="checkbox" disabled${token.checked ? ' checked' : ''} aria-label="${escapeHtml(t(token.checked ? 'note_box_ticked' : 'note_box_empty'))}"> `
             },
             // A backticked vault path opens the note, the way agents most often name one in chat.
             codespan(token: any) {
@@ -113,7 +117,7 @@ export function tableBlock(token: { header: any[]; rows: any[][] }, inline: (tok
         `<div class="hq-blk-h"><span>${size}</span>` +
         `<button type="button" class="a-ib sm" data-table-copy aria-label="${escapeHtml(t('chat_table_copy'))}"><span class="hq-ic hq-ic-copy" aria-hidden="true"></span></button>` +
         `<button type="button" class="a-ib sm" data-table-expand aria-label="${escapeHtml(t('chat_table_expand'))}"><span class="hq-ic hq-ic-expand" aria-hidden="true"></span></button></div>`
-    return `<div class="hq-blk">${bar}<div class="a-scroll-x"><table class="a-table"><thead><tr>${head}</tr></thead><tbody>${rows}</tbody></table></div></div>`
+    return `<div class="hq-blk">${bar}<div class="a-scroll-x" tabindex="0" role="region" aria-label="${size}"><table class="a-table"><thead><tr>${head}</tr></thead><tbody>${rows}</tbody></table></div></div>`
 }
 
 /** A table's cells as tab-separated lines, the way a spreadsheet pastes them. */
@@ -132,8 +136,7 @@ export function MarkdownViewer({ content, activePath, zoom, bare, onOpenFile }: 
     // The same object while the html is the same: React 19 sets innerHTML again for a new `{ __html }`
     // object even when the text is equal, which redrew every message in the chat on each keystroke.
     const inner = useMemo(() => ({ __html: html }), [html])
-    const [frontmatter, setFrontmatter] = useState<Record<string, any>>({})
-    const [metaOpen, setMetaOpen] = useState(false)
+    const [frontmatter, setFrontmatter] = useState<Record<string, string>>({})
     // A table opened on its own, at the width the page allows.
     const [expanded, setExpanded] = useState<string | null>(null)
     const containerRef = useRef<HTMLDivElement>(null)
@@ -151,7 +154,7 @@ export function MarkdownViewer({ content, activePath, zoom, bare, onOpenFile }: 
         async function processContent() {
             // 1. Extract frontmatter
             let md = content || ''
-            let fm: Record<string, any> = {}
+            const fm: Record<string, string> = {}
 
             // Chat replies have no frontmatter, and one may open with a horizontal rule.
             const fmMatch = bare ? null : md.match(/^\uFEFF?---\r?\n([\s\S]*?)\r?\n---\r?\n/)
@@ -214,8 +217,8 @@ export function MarkdownViewer({ content, activePath, zoom, bare, onOpenFile }: 
             if (btn) {
                 const text = decodeURIComponent(btn.getAttribute('data-copy-text') ?? '')
                 navigator.clipboard.writeText(text).then(() => {
-                    btn.textContent = 'Copied!'
-                    setTimeout(() => { btn.textContent = 'Copy' }, 1500)
+                    btn.textContent = t('chat_copied')
+                    setTimeout(() => { btn.textContent = t('chat_copy') }, 1500)
                 }).catch(() => {})
                 return
             }
@@ -301,29 +304,21 @@ export function MarkdownViewer({ content, activePath, zoom, bare, onOpenFile }: 
         <div className="markdown-viewer relative" key={activePath} ref={containerRef} style={zoom && zoom !== 1 ? { zoom: `${zoom}` } as React.CSSProperties : undefined}>
             {!bare && <SelectionToolbar containerRef={containerRef} onSendAction={handleSendSelection} />}
             {!bare && Object.keys(frontmatter).length > 0 && (
-                <div className="mb-6 rounded" style={{ background: 'var(--surface-200)', border: '1px solid var(--hairline)' }}>
-                    <button
-                        onClick={() => setMetaOpen(!metaOpen)}
-                        className="w-full min-h-[44px] text-left px-3 py-2 text-xs font-mono font-bold flex justify-between items-center"
-                        style={{ color: 'var(--ink-muted)', cursor: 'pointer' }}
-                    >
-                        <span>📄 METADATA</span>
-                        <span>{metaOpen ? '▾' : '▸'}</span>
-                    </button>
-
-                    {metaOpen && (
-                        <div className="px-3 pb-3 text-xs font-mono border-t" style={{ borderColor: 'var(--hairline)' }}>
-                            <div className="grid grid-cols-1 gap-1 pt-2">
-                                {Object.entries(frontmatter).map(([k, v]) => (
-                                    <div key={k} className="flex">
-                                        <span className="w-24 opacity-60" style={{ color: 'var(--text-blue)' }}>{k}</span>
-                                        <span className="truncate" style={{ color: 'var(--ink)' }}>{v as React.ReactNode}</span>
-                                    </div>
-                                ))}
+                <details className="md-props">
+                    <summary>
+                        <ChevronRight className="a-ic xs" aria-hidden="true" />
+                        {t('note_properties')}
+                        <em className="a-count">{Object.keys(frontmatter).length}</em>
+                    </summary>
+                    <dl>
+                        {Object.entries(frontmatter).map(([k, v]) => (
+                            <div key={k}>
+                                <dt>{k}</dt>
+                                <dd>{v}</dd>
                             </div>
-                        </div>
-                    )}
-                </div>
+                        ))}
+                    </dl>
+                </details>
             )}
 
             <div

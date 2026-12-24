@@ -62,12 +62,15 @@ export function CopyPathMenu({ menu, onClose, onLinked, zoom, width }: {
 }) {
     const [copied, setCopied] = useState<'link' | 'rel' | 'abs' | 'content' | null>(null)
     const [linkFailed, setLinkFailed] = useState(false)
+    const [failed, setFailed] = useState<'rel' | 'abs' | 'content' | null>(null)
     const ref = useRef<HTMLDivElement | null>(null)
 
     useEffect(() => {
         if (!menu) return
         setCopied(null)
         setLinkFailed(false)
+        setFailed(null)
+        const opener = document.activeElement
         const dismiss = (e: Event) => {
             if (ref.current && e.target instanceof Node && ref.current.contains(e.target)) return
             onClose()
@@ -85,6 +88,8 @@ export function CopyPathMenu({ menu, onClose, onLinked, zoom, width }: {
             window.removeEventListener('pointerdown', dismiss)
             window.removeEventListener('scroll', dismiss, true)
             window.removeEventListener('keydown', onKey)
+            // The menu took the focus with it: give it back to the button that opened it.
+            if (document.activeElement === document.body && opener instanceof HTMLElement && opener.isConnected) opener.focus({ preventScroll: true })
         }
     }, [menu, onClose])
 
@@ -110,12 +115,14 @@ export function CopyPathMenu({ menu, onClose, onLinked, zoom, width }: {
 
     const doCopy = async (kind: 'rel' | 'abs' | 'content') => {
         let text = menu.relPath
+        setFailed(null)
         if (kind === 'content') {
             try {
                 const note = await getNote(menu.relPath)
                 if (note.isDir) return
                 text = note.content
             } catch {
+                setFailed(kind)
                 return
             }
         } else if (kind === 'abs') {
@@ -123,38 +130,46 @@ export function CopyPathMenu({ menu, onClose, onLinked, zoom, width }: {
                 const res = await getVaultRoot()
                 text = `${res.path.replace(/\/$/, '')}/${menu.relPath}`
             } catch {
-                text = menu.relPath
+                setFailed(kind)
+                return
             }
         }
         if (await copyText(text)) {
             setCopied(kind)
             setTimeout(onClose, 650)
+        } else {
+            setFailed(kind)
         }
     }
 
     const row = (kind: 'rel' | 'abs' | 'content', label: string) => (
         <button type="button" role="menuitem" className="an-mi2" onClick={() => doCopy(kind)}>
             {copied === kind ? <Check className="a-ic" aria-hidden="true" /> : <Copy className="a-ic" aria-hidden="true" />}
-            <span><b>{copied === kind ? t('notes_copied') : label}</b></span>
+            <span>
+                <b>{copied === kind ? t('notes_copied') : label}</b>
+                {failed === kind && <i role="alert" style={{ color: 'var(--warn)' }}>{t('notes_copy_failed')}</i>}
+            </span>
         </button>
     )
 
     return (
-        <div ref={ref} role="menu" aria-label={t('notes_more_for_note')} className="a-menu" style={{ position: 'fixed', left, top, width: MENU_W, zIndex: 1000 }}>
-            {isNote && (
-                <button type="button" role="menuitem" className="an-mi2" onClick={doCopyLink}>
-                    {copied === 'link' ? <Check className="a-ic" aria-hidden="true" /> : <Link2 className="a-ic" aria-hidden="true" />}
-                    <span>
-                        <b>{copied === 'link' ? t('notes_link_copied') : t('notes_copy_link')}</b>
-                        <i style={linkFailed ? { color: 'var(--warn)' } : undefined}>
-                            {linkFailed ? t('notes_link_copy_failed') : t('notes_copy_link_hint')}
-                        </i>
-                    </span>
-                </button>
-            )}
-            {row('content', t('notes_copy_text'))}
-            {row('rel', t('note_drawer_copy_path'))}
-            {row('abs', t('notes_copy_full_path'))}
+        <div ref={ref} className="a-menu" style={{ position: 'fixed', left, top, width: MENU_W, zIndex: 1000 }}>
+            <div role="menu" aria-label={t('notes_more_for_note')}>
+                {isNote && (
+                    <button type="button" role="menuitem" className="an-mi2" onClick={doCopyLink}>
+                        {copied === 'link' ? <Check className="a-ic" aria-hidden="true" /> : <Link2 className="a-ic" aria-hidden="true" />}
+                        <span>
+                            <b>{copied === 'link' ? t('notes_link_copied') : t('notes_copy_link')}</b>
+                            <i style={linkFailed ? { color: 'var(--warn)' } : undefined}>
+                                {linkFailed ? t('notes_link_copy_failed') : t('notes_copy_link_hint')}
+                            </i>
+                        </span>
+                    </button>
+                )}
+                {row('content', t('notes_copy_text'))}
+                {row('rel', t('note_drawer_copy_path'))}
+                {row('abs', t('notes_copy_full_path'))}
+            </div>
             {zoom && (
                 <>
                     <div className="a-menu-sep" />

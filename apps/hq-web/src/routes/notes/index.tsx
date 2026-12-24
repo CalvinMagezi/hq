@@ -15,6 +15,7 @@ import { useEdition } from '~/lib/edition'
 import { openNewMeeting } from '~/lib/newMeeting'
 import { useVaultTopicsOn } from '~/lib/vaultTopics'
 import { t } from '~/strings'
+import { useKeyWords } from '~/lib/keyWords'
 import '~/components/vault/notes.css'
 
 export const Route = createFileRoute('/notes/')({
@@ -48,6 +49,7 @@ interface NotesHomeViewProps {
 
 /** Notes home: find, the folders to open, a few short rows, a row of pins, what changed lately. */
 export function NotesHomeView({ pinned, recent, folders, onRetryPinned, onRetryRecent, intro, trashLink, topicsRow, tagHint, onNewMeeting }: NotesHomeViewProps) {
+    const keys = useKeyWords()
     return (
         <Panes
             detailLabel={t('notes_your_notes')}
@@ -60,17 +62,17 @@ export function NotesHomeView({ pinned, recent, folders, onRetryPinned, onRetryR
                                 {t('notes_new_meeting')}
                             </button>
                         )}
-                        <button type="button" className="a-btn compact" onClick={openNewNote} title={t('notes_new_note_key')}>
+                        <button type="button" className="a-btn compact" onClick={openNewNote} title={keys(t('notes_new_note_key'))}>
                             <Plus className="a-ic" aria-hidden="true" />
                             {t('notes_new_note')}
-                            <kbd className="a-kbd an-kbd">{t('notes_new_note_key')}</kbd>
+                            <kbd className="a-kbd an-kbd">{keys(t('notes_new_note_key'))}</kbd>
                         </button>
                     </PaneHead>
                     <div className="an-home">
                         <button type="button" className="a-input an-findpill" onClick={openSearch}>
                             <Search className="a-ic" aria-hidden="true" />
                             <span>{t(tagHint ? 'notes_search_your_notes_tag' : 'notes_search_your_notes')}</span>
-                            <kbd className="a-kbd">{t('search_kbd')}</kbd>
+                            <kbd className="a-kbd">{keys(t('search_kbd'))}</kbd>
                         </button>
                         {topicsRow}
                         {folders.length > 0 && (

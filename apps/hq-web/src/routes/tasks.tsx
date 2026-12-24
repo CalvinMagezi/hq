@@ -67,6 +67,10 @@ import { SweepSheet } from '~/components/tasks/verification/SweepSheet'
 import { AuditSheet } from '~/components/tasks/verification/AuditSheet'
 import { ArchiveSweep } from '~/components/tasks/ArchiveSweep'
 import { shelveNotice, withoutShelved } from '~/components/tasks/shelf'
+import { failWords } from '~/lib/failWords'
+import { LoadFailed } from '~/components/ui/LoadFailed'
+import { Menu } from '~/components/ui/Menu'
+import { dayNumber } from '~/lib/time'
 
 type TasksView = 'list' | 'board' | 'timeline'
 const VIEW_KEY = 'hq.tasks.view'
@@ -113,7 +117,6 @@ interface Undo {
 const FOLDED_SECTIONS_KEY = 'hq-tasks-collapsed-sections'
 const isStringArray = (v: unknown) => Array.isArray(v) && v.every((x) => typeof x === 'string')
 
-const errorMessage = (e: unknown, fallback: string) => (e instanceof Error ? e.message : fallback)
 
 interface TaskFilters {
   statusTab: StatusTab
@@ -143,6 +146,8 @@ function matchesSelection(t: TaskItem, selection: TaskSelection, initiativeById:
 }
 
 function filterTasks(tasks: TaskItem[], f: TaskFilters, initiativeById: Map<string, Initiative>): TaskItem[] {
+  const today = todayDay()
+  const todayStr = formatDay(today)
   return tasks.filter((t) => {
     // A specific status is more precise than the coarse Active/All/Complete
     // tab, so it takes over entirely rather than being ANDed with the tab
@@ -151,11 +156,11 @@ function filterTasks(tasks: TaskItem[], f: TaskFilters, initiativeById: Map<stri
     if (f.statusFilter !== 'all') {
       if (t.status !== f.statusFilter) return false
     } else if (f.view !== 'board') {
-      if (f.tab === 'today' && f.statusTab === 'active' && isDoneToday(t)) return matchesFilters(t, f, initiativeById)
+      if (f.tab === 'today' && f.statusTab === 'active' && isDoneToday(t, today)) return matchesFilters(t, f, initiativeById)
       // The board shows every status as a column, so the coarse tab is ignored there.
       if (f.statusTab === 'active' && t.status === 'complete') return false
       if (f.statusTab === 'complete' && t.status !== 'complete') return false
-      if (!matchesTab(t, f.tab, formatDay(todayDay()))) return false
+      if (!matchesTab(t, f.tab, todayStr)) return false
     }
     return matchesFilters(t, f, initiativeById)
   })
@@ -168,8 +173,8 @@ function matchesFilters(t: TaskItem, f: TaskFilters, initiativeById: Map<string,
 }
 
 /** The Today tab keeps what was finished today, in its own folded group. */
-function isDoneToday(t: TaskItem): boolean {
-  return t.status === 'complete' && t.completed_at !== null && parseSqliteUtc(t.completed_at).toDateString() === new Date().toDateString()
+function isDoneToday(t: TaskItem, today: number): boolean {
+  return t.status === 'complete' && t.completed_at !== null && dayNumber(parseSqliteUtc(t.completed_at).getTime()) === today
 }
 
 function TasksPage() {
@@ -186,7 +191,6 @@ function TasksPage() {
   const [selection, setSelection] = useState<TaskSelection>(ALL_SELECTION)
   const [checkingOpen, setCheckingOpen] = useState(false)
   const [listsOpen, setListsOpen] = useState(false)
-  const [viewMenu, setViewMenu] = useState(false)
   const [sideOpen, setSideOpen] = useState(false)
   const [searchQuery, setSearchQuery] = useState('')
   // The initiative whose briefing is open; picking another initiative closes it.
@@ -207,6 +211,7 @@ function TasksPage() {
     selectedTaskId,
     setSelectedTaskId,
     isRefreshing,
+    loadFailed,
     loadTaxonomy,
     loadTasks,
   } = useTasksData()
@@ -339,6 +344,8 @@ function TasksPage() {
     [everyday, archivedTasks, deletedTasks, statusTab, statusFilter, tab, tagFilter, selection, initiativeById, searchQuery, view]
   )
 
+  const listKey = [view, tab, chip, tagFilter, selection.spaceId, selection.initiativeId, searchQuery.trim()].join('|')
+
   // A list archived elsewhere while it is open would leave an empty page behind.
   useEffect(() => {
     const open = selection.initiativeId ? initiativeById.get(selection.initiativeId) : undefined
@@ -396,7 +403,7 @@ function TasksPage() {
     }
     if (grant_profile && grant_profile !== NO_PROFILE) {
       await bindSandboxProfile({ scope: 'task', id: created.id, name: grant_profile }).catch((e) => {
-        setNotice(errorMessage(e, t('grants_profile_failed')))
+        setNotice(failWords(e, t('grants_profile_failed')))
       })
     }
     await loadTaxonomy()
@@ -411,7 +418,7 @@ function TasksPage() {
       await fn()
     } catch (e) {
       console.error(`${fallback}:`, e)
-      setNotice(errorMessage(e, fallback))
+      setNotice(failWords(e, fallback))
     } finally {
       setBusy(false)
     }
@@ -458,7 +465,7 @@ function TasksPage() {
     } catch (e) {
       upsertTask(task)
       const conflict = e instanceof HqHttpError && e.status === HTTP_CONFLICT
-      setNotice(conflict ? conflictMessage : errorMessage(e, t('tasks_update_failed')))
+      setNotice(conflict ? conflictMessage : failWords(e, t('tasks_update_failed')))
       if (conflict) loadTasks()
     }
   }
@@ -482,7 +489,7 @@ function TasksPage() {
       const task = await createTaskClient({ title, parent_task_id: parent.id, created_by: 'operator' })
       upsertTask(task)
     } catch (e) {
-      setNotice(errorMessage(e, t('tasks_sub_add_failed')))
+      setNotice(failWords(e, t('tasks_sub_add_failed')))
     }
   }
 
@@ -710,21 +717,14 @@ function TasksPage() {
     void handleUpdate(task.id, { status: task.status === 'complete' ? 'to_do' : 'complete', expected_status: task.status })
 
   const showAs = (
-    <div className="tk-menu-at">
-      <button type="button" className="a-ib tk-viewmenu" aria-haspopup="menu" aria-expanded={viewMenu} aria-label={t('tasks_show_as')} onClick={() => setViewMenu((v) => !v)}>
-        <Eye className="a-ic" aria-hidden="true" />
-      </button>
-      {viewMenu && (
-        <div role="menu" className="a-menu tk-pop">
-          {VIEWS.map(({ id, label, icon: Icon }) => (
-            <button key={id} type="button" role="menuitemradio" aria-checked={view === id} className="a-menu-item" onClick={() => { setViewMenu(false); setView(id) }}>
-              <Icon className="a-ic sm" aria-hidden="true" />
-              {label}
-            </button>
-          ))}
-        </div>
-      )}
-    </div>
+    <Menu label={t('tasks_show_as')} button={<Eye className="a-ic" aria-hidden="true" />} buttonClass="a-ib tk-viewmenu">
+      {VIEWS.map(({ id, label, icon: Icon }) => (
+        <button key={id} type="button" role="menuitemradio" aria-checked={view === id} className="a-menu-item" onClick={() => setView(id)}>
+          <Icon className="a-ic sm" aria-hidden="true" />
+          {label}
+        </button>
+      ))}
+    </Menu>
   )
 
   const headButtons = (
@@ -784,6 +784,8 @@ function TasksPage() {
     </div>
   )
 
+  // A count before the first answer, or after a failed one, would say there is nothing to do.
+  const counted = tasks.length !== 0 || !(loadFailed || isRefreshing)
   const tabs = picking.active ? (
     <BulkActionBar
       total={onScreen.length}
@@ -802,7 +804,7 @@ function TasksPage() {
     <div className="a-tabs fit" role="tablist" aria-label={t('place_tasks')}>
       {TABS.map((id) => (
         <button key={id} type="button" role="tab" aria-selected={tab === id} className="a-tab" onClick={() => setTab(id)}>
-          {t(`tasks_tab_${id}` as const)} <em>{tabCounts[id]}</em>
+          {t(`tasks_tab_${id}` as const)} {counted && <em>{tabCounts[id]}</em>}
         </button>
       ))}
     </div>
@@ -826,6 +828,7 @@ function TasksPage() {
       </div>
     ) : null
 
+  const reload = () => Promise.all([loadTasks(), loadTaxonomy()])
   const emptyText =
     tasks.length === 0
       ? t('tasks_none_yet_body')
@@ -837,7 +840,12 @@ function TasksPage() {
             ? t('tasks_none_match')
             : t(`tasks_empty_${chip === 'ready' ? 'review' : chip}` as const)
 
-  const rows =
+  const notLoaded = (
+    <div className="a-pad">
+      <LoadFailed text={t('tasks_load_failed')} onRetry={() => void reload()} />
+    </div>
+  )
+  const loadedRows =
     isRefreshing && tasks.length === 0 ? (
       <div aria-busy="true" aria-label={t('tasks_getting')}>
         {[0, 1].map((n) => (
@@ -871,6 +879,7 @@ function TasksPage() {
         onToggleDone={markDone}
         onCheck={checkIt}
         selectedId={selectedTaskId}
+        listKey={listKey}
         selection={
           picking.active
             ? { ticked: picking.selectedIds, onToggle: afterPick(picking.toggle), onToggleMany: afterPick(picking.setMany) }
@@ -878,6 +887,7 @@ function TasksPage() {
         }
       />
     )
+  const rows = loadFailed && !isRefreshing && tasks.length === 0 ? notLoaded : loadedRows
 
   const noticeNode = notice && (
     <div className="a-stale" role="status">
@@ -918,11 +928,22 @@ function TasksPage() {
     </div>
   )
 
-  const staleNote = unreachable && (
+  const staleNote = unreachable && tasks.length > 0 && (
     <div className="a-stale" role="status">
       <AlertTriangle className="a-ic" aria-hidden="true" />
       <span>{t('tasks_unreachable')}</span>
     </div>
+  )
+
+  const waitingNode = (
+    <OutboxGroup
+      entries={taskOutbox.entries}
+      state={taskOutbox.state}
+      inHub={false}
+      textOf={titleOf}
+      onRemove={(id) => void taskOutbox.remove(id)}
+      onSendNow={() => void taskOutbox.sendNow()}
+    />
   )
 
   const listPane = (
@@ -934,6 +955,7 @@ function TasksPage() {
         {/* Search, tag and Tidy up scroll away with the list: on a phone they took 40% of the screen. */}
         {controls}
         {staleNote}
+        {waitingNode}
         {noticeNode}
         {undoNode}
         {briefing}
@@ -949,6 +971,7 @@ function TasksPage() {
       <PaneHead title={view === 'board' ? t('web_board') : t('web_timeline')}>{headButtons}</PaneHead>
       {controls}
       {staleNote}
+      {waitingNode}
       {noticeNode}
     </>
   )
@@ -975,7 +998,7 @@ function TasksPage() {
 
   const viewBody =
     view === 'board' ? (
-      <TaskBoardView tasks={filtered} allById={taskById} onSelect={(task) => openTask(task.id)} onMove={handleStatusMove} />
+      <TaskBoardView tasks={filtered} listKey={listKey} allById={taskById} onSelect={(task) => openTask(task.id)} onMove={handleStatusMove} />
     ) : (
       <TaskGanttView
         tasks={filtered}
@@ -1028,7 +1051,7 @@ function TasksPage() {
     detail = (
       <>
         {viewHead}
-        <div className="tk-view">{isRefreshing && tasks.length === 0 ? rows : viewBody}</div>
+        <div className="tk-view">{(isRefreshing || loadFailed) && tasks.length === 0 ? rows : viewBody}</div>
       </>
     )
   } else {
@@ -1046,7 +1069,7 @@ function TasksPage() {
             showDetail={detailOpen || wideView}
             sideOpen={sideOpen}
             listLabel={t('place_tasks')}
-            detailLabel={selectedTask?.title ?? t('place_tasks')}
+            detailLabel={selectedTask?.title ?? t('inbox_details')}
             sideLabel={t('inbox_details')}
             resizeKey="tasks"
           />
@@ -1098,15 +1121,6 @@ function TasksPage() {
             initiativeName={selection.initiativeId ? initiativeById.get(selection.initiativeId)?.name : undefined}
           />
           <AuditSheet open={auditOpen} onClose={() => setAuditOpen(false)} />
-
-          <OutboxGroup
-            entries={taskOutbox.entries}
-            state={taskOutbox.state}
-            inHub={false}
-            textOf={titleOf}
-            onRemove={(id) => void taskOutbox.remove(id)}
-            onSendNow={() => void taskOutbox.sendNow()}
-          />
 
           {listsOpen && (
             <TasksSidebar

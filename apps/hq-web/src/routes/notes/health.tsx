@@ -23,6 +23,7 @@ import { Panes, PaneHead } from '~/components/ui/Panes'
 import { BackLink } from '~/components/vault/NoteViews'
 import { folderTrail, noteName } from '~/components/vault/noteRows'
 import { t, tn } from '~/strings'
+import { LoadFailed } from '~/components/ui/LoadFailed'
 import '~/components/vault/notes.css'
 
 const NOTEBOOKS = 'Notebooks'
@@ -85,6 +86,7 @@ export function HealthRow({ item, busy, onIgnore, onFix }: RowProps) {
 interface ViewProps {
     health: VaultHealth | undefined
     loadFailed: boolean
+    onRetry?: () => void
     scanning: boolean
     busyKey: string | null
     now?: number
@@ -98,7 +100,7 @@ interface ViewProps {
 }
 
 /** The whole page, from data: when it was checked, what was found, and each thing to look at. */
-export function VaultHealthView({ health, loadFailed, scanning, busyKey, now, onScan, onIgnore, onFix, onFixAll, onUndo, onSetAside, onCountAgain }: ViewProps) {
+export function VaultHealthView({ health, loadFailed, onRetry, scanning, busyKey, now, onScan, onIgnore, onFix, onFixAll, onUndo, onSetAside, onCountAgain }: ViewProps) {
     const report = health?.report ?? null
     const sections: HealthSection[] = report ? healthSections(report, health?.fixes ?? []) : []
     const certain = health?.fix_counts?.a ?? 0
@@ -114,7 +116,7 @@ export function VaultHealthView({ health, loadFailed, scanning, busyKey, now, on
             <p className="a-body-sm a-muted">{t('notes_health_intro')}</p>
             <div className="l-row justify-between">
                 <span className="a-body-sm a-muted">
-                    {health?.checked_at ? t('notes_health_checked', { when: relTime(health.checked_at, now) }) : t('notes_health_not_checked')}
+                    {health?.checked_at ? t('notes_health_checked', { when: relTime(health.checked_at, now) }) : health ? t('notes_health_not_checked') : loadFailed ? null : t('notes_health_loading')}
                 </span>
                 <button type="button" className="a-btn compact secondary" disabled={scanning} onClick={onScan}>
                     {scanning ? t('notes_health_checking') : t('notes_health_check_now')}
@@ -147,7 +149,7 @@ export function VaultHealthView({ health, loadFailed, scanning, busyKey, now, on
                     </span>
                 </div>
             )}
-            {loadFailed && <p role="alert" className="a-body-sm a-muted">{t('notes_health_load_failed')}</p>}
+            {loadFailed && <LoadFailed text={t('notes_health_load_failed')} onRetry={onRetry} />}
             {report && problemCount(report.counts) === 0 && (
                 <p className="a-body-sm">{t('notes_health_all_good')}</p>
             )}
@@ -289,6 +291,7 @@ function VaultHealthPage() {
                     <VaultHealthView
                         health={q.data}
                         loadFailed={q.isError}
+                        onRetry={() => void q.refetch()}
                         scanning={scanning}
                         busyKey={busyKey}
                         onScan={() => void scan()}

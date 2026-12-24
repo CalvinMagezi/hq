@@ -8,6 +8,7 @@ import { createSpaceClient } from '~/lib/tasksApi'
 import { NO_PROFILE } from '~/lib/sandboxGrantsApi'
 import { AccessProfilePicker } from './AccessProfilePicker'
 import { DateRangeInputs, EstimateInput, FieldLabel, PRIORITIES, isInvalidEstimate, parseEstimate } from './taskFields'
+import { failWords } from '~/lib/failWords'
 
 interface Props {
   open: boolean
@@ -81,6 +82,7 @@ export function TaskFormModal({ open, onClose, spaces, folders, initiatives, tas
   const [grantProfile, setGrantProfile] = useState(NO_PROFILE)
   const [details, setDetails] = useState(false)
   const [submitting, setSubmitting] = useState(false)
+  const [failure, setFailure] = useState<string | null>(null)
   const [addingSpace, setAddingSpace] = useState(false)
   const [newSpaceName, setNewSpaceName] = useState('')
 
@@ -119,6 +121,7 @@ export function TaskFormModal({ open, onClose, spaces, folders, initiatives, tas
   const handleSubmit = async () => {
     if (!title.trim() || isInvalidEstimate(estimate)) return
     setSubmitting(true)
+    setFailure(null)
     try {
       await onCreate({
         title: title.trim(),
@@ -138,7 +141,7 @@ export function TaskFormModal({ open, onClose, spaces, folders, initiatives, tas
       reset()
       onClose()
     } catch (e) {
-      console.error('Failed to create task:', e)
+      setFailure(failWords(e))
     } finally {
       setSubmitting(false)
     }
@@ -146,6 +149,7 @@ export function TaskFormModal({ open, onClose, spaces, folders, initiatives, tas
 
   const handleAddSpace = async () => {
     if (!newSpaceName.trim()) return
+    setFailure(null)
     try {
       const space = await createSpaceClient(newSpaceName.trim())
       setNewSpaceName('')
@@ -153,7 +157,7 @@ export function TaskFormModal({ open, onClose, spaces, folders, initiatives, tas
       await onTaxonomyChanged()
       setSpaceId(space.id)
     } catch (e) {
-      console.error('Failed to create space:', e)
+      setFailure(failWords(e))
     }
   }
 
@@ -166,6 +170,7 @@ export function TaskFormModal({ open, onClose, spaces, folders, initiatives, tas
       busy={submitting}
       footer={
         <>
+          {failure && <p role="alert" className="a-body-sm a-warn-t tk-formfail">{t('tasks_add_failed', { reason: failure })}</p>}
           <button type="button" onClick={onClose} className="a-btn secondary">
             {t('dl_btn_cancel')}
           </button>

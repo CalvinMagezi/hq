@@ -121,7 +121,7 @@ export function ExportMenu({
             ))}
         </>
     )
-    if (narrow) return <Sheet title={t('notes_export_as')} onClose={onClose}>{list}</Sheet>
+    if (narrow) return <Sheet title={t('notes_export_as')} onClose={onClose}><div role="menu" aria-label={t('note_export_title', { title })}>{list}</div></Sheet>
 
     const height = 40 + groups.length * 32 + options.length * ITEM_H
     const winW = typeof window === 'undefined' ? 1024 : window.innerWidth

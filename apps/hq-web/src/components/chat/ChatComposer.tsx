@@ -9,6 +9,7 @@ import { ComposerAttachments, type PendingAttachment } from './AttachmentChips'
 import { TriggerMenu, useTriggerItems, type TriggerItem } from './TriggerMenu'
 import { insertReference, referenceBefore, triggerAt } from '~/lib/triggers'
 import { findSecret, withCardRequest } from '~/lib/secretGuard'
+import { useOpening } from '~/lib/useOpening'
 
 // The box grows with its text up to this height, then scrolls.
 const MAX_INPUT_HEIGHT_PX = 200
@@ -193,13 +194,14 @@ export const ChatComposer = forwardRef<HTMLTextAreaElement, Props>(function Chat
     onAddFiles(files)
   }
 
+  const opening = useOpening()
   const sendTitle = !connected ? t('chat_banner_reconnecting') : uploading ? t('chat_send_waiting_files') : t('chat_send')
 
   return (
     <div className="hq-comp">
       {menuOpen && trigger && <TriggerMenu items={triggerItems} active={at} query={trigger.query} onPick={pickItem} />}
 
-      {!connected && !canQueue && (
+      {!connected && !canQueue && !opening && (
         <p role="status" className="a-cap a-warn-t hq-comp-note">
           <WifiOff className="a-ic xs" aria-hidden="true" /> {t('outbox_shared_send')}
         </p>
@@ -303,7 +305,7 @@ export const ChatComposer = forwardRef<HTMLTextAreaElement, Props>(function Chat
               </button>
             )}
             <button type="button" className="a-send stop" onClick={onStop} aria-label={t('chat_stop')}>
-              <Square className="a-ic sm" aria-hidden="true" />
+              <Square className="a-ic sm solid" aria-hidden="true" />
             </button>
           </>
         ) : (

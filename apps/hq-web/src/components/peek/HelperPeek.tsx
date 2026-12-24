@@ -8,9 +8,10 @@ import { ActionError, StopButton, useAction } from '~/components/sessions/Sessio
 import { HelperPill } from '~/components/sessions/SessionRow'
 import { SessionSendBox } from '~/components/sessions/SessionSendBox'
 import { SessionTerminal } from '~/components/sessions/SessionTerminal'
-import { canSend, globalSessionsApi, isBlocked } from '~/lib/sessionsApi'
+import { canSend, globalSessionsApi, isAway, isBlocked } from '~/lib/sessionsApi'
 import { computerName, screenPollMs, sessionTitle } from '~/lib/workbench'
 import { t } from '~/strings'
+import { AwayNote } from '~/components/sessions/AwayNote'
 
 const REFRESH_MS = 5_000
 
@@ -42,8 +43,9 @@ export function HelperPeek({ id, onClose }: { id: string; onClose: () => void })
           <p className="a-body-sm a-muted">
             <HelperPill session={s} /> {computerName(s.host)}
           </p>
+          {isAway(s) && <AwayNote session={s} />}
           {running && canSend(s) && (isBlocked(s) ? <BlockedCallout session={s} screenText={screen} pendingGrant={null} onSent={afterSend} /> : <SessionSendBox session={s} onSent={afterSend} />)}
-          <SessionTerminal sessionId={s.id} refreshKey={sent} active={running} pollMs={screenPollMs(s)} onText={setScreen} helper={sessionTitle(s)} />
+          <SessionTerminal sessionId={s.id} refreshKey={sent} active={running} pollMs={screenPollMs(s)} onText={setScreen} helper={sessionTitle(s)} away={isAway(s)} />
           <ActionError error={action.error} />
           <div className="a-btns">
             {running && <StopButton session={s} action={action} />}

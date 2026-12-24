@@ -35,4 +35,13 @@ describe('the Needs you tray', () => {
     const send = Object.values(items).find((i) => i.waiting?.quote)!
     expect(trayLine(send)).toContain(send.waiting!.quote!.lines[0])
   })
+
+  test('a helper at a prompt shows what it asks to do, never its session id', () => {
+    const description = 'Session hs-1 on laptop is blocked on a prompt or approval:\n----- session output -----\nProceed?'
+    const dialog = { session_id: 'hs-1', seq: 1, kind: 'command', question: 'Run this command?', command: 'git push\n  origin main', options: [], approve: null, answered: false }
+    const helper = { ...items.approval, waiting: undefined, reach: undefined, description }
+    expect(trayLine({ ...helper, metadata: { ...helper.metadata, dialog } })).toBe('git push origin main')
+    expect(trayLine({ ...helper, metadata: { ...helper.metadata, dialog: { ...dialog, command: null } } })).toBe('Run this command?')
+    expect(trayLine({ ...helper, metadata: { ...helper.metadata, dialog: undefined } })).toBe('It stopped to ask before going on.')
+  })
 })

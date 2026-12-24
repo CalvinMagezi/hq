@@ -6,6 +6,7 @@
     <string name="state_unreachable">Your HQ can\'t be reached</string>
     <string name="state_starting">Starting HQ · %1$s s</string>
     <string name="state_reconnecting">Reconnecting</string>
+    <string name="state_connecting">Connecting</string>
     <string name="state_ai_down">The AI service isn\'t answering</string>
     <string name="state_connected">Connected</string>
     <string name="state_connected_phone">Connected · HQ on your phone</string>
@@ -84,6 +85,9 @@
     <string name="sheet_seconds_remaining">in %1$s s</string>
     <string name="sheet_saved_copy_line">You can read the saved copy. New messages wait to send.</string>
     <string name="sheet_what_else_check">What else can I check\?</string>
+    <string name="sheet_check_computer">The computer HQ runs on is switched on, awake and online.</string>
+    <string name="sheet_check_network">This device is on the private network HQ uses, if yours has one.</string>
+    <string name="sheet_check_other">HQ opens on your phone or another device. If it does, the fault is on this one.</string>
     <string name="sheet_starting_body">HQ is still starting. It will try again by itself.</string>
     <string name="sheet_starting_step">Step %1$s of %2$s · %3$s</string>
     <string name="sheet_connected_body">Nothing to fix.</string>
@@ -766,6 +770,7 @@
     <string name="trash_intro">Deleted notes stay here for %1$s days. After that they are gone for good.</string>
     <string name="trash_empty">Nothing in the Trash.</string>
     <string name="trash_load_failed">Could not load the Trash.</string>
+    <string name="trash_loading">Opening the Trash</string>
     <string name="trash_view">View</string>
     <string name="trash_hide">Hide</string>
     <string name="trash_restore">Restore</string>
@@ -816,6 +821,7 @@
     <string name="notes_health_check_now">Check now</string>
     <string name="notes_health_checking">Checking</string>
     <string name="notes_health_load_failed">Could not load the note check.</string>
+    <string name="notes_health_loading">Looking for the last check</string>
     <string name="notes_health_scan_failed">Could not check your notes.</string>
     <string name="notes_health_open">Open</string>
     <string name="notes_health_ignore">Ignore</string>
@@ -914,6 +920,7 @@
     <string name="notes_copy_link_hint">Opens only on your signed-in devices</string>
     <string name="notes_link_copied">Link copied</string>
     <string name="notes_link_copy_failed">Couldn\'t copy the link. HQ didn\'t answer in time. Try again.</string>
+    <string name="notes_copy_failed">Couldn\'t copy it. Try again.</string>
     <string name="notes_this_note_is_long">This note is long. Only the start is shown.</string>
     <string name="notes_the_note_will_open">The note will open when HQ is back.</string>
     <string name="notes_hq_is_not_running_2">HQ is not running</string>
@@ -945,6 +952,7 @@
     <string name="notes_pins_also_hd">HQ also reads</string>
     <string name="notes_pins_also_hint">Pinned in HQ\'s own folders. They are not in your notes list.</string>
     <string name="notes_pins_load_failed">Pinned notes did not load. Check your connection and try again.</string>
+    <string name="notes_pins_loading">Getting your pinned notes</string>
     <plurals name="notes_open_matters">
         <item quantity="one">%1$s thing is waiting on you</item>
         <item quantity="other">%1$s things are waiting on you</item>
@@ -974,6 +982,7 @@
     <string name="notes_viewer_loading">Opening the note</string>
     <string name="notes_loading">Getting your Vault</string>
     <string name="notes_load_failed">Couldn\'t load this note, and no saved copy is on this device.</string>
+    <string name="notes_folder_load_failed">Couldn\'t load this folder, and no saved copy is on this device.</string>
     <string name="notes_saved_by">Saved by %1$s %2$s</string>
     <string name="notes_export_as">Export as</string>
     <string name="notes_fmt_label">Format</string>
@@ -998,6 +1007,11 @@
     <string name="inbox_details">Details</string>
     <string name="inbox_clear">Clear</string>
     <string name="inbox_no_updates">No updates.</string>
+    <string name="notice_from_helper">On %1$s, it</string>
+    <string name="notice_then_continue">then continue the helper</string>
+    <string name="inbox_loading">Opening the Inbox</string>
+    <string name="inbox_load_failed">The Inbox could not be loaded.</string>
+    <string name="inbox_stale">HQ did not answer, so this list may be old.</string>
     <string name="inbox_tab_offline_line">HQ has not answered yet, so this list cannot be shown.</string>
     <string name="inbox_clear_all_updates">Clear all updates</string>
     <string name="inbox_nothing_decided_yet">Nothing decided yet.</string>
@@ -1005,6 +1019,8 @@
     <string name="chat_retry">Retry</string>
     <string name="chat_hq_did_not_finish">HQ did not finish a reply to this message.</string>
     <string name="chat_hq_can_read_your">HQ can read your Vault and tasks, write to them, and send helpers to do work.</string>
+    <string name="chat_opening">Opening your chat</string>
+    <string name="chat_open_failed">Couldn\'t open this chat. HQ did not answer.</string>
     <string name="chat_what_would_you_like">What would you like to do\?</string>
     <string name="chat_latest">Latest</string>
     <string name="chat_back_to_latest">Back to latest</string>
@@ -1113,12 +1129,13 @@
     <string name="place_usage">Usage</string>
     <string name="place_inbox">Inbox</string>
     <string name="place_settings">Settings</string>
-    <string name="place_other">Agent HQ</string>
+    <string name="place_other">AgentHQ</string>
     <string name="nav_places">Places</string>
     <string name="nav_inbox_needs_one">Inbox, 1 needs you</string>
     <string name="nav_inbox_needs_many">Inbox, %1$s need you</string>
     <string name="skip_to_content">Skip to content</string>
     <string name="search_kbd">Ctrl K</string>
+    <string name="search_tagged">Tagged %1$s</string>
     <string name="balance_aria">%1$s. Open Spending</string>
     <string name="fact_active">%1$s active</string>
     <string name="fact_working">%1$s working</string>
@@ -1470,6 +1487,7 @@
     <string name="notif_shared_title">Not on a shared computer</string>
     <string name="notif_shared_body">You chose \"This is a shared computer\" at sign-in. HQ sends nothing to this browser.</string>
     <string name="notif_server_off">Notifications are not set up on this HQ.</string>
+    <string name="notif_load_failed">HQ did not answer, so this page cannot tell whether notifications are on.</string>
     <string name="notif_unsupported">This browser can\'t show notifications from HQ.</string>
     <string name="notif_failed">That didn\'t work. Try again.</string>
     <string name="time_show_in">Show times in</string>
@@ -1491,15 +1509,16 @@
     <string name="fail_clear_updates_newer">Couldn\'t clear the updates. A newer HQ is running. Reload to keep going.</string>
     <string name="fail_delete_limit_newer">Couldn\'t delete the limit. A newer HQ is running. Reload to keep going.</string>
     <string name="data_chat_first">Opening Chat</string>
+    <string name="data_not_measured">Not measured yet. Open Chat once from the start to see it.</string>
     <string name="data_phone">Counted on your phone this month</string>
     <string name="data_idle_over">More than HQ aims for.</string>
     <string name="tz_hq_title">HQ\'s time zone</string>
     <string name="tz_hq_body">HQ sends exact times. This setting only changes how they show here.</string>
-    <string name="tz_now_two">Now · %1$s %2$s · {hqTime} {hqCity}</string>
+    <string name="tz_now_two">Now · %1$s %2$s · %3$s %4$s</string>
     <string name="tz_differ_title">The zones differ, so HQ names them</string>
     <string name="tz_differ_body">Times show in %1$s time. Where HQ\'s own zone matters, it is named: “Daily summary at 07:00 Nairobi time”. Spending limits name theirs: “resets at 00:00 UTC”.</string>
     <string name="tz_row_same">%1$s, same as HQ</string>
-    <string name="tz_row_differ">%1$s · HQ is in {hqCity}</string>
+    <string name="tz_row_differ">%1$s · HQ is in %2$s</string>
     <string name="tz_named_time">%1$s %2$s time</string>
     <string name="spend_reset_line">Limits reset at midnight UTC, which is %1$s in %2$s. Weeks start on Monday.</string>
     <string name="signout_browser_title">Sign out this browser\?</string>
@@ -1622,7 +1641,6 @@
     <string name="inbox_later">Later</string>
     <string name="inbox_waiting_later">Waiting for later · %1$s</string>
     <string name="inbox_waiting_line">Updates you said Later to come back by themselves.</string>
-    <string name="inbox_bring_back">Bring it back</string>
     <string name="inbox_later_done">Back in 3 hours.</string>
     <string name="inbox_sites_title">Site rules</string>
     <string name="inbox_site_line">Read pages on %1$s</string>
@@ -2357,6 +2375,7 @@
     <string name="chat_quick_answered">You answered: %1$s</string>
     <string name="settings_card_loading">Reading the setting…</string>
     <string name="settings_card_unreadable">Couldn\'t read this setting.</string>
+    <string name="settings_card_on_phone">This setting is in the HQ app on your phone.</string>
     <string name="settings_card_undo">Undo</string>
     <string name="settings_card_more">More settings</string>
     <string name="settings_card_less">Less</string>
@@ -2961,6 +2980,11 @@
     <string name="note_drawer_failed">Couldn\'t load the note. HQ didn\'t answer in time. Try again.</string>
     <string name="note_drawer_try_again">Try again</string>
     <string name="note_drawer_empty">This note is empty.</string>
+    <string name="note_box_ticked">Done</string>
+    <string name="note_box_empty">Not done</string>
+    <string name="note_properties">Properties</string>
+    <string name="code_viewer_cut">This file is larger than 500 KB. Only the first 500 KB is shown.</string>
+    <string name="code_viewer_copy_failed">Could not copy the file.</string>
     <string name="note_drawer_folder">In this folder</string>
     <string name="note_drawer_folder_empty">Nothing in this folder yet.</string>
     <string name="note_drawer_gone_title">This note is not here any more</string>
@@ -3337,6 +3361,8 @@
     <string name="tasks_away_spot">Spot checks</string>
     <string name="tasks_away_spot_ask">Did HQ get this right\?</string>
     <string name="tasks_away_nothing">Nothing happened that needs a decision.</string>
+    <string name="tasks_away_loading">Looking at what happened</string>
+    <string name="tasks_away_load_failed">What happened while you were away could not be loaded.</string>
     <string name="tasks_away_finishes_at">Finishes in %1$s</string>
     <plurals name="tasks_away_group">
         <item quantity="one">%1$s · %2$s task</item>
@@ -3758,6 +3784,10 @@
     <string name="settings_failed_messaging">Couldn\'t load your messaging apps.</string>
     <string name="settings_failed_safety">Couldn\'t load Safety and limits.</string>
     <string name="settings_failed_body">HQ didn\'t answer in time. Try again.</string>
+    <string name="page_down">HQ can\'t be reached, so this page cannot open yet. It opens by itself when HQ is back.</string>
+    <string name="page_broken">This page could not be shown.</string>
+    <string name="page_broken_details">What went wrong</string>
+    <string name="fail_no_answer">HQ did not answer. Check your connection and try again.</string>
     <string name="settings_try_again">Try again</string>
     <string name="settings_read_only_web">Read only. HQ cannot change these from here yet.</string>
     <string name="settings_which_ai">Which AI HQ uses</string>
@@ -3860,6 +3890,7 @@
     <string name="settings_backup_none_body">HQ is not making copies of your notes and chats on a schedule. That is turned on where HQ runs.</string>
     <string name="settings_backup_unknown_title">Backups are set up where HQ runs</string>
     <string name="settings_backup_unknown_body">This HQ does not tell the web about its backups yet.</string>
+    <string name="settings_backup_load_failed">Could not see how your backups are doing.</string>
     <string name="settings_app_running">Running</string>
     <string name="settings_app_seen">seen %1$s</string>
     <string name="settings_app_bot">Bot</string>
@@ -4568,6 +4599,7 @@
     <string name="task_rel_subtasks">Sub-tasks (%1$s/%2$s)</string>
     <string name="task_rel_add_sub">Add a sub-task...</string>
     <string name="task_rel_waiting_on">Waiting on (%1$s)</string>
+    <string name="task_rel_blocking">Holding up (%1$s)</string>
     <string name="task_rel_remove_dep">Remove dependency</string>
     <string name="task_rel_id_hint">Task id, e.g. FR-012</string>
     <string name="brief_waiting_review">Waiting for review</string>
@@ -4631,6 +4663,12 @@
     <string name="settings_app_set_up">Set up %1$s</string>
     <string name="signed_out_inbox_line">Sign in to see what needs you. Nothing from this HQ stays in this browser.</string>
     <string name="tasks_none_yet_title">No tasks yet</string>
+    <string name="tasks_load_failed">Your tasks could not be loaded.</string>
+    <string name="tasks_add_failed">Not added. %1$s</string>
+    <string name="tasks_comments_failed">The comments could not be loaded.</string>
+    <string name="tasks_no_comments">No comments yet</string>
+    <string name="tasks_add_comment">Add a comment</string>
+    <string name="tasks_comment_failed">Your comment was not sent. %1$s</string>
     <string name="tasks_none_yet_body">Add one and it shows up here.</string>
     <string name="helpers_tell_failed">Couldn\'t send that. Look at its screen.</string>
     <string name="chat_now_label">What needs you now</string>
@@ -4788,6 +4826,8 @@
     <string name="chat_folders_revoke">Stop allowing</string>
     <string name="helper_setup_title">Set up your coding programs</string>
     <string name="helper_setup_intro">Coding programs do coding work for you. HQ installs the ones you pick with each vendor\'s own installer. Sign-in pages open on that computer, and you only sign in.</string>
+    <string name="helper_setup_ready_of">%1$s of %2$s ready</string>
+    <string name="helper_setup_here">On this computer</string>
     <string name="helper_setup_computer">On %1$s</string>
     <string name="helper_setup_state_ready">Ready</string>
     <string name="helper_setup_state_signed_out">Installed, not signed in</string>
@@ -4880,8 +4920,8 @@
     <string name="work_tasks_line">%1$s open · %2$s waiting on you</string>
     <string name="work_tasks_line_clear">%1$s open · none waiting on you</string>
     <string name="work_helpers_none">None working here</string>
-    <string name="work_helpers_line">%1$s working here · %2$s waiting on you</string>
-    <string name="work_helpers_line_clear">%1$s working here · none waiting on you</string>
+    <string name="work_helpers_line">%1$s working · %2$s waiting on you</string>
+    <string name="work_helpers_line_clear">%1$s working · none waiting on you</string>
     <string name="notes_dot_new">New in your Vault</string>
     <plurals name="inbox_catch_up_body">
         <item quantity="one">%1$s are waiting. %2$s is from a helper and more than a day old. Clear it\? It is cleared, not allowed.</item>
@@ -4996,6 +5036,7 @@
     <string name="chat_voice_on_call">You are on a call, so the microphone is busy.</string>
     <string name="chat_voice_wait">Wait</string>
     <string name="chat_voice_finishing">Getting your words.</string>
+    <string name="inbox_bring_back">Bring it back</string>
     <string name="inbox_bring_back_named">%1$s: %2$s</string>
     <string name="inbox_bring_back_failed">Couldn\'t bring that back, try again.</string>
     <string name="row_suggests">What HQ suggests</string>
@@ -6197,6 +6238,7 @@
     <string name="tray_previous">Previous</string>
     <string name="tray_next">Next</string>
     <string name="tray_position">%1$s of %2$s</string>
+    <string name="tray_helper_asks">It stopped to ask before going on.</string>
     <string name="deskbar_answer_failed">That answer did not go through. Try again.</string>
     <string name="deskbar_send_failed">HQ could not be reached. Your message is still here.</string>
     <string name="approval_kbd_allow_mac">⌘↵</string>

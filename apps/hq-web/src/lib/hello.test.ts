@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, expect, test } from 'bun:test'
+import { EARLY_HELLO_KEY } from './earlyHello'
 import { fetchHello } from './hello'
 import { resetForTest } from './savedCopy'
 
@@ -40,4 +41,28 @@ test('an aborted caller gets null and the others still get the answer', async ()
   expect(await gone).toBeNull()
   expect((await kept)?.hq_id).toBe('abc')
   expect(await fetchHello(ac.signal)).toBeNull()
+})
+
+test("the answer to the page's own first hello serves the readers that start with it, then HQ is asked again", async () => {
+  let calls = 0
+  globalThis.fetch = (async () => {
+    calls++
+    return new Response(JSON.stringify(body))
+  }) as unknown as typeof fetch
+  const realNow = Date.now
+  const g = globalThis as { window?: unknown }
+  const hadWindow = 'window' in g
+  const w = (g.window ??= {}) as Record<string, unknown>
+  w[EARLY_HELLO_KEY] = Promise.resolve(new Response(JSON.stringify(body)))
+  try {
+    expect((await fetchHello())?.hq_id).toBe('abc')
+    expect((await fetchHello())?.hq_id).toBe('abc')
+    expect(calls).toBe(0)
+    Date.now = () => realNow() + 4_000
+    await fetchHello()
+    expect(calls).toBe(1)
+  } finally {
+    Date.now = realNow
+    if (!hadWindow) delete g.window
+  }
 })

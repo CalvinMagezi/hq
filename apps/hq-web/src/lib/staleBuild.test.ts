@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test'
-import { isStaleBuildError, reloadOnceForNewBuild } from './staleBuild'
+import { isStaleBuildError, recoverFrom, reloadOnceForNewBuild } from './staleBuild'
 
 function store(initial: Record<string, string> = {}) {
   const data = { ...initial }
@@ -43,5 +43,17 @@ describe('a page left open across an update', () => {
     let reloads = 0
     expect(reloadOnceForNewBuild(broken, 1, () => (reloads += 1))).toBe(false)
     expect(reloads).toBe(0)
+  })
+})
+
+describe('a page whose code did not load', () => {
+  test('while HQ is not answering it never reloads, which would lose the page', async () => {
+    let reloads = 0
+    expect(await recoverFrom(async () => false, () => (reloads += 1) > 0)).toBe('down')
+    expect(reloads).toBe(0)
+  })
+  test('with HQ up it reloads for the new build, and only a repeat says the page is broken', async () => {
+    expect(await recoverFrom(async () => true, () => true)).toBe('reloading')
+    expect(await recoverFrom(async () => true, () => false)).toBe('broken')
   })
 })

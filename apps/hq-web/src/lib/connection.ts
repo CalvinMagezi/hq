@@ -25,6 +25,8 @@ export interface ConnectionInputs {
   lastHelloMs: number | null
   hello: Hello | null
   socketOpen: boolean
+  /** False until the socket first opens: the page is connecting, not reconnecting. */
+  connectedOnce?: boolean
   aiDown: boolean
   proxyUpstreamGone: boolean
   /** HQ Hub says the person stopped HQ on purpose. */
@@ -52,7 +54,6 @@ export interface UseConnectionResult extends ConnectionView {
   tryNow: () => void
 }
 
-export const RETRY_SCHEDULE_SEC = [5, 10, 20] as const
 export const CONNECTED_POLL_MS = 20_000
 /** How often a signed-in page asks whether HQ's AI services answer (`/api/status/ai`). */
 export const AI_STATUS_POLL_MS = 60_000
@@ -150,7 +151,7 @@ export function connectionState(
     return {
       ...base,
       state: 'reconnecting',
-      words: t('state_reconnecting'),
+      words: t(inputs.connectedOnce === false ? 'state_connecting' : 'state_reconnecting'),
       dot: 'work',
       actionsOff: null,
     }
@@ -209,6 +210,7 @@ function useAiDown(enabled: boolean): boolean {
 export function useConnection(options?: UseConnectionOptions): UseConnectionResult {
   const online = useDeviceOnline()
   const socketOpen = useHQStore((s) => s.wsConnected)
+  const connectedOnce = useHQStore((s) => s.connectedOnce)
   const status401 = useSyncExternalStore(onSignInChange, needsSignIn, () => false)
 
   const [hello, setHello] = useState<Hello | null>(null)
@@ -240,6 +242,7 @@ export function useConnection(options?: UseConnectionOptions): UseConnectionResu
     lastHelloMs,
     hello,
     socketOpen,
+    connectedOnce,
     aiDown,
     proxyUpstreamGone,
     youStopped: helloYouStopped(),

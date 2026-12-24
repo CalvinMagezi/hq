@@ -1,0 +1,1 @@
+Chat on a slow link shows that it is loading, not the "What would you like to do?" start screen, until HQ has answered; if HQ does not answer it says so and offers Try again. A page that is only just opening says "Connecting", not "Reconnecting".

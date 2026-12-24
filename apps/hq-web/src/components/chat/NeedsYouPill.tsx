@@ -17,7 +17,7 @@ export function NeedsYouPill({ count, open, onOpen }: Props) {
   const words = line.replace(String(count), '').trim()
   return (
     <button type="button" className="hq-need-pill" aria-label={line} aria-pressed={open} onClick={onOpen}>
-      <b>{count}</b>
+      <b>{count}</b>{' '}
       {words && <span className="hq-need-words">{words}</span>}
     </button>
   )

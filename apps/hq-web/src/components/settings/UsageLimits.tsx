@@ -33,6 +33,7 @@ import {
   type ProviderRow,
   type UsageWindow,
 } from '~/lib/usageApi'
+import { Menu } from '~/components/ui/Menu'
 
 const MAX_BAR_PCT = 100
 const SECONDS_TO_MS = 1000
@@ -61,36 +62,20 @@ function Fact({ label, children }: { label: string; children: string }) {
 }
 
 export function LimitRow({ b, def, away, onEdit, onDelete }: { b: BudgetStatus; def: BudgetDef | undefined; away: boolean; onEdit: () => void; onDelete: () => void }) {
-  const [menu, setMenu] = useState(false)
   const calm = b.state === 'ok'
   return (
     <li className="a-li st-limit" data-testid="budget-row" data-state={b.state}>
       <div className="st-limit-head">
         <b className="a-body-b">{b.name}</b>
         <span className="a-kind sm">{t(PERIOD_KEY[b.period])}</span>
-        <div className="st-menu-anchor">
-          <button
-            type="button"
-            className="a-ib sm"
-            aria-label={t('spend_limit_menu', { name: b.name })}
-            aria-haspopup="menu"
-            aria-expanded={menu}
-            disabled={away}
-            onClick={() => setMenu(!menu)}
-          >
-            <MoreHorizontal className="a-ic" aria-hidden="true" />
+        <Menu label={t('spend_limit_menu', { name: b.name })} button={<MoreHorizontal className="a-ic" aria-hidden="true" />} buttonClass="a-ib sm" disabled={away}>
+          <button type="button" role="menuitem" className="a-menu-item" onClick={onEdit} disabled={!def}>
+            {t('spend_edit')}
           </button>
-          {menu && (
-            <div className="a-menu st-menu" role="menu">
-              <button type="button" role="menuitem" className="a-menu-item" onClick={() => { setMenu(false); onEdit() }} disabled={!def}>
-                {t('spend_edit')}
-              </button>
-              <button type="button" role="menuitem" className="a-menu-item danger" onClick={() => { setMenu(false); onDelete() }}>
-                {t('spend_delete')}
-              </button>
-            </div>
-          )}
-        </div>
+          <button type="button" role="menuitem" className="a-menu-item danger" onClick={onDelete}>
+            {t('spend_delete')}
+          </button>
+        </Menu>
       </div>
       <p className="a-body-sm a-muted">{scopeWords(b.scope)}</p>
       <p className="st-limit-spent">
