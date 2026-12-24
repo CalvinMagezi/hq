@@ -29,6 +29,11 @@ fn main() -> Result<()> {
     if std::env::args().nth(1).as_deref() == Some("chrome-bridge") {
         std::process::exit(commands::chrome_bridge::run(std::env::args().skip(2)));
     }
+    // Reads one PDF from its input, for the reasons and in the way of the engine worker.
+    if std::env::args().nth(1).as_deref() == Some(hq_convert::apart::COMMAND) {
+        std::process::exit(hq_convert::apart::answer());
+    }
+    hq_convert::apart::use_this_program();
     android_runtime::init();
     // Load .env files BEFORE spawning any tokio threads, so set_var is safe.
     // `update` and `update-db` run as root from a timer: a .env in the current

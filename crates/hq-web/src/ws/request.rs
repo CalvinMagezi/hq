@@ -41,6 +41,10 @@ pub(super) struct ScreenFrame {
     pub(super) picture: bool,
 }
 
+/// Why a turn that carries a file or a picture the owner attached is tainted. They chose the file,
+/// but what it says is usually somebody else's, whichever button brought it in.
+pub(super) const ATTACHED_SOURCE: &str = "an attached file";
+
 /// The most characters of screen text a question carries.
 pub(super) const MAX_SCREEN_CHARS: usize = 4_000;
 const MAX_APP_CHARS: usize = 60;
@@ -156,6 +160,13 @@ impl SharedShare {
         })
     }
 
+    /// The same share again, from the mark its saved message carries ([`outside_mark`]).
+    pub(super) fn from_mark(place: &str) -> Self {
+        Self {
+            app: clean_app(Some(place.to_string())),
+        }
+    }
+
     /// Why the turn is tainted, as the denial message names it.
     pub(super) fn taint_source(&self) -> String {
         "shared content".to_string()
@@ -200,10 +211,22 @@ pub(super) fn user_meta(req: &ChatRequest) -> Option<serde_json::Value> {
     if let Some(source) = req.source {
         meta.insert("source".into(), json!(source));
     }
+    if let Some(place) = outside_mark(req) {
+        meta.insert(hq_agent::fold::OUTSIDE_KEY.into(), json!(place));
+    }
     if let Some(id) = hq_db::client_ids::usable(req.client_id.as_deref()) {
         meta.insert("client_id".into(), json!(id));
     }
     (!meta.is_empty()).then_some(serde_json::Value::Object(meta))
+}
+
+/// The app whose content travels with this message, kept with it so a later turn, an edit and a
+/// regenerate still know that not all of it is the owner's own.
+fn outside_mark(req: &ChatRequest) -> Option<&str> {
+    req.shared
+        .as_ref()
+        .map(|s| s.app.as_str())
+        .or_else(|| req.screen.as_ref().map(|s| s.app.as_str()))
 }
 
 /// The person's message as it is saved: without the ephemeral `<hq-context>` block (the model

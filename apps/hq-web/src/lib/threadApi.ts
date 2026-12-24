@@ -1,4 +1,5 @@
 import { toStepWords } from './stepText'
+import { toReportsOn, toTopicCards } from './topicCards'
 import { toChangedNotes } from './turnUndo'
 import { hqJson } from './hqAuth'
 import { useThreadStore, type NextStep, type Thread, type ThreadMessage, type ToolStep } from '~/store/threadStore'
@@ -91,6 +92,8 @@ interface ApiMessageMeta {
   changed_notes?: unknown
   turn?: unknown
   fold_offer?: unknown
+  topic_cards?: unknown
+  topic_rollup?: unknown
   taint?: string | null
 }
 
@@ -235,6 +238,8 @@ export function toThreadMessage(m: ApiMessage): ThreadMessage {
     changedNotes: toChangedNotes(m.meta?.changed_notes),
     turn: typeof m.meta?.turn === 'string' && m.meta.turn.trim() !== '' ? m.meta.turn.trim() : undefined,
     foldOffer: toFoldOffer(m.meta?.fold_offer),
+    topicCards: toTopicCards(m.meta?.topic_cards),
+    reportsOn: toReportsOn(m.meta?.topic_rollup),
     taint: typeof m.meta?.taint === 'string' && m.meta.taint.trim() !== '' ? m.meta.taint : undefined,
   }
 }

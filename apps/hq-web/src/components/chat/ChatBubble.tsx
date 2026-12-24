@@ -21,10 +21,12 @@ import { AdvisorPanel } from './AdvisorPanel'
 import type { AdviceRecord, PendingAdvice } from '~/lib/advice'
 import { IdText } from './IdChip'
 import { FromChips } from './FromChips'
+import { OpenTopicButton, TopicCards } from './TopicCards'
 import { ChangedNotes } from './ChangedNotes'
 import { SavedMemories } from './SavedMemories'
 import type { ChangedNotes as ChangedNotesMeta } from '~/lib/turnUndo'
 import type { TopicRef } from '~/lib/topicRef'
+import type { TopicCard } from '~/lib/topicCards'
 import { shortId } from '~/lib/idChips'
 import type { NoticeMeta } from '~/lib/workStamp'
 import { MessageAttachments } from './AttachmentChips'
@@ -73,6 +75,10 @@ interface DisplayMessage {
   notice?: NoticeMeta
   /** Topics this reply drew on. */
   fromTopics?: TopicRef[]
+  /** What it passed to topics, or offers to. */
+  topicCards?: (TopicCard | null)[]
+  /** The topic this line reports on. */
+  reportsOn?: TopicRef
   /** The notes HQ changed while answering, with the one Undo. */
   changedNotes?: ChangedNotesMeta
   /** The owner's message this reply answered, which the "HQ saved" line asks about. */
@@ -201,6 +207,8 @@ export function ChatBubble({ message, live = false, startedAt, onEdit, onRegener
       {made.map((n) => (
         <MadeCard key={n.path} note={n} onOpen={(note) => onOpenMade?.(note)} />
       ))}
+      {!isUser && !live && message.topicCards && <TopicCards messageId={message.id} cards={message.topicCards} />}
+      {!isUser && !live && message.reportsOn && <OpenTopicButton topic={message.reportsOn} />}
       {!isUser && !live && message.fromTopics && <FromChips topics={message.fromTopics} />}
       {!isUser && !live && message.recalled && <RememberedChip ids={message.recalled} />}
       {!isUser && !live && message.changedNotes && <ChangedNotes changed={message.changedNotes} />}

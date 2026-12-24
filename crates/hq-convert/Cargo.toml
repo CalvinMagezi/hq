@@ -17,8 +17,9 @@ which = { workspace = true }
 regex = { workspace = true }
 
 # Inbound: any-format → Markdown (pure Rust, no Python)
-# The text of a PDF. Both are already in the lockfile through Typst, which reads PDFs with them.
-hayro-interpret = "0.7"
+# The text of a PDF. Newer than the copy Typst brings: this one reads a page tree that repeats
+# itself once.
+hayro-interpret = "0.10"
 kurbo = "0.13"
 # Filling and signing PDF forms (`pdf_form`). `lopdf` reads and writes the file; `hayro` draws a
 # page so HQ can look at it (both `hayro` crates are in the lockfile through Typst).
@@ -47,11 +48,15 @@ html5ever = "0.39"
 encoding_rs = "0.8"
 sha2 = { workspace = true }
 chrono = { workspace = true }
-# pandoc's JSON document, read to check every image before pandoc writes it (`pandoc.rs`).
+# What a reader in a process of its own says (`apart.rs`), and pandoc's JSON document, read to check every image before pandoc writes it (`pandoc.rs`).
 serde_json = { workspace = true }
 base64 = { workspace = true }
 # A picture sent to the model is first made smaller (`model_image.rs`); already in the lockfile.
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "webp"] }
+
+[target.'cfg(unix)'.dependencies]
+# How much memory a reader in a process of its own has used (`apart.rs`).
+nix = { version = "0.28", default-features = false, features = ["resource"] }
 
 [features]
 default = []

@@ -59,6 +59,7 @@ pub use xlsx_charts::{CellRange, SeriesRefs, WorkbookChart, read_charts};
 pub use xlsx_features::workbook_losses;
 pub use xlsx_formats::number_codes;
 
+use crate::apart;
 use crate::types::ConvertError;
 
 /// What this host can do beyond the built-in readers.
@@ -298,13 +299,7 @@ pub async fn convert_bytes(
         }
         Kind::Pdf => {
             let source = bytes.clone();
-            let read = tokio::time::timeout(PDF_TIMEOUT, blocking(move || pdf_text::read(&source)));
-            let read = read.await.unwrap_or_else(|_| {
-                Err(ConvertError::InboundFailed(
-                    "this PDF took too long to read".into(),
-                ))
-            });
-            let text = match read {
+            let text = match apart::read_pdf(source).await {
                 Ok(parsed) => Ok(finish(parsed, &mut losses, "native:pdf".to_string())),
                 Err(e @ ConvertError::Encrypted(_)) => return Err(e),
                 Err(e) => Err(e),
@@ -419,9 +414,6 @@ pub async fn convert_bytes(
     })
 }
 
-/// Longest a PDF may take to read. A few kilobytes can ask for the same drawing a billion times.
-const PDF_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(120);
-
 /// Stack for a reader. Readers call themselves for each level of nesting, and one held to
 /// `xml_depth::MAX_DEPTH` levels can still need more than the 2 MB a pool thread has. Only what
 /// is used takes memory.
@@ -438,6 +430,11 @@ fn with_room<T: Send + 'static>(
         .spawn(|| hq_panics::guarded(f))?
         .join()
         .unwrap_or_else(|_| Err(ConvertError::Other("reader stopped".into())))
+}
+
+/// Reads the text of a PDF in this process.
+pub(crate) async fn read_pdf_here(bytes: Arc<Vec<u8>>) -> Result<ir::Parsed, ConvertError> {
+    blocking(move || pdf_text::read(&bytes)).await
 }
 
 /// Runs a synchronous reader on the blocking pool.

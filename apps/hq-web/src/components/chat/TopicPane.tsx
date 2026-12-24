@@ -13,7 +13,7 @@ import { pickable } from '~/lib/topicPick'
 import type { OpenedTopic } from './useTopicsChat'
 import { MoveBar, PickRow } from './FoldPicker'
 import { runAction } from '~/lib/topicActions'
-import { topicsApi } from '~/lib/topicsApi'
+import { startersNow, topicsApi } from '~/lib/topicsApi'
 import { TopicFixSheet } from './TopicFixSheet'
 import { TopicNotesSection } from '../vault/TopicNotesSection'
 import { usePicking } from './usePicking'
@@ -27,6 +27,7 @@ import { loadMessages } from '~/lib/threadApi'
 import type { useChatOutbox } from './useChatOutbox'
 import type { useSharedConnection } from '~/lib/connection'
 import { TopicStands } from './TopicStands'
+import { TopicStarters } from './TopicStarters'
 import { showTopicChat } from '~/lib/chatsShown'
 
 interface Props {
@@ -114,6 +115,8 @@ export function TopicPane({ opened, sessions, connected, connState, send, outbox
   }, [view.load.status])
 
   const d = view.detail
+  // Only while nothing was said since HQ chose them, and never over the buttons a reply brought itself.
+  const starters = view.load.status === 'ready' && !chat.running && !chat.quick && waiting.length === 0 ? startersNow(d?.starters, chat.messages.at(-1)?.messageId) : []
   const chips = [
     d && d.pullRequests.length > 0 ? tn('topic_chip_prs', d.pullRequests.length) : null,
     d && d.tasks.length > 0 ? tn('topic_chip_tasks', d.tasks.length) : null,
@@ -251,6 +254,7 @@ export function TopicPane({ opened, sessions, connected, connState, send, outbox
           }}
         />
       )}
+      {!picking.active && <TopicStarters items={starters} onSay={(text) => void chat.submit(text)} />}
       {!picking.active && (
         <ChatComposer
           ref={inputRef}

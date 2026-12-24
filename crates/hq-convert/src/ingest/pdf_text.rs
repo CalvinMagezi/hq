@@ -9,12 +9,12 @@
 use std::collections::{BTreeMap, HashSet};
 use std::sync::Arc;
 
-use hayro_interpret::font::Glyph;
+use hayro_interpret::font::{Glyph, GlyphRun};
 use hayro_interpret::hayro_cmap::BfString;
 use hayro_interpret::hayro_syntax::{DecryptionError, LoadPdfError, Pdf};
 use hayro_interpret::{
-    BlendMode, ClipPath, Context, Device, GlyphDrawMode, Image, InterpreterCache,
-    InterpreterSettings, Paint, PathDrawMode, SoftMask, TransformExt, interpret_page,
+    BlendMode, ClipPath, Context, Device, DrawMode, DrawProps, Image, ImageDrawProps,
+    InterpreterCache, InterpreterSettings, SoftMask, TransformExt, interpret_page,
 };
 use kurbo::{Affine, BezPath, Point, Rect, Vec2};
 
@@ -324,15 +324,8 @@ impl Letters {
     }
 }
 
-impl Device<'_> for Letters {
-    fn draw_glyph(
-        &mut self,
-        glyph: &Glyph<'_>,
-        transform: Affine,
-        glyph_transform: Affine,
-        _: &Paint<'_>,
-        _: &GlyphDrawMode,
-    ) {
+impl Letters {
+    fn take(&mut self, glyph: &Glyph<'_>, place: Affine) {
         if self.count >= MAX_LETTERS {
             return;
         }
@@ -347,7 +340,6 @@ impl Device<'_> for Letters {
             return;
         }
         // Glyphs are drawn in thousandths of the letter size.
-        let place = transform * glyph_transform;
         let [a, b, c, d, x, y] = place.as_coeffs();
         let along = Vec2::new(a, b);
         let (per_unit, size) = (along.hypot(), Vec2::new(c, d).hypot() * 1000.0);
@@ -365,14 +357,28 @@ impl Device<'_> for Letters {
         let width = width.filter(|w| w.is_finite()).unwrap_or(500.0) * per_unit;
         self.add(&text, at, along / per_unit, size, width);
     }
+}
 
-    fn set_soft_mask(&mut self, _: Option<SoftMask<'_>>) {}
-    fn set_blend_mode(&mut self, _: BlendMode) {}
-    fn draw_path(&mut self, _: &BezPath, _: Affine, _: &Paint<'_>, _: &PathDrawMode) {}
+impl Device<'_> for Letters {
+    fn draw_glyph_run(&mut self, run: &GlyphRun<'_, '_>, props: DrawProps<'_>, _: &DrawMode) {
+        for glyph in run.glyphs() {
+            self.take(glyph, props.transform * glyph.transform());
+        }
+    }
+
+    fn draw_path(&mut self, _: &BezPath, _: DrawProps<'_>, _: &DrawMode) {}
     fn push_clip_path(&mut self, _: &ClipPath) {}
-    fn push_transparency_group(&mut self, _: f32, _: Option<SoftMask<'_>>, _: BlendMode) {}
-    fn draw_image(&mut self, _: Image<'_, '_>, _: Affine) {}
-    fn pop_clip_path(&mut self) {}
+    fn push_transparency_group(
+        &mut self,
+        _: f32,
+        _: Option<SoftMask<'_>>,
+        _: BlendMode,
+        _: bool,
+        _: bool,
+    ) {
+    }
+    fn draw_image(&mut self, _: Image<'_, '_>, _: ImageDrawProps<'_>) {}
+    fn pop_clip(&mut self) {}
     fn pop_transparency_group(&mut self) {}
 }
 
@@ -883,16 +889,86 @@ mod tests {
             .map(|next| form(&format!("{next} 0 R"), &"/X Do ".repeat(10)))
             .collect();
         chain.push(form("4 0 R", &hello));
-        for forms in [itself, chain] {
+        // The reader passes over a drawing inside itself, so nothing is missing there.
+        for (forms, left_out) in [(itself, 0), (chain, 1)] {
             let read = read(&pages(&["/X Do", &at(50, 700, 12, "kept")], &forms)).unwrap();
             assert_eq!(render(read.blocks).trim(), "kept");
-            assert_eq!(read.losses.into_warnings().len(), 1);
+            assert_eq!(read.losses.into_warnings().len(), left_out);
         }
         // A letterhead drawn on each page is fine.
         let head = [form("4 0 R", &hello)];
         let read = read(&pages(&["/X Do", "/X Do"], &head)).unwrap();
         assert_eq!(render(read.blocks).matches("hello").count(), 2);
         assert!(read.losses.into_warnings().is_empty());
+    }
+
+    #[test]
+    fn a_page_tree_that_lists_a_branch_again_is_read_once() {
+        // Each branch lists the next one ten times: 10^30 pages if every one were followed.
+        let mut objects = vec!["<</Type/Catalog/Pages 2 0 R>>".to_string()];
+        for next in 3..33 {
+            let kids = format!("{next} 0 R ").repeat(10);
+            objects.push(format!("<</Type/Pages/Kids[{kids}]>>"));
+        }
+        objects.push(
+            "<</Type/Page/MediaBox[0 0 600 800]/Contents 33 0 R\
+             /Resources<</Font<</F<</Type/Font/Subtype/Type1/BaseFont/Helvetica>>>>>>>>"
+                .to_string(),
+        );
+        objects.push(stream("", &at(50, 700, 12, "hello")));
+        let once = read(&file(&objects)).unwrap();
+        assert_eq!(render(once.blocks).trim(), "hello");
+        // One branch inside the other, a long way down, and back to the first.
+        let mut deep = vec!["<</Type/Catalog/Pages 2 0 R>>".to_string()];
+        deep.extend((3..50_000).map(|next| format!("<</Type/Pages/Kids[{next} 0 R]>>")));
+        deep.push("<</Type/Pages/Kids[2 0 R]>>".to_string());
+        assert!(read(&file(&deep)).is_err());
+    }
+
+    #[test]
+    fn a_name_is_looked_up_in_the_list_of_what_draws_it() {
+        // Object 4 has no names of its own. Drawn by 5 its /X is nothing much, and drawn by 6 it
+        // is ten times ten times ten and so on.
+        let plain = "/Type/XObject/Subtype/Form/BBox[0 0 600 800]";
+        let mut forms = vec![
+            stream(plain, &"/Y Do ".repeat(10)),
+            stream(
+                &format!("{plain}/Resources<</XObject<</X 4 0 R/Y 7 0 R>>>>"),
+                "/X Do",
+            ),
+            stream(
+                &format!("{plain}/Resources<</XObject<</X 4 0 R/Y 8 0 R>>>>"),
+                "/X Do",
+            ),
+            stream(plain, "q Q"),
+        ];
+        forms.extend((9..18).map(|next| form(&format!("{next} 0 R"), &"/X Do ".repeat(10))));
+        forms.push(stream(plain, "q Q"));
+        let first = 4 + forms.len();
+        let mut objects = vec![
+            "<</Type/Catalog/Pages 2 0 R>>".to_string(),
+            format!("<</Type/Pages/Kids[{first} 0 R]>>"),
+            "null".to_string(),
+        ];
+        objects.extend(forms);
+        objects.push(format!(
+            "<</Type/Page/Contents {} 0 R/Resources<</XObject<</A 5 0 R/B 6 0 R>>>>>>",
+            first + 1
+        ));
+        objects.push(stream("", "/A Do /B Do"));
+        let pdf = Pdf::new(file(&objects)).unwrap();
+        let page = &pdf.pages()[0];
+        assert_eq!(pdf_limits::Work::default().of_page(page, MAX_WORK), None);
+    }
+
+    #[test]
+    fn a_page_with_one_endless_piece_of_text_is_left_out() {
+        let long = "a".repeat(1 << 20);
+        for shown in [format!("({long}a) Tj"), format!("[({long})-300(a)] TJ")] {
+            let page = format!("BT /F 12 Tf {shown} ET");
+            let read = read(&pages(&[&page, &at(50, 700, 12, "kept")], &[])).unwrap();
+            assert_eq!(render(read.blocks).trim(), "kept");
+        }
     }
 
     #[test]

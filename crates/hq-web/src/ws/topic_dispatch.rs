@@ -9,8 +9,10 @@ use crate::WsState;
 use async_trait::async_trait;
 use hq_agent::fold::{ReplyTaint, reply_taint};
 use hq_core::frames::{TurnEnd, TurnStart};
-use hq_db::topics::{chat as topic_chats, dispatch};
-use hq_tools::send_to_topic::{Refused, Sent, TopicSender};
+use hq_db::topics::actions::{self, ActionError, Actor, Ctx};
+use hq_db::topics::wire::TopicRef;
+use hq_db::topics::{chat as topic_chats, dispatch, note_actions, store};
+use hq_tools::send_to_topic::{Refused, Sent, To, TopicSender};
 use serde_json::{Value, json};
 use std::sync::{Arc, Weak};
 
@@ -43,13 +45,73 @@ impl WebTopicSender {
 
 #[async_trait]
 impl TopicSender for WebTopicSender {
-    async fn send(&self, topic: &str, prompt: &str) -> Result<Sent, Refused> {
+    async fn send(&self, to: To<'_>, prompt: &str) -> Result<Sent, Refused> {
         let state = self
             .state
             .upgrade()
             .ok_or_else(|| refused("the HQ web server is shutting down"))?;
-        send(&state, topic, prompt).await
+        match to {
+            To::Topic(topic) => send(&state, topic, prompt, Report::Line).await,
+            To::New(name) => {
+                let (topic, event) = create(&state, name)
+                    .map_err(|e| refused(format!("the topic could not be made: {}", e.code())))?;
+                let sent = send(&state, &topic.id, prompt, Report::Line).await;
+                if sent.is_err() {
+                    take_back(&state, event);
+                }
+                sent
+            }
+        }
     }
+}
+
+/// Makes a topic HQ named, and tells the devices. The event undoes it.
+pub(crate) fn create(
+    state: &Arc<WsState>,
+    name: &str,
+) -> Result<(TopicRef, Option<i64>), ActionError> {
+    let (topic, event, thread, rev) = state
+        .db
+        .with_conn(|c| {
+            let ctx = Ctx {
+                actor: Actor::Hq,
+                op: None,
+            };
+            let out = match note_actions::create_topic(c, name, ctx) {
+                Ok(out) => out,
+                Err(e) => return Ok(Err(e)),
+            };
+            let topic = out.topics[0].as_ref();
+            let thread = hq_db::chat::main_thread(c)?.thread_id;
+            Ok(Ok((topic, out.event_id, thread, store::rev(c)?)))
+        })
+        .map_err(ActionError::Db)??;
+    crate::topics_api::broadcast_sync(state, &thread, rev, vec![topic.id.clone()]);
+    Ok((topic, event))
+}
+
+/// Undoes [`create`] when the work could not be handed over, so no empty topic is left behind.
+pub(crate) fn take_back(state: &Arc<WsState>, event: Option<i64>) {
+    let Some(event) = event else { return };
+    let undone = state.db.with_conn(|c| {
+        let ctx = Ctx {
+            actor: Actor::Hq,
+            op: None,
+        };
+        Ok(actions::undo(c, event, ctx).map(|_| ()))
+    });
+    if !matches!(undone, Ok(Ok(()))) {
+        tracing::warn!("an empty topic could not be taken back: {undone:?}");
+    }
+}
+
+/// Whether the main chat hears when the work ends.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Report {
+    /// One line in the main chat.
+    Line,
+    /// Nothing: the owner tapped to go there and is reading it.
+    Nothing,
 }
 
 fn refused(why: impl Into<String>) -> Refused {
@@ -63,27 +125,35 @@ fn now() -> String {
 /// Posts the prompt in the topic's chat and starts HQ's reply there, or adds it to the reply
 /// already running. The row and the turn are made under the turn lock, so the reply cannot end
 /// between them and leave the row open.
-pub(super) async fn send(state: &Arc<WsState>, topic: &str, prompt: &str) -> Result<Sent, Refused> {
+pub(crate) async fn send(
+    state: &Arc<WsState>,
+    topic: &str,
+    prompt: &str,
+    report: Report,
+) -> Result<Sent, Refused> {
     let opened = state
         .db
         .with_conn(|c| {
             let Some(opened) = topic_chats::open(c, topic)? else {
                 return Ok(None);
             };
-            let tag = topic_chats::topic_of(c, &opened.thread_id)?.map(|t| t.tag);
-            Ok(tag.map(|tag| (opened, tag)))
+            let topic = topic_chats::topic_of(c, &opened.thread_id)?.map(|t| t.as_ref());
+            Ok(topic.map(|topic| (opened, topic)))
         })
         .map_err(|e| {
             tracing::warn!("send_to_topic: could not open the topic chat: {e:#}");
             refused("the topic's chat could not be opened")
         })?;
-    let Some((opened, tag)) = opened else {
+    let Some((opened, topic)) = opened else {
         return Err(refused(
             "no topic has that tag: use one from the topic list",
         ));
     };
     let thread_id = opened.thread_id;
     let record_row = |state: &WsState| {
+        if report == Report::Nothing {
+            return;
+        }
         if let Err(e) = state
             .db
             .with_conn(|c| dispatch::record(c, &opened.topic_id, &thread_id, &now()))
@@ -101,7 +171,10 @@ pub(super) async fn send(state: &Arc<WsState>, topic: &str, prompt: &str) -> Res
             refused("that topic chat is busy and cannot take more now; try again when it is done")
         })?;
         record_row(state);
-        return Ok(Sent { tag, steered: true });
+        return Ok(Sent {
+            topic,
+            steered: true,
+        });
     }
 
     let config = super::load_config(state, &Some(thread_id.clone()))
@@ -161,7 +234,7 @@ pub(super) async fn send(state: &Arc<WsState>, topic: &str, prompt: &str) -> Res
         },
     );
     Ok(Sent {
-        tag,
+        topic,
         steered: false,
     })
 }

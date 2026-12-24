@@ -132,7 +132,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
         onSaveToVault = ::saveToVault, onMakeTask = ::makeTask, onUsed = { id -> _state.update { it.copy(pressed = null, used = id) } },
         onCloseUsed = { _state.update { it.copy(used = null) } }, onOpenShelf = { _state.update { it.copy(notice = null) }; onOpenShelf() }, onOpenLink = ::openLink,
         onAskNote = ::askAboutNote,
-        onOpenTopic = topics::openTopic, onFocusComposer = ::focusComposer, onFocusServed = ::focusServed, onCloseTopic = topics::closeTopic, onRetryTopic = topics::retryPage,
+        onOpenTopic = topics::openTopic, onTopicChat = { ref -> showTopic(ref) }, onSay = ::sendPrompt, onFocusComposer = ::focusComposer, onFocusServed = ::focusServed, onCloseTopic = topics::closeTopic, onRetryTopic = topics::retryPage,
         onTopicOlder = topics::pageOlder, onTopicNewer = topics::pageNewer, onOpenGroup = topics::openGroup, onCloseGroup = topics::closeGroup,
         onTopicsRefresh = topicChats::refresh, onTopicsSearch = topicChats::search,
         onUndoFolds = topicActions::undoFolds,

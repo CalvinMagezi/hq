@@ -87,6 +87,22 @@ fn own_queue_names(args: &Value) -> Option<(String, String)> {
     Some((proved, short))
 }
 
+/// `me` as an assignee means the caller's own queue: the name tasks are given to it by. Taken
+/// literally it matches nobody, and an empty list reads as "no work".
+pub(super) fn queue_name(args: &Value, name: &str) -> Result<String> {
+    if !name.trim().eq_ignore_ascii_case("me") {
+        return Ok(name.to_string());
+    }
+    own_queue_names(args)
+        .map(|(_, short)| short)
+        .or_else(|| proved_actor(args))
+        .ok_or_else(|| {
+            anyhow::anyhow!(
+                "`me` needs an agent HQ can name; pass the name your tasks are assigned to instead"
+            )
+        })
+}
+
 /// A lease is a lock for outside agents: while another agent holds a live lease on a task, a
 /// write to the task from one that does not hold it is refused, saying who holds it and since
 /// when. A lease that goes silent closes on its own after the lease time, so a crashed agent
@@ -720,19 +736,22 @@ impl HqTool for TaskNextTool {
         }
         // Someone who names the queue they want has said who they are; a fresh agent often sends only that.
         if actor.trim().is_empty() {
-            actor = opt_str(&args, "assignee").unwrap_or_default();
+            actor = opt_str(&args, "assignee")
+                .filter(|a| !a.trim().eq_ignore_ascii_case("me"))
+                .unwrap_or_default();
         }
         if actor.trim().is_empty() {
             bail!("actor is required: name yourself, for example your agent name");
         }
-        let mut assignee = opt_str(&args, "assignee").unwrap_or_else(|| actor.clone());
+        let asked = opt_str(&args, "assignee").filter(|a| !a.trim().eq_ignore_ascii_case("me"));
+        let mut assignee = asked.clone().unwrap_or_else(|| actor.clone());
         if let Some((proved, short)) = &own_queue {
-            let asked = assignee.trim();
-            if asked.eq_ignore_ascii_case(proved) || asked.eq_ignore_ascii_case(short) {
+            let named = assignee.trim();
+            if named.eq_ignore_ascii_case(proved) || named.eq_ignore_ascii_case(short) {
                 // Both spellings are the caller's own; tasks are assigned by the short name.
-            } else if opt_str(&args, "assignee").is_some() {
+            } else if asked.is_some() {
                 bail!(
-                    "task_next takes work from your own queue ({short}); to see {asked}'s queue use task_list with assignee"
+                    "task_next takes work from your own queue ({short}); to see {named}'s queue use task_list with assignee"
                 );
             }
             assignee = short.clone();
