@@ -23,6 +23,7 @@ import example.hq.spike.data.TopicRef
 import example.hq.spike.data.bringTopicBack
 import example.hq.spike.data.editImpact
 import example.hq.spike.data.topicChats
+import example.hq.spike.data.topicDetail
 import example.hq.spike.data.StoredMessage
 import example.hq.spike.data.SavedChat
 import example.hq.spike.data.SavedCopy
@@ -133,7 +134,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
         onAskNote = ::askAboutNote,
         onOpenTopic = topics::openTopic, onFocusComposer = ::focusComposer, onFocusServed = ::focusServed, onCloseTopic = topics::closeTopic, onRetryTopic = topics::retryPage,
         onTopicOlder = topics::pageOlder, onTopicNewer = topics::pageNewer, onOpenGroup = topics::openGroup, onCloseGroup = topics::closeGroup,
-        onOpenTopicChat = ::openTopicChat, onTopicsAll = topicChats::openList, onCloseTopicsAll = topicChats::closeList,
+        onTopicsRefresh = topicChats::refresh,
         onUndoFolds = topicActions::undoFolds,
         topicEdits = TopicEditActions(
             onStartFold = edits::startFold, onToggle = edits::toggle, onCancelPick = edits::cancelPick, onName = edits::setName, onClearInto = edits::clearInto,
@@ -439,7 +440,6 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
 
     /** Shows a topic's own chat on this screen, making it on first use. */
     private fun openTopicChat(ref: TopicRef) {
-        topicChats.closeList()
         if (_state.value.topics.chat?.id == ref.id) return topics.closeTopic()
         viewModelScope.launch {
             val id = topicChats.threadOf(ref.id)
@@ -983,6 +983,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
         mergeQueued()
         viewModelScope.launch { loadMessages(id) }
         viewModelScope.launch { resumeIfRunning(id) }
+        if (chat != null) topicChats.readDetail(chat)
     }
 
     private fun showNewest(id: String) {
@@ -1064,6 +1065,16 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
             // A topic's chat is not in the list of chats: an alert's link finds it among the topics.
             val topic = try { client.topicChats() } catch (e: HqUnavailable) { emptyList() }.firstOrNull { it.chat?.threadId == id }
             if (topic != null) openThread(id, chat = topic.ref) else _state.update { it.copy(notice = Notice(CHAT_GONE)) }
+        }
+    }
+
+    /** A topic a link names by its id. An unknown one says so and leaves the list on screen. */
+    fun openLinkedTopic(id: String) {
+        viewModelScope.launch {
+            var missing = R.string.topic_err_unknown_topic
+            val ref = _state.value.topics.list.topics?.firstOrNull { it.id == id }?.ref
+                ?: try { client.topicDetail(id)?.topic?.ref } catch (e: HqUnavailable) { missing = R.string.topic_failed; null }
+            if (ref != null) openTopicChat(ref) else _state.update { it.copy(notice = Notice(getApplication<Application>().getString(missing))) }
         }
     }
 
@@ -1209,11 +1220,21 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
         _state.update { it.copy(contexts = items.take(MAX_ATTACHED)) }
     }
 
-    /** A topic found in search: the main chat is shown and the topic opens over it. */
-    fun showTopic(ref: TopicRef) {
+    /** A topic found in search or in the Vault: its own chat, on the Topics tab. True for that; false on an HQ without topic chats, where it opens over the main chat. */
+    fun showTopic(ref: TopicRef): Boolean {
+        if (_state.value.topics.hasChats) {
+            openTopicChat(ref)
+            return true
+        }
         val main = mainThreadId
         if (main != null && _state.value.threadId != main) openThread(main)
         topics.openTopic(ref, null)
+        return false
+    }
+
+    /** Out of a topic's chat: this screen holds the main chat again, which is what the Chat tab shows. */
+    fun leaveTopicChat() {
+        if (_state.value.topics.chat != null) backToMain()
     }
 
     /** A settled topic found in search comes back as a card at the latest place; the line at the bottom says so, with Undo. */

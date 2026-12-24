@@ -38,6 +38,7 @@ import { AppRail } from '~/components/AppRail'
 import { NeedsTray } from '~/components/notifications/NeedsTray'
 import { PeekHost } from '~/components/peek/PeekHost'
 import { BottomNav } from '~/components/BottomNav'
+import { useTopicsWorking } from '~/components/topics/useTopicsWorking'
 import { useNeedsYouCount } from '~/components/sessions/useNeedsYouCount'
 import alignedCss from '~/styles/aligned-ui.css?url'
 import appCss from '../../app.css?url'
@@ -290,6 +291,8 @@ const refetchBudgetQueries = () => {
   for (const queryKey of BUDGET_QUERY_KEYS) void queryClient.invalidateQueries({ queryKey: [queryKey] })
 }
 
+const LITE_PLACE_NAMES = { chat: 'place_chat', topics: 'place_topics', helpers: 'place_helpers' } as const
+
 function VaultShell({ embedded }: { embedded: boolean }) {
   useEffect(() => startDataCounter(), [])
   useEffect(() => startGroupKeys(), [])
@@ -297,6 +300,7 @@ function VaultShell({ embedded }: { embedded: boolean }) {
   useEffect(() => listenForDesktopDownloads(), [])
   useRefreshOn(['budget:change', 'settings:change'], refetchBudgetQueries)
   useNeedsYouCount()
+  useTopicsWorking()
   usePrintInLight()
   const signInNeeded = useSyncExternalStore(onSignInChange, needsSignIn, () => false)
   const pathname = useRouterState({ select: (r) => r.location.pathname })
@@ -354,7 +358,7 @@ function VaultShell({ embedded }: { embedded: boolean }) {
     const hit = liteRedirect(pathname)
     if (!hit) return
     void navigate({ to: hit.target.to as '/', replace: true })
-    if (hit.notice?.key === 'lite_no_place') toastNotice(t('lite_no_place', { place: t(hit.notice.place === 'chat' ? 'place_chat' : 'place_helpers') }))
+    if (hit.notice?.key === 'lite_no_place') toastNotice(t('lite_no_place', { place: t(LITE_PLACE_NAMES[hit.notice.place]) }))
     if (hit.notice?.key === 'lite_no_spending') toastNotice(t('lite_no_spending'))
   }, [lite, pathname, navigate])
 

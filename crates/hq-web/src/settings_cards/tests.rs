@@ -334,6 +334,20 @@ async fn a_tap_changes_one_row_its_undo_puts_it_back_and_an_old_card_cannot_over
     .await);
     assert!(crate::topics_api::enabled(&state));
 
+    // Its rows speak to the owner, not in the model's words for the keys, and it says where topics are.
+    let topics = view_of(&state, Card::Topics).await.unwrap();
+    assert!(topics.note.as_deref().unwrap().contains("Topics tab"));
+    for row in &topics.rows {
+        let said = row.detail.as_deref().unwrap_or_default();
+        assert!(!said.is_empty(), "{} says nothing", row.key);
+        assert_ne!(
+            Some(said),
+            rows::what_of(&row.key).as_deref(),
+            "{}",
+            row.key
+        );
+    }
+
     // Notifications: a kind is silenced and turned back on, a pause runs and ends.
     let tips = ok(apply_to(
         &state,

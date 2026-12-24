@@ -321,13 +321,20 @@ dialog.hq-sheet.a-sheet.hq-table-full .a-scroll-x{overflow:auto;max-height:calc(
 .hq-topic-mid{display:flex;flex-direction:column;gap:12px}
 .hq-topic-state{display:flex;flex-direction:column;align-items:flex-start;gap:8px;padding:24px 0}
 
-/* Topics: the strip over the chat (main, then the topic chats). It scrolls sideways and never wraps. */
-.hq-strip{display:flex;flex:none;align-items:center;gap:8px;overflow-x:auto;padding:4px 16px 8px;scrollbar-width:none}
-.hq-strip .a-chip{height:32px}
-.hq-strip .a-chip[aria-current="page"]{background:var(--surface-200);border-color:var(--ink)}
-.hq-strip-dot{width:8px;height:8px;border-radius:4px;background:var(--ink)}
-/* The open topic repeats the strip only where it lies over the chat (below the docked width). */
-@container app (min-width:1400px){.hq-strip-covered{display:none}}
+/* The Topics place: the list, and the open topic beside it. */
+.hq-topics-list{display:flex;flex-direction:column;gap:12px;height:100%;overflow-y:auto;overscroll-behavior:contain;padding:12px 16px}
+.hq-topics-list>*{flex:none}
+.hq-topics-list>p{margin:0}
+.hq-topics-list .a-grp{padding-left:0;padding-right:0}
+.hq-topics-row[aria-current="page"]{background:var(--surface-200)}
+.hq-topics-row.a-row{width:auto;margin:0 -8px;padding:8px}
+.hq-topics-row .a-warn-t{display:inline;font:inherit}
+.a-row-main .hq-topics-stands{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;white-space:normal;color:var(--ink)}
+.a-row-main .hq-topics-dot,.hq-place-dot{display:inline-block;width:8px;height:8px;border-radius:4px;background:var(--brand-green)}
+.a-row-main .hq-topics-dot{margin-right:8px}
+.hq-place-dot{position:absolute;top:-2px;right:-4px}
+.a-row-main .hq-topics-new{display:inline;margin-left:8px;padding:1px 6px;border:1px solid var(--line);border-radius:8px;font:400 12px/16px var(--font-sans)}
+.hq-topics-pick,.hq-topics-off{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:12px;height:100%;padding:24px;text-align:center}
 
 /* Topics: picking messages to fold or move (T-Phone-Fold). The whole row is one checkbox; what is inside cannot be tapped. */
 .hq-pick{position:relative;display:flex;align-items:stretch;gap:8px;border-radius:var(--radius-md,12px)}

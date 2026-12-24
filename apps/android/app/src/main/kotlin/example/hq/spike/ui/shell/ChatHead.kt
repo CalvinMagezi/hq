@@ -48,14 +48,14 @@ object ChatHead {
     /** What the pill shows: the words, or only the count on a narrow phone. */
     fun pillText(w: Words, needs: Int, narrow: Boolean): String? = if (narrow && needs > 0) Counts.badge(needs) else pillWords(w, needs)
 
-    /** The Chat tab's count: shown while the person is in the Vault, where the pill is not on screen; never in Chat or the layer. */
-    fun tabCount(current: Place, needs: Int): Int = if (current == Place.Notes) needs.coerceAtLeast(0) else 0
+    /** The Chat tab's count: shown in the Vault and on the list of topics, where the pill is not on screen; never in a chat or the layer. */
+    fun tabCount(current: Place, needs: Int, topicOpen: Boolean = false): Int = if (current == Place.Notes || (current == Place.Topics && !topicOpen)) needs.coerceAtLeast(0) else 0
 
     /** What TalkBack says for the Chat tab: its name, and how many requests wait when a count shows. */
     fun tabWords(w: Words, label: String, count: Int): String = pillWords(w, count)?.let { w.s(R.string.nav_chat_needs, it) } ?: label
 
-    /** The place the head and the bar treat as current: the Needs-you layer sits over the Chat, so Chat stays selected beneath it. */
-    fun headPlace(current: Place): Place = if (current == Place.Inbox) Place.Chat else current
+    /** The place the head and the bar treat as current: the Needs-you layer sits over the chat it was opened from ([under]), which stays selected beneath it. */
+    fun headPlace(current: Place, under: Place = Place.Chat): Place = if (current == Place.Inbox) under else current
 
     /** The colours of the usage line: green dot and quiet text when all is well, amber when close to a limit or something needs fixing, red past it. */
     fun dot(tone: LineTone): Color = when (tone) { LineTone.Good -> Mts.BrandGreen; LineTone.Warn -> Mts.Amber; LineTone.Danger -> Mts.Danger }
