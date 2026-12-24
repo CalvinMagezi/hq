@@ -84,6 +84,7 @@ fn attaches_copilot_headers_only_for_a_copilot_endpoint() {
             copilot
                 .http
                 .post("https://api.githubcopilot.com/chat/completions"),
+            true,
         )
         .build()
         .unwrap();
@@ -101,6 +102,7 @@ fn attaches_copilot_headers_only_for_a_copilot_endpoint() {
         crate::copilot::OPENAI_INTENT
     );
     assert_eq!(headers.get("x-initiator").unwrap(), "agent");
+    assert_eq!(headers.get("Copilot-Vision-Request").unwrap(), "true");
 
     let other = OpenRouterProvider::new_with_base("tok", "https://api.deepseek.com/v1");
     let req = other
@@ -108,13 +110,15 @@ fn attaches_copilot_headers_only_for_a_copilot_endpoint() {
             other
                 .http
                 .post("https://api.deepseek.com/v1/chat/completions"),
+            true,
         )
         .build()
         .unwrap();
     assert!(req.headers().get("Copilot-Integration-Id").is_none());
+    assert!(req.headers().get("Copilot-Vision-Request").is_none());
 }
 
-// ─── FR-017: vision content-part wiring ──────────────────────
+// ─── Photos on the owner's message ──────────────────────────
 
 fn user_message_with_image(path: &std::path::Path) -> ChatMessage {
     ChatMessage {
@@ -131,12 +135,18 @@ fn user_message_with_image(path: &std::path::Path) -> ChatMessage {
 }
 
 #[test]
-fn vision_model_with_image_parts_builds_array_content() {
+fn models_that_see_get_the_photo_with_the_message() {
+    for model in ["deepseek-flash", "gemini-3-pro", "gpt-5.4"] {
+        a_photo_reaches(model);
+    }
+}
+
+fn a_photo_reaches(model: &str) {
     let tmp = tempfile::NamedTempFile::new().unwrap();
     std::fs::write(tmp.path(), b"not a real png, just bytes").unwrap();
 
     let req = ChatRequest {
-        model: "deepseek-flash".to_string(),
+        model: model.to_string(),
         messages: vec![user_message_with_image(tmp.path())],
         tools: vec![],
         temperature: None,
@@ -165,7 +175,7 @@ fn vision_model_with_image_parts_builds_array_content() {
 }
 
 #[test]
-fn non_vision_model_with_image_parts_falls_back_to_text_only() {
+fn a_model_that_cannot_see_gets_words_and_no_photo() {
     let tmp = tempfile::NamedTempFile::new().unwrap();
     std::fs::write(tmp.path(), b"bytes").unwrap();
 
@@ -180,14 +190,11 @@ fn non_vision_model_with_image_parts_falls_back_to_text_only() {
     let ChatCompletionRequestMessage::User(user_msg) = &built.messages[0] else {
         panic!("expected a User message");
     };
-    assert!(
-        matches!(
-            user_msg.content,
-            ChatCompletionRequestUserMessageContent::Text(_)
-        ),
-        "a model not on the vision allowlist must fall back to Text-only, not send an \
-         Array payload the provider may reject"
-    );
+    let ChatCompletionRequestUserMessageContent::Text(text) = &user_msg.content else {
+        panic!("a model that cannot see must get words only, or the provider may reject the turn");
+    };
+    assert!(text.starts_with("what is this?"));
+    assert!(text.ends_with(crate::tool_images::PHOTO_NOT_SHOWN_NOTE));
 }
 
 /// Regression guard: a message with no image attachments must still

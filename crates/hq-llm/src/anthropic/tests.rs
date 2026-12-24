@@ -766,12 +766,27 @@ fn a_tool_result_without_a_picture_stays_a_plain_string() {
 }
 
 #[test]
-fn a_users_own_pictures_still_do_not_go_out_on_this_wire() {
+fn the_owners_photo_goes_before_their_words_to_a_model_that_sees() {
     let dir = tempfile::tempdir().unwrap();
-    let mut user = msg(MessageRole::User, "what is this");
-    user.image_parts = vec![picture_file(dir.path())];
-    let mut req = request_for("claude-haiku-5-5");
-    req.messages = vec![user];
-    let body = build_messages_body(&req, 1024, false);
-    assert_eq!(body["messages"][0]["content"].as_array().unwrap().len(), 1);
+    let mut asked = msg(MessageRole::User, "what is this?");
+    asked.image_parts = vec![picture_file(dir.path())];
+    let content = |model: &str| {
+        let mut req = request_for(model);
+        req.messages = vec![asked.clone()];
+        build_messages_body(&req, 1024, false)["messages"][0]["content"].clone()
+    };
+
+    let blocks = content("claude-haiku-5-5");
+    assert_eq!(blocks[0]["type"], "image");
+    assert_eq!(blocks[0]["source"]["media_type"], "image/png");
+    assert_eq!(blocks[1]["text"], "what is this?");
+
+    let words = content("some-text-only-model");
+    assert_eq!(words.as_array().unwrap().len(), 1);
+    assert!(
+        words[0]["text"]
+            .as_str()
+            .unwrap()
+            .contains("not shown the photo")
+    );
 }

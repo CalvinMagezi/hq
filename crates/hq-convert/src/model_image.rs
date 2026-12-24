@@ -4,13 +4,16 @@
 //! size, so the rest only costs mobile data: the full file is encoded to base64 (a third larger)
 //! and sent with the request, and on a weak link that is the part that times out. [`for_model`]
 //! hands the model a copy whose long edge is at most [`MAX_EDGE`] pixels, as a JPEG unless the
-//! picture has transparency. The original stays where it is, and anything that goes wrong (a
-//! format this build cannot read, a picture too large to decode safely on a phone) leaves the
-//! original in place: sending a big picture is better than failing the turn.
+//! picture has transparency. A camera also writes where and when a photo was taken into the file;
+//! a copy never carries that. The original stays where it is.
+//!
+//! A provider refuses the whole request over one picture it cannot take, so a file that is not
+//! really a picture, or stays too large, is not sent at all: the turn goes on with the words read
+//! from it.
 
 use std::path::{Path, PathBuf};
 
-use image::{DynamicImage, ImageDecoder, ImageReader, Limits, imageops::FilterType};
+use image::{DynamicImage, ImageDecoder, ImageFormat, ImageReader, Limits, imageops::FilterType};
 use sha2::{Digest, Sha256};
 
 /// The longest side the model gets, in pixels. Providers scale a large picture down to about this
@@ -21,45 +24,58 @@ pub const MAX_EDGE: u32 = 2000;
 const KEEP_AS_IS_BYTES: u64 = 400 * 1024;
 
 /// Pictures above this many pixels are not decoded here: a phone hub holds the decoded picture in
-/// memory, 3 bytes a pixel, and the original goes instead.
-const MAX_PIXELS: u64 = 64_000_000;
+/// memory, 3 bytes a pixel. A 64 megapixel camera is just inside it.
+const MAX_PIXELS: u64 = 64 * 1024 * 1024;
+
+/// The largest file and the longest side sent. The strictest service HQ talks to takes 5 MB of
+/// base64 a picture (3.7 MB of file), and Claude takes 8,000 pixels a side.
+const MAX_SENT_BYTES: u64 = 3 * 1024 * 1024;
+const MAX_SENT_EDGE: u32 = 8000;
 
 /// How long a made copy stays before the next call tidies it away.
 const COPY_KEEP_SECS: u64 = 7 * 24 * 60 * 60;
 
 const JPEG_QUALITY: u8 = 82;
 
-/// The path and mime type the model should be given for the picture at `path`.
-pub async fn for_model(path: &Path, mime: &'static str) -> (PathBuf, &'static str) {
-    let original = path.to_path_buf();
-    let work = original.clone();
-    let made = tokio::task::spawn_blocking(move || shrink(&work, &copy_dir())).await;
-    match made {
-        Ok(Ok(Some((copy, copy_mime)))) => (copy, copy_mime),
-        Ok(Ok(None)) => (original, mime),
-        Ok(Err(reason)) => {
-            tracing::debug!(file = %path.display(), %reason, "picture sent as it is");
-            (original, mime)
-        }
-        Err(e) => {
-            tracing::debug!(file = %path.display(), error = %e, "picture sizing did not finish");
-            (original, mime)
-        }
+/// The path and mime type the model should be given for the picture at `path`, or why it cannot be
+/// shown to one.
+pub async fn for_model(path: &Path) -> Result<(PathBuf, &'static str), String> {
+    let work = path.to_path_buf();
+    let sized = tokio::task::spawn_blocking(move || prepare(&work, &copy_dir()))
+        .await
+        .map_err(|e| format!("picture sizing did not finish: {e}"))?;
+    if let Err(reason) = &sized {
+        tracing::debug!(file = %path.display(), %reason, "picture not sent");
     }
+    sized
 }
 
 fn copy_dir() -> PathBuf {
     std::env::temp_dir().join("hq-model-pictures")
 }
 
-/// What `fit` makes of a picture's size: the same size when it already fits, else scaled to
-/// [`MAX_EDGE`] on its long side.
-fn fits(width: u32, height: u32) -> bool {
-    width.max(height) <= MAX_EDGE
+/// The mime type of a format every provider takes. Read from the file's content: a picture saved
+/// from the web is often a WebP named `.jpg`, and Claude refuses one whose type is wrong.
+fn sendable(format: Option<ImageFormat>) -> Option<&'static str> {
+    match format? {
+        ImageFormat::Png => Some("image/png"),
+        ImageFormat::Jpeg => Some("image/jpeg"),
+        ImageFormat::Gif => Some("image/gif"),
+        ImageFormat::WebP => Some("image/webp"),
+        _ => None,
+    }
 }
 
-/// A smaller copy of the picture in `out_dir`, or `None` when the original should go as it is.
-fn shrink(src: &Path, out_dir: &Path) -> Result<Option<(PathBuf, &'static str)>, String> {
+fn jpeg(img: &DynamicImage) -> Result<Vec<u8>, String> {
+    let mut out = Vec::new();
+    image::codecs::jpeg::JpegEncoder::new_with_quality(&mut out, JPEG_QUALITY)
+        .encode_image(&img.to_rgb8())
+        .map_err(|e| e.to_string())?;
+    Ok(out)
+}
+
+/// The file to send for `src`: itself when it is fine as it is, else a copy in `out_dir`.
+fn prepare(src: &Path, out_dir: &Path) -> Result<(PathBuf, &'static str), String> {
     let bytes = std::fs::metadata(src).map_err(|e| e.to_string())?;
     let open = || -> Result<_, String> {
         let mut limits = Limits::default();
@@ -71,42 +87,49 @@ fn shrink(src: &Path, out_dir: &Path) -> Result<Option<(PathBuf, &'static str)>,
         reader.limits(limits);
         Ok(reader)
     };
-    let (w, h) = open()?.into_dimensions().map_err(|e| e.to_string())?;
+    let reader = open()?;
+    let as_it_is = sendable(reader.format()).filter(|_| bytes.len() <= MAX_SENT_BYTES);
+    let (w, h) = reader.into_dimensions().map_err(|e| e.to_string())?;
     if u64::from(w) * u64::from(h) > MAX_PIXELS {
-        return Err(format!("{w}x{h} is too large to decode here"));
-    }
-    if fits(w, h) && bytes.len() <= KEEP_AS_IS_BYTES {
-        return Ok(None);
+        return Err(format!("{w}x{h} is too large to show"));
     }
 
     let mut decoder = open()?.into_decoder().map_err(|e| e.to_string())?;
+    // The camera's own notes (place, time, which way up) are in EXIF. A file with any is copied.
+    let noted = !matches!(decoder.exif_metadata(), Ok(None));
+    let as_it_is = as_it_is.filter(|_| !noted && w.max(h) <= MAX_SENT_EDGE);
+    if let Some(mime) = as_it_is
+        && w.max(h) <= MAX_EDGE
+        && bytes.len() <= KEEP_AS_IS_BYTES
+    {
+        return Ok((src.to_path_buf(), mime));
+    }
     let orientation = decoder.orientation().ok();
     let mut img = DynamicImage::from_decoder(decoder).map_err(|e| e.to_string())?;
     if let Some(o) = orientation {
         img.apply_orientation(o);
     }
-    if !fits(img.width(), img.height()) {
+    if img.width().max(img.height()) > MAX_EDGE {
         img = img.resize(MAX_EDGE, MAX_EDGE, FilterType::Triangle);
     }
 
-    let (ext, mime) = if img.color().has_alpha() {
-        ("png", "image/png")
-    } else {
-        ("jpg", "image/jpeg")
-    };
-    let mut out = Vec::new();
-    if mime == "image/png" {
-        img.write_to(&mut std::io::Cursor::new(&mut out), image::ImageFormat::Png)
-            .map_err(|e| e.to_string())?;
-    } else {
-        let rgb = img.to_rgb8();
-        image::codecs::jpeg::JpegEncoder::new_with_quality(&mut out, JPEG_QUALITY)
-            .encode_image(&rgb)
+    let (mut ext, mut mime, mut out) = ("jpg", "image/jpeg", Vec::new());
+    if img.color().has_alpha() {
+        (ext, mime) = ("png", "image/png");
+        img.write_to(&mut std::io::Cursor::new(&mut out), ImageFormat::Png)
             .map_err(|e| e.to_string())?;
     }
-    // A copy that is not smaller is no use.
-    if out.len() as u64 >= bytes.len() {
-        return Ok(None);
+    if out.is_empty() || out.len() as u64 > MAX_SENT_BYTES {
+        (ext, mime, out) = ("jpg", "image/jpeg", jpeg(&img)?);
+    }
+    // A copy that is not smaller is no use, unless the original cannot go.
+    if let Some(mime) = as_it_is
+        && out.len() as u64 >= bytes.len()
+    {
+        return Ok((src.to_path_buf(), mime));
+    }
+    if out.len() as u64 > MAX_SENT_BYTES {
+        return Err("too large to show".to_string());
     }
 
     std::fs::create_dir_all(out_dir).map_err(|e| e.to_string())?;
@@ -126,7 +149,7 @@ fn shrink(src: &Path, out_dir: &Path) -> Result<Option<(PathBuf, &'static str)>,
         to = out.len(),
         "picture sized for the model"
     );
-    Ok(Some((copy, mime)))
+    Ok((copy, mime))
 }
 
 /// Removes copies nobody has asked for in a week.
@@ -174,7 +197,7 @@ mod tests {
         write_jpeg(&src, &noisy(2800, 2100), 95);
         let before = std::fs::metadata(&src).unwrap().len();
 
-        let (copy, mime) = shrink(&src, &dir.path().join("out")).unwrap().unwrap();
+        let (copy, mime) = prepare(&src, &dir.path().join("out")).unwrap();
         assert_eq!(mime, "image/jpeg");
         let after = std::fs::metadata(&copy).unwrap().len();
         assert!(after * 4 < before, "{after} bytes from {before}");
@@ -190,53 +213,89 @@ mod tests {
         image::RgbImage::from_pixel(300, 200, image::Rgb([9, 9, 9]))
             .save(&src)
             .unwrap();
-        assert_eq!(shrink(&src, &dir.path().join("out")).unwrap(), None);
+        assert_eq!(
+            prepare(&src, &dir.path().join("out")).unwrap(),
+            (src, "image/png")
+        );
     }
 
     #[test]
-    fn a_picture_with_transparency_stays_a_png() {
+    fn a_picture_with_transparency_stays_a_png_unless_that_is_too_heavy() {
         let dir = tempfile::tempdir().unwrap();
         let src = dir.path().join("alpha.png");
         let rgba = image::RgbaImage::from_fn(2200, 1400, |x, y| {
-            let v = (x ^ y) as u8;
-            image::Rgba([v, v.wrapping_mul(3), 7, if x % 2 == 0 { 255 } else { 128 }])
+            let v = (x / 100 * 20 + y / 100) as u8;
+            image::Rgba([v, v, 7, if x < 1100 { 255 } else { 128 }])
         });
         rgba.save(&src).unwrap();
-        let (copy, mime) = shrink(&src, &dir.path().join("out")).unwrap().unwrap();
+        let (copy, mime) = prepare(&src, &dir.path().join("out")).unwrap();
         assert_eq!(mime, "image/png");
-        assert!(copy.extension().is_some_and(|e| e == "png"));
         assert_eq!(image::image_dimensions(&copy).unwrap().0, MAX_EDGE);
+
+        let heavy = dir.path().join("heavy.png");
+        let noise = noisy(1500, 1400);
+        image::RgbaImage::from_fn(1500, 1400, |x, y| {
+            let p = noise.get_pixel(x, y);
+            image::Rgba([p[0], p[1], p[2].wrapping_add(p[0] / 3), p[0] | 1])
+        })
+        .save(&heavy)
+        .unwrap();
+        assert!(std::fs::metadata(&heavy).unwrap().len() > MAX_SENT_BYTES);
+        let (copy, mime) = prepare(&heavy, &dir.path().join("out")).unwrap();
+        assert_eq!(mime, "image/jpeg");
+        assert!(std::fs::metadata(&copy).unwrap().len() <= MAX_SENT_BYTES);
     }
 
     #[test]
-    fn a_file_that_is_not_a_picture_is_left_alone() {
+    fn a_file_that_is_not_a_picture_is_not_sent() {
         let dir = tempfile::tempdir().unwrap();
         let src = dir.path().join("note.png");
         std::fs::write(&src, b"not a picture").unwrap();
-        assert!(shrink(&src, &dir.path().join("out")).is_err());
+        assert!(prepare(&src, &dir.path().join("out")).is_err());
     }
 
-    /// A phone stores a portrait photo sideways and says so in EXIF. The copy has no EXIF, so it
-    /// must be turned the right way up before it is saved.
-    #[test]
-    fn a_photo_stored_sideways_comes_out_upright() {
-        let dir = tempfile::tempdir().unwrap();
-        let plain = dir.path().join("plain.jpg");
-        write_jpeg(&plain, &noisy(2400, 1600), 90);
-        let mut jpeg = std::fs::read(&plain).unwrap();
-        // APP1 with a one-entry TIFF directory: Orientation (0x0112) = 6, "rotate 90 clockwise".
+    /// `jpeg` with an APP1 block of a one-entry TIFF directory: Orientation (0x0112) = 6, "rotate
+    /// 90 clockwise".
+    fn stored_sideways(mut jpeg: Vec<u8>) -> Vec<u8> {
         let mut exif =
             b"Exif\0\0II*\0\x08\0\0\0\x01\0\x12\x01\x03\0\x01\0\0\0\x06\0\0\0\0\0\0\0".to_vec();
         let mut app1 = vec![0xFF, 0xE1];
         app1.extend(((exif.len() + 2) as u16).to_be_bytes());
         app1.append(&mut exif);
         jpeg.splice(2..2, app1);
-        let src = dir.path().join("sideways.jpg");
-        std::fs::write(&src, jpeg).unwrap();
+        jpeg
+    }
 
-        let (copy, _) = shrink(&src, &dir.path().join("out")).unwrap().unwrap();
-        let (w, h) = image::image_dimensions(&copy).unwrap();
-        assert!(h > w, "{w}x{h} should be portrait after the turn");
+    /// A phone stores a portrait photo sideways and says so in EXIF, beside the place and the time.
+    /// The copy has no EXIF, so it must be turned the right way up before it is saved. A small
+    /// photo is copied too, or its notes would go with it.
+    #[test]
+    fn a_photo_with_camera_notes_comes_out_upright_and_without_them() {
+        let dir = tempfile::tempdir().unwrap();
+        for (w, h) in [(2400, 1600), (240, 160)] {
+            let plain = dir.path().join("plain.jpg");
+            write_jpeg(&plain, &noisy(w, h), 60);
+            let src = dir.path().join(format!("sideways-{w}.jpg"));
+            std::fs::write(&src, stored_sideways(std::fs::read(&plain).unwrap())).unwrap();
+
+            let (copy, _) = prepare(&src, &dir.path().join("out")).unwrap();
+            assert_ne!(copy, src);
+            let (w, h) = image::image_dimensions(&copy).unwrap();
+            assert!(h > w, "{w}x{h} should be portrait after the turn");
+            let sent = std::fs::read(&copy).unwrap();
+            assert!(!sent.windows(4).any(|b| b == b"Exif"));
+        }
+    }
+
+    #[test]
+    fn the_type_comes_from_the_content_not_the_name() {
+        let dir = tempfile::tempdir().unwrap();
+        let src = dir.path().join("saved-from-the-web.jpg");
+        image::RgbImage::from_pixel(30, 20, image::Rgb([9, 9, 9]))
+            .save_with_format(&src, ImageFormat::WebP)
+            .unwrap();
+        let (path, mime) = prepare(&src, &dir.path().join("out")).unwrap();
+        assert_eq!((path, mime), (src, "image/webp"));
     }
 
     #[test]
@@ -249,11 +308,10 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn the_async_entry_falls_back_to_the_original_on_any_failure() {
+    async fn a_broken_file_says_why_it_is_not_sent() {
         let dir = tempfile::tempdir().unwrap();
         let src = dir.path().join("broken.jpg");
         std::fs::write(&src, b"nope").unwrap();
-        let (path, mime) = for_model(&src, "image/jpeg").await;
-        assert_eq!((path, mime), (src, "image/jpeg"));
+        assert!(for_model(&src).await.is_err());
     }
 }
