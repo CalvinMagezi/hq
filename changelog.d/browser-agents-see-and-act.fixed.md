@@ -1,0 +1,3 @@
+**Agents see and use your browser properly.** HQ and its helpers now get a screenshot as a picture they can look at. Before, it arrived as a long block of text that no model could see.
+
+In your Chrome they no longer press the wrong thing after a page has loaded anew or flip a switch the wrong way, and they are told when a press could not work (a greyed-out button, a read-only field). They can also go back, forward and reload, read long pages in parts, tell which part of a page is a dialog, and share the browser without tripping over each other. The Chrome extension reloads itself to 0.9.0 after HQ updates.

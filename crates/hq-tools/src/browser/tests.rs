@@ -72,20 +72,6 @@ fn cookies_and_value_reads_are_refused_and_acting_results_taint() {
 }
 
 #[test]
-fn a_screenshot_reply_is_bounded() {
-    let ok = screenshot_reply(
-        &json!({"tab_id":1,"mime":"image/jpeg","width":9,"height":9,"data_b64":"QUJD"}),
-    );
-    assert_eq!(ok["image_b64"], "QUJD");
-    let big = "A".repeat(MAX_IMAGE_B64 + 1);
-    assert!(
-        screenshot_reply(&json!({"data_b64": big}))
-            .get("image_b64")
-            .is_none()
-    );
-}
-
-#[test]
 fn bad_calls_are_refused_before_the_computer_is_asked() {
     assert!(refusal(&json!({"action":"open","url":"https://example.com"})).is_none());
     assert!(refusal(&json!({"action":"look","scope":"dialog","query":"Save"})).is_none());
