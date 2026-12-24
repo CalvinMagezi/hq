@@ -15,6 +15,7 @@ mod cli;
 mod commands;
 mod dispatch;
 mod log_redact;
+mod own_log;
 mod render;
 
 fn main() -> Result<()> {
@@ -239,7 +240,12 @@ const EDGE_LOG_FILTER: &str = "info,iroh=warn,iroh_relay=warn,iroh_base=warn,noq
 /// varies by destination" every few seconds: 235,000 of the 265,000 lines in one Mac's bridge log
 /// in seven weeks, burying the forward and pairing lines that matter. It is a fact about the
 /// network, not about the bridge, and a path through a relay works regardless.
-const BRIDGE_SERVE_LOG_FILTER: &str = "info,iroh::net_report=error";
+///
+/// `iroh::protocol` and `iroh::socket` say several times a minute that a late duplicate packet of a
+/// connection already over was dropped, or that its last path could not be closed twice; the relay
+/// actor says each time it prefers another relay. None of them means anything is wrong.
+const BRIDGE_SERVE_LOG_FILTER: &str = "info,iroh::net_report=error,iroh::protocol=error,\
+     iroh::socket::remote_map=error,iroh::socket::transports::relay=warn";
 
 /// MCP stdio uses stdout for JSON-RPC, so `mcp-serve` logs to stderr; chat
 /// (bare `hq` or `hq chat`) silences library logs. Both are read from the raw
@@ -296,18 +302,25 @@ fn init_tracing() {
     } else {
         "info"
     };
+    if own_log::is_service(&args) {
+        own_log::trim();
+    }
+    use std::io::IsTerminal;
     let filter =
         EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new(default_level));
     if is_mcp || is_data || is_tunnel_run || is_bridge_run {
         fmt()
             .with_env_filter(filter)
             .with_target(false)
+            // Colour codes in a log file only make it larger and harder to search.
+            .with_ansi(std::io::stderr().is_terminal())
             .with_writer(log_redact::Redacting::new(log_redact::Stderr))
             .init();
     } else {
         fmt()
             .with_env_filter(filter)
             .with_target(false)
+            .with_ansi(std::io::stdout().is_terminal())
             .with_writer(log_redact::Redacting::new(log_redact::Stdout))
             .init();
     }
