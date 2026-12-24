@@ -17,6 +17,7 @@ import org.json.JSONObject
 import example.hq.spike.data.HqServices
 import example.hq.spike.data.Connection
 import example.hq.spike.data.HqUnavailable
+import example.hq.spike.data.QuickKind
 import example.hq.spike.data.SendMarks
 import example.hq.spike.data.TopicRef
 import example.hq.spike.data.bringTopicBack
@@ -492,15 +493,20 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /**
-     * A quick-reply button sends its text as the reply to its card. While a reply runs or HQ cannot be reached the text goes into
-     * the field on that card instead, so the tap is never lost.
+     * A quick-reply button sends its text as the reply to its card. While a reply runs or HQ cannot be reached, a suggestion waits in
+     * line like any message, so several can be tapped one after the other. An answer to a question goes into the field on that card
+     * instead, as a message that waits cannot carry the card it answers.
      */
     private fun quickReply(cardId: String, text: String) {
         val s = _state.value
-        if (s.findMessage(cardId)?.takeIf { !it.id.startsWith("local-") } == null) return
-        if (s.connected && !s.running && !s.offline) submit(text, replaceFrom = null, files = emptyList(), contexts = emptyList(), replyTo = cardId)
-        // The words go after what is already typed; an edit in the box is ended first, so its old files do not travel with the answer.
-        else _state.update { (if (it.editing != null) leaveEdit(it) else it).let { left -> left.copy(replyingTo = cardId, draft = draftWith(left.draft, text), focusDraft = left.focusDraft + 1) } }
+        val card = s.findMessage(cardId)?.takeIf { !it.id.startsWith("local-") } ?: return
+        val open = s.connected && !s.running && !s.offline && outbox.all().none { it.threadId == s.threadId }
+        when {
+            card.quickKind == QuickKind.Next || (card.quickKind == QuickKind.Steps && !open) -> sendPrompt(text)
+            s.connected && !s.running && !s.offline -> submit(text, replaceFrom = null, files = emptyList(), contexts = emptyList(), replyTo = cardId)
+            // The words go after what is already typed; an edit in the box is ended first, so its old files do not travel with the answer.
+            else -> _state.update { (if (it.editing != null) leaveEdit(it) else it).let { left -> left.copy(replyingTo = cardId, draft = draftWith(left.draft, text), focusDraft = left.focusDraft + 1) } }
+        }
     }
 
     private fun sendPrompt(text: String) {
@@ -1116,7 +1122,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
         mergeQueued()
     }
 
-    private fun toUi(m: StoredMessage) = UiMessage.saved(m.id, if (m.role == "user") Speaker.User else Speaker.Reply, m.content, m.tools, m.createdAt, spoken = m.spoken, offer = m.offer, clientId = m.clientId, replyFiles = m.files.map { Attachment(it.name, it.path, it.mime, it.size, it.note, it.fidelity) }, marks = Marks(m.replyTo, m.starredAt != null, m.offRecord), quickReplies = m.quickReplies, work = m.workMeta, settingsCards = m.settingsCards, taint = m.taint, advice = m.advice)
+    private fun toUi(m: StoredMessage) = UiMessage.saved(m.id, if (m.role == "user") Speaker.User else Speaker.Reply, m.content, m.tools, m.createdAt, spoken = m.spoken, offer = m.offer, clientId = m.clientId, replyFiles = m.files.map { Attachment(it.name, it.path, it.mime, it.size, it.note, it.fidelity) }, marks = Marks(m.replyTo, m.starredAt != null, m.offRecord), quickReplies = m.quickReplies, quickKind = m.quickKind, work = m.workMeta, settingsCards = m.settingsCards, taint = m.taint, advice = m.advice)
 
     /**
      * Collapses the offer to its result line at once and tells HQ. Yes acts after HQ has taken the answer (or has no route for it),

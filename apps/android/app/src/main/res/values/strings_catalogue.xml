@@ -2386,6 +2386,7 @@
     <string name="chat_quick_label">Quick replies</string>
     <string name="chat_quick_other">Something else</string>
     <string name="chat_quick_answered">You answered: %1$s</string>
+    <string name="chat_quick_sent">Sent: %1$s</string>
     <string name="settings_card_loading">Reading the setting…</string>
     <string name="settings_card_unreadable">Couldn\'t read this setting.</string>
     <string name="settings_card_on_phone">This setting is in the HQ app on your phone.</string>

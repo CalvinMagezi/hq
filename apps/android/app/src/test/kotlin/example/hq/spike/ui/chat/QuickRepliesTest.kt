@@ -1,5 +1,6 @@
 package example.hq.spike.ui.chat
 
+import example.hq.spike.data.QuickKind
 import example.hq.spike.data.StoredMessage
 import example.hq.spike.data.quickRepliesFrom
 import org.json.JSONArray
@@ -51,6 +52,35 @@ class QuickRepliesTest {
         assertEquals(false, QuickReplies.asking(listOf(c, plain), now))
         assertEquals(false, QuickReplies.asking(emptyList(), now))
         assertEquals(false, QuickReplies.asking(listOf(c), now + QuickReplies.MAX_AGE_MS))
+    }
+
+    private fun offering(kind: QuickKind) =
+        UiMessage.saved("c1", Speaker.Reply, "Two things are left.", createdAt = at, quickReplies = listOf("Get the preview", "Send a helper"), quickKind = kind)
+    private fun said(id: String, text: String, replyTo: String? = null) = UiMessage.saved(id, Speaker.User, text, marks = Marks(replyTo = replyTo))
+
+    @Test fun stepsAreTickedOffOneByOneWhetherTheTapWentAtOnceOrWaitedInLine() {
+        val c = offering(QuickKind.Steps)
+        val one = listOf(c, said("u1", "Get the preview", "c1"), said("u2", "something of my own"))
+        assertEquals(QuickReplies.State.Open(listOf("Send a helper"), done = listOf("Get the preview")), QuickReplies.stateOf(one, c, now))
+        assertEquals(QuickReplies.State.Open(emptyList(), done = c.quickReplies), QuickReplies.stateOf(one + said("u3", "Send a helper"), c, now))
+        // The same words sent before the card, or as the answer to another one, tick nothing.
+        val elsewhere = listOf(said("u0", "Send a helper"), c, said("u1", "Send a helper", "other"))
+        assertEquals(QuickReplies.State.Open(c.quickReplies), QuickReplies.stateOf(elsewhere, c, now))
+        // A day later what was not tapped is no longer offered.
+        assertEquals(QuickReplies.State.Open(emptyList(), done = listOf("Get the preview")), QuickReplies.stateOf(one, c, now + QuickReplies.MAX_AGE_MS))
+        assertNull(QuickReplies.stateOf(listOf(c), c, now + QuickReplies.MAX_AGE_MS))
+        assertTrue(QuickReplies.asking(listOf(c), now))
+    }
+
+    @Test fun whatToSayNextIsOfferedOnlyUntilTheOwnerSaysSomethingAndHoldsNothingElseBack() {
+        val c = offering(QuickKind.Next)
+        assertEquals(QuickReplies.State.Open(c.quickReplies, next = true), QuickReplies.stateOf(listOf(said("u0", "hi"), c), c, now))
+        assertEquals(false, QuickReplies.asking(listOf(c), now))
+        assertNull(QuickReplies.stateOf(listOf(c, said("u1", "thanks")), c, now))
+    }
+
+    @Test fun aCardFromBeforeTheKindIsAQuestion() {
+        assertEquals(listOf(QuickKind.Steps, QuickKind.Next, QuickKind.Ask, QuickKind.Ask), listOf("steps", "next", "ask", null).map(QuickKind::from))
     }
 
     @Test fun aStaleCardOrOneWithoutOptionsShowsNothing() {
