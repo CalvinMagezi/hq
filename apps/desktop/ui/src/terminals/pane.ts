@@ -90,6 +90,8 @@ export interface PaneHooks {
   focused(): void
   /** The Ask HQ button was pressed. */
   ask?(): void
+  /** The header was double-clicked, or its "show all" button pressed. */
+  maximize?(): void
 }
 
 export class PaneTerm {
@@ -102,6 +104,7 @@ export class PaneTerm {
   private readonly fit = new FitAddon()
   private readonly find: FindBar
   private headerKey = ''
+  private showAll: HTMLButtonElement | undefined
   private disposed = false
   private ended = false
   private reopens = 0
@@ -146,6 +149,9 @@ export class PaneTerm {
       this.labelEl = doc.createElement('span')
       this.labelEl.className = 'pane-label'
       this.head.append(this.markEl, this.labelEl)
+      this.head.addEventListener('dblclick', (e) => {
+        if (!(e.target as Element).closest('button, input, .find')) this.hooks.maximize?.()
+      })
       this.el.append(this.head)
     }
     this.inner = doc.createElement('div')
@@ -185,7 +191,8 @@ export class PaneTerm {
       e.stopPropagation()
     })
     ask.addEventListener('click', () => this.hooks.ask?.())
-    this.el.append(ask)
+    // In the header, where it takes its own room: floating over the corner it covered the find bar's buttons.
+    ;(this.head ?? this.el).append(ask)
     this.term.attachCustomKeyEventHandler((e) => {
       // A helper's view is read only and holds the keyboard; Escape is the page's way out of it (xterm would swallow it).
       if (this.watching && e.key === 'Escape') return false
@@ -356,6 +363,25 @@ export class PaneTerm {
     this.markEl.replaceChildren(agentMark(doc, agent, false))
     this.labelEl.textContent = label
     this.labelEl.title = label
+  }
+
+  /** How many panes this one is in front of while it fills the stage (0 when it shares it). */
+  setHiding(doc: Document, panes: number): void {
+    if (!this.labelEl) return
+    if (!panes) {
+      this.showAll?.remove()
+      this.showAll = undefined
+      return
+    }
+    if (!this.showAll) {
+      this.showAll = doc.createElement('button')
+      this.showAll.type = 'button'
+      this.showAll.className = 'pane-all'
+      this.showAll.title = say('term_max_off')
+      this.showAll.addEventListener('click', () => this.hooks.maximize?.())
+      this.labelEl.after(this.showAll)
+    }
+    this.showAll.textContent = say('term_max_show_all', { count: panes })
   }
 
   private sendSize(): void {
