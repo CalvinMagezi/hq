@@ -134,7 +134,7 @@ class InlineApprovalTest {
         assertEquals(resolved, resolvedOfChat(resolved, "th-1"))
         assertTrue(resolvedOfChat(resolved, "th-2").isEmpty())
         rule.setContent { HqTheme { ChatNeeds(emptyList(), InboxUi(loaded = true), InboxActions(), layerOpen = false, resolved = resolved) } }
-        rule.onNodeWithText("Denied").assertIsDisplayed()
+        rule.onNodeWithText("Declined").assertIsDisplayed()
         assertEquals(0, rule.onAllNodesWithText("Allow once").fetchSemanticsNodes().size)
     }
 

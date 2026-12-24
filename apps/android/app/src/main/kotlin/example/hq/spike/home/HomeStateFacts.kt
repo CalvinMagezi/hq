@@ -30,7 +30,7 @@ internal const val ASK_CHOICE_MAX = 20
 
 internal enum class ApprovalRoute { Dialog, Sandbox, Approval }
 
-private val HELPER_SESSION = Regex("^Harness session '(.+?)'")
+private val HELPER_SESSION = Regex("^(?:Helper|Harness session) '(.+?)'")
 private val WHITESPACE = Regex("\\s+")
 
 /** The server's approval title says "HQ wants to run a command on laptop"; the approver and tool live in the item. */

@@ -1340,7 +1340,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
         const val NEW_CHAT_KEY = "new"
         const val MAX_ATTACHED = 10
         const val OFFER_SCHEDULED = "I will bring this back then."
-        const val OFFER_NOT_SCHEDULED = "Could not schedule that. Try again."
+        const val OFFER_NOT_SCHEDULED = "Couldn't schedule that. Try again."
         const val CHAT_GONE = "That chat is not in your list"
     }
 }

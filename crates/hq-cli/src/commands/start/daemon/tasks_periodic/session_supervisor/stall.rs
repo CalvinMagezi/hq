@@ -264,7 +264,7 @@ fn tell(
     let item = ValueItem::new(
         "session-supervisor",
         ValueKind::ActionNeeded,
-        format!("Harness session '{label}' may be stuck"),
+        format!("Helper '{label}' may be stuck"),
         format!(
             "Session {} on {} has shown the same screen for {minutes} minutes and is not at a prompt HQ can read. It may wait for a key, or a command may have hung:\n{OUTPUT_OPEN}\n{}\n{OUTPUT_CLOSE}\nRead it with `harness_session_logs`, press a key with `harness_session_send`, or end it with `harness_session_stop`.{diagnosis}",
             row.id,

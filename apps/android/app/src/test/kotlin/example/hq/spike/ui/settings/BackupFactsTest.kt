@@ -149,7 +149,7 @@ class BackupFactsTest {
     }
 
     @Test fun couldNotCheckSaysWhichOfTheTwoReasons() {
-        assertEquals("Could not check", home(BackupFacts(on, readable = false)))
+        assertEquals("Couldn't check", home(BackupFacts(on, readable = false)))
         assertEquals("Backups go to a folder this app cannot open. It cannot say if they work.", card(BackupFacts(on, dirOutside = true)).body)
         assertEquals("Backup could not be checked", card(BackupFacts(on, readable = false)).title)
     }

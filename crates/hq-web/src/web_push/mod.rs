@@ -1059,7 +1059,7 @@ mod tests {
         let helper = ValueItem::new(
             "session-supervisor",
             ValueKind::ActionNeeded,
-            "Harness session 'x' is waiting for you",
+            "Helper 'x' is waiting for you",
             "b",
         );
         let ask = ValueItem::new(
@@ -1183,7 +1183,7 @@ mod tests {
         ValueItem::new(
             "session-supervisor",
             ValueKind::ActionNeeded,
-            "Harness session 'copilot' is waiting for you",
+            "Helper 'copilot' is waiting for you",
             "Session hs-1 on laptop is blocked on a prompt or approval:\nrm -rf /tmp/x",
         )
         .with_dedup_key("session-blocked-hs-1-7")
@@ -1248,7 +1248,7 @@ mod tests {
         let stuck = ValueItem::new(
             "session-supervisor",
             ValueKind::ActionNeeded,
-            "Harness session 'x' keeps showing a prompt",
+            "Helper 'x' keeps showing a prompt",
             "Session hs-2 on laptop",
         )
         .with_dedup_key("session-dismiss-cap-hs-2");

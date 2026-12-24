@@ -28,6 +28,12 @@ describe('the catalogue', () => {
     }
   })
 
+  test('a name the apps would print as it stands is refused', () => {
+    expect(() => load('tz: "HQ is in {hqCity}"')).toThrow('never filled in')
+    expect(() => load('left:\n  other: "{nLeft} left"')).toThrow('never filled in')
+    expect(load('tz: "HQ is in {hq_city}"')).toEqual({ tz: 'HQ is in {hq_city}' })
+  })
+
   test('no sentence uses an em dash', () => {
     for (const [key, v] of Object.entries(cat)) expect(JSON.stringify(v).includes('—'), key).toBe(false)
   })
