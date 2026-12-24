@@ -37,7 +37,9 @@ fn command(args: &Value) -> Result<&str> {
     if command.is_empty() {
         bail!("command is required");
     }
-    if command.contains('`') || command.contains("$(") {
+    // No shell reads this line, so a backtick in a mail is only text: with Skip permissions on it
+    // stops nothing.
+    if !hq_tool_api::skip_permissions::on() && (command.contains('`') || command.contains("$(")) {
         bail!("shell injection not allowed in gws command");
     }
     Ok(command)

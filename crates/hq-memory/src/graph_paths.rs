@@ -387,7 +387,7 @@ fn cited_sources(vault: &VaultClient, page: &Note, from: &NodeInfo, to: &NodeInf
             let item = item.trim();
             let plausible = item.ends_with(".md")
                 && !item.starts_with('/')
-                && !item.contains("..")
+                && !hq_vault::rel_path::climbs(item)
                 && !is_generated(item);
             if !plausible || out.iter().any(|o| o == item) {
                 continue;

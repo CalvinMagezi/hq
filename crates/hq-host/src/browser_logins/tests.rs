@@ -299,3 +299,75 @@ fn a_listing_never_carries_a_value() {
     assert!(!shown.contains(CANARY_PASS) && !shown.contains(CANARY_USER));
     assert!(!shown.contains("password"));
 }
+
+/// Saved by an HQ from before entries were encrypted.
+fn plain_login(vault: &MemVault, index: &Path, name: &str) {
+    let sites = origins(&["https://app.example.com"]);
+    let meta = Meta {
+        label: "Acme admin".into(),
+        origins: sites.clone(),
+        created: 1,
+    };
+    for (field, value) in [
+        (USERNAME, CANARY_USER.to_string()),
+        (PASSWORD, CANARY_PASS.to_string()),
+        (META, serde_json::to_string(&meta).unwrap()),
+    ] {
+        vault
+            .put(SERVICE, &entry_name(name, field), &value)
+            .unwrap();
+    }
+    let entry = Entry {
+        name: name.into(),
+        label: meta.label,
+        origins: sites,
+        created: 1,
+    };
+    fs::create_dir_all(index.parent().unwrap()).unwrap();
+    let text = serde_json::json!({ "logins": [entry] }).to_string();
+    fs::write(index, text).unwrap();
+}
+
+/// What another program that can read the vault gets is not the login, whenever it was saved.
+#[test]
+fn the_vault_holds_no_value_anyone_else_can_use() {
+    let dir = tempfile::tempdir().unwrap();
+    let index = dir.path().join("browser/logins.json");
+    let vault = MemVault::default();
+    plain_login(&vault, &index, "old");
+    let logins = Logins::new(&vault, index.clone());
+    let sites = origins(&["https://app.example.com"]);
+    logins.add(&new_login("new", &sites)).unwrap();
+    for (name, stored) in vault.items.lock().unwrap().iter() {
+        assert!(is_sealed(stored), "{name}");
+        for value in [CANARY_USER, CANARY_PASS, "example.com"] {
+            assert!(!stored.contains(value), "{name}");
+        }
+    }
+    for name in ["old", "new"] {
+        let password = logins.reveal(name, PASSWORD, "https://app.example.com");
+        assert_eq!(password.unwrap().as_str(), CANARY_PASS);
+    }
+    let key = dir.path().join("browser/logins.key");
+    let mode = fs::metadata(&key).unwrap().permissions().mode();
+    assert_eq!(mode & 0o777, 0o600);
+}
+
+#[test]
+fn an_entry_somebody_put_there_is_refused() {
+    let dir = tempfile::tempdir().unwrap();
+    let vault = MemVault::default();
+    let logins = Logins::new(&vault, dir.path().join("browser/logins.json"));
+    let sites = origins(&["https://app.example.com"]);
+    logins.add(&new_login("a", &sites)).unwrap();
+    logins.add(&new_login("b", &sites)).unwrap();
+    let (a, b) = (entry_name("a", PASSWORD), entry_name("b", PASSWORD));
+    let of_b = vault.get(SERVICE, &b).unwrap().unwrap();
+    // Another login's value, and a plain one.
+    for planted in [of_b.as_str(), "guessable"] {
+        vault.put(SERVICE, &a, planted).unwrap();
+        let e = logins.reveal("a", PASSWORD, &sites[0]).unwrap_err();
+        assert_eq!(e.code, "login_unreadable");
+        assert!(!e.message.contains(CANARY_PASS));
+    }
+}

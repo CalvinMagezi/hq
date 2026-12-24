@@ -91,6 +91,9 @@ pub struct CommandRun {
     pub env: Vec<(String, String)>,
     /// The folder it runs in; the host's scratch folder when `None`.
     pub cwd: Option<String>,
+    /// Whether it sees the owner's logins, as a helper the owner let out of its sandbox does.
+    /// HQ's own files stay hidden from it.
+    pub logins: bool,
     /// What the host is told about who started it and why (`spawned_by_kind`, `purpose`,
     /// `label`), shown by a window that lists the host's agents. Display only.
     pub meta: Vec<(String, String)>,

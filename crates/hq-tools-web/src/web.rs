@@ -71,6 +71,7 @@ mod fetch_tests;
 mod health;
 mod native;
 mod peer;
+mod picture;
 mod readable;
 mod sanitize;
 mod ssrf;

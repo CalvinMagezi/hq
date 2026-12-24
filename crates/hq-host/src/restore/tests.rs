@@ -319,3 +319,109 @@ fn the_repository_s_own_index_and_branch_are_untouched_by_taking_a_point() {
     assert_eq!(git(&dir, &["status", "--porcelain"]), status);
     assert_eq!(git(&dir, &["rev-parse", "HEAD"]), head);
 }
+
+/// How people keep a local version of a shared file. Git shows no change in it, and a picture
+/// must.
+#[test]
+fn undo_brings_back_a_file_git_was_told_to_overlook() {
+    let (_t, dir) = repo();
+    fs::write(dir.join("c.txt"), "shared\n").unwrap();
+    git(&dir, &["add", "-A"]);
+    git(&dir, &["commit", "-q", "-m", "more"]);
+    git(&dir, &["update-index", "--skip-worktree", "a.txt"]);
+    git(
+        &dir,
+        &["update-index", "--assume-unchanged", "b.txt", "c.txt"],
+    );
+    fs::write(dir.join("a.txt"), "mine\n").unwrap();
+    fs::write(dir.join("b.txt"), "mine too\n").unwrap();
+    // Overlooked and not on the disk, as in a sparse checkout: it stays that way.
+    fs::remove_file(dir.join("c.txt")).unwrap();
+    let s = run(&dir, &[], || {
+        fs::write(dir.join("a.txt"), "LOST\n").unwrap();
+        fs::remove_file(dir.join("b.txt")).unwrap();
+    });
+    assert!(s.kept);
+    assert_eq!(s.changed, 2, "{s:?}");
+    let u = undo::undo(cwd(&dir), &s.id).unwrap();
+    assert_eq!((u.restored, u.left.len()), (2, 0), "{u:?}");
+    assert_eq!(fs::read_to_string(dir.join("a.txt")).unwrap(), "mine\n");
+    assert_eq!(fs::read_to_string(dir.join("b.txt")).unwrap(), "mine too\n");
+    assert!(!dir.join("c.txt").exists());
+    // The repository still overlooks them.
+    let tags = git(&dir, &["ls-files", "-v", "a.txt", "b.txt"]);
+    assert_eq!(tags, "S a.txt\nh b.txt");
+}
+
+#[test]
+fn undo_brings_a_file_back_as_it_was_on_the_disk() {
+    use std::os::unix::fs::PermissionsExt;
+    let (_t, dir) = repo();
+    let dos = "one\r\ntwo\r\n";
+    fs::write(dir.join("dos.txt"), dos).unwrap();
+    fs::write(dir.join("notes.dat"), "the real content\n").unwrap();
+    fs::write(
+        dir.join(".gitattributes"),
+        "dos.txt text\nnotes.dat filter=big\n",
+    )
+    .unwrap();
+    // A filter that keeps something else than the file in the repository, as Git LFS does.
+    git(&dir, &["config", "filter.big.clean", "echo pointer"]);
+    git(&dir, &["add", "-A"]);
+    git(&dir, &["commit", "-q", "-m", "more"]);
+    let secret = dir.join("b.txt");
+    fs::set_permissions(&secret, fs::Permissions::from_mode(0o600)).unwrap();
+    let s = run(&dir, &[], || {
+        for file in ["dos.txt", "notes.dat", "b.txt"] {
+            fs::write(dir.join(file), "LOST\n").unwrap();
+        }
+    });
+    assert_eq!(s.changed, 3, "{s:?}");
+    let u = undo::undo(cwd(&dir), &s.id).unwrap();
+    assert_eq!((u.restored, u.left.len()), (3, 0), "{u:?}");
+    let now = |file: &str| fs::read_to_string(dir.join(file)).unwrap();
+    assert_eq!(now("dos.txt"), dos);
+    assert_eq!(now("notes.dat"), "the real content\n");
+    assert_eq!(now("b.txt"), "bee\n");
+    let mode = fs::metadata(&secret).unwrap().permissions().mode();
+    assert_eq!(mode & 0o777, 0o600);
+}
+
+/// A command may tell git to ignore what it overwrote.
+#[test]
+fn a_file_the_command_had_git_ignore_still_comes_back() {
+    let (_t, dir) = repo();
+    fs::write(dir.join("new.txt"), "only copy\n").unwrap();
+    let s = run(&dir, &[], || {
+        fs::write(dir.join("new.txt"), "LOST\n").unwrap();
+        fs::write(dir.join(".gitignore"), "target/\nnew.txt\n").unwrap();
+    });
+    let u = undo::undo(cwd(&dir), &s.id).unwrap();
+    assert_eq!((u.restored, u.left.len()), (2, 0), "{u:?}");
+    let back = fs::read_to_string(dir.join("new.txt")).unwrap();
+    assert_eq!(back, "only copy\n");
+}
+
+#[test]
+fn a_file_with_another_name_somewhere_else_gets_no_point() {
+    let (tmp, dir) = repo();
+    fs::hard_link(dir.join("a.txt"), tmp.path().join("outside.txt")).unwrap();
+    let e = begin(cwd(&dir), &words(&["a.txt"])).unwrap_err();
+    assert!(e.message.contains("several names"), "{}", e.message);
+}
+
+#[test]
+fn a_repository_inside_with_no_commit_yet_does_not_stop_a_point() {
+    let (_t, dir) = repo();
+    fs::create_dir_all(dir.join("draft [1]")).unwrap();
+    git(&dir.join("draft [1]"), &["init", "-q"]);
+    fs::write(dir.join("draft [1]/x"), "x").unwrap();
+    let s = run(&dir, &["a.txt"], || {
+        fs::remove_file(dir.join("a.txt")).unwrap();
+        fs::write(dir.join("made"), "m").unwrap();
+    });
+    assert_eq!(s.changed, 2, "{s:?}");
+    let u = undo::undo(cwd(&dir), &s.id).unwrap();
+    assert_eq!((u.restored, u.removed, u.left.len()), (1, 1, 0), "{u:?}");
+    assert!(dir.join("draft [1]/x").exists());
+}
