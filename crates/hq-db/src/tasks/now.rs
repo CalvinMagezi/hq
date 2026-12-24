@@ -31,6 +31,8 @@ pub struct WaitingTask {
     pub id: String,
     pub display_id: String,
     pub title: String,
+    /// Ready for review, as opposed to blocked.
+    pub in_review: bool,
 }
 
 const IS_OWNERS: &str = "(EXISTS (SELECT 1 FROM task_assignees a
@@ -92,7 +94,7 @@ pub fn owner_due(
 /// `limit`.
 pub fn waiting_on_owner(conn: &Connection, limit: usize) -> Result<Vec<WaitingTask>> {
     let mut stmt = conn.prepare(
-        "SELECT t.id, t.display_id, t.title FROM tasks t
+        "SELECT t.id, t.display_id, t.title, t.status = ?2 FROM tasks t
           WHERE t.status IN (?1, ?2) AND t.archived_at IS NULL AND t.shelved_at IS NULL AND t.hold IS NULL
             AND (lower(COALESCE(t.waiting_on, '')) = ?3
                  OR EXISTS (SELECT 1 FROM task_assignees a
@@ -111,6 +113,7 @@ pub fn waiting_on_owner(conn: &Connection, limit: usize) -> Result<Vec<WaitingTa
                 id: r.get(0)?,
                 display_id: r.get(1)?,
                 title: r.get(2)?,
+                in_review: r.get(3)?,
             })
         },
     )?;
