@@ -1,0 +1,1 @@
+HQ no longer asks you to approve a call that could never run, such as a message to a helper that does not exist or a new skill with no name. It is told what is missing and tries again, instead of waiting on your tap.

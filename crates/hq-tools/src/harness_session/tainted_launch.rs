@@ -290,10 +290,17 @@ pub fn describe(tool: &str, args: &Value) -> String {
         .and_then(Value::as_array)
         .map(|a| a.iter().filter_map(Value::as_str).collect())
         .unwrap_or_default();
-    let mut prompt = match args.get("prompt").and_then(Value::as_str) {
-        Some(p) if !p.trim().is_empty() => {
-            quoted("This is the whole prompt, exactly as it will be typed:", p)
-        }
+    let typed = if tool == HANDOFF_TOOL {
+        let acceptance = match text(args, "acceptance") {
+            "" => text(args, "done_criteria"),
+            a => a,
+        };
+        super::brief::typed_by_handoff(text(args, "prompt"), text(args, "description"), acceptance)
+    } else {
+        Some(super::brief::typed_by_spawn(args)).filter(|t| !t.is_empty())
+    };
+    let mut prompt = match &typed {
+        Some(p) => quoted("This is the whole prompt, exactly as it will be typed:", p),
         _ if tool == HANDOFF_TOOL
             && text(args, "task_id").is_empty()
             && text(args, "external_id").is_empty() =>
@@ -317,7 +324,7 @@ pub fn describe(tool: &str, args: &Value) -> String {
             "No prompt is given, so it is typed from the task's stored text, shown below."
                 .to_string()
         }
-        _ => "No prompt is typed; the helper starts with the goal alone.".to_string(),
+        _ => "No prompt is typed; the helper waits for its first instruction.".to_string(),
     };
     if !skills.is_empty() {
         prompt.push_str(&format!(
@@ -373,6 +380,44 @@ mod tests {
         assert!(
             iso.contains("can be kept from your own MCP servers"),
             "{iso}"
+        );
+    }
+
+    #[test]
+    fn the_card_quotes_the_goal_and_criteria_that_are_typed_with_the_prompt() {
+        let args = json!({
+            "harness": "codex",
+            "prompt": "Fix the login page.",
+            "goal": "Login works on a phone",
+            "done_criteria": "the login test passes",
+        });
+        let typed = super::super::brief::typed_by_spawn(&args);
+        assert_eq!(
+            typed,
+            "Fix the login page.\n\nGoal: Login works on a phone\n\nDone when: the login test passes"
+        );
+        assert!(describe(SPAWN_TOOL, &args).contains(&typed));
+        // A goal the prompt already holds is not said twice, and a goal alone is enough to start.
+        let same = json!({"prompt": "Fix it. All tests pass.", "done_criteria": "All tests pass."});
+        assert_eq!(
+            super::super::brief::typed_by_spawn(&same),
+            "Fix it. All tests pass."
+        );
+        let alone = json!({"goal": "Login works on a phone"});
+        assert!(describe(SPAWN_TOOL, &alone).contains("Goal: Login works on a phone"));
+
+        let filed = json!({
+            "title": "Login",
+            "prompt": "Start with src/login.rs.",
+            "description": "Login fails on a phone.",
+            "acceptance": "the login test passes",
+        });
+        let card = describe(HANDOFF_TOOL, &filed);
+        assert!(
+            card.contains(
+                "Start with src/login.rs.\n\nLogin fails on a phone.\n\nAcceptance criteria:\nthe login test passes"
+            ),
+            "{card}"
         );
     }
 

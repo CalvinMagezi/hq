@@ -123,6 +123,8 @@ pub(super) const TABLE: &[(&str, &[Trait])] = &[
     ("host_read", &[ConnectorConfirm, UntrustedSource]),
     ("host_run", &[UntrustedSource, ZoneB]),
     ("host_send", &[ConnectorConfirm, ZoneB, Outward]),
+    ("host_file", &[UntrustedSource, ZoneB]),
+    ("host_terminal", &[UntrustedSource, ZoneB]),
     ("host_update", &[]),
     ("job_card", &[ZoneC, OwnerAttested]),
     ("my_tool", &[UntrustedSource, ZoneC, NoticeR3, OwnerAttested]),
@@ -152,6 +154,8 @@ pub(super) const TABLE: &[(&str, &[Trait])] = &[
     ("inbox_clear", &[]),
     ("notify_owner", &[EagerPhone]),
     // office
+    ("canvas", &[]),
+    ("canvas_look", &[UntrustedSource]),
     ("office_check", &[UntrustedSource]),
     ("office_create", &[]),
     ("office_edit", &[]),

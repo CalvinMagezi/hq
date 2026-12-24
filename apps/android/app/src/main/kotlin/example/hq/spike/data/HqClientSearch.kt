@@ -69,10 +69,10 @@ internal object MessageSearchWire {
 
 /**
  * Searches what was said, in the main chat and the earlier ones. The last word may be unfinished. Needs HQ: nothing is kept on the phone.
- * [topic] (an id or a tag) keeps only the messages filed in that topic; a `#tag` inside [query] does the same.
+ * [topic] (an id or a tag) keeps only the messages filed in that topic; a `#tag` inside [query] does the same. [inTopics] keeps those of any topic.
  */
-suspend fun HqClient.searchMessages(query: String, limit: Int = 30, topic: String? = null): MessageSearch =
-    send(authed("/api/threads/search?q=${java.net.URLEncoder.encode(query, "UTF-8")}&limit=$limit" + (topic?.let { "&topic=${java.net.URLEncoder.encode(it, "UTF-8")}" } ?: "")).build(), parse = MessageSearchWire::search)
+suspend fun HqClient.searchMessages(query: String, limit: Int = 30, topic: String? = null, inTopics: Boolean = false): MessageSearch =
+    send(authed("/api/threads/search?q=${java.net.URLEncoder.encode(query, "UTF-8")}&limit=$limit" + (topic?.let { "&topic=${java.net.URLEncoder.encode(it, "UTF-8")}" } ?: "") + (if (inTopics) "&in_topics=1" else "")).build(), parse = MessageSearchWire::search)
 
 /** [before] older and [after] newer neighbours of one message, oldest first. A 404 means the message is gone, a 423 that its chat is Private and locked. */
 suspend fun HqClient.messageWindow(threadId: String, messageId: String, before: Int, after: Int): MessageWindow =

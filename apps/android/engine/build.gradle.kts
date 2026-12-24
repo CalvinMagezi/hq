@@ -3,22 +3,16 @@ plugins {
 }
 
 // The hq binary and the built web app are inputs, as for :app (-Phq.bin=, -Phq.web=). A debug build without
-// them assembles an empty package, which is enough to check the module; a release build needs both.
+// them assembles an empty package, which is enough to check the module; a release build needs both. It comes out
+// unsigned, as every release APK does: scripts/release/android-sign.sh signs it in a job that builds nothing.
 val hqBin = providers.gradleProperty("hq.bin")
 val webDir = providers.gradleProperty("hq.web")
 val generated = layout.buildDirectory.dir("generated/hq")
-
-val releaseKeystore = providers.environmentVariable("HQ_RELEASE_KEYSTORE")
-val releaseKeystorePassword = providers.environmentVariable("HQ_RELEASE_KEYSTORE_PASSWORD")
-val releaseKeyAlias = providers.environmentVariable("HQ_RELEASE_KEY_ALIAS")
 
 gradle.taskGraph.whenReady {
     if (allTasks.any { it.path == ":engine:packageRelease" }) {
         val missing = listOf("hq.bin" to hqBin, "hq.web" to webDir).filter { (_, v) -> v.orNull?.let { File(it).exists() } != true }.map { "-P${it.first}" }
         if (missing.isNotEmpty()) throw GradleException("A release engine needs hq and the web app: ${missing.joinToString()} is missing")
-        if (!releaseKeystore.isPresent || !releaseKeystorePassword.isPresent || !releaseKeyAlias.isPresent) {
-            throw GradleException("A release build is signed with the release key and with nothing else (apps/android/README.md)")
-        }
     }
 }
 
@@ -43,21 +37,9 @@ android {
         ndk { abiFilters += "arm64-v8a" }
     }
 
-    signingConfigs {
-        create("release") {
-            releaseKeystore.orNull?.let { storeFile = file(it) }
-            storePassword = releaseKeystorePassword.orNull
-            keyAlias = releaseKeyAlias.orNull
-            keyPassword = releaseKeystorePassword.orNull
-            enableV1Signing = true
-            enableV2Signing = true
-            enableV3Signing = true
-        }
-    }
     buildTypes {
         release {
             isDebuggable = false
-            if (releaseKeystore.isPresent) signingConfig = signingConfigs.getByName("release")
         }
     }
 

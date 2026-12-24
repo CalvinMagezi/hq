@@ -12,7 +12,7 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, bail};
 use async_trait::async_trait;
-use image::{DynamicImage, ImageFormat, ImageReader, Limits, imageops::FilterType};
+use image::{DynamicImage, ImageDecoder, ImageFormat, ImageReader, Limits, imageops::FilterType};
 use serde_json::{Value, json};
 
 use hq_tool_api::registry::HqTool;
@@ -24,6 +24,8 @@ pub const TOOL: &str = "look_at_image";
 const MAX_EDGE: u32 = 1280;
 /// A file larger than this is not opened.
 const MAX_FILE_BYTES: u64 = 25 * 1024 * 1024;
+/// The most memory one opened picture may take.
+const MAX_DECODED_BYTES: u64 = 512 * 1024 * 1024;
 /// Pictures one call may show.
 const MAX_PER_CALL: usize = 4;
 /// A PNG above this many bytes is sent as a JPEG instead.
@@ -43,13 +45,13 @@ impl LookAtImageTool {
 
 /// Where the scaled copies go: outside the vault, so a copy is never mistaken for a note or
 /// synced like one.
-fn copies_dir() -> PathBuf {
+pub(crate) fn copies_dir() -> PathBuf {
     std::env::temp_dir().join("hq-look")
 }
 
-/// The file `rel` names, which must be an existing file inside the vault and not in a private
+/// The file `raw` names, which must be an existing file inside the vault and not in a private
 /// folder (`_system`, `_threads`, `_data`), once symlinks are followed.
-fn resolve(vault: &Path, raw: &str) -> Result<PathBuf> {
+pub(crate) fn resolve(vault: &Path, raw: &str) -> Result<PathBuf> {
     let root = vault.canonicalize().context("the vault is not reachable")?;
     let rel = match Path::new(raw).strip_prefix(&root) {
         Ok(inside) => inside.to_string_lossy().into_owned(),
@@ -57,10 +59,10 @@ fn resolve(vault: &Path, raw: &str) -> Result<PathBuf> {
     };
     let parsed = hq_vault::rel_path::RelPath::parse(&rel)?;
     if parsed.is_root() {
-        bail!("name a picture file, not the vault itself");
+        bail!("name a file, not the vault itself");
     }
     if parsed.top_in(hq_vault::rel_path::PRIVATE_FOLDERS).is_some() {
-        bail!("{} is private to HQ; pictures there are not shown", rel);
+        bail!("{} is private to HQ", rel);
     }
     let full = root
         .join(parsed.normalized())
@@ -74,7 +76,7 @@ fn resolve(vault: &Path, raw: &str) -> Result<PathBuf> {
             .top_in(hq_vault::rel_path::PRIVATE_FOLDERS)
             .is_some()
     {
-        bail!("{rel} is private to HQ; pictures there are not shown");
+        bail!("{rel} is private to HQ");
     }
     if !full.is_file() {
         bail!("{rel} is not a file");
@@ -83,8 +85,8 @@ fn resolve(vault: &Path, raw: &str) -> Result<PathBuf> {
 }
 
 /// A picture ready to show: where the scaled copy is and the sizes.
-struct Prepared {
-    file: PathBuf,
+pub(crate) struct Prepared {
+    pub(crate) file: PathBuf,
     shown: (u32, u32),
     original: (u32, u32),
 }
@@ -104,7 +106,7 @@ fn flatten(img: DynamicImage) -> DynamicImage {
     DynamicImage::ImageRgb8(out)
 }
 
-fn prepare(src: &Path, dir: &Path) -> Result<Prepared> {
+pub(crate) fn prepare(src: &Path, dir: &Path) -> Result<Prepared> {
     if ImageFormat::from_path(src).is_err() {
         bail!(
             "{} is not a picture file (png, jpg, gif or webp)",
@@ -124,9 +126,21 @@ fn prepare(src: &Path, dir: &Path) -> Result<Prepared> {
     let mut limits = Limits::default();
     limits.max_image_width = Some(16_384);
     limits.max_image_height = Some(16_384);
-    limits.max_alloc = Some(512 * 1024 * 1024);
+    limits.max_alloc = Some(MAX_DECODED_BYTES);
     reader.limits(limits);
-    let decoded = reader.decode().context("could not read the picture")?;
+    let mut decoder = reader
+        .into_decoder()
+        .context("could not read the picture")?;
+    if decoder.total_bytes() > MAX_DECODED_BYTES {
+        bail!("{} has too many pixels to open here", src.display());
+    }
+    // A phone stores an upright photo lying on its side, with a note saying which way is up. The
+    // copy made here carries no such note, so it is turned before anyone looks.
+    let orientation = decoder.orientation().ok();
+    let mut decoded = DynamicImage::from_decoder(decoder).context("could not read the picture")?;
+    if let Some(o) = orientation {
+        decoded.apply_orientation(o);
+    }
     let original = (decoded.width(), decoded.height());
     let mut img = flatten(decoded);
     if original.0.max(original.1) > MAX_EDGE {
@@ -159,7 +173,7 @@ fn prepare(src: &Path, dir: &Path) -> Result<Prepared> {
 }
 
 /// Remove scaled copies nobody has asked for in a day. Best effort.
-fn sweep(dir: &Path) {
+pub(crate) fn sweep(dir: &Path) {
     let Ok(entries) = std::fs::read_dir(dir) else {
         return;
     };
@@ -355,6 +369,31 @@ mod tests {
         );
         #[cfg(unix)]
         assert!(tool.execute(json!({"path": "link.png"})).await.is_err());
+    }
+
+    /// A phone stores a portrait photo sideways and says so in EXIF, which the copy does not carry.
+    #[tokio::test]
+    async fn a_photo_stored_sideways_is_shown_upright() {
+        let v = vault();
+        let plain = v.path().join("plain.jpg");
+        image::RgbImage::from_pixel(60, 40, image::Rgb([90, 120, 60]))
+            .save(&plain)
+            .unwrap();
+        let mut jpeg = std::fs::read(&plain).unwrap();
+        // APP1 with a one-entry TIFF directory: Orientation (0x0112) = 6, "rotate 90 clockwise".
+        let exif = b"Exif\0\0II*\0\x08\0\0\0\x01\0\x12\x01\x03\0\x01\0\0\0\x06\0\0\0\0\0\0\0";
+        let mut app1 = vec![0xFF, 0xE1];
+        app1.extend(((exif.len() + 2) as u16).to_be_bytes());
+        app1.extend(exif);
+        jpeg.splice(2..2, app1);
+        std::fs::write(v.path().join("sideways.jpg"), jpeg).unwrap();
+        let tool = LookAtImageTool::new(v.path().to_path_buf());
+        let out = tool
+            .execute(json!({"paths": ["plain.jpg", "sideways.jpg"]}))
+            .await
+            .unwrap();
+        assert_eq!(out["pictures"][0]["shown_size"], "60x40");
+        assert_eq!(out["pictures"][1]["shown_size"], "40x60");
     }
 
     #[tokio::test]

@@ -73,6 +73,8 @@ class ChatHeadTest {
         assertEquals(0, ChatHead.tabCount(Place.Chat, 3))
         assertEquals(0, ChatHead.tabCount(Place.Inbox, 3))
         assertEquals(0, ChatHead.tabCount(Place.Tasks, 3))
+        assertEquals(3, ChatHead.tabCount(Place.Topics, 3))
+        assertEquals(0, ChatHead.tabCount(Place.Topics, 3, topicOpen = true))
         assertEquals(0, ChatHead.tabCount(Place.Notes, -1))
     }
 
@@ -85,6 +87,7 @@ class ChatHeadTest {
 
     @Test fun theLayerSitsOverChatSoChatStaysTheCurrentPlace() {
         assertEquals(Place.Chat, ChatHead.headPlace(Place.Inbox))
+        assertEquals(Place.Topics, ChatHead.headPlace(Place.Inbox, under = Place.Topics))
         assertEquals(Place.Chat, ChatHead.headPlace(Place.Chat))
         assertEquals(Place.Notes, ChatHead.headPlace(Place.Notes))
         assertEquals(Place.Tasks, ChatHead.headPlace(Place.Tasks))

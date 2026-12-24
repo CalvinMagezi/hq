@@ -39,6 +39,11 @@ interface HQState {
   /** Helpers working right now, for the status line's "Connected · 2 working". Not persisted. */
   workingHelpersCount: number
   setNeedsYouCount: (count: number, working?: number) => void
+  /** HQ is at work in a topic (a reply or a helper): the dot on the Topics place. */
+  topicsWorking: boolean
+  /** Topics with an answer the owner has not seen. */
+  topicsUnread: number
+  setTopicsNow: (working: boolean, unread: number) => void
   /** True while the Workbench list (unfiltered) is open and feeds the count itself, so the nav need not poll. */
   workbenchFeedsCount: boolean
   setWorkbenchFeedsCount: (feeds: boolean) => void
@@ -117,6 +122,9 @@ export const useHQStore = create<HQState>()(
           unreadUpdatesCount: unreadUpdates ?? Math.max(0, unreadNotificationsCount - pendingApprovalsCount),
         }),
       needsYouCount: 0,
+      topicsWorking: false,
+      topicsUnread: 0,
+      setTopicsNow: (topicsWorking, topicsUnread) => set({ topicsWorking, topicsUnread }),
       workingHelpersCount: 0,
       setNeedsYouCount: (needsYouCount, workingHelpersCount = 0) => set({ needsYouCount, workingHelpersCount }),
       workbenchFeedsCount: false,

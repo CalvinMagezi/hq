@@ -36,6 +36,8 @@ const OPS_TIMEOUT: Duration = Duration::from_secs(60);
 const CLEAN_LOOK_TIMEOUT: Duration = Duration::from_secs(40);
 /// Removing a large build folder can take minutes.
 const CLEAN_APPLY_TIMEOUT: Duration = Duration::from_secs(900);
+/// One piece of a file, also over a slow connection.
+const FILE_PIECE_TIMEOUT: Duration = Duration::from_secs(60);
 /// A picture of a big working tree, or an undo, reads and writes many files.
 const RESTORE_TIMEOUT: Duration = Duration::from_secs(150);
 /// Looking for a release is the host's own network round trips (pointer, then manifest).
@@ -1311,6 +1313,25 @@ impl HostBackend for NativeBackend {
             + EXEC_SLACK;
         let v = self.call_within("host.exec", params, within)?;
         serde_json::from_value(v).map_err(|e| bad_reply("host.exec", e))
+    }
+
+    fn terminal_open(&self, name: &str, cwd: Option<&str>) -> Result<String, AgentHostError> {
+        let v = self.call("host.terminal_open", json!({ "name": name, "cwd": cwd }))?;
+        Ok(v["cwd"].as_str().unwrap_or_default().to_string())
+    }
+
+    fn owner_file(&self, method: &str, params: &Value) -> Result<Value, AgentHostError> {
+        // Only the three file methods: this is not a way to call any other host method by name.
+        if !matches!(
+            method,
+            "host.file_look" | "host.file_read" | "host.file_write"
+        ) {
+            return Err(AgentHostError::Api {
+                code: "unsupported".into(),
+                message: format!("{method} is not a file method"),
+            });
+        }
+        self.call_within(method, params.clone(), FILE_PIECE_TIMEOUT)
     }
 
     fn tool_run(&self, ask: &super::ToolRunAsk) -> Result<ExecOutcome, AgentHostError> {

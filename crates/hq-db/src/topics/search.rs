@@ -207,6 +207,12 @@ mod tests {
         )
         .unwrap();
         assert_eq!(inside.len(), 2);
+        let in_any = Filters {
+            in_topics: true,
+            ..filters()
+        };
+        let filed = search_messages(&conn, "pricing", &in_any).unwrap();
+        assert_eq!(filed.len(), 2, "the loose ones are left out");
         let hits = find(&conn, "pricing", &counts).unwrap();
         assert_eq!(hits.len(), 1);
         assert_eq!((hits[0].match_count, hits[0].message_count), (2, 4));

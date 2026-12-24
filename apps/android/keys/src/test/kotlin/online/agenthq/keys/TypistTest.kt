@@ -26,6 +26,7 @@ class TypistTest {
     private inner class Box(start: String, private val late: Boolean = false) : BaseInputConnection(View(RuntimeEnvironment.getApplication()), true) {
         val text: Editable = Editable.Factory.getInstance().newEditable(start).also { Selection.setSelection(it, start.length) }
         var reads = 0
+        var arrows = 0
         var action = 0
         private var reported = start.length to start.length
         private val waiting = ArrayDeque<() -> Unit>()
@@ -42,6 +43,9 @@ class TypistTest {
             val to = Selection.getSelectionEnd(text)
             if (code == KeyEvent.KEYCODE_DEL && (from != to || from > 0)) text.delete(if (from == to) from - 1 else from, to)
             if (code == KeyEvent.KEYCODE_ENTER) text.replace(from, to, "\n")
+            // An arrow past the end of the text would leave the box in a real app, so none may be sent there.
+            if (code == KeyEvent.KEYCODE_DPAD_LEFT) Selection.setSelection(text, from - 1).also { arrows++ }
+            if (code == KeyEvent.KEYCODE_DPAD_RIGHT) Selection.setSelection(text, to + 1).also { arrows++ }
         }
 
         fun select(from: Int, to: Int = from) {
@@ -114,6 +118,32 @@ class TypistTest {
         assertEquals(0, box.reads)
         repeat(5) { press(KeyAction.BACKSPACE) }
         assertEquals(0, box.reads)
+    }
+
+    @Test
+    fun theCursorMovesOneAtATimeAndStopsAtTheEndsOfTheText() {
+        open("see you")
+        repeat(3) {
+            typist.moveCursor(-1)
+            box.report()
+        }
+        type("all ")
+        assertEquals("see all you", box.toString())
+        repeat(9) {
+            typist.moveCursor(1)
+            box.report()
+        }
+        assertEquals(box.text.length, Selection.getSelectionEnd(box.text))
+        assertEquals(3 + 3, box.arrows)
+    }
+
+    @Test
+    fun aPasswordIsNeverReadToMoveTheCursor() {
+        open("hunter2", type = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD)
+        box.reads = 0
+        typist.moveCursor(-1)
+        assertEquals(0, box.reads)
+        assertEquals(0, box.arrows)
     }
 
     @Test

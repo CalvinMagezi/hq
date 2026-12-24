@@ -3,47 +3,28 @@
     "id": "web-chat",
     "kind": "image",
     "src": "/media/web-chat.jpg",
-    "alt": "The HQ web app's Chat: the list of chats on the left, a new chat asking What would you like to do? with three suggestions, and the message box.",
-    "caption": "Chat: what HQ can do on this install, as suggestions, and one box to ask. Demo data.",
-    "width": 1485,
-    "height": 812
+    "alt": "The HQ web app's Chat: the conversation with an approval card for git push on the laptop, and a side panel listing tasks, one of them Ready to check.",
+    "caption": "Chat, with a request waiting for a yes and your tasks beside it. Invented data.",
+    "width": 1440,
+    "height": 900
+  },
+  {
+    "id": "web-topics",
+    "kind": "image",
+    "src": "/media/web-topics.jpg",
+    "alt": "The HQ web app's Topics: a list of four topics beside the live chat of the topic Café website.",
+    "caption": "Topics: each subject with its own live chat. Invented data.",
+    "width": 1440,
+    "height": 900
   },
   {
     "id": "web-notes",
     "kind": "image",
     "src": "/media/web-notes.jpg",
-    "alt": "The HQ web app's Notes: a folder of notes beside an open markdown note about a garden planner project, with Edit, Ask HQ, Make a task, Pin and Export, and who wrote it at the side.",
-    "caption": "Notes: plain markdown from your vault, with who wrote each version. Demo data.",
-    "width": 1485,
-    "height": 812
-  },
-  {
-    "id": "web-tasks",
-    "kind": "image",
-    "src": "/media/web-tasks.jpg",
-    "alt": "The HQ web app's Tasks board with columns To do, In progress, Stuck, Ready to check and Done, each holding task cards.",
-    "caption": "Tasks: list, board or timeline, with the ones ready to check marked. Demo data.",
-    "width": 1485,
-    "height": 812
-  },
-  {
-    "id": "web-inbox",
-    "kind": "image",
-    "src": "/media/web-inbox.jpg",
-    "alt": "The HQ web app's Inbox: under Needs you, a task HQ says is finished, with a Check it button.",
-    "caption": "Inbox: what needs you, from a finished task to check to an agent's question. Demo data.",
-    "width": 1485,
-    "height": 812
-  },
-  {
-    "id": "session-watch",
-    "kind": "gif",
-    "src": "/media/session-watch.gif",
-    "poster": "/media/session-watch-poster.jpg",
-    "alt": "A short recording of the Sessions page: the terminal output of one session keeps growing as new lines arrive, then switches to a second session.",
-    "caption": "Watching a session: the pane refreshes every three seconds, and you can switch between sessions. Scripted stand-in agents on a demo instance, about 11 seconds.",
-    "width": 1200,
-    "height": 612
+    "alt": "The HQ web app's Vault: folders on the left, an open note called Café launch list with a checklist, and details about the note on the right.",
+    "caption": "Vault: plain markdown notes, with who wrote each version when HQ knows. Invented data.",
+    "width": 1440,
+    "height": 900
   },
   {
     "id": "terminal-install",
@@ -64,48 +45,6 @@
     "caption": "The deploy form from token to a running server and closing public SSH, about 17 seconds. Sample data: a placeholder address and no real account.",
     "width": 960,
     "height": 525
-  },
-  {
-    "id": "guide-first-note",
-    "kind": "video",
-    "src": "/media/guide-first-note.mp4",
-    "poster": "/media/guide-first-note-poster.jpg",
-    "alt": "Screen recording of HQ on a phone: open the Vault, tap New, choose New note, type a title and a line, tap Save.",
-    "caption": "Save your first note: Vault, New, New note, Save.",
-    "width": 480,
-    "height": 1066,
-    "recordedWith": "v0.9.1-main.606",
-    "bytes": 118606,
-    "duration": 24,
-    "captions": "/media/guide-first-note.vtt"
-  },
-  {
-    "id": "guide-connect-computer",
-    "kind": "video",
-    "src": "/media/guide-connect-computer.mp4",
-    "poster": "/media/guide-connect-computer-poster.jpg",
-    "alt": "Screen recording of HQ on a phone: Helpers, Start a helper, and the sheet that shows the one line to paste on a Mac.",
-    "caption": "On the phone, Start a helper shows the line to paste on your computer.",
-    "width": 480,
-    "height": 1066,
-    "recordedWith": "v0.9.1-main.606",
-    "bytes": 347395,
-    "duration": 11,
-    "captions": "/media/guide-connect-computer.vtt"
-  },
-  {
-    "id": "guide-backup",
-    "kind": "video",
-    "src": "/media/guide-backup.mp4",
-    "poster": "/media/guide-backup-poster.jpg",
-    "alt": "Screen recording of HQ on a phone: Settings, Backup and moving phones, Save a copy now, and the place to save the file.",
-    "caption": "Save a copy of your Vault from Settings.",
-    "width": 480,
-    "height": 1066,
-    "recordedWith": "v0.9.1-main.606",
-    "bytes": 594424,
-    "duration": 30,
-    "captions": "/media/guide-backup.vtt"
   },
   {
     "id": "guide-install-android-2",
@@ -136,20 +75,6 @@
     "captions": "/media/guide-ai-key.vtt"
   },
   {
-    "id": "guide-first-question",
-    "kind": "video",
-    "src": "/media/guide-first-question.mp4",
-    "poster": "/media/guide-first-question-poster.jpg",
-    "alt": "Screen recording of HQ on a phone: open Chat, type Summarise my Garden planner note in one sentence, send it, and read the answer HQ gives from the note.",
-    "caption": "Ask your first question and get an answer from your own note.",
-    "width": 480,
-    "height": 1066,
-    "recordedWith": "v0.9.1-main.606",
-    "bytes": 150961,
-    "duration": 19,
-    "captions": "/media/guide-first-question.vtt"
-  },
-  {
     "id": "guide-install-android",
     "kind": "video",
     "src": "/media/guide-install-android.mp4",
@@ -162,5 +87,45 @@
     "bytes": 420468,
     "duration": 54,
     "captions": "/media/guide-install-android.vtt"
+  },
+  {
+    "id": "guide-first-note",
+    "kind": "image",
+    "src": "/media/phone/vault.jpg",
+    "alt": "Phone screen: the Vault with a search box, folders, topics, a list of recent notes and a round plus button.",
+    "caption": "The Vault, with the New button at the bottom right. Invented notes.",
+    "width": 540,
+    "height": 1140,
+    "recordedWith": "v0.9.2-main.1619"
+  },
+  {
+    "id": "guide-first-question",
+    "kind": "image",
+    "src": "/media/phone/chat.jpg",
+    "alt": "Phone screen: the chat, where HQ answers a question from a note and offers buttons for the next step.",
+    "caption": "An answer that came from a note, with the next step as a button. Invented notes.",
+    "width": 540,
+    "height": 1140,
+    "recordedWith": "v0.9.2-main.1619"
+  },
+  {
+    "id": "guide-connect-computer",
+    "kind": "image",
+    "src": "/media/phone/helper.jpg",
+    "alt": "Phone screen: the Start a helper sheet with the line to paste on a computer, and the buttons Copy and Send to my computer.",
+    "caption": "Start a helper shows the line to paste and the button that sends it to your computer. Scan the code is just below.",
+    "width": 540,
+    "height": 1140,
+    "recordedWith": "v0.9.2-main.1619"
+  },
+  {
+    "id": "guide-backup",
+    "kind": "image",
+    "src": "/media/phone/backup.jpg",
+    "alt": "Phone screen: Backup and moving phones, with a warning that the Vault is only on this phone, and the buttons Turn on backups and Save a copy now.",
+    "caption": "Backup and moving phones, before the first backup.",
+    "width": 540,
+    "height": 1140,
+    "recordedWith": "v0.9.2-main.1619"
   }
 ]

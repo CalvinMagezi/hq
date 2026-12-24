@@ -55,7 +55,7 @@ class SavedChat(private val copy: SavedCopy) {
         private const val PLACE = "main_chat"
         /** Room under the saved copy's own limit for the wrapper it adds. */
         private const val MAX_BYTES = SavedCopy.MAX_PLACE_BYTES - 1024
-        private val ACTIONABLE = listOf("offer", "quick_replies", "settings_cards")
+        private val ACTIONABLE = listOf("offer", "quick_replies", "quick_kind", "settings_cards")
 
         /** The message objects inside the topics view of a chat (`?view=topics`), in the order shown. */
         fun messagesOfView(body: String): JSONArray {

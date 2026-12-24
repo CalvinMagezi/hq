@@ -63,6 +63,8 @@ pub struct Filters {
     pub as_you_type: bool,
     /// Only messages filed in this topic (`docs/TOPICS_CONTRACT.md`).
     pub topic_id: Option<String>,
+    /// Only messages filed in some topic, for the Topics screen's own search.
+    pub in_topics: bool,
     pub limit: i64,
 }
 
@@ -217,7 +219,7 @@ fn blend_recency(rows: &mut [Row]) {
     });
 }
 
-/// The conditions both the hit query and the per-topic count share, as parameters `?1` to `?11`.
+/// The conditions both the hit query and the per-topic count share, as parameters `?1` to `?12`.
 const MESSAGE_WHERE: &str = "WHERE chat_fts MATCH ?1
             AND m.off_record = 0
             AND (?7 IS NULL OR COALESCE(m.recorded_via, th.platform) = ?7)
@@ -233,7 +235,8 @@ const MESSAGE_WHERE: &str = "WHERE chat_fts MATCH ?1
             AND (?4 IS NULL OR m.created_at > ?4)
             AND (?5 IS NULL OR m.created_at < ?5)
             AND (?9 OR th.private = 0)
-            AND (?11 IS NULL OR m.message_id IN (SELECT message_id FROM topic_messages WHERE topic_id = ?11))";
+            AND (?11 IS NULL OR m.message_id IN (SELECT message_id FROM topic_messages WHERE topic_id = ?11))
+            AND (NOT ?12 OR EXISTS (SELECT 1 FROM topic_messages filed WHERE filed.message_id = m.message_id))";
 
 fn run_message_query(conn: &Connection, fts: &str, f: &Filters, pool: i64) -> Result<Vec<Row>> {
     if fts.is_empty() {
@@ -262,7 +265,8 @@ fn run_message_query(conn: &Connection, fts: &str, f: &Filters, pool: i64) -> Re
             f.has.map(Has::word),
             f.include_private,
             f.thread_platform,
-            f.topic_id
+            f.topic_id,
+            f.in_topics
         ],
         |row| {
             let message = ChatMessage {
@@ -329,7 +333,8 @@ pub fn topic_match_counts(
                     f.has.map(Has::word),
                     f.include_private,
                     f.thread_platform,
-                    f.topic_id
+                    f.topic_id,
+                    f.in_topics
                 ],
                 |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?)),
             )?

@@ -72,6 +72,11 @@ pub async fn run(config: &HqConfig, component: &str) -> Result<()> {
 fn notify_if_bash_refused(config: &HqConfig, db: &Database) {
     use hq_agent::bash_sandbox::{BashSettings, available_backend_for, report_refusal};
 
+    // A phone never has a sandbox and there is nothing to install: its chats are not offered the
+    // shell, so a notice on every start would only be noise.
+    if config.profile == hq_core::config::Profile::Mobile {
+        return;
+    }
     let settings = BashSettings::from_config(&config.governance.bash, Vec::new());
     let boot_id = chrono::Utc::now().timestamp().to_string();
     let backend = available_backend_for(settings.network);

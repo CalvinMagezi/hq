@@ -49,23 +49,19 @@ fn with_inventory(files: &[FileEntry], body: &str) -> String {
     }
 }
 
-/// Longest stored name kept from a sender's file name, in characters.
-const MAX_SENT_NAME_CHARS: usize = 100;
+/// Longest stored name kept from a sender's file name, in bytes. With the id in front it stays
+/// under the 255 a file system allows.
+const MAX_SENT_NAME_BYTES: usize = 160;
 
 /// The last path component of a sender-chosen file name, with control
 /// characters dropped. `None` when nothing usable is left (empty, `.`, `..`).
 /// Both separators count, so `..\..\x` and `/etc/x` reduce to `x`.
 fn safe_file_name(raw: &str) -> Option<String> {
     let base = raw.rsplit(['/', '\\']).next().unwrap_or(raw);
-    let cleaned: String = base
-        .chars()
-        .filter(|c| !c.is_control())
-        .take(MAX_SENT_NAME_CHARS)
-        .collect();
-    let cleaned = cleaned.trim();
-    match cleaned {
+    let cleaned: String = base.chars().filter(|c| !c.is_control()).collect();
+    match cleaned.trim() {
         "" | "." | ".." => None,
-        name => Some(name.to_string()),
+        name => Some(hq_core::text::short_file_name(name, MAX_SENT_NAME_BYTES)),
     }
 }
 
@@ -110,13 +106,9 @@ async fn download_file(
         .map_err(|e| anyhow::anyhow!("telegram get_file: {e}"))?;
     let file_path = tg_file.path;
     let url = format!("https://api.telegram.org/file/bot{token}/{file_path}");
-    let bytes = reqwest::get(&url)
+    let bytes = crate::relay_common::fetch_file(&url)
         .await
-        .map_err(|_| anyhow::anyhow!("download file failed (id: {file_id})"))?
-        .bytes()
-        .await
-        // The URL carries the bot token, and reqwest's errors print it.
-        .map_err(|e| anyhow::anyhow!("read file bytes: {}", e.without_url()))?;
+        .map_err(|e| anyhow::anyhow!("download file (id: {file_id}): {e}"))?;
 
     if let Some(parent) = dest.parent() {
         std::fs::create_dir_all(parent)?;

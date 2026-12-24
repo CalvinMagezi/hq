@@ -11,7 +11,9 @@ fn at(h: u32, m: u32) -> DateTime<Utc> {
 
 fn setup() -> (Database, HqConfig) {
     let db = Database::open_memory().unwrap();
-    hq_db::owner_prefs::set(&db, hq_db::owner_prefs::OWNER_TIMEZONE, "Africa/Kampala").unwrap();
+    use hq_db::owner_prefs::{BRIEFS_STYLE, OWNER_TIMEZONE, STYLE_CARDS, set};
+    set(&db, OWNER_TIMEZONE, "Africa/Kampala").unwrap();
+    set(&db, BRIEFS_STYLE, STYLE_CARDS).unwrap();
     db.with_conn(|c| {
         create_initiative(c, "in-1", "personal", None, "Work", "work", "WK")?;
         Ok(())
@@ -79,6 +81,26 @@ fn an_empty_install_says_nothing_all_day() {
     }
     assert_eq!(items(&db), 0);
     assert_eq!(ledger(&db, "shown"), 0);
+}
+
+#[test]
+fn as_a_message_there_is_one_stored_morning_and_no_card_notice_or_question() {
+    let (db, config) = setup();
+    hq_db::owner_prefs::clear(&db, hq_db::owner_prefs::BRIEFS_STYLE).unwrap();
+    waiting_task(&db, "t1", "Approve the budget");
+    let mut built = Vec::new();
+    for (h, m) in [(4, 35), (4, 40), (9, 40), (15, 40)] {
+        built.extend(run_pass(&db, &config, at(h, m)).unwrap().built);
+    }
+    assert_eq!(built, vec![Slot::Morning]);
+    let raised: i64 = db
+        .with_conn(|c| Ok(c.query_row("SELECT COUNT(*) FROM value_items", [], |r| r.get(0))?))
+        .unwrap();
+    assert_eq!(raised, 0);
+    let stored = hq_db::briefs::morning_of(&db, "2026-12-17")
+        .unwrap()
+        .unwrap();
+    assert_eq!(stored.item_id, None);
 }
 
 #[test]

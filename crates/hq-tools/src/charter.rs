@@ -31,6 +31,7 @@ use hq_tool_api::util::arg_str;
 use serde_json::{Value, json};
 
 use crate::harness_session::job_card::scope_of;
+use crate::host_run::repo_facts::{Head, RepoFacts};
 use crate::owner_attestation;
 
 pub const TOOL: &str = "charter";
@@ -272,9 +273,38 @@ pub fn brief_text(db: &Database, row: &hq_db::charters::Row, now: i64) -> String
     lines.join("\n")
 }
 
+/// What was set aside for the owner during `row`'s walk-away and still waits for them.
+pub fn set_aside(
+    db: &Database,
+    row: &hq_db::charters::Row,
+) -> Vec<hq_db::approval_requests::SetAside> {
+    let end = hq_db::charters::ended(db, &row.id)
+        .ok()
+        .flatten()
+        .map_or(row.ends_at, |(at, _)| at.min(row.ends_at));
+    // To the end of that second, so what was raised as it ended is on the list.
+    hq_db::approval_requests::set_aside(db, row.created_at, end + 1)
+        .inspect_err(|e| tracing::warn!(%e, "walk-away: reading what was set aside failed"))
+        .unwrap_or_default()
+}
+
+/// One line for something set aside: its card's title, and for a command which one it is, never
+/// its arguments.
+fn set_aside_words(item: &hq_db::approval_requests::SetAside) -> String {
+    let head = item.call.as_ref().and_then(|(tool, args)| {
+        let argv: Vec<String> = (tool == crate::host_run::TOOL)
+            .then(|| serde_json::from_value(args.get("argv")?.clone()).ok())
+            .flatten()?;
+        Some(hq_core::restore_point::command_head(&argv)).filter(|h| !h.is_empty())
+    });
+    match head {
+        Some(head) => format!("{}: {head}", item.title),
+        None => item.title.clone(),
+    }
+}
+
 /// The end summary of a walk-away: how long, what HQ did without asking, and what waits for the
-/// owner (the calls the floor or the scope left to them), one line each. Counts and names only,
-/// never arguments (`charter_log` keeps none).
+/// owner, one line each. Counts and names only, never arguments.
 pub fn walk_away_summary(db: &Database, row: &hq_db::charters::Row, now: i64) -> String {
     const MAX_WAITING: usize = 10;
     let ended = hq_db::charters::ended(db, &row.id).ok().flatten();
@@ -312,29 +342,24 @@ pub fn walk_away_summary(db: &Database, row: &hq_db::charters::Row, now: i64) ->
     for (class, n) in by_class {
         lines.push(format!("  - {class}: {n}"));
     }
-    // What waits: each distinct call the floor or the scope left to the owner, with how often.
+    // What waits: the open cards themselves, so a call that found another way or was answered in
+    // the meantime is not on the list.
     let mut waiting: Vec<(String, usize)> = Vec::new();
-    for e in log
-        .iter()
-        .filter(|e| e.verdict == "owner" || e.verdict == "outside")
-    {
-        let name = if e.subject.is_empty() {
-            format!("{} ({})", e.tool, e.class.trim_start_matches("floor:"))
-        } else {
-            format!("{} on {}", e.tool, e.subject)
-        };
+    for item in set_aside(db, row) {
+        let name = set_aside_words(&item);
         match waiting.iter_mut().find(|(n, _)| *n == name) {
             Some((_, n)) => *n += 1,
             None => waiting.push((name, 1)),
         }
     }
-    if waiting.is_empty() {
+    let total: usize = waiting.iter().map(|(_, n)| n).sum();
+    if total == 0 {
         lines.push("Nothing is waiting for you.".to_string());
     } else {
         lines.push(format!(
-            "{} thing{} waited for you, each on a card in your inbox:",
-            waiting.len(),
-            if waiting.len() == 1 { "" } else { "s" }
+            "HQ set {total} thing{} aside for you. {} in Needs you:",
+            if total == 1 { "" } else { "s" },
+            if total == 1 { "It is" } else { "They are" },
         ));
         for (name, n) in waiting.iter().take(MAX_WAITING) {
             lines.push(if *n > 1 {
@@ -352,16 +377,23 @@ pub fn walk_away_summary(db: &Database, row: &hq_db::charters::Row, now: i64) ->
     lines.join("\n")
 }
 
+/// The source of the one message that says a charter or a walk-away is over.
+pub const BRIEF_SOURCE: &str = "charter-brief";
+
 /// Raises the owner's return brief for a charter that is over. One item per charter: a second call
 /// updates the first, so the sweep can run it every pass.
 pub fn tell_owner(db: &Database, row: &hq_db::charters::Row, now: i64) {
     use hq_core::types::{ValueItem, ValueKind};
     let walk_away = row.scope == hq_core::walk_away::SCOPE;
     let item = ValueItem::new(
-        "charter-brief",
+        BRIEF_SOURCE,
         ValueKind::Fyi,
         if walk_away {
-            "Walk-away is over".to_string()
+            match set_aside(db, row).len() {
+                0 => "Walk-away is over. Nothing waits for you".to_string(),
+                1 => "Walk-away is over. 1 thing waits for you".to_string(),
+                n => format!("Walk-away is over. {n} things wait for you"),
+            }
         } else {
             "A charter is over".to_string()
         },
@@ -582,17 +614,20 @@ fn git_folder(args: &Value, cwd: Option<&str>) -> Option<String> {
 /// (it asks as it always did). `cwd` is the working folder of the session making the call, used by
 /// the git tools, which have no folder argument of their own.
 pub fn classify(tool: &str, args: &Value, cwd: Option<&str>) -> Option<Classified> {
-    classify_in(tool, args, cwd, false)
+    classify_in(tool, args, cwd, false, None)
 }
 
 /// [`classify`] for a charter that is walk-away mode (`hq_core::walk_away`): HQ's reversible
 /// settings are work, a host command of `host_run::walk_away` is a build or a push, and git on a
-/// default or release branch is the floor's merge.
+/// default or release branch is the floor's merge. `repo` is what the computer a `host_run` names
+/// said about the folder it works in (`host_run::repo_facts`); without it nothing that depends on
+/// the branch or the repository is covered.
 pub fn classify_in(
     tool: &str,
     args: &Value,
     cwd: Option<&str>,
     walk_away: bool,
+    repo: Option<&RepoFacts>,
 ) -> Option<Classified> {
     use Classified::{Floor as F, Work};
     if walk_away && hq_core::walk_away::reversible_self_tool(tool) {
@@ -642,15 +677,19 @@ pub fn classify_in(
             ))
         }
         "host_run" => {
-            let (host, folder) = (text(args, "host"), text(args, "cwd"));
+            use crate::host_run::walk_away::{self, Kind};
+            let host = text(args, "host");
+            let folder = if walk_away {
+                Some(walk_away::folder(args)).filter(|f| !f.is_empty())
+            } else {
+                text(args, "cwd")
+            };
             // On a default or release branch, git that writes it is the floor's merge.
-            if walk_away
-                && crate::host_run::walk_away::writes_current_branch(args)
-                && folder
-                    .as_deref()
-                    .and_then(|d| git_facts(Path::new(d)))
-                    .is_none_or(|f| hq_core::publish_check::is_protected_branch(&f.branch, None))
-            {
+            let protected = |f: &RepoFacts| {
+                f.moves()
+                    .is_some_and(|b| hq_core::publish_check::is_protected_branch(b, None))
+            };
+            if walk_away && walk_away::writes_current_branch(args) && repo.is_none_or(protected) {
                 return Some(F(Floor::Merge));
             }
             // A cloud command trips the push tripwire; it is never a charter's.
@@ -667,9 +706,21 @@ pub fn classify_in(
             if !walk_away {
                 return None;
             }
-            match crate::host_run::walk_away::kind(args)? {
-                crate::host_run::walk_away::Kind::Command
-                | crate::host_run::walk_away::Kind::Reversible { .. } => Some(Work(
+            // A plain look at files or history: a turn HQ started itself may do it here too.
+            if crate::host_run::read_only_probe(args)
+                .is_some_and(|k| k != crate::host_run::ProbeKind::Cloud)
+            {
+                return Some(Work(
+                    Class::HostBuild,
+                    Call {
+                        host,
+                        folder,
+                        ..Call::default()
+                    },
+                ));
+            }
+            match walk_away::kind(args)? {
+                Kind::Command | Kind::Reversible { .. } => Some(Work(
                     Class::HostBuild,
                     Call {
                         host,
@@ -678,14 +729,19 @@ pub fn classify_in(
                         ..Call::default()
                     },
                 )),
-                crate::host_run::walk_away::Kind::Push { branch, .. } => {
-                    let facts = folder.as_deref().and_then(|d| git_facts(Path::new(d)))?;
+                kind @ (Kind::Push { .. } | Kind::PullRequest) => {
+                    let facts = repo?;
+                    let branch = match (kind, &facts.head) {
+                        (Kind::Push { branch, .. }, _) => branch,
+                        (_, Head::Branch(checked_out)) => checked_out.clone(),
+                        _ => return None,
+                    };
                     Some(Work(
                         Class::Publish,
                         Call {
                             host,
                             folder,
-                            repo: Some(facts.repo),
+                            repo: Some(facts.repo.clone()?),
                             branch: Some(branch),
                             beyond: true,
                             ..Call::default()

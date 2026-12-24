@@ -23,9 +23,11 @@ use std::time::Duration;
 
 use crate::WsState;
 
-/// How often the dispatcher looks for new inbox items.
 /// How often an item held back (quiet hours) is looked at again.
 const HELD_RECHECK: Duration = Duration::from_secs(60);
+/// How long nothing is sent after a push service could not be reached. Shorter than
+/// [`HELD_RECHECK`], so the next look is not skipped.
+const UNREACHED_PAUSE: Duration = Duration::from_secs(45);
 /// Items older than this are never pushed, so a server that was down does not replay them.
 const PUSH_WINDOW_MINUTES: i64 = 60;
 /// How long a push service keeps a message for a device that is offline.
@@ -50,6 +52,8 @@ const ALWAYS_PUSHED_SOURCES: &[&str] = &[
     hq_core::types::REMINDER_SOURCE,
     // A CI watch the owner asked for in chat: "ping me when green" is only useful if it reaches them.
     hq_core::types::PR_WATCH_SOURCE,
+    // The one message that says a walk-away or a charter is over, with what waits.
+    hq_tools::charter::BRIEF_SOURCE,
     // A question with a deadline: a default may fire if it is not seen.
     hq_db::owner_decisions::SOURCE,
 ];
@@ -140,6 +144,8 @@ pub(crate) struct WebPush {
     pub(crate) config: WebPushConfig,
     http: reqwest::Client,
     gate: gate::Gate,
+    /// Until when the dispatcher rests, after a pass that could not reach a push service.
+    paused_until: std::sync::Mutex<Option<std::time::Instant>>,
 }
 
 /// How long a push service keeps a reply notice for an offline device. A reply that waited
@@ -163,6 +169,8 @@ pub(crate) enum PushOutcome {
     /// The push service says the subscription is gone; it was removed.
     Removed,
     Failed(String),
+    /// No answer from the push service: this server's network, so not the subscription's fault.
+    Unreached(String),
 }
 
 impl WebPush {
@@ -182,6 +190,7 @@ impl WebPush {
             config: config.clone(),
             http,
             gate: gate::Gate::new(config.quiet_hours_utc.as_deref(), config.non_urgent_per_day),
+            paused_until: std::sync::Mutex::new(None),
         })
     }
 
@@ -237,12 +246,18 @@ impl WebPush {
             Ok(status) if status.is_success() => PushOutcome::Sent,
             Ok(status) if status.as_u16() == 404 || status.as_u16() == 410 => PushOutcome::Removed,
             Ok(status) => PushOutcome::Failed(format!("push service answered {status}")),
+            Err(e) if e.is::<reqwest::Error>() => PushOutcome::Unreached(format!("{e:#}")),
             Err(e) => PushOutcome::Failed(format!("{e:#}")),
         };
         let recorded = match &outcome {
             PushOutcome::Sent => hq_db::push_subscriptions::record_success(db, &sub.endpoint),
             PushOutcome::Removed => {
                 hq_db::push_subscriptions::delete(db, &sub.endpoint).map(|_| ())
+            }
+            // Not counted: a few notices during one short drop would remove a good subscription.
+            PushOutcome::Unreached(err) => {
+                tracing::debug!(endpoint = %host_of(&sub.endpoint), "web push: no answer: {err}");
+                Ok(())
             }
             PushOutcome::Failed(err) => {
                 hq_db::push_subscriptions::record_failure(db, &sub.endpoint, err).and_then(|n| {
@@ -293,8 +308,13 @@ impl WebPush {
         Ok(res.status())
     }
 
-    /// One pass of the dispatcher: claims each new item it wants and pushes it.
+    /// One pass of the dispatcher: claims each new item it wants and pushes it. An urgent one that
+    /// reached no browser because a push service did not answer is given back for a later pass.
     pub(crate) async fn dispatch_once(&self, db: &hq_db::Database) -> Result<usize> {
+        let paused = *self.paused_until.lock().expect("push pause lock poisoned");
+        if paused.is_some_and(|until| std::time::Instant::now() < until) {
+            return Ok(0);
+        }
         self.gate.refresh(db, Utc::now());
         let since = Utc::now()
             - chrono::Duration::minutes(PUSH_WINDOW_MINUTES)
@@ -337,7 +357,18 @@ impl WebPush {
                 continue;
             }
             let subs = hq_db::push_subscriptions::list(db)?;
-            let delivered = self.push_item(db, &item, &subs).await;
+            let outcomes = self.push_item(db, &item, &subs).await;
+            let delivered = outcomes.iter().filter(|o| **o == PushOutcome::Sent).count();
+            let unreached = outcomes
+                .iter()
+                .any(|o| matches!(o, PushOutcome::Unreached(_)));
+            if delivered == 0 && unreached && is_urgent(&item) {
+                hq_db::value_items::release_push(db, &item.id)?;
+                *self.paused_until.lock().expect("push pause lock poisoned") =
+                    Some(std::time::Instant::now() + UNREACHED_PAUSE);
+                tracing::warn!(id = %item.id, "web push: no push service answered, tried again soon");
+                continue;
+            }
             tracing::debug!(id = %item.id, delivered, "web push: pushed an inbox item");
             pushed += 1;
         }
@@ -345,13 +376,13 @@ impl WebPush {
     }
 
     /// Pushes one item to each subscription that receives its kind, with or without its first
-    /// line as each chose. Returns how many took it.
+    /// line as each chose. Returns what came of each.
     async fn push_item(
         &self,
         db: &hq_db::Database,
         item: &ValueItem,
         subs: &[hq_db::push_subscriptions::PushSubscription],
-    ) -> usize {
+    ) -> Vec<PushOutcome> {
         let kind = PushKind::of(item);
         let urgent = kind == PushKind::Needs;
         let who = helper_name(db, item);
@@ -361,8 +392,7 @@ impl WebPush {
             let body = if sub.details { &detailed } else { &plain };
             self.send(db, sub, body, urgent)
         });
-        let outcomes = futures::future::join_all(sends).await;
-        outcomes.iter().filter(|o| **o == PushOutcome::Sent).count()
+        futures::future::join_all(sends).await
     }
 
     /// Tells every browser that wants it that HQ replied (or needs the owner), once. The words
@@ -374,6 +404,7 @@ impl WebPush {
         db: &hq_db::Database,
         count: usize,
         needs: bool,
+        topic_id: Option<&str>,
     ) -> Result<usize> {
         self.gate.refresh(db, Utc::now());
         if self.gate.is_quiet(Utc::now()) {
@@ -384,7 +415,7 @@ impl WebPush {
         } else {
             PushKind::Updates
         };
-        let payload = reply_payload(count, needs);
+        let payload = reply_payload(count, needs, topic_id);
         let opts = Delivery {
             urgent: needs,
             ttl_secs: REPLY_TTL_SECS,
@@ -436,7 +467,8 @@ impl WebPush {
         for item in waiting.iter().skip(skip) {
             // A push service that refuses one stops the replay: five failures in a row would
             // drop the subscription, and a gone one has nothing left to post to.
-            if self.push_item(db, item, std::slice::from_ref(&sub)).await == 0 {
+            let outcomes = self.push_item(db, item, std::slice::from_ref(&sub)).await;
+            if !outcomes.contains(&PushOutcome::Sent) {
                 break;
             }
             sent += 1;
@@ -667,7 +699,7 @@ const REPLY_TOPIC: &str = "hq-reply";
 const REPLY_TOPIC_NEEDS: &str = "hq-reply-needs";
 
 /// The push for `count` replies HQ gave while the owner was not looking. Fixed words.
-pub(crate) fn reply_payload(count: usize, needs: bool) -> Vec<u8> {
+pub(crate) fn reply_payload(count: usize, needs: bool, topic_id: Option<&str>) -> Vec<u8> {
     let (title, body, tag, kind) = if needs {
         (
             "HQ needs you",
@@ -692,7 +724,7 @@ pub(crate) fn reply_payload(count: usize, needs: bool) -> Vec<u8> {
         "title": title,
         "body": body,
         "kind": kind.name(),
-        "url": "/chat",
+        "url": topic_id.map_or_else(|| "/chat".to_string(), |id| format!("/topics/{id}")),
         "tag": tag,
     });
     serde_json::to_vec(&body).unwrap_or_default()
@@ -1100,6 +1132,56 @@ mod tests {
         assert!(hq_db::push_subscriptions::list(&db).unwrap().is_empty());
     }
 
+    #[tokio::test]
+    async fn a_notice_nobody_could_be_reached_for_is_sent_when_the_network_is_back() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let db = hq_db::Database::open_memory().unwrap();
+        // A port nothing listens on: the connection is refused, as with no network.
+        let closed = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = closed.local_addr().unwrap();
+        drop(closed);
+        subscribe(&db, &format!("http://{addr}/ok/a"));
+        let push = push(dir.path(), false);
+        let item = ValueItem::new(hq_tools::notify::NOTIFY_SOURCE, ValueKind::Fyi, "Done", "b");
+        hq_db::value_items::emit(&db, &item).unwrap();
+        let since = Utc::now() - chrono::Duration::minutes(5);
+        let waiting = || {
+            hq_db::value_items::list_unpushed(&db, &since)
+                .unwrap()
+                .len()
+        };
+        let rested = || *push.paused_until.lock().unwrap() = None;
+
+        for _ in 0..=MAX_FAILURES {
+            assert_eq!(push.dispatch_once(&db).await.unwrap(), 0);
+            assert_eq!(waiting(), 1, "it waits for a later pass");
+            rested();
+        }
+        let subs = hq_db::push_subscriptions::list(&db).unwrap();
+        assert_eq!(subs[0].failures, 0, "a dropped network is not its fault");
+
+        let (base, received) = mock_push_service().await;
+        subscribe(&db, &format!("{base}/ok/b"));
+        assert_eq!(push.dispatch_once(&db).await.unwrap(), 1);
+        assert_eq!(waiting(), 0);
+        assert_eq!(push.dispatch_once(&db).await.unwrap(), 0, "nothing twice");
+        assert_eq!(received.requests.lock().unwrap().len(), 1);
+    }
+
+    #[tokio::test]
+    async fn an_unreached_push_service_is_left_alone_for_a_while() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let db = hq_db::Database::open_memory().unwrap();
+        let (base, received) = mock_push_service().await;
+        subscribe(&db, &format!("{base}/ok/a"));
+        let push = push(dir.path(), false);
+        *push.paused_until.lock().unwrap() = Some(std::time::Instant::now() + UNREACHED_PAUSE);
+        let item = ValueItem::new(hq_tools::notify::NOTIFY_SOURCE, ValueKind::Fyi, "Done", "b");
+        hq_db::value_items::emit(&db, &item).unwrap();
+        assert_eq!(push.dispatch_once(&db).await.unwrap(), 0);
+        assert!(received.requests.lock().unwrap().is_empty());
+    }
+
     fn parsed(item: &ValueItem, who: Option<&str>, details: bool) -> serde_json::Value {
         let raw = payload(item, who, details);
         assert!(raw.len() < encrypt::MAX_PLAINTEXT);
@@ -1369,7 +1451,7 @@ mod tests {
         choose(&db, &format!("{base}/ok/needs"), "needs", false);
         let push = push(dir.path(), false);
 
-        assert_eq!(push.push_reply(&db, 1, false).await.unwrap(), 1);
+        assert_eq!(push.push_reply(&db, 1, false, None).await.unwrap(), 1);
         {
             let reqs = received.requests.lock().unwrap();
             assert_eq!(reqs.len(), 1);
@@ -1381,7 +1463,7 @@ mod tests {
             assert_eq!(reqs[0].1["ttl"], REPLY_TTL_SECS.to_string());
             assert_eq!(reqs[0].1["urgency"], "normal");
         }
-        assert_eq!(push.push_reply(&db, 3, true).await.unwrap(), 1);
+        assert_eq!(push.push_reply(&db, 3, true, None).await.unwrap(), 1);
         let reqs = received.requests.lock().unwrap();
         assert_eq!(
             reqs[1].0, "ok/needs",
@@ -1393,13 +1475,16 @@ mod tests {
 
     #[test]
     fn a_reply_notice_says_nothing_of_the_reply() {
-        let one: serde_json::Value = serde_json::from_slice(&reply_payload(1, false)).unwrap();
+        let one: serde_json::Value =
+            serde_json::from_slice(&reply_payload(1, false, None)).unwrap();
         assert_eq!(one["title"], "HQ replied");
         assert_eq!(one["url"], "/chat");
         assert_eq!(one["tag"], REPLY_TAG);
         assert_eq!(one["kind"], "updates");
-        let many: serde_json::Value = serde_json::from_slice(&reply_payload(4, true)).unwrap();
+        let many: serde_json::Value =
+            serde_json::from_slice(&reply_payload(4, true, Some("t1"))).unwrap();
         assert_eq!(many["title"], "HQ needs you (4)");
+        assert_eq!(many["url"], "/topics/t1", "a topic's reply opens the topic");
         assert_eq!(many["kind"], "needs");
         assert_ne!(many["tag"], one["tag"], "a need never replaces plain news");
     }
@@ -1416,7 +1501,7 @@ mod tests {
             ..Default::default()
         };
         let push = WebPush::new(dir.path(), &cfg, &[]).unwrap();
-        assert_eq!(push.push_reply(&db, 1, false).await.unwrap(), 0);
+        assert_eq!(push.push_reply(&db, 1, false, None).await.unwrap(), 0);
         assert!(received.requests.lock().unwrap().is_empty());
     }
 }

@@ -46,6 +46,18 @@ class ChatPlaceTest {
         assertTrue(out.earlier && out.files.isEmpty() && out.contexts.isEmpty() && out.replyingTo == null && !out.offRecord)
     }
 
+    @Test fun `a search result in a topic's own chat is that topic's place, not an earlier chat`() {
+        val ref = example.hq.spike.data.TopicRef("tp", "shop", "Shop website")
+        val out = ChatPlace.landed(busy, "th-shop", "main", "", listOf(said("x")), hasOlder = false, hasNewer = false, focus = Focus("x"), topics = busy.topics.copy(chat = ref))
+        assertEquals(ref, out.topics.chat)
+        assertTrue(!out.earlier)
+    }
+
+    @Test fun `opening a topic keeps the search that found it for the way back`() {
+        val found = busy.copy(topics = TopicsUi(said = TopicSaid("quote")))
+        assertEquals("quote", ChatPlace.opened(found, "th", null, "main", "").topics.said.query)
+    }
+
     @Test fun `another chat opens empty with its own draft`() {
         val out = ChatPlace.opened(busy, "old", null, "main", "kept there")
         assertEquals("old", out.threadId)

@@ -85,21 +85,22 @@ fn tainted(db: &Database, messages: &[StoredMessage]) -> bool {
 }
 
 /// Splits the model's answer into the card line and the summary. An answer with no `LINE:` gets
-/// its first sentence as the line.
+/// its first sentence as the line: a heading above it ("### Status") says nothing of where things
+/// stand.
 pub fn split_line(raw: &str) -> (String, String) {
     let raw = raw.trim();
-    let first = raw.lines().next().unwrap_or("");
+    let heading = |l: &str| l.starts_with('#') && model_text::after_label(l, "LINE").is_none();
+    let first = raw
+        .lines()
+        .map(str::trim)
+        .find(|l| !l.is_empty() && !heading(l))
+        .unwrap_or_else(|| raw.lines().next().unwrap_or("").trim_start_matches('#'));
     let (line, rest) = match model_text::after_label(first, "LINE") {
-        Some(line) => (line.to_string(), raw[first.len()..].trim().to_string()),
-        None => (
-            first
-                .split(['.', '!', '?'])
-                .next()
-                .unwrap_or("")
-                .trim()
-                .to_string(),
-            raw.to_string(),
+        Some(line) => (
+            line.to_string(),
+            raw.replacen(first, "", 1).trim().to_string(),
         ),
+        None => (first_sentence(first).to_string(), raw.to_string()),
     };
     let line: String = line
         .chars()
@@ -107,6 +108,20 @@ pub fn split_line(raw: &str) -> (String, String) {
         .take(LINE_CHARS)
         .collect();
     (line.trim().to_string(), rest)
+}
+
+/// `line` up to the end of its first sentence, without a list mark. A stop inside a word ("v0.9",
+/// "example.com") ends nothing.
+fn first_sentence(line: &str) -> &str {
+    let line = line.trim_start_matches(['-', '*', ' ']);
+    let end = line.char_indices().find(|&(i, c)| {
+        matches!(c, '.' | '!' | '?')
+            && line[i + c.len_utf8()..]
+                .chars()
+                .next()
+                .is_none_or(char::is_whitespace)
+    });
+    line[..end.map_or(line.len(), |(i, _)| i)].trim()
 }
 
 /// What the model is sent: the summary so far, then what is new.
@@ -421,6 +436,23 @@ mod tests {
             split_line("**LINE:** waiting on the *quote*\n\nThe quote is late."),
             ("waiting on the quote".into(), "The quote is late.".into()),
             "no marks reach the card"
+        );
+        for (raw, line) in [
+            (
+                "### Status\n\nWaiting on the quote. More after.",
+                "Waiting on the quote",
+            ),
+            ("- **v0.9** is out! Next is the phone.", "v0.9 is out"),
+            ("## Only a heading", "Only a heading"),
+        ] {
+            assert_eq!(split_line(raw), (line.to_string(), raw.to_string()));
+        }
+        assert_eq!(
+            split_line("### Hosting\nLINE: waiting on the quote\nThe quote is late."),
+            (
+                "waiting on the quote".to_string(),
+                "### Hosting\n\nThe quote is late.".to_string()
+            )
         );
         let (line, body) = split_line("Waiting on the quote. More text after.");
         assert_eq!(line, "Waiting on the quote");

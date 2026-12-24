@@ -113,6 +113,12 @@ pub fn needs_owner(tool: &str, category: &str, args: &Value) -> bool {
     if tool == hq_tools::host_run::TOOL {
         return hq_tools::host_run::changes_computer(args);
     }
+    if tool == hq_tools::host_terminal::TOOL {
+        return hq_tools::host_terminal::needs_yes(args);
+    }
+    if tool == hq_tools::host_file::TOOL {
+        return hq_tools::host_file::asks(args).is_some();
+    }
     if tool == hq_tools::my_tool::TOOL {
         return hq_tools::my_tool::changes_hq(args);
     }
@@ -303,7 +309,22 @@ impl OwnerApproval {
     /// Whether the owner allowed this kind of `host_run` command, on this computer, in this folder,
     /// for this chat. Only a workspace kind or a cloud command by its exact label can be allowed
     /// (`host_run::grantable_kind`); a store that cannot be read covers nothing.
+    ///
+    /// For `host_terminal` the kind is typing and the place is one terminal: what asks every time
+    /// (`host_terminal::asks_every_time`) is never covered, and no standing rule exists.
     pub fn command_cover(&self, tool: &str, args: &Value) -> Option<CommandCover> {
+        if tool == hq_tools::host_terminal::TOOL {
+            let (host, terminal) = hq_tools::host_terminal::allow_place(args)?;
+            return self
+                .command_granted(&host, &terminal, hq_tools::host_terminal::KIND)
+                .then(|| CommandCover {
+                    host,
+                    cwd: terminal,
+                    kind: hq_tools::host_terminal::KIND.into(),
+                    cloud: false,
+                    rule: None,
+                });
+        }
         if tool != hq_tools::host_run::TOOL {
             return None;
         }
@@ -315,12 +336,7 @@ impl OwnerApproval {
                 .map(|v| v.trim().to_string())
         };
         let (host, cwd) = (text("host")?, text("cwd")?);
-        let granted =
-            hq_db::owner_command_grants::allows(&self.db, &self.scope, &host, &cwd, &kind)
-                .unwrap_or_else(|e| {
-                    tracing::warn!(%e, "owner approval: reading command allows failed");
-                    false
-                });
+        let granted = self.command_granted(&host, &cwd, &kind);
         // No chat allow: a standing rule for this exact kind, folder and computer may cover it
         // (`governance/approval_rules.rs` reads it; only the listed local kinds ever have one,
         // never a cloud command, and a store that cannot be read covers nothing).
@@ -336,6 +352,15 @@ impl OwnerApproval {
             cloud,
             rule,
         })
+    }
+
+    fn command_granted(&self, host: &str, cwd: &str, kind: &str) -> bool {
+        hq_db::owner_command_grants::allows(&self.db, &self.scope, host, cwd, kind).unwrap_or_else(
+            |e| {
+                tracing::warn!(%e, "owner approval: reading command allows failed");
+                false
+            },
+        )
     }
 
     /// Whether this chat ran a cloud read or a cloud command allow, so a push of an `hq/` branch
@@ -478,7 +503,7 @@ impl OwnerApproval {
 
     /// The request prefixes that share this chat's waiting cap, this chat's first. The main chat
     /// and the topic chats have one cap between them; any other chat has its own.
-    fn cap_prefixes(&self) -> anyhow::Result<Vec<String>> {
+    pub(super) fn cap_prefixes(&self) -> anyhow::Result<Vec<String>> {
         let mut prefixes = vec![self.prefix()];
         let thread = self
             .scope
@@ -528,6 +553,16 @@ impl OwnerApproval {
             }
         }
         Ok(false)
+    }
+
+    /// When a request made now lapses. One set aside while the owner is away gets its full time from
+    /// the moment they are back.
+    pub(super) fn lasts_until(&self) -> chrono::DateTime<chrono::Utc> {
+        let from = self
+            .walking_away()
+            .and_then(|ends_at| chrono::DateTime::from_timestamp(ends_at, 0))
+            .unwrap_or_else(chrono::Utc::now);
+        from + chrono::Duration::hours(APPROVAL_TTL_HOURS)
     }
 
     /// Bound to the arguments and to any stored text the call acts on (a handoff's task text).
@@ -607,7 +642,15 @@ impl OwnerApproval {
             }
             Gate::Wait => {}
         }
-        let waited = self.wait(tool, args, &key, because.clone()).await;
+        // Nobody answers while the owner is away, so the turn does not stand still for it.
+        let limit = if self.walking_away().is_some() {
+            Duration::ZERO
+        } else {
+            APPROVAL_WAIT
+        };
+        let waited = self
+            .wait_with(tool, args, &key, because.clone(), limit, APPROVAL_POLL)
+            .await;
         // Parked, the slot is a parked row; answered inside the wait, it goes back.
         super::parked::unreserve(self, &key);
         match waited {
@@ -762,6 +805,14 @@ impl OwnerApproval {
                 .then(|| hq_tools::host_run::TAINT_NOTE.to_string())
         });
         let taint = taint.or_else(|| {
+            (because.tainted && tool == hq_tools::host_terminal::TOOL)
+                .then(|| hq_tools::host_terminal::TAINT_NOTE.to_string())
+        });
+        let taint = taint.or_else(|| {
+            (because.tainted && tool == hq_tools::host_file::TOOL)
+                .then(|| hq_tools::host_file::TAINT_NOTE.to_string())
+        });
+        let taint = taint.or_else(|| {
             (because.tainted && tool == hq_tools::desktop_mod::TOOL)
                 .then(|| hq_tools::desktop_mod::TAINT_NOTE.to_string())
         });
@@ -804,7 +855,7 @@ impl OwnerApproval {
         )
         .with_dedup_key(key.to_string())
         .owner_only(true);
-        item.expires_at = Some(chrono::Utc::now() + chrono::Duration::hours(APPROVAL_TTL_HOURS));
+        item.expires_at = Some(self.lasts_until());
         let call = hq_db::approval_requests::HeldCall {
             tool,
             args: &held,
@@ -819,17 +870,6 @@ impl OwnerApproval {
             self.bind_candidate(key, &item.id);
         }
         Ok(())
-    }
-
-    async fn wait(
-        &self,
-        tool: &str,
-        args: &Value,
-        key: &str,
-        because: AskedBecause,
-    ) -> Option<String> {
-        self.wait_with(tool, args, key, because, APPROVAL_WAIT, APPROVAL_POLL)
-            .await
     }
 
     /// Waits up to `limit`, reading the request every `poll` and at once whenever an answer rings the bell.
@@ -862,6 +902,7 @@ impl OwnerApproval {
                 () = tokio::time::sleep(poll.min(left)) => {}
             }
         }
+        let away = self.walking_away().is_some();
         let mut text = super::parked::park(self, tool, args, key, because.tainted).unwrap_or_else(|| {
             format!(
                 "Waiting for the owner to approve this {tool} call (sent to their HQ inbox). Tell \
@@ -869,6 +910,9 @@ impl OwnerApproval {
                  same call again; any change to the arguments needs a new approval."
             )
         });
+        if away {
+            return Some(super::parked::set_aside_text(tool));
+        }
         let requests = self.recent_requests();
         if requests >= STREAK_NUDGE_AT && traits::has(tool, Trait::Streak) {
             text.push_str(&streak_hint(requests));

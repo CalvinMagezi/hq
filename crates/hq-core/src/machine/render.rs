@@ -16,6 +16,10 @@ fn labelled(p: &MachineProfile, names: &[&str]) -> String {
         .join(", ")
 }
 
+/// What the block says about using the programs it lists. A session with no shell tool (a phone, or
+/// a machine with no sandbox) swaps it, so the prompt never points at a tool that is not there.
+pub const SHELL_LINE: &str = "Shell out to any listed binary with `bash`.";
+
 /// Render the prompt-facing block. Kept under ~900 bytes: this ships in
 /// every system prompt on every surface.
 ///
@@ -100,8 +104,10 @@ pub fn render_markdown(p: &MachineProfile) -> String {
     }
     out.push_str(&render_web_search(p));
 
+    out.push('\n');
+    out.push_str(SHELL_LINE);
     out.push_str(
-        "\nShell out to any listed binary with `bash`. Never claim a capability listed \
+        " Never claim a capability listed \
          under **Missing** — install it first or say it is unavailable.\n",
     );
     out

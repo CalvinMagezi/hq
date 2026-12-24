@@ -32,10 +32,12 @@ export const helpGroups: HelpGroup[] = [
   {
     title: 'Using HQ',
     items: [
-      { symptom: 'I cannot find my list of chats, or New chat', fix: 'There is one chat now, on every device and in Telegram and Discord. Search finds anything said before, and earlier chats open from search results.', link: { href: '/docs/topics/', text: 'One chat and topics' } },
+      { symptom: 'I cannot find my list of chats, or New chat', fix: 'There is one main chat, on every device and in Telegram and Discord. Test versions add a chat for each topic, under Topics. Search finds anything said before, and earlier chats open from search results.', link: { href: '/docs/topics/', text: 'One chat and topics' } },
       { symptom: 'My messages disappeared behind cards', fix: 'HQ filed messages you had already read into topics while you were away. Tap a card to read them, or use Undo on the line that says what was tidied. Nothing was deleted. Switch it off with Tidy while I\'m away.', link: { href: '/docs/topics/', text: 'One chat and topics' } },
       { symptom: 'HQ changed a note and I want it back', fix: 'Press Undo on the reply that says HQ changed notes. A note HQ made goes to the Trash, where Restore brings it back.', link: { href: '/docs/undo-and-stop/', text: 'Undo and Stop everything' } },
-      { symptom: 'I want HQ to stop everything it is allowed to do', fix: 'Press Stop everything on the Helpers page. It takes back every permission on your computers, declines every waiting request and stops every helper.', link: { href: '/docs/undo-and-stop/', text: 'Undo and Stop everything' } },
+      { symptom: 'My phone does not have something I read about here', fix: 'It may be in the test versions only. Open Settings, then Updates, and turn on Get test versions. Test versions may have problems, and you can go back only when a regular version is newer.', link: { href: '/new/', text: 'What is new' } },
+      { symptom: 'I cannot find HQ Home or HQ Keys', fix: 'Both are separate apps that install from inside HQ. Open Settings, then Updates.', link: { href: '/docs/hq-mobile/', text: 'The phone guide' } },
+      { symptom: 'I want HQ to stop everything it is allowed to do', fix: 'Open Helpers and press the red stop sign, Stop everything. It takes back every permission on your computers, declines every waiting request and stops every helper.', link: { href: '/docs/undo-and-stop/', text: 'Undo and Stop everything' } },
     ],
   },
   {

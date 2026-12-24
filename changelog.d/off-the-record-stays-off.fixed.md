@@ -1,0 +1,1 @@
+What you say off the record stays off it when you send another message while HQ is still answering. Before, HQ could then learn from the off the record message after all. The review that turns finished work into skills now skips off the record messages and Private chats too.

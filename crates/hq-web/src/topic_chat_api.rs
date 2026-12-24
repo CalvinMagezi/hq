@@ -2,14 +2,16 @@
 //! (`docs/TOPICS_CONTRACT.md` section 11). A topic's chat is an ordinary chat thread: the app
 //! sends the usual `chat` frame with its `thread_id`, and its turns run beside the main chat's.
 
+use std::collections::HashMap;
 use std::sync::Arc;
 
 use axum::Json;
 use axum::extract::{Path, State};
 use axum::response::{IntoResponse, Response};
-use hq_db::topics::wire::{TopicChat, TopicState};
-use hq_db::topics::{chat, store};
-use serde_json::{Value, json};
+use hq_db::topics::wire::{Topic, TopicChat, TopicState};
+use hq_db::topics::{chat, listing, store};
+use serde::Serialize;
+use serde_json::json;
 
 use crate::WsState;
 use crate::error::ApiError;
@@ -38,67 +40,82 @@ pub(crate) async fn open_handler(
 /// The topic's chat as it is now, or `None` when it has none.
 pub(crate) async fn chat_of(state: &Arc<WsState>, topic_id: &str) -> Option<TopicChat> {
     let id = topic_id.to_string();
-    let (thread_id, last_reply_at) = state
+    let stored = state
         .db_blocking(move |c| match chat::thread_of(c, &id)? {
-            Some(thread) => {
-                let last = chat::last_reply_at(c, &thread)?;
-                Ok(Some((thread, last)))
-            }
+            Some(thread) => Ok(Some(listing::chat(c, thread)?)),
             None => Ok(None),
         })
         .await
         .inspect_err(|e| tracing::warn!("topic chat: could not be read: {e:#}"))
         .ok()
         .flatten()?;
-    Some(TopicChat {
-        running: state
-            .active_chat_turns
-            .read()
-            .await
-            .contains_key(&thread_id),
-        needs_owner: crate::ws::waiting_for_owner(&state.db, &thread_id),
-        thread_id,
-        last_reply_at,
-    })
+    Some(live(state, vec![stored]).await.remove(0))
 }
 
-/// `GET /api/topics?has_chat=1`: the topics with a chat, newest activity first.
+/// Fills in what only the running server knows: a reply being written, a request waiting for the
+/// owner, and a chat some device is showing right now, where nothing is new.
+async fn live(state: &Arc<WsState>, mut chats: Vec<TopicChat>) -> Vec<TopicChat> {
+    let shown = state.reply_notices.shown(std::time::Instant::now());
+    let waiting = crate::ws::chats_waiting_for_owner(&state.db);
+    let turns = state.active_chat_turns.read().await;
+    for c in &mut chats {
+        c.running = turns.contains_key(&c.thread_id);
+        c.needs_owner = waiting.contains(&c.thread_id);
+        c.unread &= !shown.contains(&c.thread_id);
+    }
+    chats
+}
+
+/// A row of the list: the topic, and its chat when it has one.
+#[derive(Serialize)]
+struct Row {
+    #[serde(flatten)]
+    topic: Topic,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    chat: Option<TopicChat>,
+}
+
+/// `GET /api/topics`: topics, newest activity first, each with its chat. `only_chats`
+/// (`?has_chat=1`) leaves out the ones without. `chats: true` tells a client that every row says
+/// whether it has a chat, so it need not ask a second time.
 pub(crate) async fn list(
     state: &Arc<WsState>,
     filter: Option<TopicState>,
     q: Option<String>,
     limit: i64,
+    only_chats: bool,
 ) -> Response {
-    let listed = state
+    let read = state
         .db_blocking(move |c| {
-            let mut out = Vec::new();
-            for t in store::list(c, filter, q.as_deref(), i64::MAX)? {
-                if out.len() as i64 >= limit {
-                    break;
-                }
-                if chat::thread_of(c, &t.id)?.is_some() {
-                    out.push((t.id.clone(), store::to_wire(c, &t)?));
-                }
+            let mut chats = listing::chats(c)?;
+            let cut = if only_chats { i64::MAX } else { limit };
+            let mut topics = store::list(c, filter, q.as_deref(), cut)?;
+            if only_chats {
+                topics.retain(|t| chats.contains_key(&t.id));
+                topics.truncate(usize::try_from(limit).unwrap_or(usize::MAX));
             }
-            Ok(out)
+            let topics = listing::to_wire(c, &topics)?;
+            let (ids, chats): (Vec<String>, Vec<TopicChat>) = topics
+                .iter()
+                .filter_map(|t| chats.remove_entry(&t.topic.id))
+                .unzip();
+            Ok((topics, ids, chats))
         })
         .await;
-    let listed = match listed {
-        Ok(l) => l,
+    let (topics, ids, chats) = match read {
+        Ok(r) => r,
         Err(e) => return ApiError::from(e).into_response(),
     };
-    let mut topics = Vec::with_capacity(listed.len());
-    for (id, topic) in listed {
-        let Ok(mut row) = serde_json::to_value(topic) else {
-            continue;
-        };
-        row["chat"] = chat_of(state, &id)
-            .await
-            .and_then(|c| serde_json::to_value(c).ok())
-            .unwrap_or(Value::Null);
-        topics.push(row);
-    }
-    Json(json!({ "topics": topics })).into_response()
+    let mut chats: HashMap<String, TopicChat> =
+        ids.into_iter().zip(live(state, chats).await).collect();
+    let rows: Vec<Row> = topics
+        .into_iter()
+        .map(|topic| Row {
+            chat: chats.remove(&topic.topic.id),
+            topic,
+        })
+        .collect();
+    Json(json!({ "topics": rows, "chats": true })).into_response()
 }
 
 #[cfg(test)]

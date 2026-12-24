@@ -79,6 +79,7 @@ import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.launch
 import example.hq.spike.R
+import example.hq.spike.data.TopicRef
 import example.hq.spike.data.SandboxGrantProfile
 import example.hq.spike.ui.chat.blocks.IconAction
 import example.hq.spike.ui.shell.HqIcons
@@ -202,6 +203,12 @@ private fun CatchUpCard(total: Int, old: Int, mine: Int, actions: InboxActions) 
     }
 }
 
+/** Which topic a request was raised in: beside HQ's main chat several may ask at once. */
+@Composable
+internal fun InTopicLine(topic: TopicRef, modifier: Modifier = Modifier) {
+    Text(stringResource(R.string.topic_card_in, topic.name), style = SmallText, color = Mts.InkMuted, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = modifier)
+}
+
 /** A decision that is not the hero: who and what, how long ago, and a tap that opens it in place. */
 @Composable
 private fun NeedRow(card: InboxCard, onOpen: () -> Unit) {
@@ -214,6 +221,7 @@ private fun NeedRow(card: InboxCard, onOpen: () -> Unit) {
         Column(Modifier.weight(1f)) {
             Text(card.title, style = HqType.BodyBold, color = Mts.Ink, maxLines = 2, overflow = TextOverflow.Ellipsis)
             Text(listOf(card.where, InboxWords.ago(card.createdAt)).filter { it.isNotBlank() }.joinToString(" · "), style = SmallText, color = Mts.InkMuted, maxLines = 1)
+            card.topic?.let { InTopicLine(it) }
         }
     }
 }
@@ -475,6 +483,8 @@ internal fun NeedCard(
             Column(Modifier.weight(1f)) {
                 Text(card.title, style = HqType.BodyBold.copy(fontSize = 17.sp), color = Mts.Ink, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 Text(listOf(card.where, InboxWords.ago(card.createdAt)).filter { it.isNotBlank() }.joinToString(" · "), style = SmallText, color = Mts.InkMuted, maxLines = 1)
+                // In the topic's own chat the bar above says it already.
+                card.topic?.takeIf { threadId == null || card.chat != threadId }?.let { InTopicLine(it) }
             }
         }
         card.quote?.let { QuoteLine(it, card.createdAt) }
@@ -898,7 +908,7 @@ private fun Snack(line: InboxLine, actions: InboxActions, modifier: Modifier) {
 
 /** A question on its own page: what is asked, what each answer does, who asked and when, and the answers at the foot. */
 @Composable
-fun InboxDetails(card: InboxCard, answer: Answer?, offline: Boolean, actions: InboxActions, starters: List<SandboxGrantProfile> = emptyList(), onTakeLook: (InboxCard) -> Unit = { actions.onDetails(null) }) {
+fun InboxDetails(card: InboxCard, answer: Answer?, offline: Boolean, actions: InboxActions, starters: List<SandboxGrantProfile> = emptyList(), onTopic: (TopicRef) -> Unit = {}, onTakeLook: (InboxCard) -> Unit = { actions.onDetails(null) }) {
     BackHandler { actions.onDetails(null) }
     Column(Modifier.fillMaxSize().background(Mts.Surface000).consumeTouches().statusBarsPadding().navigationBarsPadding()) {
         Row(Modifier.fillMaxWidth().heightIn(min = 64.dp).padding(start = 4.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -907,6 +917,11 @@ fun InboxDetails(card: InboxCard, answer: Answer?, offline: Boolean, actions: In
         }
         Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(start = 16.dp, top = 8.dp, end = 16.dp, bottom = 16.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
             Text(card.title, style = HqType.H2.copy(fontSize = 26.sp, lineHeight = 32.sp), color = Mts.Ink)
+            card.topic?.let { topic ->
+                Box(Modifier.heightIn(min = 48.dp).clickable(role = Role.Button) { onTopic(topic) }, contentAlignment = Alignment.CenterStart) {
+                    Text(stringResource(R.string.topic_card_in, topic.name), style = HqType.BodySmBold, color = Mts.BrandBlue)
+                }
+            }
             card.quote?.let { QuoteLine(it, card.createdAt) }
             // A card with facts shows them first, each whole; the raw call is tucked away under "Show the exact request".
             if (card.summary.isNotEmpty()) {

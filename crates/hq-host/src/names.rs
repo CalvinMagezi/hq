@@ -27,3 +27,11 @@ pub fn check_folder_name(name: &str) -> std::io::Result<&str> {
     }
     Ok(name)
 }
+
+/// Names of HQ's own terminals (`terminal.rs`). Reserved: an agent cannot be started under one.
+pub const TERMINAL_PREFIX: &str = "hqterm-";
+
+/// Whether a pane of this name is one of HQ's own terminals: the owner's shell, not a helper.
+pub fn is_terminal_name(name: &str) -> bool {
+    name.starts_with(TERMINAL_PREFIX)
+}

@@ -181,6 +181,14 @@ pub const BUILTIN_SKILLS: &[Shipped] = &[
         )],
         applies: every_install,
     },
+    Shipped {
+        name: "canvas-design",
+        files: &[(
+            SKILL_FILE,
+            include_str!("../../assets/skills/canvas-design/SKILL.md"),
+        )],
+        applies: every_install,
+    },
 ];
 
 /// The active built-ins, set once from the config the process loaded. `None` until

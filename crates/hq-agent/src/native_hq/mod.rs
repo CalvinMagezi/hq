@@ -142,6 +142,10 @@ pub struct NativeHqHooks {
     /// it. HQ records it against the session so a note this turn writes can lead back to the turn
     /// and the reply can list what it changed. Never set for a turn HQ started itself.
     pub turn_message: Option<String>,
+    /// That message exactly as the owner typed it, without the files, quoted reply or screen text
+    /// the prompt also carries. It is all HQ may learn from once a turn has read something from
+    /// outside. `None` when the surface cannot tell the two apart.
+    pub typed: Option<String>,
     /// Internal repository event that triggered an automated turn (CI failure on an `hq/*` PR or
     /// `report_review` verdict on a tracked task), set by the runtime only.
     pub internal_repo_event: Option<crate::governance::InternalRepoEvent>,
@@ -373,12 +377,15 @@ pub async fn run_native_hq(
     // Memory is the owner's: only their own turns are learned from, and only they are shown what
     // was learned. An MCP question gets neither.
     if !hooks.skip_memory_ingestion {
+        let owner_typed =
+            provenance == hq_core::self_management::Provenance::OwnerTyped && !hooks.prompt_by_hq;
         wire_post_turn_ingestion(
             &mut session,
             &config.vault_path,
             &config.db_path(),
             TurnSource::from_identity(hooks.identity.as_ref())
-                .typed_by_owner(provenance == hq_core::self_management::Provenance::OwnerTyped),
+                .typed_by_owner(owner_typed)
+                .with_typed(hooks.typed.take()),
         );
         wire_turn_recall(
             &mut session,

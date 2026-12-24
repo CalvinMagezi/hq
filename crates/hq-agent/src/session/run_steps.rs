@@ -6,10 +6,12 @@ use std::sync::Arc;
 
 use anyhow::Result;
 use hq_core::types::{SessionEvent, ToolCall, ToolResult, ToolResultContent};
+use hq_tool_api::registry::NOT_ASKED;
 use hq_tools::run_steps::{self, Step};
 
 use super::AgentSession;
 use crate::governance::Batch;
+use crate::tools::AgentTool;
 
 /// What one call of an explicit `run_steps` answered.
 struct Outcome {
@@ -35,7 +37,18 @@ impl AgentSession {
             )));
         }
         let total = steps.len();
-        let batch = Batch::new(steps.clone());
+        let batch = {
+            let tools = self.tools.lock().await;
+            Batch::new(steps.clone(), |name| tools.get_shared(name))
+        };
+        if let Some((at, why)) = batch.first_that_cannot_run().await {
+            return Ok(text(format!(
+                "Step {} of {total}, {}, could not run now: {why} {NOT_ASKED} Send the \
+                 steps that do not need it on their own.",
+                at + 1,
+                steps[at].tool
+            )));
+        }
         let mut report = String::new();
         for (at, Step { tool, args }) in steps.into_iter().enumerate() {
             let n = at + 1;
@@ -91,6 +104,7 @@ impl AgentSession {
     pub(super) fn batch_of(
         calls: &[ToolCall],
         is_readonly: &[bool],
+        find: impl Fn(&str) -> Option<Arc<dyn AgentTool>>,
     ) -> Option<(Arc<Batch>, HashMap<usize, usize>)> {
         let mut steps = Vec::new();
         let mut step_of = HashMap::new();
@@ -103,7 +117,7 @@ impl AgentSession {
                 });
             }
         }
-        (steps.len() >= 2).then(|| (Batch::new(steps), step_of))
+        (steps.len() >= 2).then(|| (Batch::new(steps, find), step_of))
     }
 
     /// Call `i` of a reply: on its own, or as its step of the reply's batch. Once the batch's

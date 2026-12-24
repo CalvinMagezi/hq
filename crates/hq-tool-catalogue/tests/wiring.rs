@@ -169,6 +169,14 @@ fn plain_language_tool_search_benchmark() {
         ("list open tasks", "task_list"),
         ("merge my pull request", "pr_merge"),
         ("run a command on my laptop", "host_run"),
+        (
+            "open a terminal on my laptop and keep it open",
+            "host_terminal",
+        ),
+        (
+            "copy a screenshot from my laptop into the chat",
+            "host_file",
+        ),
     ];
     let mut failures = Vec::new();
     for (query, expected) in cases {
@@ -559,4 +567,42 @@ fn no_tool_text_carries_the_layout_of_the_source() {
         }
     }
     assert!(bad.is_empty(), "{bad:#?}");
+}
+
+/// The owner is never shown a card for a call that could not run. A tool that changes HQ itself,
+/// or types into a helper, and needs arguments says so itself when they are missing, before anyone is asked.
+#[tokio::test]
+async fn a_tool_the_owner_approves_refuses_an_empty_call_before_asking() {
+    use hq_core::types::ValidationResult;
+    use hq_tool_api::traits::{Trait, has};
+    // Asked about after outside text by name (`tainted_calls`), not by a trait.
+    const ALSO: [&str; 2] = ["harness_session_send", "host_send"];
+    // `my_tool` asks only for the actions that change something, so an empty call asks nobody. The
+    // two self-update tools belong to the updater and are not covered yet.
+    const LEFT_OUT: [&str; 3] = ["my_tool", "self_update_install", "self_update_rollback"];
+    let dir = tempfile::tempdir().unwrap();
+    let config = rich_config(dir.path());
+    let mut silent = Vec::new();
+    for tool in build_tools(&mcp_services(dir.path(), &config)) {
+        let name = tool.name();
+        let needs = tool.parameters()["required"]
+            .as_array()
+            .is_some_and(|r| !r.is_empty());
+        if needs
+            && (ALSO.contains(&name) || has(name, Trait::ZoneC))
+            && !LEFT_OUT.contains(&name)
+            && matches!(
+                hq_tool_api::registry::check_before_asking(tool.as_ref(), &serde_json::json!({}))
+                    .await,
+                ValidationResult::Ok
+            )
+        {
+            silent.push(name.to_string());
+        }
+    }
+    assert!(
+        silent.is_empty(),
+        "these would ask the owner about a call with nothing in it; return true from \
+         `checks_arguments`: {silent:?}"
+    );
 }

@@ -1,0 +1,1 @@
+**The home screen's search does things.** Type a sum ("250,000*1.18", "1000+18%") for the answer, a phone number or a mobile-money code to put it in the dialler, "timer 10" to start a timer, or "wifi", "data" or "battery" to open that settings screen. It is all worked out on the phone.

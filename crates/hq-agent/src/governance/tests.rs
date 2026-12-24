@@ -802,6 +802,12 @@ async fn an_unattended_turn_puts_what_needs_the_owner_on_a_card() {
             .map(|c| c.text.clone())
             .unwrap_or_default()
     };
+    // What could not run now is not put on a card, and says so.
+    let mut off = call(0);
+    off["computer_off"] = serde_json::json!(true);
+    let told = say(governed.execute("0", off).await.unwrap());
+    assert!(told.contains("the owner was not asked"), "{told}");
+    assert!(hq_db::parked_calls::list_parked(&db).unwrap().is_empty());
     let first = say(governed.execute("1", call(1)).await.unwrap());
     assert!(first.contains("put exactly this call on a card"), "{first}");
     assert!(
@@ -1659,9 +1665,11 @@ async fn a_turn_with_nobody_to_ask_runs_only_looks_inside_work_folders() {
         let call = work_call(argv, work);
         let ran = run_on_computer(&guardian, &call).await;
         let seen: Value = serde_json::from_str(&ran).unwrap_or_else(|_| panic!("{call}: {ran}"));
+        // `git -C <folder>` is that command run in that folder.
+        let asked = hq_tools::host_run::in_folder(&call);
         assert_eq!(
             seen[marker],
-            serde_json::json!(hq_core::approval_key::args_digest(&call)),
+            serde_json::json!(hq_core::approval_key::args_digest(&asked)),
             "{call}"
         );
     }
@@ -1959,6 +1967,10 @@ impl AgentTool for NamedTool {
     }
     fn parameters(&self) -> Value {
         Value::Object(Default::default())
+    }
+    async fn cannot_run_now(&self, args: &serde_json::Value) -> Option<String> {
+        args.get("computer_off")
+            .map(|_| "'laptop' is not connected.".to_string())
     }
     async fn execute(&self, _id: &str, _args: Value) -> Result<ToolResult> {
         Ok(ToolResult {

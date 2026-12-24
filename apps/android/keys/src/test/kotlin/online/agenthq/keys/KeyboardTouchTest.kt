@@ -26,7 +26,7 @@ class KeyboardTouchTest {
     private val repeats = mutableListOf<Repeat>()
 
     private fun show() = compose.setContent {
-        KeyboardView(layout, Strip.Off, { presses++ }, { typed.add(it.label) }, { repeats.add(it) }, {})
+        KeyboardView(layout, { Strip.Off }, { presses++ }, { typed.add(it.label) }, { repeats.add(it) }, {})
     }
 
     private fun key(description: String) = compose.onNodeWithContentDescription(description)

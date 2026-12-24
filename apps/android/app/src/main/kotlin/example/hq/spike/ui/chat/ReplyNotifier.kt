@@ -8,9 +8,11 @@ import android.content.pm.PackageManager
 import android.os.Build
 import example.hq.spike.AlertPoster
 import example.hq.spike.NoticeWords
+import example.hq.spike.R
 import example.hq.spike.data.ChatEvent
 import example.hq.spike.data.HqClient
 import example.hq.spike.data.HqUnavailable
+import example.hq.spike.data.TopicRef
 import example.hq.spike.ui.chat.blocks.Plain
 import example.hq.spike.update.AppVisibility
 import kotlinx.coroutines.CoroutineScope
@@ -30,15 +32,17 @@ class ReplyNotifier(
         if (!hasNotificationPermission(app)) return
         val link = event.threadId ?: state.value.threadId
         val words = NoticeWords.replied(app, event.count, event.needs)
+        aboutThread = if (event.topic != null) event.threadId else null
         val channel = if (event.needs) AlertPoster.NEEDS else AlertPoster.UPDATES
         // The reply's own words are the default, so the lock screen and a watch show what HQ said. The owner can switch them off in Settings.
         if (link == null || !AlertPoster.showReplyText(app)) {
-            postReplyNotice(app, link, channel, words.title, words.body, null)
+            postReplyNotice(app, link, channel, words.title, words.body, null, event.topic)
             return
         }
         scope.launch {
             val text = replyNoticeText(replyText(link))
-            postReplyNotice(app, link, channel, words.title, text?.line ?: words.body, text?.expanded)
+            val title = event.topic?.let { app.getString(R.string.topic_notice_in, words.title, it.name) } ?: words.title
+            postReplyNotice(app, link, channel, title, text?.line ?: words.body, text?.expanded, event.topic)
         }
     }
 
@@ -52,8 +56,8 @@ class ReplyNotifier(
         }
     }
 
-    private fun postReplyNotice(c: Context, threadId: String?, channel: String, title: String, body: String, expanded: String?) {
-        val tap = AlertPoster.open(c, if (threadId == null) "hq://chat" else "hq://chat/$threadId", counted = true)
+    private fun postReplyNotice(c: Context, threadId: String?, channel: String, title: String, body: String, expanded: String?, topic: TopicRef?) {
+        val tap = AlertPoster.open(c, noticeLink(topic, threadId), counted = true)
         val notice = if (expanded != null) AlertPoster.replyNotice(c, channel, title, body, expanded, tap) else AlertPoster.simpleNotice(c, channel, title, body, tap)
         // One id for every reply notice: the newest takes the place of the last, so the shade never fills up.
         c.getSystemService(NotificationManager::class.java)?.notify(replyNoticeId(), notice)
@@ -90,8 +94,22 @@ private const val REPLY_NOTICE_PREFIX = "reply:"
 
 private fun replyNoticeId(): Int = AlertPoster.notificationId(REPLY_NOTICE_PREFIX)
 
+/** Where a tap on the notice goes: the topic whose chat was answered, else the chat. */
+internal fun noticeLink(topic: TopicRef?, threadId: String?): String = when {
+    topic != null -> "hq://topics/${topic.id}"
+    threadId != null -> "hq://chat/$threadId"
+    else -> "hq://chat"
+}
+
+/** The topic chat the notice on the shade is about; null for one about the main chat or about several. */
+@Volatile private var aboutThread: String? = null
+
+/** The notice says something the owner has not seen while it is about a topic's chat other than the one on screen. */
+internal fun noticeAnswered(about: String?, shown: String?): Boolean = shown != null && (about == null || about == shown)
+
 /** The owner is looking at the chat, so the "HQ replied" or "HQ needs you" notice that sent them there has nothing left to say: take it off the shade. */
 fun clearReplyNotice(c: Context) {
+    if (!noticeAnswered(aboutThread, AppVisibility.shownChat)) return
     c.getSystemService(NotificationManager::class.java)?.cancel(replyNoticeId())
 }
 

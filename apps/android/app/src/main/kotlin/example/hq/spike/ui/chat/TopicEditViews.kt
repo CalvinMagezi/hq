@@ -50,6 +50,7 @@ import androidx.compose.ui.unit.dp
 import example.hq.spike.R
 import example.hq.spike.data.FoldOffer
 import example.hq.spike.data.TopicState
+import example.hq.spike.ui.chat.blocks.IconAction
 import example.hq.spike.ui.shell.HqIcons
 import example.hq.spike.ui.theme.HqKeyboard
 import example.hq.spike.ui.theme.HqType
@@ -182,12 +183,18 @@ fun MoveBar(pick: TopicPick, actions: TopicEditActions) {
     }
 }
 
+/** [onClear] puts a cross in the field while something is typed. */
 @Composable
-private fun TopicSearchField(value: String, placeholder: Int, onChange: (String) -> Unit) {
+internal fun TopicSearchField(value: String, placeholder: Int, onChange: (String) -> Unit, onClear: (() -> Unit)? = null) {
     BasicTextField(
         value = value, onValueChange = onChange, singleLine = true, textStyle = HqType.Body.copy(color = Mts.Ink), cursorBrush = SolidColor(Mts.Ink),
-        modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 4.dp).fillMaxWidth().heightIn(min = 48.dp).clip(FieldShape).background(Mts.Surface000).border(1.dp, Mts.Line, FieldShape).padding(horizontal = 16.dp, vertical = 11.dp),
-        decorationBox = { inner -> Box { if (value.isEmpty()) Text(stringResource(placeholder), style = HqType.Body, color = Mts.InkMuted); inner() } },
+        modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 4.dp).fillMaxWidth().heightIn(min = 48.dp).clip(FieldShape).background(Mts.Surface000).border(1.dp, Mts.Line, FieldShape).padding(start = 16.dp),
+        decorationBox = { inner ->
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Box(Modifier.weight(1f).padding(vertical = 11.dp).padding(end = if (onClear != null && value.isNotEmpty()) 0.dp else 16.dp)) { if (value.isEmpty()) Text(stringResource(placeholder), style = HqType.Body, color = Mts.InkMuted); inner() }
+                if (onClear != null && value.isNotEmpty()) IconAction(HqIcons.Close, stringResource(R.string.search_clear), iconSize = 20.dp) { onClear() }
+            }
+        },
         keyboardOptions = HqKeyboard.Search,
         keyboardActions = HqKeyboard.searchActions(),
     )

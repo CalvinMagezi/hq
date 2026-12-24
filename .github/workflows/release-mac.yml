@@ -106,14 +106,8 @@ jobs:
         run: |
           bash scripts/ci/install-rust.sh "$RUST_TOOLCHAIN"
 
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-        with:
-          prefix-key: release-build-${{ env.PLATFORM }}
-          workspaces: |
-            . -> target
-            apps/desktop/src-tauri -> target
-          save-if: ${{ github.ref == 'refs/heads/main' }}
-
+      # No cache here, on purpose: any job on main can write one, and these builds are what people
+      # install. Nothing but a Mac waits for them (workflow-policy.py insists).
       - name: Build hq
         env:
           HQ_GIT_SHA: ${{ needs.plan.outputs.sha }}
@@ -171,6 +165,7 @@ jobs:
         continue-on-error: true
         with:
           bun-version: ${{ env.BUN_VERSION }}
+          no-cache: true
 
       - name: Build and pack the Mac app
         id: app
@@ -183,7 +178,7 @@ jobs:
           HQ_BUILD_VERSION: ${{ needs.plan.outputs.version }}
         run: |
           set -euo pipefail
-          bun install --frozen-lockfile
+          bun install --frozen-lockfile --ignore-scripts
           SOURCE_DATE_EPOCH=$(git log -1 --format=%ct)
           export SOURCE_DATE_EPOCH
           if [ -n "$TARGET" ]; then

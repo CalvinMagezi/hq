@@ -1,28 +1,40 @@
-//! Which `host_run` commands walk-away mode runs with no card beyond the workspace kinds of
-//! `class.rs` (`hq_core::walk_away`, `docs/security/WALK_AWAY.md`).
+//! Which `host_run` commands are ordinary work in a project, beyond the workspace kinds of
+//! `class.rs`: what walk-away mode runs with no card (`hq_core::walk_away`,
+//! `docs/security/WALK_AWAY.md`).
 //!
-//! Walk-away carries on without asking inside the owner's own work: builds, tests, installs from a
-//! project's lockfile, a script of the project, codegen, git work on a feature branch and a push of
-//! one, forced after a rebase. What it never covers is decided here by shape, not by intent:
+//! Builds, tests, installs from a project's lockfile, a script of the project, codegen, git work on
+//! a feature branch and a push of one, forced after a rebase, its pull request, and a shell line
+//! made only of those and of looks (`shell.rs`). What is never covered is decided here by shape,
+//! not by intent:
 //!
 //! - a push to a default or release branch, or any push with a refspec, a delete, another remote;
-//! - anything that publishes, deploys, releases or signs in (`publish`, `deploy`, `release`,
-//!   `login`, `token`...), or reaches a person or a host (`ssh`, `curl`, `wget`, `rsync`, `nc`);
-//! - `sudo`, a shell string (`sh -c`), an interpreter given code (`python -c`), a package runner
-//!   that fetches and runs code (`npx`, `dlx`), and the system package managers;
-//! - any path that leaves the project folder (an absolute path, `~`, `..`), alone or after `=`;
-//! - a delete, a move or a copy, `git reset --hard` and `git clean`, unless a restore point is
-//!   taken first (`restore.rs`): they are [`Kind::Reversible`], run only with one, and otherwise
-//!   do not run at all (the host refuses a path git ignores, a nested repository, the repository's
-//!   own `.git`, or more than it keeps);
-//! - git on a default or release branch (commit, rebase, merge...), because that is the floor.
+//! - anything that publishes, deploys, releases or signs in, or reaches a person or a host
+//!   (`tools.rs`);
+//! - `sudo`, a shell line with anything in it to expand or a file to write, an interpreter given
+//!   code (`python -c`), a package runner given a tool this list does not name, and the system
+//!   package managers;
+//! - any path that leaves the project folder (an absolute path elsewhere, `~`, `..`), alone or
+//!   after `=`;
+//! - a delete, a move or a copy, `git reset --hard`, `git restore` and `git clean`, unless a restore
+//!   point is taken first (`restore.rs`): they are [`Kind::Reversible`], run only with one, and
+//!   otherwise do not run at all (the host refuses a path git ignores, a nested repository, the
+//!   repository's own `.git`, or more than it keeps);
+//! - git that writes a default or release branch (commit, rebase, merge...), because that is the
+//!   floor. Which branch is checked out is read on the computer the command runs on
+//!   ([`super::repo_facts`]).
 //!
-//! Only the owner's walk-away charter reads this (`hq_tools::charter::classify_in`), and not once
-//! the chat has read outside text.
+//! `hq_tools::charter::classify_in` reads this for the owner's walk-away charter.
 
-use serde_json::Value;
+use hq_core::publish_check::{BOUND_REMOTE_NAME, is_protected_branch};
+use serde_json::{Value, json};
 
-use super::probe::{inside_path, plain, plain_cwd};
+use super::class::{self, Class};
+use super::probe::{self, inside_path, plain_cwd};
+
+mod shell;
+mod tools;
+
+use shell::Joined;
 
 /// What a walk-away covers of a command, beyond a workspace kind.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -31,45 +43,25 @@ pub enum Kind {
     Command,
     /// A push of a feature branch to `origin`; `force` after a rebase.
     Push { branch: String, force: bool },
-    /// A delete, move or copy of paths inside the folder, `git reset --hard` or `git clean`: runs
-    /// only when the host has taken a restore point first. `paths` are the words it touches,
-    /// which the host checks.
+    /// `gh pr create` from the branch that is checked out, with its words in the command.
+    PullRequest,
+    /// A delete, move or copy of paths inside the folder, `git reset --hard`, `git restore` or
+    /// `git clean`: runs only when the host has taken a restore point first. `paths` are the words
+    /// it touches, which the host checks.
     Reversible { paths: Vec<String> },
 }
 
-/// Words that publish, deploy, sign in or reach out, wherever they stand in the command.
-const NEVER: &[&str] = &[
-    "sudo",
-    "su",
-    "doas",
-    "ssh",
-    "scp",
-    "sftp",
-    "rsync",
-    "nc",
-    "ncat",
-    "curl",
-    "wget",
-    "publish",
-    "deploy",
-    "release",
-    "login",
-    "logout",
-    "adduser",
-    "token",
-    "yank",
-    "unpublish",
-    "deprecate",
-    "owner",
-    "eval",
-    "exec",
-    "dlx",
-    "npx",
-    "bunx",
-    "pnpx",
-];
+/// One command as this module reads it.
+struct Read {
+    kind: Kind,
+    /// The folder the work happens in: the call's own, or the one a shell line first enters.
+    folder: String,
+    /// Whether it writes the branch that is checked out there.
+    writes: bool,
+}
 
-const MAX_WORDS: usize = 24;
+const MAX_WORDS: usize = 40;
+const MAX_MESSAGE_CHARS: usize = 4000;
 
 fn words(args: &Value) -> Option<Vec<&str>> {
     let v: Vec<&str> = args
@@ -78,35 +70,7 @@ fn words(args: &Value) -> Option<Vec<&str>> {
         .iter()
         .map(Value::as_str)
         .collect::<Option<_>>()?;
-    (!v.is_empty()
-        && v.len() <= MAX_WORDS
-        && v.iter()
-            .all(|w| w.len() <= 300 && !w.chars().any(char::is_control)))
-    .then_some(v)
-}
-
-/// A word that names no place outside the project folder (see `class::stays_inside`).
-fn inside(w: &str) -> bool {
-    let value = if w.starts_with('-') {
-        w.split_once('=').map_or("", |(_, v)| v)
-    } else {
-        w
-    };
-    !value.starts_with(['/', '~']) && value.split('/').all(|c| c != "..")
-}
-
-/// Tool arguments: plain words that stay inside the folder and do not run another program.
-fn tame(rest: &[&str]) -> bool {
-    rest.iter().all(|w| {
-        plain(w)
-            && inside(w)
-            && !(w.starts_with("--config")
-                || w.starts_with("--exec")
-                || w.starts_with("-exec")
-                || w.starts_with("--prefix")
-                || w.starts_with("--registry")
-                || *w == "-C")
-    })
+    (!v.is_empty() && v.len() <= MAX_WORDS).then_some(v)
 }
 
 fn branch_word(w: &str) -> bool {
@@ -118,133 +82,436 @@ fn branch_word(w: &str) -> bool {
             .all(|c| c.is_ascii_alphanumeric() || "._-/".contains(c))
 }
 
-/// The program's own name, whether it was written `gradlew`, `./gradlew` or `scripts/x.sh`.
-fn head(w: &str) -> &str {
-    w.rsplit('/').next().unwrap_or(w)
+/// `git checkout README.md` puts a file back and loses what was changed in it, so a name with a
+/// file's ending is not read as a branch. `release/1.2` and `v1.2.3` are still branches.
+fn names_a_file(w: &str) -> bool {
+    w.rsplit('/').next().is_some_and(|name| {
+        name.rsplit_once('.').is_some_and(|(_, ending)| {
+            ending.starts_with(|c: char| c.is_ascii_alphabetic()) && ending.len() <= 5
+        })
+    })
 }
 
-/// What kind of walk-away command this is, or `None` when it is not one (it asks, as before).
+/// What kind of walk-away command this is, or `None` when it is not one.
 pub fn kind(args: &Value) -> Option<Kind> {
-    let cwd = args.get("cwd").and_then(Value::as_str).unwrap_or_default();
-    if !plain_cwd(cwd) || super::jobs::background(args) {
+    read(args).map(|r| r.kind)
+}
+
+/// The folder the command works in: where a shell line that starts with `cd <folder> &&` goes, else
+/// the call's own. The charter's folders, the checked-out branch and a restore point are about
+/// this one.
+pub fn folder(args: &Value) -> String {
+    read(args).map_or_else(|| cwd_of(&probe::in_folder(args)), |r| r.folder)
+}
+
+/// Whether the command writes the branch that is checked out (commit, merge, rebase...), which the
+/// gate refuses on a default or release branch: only the owner's merge reaches those.
+pub fn writes_current_branch(args: &Value) -> bool {
+    if let Some(r) = read(args) {
+        return r.writes;
+    }
+    let args = probe::in_folder(args);
+    words(&args).is_some_and(|argv| writes_branch(&argv))
+}
+
+/// Whether what the command may do depends on the repository it runs in: its checked-out branch,
+/// or where `origin` points.
+pub fn needs_repo_facts(args: &Value) -> bool {
+    read(args).is_some_and(|r| r.writes || matches!(r.kind, Kind::Push { .. } | Kind::PullRequest))
+        || writes_current_branch(args)
+}
+
+fn cwd_of(args: &Value) -> String {
+    args.get("cwd")
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+        .to_string()
+}
+
+fn read(args: &Value) -> Option<Read> {
+    let args = &probe::in_folder(args);
+    let cwd = cwd_of(args);
+    if !plain_cwd(&cwd) {
         return None;
     }
     let argv = words(args)?;
-    // A forbidden word anywhere, also inside a path or a flag: `scripts/release.sh`, `--token=x`.
-    let forbidden = |w: &&str| {
-        // `--release` is the build profile flag, not a release.
-        *w != "--release"
-            && w.to_ascii_lowercase()
-                .split(|c: char| !c.is_ascii_alphanumeric())
-                .any(|t| NEVER.contains(&t))
-    };
-    if argv.iter().any(forbidden) {
-        return None;
-    }
-    let (first, rest) = argv.split_first()?;
-    // A program of the PATH by its plain name, or one of the project's own (`./gradlew`).
-    if first.starts_with(['/', '~']) || first.contains("..") {
-        return None;
-    }
-    if *first == "git" {
-        return git(rest);
-    }
-    if matches!(*first, "rm" | "mv" | "cp") {
-        return files(first, rest);
-    }
-    let ok = match head(first) {
-        "cargo" => matches!(
-            rest.first().copied(),
-            Some(
-                "build"
-                    | "check"
-                    | "test"
-                    | "clippy"
-                    | "doc"
-                    | "fmt"
-                    | "tree"
-                    | "run"
-                    | "bench"
-                    | "fetch"
-                    | "add"
-                    | "remove"
-                    | "update"
-                    | "clean"
-                    | "nextest"
-                    | "metadata"
-                    | "fix"
-                    | "generate-lockfile"
-            )
-        ),
-        "npm" | "pnpm" | "yarn" | "bun" => matches!(
-            rest.first().copied(),
-            Some("install" | "i" | "ci" | "add" | "remove" | "update" | "test" | "run" | "build")
-        ),
-        "go" => matches!(
-            rest.first().copied(),
-            Some("build" | "test" | "vet" | "run" | "fmt" | "generate" | "mod")
-        ),
-        "pip" | "pip3" => matches!(rest.first().copied(), Some("install" | "list" | "freeze")),
-        "uv" => matches!(
-            rest.first().copied(),
-            Some("sync" | "add" | "remove" | "lock" | "run")
-        ),
-        "make" | "just" | "gradle" | "gradlew" | "mvn" | "mvnw" | "xcodebuild" | "swift"
-        | "pytest" | "ruff" | "black" | "mypy" => true,
-        "python" | "python3" => match rest.split_first() {
-            Some((&"-m", tail)) => {
-                matches!(
-                    tail.first().copied(),
-                    Some("pytest" | "pip" | "venv" | "unittest" | "build" | "ruff" | "black")
-                )
-            }
-            Some((script, _)) => inside_path(script) && script.ends_with(".py"),
-            None => false,
+    let found = match shell::line(&argv) {
+        Some(line) => script(line, &cwd)?,
+        None => Read {
+            kind: one(&argv, &cwd)?,
+            writes: writes_branch(&argv),
+            folder: cwd,
         },
-        "node" | "deno" => rest
-            .first()
-            .is_some_and(|s| inside_path(s) && !s.starts_with('-')),
-        // A script of the project: `bash scripts/x.sh`, `./scripts/x.sh`.
-        "bash" | "sh" | "zsh" => rest
-            .first()
-            .is_some_and(|s| inside_path(s) && s.ends_with(".sh")),
-        _ => first.starts_with("./") && inside_path(first.trim_start_matches("./")),
     };
-    (ok && tame(rest)).then_some(Kind::Command)
+    // A background job runs in the helper sandbox, with no logins and nothing to wait for its end.
+    (!super::jobs::background(args) || found.kind == Kind::Command).then_some(found)
 }
 
-fn git(rest: &[&str]) -> Option<Kind> {
-    let (sub, tail) = rest.split_first()?;
-    match *sub {
-        "push" => push(tail),
-        // A rebase of the checked-out branch onto a plain branch, or carrying one on or off.
-        "rebase" => match tail {
-            ["--continue" | "--abort" | "--skip"] => Some(Kind::Command),
-            [onto] | ["--onto", _, onto] if branch_word(onto) => Some(Kind::Command),
-            _ => None,
-        },
-        "checkout" => match tail {
-            [name] | ["-b", name] if branch_word(name) => Some(Kind::Command),
-            _ => None,
-        },
-        "commit" => match tail {
-            ["--amend", "--no-edit"] | ["--amend", "--no-edit", "-a"] => Some(Kind::Command),
-            _ => None,
-        },
-        "reset" => reset(tail),
-        "clean" => clean(tail),
-        "stash" | "worktree" => matches!(
-            tail.first().copied(),
-            None | Some("push" | "pop" | "apply" | "list" | "add")
-        )
-        .then_some(Kind::Command)
-        .filter(|_| {
-            tail.iter()
-                .skip(1)
-                .all(|w| *w == "-b" || branch_word(w) || inside_path(w))
-        }),
+/// One command, no shell.
+fn one(argv: &[&str], cwd: &str) -> Option<Kind> {
+    match argv.split_first()? {
+        (&"git", rest) => git(rest, cwd),
+        (&"gh", rest) => pull_request(rest).then_some(Kind::PullRequest),
+        (program @ (&"rm" | &"mv" | &"cp"), rest) => files(program, rest, cwd),
+        _ => tools::ordinary(argv, cwd).then_some(Kind::Command),
+    }
+}
+
+/// A shell line whose every step is ordinary work or a look, in one project folder.
+fn script(line: &str, cwd: &str) -> Option<Read> {
+    let steps = shell::steps(line)?;
+    let (mut base, mut here) = (cwd.to_string(), cwd.to_string());
+    // The branch a step before this one switched to; until then it is the one checked out.
+    let mut switched: Option<String> = None;
+    let (mut started, mut writes, mut entered) = (false, false, false);
+    // Whether a folder entered or a branch switched to may not have been: `cd a && b; c` runs `c`
+    // where the line began when there is no `a`.
+    let mut unsure = false;
+    for (i, step) in steps.iter().enumerate() {
+        let regardless = matches!(step.joined, Joined::Or | Joined::Then);
+        unsure |= regardless && (entered || switched.is_some());
+        let argv = shell::without_settings(&step.argv)?;
+        let argv: Vec<&str> = argv.iter().map(String::as_str).collect();
+        if step.joined == Joined::Pipe {
+            if !shell::reshapes(&argv) {
+                return None;
+            }
+            continue;
+        }
+        match argv.as_slice() {
+            ["cd", dir] => {
+                if unsure || step.joined == Joined::Or {
+                    return None;
+                }
+                if steps.get(i + 1).is_none_or(|n| n.joined != Joined::And) {
+                    return None;
+                }
+                here = entered_folder(dir, &here)?;
+                if !started {
+                    base.clone_from(&here);
+                }
+                entered = true;
+            }
+            ["set", "-e" | "-eu" | "-ex" | "-eux"]
+            | ["set", "-eo" | "-euo" | "-o", "pipefail"]
+            | ["true" | ":"]
+            | ["exit", "0"] => {}
+            ["echo" | "printf", ..] => {}
+            _ => {
+                let call = probe::in_folder(&json!({ "cwd": here, "argv": argv }));
+                let at = cwd_of(&call);
+                let argv = words(&call)?;
+                started = true;
+                if unsure && (entered || writes_branch(&argv)) {
+                    return None;
+                }
+                if at != base && tools::below(&at, &base).is_none() {
+                    return None;
+                }
+                if !step_runs(&call, &argv, &at) {
+                    return None;
+                }
+                if let Some(to) = switches_to(&argv) {
+                    // `make || git switch x`: only sometimes switched.
+                    unsure |= step.joined == Joined::Or;
+                    switched = Some(to.to_string());
+                }
+                if writes_branch(&argv) {
+                    match &switched {
+                        Some(to) if is_protected_branch(to, None) => return None,
+                        Some(_) => {}
+                        // Another folder can be another repository, on another branch.
+                        None if at != base => return None,
+                        None => writes = true,
+                    }
+                }
+            }
+        }
+    }
+    started.then_some(Read {
+        kind: Kind::Command,
+        folder: base,
+        writes,
+    })
+}
+
+/// Where `cd <dir>` goes from `here`: a full path to a project-shaped folder, or one inside `here`.
+fn entered_folder(dir: &str, here: &str) -> Option<String> {
+    let dir = if dir.len() > 1 {
+        dir.trim_end_matches('/')
+    } else {
+        dir
+    };
+    if dir == "." {
+        return Some(here.to_string());
+    }
+    if dir.starts_with('/') {
+        return plain_cwd(dir).then(|| dir.to_string());
+    }
+    inside_path(dir).then(|| format!("{}/{dir}", here.trim_end_matches('/')))
+}
+
+/// Whether one step of a shell line may run: a look, a workspace command or ordinary work. Not a
+/// push, a pull request, a clone or anything that needs a restore point, which are judged and run
+/// as calls of their own, and not a search of whole folders, which HQ only runs with its own list
+/// of files to skip.
+fn step_runs(call: &Value, argv: &[&str], cwd: &str) -> bool {
+    match class::class_of(call) {
+        Class::Read => {
+            let walks = |w: &&str| {
+                *w == "--recursive"
+                    || (w.starts_with('-') && !w.starts_with("--") && w.contains(['r', 'R']))
+            };
+            match argv {
+                ["rg", ..] => false,
+                ["grep", rest @ ..] => !rest.iter().any(walks),
+                ["gh" | "gws" | "az" | "kubectl" | "vercel", ..] => false,
+                _ => true,
+            }
+        }
+        Class::Workspace => !matches!(argv, ["git", "push" | "clone", ..]),
+        Class::Sensitive => one(argv, cwd) == Some(Kind::Command),
+    }
+}
+
+/// The branch a command leaves checked out, when it changes it.
+fn switches_to<'a>(argv: &[&'a str]) -> Option<&'a str> {
+    match argv {
+        ["git", "switch" | "checkout", "-b" | "-c", name, ..] => Some(name),
+        ["git", "switch" | "checkout", name] => Some(name),
         _ => None,
     }
+}
+
+/// The git subcommands that move the checked-out branch or put a commit on it.
+fn writes_branch(argv: &[&str]) -> bool {
+    let ["git", sub, rest @ ..] = argv else {
+        return false;
+    };
+    let undoes = rest.contains(&"--abort") || rest.contains(&"--quit");
+    match *sub {
+        "commit" | "merge" | "rebase" | "cherry-pick" | "revert" | "am" => !undoes,
+        // Only ever forward, to what the remote already has.
+        "pull" => !rest.contains(&"--ff-only"),
+        // With paths it only changes what is staged.
+        "reset" => !matches!(rest, [] | ["HEAD"] | ["--", ..] | ["HEAD", "--", ..]),
+        _ => false,
+    }
+}
+
+fn message(w: &str) -> bool {
+    !w.trim().is_empty()
+        && w.chars().count() <= MAX_MESSAGE_CHARS
+        && w.chars().all(|c| !c.is_control() || c == '\n' || c == '\t')
+}
+
+fn git(rest: &[&str], cwd: &str) -> Option<Kind> {
+    let (sub, tail) = rest.split_first()?;
+    let command = |ok: bool| ok.then_some(Kind::Command);
+    let paths_inside = |paths: &[&str]| {
+        !paths.is_empty()
+            && paths
+                .iter()
+                .all(|w| *w == "." || inside_path(tools::below(w, cwd).unwrap_or(w)))
+    };
+    match *sub {
+        "push" => push(tail),
+        "commit" => command(commit(tail)),
+        "add" => command(
+            !tail.is_empty()
+                && tail
+                    .iter()
+                    .all(|w| matches!(*w, "-A" | "--all" | "-u" | "--") || paths_inside(&[w])),
+        ),
+        // The checked-out branch onto a plain branch, or carrying one on or off.
+        "rebase" => command(match tail {
+            ["--continue" | "--abort" | "--skip" | "--quit"] => true,
+            ["--onto", to, from] | ["--onto", to, from, _] => branch_word(to) && branch_word(from),
+            ["--autostash", onto] | [onto] => branch_word(onto),
+            _ => false,
+        }),
+        "merge" | "cherry-pick" | "revert" => command(match tail {
+            ["--continue" | "--abort" | "--skip" | "--quit"] => true,
+            _ => {
+                let (flags, refs): (Vec<&str>, Vec<&str>) =
+                    tail.iter().copied().partition(|w| w.starts_with('-'));
+                flags.iter().all(|w| {
+                    matches!(
+                        *w,
+                        "--no-edit" | "--no-ff" | "--ff-only" | "--squash" | "--no-commit" | "-x"
+                    )
+                }) && (1..=10).contains(&refs.len())
+                    && refs.iter().all(|w| probe::revision(w))
+            }
+        }),
+        "checkout" | "switch" => match tail {
+            ["-"] => command(true),
+            ["-b" | "-c", name] => command(branch_word(name)),
+            ["-b" | "-c", name, start] => command(branch_word(name) && branch_word(start)),
+            [name] if branch_word(name) && !names_a_file(name) => command(true),
+            // Files put back as they were committed: what was not committed goes.
+            ["--", paths @ ..] if *sub == "checkout" => put_back(paths, cwd),
+            _ => None,
+        },
+        "restore" => match tail {
+            ["--staged", paths @ ..] => command(paths_inside(paths)),
+            _ => put_back(tail, cwd),
+        },
+        "branch" => command(match tail {
+            [name] | [name, _] if name.starts_with('-') => match tail {
+                ["-d" | "--delete", name] | ["-m", name] => {
+                    branch_word(name) && !is_protected_branch(name, None)
+                }
+                _ => false,
+            },
+            [name] => branch_word(name),
+            [name, start] => branch_word(name) && branch_word(start),
+            _ => false,
+        }),
+        "fetch" | "pull" => command(
+            tail.iter().all(|w| {
+                matches!(
+                    *w,
+                    "--prune"
+                        | "-p"
+                        | "--all"
+                        | "--tags"
+                        | "--quiet"
+                        | "-q"
+                        | "--rebase"
+                        | "--ff-only"
+                        | "--no-rebase"
+                        | "--autostash"
+                        | "--unshallow"
+                ) || branch_word(w)
+            }) && tail.iter().filter(|w| !w.starts_with('-')).count() <= 4,
+        ),
+        "reset" => reset(tail, cwd),
+        "clean" => clean(tail),
+        "rm" => command(match tail {
+            ["-r", "--cached", paths @ ..] | ["--cached" | "-r", paths @ ..] | paths => {
+                paths_inside(paths) && !paths.contains(&".")
+            }
+        }),
+        "mv" => command(tail.len() >= 2 && paths_inside(tail)),
+        "apply" | "am" => command(match tail {
+            ["--check" | "--3way" | "--index" | "--stat", paths @ ..] | paths => {
+                matches!(paths, ["--abort" | "--continue" | "--skip"]) || paths_inside(paths)
+            }
+        }),
+        "stash" => command(match tail {
+            [] | ["pop" | "apply" | "list" | "show"] => true,
+            ["push", rest @ ..] => match rest {
+                ["-u", "-m", text] | ["-m", text] => message(text),
+                [] | ["-u" | "--include-untracked" | "--keep-index"] => true,
+                _ => false,
+            },
+            _ => false,
+        }),
+        "worktree" => command(worktree(tail)),
+        "submodule" => command(matches!(
+            tail,
+            ["update"] | ["update", "--init"] | ["update", "--init", "--recursive"]
+        )),
+        "lfs" => command(matches!(tail, ["pull" | "fetch" | "status"])),
+        _ => None,
+    }
+}
+
+/// `git commit` with its message in the command: what is staged, or everything tracked with `-a`.
+fn commit(tail: &[&str]) -> bool {
+    let mut i = 0;
+    let mut said = false;
+    while i < tail.len() {
+        match tail[i] {
+            "-m" | "-am" | "--message" => {
+                i += 1;
+                if !tail.get(i).is_some_and(|m| message(m)) {
+                    return false;
+                }
+                said = true;
+            }
+            "-a" | "--all" | "-s" | "--signoff" | "-q" | "--quiet" | "--allow-empty" => {}
+            // Without its own message an amend keeps the one there was, or it opens an editor.
+            "--amend" => {}
+            "--no-edit" => said = true,
+            _ => return false,
+        }
+        i += 1;
+    }
+    said
+}
+
+/// `git restore <path>...`, `git checkout -- <path>...`.
+fn put_back(paths: &[&str], cwd: &str) -> Option<Kind> {
+    let paths = named(paths.iter().copied(), cwd)?;
+    (!paths.is_empty()).then_some(Kind::Reversible { paths })
+}
+
+/// The words as paths relative to the folder, or `None` when one leaves it, is a pattern or is
+/// secret-shaped.
+fn named<'a>(words: impl Iterator<Item = &'a str>, cwd: &str) -> Option<Vec<String>> {
+    let paths: Vec<String> = words
+        .map(|w| {
+            let w = tools::below(w, cwd).unwrap_or(w);
+            (inside_path(w) && !w.contains(['*', '?', '['])).then(|| w.to_string())
+        })
+        .collect::<Option<_>>()?;
+    (paths.len() <= hq_core::restore_point::MAX_PATHS).then_some(paths)
+}
+
+/// `git worktree add|remove|prune|list`: a copy of the project inside it or right beside it.
+/// Removing one with changes in it needs `--force`, which is not here.
+fn worktree(tail: &[&str]) -> bool {
+    let place = |w: &str| {
+        let own = w.strip_prefix("../").filter(|name| !name.contains('/'));
+        inside_path(own.unwrap_or(w))
+    };
+    match tail {
+        ["list" | "prune"] => true,
+        ["remove", path] => place(path),
+        ["add", path] => place(path),
+        ["add", path, start] => place(path) && branch_word(start),
+        ["add", "-b", name, path] | ["add", path, "-b", name] => place(path) && branch_word(name),
+        ["add", "-b", name, path, start] | ["add", path, "-b", name, start] => {
+            place(path) && branch_word(name) && branch_word(start)
+        }
+        _ => false,
+    }
+}
+
+/// `gh pr create` for the branch that is checked out, title and text in the command, with nothing
+/// credential-shaped in them. No reviewer or assignee (that writes to a person), no other
+/// repository, no file HQ has not read.
+fn pull_request(rest: &[&str]) -> bool {
+    let ["pr", "create", rest @ ..] = rest else {
+        return false;
+    };
+    let secrets = hq_core::publish_check::env_secrets();
+    let clean = |w: &str| message(w) && hq_core::publish_check::check_content(w, &secrets).is_ok();
+    let (mut title, mut i) = (false, 0);
+    while i < rest.len() {
+        match rest[i] {
+            flag @ ("--title" | "-t" | "--body" | "-b") => {
+                i += 1;
+                if !rest.get(i).is_some_and(|w| clean(w)) {
+                    return false;
+                }
+                title |= matches!(flag, "--title" | "-t");
+            }
+            "--base" | "-B" | "--label" | "-l" => {
+                i += 1;
+                if !rest.get(i).is_some_and(|w| branch_word(w)) {
+                    return false;
+                }
+            }
+            "--fill" | "--fill-first" => title = true,
+            "--draft" | "-d" => {}
+            _ => return false,
+        }
+        i += 1;
+    }
+    title
 }
 
 /// The short flags and long flags each of `rm`, `mv` and `cp` may carry here: nothing that asks a
@@ -266,10 +533,10 @@ fn file_flags(program: &str) -> (&'static str, &'static [&'static str]) {
     }
 }
 
-/// `rm`, `mv` or `cp` with plain flags and plain relative paths, no glob characters.
-fn files(program: &str, rest: &[&str]) -> Option<Kind> {
+/// `rm`, `mv` or `cp` with plain flags and plain paths inside the folder, no glob characters.
+fn files(program: &str, rest: &[&str], cwd: &str) -> Option<Kind> {
     let (shorts, longs) = file_flags(program);
-    let mut paths: Vec<String> = Vec::new();
+    let mut paths: Vec<&str> = Vec::new();
     for w in rest {
         if w.starts_with("--") {
             if *w == "--" || !longs.contains(w) {
@@ -279,19 +546,18 @@ fn files(program: &str, rest: &[&str]) -> Option<Kind> {
             if !bundle.chars().all(|c| shorts.contains(c)) {
                 return None;
             }
-        } else if inside_path(w) && !w.contains(['*', '?', '[']) {
-            paths.push((*w).to_string());
         } else {
-            return None;
+            paths.push(w);
         }
     }
+    let paths = named(paths.into_iter(), cwd)?;
     let needed = if program == "rm" { 1 } else { 2 };
-    (paths.len() >= needed && paths.len() <= hq_core::restore_point::MAX_PATHS)
-        .then_some(Kind::Reversible { paths })
+    (paths.len() >= needed).then_some(Kind::Reversible { paths })
 }
 
-/// `git reset --hard [HEAD | HEAD~N | HEAD^ | ORIG_HEAD | <branch>]`.
-fn reset(tail: &[&str]) -> Option<Kind> {
+/// `git reset [--hard | --soft | --mixed] [HEAD | HEAD~N | HEAD^ | ORIG_HEAD | <branch>]`, or
+/// `git reset [HEAD] -- <path>...` to unstage. Only `--hard` changes files.
+fn reset(tail: &[&str], cwd: &str) -> Option<Kind> {
     let target_ok = |t: &str| {
         t == "ORIG_HEAD"
             || t == "HEAD^"
@@ -303,6 +569,11 @@ fn reset(tail: &[&str]) -> Option<Kind> {
     match tail {
         ["--hard"] => Some(Kind::Reversible { paths: Vec::new() }),
         ["--hard", target] if target_ok(target) => Some(Kind::Reversible { paths: Vec::new() }),
+        [] | ["--soft" | "--mixed"] => Some(Kind::Command),
+        ["--soft" | "--mixed", target] | [target] if target_ok(target) => Some(Kind::Command),
+        ["HEAD", "--", paths @ ..] | ["--", paths @ ..] if !paths.is_empty() => {
+            named(paths.iter().copied(), cwd).map(|_| Kind::Command)
+        }
         _ => None,
     }
 }
@@ -347,9 +618,9 @@ fn push(tail: &[&str]) -> Option<Kind> {
     }
     match plain_words[..] {
         [remote, branch]
-            if remote == hq_core::publish_check::BOUND_REMOTE_NAME
+            if remote == BOUND_REMOTE_NAME
                 && branch_word(branch)
-                && !hq_core::publish_check::is_protected_branch(branch, None) =>
+                && !is_protected_branch(branch, None) =>
         {
             Some(Kind::Push {
                 branch: branch.to_string(),
@@ -360,195 +631,5 @@ fn push(tail: &[&str]) -> Option<Kind> {
     }
 }
 
-/// The git subcommands that change the checked-out branch (the gate refuses them on a default or
-/// release branch, which only the owner's merge reaches).
-pub fn writes_current_branch(args: &Value) -> bool {
-    let Some(argv) = words(args) else {
-        return false;
-    };
-    matches!(argv.as_slice(), ["git", sub, ..] if matches!(*sub, "commit" | "merge" | "rebase" | "cherry-pick" | "pull" | "stash" | "add" | "reset"))
-}
-
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use serde_json::json;
-
-    fn run(argv: &[&str]) -> Option<Kind> {
-        kind(&json!({"cwd": "/Users/alice/Documents/GitHub/app", "argv": argv}))
-    }
-
-    #[test]
-    fn builds_installs_scripts_and_codegen_in_the_project_are_covered() {
-        for argv in [
-            vec!["cargo", "run", "--release"],
-            vec!["cargo", "add", "serde"],
-            vec!["pnpm", "install"],
-            vec!["npm", "ci"],
-            vec!["npm", "run", "codegen"],
-            vec!["bun", "add", "zod"],
-            vec!["python3", "scripts/gen.py", "--out", "build"],
-            vec!["python", "-m", "pytest", "-q"],
-            vec!["pip", "install", "-r", "requirements.txt"],
-            vec!["./gradlew", "assembleDebug"],
-            vec!["make", "bindings"],
-            vec!["bash", "scripts/setup.sh"],
-            vec!["./scripts/build.sh", "--fast"],
-            vec!["git", "rebase", "main"],
-            vec!["git", "checkout", "hq/feature-1"],
-        ] {
-            assert_eq!(run(&argv), Some(Kind::Command), "{argv:?}");
-        }
-    }
-
-    #[test]
-    fn a_feature_branch_push_is_covered_forced_or_not_and_the_floor_is_not() {
-        assert_eq!(
-            run(&[
-                "git",
-                "push",
-                "--force-with-lease",
-                "origin",
-                "hq/native-advisor-s5"
-            ]),
-            Some(Kind::Push {
-                branch: "hq/native-advisor-s5".into(),
-                force: true
-            })
-        );
-        assert_eq!(
-            run(&["git", "push", "-u", "origin", "feature/x"]),
-            Some(Kind::Push {
-                branch: "feature/x".into(),
-                force: false
-            })
-        );
-        for argv in [
-            vec!["git", "push", "origin", "main"],
-            vec!["git", "push", "--force", "origin", "main"],
-            vec!["git", "push", "origin", "master"],
-            vec!["git", "push", "origin", "release/1.2"],
-            vec!["git", "push", "origin", "HEAD:main"],
-            vec!["git", "push", "origin", "+hq/x"],
-            vec!["git", "push", "origin", "--delete", "hq/x"],
-            vec!["git", "push", "origin", ":hq/x"],
-            vec!["git", "push", "upstream", "hq/x"],
-            vec!["git", "push", "https://example.com/r.git", "hq/x"],
-            vec!["git", "push", "--tags"],
-            vec!["git", "push"],
-        ] {
-            assert_eq!(run(&argv), None, "{argv:?}");
-        }
-    }
-
-    #[test]
-    fn what_publishes_signs_in_reaches_out_or_leaves_the_folder_still_asks() {
-        for argv in [
-            vec!["cargo", "publish"],
-            vec!["npm", "publish"],
-            vec!["npm", "login"],
-            vec!["gh", "release", "create", "v1"],
-            vec!["gh", "pr", "merge", "12"],
-            vec!["sudo", "make", "install"],
-            vec!["sh", "-c", "make && curl example.com"],
-            vec!["bash", "-c", "ls"],
-            vec!["python", "-c", "import os"],
-            vec!["python3", "/tmp/evil.py"],
-            vec!["python3", "../x.py"],
-            vec!["bash", "scripts/../../x.sh"],
-            vec!["node", "-e", "1"],
-            vec!["npx", "create-thing"],
-            vec!["pnpm", "dlx", "thing"],
-            vec!["curl", "http://example.com"],
-            vec!["ssh", "host"],
-            vec!["brew", "install", "jq"],
-            vec!["rm", "-rf", "/tmp/x"],
-            vec!["rm", "-rf", "../x"],
-            vec!["rm", "-rf", "~/x"],
-            vec!["rm", "-i", "a"],
-            vec!["rm", "--interactive", "a"],
-            vec!["rm", "-rf"],
-            vec!["rm", "--", "-rf"],
-            vec!["rm", "-rf", "src/*"],
-            vec!["mv", "a"],
-            vec!["mv", "-t", "dir", "a"],
-            vec!["cp", "-L", "a", "b"],
-            vec!["cp", "a", "/etc/passwd"],
-            vec!["/bin/rm", "a"],
-            vec!["cargo", "build", "--manifest-path=/elsewhere/Cargo.toml"],
-            vec!["make", "deploy"],
-            vec!["./scripts/release.sh"],
-            vec!["git", "reset", "--soft", "HEAD~1"],
-            vec!["git", "reset", "--hard", "--", "x"],
-            vec!["git", "reset", "--hard", "HEAD~x"],
-            vec!["git", "reset", "--hard", "-q"],
-            vec!["git", "clean", "-fdx"],
-            vec!["git", "clean", "-fdX"],
-            vec!["git", "clean", "-ffd"],
-            vec!["git", "clean", "-f", "-f"],
-            vec!["git", "clean", "-fd", "src"],
-            vec!["git", "clean"],
-            vec!["git", "clean", "-e", "x", "-f"],
-            vec!["git", "rebase", "-i", "main"],
-        ] {
-            assert_eq!(run(&argv), None, "{argv:?}");
-        }
-    }
-
-    #[test]
-    fn a_delete_a_move_a_copy_a_reset_and_a_clean_are_reversible_and_name_their_paths() {
-        let rev = |argv: &[&str]| match run(argv) {
-            Some(Kind::Reversible { paths }) => Some(paths),
-            _ => None,
-        };
-        assert_eq!(
-            rev(&["rm", "-rf", "build", "out/x"]),
-            Some(vec!["build".into(), "out/x".into()])
-        );
-        assert_eq!(rev(&["rm", "a.txt"]), Some(vec!["a.txt".into()]));
-        assert_eq!(
-            rev(&["mv", "-f", "a", "b"]),
-            Some(vec!["a".into(), "b".into()])
-        );
-        assert_eq!(
-            rev(&["cp", "-r", "src", "backup"]),
-            Some(vec!["src".into(), "backup".into()])
-        );
-        assert_eq!(rev(&["git", "reset", "--hard"]), Some(vec![]));
-        assert_eq!(rev(&["git", "reset", "--hard", "HEAD~2"]), Some(vec![]));
-        assert_eq!(
-            rev(&["git", "reset", "--hard", "origin/feature-x"]),
-            Some(vec![])
-        );
-        assert_eq!(rev(&["git", "clean", "-fd"]), Some(vec![]));
-        assert_eq!(rev(&["git", "clean", "-n"]), Some(vec![]));
-    }
-
-    #[test]
-    fn a_reset_writes_the_current_branch_so_the_floor_has_it_on_a_default_branch() {
-        for sub in ["reset", "commit", "rebase"] {
-            assert!(
-                writes_current_branch(&json!({"argv": ["git", sub, "--hard"]})),
-                "{sub}"
-            );
-        }
-        assert!(!writes_current_branch(
-            &json!({"argv": ["git", "clean", "-fd"]})
-        ));
-    }
-
-    #[test]
-    fn a_background_job_and_a_folder_outside_the_projects_ask() {
-        assert_eq!(kind(&json!({"cwd": "/etc", "argv": ["make", "all"]})), None);
-        assert_eq!(
-            kind(&json!({"cwd": "/Users/alice/Library/x", "argv": ["make", "all"]})),
-            None
-        );
-        assert_eq!(
-            kind(
-                &json!({"cwd": "/Users/alice/Documents/GitHub/app", "argv": ["make", "all"], "background": true})
-            ),
-            None
-        );
-    }
-}
+mod tests;

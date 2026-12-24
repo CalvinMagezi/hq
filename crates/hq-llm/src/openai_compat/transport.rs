@@ -162,6 +162,7 @@ impl OpenRouterProvider {
         stream: Option<Option<Duration>>,
     ) -> Result<reqwest::Response, LlmError> {
         let copilot = self.is_copilot_endpoint();
+        let pictures = copilot && crate::tool_images::body_has_pictures(&out.body);
         let mut credential = self.copilot_aware_credential(false).await;
         let mut renewed = false;
         let mut attempt = 0u32;
@@ -173,7 +174,7 @@ impl OpenRouterProvider {
                 .post(format!("{api_base}{}", out.path))
                 .header("Authorization", format!("Bearer {auth_token}"));
             if copilot {
-                builder = self.attach_copilot_headers(builder);
+                builder = self.attach_copilot_headers(builder, pictures);
             } else {
                 builder = with_app_name(builder, hq_core::config::http_referer().as_deref());
             }

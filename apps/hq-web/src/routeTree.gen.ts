@@ -11,6 +11,7 @@
 import { Route as rootRouteImport } from './routes/__root'
 import { Route as VaultRouteImport } from './routes/vault'
 import { Route as UsageRouteImport } from './routes/usage'
+import { Route as TopicsRouteImport } from './routes/topics'
 import { Route as TasksRouteImport } from './routes/tasks'
 import { Route as SigninRouteImport } from './routes/signin'
 import { Route as SetupRouteImport } from './routes/setup'
@@ -29,6 +30,7 @@ import { Route as IndexRouteImport } from './routes/index'
 import { Route as SettingsIndexRouteImport } from './routes/settings/index'
 import { Route as NotesIndexRouteImport } from './routes/notes/index'
 import { Route as VaultSplatRouteImport } from './routes/vault/$'
+import { Route as TopicsIdRouteImport } from './routes/topics/$id'
 import { Route as TasksAwayRouteImport } from './routes/tasks/away'
 import { Route as TasksIdRouteImport } from './routes/tasks/$id'
 import { Route as SettingsVersionRouteImport } from './routes/settings/version'
@@ -64,6 +66,11 @@ const VaultRoute = VaultRouteImport.update({
 const UsageRoute = UsageRouteImport.update({
   id: '/usage',
   path: '/usage',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const TopicsRoute = TopicsRouteImport.update({
+  id: '/topics',
+  path: '/topics',
   getParentRoute: () => rootRouteImport,
 } as any)
 const TasksRoute = TasksRouteImport.update({
@@ -155,6 +162,11 @@ const VaultSplatRoute = VaultSplatRouteImport.update({
   id: '/$',
   path: '/$',
   getParentRoute: () => VaultRoute,
+} as any)
+const TopicsIdRoute = TopicsIdRouteImport.update({
+  id: '/$id',
+  path: '/$id',
+  getParentRoute: () => TopicsRoute,
 } as any)
 const TasksAwayRoute = TasksAwayRouteImport.update({
   id: '/away',
@@ -303,6 +315,7 @@ export interface FileRoutesByFullPath {
   '/setup': typeof SetupRoute
   '/signin': typeof SigninRoute
   '/tasks': typeof TasksRouteWithChildren
+  '/topics': typeof TopicsRouteWithChildren
   '/usage': typeof UsageRoute
   '/vault': typeof VaultRouteWithChildren
   '/chat/$id': typeof ChatIdRoute
@@ -329,6 +342,7 @@ export interface FileRoutesByFullPath {
   '/settings/version': typeof SettingsVersionRoute
   '/tasks/$id': typeof TasksIdRoute
   '/tasks/away': typeof TasksAwayRoute
+  '/topics/$id': typeof TopicsIdRoute
   '/vault/$': typeof VaultSplatRoute
   '/notes/': typeof NotesIndexRoute
   '/settings/': typeof SettingsIndexRoute
@@ -349,6 +363,7 @@ export interface FileRoutesByTo {
   '/setup': typeof SetupRoute
   '/signin': typeof SigninRoute
   '/tasks': typeof TasksRouteWithChildren
+  '/topics': typeof TopicsRouteWithChildren
   '/usage': typeof UsageRoute
   '/vault': typeof VaultRouteWithChildren
   '/chat/$id': typeof ChatIdRoute
@@ -375,6 +390,7 @@ export interface FileRoutesByTo {
   '/settings/version': typeof SettingsVersionRoute
   '/tasks/$id': typeof TasksIdRoute
   '/tasks/away': typeof TasksAwayRoute
+  '/topics/$id': typeof TopicsIdRoute
   '/vault/$': typeof VaultSplatRoute
   '/notes': typeof NotesIndexRoute
   '/settings': typeof SettingsIndexRoute
@@ -398,6 +414,7 @@ export interface FileRoutesById {
   '/setup': typeof SetupRoute
   '/signin': typeof SigninRoute
   '/tasks': typeof TasksRouteWithChildren
+  '/topics': typeof TopicsRouteWithChildren
   '/usage': typeof UsageRoute
   '/vault': typeof VaultRouteWithChildren
   '/chat/$id': typeof ChatIdRoute
@@ -424,6 +441,7 @@ export interface FileRoutesById {
   '/settings/version': typeof SettingsVersionRoute
   '/tasks/$id': typeof TasksIdRoute
   '/tasks/away': typeof TasksAwayRoute
+  '/topics/$id': typeof TopicsIdRoute
   '/vault/$': typeof VaultSplatRoute
   '/notes/': typeof NotesIndexRoute
   '/settings/': typeof SettingsIndexRoute
@@ -448,6 +466,7 @@ export interface FileRouteTypes {
     | '/setup'
     | '/signin'
     | '/tasks'
+    | '/topics'
     | '/usage'
     | '/vault'
     | '/chat/$id'
@@ -474,6 +493,7 @@ export interface FileRouteTypes {
     | '/settings/version'
     | '/tasks/$id'
     | '/tasks/away'
+    | '/topics/$id'
     | '/vault/$'
     | '/notes/'
     | '/settings/'
@@ -494,6 +514,7 @@ export interface FileRouteTypes {
     | '/setup'
     | '/signin'
     | '/tasks'
+    | '/topics'
     | '/usage'
     | '/vault'
     | '/chat/$id'
@@ -520,6 +541,7 @@ export interface FileRouteTypes {
     | '/settings/version'
     | '/tasks/$id'
     | '/tasks/away'
+    | '/topics/$id'
     | '/vault/$'
     | '/notes'
     | '/settings'
@@ -542,6 +564,7 @@ export interface FileRouteTypes {
     | '/setup'
     | '/signin'
     | '/tasks'
+    | '/topics'
     | '/usage'
     | '/vault'
     | '/chat/$id'
@@ -568,6 +591,7 @@ export interface FileRouteTypes {
     | '/settings/version'
     | '/tasks/$id'
     | '/tasks/away'
+    | '/topics/$id'
     | '/vault/$'
     | '/notes/'
     | '/settings/'
@@ -591,6 +615,7 @@ export interface RootRouteChildren {
   SetupRoute: typeof SetupRoute
   SigninRoute: typeof SigninRoute
   TasksRoute: typeof TasksRouteWithChildren
+  TopicsRoute: typeof TopicsRouteWithChildren
   UsageRoute: typeof UsageRoute
   VaultRoute: typeof VaultRouteWithChildren
 }
@@ -609,6 +634,13 @@ declare module '@tanstack/react-router' {
       path: '/usage'
       fullPath: '/usage'
       preLoaderRoute: typeof UsageRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/topics': {
+      id: '/topics'
+      path: '/topics'
+      fullPath: '/topics'
+      preLoaderRoute: typeof TopicsRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/tasks': {
@@ -736,6 +768,13 @@ declare module '@tanstack/react-router' {
       fullPath: '/vault/$'
       preLoaderRoute: typeof VaultSplatRouteImport
       parentRoute: typeof VaultRoute
+    }
+    '/topics/$id': {
+      id: '/topics/$id'
+      path: '/$id'
+      fullPath: '/topics/$id'
+      preLoaderRoute: typeof TopicsIdRouteImport
+      parentRoute: typeof TopicsRoute
     }
     '/tasks/away': {
       id: '/tasks/away'
@@ -1029,6 +1068,17 @@ const TasksRouteChildren: TasksRouteChildren = {
 
 const TasksRouteWithChildren = TasksRoute._addFileChildren(TasksRouteChildren)
 
+interface TopicsRouteChildren {
+  TopicsIdRoute: typeof TopicsIdRoute
+}
+
+const TopicsRouteChildren: TopicsRouteChildren = {
+  TopicsIdRoute: TopicsIdRoute,
+}
+
+const TopicsRouteWithChildren =
+  TopicsRoute._addFileChildren(TopicsRouteChildren)
+
 interface VaultRouteChildren {
   VaultSplatRoute: typeof VaultSplatRoute
 }
@@ -1055,6 +1105,7 @@ const rootRouteChildren: RootRouteChildren = {
   SetupRoute: SetupRoute,
   SigninRoute: SigninRoute,
   TasksRoute: TasksRouteWithChildren,
+  TopicsRoute: TopicsRouteWithChildren,
   UsageRoute: UsageRoute,
   VaultRoute: VaultRouteWithChildren,
 }

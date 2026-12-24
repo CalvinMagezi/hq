@@ -5,6 +5,8 @@ use hq_core::types::{ValueItem, ValueKind};
 fn state() -> (tempfile::TempDir, Arc<WsState>) {
     let dir = tempfile::tempdir().unwrap();
     let state = Arc::new(WsState::new(dir.path().to_path_buf(), None));
+    use hq_db::owner_prefs::{BRIEFS_STYLE, STYLE_CARDS, set};
+    set(&state.db, BRIEFS_STYLE, STYLE_CARDS).unwrap();
     (dir, state)
 }
 
@@ -172,6 +174,31 @@ async fn tomorrow_morning_carries_the_task_and_restore_takes_it_back() {
     assert!(store::carry_for(&st.db, &tomorrow).unwrap().is_empty());
     let res = suggestion_handler(State(st), AxumPath(id), Json(choose("explode"))).await;
     assert_eq!(res.status(), axum::http::StatusCode::BAD_REQUEST);
+}
+
+#[tokio::test]
+async fn there_is_no_card_when_the_summary_is_a_chat_message() {
+    use hq_db::owner_prefs::{BRIEFS_STYLE, clear};
+    let (_d, st) = state();
+    seed(&st);
+    let out = json_of(current_handler(State(st.clone())).await).await;
+    assert!(out["brief"].is_object());
+    clear(&st.db, BRIEFS_STYLE).unwrap();
+    let out = json_of(current_handler(State(st)).await).await;
+    assert_eq!(out["brief"], Value::Null);
+}
+
+#[tokio::test]
+async fn a_task_put_off_yesterday_is_on_todays_card_and_one_put_off_today_is_not() {
+    let (_d, st) = state();
+    seed(&st);
+    let offers = |out: Value| out["brief"]["brief"]["suggestions"].as_i64().unwrap_or(0);
+    store::carry_add(&st.db, "T-1", "2020-01-01").unwrap();
+    let out = json_of(current_handler(State(st.clone())).await).await;
+    assert_eq!(offers(out), 1, "it was put off to today");
+    store::carry_add(&st.db, "T-1", &today(&st)).unwrap();
+    let out = json_of(current_handler(State(st)).await).await;
+    assert_eq!(offers(out), 0);
 }
 
 /// A stored morning brief whose only row is the cleanup row, and `n` in-progress tasks that sat

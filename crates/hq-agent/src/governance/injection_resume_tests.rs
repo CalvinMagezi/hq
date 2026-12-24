@@ -114,8 +114,8 @@ async fn taint_from_before_the_park_still_applies_in_the_resumed_turn() {
         assert!(!ran && text.contains(ASKED_MARKER), "{name}: {text}");
     }
     // The call parked while tainted and approved while tainted still runs, once.
-    let (ran, _) = call(&turn, PARKED_CALL, false, bash("cargo test")).await;
-    assert!(ran);
+    let (ran, text) = call(&turn, PARKED_CALL, false, bash("cargo test")).await;
+    assert!(ran, "{text}");
 }
 
 #[tokio::test]

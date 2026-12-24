@@ -266,6 +266,136 @@ ${GOOD_CI/    runs-on: ubuntu-latest
     timeout-minutes: 10}
 EOF_
 
+run_case cache-in-a-release 1 release-cache << 'EOF_'
+=== release.yml
+name: X
+on: workflow_dispatch
+permissions: {}
+jobs:
+  a:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: Swatinem/rust-cache@aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa # v2
+EOF_
+
+run_case bun-cached-in-a-release 1 release-cache << 'EOF_'
+=== release.yml
+name: X
+on: workflow_dispatch
+permissions: {}
+jobs:
+  a:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: oven-sh/setup-bun@aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa # v2
+EOF_
+
+run_case bun-not-cached-in-a-release 0 - << 'EOF_'
+=== release.yml
+name: X
+on: workflow_dispatch
+permissions: {}
+jobs:
+  a:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: oven-sh/setup-bun@aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa # v2
+        with:
+          no-cache: true
+EOF_
+
+run_case cache-when-called-by-release 1 release-cache << 'EOF_'
+=== android.yml
+name: X
+on: workflow_dispatch
+permissions: {}
+jobs:
+  a:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/cache@aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa # v4
+EOF_
+
+run_case cache-only-outside-release 0 - << 'EOF_'
+=== android.yml
+name: X
+on: workflow_dispatch
+permissions: {}
+jobs:
+  a:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/cache@aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa # v4
+        if: ${{ !inputs.version }}
+EOF_
+
+run_case key-beside-gradle 1 signing-builds << 'EOF_'
+=== sign.yml
+name: X
+on: workflow_dispatch
+permissions: {}
+jobs:
+  a:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    environment: release
+    steps:
+      - run: ./gradlew assembleRelease
+        env:
+          KEY: ${{ secrets.KEY }}
+EOF_
+
+run_case key-beside-a-script 0 - << 'EOF_'
+=== sign.yml
+name: X
+on: workflow_dispatch
+permissions: {}
+jobs:
+  a:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    environment: release
+    steps:
+      - run: bash scripts/release/sign.sh cargo.json
+        env:
+          KEY: ${{ secrets.KEY }}
+EOF_
+
+run_case install-scripts-run 1 install-scripts << 'EOF_'
+=== other.yml
+name: X
+on: workflow_dispatch
+permissions: {}
+jobs:
+  a:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - run: bun install --frozen-lockfile && bun run build
+EOF_
+
+run_case sum-without-changes 1 gate-cannot-lie << EOF_
+=== ci.yml
+$GOOD_CI
+  changes:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - run: echo
+  sum:
+    if: always()
+    needs: [build]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - run: echo
+EOF_
+
 # The real workflows follow the policy.
 python3 -I "$policy" --dir "$here/../../.github/workflows" > /dev/null || { echo "FAIL: the repository's workflows break the policy" >&2; fails=$((fails + 1)); }
 

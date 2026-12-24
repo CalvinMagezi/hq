@@ -344,18 +344,29 @@ class TasksViewModel(app: Application) : AndroidViewModel(app) {
     /** A refresh that began before a write finished is dropped, so it cannot bring a finished task back. */
     suspend fun refresh() {
         val seq = ++refreshSeq
-        val tasks = try { client.tasks() } catch (e: HqUnavailable) { null }
-        // The extras are only read for the list that shows them, and a failed read keeps what was there.
+        // The extras are only read for the list that shows them, and a failed read keeps what was there. All are asked together.
         val onAll = _state.value.tab == TaskTab.All
-        val sessions = if (onAll && tasks != null) try { client.liveWorkSessions() } catch (e: HqUnavailable) { null } else null
-        val archived = if (onAll && tasks != null && _state.value.chip == AllChip.Archived) try { client.tasks(archived = true) } catch (e: HqUnavailable) { null } else null
+        val wantArchived = onAll && _state.value.chip == AllChip.Archived
+        var tasks: List<HqClient.TaskItem>? = null
+        var sessions: List<HqClient.WorkSession>? = null
+        var archived: List<HqClient.TaskItem>? = null
+        coroutineScope {
+            val liveRead = if (onAll) async { try { client.liveWorkSessions() } catch (e: HqUnavailable) { null } } else null
+            val archivedRead = if (wantArchived) async { try { client.tasks(archived = true) } catch (e: HqUnavailable) { null } } else null
+            tasks = try { client.tasks() } catch (e: HqUnavailable) { null }
+            sessions = liveRead?.await()
+            archived = archivedRead?.await()
+        }
+        // Without the list itself the extras say nothing.
+        if (tasks == null) { sessions = null; archived = null }
         if (frozen || seq != refreshSeq) return
+        val read = tasks
         _state.update { s ->
-            if (tasks == null) s.copy(loaded = true, offline = true)
+            if (read == null) s.copy(loaded = true, offline = true)
             else s.copy(
-                loaded = true, offline = false, tasks = tasks, sessions = sessions ?: s.sessions, archived = archived ?: s.archived, archivedLoaded = s.archivedLoaded || archived != null,
+                loaded = true, offline = false, tasks = read, sessions = sessions ?: s.sessions, archived = archived ?: s.archived, archivedLoaded = s.archivedLoaded || archived != null,
                 hidden = s.hidden.filter { it in writing }.toSet(), today = LocalDate.now(),
-                detail = s.detail?.let { d -> tasks.firstOrNull { it.id == d.task.id }?.let { fresh -> d.copy(task = fresh) } ?: d },
+                detail = s.detail?.let { d -> read.firstOrNull { it.id == d.task.id }?.let { fresh -> d.copy(task = fresh) } ?: d },
             ).let { next ->
                 next.copy(
                     selected = next.selected intersect next.visibleIds,

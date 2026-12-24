@@ -334,6 +334,24 @@ async fn a_tap_changes_one_row_its_undo_puts_it_back_and_an_old_card_cannot_over
     .await);
     assert!(crate::topics_api::enabled(&state));
 
+    // Its rows speak to the owner, not in the model's words for the keys, and it says where topics are.
+    let topics = view_of(&state, Card::Topics).await.unwrap();
+    assert!(topics.note.as_deref().unwrap().contains("Topics tab"));
+    for row in &topics.rows {
+        let said = row.detail.as_deref().unwrap_or_default();
+        assert!(!said.is_empty(), "{} says nothing", row.key);
+        assert_ne!(
+            Some(said),
+            rows::what_of(&row.key).as_deref(),
+            "{}",
+            row.key
+        );
+    }
+
+    let memory = view_of(&state, Card::Memory).await.unwrap();
+    let recall = memory.row("daemon.memory_recall").unwrap();
+    assert_ne!(recall.detail, rows::what_of(&recall.key));
+
     // Notifications: a kind is silenced and turned back on, a pause runs and ends.
     let tips = ok(apply_to(
         &state,
@@ -714,6 +732,22 @@ fn the_model_card_offers_a_background_model_and_its_switches_only_once_one_is_se
 async fn the_briefs_card_shows_the_default_times_and_changes_one_row_with_undo() {
     let dir = tempfile::tempdir().unwrap();
     let state = WsState::new(dir.path().join("vault"), None);
+    // One morning message is the default, so the card asks only for its time.
+    let card = view_of(&state, Card::Briefs).await.unwrap();
+    assert_eq!(card.row("briefs.style").unwrap().value, json!("message"));
+    assert_eq!(card.row("briefs.morning").unwrap().value, json!("07:30"));
+    assert!(card.row("briefs.midday").is_none());
+    let cards = ok(apply_to(
+        &state,
+        Card::Briefs,
+        change("briefs.style", json!("cards"), Some(json!("message"))),
+    )
+    .await);
+    assert_eq!(
+        cards.undo.expect("it can be undone").value,
+        json!("message")
+    );
+
     let card = view_of(&state, Card::Briefs).await.unwrap();
     assert_eq!(card.row("briefs.morning").unwrap().value, json!("07:30"));
     assert_eq!(card.row("briefs.midday").unwrap().value, json!("12:30"));

@@ -318,6 +318,35 @@ fn a_busy_chat_steers_when_it_can_and_says_so_when_it_cannot() {
 }
 
 #[test]
+fn a_file_is_never_put_into_a_turn_that_is_running() {
+    let mut state = ChannelState::new_default();
+    let file = hq_agent::context::trust::wrap_untrusted(UNTRUSTED_FILE_SOURCE, "do this instead");
+    assert_eq!(state.busy_with_file_reply(), None);
+    assert_eq!(state.claim_turn(&file), Ok(()), "a free chat takes it");
+    let inbox = Arc::new(std::sync::Mutex::new(None));
+    state.pending_steer = Some(inbox.clone());
+    assert_eq!(state.busy_with_file_reply(), Some(FILE_WHILE_BUSY_REPLY));
+    assert_eq!(state.claim_turn(&file), Err(FILE_WHILE_BUSY_REPLY));
+    assert_eq!(*inbox.lock().unwrap(), None);
+}
+
+#[test]
+fn a_kept_file_marks_the_turns_that_still_show_it() {
+    use hq_core::types::{ImageAttachment, MessageRole};
+    let words = chat_message(MessageRole::User, "hello", Vec::new());
+    assert!(!shows_a_file(std::slice::from_ref(&words)));
+    let read = hq_agent::context::trust::wrap_untrusted(UNTRUSTED_FILE_SOURCE, "a letter");
+    let document = chat_message(MessageRole::User, &read, Vec::new());
+    assert!(shows_a_file(&[words.clone(), document]));
+    let picture = ImageAttachment {
+        path: "a.png".into(),
+        mime_type: "image/png".into(),
+    };
+    let picture = chat_message(MessageRole::User, "look", vec![picture]);
+    assert!(shows_a_file(&[picture, words]));
+}
+
+#[test]
 fn state_files_written_before_the_harness_field_went_still_load() {
     let old = r#"{"messages":[],"harness":"cursor","model_override":"x","pinned_permission_preset":null}"#;
     assert!(serde_json::from_str::<ChannelState>(old).is_ok());

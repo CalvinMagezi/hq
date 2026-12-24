@@ -234,12 +234,12 @@ impl HqTool for HarnessSessionSpawnTool {
                 "repo": { "type": "string", "description": "GitHub owner/name, for harness \"hq-edge\" (HQ's own coding harness: it clones the repository, edits it with one scoped coder loop, opens a pull request and fixes CI itself). Left out, it is read from the task or the prompt. Needs host \"local\" and a repository HQ may publish to." },
                 "purpose": { "type": "string", "enum": ["code", "monitor", "research", "review", "general"], "description": "What the session is for. Default: code for a coding agent, general for a general-purpose agent. A general-purpose agent refuses code. monitor and review sessions never move their task's status." },
                 "model": { "type": "string", "description": "Model to start the agent on, passed with its CLI's --model flag (for example sonnet or gpt-5.5 for claude-code, cursor or codex). Omit for the agent's own default. Refused, before anything starts, for an agent with no model flag HQ knows. The result's `model` reports what was passed." },
-                "worktree": { "type": "object", "properties": { "branch": { "type": "string" }, "from": { "type": "string" }, "detached": { "type": "string" } }, "description": "Start in a git worktree of its own, under the host's HQ folder, so it never shares a working tree with another agent: {\"branch\": \"<name>\"} for a writer (made from the folder's current commit if it does not exist; refused while another worktree has it checked out), {\"detached\": \"<commit or ref>\"} for a reviewer. {\"branch\": \"<name>\", \"from\": \"<ref>\"} starts a new branch at that ref instead (ignored when the branch exists). A new worktree gets the gitignored files the repository's .worktreeinclude names (such as .env, node_modules), or the host's default.worktreeinclude when the repository has none, copied as copy-on-write clones, listed in the reply's worktree.copied. Removed at stop or exit when nothing is uncommitted; the branch keeps every commit." },
+                "worktree": { "type": "object", "properties": { "branch": { "type": "string" }, "from": { "type": "string" }, "detached": { "type": "string" } }, "description": "Start in a git worktree of its own, under the host's HQ folder, so it never shares a working tree with another agent: {\"branch\": \"<name>\"} for a writer (made from the folder's current commit if it does not exist; refused while another worktree has it checked out), {\"detached\": \"<commit or ref>\"} for a reviewer. {\"branch\": \"<name>\", \"from\": \"<ref>\"} starts a new branch at that ref instead (ignored when the branch exists). A new worktree gets the gitignored files the repository's .worktreeinclude names (such as .env, node_modules), or the host's default.worktreeinclude when the repository has none, copied as copy-on-write clones, listed in the reply's worktree.copied. Removed at stop or exit unless it holds uncommitted changes or finished files git ignores; the branch keeps every commit." },
                 "owns": { "type": "array", "items": { "type": "string" }, "description": "Paths, relative to cwd, this session writes to. A coding session in a folder another coding session already writes in is refused unless both own paths that do not overlap (no owns means the whole folder). Use a worktree instead when they would overlap." },
                 "policy": { "type": "string", "description": "The command policy it runs under: builder or reviewer, one the owner configured under agent_host.command_policies, or none (every dialog goes to the owner). Default: builder for a coding session, reviewer for a review. A policy answers the dialogs it decides; see docs/AGENT_SESSIONS.md." },
                 "team": { "type": "string", "description": "A root session id: the new session joins that session's team as a worker under it, with the team's roster, messages between members, stop-with-root and limits. For the owner, a web chat and a claude.ai connection (on a team it started); an agent inside a session uses agent_delegate. A reviewer joining a team observes its running coding sessions unless observe names others." },
                 "observe": { "type": "array", "items": { "type": "string" }, "description": "Session ids a monitor or reviewer watches (at most 10; needs task_id). When one finishes a turn, blocks or exits, this session gets a message on its task thread, typed in when it is next idle." },
-                "prompt": { "type": "string", "description": "Initial prompt typed into the session after it starts" },
+                "prompt": { "type": "string", "description": "Initial prompt typed into the session after it starts, with goal and done_criteria after it" },
                 "skills": { "type": "array", "items": { "type": "string" }, "description": "Names of HQ skills (list_skills) whose text is added to the first prompt, at most 3. A helper cannot load skills itself." },
                 "host": { "type": "string", "description": "host to run on, from host_list (default: the configured default host)" },
                 "cwd": { "type": "string", "description": "Project directory on that host. Optional: when omitted, or when the folder does not exist there, the session starts in a folder inside that machine's own HQ folder (Documents/HQ), created if needed. A home or root directory is refused. A claude.ai connector (and the handoff key while agent_host.handoff_cwd_allow lists anything) may use only the host's HQ folder, that list and folders the owner approved. Asking for any other folder sends the owner an approval request and this call waits up to 30 seconds for their answer: it starts the session if they approve, and otherwise fails with BLOCKED and starts nothing. Tell the user you are waiting, then call again with the same arguments. Never start elsewhere and cd into it." },
@@ -264,6 +264,16 @@ impl HqTool for HarnessSessionSpawnTool {
         let cfg = crate::harness_session::agent_host_config();
         hq_core::types::ValidationResult::unless(unsandboxed::refusal(args, &cfg))
     }
+    async fn cannot_run_now(&self, args: &Value) -> Option<String> {
+        // Only a start that asks the owner, and only when it names its computer: with none named HQ
+        // picks one that can take it.
+        let host = arg_str(args, "host");
+        if !unsandboxed::requested(args) || host.is_empty() {
+            return None;
+        }
+        crate::host_ready::blocked(&host, crate::host_ready::Needs::Unlocked).await
+    }
+
     async fn execute(&self, args: Value) -> Result<Value> {
         // Kept as asked: a start that finds every slot taken is run again from these words.
         let asked = args.clone();
@@ -373,7 +383,7 @@ impl HarnessSessionSpawnTool {
             harness = pick.harness.clone();
             chosen = Some(pick);
         }
-        let prompt = arg_str(&args, "prompt");
+        let prompt = crate::harness_session::brief::typed_by_spawn(&args);
         let label = arg_str(&args, "label");
         let host = arg_str(&args, "host");
         let task_id = arg_str(&args, "task_id");

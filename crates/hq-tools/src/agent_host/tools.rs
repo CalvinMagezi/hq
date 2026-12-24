@@ -400,6 +400,17 @@ impl HqTool for HostSendTool {
     fn requires_live_user_turn(&self) -> bool {
         true
     }
+    fn checks_arguments(&self) -> bool {
+        true
+    }
+    async fn cannot_run_now(&self, args: &Value) -> Option<String> {
+        let host = arg_str(args, "host");
+        if host.is_empty() {
+            return None;
+        }
+        crate::host_ready::blocked(&host, crate::host_ready::Needs::Unlocked).await
+    }
+
     async fn execute(&self, args: Value) -> Result<Value> {
         let host_arg = arg_str(&args, "host");
         let target = arg_str(&args, "target");
@@ -418,12 +429,18 @@ impl HqTool for HostSendTool {
 }
 
 /// Checks the target first so a stale pane id or a sleeping host sends nothing.
-pub(super) fn send_to(
+pub(crate) fn send_to(
     h: &dyn HostBackend,
     target: &str,
     text: &str,
     keys: &[String],
 ) -> Result<Value> {
+    // Typing into the owner's own shell has its own asking rules, which this tool does not apply.
+    if hq_host::is_terminal_name(target) {
+        bail!(
+            "{target} is one of HQ's own terminals: type into it with host_terminal, nothing sent"
+        );
+    }
     let agent = match h.agent(target) {
         Err(e) if e.is_unreachable() => bail!("host {} unreachable, nothing sent", h.name()),
         Err(e) => return Err(e.into()),
@@ -481,6 +498,9 @@ impl HqTool for HostAddTool {
     }
     fn category(&self) -> &str {
         "harness"
+    }
+    fn checks_arguments(&self) -> bool {
+        true
     }
     #[cfg(not(unix))]
     async fn execute(&self, _args: Value) -> Result<Value> {

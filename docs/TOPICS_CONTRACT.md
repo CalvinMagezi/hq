@@ -198,6 +198,7 @@ type Topic = TopicRef & {
   state: "open" | "settled"; kept_open: boolean; initiative_id?: string;
   created_at: string; last_activity_at: string; settled_at?: string;
   message_count: number; folded: boolean; needs_owner: boolean; running: boolean;
+  line?: string;          // one line of where it stands, by the same rule as a card's `line`
 };
 type TopicDetail = {
   topic: Topic; stretches: number;
@@ -310,6 +311,8 @@ the server follows the alias.
   or merged topic's old tag works). A `#word` that names no topic stays part of the words. A `topic`
   that names no topic finds nothing rather than everything. A query that is only a `#tag` lists the
   topic's newest messages (`q` may then be empty when `topic` is given).
+* `in_topics=1`: only messages filed in some topic, wherever they were written: what the Topics page
+  finds under "Said in a topic". An older HQ ignores it, so a client also drops hits with no `topic`.
 * each message hit gains `topic?: TopicRef`, when it is filed in one.
 * the response gains `topics: TopicHit[]`, beside `matters`, at most 8:
 
@@ -422,7 +425,8 @@ archived, and is not listed by `GET /api/threads`.
 | Route | Answer |
 |-------|--------|
 | `POST /api/topics/{id}/chat` | `{ thread_id, topic_id, created }`. Makes the chat on first use. 409 `topics_off`, 404 `unknown_topic`. |
-| `GET /api/topics/{id}` | gains `chat { thread_id, running, needs_owner, last_reply_at }`, absent when the topic has no chat. |
+| `GET /api/topics/{id}` | gains `chat { thread_id, running, needs_owner, last_reply_at, unread }`, absent when the topic has no chat. `unread`: HQ answered there since the owner last had that chat on screen, on any device. |
+| `GET /api/topics` | each topic that has a chat carries the same `chat`, and the response says so with `chats: true`. Without it (an older HQ) read `?has_chat=1` too. |
 | `GET /api/topics?has_chat=1` | only topics with a chat, each with `chat`. |
 
 * **Sending** is the ordinary `chat` frame with the topic chat's `thread_id`. Its turns run at the
@@ -441,6 +445,13 @@ archived, and is not listed by `GET /api/threads`.
 * **Allows.** Folder, command and site allows given in the main chat or a topic chat apply to all of
   them, and they share one cap on waiting requests. Every other rule stays per chat, including what a
   chat has read from outside: a topic chat that reads a web page does not mark the main chat.
+* **Seen.** The `presence` frame names the chats on screen in `chats`: thread ids, or `main` for the main
+  chat (a frame without it means the main chat). A topic's answer is seen once its own chat was named;
+  the topic then stops being `unread` everywhere, by a `topics:sync`.
+* **Notices.** `reply_notice` carries `topic { id, tag, name }` when the answer came in one topic's chat, so a
+  tap opens that topic. Several chats in one notice carry none.
+* **Requests.** An item of `GET /api/notifications` raised in a topic's chat carries `chat_topic
+  { id, tag, name }`, which the card names.
 * **Merge and remove.** A merged topic's chat keeps working as part of the topic that took it in. A
   removed topic's chat is a plain chat until Undo brings the topic back.
 

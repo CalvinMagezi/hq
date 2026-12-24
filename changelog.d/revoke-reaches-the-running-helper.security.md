@@ -1,0 +1,1 @@
+**Taking back a helper's access now takes it away from the helper that is running.** Revoke on a folder, site or login used to count only from that helper's next start, and the app did not say so. HQ now restarts the helper without it as soon as its turn ends, and tells it not to ask again.

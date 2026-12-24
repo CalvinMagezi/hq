@@ -389,6 +389,13 @@ impl HqTool for HostUpdateTool {
         // Before any card: an update that could never run is not put to the owner.
         hq_core::types::ValidationResult::unless(refusal(args))
     }
+    async fn cannot_run_now(&self, args: &Value) -> Option<String> {
+        if !changes_computer(args) {
+            return None;
+        }
+        crate::host_ready::blocked(&word(args, "host"), crate::host_ready::Needs::Answering).await
+    }
+
     async fn execute(&self, args: Value) -> Result<Value> {
         if let Some(why) = refusal(&args) {
             bail!(why);
@@ -399,7 +406,7 @@ impl HqTool for HostUpdateTool {
         };
         let named = word(&args, "host");
         let host = if named.is_empty() {
-            blocking(crate::helper_setup::only_reachable_host).await??
+            blocking(crate::host_ready::only_reachable_host).await??
         } else {
             blocking(move || crate::agent_host::host(Some(&named))).await??
         };

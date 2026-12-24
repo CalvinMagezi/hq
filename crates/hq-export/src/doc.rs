@@ -331,6 +331,37 @@ fn push_inline(stack: &mut [Frame], inline: Inline) {
     }
 }
 
+/// Most quotes and lists kept one inside another, and most emphasis marks. The writers and the
+/// page layout call themselves once for each level, so a long email thread with a quote mark for
+/// every reply could end the process. Deeper text moves up a level; nothing is lost but its indent.
+const MAX_NESTED_BLOCKS: usize = 12;
+const MAX_NESTED_SPANS: usize = 8;
+
+/// Whether `stack` already holds as many quotes and lists as are kept.
+fn blocks_are_full(stack: &[Frame]) -> bool {
+    stack
+        .iter()
+        .filter(|f| matches!(f, Frame::Quote(_) | Frame::List { .. }))
+        .nth(MAX_NESTED_BLOCKS - 1)
+        .is_some()
+}
+
+fn spans_are_full(stack: &[Frame]) -> bool {
+    stack
+        .iter()
+        .rev()
+        .take_while(|f| matches!(f, Frame::Span(..) | Frame::Link { .. }))
+        .nth(MAX_NESTED_SPANS - 1)
+        .is_some()
+}
+
+fn is_span(end: &TagEnd) -> bool {
+    matches!(
+        end,
+        TagEnd::Emphasis | TagEnd::Strong | TagEnd::Strikethrough
+    )
+}
+
 fn parse_blocks(markdown: &str) -> Vec<Block> {
     let mut options = Options::empty();
     options.insert(Options::ENABLE_TABLES);
@@ -348,6 +379,8 @@ fn parse_blocks(markdown: &str) -> Vec<Block> {
     let mut html = String::new();
     let mut svg_raw: Option<String> = None;
     let mut charts: Vec<String> = Vec::new();
+    // Emphasis marks open past the most that are kept: their text goes to the last one kept.
+    let mut spans_past = 0usize;
     for event in Parser::new_ext(markdown, options) {
         if !matches!(event, Event::Html(_)) && !html.is_empty() {
             charts.extend(crate::svg::extract_svgs(&std::mem::take(&mut html)));
@@ -384,6 +417,10 @@ fn parse_blocks(markdown: &str) -> Vec<Block> {
             }
             // The only way to write two lines in a table cell.
             Event::InlineHtml(t) if is_line_break(&t) => push_inline(&mut stack, Inline::HardBreak),
+            Event::Start(tag) if is_span(&tag.to_end()) && spans_are_full(&stack) => {
+                spans_past += 1;
+            }
+            Event::End(end) if is_span(&end) && spans_past > 0 => spans_past -= 1,
             Event::Start(tag) => start(&mut stack, tag),
             Event::End(TagEnd::FootnoteDefinition) => {
                 if let Some(Frame::Footnote(label, blocks)) = stack.pop() {
@@ -571,7 +608,17 @@ fn finish(stack: &mut Vec<Frame>, end: TagEnd) {
                 content: with_marks(content),
             },
         ),
+        Frame::Quote(blocks) if blocks_are_full(stack) => {
+            for block in blocks {
+                push_block(stack, block);
+            }
+        }
         Frame::Quote(blocks) => push_block(stack, into_quote_or_callout(blocks)),
+        Frame::List { items, .. } if blocks_are_full(stack) => {
+            for block in items.into_iter().flat_map(|item| item.blocks) {
+                push_block(stack, block);
+            }
+        }
         Frame::List {
             ordered,
             start,
@@ -698,6 +745,61 @@ mod tests {
 
     fn parse(md: &str) -> Vec<Block> {
         Document::from_markdown("t", md).blocks
+    }
+
+    /// How many levels the blocks go down, quotes, callouts and lists each counting one.
+    fn levels(blocks: &[Block]) -> usize {
+        let below = |b: &Block| match b {
+            Block::Quote(b) | Block::Callout { body: b, .. } => 1 + levels(b),
+            Block::List { items, .. } => {
+                1 + items.iter().map(|i| levels(&i.blocks)).max().unwrap_or(0)
+            }
+            _ => 0,
+        };
+        blocks.iter().map(below).max().unwrap_or(0)
+    }
+
+    #[test]
+    fn a_long_thread_of_replies_keeps_every_word_and_only_so_many_levels() {
+        let thread: String = (1..=40)
+            .map(|n| format!("{} reply {n}\n{}\n", ">".repeat(n), ">".repeat(n)))
+            .collect();
+        let list: String = (1..=40)
+            .map(|n| format!("{}- item {n}\n", "  ".repeat(n - 1)))
+            .collect();
+        for (md, word) in [(thread, "reply"), (list, "item")] {
+            let doc = Document::from_markdown("T", &md);
+            assert_eq!(levels(&doc.blocks), MAX_NESTED_BLOCKS);
+            let text = crate::markdown::to_markdown(&doc);
+            let mut from = 0;
+            for n in 1..=40 {
+                let at = text[from..].find(&format!("{word} {n}"));
+                from += at.unwrap_or_else(|| panic!("{word} {n} is missing or out of order"));
+            }
+        }
+        // As deep as is kept, nothing changes.
+        let twelve = format!("{}words", "> ".repeat(MAX_NESTED_BLOCKS));
+        assert_eq!(levels(&parse(&twelve)), MAX_NESTED_BLOCKS);
+    }
+
+    #[test]
+    fn emphasis_inside_emphasis_without_end_keeps_its_words() {
+        let md = format!("{}middle{} after", "**a *b ".repeat(50), "* c**".repeat(50));
+        let blocks = parse(&md);
+        let Block::Paragraph(line) = &blocks[0] else {
+            panic!("not a paragraph");
+        };
+        let text = plain_text(line);
+        assert_eq!(text.matches('a').count(), 51);
+        assert!(text.contains("middle") && text.ends_with(" after"));
+        fn deep(line: &[Inline]) -> usize {
+            let below = |i: &Inline| match i {
+                Inline::Emph(c) | Inline::Strong(c) => 1 + deep(c),
+                _ => 0,
+            };
+            line.iter().map(below).max().unwrap_or(0)
+        }
+        assert_eq!(deep(line), MAX_NESTED_SPANS);
     }
 
     #[test]

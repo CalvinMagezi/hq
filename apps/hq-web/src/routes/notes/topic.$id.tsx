@@ -47,7 +47,7 @@ function TopicPage() {
                 <>
                     <PaneHead title={topic?.name ?? t('vault_topics_hd')} back={back}>
                         {topic && (
-                            <Link to="/chat" search={{ topic: topic.id }} className="a-btn compact secondary">
+                            <Link to="/topics/$id" params={{ id: topic.id }} className="a-btn compact secondary">
                                 <MessageSquare className="a-ic" aria-hidden="true" />
                                 {t('vault_topic_open_chat')}
                             </Link>

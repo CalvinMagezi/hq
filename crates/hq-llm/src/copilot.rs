@@ -774,10 +774,23 @@ pub struct CopilotProvider {
     session_override: Option<SessionToken>,
 }
 
+/// Tells Copilot that the request carries a picture, which its own editors do and its API asks for.
+/// Left out otherwise: Copilot limits requests that say so more tightly.
+pub(crate) fn say_pictures(
+    builder: reqwest::RequestBuilder,
+    pictures: bool,
+) -> reqwest::RequestBuilder {
+    if pictures {
+        builder.header("Copilot-Vision-Request", "true")
+    } else {
+        builder
+    }
+}
+
 impl CopilotProvider {
     pub fn new() -> Self {
         Self {
-            http: crate::http::SHARED_HTTP_CLIENT.clone(),
+            http: crate::http::chat_client(),
             session_override: None,
         }
     }
@@ -788,7 +801,7 @@ impl CopilotProvider {
     #[cfg(test)]
     fn new_with_base_and_token(base_url: &str, token: &str) -> Self {
         Self {
-            http: crate::http::SHARED_HTTP_CLIENT.clone(),
+            http: crate::http::chat_client(),
             session_override: Some(SessionToken {
                 jwt: token.to_string(),
                 api_base: Some(base_url.to_string()),
@@ -882,6 +895,7 @@ impl CopilotProvider {
     ) -> Result<reqwest::Response, LlmError> {
         let mut session = self.get_session_token(false).await?;
 
+        let pictures = crate::tool_images::body_has_pictures(body);
         let build = |session: &SessionToken| {
             let api_base = session.api_base.as_deref().unwrap_or(COPILOT_BASE_URL);
             let mut b = Self::request_headers(
@@ -889,6 +903,7 @@ impl CopilotProvider {
                 &session.jwt,
             )
             .json(body);
+            b = say_pictures(b, pictures);
             if streaming {
                 b = b.header("accept", "text/event-stream");
             }
@@ -1136,6 +1151,29 @@ mod http_tests {
         assert!(sent.contains("post /v1/messages"));
         assert!(sent.contains("authorization: bearer gho_testtoken"));
         assert!(sent.contains("anthropic-version: 2023-06-01"));
+    }
+
+    /// Copilot asks for a header on a request that carries a picture, and counts those apart.
+    #[test]
+    fn a_request_says_so_only_when_it_carries_a_picture() {
+        let photo = tempfile::NamedTempFile::new().unwrap();
+        std::fs::write(photo.path(), b"png bytes").unwrap();
+        let mut with_photo = user_request("claude-haiku-4.5");
+        with_photo.messages[0].image_parts = vec![hq_core::types::ImageAttachment {
+            path: photo.path().to_path_buf(),
+            mime_type: "image/png".to_string(),
+        }];
+        for (request, says) in [
+            (user_request("claude-haiku-4.5"), false),
+            (with_photo, true),
+        ] {
+            let body = build_messages_body(&request, 1024, false);
+            let pictures = crate::tool_images::body_has_pictures(&body);
+            let sent = say_pictures(reqwest::Client::new().post("http://localhost"), pictures)
+                .build()
+                .unwrap();
+            assert_eq!(sent.headers().contains_key("copilot-vision-request"), says);
+        }
     }
 
     #[tokio::test]

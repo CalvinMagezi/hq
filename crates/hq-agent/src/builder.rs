@@ -95,6 +95,9 @@ impl AgentTool for HqToolAdapter {
     async fn validate(&self, args: &serde_json::Value) -> hq_core::types::ValidationResult {
         hq_tool_api::registry::check_before_asking(self.inner.as_ref(), args).await
     }
+    async fn cannot_run_now(&self, args: &serde_json::Value) -> Option<String> {
+        self.inner.cannot_run_now(args).await
+    }
     async fn execute(
         &self,
         _id: &str,
@@ -825,6 +828,14 @@ impl SessionBuilder {
             },
         )
         .await;
+        // What this chat still waits on the owner for, so a card that is no longer needed is closed.
+        if let Some(note) = self
+            .owner_approval
+            .as_ref()
+            .and_then(|a| a.open_cards_note())
+        {
+            session.append_turn_context(note);
+        }
 
         Ok(session)
     }

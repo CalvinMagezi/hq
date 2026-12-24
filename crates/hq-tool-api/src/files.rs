@@ -50,6 +50,11 @@ pub const FILE_TYPES: &[FileType] = &[
         kind: "sheet",
     },
     FileType {
+        ext: "svg",
+        mime: "image/svg+xml",
+        kind: "image",
+    },
+    FileType {
         ext: "png",
         mime: "image/png",
         kind: "image",

@@ -1,84 +1,15 @@
-//! PDFs and images: the text layer through `transmutation`, and OCR for pages
-//! that are pictures of text.
+//! OCR for PDFs and images that are pictures of text. A PDF that holds its text is read by
+//! `pdf_text`.
 
 use std::path::Path;
 
-use transmutation::{ConversionOptions, Converter, OutputFormat};
-
 use super::ir::{Block, Inline, Parsed};
-use super::pdf_layout::{self, Layout};
 use super::report::{LossKind, Losses};
 use crate::ocr::{OcrConfidence, OcrEngine};
 use crate::types::ConvertError;
 
 /// Below this many characters a PDF is treated as having no text layer.
 pub const MIN_TEXT_CHARS: usize = 50;
-
-/// The text layer of a PDF as Markdown. `Err` when there is none, or the file trips the parser.
-pub async fn text_layer(pdf: &Path) -> Result<String, ConvertError> {
-    let pdf = pdf.to_path_buf();
-    // Its own task: the parser runs as it is polled, and a panic in it is about this file only.
-    tokio::spawn(hq_panics::guarded_task(async move {
-        read_text_layer(&pdf).await
-    }))
-    .await
-    .map_err(|e| ConvertError::Other(format!("reader stopped: {e}")))?
-}
-
-async fn read_text_layer(pdf: &Path) -> Result<String, ConvertError> {
-    let converter = Converter::new().map_err(|e| ConvertError::InboundFailed(e.to_string()))?;
-    let opts = ConversionOptions {
-        optimize_for_llm: true,
-        normalize_whitespace: true,
-        include_metadata: true,
-        ..Default::default()
-    };
-    let result = converter
-        .convert(
-            pdf.to_str()
-                .ok_or_else(|| ConvertError::Other("path contains invalid UTF-8".into()))?,
-        )
-        .to(OutputFormat::Markdown {
-            split_pages: false,
-            optimize_for_llm: true,
-        })
-        .with_options(opts)
-        .execute()
-        .await
-        .map_err(|e| ConvertError::InboundFailed(e.to_string()))?;
-    let md = result
-        .content
-        .iter()
-        .map(|o| String::from_utf8_lossy(&o.data).into_owned())
-        .collect::<Vec<_>>()
-        .join("\n\n");
-    if md.trim().is_empty() {
-        return Err(ConvertError::InboundFailed(
-            "conversion produced no text".into(),
-        ));
-    }
-    Ok(md)
-}
-
-/// The PDF as laid out on the page, when poppler is installed and the PDF holds tables.
-/// `None` means "use the plain text layer instead".
-pub async fn layout(pdf: &Path) -> Option<Layout> {
-    let bin = which::which("pdftotext").ok()?;
-    let mut cmd = tokio::process::Command::new(bin);
-    cmd.kill_on_drop(true)
-        .args(["-layout", "-enc", "UTF-8"])
-        .arg(pdf)
-        .arg("-");
-    let out = tokio::time::timeout(
-        std::time::Duration::from_secs(60),
-        crate::run_tool(cmd, "pdftotext"),
-    )
-    .await
-    .ok()?
-    .ok()?;
-    let layout = pdf_layout::from_layout_text(&String::from_utf8_lossy(&out));
-    (layout.tables > 0).then_some(layout)
-}
 
 /// OCR of every page of a scanned PDF.
 pub async fn ocr_pdf(pdf: &Path) -> Result<Parsed, ConvertError> {

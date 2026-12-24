@@ -51,7 +51,8 @@ class WalkAwayViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun open() = _ui.update { it.copy(sheetOpen = true, failed = false) }
-    fun close() = _ui.update { it.copy(sheetOpen = false, note = "", failed = false) }
+    /** The note stays for the next time the sheet opens: a tap outside it is easily an accident. */
+    fun close() = _ui.update { it.copy(sheetOpen = false, failed = false) }
     fun note(text: String) = _ui.update { it.copy(note = text) }
 
     fun start(choice: WalkAwayChoice) {

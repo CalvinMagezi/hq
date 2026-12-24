@@ -218,8 +218,8 @@ pub(super) fn record(
     }
 }
 
-/// Removes a stopped or exited session's worktree when it has nothing uncommitted. The branch
-/// keeps every commit. Returns what to tell the caller, if it had a worktree.
+/// Removes a stopped or exited session's worktree when it has nothing uncommitted and no finished
+/// file git ignores. The branch keeps every commit. Returns what to tell the caller, if it had a worktree.
 pub fn release(db: &Arc<Database>, host: &Host, session_id: &str) -> Option<Value> {
     super::owns_claim::withdraw(db, session_id);
     let id = session_id.to_string();
@@ -237,6 +237,11 @@ pub fn release(db: &Arc<Database>, host: &Host, session_id: &str) -> Option<Valu
             let _ = db.with_conn(move |c| checkouts::mark_removed(c, &id));
             Some(json!({ "removed": path, "branch": checkout.branch }))
         }
+        Ok(r) if !r.ignored.is_empty() => Some(json!({
+            "kept": path,
+            "ignored": r.ignored,
+            "note": "it has files git ignores, so they are on no branch and it was kept; copy what is wanted out of it, then remove it with `git worktree remove`",
+        })),
         Ok(_) => Some(json!({
             "kept": path,
             "note": "it has changes nobody committed, so it was kept; commit or discard them there, then remove it with `git worktree remove`",

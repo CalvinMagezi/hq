@@ -433,14 +433,24 @@ pub fn restore_expired_item(db: &Database, id: &str) -> Result<bool> {
     let now = Utc::now();
     let floor = now - Duration::days(RESTORE_WINDOW_DAYS);
     db.with_conn(|c| {
-        Ok(c.execute(
+        let back = c.execute(
             "UPDATE value_items SET state = 'delivered', expired_reason = NULL, expired_at = NULL,
                     restored_at = ?3
              WHERE id = ?1 AND state = 'expired'
                AND (expired_reason LIKE 'auto_tidy%' OR expired_reason LIKE 'hq_cleared%')
                AND expired_at >= ?2",
             params![id, floor.to_rfc3339(), now.to_rfc3339()],
-        )? > 0)
+        )? > 0;
+        // The call behind it waits again, so the owner's answer to a restored card still resumes
+        // the chat.
+        if back {
+            c.execute(
+                "UPDATE parked_calls SET status = 'parked', settled_at = NULL, claimed_at = NULL
+                 WHERE item_id = ?1 AND status = 'retired' AND expires_at > ?2",
+                params![id, now.timestamp()],
+            )?;
+        }
+        Ok(back)
     })
 }
 

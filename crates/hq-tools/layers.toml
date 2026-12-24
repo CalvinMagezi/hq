@@ -73,6 +73,7 @@ usage_forecast = 1
 
 # 2 to 18: the tangle, foundation first
 agent_host = 2
+host_ready = 2
 machines = 3
 wake = 3
 harness_session = 3
@@ -95,6 +96,8 @@ host_overview = 15
 device_apps = 15
 device_state = 15
 host_run = 15
+host_terminal = 15
+host_file = 15
 my_tool = 15
 host_update = 15
 host_clean = 15
