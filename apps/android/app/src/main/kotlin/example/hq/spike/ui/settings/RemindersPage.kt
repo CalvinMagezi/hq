@@ -66,11 +66,19 @@ import example.hq.spike.ui.theme.HqKeyboard
 private const val POLL_MS = 20_000L
 private const val REASON_MAX = 160
 
-private sealed interface RemindersRead {
+internal sealed interface RemindersRead {
     data object Loading : RemindersRead
     /** HQ did not answer ([failure] null), or answered with an error. */
     data class Offline(val failure: RouteFailure? = null) : RemindersRead
-    data class Got(val list: ReminderList) : RemindersRead
+    /** The [list] of the tab that is [finished] or not. [missed] is set while the last re-read failed and an older list still shows. */
+    data class Got(val list: ReminderList, val finished: Boolean, val missed: Boolean = false) : RemindersRead
+
+    /** What the tab that is [finished] or not shows: the other tab's list is not its own, so it is loading until its own answer lands. */
+    fun on(finished: Boolean): RemindersRead = if (this is Got && this.finished != finished) Loading else this
+
+    /** After a read for [finished] failed: one missed read does not take that tab's list away, it stays and says it may be old. */
+    fun missed(finished: Boolean, failure: RouteFailure?): RemindersRead =
+        if (this is Got && this.finished == finished) copy(missed = true) else Offline(failure)
 }
 
 @androidx.annotation.StringRes
@@ -114,21 +122,27 @@ internal fun RemindersPage() {
     var failure by remember { mutableStateOf<String?>(null) }
     var showText by remember { mutableStateOf(AlertPoster.showReminderText(context)) }
     var reload by remember { mutableStateOf(0) }
+    var busy by remember { mutableStateOf(false) }
     example.hq.spike.ui.shell.LaunchedWhileStarted(finished, reload) {
         while (true) {
-            read = try { RemindersRead.Got(client.reminders(done = finished)) } catch (e: HqUnavailable) { RemindersRead.Offline(if (e.status > 0) RouteFailure(e.status, e.serverMessage) else null) }
+            read = try { RemindersRead.Got(client.reminders(done = finished), finished) } catch (e: HqUnavailable) {
+                read.missed(finished, if (e.status > 0) RouteFailure(e.status, e.serverMessage) else null)
+            }
             delay(POLL_MS)
         }
     }
     val zone = RemindersLogic.zoneOf((read as? RemindersRead.Got)?.list?.timeZone)
     fun change(job: suspend () -> Unit) {
+        // One at a time: a second tap while HQ is slow would set the same reminder twice.
+        if (busy) return
+        busy = true
         scope.launch {
             failure = null
             try {
                 job(); reload++
                 // The phone's alarm follows what was just set, snoozed or finished, so the next reminder wakes it at its time.
                 Thread { runCatching { example.hq.spike.ReminderWake.refresh(context.applicationContext, true) } }.start()
-            } catch (e: HqUnavailable) { failure = e.serverMessage ?: context.getString(R.string.reminders_hq_offline) }
+            } catch (e: HqUnavailable) { failure = e.serverMessage ?: context.getString(R.string.reminders_hq_offline) } finally { busy = false }
         }
     }
     Page {
@@ -142,7 +156,7 @@ internal fun RemindersPage() {
             }
         }
         if (adding && !finished) {
-            NewReminderForm(zone, onSet = { title, at, repeat, nudge ->
+            NewReminderForm(zone, busy, onSet = { title, at, repeat, nudge ->
                 change {
                     client.createReminder(title, RemindersLogic.localString(at), zone.id, repeat, nudge)
                     adding = false
@@ -150,7 +164,7 @@ internal fun RemindersPage() {
             })
         }
         failure?.let { Text(it, style = HqType.BodySm, color = Mts.InkMuted, modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) }
-        when (val r = read) {
+        when (val r = read.on(finished)) {
             RemindersRead.Loading -> Text(stringResource(R.string.reminders_loading), style = HqType.BodySm, color = Mts.InkMuted, modifier = Modifier.padding(16.dp))
             is RemindersRead.Offline -> {
                 val f = r.failure
@@ -164,6 +178,7 @@ internal fun RemindersPage() {
                 TryAgain { read = RemindersRead.Loading; reload++ }
             }
             is RemindersRead.Got -> {
+                if (r.missed) Text(stringResource(R.string.reminders_maybe_old), style = HqType.BodySm, color = Mts.Amber, modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
                 val saved = r.list.timeZone
                 Text(
                     if (saved != null) stringResource(R.string.reminders_in_zone, saved) else stringResource(R.string.reminders_no_zone),
@@ -267,7 +282,7 @@ private fun ChoiceChip(label: String, selected: Boolean, onClick: () -> Unit) {
 
 /** A new reminder: what, when (a quick time or a picked day and time), whether it repeats, and whether to keep asking. */
 @Composable
-private fun NewReminderForm(zone: ZoneId, onSet: (title: String, at: ZonedDateTime, repeat: String?, nudge: Boolean) -> Unit) {
+private fun NewReminderForm(zone: ZoneId, busy: Boolean, onSet: (title: String, at: ZonedDateTime, repeat: String?, nudge: Boolean) -> Unit) {
     val context = LocalContext.current
     val now = remember { ZonedDateTime.now(zone) }
     val options = remember { RemindersLogic.options(now, monday = true) }
@@ -311,8 +326,9 @@ private fun NewReminderForm(zone: ZoneId, onSet: (title: String, at: ZonedDateTi
                 ),
             )
         }
-        PrimaryButton(stringResource(R.string.reminders_set), Modifier.fillMaxWidth(), enabled = title.isNotBlank() && at != null) {
-            val first = at ?: return@PrimaryButton
+        PrimaryButton(stringResource(if (busy) R.string.reminders_setting else R.string.reminders_set), Modifier.fillMaxWidth(), enabled = !busy && title.isNotBlank() && at != null) {
+            // "In 1 hour" counts from this tap, not from when the form was opened.
+            val first = (if (chosen == PICK) picked else RemindersLogic.options(ZonedDateTime.now(zone), monday = true).firstOrNull { it.choice.name == chosen }?.at) ?: at ?: return@PrimaryButton
             onSet(title.trim(), first, RemindersLogic.repeatSpec(RepeatChoice.valueOf(repeat), first), nudge)
         }
     }
