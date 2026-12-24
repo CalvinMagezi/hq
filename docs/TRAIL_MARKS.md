@@ -1,3 +1,10 @@
+---
+audience: build
+order: 42
+summary: "One-line warnings coding helpers leave for the next one in the same repository."
+updated: 2026-12-24
+---
+
 # Trail marks
 
 A trail mark is one line an agent leaves about a repository: a command that fails, a flaky test, a
