@@ -51,6 +51,8 @@ object BridgeSupervisor {
     private val writes = Executors.newSingleThreadExecutor { r -> Thread(r, "bridge-writer").apply { isDaemon = true } }
 
     @Volatile private var process: Process? = null
+    /** The child was ended to start it again with a new setting, so the next start does not wait as it does after a crash. */
+    @Volatile private var restartAsked = false
     /** Off only for a measurement (see PairingActivity): the bridge then never hears of a network change. */
     @Volatile var watchNetwork = true
     private var appContext: Context? = null
@@ -191,7 +193,9 @@ object BridgeSupervisor {
 
     /** Ends the child so the supervisor starts it again: it holds the database it opened, even after that file is replaced. */
     fun restartBridge() {
-        process?.destroy()
+        val child = process ?: return
+        restartAsked = true
+        child.destroy()
     }
 
     /** Forgets the answer to an earlier ask for a planned move, so the next one is waited for fresh. */
@@ -263,11 +267,20 @@ object BridgeSupervisor {
             runOnce(context, gen)
             if (gen != generation.get()) return
             val ran = System.currentTimeMillis() - began
-            backoff = if (ran >= STABLE_RUN_MS) BACKOFF_MIN_MS else minOf(backoff * 2, BACKOFF_MAX_MS)
+            if (restartAsked) {
+                restartAsked = false
+                backoff = BACKOFF_MIN_MS
+                Log.i(TAG, "bridge ended for a new setting, starting again now")
+                continue
+            }
+            backoff = nextBackoff(ran, backoff)
             Log.w(TAG, "bridge ended after ${ran / 1000} s, starting again in ${backoff / 1000} s")
             try { Thread.sleep(backoff) } catch (e: InterruptedException) { return }
         }
     }
+
+    /** How long to wait after a run that ended by itself: the shortest wait after a long run, otherwise twice the last one. */
+    internal fun nextBackoff(ranMs: Long, last: Long): Long = if (ranMs >= STABLE_RUN_MS) BACKOFF_MIN_MS else minOf(last * 2, BACKOFF_MAX_MS)
 
     private fun runOnce(context: Context, gen: Int) {
         val child = try { launch(context) } catch (e: Exception) {
@@ -356,11 +369,11 @@ object BridgeSupervisor {
         // HQ reads the list of phones that may show it, and the bridge offers it, only when they start.
         if (event is BridgeEvent.FollowAllowed && event.restart) {
             HubService.restartHq()
-            process?.destroy()
+            restartBridge()
         }
         // Only the bridge offers the facts, so only the bridge starts again (HQ keeps running).
-        if (event is BridgeEvent.FactsAllowed && event.restart) process?.destroy()
-        if (event is BridgeEvent.AppsAllowed && event.restart) process?.destroy()
+        if (event is BridgeEvent.FactsAllowed && event.restart) restartBridge()
+        if (event is BridgeEvent.AppsAllowed && event.restart) restartBridge()
         if (event is BridgeEvent.Ready) {
             followTarget(context)?.let { id ->
                 flow.update { it.copy(follow = FollowState.Asking(id)) }
@@ -459,7 +472,7 @@ object BridgeSupervisor {
             if (text != "none" && !validRelay(text)) return false
             if (runCatching { file.writeText(text) }.isFailure) return false
         }
-        process?.destroy()
+        restartBridge()
         return true
     }
 
