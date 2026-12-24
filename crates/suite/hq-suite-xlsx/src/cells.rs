@@ -9,14 +9,22 @@ use crate::{MAX_SHEET_NAME, SheetSpec, XlsxReport};
 const MAX_FORMULA_CHARS: usize = 8_192;
 /// Column width limits, in characters.
 const MIN_WIDTH: usize = 8;
-const MAX_WIDTH: usize = 60;
+const MAX_WIDTH: usize = 50;
 /// Days between 1899-12-30 (the spreadsheet epoch) and 1970-01-01.
 const EPOCH_OFFSET_DAYS: i64 = 25_569;
 
 /// How a cell is drawn.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Style {
+    /// The file's default look, and all an exchange sheet's cells use unless they are typed.
     Plain,
+    /// Words, `TRUE` and `FALSE`: a small indent, so a number that ends in the column before does
+    /// not touch them. `wrap` is for a cell longer than its column may grow.
+    Text {
+        wrap: bool,
+    },
+    /// A number with no format of its own.
+    Number,
     Header,
     /// A header over a column of numbers, aligned the way the numbers are.
     HeaderRight,
@@ -200,13 +208,23 @@ pub(crate) fn build_with(specs: &[SheetSpec], formulas: bool, today: Option<f64>
                                 &mut report,
                                 &mut more,
                                 format!(
-                                    "Sheet \"{name}\", cell {}: \"{}\" is not a number, so it stays text in a column typed for numbers.",
+                                    "Sheet \"{name}\", cell {}: \"{}\" {}.",
                                     cell_ref(c as u32, r + 1),
-                                    text.chars().take(30).collect::<String>()
+                                    text.chars().take(30).collect::<String>(),
+                                    if *ty == ColType::Date {
+                                        "is not a date HQ can read, so it stays text: write it like 2026-12-31"
+                                    } else {
+                                        "is not a number, so it stays text in a column typed for numbers"
+                                    }
                                 ),
                             );
                         }
-                        plain_cell(text, types.get(c), style)
+                        match plain_cell(text, types.get(c), style) {
+                            // A line break in a note's table is `<br>`. An exchange sheet (no
+                            // formulas) comes back to be compared, so its text stays as it is.
+                            Some(Cell::Text(t)) if formulas => Some(Cell::Text(line_breaks(t))),
+                            cell => cell,
+                        }
                     }
                 };
                 if let Some(cell) = cell {
@@ -237,11 +255,7 @@ pub(crate) fn build_with(specs: &[SheetSpec], formulas: bool, today: Option<f64>
                 .filter(|(_, t)| {
                     matches!(
                         t,
-                        ColType::Int
-                            | ColType::Num
-                            | ColType::Pct
-                            | ColType::Money(_)
-                            | ColType::Date
+                        ColType::Int | ColType::Num | ColType::Pct | ColType::Money(_)
                     )
                 })
                 .map(|(i, _)| i as u32)
@@ -260,7 +274,7 @@ pub(crate) fn build_with(specs: &[SheetSpec], formulas: bool, today: Option<f64>
 
 /// Whether a row is a total row: its first filled cell starts with `total`, `grand total` or
 /// `subtotal`, as a ledger's closing line does.
-fn is_total_row(row: &[String]) -> bool {
+pub fn is_total_row(row: &[String]) -> bool {
     let first = row.iter().map(|c| c.trim()).find(|c| !c.is_empty());
     first.is_some_and(|c| {
         let lower = c.to_ascii_lowercase();
@@ -291,6 +305,29 @@ fn shown_len(cell: &Cell) -> usize {
         },
     };
     n + 2
+}
+
+/// Whether a cell's words run past the widest a column grows, so it wraps instead of spilling over
+/// the next column or being cut there.
+fn wraps(cell: &Cell) -> bool {
+    matches!(cell, Cell::Text(t) if t.contains('\n')) || shown_len(cell) > MAX_WIDTH
+}
+
+/// The style a cell under the header is written with. An exchange sheet keeps the default look.
+pub(crate) fn body_style(cell: &Cell, exchange: bool) -> Style {
+    let text = || Style::Text { wrap: wraps(cell) };
+    match cell {
+        Cell::Text(_) | Cell::Bool(_) if exchange => Style::Plain,
+        Cell::Text(_) | Cell::Bool(_) => text(),
+        Cell::Number(_, s) | Cell::Formula { style: s, .. } if *s != Style::Plain || exchange => {
+            s.clone()
+        }
+        Cell::Formula {
+            value: Some(CachedValue::Text(_) | CachedValue::Bool(_)),
+            ..
+        } => text(),
+        Cell::Number(..) | Cell::Formula { .. } => Style::Number,
+    }
 }
 
 /// A number as its column's format draws it, close enough to size a column by.
@@ -448,6 +485,18 @@ fn typed_literal(text: &str, ty: Option<&ColType>) -> Typed {
     }
 }
 
+/// The number a person meant by what they typed in a column of amounts, counts or percentages:
+/// `150,000`, `UGX 98,000`, `(40)`, `15%`. `None` in any other kind of column, or for words.
+pub fn typed_number(text: &str, ty: &ColType) -> Option<f64> {
+    match (
+        is_numeric_type(ty) && *ty != ColType::Date,
+        typed_literal(text, Some(ty)),
+    ) {
+        (true, Typed::Number(n)) => Some(n),
+        _ => None,
+    }
+}
+
 fn plain_cell(text: &str, ty: Option<&ColType>, style: Style) -> Option<Cell> {
     if text.trim().is_empty() {
         return None;
@@ -459,20 +508,86 @@ fn plain_cell(text: &str, ty: Option<&ColType>, style: Style) -> Option<Cell> {
     })
 }
 
-/// `2,700,000`, `UGX 2,700,000`, `$12.50`, `(40)` and `-3` as numbers; anything else is not.
+/// `2,700,000`, `UGX 2,700,000`, `150,000/=`, `$12.50`, `(40)` and `-3` as numbers; anything else is
+/// not. Words beside a number (`about 5`, `Room 12`) are words, and so are digits a comma or a
+/// space splits in some other way (`1,5`), since reading those as 15 would be wrong without a sign.
 fn parse_number(text: &str) -> Option<f64> {
-    let mut t = text.trim().to_string();
-    let negative = t.starts_with('(') && t.ends_with(')');
-    if negative {
-        t = t[1..t.len() - 1].to_string();
+    let mut t = text.trim();
+    let mut negative = false;
+    if let Some(inner) = t.strip_prefix('(').and_then(|t| t.strip_suffix(')')) {
+        negative = true;
+        t = inner.trim();
     }
-    let t = t.trim_start_matches(|c: char| c.is_ascii_alphabetic() || c == '$' || c == ' ');
-    let cleaned: String = t.chars().filter(|c| *c != ',' && *c != ' ').collect();
+    if let Some(rest) = t.strip_prefix('-') {
+        negative = !negative;
+        t = rest.trim_start();
+    }
+    let first_digit = t.find(|c: char| c.is_ascii_digit())?;
+    let sign_or_point = t[..first_digit].trim_end_matches(['-', '+', '.']).len();
+    let (before, rest) = t.split_at(sign_or_point);
+    let end = rest
+        .rfind(|c: char| c.is_ascii_digit())
+        .map_or(0, |i| i + 1);
+    let (number, after) = rest.split_at(end);
+    let after = after.strip_prefix('.').unwrap_or(after).trim();
+    if !is_currency_mark(before.trim())
+        || !(matches!(after, "/=" | "/-") || is_currency_mark(after))
+    {
+        return None;
+    }
+    let (whole, fraction) = number.split_once('.').unwrap_or((number, ""));
+    let mut groups = whole.trim_start_matches(['-', '+']).split([',', ' ']);
+    let first = groups.next().unwrap_or("").len();
+    let rest: Vec<&str> = groups.collect();
+    let grouped = !rest.is_empty();
+    if grouped && (!(1..=3).contains(&first) || rest.iter().any(|g| g.len() != 3)) {
+        return None;
+    }
+    if fraction.contains([',', ' ']) {
+        return None;
+    }
+    let cleaned: String = number.chars().filter(|c| !matches!(c, ',' | ' ')).collect();
     let n: f64 = cleaned.parse().ok().filter(|n: &f64| n.is_finite())?;
     Some(if negative { -n } else { n })
 }
 
-/// An ISO date (`2026-11-18`) as a spreadsheet serial number.
+fn line_breaks(text: String) -> String {
+    if !text.contains("<br") && !text.contains("<BR") {
+        return text;
+    }
+    ["<br>", "<br/>", "<br />", "<BR>", "<BR/>", "<BR />"]
+        .iter()
+        .fold(text, |t, tag| t.replace(tag, "\n"))
+        .split('\n')
+        .map(str::trim)
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+/// Nothing, a currency sign, a three-letter code or one of the ways people here write shillings.
+fn is_currency_mark(text: &str) -> bool {
+    let t = text.strip_suffix('.').unwrap_or(text);
+    let code = t.len() == 3 && t.chars().all(|c| c.is_ascii_uppercase());
+    code || matches!(
+        t.to_ascii_lowercase().as_str(),
+        "" | "$"
+            | "us$"
+            | "\u{20ac}"
+            | "\u{a3}"
+            | "ugx"
+            | "ush"
+            | "ushs"
+            | "sh"
+            | "shs"
+            | "ksh"
+            | "kes"
+            | "tsh"
+            | "usd"
+            | "eur"
+            | "gbp"
+    )
+}
+
 /// A spreadsheet's own date serial (`46329`, or `46329.5` with a time), which is how an imported
 /// workbook's dates are held: one that cannot be a date (a year 1900 or earlier, past 9999) is not.
 fn parse_serial(text: &str) -> Option<f64> {
@@ -480,6 +595,7 @@ fn parse_serial(text: &str) -> Option<f64> {
     (n.is_finite() && (1.0..2_958_466.0).contains(&n)).then_some(n)
 }
 
+/// An ISO date (`2026-11-18`) as a spreadsheet serial number.
 fn parse_date(text: &str) -> Option<f64> {
     let mut parts = text.get(..10)?.split('-');
     let (y, m, d): (i64, i64, i64) = (
@@ -546,4 +662,54 @@ fn unique_names(specs: &[SheetSpec]) -> Vec<String> {
 /// A1-style reference for a zero-based column and row.
 pub(crate) fn cell_ref(col: u32, row: usize) -> String {
     format!("{}{}", column_name(col), row + 1)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn amounts_are_read_the_ways_people_write_them_and_words_are_not_amounts() {
+        for (text, wanted) in [
+            ("2,700,000", 2_700_000.0),
+            ("2 700 000", 2_700_000.0),
+            ("UGX 2,700,000", 2_700_000.0),
+            ("UGX -500", -500.0),
+            ("-UGX 500", -500.0),
+            ("ush 4,500", 4_500.0),
+            ("150,000/=", 150_000.0),
+            ("Shs. 150,000/=", 150_000.0),
+            ("98,000 UGX", 98_000.0),
+            ("$12.50", 12.5),
+            ("(40)", -40.0),
+            ("(1,250.75)", -1_250.75),
+            (".5", 0.5),
+            ("-3", -3.0),
+            ("1200", 1_200.0),
+        ] {
+            assert_eq!(parse_number(text), Some(wanted), "{text}");
+        }
+        for words in [
+            "",
+            "about 5",
+            "Room 12",
+            "1,5",
+            "12,34",
+            "5 10",
+            "3 bags",
+            "1.2.3",
+            "2026-12-01",
+            "n/a",
+            "UGX",
+            "-",
+        ] {
+            assert_eq!(parse_number(words), None, "{words}");
+        }
+    }
+
+    #[test]
+    fn a_line_break_written_in_a_note_is_one_in_the_cell() {
+        assert_eq!(line_breaks("Rice <br> basmati".into()), "Rice\nbasmati");
+        assert_eq!(line_breaks("a < b".into()), "a < b");
+    }
 }

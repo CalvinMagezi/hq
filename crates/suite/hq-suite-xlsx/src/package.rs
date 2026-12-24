@@ -3,7 +3,7 @@
 use std::io::{Cursor, Write};
 
 use crate::XlsxError;
-use crate::cells::{Built, BuiltSheet, CachedValue, Cell, Layout, Style, cell_ref};
+use crate::cells::{Built, BuiltSheet, CachedValue, Cell, Layout, Style, body_style, cell_ref};
 use crate::chart::{ChartSpec, chart_xml, drawing_rels, drawing_xml};
 
 const MAIN_NS: &str = "http://schemas.openxmlformats.org/spreadsheetml/2006/main";
@@ -30,7 +30,7 @@ pub(crate) fn pack(built: &Built, charts: &[ChartSpec]) -> Result<Vec<u8>, XlsxE
             content_types(built.sheets.len(), charts, built.sheets.len()),
         ),
         ("_rels/.rels".into(), root_rels()),
-        ("xl/workbook.xml".into(), workbook(&built.sheets)),
+        ("xl/workbook.xml".into(), workbook(&built.sheets, charts)),
         (
             "xl/_rels/workbook.xml.rels".into(),
             workbook_rels(built.sheets.len()),
@@ -61,7 +61,7 @@ pub(crate) fn pack(built: &Built, charts: &[ChartSpec]) -> Result<Vec<u8>, XlsxE
             ));
             parts.push((
                 format!("xl/drawings/drawing{n}.xml"),
-                drawing_xml(sheet.widths.len(), mine.len()),
+                drawing_xml(sheet.widths.len(), sheet.heading_rows + 1, mine.len()),
             ));
             parts.push((
                 format!("xl/drawings/_rels/drawing{n}.xml.rels"),
@@ -131,7 +131,10 @@ fn root_rels() -> String {
     )
 }
 
-fn workbook(sheets: &[BuiltSheet]) -> String {
+/// Rows that fit on one printed page, whatever the scale.
+const ONE_PAGE_ROWS: usize = 25;
+
+fn workbook(sheets: &[BuiltSheet], charts: &[ChartSpec]) -> String {
     let mut s = format!(
         r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?><workbook xmlns="{MAIN_NS}" xmlns:r="{REL_NS}"><sheets>"#
     );
@@ -143,8 +146,29 @@ fn workbook(sheets: &[BuiltSheet]) -> String {
             n = i + 1
         ));
     }
+    s.push_str("</sheets>");
+    // A long table prints its header row at the top of every page. Not a short one beside charts:
+    // the charts run on to pages the table never reaches, and its header would stand there alone.
+    let titled: String = sheets
+        .iter()
+        .enumerate()
+        .filter(|(_, sh)| sh.layout.is_none() && sh.rows.len() > sh.heading_rows + 1)
+        .filter(|(i, sh)| {
+            sh.rows.len() > ONE_PAGE_ROWS || !charts.iter().any(|c| c.sheet == *i)
+        })
+        .map(|(i, sh)| {
+            format!(
+                r#"<definedName name="_xlnm.Print_Titles" localSheetId="{i}">'{}'!$1:${}</definedName>"#,
+                esc(&sh.name.replace('\'', "''")),
+                sh.heading_rows + 1
+            )
+        })
+        .collect();
+    if !titled.is_empty() {
+        s.push_str(&format!("<definedNames>{titled}</definedNames>"));
+    }
     // Ask the program to recalculate on open, so a formula stored without a value is filled in.
-    s.push_str(r#"</sheets><calcPr fullCalcOnLoad="1"/></workbook>"#);
+    s.push_str(r#"<calcPr fullCalcOnLoad="1"/></workbook>"#);
     s
 }
 
@@ -184,14 +208,10 @@ impl StyleTable {
             if !sh.total_rows.is_empty() && !all.contains(&(Style::Plain, false, true)) {
                 all.push((Style::Plain, false, true));
             }
-            for (r, row) in sh.rows.iter().enumerate() {
+            for (r, row) in sh.rows.iter().enumerate().skip(sh.heading_rows + 1) {
                 for (c, cell) in row {
-                    let style = match cell {
-                        Cell::Number(_, s) | Cell::Formula { style: s, .. } => s,
-                        _ => continue,
-                    };
                     let entry = (
-                        style.clone(),
+                        body_style(cell, sh.layout.is_some()),
                         r > 0 && sh.is_unlocked(*c),
                         sh.total_rows.contains(&r),
                     );
@@ -218,9 +238,17 @@ impl StyleTable {
             Style::Date => Some("yyyy-mm-dd".into()),
             Style::Money(code) => {
                 let decimals = if is_whole_currency(code) { "" } else { ".00" };
-                Some(format!("\"{}\" #,##0{decimals}", code.to_uppercase()))
+                // The minus sits by the figure, as the note, the phone and the PDF write it.
+                let code = code.to_uppercase();
+                Some(format!(
+                    "\"{code}\" #,##0{decimals};\"{code}\" -#,##0{decimals}"
+                ))
             }
-            Style::Plain | Style::Header | Style::HeaderRight => None,
+            Style::Plain
+            | Style::Text { .. }
+            | Style::Number
+            | Style::Header
+            | Style::HeaderRight => None,
         }
     }
 
@@ -263,11 +291,21 @@ impl StyleTable {
                 (false, false) => (0, 0, 0),
             };
             let align = match style {
-                Style::Header => r#"<alignment horizontal="left" vertical="center" wrapText="1"/>"#,
+                Style::Header => {
+                    r#"<alignment horizontal="left" vertical="center" wrapText="1" indent="1"/>"#
+                }
                 Style::HeaderRight => {
                     r#"<alignment horizontal="right" vertical="center" wrapText="1"/>"#
                 }
-                _ => "",
+                // Dates line up with their header and with words, not against the next column.
+                Style::Text { wrap: false } | Style::Date => {
+                    r#"<alignment horizontal="left" vertical="top" indent="1"/>"#
+                }
+                Style::Text { wrap: true } => {
+                    r#"<alignment horizontal="left" vertical="top" wrapText="1" indent="1"/>"#
+                }
+                Style::Plain => "",
+                _ => r#"<alignment vertical="top"/>"#,
             };
             let protection = if *unlocked {
                 r#"<protection locked="0"/>"#
@@ -374,6 +412,7 @@ fn sheet_xml(sheet: &BuiltSheet, styles: &StyleTable, drawing: bool) -> String {
                 header,
                 total,
                 numeric: sheet.numeric_cols.contains(c),
+                exchange: sheet.layout.is_some(),
             };
             s.push_str(&cell_xml(&cell_ref(*c, r), cell, kind, unlocked, styles));
         }
@@ -420,6 +459,8 @@ struct RowKind {
     header: bool,
     total: bool,
     numeric: bool,
+    /// An exchange sheet keeps the default look under its header.
+    exchange: bool,
 }
 
 fn blank_xml(at: &str, header: bool, total: bool, styles: &StyleTable) -> String {
@@ -435,31 +476,24 @@ fn cell_xml(at: &str, cell: &Cell, kind: RowKind, unlocked: bool, styles: &Style
         0 => String::new(),
         n => format!(r#" s="{n}""#),
     };
+    let body = style_attr(&body_style(cell, kind.exchange));
     match cell {
         Cell::Text(t) => {
-            let style = if kind.header {
-                style_attr(if kind.numeric {
-                    &Style::HeaderRight
-                } else {
-                    &Style::Header
-                })
+            let style = if !kind.header {
+                body
+            } else if kind.numeric {
+                style_attr(&Style::HeaderRight)
             } else {
-                style_attr(&Style::Plain)
+                style_attr(&Style::Header)
             };
             format!(
                 r#"<c r="{at}"{style} t="inlineStr"><is><t xml:space="preserve">{}</t></is></c>"#,
                 esc(t)
             )
         }
-        Cell::Number(n, style) => {
-            format!(r#"<c r="{at}"{}><v>{}</v></c>"#, style_attr(style), num(*n))
-        }
-        Cell::Bool(b) => format!(
-            r#"<c r="{at}"{} t="b"><v>{}</v></c>"#,
-            style_attr(&Style::Plain),
-            u8::from(*b)
-        ),
-        Cell::Formula { text, value, style } => {
+        Cell::Number(n, _) => format!(r#"<c r="{at}"{body}><v>{}</v></c>"#, num(*n)),
+        Cell::Bool(b) => format!(r#"<c r="{at}"{body} t="b"><v>{}</v></c>"#, u8::from(*b)),
+        Cell::Formula { text, value, .. } => {
             let (kind, v) = match value {
                 Some(CachedValue::Number(n)) => (String::new(), format!("<v>{}</v>", num(*n))),
                 Some(CachedValue::Text(t)) => (r#" t="str""#.into(), format!("<v>{}</v>", esc(t))),
@@ -469,11 +503,7 @@ fn cell_xml(at: &str, cell: &Cell, kind: RowKind, unlocked: bool, styles: &Style
                 Some(CachedValue::Error(e)) => (r#" t="e""#.into(), format!("<v>{}</v>", esc(e))),
                 None => (String::new(), String::new()),
             };
-            format!(
-                r#"<c r="{at}"{}{kind}><f>{}</f>{v}</c>"#,
-                style_attr(style),
-                esc(text)
-            )
+            format!(r#"<c r="{at}"{body}{kind}><f>{}</f>{v}</c>"#, esc(text))
         }
     }
 }

@@ -124,7 +124,7 @@ fn part_of(heading: &str, current: Part) -> Option<Part> {
     })
 }
 
-/// `[Ada Lovelace] Send the plan` or `Ada Lovelace will send the plan`.
+/// `[Ada Lovelace] Send the plan`, or `Ada Lovelace will send the plan` (`Ada will` too).
 fn action(text: &str, known: &[String]) -> Action {
     let text = plain(text);
     if let Some(rest) = text.strip_prefix('[')
@@ -146,7 +146,13 @@ fn action(text: &str, known: &[String]) -> Action {
     let lower = text.to_lowercase();
     let owners = known
         .iter()
-        .filter(|name| lower.starts_with(&format!("{} will ", name.to_lowercase())))
+        .filter(|name| {
+            let name = name.to_lowercase();
+            let first = name.split_whitespace().next().unwrap_or_default();
+            [name.as_str(), first]
+                .iter()
+                .any(|n| !n.is_empty() && lower.starts_with(&format!("{n} will ")))
+        })
         .take(1)
         .cloned()
         .collect();
@@ -281,16 +287,18 @@ fn dated(meeting: NaiveDate, month: u32, day: u32) -> Option<NaiveDate> {
     }
 }
 
-/// Reads "by Wednesday of next week", "by Friday", "before December 18", "by tomorrow" and the
-/// like. A date needs a word that makes it a deadline; anything unclear gives no date.
+/// Reads "by Wednesday of next week", "by end of day Friday", "before December 18", "by 5pm
+/// tomorrow" and the like. A date needs a word that makes it a deadline; anything unclear gives no date.
 pub fn when(text: &str, meeting: NaiveDate) -> When {
     static DEADLINE: LazyLock<Regex> = LazyLock::new(|| {
         Regex::new(
             r"(?ix)\b(?:by|before|due(?:\s+on|\s+by)?|no\s+later\s+than|deadline(?:\s+of|\s+is)?)\s+
-            (?:the\s+)?(?:end\s+of\s+(?:the\s+)?(?:day\s+on\s+)?)?
+            (?:the\s+)?
+            (?:(?:end\s+of\s+(?:the\s+)?day|end\s+of|eod|cob|close\s+of\s+business
+                 |noon|\d{1,2}(?::\d{2}|(?::\d{2})?\s*[ap]\.?m\.?))\s+(?:on\s+)?)?
             (?:
                 (?P<iso>\d{4}-\d{2}-\d{2})
-              | (?P<today>today|day\b|eod\b)
+              | (?P<today>today|(?:end\s+of\s+(?:the\s+)?day|eod|cob|close\s+of\s+business)\b)
               | (?P<tomorrow>tomorrow)
               | (?P<wd>monday|tuesday|wednesday|thursday|friday|saturday|sunday)
                     (?P<nw>\s+(?:of\s+)?next\s+week)?
@@ -335,19 +343,29 @@ pub fn when(text: &str, meeting: NaiveDate) -> When {
     When { due, start }
 }
 
+/// The first sentence of `text`. The stop after an initial or a person's title ends nothing.
+fn first_sentence(text: &str) -> &str {
+    const TITLES: [&str; 8] = ["mr", "mrs", "ms", "dr", "prof", "st", "no", "vs"];
+    text.match_indices(". ")
+        .map(|(at, _)| &text[..at])
+        .find(|head| {
+            let word = head.rsplit([' ', '.']).next().unwrap_or_default();
+            let initial = word.chars().count() == 1 && word.chars().all(char::is_uppercase);
+            !initial && !TITLES.contains(&word.to_lowercase().as_str())
+        })
+        .unwrap_or(text)
+        .trim_end_matches('.')
+}
+
 /// A short task title: the label before the first colon, else the first sentence.
 pub fn task_title(text: &str) -> String {
     const MAX: usize = 90;
+    // A label's colon has a space after it; the one in "10:30" or a link does not.
     let label = text
-        .split_once(':')
+        .split_once(": ")
         .map(|(label, _)| label.trim())
         .filter(|l| l.chars().count() >= 4 && l.chars().count() <= MAX);
-    let title = label.unwrap_or_else(|| {
-        text.split(". ")
-            .next()
-            .unwrap_or(text)
-            .trim_end_matches('.')
-    });
+    let title = label.unwrap_or_else(|| first_sentence(text));
     if title.chars().count() <= MAX {
         return title.to_string();
     }

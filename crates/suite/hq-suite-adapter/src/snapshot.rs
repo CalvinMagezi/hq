@@ -39,7 +39,8 @@ fn cell(s: &str) -> String {
     s.replace('|', "\\|").replace(['\n', '\r'], " ")
 }
 
-fn table(header: &[String], rows: &[Vec<String>]) -> String {
+/// A table with the columns in `right` lined up on their last digit.
+fn table(header: &[String], rows: &[Vec<String>], right: &[bool]) -> String {
     let width = header.len().max(1);
     let mut out = format!(
         "| {} |\n|{}\n",
@@ -48,7 +49,15 @@ fn table(header: &[String], rows: &[Vec<String>]) -> String {
             .map(|h| cell(h))
             .collect::<Vec<_>>()
             .join(" | "),
-        "---|".repeat(width)
+        (0..width)
+            .map(|c| {
+                if right.get(c) == Some(&true) {
+                    "---:|"
+                } else {
+                    "---|"
+                }
+            })
+            .collect::<String>()
     );
     for r in rows {
         let mut cells: Vec<String> = r.iter().map(|c| cell(c)).collect();
@@ -86,6 +95,8 @@ fn sheet_table(vault: &Path, note: &str, index: usize) -> Result<String> {
     let rows_wanted = first.row_count.min(MAX_SHEET_ROWS);
     let cols_wanted = first.col_count.min(MAX_SHEET_COLS);
     let mut grid: Vec<Vec<String>> = vec![Vec::new(); rows_wanted as usize];
+    // Per column: has it a figure under the header, and has it any words there.
+    let mut figures = vec![(false, false); cols_wanted as usize];
     let mut col0 = 0;
     while col0 < cols_wanted {
         let mut row0 = 0;
@@ -94,6 +105,13 @@ fn sheet_table(vault: &Path, note: &str, index: usize) -> Result<String> {
             for (r, row) in w.rows.iter().enumerate() {
                 let at = row0 as usize + r;
                 if at < grid.len() {
+                    for (c, cell) in row.iter().enumerate().filter(|_| at > 0) {
+                        let date = w.columns.get(c).is_some_and(|k| k.kind == "date");
+                        if let Some(seen) = figures.get_mut(col0 as usize + c) {
+                            seen.0 |= cell.number && !date;
+                            seen.1 |= !cell.number && !cell.text.trim().is_empty() && !cell.formula;
+                        }
+                    }
                     // A figure stays on one line: "UGX 12,100,000" must not break after "UGX".
                     grid[at].extend(row.iter().map(|c| {
                         if c.number {
@@ -110,11 +128,24 @@ fn sheet_table(vault: &Path, note: &str, index: usize) -> Result<String> {
     }
     let mut rows = grid.into_iter();
     let header = rows.next().unwrap_or_default();
-    let body: Vec<Vec<String>> = rows.collect();
+    let mut body: Vec<Vec<String>> = rows.collect();
+    // The closing line of a ledger reads as one, as it does in the workbook.
+    for row in body
+        .iter_mut()
+        .filter(|r| hq_suite_xlsx::is_total_row(r.as_slice()))
+    {
+        for c in row
+            .iter_mut()
+            .filter(|c| !c.trim().is_empty() && !c.contains('*'))
+        {
+            *c = format!("**{}**", c.trim());
+        }
+    }
+    let right: Vec<bool> = figures.iter().map(|(n, words)| *n && !words).collect();
     let mut out = format!(
         "**{}**\n\n{}",
         first.name.replace('*', ""),
-        table(&header, &body)
+        table(&header, &body, &right)
     );
     if first.row_count > MAX_SHEET_ROWS || first.col_count > MAX_SHEET_COLS {
         out.push_str(&format!(
@@ -240,7 +271,8 @@ pub fn prepare(vault: &Path, note: &str) -> Result<Prepared> {
     }
     if tabled > 0 {
         kept.push(format!(
-            "{tabled} chart(s) too large or of a kind that is not drawn (area, stacked, scatter) are shown as tables of their values"
+            "{} too large or of a kind that is not drawn (area, stacked, scatter) shown as a table of values",
+            crate::edit_plan::plural(tabled, "chart", "charts")
         ));
     }
     if sheets > 0 {
@@ -261,7 +293,8 @@ pub fn prepare(vault: &Path, note: &str) -> Result<Prepared> {
     }
     if missing > 0 {
         fidelity.push_str(&format!(
-            " {missing} item(s) could not be calculated and say so in the file."
+            " {} could not be calculated, and the file says so.",
+            crate::edit_plan::plural(missing, "item", "items")
         ));
     }
     if capped {
@@ -322,8 +355,34 @@ mod tests {
         );
         assert!(p.text.contains("A number could not be shown"), "{}", p.text);
         assert!(p.fidelity.contains("harts are drawn") && p.fidelity.contains("comments"));
-        assert!(p.fidelity.contains("1 item(s) could not be calculated"));
+        assert!(p.fidelity.contains("1 item could not be calculated"));
         assert!(p.landscape);
+    }
+
+    #[test]
+    fn phone_numbers_keep_their_zero_figures_line_up_and_a_total_stands_out() {
+        let d = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(d.path().join("Notebooks")).unwrap();
+        let note = "# Ledger\n\n```sheet name=L types=\"date,text,,ugx\"\n| on | phone | ref | amount |\n|---|---|---|---|\n| 2026-12-01 | 0772000001 | 0012 | -4200 |\n| 2026-12-02 | +256772000002 | 1 | 900 |\n| Total |  |  | =SUM(D2:D3) |\n```\n";
+        std::fs::write(d.path().join("Notebooks/l.md"), note).unwrap();
+        let p = prepare(d.path(), "Notebooks/l.md").unwrap();
+        assert!(p.text.contains("|---|---|---|---:|"), "{}", p.text);
+        assert!(
+            p.text
+                .contains("| 2026-12-01 | 0772000001 | 0012 | UGX\u{a0}-4,200 |"),
+            "{}",
+            p.text
+        );
+        assert!(p.text.contains("| +256772000002 |"), "{}", p.text);
+        assert!(
+            p.text.contains("| **Total** |  |  | **UGX\u{a0}-3,300** |"),
+            "{}",
+            p.text
+        );
+        let (csv, _) = crate::author::sheet_bytes(note, "csv").unwrap().unwrap();
+        let csv = String::from_utf8(csv).unwrap();
+        assert!(csv.contains("2026-12-01,0772000001,0012,-4200\n"), "{csv}");
+        assert!(csv.contains(",+256772000002,1,900\n"), "{csv}");
     }
 
     #[test]
@@ -388,7 +447,7 @@ mod tests {
         assert!(p.fidelity.contains("harts are drawn"), "{}", p.fidelity);
         assert!(
             p.fidelity
-                .contains("1 chart(s) too large or of a kind that is not drawn"),
+                .contains("1 chart too large or of a kind that is not drawn"),
             "{}",
             p.fidelity
         );

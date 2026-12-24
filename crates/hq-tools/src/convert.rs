@@ -85,20 +85,7 @@ impl HqTool for ConvertToMarkdownTool {
             .and_then(|v| v.as_str())
             .ok_or_else(|| anyhow::anyhow!("missing required arg: path"))?;
 
-        // A relative path that is not found as given is looked for in the vault, which is where
-        // an agent that has just listed files will have found it.
-        let given = PathBuf::from(path_str);
-        let in_vault = self.vault_path.join(&given);
-        let path = if given.is_absolute() || given.exists() || !in_vault.exists() {
-            given
-        } else {
-            in_vault
-        };
-
-        if !path.exists() {
-            anyhow::bail!("file not found: {}", path.display());
-        }
-        refuse_private_data(&path, &self.vault_path)?;
+        let path = file_to_read(path_str, &self.vault_path)?;
 
         let ocr = if args.get("ocr").and_then(Value::as_bool).unwrap_or(true) {
             OcrMode::Auto
@@ -150,6 +137,23 @@ fn refuse_protected_output(dest: &Path, vault: &Path) -> Result<()> {
         );
     }
     Ok(())
+}
+
+/// The file a tool was asked to read. A relative path that is not found as given is looked for in
+/// the vault, which is where an agent that has just listed files, or been sent a photo, found it.
+fn file_to_read(given: &str, vault: &Path) -> Result<PathBuf> {
+    let given = PathBuf::from(given);
+    let in_vault = vault.join(&given);
+    let path = if given.is_absolute() || given.exists() || !in_vault.exists() {
+        given
+    } else {
+        in_vault
+    };
+    if !path.exists() {
+        anyhow::bail!("file not found: {}", path.display());
+    }
+    refuse_private_data(&path, vault)?;
+    Ok(path)
 }
 
 /// `_data` holds HQ's database and keys and the owner's private records. A tool that reads a file
@@ -474,7 +478,7 @@ impl HqTool for VaultExportTool {
          a file or zip). Frontmatter is dropped, [[wikilinks]] become plain text, callouts become boxes, \
          and images are embedded only when they live inside the vault. Saved to \
          Exports/<note>.<ext> in the vault unless `output` is given; the web UI serves it from the \
-         returned `web_path`. Pass `brand` for a client's accent colour and font. For pptx, or a docx built on a\
+         returned `web_path`. Pass `brand` for a client's accent colour and font. For pptx, or a docx built on a \
          brand's Word template, use convert_from_markdown."
     }
 
@@ -525,7 +529,9 @@ impl HqTool for VaultExportPdfTool {
 
 // ─── OcrExtractTextTool ─────────────────────────────────────────────────────
 
-pub struct OcrExtractTextTool;
+pub struct OcrExtractTextTool {
+    vault_path: PathBuf,
+}
 
 #[async_trait]
 impl HqTool for OcrExtractTextTool {
@@ -547,7 +553,7 @@ impl HqTool for OcrExtractTextTool {
             "properties": {
                 "path": {
                     "type": "string",
-                    "description": "Absolute or relative path to the image file (png, jpg, jpeg, tiff, bmp, gif, webp)."
+                    "description": "Absolute path, or a path relative to the vault, to the image file (png, jpg, jpeg, tiff, bmp, gif, webp)."
                 }
             },
             "required": ["path"]
@@ -568,11 +574,7 @@ impl HqTool for OcrExtractTextTool {
             .and_then(|v| v.as_str())
             .ok_or_else(|| anyhow::anyhow!("missing required arg: path"))?;
 
-        let path = PathBuf::from(path_str);
-
-        if !path.exists() {
-            anyhow::bail!("file not found: {}", path.display());
-        }
+        let path = file_to_read(path_str, &self.vault_path)?;
 
         info!(path = %path.display(), "ocr_extract_text: running OCR");
 
@@ -613,8 +615,8 @@ pub fn create_convert_tools(vault_path: PathBuf) -> Vec<Box<dyn HqTool>> {
         Box::new(VaultExportPdfTool {
             vault_path: vault_path.clone(),
         }),
-        Box::new(FileDeliverTool::new(vault_path)),
-        Box::new(OcrExtractTextTool),
+        Box::new(FileDeliverTool::new(vault_path.clone())),
+        Box::new(OcrExtractTextTool { vault_path }),
     ]
 }
 
@@ -843,6 +845,11 @@ mod import_tests {
         ] {
             let out = tool(&dir).execute(json!({"path": path})).await;
             assert!(out.is_err(), "{path} was readable");
+            let picture = OcrExtractTextTool {
+                vault_path: dir.path().to_path_buf(),
+            };
+            let refused = picture.execute(json!({"path": path})).await.unwrap_err();
+            assert!(refused.to_string().contains("no tool reads"), "{refused}");
         }
     }
 
@@ -888,6 +895,11 @@ mod import_tests {
                 .as_str()
                 .unwrap()
                 .starts_with(&*dir.path().to_string_lossy())
+        );
+        // A photo sent in the chat is named the same way when its text is read.
+        assert_eq!(
+            file_to_read("_media/2026-09-19/invoice.rtf", dir.path()).unwrap(),
+            dir.path().join("_media/2026-09-19/invoice.rtf")
         );
     }
 

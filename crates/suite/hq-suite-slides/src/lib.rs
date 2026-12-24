@@ -398,4 +398,15 @@ mod look_tests {
         assert!(!centered(4), "a nested bullet is a list, not a statement");
         assert!(!centered(5), "text above a table keeps its place");
     }
+
+    #[test]
+    fn a_line_break_is_an_element_of_its_own() {
+        let md = "## A\n\n- one<br>two\n\n## B\n\n| a | b |\n|---|---|\n| x<br>y | 1 |\n";
+        let (_, bytes, _) = pptx_from_markdown("T", md, &|_| None).unwrap();
+        let slides: String = (2..=3)
+            .map(|n| part(&bytes, &format!("ppt/slides/slide{n}.xml")))
+            .collect();
+        assert_eq!(slides.matches("<a:br>").count(), 2, "{slides}");
+        assert!(slides.contains("<a:t>x</a:t>") && slides.contains("<a:t>y</a:t>"));
+    }
 }

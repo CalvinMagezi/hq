@@ -21,6 +21,8 @@ const WEIGHT_INITIATIVE: f64 = 0.1;
 const TITLE_TERM_BOOST: f64 = 3.0;
 const MIN_TERM_LEN: usize = 3;
 const MAX_EVIDENCE_TERMS: usize = 5;
+/// How far a score summed from the postings may be from the same score summed pair by pair.
+const SCORE_SLACK: f64 = 1e-9;
 pub const DEFAULT_SYNC_BUDGET: usize = 200;
 const MAX_SYNC_ROUNDS: usize = 20;
 pub const MAX_RESULTS: usize = 25;
@@ -425,7 +427,7 @@ fn neighbours(
             }
         }
     }
-    let mut scored: Vec<(usize, f64, Value)> = Vec::new();
+    let mut likely: Vec<(usize, f64)> = Vec::new();
     for j in scratch.list.iter().map(|j| *j as usize) {
         let denom = corpus.norms[i] * corpus.norms[j];
         let cosine = if denom > 0.0 {
@@ -445,14 +447,26 @@ fn neighbours(
             0.0
         };
         // A hair under the threshold so float order never drops a pair `compare` would keep.
-        if WEIGHT_TEXT * cosine + WEIGHT_TAGS * overlap + initiative < MIN_SCORE - 1e-9 {
-            continue;
-        }
-        if let Some((score, evidence)) = corpus.compare(i, j) {
-            scored.push((j, score, evidence));
+        let score = WEIGHT_TEXT * cosine + WEIGHT_TAGS * overlap + initiative;
+        if score >= MIN_SCORE - SCORE_SLACK {
+            likely.push((j, score));
         }
     }
     scratch.clear();
+    // Only the best few are explained: a task written from a template is a little like thousands of
+    // others, and explaining each of them took minutes. All that tie with the last place stay in.
+    if likely.len() > MAX_EDGES_PER_TASK {
+        likely.sort_by(|a, b| b.1.total_cmp(&a.1));
+        let last = likely[MAX_EDGES_PER_TASK - 1].1;
+        likely.retain(|(_, score)| *score >= last - 2.0 * SCORE_SLACK);
+    }
+    let mut scored: Vec<(usize, f64, Value)> = likely
+        .into_iter()
+        .filter_map(|(j, _)| {
+            let (score, evidence) = corpus.compare(i, j)?;
+            Some((j, score, evidence))
+        })
+        .collect();
     scored.sort_by(|a, b| {
         b.1.total_cmp(&a.1)
             .then(corpus.docs[a.0].id.cmp(&corpus.docs[b.0].id))
@@ -506,12 +520,11 @@ fn read_snapshot(conn: &Connection) -> Result<Snapshot> {
 
 /// Derives the neighbours of the stale tasks `todo` (indexes into the snapshot's rows). Takes
 /// no lock and writes nothing, so however long it runs, nobody waits for it.
-fn derive(corpus: &Corpus, todo: &[usize]) -> Vec<Derived> {
-    let postings = Postings::new(corpus);
+fn derive(corpus: &Corpus, postings: &Postings, todo: &[usize]) -> Vec<Derived> {
     let mut scratch = Scratch::new(corpus.docs.len());
     todo.iter()
         .map(|i| {
-            let edges = neighbours(corpus, &postings, &mut scratch, *i)
+            let edges = neighbours(corpus, postings, &mut scratch, *i)
                 .into_iter()
                 .map(|(j, score, evidence)| (corpus.docs[j].id.clone(), score, evidence))
                 .collect();
@@ -599,9 +612,9 @@ fn run(conn: &Connection, budget: usize, rounds: usize) -> Result<SyncReport> {
     let corpus = if snapshot.stale.is_empty() {
         None
     } else {
-        Some(Corpus::new(
-            snapshot.rows.into_iter().map(doc_from_row).collect(),
-        ))
+        let corpus = Corpus::new(snapshot.rows.into_iter().map(doc_from_row).collect());
+        let postings = Postings::new(&corpus);
+        Some((corpus, postings))
     };
     let mut gone = snapshot.gone;
     let mut stale = snapshot.stale;
@@ -609,7 +622,7 @@ fn run(conn: &Connection, budget: usize, rounds: usize) -> Result<SyncReport> {
         let take = stale.len().min(budget);
         let todo: Vec<usize> = stale.drain(..take).collect();
         let indexed = match &corpus {
-            Some(corpus) => derive(corpus, &todo),
+            Some((corpus, postings)) => derive(corpus, postings, &todo),
             None => Vec::new(),
         };
         report.reindexed += indexed.len();

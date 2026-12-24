@@ -69,8 +69,8 @@ fn text(s: &str) -> String {
         match c {
             '\\' => out.push_str("\\\\"),
             '"' => out.push_str("\\\""),
-            '\n' | '\r' => out.push(' '),
-            '\t' => out.push(' '),
+            '\n' => out.push_str("\"#linebreak()#\""),
+            '\r' | '\t' => out.push(' '),
             c if c.is_control() => {}
             c => out.push(c),
         }
@@ -155,7 +155,7 @@ impl Build<'_> {
                     let indent = f64::from(*level) * 26.0 * size / 24.0;
                     let _ = writeln!(
                         out,
-                        "#block(below: {b}pt, inset: (left: {indent}pt))[#grid(columns: ({g}pt, 1fr), text(fill: rgb(\"#{accent}\"))[•], [{}])]",
+                        "#block(below: {b}pt, inset: (left: {indent}pt))[#grid(align: top, columns: ({g}pt, 1fr), text(fill: rgb(\"#{accent}\"))[•], [{}])]",
                         runs(rs),
                         b = size * 0.7,
                         g = size * 0.8,
@@ -166,7 +166,7 @@ impl Build<'_> {
                     let indent = f64::from(*level) * 26.0 * size / 24.0;
                     let _ = writeln!(
                         out,
-                        "#block(below: {b}pt, inset: (left: {indent}pt))[#grid(columns: ({g}pt, 1fr), text(fill: rgb(\"#{accent}\"), weight: \"bold\")[{number}.], [{}])]",
+                        "#block(below: {b}pt, inset: (left: {indent}pt))[#grid(align: top, columns: ({g}pt, 1fr), text(fill: rgb(\"#{accent}\"), weight: \"bold\")[{number}.], [{}])]",
                         runs(rs),
                         b = size * 0.7,
                         g = size * 1.3,
@@ -261,7 +261,7 @@ impl Build<'_> {
         let fill = bg.map_or(String::new(), |c| format!("fill: rgb(\"#{c}\"), "));
         let color = ink.unwrap_or_else(|| INK.into());
         format!(
-            "#page({fill}margin: (left: 64pt, right: 64pt, top: 96pt, bottom: 52pt), background: place(top + left, rect(width: 100%, height: 10pt, fill: rgb(\"#{accent}\"))), footer: context {{ set text(size: 11pt, fill: rgb(\"#{MUTED}\")); align(right, counter(page).display()) }})[\n#set text(size: {size}pt, fill: rgb(\"#{color}\"))\n#place(top + left, dy: -62pt, text(size: 34pt, weight: \"bold\", fill: rgb(\"#{accent}\"))[{}])\n{body}]\n",
+            "#page({fill}margin: (left: 64pt, right: 64pt, top: 96pt, bottom: 52pt), background: place(top + left, rect(width: 100%, height: 10pt, fill: rgb(\"#{accent}\"))), footer: context {{ set text(size: 11pt, fill: rgb(\"#{MUTED}\")); align(right, counter(page).display()) }})[\n#set text(size: {size}pt, fill: rgb(\"#{color}\"))\n#card-title(rgb(\"#{accent}\"))[{}]\n{body}]\n",
             text(&card.title)
         )
     }
@@ -285,6 +285,9 @@ impl Build<'_> {
     }
 }
 
+/// What a digit takes of the type size in the widest of the fonts a slide may get.
+const EM: f64 = 0.64;
+
 fn table(rows: &[Vec<String>], size: f64, accent: &str, band: &str) -> String {
     let cols = rows.iter().map(Vec::len).max().unwrap_or(0).max(1);
     let longest: Vec<usize> = (0..cols)
@@ -297,25 +300,45 @@ fn table(rows: &[Vec<String>], size: f64, accent: &str, band: &str) -> String {
                 .clamp(4, 40)
         })
         .collect();
-    let widths: Vec<String> = longest.iter().map(|n| format!("{n}fr")).collect();
     // The widest type that still puts every column's longest cell on one line in 832 pt.
     let chars: usize = longest.iter().sum();
-    let fit = (832.0 - 20.0 * cols as f64) / (0.58 * chars as f64);
+    let fit = (832.0 - 20.0 * cols as f64) / (EM * chars as f64);
     let font = (size * 0.78).min(fit).max(10.0);
+    // Each column's share holds its text and the 20 pt of padding beside it, so a phone number in a
+    // narrow column does not run into the border.
+    let widths: Vec<String> = longest
+        .iter()
+        .map(|n| format!("{:.0}fr", *n as f64 * EM * font + 20.0))
+        .collect();
     let mut out = format!(
         "#block(below: {}pt)[#set text(size: {}pt)\n#table(columns: ({}), inset: (x: 10pt, y: 9pt), stroke: 0.5pt + rgb(\"#{RULE}\"), fill: (_, y) => if y == 0 {{ rgb(\"#{accent}\") }} else if calc.odd(y) {{ rgb(\"#{band}\") }} else {{ none }},\n",
         size * 0.5,
         font,
         widths.join(", ")
     );
+    let numeric = |cell: &str| {
+        cell.chars().any(|ch| ch.is_ascii_digit())
+            && cell
+                .chars()
+                .all(|ch| ch.is_ascii_digit() || " ,.%-+UGXSDEURKshA\u{a0}".contains(ch))
+    };
+    // A header sits over its column: to the right when every cell under it is a figure.
+    let figures: Vec<bool> = (0..cols)
+        .map(|c| {
+            let mut cells = rows
+                .iter()
+                .skip(1)
+                .filter_map(|r| r.get(c))
+                .filter(|s| !s.trim().is_empty())
+                .peekable();
+            cells.peek().is_some() && cells.all(|s| numeric(s))
+        })
+        .collect();
     for (r, row) in rows.iter().enumerate() {
-        for c in 0..cols {
+        for (c, figures) in figures.iter().enumerate() {
             let cell = row.get(c).map_or("", String::as_str);
-            let numeric = cell.chars().any(|ch| ch.is_ascii_digit())
-                && cell
-                    .chars()
-                    .all(|ch| ch.is_ascii_digit() || " ,.%-+UGXSDEURKshA\u{a0}".contains(ch));
-            let align = if numeric && r > 0 { "right" } else { "left" };
+            let right = if r == 0 { *figures } else { numeric(cell) };
+            let align = if right { "right" } else { "left" };
             let body = if r == 0 {
                 format!("text(fill: white, weight: \"bold\")[{}]", text(cell))
             } else {
@@ -329,7 +352,8 @@ fn table(rows: &[Vec<String>], size: f64, accent: &str, band: &str) -> String {
     out
 }
 
-const PRELUDE: &str = "#set text(font: (\"Noto Sans\", \"DejaVu Sans\", \"Roboto\", \"Libertinus Serif\"), size: 24pt)\n#set page(width: 960pt, height: 540pt)\n#set par(leading: 0.6em)\n";
+/// The title sits in the 64 pt above a card's content: one line at 34 pt, or two or three smaller.
+const PRELUDE: &str = "#let card-title(color, body) = context {\n  let at(size) = block(width: 832pt, text(size: size, weight: \"bold\", fill: color, body))\n  let size = (34pt, 28pt, 24pt, 22pt, 20pt, 17pt).find(s => measure(at(s)).height <= 48pt)\n  place(top + left, dy: -64pt, at(if size == none { 14pt } else { size }))\n}\n#set text(font: (\"Noto Sans\", \"DejaVu Sans\", \"Roboto\", \"Libertinus Serif\"), size: 24pt)\n#set page(width: 960pt, height: 540pt)\n#set par(leading: 0.6em)\n";
 
 /// Lays the deck out. `fits` says how many pages a Typst source makes (the caller supplies
 /// `hq_export::render::source_page_count`), which is how a card that overflows is found.
@@ -492,5 +516,22 @@ mod tests {
         let pages = layout(&d, &no_pictures, &|_, _| Some(1));
         assert!(pages.source.contains("#0B6E4F"), "{}", pages.source);
         assert!(!pages.source.contains("1F4E79"));
+    }
+
+    #[test]
+    fn a_long_title_gets_smaller_type_and_a_line_break_is_a_line_break() {
+        let d = deck("## A title\n\n- one<br>two\n");
+        let pages = layout(&d, &no_pictures, &|_, _| Some(1));
+        assert!(pages.source.contains("#card-title("), "{}", pages.source);
+        assert!(pages.source.contains("#linebreak()"), "{}", pages.source);
+        // As many words as a title could hold still lay out on the one page.
+        let d = deck(&format!("## {}\n\n- one\n", "word ".repeat(60)));
+        let pages = layout(&d, &no_pictures, &|s, a| {
+            hq_export::render::source_page_count(s, a).ok()
+        });
+        assert!(
+            pages.shrunk.is_empty() && pages.overflowing.is_empty(),
+            "{pages:?}"
+        );
     }
 }

@@ -9,7 +9,7 @@ use crate::crossnote::{Source, source};
 use crate::filter::{Condition, parse_where};
 use anyhow::{Context, Result, bail};
 use hq_suite_calc::{Value, Workbook, column_name};
-use hq_suite_md::sheet::{escape_cell, split_row};
+use hq_suite_md::sheet::{ColType, escape_cell, split_row};
 use hq_suite_md::{BlockType, Document, Op, Patch, RangeRef, TypedBlock, apply};
 use hq_suite_store::{SuitePaths, fsx};
 use serde::Serialize;
@@ -79,8 +79,10 @@ fn table_rows(body: &str) -> Vec<Vec<String>> {
 
 /// `1234567` as `1,234,567`.
 fn grouped(n: f64) -> String {
-    let neg = n < 0.0;
-    let digits = format!("{:.0}", n.abs());
+    // Half a shilling rounds up, as it does in Excel; `{:.0}` alone would round 4500.5 down.
+    let digits = format!("{:.0}", n.abs().round());
+    // What rounds to nothing has no sign: "0", never "-0".
+    let neg = n < 0.0 && digits != "0";
     let mut out = String::new();
     for (i, c) in digits.chars().enumerate() {
         if i > 0 && (digits.len() - i).is_multiple_of(3) {
@@ -117,6 +119,27 @@ fn is_currency_code(kind: &str) -> bool {
     kind.len() == 3
         && kind.chars().all(|c| c.is_ascii_lowercase())
         && !matches!(kind, "int" | "num" | "pct" | "ugx")
+}
+
+/// Whether a typed cell is a code and not an amount, so it must be shown exactly as written: a
+/// phone number (`0772...`, `+256...`), an account number longer than a spreadsheet counts, or
+/// letters that happen to read as a number (`12E4`).
+pub(crate) fn is_code(raw: &str) -> bool {
+    let t = raw.trim();
+    let digits = t.chars().filter(char::is_ascii_digit).count();
+    let leading_zero = t.len() > 1 && t.starts_with('0') && !t.starts_with("0.");
+    digits > 0
+        && t.parse::<f64>().is_ok()
+        && (leading_zero
+            || t.starts_with('+')
+            || digits > 15
+            || t.contains(|c: char| c.is_ascii_alphabetic()))
+}
+
+/// Whether the cell is shown as it was typed: words by the column's own type, or a code in a
+/// column nobody typed.
+fn shown_as_typed(raw: &str, kind: &str) -> bool {
+    !raw.trim_start().starts_with('=') && (kind == "text" || (kind.is_empty() && is_code(raw)))
 }
 
 fn show(value: &Value, kind: &str, print: bool) -> String {
@@ -158,6 +181,31 @@ pub(crate) fn unix_days_now() -> f64 {
     (now - epoch).num_seconds() as f64 / 86_400.0
 }
 
+/// Puts a cell in the engine. An amount typed the way people write it (`150,000`, `UGX 98,000`,
+/// `15%`) counts as its number in a column of numbers, as it does in the Excel file, so a formula
+/// that reads it works out.
+pub(crate) fn set_typed(
+    book: &mut Workbook,
+    sheet: usize,
+    (col, row): (u32, u32),
+    text: &str,
+    ty: Option<&ColType>,
+) {
+    match ty.and_then(|ty| amount_as_written(text, ty)) {
+        Some(n) => book.set_value(sheet, col, row, Value::Num(n)),
+        None => book.set(sheet, col, row, text),
+    };
+}
+
+/// The number in a cell that is not already a plain one or a formula.
+fn amount_as_written(text: &str, ty: &ColType) -> Option<f64> {
+    let t = text.trim();
+    if t.starts_with('=') || t.parse::<f64>().is_ok() {
+        return None;
+    }
+    hq_suite_xlsx::typed_number(t, ty)
+}
+
 /// Every `sheet` block of a note as one workbook, so a formula can read another block by its name
 /// (`=Prices!B2`). A block without a `name` is `Sheet1`, `Sheet2` and so on, in order.
 pub(crate) struct NoteBook {
@@ -182,14 +230,26 @@ impl NoteBook {
         // The engine reads no clock of its own; a note on screen gets today's date here so a
         // `TODAY()` in a calendar or a "days away" column works.
         book.set_clock(unix_days_now());
-        for name in &names {
-            book.add_sheet(name);
+        for (id, name) in names.iter().enumerate() {
+            // Two blocks may carry one name. The second still needs a sheet of its own, or it and
+            // every block after it would show another block's values. A formula reads the first.
+            if book.add_sheet(name) != Some(id) {
+                (2..=names.len() + 1)
+                    .find(|n| book.add_sheet(&format!("{name} ({n})")) == Some(id));
+            }
         }
         let tables: Vec<_> = sheets.iter().map(|b| table_rows(&b.body)).collect();
         for (id, table) in tables.iter().enumerate() {
+            let types = sheets[id]
+                .info
+                .get("types")
+                .and_then(|t| hq_suite_md::sheet::parse_types(t).ok())
+                .unwrap_or_default();
             for (r, row) in table.iter().enumerate() {
                 for (c, text) in row.iter().enumerate().filter(|(_, t)| !t.trim().is_empty()) {
-                    book.set(id, c as u32, r as u32, text);
+                    // The header is words whatever its column holds.
+                    let ty = types.get(c).filter(|_| r > 0);
+                    set_typed(&mut book, id, (c as u32, r as u32), text, ty);
                 }
             }
         }
@@ -263,11 +323,22 @@ fn view_in(
                 .map(|c| {
                     let raw = rows.get(r as usize).and_then(|row| row.get(c as usize));
                     let value = note_book.book.get(index, c, r);
+                    let kind = kind_of(c);
+                    let typed = raw.filter(|t| shown_as_typed(t, &kind));
+                    // On screen an amount reads the way it was written.
+                    let written = raw.filter(|t| {
+                        !print
+                            && r > 0
+                            && ColType::parse(&kind)
+                                .is_some_and(|ty| amount_as_written(t, &ty).is_some())
+                    });
                     CellView {
-                        text: show(&value, &kind_of(c), print),
+                        text: typed
+                            .or(written)
+                            .map_or_else(|| show(&value, &kind, print), |t| t.trim().to_string()),
                         raw: raw.cloned().unwrap_or_default(),
                         formula: raw.is_some_and(|t| t.trim_start().starts_with('=')),
-                        number: matches!(value, Value::Num(_)),
+                        number: typed.is_none() && matches!(value, Value::Num(_)),
                         error: matches!(value, Value::Err(_)),
                     }
                 })
@@ -826,6 +897,34 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_code_is_told_from_an_amount() {
+        for code in [
+            "0772000001",
+            "+256772000001",
+            "12345678901234567",
+            "12E4",
+            " 007 ",
+        ] {
+            assert!(is_code(code), "{code}");
+        }
+        for amount in [
+            "0",
+            "0.5",
+            "12",
+            "-3",
+            "1.10",
+            "",
+            "n/a",
+            "2026-12-01",
+            "Kitende",
+        ] {
+            assert!(!is_code(amount), "{amount}");
+        }
+        assert_eq!(grouped(-0.3), "0");
+        assert_eq!(grouped(-1200.0), "-1,200");
+    }
+
+    #[test]
     fn a_share_reads_as_a_percentage_and_another_currency_keeps_its_cents() {
         assert_eq!(show(&Value::Num(0.4), "pct", true), "40%");
         assert_eq!(show(&Value::Num(0.19082), "pct", true), "19.1%");
@@ -925,6 +1024,36 @@ mod tests {
             tile(d.path(), "Notebooks/stock.md", 0).is_err(),
             "a tile over a range with no numbers in the first sheet says so"
         );
+    }
+
+    #[test]
+    fn an_amount_written_with_commas_a_currency_or_a_percent_sign_works_in_a_formula() {
+        let note = "```sheet name=S types=\"text,int,ugx,pct,ugx\"\n| item | qty | 2,000 | off | value |\n|---|---|---|---|---|\n| Sugar | 1,200 | UGX 4,200 | 10% | =B2*C2*(1-D2) |\n| Salt | 2 | 1,000 | | =B3*C3 |\n| Note | about 5 | | | =SUM(E2:E3) |\n```\n";
+        let d = vault_with(note);
+        let v = view(d.path(), "Notebooks/stock.md", 0, 0, 0).unwrap();
+        assert_eq!(v.rows[1][4].text, "UGX 4,536,000");
+        assert_eq!(v.rows[2][4].text, "UGX 2,000");
+        assert_eq!(v.rows[3][4].text, "UGX 4,538,000");
+        // On screen the cells themselves read as they were written.
+        let written: Vec<&str> = (1..4).map(|c| v.rows[1][c].text.as_str()).collect();
+        assert_eq!(written, ["1,200", "UGX 4,200", "10%"]);
+        assert!(v.rows[1][1].number, "it sits on the right like a number");
+        assert_eq!(v.rows[0][2].text, "2,000", "a header is words");
+        assert!(!v.rows[3][1].number, "words are not an amount");
+    }
+
+    #[test]
+    fn two_sheets_with_one_name_each_keep_their_own_values() {
+        let block = |n: u32| {
+            format!(
+                "```sheet name=Stock types=\"int,int\"\n| a | b |\n|---|---|\n| {n} | =A2*2 |\n```\n\n"
+            )
+        };
+        let d = vault_with(&(block(1) + &block(20) + &block(300)));
+        for (i, wanted) in ["2", "40", "600"].into_iter().enumerate() {
+            let v = view(d.path(), "Notebooks/stock.md", i, 0, 0).unwrap();
+            assert_eq!(v.rows[1][1].text, wanted);
+        }
     }
 
     #[test]
