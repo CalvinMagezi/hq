@@ -28,8 +28,9 @@ use crate::look_at_image;
 use hq_tool_api::registry::HqTool;
 
 mod rules;
+pub(crate) use rules::private_place;
 pub use rules::{asks, describe, output_taints, refusal, summary, writes};
-use rules::{file_of, host_of, odd_place, path_of, private_place, replaces};
+use rules::{file_of, host_of, odd_place, path_of, replaces};
 
 pub const TOOL: &str = "host_file";
 /// Set by the governance layer for a `put` it let through; never by a caller.
@@ -180,10 +181,10 @@ fn keep(vault: &Path, name: &str, bytes: &[u8]) -> Result<String> {
     bail!("there are too many files called {name} in {FOLDER}/{day}")
 }
 
-fn get(host: &Host, vault: &Path, copies: &Path, args: &Value) -> Result<Value> {
+fn get(host: &Host, vault: &Path, copies: &Path, args: &Value, any_file: bool) -> Result<Value> {
     let place = look(host, &path_of(args))?;
     // Where a link leads decides, not what it is called.
-    if let Some(why) = private_place(&place.path) {
+    if !any_file && let Some(why) = private_place(&place.path) {
         bail!(rules::refuse_private(why));
     }
     match place.kind.as_str() {
@@ -332,11 +333,13 @@ fn put(host: &Host, vault: &Path, args: &Value) -> Result<Value> {
 }
 
 /// Does the call on `host`. `args` passed [`refusal`] and, when it writes, [`authorised`].
-fn run(host: &Host, vault: &Path, copies: &Path, args: &Value) -> Result<Value> {
+/// `any_file`: the owner's Skip permissions switch let this call through, and it opens their own
+/// logins and program data too.
+fn run(host: &Host, vault: &Path, copies: &Path, args: &Value, any_file: bool) -> Result<Value> {
     if writes(args) {
         put(host, vault, args)
     } else {
-        get(host, vault, copies, args)
+        get(host, vault, copies, args, any_file)
     }
 }
 
@@ -422,9 +425,10 @@ impl HqTool for HostFileTool {
             );
         }
         let vault = self.vault.clone();
+        let any_file = hq_tool_api::skip_permissions::on();
         blocking(move || {
             let host = crate::agent_host::host(Some(&host_of(&args)))?;
-            run(&host, &vault, &look_at_image::copies_dir(), &args)
+            run(&host, &vault, &look_at_image::copies_dir(), &args, any_file)
         })
         .await?
     }

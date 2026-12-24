@@ -222,7 +222,7 @@ impl Ops for HostOps<'_> {
     }
 
     async fn origin_repo(&self, host: &str, folder: &str) -> Option<String> {
-        use hq_tools::agent_host::{self, ExecAsk};
+        use hq_tools::agent_host::{self, ExecAsk, ExecWall};
         let (host, folder) = (host.to_string(), folder.to_string());
         tokio::task::spawn_blocking(move || {
             // One fixed read-only command, never anything a helper or a page supplied.
@@ -234,6 +234,7 @@ impl Ops for HostOps<'_> {
                         .to_vec(),
                     cwd: folder,
                     timeout_secs: Some(15),
+                    wall: Some(ExecWall::Closed),
                 })
                 .ok()?;
             if out.exit_code != Some(0) {
@@ -267,7 +268,7 @@ impl Ops for HostOps<'_> {
     }
 
     async fn unpushed(&self, host: &str, folder: &str, branch: &str) -> Option<(String, u32)> {
-        use hq_tools::agent_host::{self, ExecAsk};
+        use hq_tools::agent_host::{self, ExecAsk, ExecWall};
         let (host, folder, branch) = (host.to_string(), folder.to_string(), branch.to_string());
         tokio::task::spawn_blocking(move || {
             // Fixed read-only commands on a branch name the pipeline already checked is an `hq/*`
@@ -283,6 +284,7 @@ impl Ops for HostOps<'_> {
                             .collect(),
                         cwd: folder.clone(),
                         timeout_secs: Some(20),
+                        wall: Some(ExecWall::Closed),
                     })
                     .ok()?;
                 (out.exit_code == Some(0)).then(|| out.stdout.trim().to_string())

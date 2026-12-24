@@ -7,8 +7,8 @@
 //! the copy. The real folder stays hidden. The copy is mode 0700, ignores itself in git, and is
 //! removed when the session ends.
 //!
-//! Only strict sandboxes get this, and only when the owner approved revealing the folder for
-//! that helper (the ask a helper makes with `sandbox_request`).
+//! A sandbox that hides the owner's logins gets this, and only when the owner approved revealing
+//! the folder for that helper (the ask a helper makes with `sandbox_request`).
 
 use std::fs;
 use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};

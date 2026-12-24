@@ -38,6 +38,8 @@ nix = { version = "0.28", default-features = false, features = ["signal", "user"
 rustix = { version = "1", features = ["termios", "process"] }
 
 which = "7"
+# Seals the saved logins (already in the tree through rustls and the backup crate).
+ring = "0.17"
 # The private index a turn gauge keeps (already in the lock file: a dev-dependency here before).
 tempfile = "3"
 

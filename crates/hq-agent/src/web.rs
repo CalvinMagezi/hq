@@ -138,7 +138,8 @@ impl AgentTool for WebFetchTool {
             "Client-rendered pages are recovered from data embedded in the HTML, which is ",
             "noted in the output.\n\n",
             "Security: Blocks file://, localhost, and private IP addresses, including via redirects.\n",
-            "Images, audio, video and archives are rejected. Use bash + curl for those.",
+            "A picture (png, jpg, gif, webp, svg, ico) is saved in the vault and its path returned. ",
+            "Audio, video and archives are rejected.",
         )
     }
 

@@ -8,6 +8,8 @@ fn sandbox(project: &Path) -> AgentSandbox {
     AgentSandbox {
         project: project.to_path_buf(),
         open_filesystem: false,
+        readonly_project: false,
+        alone: false,
         writable: vec![],
         writable_files: vec![],
         readonly_files: vec![],
@@ -590,7 +592,15 @@ fn reads_under_a_restricted_root_are_limited_to_the_allowed_paths() {
     s.read_restrictions = vec![ReadRestriction {
         root: root.clone(),
         allow: vec![root.join("tools"), project.clone()],
+        list_root: true,
     }];
+    // The names in it, and not one folder more.
+    let profile = seatbelt_profile(&s);
+    let listed = format!("(literal {})", sbpl_string(&root));
+    assert_eq!(profile.matches(&listed).count(), 1, "{profile}");
+    s.read_restrictions[0].list_root = false;
+    assert!(!seatbelt_profile(&s).contains(&listed));
+    s.read_restrictions[0].list_root = true;
     s.hidden_dirs = vec![HiddenDir {
         dir: root.join("tools/secret"),
         allow: vec![],
@@ -1019,4 +1029,28 @@ fn a_program_from_path_is_warned_about_once() {
         "the same program is not reported again"
     );
     assert!(first_time_seen(Path::new("/example/bin/another-tool")));
+}
+
+#[test]
+fn a_command_that_may_only_look_is_given_nothing_to_write() {
+    let mut s = sandbox(Path::new("/project"));
+    s.readonly_project = true;
+    s.alone = true;
+    let profile = seatbelt_profile(&s);
+    assert!(profile.contains("(deny file-write*)"), "{profile}");
+    assert!(!profile.contains("(allow file-write*"), "{profile}");
+    s.writable = vec!["/scratch".into()];
+    assert!(seatbelt_profile(&s).contains("(allow file-write* (subpath \"/scratch\") )"));
+    for closed in [
+        r##"(regex #"^/dev/(cu|tty)\.")"##,
+        "(deny iokit-open)",
+        "(deny signal)(allow signal (target same-sandbox))",
+        "(deny mach-lookup)(allow mach-lookup (global-name ",
+    ] {
+        assert!(profile.contains(closed), "{profile}");
+    }
+    let project = s.project.clone().into_os_string();
+    let args = bwrap_args(&s, &["true".into()]).unwrap();
+    assert!(args.windows(2).any(|w| w[0] == "--dev" && w[1] == "/dev"));
+    assert!(!args.windows(2).any(|w| w[0] == "--bind" && w[1] == project));
 }

@@ -365,7 +365,7 @@ fn walks_down(argv: &[&str]) -> bool {
 }
 
 /// The home folder itself (`/Users/<name>` or `/home/<name>`), not a folder in it.
-fn at_home(dir: &str) -> bool {
+pub(super) fn at_home(dir: &str) -> bool {
     let parts: Vec<&str> = dir.split('/').filter(|c| !c.is_empty()).collect();
     matches!(parts.as_slice(), ["Users" | "home", _] | ["root"])
 }
@@ -757,10 +757,11 @@ fn git_listing(sub: &str, rest: &[&str]) -> Option<Kind> {
         "config" => {
             matches!(
                 rest,
+                // A name alone reads it too; a value after it would write.
                 [
                     "--get" | "--get-all",
                     "init.defaultBranch" | "user.name" | "user.email"
-                ]
+                ] | ["init.defaultBranch" | "user.name" | "user.email"]
             ) || matches!(rest, ["--get", key] if key.strip_prefix("branch.").is_some_and(|k| {
                 (k.ends_with(".remote") || k.ends_with(".merge")) && plain(k)
             }))
@@ -1002,7 +1003,8 @@ fn diff_flag(rest: &[&str], _i: &mut usize) -> bool {
 
 const GH_NOUNS: &[&str] = &["pr", "issue", "run", "repo", "release", "workflow"];
 /// Flags that take no value, and flags that take one plain value.
-/// No `--jq` or `--template`: their expressions can print the environment, tokens included.
+/// No `--template`: it can print the environment, tokens included. A jq expression has its own check
+/// ([`jq_picks`]).
 const GH_SWITCHES: &[&str] = &[
     "--comments",
     "-c",
@@ -1035,10 +1037,13 @@ const GH_VALUED: &[&str] = &[
 ];
 
 /// `gh auth status`, and `gh <noun> view|list|status` (plus `checks` and `diff` on a pull
-/// request). No `--web`, no template or jq expression.
+/// request), or a plain `gh api` read. No `--web` and no template.
 fn gh(rest: &[&str]) -> Option<Kind> {
     if rest == ["auth", "status"] {
         return Some(Kind::Reads);
+    }
+    if let Some((&"api", rest)) = rest.split_first() {
+        return gh_api(rest).then_some(Kind::Reads);
     }
     let (noun, rest) = rest.split_first()?;
     let (verb, rest) = rest.split_first()?;
@@ -1060,6 +1065,11 @@ fn gh(rest: &[&str]) -> Option<Kind> {
             // `--limit=5`
         } else if GH_SWITCHES.contains(&w) {
             // a switch
+        } else if matches!(w, "--jq" | "-q") {
+            i += 1;
+            if !rest.get(i).is_some_and(|v| jq_picks(v)) {
+                return None;
+            }
         } else if GH_VALUED.contains(&w) {
             i += 1;
             if !rest.get(i).is_some_and(|v| plain(v) && !v.starts_with('-')) {
@@ -1073,6 +1083,57 @@ fn gh(rest: &[&str]) -> Option<Kind> {
         i += 1;
     }
     Some(Kind::Reads)
+}
+
+/// `gh api <path>` that only fetches: one path on GitHub itself, no field and no body (either makes
+/// it a write) and no other method.
+fn gh_api(rest: &[&str]) -> bool {
+    let (mut path, mut i) = (None, 0);
+    while i < rest.len() {
+        let ok = match rest[i] {
+            "--paginate" | "--slurp" | "-i" | "--include" | "--method=GET" | "-XGET" => true,
+            "-X" | "--method" => {
+                i += 1;
+                rest.get(i) == Some(&"GET")
+            }
+            "--jq" | "-q" => {
+                i += 1;
+                rest.get(i).is_some_and(|v| jq_picks(v))
+            }
+            w if path.is_none() && api_path(w) => {
+                path = Some(w);
+                true
+            }
+            _ => false,
+        };
+        if !ok {
+            return false;
+        }
+        i += 1;
+    }
+    path.is_some()
+}
+
+/// A jq expression that can only pick from the answer. jq reaches the environment, where a token can
+/// be, by the words `env` and `$ENV` alone, and nothing in jq builds a name from text.
+fn jq_picks(v: &str) -> bool {
+    !v.is_empty()
+        && v.len() <= 1000
+        && !v.starts_with('-')
+        && !v.chars().any(char::is_control)
+        && !v.to_ascii_lowercase().contains("env")
+}
+
+/// `repos/acme/app/pulls?state=open`: a path with an optional query, never an address.
+fn api_path(w: &str) -> bool {
+    let w = w.strip_prefix('/').unwrap_or(w);
+    w.starts_with(|c: char| c.is_ascii_alphanumeric())
+        && w != "graphql"
+        && w.len() <= 300
+        && !w.contains("//")
+        && !w.contains("..")
+        && w.chars()
+            .all(|c| c.is_ascii_alphanumeric() || "._-/?&=%+:,@{}".contains(c))
 }
 
 /// Whether the command reads files from the folder (so the tool checks the real paths first).
