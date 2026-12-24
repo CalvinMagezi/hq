@@ -64,13 +64,18 @@ data class WorkMeta(
     val fromTopics: List<TopicRef> = emptyList(),
     /** The notes HQ changed while answering (`meta.changed_notes`), with the one Undo. */
     val changedNotes: ChangedNotes? = null,
+    /** Work this reply passed to a topic or offers to (`meta.topic_cards`), each at its place in HQ's list. */
+    val topicCards: List<TopicCard?> = emptyList(),
+    /** The topic this line reports on (`meta.topic_rollup`): work passed there has ended or waits. */
+    val reportsOn: TopicRef? = null,
     /** The owner's message this reply answered (`meta.turn`): what the "HQ saved" line asks about. */
     val turn: String? = null,
 ) {
     companion object {
         fun from(meta: JSONObject?): WorkMeta {
             if (meta == null) return WorkMeta()
-            return WorkMeta(WorkStamp.from(meta.optJSONObject("work")), NoticeMeta.from(meta.optJSONObject("notice")), meta.optJSONObject("driver")?.text("session_id"), FoldOffer.from(meta.optJSONObject("fold_offer")), TopicRef.listFrom(meta.optJSONArray("from_topics")), ChangedNotes.from(meta.optJSONObject("changed_notes")), turn = meta.text("turn"))
+            fun rollup(o: JSONObject?) = o?.text("topic_id")?.let { TopicRef(it, o.text("tag").orEmpty(), o.text("name") ?: return@let null) }
+            return WorkMeta(WorkStamp.from(meta.optJSONObject("work")), NoticeMeta.from(meta.optJSONObject("notice")), meta.optJSONObject("driver")?.text("session_id"), FoldOffer.from(meta.optJSONObject("fold_offer")), TopicRef.listFrom(meta.optJSONArray("from_topics")), ChangedNotes.from(meta.optJSONObject("changed_notes")), topicCards = TopicCard.listFrom(meta.optJSONArray("topic_cards")), reportsOn = rollup(meta.optJSONObject("topic_rollup")), turn = meta.text("turn"))
         }
     }
 }

@@ -25,17 +25,22 @@
 //! * [`cascade`]: what deleting messages (an edit or a regenerate) leaves behind.
 //! * [`trust`]: which topic names a model may ever be shown.
 //! * [`chat`]: a topic's own chat thread, beside the main chat.
+//! * [`starters`]: what an opened topic offers the owner to say, worked out with no model call.
+//! * [`find`]: which topics words are about, settled ones too.
+//! * [`cards`]: the card under a reply that passed work to a topic, or offers to.
 //! * [`dispatch`]: a prompt the main chat passed to a topic's chat, until its one-line report back.
 
 pub mod actions;
 pub mod auto_fold;
 pub mod card;
+pub mod cards;
 pub mod cascade;
 pub mod chat;
 pub mod detail;
 pub mod dispatch;
 pub mod edges;
 pub mod filing;
+pub mod find;
 pub mod index;
 pub mod initiative;
 pub mod listing;
@@ -50,6 +55,7 @@ pub mod search;
 pub mod seen;
 pub mod settle;
 mod snapshot;
+pub mod starters;
 pub mod store;
 pub mod summary;
 #[cfg(test)]

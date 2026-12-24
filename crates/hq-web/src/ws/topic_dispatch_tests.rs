@@ -1,6 +1,6 @@
 //! Passing work from the main chat to a topic's chat, and the one line that comes back.
 
-use super::topic_dispatch::{End, report, send};
+use super::topic_dispatch::{End, Report, WebTopicSender, report, send};
 use super::*;
 use hq_db::topics::dispatch;
 use serde_json::{Value, json};
@@ -64,10 +64,10 @@ fn reply(state: &WsState, thread: &str, text: &str, taint: Value) -> hq_db::chat
 async fn a_prompt_is_posted_in_the_topic_chat_and_a_stop_is_reported_once() {
     let (state, main, topic_chat) = state_with_topic();
 
-    let sent = send(&state, "#website", "fix the contact form")
+    let sent = send(&state, "#website", "fix the contact form", Report::Line)
         .await
         .unwrap();
-    assert_eq!((sent.tag.as_str(), sent.steered), ("website", false));
+    assert_eq!((sent.topic.tag.as_str(), sent.steered), ("website", false));
     let asked = lines_in(&state, &topic_chat);
     assert_eq!(asked[0].message.content, "fix the contact form");
     assert_eq!(asked[0].meta.as_ref().unwrap()["source"]["kind"], "hq");
@@ -96,7 +96,9 @@ async fn a_prompt_is_posted_in_the_topic_chat_and_a_stop_is_reported_once() {
 #[tokio::test]
 async fn an_unknown_topic_takes_nothing() {
     let (state, ..) = state_with_topic();
-    let refused = send(&state, "garden", "water it").await.unwrap_err();
+    let refused = send(&state, "garden", "water it", Report::Line)
+        .await
+        .unwrap_err();
     assert!(refused.0.contains("no topic"), "{}", refused.0);
     assert!(state.active_chat_turns.read().await.is_empty());
 }
@@ -238,4 +240,27 @@ async fn the_line_waits_for_the_helpers_the_reply_started() {
     let said = lines_in(&state, &main);
     assert_eq!(said.len(), 1);
     assert_eq!(said[0].message.content, "#website: The form sends now.");
+}
+
+#[tokio::test]
+async fn work_for_a_new_topic_makes_it_and_leaves_none_behind_when_it_cannot_go() {
+    use hq_tools::send_to_topic::{To, TopicSender};
+    let (state, ..) = state_with_topic();
+    let sender = WebTopicSender::new(&state);
+    let mut frames = state.tx.subscribe();
+    let sent = sender
+        .send(To::New("Laptop"), "compare three")
+        .await
+        .unwrap();
+    assert_eq!(sent.topic.tag, "laptop");
+    assert!(frames.try_recv().unwrap().contains("topics:sync"));
+    let count = |state: &WsState| {
+        state
+            .db
+            .with_conn(|c| Ok(hq_db::topics::store::list(c, None, None, 50)?.len()))
+            .unwrap()
+    };
+    assert_eq!(count(&state), 2);
+    assert!(sender.send(To::New(""), "x").await.is_err());
+    assert_eq!(count(&state), 2);
 }
