@@ -5,7 +5,8 @@
 //! address pinned after it is checked so DNS cannot change its answer between the check and the
 //! request, no redirects followed, a short timeout, and the body never read.
 
-use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
+use hq_core::public_ip::is_non_public_ip;
+use std::net::{IpAddr, SocketAddr};
 use std::time::{Duration, Instant};
 
 use serde_json::json;
@@ -29,44 +30,6 @@ impl Default for ProbePolicy {
             allow_private: false,
         }
     }
-}
-
-/// Whether an address is one an ordinary internet host could have. Loopback, private, link-local
-/// (cloud metadata lives there), carrier-grade NAT, unique-local, multicast and unspecified
-/// addresses are not.
-pub fn is_public_ip(ip: IpAddr) -> bool {
-    match ip {
-        IpAddr::V4(v4) => is_public_v4(v4),
-        IpAddr::V6(v6) => is_public_v6(v6),
-    }
-}
-
-fn is_public_v4(ip: Ipv4Addr) -> bool {
-    let [a, b, ..] = ip.octets();
-    !(ip.is_loopback()
-        || ip.is_private()
-        || ip.is_link_local()
-        || ip.is_unspecified()
-        || ip.is_broadcast()
-        || ip.is_multicast()
-        || ip.is_documentation()
-        || (a == 100 && (64..=127).contains(&b))
-        || a == 0
-        || a >= 240
-        || (a == 198 && (b == 18 || b == 19)))
-}
-
-fn is_public_v6(ip: Ipv6Addr) -> bool {
-    if let Some(v4) = ip.to_ipv4_mapped() {
-        return is_public_v4(v4);
-    }
-    let first = ip.segments()[0];
-    !(ip.is_loopback()
-        || ip.is_unspecified()
-        || ip.is_multicast()
-        || (first & 0xfe00) == 0xfc00
-        || (first & 0xffc0) == 0xfe80
-        || (first == 0x2001 && ip.segments()[1] == 0x0db8))
 }
 
 /// Probes `raw` and records what happened. Anything refused or unreachable is an `unavailable`
@@ -133,7 +96,7 @@ pub async fn probe_url(log: &mut ObservationLog, raw: &str, policy: ProbePolicy)
         log.unavailable("http", "url_probe", format!("{host} did not resolve"));
         return;
     }
-    if !policy.allow_private && addrs.iter().any(|a| !is_public_ip(a.ip())) {
+    if !policy.allow_private && addrs.iter().any(|a| is_non_public_ip(&a.ip())) {
         log.unavailable(
             "http",
             "url_probe",
@@ -233,43 +196,6 @@ mod tests {
         https_only: false,
         allow_private: true,
     };
-
-    #[test]
-    fn only_public_addresses_pass() {
-        for ip in [
-            "127.0.0.1",
-            "10.1.2.3",
-            "172.16.0.1",
-            "192.168.1.1",
-            "169.254.169.254",
-            "100.64.0.1",
-            "0.0.0.0",
-            "224.0.0.1",
-            "255.255.255.255",
-            "240.0.0.1",
-            "198.18.0.1",
-            "::1",
-            "::",
-            "fc00::1",
-            "fd12::1",
-            "fe80::1",
-            "ff02::1",
-            "::ffff:127.0.0.1",
-            "::ffff:10.0.0.1",
-            "2001:db8::1",
-        ] {
-            assert!(!is_public_ip(ip.parse().unwrap()), "{ip}");
-        }
-        for ip in [
-            "8.8.8.8",
-            "1.1.1.1",
-            "93.184.216.34",
-            "2606:4700:4700::1111",
-            "::ffff:8.8.8.8",
-        ] {
-            assert!(is_public_ip(ip.parse().unwrap()), "{ip}");
-        }
-    }
 
     async fn refused(raw: &str) -> String {
         let mut log = ObservationLog::new();

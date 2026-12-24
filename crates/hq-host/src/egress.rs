@@ -124,38 +124,16 @@ pub struct Decision {
 /// the local network, link-local, carrier-grade NAT (tailnets live there),
 /// multicast, or unspecified.
 pub fn is_private(ip: IpAddr) -> bool {
-    match ip {
-        IpAddr::V4(v4) => {
-            let o = v4.octets();
-            v4.is_private()
-                || v4.is_loopback()
-                || v4.is_link_local()
-                || v4.is_unspecified()
-                || v4.is_multicast()
-                || v4.is_broadcast()
-                || (o[0] == 100 && (64..128).contains(&o[1]))
-                || (o[0] == 198 && (o[1] & 0xfe) == 18)
-                || (o[0] == 192 && o[1] == 0 && o[2] == 0)
-                || o[0] == 0
-        }
+    let embeds_v4 = match ip {
+        IpAddr::V4(_) => false,
+        // Names for an IPv4 address inside IPv6 (NAT64, 6to4, v4-compatible): refused whatever
+        // the address inside is.
         IpAddr::V6(v6) => {
-            if let Some(v4) = v6.to_ipv4_mapped() {
-                return is_private(IpAddr::V4(v4));
-            }
             let seg = v6.segments();
-            // Names for an IPv4 address inside IPv6: NAT64, 6to4, v4-compatible.
-            let embeds_v4 = (seg[0] == 0x64 && seg[1] == 0xff9b && seg[2..6] == [0; 4])
-                || seg[0] == 0x2002
-                || seg[..6] == [0; 6];
-            embeds_v4
-                || (seg[0] & 0xffc0) == 0xfec0
-                || v6.is_loopback()
-                || v6.is_unspecified()
-                || v6.is_multicast()
-                || (seg[0] & 0xfe00) == 0xfc00
-                || (seg[0] & 0xffc0) == 0xfe80
+            (seg[0] == 0x64 && seg[1] == 0xff9b) || seg[0] == 0x2002 || seg[..6] == [0; 6]
         }
-    }
+    };
+    embeds_v4 || hq_core::public_ip::is_non_public_ip(&ip)
 }
 
 /// Decides one request. `resolve` turns a name into addresses (injected so the

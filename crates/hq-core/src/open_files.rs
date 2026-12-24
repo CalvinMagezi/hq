@@ -1,8 +1,8 @@
-//! The bridge holds one descriptor per local connection it forwards and per peer stream, and macOS
-//! starts a launchd job at 256, which a long wait on an away phone could fill. Raising the soft
-//! limit to a safe ceiling at start keeps one stuck forward from taking the whole process down.
+//! A connection HQ holds costs a descriptor, and so does every file it opens; macOS starts a launchd
+//! job at 256 and Linux a service at 1,024. Raising the soft limit to a safe ceiling at start keeps
+//! one stuck forward, or a crowd of idle connections, from taking the whole process down.
 
-/// Descriptors the bridge may hold. Well below the usual hard limit, well above 256.
+/// Descriptors HQ may hold. Well below the usual hard limit, well above 256.
 pub const WANTED: u64 = 8192;
 
 /// Raises the soft limit to [`WANTED`], or the hard limit if that is lower. Returns the soft limit
