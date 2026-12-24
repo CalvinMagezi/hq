@@ -4,6 +4,12 @@
 /release/ @CalvinMagezi
 /scripts/personal-data-scan.sh @CalvinMagezi
 /scripts/personal-data-baseline.txt @CalvinMagezi
+/scripts/secret-shapes.txt @CalvinMagezi
+/scripts/photo-metadata.py @CalvinMagezi
+/scripts/git-hook.sh @CalvinMagezi
+/scripts/pre-push @CalvinMagezi
+/scripts/commit-msg @CalvinMagezi
+/scripts/pre-commit @CalvinMagezi
 /.personal-data-allow @CalvinMagezi
 /.gitleaksignore @CalvinMagezi
 /.gitleaks.toml @CalvinMagezi
