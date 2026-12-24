@@ -40,6 +40,14 @@ dialog.hq-sheet.hq-chats-sheet{top:120px;max-height:none}
 /* Hover shows a message's actions on a desktop; a touch screen has no hover, so they stay. */
 .hq-msg-actions{display:flex;flex-wrap:wrap;gap:2px;min-width:0;max-width:100%;opacity:0}
 .hq-msg:hover .hq-msg-actions,.hq-msg:focus-within .hq-msg-actions{opacity:1}
+/* With a mouse they float on the bubble's lower edge, so no message keeps an empty row for buttons nobody sees. */
+@media (hover:hover) and (pointer:fine){
+.hq-msg{position:relative}
+.hq-msg-actions{position:absolute;right:12px;bottom:-16px;z-index:2;flex-wrap:nowrap;max-width:none;padding:2px;border:1px solid var(--hairline);border-radius:var(--radius-pill);background:var(--surface-200);pointer-events:none}
+.hq-msg-actions .a-ib{width:28px;height:28px;min-width:28px;min-height:28px}
+.hq-msg-actions:empty{display:none}
+.hq-msg:hover .hq-msg-actions,.hq-msg:focus-within .hq-msg-actions{pointer-events:auto}
+}
 /* A touch screen has no hover: a held message opens its sheet, which holds the same actions. */
 @media (hover:none),(pointer:coarse){.hq-msg-actions{display:none}}
 .hq-offer{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin-top:8px;padding-top:8px;border-top:1px solid var(--hairline)}
