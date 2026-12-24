@@ -201,8 +201,16 @@ fn own_tab(lend: &Lend, params: &Value) -> Result<i64, Fail> {
     })
 }
 
-fn send(server: &ProbeServer, lend: &Lend, op: &str, mut sent: Value) -> Result<Value, Fail> {
+fn send(
+    server: &ProbeServer,
+    lend: &Lend,
+    helper: &str,
+    op: &str,
+    mut sent: Value,
+) -> Result<Value, Fail> {
     sent["allowed_origins"] = json!(lend.origins);
+    // `changes` compares with this helper's own last read, not another agent's.
+    sent["reader"] = json!(helper);
     let reply = server
         .send_command(Some(&lend.profile), op, &sent, timeout_for(op))
         .map_err(|e| bridge_fail(&e))?;
@@ -246,7 +254,7 @@ pub(super) fn call(server: &ProbeServer, params: &Value) -> Result<Value, Fail> 
             }
             let mut sent = sent;
             sent["group"] = json!(format!("HQ {helper}"));
-            let out = send(server, &lend, "open", sent)?;
+            let out = send(server, &lend, &helper, "open", sent)?;
             if let Some(tab) = out["tab_id"].as_i64() {
                 keep_tab(&helper, lend.id, tab);
             }
@@ -255,7 +263,7 @@ pub(super) fn call(server: &ProbeServer, params: &Value) -> Result<Value, Fail> 
         "act" | "act_batch" => act(server, &helper, &lend, op, params),
         _ => {
             let tab = own_tab(&lend, params)?;
-            let out = send(server, &lend, op, extension_params(op, params)?)?;
+            let out = send(server, &lend, &helper, op, extension_params(op, params)?)?;
             if op == "close" {
                 drop_tab(&helper, tab);
             }
@@ -287,10 +295,11 @@ fn act(
     };
     // A step with no element would land wherever the page's focus is, which may be an embedded
     // frame from a site that was not lent.
-    if steps
-        .iter()
-        .any(|s| s["kind"] != "scroll" && !s["ref"].is_string())
-    {
+    let needs_ref = |s: &Value| {
+        let kind = s["kind"].as_str().unwrap_or("");
+        kind != "scroll" && !browser_policy::TAB_STEPS.contains(&kind)
+    };
+    if steps.iter().any(|s| needs_ref(s) && !s["ref"].is_string()) {
         return Err(fail(
             "invalid_params",
             "each step needs the `ref` from `look`",
