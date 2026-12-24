@@ -454,15 +454,17 @@ fn ask_owner(
         batch::title(&grant.label, call),
         format!(
             "The connection \"{}\" asks to run {} with exactly these arguments:\n\n{shown}\n\n\
-             {note}Approve to let it run once. Dismiss to refuse. If you did not ask for this, \
+             {note}{} If you did not ask for this, \
              dismiss it and disconnect the connection in Settings.",
-            grant.label, call.tool
+            grant.label,
+            call.tool,
+            hq_tools::approval_note::closing(&call.tool)
         ),
     )
     .with_dedup_key(key.to_string())
     .owner_only(true);
     item.expires_at = Some(chrono::Utc::now() + chrono::Duration::hours(APPROVAL_TTL_HOURS));
-    value_items::insert(&state.db, &item).map_err(|_| lookup_failed())?;
+    hq_db::approval_requests::file(&state.db, &item).map_err(|_| lookup_failed())?;
     Ok(())
 }
 
