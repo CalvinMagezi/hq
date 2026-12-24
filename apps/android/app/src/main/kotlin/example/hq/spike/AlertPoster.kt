@@ -15,6 +15,7 @@ import example.hq.spike.data.HqClient.InboxItem
 import example.hq.spike.data.ReachFacts
 import example.hq.spike.measure.Counter
 import example.hq.spike.measure.Counters
+import example.hq.spike.ui.chat.SecretGuard
 import example.hq.spike.ui.inbox.CardKind
 import example.hq.spike.ui.shell.Links
 import example.hq.spike.ui.inbox.InboxCard
@@ -597,8 +598,10 @@ object AlertPoster {
      * screen); with that off, general words. The watch's switch gives the plain one-line form. Buttons: see [askActions].
      */
     private fun buildAsk(c: Context, card: InboxCard, quiet: Boolean): Notification {
-        val showText = showReplyText(c)
-        val wrist = wristMode(c)
+        // Words shaped like a key or a password never go on the lock screen, whatever the switch says.
+        val secret = holdsSecret(card)
+        val showText = showReplyText(c) && !secret
+        val wrist = wristMode(c) && !secret
         val words = NoticeWords.ask(c, card, showText, wrist)
         return Notification.Builder(c, NEEDS).setSmallIcon(HubService.statIcon(c)).setContentTitle(words.title).setContentText(words.body)
             .setStyle(Notification.BigTextStyle().bigText(words.body)).setContentIntent(tapFor(c, card)).setAutoCancel(true).setOnlyAlertOnce(quiet)
@@ -611,10 +614,17 @@ object AlertPoster {
             .build()
     }
 
+    /** Whether the words a question would put on the lock screen hold something shaped like a key or a password. */
+    private fun holdsSecret(card: InboxCard): Boolean = card.ask?.let { a ->
+        val words = listOf(a.title, a.context) + a.questions.flatMap { q -> listOf(q.header, q.question) + q.options.map { it.label } }
+        words.any { !it.isNullOrBlank() && SecretGuard.find(it) != null }
+    } ?: false
+
     /**
      * At most three buttons (the shade shows no more): HQ's top two options when HQ sent a quick answer (one question, one pick, low
      * risk), then Other as an inline reply for a one-question ask. A bigger ask, or one whose words are hidden, offers Open alone. On
-     * a watch, Other would only open the phone, so Open stands in its place.
+     * a watch, Other would only open the phone, so Open stands in its place. On a locked phone Other asks for the unlock first, and so do
+     * the options when the owner turned lock-screen answers off.
      */
     internal fun askActions(c: Context, card: InboxCard, showText: Boolean, wrist: Boolean): List<Notification.Action> {
         val ask = card.ask ?: return listOf(openAction(c, card))
@@ -623,18 +633,25 @@ object AlertPoster {
         val quick = ask.quick
         if (quick != null && (ask.risk == "R0" || ask.risk == "R1") && (showText || wrist)) {
             quick.options.take(ASK_QUICK_BUTTONS).forEach { o ->
-                out += Notification.Action.Builder(icon, NoticeWords.buttonLabel(o.label), AnswerReceiver.askIntent(c, card, quick.questionId, o.id)).build()
+                // The owner's lock-screen switch, or the watch's, is what lets a locked phone pick an option; without either the phone asks to be unlocked.
+                out += Notification.Action.Builder(icon, NoticeWords.buttonLabel(o.label), AnswerReceiver.askIntent(c, card, quick.questionId, o.id))
+                    .unlockFirst(!wrist && !lockAnswers(c)).build()
             }
         }
         val one = ask.questions.singleOrNull()
         if (one != null && showText && !wrist) {
             val input = android.app.RemoteInput.Builder(AnswerReceiver.KEY_ASK_OTHER).setLabel(c.getString(R.string.ask_other_placeholder)).build()
-            out += Notification.Action.Builder(icon, c.getString(R.string.ask_notice_other), AnswerReceiver.askOtherIntent(c, card, one.id)).addRemoteInput(input).build()
+            out += Notification.Action.Builder(icon, c.getString(R.string.ask_notice_other), AnswerReceiver.askOtherIntent(c, card, one.id)).addRemoteInput(input)
+                // Typed words reach a helper as the owner's own, so they are never taken from a locked phone.
+                .unlockFirst(true).build()
         } else if (out.size < ASK_MAX_BUTTONS) {
             out += openAction(c, card)
         }
         return out.take(ASK_MAX_BUTTONS)
     }
+
+    private fun Notification.Action.Builder.unlockFirst(ask: Boolean): Notification.Action.Builder =
+        apply { if (ask && Build.VERSION.SDK_INT >= SDK_AUTH_ACTION) setAuthenticationRequired(true) }
 
     private fun openAction(c: Context, card: InboxCard): Notification.Action =
         Notification.Action.Builder(Icon.createWithResource(c, HubService.statIcon(c)), c.getString(R.string.notice_action_open), tapFor(c, card)).build()

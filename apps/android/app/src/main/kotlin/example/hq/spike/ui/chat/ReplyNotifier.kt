@@ -76,10 +76,11 @@ private const val NOTICE_EXPANDED_CHARS = 700
 
 /**
  * The reply's words without markdown, trimmed on a word: one line of up to 200 characters, and the paragraphs of up to 700 more for the
- * expanded shade. Null for a reply with nothing to show (an empty one, or only a code fence), so the notice keeps its general words.
+ * expanded shade. Null for a reply with nothing to show (an empty one, or only a code fence) and for one that holds something shaped like a key
+ * or a password, since these words are on the lock screen. The notice then keeps its general words.
  */
 internal fun replyNoticeText(markdown: String?): ReplyNoticeText? {
-    if (markdown.isNullOrBlank()) return null
+    if (markdown.isNullOrBlank() || SecretGuard.find(markdown) != null) return null
     val line = ReplyText.cut(Plain.preview(markdown), NOTICE_LINE_CHARS)
     if (line.isBlank()) return null
     val paragraphs = Plain.strip(markdown).lines().map { it.trim() }.filter { it.isNotEmpty() }.joinToString("\n")

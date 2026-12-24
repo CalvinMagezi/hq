@@ -1,7 +1,6 @@
 package example.hq.spike.ui.pairing
 
 import android.app.Activity
-import android.content.ClipData
 import android.content.ContextWrapper
 import android.content.pm.ApplicationInfo
 import android.content.ClipboardManager
@@ -82,6 +81,7 @@ import example.hq.spike.bridge.JoinState
 import example.hq.spike.ui.chat.blocks.IconAction
 import example.hq.spike.ui.shell.HqIcons
 import example.hq.spike.ui.shell.LaunchedWhileStarted
+import example.hq.spike.ui.shell.HideOverlays
 import example.hq.spike.ui.theme.HqType
 import example.hq.spike.ui.theme.asHeading
 import example.hq.spike.ui.theme.codeSize
@@ -139,6 +139,7 @@ fun PairingHost(vm: PairingViewModel, onClose: () -> Unit) {
 internal fun ProtectScreen(secret: Boolean) {
     val view = LocalView.current
     SideEffect { view.filterTouchesWhenObscured = true }
+    HideOverlays()
     val context = LocalContext.current
     DisposableEffect(secret) {
         val window = generateSequence(context) { (it as? ContextWrapper)?.baseContext }.filterIsInstance<Activity>().firstOrNull()?.window
@@ -511,10 +512,8 @@ private fun QrImage(link: String) {
 
 private fun copy(context: Context, link: String) {
     val manager = context.getSystemService(ClipboardManager::class.java)
-    manager.setPrimaryClip(ClipData.newPlainText("HQ pairing link", link).apply {
-        // Keep the link out of the clipboard preview and history where the system allows.
-        description.extras = android.os.PersistableBundle().apply { putBoolean("android.content.extra.IS_SENSITIVE", true) }
-    })
+    // Keep the link out of the clipboard preview and history where the system allows.
+    manager.setPrimaryClip(example.hq.spike.data.Clip.of("HQ pairing link", link, secret = true))
 }
 
 /** Six boxes' worth of digits in one field; the person types what the other device shows. */
@@ -628,7 +627,7 @@ private fun Return(ui: PairingUi) {
         Text(address, style = HqType.BodySm.copy(fontFamily = FontFamily.Monospace), color = Mts.Ink, maxLines = 6, modifier = Modifier.padding(vertical = 12.dp).testTag("return-url"))
         PillButton(PairingWords.RETURN_COPY, tag = "return-copy") {
             val clipboard = context.getSystemService(android.content.ClipboardManager::class.java)
-            clipboard.setPrimaryClip(android.content.ClipData.newPlainText("Claude connection", address))
+            clipboard.setPrimaryClip(example.hq.spike.data.Clip.of("Claude connection", address, secret = true))
         }
         Spacer(Modifier.height(12.dp))
         PillButton(PairingWords.RETURN_SHARE, primary = false, tag = "return-share") {

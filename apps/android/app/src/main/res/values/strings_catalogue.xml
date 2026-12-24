@@ -363,6 +363,9 @@
     <string name="safe_counting">Counting your files · %1$s so far</string>
     <string name="safe_lock_line">The copy is not locked with a password. Anyone with the file can read your Vault.</string>
     <string name="safe_choose_place">Choose where to save</string>
+    <string name="safe_unlock_title">Save a copy of my Vault</string>
+    <string name="safe_unlock_body">Unlock to show it is you. The copy holds everything in your Vault.</string>
+    <string name="safe_unlock_needed">Nothing was saved. Unlock with your screen lock to make the copy.</string>
     <string name="safe_not_now">Not now</string>
     <string name="safe_saving_title">Saving your Vault</string>
     <string name="safe_progress_files">%1$s of %2$s files done</string>

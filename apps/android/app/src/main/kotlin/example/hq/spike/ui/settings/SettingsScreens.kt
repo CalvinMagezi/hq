@@ -1431,7 +1431,7 @@ internal fun CopyDetailsSheet(text: String, onClose: () -> Unit) {
         Row(Modifier.fillMaxWidth().padding(top = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End)) {
             DialogButton(stringResource(R.string.copy_details_not_now), onClose)
             DialogButton(stringResource(R.string.copy_details_copy)) {
-                context.getSystemService(android.content.ClipboardManager::class.java).setPrimaryClip(android.content.ClipData.newPlainText("HQ details", text))
+                context.getSystemService(android.content.ClipboardManager::class.java).setPrimaryClip(example.hq.spike.data.Clip.of("HQ details", text))
                 attention?.say(copied)
                 onClose()
             }
