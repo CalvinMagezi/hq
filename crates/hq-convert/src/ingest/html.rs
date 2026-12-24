@@ -5,11 +5,12 @@
 //! saved page keeps its content; navigation menus are dropped.
 
 use encoding_rs::Encoding;
-use scraper::{ElementRef, Html, Node};
+use scraper::{ElementRef, Node};
 
 use super::ir::{
     Block, Inline, ListItem, Parsed, Run, Table, clean_alt, collapse_ws, is_mono_font,
 };
+use super::page::{Page, parse_page};
 use super::report::{LossKind, Losses};
 use super::text::decode;
 use crate::types::ConvertError;
@@ -24,7 +25,13 @@ pub fn read(bytes: &[u8]) -> Result<Parsed, ConvertError> {
             "the page does not declare its encoding and is not UTF-8; read as Windows-1252",
         );
     }
-    let doc = Html::parse_document(&text);
+    let Page { doc, cut } = parse_page(&text);
+    if cut {
+        losses.note(
+            LossKind::Truncated,
+            "the page nests thousands of elements inside each other; read only up to there",
+        );
+    }
     let title = doc
         .select(&scraper::Selector::parse("title").expect("valid selector"))
         .next()
@@ -42,7 +49,7 @@ pub fn read(bytes: &[u8]) -> Result<Parsed, ConvertError> {
         })
         .next()
         .unwrap_or_else(|| doc.root_element());
-    let mut w = Walker { losses };
+    let mut w = Walker { losses, depth: 0 };
     let mut blocks = Vec::new();
     let mut acc = Vec::new();
     w.children(root, &Fmt::default(), &mut acc, &mut blocks);
@@ -79,8 +86,42 @@ struct Fmt {
     link: Option<String>,
 }
 
+/// Levels of elements read one inside another. Past this only the text is kept: each level takes
+/// stack, and a page can nest thousands. Browsers stop at about twice this.
+const MAX_DEPTH: usize = 256;
+
+/// Elements whose content is not the page's text.
+const NOT_TEXT: &[&str] = &[
+    "script", "style", "noscript", "template", "head", "iframe", "object", "embed",
+];
+/// The page's own controls and drawings.
+const NOT_CONTENT: &[&str] = &[
+    "nav", "input", "button", "select", "textarea", "svg", "canvas",
+];
+
 struct Walker {
     losses: Losses,
+    depth: usize,
+}
+
+/// The text under `el` that a reader would see, found without going a call deeper for each level.
+fn shown_text(el: ElementRef<'_>) -> String {
+    let mut out = String::new();
+    let mut waiting = vec![*el];
+    while let Some(node) = waiting.pop() {
+        match node.value() {
+            Node::Text(t) => {
+                out.push_str(t);
+                out.push(' ');
+            }
+            Node::Element(e)
+                if NOT_TEXT.contains(&e.name())
+                    || NOT_CONTENT.contains(&e.name())
+                    || ElementRef::wrap(node).is_some_and(is_hidden) => {}
+            _ => waiting.extend(node.children().rev()),
+        }
+    }
+    collapse_ws(&out).trim().to_string()
 }
 
 fn is_hidden(el: ElementRef<'_>) -> bool {
@@ -134,6 +175,19 @@ const BLOCKS: &[&str] = &[
 ];
 
 impl Walker {
+    /// Goes one level down, or says that this is as deep as is read and gives the text left there.
+    fn enter(&mut self, el: ElementRef<'_>) -> Result<(), String> {
+        if self.depth == MAX_DEPTH {
+            self.losses.note(
+                LossKind::LayoutNotPreserved,
+                "the page nests very deeply; its innermost part is kept as plain text",
+            );
+            return Err(shown_text(el));
+        }
+        self.depth += 1;
+        Ok(())
+    }
+
     /// Walks the children of `parent`, collecting inline content into `acc`
     /// and flushing it to a paragraph whenever a block element starts.
     fn children(
@@ -143,6 +197,14 @@ impl Walker {
         acc: &mut Vec<Inline>,
         out: &mut Vec<Block>,
     ) {
+        if let Err(text) = self.enter(parent) {
+            acc.push(Inline::Run(Run {
+                text,
+                link: fmt.link.clone(),
+                ..Run::default()
+            }));
+            return;
+        }
         for child in parent.children() {
             match child.value() {
                 Node::Text(t) => {
@@ -167,6 +229,7 @@ impl Walker {
                 _ => {}
             }
         }
+        self.depth -= 1;
     }
 
     fn flush(acc: &mut Vec<Inline>, out: &mut Vec<Block>) {
@@ -190,19 +253,13 @@ impl Walker {
         out: &mut Vec<Block>,
     ) {
         let name = el.value().name();
-        if matches!(
-            name,
-            "script" | "style" | "noscript" | "template" | "head" | "iframe" | "object" | "embed"
-        ) {
+        if NOT_TEXT.contains(&name) {
             if matches!(name, "script" | "style") {
                 self.losses.hit(LossKind::ScriptsRemoved);
             }
             return;
         }
-        if matches!(
-            name,
-            "nav" | "input" | "button" | "select" | "textarea" | "svg" | "canvas"
-        ) {
+        if NOT_CONTENT.contains(&name) {
             return;
         }
         if is_hidden(el) {
@@ -367,6 +424,14 @@ impl Walker {
         after: &mut Vec<Block>,
     ) {
         let ordered = list.value().name() == "ol";
+        if let Err(text) = self.enter(list) {
+            items.push(ListItem {
+                level,
+                ordered,
+                content: vec![Inline::text(text)],
+            });
+            return;
+        }
         for li in list.children().filter_map(ElementRef::wrap) {
             match li.value().name() {
                 "li" => {
@@ -424,6 +489,7 @@ impl Walker {
                 _ => {}
             }
         }
+        self.depth -= 1;
     }
 
     fn table(&mut self, t: ElementRef<'_>) -> Option<Block> {

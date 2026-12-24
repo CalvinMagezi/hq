@@ -1,6 +1,6 @@
 // A task made while HQ is out of reach waits in the outbox and is created once, by client id, when it is back.
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { useSharedConnection } from '~/lib/connection'
+import { hqAnswers, useSharedConnection } from '~/lib/connection'
 import { browserStore, createOutbox, newClientId, type OutboxEntry } from '~/lib/outbox'
 import { currentHqId } from '~/lib/savedCopy'
 import { isSharedComputer } from '~/lib/sharedComputer'
@@ -20,7 +20,7 @@ export function retryAfter(tries: number): number {
 
 export function useTaskOutbox(onCreated: (task: TaskItem) => void) {
   const state = useSharedConnection()
-  const connected = state === 'connected'
+  const connected = hqAnswers(state)
   const [entries, setEntries] = useState<OutboxEntry[]>([])
   const draining = useRef(false)
   const tries = useRef(0)

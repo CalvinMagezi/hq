@@ -1,4 +1,4 @@
-//! Tables in PDFs, rebuilt from `pdftotext -layout` output.
+//! Tables in PDFs, rebuilt from text whose columns line up (`pdf_text.rs` lays it out).
 //!
 //! A text-layer extractor gives a statement or an invoice as a heap of lines.
 //! The layout text keeps the columns, so a block of lines that share vertical
@@ -192,6 +192,18 @@ fn bullet_to_dash(line: &str) -> String {
     }
 }
 
+/// The text after a list mark at the start of a line: a round or square one, or a dash.
+pub(super) fn bullet_text(line: &str) -> Option<&str> {
+    let mut chars = line.chars();
+    let mark = chars
+        .next()
+        .filter(|c| is_bullet_glyph(*c) || "-*\u{2013}".contains(*c))?;
+    let rest = chars.as_str();
+    let text = rest.trim_start();
+    // A dash that touches its text is a minus or a word.
+    ((rest.len() > text.len() || is_bullet_glyph(mark)) && !text.is_empty()).then_some(text)
+}
+
 fn is_bullet_glyph(c: char) -> bool {
     ('\u{e000}'..='\u{f8ff}').contains(&c) || "\u{2022}\u{25aa}\u{25ab}\u{25e6}\u{b7}\u{25cb}\u{25cf}\u{25a0}\u{25a1}\u{25c6}\u{25c7}\u{2023}\u{2043}".contains(c)
 }
@@ -206,10 +218,12 @@ fn fits(line: &str, bounds: &[(usize, usize)]) -> bool {
         return false;
     }
     let mut hit = std::collections::BTreeSet::new();
-    for (start, _) in &cells {
+    for (start, text) in &cells {
+        // A cell that runs over into the next column is laid out on other columns.
+        let end = start + text.chars().count();
         match bounds
             .iter()
-            .position(|(s, e)| start + 1 >= *s && *start < *e)
+            .position(|(s, e)| start + 1 >= *s && *start < *e && end <= *e)
         {
             Some(c) => {
                 hit.insert(c);
@@ -302,19 +316,23 @@ fn data_columns(all: &[&str]) -> Vec<(usize, usize)> {
         .collect()
 }
 
+/// The cells of a line in their columns, each whole, in the column that holds most of it.
 fn slice_row(line: &str, bounds: &[(usize, usize)]) -> Vec<String> {
-    let chars: Vec<char> = line.chars().collect();
-    bounds
-        .iter()
-        .map(|(s, e)| {
-            let hi = (*e).min(chars.len());
-            if *s >= hi {
-                String::new()
-            } else {
-                chars[*s..hi].iter().collect::<String>().trim().to_string()
-            }
-        })
-        .collect()
+    let mut row = vec![String::new(); bounds.len()];
+    for (start, text) in cells_of(line) {
+        let end = start + text.chars().count();
+        let held = |(s, e): &(usize, usize)| end.min(*e).saturating_sub(start.max(*s));
+        // Text left of every column belongs to the first; of two equal shares the left one wins.
+        let column = (0..bounds.len()).rev().max_by_key(|c| held(&bounds[*c]));
+        let Some(cell) = column.and_then(|c| row.get_mut(c)) else {
+            continue;
+        };
+        if !cell.is_empty() {
+            cell.push(' ');
+        }
+        cell.push_str(&text);
+    }
+    row
 }
 
 /// Rows from lines: a line whose first cell is empty and that fills under half the

@@ -1,0 +1,29 @@
+# cargo-deny policy for the Mac app, which is its own workspace with its own Cargo.lock. CI runs, from the root:
+#   cargo deny --manifest-path apps/desktop/src-tauri/Cargo.toml --config apps/desktop/src-tauri/deny.toml \
+#     check advisories bans sources
+# The rules are those of the root deny.toml; only the targets and the ignores differ. Licences are not
+# checked here. When an advisory has a fix, `cargo update -p <crate>` in this folder is the answer.
+[graph]
+targets = ["aarch64-apple-darwin", "x86_64-apple-darwin"]
+
+[advisories]
+version = 2
+yanked = "deny"
+unmaintained = "all"
+unsound = "all"
+# As in the root deny.toml: an id, a reason, and "[reviewed YYYY-MM-DD, owner: <crate>]".
+ignore = [
+    { id = "RUSTSEC-2024-0449", reason = "unsafe-libyaml is unmaintained (no vulnerability). Comes with serde_yaml in hq-core; see the root deny.toml. [reviewed 2026-12-24, owner: hq-core]" },
+    { id = "RUSTSEC-2026-0441", reason = "pin-utils is unmaintained (no vulnerability). Transitive via hyper 1.8; drop when hyper moves off it. [reviewed 2026-12-24, owner: hq-desktop]" },
+    { id = "RUSTSEC-2026-0543", reason = "chrono is flagged unmaintained (no vulnerability); see the root deny.toml. [reviewed 2026-12-24, owner: hq-core]" },
+    { id = "RUSTSEC-2026-0555", reason = "chrono-tz is flagged unmaintained (no vulnerability), same exit as RUSTSEC-2026-0543. [reviewed 2026-12-24, owner: hq-core]" },
+]
+
+[bans]
+multiple-versions = "allow"
+wildcards = "allow"
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]

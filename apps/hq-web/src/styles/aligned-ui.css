@@ -252,6 +252,8 @@ a.a-li:hover,button.a-li:hover{background:var(--surface-200)}
 .a-li-main{flex:1 1 0;min-width:0}
 .a-li-main b{display:block;font:700 16px/24px var(--font-sans)}
 .a-li-main span{display:block;font:400 14px/20px var(--font-sans);color:var(--ink-muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+/* Why it waits and when it goes: said in full, not cut to one line. */
+.a-li .hq-outbox-line{white-space:normal;overflow:visible}
 .a-li-trail{flex:none;display:flex;align-items:center;gap:6px;font:400 14px/20px var(--font-sans);color:var(--ink-muted)}
 /* n-drow: a fact, label left and value right */
 .a-drow{display:flex;align-items:center;gap:16px;min-height:56px;padding:0 16px;border-bottom:1px solid var(--hairline);font:400 16px/24px var(--font-sans)}

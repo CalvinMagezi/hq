@@ -9,6 +9,7 @@ import { folderChoices } from '~/components/vault/noteRows'
 import '~/components/vault/notes.css'
 import { opensQuickNote, savesQuickNote } from '~/lib/quickNote'
 import { useKeyWords } from '~/lib/keyWords'
+import { dropNoteDraft, keepNoteDraft, NEW_NOTE, useNoteDraft } from '~/lib/noteDrafts'
 
 export function QuickNoteOverlay() {
     const keys = useKeyWords()
@@ -47,9 +48,25 @@ export function QuickNoteOverlay() {
     // Load folder list when overlay opens
     useEffect(() => {
         if (open) {
-            getFolderList().then((res) => setFolders(res.folders))
+            getFolderList().then((res) => setFolders(res.folders)).catch(() => undefined)
         }
     }, [open])
+
+    // What an earlier page left unsaved, for a box that is still empty.
+    const kept = useNoteDraft(NEW_NOTE)
+    useEffect(() => {
+        if (!open || !kept || title || content) return
+        const [first, ...rest] = kept.text.split('\n')
+        setTitle(first)
+        setContent(rest.join('\n'))
+        // Only when the box opens: clearing it by hand must not bring the text back.
+    }, [open])
+    const type = (nextTitle: string, nextContent: string) => {
+        setTitle(nextTitle)
+        setContent(nextContent)
+        if (nextTitle || nextContent) keepNoteDraft(NEW_NOTE, `${nextTitle}\n${nextContent}`)
+        else dropNoteDraft(NEW_NOTE)
+    }
 
     const handleSave = async () => {
         if (!title && !content) return
@@ -57,6 +74,7 @@ export function QuickNoteOverlay() {
         setFailed(false)
         try {
             await createNote(title, content, folder, clientId)
+            dropNoteDraft(NEW_NOTE)
             setClientId(crypto.randomUUID())
             setOpen(false)
             setTitle('')
@@ -145,7 +163,7 @@ export function QuickNoteOverlay() {
                     aria-label={t('notes_title')}
                     placeholder={t('notes_title')}
                     value={title}
-                    onChange={(e) => setTitle(e.target.value)}
+                    onChange={(e) => type(e.target.value, content)}
                 />
             </div>
             <button type="button" className="an-folder" aria-haspopup="menu" onClick={() => setPicking(true)}>
@@ -160,7 +178,7 @@ export function QuickNoteOverlay() {
                     aria-label={t('notes_note_text')}
                     placeholder={t('notes_start_writing')}
                     value={content}
-                    onChange={(e) => setContent(e.target.value)}
+                    onChange={(e) => type(title, e.target.value)}
                     onKeyDown={(e) => {
                         if (savesQuickNote(e)) {
                             e.preventDefault()

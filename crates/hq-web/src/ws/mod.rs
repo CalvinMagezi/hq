@@ -1047,6 +1047,8 @@ impl ChatTurn {
         } else {
             hq_db::tool_usage::ORIGIN_NATIVE_CHAT
         };
+        // Only the owner's typed message counts: a turn HQ started has no message to go back to.
+        let turn_message = user_message_id.filter(|_| self.is_owner_reply());
         let hooks = hq_agent::native_hq::NativeHqHooks {
             history,
             turn_id: followup_turn_id,
@@ -1133,8 +1135,11 @@ impl ChatTurn {
             image_parts,
             device_link: self.device.clone(),
             topic_card,
-            // Only the owner's typed message counts: a turn HQ started has no message to go back to.
-            turn_message: user_message_id.filter(|_| self.is_owner_reply()),
+            typed: turn_message
+                .as_deref()
+                .zip(self.tid.as_deref())
+                .and_then(|(m, t)| request::typed_text(&self.db, t, m, shared_label.is_some())),
+            turn_message,
             internal_repo_event,
             ..Default::default()
         };

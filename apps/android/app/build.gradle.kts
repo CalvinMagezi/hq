@@ -14,11 +14,6 @@ val webDir = providers.gradleProperty("hq.web")
 val keystore = providers.gradleProperty("hq.keystore")
 val generated = layout.buildDirectory.dir("generated/hq")
 
-// The release key comes from the environment (CI decodes it from a secret); it is never a repository file
-// or a Gradle property, so it cannot leak through a build scan or a checked-in gradle.properties.
-val releaseKeystore = providers.environmentVariable("HQ_RELEASE_KEYSTORE")
-val releaseKeystorePassword = providers.environmentVariable("HQ_RELEASE_KEYSTORE_PASSWORD")
-val releaseKeyAlias = providers.environmentVariable("HQ_RELEASE_KEY_ALIAS")
 // -Phq.releasesRepo=owner/repo names the GitHub repository the in-app updater reads; with none the updater is off.
 val releasesRepo = providers.gradleProperty("hq.releasesRepo").getOrElse("").also {
     if (it.isNotEmpty() && !Regex("[A-Za-z0-9._-]+/[A-Za-z0-9._-]+").matches(it)) throw GradleException("-Phq.releasesRepo must look like owner/repo")
@@ -41,23 +36,13 @@ if (hqInputs.values.any { it.isPresent } || keystore.isPresent || caddyBin.isPre
     keystore.orNull?.let { requireAbsolutePath("hq.keystore", it) }
 }
 
+// A release build comes out unsigned: Gradle runs plugins from the internet, so it never sees the release key.
+// scripts/release/android-sign.sh signs the APKs afterwards, in a CI job that builds nothing.
 // Checked when the task graph is known, so a debug build, tests and lint need none of the release inputs.
 gradle.taskGraph.whenReady {
     val packaged = allTasks.map { it.path }
     fun missingInputs() = hqInputs.filterValues { !it.isPresent }.keys.map { "-P$it" }
     if (":app:packageRelease" in packaged) {
-        val missingKey = mapOf(
-            "HQ_RELEASE_KEYSTORE" to releaseKeystore,
-            "HQ_RELEASE_KEYSTORE_PASSWORD" to releaseKeystorePassword,
-            "HQ_RELEASE_KEY_ALIAS" to releaseKeyAlias,
-        ).filterValues { !it.isPresent }.keys
-        if (missingKey.isNotEmpty()) {
-            throw GradleException(
-                "A release build is signed with the release key and with nothing else. Set ${missingKey.joinToString()} " +
-                    "(CI does this from its secrets; see apps/android/README.md). Never build a release locally without them."
-            )
-        }
-        if (!File(releaseKeystore.get()).isFile) throw GradleException("HQ_RELEASE_KEYSTORE=${releaseKeystore.get()} is not a file")
         if (missingInputs().isNotEmpty()) {
             throw GradleException("A release build needs hq and the web app: ${missingInputs().joinToString()} is missing")
         }
@@ -109,16 +94,6 @@ android {
             keyAlias = "debug"
             keyPassword = "android"
         }
-        create("release") {
-            releaseKeystore.orNull?.let { storeFile = file(it) }
-            // One password protects the store and the key.
-            storePassword = releaseKeystorePassword.orNull
-            keyAlias = releaseKeyAlias.orNull
-            keyPassword = releaseKeystorePassword.orNull
-            enableV1Signing = true
-            enableV2Signing = true
-            enableV3Signing = true
-        }
     }
     buildTypes {
         debug {
@@ -133,8 +108,6 @@ android {
             // mapping file.
             isMinifyEnabled = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
-            // Left unset without the key; the task graph check above stops the build first.
-            if (releaseKeystore.isPresent) signingConfig = signingConfigs.getByName("release")
         }
     }
 

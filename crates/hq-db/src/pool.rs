@@ -242,6 +242,15 @@ fn file_identity(_db_path: &Path) -> Option<(u64, u64)> {
     None
 }
 
+/// The pool this process has on `db_path`, when the file there is still the one it was opened on.
+fn already_open(
+    cache: &std::collections::HashMap<std::path::PathBuf, CacheEntry>,
+    db_path: &Path,
+) -> Option<Database> {
+    let (identity, db) = cache.get(&cache_key(db_path)?)?;
+    (file_identity(db_path) == Some(*identity)).then(|| db.clone())
+}
+
 /// Thread-safe SQLite database wrapper backed by an r2d2 connection pool.
 ///
 /// WAL mode allows true parallel reads; the pool hands out independent
@@ -268,14 +277,11 @@ impl Database {
     /// or deleted since is opened afresh.
     pub fn open(db_path: &Path) -> Result<Self> {
         let mut cache = open_cache().lock().unwrap_or_else(|e| e.into_inner());
-        if let Some(key) = cache_key(db_path)
-            && let Some((identity, db)) = cache.get(&key)
-            && file_identity(db_path) == Some(*identity)
-        {
+        if let Some(db) = already_open(&cache, db_path) {
             // A loosened mode is still put right on every open.
             make_private(db_path);
             make_side_files_private(db_path);
-            return Ok(db.clone());
+            return Ok(db);
         }
         let db = Self::open_uncached(db_path)?;
         if let (Some(key), Some(identity)) = (cache_key(db_path), file_identity(db_path)) {
@@ -339,10 +345,18 @@ impl Database {
 
     /// Open an existing database without creating it or running migrations, for a short-lived
     /// command (`hq notify-restart`) that may be a newer binary than the daemon using the file.
+    ///
+    /// A process that has the file open already gets that pool. One of its own cost three threads
+    /// that stay for half a minute, and the chat asks twice for each reply.
     pub fn open_existing(db_path: &Path) -> Result<Self> {
         if !db_path.is_file() {
             anyhow::bail!("no database at {}", db_path.display());
         }
+        let open = open_cache().lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(db) = already_open(&open, db_path) {
+            return Ok(db);
+        }
+        drop(open);
         let pool = Pool::builder()
             .max_size(1)
             .connection_timeout(std::time::Duration::from_secs(10))
@@ -786,6 +800,12 @@ mod one_database_per_path_tests {
         assert!(std::sync::Arc::ptr_eq(
             a.guard.as_ref().unwrap(),
             b.guard.as_ref().unwrap()
+        ));
+        // Reading the paired machines asks this way twice for each reply.
+        let c = Database::open_existing(&path).unwrap();
+        assert!(std::sync::Arc::ptr_eq(
+            a.guard.as_ref().unwrap(),
+            c.guard.as_ref().unwrap()
         ));
     }
 

@@ -64,7 +64,10 @@ describe('settings cards', () => {
 
   test('only Settings links are followed, and a single row collapses', () => {
     expect(moreTarget('hq://settings/keys')).toBe('/settings/keys')
-    expect(moreTarget('hq://settings/topics')).toBe('/settings')
+    expect(moreTarget('hq://settings/topics')).toBe('/settings/chat')
+    expect(moreTarget('hq://settings/notifications')).toBe('/settings/browser')
+    expect(moreTarget('hq://settings/calendar')).toBe('/settings')
+    expect(moreTarget('hq://settings/constructor')).toBe('/settings')
     expect(moreTarget('https://example.com')).toBeNull()
     expect(moreTarget('hq://chat')).toBeNull()
     const c = toCard(card)!

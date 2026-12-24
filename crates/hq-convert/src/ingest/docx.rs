@@ -8,7 +8,10 @@ use std::collections::HashMap;
 
 use roxmltree::Node;
 
-use super::ir::{Block, Inline, ListItem, Parsed, Run, Table, clean_alt, is_mono_font, marked_alt};
+use super::ir::{
+    Block, Inline, ListItem, MAX_LIST_LEVEL, Parsed, Run, Table, clean_alt, is_mono_font,
+    marked_alt,
+};
 use super::package::{
     Package, attr, child, core_title, flag, is, parse_xml, read_rels, resolve_part,
 };
@@ -266,7 +269,8 @@ fn num_pr(np: Node<'_, '_>) -> (String, usize) {
     let lvl = child(np, W, "ilvl")
         .and_then(|n| attr(n, W, "val"))
         .and_then(|v| v.parse().ok())
-        .unwrap_or(0);
+        .unwrap_or(0)
+        .min(MAX_LIST_LEVEL);
     (id, lvl)
 }
 
@@ -294,7 +298,8 @@ impl Numbering {
                 for l in el.children().filter(|c| is(*c, W, "lvl")) {
                     let ilvl = attr(l, W, "ilvl")
                         .and_then(|v| v.parse::<usize>().ok())
-                        .unwrap_or(levels.len());
+                        .unwrap_or(levels.len())
+                        .min(MAX_LIST_LEVEL);
                     let fmt = child(l, W, "numFmt")
                         .and_then(|f| attr(f, W, "val"))
                         .unwrap_or("bullet")

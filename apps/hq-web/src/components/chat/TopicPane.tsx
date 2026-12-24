@@ -26,6 +26,7 @@ import { newestSaved } from './useTopicsFeed'
 import { loadMessages } from '~/lib/threadApi'
 import type { useChatOutbox } from './useChatOutbox'
 import type { useSharedConnection } from '~/lib/connection'
+import { TopicStands } from './TopicStands'
 
 interface Props {
   opened: OpenedTopic
@@ -137,10 +138,7 @@ export function TopicPane({ opened, sessions, connected, connState, send, outbox
             <Settings2 className="a-ic sm" aria-hidden="true" />
           </button>
         )}
-        <button type="button" className="a-btn secondary compact hq-topic-return" onClick={onClose}>
-          {t('topic_return_main')}
-        </button>
-        <button type="button" className="a-ib sm" aria-label={t('close')} onClick={onClose}>
+        <button type="button" className="a-ib sm hq-topic-close" aria-label={t('topic_return_main')} title={t('topic_return_main')} onClick={onClose}>
           <X className="a-ic sm" aria-hidden="true" />
         </button>
       </div>
@@ -173,12 +171,7 @@ export function TopicPane({ opened, sessions, connected, connState, send, outbox
                 ))}
               </div>
             )}
-            {d?.summary && (
-              <div className="hq-topic-stands">
-                <span className="a-grp">{t('topic_where_it_stands')}</span>
-                <p className="a-body-sm">{d.summary}</p>
-              </div>
-            )}
+            <TopicStands summary={d?.summary} />
             {d?.notes && (
               <details className="hq-topic-notes">
                 <summary className="a-body-sm-b">

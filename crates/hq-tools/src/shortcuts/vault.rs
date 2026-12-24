@@ -90,6 +90,10 @@ pub fn vault_note_folder(args: &Value) -> String {
 /// Longest title, in characters, that becomes a file name.
 const MAX_TITLE_CHARS: usize = 120;
 
+/// The same in bytes, which is what a file system counts: 255, with room left for a number and
+/// the ending. Letters outside plain English take two bytes or more.
+const MAX_TITLE_BYTES: usize = 200;
+
 /// `title`, or `title 2`, `title 3`... when `Notebooks/<folder>/<title>.md` exists. The flag says
 /// whether a number was added. Past 99 the last candidate is used with a timestamp.
 fn free_title(vault: &std::path::Path, folder: &str, title: String) -> (String, bool) {
@@ -232,7 +236,8 @@ impl HqTool for VaultNoteShortcut {
         };
 
         // A file name has a limit, and a pasted paragraph is not a name.
-        let title: String = title.trim().chars().take(MAX_TITLE_CHARS).collect();
+        let title = hq_core::text::truncate_chars(title.trim(), MAX_TITLE_CHARS);
+        let title = title[..title.floor_char_boundary(MAX_TITLE_BYTES)].to_string();
 
         let date = chrono::Local::now().format("%Y-%m-%d").to_string();
         // An existing note is never overwritten: a second "Untitled" or "Meeting notes" in the
@@ -632,6 +637,10 @@ mod tests {
             name.chars().count() <= MAX_TITLE_CHARS + ".md".len(),
             "{name}"
         );
+        let long = "é🙂".repeat(90);
+        tool.execute(json!({"content": "body", "title": long}))
+            .await
+            .expect("a name in longer letters still fits the file system");
     }
 
     #[tokio::test]

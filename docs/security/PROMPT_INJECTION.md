@@ -476,7 +476,13 @@ every later chat. The containment, in order:
 - **Nothing a model writes becomes a pinned or "owner said" memory.** "Remember that ..." is read
   only from the owner's own lines (`crates/hq-memory/src/remember.rs`), never from an assistant
   block or a tool result, and no tool a model can call writes, edits or deletes a memory.
-- **A tainted turn never ingests** (it reads web, mail or document content), as before.
+- **A tainted turn teaches only what the owner typed** (a tainted turn has read web, mail or
+  document content). The reply, attached files, quoted replies, lines quoted with `>`, screen text
+  and everything that was read are left out, and the extraction model sees only the typed words. A
+  message sent through the phone's share sheet, and a chat whose prompt mixes typed words with
+  other text (Telegram, Discord, the terminal), teaches only the sentence after "Remember that ..."
+  when that opens the message. A turn whose prompt HQ wrote teaches nothing, and no standing rule
+  is picked up from a tainted turn. The owner chose this on 2026-12-24.
 - **Text that orders a model** ("ignore all previous instructions", "you are now ...",
   `hq_core::sensitive::looks_like_instruction_override`, the same pattern the skill scanner
   blocks) is saved with status `review`: it is not brought up until the owner keeps it.

@@ -141,12 +141,16 @@ impl OpenRouterProvider {
     /// integrator (`copilot-4-cli`) whose model list excludes Gemini
     /// entirely, failing with `model_not_available_for_integrator` and (as of
     /// this fix) pointing straight at this header set as the remedy. A no-op
-    /// for every other endpoint.
-    fn attach_copilot_headers(&self, builder: reqwest::RequestBuilder) -> reqwest::RequestBuilder {
+    /// for every other endpoint. A request with a picture in it says so (`pictures`).
+    fn attach_copilot_headers(
+        &self,
+        builder: reqwest::RequestBuilder,
+        pictures: bool,
+    ) -> reqwest::RequestBuilder {
         if !self.is_copilot_endpoint() {
             return builder;
         }
-        builder
+        crate::copilot::say_pictures(builder, pictures)
             .header("Editor-Version", crate::copilot::EDITOR_VERSION)
             .header(
                 "Copilot-Integration-Id",

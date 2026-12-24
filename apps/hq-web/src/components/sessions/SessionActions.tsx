@@ -10,6 +10,7 @@ import { sessionTitle } from '~/lib/workbench'
 import { sharedConnectionNow } from '~/lib/connection'
 import { unreachableOr } from '~/lib/failureWords'
 import { ErrorText } from './ErrorText'
+import { setHelperWords } from '~/lib/helperWords'
 
 export const ACTION_BUTTON_CLASS = 'a-btn secondary'
 
@@ -167,11 +168,16 @@ export function RevokeUnsandboxedButton({ session: s, action }: ActionProps) {
 }
 
 export function ResumeButton({ session: s, action, prompt }: ActionProps & { prompt?: string }) {
+  const resume = async () => {
+    await globalSessionsApi.resume(s.id, prompt?.trim() || undefined)
+    // Sent with the resume, so the message box of the running helper must not offer it again.
+    if (prompt !== undefined) setHelperWords(s.id, '')
+  }
   return (
     <button
       type="button"
       disabled={action.busy}
-      onClick={() => void action.run(() => globalSessionsApi.resume(s.id, prompt?.trim() || undefined), t('helpers_resume_failed', { helper: s.label || s.id }))}
+      onClick={() => void action.run(resume, t('helpers_resume_failed', { helper: s.label || s.id }))}
       className="a-btn"
     >
       {action.busy ? Spinner : <Play className="a-ic" aria-hidden="true" />}

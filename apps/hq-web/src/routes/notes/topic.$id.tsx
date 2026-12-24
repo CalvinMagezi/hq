@@ -7,6 +7,7 @@ import { useTopicPage } from '~/components/vault/useTopicPage'
 import { relTime } from '~/lib/time'
 import type { TopicDetail } from '~/lib/topicsApi'
 import { LoadFailed } from '~/components/ui/LoadFailed'
+import { TopicStands } from '~/components/chat/TopicStands'
 import '~/components/vault/notes.css'
 
 export const Route = createFileRoute('/notes/topic/$id')({
@@ -70,12 +71,7 @@ function TopicPage() {
                                     #{topic.tag} · {tn('topic_messages', topic.messageCount)} · {t('vault_topic_last', { when: relTime(topic.lastActivityAt) })}
                                 </p>
                                 <TopicWork detail={detail} />
-                                {detail.summary && (
-                                    <div className="hq-topic-stands">
-                                        <span className="a-grp">{t('topic_where_it_stands')}</span>
-                                        <p className="a-body-sm">{detail.summary}</p>
-                                    </div>
-                                )}
+                                <TopicStands summary={detail.summary} />
                                 <TopicNotesSection detail={detail} onChanged={() => void refresh()} />
                             </>
                         )}

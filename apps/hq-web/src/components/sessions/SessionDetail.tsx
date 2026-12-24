@@ -21,6 +21,7 @@ import {
   revokeSandboxGrant,
   type SandboxGrant,
 } from '~/lib/sandboxGrantsApi'
+import { useHelperWords } from '~/lib/helperWords'
 
 const DRIVE_ANSWERER = 'a Drive turn'
 const clock = (when: string | null) => (when ? clockTime(parseSqliteUtc(when)) : '')
@@ -173,7 +174,8 @@ const ErrorLine = ({ text }: { text: string }) => (
 function ResumePanel({ session: s, onChanged }: { session: HarnessSession; onChanged: Refresh }) {
   const resume = useAction(onChanged)
   const archive = useAction(onChanged)
-  const [next, setNext] = useState('')
+  // What was being typed to it when it stopped is the likely next instruction.
+  const [next, setNext] = useHelperWords(s.id)
   const helper = sessionTitle(s)
   const when = s.last_seen_at ? relTime(parseSqliteUtc(s.last_seen_at)) : ''
   return (

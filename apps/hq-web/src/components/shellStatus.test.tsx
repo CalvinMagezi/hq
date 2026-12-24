@@ -38,8 +38,8 @@ describe('badge and strip', () => {
     for (const f of ['src/components/AppRail.tsx', 'src/components/BottomNav.tsx', 'src/components/Places.tsx']) expect(read(f)).not.toMatch(/workbenchBadge|workbench[A-Za-z]*Count/i)
     expect(read('src/styles/aligned-ui.css')).toMatch(/\.a-badge\{background:var\(--warn\)/)
   })
-  test('strip shows in every state but connected and signed_out', () => {
-    expect(STATES.filter(stripShown)).toEqual(['offline', 'unreachable', 'starting', 'reconnecting', 'ai_down'])
+  test('strip shows in the states where HQ does not answer', () => {
+    expect(STATES.filter(stripShown)).toEqual(['offline', 'unreachable', 'starting', 'reconnecting'])
   })
   test('saved line', () => {
     const now = new Date(2026, 10, 3, 15, 0).getTime()

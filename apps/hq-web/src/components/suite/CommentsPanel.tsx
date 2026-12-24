@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { t, tn } from '~/strings'
 import { HqHttpError } from '~/lib/hqAuth'
-import { useSharedConnection } from '~/lib/connection'
+import { hqAnswers, useSharedConnection } from '~/lib/connection'
 import { commentAdd, commentResolve, commentsIn, fetchBlocks, fetchComments, type SuiteBlock, type SuiteComment, type SuiteComments } from '~/lib/suiteApi'
 import { discardCommentOp, mergeQueued, onCommentOpsChanged, queueCommentOp, refusedComments, replayLive, suiteOutbox, today, waitingComments, type CommentOp, type RefusedOp, type ShownComment, type WaitingOp } from '~/lib/commentOutbox'
 import { readCommentCopy, saveCommentCopy } from '~/lib/commentCache'
@@ -76,7 +76,7 @@ export function CommentsButton(props: CommentsProps) {
   const kept = refused.length > 0
   // While HQ can be reached, keep a copy of the comments and blocks so the sheet works later with no connection.
   useEffect(() => {
-    if (!props.canEdit || connection !== 'connected') return
+    if (!props.canEdit || !hqAnswers(connection)) return
     void fetchComments(props.path).then((r) => saveCommentCopy(props.path, { comments: r.comments }), () => undefined)
     void fetchBlocks(props.path).then((r) => saveCommentCopy(props.path, { blocks: r.blocks }), () => undefined)
   }, [props.path, props.canEdit, connection])
@@ -108,7 +108,7 @@ export function CommentsButton(props: CommentsProps) {
 
 function CommentsSheet({ path, canEdit, waiting, onChanged, hint, onClose }: Omit<CommentsProps, 'text' | 'hint'> & { hint?: AnchorHint; onClose: () => void }) {
   const connection = useSharedConnection()
-  const held = !!waiting || connection !== 'connected'
+  const held = !!waiting || !hqAnswers(connection)
   // Where HQ cannot be reached, or a note edit is still waiting, a comment waits on this device too. Not on a shared computer.
   const canQueue = canEdit && !isSharedComputer() && currentHqId() !== null
   const frozen = held && !canQueue
@@ -123,8 +123,8 @@ function CommentsSheet({ path, canEdit, waiting, onChanged, hint, onClose }: Omi
   const [on, setOn] = useState('')
   const [draft, setDraft] = useState('')
   const [by, setBy] = useState(readBy)
-  const online = useRef(connection === 'connected')
-  online.current = connection === 'connected'
+  const online = useRef(hqAnswers(connection))
+  online.current = hqAnswers(connection)
 
   const pickOn = useCallback(
     (list: SuiteBlock[], first: boolean) =>

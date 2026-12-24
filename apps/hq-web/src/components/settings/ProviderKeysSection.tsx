@@ -1,7 +1,7 @@
 import { useId, useState, type FormEvent } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { hasWebToken } from "~/lib/hqAuth";
-import { useSharedConnection } from "~/lib/connection";
+import { useHqAnswers } from "~/lib/connection";
 import type { ProviderKeyRow } from "~/lib/settingsApi";
 import {
   PROVIDER_KEY_URLS,
@@ -181,7 +181,7 @@ export function ProviderKeysSection({ rows }: { rows: ProviderKeyRow[] }) {
   const queryClient = useQueryClient();
   const [editing, setEditing] = useState<SetupProviderId | null>(null);
   const [saved, setSaved] = useState<string | null>(null);
-  const reachable = useSharedConnection() === "connected";
+  const reachable = useHqAnswers();
 
   const onSaved = (name: string) => {
     setEditing(null);

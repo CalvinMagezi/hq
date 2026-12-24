@@ -803,7 +803,6 @@ impl Importer {
             "search_cut_short": cut,
             "can_do_here": {
                 "ocr": caps.ocr,
-                "pdf_tables": caps.pdf_tables,
                 "legacy_office": caps.legacy_office,
             },
             "entries": entries,

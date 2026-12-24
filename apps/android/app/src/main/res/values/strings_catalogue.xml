@@ -2887,6 +2887,8 @@
     <string name="note_leave_discard">Discard changes</string>
     <string name="note_save_saved">Saved</string>
     <string name="note_save_unsaved">Unsaved changes</string>
+    <string name="note_save_waits">Not saved yet. Your changes are kept here, and they save by themselves when HQ can be reached.</string>
+    <string name="note_draft_waiting">You have changes to this note that are not saved.</string>
     <string name="note_save_saving">Saving…</string>
     <string name="note_save_failed">Couldn\'t save</string>
     <string name="note_editor_edit">Edit</string>
@@ -5780,6 +5782,7 @@
     <string name="reminders_empty">Nothing is scheduled. Ask HQ in a chat, for example: remind me at 4 to call Moses.</string>
     <string name="reminders_empty_done">Nothing has finished yet.</string>
     <string name="reminders_load_failed">Your reminders could not be loaded.</string>
+    <string name="reminders_maybe_old">Couldn\'t read your reminders just now. This is the last list HQ sent.</string>
     <string name="reminders_in_zone">Times are in %1$s.</string>
     <string name="reminders_no_zone">HQ does not know your time zone yet. Times use this device\'s zone.</string>
     <string name="reminders_keeps_asking">Keeps reminding you</string>

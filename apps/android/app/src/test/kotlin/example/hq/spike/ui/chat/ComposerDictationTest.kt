@@ -199,6 +199,18 @@ class ComposerDictationTest {
         assertEquals(listOf(Counter.MicTapToOpen to 0, Counter.SpeechReadyOnTap to 1, Counter.MicTapToReady to 2), counted)
     }
 
+    @Test fun stopSaysAtOnceThatTheLastWordsAreComing() {
+        val end = CompletableDeferred<Unit>()
+        val d = dictation { _, rec, part, load -> load(Ears.Load.Ready); rec(); part("pay the"); end.await(); "pay the invoice" }
+        d.start(0, 0)
+        assertEquals(DictationPhase.Listening, state.value.dictation.phase)
+        d.stop()
+        assertEquals(DictationPhase.Finishing, state.value.dictation.phase)
+        end.complete(Unit)
+        assertEquals("Pay the invoice", state.value.draft)
+        assertEquals(DictationPhase.Off, state.value.dictation.phase)
+    }
+
     @Test fun theWaitAfterTheTapIsCountedInFourSteps() {
         assertEquals(listOf(0, 1, 1, 2, 3), listOf(299L, 300L, 999L, 2_999L, 3_000L).map(ComposerDictation.Companion::slotFor))
     }

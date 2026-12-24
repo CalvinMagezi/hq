@@ -72,11 +72,12 @@ jobs:
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
           bun-version: ${{ env.BUN_VERSION }}
+          no-cache: true
       # The hq-web CSP tests skip silently without a built app, so build it first and require it.
       - name: Build web app
         working-directory: apps/hq-web
         run: |
-          bash "$GITHUB_WORKSPACE/scripts/ci/retry.sh" bun install --frozen-lockfile
+          bash "$GITHUB_WORKSPACE/scripts/ci/retry.sh" bun install --frozen-lockfile --ignore-scripts
           bun run build
       - name: Free disk space
         run: sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
@@ -170,12 +171,9 @@ jobs:
         run: |
           bash scripts/ci/install-rust.sh "$RUST_TOOLCHAIN"
 
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-        with:
-          prefix-key: release-build-${{ matrix.platform }}
-          workspaces: ". -> target"
-          save-if: ${{ github.ref == 'refs/heads/main' }}
-
+      # No cache here, on purpose: any job on main can write one, and this binary is what people
+      # install. It is built from the commit and the crates Cargo.lock pins, and nothing else. `test`
+      # takes longer than a cold build, so a release is not slower for it (workflow-policy.py insists).
       - name: Build hq
         env:
           HQ_GIT_SHA: ${{ github.sha }}
@@ -237,17 +235,19 @@ jobs:
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
           bun-version: ${{ env.BUN_VERSION }}
+          no-cache: true
 
       - name: Build web
         working-directory: apps/hq-web
         run: |
-          bash "$GITHUB_WORKSPACE/scripts/ci/retry.sh" bun install --frozen-lockfile
+          bash "$GITHUB_WORKSPACE/scripts/ci/retry.sh" bun install --frozen-lockfile --ignore-scripts
           bun run build
 
       # What changed in each recent release, for the apps' "What's new" popup (docs/WHATS_NEW.md). It
       # goes into the web build, so it is hashed, packaged and signed like every other web file and
       # both apps read the same copy. A failure to read the pull requests costs only their own
-      # `whats-new:` lines: the titles still make the list.
+      # `whats-new:` lines: the titles still make the list. Only pull requests from this repository
+      # count: whoever opened one can edit its description after the merge.
       - name: Write what is new in this release
         env:
           GH_TOKEN: ${{ github.token }}
@@ -257,7 +257,7 @@ jobs:
         run: |
           echo '{}' > "$RUNNER_TEMP/pr-lines.json"
           if gh api --paginate "repos/$REPO/pulls?state=closed&per_page=100" \
-            --jq '[.[] | select(.merged_at != null) | {key: (.number | tostring), value: ((.body // "") | split("\n") | map(select(test("^[\\s>*-]*whats-new"; "i"))) | .[0])} | select(.value != null)] | from_entries' \
+            --jq '[.[] | select(.merged_at != null and .head.repo.full_name == .base.repo.full_name) | {key: (.number | tostring), value: ((.body // "") | split("\n") | map(select(test("^[\\s>*-]*whats-new"; "i"))) | .[0])} | select(.value != null)] | from_entries' \
             > "$RUNNER_TEMP/pr-pages.json"; then
             jq -s 'add // {}' "$RUNNER_TEMP/pr-pages.json" > "$RUNNER_TEMP/pr-lines.json"
           else
@@ -491,9 +491,8 @@ jobs:
     with:
       version: ${{ needs.version.outputs.version }}
 
-  # Builds the signed APK. This job runs Gradle with the app signing keystore, so it is a separate
-  # job from `android-publish`, which holds the minisign key and runs no build code. The keystore is
-  # written to a temporary file and deleted at the end, whatever happens.
+  # Builds the APKs, unsigned. Gradle runs plugins and libraries from the internet, so this job has no
+  # environment and no secrets: `android-sign` below holds the app signing key and builds nothing.
   android-apk:
     name: Build Android APK
     # The pull request's CI already ran these tests before the merge, and `sign` still waits for `test`.
@@ -501,7 +500,6 @@ jobs:
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 45
-    environment: release
     permissions:
       contents: read # checkout only
     outputs:
@@ -549,20 +547,9 @@ jobs:
       - name: Check the Gradle wrapper jar
         run: echo "7d3a4ac4de1c32b59bc6a4eb8ecb8e612ccd0cf1ae1e99f66902da64df296172  apps/android/gradle/wrapper/gradle-wrapper.jar" | sha256sum -c -
 
-      - name: Decode the keystore
-        env:
-          KEYSTORE_B64: ${{ secrets.ANDROID_RELEASE_KEYSTORE_B64 }}
-        run: |
-          [ -n "$KEYSTORE_B64" ] || { echo "ANDROID_RELEASE_KEYSTORE_B64 is not set in the release environment" >&2; exit 1; }
-          umask 077
-          printf '%s' "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/release.jks"
-          echo "HQ_RELEASE_KEYSTORE=$RUNNER_TEMP/release.jks" >> "$GITHUB_ENV"
-
-      - name: Build the release APK
+      - name: Build the release APKs, unsigned
         working-directory: apps/android
         env:
-          HQ_RELEASE_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_RELEASE_KEYSTORE_PASSWORD }}
-          HQ_RELEASE_KEY_ALIAS: ${{ secrets.ANDROID_RELEASE_KEY_ALIAS }}
           RUN_NUMBER: ${{ github.run_number }}
         run: |
           export JAVA_HOME="$JAVA_HOME_21_X64"
@@ -573,23 +560,104 @@ jobs:
             -Phq.versionCode="$RUN_NUMBER" -Phq.versionName="$VERSION" \
             -Phq.releasesRepo="$GITHUB_REPOSITORY"
 
-      - name: Check the APK is signed by the release key
+      - name: Hash the unsigned APKs
         id: apk
+        run: |
+          mkdir -p android-unsigned
+          for package in app home keys engine; do
+            apks=(apps/android/*/build/outputs/apk/release/"$package-release-unsigned.apk")
+            [ "${#apks[@]}" -eq 1 ] && [ -f "${apks[0]}" ] || { echo "expected exactly one unsigned $package APK" >&2; exit 1; }
+            asset=agent-hq-android-unsigned.apk
+            output=apk_sha256
+            if [ "$package" != app ]; then
+              asset="agent-hq-$package-android-unsigned.apk"
+              output="${package}_apk_sha256"
+            fi
+            cp "${apks[0]}" "android-unsigned/$asset"
+            sum=$(sha256sum "android-unsigned/$asset")
+            echo "$output=${sum%% *}" >> "$GITHUB_OUTPUT"
+          done
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: android-apk-unsigned
+          path: android-unsigned
+          if-no-files-found: error
+          retention-days: 7
+
+  # Signs the APKs `android-apk` built. Runs no build code: only the release scripts and apksigner.
+  # The keystore is written to a tmpfs file and shredded by android-sign.sh, whatever happens.
+  android-sign:
+    name: Sign Android APK
+    needs: [android-apk]
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment: release
+    permissions:
+      contents: read # checkout only
+    outputs:
+      apk_sha256: ${{ steps.sign.outputs.apk_sha256 }}
+      home_apk_sha256: ${{ steps.sign.outputs.home_apk_sha256 }}
+      keys_apk_sha256: ${{ steps.sign.outputs.keys_apk_sha256 }}
+      engine_apk_sha256: ${{ steps.sign.outputs.engine_apk_sha256 }}
+    steps:
+      - name: Refuse any ref but main
+        env:
+          REF: ${{ github.ref }}
+        run: '[ "$REF" = "refs/heads/main" ] || { echo "release runs from main only" >&2; exit 1; }'
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          sparse-checkout: scripts/release
+          sparse-checkout-cone-mode: false
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: android-apk-unsigned
+          path: android-unsigned
+
+      # The expected hashes are job outputs of `android-apk`, which no other job of this run can change.
+      - name: Check the unsigned APKs
+        env:
+          APP_SHA256: ${{ needs.android-apk.outputs.apk_sha256 }}
+          HOME_SHA256: ${{ needs.android-apk.outputs.home_apk_sha256 }}
+          KEYS_SHA256: ${{ needs.android-apk.outputs.keys_apk_sha256 }}
+          ENGINE_SHA256: ${{ needs.android-apk.outputs.engine_apk_sha256 }}
+        run: |
+          for pair in "agent-hq-android=$APP_SHA256" "agent-hq-home-android=$HOME_SHA256" \
+            "agent-hq-keys-android=$KEYS_SHA256" "agent-hq-engine-android=$ENGINE_SHA256"; do
+            want=${pair#*=}
+            [[ "$want" =~ ^[0-9a-f]{64}$ ]] || { echo "android-apk did not publish the ${pair%%=*} hash" >&2; exit 1; }
+            echo "$want  android-unsigned/${pair%%=*}-unsigned.apk" | sha256sum --check --strict -
+          done
+          [ "$(find android-unsigned -mindepth 1 | wc -l)" -eq 4 ] || { echo "android-unsigned holds something other than the four APKs" >&2; exit 1; }
+
+      - name: Sign
+        env:
+          ANDROID_KEYSTORE_B64: ${{ secrets.ANDROID_RELEASE_KEYSTORE_B64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_RELEASE_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_RELEASE_KEY_ALIAS }}
         run: |
           export JAVA_HOME="$JAVA_HOME_21_X64"
           export PATH="$JAVA_HOME/bin:$PATH"
-          mkdir -p android-out
+          bash scripts/release/android-sign.sh --out android-out android-unsigned/*.apk
+
+      - name: Check the APKs are signed by the release key
+        id: sign
+        run: |
+          export JAVA_HOME="$JAVA_HOME_21_X64"
+          export PATH="$JAVA_HOME/bin:$PATH"
           for package in app home keys engine; do
-            apks=(apps/android/*/build/outputs/apk/release/"$package-release.apk")
-            [ "${#apks[@]}" -eq 1 ] && [ -f "${apks[0]}" ] || { echo "expected exactly one $package APK" >&2; exit 1; }
-            bash scripts/release/android-check.sh "${apks[0]}" "online.agenthq.$package"
             asset=agent-hq-android.apk
             output=apk_sha256
             if [ "$package" != app ]; then
               asset="agent-hq-$package-android.apk"
               output="${package}_apk_sha256"
             fi
-            cp "${apks[0]}" "android-out/$asset"
+            bash scripts/release/android-check.sh "android-out/$asset" "online.agenthq.$package"
             sum=$(sha256sum "android-out/$asset")
             echo "$output=${sum%% *}" >> "$GITHUB_OUTPUT"
           done
@@ -597,25 +665,15 @@ jobs:
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: android-apk
-          path: |
-            android-out/agent-hq-android.apk
-            android-out/agent-hq-home-android.apk
-            android-out/agent-hq-keys-android.apk
-            android-out/agent-hq-engine-android.apk
+          path: android-out
           if-no-files-found: error
           retention-days: 7
-
-      - name: Delete the keystore
-        if: always()
-        run: |
-          if command -v shred > /dev/null; then shred -u "$RUNNER_TEMP/release.jks" 2> /dev/null || true; fi
-          rm -f "$RUNNER_TEMP/release.jks"
 
   # Runs no build code: re-checks the APK, describes it, signs the description with the minisign key
   # and attaches everything to the release `sign` published.
   android-publish:
     name: Sign and publish Android APK
-    needs: [version, sign, android-apk]
+    needs: [version, sign, android-sign]
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 20
@@ -654,10 +712,10 @@ jobs:
 
       - name: Describe the APK
         env:
-          APK_SHA256: ${{ needs.android-apk.outputs.apk_sha256 }}
-          HOME_APK_SHA256: ${{ needs.android-apk.outputs.home_apk_sha256 }}
-          KEYS_APK_SHA256: ${{ needs.android-apk.outputs.keys_apk_sha256 }}
-          ENGINE_APK_SHA256: ${{ needs.android-apk.outputs.engine_apk_sha256 }}
+          APK_SHA256: ${{ needs.android-sign.outputs.apk_sha256 }}
+          HOME_APK_SHA256: ${{ needs.android-sign.outputs.home_apk_sha256 }}
+          KEYS_APK_SHA256: ${{ needs.android-sign.outputs.keys_apk_sha256 }}
+          ENGINE_APK_SHA256: ${{ needs.android-sign.outputs.engine_apk_sha256 }}
           RUN_NUMBER: ${{ github.run_number }}
           # The switch back: set the repository variable ANDROID_ENGINE to "off" and every release
           # builds the app anew and names no engine, so phones run the hq inside the app.
@@ -675,7 +733,7 @@ jobs:
               keys) asset=agent-hq-keys-android.apk; expected=$KEYS_APK_SHA256 ;;
               engine) asset=agent-hq-engine-android.apk; expected=$ENGINE_APK_SHA256 ;;
             esac
-            [[ "$expected" =~ ^[0-9a-f]{64}$ ]] || { echo "android-apk did not publish the $package APK hash" >&2; exit 1; }
+            [[ "$expected" =~ ^[0-9a-f]{64}$ ]] || { echo "android-sign did not publish the $package APK hash" >&2; exit 1; }
             echo "$expected  android-out/$asset" | sha256sum --check --strict -
           done
           # An APK whose inputs did not change since the last release is that release's file again,

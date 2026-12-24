@@ -79,6 +79,11 @@ impl HqTool for VaultSearchTool {
         "vault_search"
     }
 
+    fn checks_arguments(&self) -> bool {
+        // The schema lists every argument `execute` reads.
+        true
+    }
+
     fn behavioral_prompt(&self) -> Option<&str> {
         Some(
             "Search the vault before answering anything about projects, decisions, or past events — the vault is ground truth and your training data is not. Try a narrower query before concluding something is not there. For \"what have we been working on\" style questions with no useful keyword, use mode: \"recent\" instead of guessing a query — it lists the most recently-touched notes directly, which a keyword search of an empty/weak query cannot do.",
