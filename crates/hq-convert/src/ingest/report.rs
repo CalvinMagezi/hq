@@ -239,7 +239,7 @@ pub struct ConversionReport {
     pub source_format: String,
     /// `signature`, `extension`, `content` or `signature+extension`.
     pub detected_by: String,
-    /// The engine that produced the Markdown: `native:docx`, `transmutation:pdf`, `ocr:tesseract`.
+    /// The engine that produced the Markdown: `native:docx`, `native:pdf`, `ocr:tesseract`.
     pub engine: String,
     pub outcome: Outcome,
     pub warnings: Vec<Warning>,

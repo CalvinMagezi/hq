@@ -95,25 +95,24 @@ fn sel(css: &str) -> Selector {
 /// container was found, and the caller should use a plain conversion.
 /// `plain_len` is the length of that plain conversion, used to catch an
 /// extraction that threw most of the page away.
-pub(super) fn extract_article(html: &str, base: &str, plain_len: usize) -> Option<Article> {
-    let doc = Html::parse_document(html);
+pub(super) fn extract_article(doc: &Html, base: &str, plain_len: usize) -> Option<Article> {
     let base = reqwest::Url::parse(base).ok();
-    let text = best_container(&doc, base.as_ref())?;
+    let text = best_container(doc, base.as_ref())?;
     if text.chars().count() < MIN_ARTICLE_CHARS
         || text.len() * MIN_ARTICLE_SHARE_DENOMINATOR < plain_len
     {
         return None;
     }
     Some(Article {
-        title: meta_content(&doc, &["meta[property=\"og:title\"]"])
-            .or_else(|| first_text(&doc, "title")),
+        title: meta_content(doc, &["meta[property=\"og:title\"]"])
+            .or_else(|| first_text(doc, "title")),
         byline: meta_content(
-            &doc,
+            doc,
             &["meta[name=\"author\"]", "meta[property=\"article:author\"]"],
         )
-        .or_else(|| first_text(&doc, "[rel=\"author\"]")),
+        .or_else(|| first_text(doc, "[rel=\"author\"]")),
         published: meta_content(
-            &doc,
+            doc,
             &[
                 "meta[property=\"article:published_time\"]",
                 "meta[name=\"date\"]",
@@ -128,6 +127,25 @@ pub(super) fn extract_article(html: &str, base: &str, plain_len: usize) -> Optio
         }),
         text,
     })
+}
+
+/// Every word of the page in order, with no layout, found without a call for each level.
+pub(super) fn all_text(doc: &Html) -> String {
+    let words = doc.tree.root().descendants().filter_map(|node| {
+        let hidden = node.parent().and_then(ElementRef::wrap).is_some_and(|p| {
+            matches!(
+                p.value().name(),
+                "script" | "style" | "noscript" | "template" | "title"
+            )
+        });
+        node.value().as_text().filter(|_| !hidden)
+    });
+    let mut out = String::new();
+    words.for_each(|t| {
+        push_words(&mut out, t);
+        ensure_break(&mut out, false);
+    });
+    clean_text(&out)
 }
 
 /// Semantic containers first (`article`, `main`), then the block with the most
@@ -364,8 +382,7 @@ fn first_text(doc: &Html, css: &str) -> Option<String> {
 /// Text a client-rendered page ships inside the HTML: schema.org JSON-LD
 /// (`articleBody`, `description`) and framework data (`__NEXT_DATA__`) prose.
 /// `None` unless there is enough of it to be the page's content.
-pub(super) fn embedded_text(html: &str) -> Option<String> {
-    let doc = Html::parse_document(html);
+pub(super) fn embedded_text(doc: &Html) -> Option<String> {
     let mut parts: Vec<String> = Vec::new();
     for script in doc.select(&sel("script[type=\"application/ld+json\"]")) {
         if let Ok(json) = serde_json::from_str::<Value>(&script.text().collect::<String>()) {
@@ -378,7 +395,7 @@ pub(super) fn embedded_text(html: &str) -> Option<String> {
         collect_prose(&json, &mut parts);
     }
     if let Some(desc) = meta_content(
-        &doc,
+        doc,
         &[
             "meta[property=\"og:description\"]",
             "meta[name=\"description\"]",
@@ -463,7 +480,7 @@ mod tests {
 </body></html>"#;
 
     fn extract(html: &str) -> Option<Article> {
-        extract_article(html, "https://example.com/post", 0)
+        extract_article(&Html::parse_document(html), "https://example.com/post", 0)
     }
 
     #[test]
@@ -520,7 +537,8 @@ mod tests {
 
     #[test]
     fn an_extraction_that_threw_away_most_of_the_page_is_rejected() {
-        assert!(extract_article(ARTICLE_PAGE, "https://example.com/", 1_000_000).is_none());
+        let doc = Html::parse_document(ARTICLE_PAGE);
+        assert!(extract_article(&doc, "https://example.com/", 1_000_000).is_none());
     }
 
     #[test]
@@ -529,7 +547,7 @@ mod tests {
         let html = format!(
             r#"<html><head><script type="application/ld+json">{{"@type":"NewsArticle","headline":"Big news","articleBody":"{body}"}}</script></head><body><div id="root"></div></body></html>"#
         );
-        let text = embedded_text(&html).expect("embedded text");
+        let text = embedded_text(&Html::parse_document(&html)).expect("embedded text");
         assert!(text.contains("Big news") && text.contains(body), "{text}");
     }
 
@@ -541,7 +559,7 @@ mod tests {
         );
         // One paragraph alone is under the minimum, so add the description meta.
         let html = html.replace("<body>", "<head><meta name=\"description\" content=\"A site description that is also fairly long so that the two together exceed the minimum extraction size for trust.\"></head><body>");
-        let text = embedded_text(&html).expect("embedded text");
+        let text = embedded_text(&Html::parse_document(&html)).expect("embedded text");
         assert!(text.contains(prose), "{text}");
         assert!(
             !text.contains("cdn.example.com") && !text.contains("a-b"),
@@ -626,15 +644,15 @@ mod tests {
             "</div>".repeat(depth)
         );
         // Reaching the end without a stack overflow is the assertion.
-        let _ = extract_article(&html, "https://example.com/", 0);
+        let _ = extract_article(&Html::parse_document(&html), "https://example.com/", 0);
     }
 
     #[test]
     fn too_little_embedded_text_is_not_trusted() {
         assert!(
-            embedded_text(
+            embedded_text(&Html::parse_document(
                 r#"<html><head><meta name="description" content="Short."></head></html>"#
-            )
+            ))
             .is_none()
         );
     }

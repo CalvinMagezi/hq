@@ -110,7 +110,7 @@ or a layout that could not be kept).
 | XLSX, XLS | calamine, with number formats applied | one section per sheet; old XLS through LibreOffice when it is installed |
 | ODS | native, from the text the sheet shows | one section per sheet |
 | CSV, TSV, text | native | delimiter and encoding detected |
-| PDF | poppler `pdftotext -layout` when present, else the text layer | tables rebuilt from column layout, including a table that runs across pages; a PDF with no text is read by OCR |
+| PDF | native | headings from the size of the text, lists, tables rebuilt from where the text stands, including a table that runs across pages and repeats its header; a PDF with no text is read by OCR |
 | Images | OCR (tesseract on Linux, Vision on macOS) | always `degraded`; with tesseract the note says the average confidence and lists the words it was least sure of, numbers first |
 | Google Keep | native, from a Takeout `Keep` folder | each JSON note keeps its link (`source_url`) and labels (tags) and is tagged `saved-item`; notes in Keep's trash are skipped and the HTML copy is ignored |
 | DOC, PPT | LibreOffice, when installed | `blocked` in the inventory on a host without it |
@@ -121,12 +121,11 @@ Password-protected files are refused, not guessed at.
 
 ## What the host needs
 
-The built-in readers need nothing installed. Three optional tools widen what a host can read:
+The built-in readers need nothing installed. Two optional tools widen what a host can read:
 
 | Tool | Package (Debian, Ubuntu) | What it adds |
 |------|--------------------------|--------------|
 | tesseract and pdftoppm | `tesseract-ocr poppler-utils` | scans, photos and PDFs with no text layer |
-| pdftotext | `poppler-utils` | tables in PDFs |
 | LibreOffice | `libreoffice-writer libreoffice-impress libreoffice-calc` (`--no-install-recommends`) | old `.doc`, `.ppt` and `.xls` files |
 
 `hq doctor` lists which of them this machine has, under "Importing files as notes", and

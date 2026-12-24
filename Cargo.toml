@@ -132,7 +132,7 @@ figment = { version = "0.10", features = ["yaml", "env", "toml"] }
 # it): native-tls on desktops and servers, rustls on Android so the phone links no OpenSSL.
 reqwest = { version = "0.12", default-features = false, features = ["json", "stream", "multipart", "gzip", "charset", "http2", "system-proxy"] }
 
-# Document conversion (inbound: transmutation, outbound: pandoc)
+# Document conversion (outbound: pandoc)
 hq-convert = { path = "crates/hq-convert" }
 hq-export = { path = "crates/hq-export" }
 
@@ -269,11 +269,8 @@ opt-level = 3
 inherits = "release"
 opt-level = "z"
 
-# zip 8.6.0 is flagged by Dependabot (extraction, cloaking and AES advisories). The only things that
-# still pulled it in were docx-rs 0.4.22 and transmutation 0.3.5; neither has a release on zip 9.
-# docx-rs: upstream main already uses zip 9 (unreleased, pinned to a commit). transmutation: a
-# copy of 0.3.5 under third_party/ with only the zip requirement raised (see its FORK.md).
-# Drop both entries when releases on zip 9 ship.
+# zip 8.6.0 is flagged by Dependabot (extraction, cloaking and AES advisories). docx-rs 0.4.22 still
+# pulls it in and has no release on zip 9; its main branch uses zip 9 (unreleased, pinned to a commit).
+# Drop the entry when a release on zip 9 ships.
 [patch.crates-io]
 docx-rs = { git = "https://github.com/bokuweb/docx-rs", rev = "3b959fa73e6ea78a3c96ab50416407b2c3b8fa7a" }
-transmutation = { path = "third_party/transmutation" }
