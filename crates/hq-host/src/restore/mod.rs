@@ -168,6 +168,12 @@ pub(crate) fn begin(cwd: &str, paths: &[String]) -> Result<Begun, ErrorBody> {
     Ok(Begun { schema: SCHEMA, id })
 }
 
+/// What in the folder `cwd` no restore point holds, or why that cannot be said (`guard::not_kept`).
+pub(crate) fn not_kept(cwd: &std::path::Path) -> Result<Vec<PathBuf>, String> {
+    let repo = Repo::open(&cwd.to_string_lossy()).map_err(|e| e.message)?;
+    guard::not_kept(&repo.top, &repo.dir)
+}
+
 /// What a sealed point says about itself.
 pub(super) struct Meta {
     pub sealed: bool,

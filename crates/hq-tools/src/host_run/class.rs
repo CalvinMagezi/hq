@@ -212,7 +212,7 @@ fn hq_branch(w: &str) -> bool {
 }
 
 /// `https://github.com/<owner>/<repo>[.git]` and nothing else: no other host, scheme, login or path.
-fn github_url(w: &str) -> bool {
+pub(super) fn github_url(w: &str) -> bool {
     let Some(path) = w.strip_prefix("https://github.com/") else {
         return false;
     };
@@ -221,7 +221,7 @@ fn github_url(w: &str) -> bool {
 }
 
 /// A repository or folder name: one plain segment, not hidden, not an option.
-fn repo_word(w: &str) -> bool {
+pub(super) fn repo_word(w: &str) -> bool {
     const MAX_CHARS: usize = 100;
     !w.is_empty()
         && w.len() <= MAX_CHARS
@@ -231,7 +231,7 @@ fn repo_word(w: &str) -> bool {
 }
 
 /// A shallow clone depth, written as git takes it.
-fn depth(w: &str) -> bool {
+pub(super) fn depth(w: &str) -> bool {
     const MAX_DEPTH: u32 = 1000;
     w.parse::<u32>().is_ok_and(|d| (1..=MAX_DEPTH).contains(&d))
 }

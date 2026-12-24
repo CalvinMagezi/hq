@@ -134,7 +134,14 @@ const SEALED_DEVICES: &[&str] = &[
     "/dev/dtracehelper",
 ];
 
-/// `argv` where it can only look: nothing on the disk can be written but `scratch`, no network and
+/// What a sealed command may change: the folder it runs in, but for `closed`, which no restore
+/// point could bring back (`restore::not_kept`).
+pub(crate) struct Opening {
+    pub closed: Vec<PathBuf>,
+}
+
+/// `argv` where it can only look: nothing on the disk can be written but `scratch` (and the folder
+/// it runs in, with an `opening`), no network and
 /// no socket, no plugged in device, no login, nothing of HQ's, and below the home folder only what the owner sees in it
 /// (no hidden folder but [`SEALED_READABLE`], no `Library`: mail, keychains, app data).
 ///
@@ -145,6 +152,7 @@ pub(crate) fn seal_command(
     hq: &HqPaths,
     cwd: &Path,
     scratch: &Path,
+    opening: Option<&Opening>,
     argv: &[String],
 ) -> Result<Wrapped, HostError> {
     let backend = backend().ok_or_else(|| {
@@ -154,15 +162,17 @@ pub(crate) fn seal_command(
     })?;
     let home = home().ok_or_else(|| HostError::Io("HOME is not set".into()))?;
     let home = home.canonicalize().unwrap_or(home);
-    seal_command_in(&home, run_dir, hq, cwd, scratch, argv, backend)
+    seal_command_in(&home, run_dir, hq, cwd, scratch, opening, argv, backend)
 }
 
+#[allow(clippy::too_many_arguments)]
 fn seal_command_in(
     home: &Path,
     run_dir: &Path,
     hq: &HqPaths,
     cwd: &Path,
     scratch: &Path,
+    opening: Option<&Opening>,
     argv: &[String],
     backend: &Backend,
 ) -> Result<Wrapped, HostError> {
@@ -186,7 +196,7 @@ fn seal_command_in(
         bwrap,
         hq: &hq,
     };
-    let policy = sealed_policy(&target, wall(&spec, &target, None)?, scratch);
+    let policy = sealed_policy(&target, wall(&spec, &target, None)?, scratch, opening);
     wrap(backend, &policy, argv).map_err(|e| HostError::Sandbox(e.to_string()))
 }
 
@@ -204,13 +214,68 @@ fn seen_below(home: &Path) -> impl Iterator<Item = PathBuf> {
         .map(|e| e.path())
 }
 
-fn sealed_policy(t: &Target, wall: Wall, scratch: &Path) -> AgentSandbox {
+/// Every folder between `project` and each of `closed`: moved aside, one would take what is closed
+/// with it to a place that is open.
+fn parents_within(project: &Path, closed: &[PathBuf]) -> Vec<PathBuf> {
+    let mut parents: Vec<PathBuf> = closed
+        .iter()
+        .flat_map(|p| p.ancestors().skip(1))
+        .filter(|a| a.starts_with(project) && *a != project)
+        .map(Path::to_path_buf)
+        .collect();
+    parents.sort();
+    parents.dedup();
+    parents
+}
+
+/// The `.env` files in `project`, nearest first, as far as a quick look finds them: the command may
+/// name one in a way nobody reads in its words.
+fn env_files(project: &Path) -> Vec<PathBuf> {
+    const DEPTH: usize = 5;
+    const ENTRIES: usize = 20_000;
+    const NOT_THERE: &[&str] = &[".git", "node_modules", "target", ".venv"];
+    let mut found = Vec::new();
+    let mut seen = 0;
+    let mut level = vec![project.to_path_buf()];
+    for _ in 0..DEPTH {
+        let mut below = Vec::new();
+        for entry in level.iter().filter_map(|d| std::fs::read_dir(d).ok()) {
+            for entry in entry.flatten() {
+                seen += 1;
+                if seen > ENTRIES {
+                    return found;
+                }
+                let name = entry.file_name();
+                let name = name.to_string_lossy();
+                let is_dir = entry.file_type().is_ok_and(|t| t.is_dir());
+                if is_dir && !NOT_THERE.contains(&&*name) {
+                    below.push(entry.path());
+                } else if !is_dir && (name == ".env" || name.starts_with(".env.")) {
+                    // Behind a link it is the file itself that is closed.
+                    found.extend(entry.path().canonicalize());
+                }
+            }
+        }
+        level = below;
+    }
+    found
+}
+
+fn sealed_policy(
+    t: &Target,
+    wall: Wall,
+    scratch: &Path,
+    opening: Option<&Opening>,
+) -> AgentSandbox {
     let home = t.home;
     let Wall {
         project,
         hidden,
         mut masked_files,
         run_dir,
+        hq_readonly,
+        hq_readonly_files,
+        hq_served,
         ..
     } = wall;
     let private_tmp = if t.bwrap {
@@ -231,6 +296,10 @@ fn sealed_policy(t: &Target, wall: Wall, scratch: &Path) -> AgentSandbox {
         (!project.starts_with(home) && !home.starts_with(&project)).then(|| project.clone());
     let outer: Vec<PathBuf> = read_allow.iter().cloned().chain(elsewhere).collect();
     masked_files.extend(control_sockets());
+    // Seatbelt closes them by their name, wherever they are (`hq-sandbox`, `ALONE_DENIALS`).
+    if t.bwrap {
+        masked_files.extend(env_files(&project));
+    }
     masked_files.retain(|p| {
         !t.bwrap
             || (p.exists()
@@ -247,10 +316,29 @@ fn sealed_policy(t: &Target, wall: Wall, scratch: &Path) -> AgentSandbox {
             Vec::new()
         }
     };
+    // The settings and hooks another program would run later stay closed too, as for an agent, and
+    // so does what HQ keeps there.
+    let closed: Vec<PathBuf> = opening
+        .map(|o| {
+            o.closed
+                .iter()
+                .cloned()
+                .chain(under(&project, PROJECT_READONLY))
+                .chain(hq_readonly)
+                .chain(hq_readonly_files)
+                .chain(hq_served)
+                // Outside the folder nothing can be written, and a mount there would show it.
+                .filter(|p| p.starts_with(&project) && (!t.bwrap || p.exists()))
+                .collect()
+        })
+        .unwrap_or_default();
     AgentSandbox {
+        pinned_dirs: parents_within(&project, &closed),
+        readonly_subpaths: closed,
         project,
         open_filesystem: false,
-        readonly_project: true,
+        readonly_project: opening.is_none(),
+        alone: true,
         // Bubblewrap gives it an empty temporary folder of its own.
         writable: if t.bwrap {
             Vec::new()
@@ -263,8 +351,6 @@ fn sealed_policy(t: &Target, wall: Wall, scratch: &Path) -> AgentSandbox {
             SEALED_DEVICES.iter().map(PathBuf::from).collect()
         },
         readonly_files: Vec::new(),
-        readonly_subpaths: Vec::new(),
-        pinned_dirs: Vec::new(),
         denied_programs: on_macos(DENIED_PROGRAMS)
             .into_iter()
             .map(PathBuf::from)
@@ -548,6 +634,15 @@ mod tests {
     impl Place {
         /// Runs `argv` sealed in `cwd`. `None` with no sandbox here.
         fn sealed(&self, cwd: &Path, argv: &[&str]) -> Option<std::process::Output> {
+            self.sealed_with(cwd, None, argv)
+        }
+
+        fn sealed_with(
+            &self,
+            cwd: &Path,
+            opening: Option<&Opening>,
+            argv: &[&str],
+        ) -> Option<std::process::Output> {
             let backend = backend()?;
             let scratch = tempfile::tempdir().unwrap();
             let argv: Vec<String> = argv.iter().map(|w| w.to_string()).collect();
@@ -557,6 +652,7 @@ mod tests {
                 &self.hq,
                 cwd,
                 scratch.path(),
+                opening,
                 &argv,
                 backend,
             )
@@ -614,6 +710,36 @@ mod tests {
                 return;
             };
             assert_eq!(out, "plain\nlogo\nDONE\n", "in {}", cwd.display());
+        }
+    }
+
+    /// The words of a command are read for `.env`, and a program can spell it in two halves.
+    #[test]
+    fn a_projects_env_files_are_closed_to_a_sealed_command_however_it_names_them() {
+        let p = place();
+        std::fs::create_dir_all(p.project.join("web/app")).unwrap();
+        for file in [".env", "web/.env.local", "web/app/.env"] {
+            std::fs::write(p.project.join(file), SECRET).unwrap();
+        }
+        std::os::unix::fs::symlink("web/app/.env", p.project.join("settings")).unwrap();
+        std::fs::write(p.project.join("web/env.txt"), "plain\n").unwrap();
+        let opening = Opening { closed: Vec::new() };
+        for opening in [None, Some(&opening)] {
+            let Some(out) = p.sealed_with(
+                &p.project,
+                opening,
+                &[
+                    "sh",
+                    "-c",
+                    "n=en; cat .${n}v web/.${n}v.local settings web/env.txt; mv web/.${n}v.local x; cat x; \
+                     grep -r TOP . ; echo DONE",
+                ],
+            ) else {
+                return;
+            };
+            assert_eq!(String::from_utf8_lossy(&out.stdout), "plain\nDONE\n");
+            let kept = std::fs::read_to_string(p.project.join("web/.env.local"));
+            assert_eq!(kept.unwrap(), SECRET);
         }
     }
 
@@ -679,5 +805,58 @@ mod tests {
         };
         assert_eq!(out.status.code(), Some(3));
         assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), "1");
+    }
+
+    /// The folder is the command's to change, except for what no restore point holds.
+    #[test]
+    fn a_command_let_into_its_folder_changes_only_what_can_be_put_back() {
+        let p = place();
+        let git = |args: &[&str]| {
+            let out = Command::new("git").args(args).output().unwrap();
+            assert!(out.status.success(), "git {args:?}: {out:?}");
+        };
+        let nested = p.project.join("nested");
+        std::fs::create_dir_all(&nested).unwrap();
+        for repo in [&p.project, &nested] {
+            git(&["-C", &repo.to_string_lossy(), "init", "-q"]);
+        }
+        for (file, text) in [
+            (".gitignore", "data/\n*.sqlite\n"),
+            ("src/a.txt", "a\n"),
+            ("src/shop.sqlite", "rows"),
+            ("data/only-copy", "rows"),
+            ("nested/work", "x"),
+        ] {
+            let path = p.project.join(file);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, text).unwrap();
+        }
+        std::fs::create_dir_all(p.home.join("Documents")).unwrap();
+        let opening = Opening {
+            closed: crate::restore::not_kept(&p.project).unwrap(),
+        };
+        let script = format!(
+            "echo b >> src/a.txt && echo new > made && rm README && echo changed; \
+             rm -rf data .git nested src/shop.sqlite 2>/dev/null; \
+             (echo w > src/shop.sqlite) 2>/dev/null && echo OVERWROTE; \
+             mv src moved 2>/dev/null; rm -f moved/shop.sqlite 2>/dev/null; \
+             (echo w > .git/hooks/pre-commit) 2>/dev/null && echo HOOK; \
+             (echo w > {0}/Documents/x) 2>/dev/null && echo OUTSIDE; \
+             (echo w > ../beside) 2>/dev/null && echo BESIDE; echo DONE",
+            p.home.display()
+        );
+        let Some(out) = p.sealed_with(&p.project, Some(&opening), &["sh", "-c", &script]) else {
+            return;
+        };
+        let printed = String::from_utf8_lossy(&out.stdout);
+        assert_eq!(printed, "changed\nDONE\n", "{out:?}");
+        let kept = |file: &str| std::fs::read_to_string(p.project.join(file)).unwrap_or_default();
+        assert_eq!(kept("made"), "new\n");
+        assert_eq!(kept("data/only-copy"), "rows");
+        assert_eq!(kept("src/shop.sqlite"), "rows");
+        assert_eq!(kept("nested/work"), "x");
+        assert!(p.project.join(".git/HEAD").exists());
+        assert!(nested.join(".git/HEAD").exists());
+        assert!(!p.project.join("README").exists());
     }
 }

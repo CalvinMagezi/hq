@@ -9,6 +9,7 @@ fn sandbox(project: &Path) -> AgentSandbox {
         project: project.to_path_buf(),
         open_filesystem: false,
         readonly_project: false,
+        alone: false,
         writable: vec![],
         writable_files: vec![],
         readonly_files: vec![],
@@ -1034,6 +1035,7 @@ fn a_program_from_path_is_warned_about_once() {
 fn a_command_that_may_only_look_is_given_nothing_to_write() {
     let mut s = sandbox(Path::new("/project"));
     s.readonly_project = true;
+    s.alone = true;
     let profile = seatbelt_profile(&s);
     assert!(profile.contains("(deny file-write*)"), "{profile}");
     assert!(!profile.contains("(allow file-write*"), "{profile}");

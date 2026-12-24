@@ -201,7 +201,14 @@ safe spellings cannot say that, so what is on no list is held to it by the wall 
   uses, plus phone numbers and the owner's names from the settings), for every push there that
   raises no card. A chat with hard outside text in view still asks, because no list of shapes knows a private
   sentence from any other. The commit author's own name and email are not looked at.
-- **Sealed**: anything else that can be of use without writing, sending or signing in.
+- **Sealed**: anything else that can be of use without sending or signing in. In a git project in a
+  work folder the wall has one opening (`ExecWall::Project`, `everyday::Changes`): the project
+  folder, after a restore point was taken. What a restore point does not hold stays closed for
+  writing: git's own files, what git ignores, a repository inside the project, and the hook and
+  settings files the helper wall protects. A command that is there to write does not run when no
+  point can be kept or the computer cannot make that wall; any other runs with no opening at all.
+  Its words are read only to spare a run that must fail, such as a copy to another folder. The wall
+  is what holds.
 
 Only governance marks a call as one of these (`_hq_native_sealed`, `_hq_native_private_save`,
 `_hq_native_own_repo` and the rule marker, each bound to the arguments; a caller's own is stripped), after the owner's allows and before the card. A

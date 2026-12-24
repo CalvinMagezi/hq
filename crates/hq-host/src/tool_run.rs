@@ -295,6 +295,7 @@ pub(crate) fn policy(l: &Layout, bwrap: bool) -> AgentSandbox {
         project: l.scratch.clone(),
         open_filesystem: false,
         readonly_project: false,
+        alone: false,
         writable: l.write.clone(),
         writable_files: Vec::new(),
         readonly_files: Vec::new(),

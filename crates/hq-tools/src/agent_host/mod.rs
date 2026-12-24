@@ -482,6 +482,8 @@ pub enum ExecWall {
     /// It can only look: no writes, no network, no login. Where a host cannot make that wall the
     /// command does not run (`host_run::everyday`).
     Sealed,
+    /// The same, but it may change in its own folder what a restore point holds.
+    Project,
 }
 
 /// One command for a host to run (`host_run`): with the computer's own logins when the owner

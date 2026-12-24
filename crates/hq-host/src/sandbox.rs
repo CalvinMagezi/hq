@@ -20,7 +20,7 @@ use std::path::{Path, PathBuf};
 mod command;
 mod links;
 mod logins;
-pub(crate) use command::{make_protected, seal_command, wall_command};
+pub(crate) use command::{Opening, make_protected, seal_command, wall_command};
 use links::{parent_is_real, pinned_parents, through_a_link_in, with_link_targets};
 pub(crate) use logins::{SECRET_HOME_DIRS, SECRET_HOME_FILES};
 
@@ -981,6 +981,7 @@ fn strict_policy(
         project,
         open_filesystem: false,
         readonly_project: false,
+        alone: false,
         writable,
         writable_files: Vec::new(),
         readonly_files: keep(
@@ -1142,6 +1143,7 @@ fn open_policy(t: &Target, wall: Wall) -> AgentSandbox {
         project,
         open_filesystem: true,
         readonly_project: false,
+        alone: false,
         writable: Vec::new(),
         writable_files: Vec::new(),
         readonly_files,

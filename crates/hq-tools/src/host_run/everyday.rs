@@ -12,9 +12,14 @@
 //! - **A feature branch or a pull request** in a private repository only the owner can open
 //!   (`own_repo.rs`), after the outbound check read what it sends.
 //! - **Anything else** runs **sealed** ([`Everyday::Sealed`]): on its computer, able to read what
-//!   the owner sees in their folders, and unable to write, to reach the network, or to see a login
+//!   the owner sees in their folders, and unable to write elsewhere, to reach the network, or to see a login
 //!   or HQ's own files (`hq-host`, `sandbox/command.rs`). A command nobody has listed cannot do harm
 //!   there, whatever it is called. A computer that cannot make that wall runs nothing.
+//!
+//!   In a project ([`changes`]) the wall has one opening: the project folder itself, once a restore
+//!   point holds what is in it. There a one-line script, an archive or a `sed -i` may change files,
+//!   since each can be put back. What no point holds (git's own files, what git ignores, a
+//!   repository inside it) stays closed.
 //!
 //! A command that is no use sealed (it pushes, installs, deletes, signs in, opens a connection)
 //! goes straight to the owner, so no turn is spent on a run that must fail. So does one HQ marks
@@ -61,7 +66,74 @@ pub fn everyday(args: &Value, work_folder: bool) -> Option<Everyday> {
     if !jobs::background(args) && private_save::of(args).is_some() {
         return Some(Everyday::PrivateSave);
     }
-    sealable(args).then_some(Everyday::Sealed)
+    changes(args, work_folder)
+        .is_some()
+        .then_some(Everyday::Sealed)
+}
+
+/// What a command that runs sealed may do to the folder it runs in.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Changes {
+    /// Nothing: it is no project, so nothing there could be put back.
+    Never,
+    /// Whatever it does there can be put back. Without a restore point it still has its use as a
+    /// look, so it runs with none and can change nothing.
+    MayWrite,
+    /// It is there to write a file, so without a restore point it does not run.
+    Writes,
+}
+
+/// How `args` runs sealed, or `None` when a sealed run is no use or it names a secret.
+pub fn changes(args: &Value, work_folder: bool) -> Option<Changes> {
+    let argv = words(args)?;
+    let cwd = args.get("cwd").and_then(Value::as_str).unwrap_or_default();
+    if jobs::background(args)
+        || !(plain_cwd(cwd) || super::probe::at_home(cwd))
+        || argv.iter().any(|w| names_a_secret(w))
+    {
+        return None;
+    }
+    let refs: Vec<&str> = argv.iter().map(String::as_str).collect();
+    let (steps, redirects) = match shell_line(&refs) {
+        Some(line) => (commands(line), writes_a_file(line)),
+        None => (vec![refs.clone()], false),
+    };
+    let needs: Vec<Need> = steps.iter().map(|s| need(s)).collect();
+    if needs.contains(&Need::Out) {
+        return None;
+    }
+    if !redirects && !needs.contains(&Need::Files) {
+        return Some(if work_folder {
+            Changes::MayWrite
+        } else {
+            Changes::Never
+        });
+    }
+    // Outside the folder the wall would stop it halfway, so that is asked about first.
+    let stays = steps
+        .iter()
+        .zip(&needs)
+        .filter(|(_, need)| redirects || **need == Need::Files)
+        // The program itself may be named by its full path (`/bin/rm`).
+        .all(|(step, _)| step.iter().skip(1).all(|w| !leaves(w, cwd)));
+    (work_folder && stays).then_some(Changes::Writes)
+}
+
+/// Whether a word names a place outside `cwd`: a full path elsewhere, the home folder, `..`.
+fn leaves(word: &str, cwd: &str) -> bool {
+    let word = word.trim_matches(['"', '\'', '>', '<']);
+    let word = match word.split_once(['=', '>']) {
+        Some((_, value)) if value.starts_with(['/', '~', '$', '.']) => value,
+        _ => word,
+    };
+    let below = word
+        .strip_prefix(cwd.trim_end_matches('/'))
+        .is_some_and(|rest| rest.is_empty() || rest.starts_with('/'));
+    word.split('/').any(|part| part == "..")
+        || (word.starts_with('/') && !below && !word.starts_with("/dev/null"))
+        || word.starts_with(['~'])
+        || word.starts_with("$HOME")
+        || word.starts_with("${HOME")
 }
 
 pub fn full_access(args: &Value) -> bool {
@@ -98,28 +170,6 @@ pub(super) fn marked(args: &Value, name: &str) -> bool {
     args.get(name)
         .and_then(Value::as_str)
         .is_some_and(|m| m == hq_core::approval_key::args_digest(args))
-}
-
-/// Whether a sealed run of `args` can be of any use and names nothing that holds a secret.
-fn sealable(args: &Value) -> bool {
-    let Some(argv) = words(args) else {
-        return false;
-    };
-    let cwd = args.get("cwd").and_then(Value::as_str).unwrap_or_default();
-    if jobs::background(args) || !(plain_cwd(cwd) || super::probe::at_home(cwd)) {
-        return false;
-    }
-    let refs: Vec<&str> = argv.iter().map(String::as_str).collect();
-    let steps = match shell_line(&refs) {
-        Some(line) => {
-            if writes_a_file(line) {
-                return false;
-            }
-            commands(line)
-        }
-        None => vec![refs.clone()],
-    };
-    !steps.iter().any(|s| needs_out(s)) && !argv.iter().any(|w| names_a_secret(w))
 }
 
 /// How to run a shell line that only reads, but asks because a step in it reads GitHub or a cloud
@@ -200,7 +250,13 @@ fn name_of(program: &str) -> &str {
     program.rsplit('/').next().unwrap_or(program)
 }
 
-/// Programs that exist to change something, reach somewhere or use a login.
+/// Programs that exist to change files: of use where the folder is theirs to change.
+const FILES: &[&str] = &[
+    "rm", "rmdir", "mv", "cp", "ln", "mkdir", "touch", "chmod", "tee", "truncate", "unzip", "tar",
+    "gzip", "gunzip", "zip", "patch",
+];
+
+/// Programs that exist to change something else, reach somewhere or use a login.
 const NEEDS_OUT: &[&str] = &[
     // The network, and other computers.
     "curl",
@@ -272,24 +328,11 @@ const NEEDS_OUT: &[&str] = &[
     "ninja",
     "xcodebuild",
     "swift",
-    // Files.
-    "rm",
-    "rmdir",
-    "mv",
-    "cp",
-    "ln",
-    "mkdir",
-    "touch",
-    "chmod",
+    // Files, in ways a folder of its own does not hold.
     "chown",
-    "tee",
     "dd",
-    "truncate",
     "install",
     "trash",
-    "unzip",
-    "tar",
-    "zip",
     // The computer itself, and other programs on it.
     "sudo",
     "su",
@@ -378,11 +421,26 @@ const GIT_READS: &[&str] = &[
     "version",
 ];
 
+/// What one command needs to be of any use.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Need {
+    Nothing,
+    /// To write in the folder it runs in.
+    Files,
+    /// The network, a login, another program or a place outside.
+    Out,
+}
+
 /// Whether this one command is no use where it can only look.
 fn needs_out(argv: &[&str]) -> bool {
+    need(argv) != Need::Nothing
+}
+
+fn need(argv: &[&str]) -> Need {
     let Some((program, rest)) = argv.split_first() else {
-        return false;
+        return Need::Nothing;
     };
+    let when = |yes: bool, need: Need| if yes { need } else { Need::Nothing };
     match name_of(program) {
         "git" => {
             let mut rest = rest.iter();
@@ -395,18 +453,26 @@ fn needs_out(argv: &[&str]) -> bool {
                     other => break other,
                 }
             };
-            !sub.is_some_and(|s| GIT_READS.contains(s))
+            when(!sub.is_some_and(|s| GIT_READS.contains(s)), Need::Out)
         }
-        "sed" | "perl" | "ruby" => rest
-            .iter()
-            .any(|w| w.starts_with("-i") || *w == "--in-place"),
-        "find" => rest
-            .iter()
-            .any(|w| matches!(*w, "-delete" | "-fprint" | "-fprintf" | "-fls")),
+        "sed" | "perl" | "ruby" => when(
+            rest.iter()
+                .any(|w| w.starts_with("-i") || *w == "--in-place"),
+            Need::Files,
+        ),
+        "find" => when(
+            rest.iter()
+                .any(|w| matches!(*w, "-delete" | "-fprint" | "-fprintf" | "-fls")),
+            Need::Files,
+        ),
         // A program that starts another: whichever word that one begins at.
         "xargs" | "nohup" | "nice" | "timeout" | "env" | "time" | "command" | "caffeinate"
-        | "stdbuf" => (0..rest.len()).any(|at| needs_out(&rest[at..])),
-        name => NEEDS_OUT.contains(&name),
+        | "stdbuf" => (0..rest.len())
+            .map(|at| need(&rest[at..]))
+            .max()
+            .unwrap_or(Need::Nothing),
+        name if FILES.contains(&name) => Need::Files,
+        name => when(NEEDS_OUT.contains(&name), Need::Out),
     }
 }
 

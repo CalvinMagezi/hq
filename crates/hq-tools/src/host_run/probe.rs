@@ -757,10 +757,11 @@ fn git_listing(sub: &str, rest: &[&str]) -> Option<Kind> {
         "config" => {
             matches!(
                 rest,
+                // A name alone reads it too; a value after it would write.
                 [
                     "--get" | "--get-all",
                     "init.defaultBranch" | "user.name" | "user.email"
-                ]
+                ] | ["init.defaultBranch" | "user.name" | "user.email"]
             ) || matches!(rest, ["--get", key] if key.strip_prefix("branch.").is_some_and(|k| {
                 (k.ends_with(".remote") || k.ends_with(".merge")) && plain(k)
             }))

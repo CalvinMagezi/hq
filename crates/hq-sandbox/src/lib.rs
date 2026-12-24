@@ -84,9 +84,11 @@ pub struct AgentSandbox {
     /// and `writable` then have nothing left to allow. Without it the filesystem
     /// is read-only apart from `project`, `writable` and `writable_files`.
     pub open_filesystem: bool,
-    /// The working directory is not writable either: a command that may only look. It gets no plugged
-    /// in device and no other program either (a board, a phone, a debugger, a signal).
+    /// The working directory is not writable either: a command that may only look.
     pub readonly_project: bool,
+    /// No plugged in device and no other program (a board, a phone, a debugger, a signal), and
+    /// nothing left of a folder that is emptied: for a command nobody approved.
+    pub alone: bool,
     /// Directories the agent may write under (besides `project`).
     pub writable: Vec<PathBuf>,
     /// Files the agent may write, with their temporary siblings
@@ -178,14 +180,16 @@ pub fn wrap(
     }
 }
 
-/// What a command that may only look is kept from on macOS besides files and the network, which
+/// What a command nobody approved is kept from on macOS besides files and the network, which
 /// bubblewrap does with its own `/dev` and pid namespace. Opening a serial port can reset the board
 /// on it, so that is closed to reads too; USB programs that use no such port go through IOKit. A
 /// system service does what it is asked with rights of its own (erase a disk, run a shortcut), so
 /// only looking up a user, logging and notices stay.
-const LOOK_ONLY_DENIALS: &str = concat!(
+const ALONE_DENIALS: &str = concat!(
     r##"(deny file-read* file-write* file-ioctl"##,
     r##" (regex #"^/dev/(cu|tty)\.") (regex #"^/dev/r?disk"))"##,
+    // Whatever the script calls it, a project's own secrets.
+    r##"(deny file-read-data file-write* (regex #"/\.env(\.[^/]*)?$"))"##,
     "(deny iokit-open)",
     "(deny signal)(allow signal (target same-sandbox))",
     "(deny mach-lookup)(allow mach-lookup",
@@ -305,8 +309,8 @@ pub fn seatbelt_profile(s: &AgentSandbox) -> String {
     if s.hide_other_processes {
         p.push_str("(deny process-info* (target others))");
     }
-    if s.readonly_project {
-        p.push_str(LOOK_ONLY_DENIALS);
+    if s.alone {
+        p.push_str(ALONE_DENIALS);
     }
     match &s.network {
         Network::Full => {}
@@ -480,7 +484,7 @@ pub fn bwrap_args(s: &AgentSandbox, argv: &[String]) -> Result<Vec<OsString>, Un
         args.extend(["--ro-bind".into(), "/dev/null".into(), file.into()]);
     }
     // A write to the emptied folder would seem to work and be gone at the end.
-    if s.readonly_project {
+    if s.alone {
         for r in &s.read_restrictions {
             args.extend(["--remount-ro".into(), (&r.root).into()]);
         }

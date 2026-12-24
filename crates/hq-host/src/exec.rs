@@ -248,6 +248,17 @@ pub enum Wall {
     /// It can only look: no writes, no network, no login, nothing of HQ's. For a command nobody
     /// knows and nobody approved, so where the wall cannot be made it does not run at all.
     Sealed,
+    /// Sealed, but for the folder it runs in: it may change there what a restore point brings back,
+    /// and nothing else (`sandbox::Opening`). HQ takes that point first. Not run where any of that
+    /// cannot be told.
+    Project,
+}
+
+impl Wall {
+    /// Whether nobody knows the command, so it never runs without this wall.
+    fn alone(self) -> bool {
+        matches!(self, Self::Sealed | Self::Project)
+    }
 }
 
 /// What a walled command is kept away from on this machine.
@@ -290,13 +301,25 @@ fn behind(
     cwd: &Path,
     scratch: &Path,
 ) -> Result<Option<hq_sandbox::Wrapped>, WorktreeError> {
-    if walled.wall == Wall::Sealed {
+    if walled.wall.alone() {
+        let opening = (walled.wall == Wall::Project)
+            .then(|| crate::restore::not_kept(cwd))
+            .transpose()
+            .map_err(|why| WorktreeError::Step("project_unsafe", why))?
+            .map(|closed| crate::sandbox::Opening { closed });
         let argv: Vec<String> = std::iter::once(program.display().to_string())
             .chain(args.iter().cloned())
             .collect();
-        return crate::sandbox::seal_command(walled.run_dir, walled.hq, cwd, scratch, &argv)
-            .map(Some)
-            .map_err(|e| WorktreeError::Step("seal_failed", e.to_string()));
+        return crate::sandbox::seal_command(
+            walled.run_dir,
+            walled.hq,
+            cwd,
+            scratch,
+            opening.as_ref(),
+            &argv,
+        )
+        .map(Some)
+        .map_err(|e| WorktreeError::Step("seal_failed", e.to_string()));
     }
     let git = program.file_name().is_some_and(|n| n == "git");
     let mut argv = vec![program.display().to_string()];
@@ -346,7 +369,7 @@ fn run_in(
     let cwd = Path::new(req.cwd);
     let program = find_program(&req.argv[0], path, cwd)?;
     // The one place a sealed command may write, gone when it ends.
-    let sealed = walled.is_some_and(|w| w.wall == Wall::Sealed);
+    let sealed = walled.is_some_and(|w| w.wall.alone());
     let scratch = sealed
         .then(|| tempfile::Builder::new().prefix("hq-sealed-").tempdir())
         .transpose()
@@ -706,6 +729,38 @@ mod tests {
             return;
         }
         assert_eq!(ran.unwrap().stdout, "built\nscratch\n");
+    }
+
+    /// The project wall through the same door: it writes in a repository, and does not run at all
+    /// where nothing could be put back.
+    #[test]
+    fn a_command_kept_to_its_project_needs_a_repository_to_write_in() {
+        let (tmp, repo, hq) = walled_place();
+        let run_dir = tmp.path().canonicalize().unwrap().join("run");
+        let walled = Walled {
+            wall: Wall::Project,
+            run_dir: &run_dir,
+            hq: &hq,
+        };
+        let argv = words(&["sh", "-c", "sh build.sh; echo x > made; echo y > ../beside"]);
+        let cwd = repo.to_string_lossy().into_owned();
+        let bare = tempfile::tempdir().unwrap();
+        let nowhere = bare.path().canonicalize().unwrap();
+        let ran = run_walled(&ask(&argv, &nowhere.to_string_lossy(), None), &walled);
+        assert_eq!(ran.unwrap_err().code(), "project_unsafe");
+        let mut init = Command::new("git");
+        init.arg("-C").arg(&repo).args(["init", "-q"]);
+        assert!(init.status().unwrap().success());
+        let ran = run_walled(&ask(&argv, &cwd, None), &walled);
+        if hq_sandbox::backend().is_none() {
+            assert_eq!(ran.unwrap_err().code(), "seal_failed");
+            return;
+        }
+        let ran = ran.unwrap();
+        assert!(ran.stdout.starts_with("built\n"), "{ran:?}");
+        assert!(!ran.stdout.contains("TOP-SECRET-VALUE"), "{ran:?}");
+        assert_eq!(std::fs::read_to_string(repo.join("made")).unwrap(), "x\n");
+        assert!(!tmp.path().join("beside").exists());
     }
 
     /// Git that keeps the owner's logins never runs where the repository could send them away or

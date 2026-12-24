@@ -1318,7 +1318,10 @@ impl HostBackend for NativeBackend {
             // A sealed one is not run without its wall: nobody has said yes to it.
             Err(e)
                 if e.unknown_field() == Some("wall")
-                    && ask.wall != Some(super::ExecWall::Sealed) =>
+                    && !matches!(
+                        ask.wall,
+                        Some(super::ExecWall::Sealed | super::ExecWall::Project)
+                    ) =>
             {
                 let plain = ExecAsk {
                     wall: None,
