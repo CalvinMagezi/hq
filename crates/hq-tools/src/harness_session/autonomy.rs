@@ -5,7 +5,7 @@
 //! The pure decisions are in `hq_core::grants::auto`. This file only reads what is on the
 //! computer (a bounded listing of the project's folder) and builds the launch's environment.
 
-use crate::agent_host::{ExecAsk, Host};
+use crate::agent_host::{ExecAsk, ExecWall, Host};
 use hq_core::config::{AgentHostConfig, SandboxMode};
 use hq_core::grants::{SandboxDelta, auto};
 use std::path::Path;
@@ -65,6 +65,7 @@ fn project_files(host: &Host, cwd: &str) -> Option<Vec<String>> {
             argv,
             cwd: cwd.to_string(),
             timeout_secs: Some(LIST_TIMEOUT_SECS),
+            wall: Some(ExecWall::Closed),
         })
         .ok()?;
     if done.timed_out {
@@ -146,6 +147,7 @@ pub(super) fn prepare_scratch(host: &Host, cwd: &str) -> bool {
         argv: vec!["sh".into(), "-c".into(), script],
         cwd: cwd.to_string(),
         timeout_secs: Some(LIST_TIMEOUT_SECS),
+        wall: Some(ExecWall::Closed),
     });
     match done {
         Ok(d) if !d.timed_out && d.exit_code == Some(0) => true,
@@ -216,6 +218,7 @@ pub(super) fn prepare_gradle_home(host: &Host, cwd: &str, home: &Path) -> bool {
         ],
         cwd: cwd.to_string(),
         timeout_secs: Some(SEED_TIMEOUT_SECS),
+        wall: Some(ExecWall::Closed),
     });
     match done {
         Ok(d) if !d.timed_out && d.exit_code == Some(0) => true,

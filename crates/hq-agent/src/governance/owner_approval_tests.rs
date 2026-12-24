@@ -785,6 +785,15 @@ fn only_making_editing_or_resuming_a_routine_waits_for_the_owner() {
 /// Reading through a tool that also changes HQ asks nobody; only the change asks.
 #[test]
 fn listing_the_models_or_the_settings_asks_nobody_but_changing_them_does() {
+    let commands = |action: &str| {
+        needs_owner(
+            "slash_command_manage",
+            "terminal",
+            &json!({"action": action}),
+        )
+    };
+    assert!(!commands("list"));
+    assert!(commands("create") && commands("delete") && commands(""));
     assert!(!needs_owner("model_switch", "config", &json!({})));
     assert!(!needs_owner(
         "model_switch",

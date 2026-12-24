@@ -2,13 +2,14 @@
 //! made of, so each can be judged the way it would be on its own.
 //!
 //! Only what can be read with certainty is read: words, quotes with nothing to expand in them,
-//! `&&`, `||`, `;`, `|`, a new line, and output sent to `/dev/null` or folded into it. A variable, a
-//! substitution, a glob, a subshell, a redirect to a file, a background `&` or an escape gives
+//! `&&`, `||`, `;`, `|`, a new line, and output sent to `/dev/null`, folded into it or sent to a
+//! plainly named file. A variable, a
+//! substitution, a glob, a subshell, a redirect to a full path, a background `&` or an escape gives
 //! `None`, and the line is not judged at all (it goes to the owner as a script line always did).
 
 /// How a step follows the one before it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum Joined {
+pub(in crate::host_run) enum Joined {
     First,
     /// `&&`: only when the step before worked.
     And,
@@ -21,9 +22,11 @@ pub(super) enum Joined {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(super) struct Step {
+pub(in crate::host_run) struct Step {
     pub argv: Vec<String>,
     pub joined: Joined,
+    /// The files its output is sent to (`> build.log`), as they were written.
+    pub writes: Vec<String>,
 }
 
 const MAX_STEPS: usize = 12;
@@ -45,7 +48,7 @@ const PLAIN_SETTINGS: &[&str] = &[
 ];
 
 /// The line a shell was given, when `argv` is a shell given one and nothing else.
-pub(super) fn line<'a>(argv: &[&'a str]) -> Option<&'a str> {
+pub(in crate::host_run) fn line<'a>(argv: &[&'a str]) -> Option<&'a str> {
     let (program, rest) = argv.split_first()?;
     let program = program.strip_prefix("/bin/").unwrap_or(program);
     if !matches!(program, "sh" | "bash" | "zsh") {
@@ -58,10 +61,11 @@ pub(super) fn line<'a>(argv: &[&'a str]) -> Option<&'a str> {
 }
 
 /// The steps of `line`, or `None` when any of it cannot be read with certainty.
-pub(super) fn steps(line: &str) -> Option<Vec<Step>> {
+pub(in crate::host_run) fn steps(line: &str) -> Option<Vec<Step>> {
     let chars: Vec<char> = line.trim().chars().collect();
     let mut out: Vec<Step> = Vec::new();
     let mut argv: Vec<String> = Vec::new();
+    let mut writes: Vec<String> = Vec::new();
     let mut joined = Joined::First;
     // The word being read; `Some("")` once a quote opened it, so `''` is a word.
     let mut word: Option<String> = None;
@@ -85,7 +89,7 @@ pub(super) fn steps(line: &str) -> Option<Vec<Step>> {
             }
             ' ' | '\t' => argv.extend(word.take()),
             '>' => {
-                i = output_dropped(&chars, i, &mut word, &mut argv)?;
+                i = output_sent(&chars, i, &mut word, &mut argv, &mut writes)?;
                 continue;
             }
             '&' | '|' | ';' | '\n' => {
@@ -113,6 +117,7 @@ pub(super) fn steps(line: &str) -> Option<Vec<Step>> {
                 out.push(Step {
                     argv: std::mem::take(&mut argv),
                     joined,
+                    writes: std::mem::take(&mut writes),
                 });
                 joined = next;
                 i += if matches!(next, Joined::And | Joined::Or) {
@@ -139,18 +144,24 @@ pub(super) fn steps(line: &str) -> Option<Vec<Step>> {
             return None;
         }
     } else {
-        out.push(Step { argv, joined });
+        out.push(Step {
+            argv,
+            joined,
+            writes,
+        });
     }
     (!out.is_empty() && out.len() <= MAX_STEPS).then_some(out)
 }
 
-/// `>/dev/null`, `2>/dev/null`, `&>/dev/null` and `2>&1`, from the `>` at `at`. Gives where reading
-/// goes on. Any other redirect writes a file.
-fn output_dropped(
+/// `>/dev/null`, `2>/dev/null`, `&>/dev/null`, `2>&1` and `> build.log`, from the `>` at `at`. Gives
+/// where reading goes on. A file it writes is added to `writes`; one named by a full path, a
+/// variable or in quotes is not read.
+fn output_sent(
     chars: &[char],
     at: usize,
     word: &mut Option<String>,
     argv: &mut Vec<String>,
+    writes: &mut Vec<String>,
 ) -> Option<usize> {
     let numbered = matches!(word.as_deref(), Some("1" | "2"));
     if numbered {
@@ -170,7 +181,15 @@ fn output_dropped(
     } else if blanks == 0 && (target.starts_with("&1") || target.starts_with("&2")) {
         2
     } else {
-        return None;
+        let name: String = target
+            .chars()
+            .take_while(|c| c.is_ascii_alphanumeric() || "._-/".contains(*c))
+            .collect();
+        if name.is_empty() || name.starts_with('/') {
+            return None;
+        }
+        writes.push(name.clone());
+        name.len()
     };
     // The target ends here: `/dev/nullx` is a file.
     target
@@ -321,8 +340,11 @@ mod tests {
             "echo `id`",
             "echo $(id)",
             "(make a)",
-            "make a > out.txt",
-            "make a >> out.txt",
+            "make a > /tmp/out.txt",
+            "make a > $OUT",
+            "make a > \"a b\"",
+            "make a > out*",
+            "make a > ~/x",
             "make a > /dev/nullx",
             "make a >&3",
             "cat < x",
@@ -344,6 +366,16 @@ mod tests {
         ] {
             assert_eq!(steps(line), None, "{line:?}");
         }
+    }
+
+    #[test]
+    fn a_file_the_output_goes_to_is_named() {
+        let read =
+            steps("make a > out/build.log 2>&1; tail -3 out/build.log | sort >>b.txt").unwrap();
+        let writes: Vec<_> = read.iter().map(|s| s.writes.join(",")).collect();
+        assert_eq!(writes, ["out/build.log", "", "b.txt"]);
+        assert_eq!(read[0].argv, ["make", "a"]);
+        assert!(steps("make a > /dev/null").unwrap()[0].writes.is_empty());
     }
 
     #[test]

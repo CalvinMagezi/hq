@@ -134,7 +134,7 @@ any more; the proxy's routes and checks are unchanged.
 
 - **The web token is at rest in the HQ window's storage** (WebKit's data store for the app's
   identifier), like a signed-in browser. An XSS in HQ's web app would reach it; HQ's CSP is the
-  defense.
+  defense. Helpers HQ starts cannot read that folder (`crates/hq-host/src/guarded_files.rs`).
 - **Cookies are not scoped to a port.** A cookie HQ sets for `127.0.0.1` (the consent request's
   binder) is also sent to any other local service on another port. It is `HttpOnly`, short lived and
   useless without the request id, but it is shared with whatever else listens on this machine.

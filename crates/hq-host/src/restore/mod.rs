@@ -15,6 +15,7 @@
 
 mod git;
 mod guard;
+mod picture;
 mod undo;
 
 #[cfg(test)]
@@ -82,36 +83,6 @@ impl Repo {
     }
 }
 
-/// One picture: the tree, where the branch stood, and what it was called.
-struct Picture {
-    tree: String,
-    head: Option<String>,
-    branch: Option<String>,
-}
-
-/// Takes a picture with a private copy of the index.
-fn picture(repo: &Repo) -> Option<Picture> {
-    let scratch = tempfile::tempdir().ok()?;
-    let index = scratch.path().join("index");
-    // Start from the repository's own index (a copy) so only changed files are read again.
-    if let Some(real) = git::text(
-        &repo.dir,
-        &[],
-        &["rev-parse", "--path-format=absolute", "--git-path", "index"],
-    ) {
-        let _ = std::fs::copy(real, &index);
-    }
-    let index = index.to_string_lossy().into_owned();
-    let env = [("GIT_INDEX_FILE", index.as_str())];
-    git::ok(&repo.dir, &env, &["add", "-A"]).then_some(())?;
-    let tree = git::text(&repo.dir, &env, &["write-tree"])?;
-    Some(Picture {
-        tree,
-        head: git::text(&repo.dir, &[], &["rev-parse", "-q", "--verify", "HEAD"]),
-        branch: git::text(&repo.dir, &[], &["symbolic-ref", "-q", "HEAD"]),
-    })
-}
-
 fn new_id() -> String {
     static N: AtomicU32 = AtomicU32::new(0);
     let ms = SystemTime::now()
@@ -150,12 +121,7 @@ pub(crate) fn begin(cwd: &str, paths: &[String]) -> Result<Begun, ErrorBody> {
     let repo = Repo::open(cwd)?;
     guard::paths(&repo.top, &repo.dir, paths).map_err(refuse)?;
     guard::untracked(&repo.dir).map_err(refuse)?;
-    let pic = picture(&repo).ok_or_else(|| {
-        error(
-            "restore_failed",
-            "git could not take a picture of the folder",
-        )
-    })?;
+    let pic = picture::first(&repo)?;
     let id = new_id();
     let opened = format!(
         "hq restore point\n\nschema 1\nstate open\nhead0 {}\nbranch0 {}\n",
@@ -166,6 +132,12 @@ pub(crate) fn begin(cwd: &str, paths: &[String]) -> Result<Begun, ErrorBody> {
     set_ref(&repo, &format!("{REF_PREFIX}{id}"), &first)?;
     prune(&repo);
     Ok(Begun { schema: SCHEMA, id })
+}
+
+/// What in the folder `cwd` no restore point holds, or why that cannot be said (`guard::not_kept`).
+pub(crate) fn not_kept(cwd: &std::path::Path) -> Result<Vec<PathBuf>, String> {
+    let repo = Repo::open(&cwd.to_string_lossy()).map_err(|e| e.message)?;
+    guard::not_kept(&repo.top, &repo.dir)
 }
 
 /// What a sealed point says about itself.
@@ -291,12 +263,7 @@ pub(crate) fn seal(cwd: &str, id: &str, command: &str) -> Result<Sealed, ErrorBo
     )
     .ok_or_else(|| error("restore_failed", "the restore point is damaged"))?;
     let (head0, branch0) = (before.head0.clone(), before.branch0.clone());
-    let after = picture(&repo).ok_or_else(|| {
-        error(
-            "restore_failed",
-            "git could not take a picture of the folder",
-        )
-    })?;
+    let after = picture::second(&repo, &tree0)?;
     let files = changed_paths(&repo, &tree0, &after.tree)?;
     let head_moved = head0 != after.head && head0.is_some();
     if files.is_empty() && !head_moved {

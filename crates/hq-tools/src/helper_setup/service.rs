@@ -14,7 +14,7 @@ use serde::Serialize;
 
 use super::catalog::{self, CATALOG, Helper};
 use super::runner::{Outcome, run_to_end};
-use crate::agent_host::{CommandRun, ExecAsk, HostBackend};
+use crate::agent_host::{CommandRun, ExecAsk, ExecWall, HostBackend};
 
 pub(super) const INSTALL_TIMEOUT: Duration = Duration::from_secs(10 * 60);
 const LOGIN_TIMEOUT: Duration = Duration::from_secs(5 * 60);
@@ -154,6 +154,7 @@ fn record_version_of(
         argv: vec![program.to_string(), "--version".into()],
         cwd: "/".into(),
         timeout_secs: Some(VERSION_TIMEOUT_SECS),
+        wall: Some(ExecWall::Closed),
     };
     let Some(version) = host.exec(&ask).ok().as_ref().and_then(version_text) else {
         return;

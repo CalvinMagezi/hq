@@ -6520,6 +6520,21 @@ edge_diff_files_count:
   other: "{n} files"
 edge_diff_merge_prompt: "Please run pr_merge to review and merge {pr}."
 
+# Skip permissions (docs/security/SKIP_PERMISSIONS.md)
+skip_perm_title: "Skip permissions"
+skip_perm_on_title: "Skip permissions is on"
+skip_perm_chip: "Skipping permissions"
+skip_perm_body: "HQ runs what you ask for on every computer and phone it can reach, and asks you nothing. Leave it off for sensitive work."
+skip_perm_on_body: "It stays on until you turn it off."
+skip_perm_on_until: "It turns itself off at {time}."
+skip_perm_ran:
+  one: "{n} step ran without a question."
+  other: "{n} steps ran without a question."
+skip_perm_turn_on: "Turn on"
+skip_perm_turn_off: "Turn off"
+skip_perm_timer_title: "Or only for a while"
+skip_perm_waits_title: "Still waits for you"
+
 # Walk-away mode (docs/security/WALK_AWAY.md)
 walk_away_open: "Walk away"
 walk_away_on_label: "Walking away, {left} left"

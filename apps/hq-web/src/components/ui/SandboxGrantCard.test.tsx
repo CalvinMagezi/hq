@@ -152,7 +152,16 @@ describe('SandboxGrantCard', () => {
   })
 
   test('a saved login offers this session, or remembering that one login for the repository, never a task or starter choice', () => {
-    for (const resource of ['~/.azure', '/home/user/.config/gcloud', '/home/user/.aws/']) {
+    for (const resource of [
+      '~/.azure',
+      '/home/user/.config/gcloud',
+      '/home/user/.aws/',
+      '~/.config/gws',
+      '/home/user/Library/Application Support/com.vercel.cli',
+      '~/.cargo/credentials.toml',
+      '~/.pypirc',
+      '~/.terraform.d/credentials.tfrc.json',
+    ]) {
       const out = html(
         createElement(SandboxGrantCard, {
           grant: baseGrant({ capability: 'fs_read', resource }),

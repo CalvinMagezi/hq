@@ -421,8 +421,10 @@ dialog.hq-sheet.a-sheet.hq-table-full .a-scroll-x{overflow:auto;max-height:calc(
 .hq-bar-send{display:flex;gap:8px;align-items:center}
 .hq-bar-send textarea{flex:1;min-width:0;resize:none;padding:8px 10px;border:1px solid var(--hairline);border-radius:var(--radius-md);background:var(--surface-000);color:var(--ink);font:inherit}
 
-/* Walk-away: the clock is green while it is on. */
-.hq-walk-on{color:var(--brand-green)}
+/* Skip permissions: amber while on, with the word beside it where there is room. */
+.a-ib.sm.hq-skip-on{color:var(--warn);width:auto;min-width:44px;padding-inline:10px;gap:6px;border-radius:22px}
+.hq-skip-word{font-size:var(--text-sm,13px);white-space:nowrap}
+@media (max-width:640px){.hq-skip-word{display:none}}
 .hq-walk-strip{flex-wrap:wrap}
 .hq-driving{align-self:flex-start;max-width:100%}
 .hq-driving span{min-width:0;overflow:hidden;text-overflow:ellipsis}
