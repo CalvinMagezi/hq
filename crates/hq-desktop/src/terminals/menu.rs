@@ -26,6 +26,8 @@ pub enum Command {
     MovePane(Side),
     /// Takes the pane out of a split terminal into a terminal of its own.
     BreakPane,
+    /// One pane fills the stage until pressed again.
+    MaximizePane,
     /// Moves the shown terminal one place left or right in the strip.
     MoveTab {
         forward: bool,
@@ -68,6 +70,7 @@ impl Command {
             Command::ClosePane => "close_pane".into(),
             Command::MovePane(side) => format!("move_pane:{}", side_name(side)),
             Command::BreakPane => "break_pane".into(),
+            Command::MaximizePane => "maximize_pane".into(),
             Command::MoveTab { forward: true } => "move_tab_right".into(),
             Command::MoveTab { forward: false } => "move_tab_left".into(),
             Command::MergeTab => "merge_tab".into(),
@@ -243,6 +246,12 @@ pub fn items() -> Vec<Item> {
             "Step Out to HQ",
             "CmdOrCtrl+Escape",
             Command::StepOut,
+        ),
+        item(
+            "term-maximize-pane",
+            "Maximize Pane",
+            "Shift+CmdOrCtrl+F",
+            Command::MaximizePane,
         ),
         item(
             "term-prev-pane",

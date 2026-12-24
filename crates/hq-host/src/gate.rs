@@ -66,6 +66,10 @@ const ALLOWED: &[&str] = &[
     "host.exec",
     // A shell of the owner's own that stays open (`crate::terminal`): what `host.exec` can do, kept.
     "host.terminal_open",
+    // Files the owner's chat moves (`crate::owner_files`): within what `host.exec` can do.
+    "host.file_look",
+    "host.file_read",
+    "host.file_write",
     "host.tool_run",
     "host.tool_clear",
     "secret.deliver",
@@ -270,6 +274,9 @@ mod tests {
             "pr.merge",
             "host.exec",
             "host.terminal_open",
+            "host.file_look",
+            "host.file_read",
+            "host.file_write",
             "host.tool_run",
             "host.tool_clear",
             "secret.deliver",

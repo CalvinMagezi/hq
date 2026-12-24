@@ -152,6 +152,8 @@ server_frames! {
         thread_id: Option<String>,
         count: u64,
         needs: bool,
+        /// The topic whose own chat every counted reply is in (`{id, tag, name}`), else null.
+        topic: Value,
     }
     ThreadTitle = "thread_title" {
         thread_id: Option<String>,

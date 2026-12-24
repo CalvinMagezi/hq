@@ -1,3 +1,4 @@
+import { InTopic } from './InTopic'
 import { Link } from '@tanstack/react-router'
 import { ArrowLeft, ArrowUpRight, BellOff, Download, Inbox } from 'lucide-react'
 import { useState } from 'react'
@@ -159,6 +160,7 @@ export function NotificationDetail({ notification, onAction, onAnswered, loading
         <div className="a-wrap hq-inbox-wrap">
           {server && <p className="a-body-sm a-muted">{server}</p>}
           <p className="a-h2">{n.title}</p>
+          <InTopic topic={n.chat_topic} />
           {detailBody ??
             (approval ? (
               <>

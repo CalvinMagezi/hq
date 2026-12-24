@@ -187,12 +187,13 @@ pub fn is_soft_source(source: &str) -> bool {
 }
 
 /// Tools whose output comes from the owner's own computers and what is plugged into them. It counts
-/// as outside text for every rule. The one thing told apart by it: an allow to type in a terminal
-/// would end at the first line the terminal printed if that alone paused it.
+/// as outside text for every rule but these: an allow to type in a terminal would end at the first
+/// line the terminal printed if that alone paused it, a new file would ask after any look around, and
+/// a look at a screen would end HQ's control of it at the first picture.
 const OWN_COMPUTER_SOURCES: &[&str] = &[
     hq_tools::host_run::TOOL,
     hq_tools::host_terminal::TOOL,
-    // A look at the screen would otherwise end HQ's control of it at the first picture.
+    hq_tools::host_file::TOOL,
     hq_tools::computer_screen::TOOL,
 ];
 
@@ -403,7 +404,8 @@ impl TaintTracker {
     }
 
     /// Whether the session has read text from beyond the owner's own computers (a web page, a mail,
-    /// another agent), which pauses an allow to type in a terminal.
+    /// another agent), which pauses an allow to type in a terminal and makes a file put on a
+    /// computer ask.
     pub fn read_beyond_own_computers(&self) -> bool {
         self.is_external_tainted()
             && self

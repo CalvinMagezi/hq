@@ -1,0 +1,1 @@
+**Make one terminal of a split full size.** Shift Cmd F, the Terminal menu, the right-click menu or a double-click on its header fills the screen with that one, and the same again brings the others back. Mods can no longer take Shift Cmd F.

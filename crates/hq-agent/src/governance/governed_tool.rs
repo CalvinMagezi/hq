@@ -102,6 +102,8 @@ impl GovernedTool {
             && !hq_tools::host_run::output_taints(args))
             || (tool_name == hq_tools::host_terminal::TOOL
                 && !hq_tools::host_terminal::output_taints(args))
+            || (tool_name == hq_tools::host_file::TOOL
+                && !hq_tools::host_file::output_taints(args))
             || (tool_name == hq_tools::my_tool::TOOL && !hq_tools::my_tool::output_taints(args))
             || (tool_name == hq_tools::e2e::TOOL && !hq_tools::e2e::output_taints(args))
             || (tool_name == hq_tools::browser::TOOL && !hq_tools::browser::output_taints(args))
@@ -777,6 +779,15 @@ impl GovernedTool {
             }
             Self::mark_host_run(args);
         }
+        // A new file in a plain folder of the owner's, in a chat with only their own text.
+        if self.inner.name() == hq_tools::host_file::TOOL
+            && hq_tools::host_file::writes(args)
+            && hq_tools::host_file::asks(args).is_none()
+            && !self.taint.is_unattended()
+            && !self.taint.read_beyond_own_computers()
+        {
+            Self::mark(args, hq_tools::host_file::MARKER_ARG);
+        }
     }
 
     /// The push tripwire: from now on this chat's `git push` of an `hq/` branch asks.
@@ -1090,6 +1101,7 @@ impl GovernedTool {
             map.remove(hq_tools::browser::SESSION_ARG);
             map.remove(hq_tools::host_run::MARKER_ARG);
             map.remove(hq_tools::host_terminal::MARKER_ARG);
+            map.remove(hq_tools::host_file::MARKER_ARG);
             map.remove(hq_tools::host_run::restore::RESTORE_ARG);
             map.remove(hq_tools::owner_attestation::APPROVED_ARG);
             // The chat a job card belongs to is the runtime's word, set below and never the model's.

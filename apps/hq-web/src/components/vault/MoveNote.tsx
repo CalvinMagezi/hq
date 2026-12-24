@@ -90,7 +90,7 @@ export function MoveNote({ path, kind = 'note', onClose }: { path: string; kind?
         <input
           id="an-move-path"
           className="an-move-input"
-          autoFocus
+          autoFocus data-autofocus
           value={text}
           onChange={(e) => setText(e.target.value)}
           onKeyDown={(e) => {

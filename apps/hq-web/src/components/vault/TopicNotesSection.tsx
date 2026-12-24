@@ -63,7 +63,7 @@ function AddNoteSheet({ topicId, name, onClose, onAdded }: { topicId: string; na
   return (
     <Sheet title={t('topic_notes_add_title', { name })} placement="center" onClose={onClose}>
       <div className="hq-topic-picker">
-        <input className="a-input" type="search" autoFocus value={q} placeholder={t('topic_notes_search')} aria-label={t('topic_notes_search')} onChange={(e) => setQ(e.target.value)} />
+        <input className="a-input" type="search" autoFocus data-autofocus value={q} placeholder={t('topic_notes_search')} aria-label={t('topic_notes_search')} onChange={(e) => setQ(e.target.value)} />
         {load.status === 'idle' && <p className="a-body-sm a-muted">{t('topic_notes_search_hint')}</p>}
         {load.status === 'working' && (
           <p className="a-body-sm a-muted" role="status">

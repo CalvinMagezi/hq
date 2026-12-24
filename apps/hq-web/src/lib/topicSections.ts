@@ -7,6 +7,8 @@ const NEW_FOR_MS = 24 * 60 * 60 * 1000
 
 export const topicNeedsOwner = (t: Topic): boolean => t.needsOwner || t.chat?.needsOwner === true
 export const topicRunning = (t: Topic): boolean => t.running || t.chat?.running === true
+/** HQ answered in the topic's own chat since the owner last looked at it. */
+export const topicUnread = (t: Topic): boolean => t.chat?.unread === true
 
 const lastAt = (t: Topic): string => {
   const reply = t.chat?.lastReplyAt ?? ''
@@ -15,18 +17,23 @@ const lastAt = (t: Topic): string => {
 
 export interface TopicSections {
   needs: Topic[]
+  unread: Topic[]
   working: Topic[]
   recent: Topic[]
   settled: Topic[]
 }
 
-/** What waits on the owner, what HQ is working on, the other open ones newest first, then the settled ones. */
-export function topicSections(all: Topic[], chats: Topic[]): TopicSections {
-  const chatOf = new Map(chats.map((t) => [t.id, t.chat]))
-  const newest = all.map((t) => ({ ...t, chat: t.chat ?? chatOf.get(t.id) })).sort((a, b) => lastAt(b).localeCompare(lastAt(a)))
-  const out: TopicSections = { needs: [], working: [], recent: [], settled: [] }
-  for (const t of newest) out[topicNeedsOwner(t) ? 'needs' : topicRunning(t) ? 'working' : t.state === 'settled' ? 'settled' : 'recent'].push(t)
+/** What waits on the owner, new answers, what HQ is working on, the other open ones newest first, then the settled ones. */
+export function topicSections(all: Topic[]): TopicSections {
+  const newest = [...all].sort((a, b) => lastAt(b).localeCompare(lastAt(a)))
+  const out: TopicSections = { needs: [], unread: [], working: [], recent: [], settled: [] }
+  for (const t of newest) out[topicNeedsOwner(t) ? 'needs' : topicRunning(t) ? 'working' : topicUnread(t) ? 'unread' : t.state === 'settled' ? 'settled' : 'recent'].push(t)
   return out
+}
+
+/** The topic whose own chat is this thread. */
+export function topicOfThread(all: Topic[] | undefined, threadId: string | undefined): Topic | undefined {
+  return threadId ? all?.find((t) => t.chat?.threadId === threadId) : undefined
 }
 
 /** The topics whose name, tag or line of where it stands holds the words. */

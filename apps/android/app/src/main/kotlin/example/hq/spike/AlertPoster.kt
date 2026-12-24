@@ -307,6 +307,7 @@ object AlertPoster {
             signInDevice = example.hq.spike.data.signInDevice(meta),
             chat = if (o.isNull("chat")) null else o.optString("chat", "").ifBlank { null },
             hasChat = o.has("chat"),
+            chatTopic = example.hq.spike.data.TopicRef.from(o.optJSONObject("chat_topic")),
             notice = example.hq.spike.data.NoticeFacts.parse(o.optJSONObject("notice_words")),
             silenced = o.optBoolean("silenced", false),
             ask = example.hq.spike.data.AskFacts.parse(meta),
@@ -588,6 +589,8 @@ object AlertPoster {
         if (needs && !details && wristWords == null && !lockable && card.kind != CardKind.Reminder && card.kind != CardKind.SignIn) {
             b.setSubText(NoticeWords.whyWords(c, NoticeWords.why(showDetails(c), deviceSecure(c))))
         }
+        // Which topic asks is part of the details, so it shows only with them.
+        if (details) card.topic?.let { b.setSubText(it.name) }
         if (needs) (if (wristWords != null) wristActions(c, card) else if (lockable) lockActions(c, card) else actions(c, card, details)).forEach { b.addAction(it) }
         return b.build()
     }

@@ -19,4 +19,11 @@ describe('replyAlert', () => {
     // The server's push uses these tags, so a browser that gets both shows one.
     expect(replyAlert().options.data.url).toBe('/chat')
   })
+
+  test("a reply in a topic's own chat opens the topic, and the words stay the same", () => {
+    const { title, options } = replyAlert(1, false, { id: 't 1', tag: 'farm', name: 'Farm plan' })
+    expect(options.data.url).toBe('/topics/t%201')
+    expect(title).toBe('HQ answered')
+    expect(JSON.stringify(options)).not.toContain('Farm plan')
+  })
 })

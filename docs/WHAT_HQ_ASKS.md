@@ -25,6 +25,7 @@ In plain words, HQ asks before it:
 
 - runs a command or changes a file on a computer (`host_run` shows the computer, the folder and every word of the command). Two kinds run without a card: a plain look at files or git history, such as `ls`, `git status` or `git log`, and a git, build or test command inside one of your work folders (`agent_host.host_run_unasked_in_work_folders`). Installs, scripts, `cargo run` and anything outside a work folder ask, unless a charter covers them (a workspace build in a charter's folder);
 - types into a terminal it keeps open on one of your computers (`host_terminal`), for work such as a shell on a plugged-in phone. The card shows the exact text, and you can allow typing in that one terminal for 8 hours. A line that deletes, sends something out, needs `sudo` or cannot be undone still asks, as far as HQ can tell from its words;
+- replaces a file on one of your computers, or puts one where programs and settings live (`host_file`). A new file in an ordinary folder of yours does not ask, unless the chat has just read text from outside your computers;
 - starts a coding helper in a chat that read outside text this turn, or with its sandbox lifted (a clean chat starts one with no card), or sends something to another machine or agent;
 - changes HQ's own settings, or installs an update;
 - commits to git, opens a pull request or merges one (`pr_merge` shows what GitHub reports about each pull request first);

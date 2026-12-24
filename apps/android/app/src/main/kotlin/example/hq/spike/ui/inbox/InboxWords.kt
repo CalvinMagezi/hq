@@ -97,6 +97,8 @@ data class InboxCard(
     val reach: example.hq.spike.data.ReachFacts? = null,
     /** The web chat this notification belongs to (`chat`), or null when it does not belong to one chat. */
     val chat: String? = null,
+    /** The topic whose own chat raised it, which the card names; null for the main chat. */
+    val topic: example.hq.spike.data.TopicRef? = null,
     /** True when the server included the top-level `chat` field (false on older servers). */
     val hasChat: Boolean = false,
     /** HQ's label and risk tier for this ask; notices word themselves from it when HQ sends it. */
@@ -177,7 +179,7 @@ object InboxWords {
             title = plainTitle(c.title), silenced = item.silenced, group = item.sourceGroup, ownerOnly = item.ownerOnly,
             expiredReason = item.expiredReason, siteApprovals = item.siteApprovals, digest = item.sourceTask == DIGEST_SOURCE,
             openLabel = bringBackLabel(item), read = item.read, sourceTask = item.sourceTask, fromHelper = item.dialog != null, file = item.file,
-            chat = item.chat, hasChat = item.hasChat, notice = item.notice, ask = item.ask,
+            chat = item.chat, topic = item.chatTopic, hasChat = item.hasChat, notice = item.notice, ask = item.ask,
             blocks = item.waiting?.blocks ?: (c.kind in OLDER_BLOCKING),
         )
     }

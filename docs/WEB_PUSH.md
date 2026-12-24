@@ -189,10 +189,11 @@ each item's `alert` field, so the phone posts a notice only for those.
 
 `crates/hq-web/src/reply_notice.rs` is the one place that decides about replies.
 
-- Each device that shows the chat sends `{"type":"presence","client":<random id>,"looking":true}`
-  on the socket, again every 20 seconds while it does, and `looking:false` when it stops. HQ believes
+- Each device that shows the chat sends `{"type":"presence","client":<random id>,"looking":true,"chats":[...]}`
+  on the socket, again every 20 seconds while it does, and `looking:false` when it stops. `chats` names
+  what is on screen: a topic chat's thread id, or `main`. HQ believes
   a device for 45 seconds, so a closed lid or a killed app stops counting by itself. Any device
-  looking means nothing alerts anywhere: the reply is in front of you.
+  showing the chat that was answered means nothing alerts anywhere: the reply is in front of you.
 - Otherwise the replies of a 15 second window fold into one notice, and notices come at most once a
   minute, so replies that arrive meanwhile join the next one: "HQ replied (3)", or "HQ needs you (2)"
   when one of them asks you something.

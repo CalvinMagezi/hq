@@ -53,6 +53,10 @@ pub(super) fn always_ask_reason(tool: &str, args: &Value) -> Option<String> {
     if tool == hq_tools::host_terminal::TOOL && hq_tools::host_terminal::needs_yes(args) {
         return Some("would type into a terminal on a computer with its own logins".into());
     }
+    // Nor is replacing a file on a computer, or writing where its programs and settings live.
+    if tool == hq_tools::host_file::TOOL && hq_tools::host_file::asks(args).is_some() {
+        return Some("would replace a file on a computer, or write where its settings live".into());
+    }
     // Replacing the program a computer's host runs is never silent, in a clean chat too.
     if tool == hq_tools::host_update::TOOL && hq_tools::host_update::changes_computer(args) {
         return Some("would update the hq program a computer's host runs and restart it".into());
@@ -200,6 +204,12 @@ pub(super) fn tainted_reason_for(
         // asked for every one, since the text may have chosen it.
         hq_tools::phone_adb::TOOL if hq_tools::phone_adb::tainted_asks(args) => {
             Some("would change something on the owner's phone".into())
+        }
+        // What the owner's own computers printed is no reason to ask before a new file goes there.
+        hq_tools::host_file::TOOL
+            if hq_tools::host_file::writes(args) && taint.read_beyond_own_computers() =>
+        {
+            Some("would put a file on a computer".into())
         }
         // One yes opens a computer's screen for a while. Pictures of the screen do not end that,
         // but text from beyond the owner's computers does: each step is asked again.

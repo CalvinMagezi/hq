@@ -45,6 +45,7 @@ internal fun inboxItem(n: JSONObject): HqClient.InboxItem {
         file = meta?.optStringOrNull("artifact_path"),
         chat = n.optStringOrNull("chat"),
         hasChat = n.has("chat"),
+        chatTopic = TopicRef.from(n.optJSONObject("chat_topic")),
         ask = AskFacts.parse(meta),
         reach = ReachFacts.parse(n.optJSONObject("reach")),
         waiting = WaitingFacts.parse(n.optJSONObject("waiting")),

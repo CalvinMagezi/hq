@@ -623,6 +623,20 @@ pub fn count_waiting_with_prefix(db: &Database, prefix: &str) -> Result<i64> {
     })
 }
 
+/// The dedup keys [`count_waiting_with_prefix`] counts, for a caller that asks about many prefixes.
+pub fn waiting_keys_with_prefix(db: &Database, prefix: &str) -> Result<Vec<String>> {
+    db.with_conn(|c| {
+        let mut stmt = c.prepare(
+            "SELECT dedup_key FROM value_items
+             WHERE dedup_key LIKE ?1 ESCAPE '\\' AND state IN ('pending','routed','delivered')
+               AND (expires_at IS NULL OR expires_at > ?2)",
+        )?;
+        let like = format!("{}%", escape_like(prefix));
+        let rows = stmt.query_map(params![like, ts(&Utc::now())], |r| r.get(0))?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    })
+}
+
 /// Like [`count_waiting_with_prefix`], counting only requests created at or after `since`. A request
 /// nobody answered for hours is an owner who is away, not a model in a loop. A request whose call
 /// is parked (`parked_calls`) is part of a running job, not of a loop, and is not counted.

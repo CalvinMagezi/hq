@@ -22,6 +22,12 @@ class NeedsTrayTest {
         assertEquals(listOf(CardKind.DeskCap, CardKind.Approval), NeedsTray.held(ui).map { it.kind })
     }
 
+    @Test fun aCardKnowsTheTopicItWasRaisedIn() {
+        val raw = JSONObject(fixtures.getJSONObject("approval").toString()).put("chat_topic", JSONObject("{\"id\":\"tp\",\"tag\":\"shop\",\"name\":\"Shop website\"}"))
+        assertEquals("Shop website", InboxWords.card(inboxItem(raw)).topic?.name)
+        assertEquals("the main chat's cards name none", null, card("approval").topic)
+    }
+
     @Test fun aSilencedOrClearedCardStaysOutOfTheTray() {
         val silenced = card("approval").copy(silenced = true)
         val cleared = card("desk_cap")

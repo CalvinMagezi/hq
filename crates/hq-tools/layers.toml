@@ -97,6 +97,7 @@ device_state = 15
 host_run = 15
 computer_screen = 15
 host_terminal = 15
+host_file = 15
 my_tool = 15
 host_update = 15
 host_clean = 15
