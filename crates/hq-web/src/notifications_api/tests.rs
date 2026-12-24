@@ -1,15 +1,97 @@
 #[test]
-fn state_where_ignores_unknown_and_hostile_filters() {
+fn a_state_filter_never_reaches_the_sql() {
     for filter in [
         "",
         "bogus",
         "pending' OR 1=1 --",
         "approved; DROP TABLE value_items",
     ] {
-        assert_eq!(state_where(Some(filter)), "", "{filter}");
+        assert_eq!(open_where(Some(filter)), open_where(None), "{filter}");
+        assert_eq!(settled_where(Some(filter)), settled_where(None), "{filter}");
     }
-    assert_eq!(state_where(None), "");
-    assert!(state_where(Some("pending")).starts_with(" WHERE v.state IN"));
+    assert!(settled_where(Some("pending")).is_empty());
+    assert!(open_where(Some("history")).is_empty());
+}
+
+/// A list shows the newest settled items beside every open one, and reads no further back than
+/// that: the whole history used to be read to show the newest fifty.
+#[test]
+fn a_list_takes_every_open_item_and_only_the_newest_settled_ones() {
+    use hq_core::types::{ValueItem, ValueKind};
+    let db = hq_db::Database::open_memory().unwrap();
+    let states = [
+        "pending",
+        "routed",
+        "delivered",
+        "engaged",
+        "dismissed",
+        "expired",
+    ];
+    for i in 0..120i64 {
+        // Every fourth one is an agent's own traffic, which the owner's list leaves out.
+        let source = if i % 4 == 0 {
+            "subagent_runs"
+        } else {
+            "device-sign-in"
+        };
+        let mut item = ValueItem::new(source, ValueKind::ActionNeeded, format!("n{i}"), "b")
+            .with_dedup_key(format!("k{i}"))
+            .owner_only(i % 4 != 0);
+        item.created_at -= chrono::Duration::minutes((i * 37) % 120);
+        hq_db::value_items::insert(&db, &item).unwrap();
+        db.with_conn(|c| {
+            c.execute(
+                "UPDATE value_items SET state = ?2, cleared_at = ?3 WHERE id = ?1",
+                rusqlite::params![
+                    item.id,
+                    states[(i % 6) as usize],
+                    (i % 11 == 0).then_some("x")
+                ],
+            )?;
+            Ok(())
+        })
+        .unwrap();
+    }
+    for filter in [
+        None,
+        Some("pending"),
+        Some("approved"),
+        Some("dismissed"),
+        Some("history"),
+    ] {
+        for agents in [true, false] {
+            let ids = |limit: usize| -> Vec<String> {
+                aggregate_notifications(&db, filter, None, limit, agents)
+                    .unwrap()
+                    .notifications
+                    .into_iter()
+                    .map(|n| n.id)
+                    .collect()
+            };
+            // Without a limit the whole table is read, which is what every list used to do.
+            let mut whole = aggregate_notifications(&db, filter, None, 10_000, agents)
+                .unwrap()
+                .notifications;
+            assert!(!whole.is_empty(), "{filter:?}");
+            keep_requests_in_cut(&mut whole, 7);
+            let whole: Vec<String> = whole.into_iter().map(|n| n.id).collect();
+            assert_eq!(ids(7), whole, "{filter:?} {agents}");
+        }
+    }
+
+    let plan: String = db
+        .with_conn(|c| {
+            let sql = format!(
+                "EXPLAIN QUERY PLAN {VALUE_ITEM_COLUMNS}{} ORDER BY v.created_at DESC",
+                settled_where(None)
+            );
+            let mut stmt = c.prepare(&sql)?;
+            let rows = stmt.query_map([], |r| r.get::<_, String>(3))?;
+            Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?.join("; "))
+        })
+        .unwrap();
+    assert!(plan.contains("idx_value_items_created_at"), "{plan}");
+    assert!(!plan.contains("TEMP B-TREE"), "{plan}");
 }
 
 use super::*;
