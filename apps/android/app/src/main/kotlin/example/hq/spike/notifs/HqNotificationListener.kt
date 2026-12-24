@@ -6,6 +6,7 @@ import android.app.RemoteInput
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.content.pm.ApplicationInfo
 import android.content.IntentFilter
 import android.os.Build
 import android.os.Bundle
@@ -22,7 +23,8 @@ import example.hq.spike.voice.ScreenContextRules
  * Reads the notifications on this phone so the HQ home screen can show dots and a panel, and so the owner can reply in place.
  * Everything stays on the phone: no model, no HQ, no log, no file (docs/security/PHONE_CONTROL.md, test NotifsBoundaryTest).
  * It holds anything only while the owner's Small switches rung is on, never for an app on the deny list or one the owner muted,
- * and it drops every word the moment the screen locks.
+ * and it drops every word the moment the screen locks. A watch the owner turned on reads its own app's notifications as they
+ * arrive ([NotifTap]) and keeps nothing.
  */
 class HqNotificationListener : NotificationListenerService() {
     private val replied = ReplyMemory()
@@ -59,6 +61,7 @@ class HqNotificationListener : NotificationListenerService() {
     }
 
     override fun onNotificationPosted(sbn: StatusBarNotification) {
+        tap(sbn)
         if (!on()) { NotifStore.clear(); return }
         hold(sbn)?.let { NotifStore.put(it, System.currentTimeMillis()) }
     }
@@ -79,16 +82,45 @@ class HqNotificationListener : NotificationListenerService() {
 
     private fun locked(): Boolean = getSystemService(KeyguardManager::class.java)?.isDeviceLocked ?: true
 
-    /** The row to hold, or null. The deny and mute rules run on the package name alone, before any word of the notification is read. */
-    private fun hold(sbn: StatusBarNotification): NotifItem? {
+    /** What the deny and mute rules look at: the package and the flags, never a word of the notification. */
+    private fun facts(sbn: StatusBarNotification): NotifFacts {
         val n = sbn.notification
-        val facts = NotifFacts(
+        return NotifFacts(
             pkg = sbn.packageName,
             ongoing = n.flags and (Notification.FLAG_ONGOING_EVENT or Notification.FLAG_FOREGROUND_SERVICE) != 0,
             groupSummary = n.flags and Notification.FLAG_GROUP_SUMMARY != 0,
             secret = n.visibility == Notification.VISIBILITY_SECRET,
         )
-        if (!NotifCore.accept(facts, { ScreenContextRules.denied(it, packageName) }, NotifMutes.all(this))) return null
+    }
+
+    private fun accepted(facts: NotifFacts): Boolean = NotifCore.accept(facts, { ScreenContextRules.denied(it, packageName) }, NotifMutes.all(this))
+
+    /**
+     * A watch the owner turned on is its own consent, so it does not wait for the Small switches rung. It reads words only for an app
+     * it names, and never for one on the deny list or muted.
+     */
+    private fun tap(sbn: StatusBarNotification) {
+        val reader = NotifTap.reader ?: return
+        if (!accepted(facts(sbn))) return
+        val x = sbn.notification.extras
+        val label = appLabel(x)
+        if (!reader.wants(sbn.packageName, label)) return
+        val title = x.getCharSequence(Notification.EXTRA_TITLE)?.toString()
+        val text = x.getCharSequence(Notification.EXTRA_TEXT) ?: x.getCharSequence(Notification.EXTRA_BIG_TEXT)
+        reader.posted(sbn.key, sbn.packageName, label, title, text?.toString())
+    }
+
+    private fun appLabel(x: Bundle): String? {
+        @Suppress("DEPRECATION")
+        val info = x.getParcelable<ApplicationInfo>(EXTRA_APP_INFO) ?: return null
+        return runCatching { packageManager.getApplicationLabel(info).toString() }.getOrNull()
+    }
+
+    /** The row to hold, or null. The deny and mute rules run on the package name alone, before any word of the notification is read. */
+    private fun hold(sbn: StatusBarNotification): NotifItem? {
+        val n = sbn.notification
+        val facts = facts(sbn)
+        if (!accepted(facts)) return null
         val x = n.extras
         val convo = x.getCharSequence(Notification.EXTRA_CONVERSATION_TITLE)?.toString() ?: n.shortcutId ?: n.group
         val text = x.getCharSequence(Notification.EXTRA_TEXT) ?: x.getCharSequence(Notification.EXTRA_BIG_TEXT)
@@ -132,6 +164,8 @@ class HqNotificationListener : NotificationListenerService() {
         /** The machine name this action has in the HQ is acting notice and the audit. */
         const val ACTION_REPLY = "notif.reply"
         private const val MAX_REPLY = 2000
+        /** The app a notification came from, which Android puts in its extras. */
+        private const val EXTRA_APP_INFO = "android.appInfo"
 
         @Volatile var instance: HqNotificationListener? = null
             private set

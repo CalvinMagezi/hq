@@ -177,6 +177,7 @@ pub(super) const TABLE: &[(&str, &[Trait])] = &[
     ("watch_cancel", &[]),
     ("watch_create", &[ZoneC, NoticeR1]),
     ("watch_list", &[]),
+    ("watcher", &[]),
     // self_update
     ("self_update_begin", &[]),
     ("self_update_check", &[]),

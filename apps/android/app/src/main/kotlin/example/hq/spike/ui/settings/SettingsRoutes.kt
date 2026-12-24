@@ -44,6 +44,7 @@ object SettingsRoutes {
         SettingsPage.Suggests to SettingsPage.Safety,
         SettingsPage.Topics to SettingsPage.Safety,
         SettingsPage.Reminders to SettingsPage.Safety,
+        SettingsPage.Watches to SettingsPage.Safety,
         // Devices and accounts holds the chat apps and the computers.
         SettingsPage.Messaging to SettingsPage.Devices,
         SettingsPage.Computers to SettingsPage.Devices,

@@ -52,6 +52,7 @@ pub mod usage_ledger;
 pub mod verify_audit;
 pub mod verify_briefing;
 pub mod verify_dispatch;
+pub mod watchers;
 
 pub use adoption_digest::run_adoption_digest;
 pub use awake_holds::run_awake_holds;
@@ -100,3 +101,4 @@ pub use usage_ledger::run_usage_ledger;
 pub use verify_audit::run_verify_audit;
 pub use verify_briefing::run_verify_briefing;
 pub use verify_dispatch::run_verify_dispatch;
+pub use watchers::run_watchers;

@@ -40,6 +40,8 @@ object AlertPoster {
     const val DOWNLOADS = "downloads"
     const val EDGE_PROGRESS = "edge_progress"
     const val HUB = "hub_min"
+    /** What a watch the owner set on this phone saw, and the ask to turn one on. */
+    const val WATCHES = "watches"
 
     /** The running notice's first channel: Low, and importance cannot change after creation, so it was replaced. */
     const val OLD_HUB = "hub"
@@ -98,6 +100,7 @@ object AlertPoster {
             channel(APP_BACK, R.string.channel_app_back_name, R.string.channel_app_back_description, NotificationManager.IMPORTANCE_HIGH, silent = true),
             channel(DOWNLOADS, R.string.channel_downloads_name, R.string.channel_downloads_description, NotificationManager.IMPORTANCE_LOW),
             channel(EDGE_PROGRESS, R.string.channel_edge_progress_name, R.string.channel_edge_progress_description, NotificationManager.IMPORTANCE_DEFAULT, silent = true),
+            channel(WATCHES, R.string.channel_watches_name, R.string.channel_watches_description, NotificationManager.IMPORTANCE_HIGH),
             channel(HUB, R.string.channel_hub_name, R.string.channel_hub_description, NotificationManager.IMPORTANCE_MIN),
         )
     }

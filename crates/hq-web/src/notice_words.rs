@@ -81,6 +81,7 @@ fn tool_label(tool: &str) -> &'static str {
         "skill_manage" | "slash_command_manage" | "my_tool" => "Change one of HQ's tools",
         "watch_create" => "Start a recurring watch",
         "routine" => "Set up a routine",
+        "watcher" => "Set up a watch",
         "task_lifecycle_set" => "Change how tasks get closed",
         "model_switch" => "Change the model",
         "config_edit" => "Change a setting",

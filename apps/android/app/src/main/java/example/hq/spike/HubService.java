@@ -305,6 +305,7 @@ public class HubService extends Service {
             new Thread(() -> example.hq.spike.WorkWake.watch(getApplicationContext(), () -> gen == generation.get()), "work-wake").start();
             new Thread(() -> example.hq.spike.bridge.DeviceFactsWatch.watch(getApplicationContext(), () -> gen == generation.get()), "device-facts").start();
             new Thread(() -> example.hq.spike.bridge.DeviceAppsWatch.watch(getApplicationContext(), () -> gen == generation.get()), "device-apps").start();
+            example.hq.spike.watches.Watches.start(getApplicationContext());
         }
         registerLockReceiver();
         // Does nothing until the owner has turned paired devices on (the pairing screen).
@@ -594,6 +595,7 @@ public class HubService extends Service {
         example.hq.spike.WorkWake.poke();
         example.hq.spike.bridge.DeviceFactsWatch.wake();
         example.hq.spike.bridge.DeviceAppsWatch.wake();
+        example.hq.spike.watches.Watches.stop();
         if (lockReceiver != null) {
             unregisterReceiver(lockReceiver);
             lockReceiver = null;

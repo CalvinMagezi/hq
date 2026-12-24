@@ -78,6 +78,8 @@ pub struct Report {
     pub terminals_closed: usize,
     /// Helper starts that waited for a slot, now dropped.
     pub waiting_starts: usize,
+    /// Watches that were open and are now over, with any turn they still asked for.
+    pub watches: usize,
     /// Helpers that were running and are now stopped. They keep their work and can be resumed.
     pub helpers_stopped: usize,
     /// What could not be done, in words. Empty when everything went through.
@@ -101,6 +103,7 @@ impl Report {
             && self.phone_sessions == 0
             && self.terminals_closed == 0
             && self.waiting_starts == 0
+            && self.watches == 0
             && self.helpers_stopped == 0
     }
 
@@ -213,6 +216,9 @@ impl Report {
                 count(self.waiting_starts, "waiting helper start")
             ));
         }
+        if self.watches > 0 {
+            done.push(format!("ended {}", count(self.watches, "watch")));
+        }
         if self.helpers_stopped > 0 {
             done.push(format!("stopped {}", count(self.helpers_stopped, "helper")));
         }
@@ -236,6 +242,8 @@ impl Report {
 fn count(n: usize, what: &str) -> String {
     if n == 1 {
         format!("1 {what}")
+    } else if what == "watch" {
+        format!("{n} watches")
     } else {
         format!("{n} {what}s")
     }
@@ -297,6 +305,11 @@ pub fn run(db: &Database) -> Report {
     });
     step(&mut report, "the job cards", |r| {
         r.job_cards = hq_db::job_cards::end_all(db, "stopped everything", now)?.len();
+        Ok(())
+    });
+    // A watch can carry an action HQ would take on its own.
+    step(&mut report, "the watches", |r| {
+        r.watches = hq_db::watches::cancel_all(db, now)?;
         Ok(())
     });
     // A charter is a standing yes for a piece of work: it ends before any helper is stopped.

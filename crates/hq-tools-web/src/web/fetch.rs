@@ -427,7 +427,7 @@ impl Fetcher<'_> {
         })
     }
 
-    async fn extract(
+    pub(super) async fn extract(
         &self,
         url: &str,
         final_url: &str,
