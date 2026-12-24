@@ -1,12 +1,31 @@
+import { CHECKED_BUILD } from './site';
+
 export interface NewItem {
   title: string;
   body: string;
+  /** The first build that is sure to have it. The page marks it until the stable download catches up. */
+  since?: number;
 }
 
 // Written by hand from CHANGELOG.md for people, not developers. The full changelog stays on GitHub.
-export const CHECKED_ON = '2026-12-08';
+export const CHECKED_ON = '2026-12-24';
 
 export const whatsNew: NewItem[] = [
+  { title: "Each topic has a live chat of its own", since: CHECKED_BUILD, body: "Write inside a topic and its reply runs beside the main chat instead of waiting for it. Ask HQ in the main chat to pass something to a topic, and one line comes back when it is done or needs your OK. Topics has its own tab, next to Vault and Chat." },
+  { title: "Walk away, and nothing asks", since: CHECKED_BUILD, body: "Tap the clock in the chat and pick one hour, three hours or until 7 AM. HQ keeps working, sets aside the few things it does not do without you, and sends one message at the end that lists them." },
+  { title: "Tap instead of typing", since: CHECKED_BUILD, body: "HQ offers up to three likely next messages as buttons under a reply. A tap sends exactly the words on the button." },
+  { title: "What needs you follows you", since: CHECKED_BUILD, body: "A request that holds work up shows over whichever page you are on, so you can answer from there. When HQ knows its next few steps, they arrive on one card that lists each of them. Deletes, merges and sends still ask on their own." },
+  { title: "One message in the morning, and no Today card", since: CHECKED_BUILD, body: "HQ writes at three moments: when work you walked away from is done, when it is blocked on you, and once in the morning with what matters today." },
+  { title: "HQ Home does more", since: CHECKED_BUILD, body: "The home screen for your phone now shows a large clock and your next event, suggests apps you usually open at this hour, does sums and timers from its search bar, and shows when HQ is acting on the phone, with Stop." },
+  { title: "HQ Keys learns how you write", since: CHECKED_BUILD, body: "The keyboard leaves your own words alone after you use them twice, suggests the next word, keeps recent copies for an hour, and types what you say with the speech model on the phone. It has no network access and never keeps passwords or codes." },
+  { title: "New meeting opens a ready note", since: CHECKED_BUILD, body: "It is titled from the calendar event you are in, with the attendees filled in. HQ can also read Google Meet captions through its browser extension, or Gemini notes from your Drive, then file the minutes and hold your actions as proposed tasks. Nobody else in the call is told by HQ, so tell them yourself." },
+  { title: "Fix a computer from the chat", since: CHECKED_BUILD, body: "See what is running on a connected computer, restart one of HQ's services, keep a terminal open over several messages, and bring a file or a screenshot into the chat. Each change shows a card first." },
+  { title: "Lend your Chrome to a helper", since: CHECKED_BUILD, body: "One card names the helper, the sites and how long. It works in its own tabs on those sites only, and cannot upload, pay or delete. HQ can also sign in with a login you saved, and the model never sees the password." },
+  { title: "Edit an office file and keep how it looks", since: CHECKED_BUILD, body: "HQ changes cells in an Excel file or words in a Word or PowerPoint file, in a copy, and leaves colours, charts and layouts as they were." },
+  { title: "Mobile-money messages, reviewed on the phone", since: CHECKED_BUILD, body: "After you opt in, MTN and Airtel Money messages are added to your private ledger as drafts, and you confirm them one by one or together. Nothing in the ledger goes to a model." },
+  { title: "See what each connection did", since: CHECKED_BUILD, body: "An Activity page shows what helpers and connected assistants did, by day and by name, and lets you pause a key. Another list shows which notes went to which AI service, and a rule can keep a folder from any of them." },
+  { title: "Terminals keep running through updates", since: CHECKED_BUILD, body: "Updating HQ on a computer no longer ends the shells and coding agents running in its terminals." },
+  { title: 'A second phone can stand in', body: 'Another phone can show your HQ, keep an encrypted copy of it, and become the HQ from that copy with your seven backup words if the first phone dies.' },
   { title: 'Topics keep the one chat tidy', body: 'While you are away, HQ files the messages you have read under topics and folds each stretch behind a card, then leaves one line such as "Tidied 14 messages into 3 topics while you were away", with Undo. Tap a card to read and write in that topic. Nothing you have not seen is touched and nothing is deleted. Topics are on unless you switch them off.' },
   { title: 'Coming back to a topic picks up where you left off', body: 'When HQ is sure which topic you are writing about, it reads that topic\'s short note: where it stands, its open tasks, reminders and notes, and your last words in it. Helpers, tasks, reminders and routines started from a topic report back into it.' },
   { title: 'One Undo on every reply', body: 'When HQ changes your notes, moves messages between topics or clears items from Needs you while answering, the reply says so ("HQ changed 3 notes") with one Undo. Notes you changed since are left alone.' },
@@ -23,7 +42,7 @@ export const whatsNew: NewItem[] = [
   { title: 'Connect GitHub Copilot in one flow', body: 'First run, Settings and the web app have a Connect GitHub Copilot button: approve a short code on GitHub and your Copilot seat becomes HQ\'s AI, for a personal plan or an organisation\'s seat.' },
   { title: 'A local model stays loaded while you use it', body: 'A model running through Ollama now stays loaded for an hour after each answer instead of five minutes, and the picker can switch away from a model your laptop lends the phone.' },
   { title: 'Less to send on every message', body: 'The phone\'s fixed text per message dropped from 17.6 KB to 12.0 KB, and old versions of HQ\'s own notes no longer ride along, which matters on mobile data.' },
-  { title: 'One long chat, with no list of chats', body: 'The phone and the web show one main chat, and Telegram and Discord messages from you land in it too. The chat switcher, New chat and All chats are gone. Search finds anything said before, and the Shelf on the web keeps files and links. Earlier chats are kept as they were.' },
+  { title: 'One main chat, with no list of chats', body: 'The phone and the web show one main chat, and Telegram and Discord messages from you land in it too. The chat switcher, New chat and All chats are gone. Search finds anything said before, and the Shelf on the web keeps files and links. Earlier chats are kept as they were.' },
   { title: 'Choose which AI HQ uses', body: 'Settings, then AI service, has a picker for the model. The GitHub Copilot models your account can use right now are listed, with the other services you have set up. Your pick is used for the chat and every task, and the chat shows the same model.' },
   { title: 'A PIN for the app, and Private chats stay behind it', body: 'Set a 4 to 8 digit PIN under Settings, Safety. HQ asks for it when the app opens and after five minutes away, and refuses Private chats while it is locked.' },
   { title: 'HQ no longer stays stopped over a damaged settings file', body: 'HQ keeps the last settings file that worked and restores it at start if the current one cannot be read. If the app still says HQ has stopped, the page When HQ will not start says what to save first and what not to do.' },

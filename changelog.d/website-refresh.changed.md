@@ -1,0 +1,1 @@
+**The website shows the HQ you get today.** agent-hq.online has new screens of the app, HQ Home, HQ Keys and the web app, a rewritten front page, and corrected facts across the install, architecture, security, comparison, guide and help pages. Features that are only in test versions are marked, and the mark goes away by itself when the main download has them.

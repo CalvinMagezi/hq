@@ -13,6 +13,7 @@ const pathCmd = 'install -m 755 target/release/hq "$HOME/.local/bin/hq"';
 const firstRun = 'hq install   # scaffold the vault, seed the soul, write config\nhq env       # set LLM API keys interactively\nhq doctor    # verify the setup\nhq chat      # start an interactive session';
 const webBuild = '# the released UI, signed, no bun needed (any platform):\ncurl -fsSL https://agent-hq.online/install.sh | bash -s -- --web-only\n# or build it from this checkout instead:\nhq web --build\nhq start all   # API, WebSocket and the PWA on :5678';
 const pairCmd = 'hq bridge pair';
+const pairOne = 'curl -fsSL https://agent-hq.online/install.sh | bash -s -- --pair';
 const mcpCmd = 'hq mcp install --target claude-code\nhq mcp status';
 
 const provision = "ssh <ssh-host> 'bash -s' < deploy/setup-vps.sh";
@@ -23,7 +24,7 @@ const updateOps = 'hq update --check                  # exit 10 means an update 
 const tsCaddy = 'sudo cp deploy/Caddyfile.pwa /etc/caddy/Caddyfile.pwa\necho "import Caddyfile.pwa" | sudo tee -a /etc/caddy/Caddyfile\nsudo caddy validate --config /etc/caddy/Caddyfile && sudo systemctl reload caddy';
 const tsUp = 'sudo tailscale up';
 const tsServe = 'sudo tailscale serve --bg --https=8443 http://127.0.0.1:4749\ntailscale serve status';
-const tsConfig = 'web_allowed_origins:\n  - https://hq.example.ts.net:8443\nweb_auth_token: "<a long random value>"';
+const tsConfig = 'web_allowed_origins:\n  - https://hq.example.ts.net:8443';
 const tsOff = 'sudo tailscale serve --https=8443 off';
 
 const npx = installChannels.npx;
@@ -32,9 +33,9 @@ const brew = installChannels.brew;
 const docker = installChannels.docker;
 const winCmd = 'irm https://agent-hq.online/install.ps1 | iex';
 
-const scriptFlags = 'curl -fsSL https://agent-hq.online/install.sh | bash -s -- --channel main     # newest main build\ncurl -fsSL https://agent-hq.online/install.sh | bash -s -- --prefix ~/bin     # another bin directory\ncurl -fsSL https://agent-hq.online/install.sh | bash -s -- --no-web          # binary only\ncurl -fsSL https://agent-hq.online/install.sh | bash -s -- --web-only        # web app only';
-const androidHq = '# hq for the phone, with the pairing and tunnel features the app uses\n# (the recipe CI runs is .github/workflows/android.yml)\ncargo build -p hq-cli --profile release-small --target aarch64-linux-android --features tunnel,bridge --locked';
-const androidApk = 'cd apps/android\n./gradlew :app:assembleDebug \\\n  -Phq.bin=<hq aarch64-linux-android> -Phq.caddy=<caddy linux arm64> \\\n  -Phq.web=<apps/hq-web/dist/client> -Phq.keystore=<your signing key>';
+const scriptFlags = 'curl -fsSL https://agent-hq.online/install.sh | bash -s -- --pair         # a helper computer for your phone, no web UI\ncurl -fsSL https://agent-hq.online/install.sh | bash -s -- --channel main     # newest main build\ncurl -fsSL https://agent-hq.online/install.sh | bash -s -- --prefix ~/bin     # another bin directory\ncurl -fsSL https://agent-hq.online/install.sh | bash -s -- --no-web          # binary only\ncurl -fsSL https://agent-hq.online/install.sh | bash -s -- --web-only        # web app only';
+const androidHq = '# hq for the phone, with the features the app uses\n# (the recipe CI runs is .github/workflows/android.yml)\ncargo build -p hq-cli --profile release-small --target aarch64-linux-android \\\n  --no-default-features --features telegram,suite,tunnel,bridge --locked';
+const androidApk = 'cd apps/android\n./gradlew :app:assembleDebug \\\n  -Phq.bin=<hq aarch64-linux-android> \\\n  -Phq.web=<apps/hq-web/dist/client> \\\n  -Phq.keystore=<your signing key>';
 const androidInstall = 'adb install -r app/build/outputs/apk/debug/app-debug.apk';
 const androidActive = '# hq starts in standby: the web app only. For the full daemon and relays:\nadb shell "run-as online.agenthq.app sh -c \'echo active > files/mode\'"\nadb shell "run-as online.agenthq.app sh -c \'kill \\$(pidof libhq.so)\'"   # the app restarts hq';
 
@@ -83,7 +84,9 @@ const pickerOptions = [
       <nav aria-label="On this page">
         <ul class="toc">
           <li><a href="#android">Android phone</a></li>
+          <li><a href="#companions">Android companions</a></li>
           <li><a href="#pair">Pair a laptop or server</a></li>
+          <li><a href="#second-phone">Add a second phone</a></li>
           {curl.available && <li><a href="#script">Install script</a></li>}
           {brew.available && <li><a href="#homebrew">Homebrew</a></li>}
           {npx.available && <li><a href="#npx">npx installer</a></li>}
@@ -114,8 +117,8 @@ const pickerOptions = [
           a laptop or server and the phone starts and supervises them.
         </p>
         <p class="body reveal">
-          The app is not in the Play Store yet. Install the signed app from the link below. Relays are development
-          relays today.
+          The app is not in the Play Store yet. Install the signed app from the link below. Pairing between
+          devices uses n0's public relays for now, which are for development and testing.
         </p>
       </div>
       <p class="body reveal">
@@ -138,14 +141,25 @@ const pickerOptions = [
       <p class="body reveal">
         Updates install from the app: Settings &gt; Updates &gt; Check for updates.
       </p>
+      <h3 id="companions" class="h2-sm reveal">Optional companions</h3>
+      <div class="gcard reveal">
+        <p class="body">
+          Two small apps add to the phone and stay off the network. Install either from <strong>Settings</strong>,
+          then <strong>Updates</strong>. Neither has network permission.
+        </p>
+        <ul class="facts">
+          <li><strong>HQ Home</strong> is a launcher: a Today screen with the clock, next event and suggested apps, an A to Z app list, and widgets that show what HQ is waiting on.</li>
+          <li><strong>HQ Keys</strong> is a keyboard with offline spelling and correction, a clipboard, a number row, and a mic key that uses the speech model downloaded in HQ (Android 12 or newer).</li>
+        </ul>
+      </div>
       <h3 class="h2-sm reveal">Build it yourself (developers)</h3>
       <ol class="steps steps-grid">
         <li class="gcard reveal">
-          <p>Build <code>hq</code> for the phone with the features the app needs.</p>
+          <p>Build <code>hq</code> for the phone with the features the app needs. Point the C compiler, archiver and linker for the target at the NDK's clang wrappers first (see <a href={links.hqMobile}>the mobile edition</a>).</p>
           <CodeBlock id="and-hq" label="hq for Android" code={androidHq} />
         </li>
         <li class="gcard reveal reveal-2">
-          <p>Build the APK. All four paths are required, and keep the signing key backed up: only an update signed with the same key keeps the phone's data.</p>
+          <p>Build a debug APK. The three paths are required, must be absolute, and must exist; add <code>-Phq.caddy=...</code> only to a debug build that runs a Caddyfile. Release builds are made and signed by CI, not locally. Keep your signing key backed up: only an update signed with the same key keeps the phone's data.</p>
           <CodeBlock id="and-apk" label="APK" code={androidApk} />
         </li>
         <li class="gcard reveal">
@@ -176,25 +190,64 @@ const pickerOptions = [
           machines.
         </p>
       </div>
+      <p class="body reveal">
+        The quickest way, with the phone app open on Helpers, is one line on the computer. It installs <code>hq</code>
+        from a signed release without the web UI, turns on the host gate, shows the QR code, starts the host as a login
+        service, and keeps the bridge running as one after pairing.
+      </p>
+      <CodeBlock id="pair-one" label="One command" code={pairOne} />
+      <p class="body reveal">To pair a machine you installed another way:</p>
       <ol class="steps steps-grid">
         <li class="gcard reveal">
           <p>On the laptop or server, show a pairing QR code.</p>
           <CodeBlock id="pair-cmd" label="Pair" code={pairCmd} />
         </li>
         <li class="gcard reveal reveal-2">
-          <p>Scan it with the phone app, then type the six digits the machine shows. Revoking a device later closes its connections at once.</p>
+          <p>On the phone, open Helpers and tap Scan the code. The phone shows six digits; type them on the machine. Revoking a device later closes its connections at once.</p>
         </li>
         <li class="gcard reveal reveal-3">
           <p>
             Open your phone's HQ on the laptop: <code>hq bridge serve</code> prints its address as
-            <code>Forwarding 127.0.0.1:&lt;port&gt; to web</code>. Sign in once: on the phone, open Settings, Devices,
-            press Sign in another device, and type the code into Use code on the laptop.
+            <code>Forwarding 127.0.0.1:&lt;port&gt; to web on &lt;phone id&gt;</code>. Sign in once: on the phone, open
+            Settings, Devices, press Sign in another device, and type the code into Use code on the laptop.
           </p>
         </li>
       </ol>
       <p class="body reveal">
         On Windows, run this inside WSL2. Keep the phone on a charger so it answers when the laptop calls. The
+        coding agent you want must be installed and signed in on the computer. The
         <a href={links.pairing}>pairing guide</a> on GitHub covers the details.
+      </p>
+    </div>
+  </section>
+
+  <section class="sec sec-top0" id="second-phone" aria-labelledby="second-phone-h">
+    <div class="container stack">
+      <div class="head">
+        <p class="eyebrow reveal">Another phone, one HQ</p>
+        <h2 id="second-phone-h" class="reveal">Add a second phone</h2>
+        <p class="lede reveal">
+          A second phone can show the HQ that lives on the first phone. It needs no AI key of its own and keeps no
+          second set of notes.
+        </p>
+      </div>
+      <ol class="steps steps-grid">
+        <li class="gcard reveal">
+          <p>On the phone that holds HQ, open <strong>Pair a device</strong> and press <strong>Add a phone</strong>. It shows a QR code or a link.</p>
+        </li>
+        <li class="gcard reveal reveal-2">
+          <p>On the new phone, choose <strong>Add this phone to my HQ</strong> on the first screen, then scan the code or paste the link. It shows six digits: type them on the first phone.</p>
+        </li>
+        <li class="gcard reveal reveal-3">
+          <p>HQ on the first phone restarts once, which can take about a minute. The new phone then opens on that HQ's chat and notes.</p>
+        </li>
+      </ol>
+      <p class="body reveal">
+        A phone added this way opens on the other phone's HQ at each start, and offers its own HQ if that one does not
+        answer. To make the spare phone the HQ, use <strong>Move HQ to this phone</strong> or
+        <strong>Make this phone the HQ</strong> under Pair a device; both ask for the seven backup words first.
+        <strong>Show a code</strong> pairs a device without letting it show this HQ. More in
+        <a href={links.androidApp}>the Android README</a> and <a href={links.hqMobile}>the mobile edition</a>.
       </p>
     </div>
   </section>
@@ -231,16 +284,17 @@ const pickerOptions = [
                     The quickest way in, with nothing to install first. It detects your platform (Linux x86_64 or ARM,
                     or a Mac on Apple Silicon or Intel), downloads the latest stable release, verifies its minisign signature and
                     SHA-256 checksum against the project key, and installs <code>hq</code> into
-                    <code>~/.local/bin</code> and the web UI into <code>~/.local/share/agent-hq/web</code>. After
+                    <code>~/.local/bin</code> and the web UI into <code>~/.local/share/agent-hq/web/dist</code>. After
                     <code>hq start all</code> the app is at <code>http://localhost:5678</code>. It checks signatures with
-                    the <code>minisign</code> tool or with OpenSSL; on a Mac, install one of them first
-                    (<code>brew install minisign</code>). Read the script before you run it: <a href="/install.sh">install.sh</a>.
+                    the <code>minisign</code> tool, or with OpenSSL 1.1.1 or newer; on a Mac, install minisign or
+                    OpenSSL 3 first (<code>brew install minisign</code>). Read the script before you run it: <a href="/install.sh">install.sh</a>.
                   </p>
                   <p>
                     Then run <code>hq install</code>, add an API key with <code>hq env</code> (or
-                    <code>hq env set &lt;provider&gt;</code>, which reads the key from standard input, for scripts and
-                    agents), and run <code>hq doctor</code>, which sends your default model a one-token test request. On
-                    a Mac, <code>hq service install</code> keeps the daemon running and starts it at login.
+                    <code>hq env set &lt;provider&gt;</code>, which reads one line from standard input or
+                    <code>--from-env VAR</code>, for scripts and agents), and run <code>hq doctor</code>, which sends your
+                    default model a one-token test request. On a Mac, <code>hq service install</code> keeps HQ running and
+                    starts it at login.
                   </p>
                   <CodeBlock id="curl-flags" label="Script options" code={scriptFlags} />
                 </div>
@@ -259,9 +313,8 @@ const pickerOptions = [
                 <div class="prose">
                   <p>
                     For macOS on Apple Silicon or Intel, and Linux. The tap installs the signed stable release of <code>hq</code>
-                    and upgrades with <code>brew upgrade agent-hq</code>. The formula is regenerated every six hours from
-                    the signed release manifest, and its checksums are written only after the signature verifies. It
-                    installs the binary only; the install script above also installs the web UI.
+                    and upgrades with <code>brew upgrade agent-hq</code>. It installs the binary only; the install script
+                    above also installs the web UI.
                   </p>
                 </div>
               </section>
@@ -278,10 +331,11 @@ const pickerOptions = [
                 <button type="button" class="btn btn-accent" data-copy="npx-cmd" data-label="Copy command" aria-label="Copy command for npx" hidden>Copy command</button>
                 <div class="prose">
                   <p>
-                    Needs Node 18.17 or newer, which stock Ubuntu 22.04 does not have; use the install script there. It
-                    downloads the latest stable release for your platform, checks the minisign signature and the SHA-256
-                    checksum against the project key, and installs <code>hq</code> into <code>~/.local/bin</code>. On a
-                    platform without a prebuilt binary it builds from source with cargo.
+                    Needs Node 18.17 or newer, which stock Ubuntu 22.04 does not have; use the install script there. On
+                    Linux x86_64 or ARM, or a Mac on Apple Silicon, it downloads the latest stable release, checks the
+                    minisign signature and the SHA-256 checksum against the project key, and installs <code>hq</code>
+                    into <code>~/.local/bin</code>. On other platforms, such as an Intel Mac, it builds the commit named
+                    by the signed release from source with cargo.
                   </p>
                   <p>Then run <code>hq install</code>, add an API key with <code>hq env</code>, and check with <code>hq doctor</code>.</p>
                 </div>
@@ -321,22 +375,24 @@ const pickerOptions = [
             <div class="prose">
               <p>
                 Two editions. In PowerShell, <code>irm https://agent-hq.online/install.ps1 | iex</code> looks at your
-                computer, recommends one and asks. <strong>Full HQ</strong> is the default wherever WSL2 works: HQ and its
+                computer, recommends one and asks. <strong>Full HQ</strong> is recommended wherever WSL2 works: HQ and its
                 coding agents run inside WSL2, which is a normal Ubuntu, and you open the web UI from your Windows browser at
                 <code>http://localhost:5678</code>. <strong>HQ Lite</strong> is for work computers that block WSL2 or
                 installers: one program in your user profile, no administrator rights, with the web app, tasks, Vault and VS
                 Code over MCP, and no coding agents. Its download is signed with the HQ release key and checked first, but it
                 has no Windows code-signing certificate yet, so a computer that only allows approved programs may refuse it;
-                the installer says so and stops.
+                the installer says so and removes it.
               </p>
               <p>
-                By hand, Full HQ is <code>wsl --install -d Ubuntu</code>, then the Linux install script above inside Ubuntu.
-                Install bubblewrap (<code>sudo apt install bubblewrap</code>) so agents run in their sandbox; Ubuntu 24.04
-                also needs user namespaces allowed.
+                By hand, Full HQ is <code>wsl --install -d Ubuntu</code>, then the Linux install script above inside Ubuntu,
+                with systemd enabled in <code>/etc/wsl.conf</code> and bubblewrap installed (<code>sudo apt install bubblewrap</code>)
+                so agents run in their sandbox. Ubuntu 24.04 also needs user namespaces allowed; the
+                <a href={links.windows}>Windows guide</a> has the exact commands.
               </p>
               <p>
-                A Windows PC can instead run the coding agents for an HQ on a server: install <code>hq</code> in WSL2, run
-                <code>hq host join</code> and pair it from the HQ with <code>hq host add</code>. The full steps are in
+                A Windows PC can instead run the coding agents for an HQ on your phone: install <code>hq</code> in WSL2 and
+                pair it with the phone by QR code. For an HQ on a server, the older path is <code>hq host join</code> on the
+                PC and <code>hq host add</code> on the HQ. The full steps are in
                 <a href={links.windows}>the Windows guide</a> and <a href={links.joinMachine}>the guide for adding a machine</a>.
               </p>
             </div>
@@ -355,16 +411,16 @@ const pickerOptions = [
         <p class="eyebrow reveal">Linux and macOS</p>
         <h2 id="source-h" class="reveal">{installChannels.cargo.title}</h2>
         <p class="lede reveal">
-          You need git, a recent stable Rust toolchain and at least one LLM API key from OpenRouter, Anthropic or
-          Google AI. Edition 2024 needs Rust 1.85 or newer, and CI pins 1.98.1. The web UI also needs
-          <a href={links.bun}>bun</a>.
+          You need git, a recent stable Rust toolchain and a model: an API key such as OpenRouter, Anthropic or Google
+          AI, or a local Ollama. Rust 1.89 or newer (edition 2024); CI pins 1.98.1. Building the web UI from source also
+          needs <a href={links.bun}>bun</a>.
         </p>
         <div class="gcard reveal">
           <p class="body">
-            Connect Telegram or Discord from the web app: <strong>Settings</strong>, then <strong>Chat apps</strong>, paste
-            the bot token and send the pairing code from your own account, so the bot knows who the owner is. From a
-            terminal, put the token in <code>~/.hq/config.yaml</code> and run <code>hq pair</code>. The
-            <a href={links.readme}>README</a> has the config keys.
+            Connect Telegram or Discord from the web app: <strong>Settings</strong>, then <strong>Messaging apps</strong>,
+            set up the bot token and pair your own account from the card. From a terminal, put the token in
+            <code>~/.hq/config.yaml</code> and run <code>hq pair</code> (<code>hq pair --platform discord</code> for
+            Discord). The <a href={links.readme}>README</a> has the config keys.
           </p>
           <p class="body">
             Agent shell commands need a sandbox. On macOS that is <code>sandbox-exec</code>, which ships with the system.
@@ -399,7 +455,7 @@ const pickerOptions = [
           For an always-on instance on a Debian or Ubuntu VPS. The installer sets up a systemd timer that pulls
           minisign-verified releases, swaps the binary, checks <code>/health</code> and rolls back if the check fails.
           It runs from a checkout of the repository on the server, because it installs the unit files from there.
-          Server installs run on Ubuntu 22.04 or newer, on x86_64 or ARM.
+          Server installs target Ubuntu 22.04 or newer, on x86_64 or ARM (only x86_64 has run on a real host so far).
         </p>
       </div>
       <div class="panel glass-heavy shine zoom-in">
@@ -434,8 +490,8 @@ const pickerOptions = [
         </li>
       </ol>
       <p class="body reveal note">
-        <code>deploy/install.sh</code> installs HQ only. Coding agents run on a machine that has them installed, paired
-        with <code>hq host join</code>; see <a href={links.agentSessions}>the sessions docs</a>. Personal agents such as
+        <code>deploy/install.sh</code> installs HQ only. Coding agents run on a laptop or computer that has them
+        installed and is paired with your HQ; see <a href={links.agentSessions}>the sessions docs</a>. Personal agents such as
         Hermes and OpenClaw are optional and set up the same way; see <a href={links.personalAgents}>the personal agents
         guide</a>. Pick one deploy path per
         host: the updater owns the binary and web files, so do not also build on the server. Full walkthrough:
@@ -504,11 +560,11 @@ const pickerOptions = [
           <h3 class="h3-sm">Not available yet</h3>
           <p>These do not exist today. We list them so you do not go looking, and so you know they are not promised for any date.</p>
           <ul class="facts">
-            <li>Code-signed Windows builds, and coding agents on native Windows (they need WSL2 today).</li>
+            <li>Authenticode code-signed Windows builds, and coding agents on native Windows (they need WSL2 today).</li>
             <li>A Google Play Store listing. The Android app is a signed download for now.</li>
             <li>Proof that a sleeping, unplugged phone always answers in time. Keep a hosting phone on a charger.</li>
             <li>QR pairing on Windows. <code>hq bridge</code> ships in the Android app and in the Linux and macOS downloads; the Windows build leaves it out.</li>
-            <li>A signed Mac app (AgentHQ). The app in the repo builds and runs, unsigned.</li>
+            <li>A notarized Mac app (AgentHQ). It is built and signed ad hoc with every release, so it is not offered as a double-click download.</li>
           </ul>
         </div>
       </div>
@@ -527,7 +583,7 @@ const pickerOptions = [
         </details>
         <details class="glass-heavy">
           <summary>Server</summary>
-          <p class="body">It updates itself from signed releases every ten minutes. To remove it, back up <code>/opt/hq/.vault</code> first, then <code>systemctl disable --now hq hq-update.timer</code> and delete the unit files, <code>/usr/local/bin/hq</code>, <code>/etc/hq</code> and <code>/opt/hq</code>.</p>
+          <p class="body">It updates itself from signed releases every ten minutes. To remove it, back up <code>/opt/hq/.vault</code> first, then <code>systemctl disable --now hq hq-update.timer</code> and delete <code>/etc/systemd/system/hq.service</code>, <code>hq-update.service</code> and <code>hq-update.timer</code>, along with <code>/usr/local/bin/hq</code>, <code>/usr/local/lib/hq</code>, <code>/usr/local/share/hq</code>, <code>/etc/hq</code>, <code>/opt/hq</code> and <code>/var/lib/hq-update</code>.</p>
         </details>
       </div>
     </div>
@@ -561,7 +617,7 @@ const pickerOptions = [
         <li class="gcard reveal"><p>Join the tailnet.</p><CodeBlock id="ts-up" label="Tailscale up" code={tsUp} /></li>
         <li class="gcard reveal reveal-2"><p>Add the loopback Caddy bridge.</p><CodeBlock id="ts-caddy" label="Caddy" code={tsCaddy} /></li>
         <li class="gcard reveal"><p>Serve it on an alternate HTTPS port. Port 443 is usually taken by a public Caddyfile.</p><CodeBlock id="ts-serve" label="Serve" code={tsServe} /></li>
-        <li class="gcard reveal reveal-2"><p>List every origin you open the UI from in <code>/opt/hq/config.yaml</code>, and set a web token. Without the origin you get a 403 about an unrecognised Host header. Restart HQ afterwards.</p><CodeBlock id="ts-config" label="config.yaml" code={tsConfig} /></li>
+        <li class="gcard reveal reveal-2"><p>List every origin you open the UI from in <code>/opt/hq/config.yaml</code>. A request from an origin not listed is refused with a 403 (and with no web token an unknown Host header is refused too). The server installer sets a web token for you. Restart HQ afterwards.</p><CodeBlock id="ts-config" label="config.yaml" code={tsConfig} /></li>
       </ol>
       <div class="gcard reveal">
         <p class="body">To turn it off again, run this. Never publish <code>/ws</code> or <code>/api</code> on a public address.</p>

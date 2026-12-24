@@ -1,0 +1,11 @@
+---
+import { CHECKED_BUILD } from '../data/site';
+import NewTag from './NewTag.astro';
+
+interface Props {
+  text: string;
+}
+---
+
+<NewTag since={CHECKED_BUILD} />
+<p class="body">{Astro.props.text}</p>
