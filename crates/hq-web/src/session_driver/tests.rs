@@ -761,6 +761,38 @@ async fn a_blocked_dialog_behind_a_running_turn_is_answered_when_the_turn_ends_n
     );
 }
 
+/// The supervisor usually runs in the daemon's process, whose writes ring no hook in this one: the
+/// row alone has to be enough, without waiting for the minute's pass.
+#[tokio::test]
+async fn a_wake_written_without_ringing_this_process_is_heard_from_the_database() {
+    let state = test_state();
+    let thread = watched_with_wake(&state);
+    let set = |wake: Option<&'static str>| {
+        state
+            .db
+            .with_conn(move |c| {
+                Ok(c.execute(
+                    "UPDATE harness_sessions SET pm_wake = ?1 WHERE id = 'hs-w'",
+                    [wake],
+                )?)
+            })
+            .unwrap()
+    };
+    set(None);
+    spawn_session_driver(state.clone());
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert!(messages(&state, &thread).is_empty());
+
+    set(Some("blocked"));
+    let heard = tokio::time::timeout(PASS_EVERY / 4, async {
+        while messages(&state, &thread).is_empty() {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    })
+    .await;
+    assert!(heard.is_ok(), "the wake waited for the next tick");
+}
+
 #[tokio::test]
 async fn a_finished_driven_sessions_slot_goes_to_the_oldest_one_the_cap_held_back() {
     let state = test_state();
@@ -1077,7 +1109,8 @@ async fn an_undecided_helper_is_pinged_then_the_chat_hears_once_and_nothing_else
         .with_conn(|c| {
             registry::claim_wake(c, "hs-w", registry::settle::WAKE_FINISH_PING)?;
             c.execute(
-                "UPDATE harness_sessions SET settle_since = datetime('now', '-95 seconds'), settle_pings = 3 WHERE id = 'hs-w'",
+                "UPDATE harness_sessions SET settle_since = datetime('now', '-95 seconds'), settle_pings = 3,
+                   settle_pinged_at = datetime('now', '-31 seconds') WHERE id = 'hs-w'",
                 [],
             )?;
             Ok(())

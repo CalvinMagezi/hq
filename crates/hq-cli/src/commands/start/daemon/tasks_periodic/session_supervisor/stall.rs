@@ -25,11 +25,6 @@ struct Watch {
 static WATCHES: LazyLock<Mutex<HashMap<String, Watch>>> =
     LazyLock::new(|| Mutex::new(HashMap::new()));
 
-/// Prefix of every inbox item about one session's stalls, so a recovery can retire them.
-fn item_prefix(session_id: &str) -> String {
-    format!("session-stalled-{session_id}-")
-}
-
 fn fingerprint(screen: &str) -> u64 {
     let mut h = DefaultHasher::new();
     // Trailing blanks and a cursor line change nothing a person would call progress.
@@ -202,7 +197,10 @@ pub(super) async fn check(
     match look {
         Look::Quiet => {}
         Look::Recovered => {
-            let _ = hq_db::value_items::retire_waiting_numbered(db, &item_prefix(&row.id));
+            let _ = hq_db::value_items::retire_waiting_numbered(
+                db,
+                &hq_db::dialog_alerts::stalled_prefix(&row.id),
+            );
         }
         Look::Stalled(still) => {
             let mut tried = None;
@@ -274,7 +272,7 @@ fn tell(
             last_lines(screen, BLOCKED_EXCERPT_LINES)
         ),
     )
-    .with_dedup_key(format!("{}{episode}", item_prefix(&row.id)))
+    .with_dedup_key(format!("{}{episode}", hq_db::dialog_alerts::stalled_prefix(&row.id)))
     .with_link(session_page(&row.id))
     .owner_only(true);
     let _ = hq_db::value_items::emit(db, &item);
