@@ -172,6 +172,7 @@ mod workspace;
 mod worktree;
 #[cfg(unix)]
 mod worktree_copy;
+#[cfg(unix)]
 mod worktree_leftovers;
 
 #[cfg(unix)]

@@ -758,7 +758,6 @@ mod tests {
     }
 
     /// An unpacked archive gives its files the dates they had in it.
-    #[cfg(unix)]
     #[test]
     fn a_new_file_with_an_old_date_still_counts() {
         let (_t, root, wt) = ignoring(&branch("work"), "hs-1");

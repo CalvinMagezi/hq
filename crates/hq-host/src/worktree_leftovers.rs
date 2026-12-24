@@ -78,18 +78,12 @@ fn modified(path: &Path) -> Option<SystemTime> {
 }
 
 /// When the file last changed in this place. An unpacked archive or a `cp -p` gives a new file an
-/// old date, so where the system keeps the time of the change itself, that is read too.
-#[cfg(unix)]
+/// old date, so the time of the change itself is read too.
 fn changed_at(meta: &fs::Metadata) -> Option<SystemTime> {
     use std::os::unix::fs::MetadataExt;
     let secs = u64::try_from(meta.ctime()).ok()?;
     let nanos = u32::try_from(meta.ctime_nsec()).ok()?;
     SystemTime::UNIX_EPOCH.checked_add(std::time::Duration::new(secs, nanos))
-}
-
-#[cfg(not(unix))]
-fn changed_at(meta: &fs::Metadata) -> Option<SystemTime> {
-    meta.created().ok()
 }
 
 /// What counts as the helper's: changed after `since`. `exact` is false for a worktree made before
