@@ -10,7 +10,7 @@
 //! - a push to a default or release branch, or any push with a refspec, a delete, another remote;
 //! - anything that publishes, deploys, releases or signs in, or reaches a person or a host
 //!   (`tools.rs`);
-//! - `sudo`, a shell line with anything in it to expand or a file to write, an interpreter given
+//! - `sudo`, a shell line with anything in it to expand or a file outside the project to write, an interpreter given
 //!   code (`python -c`), a package runner given a tool this list does not name, and the system
 //!   package managers;
 //! - any path that leaves the project folder (an absolute path elsewhere, `~`, `..`), alone or
@@ -31,7 +31,7 @@ use serde_json::{Value, json};
 use super::class::{self, Class};
 use super::probe::{self, inside_path, plain_cwd};
 
-mod shell;
+pub(super) mod shell;
 mod tools;
 
 use shell::Joined;
@@ -149,12 +149,26 @@ fn read(args: &Value) -> Option<Read> {
 
 /// One command, no shell.
 fn one(argv: &[&str], cwd: &str) -> Option<Kind> {
+    if argv.iter().any(|w| gives_orders(cwd, w)) {
+        return None;
+    }
     match argv.split_first()? {
         (&"git", rest) => git(rest, cwd),
         (&"gh", rest) => pull_request(rest).then_some(Kind::PullRequest),
         (program @ (&"rm" | &"mv" | &"cp"), rest) => files(program, rest, cwd),
         _ => tools::ordinary(argv, cwd).then_some(Kind::Command),
     }
+}
+
+/// Whether `word`, as a path from `cwd`, is or is in what another program takes orders from later
+/// (git, a coding agent). A command that writes one is not ordinary work: it runs sealed, where the
+/// host sees to it that nothing of the kind is left behind.
+fn gives_orders(cwd: &str, word: &str) -> bool {
+    let path = std::path::Path::new(cwd).join(word);
+    path.ancestors().any(hq_core::restore_point::runs_later)
+        || path
+            .file_name()
+            .is_some_and(hq_core::restore_point::holds_orders)
 }
 
 /// A shell line whose every step is ordinary work or a look, in one project folder.
@@ -167,11 +181,30 @@ fn script(line: &str, cwd: &str) -> Option<Read> {
     // Whether a folder entered or a branch switched to may not have been: `cd a && b; c` runs `c`
     // where the line began when there is no `a`.
     let mut unsure = false;
+    // What the steps delete, move or write over, from `base`; `None` while nothing needs a point.
+    let mut touched: Option<Vec<String>> = None;
     for (i, step) in steps.iter().enumerate() {
         let regardless = matches!(step.joined, Joined::Or | Joined::Then);
         unsure |= regardless && (entered || switched.is_some());
         let argv = shell::without_settings(&step.argv)?;
         let argv: Vec<&str> = argv.iter().map(String::as_str).collect();
+        if !step.writes.is_empty() {
+            if unsure
+                || step
+                    .writes
+                    .iter()
+                    .any(|w| !inside_path(w) || gives_orders(&here, w))
+            {
+                return None;
+            }
+            started = true;
+            // A log is written again by every run, so nobody asks for the last one back.
+            let kept = step.writes.iter().filter(|w| !w.ends_with(".log"));
+            let kept: Vec<String> = kept.cloned().collect();
+            if !kept.is_empty() {
+                touch(&mut touched, kept, &here, &base)?;
+            }
+        }
         if step.joined == Joined::Pipe {
             if !shell::reshapes(&argv) {
                 return None;
@@ -208,8 +241,11 @@ fn script(line: &str, cwd: &str) -> Option<Read> {
                 if at != base && tools::below(&at, &base).is_none() {
                     return None;
                 }
-                if !step_runs(&call, &argv, &at) {
-                    return None;
+                if let Kind::Reversible { paths } = step_runs(&call, &argv, &at)? {
+                    if unsure {
+                        return None;
+                    }
+                    touch(&mut touched, paths, &at, &base)?;
                 }
                 if let Some(to) = switches_to(&argv) {
                     // `make || git switch x`: only sometimes switched.
@@ -229,10 +265,30 @@ fn script(line: &str, cwd: &str) -> Option<Read> {
         }
     }
     started.then_some(Read {
-        kind: Kind::Command,
+        kind: match touched {
+            Some(paths) => Kind::Reversible { paths },
+            None => Kind::Command,
+        },
         folder: base,
         writes,
     })
+}
+
+/// Adds `paths`, named from the folder `at`, to what a line touches, named from `base`.
+fn touch(
+    touched: &mut Option<Vec<String>>,
+    paths: Vec<String>,
+    at: &str,
+    base: &str,
+) -> Option<()> {
+    let below = if at == base {
+        String::new()
+    } else {
+        format!("{}/", tools::below(at, base)?)
+    };
+    let all = touched.get_or_insert_default();
+    all.extend(paths.into_iter().map(|p| format!("{below}{p}")));
+    (all.len() <= hq_core::restore_point::MAX_PATHS).then_some(())
 }
 
 /// Where `cd <dir>` goes from `here`: a full path to a project-shaped folder, or one inside `here`.
@@ -252,11 +308,11 @@ fn entered_folder(dir: &str, here: &str) -> Option<String> {
 }
 
 /// Whether one step of a shell line may run: a look, a workspace command or ordinary work. Not a
-/// push, a pull request, a clone or anything that needs a restore point, which are judged and run
-/// as calls of their own, and not a search of whole folders, which HQ only runs with its own list
-/// of files to skip.
-fn step_runs(call: &Value, argv: &[&str], cwd: &str) -> bool {
-    match class::class_of(call) {
+/// push, a pull request or a clone, which are judged and run as calls of their own, and not a search
+/// of whole folders, which HQ only runs with its own list of files to skip. A delete, move, copy or
+/// reset is one the whole line then needs a restore point for.
+fn step_runs(call: &Value, argv: &[&str], cwd: &str) -> Option<Kind> {
+    let runs = match class::class_of(call) {
         Class::Read => {
             let walks = |w: &&str| {
                 *w == "--recursive"
@@ -270,8 +326,11 @@ fn step_runs(call: &Value, argv: &[&str], cwd: &str) -> bool {
             }
         }
         Class::Workspace => !matches!(argv, ["git", "push" | "clone", ..]),
-        Class::Sensitive => one(argv, cwd) == Some(Kind::Command),
-    }
+        Class::Sensitive => {
+            return one(argv, cwd).filter(|k| matches!(k, Kind::Command | Kind::Reversible { .. }));
+        }
+    };
+    runs.then_some(Kind::Command)
 }
 
 /// The branch a command leaves checked out, when it changes it.
@@ -359,13 +418,27 @@ fn git(rest: &[&str], cwd: &str) -> Option<Kind> {
         },
         "branch" => command(match tail {
             [name] | [name, _] if name.starts_with('-') => match tail {
-                ["-d" | "--delete", name] | ["-m", name] => {
+                // `-D` too: git says which commit it was, and keeps that for weeks.
+                ["-d" | "-D" | "--delete", name] | ["-m", name] => {
                     branch_word(name) && !is_protected_branch(name, None)
                 }
                 _ => false,
             },
             [name] => branch_word(name),
             [name, start] => branch_word(name) && branch_word(start),
+            _ => false,
+        }),
+        // Here only: a push of one is a push. A deleted one is named with its commit.
+        "tag" => command(match tail {
+            ["-d" | "--delete", name] => branch_word(name),
+            ["-a", name, "-m", text] | ["-a", "-m", text, name] | ["-m", text, name] => {
+                branch_word(name) && message(text)
+            }
+            ["-a", name, "-m", text, at] => {
+                branch_word(name) && message(text) && probe::revision(at)
+            }
+            [name] => branch_word(name),
+            [name, at] => branch_word(name) && probe::revision(at),
             _ => false,
         }),
         "fetch" | "pull" => command(

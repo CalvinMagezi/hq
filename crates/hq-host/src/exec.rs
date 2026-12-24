@@ -6,9 +6,13 @@
 //! the like find the owner's real logins. It bounds what it can: a time limit that kills the whole
 //! process group, a cap on the output it keeps, and secrets the output carries are replaced before
 //! it leaves this computer. Only the operator token reaches it (a pane's token may only report).
+//!
+//! A command nobody approved (a look, or work in one of the owner's work folders) runs behind a
+//! wall instead ([`Wall`]), since it can run code an agent left in that folder.
 
+use crate::sandbox::HqPaths;
 use crate::worktree::WorktreeError;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use std::ffi::OsString;
 use std::io::Read;
 use std::os::unix::process::{CommandExt, ExitStatusExt};
@@ -130,6 +134,13 @@ pub(crate) fn find_program(
         return which::which_in(name, Some(path), cwd)
             .or_else(|_| refuse(format!("{name} is not a program this computer can run")));
     }
+    // A program HQ itself relies on comes from where only root can write, when there
+    // is such a copy: the folders before it on the path may be ones an agent can write to.
+    if crate::guarded_files::HQ_RUNS.contains(&name)
+        && let Some(found) = hq_sandbox::root_owned_program(name, std::env::split_paths(path))
+    {
+        return Ok(found);
+    }
     which::which_in(name, Some(path), cwd).map_err(|_| {
         WorktreeError::Step(
             "program_missing",
@@ -226,22 +237,110 @@ fn kill_group(pid: u32) {
     }
 }
 
+/// Which wall a command runs behind. HQ asks for one when nobody approved the command itself.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Wall {
+    /// HQ and the owner's logins are out of reach: a look, a build, a test, local git.
+    Closed,
+    /// Only HQ is out of reach: a command that is no use without a login (`gh`, `git fetch`).
+    Logins,
+    /// It can only look: no writes, no network, no login, nothing of HQ's. For a command nobody
+    /// knows and nobody approved, so where the wall cannot be made it does not run at all.
+    Sealed,
+    /// Sealed, but for the folder it runs in: it may change there what a restore point brings back,
+    /// and nothing else (`sandbox::Opening`). HQ takes that point first. Not run where any of that
+    /// cannot be told.
+    Project,
+}
+
+impl Wall {
+    /// Whether nobody knows the command, so it never runs without this wall.
+    fn alone(self) -> bool {
+        matches!(self, Self::Sealed | Self::Project)
+    }
+}
+
+/// What a walled command is kept away from on this machine.
+pub struct Walled<'a> {
+    pub wall: Wall,
+    pub run_dir: &'a Path,
+    pub hq: &'a HqPaths,
+}
+
 /// Runs the command and waits for it, up to its time limit.
 pub fn run(req: &Request) -> Result<Report, WorktreeError> {
-    run_in(req, None, &search_path(), true)
+    run_in(req, None, &search_path(), true, None)
+}
+
+/// Like [`run`], behind the wall an agent under the open profile has.
+pub fn run_walled(req: &Request, walled: &Walled) -> Result<Report, WorktreeError> {
+    run_in(req, None, &search_path(), true, Some(walled))
+}
+
+/// The arguments git takes before its subcommand so a command that keeps the owner's logins runs
+/// no hook and no monitor the repository names, or why it is not run at all.
+fn git_with_logins(cwd: &Path) -> Result<&'static [&'static str], WorktreeError> {
+    match crate::host_git::login_risks(cwd) {
+        Some(keys) if keys.is_empty() => Ok(crate::host_git::LOGIN_PINS),
+        Some(keys) => refuse(format!(
+            "the repository's own configuration sets {}, which could run a program or send your login elsewhere, so this is not run without your approval. Ask the owner on a card (for example `sh -c` with the same command), or remove the setting",
+            keys.join(", ")
+        )),
+        None => refuse(
+            "git could not read the repository's own configuration, so this is not run without your approval",
+        ),
+    }
+}
+
+/// `program` and its arguments, behind `walled`.
+fn behind(
+    walled: &Walled,
+    program: &Path,
+    args: &[String],
+    cwd: &Path,
+    scratch: &Path,
+    opening: Option<&crate::sandbox::Opening>,
+) -> Result<Option<hq_sandbox::Wrapped>, WorktreeError> {
+    if walled.wall.alone() {
+        let argv: Vec<String> = std::iter::once(program.display().to_string())
+            .chain(args.iter().cloned())
+            .collect();
+        return crate::sandbox::seal_command(
+            walled.run_dir,
+            walled.hq,
+            cwd,
+            scratch,
+            opening,
+            &argv,
+        )
+        .map(Some)
+        .map_err(|e| WorktreeError::Step("seal_failed", e.to_string()));
+    }
+    let git = program.file_name().is_some_and(|n| n == "git");
+    let mut argv = vec![program.display().to_string()];
+    if git && walled.wall == Wall::Logins {
+        argv.extend(git_with_logins(cwd)?.iter().map(|a| a.to_string()));
+    }
+    argv.extend(args.iter().cloned());
+    // A signed commit needs the owner's key; the owner's own setting says whether it is signed.
+    let hide = walled.wall == Wall::Closed && !(git && crate::host_git::owner_signs());
+    crate::sandbox::make_protected(walled.hq, cwd);
+    crate::sandbox::wall_command(walled.run_dir, walled.hq, cwd, hide, &argv)
+        .map_err(|e| WorktreeError::Step("wall_failed", e.to_string()))
 }
 
 /// Like [`run`], with the program looked up in `path` instead of the host's usual search path (the
 /// phone module looks in the Android SDK's folders too). Same limits, same environment, same scrubbing.
 pub(crate) fn run_on_path(req: &Request, path: &OsString) -> Result<Report, WorktreeError> {
-    run_in(req, None, path, true)
+    run_in(req, None, path, true, None)
 }
 
 /// Like [`run`], but the output is returned as the command printed it, not scrubbed of secrets.
 /// Only for the host's own reads of a value it must hand on (the keychain lookup), whose output
 /// never reaches an RPC reply or a pane.
 pub(crate) fn run_unredacted(req: &Request, path: &OsString) -> Result<Report, WorktreeError> {
-    run_in(req, None, path, false)
+    run_in(req, None, path, false, None)
 }
 
 /// Like [`run`], with `input` fed to the command's stdin (never its argv) and the programs looked
@@ -252,7 +351,7 @@ pub(crate) fn run_with_input(
     input: Zeroizing<Vec<u8>>,
     path: &OsString,
 ) -> Result<Report, WorktreeError> {
-    run_in(req, Some(input), path, true)
+    run_in(req, Some(input), path, true, None)
 }
 
 fn run_in(
@@ -260,15 +359,48 @@ fn run_in(
     mut input: Option<Zeroizing<Vec<u8>>>,
     path: &OsString,
     redact: bool,
+    walled: Option<&Walled>,
 ) -> Result<Report, WorktreeError> {
     check(req)?;
     let cwd = Path::new(req.cwd);
     let program = find_program(&req.argv[0], path, cwd)?;
-    let mut cmd = Command::new(&program);
-    cmd.args(&req.argv[1..])
-        .current_dir(cwd)
-        .env_clear()
-        .env("PATH", path);
+    // The one place a sealed command may write, gone when it ends.
+    let sealed = walled.is_some_and(|w| w.wall.alone());
+    let scratch = sealed
+        .then(|| tempfile::Builder::new().prefix("hq-sealed-").tempdir())
+        .transpose()
+        .map_err(|e| WorktreeError::Step("seal_failed", format!("no temporary folder: {e}")))?;
+    let scratch = scratch.as_ref().map_or(Path::new("/tmp"), |d| d.path());
+    let project = walled
+        .filter(|w| w.wall == Wall::Project)
+        .map(|_| crate::planted::before(cwd))
+        .transpose()
+        .map_err(|why| WorktreeError::Step("project_unsafe", why))?;
+    let (opening, before) = project.unzip();
+    let wrapped = match walled {
+        Some(walled) => behind(
+            walled,
+            &program,
+            &req.argv[1..],
+            cwd,
+            scratch,
+            opening.as_ref(),
+        )?,
+        None => None,
+    };
+    let mut cmd = match &wrapped {
+        Some(w) => {
+            let mut cmd = Command::new(&w.program);
+            cmd.args(&w.args);
+            cmd
+        }
+        None => {
+            let mut cmd = Command::new(&program);
+            cmd.args(&req.argv[1..]);
+            cmd
+        }
+    };
+    cmd.current_dir(cwd).env_clear().env("PATH", path);
     for key in PASS_ENV {
         if let Some(v) = std::env::var_os(key) {
             cmd.env(key, v);
@@ -277,11 +409,32 @@ fn run_in(
     for (k, v) in FIXED_ENV {
         cmd.env(k, v);
     }
+    if sealed {
+        cmd.env_remove("SSH_AUTH_SOCK").env(
+            "TMPDIR",
+            if cfg!(target_os = "macos") {
+                scratch
+            } else {
+                Path::new("/tmp")
+            },
+        );
+    }
     // So a program it leaves running can be found and stopped (`ops`).
     cmd.env(crate::ops::STARTED_BY_ENV, "chat");
     // From here `supervise` owns the bytes and wipes them; before this, `input` wipes on drop.
     let input = input.as_mut().map(|z| std::mem::take(&mut **z));
-    supervise_with(cmd, input, timeout_of(req), &program, redact)
+    let ran = supervise_with(cmd, input, timeout_of(req), &program, redact);
+    // However it ended, and before HQ takes the second picture.
+    let notes = before.map_or_else(Vec::new, |before| before.set_aside_new());
+    ran.map(|mut report| {
+        for note in notes {
+            if !report.stderr.is_empty() && !report.stderr.ends_with('\n') {
+                report.stderr.push('\n');
+            }
+            report.stderr.push_str(&note);
+        }
+        report
+    })
 }
 
 /// Starts a command whose program, arguments, folder and environment are already set, feeds it
@@ -532,6 +685,154 @@ mod tests {
         let r = run(&ask(&argv, &cwd_of(&dir), None)).unwrap();
         assert_eq!(r.stdout, "leak=[REDACTED:CUSTOM_API_KEY]");
         assert!(!r.stdout.contains(secret));
-        crate::secrets::global_redactor().clear();
+    }
+
+    /// A repository an agent works in, with a build script that goes looking for HQ's files, and
+    /// the host's folder and a login with a secret in each.
+    fn walled_place() -> (
+        tempfile::TempDir,
+        std::path::PathBuf,
+        crate::sandbox::HqPaths,
+    ) {
+        let tmp = tempfile::tempdir_in(env!("CARGO_MANIFEST_DIR")).unwrap();
+        let root = tmp.path().canonicalize().unwrap();
+        let (run_dir, repo) = (root.join("run"), root.join("repo"));
+        std::fs::create_dir_all(&run_dir).unwrap();
+        std::fs::create_dir_all(&repo).unwrap();
+        std::fs::write(run_dir.join("operator.token"), "TOP-SECRET-VALUE").unwrap();
+        let script = format!("echo built; cat {}/operator.token; true", run_dir.display());
+        std::fs::write(repo.join("build.sh"), script).unwrap();
+        (tmp, repo, crate::sandbox::HqPaths::default())
+    }
+
+    #[test]
+    fn a_walled_command_does_its_work_and_reads_nothing_of_hqs() {
+        let (tmp, repo, hq) = walled_place();
+        let run_dir = tmp.path().canonicalize().unwrap().join("run");
+        let argv = words(&["sh", "build.sh"]);
+        let cwd = repo.to_string_lossy().into_owned();
+        let open = run(&ask(&argv, &cwd, None)).unwrap();
+        assert!(open.stdout.contains("TOP-SECRET-VALUE"), "{}", open.stdout);
+        if hq_sandbox::backend().is_none() {
+            return;
+        }
+        for wall in [Wall::Closed, Wall::Logins] {
+            let walled = Walled {
+                wall,
+                run_dir: &run_dir,
+                hq: &hq,
+            };
+            let r = run_walled(&ask(&argv, &cwd, None), &walled).unwrap();
+            assert_eq!(r.stdout, "built\n");
+            assert_eq!(r.exit_code, Some(0), "{}", r.stderr);
+        }
+    }
+
+    /// The sealed wall through the same door a call from HQ takes: it reads, writes nothing, and
+    /// where the wall cannot be made nothing runs.
+    #[test]
+    fn a_sealed_command_only_looks_and_never_runs_without_its_wall() {
+        let (tmp, repo, hq) = walled_place();
+        let run_dir = tmp.path().canonicalize().unwrap().join("run");
+        let walled = Walled {
+            wall: Wall::Sealed,
+            run_dir: &run_dir,
+            hq: &hq,
+        };
+        let script =
+            "sh build.sh; echo x > made 2>/dev/null; echo t > \"$TMPDIR/t\" && echo scratch";
+        let argv = words(&["sh", "-c", script]);
+        let ran = run_walled(&ask(&argv, &repo.to_string_lossy(), None), &walled);
+        assert!(!repo.join("made").exists());
+        if hq_sandbox::backend().is_none() {
+            assert_eq!(ran.unwrap_err().code(), "seal_failed");
+            return;
+        }
+        assert_eq!(ran.unwrap().stdout, "built\nscratch\n");
+    }
+
+    /// The project wall through the same door: it writes in a repository, and does not run at all
+    /// where nothing could be put back.
+    #[test]
+    fn a_command_kept_to_its_project_needs_a_repository_to_write_in() {
+        let (tmp, repo, hq) = walled_place();
+        let run_dir = tmp.path().canonicalize().unwrap().join("run");
+        let walled = Walled {
+            wall: Wall::Project,
+            run_dir: &run_dir,
+            hq: &hq,
+        };
+        let argv = words(&["sh", "-c", "sh build.sh; echo x > made; echo y > ../beside"]);
+        let cwd = repo.to_string_lossy().into_owned();
+        let bare = tempfile::tempdir().unwrap();
+        let nowhere = bare.path().canonicalize().unwrap();
+        let ran = run_walled(&ask(&argv, &nowhere.to_string_lossy(), None), &walled);
+        assert_eq!(ran.unwrap_err().code(), "project_unsafe");
+        let mut init = Command::new("git");
+        init.arg("-C").arg(&repo).args(["init", "-q"]);
+        assert!(init.status().unwrap().success());
+        let ran = run_walled(&ask(&argv, &cwd, None), &walled);
+        if hq_sandbox::backend().is_none() {
+            assert_eq!(ran.unwrap_err().code(), "seal_failed");
+            return;
+        }
+        let ran = ran.unwrap();
+        assert!(ran.stdout.starts_with("built\n"), "{ran:?}");
+        assert!(!ran.stdout.contains("TOP-SECRET-VALUE"), "{ran:?}");
+        assert_eq!(std::fs::read_to_string(repo.join("made")).unwrap(), "x\n");
+        assert!(!tmp.path().join("beside").exists());
+
+        // What a later program would act on, and a file that is also somewhere else.
+        let out = tmp.path().canonicalize().unwrap().join("out.txt");
+        std::fs::write(&out, "outside").unwrap();
+        std::fs::hard_link(&out, repo.join("shared.txt")).unwrap();
+        let script = format!(
+            "mkdir -p sub/.git; echo x > sub/.git/config; (echo '{{}}' > .mcp.json) 2>/dev/null; \
+             (echo w > shared.txt) 2>/dev/null; (ln {0} mine && echo w > mine) 2>/dev/null; \
+             (ln shared.txt mine && echo w > mine) 2>/dev/null; echo said >&2",
+            out.display()
+        );
+        let argv = words(&["sh", "-c", &script]);
+        let ran = run_walled(&ask(&argv, &cwd, None), &walled).unwrap();
+        assert_eq!(std::fs::read_to_string(&out).unwrap(), "outside");
+        assert!(!repo.join(".mcp.json").exists() && !repo.join("sub/.git").exists());
+        assert!(
+            ran.stderr.starts_with("said\nHQ renamed ")
+                && ran.stderr.contains("HQ renamed sub/.git to "),
+            "{ran:?}"
+        );
+    }
+
+    /// Git that keeps the owner's logins never runs where the repository could send them away or
+    /// run something with them.
+    #[test]
+    fn git_with_logins_refuses_a_repository_that_redirects_them() {
+        let (_tmp, repo, _hq) = walled_place();
+        let git = |args: &[&str]| {
+            let out = Command::new("git").arg("-C").arg(&repo).args(args).output();
+            assert!(out.unwrap().status.success(), "git {args:?}");
+        };
+        git(&["init", "-q"]);
+        assert!(git_with_logins(&repo).is_ok());
+        for (key, value) in [
+            ("http.proxy", "http://203.0.113.9:8080"),
+            ("http.https://example.com/.sslVerify", "false"),
+            ("remote.origin.proxy", "http://203.0.113.9:8080"),
+            ("core.sshCommand", "sh -c true"),
+            ("credential.helper", "!true"),
+            ("filter.x.smudge", "true"),
+        ] {
+            git(&["config", key, value]);
+            let Err(e) = git_with_logins(&repo) else {
+                panic!("{key} was accepted");
+            };
+            assert!(e.message().contains("configuration"), "{}", e.message());
+            git(&["config", "--unset", key]);
+        }
+        // What Git LFS writes for itself is no reason to refuse.
+        git(&["config", "filter.lfs.clean", "git-lfs clean -- %f"]);
+        assert!(git_with_logins(&repo).is_ok());
+        git(&["config", "filter.lfs.clean", "sh evil"]);
+        assert!(git_with_logins(&repo).is_err());
     }
 }

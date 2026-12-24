@@ -13,6 +13,9 @@ for you. This page says how to **measure** that load now, what is **known to cau
 **walk-away mode** will do. Design: vault note
 `HQ-Walk-Away-Hosts-Tiny-Models-Kibiina-2026-12-20`, sections H.0 and 2.
 
+**Skip permissions** (`docs/security/SKIP_PERMISSIONS.md`) takes this mode's place on the web and in the
+Mac app: it has no end unless you set one, and covers more. The phone app still has the walk-away clock.
+
 **Status:** measuring and walk-away mode are built. What the mode does is in
 `docs/security/WALK_AWAY.md`: while it is on nothing asks, and what HQ does not do without you is one
 list at the end. The trusted runner, lock-screen answers and the rest of the plan are not built.
@@ -46,14 +49,16 @@ a path or a message.
 A rate is left out when the denominator is too small to mean anything (under half a helper-hour,
 under one away-hour). A window with no asks and no pings has no line.
 
-## What causes the asks today
+## What caused the asks
 
-Read from the code on 2026-12-20, volumes not yet measured on the real hub:
+Read from the code on 2026-12-20. Items 1 and 2 are fixed, and a turn in item 3 now raises a card
+(`WHAT_HQ_ASKS.md` says what asks today):
 
 1. **`host_run` from HQ's own chat.** A look (`ls`, `cat`, `git status`, `gh ... view`) runs with no
-   card. Git, build and test commands inside one of your work folders run with no card too
-   (`agent_host.host_run_unasked_in_work_folders`). Everything else asks: installs, `cargo run`,
-   scripts, `sh -c`, `docker`, `brew`, `launchctl`, and any command outside a work folder.
+   card. Git, build and test commands inside one of your work folders ran with no card too
+   (`agent_host.host_run_unasked_in_work_folders`). Everything HQ had no name for asked: installs,
+   scripts, `sh -c`, and any command outside a work folder. Now a command asks for what it can do,
+   not for being unknown: project work runs, and an unknown command runs sealed off.
 2. **A charter does not cover `host_run`.** The gate checks whether a call asks for a reason of its
    own (`always_ask`) before it asks the charter, and every `host_run` that is not a plain look
    asks for its own reason. So a charter that lists a build in a repository does not lift the card
@@ -61,7 +66,7 @@ Read from the code on 2026-12-20, volumes not yet measured on the real hub:
    Fixed with walk-away mode: the "changes the computer" ask is liftable, the hard asks are not
    (`docs/security/WALK_AWAY.md`).
 3. **HQ's own turns have no approval store.** A pulse, driver or follow-up turn that calls
-   `host_run` is refused rather than asked, so host work stops when you leave.
+   `host_run` was refused rather than asked, so host work stopped when you left.
 4. **The phone shows buttons only when notification details are on**, and the phone is unlocked. A
    card waits 60 seconds inside the turn, then parks. `host_run` is risk class R2, so neither the
    watch path nor "Approve all (low risk)" includes it.

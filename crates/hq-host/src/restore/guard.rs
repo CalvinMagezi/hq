@@ -5,6 +5,9 @@
 //! one does not run: an ignored file (a build folder, `.env`), a nested repository (its history
 //! is not in this one), the repository's own `.git`, or more than the host will keep.
 
+use std::ffi::OsStr;
+use std::os::unix::ffi::OsStrExt;
+use std::os::unix::fs::MetadataExt;
 use std::path::{Component, Path, PathBuf};
 
 use hq_core::restore_point::{
@@ -65,8 +68,8 @@ pub(super) fn paths(top: &Path, dir: &Path, words: &[String]) -> Result<(), Why>
     }
 }
 
-/// Counts what lies under `path` without following links; refuses a nested repository, a file too
-/// big to hold and a tree bigger than the host keeps.
+/// Counts what lies under `path` without following links; refuses a nested repository, a file with
+/// another name somewhere else, one too big to hold and a tree bigger than the host keeps.
 fn walk(path: &Path, files: &mut usize, bytes: &mut u64) -> Result<(), Why> {
     let Ok(md) = std::fs::symlink_metadata(path) else {
         return Ok(()); // not there yet (a copy's destination)
@@ -80,6 +83,12 @@ fn walk(path: &Path, files: &mut usize, bytes: &mut u64) -> Result<(), Why> {
         if md.len() > MAX_FILE_BYTES {
             return Err(format!(
                 "{} is larger than a restore point holds",
+                path.display()
+            ));
+        }
+        if md.nlink() > 1 {
+            return Err(format!(
+                "{} is one file under several names, and writing it changes them all",
                 path.display()
             ));
         }
@@ -135,4 +144,63 @@ pub(super) fn untracked(dir: &Path) -> Result<(), Why> {
         }
     }
     Ok(())
+}
+
+/// Most paths a command is closed off from one by one.
+const MAX_CLOSED: usize = 1_000;
+
+/// What is in `dir` that a picture does not hold: git's own files, what git ignores, and
+/// repositories of their own. A command that nobody approved may change the rest of the folder,
+/// since all of it can be put back, and none of these.
+pub(super) fn not_kept(top: &Path, dir: &Path) -> Result<Vec<PathBuf>, Why> {
+    let list = |args: &[&str]| -> Result<Vec<PathBuf>, Why> {
+        let out = git::bytes(dir, &[], args, git::LIST_LIMIT)
+            .ok_or("git could not say what in this folder it does not keep")?;
+        Ok(out
+            .split(|b| *b == 0)
+            .filter(|n| !n.is_empty())
+            .map(|n| PathBuf::from(OsStr::from_bytes(n)))
+            .collect())
+    };
+    let is_dir_entry = |p: &PathBuf| p.as_os_str().as_bytes().ends_with(b"/");
+    let ignored = list(&[
+        "ls-files",
+        "-o",
+        "-i",
+        "--directory",
+        "--exclude-standard",
+        "-z",
+    ])?;
+    // Without `--directory` git lists files, and a folder only where it holds its own repository.
+    let nested = list(&["ls-files", "-o", "--exclude-standard", "-z"])?
+        .into_iter()
+        .filter(is_dir_entry);
+    let submodules = list(&["ls-files", "-s", "-z"])?
+        .into_iter()
+        .filter_map(|line| {
+            let line = line.as_os_str().as_bytes();
+            let at = line.iter().position(|b| *b == b'\t')?;
+            line.starts_with(b"160000 ")
+                .then(|| PathBuf::from(OsStr::from_bytes(&line[at + 1..])))
+        });
+    let mut closed: Vec<PathBuf> = std::iter::once(top.join(".git"))
+        .chain(
+            ignored
+                .into_iter()
+                .chain(nested)
+                .chain(submodules)
+                // Without the slash at its end, which would follow a link.
+                .map(|p| dir.join(p).components().collect()),
+        )
+        // What a link points to is closed anyway, unless it is in the folder and kept itself.
+        .filter(|p| std::fs::symlink_metadata(p).is_ok_and(|m| !m.file_type().is_symlink()))
+        .collect();
+    closed.sort();
+    closed.dedup();
+    if closed.len() > MAX_CLOSED {
+        return Err(format!(
+            "git ignores more than {MAX_CLOSED} separate places in this folder"
+        ));
+    }
+    Ok(closed)
 }

@@ -14,6 +14,11 @@ use std::sync::atomic::AtomicBool;
 
 // ─── Channel state (shared by Discord + Telegram relays) ─────
 
+/// What an old Approve or Dismiss button says when it is tapped: requests are answered in HQ's own
+/// apps and nowhere else.
+pub(crate) const ANSWER_IN_HQ: &str =
+    "Nothing was recorded. Answer this in the HQ app, under Needs you.";
+
 /// Per-channel conversation state, persisted across service restarts.
 /// Old state files still carry `model_override`, `session_ids` and
 /// `cc_initialized`; serde ignores them.

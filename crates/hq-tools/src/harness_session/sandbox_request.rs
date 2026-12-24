@@ -612,6 +612,18 @@ pub(super) fn decide(
         approved_note = store::rule_note(&rule_id);
         expires_at = Some(until.min(now + GRANT_TTL_SECS));
     }
+    // While the owner's Skip permissions covers this helper nothing it may be given waits for them.
+    // What is refused outright (HQ's own keys and database) stays refused.
+    if matches!(decision, Decision::Ask(_)) && super::skip_cover::covers(db, asker.session, now) {
+        decision = Decision::Approve(match credential {
+            true => SandboxDelta {
+                reveal: vec![PathBuf::from(&req.resource)],
+                ..Default::default()
+            },
+            false => delta_for_owner_approval(&req),
+        });
+        approved_note = super::skip_cover::NOTE.to_string();
+    }
     let credential = credential && !matches!(decision, Decision::Approve(_));
     let (state, by, note, delta, expires) = match decision {
         Decision::Approve(d) => (
@@ -716,6 +728,11 @@ pub(super) fn launch_delta_with(
     }
     let home = PathBuf::from(paths.canonical(&paths.home().to_string_lossy()));
     let mut delta = store::delta_for_session(db, session, now).unwrap_or_default();
+    // A grant names the real path it was asked for. One that leads elsewhere now was swapped for a
+    // link since, by the helper or something it ran, and nobody said yes to where it leads.
+    let unmoved = |p: &PathBuf| paths.canonical(&p.to_string_lossy()) == p.to_string_lossy();
+    delta.writable.retain(unmoved);
+    delta.readable.retain(unmoved);
     // The owner's standing access for this task and repository, read against this computer's home.
     let row = db
         .with_conn(|c| hq_db::harness_sessions_registry::get(c, session))
@@ -1673,6 +1690,47 @@ mod tests {
         // home is a credential here; what matters is the port and that a remote host gets none.
         assert!(!got.loopback_ports.contains(&0));
         assert!(launch_delta(&f.db, &cfg, SESSION, None, 10).is_empty());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_granted_folder_swapped_for_a_link_is_not_carried_to_the_next_start() {
+        let f = fixture(true);
+        let (scratch, private) = (f.home.join("scratch"), f.home.join("Documents"));
+        for d in [&scratch, &private] {
+            std::fs::create_dir_all(d).unwrap();
+        }
+        let scratch = scratch.canonicalize().unwrap();
+        let d = SandboxDelta {
+            writable: vec![scratch.clone()],
+            ..Default::default()
+        };
+        store::file(
+            &f.db,
+            &NewGrant {
+                session_id: SESSION,
+                task_id: None,
+                host: "local",
+                repo: "",
+                capability: "fs_write",
+                resource: &scratch.to_string_lossy(),
+                delta: &d,
+                state: store::ACTIVE,
+                decided_by: store::BY_POLICY,
+                helper_reason: "",
+                decision_note: "",
+                expires_at: None,
+            },
+            2,
+        )
+        .unwrap();
+        let cfg = AgentHostConfig::default();
+        let paths = hq_core::grants::LocalPaths;
+        let carried = || launch_delta(&f.db, &cfg, SESSION, Some(&paths), 10).writable;
+        assert_eq!(carried(), vec![scratch.clone()]);
+        std::fs::remove_dir(&scratch).unwrap();
+        std::os::unix::fs::symlink(&private, &scratch).unwrap();
+        assert!(carried().is_empty());
     }
 
     fn item_id(f: &Fixture, grant: &str) -> String {

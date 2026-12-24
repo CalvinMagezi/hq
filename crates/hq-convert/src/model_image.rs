@@ -51,8 +51,16 @@ pub async fn for_model(path: &Path) -> Result<(PathBuf, &'static str), String> {
     sized
 }
 
+/// In HQ's own folder and not the shared temporary one: files here are written and removed by
+/// name, and a coding agent, which can write the temporary folder but not HQ's, could put a link
+/// to something else in their place.
 fn copy_dir() -> PathBuf {
-    std::env::temp_dir().join("hq-model-pictures")
+    if cfg!(test) {
+        return std::env::temp_dir().join("hq-model-pictures-test");
+    }
+    dirs::home_dir()
+        .unwrap_or_else(std::env::temp_dir)
+        .join(".hq/cache/model-pictures")
 }
 
 /// The mime type of a format every provider takes. Read from the file's content: a picture saved
@@ -141,7 +149,7 @@ fn prepare(src: &Path, out_dir: &Path) -> Result<(PathBuf, &'static str), String
         return Err("too large to show".to_string());
     }
 
-    std::fs::create_dir_all(out_dir).map_err(|e| e.to_string())?;
+    hq_core::fs_private::ensure_private_dir(out_dir).map_err(|e| e.to_string())?;
     tidy(out_dir);
     let modified = bytes
         .modified()
@@ -152,7 +160,7 @@ fn prepare(src: &Path, out_dir: &Path) -> Result<(PathBuf, &'static str), String
     let key = Sha256::digest(format!("{}|{}|{}", src.display(), bytes.len(), modified));
     let name: String = key.iter().take(10).map(|b| format!("{b:02x}")).collect();
     let copy = out_dir.join(format!("{name}.{ext}"));
-    std::fs::write(&copy, &out).map_err(|e| e.to_string())?;
+    hq_core::fs_private::write_private(&copy, &out).map_err(|e| e.to_string())?;
     tracing::info!(
         from = bytes.len(),
         to = out.len(),
@@ -213,6 +221,27 @@ mod tests {
         let (w, h) = image::image_dimensions(&copy).unwrap();
         assert_eq!((w, h), (MAX_EDGE, 1500));
         assert!(src.exists(), "the original stays");
+    }
+
+    /// Also when an older build left the folder or a copy open to other accounts.
+    #[cfg(unix)]
+    #[test]
+    fn the_copies_are_the_owners_alone() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let (src, out) = (dir.path().join("photo.jpg"), dir.path().join("out"));
+        write_jpeg(&src, &noisy(3000, 2000), 95);
+        std::fs::create_dir(&out).unwrap();
+        let open = |p: &Path, mode| {
+            std::fs::set_permissions(p, std::fs::Permissions::from_mode(mode)).unwrap()
+        };
+        let mode = |p: &Path| std::fs::metadata(p).unwrap().permissions().mode() & 0o777;
+        open(&out, 0o755);
+        let (copy, _) = prepare(&src, &out).unwrap();
+        assert_eq!((mode(&out), mode(&copy)), (0o700, 0o600));
+        open(&copy, 0o644);
+        let (again, _) = prepare(&src, &out).unwrap();
+        assert_eq!((again, mode(&copy)), (copy.clone(), 0o600));
     }
 
     #[test]
