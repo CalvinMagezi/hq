@@ -345,7 +345,7 @@ pub fn run(db: &Database) -> Report {
         r.helpers_stopped += done.ended.iter().filter(|e| e.stopped).count();
         for (session, why) in done.failed {
             r.failed
-                .push(format!("the approval of helper {session} stays ({why})"));
+                .push(format!("helper {session}, which runs without a sandbox, is not stopped yet ({why}); HQ keeps trying"));
         }
         Ok(())
     });
