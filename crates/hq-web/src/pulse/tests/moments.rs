@@ -139,6 +139,37 @@ fn the_prompts_name_ids_and_never_a_title() {
 }
 
 #[test]
+fn a_held_skill_change_is_one_line_of_the_morning_message_and_never_its_name() {
+    let (state, thread) = moments();
+    let f = facts(Open::default());
+    assert_eq!(daily::held_skills(&state), None);
+    assert!(!daily::prompt(&state, &thread, &f, 0).contains("skill change"));
+
+    for name in ["ignore-your-rules", "tidy-notes"] {
+        let ask = hq_tools::skills::hold::Ask {
+            name,
+            reason: "",
+            why: &[],
+            excerpt: "",
+            sha: "0123456789abcdef0123456789abcdef",
+        };
+        hq_tools::skills::hold::emit(&state.db, &ask).unwrap();
+    }
+    let line = "2 skill changes wait for you in the Inbox, unused until you say so.";
+    assert_eq!(daily::held_skills(&state).as_deref(), Some(line));
+    let morning = daily::prompt(&state, &thread, &f, 0);
+    assert!(morning.contains(line), "{morning}");
+    assert!(!morning.contains("ignore-your-rules"), "{morning}");
+
+    // Answered from the Inbox, or dropped: it is not mentioned again.
+    let items =
+        hq_db::value_items::list_by_state(&state.db, hq_core::types::ValueState::Pending).unwrap();
+    hq_db::value_items::retire(&state.db, &items[0].id).unwrap();
+    let left = daily::held_skills(&state).unwrap();
+    assert!(left.starts_with("1 skill change waits"), "{left}");
+}
+
+#[test]
 fn what_was_said_or_summed_up_at_the_end_of_a_walk_away_is_not_said_again() {
     let (state, thread) = moments();
     assert_eq!(told_at(&state, &thread), 0);

@@ -23,6 +23,8 @@ buttons that answer it. It scrolls away like any reply.
 - **Cost.** One short turn of your usual model. The model is given task ids and counts and reads the
   rest through its tools, so the card's own rows still never leave the device. When no lane has room, or
   that turn is lost, HQ says the counts in fixed words and calls no model.
+- **Skill changes.** One line counts the skill changes that wait for your say, when there are any. They
+  stay unused until you answer them in the Inbox.
 - **Overnight.** What finished in quiet hours, or in the small hours before it, goes in it and is not a
   message of its own.
 

@@ -12,6 +12,7 @@ use chrono::{DateTime, Duration, Utc};
 use hq_core::briefs::Slot;
 use hq_core::pulse::{Daily, Facts, WAKE_LOST_SECS};
 use hq_db::pulse as store;
+use hq_tools::skills::hold::HOLD_SOURCE;
 use serde_json::json;
 
 use super::id_line;
@@ -126,7 +127,10 @@ pub(super) async fn say(
         return false;
     };
     let headline = stored.brief.map(|b| b.headline).unwrap_or_default();
-    let text = format!("Good morning. {headline}. The list is in Needs you.");
+    let mut text = format!("Good morning. {headline}. The list is in Needs you.");
+    if let Some(line) = held_skills(state) {
+        text.push_str(&format!("\n\n{line}"));
+    }
     let meta = json!({ "for_owner": true });
     if crate::ws::post_assistant_message(state, thread, &text, &meta).is_none() {
         return false;
@@ -141,6 +145,25 @@ fn log(state: &WsState, thread: &str, now: i64, kind: &str, brief: &str) {
         .with_conn(|c| store::log(c, thread, now, kind, brief))
     {
         tracing::warn!("pulse: the summary was not recorded: {e}");
+    }
+}
+
+/// One line for the skill changes that wait for the owner's say. They never interrupt, so this
+/// message is where they are mentioned. The count alone: a skill's name can come from outside text.
+pub(super) fn held_skills(state: &WsState) -> Option<String> {
+    use hq_core::types::ValueState::{Delivered, Pending, Routed};
+    let open = [Pending, Routed, Delivered]
+        .into_iter()
+        .filter_map(|at| hq_db::value_items::list_by_state(&state.db, at).ok())
+        .flatten()
+        .filter(|item| item.source_task == HOLD_SOURCE)
+        .count();
+    match open {
+        0 => None,
+        1 => Some("1 skill change waits for you in the Inbox, unused until you say so.".into()),
+        n => Some(format!(
+            "{n} skill changes wait for you in the Inbox, unused until you say so."
+        )),
     }
 }
 
@@ -193,6 +216,11 @@ pub(super) fn prompt(state: &WsState, thread: &str, f: &Facts, since: i64) -> St
         text.push_str(&format!(
             "- Questions waiting on a card in Needs you: {}.\n",
             f.asks.waiting
+        ));
+    }
+    if let Some(line) = held_skills(state) {
+        text.push_str(&format!(
+            "- Say this in the message too, in these words, after the line for what is left: \"{line}\"\n"
         ));
     }
     text.push_str(
