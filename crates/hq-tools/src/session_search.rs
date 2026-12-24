@@ -300,8 +300,8 @@ impl HqTool for SessionSearchTool {
 
     fn description(&self) -> &str {
         "Search earlier chat history: messages, the summaries older parts were folded into, and the \
-         topics the words are about. Long ones are cut to the passages that match. A folded \
-         message names its summary (f:...); history_restore returns the originals."
+         topics the words are about. A folded message names its summary (f:...); history_restore \
+         returns the originals."
     }
 
     fn behavioral_prompt(&self) -> Option<&str> {
