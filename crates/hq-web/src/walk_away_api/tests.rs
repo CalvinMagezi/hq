@@ -94,6 +94,11 @@ fn plus_one_hour_adds_an_hour_and_never_passes_a_day_from_now() {
     );
 }
 
+/// The test's own clock: a card raised a second later than `now` would fall outside the walk.
+fn at(secs: i64) -> chrono::DateTime<chrono::Utc> {
+    chrono::DateTime::from_timestamp(secs, 0).unwrap()
+}
+
 #[test]
 fn a_second_start_replaces_the_first_and_stop_ends_it_with_a_summary() {
     let db = Database::open_memory().unwrap();
@@ -123,13 +128,14 @@ fn a_second_start_replaces_the_first_and_stop_ends_it_with_a_summary() {
         now,
     )
     .unwrap();
-    let card = ValueItem::new(
+    let mut card = ValueItem::new(
         "owner-approval",
         ValueKind::ActionNeeded,
         "HQ wants to run a command on laptop",
         "b",
     )
     .owner_only(true);
+    card.created_at = at(now);
     let args = json!({"argv": ["git", "push", "origin", "main"]});
     let call = hq_db::approval_requests::HeldCall {
         tool: "host_run",
@@ -203,10 +209,12 @@ fn a_question_is_in_no_list_and_no_count_until_the_end_and_never_rings_by_itself
         ("owner-approval", "HQ wants to run a command on laptop"),
         ("owner-ask", "Which colour?"),
     ] {
-        let card = ValueItem::new(source, ValueKind::ActionNeeded, title, "b").owner_only(true);
+        let mut card = ValueItem::new(source, ValueKind::ActionNeeded, title, "b").owner_only(true);
+        card.created_at = at(now);
         hq_db::value_items::insert(&db, &card).unwrap();
     }
-    let broke = ValueItem::new("disk_watchdog", ValueKind::ActionNeeded, "Disk full", "b");
+    let mut broke = ValueItem::new("disk_watchdog", ValueKind::ActionNeeded, "Disk full", "b");
+    broke.created_at = at(now);
     hq_db::value_items::insert(&db, &broke).unwrap();
     let list = || {
         let res = crate::notifications_api::aggregate_notifications(

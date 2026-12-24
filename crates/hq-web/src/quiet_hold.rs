@@ -50,7 +50,8 @@ pub(crate) fn mark(
         // reminder. What was raised in that time stays quiet afterwards too: the one summary at the
         // end speaks for all of it.
         let raised = item.created_at.timestamp();
-        let walk_holds = away.is_some_and(|(from, end)| now < end || (from..end).contains(&raised))
+        let walk_holds = away
+            .is_some_and(|(from, end)| now < end || (from..=end).contains(&raised))
             && !walk_away_rings(item);
         item.held = (quiet && !gets_through(item)) || walk_holds;
     }
