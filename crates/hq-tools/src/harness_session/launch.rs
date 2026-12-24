@@ -730,6 +730,17 @@ async fn launch_with(
         }
         (p, _) => p,
     };
+    // A new helper is told what earlier agents marked about the repository it is in.
+    let first_start = !l.resuming && l.one_shot.is_none();
+    let prompt = match prompt {
+        Some(p) if first_start && !p.trim().is_empty() => {
+            Some(match crate::trail_marks::brief(db, l.cwd, has_hq_tools) {
+                Some(trail) => format!("{p}\n\n{trail}"),
+                None => p,
+            })
+        }
+        p => p,
+    };
     let strict = launch_is_strict(db, &l)?;
     // A strict helper is kept to HQ's own tools (`hq_host::isolation`). One that cannot be is not
     // started: it would load the owner's own servers, which answer with the owner's keys, into a
