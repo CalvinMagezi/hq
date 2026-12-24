@@ -419,7 +419,25 @@ impl Updater {
         let receipt = self.begin_apply(&bundle)?;
         let targets = files::hq_targets(&self.opts.home, configured);
         let (installed, failed) = files::install_hq(self.run.as_ref(), &receipt.hq, &targets);
-        let restarted = files::restart_services(self.run.as_ref(), uid, &installed);
+        // The helper host reloads where it can, so its helpers keep running; restarting its
+        // service would stop them.
+        let reloaded = installed
+            .iter()
+            .any(|i| i.label.as_deref() == Some(files::HOST_LABEL))
+            && self
+                .opts
+                .helper_host_dir
+                .as_deref()
+                .is_some_and(|dir| reload_host(dir).is_some());
+        let to_restart: Vec<_> = installed
+            .iter()
+            .filter(|i| !(reloaded && i.label.as_deref() == Some(files::HOST_LABEL)))
+            .cloned()
+            .collect();
+        let mut restarted = files::restart_services(self.run.as_ref(), uid, &to_restart);
+        if reloaded {
+            restarted.push(files::HOST_LABEL.to_string());
+        }
         if let Err(e) = files::swap(&bundle) {
             let mut s = self.state.lock().unwrap();
             s.phase = Phase::Ready {
@@ -635,10 +653,32 @@ pub fn helpers_working(dir: &Path) -> Option<u64> {
     s["agents_working"].as_u64()
 }
 
-/// Moves an idle terminal host onto the installed build: when the host at `dir` says its program
-/// file was replaced and it holds no terminal, it is asked to end, and the next terminal starts the
-/// new one. A host with any terminal open is left alone, so an update never ends a shell. Returns
-/// whether it was asked to end.
+/// How long a host gets to come back as the new build.
+const RELOAD_WAIT: std::time::Duration = std::time::Duration::from_secs(30);
+const RELOAD_POLL: std::time::Duration = std::time::Duration::from_millis(100);
+
+/// Asks the host at `dir` to become the build now on disk with its terminals still running, and
+/// waits for it to answer again. Returns how many terminals it kept. None when it did not take the
+/// request (not running, or a build that cannot do this): nothing has changed then.
+pub fn reload_host(dir: &Path) -> Option<usize> {
+    let mut c = hq_host::Client::connect(dir).ok()?;
+    let answer = c.call("host.reload", serde_json::json!({})).ok()?;
+    drop(c);
+    let kept = answer["kept"].as_array().map_or(0, Vec::len);
+    let deadline = std::time::Instant::now() + RELOAD_WAIT;
+    while std::time::Instant::now() < deadline {
+        std::thread::sleep(RELOAD_POLL);
+        if host_status(dir).is_some_and(|s| s["binary_stale"].as_bool() == Some(false)) {
+            break;
+        }
+    }
+    Some(kept)
+}
+
+/// Moves a host onto the installed build when its program file was replaced. One that can reload
+/// does so with whatever is open still running. An older one is asked to end only when it holds no
+/// terminal, and the next terminal starts the new one, so an update never ends a shell. Returns
+/// whether it moved or was asked to end.
 pub fn refresh_idle_host(dir: &Path) -> bool {
     let Ok(mut c) = hq_host::Client::connect(dir) else {
         return false;
@@ -646,6 +686,12 @@ pub fn refresh_idle_host(dir: &Path) -> bool {
     let Ok(s) = c.call("host.status", serde_json::json!({})) else {
         return false;
     };
+    if s["binary_stale"].as_bool() == Some(true)
+        && s["reload"].as_bool() == Some(true)
+        && reload_host(dir).is_some()
+    {
+        return true;
+    }
     if !idle_and_stale(&s) {
         return false;
     }

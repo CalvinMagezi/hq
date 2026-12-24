@@ -1,6 +1,7 @@
 //! `hq host`: run or inspect the built-in agent host.
 
 use anyhow::{Context, Result, bail};
+use hq_host::handoff::Inherited;
 use hq_host::{BurstLimit, Client, Detector, Host, HqPaths, Server, socket_path};
 use serde_json::json;
 use std::os::unix::fs::DirBuilderExt;
@@ -70,6 +71,11 @@ pub async fn run(args: HostArgs) -> Result<()> {
         }
         "status" => status(&dir),
         "stop" => stop(&dir),
+        "reload" => reload(&dir),
+        "handoff-version" => {
+            println!("{}", hq_host::handoff::VERSION);
+            Ok(())
+        }
         "lockdown" => lockdown(&dir, arg.as_deref()),
         "unlock" => unlock(&dir),
         "report" => report(dir_arg),
@@ -91,7 +97,7 @@ pub async fn run(args: HostArgs) -> Result<()> {
         "authorize" => super::host_install::authorize(key.as_deref(), from.as_deref()),
         "gate-key" => gate_key_command(arg.as_deref()),
         other => bail!(
-            "unknown subcommand '{other}': use serve, status, stop, lockdown, unlock, install, sign, update, authorize, gate-key, report, policy-check or gate"
+            "unknown subcommand '{other}': use serve, status, stop, reload, lockdown, unlock, install, sign, update, authorize, gate-key, report, policy-check or gate"
         ),
     }
 }
@@ -200,6 +206,18 @@ async fn serve(dir: PathBuf, allow_unsandboxed: bool, caps: Caps) -> Result<()> 
     if caps.max_agents == 0 || caps.max_starts == 0 {
         bail!("--max-agents and --max-starts must be at least 1");
     }
+    // Before anything is started, so no program inherits the terminals handed over.
+    let inherited = match Inherited::from_env() {
+        None => None,
+        Some(Ok(inherited)) => Some(inherited),
+        Some(Err(e)) => {
+            // Exiting closes them; the service manager starts afresh and resumes what it can.
+            eprintln!("hq host: could not take over the running terminals: {e}");
+            std::process::exit(hq_host::update::RESTART_EXIT_CODE);
+        }
+    };
+    // The path as it is now: after an update the file there is the new build.
+    let exe = super::host_update::host_exe()?;
     hq_host::set_build_version(super::update::VERSION);
     hq_host::set_build_sha(super::update::GIT_SHA);
     let updates = update_support(&dir)?;
@@ -222,9 +240,13 @@ async fn serve(dir: PathBuf, allow_unsandboxed: bool, caps: Caps) -> Result<()> 
     }
     let gate_config = plan_gate()?;
     refresh_chrome_extension();
-    let mut server = Server::bind(&dir, host.clone())
-        .with_context(|| format!("starting the host in {}", dir.display()))?
-        .with_chrome_bridge();
+    let mut server = match &inherited {
+        Some(inherited) => Server::bind_inherited(&dir, host.clone(), inherited),
+        None => Server::bind(&dir, host.clone()),
+    }
+    .with_context(|| format!("starting the host in {}", dir.display()))?
+    .with_chrome_bridge()
+    .with_reload(exe.clone());
     match updates {
         UpdateSetup::On(support, probation) => server = server.with_updates(support, probation),
         UpdateSetup::Off(off) => server = server.with_updates_off(off),
@@ -233,6 +255,13 @@ async fn serve(dir: PathBuf, allow_unsandboxed: bool, caps: Caps) -> Result<()> 
     match hq_host::ensure_workspace() {
         Ok(root) => println!("hq host workspace {}", root.display()),
         Err(e) => eprintln!("hq host could not prepare the HQ folder: {e}"),
+    }
+    if let Some(inherited) = inherited {
+        let taken = host.adopt(inherited);
+        println!("hq host kept {} running terminals", taken.adopted.len());
+        for (name, why) in &taken.failed {
+            eprintln!("hq host could not keep {name}: {why}");
+        }
     }
     let report = host.restore();
     for name in &report.restored {
@@ -248,7 +277,7 @@ async fn serve(dir: PathBuf, allow_unsandboxed: bool, caps: Caps) -> Result<()> 
     }
     super::host_hello::spawn();
     println!("hq host serving {}", socket_path(&dir).display());
-    let serving = tokio::task::spawn_blocking(move || server.serve());
+    let serving = tokio::task::spawn_blocking(move || server.serve_until_replaced());
 
     let mut term = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())?;
     let mut serving = serving;
@@ -263,11 +292,14 @@ async fn serve(dir: PathBuf, allow_unsandboxed: bool, caps: Caps) -> Result<()> 
     if let Some(awake) = awake {
         awake.stop();
     }
-    result?;
-    if stop.restart_requested() {
+    if let Some(handover) = result? {
+        // Becomes the build now on disk (new, or the old one put back) with the terminals still
+        // running. Only returns when it could not.
+        println!("hq host reloading");
+        let why = handover.exec(&exe);
         // The agents are stopped and listed for the next start; the service manager starts the
-        // host again, with the new build or with the old one put back.
-        println!("hq host restarting");
+        // host again.
+        eprintln!("hq host restarting: {why}");
         std::process::exit(hq_host::update::RESTART_EXIT_CODE);
     }
     Ok(())
@@ -696,6 +728,20 @@ fn stop(dir: &std::path::Path) -> Result<()> {
         .map_err(|e| anyhow::anyhow!("host not running in {}: {e}", dir.display()))?;
     client.call("host.stop", json!({}))?;
     println!("hq host stopping");
+    Ok(())
+}
+
+/// `hq host reload`: the running host becomes the build now on disk, keeping its terminals.
+fn reload(dir: &std::path::Path) -> Result<()> {
+    let mut client = Client::connect(dir)
+        .map_err(|e| anyhow::anyhow!("host not running in {}: {e}", dir.display()))?;
+    let answer = client.call("host.reload", json!({}))?;
+    let count = |key: &str| answer[key].as_array().map_or(0, Vec::len);
+    println!(
+        "hq host reloading: {} terminals keep running, {} are stopped and resumed",
+        count("kept"),
+        count("restarted")
+    );
     Ok(())
 }
 

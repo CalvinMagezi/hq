@@ -18,7 +18,7 @@
 #   ./scripts/install-hq.sh              # build if needed, install, restart daemon
 #   ./scripts/install-hq.sh --no-build   # install the existing release binary
 #   ./scripts/install-hq.sh --check      # report installed vs built version (copies included)
-#   HQ_RESTART_HOST=1 ./scripts/install-hq.sh   # also restart the host service (stops running agents)
+#   HQ_RESTART_HOST=1 ./scripts/install-hq.sh   # also move the host service to the new build
 #   sudo ./scripts/install-hq.sh --link  # one-time: point /usr/local/bin/hq at ~/bin/hq
 
 set -euo pipefail
@@ -316,8 +316,13 @@ for entry in "${SIBLING_COPIES[@]}"; do
     sync_sibling "$path" "$label"
     if [[ "$label" == "$HOST_LABEL" ]]; then
         if [[ "${HQ_RESTART_HOST:-}" == "1" ]]; then
-            run_as_user launchctl kickstart -k "$LAUNCH_DOMAIN/$label" >/dev/null 2>&1 \
-                && echo "Restarted $label (its agents stopped and can be resumed)."
+            # A reload keeps the terminals running; a host from before it existed is restarted.
+            if run_as_user "$path" host reload >/dev/null 2>&1; then
+                echo "Reloaded $label with its terminals still running."
+            else
+                run_as_user launchctl kickstart -k "$LAUNCH_DOMAIN/$label" >/dev/null 2>&1 \
+                    && echo "Restarted $label (its agents stopped and can be resumed)."
+            fi
         else
             HOST_STALE=true
         fi
@@ -329,8 +334,7 @@ done
 if $HOST_STALE; then
     echo ""
     echo "⚠️  The host service ($HOST_LABEL) may still be running the OLD binary in memory."
-    echo "   Restarting it stops every running coding agent (they stay resumable), so it is"
-    echo "   left to you:  launchctl kickstart -k $LAUNCH_DOMAIN/$HOST_LABEL"
+    echo "   To move it with its terminals still running:  hq host reload"
     echo "   or rerun this install with HQ_RESTART_HOST=1."
 fi
 

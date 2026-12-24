@@ -181,6 +181,14 @@ fn host_line(name: &str, status: Option<&Value>, b: &Build) -> Line {
     if same {
         return Line::new(name, label, Mark::Same, "");
     }
+    if s["reload"].as_bool() == Some(true) {
+        return Line::new(
+            name,
+            label,
+            Mark::Waiting,
+            "It moves to the new build by itself within a minute, and what is open keeps running.",
+        );
+    }
     if open == 0 {
         return Line::new(
             name,
@@ -351,6 +359,11 @@ mod tests {
                 .note
                 .contains("within a minute")
         );
+        // One that can reload moves by itself with its terminals, so there is nothing to press.
+        let reloads = serde_json::json!({"host_version":"0.9.1-main.1020","build_sha":"ea4acbfa","agents":3,"binary_stale":true,"reload":true});
+        let l = host_line("Terminal host", Some(&reloads), &build());
+        assert!(l.note.contains("keeps running"), "{}", l.note);
+        assert_eq!(l.action, None);
         let same = serde_json::json!({"host_version":"0.9.1-main.1024","build_sha":"cc7386f6","agents":2,"binary_stale":false});
         assert_eq!(
             host_line("Terminal host", Some(&same), &build()).mark,

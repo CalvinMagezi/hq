@@ -274,7 +274,21 @@ impl App {
     pub fn move_host(&self, hq_program: &Path) -> Result<Moved, String> {
         *self.program.lock().unwrap() = Some(hq_program.to_path_buf());
         let _held = self.moving.begin();
-        self.run_move(hq_program)
+        match self.reload_in_place() {
+            Some(moved) => Ok(moved),
+            None => self.run_move(hq_program),
+        }
+    }
+
+    /// A host that can take the new build with its shells running does, and nothing ends.
+    fn reload_in_place(&self) -> Option<Moved> {
+        let kept = crate::update::reload_host(&own_host::host_dir(&self.desktop_dir))?;
+        Some(Moved {
+            ended: 0,
+            restored: kept,
+            resumed: Vec::new(),
+            failed: Vec::new(),
+        })
     }
 
     fn run_move(&self, hq_program: &Path) -> Result<Moved, String> {
@@ -314,7 +328,9 @@ impl App {
             return handover::finish(&self.sessions, &self.desktop_dir, 0).ok();
         }
         if after_update && self.host_behind(build).is_some() {
-            return self.run_move(hq_program).ok();
+            return self
+                .reload_in_place()
+                .or_else(|| self.run_move(hq_program).ok());
         }
         None
     }
