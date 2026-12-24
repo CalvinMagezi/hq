@@ -14,11 +14,11 @@ use hq_core::types::{ChatMessage, MessageRole, ToolCall};
 use crate::provider::{ChatRequest, tool_arguments};
 
 pub fn build_request(req: &ChatRequest) -> Result<CreateChatCompletionRequest> {
-    // Pictures a tool returned ride in a user turn after the tool results, or become a line of
-    // words for a model that cannot see them. No such picture: the messages as they are.
+    // The owner's photos go with their message and a tool's pictures in a user turn after the tool
+    // results. For a model that cannot see they become a line of words. No picture: as they are.
     let source = crate::tool_images::lift(
         &req.messages,
-        crate::models::model_reads_tool_pictures(&req.model),
+        crate::models::model_sees_pictures(&req.model),
     );
     let messages: Vec<ChatCompletionRequestMessage> = source
         .iter()
@@ -32,15 +32,8 @@ pub fn build_request(req: &ChatRequest) -> Result<CreateChatCompletionRequest> {
                 })
             }
             MessageRole::User => {
-                // FR-017: forward attached images only when the routed model
-                // is known vision-capable. Otherwise (or when there are no
-                // attachments) this is byte-identical to the pre-FR-017
-                // Text-only path, so plain-text requests are unaffected.
-                // The pictures `lift` moved here were already checked against the model.
-                let content = if !m.image_parts.is_empty()
-                    && (crate::tool_images::is_lifted(m)
-                        || crate::models::model_supports_vision(&req.model))
-                {
+                // `lift` left pictures only where the model can see them.
+                let content = if !m.image_parts.is_empty() {
                     let mut parts = vec![ChatCompletionRequestUserMessageContentPart::Text(
                         ChatCompletionRequestMessageContentPartText {
                             text: m.content.clone(),
