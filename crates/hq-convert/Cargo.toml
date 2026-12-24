@@ -26,7 +26,9 @@ tempfile = "3"
 # (docx, pptx, odf, rtf, html, xml) and add formats it lacks (xls, ods).
 zip = { version = "9", default-features = false, features = ["deflate"] }
 roxmltree = "0.21"
-calamine = { version = "0.39", features = ["chrono"] }
+calamine = { version = "0.40", features = ["chrono"] }
+# Already in the lockfile through calamine; `ingest/xls_guard.rs` looks inside an old .xls with it.
+cfb = "0.17"
 # Already in the lockfile through calamine; the pre-scan in `ingest/sheet_guard.rs` streams with it.
 quick-xml = "0.42"
 scraper = { workspace = true }

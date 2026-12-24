@@ -32,6 +32,7 @@ pub mod sniff;
 #[cfg(test)]
 pub(crate) mod testutil;
 mod text;
+mod xls_guard;
 mod xlsx_charts;
 mod xlsx_features;
 mod xlsx_formats;
