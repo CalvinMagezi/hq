@@ -986,8 +986,7 @@ mod tests {
 
     #[test]
     fn the_message_a_turn_answered_is_the_exact_text_else_the_newest_of_the_owner() {
-        let conn = Connection::open_in_memory().unwrap();
-        crate::migrations::run(&conn).unwrap();
+        let conn = crate::test_template::memory();
         let t = create_thread(&conn, "t", "user", "user").unwrap().thread_id;
         assert_eq!(message_answered(&conn, &t, "hello"), None);
         let first = add_message(&conn, &t, "user", "remember that rent is due").unwrap();
@@ -1007,8 +1006,7 @@ mod tests {
 
     #[test]
     fn an_archive_is_undone_within_the_window_and_not_after() {
-        let conn = Connection::open_in_memory().unwrap();
-        crate::migrations::run(&conn).unwrap();
+        let conn = crate::test_template::memory();
         let t = create_thread(&conn, "t", "user", "user").unwrap().thread_id;
         archive_thread(&conn, &t).unwrap();
         assert!(unarchive_thread(&conn, &t, 600).unwrap());
@@ -1028,8 +1026,7 @@ mod tests {
 
     #[test]
     fn a_chat_is_private_only_when_the_owner_says_so_and_a_failed_read_counts_as_private() {
-        let conn = Connection::open_in_memory().unwrap();
-        crate::migrations::run(&conn).unwrap();
+        let conn = crate::test_template::memory();
         let t = create_thread(&conn, "t", "user", "user").unwrap().thread_id;
         assert!(
             !thread_is_private(&conn, &t),
@@ -1324,8 +1321,7 @@ mod tests {
     }
 
     fn thread_of(n: usize) -> (Connection, String, Vec<String>) {
-        let conn = Connection::open_in_memory().unwrap();
-        crate::migrations::run(&conn).unwrap();
+        let conn = crate::test_template::memory();
         let t = create_thread(&conn, "t", "user", "user").unwrap().thread_id;
         let ids = (0..n)
             .map(|i| {

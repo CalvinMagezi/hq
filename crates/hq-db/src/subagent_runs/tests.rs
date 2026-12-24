@@ -1,9 +1,7 @@
 use super::*;
 
 fn conn() -> Connection {
-    let c = Connection::open_in_memory().unwrap();
-    crate::migrations::run(&c).unwrap();
-    c
+    crate::test_template::memory()
 }
 
 fn origin(chat: &str) -> Origin {

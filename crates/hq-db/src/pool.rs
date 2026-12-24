@@ -174,6 +174,22 @@ fn make_side_files_private(db_path: &Path) {
     }
 }
 
+/// In a test, starts an empty database from an already migrated one (`test_template`). Any trouble
+/// leaves the database empty, and the migrations then run as they do in an installed `hq`.
+fn fill_from_test_template(conn: &mut Connection) {
+    let Some(template) = crate::test_template::path() else {
+        return;
+    };
+    let empty = conn
+        .query_row("SELECT COUNT(*) FROM sqlite_master", [], |r| {
+            r.get::<_, i64>(0)
+        })
+        .is_ok_and(|n| n == 0);
+    if empty && let Err(e) = crate::test_template::copy_into(conn, template) {
+        warn!("the test database template was not used: {e:#}");
+    }
+}
+
 /// A closure that returns with its transaction still open (an early `?` between `BEGIN` and
 /// `COMMIT`) must not give the connection back like that: it would keep the write lock, and every
 /// other writer would wait 30 seconds and fail until the process ended. Its changes are undone, and
@@ -298,7 +314,8 @@ impl Database {
 
         // Run migrations on one connection. Migrations take a write lock, so
         // they get the same backoff treatment as connection setup.
-        let conn = pool.get()?;
+        let mut conn = pool.get()?;
+        fill_from_test_template(&mut conn);
         retry_busy("migrations", || {
             migrations::run(&conn).map_err(|e| {
                 // Preserve a genuine rusqlite error so is_busy() can classify it;
@@ -347,7 +364,8 @@ impl Database {
             .max_size(8) // The named memdb is one database for every connection in the pool
             .build(manager)?;
 
-        let conn = pool.get()?;
+        let mut conn = pool.get()?;
+        fill_from_test_template(&mut conn);
         migrations::run(&conn)?;
 
         Ok(Self {
