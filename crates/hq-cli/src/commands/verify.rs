@@ -722,12 +722,10 @@ fn holds(db: &Database, json: bool, out: &mut dyn Write) -> Result<()> {
             || (h.task_id.clone(), String::new()),
             |task| (task.display_id, task.title),
         );
-        let at = chrono::DateTime::from_timestamp(h.release_at, 0)
-            .map(|d| d.format("%Y-%m-%d %H:%M").to_string())
-            .unwrap_or_default();
+        let at = super::own_clock_secs(h.release_at);
         writeln!(
             out,
-            "{display}: {title}\n    completes at {at} UTC unless vetoed"
+            "{display}: {title}\n    completes at {at} unless vetoed"
         )?;
     }
     writeln!(out, "\nhq verify veto <task> --note \"what is wrong\"")?;

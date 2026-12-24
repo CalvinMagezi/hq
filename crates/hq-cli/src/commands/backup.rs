@@ -278,11 +278,7 @@ fn verify(
 fn made_at(created: &str) -> String {
     chrono::DateTime::parse_from_rfc3339(created).map_or_else(
         |_| "at an unknown time".to_string(),
-        |at| {
-            at.with_timezone(&chrono::Local)
-                .format("%Y-%m-%d %H:%M")
-                .to_string()
-        },
+        |at| super::own_clock(&at),
     )
 }
 
