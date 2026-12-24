@@ -247,17 +247,21 @@ fn chat_message(
     }
 }
 
-/// Mime type for an image file extension, JPEG when unrecognized.
-pub(crate) fn image_mime(ext: &str) -> &'static str {
-    match ext.to_ascii_lowercase().as_str() {
-        "png" => "image/png",
-        "gif" => "image/gif",
-        "webp" => "image/webp",
-        "bmp" => "image/bmp",
-        "heic" => "image/heic",
-        "tiff" => "image/tiff",
-        _ => "image/jpeg",
-    }
+/// How long a chat platform may take to answer or go quiet in the middle of a file.
+const FETCH_QUIET: std::time::Duration = std::time::Duration::from_secs(30);
+
+/// Downloads one file a chat platform holds. An error page is an error, never the file, and a
+/// connection that goes quiet gives up. The error names no address: Telegram's holds the bot token.
+pub(crate) async fn fetch_file(url: &str) -> anyhow::Result<Vec<u8>> {
+    let fetch = async {
+        let client = reqwest::Client::builder()
+            .connect_timeout(FETCH_QUIET)
+            .read_timeout(FETCH_QUIET)
+            .build()?;
+        let answer = client.get(url).send().await?.error_for_status()?;
+        Ok::<_, reqwest::Error>(answer.bytes().await?.to_vec())
+    };
+    Ok(fetch.await.map_err(reqwest::Error::without_url)?)
 }
 
 /// Who wrote the message a chat message replies to.

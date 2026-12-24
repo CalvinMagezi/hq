@@ -521,7 +521,8 @@ impl Handler {
     }
 }
 
-/// The text to act on: mentions stripped, reply context prepended. `None` when empty.
+/// The text to act on: mentions stripped, reply context prepended. Empty when the message is only
+/// files, `None` when it holds nothing at all.
 pub(super) fn inbound_text(msg: &Message, bot_id: UserId) -> Option<String> {
     let raw = msg
         .content
@@ -529,7 +530,7 @@ pub(super) fn inbound_text(msg: &Message, bot_id: UserId) -> Option<String> {
         .replace(&format!("<@!{bot_id}>"), "")
         .trim()
         .to_string();
-    if raw.is_empty() {
+    if raw.is_empty() && msg.attachments.is_empty() {
         return None;
     }
     Some(match &msg.referenced_message {
@@ -561,6 +562,32 @@ mod tests {
     use crate::relay_common::QuotedAuthor;
 
     const HQ: u64 = 4242;
+
+    fn message(content: &str, attachments: serde_json::Value) -> Message {
+        serde_json::from_value(serde_json::json!({
+            "id": "1", "channel_id": "2", "content": content, "attachments": attachments,
+            "author": {"id": "7", "username": "owner", "discriminator": "0", "avatar": null},
+            "timestamp": "2026-01-01T00:00:00Z", "edited_timestamp": null, "tts": false,
+            "mention_everyone": false, "mentions": [], "mention_roles": [], "embeds": [],
+            "pinned": false, "type": 0,
+        }))
+        .unwrap()
+    }
+
+    #[test]
+    fn a_file_without_words_is_a_message_and_nothing_at_all_is_not() {
+        let file = serde_json::json!([
+            {"id": "3", "filename": "a.png", "size": 1, "url": "u", "proxy_url": "u"}
+        ]);
+        let text = |content: &str, files: &serde_json::Value| {
+            inbound_text(&message(content, files.clone()), UserId::new(HQ))
+        };
+        let none = serde_json::json!([]);
+        assert_eq!(text("", &file).as_deref(), Some(""));
+        assert_eq!(text("<@4242>", &file).as_deref(), Some(""));
+        assert_eq!(text("<@4242> hi", &none).as_deref(), Some("hi"));
+        assert_eq!(text("<@4242> ", &none), None);
+    }
 
     #[test]
     fn only_quotes_from_hq_or_the_owner_are_trusted() {

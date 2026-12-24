@@ -110,13 +110,9 @@ async fn download_file(
         .map_err(|e| anyhow::anyhow!("telegram get_file: {e}"))?;
     let file_path = tg_file.path;
     let url = format!("https://api.telegram.org/file/bot{token}/{file_path}");
-    let bytes = reqwest::get(&url)
+    let bytes = crate::relay_common::fetch_file(&url)
         .await
-        .map_err(|_| anyhow::anyhow!("download file failed (id: {file_id})"))?
-        .bytes()
-        .await
-        // The URL carries the bot token, and reqwest's errors print it.
-        .map_err(|e| anyhow::anyhow!("read file bytes: {}", e.without_url()))?;
+        .map_err(|e| anyhow::anyhow!("download file (id: {file_id}): {e}"))?;
 
     if let Some(parent) = dest.parent() {
         std::fs::create_dir_all(parent)?;
