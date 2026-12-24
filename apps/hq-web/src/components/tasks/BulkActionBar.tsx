@@ -1,9 +1,9 @@
-import { useState } from 'react'
 import { ChevronDown, Loader2 } from 'lucide-react'
 import './tasks.css'
 import { STATUS_LABELS, STATUS_ORDER, type TaskPriority, type TaskStatus } from '~/lib/tasksApi'
 import { t } from '~/strings'
 import { PRIORITIES } from './taskFields'
+import { Menu } from '~/components/ui/Menu'
 
 interface Props {
   /** Tasks on screen, and how many of them are ticked. */
@@ -23,19 +23,11 @@ interface Props {
   onArchive: () => void
 }
 
-type Menu = 'status' | 'priority'
-
 /** The bar that takes the place of the tabs while tasks are being picked. */
 export function BulkActionBar({ total, ticked, progress, message, onSelectAll, onClear, onDone, onStatus, onPriority, archiveLabel, onArchive }: Props) {
-  const [menu, setMenu] = useState<Menu | null>(null)
   const running = progress !== null
   const none = ticked === 0
   const allTicked = total > 0 && ticked === total
-
-  const pick = (apply: () => void) => {
-    setMenu(null)
-    apply()
-  }
 
   return (
     <div role="toolbar" aria-label={t('tasks_bulk_bar')} className="tk-bulk">
@@ -52,21 +44,21 @@ export function BulkActionBar({ total, ticked, progress, message, onSelectAll, o
       <button type="button" disabled={running || total === 0} onClick={allTicked ? onClear : onSelectAll} className="a-btn compact quiet">
         {allTicked ? t('inbox_clear') : t('tasks_bulk_select_all', { n: total })}
       </button>
-      <MenuButton label={t('tasks_bulk_set_status')} open={menu === 'status'} disabled={running || none} onToggle={() => setMenu(menu === 'status' ? null : 'status')} onClose={() => setMenu(null)}>
+      <PickMenu label={t('tasks_bulk_set_status')} disabled={running || none}>
         {STATUS_ORDER.map((status) => (
-          <MenuItem key={status} onClick={() => pick(() => onStatus(status))}>
+          <MenuItem key={status} onClick={() => onStatus(status)}>
             {STATUS_LABELS[status]}
           </MenuItem>
         ))}
-      </MenuButton>
-      <MenuButton label={t('tasks_bulk_set_priority')} open={menu === 'priority'} disabled={running || none} onToggle={() => setMenu(menu === 'priority' ? null : 'priority')} onClose={() => setMenu(null)}>
+      </PickMenu>
+      <PickMenu label={t('tasks_bulk_set_priority')} disabled={running || none}>
         {PRIORITIES.map((p) => (
-          <MenuItem key={p} onClick={() => pick(() => onPriority(p))}>
+          <MenuItem key={p} onClick={() => onPriority(p)}>
             {t(`tasks_priority_${p}`)}
           </MenuItem>
         ))}
-        <MenuItem onClick={() => pick(() => onPriority(null))}>{t('tasks_bulk_no_priority')}</MenuItem>
-      </MenuButton>
+        <MenuItem onClick={() => onPriority(null)}>{t('tasks_bulk_no_priority')}</MenuItem>
+      </PickMenu>
       <button type="button" disabled={running || none} onClick={onArchive} className="a-btn compact quiet">
         {archiveLabel === 'Archive' ? t('tasks_archive_action') : t('tasks_unarchive_action')}
       </button>
@@ -82,28 +74,22 @@ export function BulkActionBar({ total, ticked, progress, message, onSelectAll, o
   )
 }
 
-interface MenuButtonProps {
-  label: string
-  open: boolean
-  disabled: boolean
-  onToggle: () => void
-  onClose: () => void
-  children: React.ReactNode
-}
-
-function MenuButton({ label, open, disabled, onToggle, onClose, children }: MenuButtonProps) {
+function PickMenu({ label, disabled, children }: { label: string; disabled: boolean; children: React.ReactNode }) {
   return (
-    <div className="tk-menu-at" onKeyDown={(e) => e.key === 'Escape' && onClose()}>
-      <button type="button" disabled={disabled} onClick={onToggle} aria-haspopup="menu" aria-expanded={open} className="a-btn compact secondary">
-        {label}
-        <ChevronDown className="a-ic xs" aria-hidden="true" />
-      </button>
-      {open && (
-        <div role="menu" className="a-menu tk-pop">
-          {children}
-        </div>
-      )}
-    </div>
+    <Menu
+      worded
+      label={label}
+      disabled={disabled}
+      buttonClass="a-btn compact secondary"
+      button={
+        <>
+          {label}
+          <ChevronDown className="a-ic xs" aria-hidden="true" />
+        </>
+      }
+    >
+      {children}
+    </Menu>
   )
 }
 

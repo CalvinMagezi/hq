@@ -35,7 +35,7 @@ const DEFAULT_PORT: u16 = 443;
 const MAX_HELLO_BYTES: usize = 16 * 1024;
 
 /// One thing an agent may reach.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Rule {
     /// An exact host name, or `*.suffix` for any subdomain (not the bare suffix).
     pub host: String,
@@ -213,6 +213,7 @@ fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
 struct AgentProxy {
     port: u16,
     stop: Arc<AtomicBool>,
+    rules: Arc<Vec<Rule>>,
 }
 
 type Log = Arc<Mutex<VecDeque<Decision>>>;
@@ -245,8 +246,31 @@ impl Egress {
         rules: Vec<Rule>,
         bridge: Option<&std::path::Path>,
     ) -> std::io::Result<u16> {
+        self.listen(agent, 0, rules, bridge)
+    }
+
+    /// Opens `agent`'s listener again on the port its running sandbox already allows, after a new
+    /// image of the host took over. Fails when something else took the port meanwhile.
+    pub fn reopen(&self, agent: &str, port: u16, rules: Vec<Rule>) -> std::io::Result<()> {
+        self.listen(agent, port, rules, None).map(|_| ())
+    }
+
+    /// The port and rules of `agent`'s listener, for [`Egress::reopen`].
+    pub fn current(&self, agent: &str) -> Option<(u16, Vec<Rule>)> {
+        lock(&self.agents)
+            .get(agent)
+            .map(|p| (p.port, p.rules.as_ref().clone()))
+    }
+
+    fn listen(
+        &self,
+        agent: &str,
+        port: u16,
+        rules: Vec<Rule>,
+        bridge: Option<&std::path::Path>,
+    ) -> std::io::Result<u16> {
         self.close(agent);
-        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))?;
+        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, port))?;
         listener.set_nonblocking(true)?;
         let port = listener.local_addr()?.port();
         let stop = Arc::new(AtomicBool::new(false));
@@ -257,6 +281,7 @@ impl Egress {
             crate::relay::serve_bridge(path, port, stop.clone())?;
         }
         let (accept_stop, accept_log) = (stop.clone(), log);
+        let kept = rules.clone();
         std::thread::Builder::new()
             .name(format!("egress-{agent}"))
             .spawn(move || {
@@ -272,7 +297,12 @@ impl Egress {
                     }
                 }
             })?;
-        lock(&self.agents).insert(agent.to_string(), AgentProxy { port, stop });
+        let proxy = AgentProxy {
+            port,
+            stop,
+            rules: kept,
+        };
+        lock(&self.agents).insert(agent.to_string(), proxy);
         Ok(port)
     }
 

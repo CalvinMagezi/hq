@@ -25,6 +25,8 @@ pub mod import;
 mod import_charts;
 mod import_csv;
 mod import_formats;
+pub mod in_place;
+mod in_place_text;
 pub mod look;
 pub mod measure;
 pub mod parts;

@@ -8,12 +8,13 @@
 use std::collections::HashMap;
 
 use anyhow::{Result, bail};
-use chrono::{DateTime, Duration, NaiveDate, SecondsFormat, TimeZone, Utc};
+use chrono::{DateTime, Duration, NaiveDate, SecondsFormat, Utc};
 use hq_core::briefs::MeetingRef;
 use hq_core::config::IntakeAccount;
 use hq_core::intake::{MEETINGS_FOLDER, normalise_title};
+use hq_db::Database;
 use hq_db::calendar::{self, Event};
-use hq_db::{Database, owner_prefs};
+use hq_db::owner_clock::{self, day_start};
 use serde_json::{Value, json};
 
 use super::gws::Gws;
@@ -39,22 +40,6 @@ pub struct Pulled {
     pub removed: usize,
     /// Accounts that could not be read, and why.
     pub failed: Vec<(String, String)>,
-}
-
-/// When the owner's local day `date` began.
-pub fn day_start(db: &Database, date: NaiveDate) -> DateTime<Utc> {
-    let midnight = date.and_time(chrono::NaiveTime::MIN);
-    let at = match owner_prefs::timezone(db) {
-        Some(tz) => tz
-            .from_local_datetime(&midnight)
-            .earliest()
-            .map(|t| t.with_timezone(&Utc)),
-        None => chrono::Local
-            .from_local_datetime(&midnight)
-            .earliest()
-            .map(|t| t.with_timezone(&Utc)),
-    };
-    at.unwrap_or_else(|| midnight.and_utc())
 }
 
 fn args(from: DateTime<Utc>, to: DateTime<Utc>) -> Vec<String> {
@@ -210,10 +195,7 @@ pub async fn pull<G: Gws + ?Sized>(
     accounts: &[IntakeAccount],
     now: DateTime<Utc>,
 ) -> Result<Pulled> {
-    let today = match owner_prefs::timezone(db) {
-        Some(tz) => now.with_timezone(&tz).date_naive(),
-        None => now.with_timezone(&chrono::Local).date_naive(),
-    };
+    let today = owner_clock::local(db, now).date_naive();
     let from = day_start(db, today - Duration::days(DAYS_BACK));
     let to = day_start(db, today + Duration::days(DAYS_AHEAD + 1));
     let mut out = Pulled::default();
@@ -270,17 +252,13 @@ pub fn meetings_on(
         return Ok(Vec::new());
     }
     let notes = latest_notes(vault_path, today);
-    let tz = owner_prefs::timezone(db);
     let mut seen = std::collections::HashSet::new();
     Ok(timed
         .into_iter()
         .filter(|e| seen.insert((e.starts_at, normalise_title(&e.title))))
         .filter_map(|e| {
             let at = DateTime::from_timestamp(e.starts_at, 0)?;
-            let at = match tz {
-                Some(tz) => at.with_timezone(&tz).format("%H:%M").to_string(),
-                None => at.with_timezone(&chrono::Local).format("%H:%M").to_string(),
-            };
+            let at = owner_clock::local(db, at).format("%H:%M").to_string();
             Some(MeetingRef {
                 event_id: e.event_id.clone(),
                 at,

@@ -1,5 +1,5 @@
 import { Link } from '@tanstack/react-router'
-import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { useQueryClient } from '@tanstack/react-query'
 import { Check, ChevronDown, ChevronRight, RefreshCw, Search } from 'lucide-react'
 import { Fragment, useState } from 'react'
 import { Panes, PaneHead } from '~/components/ui/Panes'
@@ -7,7 +7,6 @@ import { SecretRequestCard } from '~/components/ui/SecretRequestCard'
 import {
   PENDING_SECRETS_QUERY_KEY,
   SECRET_REQUEST_SOURCE,
-  listPendingSecrets,
   secretReceiptText,
   type SecretResolution,
 } from '~/lib/secretsApi'
@@ -24,6 +23,8 @@ import { NotifyCard } from './NotifyCard'
 import { UpdateRow } from './UpdateRow'
 import { UPDATE_FILTERS, countByKind, updateKind, type UpdateFilter } from './updateKind'
 import { clockTime } from '~/lib/time'
+import { usePendingSecrets } from '~/lib/usePendingSecrets'
+import { LoadFailed } from '~/components/ui/LoadFailed'
 
 const CHIP_LABEL: Record<UpdateFilter, StringKey> = {
   all: 'search_chip_all',
@@ -53,6 +54,8 @@ export interface InboxViewProps {
   /** When the list last came from HQ; the caught-up line waits for it. */
   checkedAt: Date | null
   refreshing: boolean
+  /** The last look at HQ failed; what is drawn may be old, and an empty list means nothing. */
+  loadFailed?: boolean
   onRefresh: () => void
   /** Set when there are updates to clear in one go. */
   onClearAll?: () => void
@@ -171,13 +174,7 @@ export function InboxView(p: InboxViewProps) {
   const counts = countByKind(p.tab === 'all' ? p.items : [])
   const shown = p.tab === 'all' && p.filter !== 'all' ? p.items.filter((n) => updateKind(n) === p.filter) : p.items
   const searching = p.query.trim() !== ''
-  const pendingSecretsQuery = useQuery({
-    queryKey: PENDING_SECRETS_QUERY_KEY,
-    queryFn: listPendingSecrets,
-    enabled: p.tab === 'pending',
-    refetchInterval: 4000,
-    retry: false,
-  })
+  const pendingSecretsQuery = usePendingSecrets(p.tab === 'pending')
   const [secretReceipts, setSecretReceipts] = useState<SecretResolution[]>([])
   const resolvedSecretIds = new Set(secretReceipts.map((r) => r.request_id))
   const pendingSecrets = (pendingSecretsQuery.data ?? []).filter(
@@ -357,8 +354,10 @@ export function InboxView(p: InboxViewProps) {
           <UpdateDays items={shown} now={now} selectedId={p.selected?.id} onClear={p.tab === 'all' ? p.onClear : undefined} busy={p.loadingAction !== null} />
           </>
         )}
+        {p.loadFailed && !p.refreshing && <div className="a-pad"><LoadFailed text={t(shown.length > 0 ? 'inbox_stale' : 'inbox_load_failed')} onRetry={p.onRefresh} /></div>}
+        {!p.checkedAt && !p.loadFailed && shown.length === 0 && <p role="status" className="a-pad a-body-sm a-muted">{t('inbox_loading')}</p>}
         {shown.length === 0 && searching && <Empty>{t('inbox_none_found')}</Empty>}
-        {mine.length === 0 && pendingSecrets.length === 0 && secretReceipts.length === 0 && !searching && p.tab === 'pending' && p.checkedAt && (
+        {mine.length === 0 && pendingSecrets.length === 0 && secretReceipts.length === 0 && !searching && p.tab === 'pending' && p.checkedAt && !p.loadFailed && (
           <div className="a-empty">
             <span className="a-empty-ic">
               <Check className="a-ic" aria-hidden="true" />
@@ -367,8 +366,8 @@ export function InboxView(p: InboxViewProps) {
             <p>{t('inbox_caught_up_body', { time: clockTime(p.checkedAt) })}</p>
           </div>
         )}
-        {shown.length === 0 && !searching && p.tab === 'all' && <Empty>{t('inbox_no_updates')}</Empty>}
-        {shown.length === 0 && !searching && p.tab === 'resolved' && <Empty>{t('inbox_nothing_decided_yet')}</Empty>}
+        {shown.length === 0 && !searching && p.tab === 'all' && p.checkedAt && !p.loadFailed && <Empty>{t('inbox_no_updates')}</Empty>}
+        {shown.length === 0 && !searching && p.tab === 'resolved' && p.checkedAt && !p.loadFailed && <Empty>{t('inbox_nothing_decided_yet')}</Empty>}
       </div>
     </>
   )

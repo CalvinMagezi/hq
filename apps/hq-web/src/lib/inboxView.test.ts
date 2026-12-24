@@ -9,10 +9,11 @@ const helper = (id: string) => item(id, '2026-11-17T10:00:00Z', { extra: { sourc
 const handled = (id: string): NotificationItem => ({ ...helper(id), owner_only: false, source_group: 'helpers' })
 
 describe('which item opens by itself', () => {
-  test('a sign-in first, then the oldest waiting request', () => {
+  test('a sign-in first, then the top row of the list', () => {
     const list = [item('b', '2026-11-17T12:00:00Z'), item('a', '2026-11-17T09:00:00Z'), item('s', '2026-11-17T13:00:00Z', { sign_in: { device_id: 'd' } })]
     expect(preferredItem(list)?.id).toBe('s')
-    expect(preferredItem(list.slice(0, 2))?.id).toBe('a')
+    expect(preferredItem(list.slice(0, 2))?.id).toBe('b')
+    expect(preferredItem([handled('h'), ...list.slice(0, 2)])?.id).toBe('b')
   })
   test('nothing when nothing waits', () => {
     expect(preferredItem([])).toBeNull()

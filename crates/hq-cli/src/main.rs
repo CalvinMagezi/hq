@@ -103,7 +103,15 @@ async fn async_main() -> Result<()> {
     }) = &cli.command
         && matches!(
             sub.as_str(),
-            "report" | "gate" | "relay" | "sandbox-init" | "lockdown" | "unlock" | "sign"
+            "report"
+                | "gate"
+                | "relay"
+                | "sandbox-init"
+                | "lockdown"
+                | "unlock"
+                | "sign"
+                | "reload"
+                | "handoff-version"
         )
     {
         return commands::host::run(commands::host::HostArgs {

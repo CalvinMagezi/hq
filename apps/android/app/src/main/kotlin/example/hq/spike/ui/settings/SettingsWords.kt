@@ -437,6 +437,7 @@ object SettingsWords {
         v <= 0 -> w.s(R.string.settings_update_toggle_off)
         v % 3600 == 0 -> w.s(R.string.settings_hours_n, v / 3600)
         v % 60 == 0 -> w.s(R.string.settings_minutes_n, v / 60)
+        v > 60 -> "${w.s(R.string.settings_minutes_n, v / 60)} ${w.s(R.string.settings_seconds_n, v % 60)}"
         else -> w.s(R.string.settings_seconds_n, v)
     }
 
@@ -569,7 +570,7 @@ object SettingsWords {
     /** The AI services in the order HQ tries them, each with its model and whether the provider says it works. */
     fun aiRows(w: Words, snap: SettingsSnapshot): List<FactRow> = UsageWords.chain(snap.settings, snap.providers).map { r ->
         val status = UsageWords.statusWords(w, UsageWords.providerRow(snap.providers, r.backend)?.optString("status"))
-        FactRow("${r.position} · ${r.provider}", w.s(if (r.first) R.string.settings_first_choice else R.string.settings_if_down), listOf(r.model.substringAfterLast('/'), status).filter { it.isNotBlank() }.joinToString(" · ").ifBlank { null })
+        FactRow("${r.position} · ${r.provider}", if (r.first) w.s(R.string.settings_first_choice) else "", listOf(r.model.substringAfterLast('/'), status).filter { it.isNotBlank() }.joinToString(" · ").ifBlank { null })
     }
 
     // ------------------------------------------------------------ Spending by AI service
@@ -746,7 +747,10 @@ object SettingsWords {
     fun pairBlurb(w: Words, platform: String) = w.s(R.string.settings_pair_blurb, appName(platform))
 
     /** What to do with the code when there is no button to press: where to send it. */
-    fun pairHelp(w: Words, platform: String, rawCommand: String, hasLink: Boolean): String = pairText(w, platform, rawCommand.replace(' ', '\u00A0'), hasLink)
+    fun pairHelp(w: Words, platform: String, rawCommand: String, hasLink: Boolean): String = pairText(w, platform, unbroken(rawCommand), hasLink)
+
+    /** The command on one line: a hard space inside it, and no break after its slash or exclamation mark. */
+    fun unbroken(command: String): String = command.replace(' ', '\u00A0').replaceFirst(Regex("^[/!]"), "$0\u2060")
 
     private fun pairText(w: Words, platform: String, command: String, hasLink: Boolean): String = when {
         platform == "telegram" && hasLink -> w.s(R.string.settings_pair_tg_link, command)

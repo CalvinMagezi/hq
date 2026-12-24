@@ -1,0 +1,1 @@
+The Tasks page stays quick with hundreds of tasks. Typing in "Find in tasks", opening a task and the board no longer stall, and long lists are drawn a part at a time as you scroll. Every screen that shows times does less work for them.

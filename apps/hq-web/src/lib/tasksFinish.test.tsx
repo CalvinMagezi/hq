@@ -70,7 +70,7 @@ describe('tasks finish', () => {
   test('check 5: board cards are links, Move is a button, M and the arrows are keys', () => {
     const board = readFileSync('src/components/tasks/TaskBoardView.tsx', 'utf8')
     expect(board).toContain('a-card')
-    expect(board).toContain('data-board-move')
+    expect(board).toContain('board_move_card')
     expect(boardKey('m')).toBe('move')
     expect(boardKey('M')).toBe('move')
     expect(boardKey('ArrowLeft')).toBe('left')

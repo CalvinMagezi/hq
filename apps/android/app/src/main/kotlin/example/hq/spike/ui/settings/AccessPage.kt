@@ -77,7 +77,7 @@ internal fun AccessPage(ui: SettingsUi, actions: SettingsActions) {
         val summary = try { client.sandboxGrantSummary(AccessWords.DAYS) } catch (e: HqUnavailable) { null }
         val rules = try { client.sandboxGrantRules() } catch (e: HqUnavailable) { null }
         val grants = try { client.sandboxGrants() } catch (e: HqUnavailable) { null }
-        data = AccessData(summary ?: data.summary, rules ?: data.rules, grants ?: data.grants, loaded = true, failed = summary == null && rules == null && grants == null)
+        data = AccessData(summary ?: data.summary, rules ?: data.rules, grants ?: data.grants, loaded = true, failed = rules == null || grants == null)
     }
     LaunchedEffect(Unit) { load(); loadLearned() }
 
@@ -115,9 +115,11 @@ internal fun AccessContent(
     learned: LearnedRulesState = LearnedRulesState.Loading, removingRule: Long? = null, ruleRemoveFailed: Boolean = false, onRemoveRule: (Long) -> Unit = {},
 ) {
     val w = rememberWords()
-    val rules = AccessWords.liveRules(data.rules)
-    val nowGrants = AccessWords.allowedNow(data.grants)
-    val past = AccessWords.history(data.grants)
+    val rules = data.rules?.let(AccessWords::liveRules)
+    val nowGrants = data.grants?.let(AccessWords::allowedNow)
+    val past = data.grants?.let(AccessWords::history)
+    // What stands in for a list HQ has not given: it is on its way, or HQ could not say. Never "none".
+    val unread = stringResource(if (data.loaded) R.string.grants_not_known else R.string.grants_loading)
     var historyOpen by rememberSaveable { mutableStateOf(false) }
     Page(scroller) {
         AccessTiles(AccessWords.tiles(data.summary))
@@ -143,8 +145,8 @@ internal fun AccessContent(
         }
 
         Label(stringResource(R.string.grants_settings_rules))
-        if (rules.isEmpty()) {
-            Text(stringResource(R.string.grants_settings_rules_empty), style = HqType.BodySm, color = Mts.InkMuted, modifier = Modifier.padding(horizontal = 20.dp))
+        if (rules.isNullOrEmpty()) {
+            Text(if (rules == null) unread else stringResource(R.string.grants_settings_rules_empty), style = HqType.BodySm, color = Mts.InkMuted, modifier = Modifier.padding(horizontal = 20.dp))
         } else Group {
             rules.forEachIndexed { i, rule ->
                 if (i > 0) Divider()
@@ -153,11 +155,12 @@ internal fun AccessContent(
             }
         }
 
-        LearnedRulesSection(learned, removingRule, ruleRemoveFailed, onRemoveRule, onRetry, now)
+        // One Try again reads everything, so the one above is enough when both reads failed.
+        LearnedRulesSection(learned, removingRule, ruleRemoveFailed, onRemoveRule, onRetry.takeUnless { data.failed }, now)
 
         Label(stringResource(R.string.grants_now_title))
-        if (nowGrants.isEmpty()) {
-            Text(stringResource(R.string.grants_settings_active_empty), style = HqType.BodySm, color = Mts.InkMuted, modifier = Modifier.padding(horizontal = 20.dp))
+        if (nowGrants.isNullOrEmpty()) {
+            Text(if (nowGrants == null) unread else stringResource(R.string.grants_settings_active_empty), style = HqType.BodySm, color = Mts.InkMuted, modifier = Modifier.padding(horizontal = 20.dp))
         } else Group {
             nowGrants.forEachIndexed { i, g ->
                 if (i > 0) Divider()
@@ -165,13 +168,16 @@ internal fun AccessContent(
             }
         }
 
-        HistoryRow(past, historyOpen, { historyOpen = !historyOpen }, now)
+        Label(stringResource(R.string.grants_settings_history))
+        if (past.isNullOrEmpty()) {
+            Text(if (past == null) unread else stringResource(R.string.grants_settings_history_empty), style = HqType.BodySm, color = Mts.InkMuted, modifier = Modifier.padding(horizontal = 20.dp))
+        } else HistoryRow(past, historyOpen, { historyOpen = !historyOpen }, now)
     }
 }
 
 /** The pushes HQ may do without asking, learned from the owner's answers, each with Remove. A failed read or remove is said, never shown as none or as gone. */
 @Composable
-private fun LearnedRulesSection(state: LearnedRulesState, removing: Long?, removeFailed: Boolean, onRemove: (Long) -> Unit, onRetry: () -> Unit, now: Instant) {
+private fun LearnedRulesSection(state: LearnedRulesState, removing: Long?, removeFailed: Boolean, onRemove: (Long) -> Unit, onRetry: (() -> Unit)?, now: Instant) {
     val w = rememberWords()
     Label(stringResource(R.string.rules_learned_title))
     Text(stringResource(R.string.rules_learned_body), style = Small, color = Mts.InkMuted, modifier = Modifier.padding(horizontal = 20.dp))
@@ -180,7 +186,7 @@ private fun LearnedRulesSection(state: LearnedRulesState, removing: Long?, remov
         LearnedRulesState.Loading -> Text(stringResource(R.string.rules_learned_loading), style = HqType.BodySm, color = Mts.InkMuted, modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp))
         LearnedRulesState.Failed -> {
             Text(stringResource(R.string.rules_learned_load_failed), style = HqType.BodySm, color = Mts.Amber, modifier = Modifier.padding(start = 16.dp, top = 8.dp, end = 16.dp))
-            TapRow(onRetry) { Text(stringResource(R.string.settings_try_again), style = HqType.BodyBold, color = Mts.Ink) }
+            if (onRetry != null) TapRow(onRetry) { Text(stringResource(R.string.settings_try_again), style = HqType.BodyBold, color = Mts.Ink) }
         }
         is LearnedRulesState.Loaded -> if (state.rules.isEmpty()) {
             Text(stringResource(R.string.rules_learned_empty), style = HqType.BodySm, color = Mts.InkMuted, modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp))
@@ -280,14 +286,13 @@ private fun RevokeRow(title: String, line: String, id: String, revokingId: Strin
 @Composable
 private fun HistoryRow(past: List<SandboxGrant>, open: Boolean, onToggle: () -> Unit, now: Instant) {
     val w = rememberWords()
-    Label(stringResource(R.string.grants_settings_history))
     Group {
         Row(
             Modifier.fillMaxWidth().heightIn(min = 56.dp).clickable(role = Role.Button, onClick = onToggle).padding(horizontal = 16.dp),
             horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically,
         ) {
             Text(
-                if (past.isEmpty()) stringResource(R.string.grants_settings_history_empty) else pluralStringResource(R.plurals.grants_history_count, past.size, past.size),
+                pluralStringResource(R.plurals.grants_history_count, past.size, past.size),
                 style = HqType.BodyBold, color = Mts.Ink, modifier = Modifier.weight(1f),
             )
             Icon(if (open) HqIcons.ChevronUp else HqIcons.ChevronDown, null, Modifier.size(20.dp), tint = Mts.InkMuted)

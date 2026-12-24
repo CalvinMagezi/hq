@@ -4,6 +4,7 @@ import type { Space, Folder, Initiative, TaskItem } from '~/lib/tasksApi'
 import { createSpaceClient, createInitiativeClient } from '~/lib/tasksApi'
 import { Sheet } from '../ui/Sheet'
 import { t } from '~/strings'
+import { failWords } from '~/lib/failWords'
 import './tasks.css'
 
 export interface TaskSelection {
@@ -34,6 +35,7 @@ function AddName({ label, onAdd }: { label: string; onAdd: (name: string) => Pro
   const [open, setOpen] = useState(false)
   const [name, setName] = useState('')
   const [busy, setBusy] = useState(false)
+  const [failure, setFailure] = useState<string | null>(null)
   if (!open) {
     return (
       <button type="button" className="a-btn compact quiet" onClick={() => setOpen(true)}>
@@ -46,12 +48,13 @@ function AddName({ label, onAdd }: { label: string; onAdd: (name: string) => Pro
     const trimmed = name.trim()
     if (!trimmed || busy) return
     setBusy(true)
+    setFailure(null)
     try {
       await onAdd(trimmed)
       setName('')
       setOpen(false)
     } catch (e) {
-      console.error('Failed to create:', e)
+      setFailure(failWords(e))
     } finally {
       setBusy(false)
     }
@@ -76,6 +79,7 @@ function AddName({ label, onAdd }: { label: string; onAdd: (name: string) => Pro
       <button type="button" onClick={() => void submit()} disabled={busy || !name.trim()} className="a-btn compact secondary">
         {t('tasks_form_add')}
       </button>
+      {failure && <p role="alert" className="a-body-sm a-warn-t w-full">{t('tasks_add_failed', { reason: failure })}</p>}
     </div>
   )
 }

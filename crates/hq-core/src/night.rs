@@ -474,8 +474,11 @@ pub fn dwell_line(holds: &[GateHold]) -> Option<String> {
         parts.push(format!("{hidden} more kinds"));
     }
     let waiting: usize = kinds.iter().map(|k| k.3).sum();
+    let all: usize = kinds.iter().map(|k| k.1).sum();
     let tail = match waiting {
         0 => String::new(),
+        1 if all == 1 => ", still waiting".to_string(),
+        n if n == all => ", all still waiting".to_string(),
         n => format!(", {n} still waiting"),
     };
     Some(format!(
@@ -779,6 +782,19 @@ mod tests {
         assert_eq!(
             dwell_line(&holds).unwrap(),
             "Held for you overnight: 2 merges (longest 7 h), 1 sign-in (longest 5 h), 1 still waiting"
+        );
+    }
+
+    #[test]
+    fn a_number_is_not_said_twice_when_everything_still_waits() {
+        let two = [hold(Gate::Merge, 480, true), hold(Gate::Merge, 90, true)];
+        assert_eq!(
+            dwell_line(&two).unwrap(),
+            "Held for you overnight: 2 merges (longest 8 h), all still waiting"
+        );
+        assert_eq!(
+            dwell_line(&two[..1]).unwrap(),
+            "Held for you overnight: 1 merge (longest 8 h), still waiting"
         );
     }
 

@@ -134,7 +134,7 @@ describe('outbox', () => {
 
   test('lines and shared computer', () => {
     expect(lineFor('offline', false)).toBe("Saved in this browser. It will try again when you're back online.")
-    expect(lineFor('next', true)).toBe('Saved in HQ Hub. It is next.')
+    expect(lineFor('next', true)).toBe('Saved in AgentHQ. It is next.')
     expect(newClientId().length).toBeGreaterThanOrEqual(32)
   })
 })

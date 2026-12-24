@@ -11,6 +11,7 @@ import type { NoteConflict } from '~/lib/vaultApi'
 import '~/components/vault/notes.css'
 import { keepUnsaved, onBeforeReload, takeUnsaved } from '~/lib/version'
 import { caretUnder } from '~/lib/newMeeting'
+import { useKeyWords } from '~/lib/keyWords'
 
 interface NoteEditorProps {
     content: string
@@ -63,6 +64,7 @@ export function applyFormat(text: string, start: number, end: number, format: Fo
 }
 
 export function NoteEditor({ content, filePath, base, onSaved, leaveRef, api = liveNoteApi, cursorUnder }: NoteEditorProps) {
+    const keys = useKeyWords()
     const [mode, setMode] = useState<'edit' | 'preview'>('edit')
     const [saving, setSaving] = useState(false)
     const [dirty, setDirty] = useState(false)
@@ -323,7 +325,7 @@ export function NoteEditor({ content, filePath, base, onSaved, leaveRef, api = l
                 )}
             </div>
 
-            <p className="a-muted a-body-sm hidden md:block" style={{ padding: '4px 4px' }}>{t('note_editor_shortcut')}</p>
+            <p className="a-muted a-body-sm a-keyhint" style={{ padding: '4px 4px' }}>{keys(t('note_editor_shortcut'))}</p>
 
             {asking && (
                 <Dialog

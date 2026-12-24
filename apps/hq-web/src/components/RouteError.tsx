@@ -1,14 +1,38 @@
-import { useEffect, useState } from 'react'
-import { ErrorComponent, type ErrorComponentProps } from '@tanstack/react-router'
-import { isStaleBuildError, tryNewBuildReload } from '~/lib/staleBuild'
+import { useCallback, useEffect, useState } from 'react'
+import type { ErrorComponentProps } from '@tanstack/react-router'
+import { useSharedConnection } from '~/lib/connection'
+import { isStaleBuildError, recoverPage, type Recovery } from '~/lib/staleBuild'
+import { t } from '~/strings'
 
-/** A screen that failed to load. If it only failed because an update replaced its code, reload. */
+/**
+ * A page that failed. If an update replaced its code, one reload fixes it. If HQ cannot be reached, the page says so and
+ * opens by itself when HQ is back. Anything else is a fault in the page: its message is there to read out or copy.
+ */
 export function RouteError({ error }: ErrorComponentProps) {
-  const stale = isStaleBuildError(error)
-  const [gaveUp, setGaveUp] = useState(false)
+  const codeMissing = isStaleBuildError(error)
+  const [found, setFound] = useState<Recovery | null>(codeMissing ? null : 'broken')
+  const connection = useSharedConnection()
+  const look = useCallback(() => void recoverPage().then(setFound), [])
   useEffect(() => {
-    if (stale && !tryNewBuildReload()) setGaveUp(true)
-  }, [stale])
-  if (stale && !gaveUp) return null
-  return <ErrorComponent error={error} />
+    if (codeMissing) look()
+  }, [codeMissing, look])
+  useEffect(() => {
+    if (found === 'down' && connection === 'connected') look()
+  }, [found, connection, look])
+  if (found === null || found === 'reloading') return null
+  const down = found === 'down'
+  return (
+    <div className="a-empty" role="alert">
+      <p>{down ? t('page_down') : t('page_broken')}</p>
+      <button type="button" className="a-btn secondary" onClick={down ? look : () => window.location.reload()}>
+        {down ? t('settings_try_again') : t('web_reload')}
+      </button>
+      {!down && (
+        <details>
+          <summary className="a-link">{t('page_broken_details')}</summary>
+          <pre className="whitespace-pre-wrap break-words a-body-sm">{error instanceof Error ? error.message : String(error)}</pre>
+        </details>
+      )}
+    </div>
+  )
 }

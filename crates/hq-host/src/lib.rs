@@ -81,6 +81,8 @@ mod gate;
 #[cfg(unix)]
 mod git_includes;
 #[cfg(unix)]
+pub mod handoff;
+#[cfg(unix)]
 mod hooks;
 #[cfg(unix)]
 mod host;
@@ -88,6 +90,8 @@ mod host;
 mod host_git;
 #[cfg(unix)]
 mod tool_run;
+#[cfg(unix)]
+mod tty;
 /// Git with every program a repository can name pinned off, for code outside any sandbox.
 #[cfg(unix)]
 pub use host_git::{for_push as hardened_git_for_push, hardened as hardened_git};
@@ -198,6 +202,8 @@ pub use hooks::{
     claude_mcp_config, claude_mcp_config_path, claude_settings, report_params, session_mcp_env,
     session_mcp_flags, write_claude_mcp_config, write_claude_settings, write_mcp_config,
 };
+#[cfg(unix)]
+pub use host::handoff::AdoptReport;
 #[cfg(unix)]
 pub use host::{
     AcpFacts, Answered, AwaitingInfo, BurstLimit, Host, McpEndpoint, PANE_TOKEN_ENV, PaneInfo,

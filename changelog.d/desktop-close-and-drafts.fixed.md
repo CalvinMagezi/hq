@@ -1,0 +1,1 @@
+**Closing a pane keeps you where you were, and HQ never sends your half-written prompt.** Closing a pane now moves the keyboard to the pane beside it, not the first one in the terminal, and closing a floor shows the one next to it, not the first. The line HQ types to tell an idle agent that another one changed the same file now waits while you have unsent words in that prompt.

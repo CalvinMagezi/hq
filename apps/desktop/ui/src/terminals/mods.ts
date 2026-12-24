@@ -4,34 +4,50 @@
 // window's style sheet already reads, and only after the checker in hq-mods accepted them.
 import { t as say } from '../../../../hq-web/src/strings'
 import type { ITheme } from '@xterm/xterm'
+import { legible, mix } from './contrast'
 import type { ModAction, ModsView, ModTheme, Space, View } from './types'
+
+/** The window's own amber, red and green (terminals.css), the starting point for a theme's. */
+const WARN = '#FFB300'
+const DANGER = '#FF7F7F'
+const GREEN = '#22FF37'
 
 const ANSI = ['black', 'red', 'green', 'yellow', 'blue', 'magenta', 'cyan', 'white'] as const
 
-function rgb(hex: string): [number, number, number] {
-  const n = parseInt(hex.slice(1), 16)
-  return [(n >> 16) & 255, (n >> 8) & 255, n & 255]
-}
-
-/** `a` moved toward `b` by `t` (0 is `a`, 1 is `b`), as `#rrggbb`. */
-export function mix(a: string, b: string, t: number): string {
-  const [x, y] = [rgb(a), rgb(b)]
-  return '#' + x.map((c, i) => Math.round(c + (y[i] - c) * t).toString(16).padStart(2, '0')).join('')
-}
-
-/** The window's custom properties for a theme; the quieter shades are mixed from text and background. */
+/** The window's custom properties for a theme. A mod names three or four colours; every other surface, line and
+ * quiet shade the style sheet reads is mixed from them, so nothing keeps the built-in dark greys. Words are
+ * moved toward the text colour until they read on every surface they can sit on. */
 export function cssVars(t: ModTheme): Record<string, string> {
   const bg = t.background
   const ink = t.foreground
+  const side = t.sidebar ?? bg
+  const raised = (by: number) => mix(bg, ink, by)
+  const surfaces = [bg, side, raised(0.1), raised(0.07), raised(0.14)]
+  const words = (color: string) => legible(color, ink, surfaces)
+  const accent = words(t.accent)
+  const warn = words(WARN)
+  const danger = words(DANGER)
   return {
     '--bg': bg,
-    '--side': t.sidebar ?? bg,
+    '--side': side,
     '--ink': ink,
-    '--accent': t.accent,
-    '--muted': mix(ink, bg, 0.4),
-    '--dim': mix(ink, bg, 0.62),
-    '--row': mix(ink, bg, 0.9),
-    '--line': mix(ink, bg, 0.94),
+    '--accent': accent,
+    '--sky': accent,
+    '--warn': warn,
+    '--danger': danger,
+    '--good': words(GREEN),
+    '--muted': words(mix(ink, bg, 0.25)),
+    '--dim': words(mix(ink, bg, 0.45)),
+    '--row': raised(0.1),
+    '--menu': raised(0.1),
+    '--hover': raised(0.07),
+    '--press': raised(0.14),
+    '--line': raised(0.2),
+    '--hair': raised(0.2),
+    '--line-strong': legible(raised(0.4), ink, surfaces, 3),
+    '--accent-wash': mix(bg, accent, 0.18),
+    '--warn-wash': mix(bg, warn, 0.12),
+    '--danger-wash': mix(bg, danger, 0.12),
   }
 }
 

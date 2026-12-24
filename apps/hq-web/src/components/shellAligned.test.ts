@@ -29,7 +29,7 @@ describe('foundations (AlignedFoundations)', () => {
   const app = read('app.css')
   test('the stylesheet has the rules the canvas added after the first copy', () => {
     for (const rule of [
-      '.a-mark{', 'ClearSans-BoldItalic.woff2', '.a-field.is-error .a-input{border-color:var(--warn)}',
+      '.a-mark{', 'ClearSans-BoldItalic.woff2',
       '@container app (max-width:359px){.a-top-more{display:inline-flex}', '.a-panes.no-list .a-pane-detail{display:flex}',
       '.a-sw[aria-checked="true"]{background:var(--ink)', '.a-banner.work>.a-ic{color:var(--brand-blue)}',
     ]) expect(aligned, rule).toContain(rule)

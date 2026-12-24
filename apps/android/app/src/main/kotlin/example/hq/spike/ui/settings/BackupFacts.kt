@@ -158,7 +158,7 @@ object BackupWords {
     private fun withFolder(w: Words, f: BackupFacts, now: Instant, c: Card): Card {
         when (state(f, now)) {
             BackupState.Server, BackupState.CouldNotCheck -> return c
-            BackupState.Off -> return c.copy(actions = c.actions + Action.TurnOn)
+            BackupState.Off -> return c.copy(actions = listOf(Action.TurnOn) + c.actions)
             else -> Unit
         }
         val m = f.mirror

@@ -283,6 +283,10 @@ pub fn offers(db: &Database) -> Result<Vec<ValueItem>> {
 }
 
 fn offer_item(host: &str, missing: &[&catalog::Helper], reports: &[HelperReport]) -> ValueItem {
+    let place = match host {
+        hq_core::config::NATIVE_HOST => "the computer HQ runs on",
+        named => named,
+    };
     let names = |hs: Vec<&str>| hs.join(", ");
     let lacking = names(missing.iter().map(|h| h.title).collect());
     let there = names(
@@ -293,7 +297,7 @@ fn offer_item(host: &str, missing: &[&catalog::Helper], reports: &[HelperReport]
             .collect(),
     );
     let mut body = format!(
-        "HQ can set up {lacking} on {host}. HQ installs each with the vendor's own installer and opens the sign-in page on that computer; you only sign in."
+        "HQ can set up {lacking} on {place}. HQ installs each with the vendor's own installer and opens the sign-in page on that computer; you only sign in."
     );
     if missing.iter().any(|h| catalog::sign_in_by_hand(h)) {
         body.push_str(" Claude Code and GitHub Copilot sign in inside their own screen, so for those you open the program once and sign in there.");
@@ -306,7 +310,7 @@ fn offer_item(host: &str, missing: &[&catalog::Helper], reports: &[HelperReport]
     ValueItem::new(
         OFFER_SOURCE,
         ValueKind::ActionNeeded,
-        format!("Set up {lacking} on {host}"),
+        format!("Set up {lacking} on {place}"),
         body,
     )
     .with_dedup_key(format!("{OFFER_KEY_PREFIX}{host}:{}", ids.join(",")))
@@ -579,6 +583,12 @@ esac
         assert_eq!(
             item.dedup_key.as_deref(),
             Some("helper-setup-offer:laptop:claude-code")
+        );
+        let here = offer_item(hq_core::config::NATIVE_HOST, &[codex], &[]);
+        assert_eq!(here.title, "Set up Codex on the computer HQ runs on");
+        assert_eq!(
+            here.dedup_key.as_deref(),
+            Some("helper-setup-offer:native:codex")
         );
         assert!(
             !offer_item("laptop", &[codex], &[])

@@ -1,0 +1,1 @@
+On a narrow phone a long task or helper title gets a second line before it is cut. The chosen order in a Vault folder is marked again, and the arrow keys move between tabs and choices everywhere on the web.

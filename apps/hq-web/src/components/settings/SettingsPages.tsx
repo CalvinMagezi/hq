@@ -7,7 +7,7 @@ import { fetchSettings, type HqSettings } from '~/lib/settingsApi'
 import { t, type StringKey } from '~/strings'
 import { useSharedConnection } from '~/lib/connection'
 import { BackupView, FoldersView, SafetyView, type SafetyTab } from '~/components/settings/SettingsViews'
-import { useBackupStatus } from '~/components/settings/CardSlot'
+import { BACKUP_STATUS_KEY, fetchBackupStatus } from '~/lib/backupStatus'
 import { Dialog } from '~/components/ui/Dialog'
 import { SettingsSkeleton } from '~/components/settings/SettingsSkeleton'
 import { fetchHello } from '~/lib/hello'
@@ -265,7 +265,13 @@ export function MemoryPage() {
 }
 
 export function BackupPage() {
-  const status = useBackupStatus()
+  const backup = useQuery({ queryKey: BACKUP_STATUS_KEY, queryFn: fetchBackupStatus })
   const hello = useQuery({ queryKey: ['hello'], queryFn: ({ signal }) => fetchHello(signal) }).data
-  return <BackupView status={status} canStart={false} version={hello?.version ?? null} />
+  if (backup.isError && !backup.data) {
+    return <LoadFailed words="settings_backup_load_failed" onRetry={() => void backup.refetch()} />
+  }
+  if (backup.data === undefined) {
+    return <SettingsSkeleton label={t('settings_loading')} />
+  }
+  return <BackupView status={backup.data} canStart={false} version={hello?.version ?? null} />
 }

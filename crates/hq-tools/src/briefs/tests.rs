@@ -213,7 +213,7 @@ fn the_morning_brief_says_how_long_a_gate_held_work_overnight() {
     assert_eq!(r.built, vec![Slot::Morning]);
     let text = brief_text(&db, at(4, 35));
     assert!(
-        text.contains("Held for you overnight: 1 merge (longest 9 h), 1 still waiting"),
+        text.contains("Held for you overnight: 1 merge (longest 9 h), still waiting"),
         "{text}"
     );
 }
@@ -476,4 +476,47 @@ fn a_charter_that_leaves_the_next_task_out_still_says_it_is_in_force_but_lists_n
     assert_eq!(s.charters.len(), 1);
     assert!(s.charters[0].next.is_empty());
     assert_eq!(s.merge_cards, 0);
+}
+
+#[test]
+fn a_blocked_task_and_one_in_review_are_each_counted_once() {
+    let (db, config) = setup();
+    waiting_task(&db, "t1", "Approve the budget");
+    waiting_task(&db, "t2", "Sign the lease");
+    db.with_conn(|c| {
+        let blocked = TaskPatch {
+            status: Some("blocked".to_string()),
+            ..Default::default()
+        };
+        update_task(c, "t2", &blocked, None)?;
+        create_task(
+            c,
+            "t3",
+            "in-1",
+            &NewTask {
+                title: "A helper's work",
+                created_by: "test",
+                ..Default::default()
+            },
+        )?;
+        let review = TaskPatch {
+            status: Some("ready_for_review".to_string()),
+            ..Default::default()
+        };
+        update_task(c, "t3", &review, None)?;
+        Ok(())
+    })
+    .unwrap();
+    run_pass(&db, &config, at(4, 35)).unwrap();
+    let brief = hq_db::briefs::current(&db, "2026-12-17", at(4, 36).timestamp())
+        .unwrap()
+        .and_then(|b| b.brief)
+        .unwrap();
+    assert_eq!(brief.headline, "3 need you");
+    let rows: Vec<&str> = brief.groups[0]
+        .rows
+        .iter()
+        .map(|r| r.text.as_str())
+        .collect();
+    assert!(rows.contains(&"1 more in review"), "{rows:?}");
 }

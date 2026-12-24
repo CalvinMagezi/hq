@@ -24,6 +24,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 mod desk_arm;
 mod pane_token;
 mod params;
+mod reload;
 mod wait;
 use params::*;
 
@@ -134,12 +135,15 @@ pub struct Server {
     /// What HQ asked this machine to stay awake for, when this host honours such asks.
     awake: Option<Arc<crate::AwakeBook>>,
     restart: Arc<AtomicBool>,
+    handoff: Arc<AtomicBool>,
+    /// The file `host.reload` becomes; without it the method is refused.
+    reload: Option<PathBuf>,
     /// A new build waiting to be confirmed: `serve` starts the clock on it.
     probation: bool,
     /// The highest hub term seen on an order (see `term_fence`).
     fence: Arc<hq_lease::TermFence>,
-    /// Held for the life of the server: one host per directory.
-    _lock: File,
+    /// Held for the life of the server: one host per directory. A handover keeps it.
+    lock: File,
 }
 
 /// Lets another thread end `Server::serve`.
@@ -147,6 +151,7 @@ pub struct Server {
 pub struct StopHandle {
     stop: Arc<AtomicBool>,
     restart: Arc<AtomicBool>,
+    handoff: Arc<AtomicBool>,
 }
 
 impl StopHandle {
@@ -158,6 +163,13 @@ impl StopHandle {
     /// service manager starts the host again (a new build, or the old one put back).
     pub fn restart(&self) {
         self.restart.store(true, Ordering::SeqCst);
+        self.stop();
+    }
+
+    /// Ends `serve` with the terminals still running, for [`Server::with_reload`]'s file to take
+    /// over (see [`crate::handoff`]).
+    pub fn reload(&self) {
+        self.handoff.store(true, Ordering::SeqCst);
         self.stop();
     }
 
@@ -178,22 +190,28 @@ impl Server {
     /// stale and replaced.
     pub fn bind_with_limits(dir: &Path, host: Arc<Host>, limits: Limits) -> std::io::Result<Self> {
         let token = token::load_or_create(dir)?;
-        let lock = OpenOptions::new()
-            .create(true)
-            .truncate(false)
-            .write(true)
-            .mode(SOCKET_MODE)
-            .open(dir.join(LOCK_FILE))?;
-        match lock.try_lock() {
-            Ok(()) => {}
-            Err(TryLockError::WouldBlock) => {
-                return Err(std::io::Error::new(
-                    std::io::ErrorKind::AddrInUse,
-                    format!("a host is already serving {}", dir.display()),
-                ));
-            }
-            Err(TryLockError::Error(e)) => return Err(e),
-        }
+        let lock = take_lock(dir)?;
+        Self::open(dir, host, limits, token, lock)
+    }
+
+    /// `bind` for an image that took over from an earlier one, which still holds the lock.
+    pub fn bind_inherited(
+        dir: &Path,
+        host: Arc<Host>,
+        inherited: &crate::handoff::Inherited,
+    ) -> std::io::Result<Self> {
+        let token = token::load_or_create(dir)?;
+        let lock = inherited.lock.try_clone()?;
+        Self::open(dir, host, Limits::default(), token, lock)
+    }
+
+    fn open(
+        dir: &Path,
+        host: Arc<Host>,
+        limits: Limits,
+        token: String,
+        lock: File,
+    ) -> std::io::Result<Self> {
         let path = socket_path(dir);
         match std::fs::remove_file(&path) {
             Ok(()) => {}
@@ -224,10 +242,12 @@ impl Server {
             awake: None,
             restart: Arc::new(AtomicBool::new(false)),
             probation: false,
+            handoff: Arc::new(AtomicBool::new(false)),
+            reload: None,
             fence: Arc::new(hq_lease::TermFence::open(
                 dir.join(crate::term_fence::TERM_FILE),
             )?),
-            _lock: lock,
+            lock,
         })
     }
 
@@ -235,6 +255,7 @@ impl Server {
         StopHandle {
             stop: self.stop.clone(),
             restart: self.restart.clone(),
+            handoff: self.handoff.clone(),
         }
     }
 
@@ -273,8 +294,21 @@ impl Server {
         self
     }
 
-    /// Accepts connections until stopped.
+    /// Lets `host.reload` move the running terminals to `exe`, the file this host was started
+    /// from. Only for a caller of [`Server::serve_until_replaced`].
+    pub fn with_reload(mut self, exe: PathBuf) -> Self {
+        self.reload = Some(exe);
+        self
+    }
+
+    /// Accepts connections until stopped, then stops the agents.
     pub fn serve(self) {
+        drop(self.serve_until_replaced());
+    }
+
+    /// `serve`, but when a restart or a reload was asked for the agents are still running and
+    /// are the caller's to hand over (or to drop, which stops them).
+    pub fn serve_until_replaced(self) -> Option<crate::handoff::Handover> {
         self.host.watch_states(self.stop.clone());
         if self.probation
             && let Some(updates) = &self.updates
@@ -305,11 +339,20 @@ impl Server {
                 wait::for_callers(&self.listener, &self.agent_listener, ACCEPT_POLL);
             }
         }
-        // Stop the agents but leave them listed for the next start.
-        self.host.shutdown();
         crate::browser::stop();
         let _ = std::fs::remove_file(&self.path);
         let _ = std::fs::remove_file(&self.agent_path);
+        if self.handoff.load(Ordering::SeqCst) || self.restart.load(Ordering::SeqCst) {
+            let dir = self
+                .path
+                .parent()
+                .map(Path::to_path_buf)
+                .unwrap_or_default();
+            return Some(crate::handoff::Handover::new(self.host, self.lock, dir));
+        }
+        // Stop the agents but leave them listed for the next start.
+        self.host.shutdown();
+        None
     }
 
     fn admit(&self, stream: UnixStream, door: &Door) {
@@ -349,6 +392,8 @@ impl Server {
             awake: self.awake.clone(),
             fence: self.fence.clone(),
             stop_after_reply: Cell::new(false),
+            reload: self.reload.clone(),
+            reload_after_reply: Cell::new(false),
             restart_after_reply: Cell::new(false),
         };
         let slot = Slot(open.clone());
@@ -435,6 +480,8 @@ struct Conn {
     awake: Option<Arc<crate::AwakeBook>>,
     fence: Arc<hq_lease::TermFence>,
     stop_after_reply: Cell<bool>,
+    reload: Option<PathBuf>,
+    reload_after_reply: Cell<bool>,
     restart_after_reply: Cell<bool>,
 }
 
@@ -498,6 +545,10 @@ impl Conn {
             }
             if self.stop_after_reply.get() {
                 self.stop.stop();
+                return;
+            }
+            if self.reload_after_reply.get() {
+                self.stop.reload();
                 return;
             }
             if let (Some(granted), true) = (scope.as_ref(), pending.is_some()) {
@@ -615,8 +666,16 @@ impl Conn {
                     "build_sha": running_build().git_sha,
                     "update": self.updates.as_ref().map(|u| u.status()),
                     "update_off": self.updates_off.as_ref().map(|o| o.report()),
+                    // Can take a new build without stopping its terminals (`host.reload`).
+                    "reload": self.reload.is_some(),
                     "awake": self.awake.as_ref().map(|a| a.report(unix_now())),
                 }))
+            }
+            // Like a stop, the reply goes out first.
+            "host.reload" => {
+                let answer = reload::plan(self.reload.as_deref(), &self.host)?;
+                self.reload_after_reply.set(true);
+                Ok(answer)
             }
             // Typed readings of this machine (disk, power, heat, memory, network, uptime), run with
             // fixed argument lists and no caller text, so it needs no card.
@@ -1259,6 +1318,23 @@ fn tail_that_fits(text: String) -> (String, bool) {
         start += newline + 1;
     }
     (text[start..].to_string(), true)
+}
+
+fn take_lock(dir: &Path) -> std::io::Result<File> {
+    let lock = OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .mode(SOCKET_MODE)
+        .open(dir.join(LOCK_FILE))?;
+    match lock.try_lock() {
+        Ok(()) => Ok(lock),
+        Err(TryLockError::WouldBlock) => Err(std::io::Error::new(
+            std::io::ErrorKind::AddrInUse,
+            format!("a host is already serving {}", dir.display()),
+        )),
+        Err(TryLockError::Error(e)) => Err(e),
+    }
 }
 
 /// What a restart would cut off: agents that are working or waiting, and plain commands.

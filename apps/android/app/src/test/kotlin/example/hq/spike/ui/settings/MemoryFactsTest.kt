@@ -19,6 +19,15 @@ class MemoryFactsTest {
         """.trimIndent(),
     )
 
+    @Test fun aDayReadsAsADayAndAnythingElseAsItCame() {
+        val was = java.util.Locale.getDefault()
+        java.util.Locale.setDefault(java.util.Locale.ENGLISH)
+        try {
+            assertEquals("Nov 24, 2026", MemoryFacts.dayWords("2026-11-24"))
+            assertEquals("", MemoryFacts.dayWords(""))
+        } finally { java.util.Locale.setDefault(was) }
+    }
+
     @Test fun theListReadsEachNoteAndTheCounts() {
         val list = MemoryFacts.parse(answer)
         assertEquals(listOf(12L, 8L), list.notes.map { it.id })

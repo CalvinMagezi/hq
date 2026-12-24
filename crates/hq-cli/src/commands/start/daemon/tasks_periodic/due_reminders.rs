@@ -61,7 +61,15 @@ pub async fn run_due_reminders(db: &Database) -> Result<()> {
         )
     })?;
     for task in &tasks {
-        hq_db::value_items::emit(db, &reminder(task, today))?;
+        let item = reminder(task, today);
+        // One task holds one line in the inbox: today's takes the place of yesterday's.
+        hq_db::value_items::expire_older(
+            db,
+            DUE_REMINDER_SOURCE,
+            &format!("due-{}-", task.id),
+            item.dedup_key.as_deref().unwrap_or_default(),
+        )?;
+        hq_db::value_items::emit(db, &item)?;
     }
     if !tasks.is_empty() {
         info!(

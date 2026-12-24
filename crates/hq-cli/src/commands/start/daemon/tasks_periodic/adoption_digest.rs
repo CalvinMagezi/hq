@@ -23,12 +23,13 @@ const HOUR: i64 = 3600;
 const DAY: i64 = 24 * HOUR;
 
 fn after(secs: i64) -> String {
-    match secs {
-        s if s < MINUTE => "within a minute".to_string(),
-        s if s < HOUR => format!("{} minutes", s / MINUTE),
-        s if s < DAY => format!("{} hours", s / HOUR),
-        s => format!("{} days", s / DAY),
-    }
+    let (n, unit) = match secs {
+        s if s < MINUTE => return "within a minute".to_string(),
+        s if s < HOUR => (s / MINUTE, "minute"),
+        s if s < DAY => (s / HOUR, "hour"),
+        s => (s / DAY, "day"),
+    };
+    format!("{n} {unit}{}", if n == 1 { "" } else { "s" })
 }
 
 fn named(list: &[String]) -> String {

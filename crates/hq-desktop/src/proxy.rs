@@ -234,7 +234,7 @@ pub type UpstreamGate = Arc<dyn Fn() -> Option<&'static str> + Send + Sync>;
 
 /// The answer while the gate is shut, in the words the window shows.
 pub const HELD_PORT_LINE: &str =
-    "Another program holds this port. HQ Hub won't send your sign-in there.";
+    "Another program holds this port. AgentHQ won't send your sign-in there.";
 
 pub struct ProxyHandle {
     pub addr: SocketAddr,
@@ -305,7 +305,7 @@ async fn serve(
         .await
         .with_context(|| {
             format!(
-                "HQ Hub's window cannot use port {} (if another program has it, quit that program and try again)",
+                "AgentHQ's window cannot use port {} (if another program has it, quit that program and try again)",
                 config.listen.port()
             )
         })?;
@@ -456,7 +456,7 @@ async fn forward(state: &ProxyState, req: Request) -> Response {
         .unwrap_or_else(|_| StatusCode::BAD_GATEWAY.into_response())
 }
 
-/// Tells the web app it is HQ's window inside HQ Hub, so its Settings group reads "This window".
+/// Tells the web app it is HQ's window inside AgentHQ, so its Settings group reads "This window".
 pub const HUB_WINDOW_HEADER: &str = "x-hq-window";
 pub const HUB_WINDOW_VALUE: &str = "hub";
 /// Set when the HQ behind the window is a paired phone's, so its status line says "HQ on your phone".
@@ -466,7 +466,7 @@ pub const HUB_KIND_PHONE: &str = "phone";
 /// Marks the proxy's own 502, so the window can tell "HQ can't be reached" from an error HQ sent.
 pub const UPSTREAM_GONE_HEADER: &str = "x-hq-proxy";
 pub const UPSTREAM_GONE_VALUE: &str = "upstream-gone";
-/// The same 502 when the person stopped the host from HQ Hub on purpose.
+/// The same 502 when the person stopped the host from AgentHQ on purpose.
 pub const STOPPED_VALUE: &str = "stopped";
 
 fn upstream_gone(you_stopped: bool) -> Response {

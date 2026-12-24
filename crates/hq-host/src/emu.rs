@@ -44,7 +44,30 @@ pub trait Emulator: Send {
     fn first_paint(&mut self, _scrollback_limit: usize) -> FirstPaint {
         FirstPaint::default()
     }
+    /// Everything another emulator needs to carry this screen on: see [`Saved`]. It may leave
+    /// this emulator looking at the other screen, so take it once and then only [`Emulator::keep`]
+    /// going if the handoff is called off.
+    fn save(&mut self) -> Saved {
+        Saved::default()
+    }
+    /// Undoes what [`Emulator::save`] changed.
+    fn keep(&mut self, _saved: &Saved) {}
 }
+
+/// A screen and its scrollback, as another build of the host is told them. Scroll margins and the
+/// saved cursor are not carried: a program that uses them redraws on the next size change.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Saved {
+    /// The normal screen and what scrolled off it.
+    pub main: FirstPaint,
+    /// The alternate screen, when the program is on it.
+    pub alternate: Option<Vec<u8>>,
+    pub title: String,
+}
+
+/// Leaves the alternate screen without clearing either one, and goes back to it.
+const SHOW_MAIN: &[u8] = b"\x1b[?47l";
+const SHOW_ALTERNATE: &[u8] = b"\x1b[?47h";
 
 /// What a viewer is sent when it attaches: the scrollback to put above the screen, then the screen
 /// with its colors, cursor and input modes (alternate screen, mouse, bracketed paste).
@@ -198,7 +221,53 @@ fn trim_trailing_blank(rows: &mut Vec<Row>) {
     }
 }
 
+impl VtEmulator {
+    /// Draws a [`Saved`] screen into this emulator, which must be new and of the same size.
+    pub fn restore(&mut self, saved: &Saved) {
+        let main = &saved.main;
+        self.parser.process(&main.scrollback);
+        // The screen is drawn over a cleared page, so what was written so far is pushed up into
+        // the scrollback first, by exactly the rows it takes.
+        let (row, _) = self.parser.screen().cursor_position();
+        let (rows, _) = self.parser.screen().size();
+        if row > 0 {
+            let push = format!("\x1b[{rows};1H{}", "\n".repeat(usize::from(row)));
+            self.parser.process(push.as_bytes());
+        }
+        self.parser.process(&main.screen);
+        if let Some(alternate) = &saved.alternate {
+            self.parser.process(SHOW_ALTERNATE);
+            self.parser.process(alternate);
+        }
+        let title: String = saved.title.chars().filter(|c| !c.is_control()).collect();
+        if !title.is_empty() {
+            self.parser
+                .process(format!("\x1b]2;{title}\x07").as_bytes());
+        }
+    }
+}
+
 impl Emulator for VtEmulator {
+    fn save(&mut self) -> Saved {
+        let title = self.title();
+        let alternate = self.alt_screen().then(|| {
+            let screen = self.parser.screen().state_formatted();
+            self.parser.process(SHOW_MAIN);
+            screen
+        });
+        Saved {
+            main: self.first_paint(usize::MAX),
+            alternate,
+            title,
+        }
+    }
+
+    fn keep(&mut self, saved: &Saved) {
+        if saved.alternate.is_some() {
+            self.parser.process(SHOW_ALTERNATE);
+        }
+    }
+
     fn process(&mut self, bytes: &[u8]) {
         self.parser.process(bytes);
     }
@@ -404,6 +473,49 @@ mod tests {
         let mut e = VtEmulator::new(rows, cols, 1000);
         e.process(text.as_bytes());
         e
+    }
+
+    /// What a new image of the host would draw from what this one says about its screen.
+    fn carried(from: &mut VtEmulator, rows: u16, cols: u16) -> VtEmulator {
+        let saved = from.save();
+        let mut to = VtEmulator::new(rows, cols, 1000);
+        to.restore(&saved);
+        from.keep(&saved);
+        to
+    }
+
+    #[test]
+    fn a_carried_screen_keeps_its_scrollback_screen_and_cursor() {
+        for lines in [0, 2, 4, 5, 37] {
+            let mut text: String = (0..lines).map(|i| format!("line {i}\r\n")).collect();
+            text.push_str("\x1b]2;a title\x07\x1b[31mprompt>\x1b[0m ");
+            let mut from = fed(5, 40, &text);
+            let mut to = carried(&mut from, 5, 40);
+            assert_eq!(to.history(), from.history(), "{lines} lines");
+            assert_eq!(to.visible(), from.visible(), "{lines} lines");
+            assert_eq!(
+                to.parser.screen().cursor_position(),
+                from.parser.screen().cursor_position(),
+                "{lines} lines"
+            );
+            assert_eq!(to.title(), "a title");
+        }
+    }
+
+    #[test]
+    fn a_carried_alternate_screen_keeps_what_was_under_it() {
+        let mut text: String = (0..12).map(|i| format!("shell {i}\r\n")).collect();
+        text.push_str("\x1b[?1049h\x1b[Hfull screen program");
+        let mut from = fed(5, 40, &text);
+        let before = from.visible();
+        let mut to = carried(&mut from, 5, 40);
+        assert!(to.alt_screen());
+        assert_eq!(to.visible(), before);
+        assert_eq!(from.visible(), before, "the old image is as it was");
+        for emu in [&mut from, &mut to] {
+            emu.process(b"\x1b[?1049l");
+        }
+        assert_eq!(to.history(), from.history());
     }
 
     #[test]

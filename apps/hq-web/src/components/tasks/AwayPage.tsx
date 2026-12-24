@@ -6,6 +6,7 @@ import { fetchBriefing, type Briefing } from '~/lib/verificationApi'
 import { useRefreshOn } from '~/lib/useRefreshOn'
 import { usePolled } from '../sessions/usePolled'
 import { verificationActive } from './verification/verification'
+import { LoadFailed } from '~/components/ui/LoadFailed'
 
 const AWAY_POLL_MS = 120_000
 const AWAY_HOURS = 24
@@ -76,8 +77,12 @@ export function AwayPage({ owner, onOpenTask, onAudit }: Props) {
   const found = usePolled('verification-briefing', () => fetchBriefing(AWAY_HOURS), AWAY_POLL_MS, true, true, ['task:sync'])
   useRefreshOn(['task:sync'], found.refresh)
   const b = found.data
+  if (!b && found.error) {
+    return <LoadFailed text={t('tasks_away_load_failed')} onRetry={() => void found.refresh()} />
+  }
   if (!b || !verificationActive(b.mode)) {
-    return <p className="a-body-sm a-muted">{t('tasks_away_nothing')}</p>
+    const line = found.loading ? t('tasks_away_loading') : t('tasks_away_nothing')
+    return <p className="a-body-sm a-muted">{line}</p>
   }
   return <AwayPageView briefing={b} nowMs={Date.now()} owner={owner} onOpenTask={onOpenTask} onAudit={onAudit} />
 }

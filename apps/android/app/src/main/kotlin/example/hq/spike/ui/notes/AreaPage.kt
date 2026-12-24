@@ -238,7 +238,7 @@ private fun PickRow(topic: Topic, enabled: Boolean, onClick: () -> Unit) {
         Modifier.fillMaxWidth().heightIn(min = 56.dp).clickable(enabled = enabled, role = Role.Button, onClick = onClick).padding(horizontal = 24.dp, vertical = 8.dp),
         horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically,
     ) {
-        Text("#" + topic.tag.ifBlank { topic.name }, style = HqType.BodySmBold, color = Mts.BrandBlue, maxLines = 1)
+        Text("#" + topic.tag.ifBlank { topic.name }, style = HqType.BodySmBold, color = Mts.BrandBlue, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.widthIn(max = 140.dp))
         Text(topic.name, style = HqType.Body, color = Mts.Ink, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
     }
 }
@@ -252,7 +252,7 @@ private fun NewTopicField(busy: Boolean, onCreate: (String) -> Unit) {
         BasicTextField(
             value = name, onValueChange = { name = it }, singleLine = true, textStyle = HqType.Body.copy(color = Mts.Ink), cursorBrush = SolidColor(Mts.Ink),
             modifier = Modifier.weight(1f).heightIn(min = 48.dp).clip(shape).background(Mts.Surface000).border(1.dp, Mts.Line, shape).padding(horizontal = 16.dp, vertical = 11.dp),
-            decorationBox = { inner -> Box { if (name.isEmpty()) Text(stringResource(R.string.vault_topic_new_hint), style = HqType.Body, color = Mts.InkMuted); inner() } },
+            decorationBox = { inner -> Box { if (name.isEmpty()) Text(stringResource(R.string.vault_topic_new_hint), style = HqType.Body, color = Mts.InkMuted, maxLines = 1, overflow = TextOverflow.Ellipsis); inner() } },
             keyboardOptions = HqKeyboard.Sentences,
         )
         Box(

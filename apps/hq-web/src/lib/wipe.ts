@@ -3,7 +3,8 @@
 // Per-browser conveniences that hold no HQ content (the install prompt, the clock zone, layout)
 // stay.
 
-import { del } from 'idb-keyval'
+import { del, keys as storedKeys } from 'idb-keyval'
+import { isCommentCopyOf } from './commentCache'
 import { queryClient } from './offlineCache'
 import { useHQStore } from '~/store/hqStore'
 import { useThreadStore } from '~/store/threadStore'
@@ -34,6 +35,8 @@ export const SIGNED_OUT_MESSAGE = { type: 'signed-out' } as const
 export interface WipeDeps {
   resetMemory: () => void
   removeIdb: (key: string) => Promise<void>
+  /** Every key in the browser's store, to find the copies kept one per note. */
+  idbKeys: () => Promise<string[]>
   removeLocal: (key: string) => void
   deleteCache: (name: string) => Promise<unknown>
   unsubscribePush: () => Promise<unknown>
@@ -60,9 +63,16 @@ export async function wipeWith(
   deps.tellWorker()
   await Promise.allSettled([
     ...keys.idb.map((k) => deps.removeIdb(k)),
+    removeCommentCopies(deps, hqId),
     ...keys.caches.map((c) => deps.deleteCache(c)),
     deps.unsubscribePush(),
   ])
+}
+
+async function removeCommentCopies(deps: WipeDeps, hqId: string | null) {
+  if (!hqId) return
+  const mine = (await deps.idbKeys()).filter((k) => isCommentCopyOf(k, hqId))
+  await Promise.allSettled(mine.map((k) => deps.removeIdb(k)))
 }
 
 function resetMemory() {
@@ -82,6 +92,7 @@ function browserDeps(): WipeDeps {
   return {
     resetMemory,
     removeIdb: (key) => (typeof indexedDB === 'undefined' ? Promise.resolve() : del(key)),
+    idbKeys: async () => (typeof indexedDB === 'undefined' ? [] : (await storedKeys()).filter((k) => typeof k === 'string')),
     removeLocal: (key) => localStorage.removeItem(key),
     deleteCache: (name) => (typeof caches === 'undefined' ? Promise.resolve() : caches.delete(name)),
     unsubscribePush,

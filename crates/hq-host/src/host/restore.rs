@@ -17,6 +17,7 @@ impl Host {
                 report
                     .skipped
                     .push(("session.json".to_string(), e.to_string()));
+                state.release();
                 return report;
             }
         };
@@ -26,6 +27,10 @@ impl Host {
         let mut locked = None;
         let mut to_start = Vec::new();
         for rec in records {
+            // Taken over still running from the image before this one.
+            if self.registered_name(&rec.name) {
+                continue;
+            }
             // Read each time: `hq host lockdown` may land while this runs.
             locked = locked.or_else(|| self.lockdown_status());
             if let Some(held) = &locked {

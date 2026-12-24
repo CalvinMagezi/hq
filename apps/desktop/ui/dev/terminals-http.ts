@@ -14,6 +14,9 @@ async function call<T>(name: string, args: Record<string, unknown> = {}): Promis
 const commands = new Set<(c: string) => void>()
 ;(window as unknown as { hqCommand: (c: string) => void }).hqCommand = (c) => commands.forEach((h) => h(c))
 
+const fronts = new Set<(front: boolean) => void>()
+;(window as unknown as { hqFront: (front: boolean) => void }).hqFront = (front) => fronts.forEach((h) => h(front))
+
 const views = new Set<(v: string) => void>()
 
 const backend: Backend = {
@@ -48,8 +51,16 @@ const backend: Backend = {
     views.add(handler)
     return () => views.delete(handler)
   },
+  onFront: async (handler) => {
+    fronts.add(handler)
+    return () => fronts.delete(handler)
+  },
   onWaiting: async () => () => undefined,
-  hubRead: async () => Promise.reject(new Error('the dev bridge does not read HQ')),
+  hubRead: async (what) => {
+    const sample = (window as unknown as { hqHub?: Record<string, unknown> }).hqHub?.[what.kind]
+    if (sample === undefined) throw new Error('the dev bridge does not read HQ')
+    return sample
+  },
   agentUsage: async () => Promise.reject(new Error('the dev bridge does not read an agent login')),
   hubAsk: async () => Promise.reject(new Error('the dev bridge cannot ask HQ')),
 }

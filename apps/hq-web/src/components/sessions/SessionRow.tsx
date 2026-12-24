@@ -127,10 +127,11 @@ export function SessionTaskLink({ session: s }: { session: HarnessSession }) {
   const task = s.task
   if (!task) return null
   return (
-    <Link to="/tasks" search={{ task: task.id }} className="a-link inline-flex items-center gap-2 min-w-0" title={t('helpers_open_task')}>
-      <span className="shrink-0">{task.display_id}</span>
-      <span className="min-w-0 truncate">{task.title}</span>
-      <span className="a-state">{STATUS_LABELS[task.status]}</span>
+    <Link to="/tasks" search={{ task: task.id }} className="a-link hq-helper-task" title={t('helpers_open_task')}>
+      <span>{task.title}</span>
+      <small className="a-cap a-muted">
+        {task.display_id} · {STATUS_LABELS[task.status]}
+      </small>
     </Link>
   )
 }

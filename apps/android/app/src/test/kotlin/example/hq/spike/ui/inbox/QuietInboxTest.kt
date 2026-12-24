@@ -227,6 +227,45 @@ class QuietInboxTest {
         assertFalse(undone.late)
     }
 
+    @Test fun whatIsStillLeavingStaysHiddenUntilHqDismissedItOrTheOwnerUndid() = kotlinx.coroutines.runBlocking {
+        val gate = kotlinx.coroutines.CompletableDeferred<Unit>()
+        val q = ClearQueue({ id -> if (id == "b") gate.await() }, { example.hq.spike.ui.shell.UndoResult.Done })
+        val batch = q.begin(listOf(card("a"), card("b"), card("c")))
+        assertEquals(setOf("a", "b", "c"), q.pending)
+        val run = launch { q.run(batch) }
+        kotlinx.coroutines.yield()
+        assertEquals("HQ dismissed the first, the rest are on their way", setOf("b", "c"), q.pending)
+        val undo = async { q.undo() }
+        kotlinx.coroutines.yield()
+        assertTrue("an undone card may show at once", q.pending.isEmpty())
+        gate.complete(Unit)
+        run.join(); undo.await()
+        assertTrue(q.pending.isEmpty())
+    }
+
+    // ---- reads that overlap
+
+    @Test fun aReadThatBeganBeforeANewerOneIsDropped() {
+        val reads = ReadOrder()
+        val slow = reads.begin()
+        val quick = reads.begin()
+        assertTrue(reads.lands(quick))
+        assertFalse("it would bring back what the newer one no longer lists", reads.lands(slow))
+    }
+
+    @Test fun aReadOnItsWayWhenACardIsAnsweredIsDroppedAndTheNextOneShows() {
+        val reads = ReadOrder()
+        val before = reads.begin()
+        reads.outdate()
+        assertFalse(reads.lands(before))
+        assertTrue(reads.lands(reads.begin()))
+    }
+
+    @Test fun readsInOrderAllShow() {
+        val reads = ReadOrder()
+        repeat(3) { assertTrue(reads.lands(reads.begin())) }
+    }
+
     @Test fun aFoldedRowClearsAndRestoresEveryIdItCarries() = kotlinx.coroutines.runBlocking {
         val dismissed = mutableListOf<String>()
         val restored = mutableListOf<String>()

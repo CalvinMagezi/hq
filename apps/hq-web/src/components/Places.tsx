@@ -1,3 +1,4 @@
+import { Fragment } from 'react'
 import { t, tn } from '~/strings'
 import { Link, useRouterState } from '@tanstack/react-router'
 import { Bell, BookOpen, CheckSquare, Settings, Terminal } from 'lucide-react'
@@ -5,6 +6,7 @@ import { useHQStore } from '~/store/hqStore'
 import { inboxBadge } from '~/lib/inboxBadge'
 import { placesFor, useEdition } from '~/lib/edition'
 import type { Place } from '~/lib/routes'
+import { useHydrated } from '~/lib/useHydrated'
 
 /**
  * One count for the Inbox badge: the requests waiting in the Inbox. A helper at a prompt is not
@@ -44,9 +46,11 @@ export function PlaceLinks({ kind }: { kind: 'rail' | 'nav' }) {
   const badge = inboxBadge(count)
   const places = placesFor(useEdition())
   const pathname = useRouterState({ select: (r) => r.location.pathname })
+  const drawnFor = useHydrated() ? 'page' : 'shell'
   const item = kind === 'rail' ? 'a-rail-item' : 'a-nav-item'
   return (
-    <>
+    // Drawn anew once hydrated: the shell's links have no lit place, and React keeps the attributes it was given.
+    <Fragment key={drawnFor}>
       {places.map((place) => {
         const label = t(LABELS[place.id])
         const chat = place.id === 'chat'
@@ -81,14 +85,15 @@ export function PlaceLinks({ kind }: { kind: 'rail' | 'nav' }) {
           </Link>
         )
       })}
-    </>
+    </Fragment>
   )
 }
 
 /** Settings at the foot of the rail; on a phone it is the gear in the top bar. */
 export function SettingsRailLink() {
+  const drawnFor = useHydrated() ? 'page' : 'shell'
   return (
-    <Link to="/settings" search={{}} className="a-rail-item" activeOptions={{ exact: false, includeSearch: false }}>
+    <Link key={drawnFor} to="/settings" search={{}} className="a-rail-item" activeOptions={{ exact: false, includeSearch: false }}>
       <span className="a-pill">
         <Settings className="a-ic" aria-hidden="true" />
       </span>

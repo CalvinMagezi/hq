@@ -127,7 +127,11 @@ pub fn notice_line(c: &NoticeCounts) -> Option<String> {
         ));
     }
     if c.failed > 0 {
-        parts.push(format!("{} failed overnight", c.failed));
+        parts.push(format!(
+            "{} {} failed",
+            c.failed,
+            if c.failed == 1 { "helper" } else { "helpers" }
+        ));
     }
     if c.silent_computers > 0 {
         parts.push(format!(
@@ -204,7 +208,7 @@ mod tests {
             failed: 1,
             silent_computers: 0,
         };
-        assert_eq!(notice_line(&c).unwrap(), "2 decisions, 1 failed overnight");
+        assert_eq!(notice_line(&c).unwrap(), "2 decisions, 1 helper failed");
         let one = NoticeCounts {
             decisions: 1,
             failed: 0,

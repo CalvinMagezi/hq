@@ -43,7 +43,6 @@ const LONG_ON_PURPOSE: &[(&str, usize)] = &[
     ("office_create", 1300),
     ("office_edit", 2900),
     ("office_export", 850),
-    ("office_open", 900),
     ("office_part", 1150),
     ("pr_merge", 900),
     ("pr_watch", 850),

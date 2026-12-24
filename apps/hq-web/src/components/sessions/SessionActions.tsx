@@ -110,7 +110,7 @@ export function StopButton({ session: s, action }: ActionProps) {
   return (
     <>
       <button type="button" disabled={action.busy} onClick={() => setConfirming(true)} className="a-btn quiet danger">
-        <Square className="a-ic" aria-hidden="true" />
+        <Square className="a-ic solid" aria-hidden="true" />
         {t('helpers_stop_named', { helper })}
       </button>
       {confirming && (

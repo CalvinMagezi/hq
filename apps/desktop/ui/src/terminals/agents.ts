@@ -59,14 +59,14 @@ export function agentLook(kind: string | null | undefined): AgentLook {
 export function needWords(need: string): string {
   switch (need) {
     case 'working':
-      return 'working'
+      return say('term_state_working')
     case 'blocked':
-      return 'needs you'
+      return say('term_state_needs')
     case 'done':
-      return 'finished its turn'
+      return say('term_state_done')
     case 'unknown':
       return say('term_state_not_read')
     default:
-      return 'idle'
+      return say('term_state_idle')
   }
 }

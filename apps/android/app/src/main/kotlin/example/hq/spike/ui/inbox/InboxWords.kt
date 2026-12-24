@@ -125,6 +125,15 @@ const val SITE_ASKS_BEFORE_OFFER = 2
 
 /** Turns what the server stores into the plain titles, bodies and buttons of the Inbox board. */
 object InboxWords {
+    /** What stands before a decided item's title. A request was declined; a task, a reminder or a helper's news was only put off. */
+    fun decidedWord(kind: CardKind, approved: Boolean): String = when {
+        approved -> "Allowed: "
+        kind in REQUESTS -> "Declined: "
+        else -> "Not now: "
+    }
+
+    private val REQUESTS = setOf(CardKind.Approval, CardKind.HelperAsks, CardKind.SandboxGrant)
+
     /**
      * The line shown once a question is answered: the server's own words when it would not do what was chosen, the plain "could not
      * send" line when the sentence for the chat went nowhere, and otherwise the receipt of the answer.

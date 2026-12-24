@@ -1,6 +1,8 @@
 package example.hq.spike.ui.settings
 
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -22,8 +24,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import example.hq.spike.R
 import example.hq.spike.data.HqServices
 import example.hq.spike.data.SinkInfo
@@ -36,9 +40,10 @@ import example.hq.spike.data.suiteSinks
 import example.hq.spike.ui.theme.HqKeyboard
 
 /**
- * Cold storage on the Backup page: the sinks that keep sealed originals away from this phone, whether each answers now, a way to
- * add one kept by a paired machine, and a check that a sink still opens. A folder sink needs Android's folder picker, so it is
- * made on a computer; the recovery code is shown once when a sink is made and typed again for a check, and nothing here keeps it.
+ * Cold storage on the Backup page: the stores ("sinks" in HQ's code) that keep sealed originals away from this phone, whether each
+ * answers now, a way to add one kept by a paired machine, and a check that a store still opens. A folder needs Android's folder
+ * picker, so that kind is made on a computer. The recovery code is shown once when a store is made ([StoreMaker] holds it until it
+ * is written down) and typed again for a check; nothing keeps it after that.
  */
 @Composable
 internal fun ColdStorageCard() {
@@ -46,9 +51,10 @@ internal fun ColdStorageCard() {
     val scope = rememberCoroutineScope()
     var sinks by remember { mutableStateOf<Result<List<SinkInfo>>?>(null) }
     var version by remember { mutableIntStateOf(0) }
-    LaunchedEffect(version) { sinks = runCatching { client.suiteSinks() } }
+    LaunchedEffect(version) { sinks = null; sinks = runCatching { client.suiteSinks() } }
     var adding by remember { mutableStateOf(false) }
-    var made by remember { mutableStateOf<Pair<String, String>?>(null) }
+    val maker = StoreMaker.shared
+    val making by maker.state.collectAsStateWithLifecycle()
     var checking by remember { mutableStateOf<SinkInfo?>(null) }
     var result by remember { mutableStateOf<String?>(null) }
 
@@ -59,7 +65,10 @@ internal fun ColdStorageCard() {
             val list = sinks?.getOrNull()
             when {
                 sinks == null -> Text(stringResource(R.string.cold_loading), style = HqType.BodySm, color = Mts.InkMuted)
-                list == null -> Text(stringResource(R.string.cold_unavailable), style = HqType.BodySm, color = Mts.InkMuted)
+                list == null -> {
+                    Text(stringResource(R.string.cold_unavailable), style = HqType.BodySm, color = Mts.InkMuted)
+                    InsetLink(stringResource(R.string.settings_try_again)) { version++ }
+                }
                 list.isEmpty() -> Text(stringResource(R.string.cold_empty), style = HqType.Body, color = Mts.Ink)
                 else -> list.forEach { sink ->
                     Row(Modifier.fillMaxWidth().heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -74,36 +83,28 @@ internal fun ColdStorageCard() {
                 }
             }
             result?.let { Text(it, style = HqType.BodySm, color = Mts.Ink) }
-            TextButton({ adding = true }, Modifier.heightIn(min = 48.dp)) { Text(stringResource(R.string.cold_add), style = HqType.BodyBold, color = Mts.BrandBlue) }
+            InsetLink(stringResource(R.string.cold_add)) { maker.clearFailure(); adding = true }
         }
     }
 
     if (adding) {
         var name by remember { mutableStateOf("") }
         var addr by remember { mutableStateOf("127.0.0.1:5700") }
-        var failed by remember { mutableStateOf(false) }
-        var busy by remember { mutableStateOf(false) }
+        val busy = making is StoreMaker.State.Making
         AlertDialog(
             onDismissRequest = { adding = false },
             title = { Text(stringResource(R.string.cold_add_title), style = HqType.BodyBold, color = Mts.Ink) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(name, { name = it.lowercase(); failed = false }, label = { Text(stringResource(R.string.cold_name)) }, singleLine = true, modifier = Modifier.fillMaxWidth(), keyboardOptions = HqKeyboard.Plain)
-                    OutlinedTextField(addr, { addr = it; failed = false }, label = { Text(stringResource(R.string.cold_addr)) }, singleLine = true, modifier = Modifier.fillMaxWidth(), keyboardOptions = HqKeyboard.Address)
+                    OutlinedTextField(name, { name = it.lowercase(); maker.clearFailure() }, label = { Text(stringResource(R.string.cold_name)) }, singleLine = true, modifier = Modifier.fillMaxWidth(), keyboardOptions = HqKeyboard.Plain)
+                    OutlinedTextField(addr, { addr = it; maker.clearFailure() }, label = { Text(stringResource(R.string.cold_addr)) }, singleLine = true, modifier = Modifier.fillMaxWidth(), keyboardOptions = HqKeyboard.Address)
                     Text(stringResource(R.string.cold_addr_hint), style = HqType.Caption, color = Mts.InkMuted)
-                    if (failed) Text(stringResource(R.string.cold_failed), style = HqType.BodySm, color = Mts.InkMuted)
+                    if (making is StoreMaker.State.Failed) Text(stringResource(R.string.cold_failed), style = HqType.BodySm, color = Mts.InkMuted)
                 }
             },
             confirmButton = {
                 TextButton(
-                    onClick = {
-                        busy = true
-                        scope.launch {
-                            runCatching { client.suiteAddPeerSink(name.trim(), addr.trim()) }
-                                .onSuccess { code -> made = name.trim() to code; adding = false; version++ }
-                                .onFailure { failed = true; busy = false }
-                        }
-                    },
+                    onClick = { maker.make(name.trim()) { client.suiteAddPeerSink(name.trim(), addr.trim()) } },
                     enabled = !busy && name.isNotBlank() && addr.isNotBlank(),
                     modifier = Modifier.heightIn(min = 48.dp),
                 ) { Text(stringResource(R.string.cold_make), style = HqType.BodyBold, color = Mts.BrandBlue) }
@@ -113,17 +114,19 @@ internal fun ColdStorageCard() {
         )
     }
 
-    made?.let { (id, code) ->
+    (making as? StoreMaker.State.Made)?.let { made ->
+        LaunchedEffect(made) { adding = false; version++ }
         AlertDialog(
             onDismissRequest = {},
-            title = { Text(stringResource(R.string.cold_code_title, id), style = HqType.BodyBold, color = Mts.Ink) },
+            title = { Text(stringResource(R.string.cold_code_title, made.name), style = HqType.BodyBold, color = Mts.Ink) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Text(code, style = HqType.BodyBold, color = Mts.Ink, fontFamily = FontFamily.Monospace, softWrap = false)
+                    // Whole at any text size: the code breaks at its dashes rather than running off the edge.
+                    Text(made.code, style = HqType.BodyBold, color = Mts.Ink, fontFamily = FontFamily.Monospace)
                     Text(stringResource(R.string.cold_code_body), style = HqType.BodySm, color = Mts.InkMuted)
                 }
             },
-            confirmButton = { TextButton({ made = null }, Modifier.heightIn(min = 48.dp)) { Text(stringResource(R.string.cold_code_done), style = HqType.BodyBold, color = Mts.BrandBlue) } },
+            confirmButton = { TextButton({ maker.writtenDown() }, Modifier.heightIn(min = 48.dp)) { Text(stringResource(R.string.cold_code_done), style = HqType.BodyBold, color = Mts.BrandBlue) } },
             containerColor = Mts.Surface100,
         )
     }
@@ -158,5 +161,13 @@ internal fun ColdStorageCard() {
             dismissButton = { TextButton({ checking = null }, Modifier.heightIn(min = 48.dp)) { Text(stringResource(R.string.cold_cancel), style = HqType.BodyBold, color = Mts.InkMuted) } },
             containerColor = Mts.Surface100,
         )
+    }
+}
+
+/** A word that acts, in line with the text above it: 48 dp to touch, no inset of its own. */
+@Composable
+private fun InsetLink(text: String, onClick: () -> Unit) {
+    Box(Modifier.fillMaxWidth().heightIn(min = 48.dp).clickable(role = Role.Button, onClick = onClick), contentAlignment = Alignment.CenterStart) {
+        Text(text, style = HqType.BodyBold, color = Mts.BrandBlue)
     }
 }
