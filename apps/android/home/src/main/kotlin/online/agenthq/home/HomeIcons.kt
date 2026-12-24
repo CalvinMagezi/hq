@@ -14,22 +14,48 @@ import kotlinx.coroutines.withContext
 internal val LocalHomeIcons = compositionLocalOf<IconRenderer> { error("Home icons require a renderer") }
 
 @Composable
-internal fun HomeIcons(style: IconStyle, snapshot: LauncherSnapshot?, content: @Composable () -> Unit) {
+internal fun HomeIcons(
+    style: IconStyle,
+    snapshot: LauncherSnapshot?,
+    warm: List<LaunchableApp>,
+    content: @Composable () -> Unit,
+) {
     val density = LocalDensity.current
     val pixels = with(density) { Tokens.AppIcon.roundToPx() }
     val dpi = (density.density * DisplayMetrics.DENSITY_DEFAULT).toInt()
     val glyphs = snapshot?.glyphs?.takeIf { style == IconStyle.Hq }.orEmpty()
     // Kept when the app list changes: an updated app is a new entry in it, so only its icon is drawn again.
     val renderer = remember(style, glyphs, pixels, dpi) { IconRenderer(style, pixels, dpi, glyphs) }
-    val apps = snapshot?.apps
-    // Draw the rest ahead of time, away from the main thread, so scrolling the app list stays smooth.
-    LaunchedEffect(renderer, apps) {
+    // Draw ahead of time, away from the main thread, what home is going to picture.
+    LaunchedEffect(renderer, warm) {
         withContext(Dispatchers.Default) {
-            apps?.forEach {
+            for (app in warm) {
                 ensureActive()
-                renderer.bitmapFor(it)
+                if (!renderer.warm(app)) break
             }
         }
     }
     CompositionLocalProvider(LocalHomeIcons provides renderer, content = content)
+}
+
+/**
+ * The icons home will picture, most certain first. The Minimal home lists apps by name, so only HQ, the
+ * favourites and the suggestions are ever drawn, and the rest of the phone's apps cost nothing.
+ */
+internal fun iconsToWarm(
+    snapshot: LauncherSnapshot?,
+    style: HomeStyle,
+    favourites: HomeFavourites,
+    ranked: List<String>,
+): List<LaunchableApp> {
+    if (snapshot == null) return emptyList()
+    val byId = snapshot.byId
+    val hq = snapshot.apps.filter { it.packageName == HQ_PACKAGE }
+    val wanted = if (style == HomeStyle.Minimal) {
+        val docked = hq.map { it.id } + favourites.ids
+        hq + favourites.resolve(byId) + suggestedApps(ranked, byId, docked.toHashSet())
+    } else {
+        (snapshot.layout.dock + snapshot.layout.grid).mapNotNull { id -> id?.let(byId::get) } + snapshot.apps
+    }
+    return wanted.distinctBy { it.id }
 }

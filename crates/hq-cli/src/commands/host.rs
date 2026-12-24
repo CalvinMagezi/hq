@@ -765,7 +765,13 @@ fn stop(dir: &std::path::Path) -> Result<()> {
 fn reload(dir: &std::path::Path) -> Result<()> {
     let mut client = Client::connect(dir)
         .map_err(|e| anyhow::anyhow!("host not running in {}: {e}", dir.display()))?;
-    let answer = client.call("host.reload", json!({}))?;
+    let answer = match client.call("host.reload", json!({})) {
+        Err(e) if e.code() == Some("unknown_method") => {
+            let status = client.call("host.status", json!({})).unwrap_or_default();
+            bail!(too_old_to_reload(&status));
+        }
+        answer => answer?,
+    };
     let count = |key: &str| answer[key].as_array().map_or(0, Vec::len);
     println!(
         "hq host reloading: {} terminals keep running, {} are stopped and resumed",
@@ -773,6 +779,21 @@ fn reload(dir: &std::path::Path) -> Result<()> {
         count("restarted")
     );
     Ok(())
+}
+
+/// What to do about a host started by a build from before `hq host reload`: it can only be
+/// restarted, which stops its agents, so it says how many are working now.
+fn too_old_to_reload(status: &serde_json::Value) -> String {
+    let now = match status["agents_working"].as_u64() {
+        Some(0) => "None of them is working right now.",
+        Some(1) => "One of them is working right now, so wait for it first.",
+        Some(_) => "Some of them are working right now, so wait for them first.",
+        None => "Wait until none of them is working.",
+    };
+    format!(
+        "this host was started by an older hq that cannot reload, so nothing was changed. Restart it once: {}\nThat stops the agents it runs, and HQ can resume them. {now} From then on `hq host reload` keeps them running.",
+        super::host_update::restart_hint()
+    )
 }
 
 /// Longest hook payload read from stdin.
@@ -1006,6 +1027,21 @@ mod tests {
 #[cfg(test)]
 mod wall_tests {
     use super::*;
+
+    #[test]
+    fn a_host_too_old_to_reload_is_answered_with_the_one_restart_it_needs() {
+        let said = too_old_to_reload(&json!({ "agents": 3, "agents_working": 2 }));
+        assert!(said.contains("Restart it once: "), "{said}");
+        assert!(
+            said.contains("Some of them are working right now"),
+            "{said}"
+        );
+        assert!(!said.contains("unknown_method"), "{said}");
+        let idle = too_old_to_reload(&json!({ "agents_working": 0 }));
+        assert!(idle.contains("None of them is working"), "{idle}");
+        let silent = too_old_to_reload(&json!(null));
+        assert!(silent.contains("Wait until none of them"), "{silent}");
+    }
 
     #[test]
     fn a_hold_keeps_the_machine_up_with_no_agent_and_an_agent_needs_the_setting() {

@@ -17,7 +17,8 @@ import androidx.core.graphics.createBitmap
 import androidx.core.graphics.drawable.toBitmap
 import kotlin.math.roundToInt
 
-private const val CACHE_BYTES = 8 * 1024 * 1024
+private const val CACHE_BYTES = 12 * 1024 * 1024
+private const val BYTES_PER_PIXEL = 4
 private const val SQUIRCLE_HANDLE = 0.92f
 private const val LEGACY_ICON_FRACTION = 0.75f
 private const val HQ_CORNER_FRACTION = 0.32f
@@ -39,7 +40,6 @@ internal class IconRenderer(
     }
     private val bounds = RectF(0f, 0f, pixels.toFloat(), pixels.toFloat())
     private val isHq = style == IconStyle.Hq
-    private val shape = if (isHq) hqShape() else squircle(pixels.toFloat())
     private val panel = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = (if (isHq) Tokens.MarkGround else Tokens.Panel).toArgb()
     }
@@ -55,8 +55,10 @@ internal class IconRenderer(
     }
     private val mask = Paint().apply { xfermode = PorterDuffXfermode(PorterDuff.Mode.SRC_IN) }
 
-    /** Synchronized because the warm-up thread and composition share the cache and the paints. */
-    @Synchronized
+    /**
+     * Drawn outside any lock, so a frame never waits for the warm-up thread to finish an icon. The cache locks
+     * itself and the shared paints are only read; two threads drawing one app at once is harmless.
+     */
     fun bitmapFor(app: LaunchableApp): Bitmap? {
         cache.get(app)?.let { return it }
         val bitmap = runCatching { render(app) }.getOrNull() ?: return null
@@ -64,11 +66,24 @@ internal class IconRenderer(
         return bitmap
     }
 
+    /**
+     * Draws [app] ahead of time and hands it to the graphics card. False when the cache is full, so the caller
+     * stops before later icons push out the ones it drew first.
+     */
+    fun warm(app: LaunchableApp): Boolean {
+        if (cache.get(app) != null) return true
+        if (cache.size() + pixels * pixels * BYTES_PER_PIXEL > cache.maxSize()) return false
+        bitmapFor(app)?.prepareToDraw()
+        return true
+    }
+
     private fun render(app: LaunchableApp): Bitmap {
         if (style == IconStyle.System) return app.info.getBadgedIcon(dpi).toBitmap(pixels, pixels)
 
         val bitmap = createBitmap(pixels, pixels)
         val canvas = Canvas(bitmap)
+        // A path of its own: Android does not promise that one path can be drawn from two threads.
+        val shape = if (isHq) hqShape() else squircle(pixels.toFloat())
         canvas.drawPath(shape, panel)
         // Compositing into the filled path keeps the mask edges antialiased.
         val layer = canvas.saveLayer(bounds, mask)
@@ -108,11 +123,12 @@ internal class IconRenderer(
         canvas.translate(bounds.centerX(), bounds.centerY())
         canvas.scale(scale, scale)
         canvas.translate(-area.centerX(), -area.centerY())
-        glyphPaint.strokeWidth = stroke / scale
-        glyphPaint.color = Tokens.BrandBlue.toArgb()
-        canvas.drawPath(glyph.objectStroke, glyphPaint)
-        glyphPaint.color = Tokens.BrandGreen.toArgb()
-        canvas.drawPath(glyph.actingStroke, glyphPaint)
+        val paint = Paint(glyphPaint)
+        paint.strokeWidth = stroke / scale
+        paint.color = Tokens.BrandBlue.toArgb()
+        canvas.drawPath(Path(glyph.objectStroke), paint)
+        paint.color = Tokens.BrandGreen.toArgb()
+        canvas.drawPath(Path(glyph.actingStroke), paint)
         canvas.restoreToCount(saved)
     }
 
