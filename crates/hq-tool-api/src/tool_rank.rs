@@ -51,6 +51,11 @@ const SYNONYMS: &[(&str, &[&str])] = &[
     ("picture", &["image", "photo"]),
     ("calendar", &["event", "schedule"]),
     ("meeting", &["calendar", "event"]),
+    ("design", &["canvas", "mockup"]),
+    ("mockup", &["canvas", "design"]),
+    ("wireframe", &["canvas", "mockup"]),
+    ("diagram", &["canvas", "flowchart"]),
+    ("flowchart", &["canvas", "diagram"]),
 ];
 
 /// Weight of a word the person typed versus one the synonym table added.

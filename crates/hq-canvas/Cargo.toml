@@ -1,0 +1,20 @@
+[package]
+name = "hq-canvas"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "HQ's design canvas: a markup an agent writes, laid out and drawn to PNG, JPG and SVG on the device. No HQ dependencies, no network, no external tools."
+
+[dependencies]
+# Auto layout (flexbox and grid). Pure Rust.
+taffy = "0.17"
+# The same renderer Typst already links into HQ, so the canvas adds no second one.
+resvg = { version = "0.47", default-features = false, features = ["text", "system-fonts", "memmap-fonts", "raster-images"] }
+rustybuzz = "0.20"
+roxmltree = "0.21"
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "webp"] }
+base64 = { workspace = true }
+thiserror = { workspace = true }
+
+[dev-dependencies]
+tempfile = { workspace = true }

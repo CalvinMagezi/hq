@@ -178,7 +178,7 @@ export function commentsIn(result: { comments?: unknown; revision?: unknown }): 
 
 /** How many pages a deck, document or sheet note has, and what the layout measured. */
 export interface NotePagesInfo {
-  kind: 'slides' | 'doc' | 'sheet'
+  kind: 'slides' | 'doc' | 'sheet' | 'canvas'
   pages: number
   shown: number
   warnings: string[]
@@ -199,5 +199,5 @@ export function suiteKindOf(text: string): string | null {
 
 /** Notes the pages view is offered for: the ones the suite made or opened as a deck, document or sheet. */
 export function hasPages(kind: string | null): boolean {
-  return kind === 'doc' || kind === 'slides' || kind === 'sheet' || kind === 'dashboard'
+  return kind === 'doc' || kind === 'slides' || kind === 'sheet' || kind === 'dashboard' || kind === 'canvas'
 }

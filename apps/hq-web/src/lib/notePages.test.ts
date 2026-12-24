@@ -12,7 +12,7 @@ test('the pages view is offered for decks, documents and sheets only', () => {
   expect(suiteKindOf('---\ntitle: X\nsuite_kind: "doc"\n---\n')).toBe('doc')
   expect(suiteKindOf('# no front matter\nsuite_kind: doc')).toBeNull()
   expect(suiteKindOf('---\ntitle: X\n---\n\nsuite_kind: doc\n')).toBeNull()
-  for (const k of ['doc', 'slides', 'sheet', 'dashboard']) expect(hasPages(k)).toBe(true)
+  for (const k of ['doc', 'slides', 'sheet', 'dashboard', 'canvas']) expect(hasPages(k)).toBe(true)
   for (const k of [null, 'drive-item', 'other']) expect(hasPages(k)).toBe(false)
 })
 

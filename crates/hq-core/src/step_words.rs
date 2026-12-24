@@ -83,8 +83,8 @@ fn plain(tool: &str) -> Option<&'static str> {
         "office_file" => "office_file",
         "vault_export" | "vault_export_pdf" | "convert_from_markdown" => "document_made",
         "convert_to_markdown" => "document_read",
-        "ocr_extract_text" => "picture_read",
-        "generate_image" => "picture_made",
+        "ocr_extract_text" | "canvas_look" => "picture_read",
+        "generate_image" | "canvas" => "picture_made",
         "task_list"
         | "task_get"
         | "task_next"
