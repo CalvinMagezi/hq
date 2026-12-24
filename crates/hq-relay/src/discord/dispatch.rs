@@ -105,6 +105,12 @@ async fn dispatch_hq_native(
         content,
     )
     .in_main_chat(mirror.place.main);
+    // The main chat's kept messages only name a file; a channel's own history still shows it, so
+    // the turns after it start marked as well.
+    let untrusted_input = untrusted_input.or_else(|| {
+        (!mirror.place.main && shows_a_file(&inputs.history))
+            .then(|| UNTRUSTED_FILE_SOURCE.to_string())
+    });
     let (history, history_taint) =
         crate::native_run::turn_history(row.db.as_deref(), &config, &mirror, inputs.history);
     let topic_card = crate::native_run::topic_card(row.db.as_deref(), &config, &mirror).await;
