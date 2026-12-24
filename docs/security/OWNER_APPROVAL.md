@@ -265,7 +265,8 @@ The push asks, with the reason on the card, when any of these hold:
   proxies, `sslVerify`, `submodule.*`, signing and `include` are not on it. Settings in the owner's
   global or system files are the owner's and do not ask;
 - there is an executable `pre-push` hook, in the default hooks folder or wherever `core.hooksPath`
-  (any scope) points, an `info/grafts` or `shallow` file, a shallow repository or
+  (any scope) points (this project's own hook is known by its content, and HQ makes its check for
+  private words and mailboxes instead, see `docs/security/PUBLISH.md`), an `info/grafts` or `shallow` file, a shallow repository or
   a `refs/replace` ref, because git would then send something other than what was read;
 - the branch is missing, or more than 100 commits would go;
 - a commit changes a CI, hook or git control file;

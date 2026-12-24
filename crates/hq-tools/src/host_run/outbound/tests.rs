@@ -7,6 +7,16 @@ const FAKE_KEY: &str = "sk-ant-api03-abcdefghijklmnopqrstuvwxyz0123456789";
 const TIP: &str = "1111111111111111111111111111111111111111";
 const REMOTE_HEAD: &str = "2222222222222222222222222222222222222222";
 
+/// No live secret and no private word.
+fn nothing() -> Held<'static> {
+    static WORDS: std::sync::LazyLock<Result<PrivateWords, String>> =
+        std::sync::LazyLock::new(|| Ok(PrivateWords::default()));
+    Held {
+        secrets: &[],
+        words: &WORDS,
+    }
+}
+
 /// A scripted repository: answers each git call by its first words, and remembers the calls.
 struct Repo {
     urls: Vec<&'static str>,
@@ -23,6 +33,7 @@ struct Repo {
     replace: bool,
     /// Where an executable `pre-push` exists, as a part of its path.
     hook_at: Option<&'static str>,
+    hook_id: &'static str,
     /// `core.hooksPath` values, as `scope<TAB>value` lines.
     hooks_paths: &'static str,
     /// What `log --format=raw` prints.
@@ -47,6 +58,7 @@ impl Repo {
             shallow_file: false,
             replace: false,
             hook_at: None,
+            hook_id: "0000\n",
             hooks_paths: "",
             headers: format!(
                 "commit {TIP}\ntree {TIP}\nauthor A <a@example.com> 1 +0000\ncommitter A <a@example.com> 1 +0000\n\n    fix the parser\n"
@@ -113,6 +125,7 @@ impl Repo {
                     ""
                 },
             ),
+            "hash-object" => out(0, self.hook_id),
             "ls-remote" if self.ls_remote_fails => out(128, ""),
             "ls-remote" => out(0, &self.heads),
             "rev-list" => out(0, &"c\n".repeat(self.commits)),
@@ -867,6 +880,65 @@ fn a_pre_push_hook_asks_in_the_default_folder_and_wherever_hooks_path_points() {
 }
 
 #[test]
+fn the_projects_own_hook_is_replaced_by_its_check_and_not_by_a_question() {
+    let wrapper = concat!(env!("CARGO_MANIFEST_DIR"), "/../../scripts/git-hook.sh");
+    let id = std::process::Command::new("git")
+        .args(["hash-object", "--no-filters", "--", wrapper])
+        .output()
+        .unwrap();
+    assert_eq!(
+        String::from_utf8_lossy(&id.stdout).trim(),
+        REPO_HOOK,
+        "scripts/git-hook.sh changed: put its new id in REPO_HOOK"
+    );
+
+    let ours = || Repo {
+        hook_at: Some(".git/hooks/pre-push"),
+        hook_id: REPO_HOOK,
+        ..Repo::clean()
+    };
+    let push = |repo: &Repo, list: &str| {
+        asks(&decide_bound(
+            &mut |a| repo.answer(a),
+            "origin",
+            "hq/x",
+            HQ_BRANCHES,
+            &[],
+            &Held {
+                secrets: &[],
+                words: &PrivateWords::new(list, &[]),
+            },
+            &mut None,
+        ))
+    };
+    assert!(!push(&ours(), "zorblatt"));
+    // The word in a change, in a file name, a list that cannot be read, and a real mailbox.
+    let patch = Repo {
+        patch: "abc\nfix\n+for Zorblatt\n".into(),
+        ..ours()
+    };
+    assert!(push(&patch, "zorblatt"));
+    assert!(!push(&patch, ""));
+    let named = Repo {
+        names: "zorblatt.txt\n",
+        ..ours()
+    };
+    assert!(push(&named, "zorblatt"));
+    assert!(push(&ours(), "broken("));
+    let mailbox = Repo {
+        headers: ours().headers.replace("a@example.com", "a@quill.example"),
+        ..ours()
+    };
+    assert!(push(&mailbox, ""));
+    // Without the hook the repository did not ask for this, and nothing changes for it.
+    let plain = Repo {
+        patch: patch.patch.clone(),
+        ..Repo::clean()
+    };
+    assert!(!push(&plain, "zorblatt"));
+}
+
+#[test]
 fn every_read_turns_the_commit_graph_off() {
     assert!(
         read_argv(&["log"])
@@ -940,7 +1012,7 @@ fn a_rule_push_is_read_against_its_one_branch_and_names_the_project() {
             branch,
             pattern,
             &[],
-            &[],
+            &nothing(),
             &mut project,
         );
         (project, v)
@@ -998,7 +1070,7 @@ fn a_rule_push_is_held_back_by_the_repositorys_own_settings() {
             "feat-a",
             "feat-a",
             &[],
-            &[],
+            &nothing(),
             &mut None,
         );
         assert!(asks(&v), "{key}");

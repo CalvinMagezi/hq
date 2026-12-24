@@ -34,6 +34,36 @@ Everything below runs on the host, outside any sandbox, with the pinned git conf
 - `origin` must be the repository the owner allowed. The tool learns it from a check-only call
   first, then publishes with that name and the host checks it again.
 
+- Every commit it would send is read the same way, not only the final diff: the files of each, and
+  its message, which a squash merge copies to the default branch.
+
+## What does not go into a public repository
+
+A push to a public repository cannot be taken back: GitHub keeps every commit it was given, a
+deleted branch's too. HQ pushes with the repository's git hooks off, so it makes these checks
+itself (`hq_core::private_words`, `hq-host` `publish/private.rs`). A private repository keeps its
+own names, so there they say nothing. When GitHub cannot say which it is, it counts as public.
+
+- **The owner's private words**: `~/.config/agent-hq/denylist` (or `$AGENT_HQ_DENYLIST`) on the
+  computer that pushes, one regular expression per line, in any letter case. HQ adds what that
+  computer gives away: the home folder when it carries a person's account name, and a Mac's name
+  (`<name>s-MacBook-...`). Read in the title, description, branch, commit messages, file names and
+  lines a commit adds. A line that was already in the file does not count, so a file that is
+  public with the word in it can still be edited.
+- **A real mailbox** as author or committer. The way out is GitHub's no-reply address. An owner who
+  does publish theirs says so in their own git configuration, which HQ never reads from the
+  repository: `git config --global hq.allowPublicEmail true`.
+
+A refusal names the commit and the file, never the word. A list that is there and cannot be read as
+patterns stops a public push instead of passing it. With no list, only the machine's own words and
+the mailbox are checked.
+
+The same checks hold `github_write` (words) and `git_pr` (words, mailbox and credentials, for its
+texts and every commit it pushes). An unasked `host_run` push runs no hook either. Where the
+repository installed this project's own hook (`scripts/git-hook.sh`, known by its content) HQ makes
+the hook's check for words and mailboxes and asks the owner on a finding; any other `pre-push` hook
+still asks each time.
+
 ## One check for every way out
 
 The destination test (`check_destination`: remote, repository, branch against a

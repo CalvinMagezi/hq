@@ -22,6 +22,7 @@ use hq_tool_api::registry::HqTool;
 pub(crate) const TOKEN_ENV: &str = "HQ_GITHUB_WRITE_TOKEN";
 const BRANCH_PREFIX: &str = "hq/";
 const MAX_MESSAGE_CHARS: usize = 10_000;
+use hq_core::private_words::{PrivateWords, reads_as_text};
 use hq_core::publish_check::{
     MAX_BODY_CHARS, MAX_TITLE_CHARS, check_branch as check_plain_branch, env_secrets, holds_secret,
 };
@@ -41,6 +42,9 @@ pub struct GithubWriteTool {
     /// A test's own contributor identity; otherwise the owner's config file is read per call.
     #[cfg(test)]
     contributor: Option<hq_core::contributor::ContributorConfig>,
+    /// A test's own private list; otherwise the owner's is read per call.
+    #[cfg(test)]
+    words: String,
 }
 
 impl GithubWriteTool {
@@ -52,6 +56,8 @@ impl GithubWriteTool {
             records: records_root(),
             #[cfg(test)]
             contributor: None,
+            #[cfg(test)]
+            words: String::new(),
         }
     }
 
@@ -64,6 +70,13 @@ impl GithubWriteTool {
         hq_core::contributor::configured_credit(repo)
     }
 
+    fn private_words(&self) -> Result<PrivateWords, String> {
+        #[cfg(test)]
+        return PrivateWords::new(&self.words, &[]);
+        #[cfg(not(test))]
+        PrivateWords::load()
+    }
+
     #[cfg(test)]
     fn for_test(repos: Vec<String>, api_base: String, clones: PathBuf, records: PathBuf) -> Self {
         Self {
@@ -72,6 +85,7 @@ impl GithubWriteTool {
             clones,
             records,
             contributor: Some(Default::default()),
+            words: String::new(),
         }
     }
 }
@@ -181,6 +195,7 @@ impl GithubWriteTool {
         }
         syntax_gate(&found).await?;
         let api = Api::new(&self.api_base, &request.repo, token)?;
+        refuse_private(&api, &request, &found, self.private_words()).await?;
         let pushed = publish(&api, &request, &base, &found, &records).await?;
         // Even when nothing new was pushed: an earlier call may have pushed and then failed to open it.
         let pr = match request.open_pr {
@@ -189,6 +204,50 @@ impl GithubWriteTool {
         };
         Ok(reply(&request, pushed.as_ref(), &found, pr))
     }
+}
+
+/// Refuses a word from the owner's private list in anything about to go to a public repository.
+/// GitHub is asked which kind it is only when there is something to refuse.
+async fn refuse_private(
+    api: &Api,
+    req: &Request,
+    found: &[Change],
+    words: Result<PrivateWords, String>,
+) -> Result<()> {
+    let why = match words {
+        Err(e) => format!("{e}; the owner has to fix it"),
+        Ok(words) => {
+            let fields = [
+                ("`branch`", &req.branch),
+                ("`message`", &req.message),
+                ("`title`", &req.title),
+                ("`body`", &req.body),
+            ];
+            let field = fields.iter().find(|(_, v)| words.found_in(v));
+            let file = || {
+                found.iter().find(|c| {
+                    let content = c.content.as_deref().filter(|_| reads_as_text(&c.path));
+                    let content = content.map(String::from_utf8_lossy).unwrap_or_default();
+                    words.found_in(&c.path) || words.found_in(&content)
+                })
+            };
+            let what = match field {
+                Some((name, _)) => name.to_string(),
+                None => match file() {
+                    Some(c) => c.path.clone(),
+                    None => return Ok(()),
+                },
+            };
+            format!(
+                "{what} holds a word from the owner's private list (a person, a company, this machine)"
+            )
+        }
+    };
+    let info = api.need(Method::GET, "", None, &[200]).await?;
+    if info.get("private").and_then(Value::as_bool) == Some(true) {
+        return Ok(());
+    }
+    bail!("{} is public and {why}; nothing was pushed", req.repo)
 }
 
 /// Parses every changed file of a supported language and refuses the push, before anything leaves

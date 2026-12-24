@@ -54,6 +54,39 @@ fn hardened(dir: &std::path::Path, _push: bool) -> Option<tokio::process::Comman
     Some(cmd)
 }
 
+/// Refuses a push or a pull request that would publish a credential, or, into a public repository,
+/// a word from the owner's private list or their real mailbox. The hooks that would say so are off
+/// here (an agent could have written them), and GitHub keeps whatever it was once given.
+#[cfg(unix)]
+async fn check_outgoing(
+    dir: Option<&std::path::Path>,
+    title: &str,
+    body: &str,
+    push: bool,
+) -> Result<()> {
+    let dir = match dir {
+        Some(d) => d.to_path_buf(),
+        None => std::env::current_dir()?,
+    };
+    let (title, body) = (title.to_string(), body.to_string());
+    let checked = tokio::task::spawn_blocking(move || {
+        let texts = [("the title", title.as_str()), ("the description", &body)];
+        hq_host::check_outgoing(&dir, &texts, push)
+    })
+    .await?;
+    checked.map_err(|e| anyhow::anyhow!("nothing was pushed: {}", e.message()))
+}
+
+#[cfg(not(unix))]
+async fn check_outgoing(
+    _dir: Option<&std::path::Path>,
+    _title: &str,
+    _body: &str,
+    _push: bool,
+) -> Result<()> {
+    Ok(())
+}
+
 /// The repository folder a call names with its `folder` argument, or `None` for the process's own
 /// directory. A charter or an approval reads the same text (`hq_tools::charter::classify`), so the
 /// folder that was approved is the folder git runs in: it must be an absolute path to a folder that
@@ -579,6 +612,7 @@ impl HqTool for GitPrTool {
         let push = args.get("push").and_then(|v| v.as_bool()).unwrap_or(true);
         let dir = folder_arg(&args)?;
 
+        check_outgoing(dir.as_deref(), title, body, push).await?;
         if push {
             let out = git_push_in(dir.as_deref())?
                 .args(["push", "-u", "origin", "HEAD"])
@@ -637,11 +671,51 @@ mod option_injection_tests {
             .current_dir(dir)
             .args(args)
             .env("GIT_CEILING_DIRECTORIES", dir.parent().unwrap())
+            .env("GIT_AUTHOR_NAME", "t")
+            .env("GIT_AUTHOR_EMAIL", "t@example.com")
+            .env("GIT_COMMITTER_NAME", "t")
+            .env("GIT_COMMITTER_EMAIL", "t@example.com")
             .output()
             .unwrap()
             .status
             .success();
         assert!(ok, "git {args:?}");
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn git_pr_pushes_nothing_that_holds_a_credential() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (origin, work) = (tmp.path().join("origin.git"), tmp.path().join("work"));
+        for dir in [&origin, &work] {
+            std::fs::create_dir_all(dir).unwrap();
+        }
+        git(&origin, &["init", "-q", "--bare", "-b", "main"]);
+        git(&work, &["init", "-q", "-b", "feat"]);
+        git(
+            &work,
+            &["remote", "add", "origin", origin.to_str().unwrap()],
+        );
+        let key = format!("ghp_{}", "aB3".repeat(12));
+        std::fs::write(work.join("a.txt"), format!("{key}\n")).unwrap();
+        git(&work, &["add", "-A"]);
+        git(&work, &["commit", "-q", "-m", "one"]);
+        // Taken out again: the first commit would still carry it.
+        std::fs::write(work.join("a.txt"), "none\n").unwrap();
+        git(&work, &["commit", "-q", "-a", "-m", "two"]);
+        let err = GitPrTool
+            .execute(json!({"title": "Add", "folder": work.to_str().unwrap()}))
+            .await
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("nothing was pushed"), "{err}");
+        assert!(err.contains("a.txt") && !err.contains(&key), "{err}");
+        assert_eq!(
+            std::fs::read_dir(origin.join("refs/heads"))
+                .unwrap()
+                .count(),
+            0
+        );
     }
 
     /// Two paths with one outside the work tree turn `git diff` into `--no-index`, which prints

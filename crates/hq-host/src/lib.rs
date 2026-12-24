@@ -135,6 +135,8 @@ mod proxy_env;
 #[cfg(unix)]
 mod publish;
 #[cfg(unix)]
+pub use publish::check_outgoing;
+#[cfg(unix)]
 mod quota;
 #[cfg(unix)]
 mod relay;

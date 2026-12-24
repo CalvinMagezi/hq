@@ -17,7 +17,8 @@
 //!   and a linked worktree write (`benign_key`). That covers push refspecs, proxies, `sslVerify`,
 //!   signing programs, includes and credential helpers;
 //! - there is an executable `pre-push` hook in the default folder or wherever `core.hooksPath`
-//!   (any scope) points, a grafts file, a shallow repository or a
+//!   (any scope) points, unless it is this project's own ([`REPO_HOOK`]), whose check for private
+//!   words and author addresses HQ then makes itself; a grafts file, a shallow repository or a
 //!   `refs/replace` ref (what git would send would not be what was read);
 //! - the branch is missing, or more than [`MAX_COMMITS`] commits would go;
 //! - a commit changes a CI, hook or git control file (`refused_path`);
@@ -42,6 +43,7 @@
 //! Limit: a credential that is encoded, split, encrypted or only a secret in meaning is not found
 //! by shape. The destination is the real limit (`docs/security/PUBLISH.md`).
 
+use hq_core::private_words::{PrivateWords, is_public_address};
 use hq_core::publish_check::{
     DestinationBinding, ObservedDestination, check_content, check_destination, env_secrets,
     has_host_marker, refused_path, repo_slug_of_url,
@@ -298,6 +300,19 @@ pub fn benign_key(key: &str) -> bool {
     })
 }
 
+/// The id git gives `scripts/git-hook.sh`, the hook this project installs in its own clones: it runs
+/// the check for personal data. A push from the throwaway repository runs no hook, so where this
+/// one is installed HQ makes the same check itself ([`Held::words`], author addresses) instead of
+/// asking each time. Any other hook, or this one with a single byte changed, still asks.
+const REPO_HOOK: &str = "8e2ac620698197b665ee30b1dc0c65c31a89f1df";
+
+/// What may not be in what leaves: live secrets everywhere, and the owner's private words where the
+/// repository installed [`REPO_HOOK`].
+pub struct Held<'a> {
+    pub secrets: &'a [String],
+    pub words: &'a Result<PrivateWords, String>,
+}
+
 /// Decides one push. `git` runs a read-only call on the computer (the arguments after `git`, or
 /// `!test <flag> <path>` for the `test` program) and gives `None` when it could not be run. Pure
 /// over that, so tests script the answers.
@@ -314,7 +329,10 @@ pub fn decide(
         branch,
         HQ_BRANCHES,
         allowed_repos,
-        secrets,
+        &Held {
+            secrets,
+            words: &Ok(PrivateWords::default()),
+        },
         &mut None,
     )
 }
@@ -331,7 +349,7 @@ pub fn decide_bound(
     branch: &str,
     pattern: &str,
     allowed_repos: &[String],
-    secrets: &[String],
+    held: &Held<'_>,
     project: &mut Option<String>,
 ) -> Verdict {
     const UNREADABLE: &str = "HQ could not read what this push would send";
@@ -458,9 +476,13 @@ pub fn decide_bound(
             hooks.push(path);
         }
     }
+    let mut checks_words = false;
     for hook in &hooks {
         if yes_no!(&[TEST_PROGRAM, "-x", hook]) {
-            return ask("the repository has a pre-push hook");
+            if text!(&["hash-object", "--no-filters", "--", hook]).trim() != REPO_HOOK {
+                return ask("the repository has a pre-push hook");
+            }
+            checks_words = true;
         }
     }
 
@@ -533,7 +555,7 @@ pub fn decide_bound(
     ];
     headers.extend(&range);
     let headers = text!(&headers);
-    if let Err(why) = check_content(&headers, secrets) {
+    if let Err(why) = check_content(&headers, held.secrets) {
         return ask(format!("what it would send is held back: {why}"));
     }
     let mut patch = vec![
@@ -552,8 +574,27 @@ pub fn decide_bound(
     if patch.contains("GIT binary patch") || patch.lines().any(|l| l.starts_with("Binary files ")) {
         return ask("it sends a binary file, which HQ cannot read for credentials");
     }
-    if let Err(why) = check_content(&patch, secrets) {
+    if let Err(why) = check_content(&patch, held.secrets) {
         return ask(format!("what it would send is held back: {why}"));
+    }
+    if checks_words {
+        let mut people = headers
+            .lines()
+            .filter(|l| l.starts_with("author ") || l.starts_with("committer "));
+        if !people.all(|l| {
+            l.split_once('<')
+                .and_then(|(_, r)| r.split_once('>'))
+                .is_some_and(|(address, _)| is_public_address(address))
+        }) {
+            return ask("a commit names an address that is not a GitHub no-reply one");
+        }
+        match held.words {
+            Err(why) => return ask(why.as_str()),
+            Ok(w) if [&headers, &names, &patch].iter().any(|t| w.found_in(t)) => {
+                return ask("it holds a word from your private list");
+            }
+            Ok(_) => {}
+        }
     }
     Verdict::Clear(checked)
 }
@@ -683,6 +724,7 @@ async fn run_check(
         .map(|c| c.agent_host.publish.repos)
         .unwrap_or_default();
     let secrets = env_secrets();
+    let words = PrivateWords::load();
     let (remote, branch, pattern) = (remote.to_string(), branch.to_string(), pattern.to_string());
     let verdict = blocking(move || {
         let host = crate::agent_host::host(Some(&named)).ok()?;
@@ -693,7 +735,10 @@ async fn run_check(
             &branch,
             &pattern,
             &allowed,
-            &secrets,
+            &Held {
+                secrets: &secrets,
+                words: &words,
+            },
             &mut project,
         );
         Some((project, verdict))
