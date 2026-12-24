@@ -46,6 +46,8 @@ use std::sync::{Arc, LazyLock, Mutex};
 
 /// The harness name callers pass to `harness_session_spawn`.
 pub const HARNESS: &str = "hq-edge";
+/// Where a request saved while offline keeps the chat that asked for it. Always written by HQ.
+const QUEUED_WATCH: &str = "_queued_watch";
 /// The host an edge session reports: it runs in HQ's own process.
 pub const HOST: &str = "local";
 /// Fix attempts after a failed CI run, before the session blocks.
@@ -294,6 +296,23 @@ pub async fn spawn_with_escalator(
     spawn_inner(db, args, env, escalator, None).await
 }
 
+/// Everything the caller said about the work, for the coder: the goal, and after it the prompt, the
+/// task and the done criteria, each only when it adds something. The goal alone names the pull
+/// request; a coder given only that would never see the instructions that came with it.
+fn coder_brief(args: &Value, goal: &str, task_text: &str) -> String {
+    let mut brief = goal.trim().to_string();
+    for (lead, text) in [
+        ("", arg(args, "prompt")),
+        ("The task this is for:\n", task_text.trim()),
+        ("Done when: ", arg(args, "done_criteria")),
+    ] {
+        if !text.is_empty() && !brief.contains(text) {
+            brief.push_str(&format!("\n\n{lead}{text}"));
+        }
+    }
+    brief
+}
+
 async fn spawn_inner(
     db: &Arc<Database>,
     args: &Value,
@@ -366,8 +385,9 @@ async fn spawn_inner(
                 anyhow::anyhow!("give hq-edge something to do: `prompt`, `goal` or a task")
             })?
     };
-    // The paths this session may edit: `owns`, or `Scope:` lines in the goal or the task.
-    let scope = scope::Scope::declared(args, &[goal.as_str(), task_text.as_str()])?;
+    // The paths this session may edit: `owns`, or `Scope:` lines in the goal, the prompt or the task.
+    let scope = scope::Scope::declared(args, &[&goal, arg(args, "prompt"), &task_text])?;
+    let brief = coder_brief(args, &goal, &task_text);
     let id = crate::harness_session::new_session_id(HARNESS);
     let takeover = Takeover::parse(args, &repo)?;
     let branch = match (&job_card, &takeover.branch) {
@@ -421,6 +441,7 @@ async fn spawn_inner(
                 },
             )?;
             registry::set_goal(c, &id, Some(&goal), Some(&done), "hq")?;
+            hq_db::session_briefs::record(c, &id, &brief)?;
             hq_db::edge_sessions::insert(
                 c,
                 &id,
@@ -768,7 +789,18 @@ pub async fn spawn_or_queue(
     }
     let repo = arg(args, "repo");
     let repo = (!repo.is_empty()).then(|| repo.to_string());
-    let (text, r) = (args.to_string(), repo.clone());
+    // The chat that asked is kept with the request, so it still hears how the session ends.
+    let mut kept = args.clone();
+    if let Some(obj) = kept.as_object_mut() {
+        obj.remove(QUEUED_WATCH);
+        if let Some(w) = &watch {
+            obj.insert(
+                QUEUED_WATCH.into(),
+                json!({ "thread": w.thread, "drive": w.drive }),
+            );
+        }
+    }
+    let (text, r) = (kept.to_string(), repo.clone());
     let queue_id =
         db.with_conn(move |c| hq_db::edge_checkpoints::enqueue(c, &text, r.as_deref()))?;
     Ok(json!({
@@ -798,7 +830,15 @@ pub async fn dispatch_queued(
         let result = match serde_json::from_str::<Value>(&q.args) {
             Err(e) => Err(anyhow::anyhow!("the saved request is unreadable: {e}")),
             Ok(args) => match setup_for() {
-                Ok(setup) => spawn_with(db, &args, setup).await,
+                Ok(setup) => {
+                    let watch = args[QUEUED_WATCH]["thread"].as_str().map(|thread| {
+                        crate::harness_session::NewWatch {
+                            thread,
+                            drive: args[QUEUED_WATCH]["drive"] == json!(true),
+                        }
+                    });
+                    spawn_with_watch(db, &args, setup, watch).await
+                }
                 Err(e) => Err(e),
             },
         };
