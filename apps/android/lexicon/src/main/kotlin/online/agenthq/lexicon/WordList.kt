@@ -16,9 +16,11 @@ class WordList(english: List<String>, extra: List<String> = emptyList()) {
     val index: WordIndex
 
     init {
-        val known = english.toHashSet()
         val lower = extra.map { it.lowercase() }
-        index = WordIndex(english + lower.filter { it !in known })
+        // Looked for among the few extra words, so that no set of every English word is built and thrown away.
+        val added = LinkedHashSet(lower)
+        english.forEach(added::remove)
+        index = WordIndex(english + added)
         lower.forEach { kept.set(index.rankOf(it)) }
     }
 
