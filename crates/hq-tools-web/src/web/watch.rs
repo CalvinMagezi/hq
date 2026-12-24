@@ -90,7 +90,7 @@ async fn read_page_for_watch(
         timeout: FETCH_TIMEOUT,
         jina_base: "",
         // A watch reads words; it saves no file.
-        pictures: None,
+        keeper: None,
     };
     let mut notes = Vec::new();
     let (text, _) = fetcher
