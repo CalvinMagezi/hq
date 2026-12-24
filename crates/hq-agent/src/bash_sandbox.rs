@@ -83,6 +83,8 @@ pub struct BashSettings {
     /// A folder allow for this one command: the shell may write only here (and to scratch space),
     /// not to HOME, and always runs sandboxed whatever `sandbox` says. See [`Self::confined_to`].
     pub confined_to: Option<Vec<PathBuf>>,
+    /// The owner's Skip permissions switch covers this one command. See [`Self::free`].
+    pub free: bool,
 }
 
 impl Default for BashSettings {
@@ -101,6 +103,17 @@ impl BashSettings {
             read_only: false,
             vault: None,
             confined_to: None,
+            free: false,
+        }
+    }
+
+    /// These settings for one command run while Skip permissions is on: it may write anywhere, use
+    /// the owner's own logins and the devices plugged in. HQ's own keys, sockets, database and
+    /// binary stay shut, and a look-only or folder-bound shell stays as it is.
+    pub fn free(&self) -> Self {
+        Self {
+            free: !self.read_only && self.confined_to.is_none(),
+            ..self.clone()
         }
     }
 
@@ -111,6 +124,7 @@ impl BashSettings {
         Self {
             sandbox: BashSandboxMode::Required,
             confined_to: Some(roots),
+            free: false,
             ..self.clone()
         }
     }
@@ -166,6 +180,8 @@ impl SandboxContext {
             if let Some(first) = roots.first() {
                 cwd = first.clone();
             }
+        } else if settings.free {
+            writable.push(PathBuf::from("/"));
         } else if !settings.read_only {
             writable.extend(home.iter().cloned());
             writable.push(cwd.clone());
@@ -182,12 +198,23 @@ impl SandboxContext {
         }
         readonly.extend(web_ui_dirs(home.as_deref()));
         let hidden = outermost(existing_canonical(hidden));
+        let (mut masked, mut kept) = (
+            masked_files(home.as_deref()),
+            readonly_files(home.as_deref()),
+        );
+        if settings.free {
+            let ssh = home.as_deref().map(|h| h.join(".ssh"));
+            let owners = |p: &PathBuf| ssh.as_ref().is_some_and(|dir| p.starts_with(dir));
+            let sockets = control_sockets();
+            masked.retain(|p| !owners(p) && !sockets.contains(p));
+            kept.retain(|p| !owners(p));
+        }
         Self {
             read_only: settings.read_only,
             cwd,
             writable: existing_canonical(writable),
-            masked_files: existing_canonical(masked_files(home.as_deref())),
-            readonly_files: existing_canonical(readonly_files(home.as_deref())),
+            masked_files: existing_canonical(masked),
+            readonly_files: existing_canonical(kept),
             readonly_dirs: existing_canonical(readonly),
             hidden_dirs: hidden.clone(),
             hidden_sockets: sockets_under(&hidden),
@@ -698,22 +725,25 @@ fn run_probe(program: &Path, args: &[&str]) -> bool {
 /// namespace (so the daemon's `/proc/<pid>/environ` is out of reach),
 /// writable roots bound back in, credential files masked with /dev/null.
 pub fn bwrap_args(ctx: &SandboxContext, command: &str) -> Vec<OsString> {
-    let mut args: Vec<OsString> = [
-        "--ro-bind",
-        "/",
-        "/",
-        "--dev",
-        "/dev",
-        "--proc",
-        "/proc",
-        "--unshare-pid",
-        "--die-with-parent",
-        "--new-session",
-    ]
-    .iter()
-    .map(OsString::from)
-    .collect();
-    for dir in &ctx.writable {
+    // A command the owner's switch covers may write anywhere and reach what is plugged in. The root
+    // is bound first and once, so it does not cover the fresh /proc again.
+    let everywhere = ctx.writable.iter().any(|d| d == Path::new("/"));
+    let dev: &[&str] = match everywhere {
+        true => &["--bind", "/", "/", "--dev-bind", "/dev", "/dev"],
+        false => &["--ro-bind", "/", "/", "--dev", "/dev"],
+    };
+    let mut args: Vec<OsString> = dev
+        .iter()
+        .chain(&[
+            "--proc",
+            "/proc",
+            "--unshare-pid",
+            "--die-with-parent",
+            "--new-session",
+        ])
+        .map(OsString::from)
+        .collect();
+    for dir in ctx.writable.iter().filter(|d| *d != Path::new("/")) {
         args.extend(["--bind".into(), dir.into(), dir.into()]);
     }
     for path in ctx.readonly_dirs.iter().chain(&ctx.readonly_files) {

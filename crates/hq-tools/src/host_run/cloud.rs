@@ -54,19 +54,19 @@ fn write_id_key(service: &str) -> Option<&'static str> {
 const LITERAL_VALUES: &str = "RAW";
 
 /// A Google file id: letters, digits, `-` and `_`, as long as real ones.
-fn file_id(v: &str) -> bool {
+pub(super) fn file_id(v: &str) -> bool {
     (10..=100).contains(&v.len())
         && v.chars()
             .all(|c| c.is_ascii_alphanumeric() || "-_".contains(c))
 }
 
-/// The one `--params` value of a command, when there is exactly one.
-fn single_params<'a>(flags: &[&'a str]) -> Option<&'a str> {
+/// The one value of `name` in a command, when it is given exactly once.
+pub(super) fn single_flag<'a>(flags: &[&'a str], name: &str) -> Option<&'a str> {
     let mut found = None;
     let mut i = 0;
     while i < flags.len() {
         let (flag, attached) = flag_parts(flags[i]);
-        if flag == "--params" {
+        if flag == name {
             if found.is_some() {
                 return None;
             }
@@ -79,9 +79,9 @@ fn single_params<'a>(flags: &[&'a str]) -> Option<&'a str> {
 
 /// The file a `gws sheets|docs|slides ... update|append` writes to, taken from `--params`, or
 /// `None` when the command names none, names it twice or names something that is no file id.
-fn write_destination(path: &[&str], flags: &[&str]) -> Option<String> {
+pub(super) fn write_destination(path: &[&str], flags: &[&str]) -> Option<String> {
     let key = write_id_key(path.first()?)?;
-    let params = single_params(flags)?;
+    let params = single_flag(flags, "--params")?;
     // One mention of the key, so a duplicate cannot be read one way here and another by the CLI.
     if params.matches(&format!("\"{key}\"")).count() != 1 {
         return None;
@@ -240,7 +240,7 @@ fn subcommand_word(w: &str) -> bool {
 }
 
 /// The words before the first flag, and the rest.
-fn split_path<'a, 'b>(rest: &'b [&'a str]) -> (&'b [&'a str], &'b [&'a str]) {
+pub(super) fn split_path<'a, 'b>(rest: &'b [&'a str]) -> (&'b [&'a str], &'b [&'a str]) {
     let at = rest
         .iter()
         .position(|w| w.starts_with('-'))

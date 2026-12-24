@@ -90,6 +90,7 @@ impl GovernedTool {
     /// Sets `marker` to the digest of exactly these arguments.
     pub(super) fn mark(args: &mut Value, marker: &str) {
         if let Some(map) = args.as_object_mut() {
+            map.remove(marker);
             let digest = hq_core::approval_key::args_digest(&Value::Object(map.clone()));
             map.insert(marker.into(), Value::String(digest));
         }

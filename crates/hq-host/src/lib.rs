@@ -83,6 +83,10 @@ mod gate;
 #[cfg(unix)]
 mod git_includes;
 #[cfg(unix)]
+mod git_wall;
+#[cfg(unix)]
+mod guarded_files;
+#[cfg(unix)]
 pub mod handoff;
 #[cfg(unix)]
 mod hooks;
@@ -96,7 +100,9 @@ mod tool_run;
 mod tty;
 /// Git with every program a repository can name pinned off, for code outside any sandbox.
 #[cfg(unix)]
-pub use host_git::{for_push as hardened_git_for_push, hardened as hardened_git};
+pub use git_wall::{Guarded, guard_git};
+#[cfg(unix)]
+pub use host_git::{for_push as hardened_git_for_push, gh_in, hardened as hardened_git};
 #[cfg(unix)]
 pub mod browser_logins;
 #[cfg(unix)]
@@ -131,6 +137,8 @@ mod pane;
 #[cfg(unix)]
 mod phone_adb;
 pub mod phone_allow;
+#[cfg(unix)]
+mod planted;
 #[cfg(unix)]
 mod programs;
 mod proto;

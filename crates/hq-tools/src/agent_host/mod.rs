@@ -473,12 +473,30 @@ pub struct MergeOutcome {
     pub exceptions: Vec<hq_core::merge_check::Waived>,
 }
 
-/// One command the owner approved, for a host to run with its own logins (`host_run`).
+/// Which wall the host puts around a command that nobody approved word for word.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ExecWall {
+    /// HQ and the owner's logins are out of reach.
+    Closed,
+    /// Only HQ is: the command is no use without a login.
+    Logins,
+    /// It can only look: no writes, no network, no login. Where a host cannot make that wall the
+    /// command does not run (`host_run::everyday`).
+    Sealed,
+    /// The same, but it may change in its own folder what a restore point holds.
+    Project,
+}
+
+/// One command for a host to run (`host_run`): with the computer's own logins when the owner
+/// approved it, behind `wall` when nobody was asked.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct ExecAsk {
     pub argv: Vec<String>,
     pub cwd: String,
     pub timeout_secs: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub wall: Option<ExecWall>,
 }
 
 /// One secret variable to deliver over encrypted host RPC. `Debug` never prints the raw value.

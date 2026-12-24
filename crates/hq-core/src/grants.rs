@@ -23,6 +23,10 @@ pub const DENIED_HOME_DIRS: &[&str] = &[
     ".docker",
     ".config/gh",
     ".config/gcloud",
+    ".config/gws",
+    ".local/share/com.vercel.cli",
+    "Library/Application Support/com.vercel.cli",
+    ".terraform.d/credentials.tfrc.json",
     ".config/cursor",
     ".config/opencode",
     ".config/github-copilot",
@@ -53,12 +57,83 @@ pub const DENIED_HOME_DIRS: &[&str] = &[
     ".openclaw",
     ".agents",
 ];
-/// Login folders of cloud and code-host command line tools that a helper may ask the owner to
-/// reveal, read-only, for one session. Only these exact folders: never a path inside one, never
-/// writable, never approved by a profile or a standing rule, and never the folders that hold HQ's
-/// own files, other agents' logins or ssh and signing keys, which stay refused.
-pub const ASKABLE_CREDENTIAL_DIRS: &[&str] =
-    &[".azure", ".kube", ".aws", ".config/gcloud", ".config/gh"];
+/// Where the browsers keep the owner's cookies, saved passwords and history, under HOME, on Linux
+/// and on a Mac. No grant opens one: a helper that needs a signed-in page asks for the owner's
+/// browser through HQ instead.
+pub const BROWSER_DATA_DIRS: &[&str] = &[
+    ".config/google-chrome",
+    ".config/google-chrome-beta",
+    ".config/google-chrome-unstable",
+    ".config/chromium",
+    ".config/BraveSoftware",
+    ".config/microsoft-edge",
+    ".config/microsoft-edge-beta",
+    ".config/microsoft-edge-dev",
+    ".config/vivaldi",
+    ".config/opera",
+    ".config/mozilla",
+    ".mozilla",
+    ".librewolf",
+    ".zen",
+    ".cache/google-chrome",
+    ".cache/chromium",
+    ".cache/BraveSoftware",
+    ".cache/microsoft-edge",
+    ".cache/mozilla",
+    "snap/firefox",
+    "snap/chromium",
+    "snap/brave",
+    ".var/app/org.mozilla.firefox",
+    ".var/app/org.chromium.Chromium",
+    ".var/app/com.google.Chrome",
+    ".var/app/com.brave.Browser",
+    ".var/app/com.microsoft.Edge",
+    "Library/Application Support/Google/Chrome",
+    "Library/Application Support/Google/Chrome Beta",
+    "Library/Application Support/Google/Chrome Dev",
+    "Library/Application Support/Google/Chrome Canary",
+    "Library/Application Support/Chromium",
+    "Library/Application Support/BraveSoftware",
+    "Library/Application Support/Microsoft Edge",
+    "Library/Application Support/Microsoft Edge Beta",
+    "Library/Application Support/Microsoft Edge Dev",
+    "Library/Application Support/Microsoft Edge Canary",
+    "Library/Application Support/Vivaldi",
+    "Library/Application Support/com.operasoftware.Opera",
+    "Library/Application Support/com.operasoftware.OperaGX",
+    "Library/Application Support/Arc",
+    "Library/Application Support/Firefox",
+    "Library/Application Support/LibreWolf",
+    "Library/Application Support/zen",
+    "Library/Caches/Google/Chrome",
+    "Library/Caches/Chromium",
+    "Library/Caches/BraveSoftware",
+    "Library/Caches/Microsoft Edge",
+    "Library/Caches/Firefox",
+    "Library/Caches/com.apple.Safari",
+    "Library/Safari",
+    "Library/Containers/com.apple.Safari",
+    "Library/Cookies",
+];
+/// Saved logins of cloud, code-host and package tools that a helper may ask the owner to reveal,
+/// read-only, for one session: a folder, or the one file a tool keeps its login in. Only these
+/// exact places: never a path inside one, never writable, never approved by a profile or a
+/// standing rule, and never the folders that hold HQ's own files, other agents' logins or ssh and
+/// signing keys, which stay refused. The cards on the web and the phone know the same list.
+pub const ASKABLE_CREDENTIAL_DIRS: &[&str] = &[
+    ".azure",
+    ".kube",
+    ".aws",
+    ".config/gcloud",
+    ".config/gh",
+    ".config/gws",
+    ".local/share/com.vercel.cli",
+    "Library/Application Support/com.vercel.cli",
+    ".cargo/credentials",
+    ".cargo/credentials.toml",
+    ".pypirc",
+    ".terraform.d/credentials.tfrc.json",
+];
 /// Another Claude account's directory (`~/.claude-<name>`).
 const OTHER_CLAUDE_PREFIX: &str = ".claude-";
 const DEFAULT_EGRESS_PORT: u16 = 443;
@@ -490,7 +565,7 @@ pub fn denied_path(path: &Path, home: &Path) -> Option<RefuseReason> {
         return Some(RefuseReason::HomeRoot);
     }
     let rest = p.strip_prefix(h.as_slice())?;
-    let named = DENIED_HOME_DIRS.iter().any(|d| {
+    let named = DENIED_HOME_DIRS.iter().chain(BROWSER_DATA_DIRS).any(|d| {
         let d: Vec<String> = Path::new(d)
             .components()
             .map(|c| c.as_os_str().to_string_lossy().to_lowercase())
@@ -808,7 +883,7 @@ mod tests {
             writable: vec!["/home/user/.kube".into()],
             ..mobile()
         };
-        for dir in [".azure", ".kube", ".aws", ".config/gcloud", ".config/gh"] {
+        for dir in ASKABLE_CREDENTIAL_DIRS {
             let path = format!("/home/user/{dir}");
             for profile in [None, Some(mobile()), Some(listed.clone())] {
                 assert_eq!(
@@ -840,6 +915,17 @@ mod tests {
             (Capability::FsRead, "/home/user/.hq"),
             (Capability::FsRead, "/home/user/.claude"),
             (Capability::FsRead, "/home/user/Library/Keychains"),
+            (Capability::FsWrite, "/home/user/.cargo/credentials.toml"),
+            (Capability::FsRead, "/home/user/.config/google-chrome"),
+            (
+                Capability::FsRead,
+                "/home/user/.config/google-chrome/Default/Cookies",
+            ),
+            (
+                Capability::FsRead,
+                "/home/user/Library/Application Support/Firefox/Profiles",
+            ),
+            (Capability::FsRead, "/home/user/Library/Application Support"),
         ] {
             assert!(
                 matches!(run(cap, path, p.clone()), Decision::Refuse(_)),

@@ -7,9 +7,10 @@
 //! A repository with no `.worktreeinclude` of its own falls back to [`DEFAULT_INCLUDE_FILE`] in
 //! the host's HQ folder, when the owner wrote one (`node_modules/` there warms every JS repo).
 
+use crate::git_wall::Needs;
 use std::io::Write;
 use std::path::{Component, Path};
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 
 /// The file that names what a new worktree gets.
 pub const INCLUDE_FILE: &str = ".worktreeinclude";
@@ -107,10 +108,13 @@ fn parent_inside(dst: &Path, target: &Path) -> Result<(), String> {
     Err("its folder is a link out of the worktree".into())
 }
 
-/// Copies `src` to `dst` (which does not exist yet), as a clone where the file system can.
-fn copy_path(src: &Path, dst: &Path) -> Result<(), String> {
+/// Copies `src` to `dst` (which does not exist yet), as a clone where the file system can. `src` is
+/// in a folder an agent may be writing to, and a folder on the way to it can be swapped for a link
+/// at any moment, so the copy is made where nothing of HQ's can be read (`git_wall`).
+fn copy_path(src: &Path, dst: &Path, target: &Path) -> Result<(), String> {
+    let cp = hq_sandbox::trusted_program("cp").unwrap_or_else(|| "cp".into());
     let run = |flags: &[&str]| {
-        Command::new("cp")
+        crate::git_wall::command(&cp, target, Needs::Nothing)
             .args(flags)
             .arg(src)
             .arg(dst)
@@ -190,7 +194,7 @@ pub fn copy_included(main: &Path, target: &Path, fallback: Option<&Path>) -> Cop
             done.not_copied.push(format!("{rel}: {e}"));
             continue;
         }
-        match copy_path(&main.join(&rel), &dst) {
+        match copy_path(&main.join(&rel), &dst, target) {
             Ok(()) => done.copied.push(rel),
             Err(e) => done.not_copied.push(format!("{rel}: {e}")),
         }
@@ -202,6 +206,7 @@ pub fn copy_included(main: &Path, target: &Path, fallback: Option<&Path>) -> Cop
 mod tests {
     use super::*;
     use std::fs;
+    use std::process::Command;
 
     fn git(dir: &Path, args: &[&str]) {
         let ok = Command::new("git")
@@ -354,5 +359,29 @@ mod tests {
         assert!(!safe_relative("/etc/passwd"));
         assert!(!safe_relative("a/../../b"));
         assert!(!safe_relative(""));
+    }
+
+    /// A folder on the way to a listed file, swapped for a link to HQ's own folder after the
+    /// listing: the copy is made behind the wall, so it finds nothing there.
+    #[test]
+    fn a_copy_through_a_swapped_folder_brings_nothing_of_hqs() {
+        let tmp = tempfile::tempdir_in(env!("CARGO_MANIFEST_DIR")).unwrap();
+        let root = tmp.path().canonicalize().unwrap();
+        let (main, target) = (root.join("main"), root.join("target"));
+        for d in [&main, &target, &crate::git_wall::test_run_dir()] {
+            fs::create_dir_all(d).unwrap();
+        }
+        let secret = crate::git_wall::test_run_dir().join("copy-secret");
+        fs::write(&secret, "TOP-SECRET-VALUE").unwrap();
+        fs::write(main.join("plain"), "mine").unwrap();
+        std::os::unix::fs::symlink(crate::git_wall::test_run_dir(), main.join("deps")).unwrap();
+        copy_path(&main.join("plain"), &target.join("plain"), &target).unwrap();
+        assert_eq!(fs::read_to_string(target.join("plain")).unwrap(), "mine");
+        let taken = copy_path(&main.join("deps/copy-secret"), &target.join("x"), &target);
+        if hq_sandbox::backend().is_some() {
+            assert!(taken.is_err());
+            assert!(!target.join("x").exists());
+        }
+        fs::remove_file(&secret).unwrap();
     }
 }

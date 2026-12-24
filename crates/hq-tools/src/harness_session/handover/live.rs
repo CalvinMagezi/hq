@@ -396,12 +396,24 @@ fn id_of(reply: &Value) -> Result<String> {
         .ok_or_else(|| anyhow!("the new session reported no id"))
 }
 
+/// Git in the helper's own folder, whose configuration, hooks and filters the helper may have
+/// written: run with every program they name turned off (`hq_host::hardened_git`).
 async fn git(dir: &str, args: &[&str]) -> Result<String> {
-    let out = tokio::process::Command::new("git")
-        .arg("-C")
-        .arg(dir)
+    #[cfg(unix)]
+    let mut cmd = hq_host::hardened_git(FsPath::new(dir))
+        .map(tokio::process::Command::from)
+        .ok_or_else(|| {
+            anyhow!("git cannot be run safely in {dir}: its filter settings could not be read")
+        })?;
+    // No coding-agent host runs there, so no helper wrote the folder.
+    #[cfg(not(unix))]
+    let mut cmd = {
+        let mut cmd = tokio::process::Command::new("git");
+        cmd.arg("-C").arg(dir);
+        cmd
+    };
+    let out = cmd
         .args(args)
-        .env("GIT_TERMINAL_PROMPT", "0")
         .stdin(std::process::Stdio::null())
         .output()
         .await?;

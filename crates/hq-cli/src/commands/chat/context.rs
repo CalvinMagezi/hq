@@ -97,42 +97,33 @@ pub(super) async fn augment_with_image_attachments(input: &str) -> String {
 
 // ── Project context helpers ──────────────────────────────────────
 
+/// What git in `cwd` prints, trimmed, running nothing the repository names: looking at a folder
+/// should not start something somebody left in it.
+fn git_says(cwd: &Path, args: &[&str]) -> Option<String> {
+    #[cfg(unix)]
+    let mut cmd = hq_host::hardened_git(cwd)?;
+    #[cfg(not(unix))]
+    let mut cmd = {
+        let mut cmd = std::process::Command::new("git");
+        cmd.current_dir(cwd);
+        cmd
+    };
+    let out = cmd.args(args).output().ok()?;
+    out.status
+        .success()
+        .then(|| String::from_utf8_lossy(&out.stdout).trim().to_string())
+}
+
 pub(super) fn detect_git_branch(cwd: &Path) -> String {
-    std::process::Command::new("git")
-        .args(["rev-parse", "--abbrev-ref", "HEAD"])
-        .current_dir(cwd)
-        .output()
-        .ok()
-        .and_then(|o| {
-            if o.status.success() {
-                Some(String::from_utf8_lossy(&o.stdout).trim().to_string())
-            } else {
-                None
-            }
-        })
-        .unwrap_or_else(|| "n/a".into())
+    git_says(cwd, &["rev-parse", "--abbrev-ref", "HEAD"]).unwrap_or_else(|| "n/a".into())
 }
 
 fn detect_git_status(cwd: &Path) -> String {
-    std::process::Command::new("git")
-        .args(["status", "--short"])
-        .current_dir(cwd)
-        .output()
-        .ok()
-        .and_then(|o| {
-            if o.status.success() {
-                let text = String::from_utf8_lossy(&o.stdout).to_string();
-                if text.trim().is_empty() {
-                    Some("clean".into())
-                } else {
-                    let lines: Vec<&str> = text.lines().collect();
-                    Some(format!("{} changed files", lines.len()))
-                }
-            } else {
-                None
-            }
-        })
-        .unwrap_or_else(|| "not a git repo".into())
+    match git_says(cwd, &["status", "--short"]) {
+        Some(text) if text.is_empty() => "clean".into(),
+        Some(text) => format!("{} changed files", text.lines().count()),
+        None => "not a git repo".into(),
+    }
 }
 
 /// Read project-level config files (CLAUDE.md, AGENTS.md, .hq/context.md).
@@ -147,20 +138,7 @@ fn read_project_context(cwd: &Path) -> String {
 
     let mut parts = Vec::new();
 
-    let git_root = std::process::Command::new("git")
-        .args(["rev-parse", "--show-toplevel"])
-        .current_dir(cwd)
-        .output()
-        .ok()
-        .and_then(|o| {
-            if o.status.success() {
-                Some(std::path::PathBuf::from(
-                    String::from_utf8_lossy(&o.stdout).trim().to_string(),
-                ))
-            } else {
-                None
-            }
-        });
+    let git_root = git_says(cwd, &["rev-parse", "--show-toplevel"]).map(std::path::PathBuf::from);
 
     let mut dir = cwd.to_path_buf();
     let stop_at = git_root.unwrap_or_else(|| cwd.to_path_buf());
