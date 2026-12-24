@@ -155,7 +155,7 @@ jobs:
       - name: Build web app
         working-directory: apps/hq-web
         run: |
-          bash "$GITHUB_WORKSPACE/scripts/ci/retry.sh" bun install --frozen-lockfile
+          bash "$GITHUB_WORKSPACE/scripts/ci/retry.sh" bun install --frozen-lockfile --ignore-scripts
           bun run build
 
       # nextest runs every test in its own process and does not stop at the first failing binary.
@@ -182,19 +182,23 @@ jobs:
   rust:
     name: Rust (clippy, test)
     if: always()
-    needs: [rust-lint, rust-test]
+    needs: [changes, rust-lint, rust-test]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
       - name: Lint and test passed or were skipped
         env:
+          CHANGES: ${{ needs.changes.result }}
+          RUST: ${{ needs.changes.outputs.rust }}
           LINT: ${{ needs.rust-lint.result }}
           TEST: ${{ needs.rust-test.result }}
         run: |
-          echo "lint=$LINT test=$TEST"
-          # Skipped is fine: the changes job found nothing Rust-relevant.
+          echo "changes=$CHANGES rust=$RUST lint=$LINT test=$TEST"
+          # A job is also skipped when `changes` itself failed, so skipped only counts as a pass when
+          # `changes` ran and found nothing Rust-relevant.
+          [ "$CHANGES" = success ] || exit 1
           for r in "$LINT" "$TEST"; do
-            case "$r" in success | skipped) ;; *) exit 1 ;; esac
+            case "$RUST:$r" in *:success | false:skipped) ;; *) exit 1 ;; esac
           done
 
   # GitHub often has no Mac runner to give, so the macOS build is split. Every Rust change is
@@ -421,7 +425,7 @@ jobs:
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
           bun-version: ${{ env.BUN_VERSION }}
-      - run: bun install --frozen-lockfile
+      - run: bun install --frozen-lockfile --ignore-scripts
       - run: bun run typecheck
       - run: bun test
       - run: bun run build
@@ -462,6 +466,9 @@ jobs:
           tool: cargo-audit@0.23.0,cargo-deny@0.22.3
       - run: cargo audit
       - run: cargo deny check
+      # The Mac app has its own Cargo.lock (it is its own workspace), so it is checked by itself.
+      - name: The Mac app's own lock file
+        run: cargo deny --manifest-path apps/desktop/src-tauri/Cargo.toml --config apps/desktop/src-tauri/deny.toml check advisories bans sources
 
   secrets:
     name: Secret scan (gitleaks)
@@ -512,6 +519,8 @@ jobs:
         run: bash scripts/release/fallback-test.sh
       - name: A release re-attaches the Android apps that did not change (fake apksigner)
         run: bash scripts/release/android-reuse-test.sh
+      - name: Android signing keeps the key to itself (fake apksigner)
+        run: bash scripts/release/android-sign-test.sh
       - name: Android stable seq floor (fake gh)
         run: bash scripts/release/android-seq-test.sh
       - name: Stable auto-promote picks only soaked, newer main releases
@@ -585,7 +594,7 @@ jobs:
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
           bun-version: ${{ env.BUN_VERSION }}
-      - run: bun install --frozen-lockfile
+      - run: bun install --frozen-lockfile --ignore-scripts
       - run: bun run build
       - name: Internal links, alt text, banned copy, external requests, meta
         run: bun run check
@@ -610,7 +619,7 @@ jobs:
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
           bun-version: ${{ env.BUN_VERSION }}
-      - run: bun install --frozen-lockfile
+      - run: bun install --frozen-lockfile --ignore-scripts
       - run: bun run typecheck
       - run: bun test
       - run: bun run build

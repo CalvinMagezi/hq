@@ -1056,3 +1056,40 @@ async fn a_sleeping_peer_falls_through_to_brave_and_is_cooled_down() {
             .any(|a| a.provider == "peer" && !a.outcome.starts_with("ok"))
     );
 }
+
+#[test]
+fn a_page_that_nests_without_end_is_read_up_to_there_and_cannot_stop_hq() {
+    // Ten thousand nested lists used to overflow the stack, and so end the process.
+    for deep in [
+        "<ul><li>x ",
+        "<blockquote>x ",
+        "<div>x ",
+        "<table><tr><td>x ",
+        "<b><i>x ",
+    ] {
+        let html = format!(
+            "<html><head><title>T</title></head><body><p>First words.</p><script>no()</script>{}",
+            deep.repeat(50_000)
+        );
+        let page = read_page(&html, "https://example.com/");
+        assert!(page.cut && !page.shell);
+        assert!(page.content.contains("First words."), "{}", page.content);
+        assert!(!page.content.contains("no()"));
+    }
+}
+
+#[test]
+fn an_ordinary_page_is_read_as_an_article_and_a_shell_is_called_one() {
+    let line = "<p>A paragraph that says something of use to whoever asked for it.</p>";
+    let html = format!("<html><body><main>{}</main></body></html>", line.repeat(20));
+    let page = read_page(&html, "https://example.com/");
+    assert_eq!(page.method, METHOD_ARTICLE);
+    assert!(!page.cut && !page.shell);
+
+    let shell = format!(
+        "<html><body><div id=root></div><script>{}</script></body></html>",
+        "a();".repeat(5_000)
+    );
+    let page = read_page(&shell, "https://example.com/");
+    assert!(page.shell && !page.cut);
+}

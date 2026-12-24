@@ -6,6 +6,55 @@
 use super::*;
 use std::collections::HashSet;
 
+/// Everything a caller said about the work, as the one text the helper is given: each `(lead, text)`
+/// in order, a part left out when it is blank or an earlier part already says it. HQ holds a helper
+/// to its goal and its definition of done, so both have to reach it.
+pub(crate) fn whole_ask(parts: &[(&str, &str)]) -> String {
+    let mut ask = String::new();
+    for (lead, text) in parts {
+        let text = text.trim();
+        if text.is_empty() || ask.contains(text) {
+            continue;
+        }
+        if !ask.is_empty() {
+            ask.push_str("\n\n");
+        }
+        ask.push_str(lead);
+        ask.push_str(text);
+    }
+    ask
+}
+
+/// What a `harness_session_spawn` call with `args` types, before any skills. The approval card
+/// quotes this same text.
+pub(crate) fn typed_by_spawn(args: &Value) -> String {
+    let text = |k: &str| args.get(k).and_then(Value::as_str).unwrap_or_default();
+    whole_ask(&[
+        ("", text("prompt")),
+        ("Goal: ", text("goal")),
+        ("Done when: ", text("done_criteria")),
+    ])
+}
+
+/// What a `work_intake` call types when it writes a prompt of its own; `None` when it does not and
+/// the task's stored text is used. The approval card quotes this same text.
+pub(crate) fn typed_by_handoff(
+    prompt: &str,
+    description: &str,
+    acceptance: &str,
+) -> Option<String> {
+    (!prompt.trim().is_empty()).then(|| {
+        whole_ask(&[
+            ("", prompt),
+            ("", description),
+            (
+                &format!("{}\n", super::handoff::ACCEPTANCE_HEADING),
+                acceptance,
+            ),
+        ])
+    })
+}
+
 /// Words per shingle: long enough that ordinary phrasing does not collide.
 const SHINGLE_WORDS: usize = 6;
 /// Shared shingles below this never count: quoting one acceptance line to say it

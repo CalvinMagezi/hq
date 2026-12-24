@@ -1,0 +1,1 @@
+A photo you attach is now shown to Gemini and Claude too, so "what is this?" works. Before, only GPT and DeepSeek models got it and the others got just the words in it. A model that cannot see pictures is told so, instead of guessing. The copy that is sent leaves out where and when the photo was taken, and a broken or oversized picture no longer fails the whole message.

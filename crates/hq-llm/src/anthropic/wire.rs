@@ -43,7 +43,12 @@ pub(crate) fn build_messages_body(
     let mut system_parts: Vec<String> = Vec::new();
     let mut messages: Vec<serde_json::Value> = Vec::new();
 
-    for m in &req.messages {
+    let source = if crate::models::model_sees_pictures(&req.model) {
+        std::borrow::Cow::Borrowed(req.messages.as_slice())
+    } else {
+        crate::tool_images::in_words(&req.messages)
+    };
+    for m in source.iter() {
         match m.role {
             MessageRole::System => {
                 if !m.content.is_empty() {
@@ -51,7 +56,8 @@ pub(crate) fn build_messages_body(
                 }
             }
             MessageRole::User => {
-                let mut blocks = Vec::new();
+                // Photos before words: Claude reads them best in that order.
+                let mut blocks = image_blocks(&m.image_parts);
                 if !m.content.is_empty() {
                     blocks.push(serde_json::json!({"type": "text", "text": m.content}));
                 }

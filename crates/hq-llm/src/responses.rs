@@ -64,11 +64,11 @@ fn push_assistant_items(msg: &ChatMessage, input: &mut Vec<Value>) {
 pub fn build_body(request: &ChatRequest, stream: bool) -> Value {
     let mut instructions = Vec::new();
     let mut input = Vec::new();
-    // Pictures a tool returned ride in a user turn after the tool results, or become a line of
-    // words for a model that cannot see them.
+    // The owner's photos go with their message and a tool's pictures in a user turn after the tool
+    // results. For a model that cannot see they become a line of words.
     let source = crate::tool_images::lift(
         &request.messages,
-        crate::models::model_reads_tool_pictures(&request.model),
+        crate::models::model_sees_pictures(&request.model),
     );
     for msg in source.iter() {
         match msg.role {

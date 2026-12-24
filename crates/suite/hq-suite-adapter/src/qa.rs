@@ -16,7 +16,7 @@ use std::path::Path;
 
 use anyhow::{Context, Result};
 use hq_suite_calc::{Value, column_name};
-use hq_suite_md::{BlockType, Document, TypedBlock};
+use hq_suite_md::{Document, TypedBlock};
 use hq_suite_store::SuitePaths;
 
 /// Most formula errors listed by cell; the rest are counted.
@@ -163,16 +163,6 @@ pub fn formula_errors(text: &str) -> (Vec<CellError>, usize) {
     let doc = Document::parse(text);
     let blocks: Vec<TypedBlock> = doc.typed_blocks().filter_map(|(_, b)| b.ok()).collect();
     let note = crate::sheets::NoteBook::new(&blocks);
-    let names: Vec<String> = blocks
-        .iter()
-        .filter(|b| b.ty == BlockType::Sheet)
-        .enumerate()
-        .map(|(i, b)| {
-            b.info
-                .get("name")
-                .map_or_else(|| format!("Sheet{}", i + 1), str::to_string)
-        })
-        .collect();
     let (mut listed, mut total) = (Vec::new(), 0usize);
     for (sheet, table) in note.tables.iter().enumerate() {
         for (r, row) in table.iter().enumerate() {
@@ -186,7 +176,7 @@ pub fn formula_errors(text: &str) -> (Vec<CellError>, usize) {
                 total += 1;
                 if listed.len() < MAX_LISTED_ERRORS {
                     listed.push(CellError {
-                        sheet: names.get(sheet).cloned().unwrap_or_default(),
+                        sheet: note.names.get(sheet).cloned().unwrap_or_default(),
                         cell: format!("{}{}", column_name(c as u32), r + 1),
                         error: e.to_string(),
                         formula: cell.trim().to_string(),
@@ -235,6 +225,34 @@ mod tests {
     }
 
     const SHEET: &str = "---\ntitle: Sales\nsuite_kind: sheet\n---\n\n```sheet name=Sales types=\"text,ugx,ugx,pct\"\n| Month | Revenue | Costs | Margin |\n|---|---|---|---|\n| Sep | 0 | 100 | =(B2-C2)/B2 |\n| Oct | 500 | 100 | =(B3-C3)/B3 |\n| Total | =SUM(B2:B3) | =SUM(C2:C3) | =Nope(B4) |\n```\n";
+
+    #[test]
+    fn a_sheet_is_called_the_same_by_the_check_the_formulas_and_the_file() {
+        let block = |head: &str| {
+            format!(
+                "```sheet{head} types=\"int,int\"\n| A | B |\n|---|---|\n| 0 | =1/A2 |\n```\n\n"
+            )
+        };
+        let text = [
+            block(""),
+            block(" name=Plan"),
+            block(" name=Plan"),
+            block(""),
+        ]
+        .concat();
+        let (listed, _) = formula_errors(&text);
+        let names: Vec<&str> = listed.iter().map(|e| e.sheet.as_str()).collect();
+        assert_eq!(names, ["Sheet1", "Plan", "Plan 2", "Sheet4"]);
+        let warned = crate::author::sheet_warnings(std::path::Path::new("."), &text, "a.md")
+            .unwrap()
+            .join("\n");
+        for name in names {
+            assert!(
+                warned.contains(&format!("Sheet \"{name}\"")),
+                "{name}: {warned}"
+            );
+        }
+    }
 
     #[test]
     fn every_formula_that_errors_is_found_by_cell_not_only_the_first_few() {

@@ -279,15 +279,6 @@ fn replace_cell_in_line(line: &str, col: usize, new: &str) -> Result<String> {
     Ok(parts.join("|"))
 }
 
-fn sheet_name(blocks: &[TypedBlock], n: usize) -> String {
-    blocks
-        .iter()
-        .filter(|b| b.ty == BlockType::Sheet)
-        .nth(n)
-        .and_then(|b| b.info.get("name"))
-        .map_or_else(|| format!("Sheet{}", n + 1), str::to_string)
-}
-
 /// Works out how `change` to the rows or columns of table `t` rewrites every formula and block that
 /// reads them. Cells (table row, column) for which `gone` is true are being deleted and are not
 /// rewritten. Nothing is written here.
@@ -308,7 +299,8 @@ fn plan_shift(
         .filter_map(|(i, b)| b.ok().map(|b| (i, b)))
         .collect();
     let blocks: Vec<TypedBlock> = all.iter().map(|(_, b)| b.clone()).collect();
-    let edited = sheet_name(&blocks, t.sheet);
+    let names = crate::sheets::sheet_names(&blocks);
+    let edited = names.get(t.sheet).cloned().unwrap_or_default();
     let mut out = Shift {
         own: Vec::new(),
         ops: Vec::new(),
@@ -344,7 +336,7 @@ fn plan_shift(
         .enumerate()
         .filter(|(k, _)| *k != t.sheet)
     {
-        let name = sheet_name(&blocks, k);
+        let name = names.get(k).cloned().unwrap_or_default();
         let other = match load(doc, k, None) {
             Ok(o) => o,
             Err(e) => {
@@ -1042,16 +1034,7 @@ pub fn add_sheet(doc: &Document, args: &Value) -> Result<Planned> {
         bail!("a sheet name cannot hold any of [ ] : * ? / \\ ! ' \" ` or a line break");
     }
     let blocks: Vec<TypedBlock> = doc.typed_blocks().filter_map(|(_, b)| b.ok()).collect();
-    let existing: Vec<String> = blocks
-        .iter()
-        .filter(|b| b.ty == BlockType::Sheet)
-        .enumerate()
-        .map(|(i, b)| {
-            b.info
-                .get("name")
-                .map_or_else(|| format!("Sheet{}", i + 1), str::to_string)
-        })
-        .collect();
+    let existing: Vec<String> = crate::sheets::sheet_names(&blocks);
     if existing.iter().any(|n| n.eq_ignore_ascii_case(&name)) {
         bail!("this note already has a sheet called `{name}`");
     }

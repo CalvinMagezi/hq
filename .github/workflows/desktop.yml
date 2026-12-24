@@ -62,7 +62,7 @@ jobs:
         with:
           workspaces: apps/desktop/src-tauri
 
-      - run: bun install --frozen-lockfile
+      - run: bun install --frozen-lockfile --ignore-scripts
       - run: bun run typecheck
       - run: bun run test
       - run: bun run build:ui
