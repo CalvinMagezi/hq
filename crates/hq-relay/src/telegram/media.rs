@@ -49,23 +49,19 @@ fn with_inventory(files: &[FileEntry], body: &str) -> String {
     }
 }
 
-/// Longest stored name kept from a sender's file name, in characters.
-const MAX_SENT_NAME_CHARS: usize = 100;
+/// Longest stored name kept from a sender's file name, in bytes. With the id in front it stays
+/// under the 255 a file system allows.
+const MAX_SENT_NAME_BYTES: usize = 160;
 
 /// The last path component of a sender-chosen file name, with control
 /// characters dropped. `None` when nothing usable is left (empty, `.`, `..`).
 /// Both separators count, so `..\..\x` and `/etc/x` reduce to `x`.
 fn safe_file_name(raw: &str) -> Option<String> {
     let base = raw.rsplit(['/', '\\']).next().unwrap_or(raw);
-    let cleaned: String = base
-        .chars()
-        .filter(|c| !c.is_control())
-        .take(MAX_SENT_NAME_CHARS)
-        .collect();
-    let cleaned = cleaned.trim();
-    match cleaned {
+    let cleaned: String = base.chars().filter(|c| !c.is_control()).collect();
+    match cleaned.trim() {
         "" | "." | ".." => None,
-        name => Some(name.to_string()),
+        name => Some(hq_core::text::short_file_name(name, MAX_SENT_NAME_BYTES)),
     }
 }
 
