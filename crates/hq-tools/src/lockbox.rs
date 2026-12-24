@@ -190,6 +190,33 @@ pub fn changes_something(args: &Value) -> bool {
     Call::parse(args).map_or(true, |c| !c.only_reads())
 }
 
+/// What a request that changes something goes to, for the Skip permissions switch: the site and path,
+/// the GraphQL document if it sends one, and whether it deletes. `None` for one that only looks, or
+/// that the tool refuses anyway.
+pub(crate) fn change(args: &Value) -> Option<Change> {
+    let call = Call::parse(args).ok().filter(|c| !c.only_reads())?;
+    let document = call
+        .body_json()
+        .and_then(|b| b.get("query").and_then(Value::as_str).map(str::to_string));
+    Some(Change {
+        place: format!(
+            "{}{}",
+            call.url.host_str().unwrap_or("").to_ascii_lowercase(),
+            call.url.path()
+        ),
+        path: call.url.path().to_string(),
+        document: document.unwrap_or_default(),
+        deletes: call.method == Method::DELETE,
+    })
+}
+
+pub(crate) struct Change {
+    pub(crate) place: String,
+    pub(crate) path: String,
+    pub(crate) document: String,
+    pub(crate) deletes: bool,
+}
+
 /// What a call would do, for the approval card.
 pub fn describe(args: &Value) -> Option<String> {
     let call = Call::parse(args).ok()?;

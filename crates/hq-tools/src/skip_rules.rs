@@ -318,6 +318,33 @@ fn whole_place(word: &str, vault: Option<&str>) -> bool {
     }
 }
 
+/// Sites that move money.
+pub(crate) const PAYMENT_HOSTS: &[&str] = &[
+    "api.stripe.com",
+    "api.paypal.com",
+    "api.flutterwave.com",
+    "api.paystack.co",
+    "momodeveloper.mtn.com",
+    "openapi.airtel.africa",
+];
+
+/// Sites that carry a message to somebody.
+pub(crate) const CHAT_HOSTS: &[&str] = &[
+    "api.telegram.org",
+    "hooks.slack.com",
+    "slack.com/api/chat.",
+    "discord.com/api",
+    "api.twilio.com",
+    "api.sendgrid.com",
+    "api.resend.com",
+    "api.postmarkapp.com",
+    "api.mailgun.net",
+    "graph.facebook.com",
+    "api.africastalking.com",
+    "smtp://",
+    "smtps://",
+];
+
 /// Whether one of the commands pays.
 pub(crate) fn pays(lines: &Lines) -> bool {
     lines.any(|program, rest| {
@@ -327,14 +354,6 @@ pub(crate) fn pays(lines: &Lines) -> bool {
                 .iter()
                 .any(|v| rest.iter().any(|w| w == v)),
             "curl" | "wget" | "http" | "https" | "xh" => {
-                const PAYMENT_HOSTS: &[&str] = &[
-                    "api.stripe.com",
-                    "api.paypal.com",
-                    "api.flutterwave.com",
-                    "api.paystack.co",
-                    "momodeveloper.mtn.com",
-                    "openapi.airtel.africa",
-                ];
                 PAYMENT_HOSTS.iter().any(|h| text.contains(h)) && sends_a_body(&text)
             }
             // A USSD code moves mobile money.
@@ -399,21 +418,6 @@ pub(crate) fn writes_to_people(lines: &Lines) -> bool {
                 .any(|a| text.contains(a)),
             "service" => text.contains("isms") || text.contains("call phone"),
             "curl" | "wget" | "http" | "https" | "xh" => {
-                const CHAT_HOSTS: &[&str] = &[
-                    "api.telegram.org",
-                    "hooks.slack.com",
-                    "slack.com/api/chat.",
-                    "discord.com/api",
-                    "api.twilio.com",
-                    "api.sendgrid.com",
-                    "api.resend.com",
-                    "api.postmarkapp.com",
-                    "api.mailgun.net",
-                    "graph.facebook.com",
-                    "api.africastalking.com",
-                    "smtp://",
-                    "smtps://",
-                ];
                 CHAT_HOSTS.iter().any(|h| text.contains(h))
                     && (sends_a_body(&text) || text.contains("/sendmessage"))
             }

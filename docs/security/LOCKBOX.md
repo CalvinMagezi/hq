@@ -52,6 +52,10 @@ itself, only for the item's own sites, over https, and follows no redirect. The 
 taken out before anybody reads it, and counts as text from outside. A look (a GET, a search or a filter
 query) runs without asking. Anything that changes something at the tool shows the owner a card first.
 
+While **Skip permissions** is on, a change runs without a card too, except one that pays or writes to
+somebody else, judged by the site, the address and a GraphQL change's own words. Once the chat has read
+text from outside, a delete waits as well (`docs/security/SKIP_PERMISSIONS.md`).
+
 A remote MCP server can use an item too: `api_key: lockbox:<name>` in its settings.
 
 HQ itself and the owner need no permission. A helper or another device does: who, which item, reading
