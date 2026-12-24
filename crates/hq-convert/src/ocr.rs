@@ -1,15 +1,17 @@
 //! On-device OCR: the Vision framework on macOS, a system `tesseract` on Linux.
 //!
 //! On macOS a bundled Swift script is compiled once with `swiftc` (ships with
-//! the Xcode Command Line Tools) and the binary is cached in the temp dir.
+//! the Xcode Command Line Tools) and the binary is cached in HQ's own folder.
 //! Deterministic and offline: extraction never touches an LLM, so it works
 //! the same regardless of which model is currently answering.
 
 use std::path::Path;
+#[cfg(any(target_os = "macos", all(test, unix)))]
+use std::path::PathBuf;
 
 use crate::types::ConvertError;
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", all(test, unix)))]
 const VISION_OCR_SCRIPT: &str = include_str!("../assets/vision_ocr.swift");
 
 /// On-device text extraction from images.
@@ -132,51 +134,72 @@ const PDF_OCR_MAX_PAGES: u32 = 20;
 /// not just in memory. `swift <script>` re-interprets from source every
 /// call, ~1.2s dominated by interpreter startup; `swiftc` compiles once.
 #[cfg(target_os = "macos")]
-static COMPILED_BINARY: tokio::sync::OnceCell<std::path::PathBuf> =
-    tokio::sync::OnceCell::const_new();
+static COMPILED_BINARY: tokio::sync::OnceCell<PathBuf> = tokio::sync::OnceCell::const_new();
 
 #[cfg(target_os = "macos")]
 async fn compiled_binary_path() -> Result<&'static Path, ConvertError> {
     COMPILED_BINARY
         .get_or_try_init(|| async {
-            use std::hash::{Hash, Hasher};
-            let mut hasher = std::collections::hash_map::DefaultHasher::new();
-            VISION_OCR_SCRIPT.hash(&mut hasher);
-            let hash = hasher.finish();
-
-            let cache_dir = std::env::temp_dir().join("hq-vision-ocr");
-            tokio::fs::create_dir_all(&cache_dir)
-                .await
-                .map_err(ConvertError::Io)?;
-            let bin_path = cache_dir.join(format!("vision_ocr_{hash:x}"));
-
-            if !bin_path.exists() {
-                let script_path = cache_dir.join(format!("vision_ocr_{hash:x}.swift"));
-                tokio::fs::write(&script_path, VISION_OCR_SCRIPT)
-                    .await
-                    .map_err(ConvertError::Io)?;
-                let status = tokio::process::Command::new("swiftc")
-                    .kill_on_drop(true)
-                    .arg("-O")
-                    .arg("-o")
-                    .arg(&bin_path)
-                    .arg(&script_path)
-                    .status()
-                    .await
-                    .map_err(|e| {
-                        ConvertError::Other(format!("failed to compile OCR script: {e}"))
-                    })?;
-                let _ = tokio::fs::remove_file(&script_path).await;
-                if !status.success() {
-                    return Err(ConvertError::Other(
-                        "swiftc failed to compile vision_ocr.swift".to_string(),
-                    ));
-                }
-            }
-            Ok(bin_path)
+            let home = dirs::home_dir()
+                .ok_or_else(|| ConvertError::Other("no home folder for the OCR program".into()))?;
+            compiled_in(&program_dir(&home), Path::new("swiftc")).await
         })
         .await
-        .map(|p| p.as_path())
+        .map(PathBuf::as_path)
+}
+
+/// Where the compiled program is kept. HQ runs whatever it finds there, so it is HQ's own folder,
+/// which no helper can write, and never the shared temporary folder.
+#[cfg(any(target_os = "macos", all(test, unix)))]
+fn program_dir(home: &Path) -> PathBuf {
+    home.join(".hq").join("ocr")
+}
+
+/// The program for the bundled script in `dir`, compiled with `compiler` when it is not there yet.
+/// It is built under a name of its own and moved into place, so a build cut short is never used.
+#[cfg(any(target_os = "macos", all(test, unix)))]
+async fn compiled_in(dir: &Path, compiler: &Path) -> Result<PathBuf, ConvertError> {
+    use std::hash::{Hash, Hasher};
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    VISION_OCR_SCRIPT.hash(&mut hasher);
+    let program = dir.join(format!("vision_ocr_{:x}", hasher.finish()));
+    if program.is_file() {
+        return Ok(program);
+    }
+    let mut builder = tokio::fs::DirBuilder::new();
+    builder.recursive(true);
+    #[cfg(unix)]
+    builder.mode(0o700);
+    builder.create(dir).await.map_err(ConvertError::Io)?;
+    let work = tempfile::Builder::new()
+        .prefix(".build-")
+        .tempdir_in(dir)
+        .map_err(ConvertError::Io)?;
+    let (script, built) = (
+        work.path().join("vision_ocr.swift"),
+        work.path().join("out"),
+    );
+    tokio::fs::write(&script, VISION_OCR_SCRIPT)
+        .await
+        .map_err(ConvertError::Io)?;
+    let status = tokio::process::Command::new(compiler)
+        .kill_on_drop(true)
+        .arg("-O")
+        .arg("-o")
+        .arg(&built)
+        .arg(&script)
+        .status()
+        .await
+        .map_err(|e| ConvertError::Other(format!("failed to compile OCR script: {e}")))?;
+    if !status.success() {
+        return Err(ConvertError::Other(
+            "swiftc failed to compile vision_ocr.swift".to_string(),
+        ));
+    }
+    tokio::fs::rename(&built, &program)
+        .await
+        .map_err(ConvertError::Io)?;
+    Ok(program)
 }
 
 impl OcrEngine {
@@ -356,6 +379,53 @@ async fn find_tesseract_bin() -> Result<String, ConvertError> {
     Err(ConvertError::Other(
         "tesseract not found. Install: apt install tesseract-ocr".to_string(),
     ))
+}
+
+#[cfg(all(test, unix))]
+mod compiled_program_tests {
+    use super::*;
+
+    /// HQ runs the compiled program with its own reach, so it lives where helpers cannot write.
+    #[tokio::test]
+    async fn the_compiled_program_is_kept_in_hqs_own_private_folder() {
+        use std::os::unix::fs::PermissionsExt;
+        let home = tempfile::tempdir().unwrap();
+        let compiler = home.path().join("compiler.sh");
+        // $1 -O, $2 -o, $3 the output, $4 the script.
+        std::fs::write(
+            &compiler,
+            "#!/bin/sh\necho built >> \"$0.log\"\ncp \"$4\" \"$3\"\n",
+        )
+        .unwrap();
+        std::fs::set_permissions(&compiler, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+        let dir = program_dir(home.path());
+        assert!(dir.starts_with(home.path().join(".hq")));
+        let first = compiled_in(&dir, &compiler).await.unwrap();
+        assert_eq!(first.parent(), Some(dir.as_path()));
+        assert_eq!(std::fs::read_to_string(&first).unwrap(), VISION_OCR_SCRIPT);
+        assert_eq!(
+            std::fs::metadata(&dir).unwrap().permissions().mode() & 0o777,
+            0o700
+        );
+        assert_eq!(
+            std::fs::read_dir(&dir).unwrap().count(),
+            1,
+            "no half-made file is left"
+        );
+
+        assert_eq!(compiled_in(&dir, &compiler).await.unwrap(), first);
+        let log = std::fs::read_to_string(home.path().join("compiler.sh.log")).unwrap();
+        assert_eq!(log.lines().count(), 1, "compiled once");
+    }
+
+    #[tokio::test]
+    async fn a_failed_compile_leaves_nothing_to_run() {
+        let home = tempfile::tempdir().unwrap();
+        let dir = program_dir(home.path());
+        assert!(compiled_in(&dir, Path::new("false")).await.is_err());
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 0);
+    }
 }
 
 #[cfg(all(test, target_os = "macos"))]
