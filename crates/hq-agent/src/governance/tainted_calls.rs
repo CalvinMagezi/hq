@@ -14,6 +14,10 @@ use super::taint::TaintTracker;
 /// addresses (an article slug, a few tracking parameters) fit well under it; a paragraph of
 /// notes or a key encoded into the URL does not.
 const MAX_UNASKED_URL_DATA_BYTES: usize = 200;
+/// Bytes all the composed addresses of one turn may carry together, counting any name put in front
+/// of the site the owner named. Enough for a dozen ordinary guesses at a page on their site; not
+/// for notes sent out one short piece at a time.
+const MAX_COMPOSED_BYTES_PER_TURN: usize = 600;
 /// Fetches a session may make once tainted. A cost brake and a bound on what choosing among
 /// seen addresses can carry out.
 const MAX_TAINTED_FETCHES_PER_SESSION: usize = 30;
@@ -320,6 +324,15 @@ fn data_bytes(url: &url::Url) -> usize {
         + url.fragment().map_or(0, |f| f.len() + 1)
 }
 
+/// Bytes of a composed address on a site the owner named that the model chose: [`data_bytes`] and
+/// whatever stands in front of the named site in the host.
+fn composed_bytes(url: &url::Url, taint: &TaintTracker) -> usize {
+    data_bytes(url)
+        + url
+            .host_str()
+            .map_or(0, |h| taint.bytes_before_named_host(h))
+}
+
 /// Whether a composed address is too small to carry notes out: a short path and query, and no name
 /// or password in front of the host, which is sent to the site like the rest.
 fn short_and_plain(url: &url::Url) -> bool {
@@ -346,7 +359,8 @@ pub fn fetch_site(tool: &str, args: &Value) -> Option<String> {
 /// approval: what matters is whether the call can carry bytes the model wrote out of HQ, which
 /// code can judge. A fetch of exactly an address HQ saw arrive from outside carries none. An
 /// address on a host the owner named in this chat, or a site the owner allowed, may still be
-/// composed, up to [`MAX_UNASKED_URL_DATA_BYTES`] of path and query. A search query may be long
+/// composed, up to [`MAX_UNASKED_URL_DATA_BYTES`] of path and query each and
+/// [`MAX_COMPOSED_BYTES_PER_TURN`] together. A search query may be long
 /// up to [`MAX_QUERY_CHARS`].
 pub(super) fn web_refusal(tool: &str, args: &Value, taint: &TaintTracker) -> Option<String> {
     if !taint.is_tainted() {
@@ -357,6 +371,13 @@ pub(super) fn web_refusal(tool: &str, args: &Value, taint: &TaintTracker) -> Opt
             let url = args.get("url").and_then(Value::as_str)?;
             if let Some(refusal) = fetch_refusal(url, taint) {
                 return Some(refusal);
+            }
+            if !taint.url_seen(url)
+                && let Ok(parsed) = url::Url::parse(url.trim())
+                && !taint
+                    .spend_composed(composed_bytes(&parsed, taint), MAX_COMPOSED_BYTES_PER_TURN)
+            {
+                return Some(super::seen_urls::REFUSAL.to_string());
             }
             (taint.count_fetch() > MAX_TAINTED_FETCHES_PER_SESSION).then(|| {
                 format!(
@@ -402,8 +423,11 @@ fn fetch_refusal(raw: &str, taint: &TaintTracker) -> Option<String> {
     if taint.url_seen(raw) {
         return None;
     }
-    let named_and_short =
-        url.host_str().is_some_and(|h| taint.owner_named_host(h)) && short_and_plain(&url);
+    let bytes = composed_bytes(&url, taint);
+    let named_and_short = url.host_str().is_some_and(|h| taint.owner_named_host(h))
+        && short_and_plain(&url)
+        && bytes <= MAX_UNASKED_URL_DATA_BYTES
+        && taint.composed_bytes() + bytes <= MAX_COMPOSED_BYTES_PER_TURN;
     (!named_and_short).then(|| super::seen_urls::REFUSAL.to_string())
 }
 
@@ -613,6 +637,40 @@ mod tests {
             None,
             "a long address HQ saw is still fine"
         );
+    }
+
+    #[test]
+    fn composed_addresses_on_a_named_site_share_one_small_allowance() {
+        let taint = tainted();
+        taint.note_owner_words("read https://blog.example.com/post for me");
+        taint.note_seen_text("<a href=\"https://blog.example.com/seen\">next</a>");
+        let refused =
+            |url: &str| web_refusal("web_fetch", &json!({ "url": url }), &taint).is_some();
+        // A handful of ordinary guesses is what the owner's site is for.
+        for page in ["/about", "/archive/2026", "/tags/rust?page=2"] {
+            assert!(!refused(&format!("https://blog.example.com{page}")));
+        }
+        // Text sent piece by piece runs out, in the path and in front of the host alike.
+        let piece = "a".repeat(60);
+        let sent = (0..20)
+            .filter(|i| !refused(&format!("https://blog.example.com/{i}/{piece}")))
+            .count();
+        assert!(sent < 10, "{sent} pieces left");
+        assert!(refused(&format!("https://{piece}.blog.example.com/")));
+        // Pages the site itself linked, and the one the owner pasted, still open.
+        assert!(!refused("https://blog.example.com/seen"));
+        assert!(!refused("https://blog.example.com/post"));
+    }
+
+    #[test]
+    fn a_long_name_in_front_of_a_named_site_counts_as_data() {
+        let taint = tainted();
+        taint.note_owner_words("read https://blog.example.com/post for me");
+        let label = "b".repeat(60);
+        let url = format!("https://{label}.{label}.{label}.{label}.blog.example.com/");
+        assert!(web_refusal("web_fetch", &json!({ "url": url }), &taint).is_some());
+        let near = json!({ "url": "https://www.blog.example.com/" });
+        assert_eq!(web_refusal("web_fetch", &near, &taint), None);
     }
 
     #[test]

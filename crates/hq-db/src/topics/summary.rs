@@ -26,6 +26,8 @@ pub struct Summary {
     pub covers: i64,
     /// Built from words that did not come from the owner: never shown to a model.
     pub tainted: bool,
+    /// What the owner may want to say next, in their words. Empty for a tainted summary.
+    pub prompts: Vec<String>,
     pub model: String,
     pub updated_at: String,
 }
@@ -37,7 +39,7 @@ const COVERS_SQL: &str = "SELECT COUNT(*) FROM topic_messages tm
    WHERE tm.topic_id = ?1 AND (m.created_at, m.rowid) <= (u.created_at, u.rowid)";
 
 const COLUMNS: &str =
-    "topic_id, summary, line, upto_message_id, covers, tainted, model, updated_at";
+    "topic_id, summary, line, upto_message_id, covers, tainted, model, updated_at, prompts";
 
 fn row(r: &rusqlite::Row<'_>) -> rusqlite::Result<Summary> {
     Ok(Summary {
@@ -49,6 +51,10 @@ fn row(r: &rusqlite::Row<'_>) -> rusqlite::Result<Summary> {
         tainted: r.get::<_, i64>(5)? != 0,
         model: r.get(6)?,
         updated_at: r.get(7)?,
+        prompts: r
+            .get::<_, Option<String>>(8)?
+            .and_then(|p| serde_json::from_str(&p).ok())
+            .unwrap_or_default(),
     })
 }
 
@@ -96,7 +102,21 @@ pub fn valid_lines(conn: &Connection) -> Result<std::collections::HashMap<String
     Ok(rows.collect::<rusqlite::Result<_>>()?)
 }
 
-/// Writes (or replaces) a topic's summary, read up to `upto_message_id`.
+/// Keeps what the summary's writer suggested the owner may say next. A tap sends the words as the
+/// owner's own, so nothing is kept from a summary built from outside text.
+pub fn save_prompts(conn: &Connection, topic_id: &str, prompts: &[String]) -> Result<()> {
+    if prompts.is_empty() {
+        return Ok(());
+    }
+    conn.execute(
+        "UPDATE topic_summaries SET prompts = ?2 WHERE topic_id = ?1 AND tainted = 0",
+        params![topic_id, serde_json::to_string(prompts)?],
+    )?;
+    Ok(())
+}
+
+/// Writes (or replaces) a topic's summary, read up to `upto_message_id`. The suggestions of the one
+/// before go with it ([`save_prompts`] adds the new ones).
 pub fn save(
     conn: &Connection,
     topic_id: &str,
@@ -113,7 +133,8 @@ pub fn save(
          VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
          ON CONFLICT(topic_id) DO UPDATE SET summary = excluded.summary, line = excluded.line,
              upto_message_id = excluded.upto_message_id, covers = excluded.covers,
-             tainted = excluded.tainted, model = excluded.model, updated_at = excluded.updated_at",
+             tainted = excluded.tainted, model = excluded.model, updated_at = excluded.updated_at,
+             prompts = NULL",
         params![
             topic_id,
             summary,

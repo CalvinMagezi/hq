@@ -22,6 +22,14 @@ fn login_text(reply: crate::chat_commands::LoginReply, cmd: &str) -> String {
     }
 }
 
+/// One message, ready to run as a turn.
+pub(super) struct Turn {
+    pub(super) content: String,
+    pub(super) images: Vec<hq_core::types::ImageAttachment>,
+    pub(super) title: String,
+    pub(super) words: Words,
+}
+
 impl Handler {
     /// While a turn runs, steer the message into it (or say it is busy) before
     /// any command runs, as Telegram does: a resume or watch mid-turn
@@ -34,8 +42,10 @@ impl Handler {
         msg: &Message,
         effective_channel: ChannelId,
         content: &str,
-        lower: &str,
+        words: &Words,
     ) -> bool {
+        let lower = content.to_lowercase();
+        let lower = lower.as_str();
         if lower == "!cancel" || lower == "/cancel" || crate::chat_commands::is_login_command(lower)
         {
             return false;
@@ -45,10 +55,7 @@ impl Handler {
             .lock()
             .await
             .get(&effective_channel.get())
-            .and_then(|s| match msg.attachments.is_empty() {
-                true => s.busy_reply(content),
-                false => s.busy_with_file_reply(),
-            });
+            .and_then(|s| s.busy_reply(content, words.outside.is_some()));
         let Some(reply) = busy else {
             return false;
         };
@@ -58,6 +65,21 @@ impl Handler {
             let _ = effective_channel.say(&ctx.http, reply).await;
         }
         true
+    }
+
+    /// What the owner typed in this message, and why it holds more than that, if it does.
+    pub(super) async fn words(&self, msg: &Message, bot_id: UserId) -> Words {
+        // A quote of someone else's words is untrusted text in this turn.
+        let quoted = self
+            .referenced_author(msg, bot_id)
+            .await
+            .and_then(|author| author.untrusted_input());
+        Words {
+            typed: Some(typed_text(msg, bot_id)),
+            outside: quoted.or_else(|| {
+                (!msg.attachments.is_empty()).then(|| UNTRUSTED_FILE_SOURCE.to_string())
+            }),
+        }
     }
 
     /// Mention/DM gate plus the allowlist. Logs a rejection only for a sender
@@ -213,10 +235,14 @@ impl Handler {
         ctx: &Ctx,
         msg: &Message,
         effective_channel: ChannelId,
-        content: String,
-        images: Vec<hq_core::types::ImageAttachment>,
-        title: String,
+        turn: Turn,
     ) {
+        let Turn {
+            content,
+            images,
+            title,
+            words,
+        } = turn;
         let channel_key = effective_channel.get();
         let typing = spawn_typing(ctx.clone(), effective_channel);
         let placeholder = effective_channel
@@ -241,17 +267,6 @@ impl Handler {
             super::chat_place(msg, channel_key, &title),
             self.thread_sync.clone(),
         );
-        // A quote of someone else's words is untrusted text in this turn, and so is a file, also
-        // one that a resumed turn brings back in its prompt.
-        let bot_id = ctx.cache.current_user().id;
-        let untrusted_input = self
-            .referenced_author(msg, bot_id)
-            .await
-            .and_then(|author| author.untrusted_input())
-            .or_else(|| {
-                (!msg.attachments.is_empty() || holds_outside_text(&content))
-                    .then(|| UNTRUSTED_FILE_SOURCE.to_string())
-            });
         let result = dispatch_hq(
             &content,
             &enriched_prompt,
@@ -261,7 +276,7 @@ impl Handler {
             placeholder.id,
             images,
             mirror.clone(),
-            untrusted_input,
+            words,
         )
         .await;
         typing.abort();
@@ -480,12 +495,7 @@ impl Handler {
 /// The text to act on: mentions stripped, reply context prepended. Empty when the message is only
 /// files, `None` when it holds nothing at all.
 pub(super) fn inbound_text(msg: &Message, bot_id: UserId) -> Option<String> {
-    let raw = msg
-        .content
-        .replace(&format!("<@{bot_id}>"), "")
-        .replace(&format!("<@!{bot_id}>"), "")
-        .trim()
-        .to_string();
+    let raw = typed_text(msg, bot_id);
     if raw.is_empty() && msg.attachments.is_empty() {
         return None;
     }
@@ -501,6 +511,15 @@ pub(super) fn inbound_text(msg: &Message, bot_id: UserId) -> Option<String> {
         }
         None => raw,
     })
+}
+
+/// The message as its author typed it, without the mention that called HQ.
+fn typed_text(msg: &Message, bot_id: UserId) -> String {
+    msg.content
+        .replace(&format!("<@{bot_id}>"), "")
+        .replace(&format!("<@!{bot_id}>"), "")
+        .trim()
+        .to_string()
 }
 
 fn spawn_typing(ctx: Ctx, channel: ChannelId) -> tokio::task::JoinHandle<()> {

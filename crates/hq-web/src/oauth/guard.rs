@@ -517,14 +517,14 @@ fn ask_owner(
         SOURCE,
         ValueKind::ActionNeeded,
         batch::title(&grant.label, call),
-        format!(
+        hq_core::text::show_hidden(&format!(
             "The connection \"{}\" asks to run {} with exactly these arguments:\n\n{shown}\n\n\
              {note}{} If you did not ask for this, \
              dismiss it and disconnect the connection in Settings.",
             grant.label,
             call.tool,
             hq_tools::approval_note::closing(&call.tool)
-        ),
+        )),
     )
     .with_dedup_key(key.to_string())
     .owner_only(true);

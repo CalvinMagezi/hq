@@ -672,7 +672,7 @@ impl HqTool for OfficePartTool {
             vault: self.vault.clone(),
             seam: self.seam.clone(),
         };
-        tokio::task::spawn_blocking(move || tool.call(&args, Utc::now())).await?
+        crate::file_work(move || tool.call(&args, Utc::now())).await?
     }
 }
 

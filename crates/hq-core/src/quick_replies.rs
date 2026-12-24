@@ -220,7 +220,8 @@ fn split_trailer_inner(content: &str) -> (String, Vec<String>, bool) {
 
 /// One line each, no markup around it, nothing empty, over-long or repeated, at most
 /// [`MAX_REPLIES`]. An option that names an address is dropped: a tap sends it as the owner's own
-/// words, and an address the owner names is one HQ may then send things to.
+/// words, and an address the owner names is one HQ may then send things to. So is one holding a
+/// character that does not show, since the button must read as exactly what it sends.
 pub fn sanitize(options: impl IntoIterator<Item = String>) -> Vec<String> {
     let mut seen = HashSet::new();
     options
@@ -235,6 +236,7 @@ pub fn sanitize(options: impl IntoIterator<Item = String>) -> Vec<String> {
             let fits = !flat.is_empty()
                 && flat.chars().count() <= MAX_REPLY_CHARS
                 && !flat.chars().any(char::is_control)
+                && crate::text::show_hidden(&flat) == flat
                 && !names_address(&flat);
             (fits && seen.insert(flat.to_lowercase())).then_some(flat)
         })
@@ -539,6 +541,20 @@ mod tests {
         assert_eq!(
             sanitize(["Yes, v2.5 is fine. Go".to_string()]),
             ["Yes, v2.5 is fine. Go"]
+        );
+    }
+
+    #[test]
+    fn an_option_reads_as_exactly_what_it_sends() {
+        let options = [
+            "Show it\u{200b} first",
+            "Keep\u{202e} it",
+            "Yes 👩\u{200d}🌾",
+            "Leave it",
+        ];
+        assert_eq!(
+            sanitize(options.map(str::to_string)),
+            ["Yes 👩\u{200d}🌾", "Leave it"]
         );
     }
 

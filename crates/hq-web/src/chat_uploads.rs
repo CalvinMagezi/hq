@@ -272,9 +272,12 @@ pub(crate) fn strip_marker(content: &str) -> String {
     split_marker(content).0.to_string()
 }
 
-/// The turn's prompt with every file read in, plus the images for a vision model. With `outside`
-/// (the label of files shared from another app) the text read out of the files goes inside the
-/// untrusted-source block, so what a document says is never taken for the owner's words.
+/// What the block around the text of a file the owner attached names as its source.
+const ATTACHED_LABEL: &str = "a file the owner attached";
+
+/// The turn's prompt with every file read in, plus the images for a vision model. The text read
+/// out of the files goes inside the untrusted-source block, so what a document says is never taken
+/// for the owner's words. `outside` is the block's label for files shared from another app.
 pub(crate) async fn build_prompt(
     text: &str,
     files: &[ResolvedAttachment],
@@ -288,12 +291,13 @@ pub(crate) async fn build_prompt(
         .map(|f| (f.meta.name.clone(), f.abs.clone()))
         .collect();
     let mut prepared = hq_convert::attachments::prepare_attachments(&named).await;
-    if let Some(label) = outside
-        && !prepared.body.trim().is_empty()
-    {
+    if !prepared.body.trim().is_empty() {
         prepared.body = format!(
             "\n\n{}",
-            hq_agent::context::trust::wrap_untrusted(label, prepared.body.trim())
+            hq_agent::context::trust::wrap_untrusted(
+                outside.unwrap_or(ATTACHED_LABEL),
+                prepared.body.trim()
+            )
         );
     }
     let images = prepared
@@ -349,7 +353,8 @@ mod tests {
             abs: path,
         };
         let (own, _) = build_prompt("read it", std::slice::from_ref(&file), None).await;
-        assert!(!own.contains("<<<UNTRUSTED_SOURCE_DATA>>>"));
+        assert!(own.contains("Source: a file the owner attached"));
+        assert_eq!(own.matches("<<<END_UNTRUSTED_SOURCE_DATA>>>").count(), 1);
         let (shared, _) = build_prompt(
             "read it",
             std::slice::from_ref(&file),

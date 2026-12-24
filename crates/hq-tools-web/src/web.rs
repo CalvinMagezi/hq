@@ -71,9 +71,9 @@ mod fetch_tests;
 mod health;
 mod native;
 mod peer;
-mod picture;
 mod readable;
 mod sanitize;
+mod save;
 mod ssrf;
 mod state;
 #[cfg(test)]
@@ -88,8 +88,11 @@ use hq_core::public_ip::is_non_public_ip;
 use ssrf::{GuardedResolver, validate_url};
 
 const FETCH_TIMEOUT: Duration = Duration::from_secs(30);
+/// The longest a file being saved may take to arrive.
+const DOWNLOAD_TIMEOUT: Duration = Duration::from_secs(200);
 const JINA_TIMEOUT: Duration = Duration::from_secs(25);
-// Fetch + text layer + OCR (30 + 15 + 45s) stays under hq-agent's 95s outer tool timeout.
+// The longest case, a saved file and then its text layer and OCR (200 + 15 + 45s), stays under the
+// outer tool timeout.
 const PDF_TEXT_TIMEOUT: Duration = Duration::from_secs(15);
 const PDF_OCR_TIMEOUT: Duration = Duration::from_secs(45);
 const MAX_BODY_BYTES: usize = 10 * 1024 * 1024; // 10 MB before extraction
@@ -113,8 +116,9 @@ const MIN_PDF_TEXT_CHARS: usize = 50;
 
 pub use chain::{web_search, web_search_parameters};
 pub use client::{check_public_url, guarded_client};
-pub use fetch::{FetchedPage, html_to_text, web_fetch, web_fetch_direct};
+pub use fetch::{FetchedPage, html_to_text, web_fetch, web_fetch_direct, web_save};
 pub use peer::set_search_peer;
+pub use save::{Keeper, OnSaved, SavedFile};
 pub use tools::{
     FETCH_TOOL_TIMEOUT_MS, SEARCH_TOOL_TIMEOUT_MS, WebFetchHqTool, WebSearchHqTool,
     format_search_results,

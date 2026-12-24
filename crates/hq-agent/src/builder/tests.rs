@@ -571,9 +571,10 @@ async fn standard_profile_registers_history_tools() {
 }
 
 /// `topic_read` exists only while Topics is on, so a phone that never turned it on pays nothing for
-/// it, and on a phone it is deferred (named in the catalogue, loaded on demand).
+/// it. With it on, a phone sends its schema: the topic list in every turn names it, and loading it
+/// first costs a whole extra request. `topic_manage` is rarely needed and stays deferred.
 #[tokio::test]
-async fn topic_read_is_registered_only_when_topics_are_on_and_is_deferred_on_a_phone() {
+async fn topic_read_is_registered_only_when_topics_are_on_and_a_phone_sends_it() {
     let off = build_measurement_session_with(SessionProfile::Standard, |c| {
         c.topics.enabled = false;
     })
@@ -594,9 +595,8 @@ async fn topic_read_is_registered_only_when_topics_are_on_and_is_deferred_on_a_p
         .into_iter()
         .map(|(n, _)| n)
         .collect();
-    for tool in ["topic_read", "topic_manage"] {
-        assert!(deferred.contains(&tool.to_string()), "{tool}: {deferred:?}");
-    }
+    assert!(!deferred.contains(&"topic_read".to_string()));
+    assert!(deferred.contains(&"topic_manage".to_string()));
 }
 
 /// `daemon.memory_recall` decides whether the system prompt carries the always-on list of the most

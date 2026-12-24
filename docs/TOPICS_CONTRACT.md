@@ -452,11 +452,21 @@ archived, and is not listed by `GET /api/threads`.
   tap opens that topic. Several chats in one notice carry none.
 * **Requests.** An item of `GET /api/notifications` raised in a topic's chat carries `chat_topic
   { id, tag, name }`, which the card names.
+* **Last words.** `GET /api/topics/{id}` carries `recent`: up to three messages `{ message_id, role, text,
+  created_at }`, oldest first and cut short, while the topic's own chat is empty and something was said
+  about it elsewhere. Absent otherwise.
+* **Ready messages.** The same answer carries `starters { items, after }`: one to three messages the owner
+  may want to send, in full. A tap sends an item as it is, as an ordinary `chat` frame. They stand only
+  while `after` is still the newest message of the topic's chat (absent: the chat is empty); an app that
+  has seen a newer one hides them, and hides them beside a reply's own `quick_replies`. Absent while the
+  chat had a message in the last six hours. No model runs to make them on this request.
 * **Merge and remove.** A merged topic's chat keeps working as part of the topic that took it in. A
   removed topic's chat is a plain chat until Undo brings the topic back.
 
-**Passing work on.** In the main chat, `send_to_topic { topic, prompt }` hands work to a topic's
-chat, making the chat if needed. A reply already running there takes the prompt as a steer.
+**Passing work on.** In the main chat, `send_to_topic { topic | new_topic, prompt, offer? }` hands work
+to a topic's chat, making the chat if needed. A reply already running there takes the prompt as a steer.
+`new_topic` names a topic to make first; a name that only repeats an existing topic's goes to that one.
+With `offer: true` nothing is sent: the reply carries a card that asks.
 
 * Listed only on a turn the owner typed in the main chat (or a relay, which is the main chat). A
   topic chat, a helper, a routine and a question from another program do not have it. It is refused,
@@ -467,6 +477,22 @@ chat, making the chat if needed. A reply already running there takes the prompt 
   the reply's first line (200 characters) only when the replying turn read no outside text. A reply
   that leaves an approval waiting posts `waiting for your OK` and reports again when it ends.
 * A reply that fails, is stopped, or is cut off by a restart says so in its line.
+
+**Cards.** A reply that used it carries `meta.topic_cards`, at most three of
+
+```json
+{ "kind": "sent" | "offer", "name": "Website", "topic": { "id", "tag", "name" }, "prompt": "...", "answer": "taken" | "declined" }
+```
+
+`topic` is absent on an offer to start one that does not exist. `answer` is absent until the owner answers
+an offer. Draw `sent`, and an offer that was taken, as a way into the topic's chat; an offer with no
+answer with its whole prompt and two buttons; a declined one not at all. An entry of another `kind` is
+skipped but keeps its place, since a card is named by its index. A `meta.topic_rollup` line gets the same
+way in.
+
+| Route | Answer |
+|-------|--------|
+| `POST /api/topics/cards/{message_id}` `{ index, take }` | `{ ok, topic, thread_id }`; `take: false` answers `{ ok }`. Sends the saved prompt, never words from the app. 404 `unknown_card`, 409 `answered_already` (one device answered first), 409 `topics_off`. A `topics:sync` follows, so other devices read the reply again. |
 
 **Helpers from a topic chat.** A helper started in a topic chat is that chat's: it reports there.
 There is one ceiling for all chats (`agent_host.max_live_helpers`, 20) and no share per topic. A

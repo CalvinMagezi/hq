@@ -293,7 +293,7 @@ impl HqTool for OfficeEditTool {
     async fn execute(&self, args: Value) -> Result<Value> {
         let vault = self.vault.clone();
         let seam = self.seam.clone();
-        tokio::task::spawn_blocking(move || run(&vault, seam.as_ref(), &args)).await?
+        crate::file_work(move || run(&vault, seam.as_ref(), &args)).await?
     }
 }
 

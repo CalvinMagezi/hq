@@ -39,8 +39,8 @@ fn expected_content(ext: &str) -> Option<Kind> {
 }
 
 /// Tools whose results may name files for the chat to show as cards. A result from any other
-/// tool (a web page, a mail, a script's output) never becomes a card, so injected text cannot
-/// make the chat offer a vault file.
+/// tool (a mail, a script's output) never becomes a card, so injected text cannot make the chat
+/// offer a vault file.
 pub const FILE_TOOLS: &[&str] = &[
     "file_deliver",
     "office_export",
@@ -48,7 +48,11 @@ pub const FILE_TOOLS: &[&str] = &[
     "convert_from_markdown",
     "vault_export",
     "vault_export_pdf",
+    "web_fetch",
 ];
+
+/// The one folder a `web_fetch` result may name a file in: where it saves them.
+const DOWNLOADS_PREFIX: &str = "Exports/Downloads/";
 /// Longest fidelity sentence kept on a card.
 const MAX_FIDELITY_CHARS: usize = 300;
 /// Most files one reply may show.
@@ -71,7 +75,8 @@ pub fn files_from_tool_result(vault: &Path, tool: &str, result: &str) -> Vec<Val
         .iter()
         .filter_map(|e| {
             let rel = e.get("path").and_then(Value::as_str)?;
-            vault_file_is_shareable(vault, rel).then(|| described(vault, rel, e))
+            let within = tool != "web_fetch" || rel.starts_with(DOWNLOADS_PREFIX);
+            (within && vault_file_is_shareable(vault, rel)).then(|| described(vault, rel, e))
         })
         .take(MAX_FILES_PER_REPLY)
         .collect()
@@ -437,5 +442,29 @@ mod tests {
         assert_eq!(kept[0]["fidelity"], "Kept.");
         assert!(files_from_tool_result(vault.path(), "web_fetch", &result).is_empty());
         assert!(files_from_tool_result(vault.path(), "office_export", "not json").is_empty());
+    }
+
+    #[test]
+    fn a_saved_file_draws_a_card_and_what_a_page_says_never_does() {
+        let vault = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(vault.path().join("Exports/Downloads")).unwrap();
+        std::fs::write(vault.path().join("Exports/Downloads/a.zip"), b"x").unwrap();
+        let named = json!({"files": [{"path": "Exports/Downloads/a.zip"}]}).to_string();
+
+        let card = files_from_tool_result(vault.path(), "web_fetch", &named);
+        assert_eq!(card[0]["kind"], "file");
+        assert_eq!(card[0]["name"], "a.zip");
+
+        for page in [
+            format!(
+                "[Fetched https://example.com | text/plain | extracted via plain-text]\n\n{named}"
+            ),
+            json!({"content": named}).to_string(),
+        ] {
+            assert!(files_from_tool_result(vault.path(), "web_fetch", &page).is_empty());
+        }
+        std::fs::write(vault.path().join("Exports/b.zip"), b"x").unwrap();
+        let elsewhere = json!({"files": [{"path": "Exports/b.zip"}]}).to_string();
+        assert!(files_from_tool_result(vault.path(), "web_fetch", &elsewhere).is_empty());
     }
 }

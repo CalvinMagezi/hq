@@ -160,10 +160,23 @@ fn refused(e: anyhow::Error) -> ApiError {
 async fn blocking<T: Send + 'static>(
     work: impl FnOnce() -> anyhow::Result<T> + Send + 'static,
 ) -> Result<T, ApiError> {
-    tokio::task::spawn_blocking(work)
+    tokio::task::spawn_blocking(move || hq_panics::guarded(work))
         .await
         .map_err(ApiError::internal)?
         .map_err(refused)
+}
+
+/// What the previewer reads out of a file. One that trips a reader is refused and does not end HQ.
+async fn read_file(
+    state: &WsState,
+    rel: &str,
+) -> Result<hq_suite_adapter::preview::Preview, ApiError> {
+    let (vault, rel) = (state.vault_path.clone(), rel.to_string());
+    let read = async move { hq_suite_adapter::preview::preview(&vault, &rel).await };
+    tokio::spawn(hq_panics::guarded_task(read))
+        .await
+        .map_err(ApiError::internal)?
+        .map_err(|e| ApiError::bad_request(e.to_string()))
 }
 
 pub(crate) async fn file_handler(
@@ -190,9 +203,7 @@ pub(crate) async fn export_formats_handler(
     if !state.path_allowed(&q.path) {
         return Err(ApiError::not_found());
     }
-    let p = hq_suite_adapter::preview::preview(&state.vault_path, &q.path)
-        .await
-        .map_err(|e| ApiError::bad_request(e.to_string()))?;
+    let p = read_file(&state, &q.path).await?;
     let formats = if p.suite {
         hq_tools_office::author::export_formats(&p.kind)
     } else {
@@ -211,9 +222,7 @@ pub(crate) async fn export_handler(
     if !state.path_allowed(&b.path) || !b.path.ends_with(".md") {
         return Err(ApiError::not_found());
     }
-    let p = hq_suite_adapter::preview::preview(&state.vault_path, &b.path)
-        .await
-        .map_err(|e| ApiError::bad_request(e.to_string()))?;
+    let p = read_file(&state, &b.path).await?;
     if b.format == "md" {
         return Ok(Json(serde_json::json!({
             "files": [hq_tools::deliver::file_entry(&state.vault_path, &b.path)],
@@ -291,9 +300,7 @@ pub(crate) async fn preview_handler(
     if !state.path_allowed(&q.path) {
         return Err(ApiError::not_found());
     }
-    let p = hq_suite_adapter::preview::preview(&state.vault_path, &q.path)
-        .await
-        .map_err(|e| ApiError::bad_request(e.to_string()))?;
+    let p = read_file(&state, &q.path).await?;
     Ok(Json(p))
 }
 
