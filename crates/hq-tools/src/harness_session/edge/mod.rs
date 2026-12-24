@@ -300,17 +300,12 @@ pub async fn spawn_with_escalator(
 /// task and the done criteria, each only when it adds something. The goal alone names the pull
 /// request; a coder given only that would never see the instructions that came with it.
 fn coder_brief(args: &Value, goal: &str, task_text: &str) -> String {
-    let mut brief = goal.trim().to_string();
-    for (lead, text) in [
+    crate::harness_session::brief::whole_ask(&[
+        ("", goal),
         ("", arg(args, "prompt")),
-        ("The task this is for:\n", task_text.trim()),
+        ("The task this is for:\n", task_text),
         ("Done when: ", arg(args, "done_criteria")),
-    ] {
-        if !text.is_empty() && !brief.contains(text) {
-            brief.push_str(&format!("\n\n{lead}{text}"));
-        }
-    }
-    brief
+    ])
 }
 
 async fn spawn_inner(

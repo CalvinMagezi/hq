@@ -239,7 +239,7 @@ impl HqTool for HarnessSessionSpawnTool {
                 "policy": { "type": "string", "description": "The command policy it runs under: builder or reviewer, one the owner configured under agent_host.command_policies, or none (every dialog goes to the owner). Default: builder for a coding session, reviewer for a review. A policy answers the dialogs it decides; see docs/AGENT_SESSIONS.md." },
                 "team": { "type": "string", "description": "A root session id: the new session joins that session's team as a worker under it, with the team's roster, messages between members, stop-with-root and limits. For the owner, a web chat and a claude.ai connection (on a team it started); an agent inside a session uses agent_delegate. A reviewer joining a team observes its running coding sessions unless observe names others." },
                 "observe": { "type": "array", "items": { "type": "string" }, "description": "Session ids a monitor or reviewer watches (at most 10; needs task_id). When one finishes a turn, blocks or exits, this session gets a message on its task thread, typed in when it is next idle." },
-                "prompt": { "type": "string", "description": "Initial prompt typed into the session after it starts" },
+                "prompt": { "type": "string", "description": "Initial prompt typed into the session after it starts, with goal and done_criteria after it" },
                 "skills": { "type": "array", "items": { "type": "string" }, "description": "Names of HQ skills (list_skills) whose text is added to the first prompt, at most 3. A helper cannot load skills itself." },
                 "host": { "type": "string", "description": "host to run on, from host_list (default: the configured default host)" },
                 "cwd": { "type": "string", "description": "Project directory on that host. Optional: when omitted, or when the folder does not exist there, the session starts in a folder inside that machine's own HQ folder (Documents/HQ), created if needed. A home or root directory is refused. A claude.ai connector (and the handoff key while agent_host.handoff_cwd_allow lists anything) may use only the host's HQ folder, that list and folders the owner approved. Asking for any other folder sends the owner an approval request and this call waits up to 30 seconds for their answer: it starts the session if they approve, and otherwise fails with BLOCKED and starts nothing. Tell the user you are waiting, then call again with the same arguments. Never start elsewhere and cd into it." },
@@ -373,7 +373,7 @@ impl HarnessSessionSpawnTool {
             harness = pick.harness.clone();
             chosen = Some(pick);
         }
-        let prompt = arg_str(&args, "prompt");
+        let prompt = crate::harness_session::brief::typed_by_spawn(&args);
         let label = arg_str(&args, "label");
         let host = arg_str(&args, "host");
         let task_id = arg_str(&args, "task_id");
