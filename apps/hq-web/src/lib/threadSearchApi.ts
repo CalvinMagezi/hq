@@ -117,6 +117,8 @@ export interface SearchOptions {
   period?: SearchPeriod
   /** Keep one topic's messages (its id): the `topic=` filter of Topics R3. */
   topic?: string
+  /** Keep only messages that are in some topic, for the Topics page. */
+  inTopics?: boolean
 }
 
 export async function searchThreads(query: string, options: SearchOptions = {}): Promise<ThreadSearchResult> {
@@ -124,6 +126,7 @@ export async function searchThreads(query: string, options: SearchOptions = {}):
   if (options.from) params.set('from', options.from)
   if (options.has) params.set('has', options.has)
   if (options.topic) params.set('topic', options.topic)
+  if (options.inTopics) params.set('in_topics', '1')
   const after = periodStart(options.period ?? 'any')
   if (after) params.set('after', after)
   const res = await hqJson<{ matters: ApiMatterHit[]; messages: ApiMessageHit[]; partial?: boolean; private_hidden?: boolean; topics?: unknown[] }>(`/api/threads/search?${params}`)

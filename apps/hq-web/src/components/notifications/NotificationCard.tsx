@@ -1,3 +1,4 @@
+import { InTopic } from './InTopic'
 import { peekOnClick } from '~/lib/peek'
 import { ApprovalCard } from '~/components/ui/ApprovalCard'
 import { SandboxGrantCard } from '~/components/ui/SandboxGrantCard'
@@ -182,6 +183,7 @@ export function NotificationCard({ notification, selected, onAction, onAnswered,
             </Link>
           </b>
           <small className="a-cap a-muted">{where}</small>
+          <InTopic topic={notification.chat_topic} />
         </span>
       </div>
       {signInId && <SignInBody device={device} createdAt={notification.created_at} />}

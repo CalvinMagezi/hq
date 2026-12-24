@@ -75,7 +75,7 @@ sealed interface ChatEvent {
      * HQ decided that [count] replies to the owner, given while no device showed the chat, are worth one alert. [needs] when one of
      * them asks the owner something. The server folds bursts and ignores helper turns; the phone only shows it.
      */
-    data class ReplyNotice(val threadId: String?, val count: Int, val needs: Boolean) : ChatEvent
+    data class ReplyNotice(val threadId: String?, val count: Int, val needs: Boolean, /** The topic whose own chat was answered; null for the main chat and for a fold of several. */ val topic: TopicRef? = null) : ChatEvent
     data class Failed(val threadId: String?, val message: String) : ChatEvent
     data class Rejected(val clientId: String?, val threadId: String?, val reason: String, val running: Boolean) : ChatEvent
     data class Titled(val threadId: String, val title: String) : ChatEvent
@@ -156,7 +156,7 @@ sealed interface ChatEvent {
                 AdvisorFinished(f.threadId, advice)
             }
             is ServerFrame.TurnEnd -> TurnEnd(f.threadId, f.messageId, f.stopped, f.waitingForOwner)
-            is ServerFrame.ReplyNotice -> ReplyNotice(f.threadId, f.count.toInt().coerceAtLeast(1), f.needs)
+            is ServerFrame.ReplyNotice -> ReplyNotice(f.threadId, f.count.toInt().coerceAtLeast(1), f.needs, TopicRef.from(f.topic))
             is ServerFrame.Failed -> Failed(f.threadId, f.content)
             is ServerFrame.ChatRejected -> Rejected(f.clientId, f.threadId, f.reason, f.running)
             is ServerFrame.SteerAccepted -> SteerAccepted(f.threadId, f.clientId, f.content)

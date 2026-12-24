@@ -37,6 +37,25 @@ class TopicListRulesTest {
     }
 
     @Test
+    fun aNewAnswerIsItsOwnGroupAndANumberOnTheTabUntilItWaitsOrRuns() {
+        val answered = topic("answered", """"unread":true""")
+        val settled = topic("settled", """"unread":true""", state = "settled")
+        val asks = topic("asks", """"unread":true,"needs_owner":true""")
+        val out = TopicListRules.sections(listOf(quiet, answered, settled, asks), emptyList())
+        assertEquals(listOf("answered", "settled"), out.unread.map { it.id })
+        assertEquals(listOf("asks"), out.needs.map { it.id })
+        assertEquals(listOf("quiet"), out.recent.map { it.id })
+        assertTrue(out.settled.isEmpty())
+        assertEquals(3, TopicListRules.unreadCount(TopicsUi(chats = listOf(quiet, answered, settled, asks))))
+    }
+
+    @Test
+    fun theListSaysWhetherItCarriesTheChats() {
+        assertTrue(TopicsWire.topicSet("""{"topics":[{"id":"a","tag":"a","name":"A"}],"chats":true}""").withChats)
+        assertFalse("an older HQ", TopicsWire.topicSet("""{"topics":[]}""").withChats)
+    }
+
+    @Test
     fun theListTakesChatStateFromTheChatsAndKeepsSettledOnesApart() {
         val all = listOf(topic("a"), topic("b"), topic("done", state = "settled"))
         val out = TopicListRules.sections(all, listOf(topic("b", """"needs_owner":true""")))

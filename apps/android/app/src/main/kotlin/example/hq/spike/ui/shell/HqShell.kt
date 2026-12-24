@@ -148,6 +148,8 @@ fun HqShell(
     notesDot: Boolean = false,
     /** HQ is at work in a topic: the dot on the Topics tab. */
     topicsDot: Boolean = false,
+    /** How many topics have an answer the owner has not looked at: the number on the Topics tab, in place of the dot. */
+    topicsUnread: Int = 0,
     /** A topic's own chat is what the Topics place shows, so the Chat's head and cards belong there too. */
     topicOpen: Boolean = false,
     /** The person moves to a place by a tab, Back or a button (not a link), before it shows. A second tap on the open tab says so too. */
@@ -213,7 +215,7 @@ fun HqShell(
                         val height = ImeBar.height(placeable.height, ime.getBottom(this))
                         layout(placeable.width, height) { placeable.place(0, 0) }
                     }.clipToBounds()) {
-                        BottomBar(head, ChatHead.tabCount(current, needs, topicOpen), notesDot, topicsDot) { if (it == current) { onGo(it); bus.tap(it) } else go(it) }
+                        BottomBar(head, ChatHead.tabCount(current, needs, topicOpen), notesDot, topicsDot, topicsUnread) { if (it == current) { onGo(it); bus.tap(it) } else go(it) }
                     }
                 }
             }
@@ -310,7 +312,7 @@ private val SEARCH_PLACES = setOf(Place.Notes, Place.Chat)
  * number of requests that need the person; the shell passes it only where the pill is not on screen.
  */
 @Composable
-fun BottomBar(current: Place, chatCount: Int, notesDot: Boolean = false, topicsDot: Boolean = false, onSelect: (Place) -> Unit) {
+fun BottomBar(current: Place, chatCount: Int, notesDot: Boolean = false, topicsDot: Boolean = false, topicsUnread: Int = 0, onSelect: (Place) -> Unit) {
     val navInset = with(LocalDensity.current) { WindowInsets.navigationBars.getBottom(this).toDp() }
     val w = rememberWords()
     Column(Modifier.fillMaxWidth().background(Mts.Surface100).testTag("slim-bar")) {
@@ -324,6 +326,7 @@ fun BottomBar(current: Place, chatCount: Int, notesDot: Boolean = false, topicsD
                         .selectable(selected, role = Role.Tab, onClick = { onSelect(place) })
                         .semantics {
                             if (count > 0) contentDescription = ChatHead.tabWords(w, w.s(place.label), count)
+                            else if (place == Place.Topics && topicsUnread > 0) contentDescription = w.n(R.plurals.topic_list_tab_unread, topicsUnread, topicsUnread.toString())
                             else if (place == Place.Topics && topicsDot) contentDescription = w.s(R.string.topic_list_tab_working)
                         },
                     contentAlignment = Alignment.Center,
@@ -331,7 +334,7 @@ fun BottomBar(current: Place, chatCount: Int, notesDot: Boolean = false, topicsD
                     // The green bar over the selected place, 32 dp in from each side, hanging from the line.
                     if (selected) Box(Modifier.align(Alignment.TopCenter).fillMaxWidth().padding(horizontal = 32.dp).height(3.dp).background(Mts.BrandGreen, RoundedCornerShape(bottomStart = 3.dp, bottomEnd = 3.dp)))
                     Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
-                        if (place == Place.Chat) ChatMark(selected, count) else PlaceIcon(place, selected, place == Place.Notes && notesDot, place == Place.Topics && topicsDot)
+                        if (place == Place.Chat) ChatMark(selected, count) else PlaceIcon(place, selected, place == Place.Notes && notesDot, place == Place.Topics && topicsDot, if (place == Place.Topics) topicsUnread else 0)
                         Text(stringResource(place.label), style = HqType.BodyBold.copy(fontSize = 15.sp, lineHeight = 20.sp), color = if (selected) Mts.Ink else Mts.InkMuted, maxLines = 1)
                     }
                 }
@@ -342,12 +345,12 @@ fun BottomBar(current: Place, chatCount: Int, notesDot: Boolean = false, topicsD
 }
 
 @Composable
-private fun PlaceIcon(place: Place, selected: Boolean, dot: Boolean = false, working: Boolean = false) {
+private fun PlaceIcon(place: Place, selected: Boolean, dot: Boolean = false, working: Boolean = false, count: Int = 0) {
     val notesDotWords = stringResource(R.string.notes_dot_new)
     Box {
         Icon(place.icon!!, null, Modifier.size(24.dp), tint = if (selected) Mts.BrandGreen else Mts.InkMuted)
         if (dot) Box(Modifier.align(Alignment.TopEnd).offset(x = 4.dp, y = (-2).dp).size(8.dp).background(Mts.BrandGreen, CircleShape).testTag("notes-dot").semantics { contentDescription = notesDotWords })
-        if (working) Box(Modifier.align(Alignment.TopEnd).offset(x = 4.dp, y = (-2).dp).size(8.dp).background(Mts.BrandGreen, CircleShape).testTag("topics-dot"))
+        if (count > 0) TabCount(count, "topics-count") else if (working) Box(Modifier.align(Alignment.TopEnd).offset(x = 4.dp, y = (-2).dp).size(8.dp).background(Mts.BrandGreen, CircleShape).testTag("topics-dot"))
     }
 }
 
@@ -358,14 +361,18 @@ private fun ChatMark(selected: Boolean, count: Int) {
         Box(Modifier.size(ChatMark).clip(CircleShape).background(Mts.LauncherGround).border(2.dp, if (selected) Mts.BrandGreen else Mts.Hairline, CircleShape)) {
             Image(painterResource(R.drawable.hq_mark), null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
         }
-        if (count > 0) {
-            Text(
-                Counts.navBadge(count), style = HqType.Badge, color = Mts.OnGreen, textAlign = TextAlign.Center,
-                modifier = Modifier.align(Alignment.TopEnd).offset(x = 10.dp, y = (-8).dp).testTag("chat-count")
-                    .widthIn(min = 16.dp).heightIn(min = 16.dp).background(Mts.BrandGreen, RoundedCornerShape(8.dp)).padding(horizontal = 4.dp),
-            )
-        }
+        if (count > 0) TabCount(count, "chat-count")
     }
+}
+
+/** The number on the corner of a tab's mark. */
+@Composable
+private fun BoxScope.TabCount(count: Int, tag: String) {
+    Text(
+        Counts.navBadge(count), style = HqType.Badge, color = Mts.OnGreen, textAlign = TextAlign.Center,
+        modifier = Modifier.align(Alignment.TopEnd).offset(x = 10.dp, y = (-8).dp).testTag(tag)
+            .widthIn(min = 16.dp).heightIn(min = 16.dp).background(Mts.BrandGreen, RoundedCornerShape(8.dp)).padding(horizontal = 4.dp),
+    )
 }
 
 private val TitleMinWidth = 72.dp

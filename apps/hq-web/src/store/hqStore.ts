@@ -41,7 +41,9 @@ interface HQState {
   setNeedsYouCount: (count: number, working?: number) => void
   /** HQ is at work in a topic (a reply or a helper): the dot on the Topics place. */
   topicsWorking: boolean
-  setTopicsWorking: (working: boolean) => void
+  /** Topics with an answer the owner has not seen. */
+  topicsUnread: number
+  setTopicsNow: (working: boolean, unread: number) => void
   /** True while the Workbench list (unfiltered) is open and feeds the count itself, so the nav need not poll. */
   workbenchFeedsCount: boolean
   setWorkbenchFeedsCount: (feeds: boolean) => void
@@ -121,7 +123,8 @@ export const useHQStore = create<HQState>()(
         }),
       needsYouCount: 0,
       topicsWorking: false,
-      setTopicsWorking: (topicsWorking) => set({ topicsWorking }),
+      topicsUnread: 0,
+      setTopicsNow: (topicsWorking, topicsUnread) => set({ topicsWorking, topicsUnread }),
       workingHelpersCount: 0,
       setNeedsYouCount: (needsYouCount, workingHelpersCount = 0) => set({ needsYouCount, workingHelpersCount }),
       workbenchFeedsCount: false,

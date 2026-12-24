@@ -38,7 +38,7 @@ import { AppRail } from '~/components/AppRail'
 import { NeedsTray } from '~/components/notifications/NeedsTray'
 import { PeekHost } from '~/components/peek/PeekHost'
 import { BottomNav } from '~/components/BottomNav'
-import { useTopicsWorking } from '~/components/topics/useTopicsWorking'
+import { useTopicsNow } from '~/components/topics/useTopicsNow'
 import { useNeedsYouCount } from '~/components/sessions/useNeedsYouCount'
 import alignedCss from '~/styles/aligned-ui.css?url'
 import appCss from '../../app.css?url'
@@ -300,7 +300,7 @@ function VaultShell({ embedded }: { embedded: boolean }) {
   useEffect(() => listenForDesktopDownloads(), [])
   useRefreshOn(['budget:change', 'settings:change'], refetchBudgetQueries)
   useNeedsYouCount()
-  useTopicsWorking()
+  useTopicsNow()
   usePrintInLight()
   const signInNeeded = useSyncExternalStore(onSignInChange, needsSignIn, () => false)
   const pathname = useRouterState({ select: (r) => r.location.pathname })

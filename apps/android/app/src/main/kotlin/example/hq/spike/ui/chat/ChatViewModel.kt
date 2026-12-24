@@ -133,7 +133,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
         onAskNote = ::askAboutNote,
         onOpenTopic = topics::openTopic, onFocusComposer = ::focusComposer, onFocusServed = ::focusServed, onCloseTopic = topics::closeTopic, onRetryTopic = topics::retryPage,
         onTopicOlder = topics::pageOlder, onTopicNewer = topics::pageNewer, onOpenGroup = topics::openGroup, onCloseGroup = topics::closeGroup,
-        onTopicsRefresh = topicChats::refresh,
+        onTopicsRefresh = topicChats::refresh, onTopicsSearch = topicChats::search,
         onUndoFolds = topicActions::undoFolds,
         topicEdits = TopicEditActions(
             onStartFold = edits::startFold, onToggle = edits::toggle, onCancelPick = edits::cancelPick, onName = edits::setName, onClearInto = edits::clearInto,
@@ -438,12 +438,13 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /** Shows a topic's own chat on this screen, making it on first use. */
-    private fun openTopicChat(ref: TopicRef) {
-        if (_state.value.topics.chat?.id == ref.id) return topics.closeTopic()
+    private fun openTopicChat(ref: TopicRef, at: String? = null) {
+        if (_state.value.topics.chat?.id == ref.id) return if (at == null) topics.closeTopic() else topics.openTopic(ref, at)
         viewModelScope.launch {
             val id = topicChats.threadOf(ref.id)
                 ?: return@launch _state.update { it.copy(notice = Notice(getApplication<Application>().getString(R.string.topic_failed))) }
             openThread(id, chat = ref)
+            if (at != null) topics.openTopic(ref, at)
             topicChats.refresh()
         }
     }
@@ -830,10 +831,12 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
 
     /**
      * Opens a chat at one message, for a search result: the stretch around it is shown, the list scrolls to it, and the way back to the
-     * latest stays one tap away. The main chat stays the main chat; a result in an earlier chat opens there, with the bar back to main.
+     * latest stays one tap away. The main chat stays the main chat; a result in a topic's own chat opens as that topic, and one in an earlier
+     * chat opens there, with the bar back to main.
      */
     fun openAt(threadId: String, messageId: String) {
         viewModelScope.launch {
+            val topic = if (threadId == mainThreadId) null else topicChats.topicOf(threadId)
             var around: TopicsAround? = null
             val w = try {
                 if (topics.feeds(threadId)) { around = topics.around(threadId, messageId); null }
@@ -852,9 +855,10 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
                 ChatPlace.landed(
                     it, threadId, mainThreadId, drafts.read(draftKey(threadId)), shown,
                     hasOlder = if (found != null) found.view.older != null else w?.hasOlder == true, hasNewer = if (found != null) found.view.newer != null else w?.hasNewer == true,
-                    focus = Focus(messageId, ++focusCount, found?.itemId), topics = if (found != null) topics.placed(it.topics.copy(page = null), found) else it.topics,
+                    focus = Focus(messageId, ++focusCount, found?.itemId), topics = if (found != null) topics.placed(it.topics.copy(page = null, chat = null), found) else it.topics.copy(page = null, chat = topic, chatDetail = it.topics.chatDetail.takeIf { _ -> it.threadId == threadId }),
                 )
             }
+            if (topic != null) topicChats.readDetail(topic)
             mergeQueued()
             launch { sessions.refresh(threadId) }
             launch { resumeIfRunning(threadId) }
@@ -1057,8 +1061,8 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
             refreshChats()
             if (_state.value.chats.any { it.id == id }) return@launch openThread(id)
             // A topic's chat is not in the list of chats: an alert's link finds it among the topics.
-            val topic = try { client.topicChats() } catch (e: HqUnavailable) { emptyList() }.firstOrNull { it.chat?.threadId == id }
-            if (topic != null) openThread(id, chat = topic.ref) else _state.update { it.copy(notice = Notice(CHAT_GONE)) }
+            val topic = topicChats.topicOf(id)
+            if (topic != null) openThread(id, chat = topic) else _state.update { it.copy(notice = Notice(CHAT_GONE)) }
         }
     }
 
@@ -1225,6 +1229,26 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
         topics.openTopic(ref, null)
         return false
     }
+
+    /**
+     * A message found on the Topics screen: the topic's own chat at that message when it was written there; else, for one said in the main
+     * chat, everything said about the topic, open at it over the topic's chat. False on an HQ without topic chats, where that lies over the main chat.
+     */
+    fun openHit(hit: example.hq.spike.data.MessageHit): Boolean {
+        val ref = hit.topic
+        when {
+            ref == null || isTopicChat(hit.threadId) -> openAt(hit.threadId, hit.messageId)
+            _state.value.topics.hasChats -> openTopicChat(ref, at = hit.messageId)
+            else -> {
+                showTopic(ref)
+                topics.openTopic(ref, hit.messageId)
+            }
+        }
+        return _state.value.topics.hasChats
+    }
+
+    /** True when [threadId] is known to be a topic's own chat, which the Topics tab shows. */
+    fun isTopicChat(threadId: String): Boolean = _state.value.topics.chats.any { it.chat?.threadId == threadId }
 
     /** Out of a topic's chat: this screen holds the main chat again, which is what the Chat tab shows. */
     fun leaveTopicChat() {

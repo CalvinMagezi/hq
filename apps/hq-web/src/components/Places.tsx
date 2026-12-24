@@ -48,6 +48,7 @@ export function PlaceLinks({ kind }: { kind: 'rail' | 'nav' }) {
   const count = inboxNeedsYou(pending, helpers)
   const badge = inboxBadge(count)
   const topicsWorking = useHQStore((s) => s.topicsWorking)
+  const topicsUnread = useHQStore((s) => s.topicsUnread)
   const places = placesFor(useEdition())
   const pathname = useRouterState({ select: (r) => r.location.pathname })
   const drawnFor = useHydrated() ? 'page' : 'shell'
@@ -61,7 +62,9 @@ export function PlaceLinks({ kind }: { kind: 'rail' | 'nav' }) {
         // Inbox keeps its badge where it is a place (Lite). Chat shows the count only while the person is in the Vault or among the topics,
         // since in the chat the pill in its head says it.
         const withBadge = (place.id === 'inbox' || (place.id === 'chat' && (inVault(pathname) || inTopics(pathname)))) && badge
-        const working = place.id === 'topics' && topicsWorking
+        // A new answer says more than work under way, so the count takes the dot's place.
+        const answers = place.id === 'topics' && topicsUnread > 0
+        const working = place.id === 'topics' && topicsWorking && !answers
         const Icon = place.id === 'chat' ? null : ICONS[place.id]
         return (
           // Not exact: the place stays lit on every address under it (/notes/Projects/Plan.md lights Notes).
@@ -70,7 +73,7 @@ export function PlaceLinks({ kind }: { kind: 'rail' | 'nav' }) {
             to={place.path}
             search={{}}
             className={chat ? `${item} ${kind === 'rail' ? 'a-rail-chat' : 'a-nav-chat'}` : item}
-            aria-label={withBadge ? `${label}, ${place.id === 'chat' ? tn('chat_needs_pill', count) : inboxAria(count)}` : working ? t('topic_list_tab_working') : undefined}
+            aria-label={withBadge ? `${label}, ${place.id === 'chat' ? tn('chat_needs_pill', count) : inboxAria(count)}` : answers ? tn('topic_list_tab_unread', topicsUnread) : working ? t('topic_list_tab_working') : undefined}
             activeOptions={{ exact: false, includeSearch: false }}
           >
             {chat ? (
@@ -84,6 +87,7 @@ export function PlaceLinks({ kind }: { kind: 'rail' | 'nav' }) {
               <span className="a-pill">
                 {Icon && <Icon className="a-ic" aria-hidden="true" />}
                 {withBadge && <span className="a-badge">{badge.label}</span>}
+                {answers && <span className="a-badge hq-topics-count">{topicsUnread}</span>}
                 {working && <span className="hq-place-dot" aria-hidden="true" />}
               </span>
             )}

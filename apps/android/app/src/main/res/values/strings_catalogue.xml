@@ -5969,6 +5969,19 @@
     <string name="topic_list_about">HQ sorts your chat into topics while you\'re away. Tap one to see where it stands and carry on.</string>
     <string name="topic_list_empty">No topics yet. HQ makes one when you\'ve talked about a subject for a while and then stepped away.</string>
     <string name="topic_list_none">No topic matches.</string>
+    <string name="topic_list_unread">New answers</string>
+    <string name="topic_list_said">Said in a topic</string>
+    <string name="topic_list_said_you">You, %1$s</string>
+    <string name="topic_list_said_hq">HQ, %1$s</string>
+    <string name="topic_list_said_working">Looking through what was said</string>
+    <string name="topic_list_said_failed">Couldn\'t look through what was said.</string>
+    <string name="topic_list_said_partial">No message has all of those words. These have some of them.</string>
+    <plurals name="topic_list_tab_unread">
+        <item quantity="one">Topics, %1$s has a new answer</item>
+        <item quantity="other">Topics, %1$s have new answers</item>
+    </plurals>
+    <string name="topic_card_in">In the topic %1$s</string>
+    <string name="topic_notice_in">%1$s in %2$s</string>
     <string name="topic_list_pick">Pick a topic to read where it stands and carry on.</string>
     <string name="topic_list_loading">Reading your topics</string>
     <string name="topic_list_failed">HQ did not answer, so your topics are not shown.</string>
