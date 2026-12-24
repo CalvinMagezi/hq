@@ -15,7 +15,7 @@ pub fn parse_agent_file(agents_dir: &Path, vertical: &str, name: &str) -> Option
     let agent_path = agents_dir.join(vertical).join(format!("{name}.md"));
     let raw = std::fs::read_to_string(&agent_path).ok()?;
 
-    let matter = gray_matter::Matter::<gray_matter::engine::YAML>::new();
+    let matter = gray_matter::Matter::<hq_vault::frontmatter::NoteYaml>::new();
     let result = matter.parse(&raw);
 
     // Extract frontmatter as YAML, then deserialize into AgentDefinition fields.

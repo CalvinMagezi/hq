@@ -115,6 +115,10 @@ class ChatActions(
     val onAskNote: (String, String, String) -> Unit = { _, _, _ -> },
     /** Topics: opens a topic as a page (at a message when one is given), closes it, reads it again after a failure, and pages its messages. */
     val onOpenTopic: OpenTopic = { _, _ -> },
+    /** Shows a topic's own chat; the caller also goes to the Topics tab, where it lives. */
+    val onTopicChat: (example.hq.spike.data.TopicRef) -> Unit = {},
+    /** Sends these ready words as the owner's own message. */
+    val onSay: (String) -> Unit = {},
     /** Puts the cursor in the composer: "Continue there" opens a topic and writes into it. */
     val onFocusComposer: () -> Unit = {},
     /** The composer put the cursor in the box for the latest ask, so it is not asked again. */

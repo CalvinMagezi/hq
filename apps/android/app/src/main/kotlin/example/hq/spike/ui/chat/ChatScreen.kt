@@ -128,7 +128,7 @@ fun ChatScreen(
                 val topicPage = state.topics.page
                 // An open topic is a page over the chat. The chat stays composed under it (so Back lands on the same place) and is hidden from a screen reader.
                 Box(if (topicPage != null) Modifier.fillMaxSize().clearAndSetSemantics {} else Modifier.fillMaxSize()) {
-                    if (state.messages.isEmpty() && state.topics.items.isEmpty() && state.live == null) if (topicChat != null) EmptyTopicChat(state.topics.chatDetail, rememberBlockActions(state, actions)) { actions.onOpenTopic(topicChat, null) } else EmptyChat(Suggestions.visible(state.suggestions, state.pillsCleared), actions.onDraft, state.pillChoices, actions.onFewer, actions.onNever) else key(state.threadId) { Conversation(state, actions, onMarkReviewed, onRefreshThread) }
+                    if (state.messages.isEmpty() && state.topics.items.isEmpty() && state.live == null) if (topicChat != null) EmptyTopicChat(state.topics.chatDetail, rememberBlockActions(state, actions), actions.onSay) { at -> actions.onOpenTopic(topicChat, at) } else EmptyChat(Suggestions.visible(state.suggestions, state.pillsCleared), actions.onDraft, state.pillChoices, actions.onFewer, actions.onNever) else key(state.threadId) { Conversation(state, actions, onMarkReviewed, onRefreshThread) }
                 }
                 if (topicPage != null) TopicPageView(state, topicPage, actions, rememberBlockActions(state, actions))
             }
@@ -177,12 +177,14 @@ private fun SavedCopyLine(savedAtMs: Long) {
 @Composable
 private fun rememberBlockActions(state: ChatUiState, actions: ChatActions): BlockActions {
     val go = LocalGoTo.current
-    return remember(state.openingNote, state.missingNotes, state.topics.on, actions) {
+    return remember(state.openingNote, state.missingNotes, state.topics.on, state.topics.hasChats, state.topics.chats, actions) {
         BlockActions(
             onOpenNote = actions.onOpenNote, onOpenChart = actions.onOpenChart, onOpenTable = actions.onOpenTable,
             onOpenTasks = { go(Place.Tasks) }, onCopied = { actions.onNotice("Copied") }, onOpenFile = actions.onOpenFile, onExportFile = actions.onExportFile,
             onOpenId = { id -> actions.onNotice(id) }, onOpenLink = actions.onOpenLink,
             onOpenTopic = if (state.topics.on) ({ ref, focus -> actions.onOpenTopic(ref, null); if (focus) actions.onFocusComposer() }) else null,
+            onTopicChat = if (state.topics.hasChats) ({ ref -> actions.onTopicChat(ref); go(Place.Topics) }) else null,
+            topicNow = { id -> TopicNow.of(state.topics.chats.firstOrNull { it.id == id }) },
             chipState = { path ->
                 when {
                     path in state.missingNotes -> ChipState.Missing
@@ -282,7 +284,9 @@ private fun Conversation(state: ChatUiState, actions: ChatActions, onMarkReviewe
         MessageContext(state.messages, state.editing, state.offline, state.running, state.threadId, onMarkReviewed, onRefreshThread)
     }
     // The rows below the newest message: those waiting on the phone, and a reply that failed or is being written.
-    val below = waitingFirst.size + if (state.failed || state.live != null) 1 else 0
+    // An idle topic chat ends with what the owner may want to say next, until something is said.
+    val starters = remember(state.topics.chatDetail, state.messages, state.running, state.live != null, state.failed, waitingFirst) { TopicStart.under(state) }
+    val below = waitingFirst.size + (if (state.failed || state.live != null) 1 else 0) + (if (starters.isNotEmpty()) 1 else 0)
     val chat = state.threadId.orEmpty()
     val back = remember { ReadingPlace.of(chat, newestFirst) }
     val list = rememberLazyListState(back?.let { it.first + below } ?: 0, back?.second ?: 0)
@@ -352,6 +356,7 @@ private fun Conversation(state: ChatUiState, actions: ChatActions, onMarkReviewe
             items(waitingFirst, key = { it.id }, contentType = { Speaker.User }) { m -> PickableMessage(m.id, TopicPicks.pickable(m), foldPick, actions.topicEdits.onToggle) { MessageItem(m, ctx, actions, blocks) } }
             if (failed && live == null) item(key = "failed", contentType = "failed") { FailedCard(actions.onRetry) }
             live?.let { item(key = "live", contentType = "live") { LiveReplyBubble(it, blocks) } }
+            if (starters.isNotEmpty()) item(key = "topic-starters", contentType = "topic-starters") { TopicStarterRow(starters, actions.onSay) }
             // A row is reused for a row of its own kind, so scrolling back through a long chat does not rebuild a reply as a day label.
             items(newestFirst, key = { it.key }, contentType = { ChatItems.contentType(it) }) { entry ->
                 when (entry) {
@@ -368,7 +373,7 @@ private fun Conversation(state: ChatUiState, actions: ChatActions, onMarkReviewe
                 }
             }
             // The first thing in a topic's chat is where the topic stands: what came before this chat is one tap away.
-            topicIntro?.let { ref -> item(key = "topic-intro", contentType = "topic-intro") { TopicChatIntro(topicDetail, blocks) { actions.onOpenTopic(ref, null) } } }
+            topicIntro?.let { ref -> item(key = "topic-intro", contentType = "topic-intro") { TopicChatIntro(topicDetail, blocks) { at -> actions.onOpenTopic(ref, at) } } }
         }
         // Reading old history: the day the top of the screen is on, so a long scroll back keeps its bearings.
         if (state.topics.on) {

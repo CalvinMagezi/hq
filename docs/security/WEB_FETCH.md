@@ -29,6 +29,23 @@ through (`web::guarded_client()` for other tools):
   NAT64 (`64:ff9b::/96`), SIIT (`::ffff:0:a.b.c.d`) and 6to4 (`2002::/16`) forms judged by the IPv4
   address they embed.
 
+## Saving a file
+
+`web_fetch` with `save: true` keeps what an address holds in the vault
+(`crates/hq-tools-web/src/web/save.rs`). The address passes every check above.
+
+- HQ picks the folder (`Exports/Downloads/<yyyy-mm>/`) and the name. The server's
+  suggested name is only a hint: letters, digits, spaces and `-_()` survive.
+- The ending is read from the bytes. A downloaded `.md` file is kept as `.txt`,
+  so it is never read as one of the owner's notes.
+- A file is at most 50 MB. It is not unpacked, run or made executable, and no
+  file is written over.
+- It is recorded as imported, so reading it later counts as outside text, also
+  after the owner edits it.
+- An ordinary web page is not saved: its text comes back instead.
+
+A picture met while reading is saved the same way, under `Exports/Pictures/`.
+
 ## Deliberate exceptions and limits
 
 - `searxng_url` is operator configuration, not model input, and is usually a

@@ -8,6 +8,9 @@
 //! that read a topic carries a "From <topic>" chip: the result names the topic by id, and the web
 //! layer turns that into `meta.from_topics` and a `topic_links` row.
 //!
+//! With `find` instead of a tag it answers "which topic is that?" in everyday words, settled topics
+//! too: names and one-line states only, the same clean text the index shows, so it never taints either.
+//!
 //! `history_restore` with a `#tag` and `session_search` with a `topic` use the same lookups here.
 
 use anyhow::Result;
@@ -18,6 +21,8 @@ use serde_json::{Value, json};
 use std::sync::Arc;
 
 use crate::session_search::{MAX_RESTORE_MESSAGES, find_message};
+use crate::topic_find;
+use crate::vault::QueryEmbedder;
 use hq_tool_api::registry::HqTool;
 
 pub const TOOL: &str = "topic_read";
@@ -41,11 +46,38 @@ pub fn output_taints(args: &Value) -> bool {
 
 pub struct TopicReadTool {
     db: Arc<Database>,
+    embedder: Option<(QueryEmbedder, String)>,
 }
 
 impl TopicReadTool {
     pub fn new(db: Arc<Database>) -> Self {
-        Self { db }
+        Self {
+            db,
+            embedder: crate::vault::configured_query_embedder(),
+        }
+    }
+
+    async fn find(&self, words: &str) -> Result<Value> {
+        let topics = self.closest(words).await?;
+        Ok(if topics.is_empty() {
+            json!({
+                "topics": [],
+                "note": "No topic is about that. session_search looks through the messages themselves."
+            })
+        } else {
+            json!({ "topics": topics, "note": "Closest first. Open one with topic." })
+        })
+    }
+
+    async fn closest(&self, words: &str) -> Result<Vec<Value>> {
+        let found = topic_find::find(
+            &self.db,
+            self.embedder.as_ref(),
+            words,
+            topic_find::MAX_FOUND,
+        )
+        .await?;
+        topic_find::shown_all(&self.db, &found)
     }
 }
 
@@ -101,8 +133,8 @@ impl HqTool for TopicReadTool {
     }
 
     fn description(&self) -> &str {
-        "Open one of the owner's topics by its #tag from the topic list: its summary, or its own \
-         messages with part=messages."
+        "Open one of the owner's topics: its summary, or its messages with part=messages. With \
+         find, name the topics some words are about, settled ones too."
     }
 
     fn parameters(&self) -> Value {
@@ -111,26 +143,25 @@ impl HqTool for TopicReadTool {
             "properties": {
                 "topic": {
                     "type": "string",
-                    "description": "The topic's tag from the list, like website (the # is optional)."
+                    "description": "Its #tag."
+                },
+                "find": {
+                    "type": "string",
+                    "description": "Instead of topic: what it is about."
                 },
                 "part": {
                     "type": "string",
-                    "enum": ["summary", "messages"],
-                    "default": "summary",
-                    "description": "summary is short and safe; messages are the topic's own messages, newest last."
+                    "enum": ["summary", "messages"]
                 },
                 "limit": {
                     "type": "integer",
-                    "default": DEFAULT_MESSAGES,
-                    "maximum": MAX_RESTORE_MESSAGES,
-                    "description": "With part=messages: how many."
+                    "maximum": MAX_RESTORE_MESSAGES
                 },
                 "before": {
                     "type": "string",
-                    "description": "With part=messages: a message ref (m:...) to read the messages before."
+                    "description": "Messages before this m:... ref."
                 }
-            },
-            "required": ["topic"]
+            }
         })
     }
 
@@ -143,7 +174,9 @@ impl HqTool for TopicReadTool {
     }
 
     fn search_hint(&self) -> Option<&str> {
-        Some("open a topic of the main chat: what was decided or said about a subject")
+        Some(
+            "open or find a topic of the main chat: which topic is about a subject, what was decided or said about it",
+        )
     }
 
     fn is_read_only(&self) -> bool {
@@ -151,12 +184,21 @@ impl HqTool for TopicReadTool {
     }
 
     async fn execute(&self, args: Value) -> Result<Value> {
-        let Some(tag) = args.get("topic").and_then(Value::as_str) else {
-            return Ok(json!({ "error": "missing required field: topic" }));
+        let text = |key: &str| {
+            args.get(key)
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|t| !t.is_empty())
         };
         if !topics_on(&self.db) {
             return Ok(json!({ "error": "topics are off, so there is nothing to open" }));
         }
+        let Some(tag) = text("topic") else {
+            return match text("find") {
+                Some(words) => self.find(words).await,
+                None => Ok(json!({ "error": "give the topic's tag, or find with some words" })),
+            };
+        };
         let messages = output_taints(&args);
         // An outside agent gets the summary only, as it gets no chat history anywhere else.
         if messages && crate::tasks::is_outside_agent(&args) {
@@ -170,12 +212,17 @@ impl HqTool for TopicReadTool {
             .unwrap_or(DEFAULT_MESSAGES)
             .clamp(1, MAX_RESTORE_MESSAGES);
         let before = args.get("before").and_then(Value::as_str);
+        let Some(topic) = self.db.with_conn(|conn| store::resolve(conn, tag))? else {
+            let mut out = json!({
+                "error": "no topic has that tag: use one from the topic list, or find with some words"
+            });
+            let closest = self.closest(&tag.replace(['-', '_', '#'], " ")).await?;
+            if !closest.is_empty() {
+                out["closest"] = json!(closest);
+            }
+            return Ok(out);
+        };
         self.db.with_conn(|conn| {
-            let Some(topic) = store::resolve(conn, tag)? else {
-                return Ok(json!({
-                    "error": "no topic has that tag: use one from the topic list, or session_search with a words query"
-                }));
-            };
             if messages {
                 messages_result(conn, &topic, limit, before)
             } else {
@@ -327,6 +374,41 @@ mod tests {
             .await
             .unwrap();
         assert!(out["error"].as_str().unwrap().contains("no topic"));
+    }
+
+    #[tokio::test]
+    async fn find_names_topics_in_everyday_words_and_never_taints() {
+        let (db, topic, ids) = setup("School fees", NameSource::Owner);
+        db.with_conn(|c| {
+            let line = "Waiting on the bursar's receipt";
+            summary::save(c, &topic, line, line, &ids[4], false, "m")?;
+            c.execute("UPDATE topics SET state = 'settled'", [])?;
+            Ok(())
+        })
+        .unwrap();
+        let args = json!({"find": "did the bursar ever answer"});
+        assert!(!output_taints(&args));
+        let tool = TopicReadTool::new(db.clone());
+        let out = tool.execute(args).await.unwrap();
+        assert_eq!(out["topics"][0]["topic"], "#school-fees");
+        assert_eq!(out["topics"][0]["settled"], true);
+        assert_eq!(
+            out["topics"][0]["where_it_stands"],
+            "Waiting on the bursar's receipt"
+        );
+        let none = tool.execute(json!({"find": "helicopter"})).await.unwrap();
+        assert_eq!(none["topics"], json!([]));
+        // A wrong tag says which topics are close.
+        let near = tool
+            .execute(json!({"topic": "#fees-school"}))
+            .await
+            .unwrap();
+        assert_eq!(near["closest"][0]["topic"], "#school-fees");
+        // A line outside text shaped stays out.
+        db.with_conn(|c| summary::save(c, &topic, "Outside words", "Outside", &ids[4], true, "m"))
+            .unwrap();
+        let out = tool.execute(json!({"find": "fees"})).await.unwrap();
+        assert!(!out.to_string().contains("Outside"), "{out}");
     }
 
     #[test]

@@ -483,7 +483,11 @@ fn web_tools(s: &ToolServices) -> Tools {
             brave_api_key,
             native,
         )),
-        Box::new(web::WebFetchHqTool),
+        Box::new(web::WebFetchHqTool::new(Some(web::Keeper::new(
+            s.vault_path.clone(),
+            s.db.clone()
+                .map(|db| hq_tools::provenance::import_recorder(db, s.vault_path.clone())),
+        )))),
     ]
 }
 

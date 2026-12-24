@@ -117,12 +117,16 @@ pub fn vision_mime(path: &Path) -> Option<&'static str> {
         .map(|(_, mime)| *mime)
 }
 
+/// How the list of a turn's attachments opens and closes. The names in between are the sender's.
+pub const INVENTORY_OPEN: &str = "[Attachments this turn: ";
+pub const INVENTORY_CLOSE: &str = "Address every listed attachment; name any you could not read.";
+
 /// Lists every attachment with its status so the model cannot silently skip one.
 pub fn build_inventory(files: &[FileEntry]) -> String {
     if files.is_empty() {
         return String::new();
     }
-    let mut out = format!("[Attachments this turn: {}]\n", files.len());
+    let mut out = format!("{INVENTORY_OPEN}{}]\n", files.len());
     for (i, f) in files.iter().enumerate() {
         out.push_str(&format!("{}. {} ({}): {}", i + 1, f.name, f.kind, f.status));
         if let Some(path) = &f.path {
@@ -130,7 +134,7 @@ pub fn build_inventory(files: &[FileEntry]) -> String {
         }
         out.push('\n');
     }
-    out.push_str("Address every listed attachment; name any you could not read.");
+    out.push_str(INVENTORY_CLOSE);
     out
 }
 

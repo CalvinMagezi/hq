@@ -200,6 +200,7 @@ fn shadow_event(vault_path: &Path, msg: &MailboxMessage, summary: &str) {
 }
 
 async fn reason_about(router: &LlmRouter, content: &str) -> Option<String> {
+    let content = hq_agent::context::trust::wrap_untrusted("an external event", content);
     let prompt = format!(
         "You are HQ's event triage. An external event arrived:\n\n{content}\n\n\
          In 2-3 short lines: what happened, why it might matter, and any action worth taking. \

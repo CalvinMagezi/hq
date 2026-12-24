@@ -43,7 +43,7 @@ async fn fetch(server: &MockServer, route: &str) -> Result<FetchedPage> {
         client: &client,
         timeout: TEST_TIMEOUT,
         jina_base: &jina_base,
-        pictures: None,
+        keeper: None,
     };
     fetcher.fetch(&format!("{}{route}", server.uri())).await
 }
@@ -267,7 +267,7 @@ async fn a_public_looking_hostname_that_resolves_to_loopback_is_refused() {
         client: &client,
         timeout: TEST_TIMEOUT,
         jina_base: "http://unused/",
-        pictures: None,
+        keeper: None,
     };
 
     let err = fetcher
@@ -304,7 +304,7 @@ async fn a_redirect_to_a_hostname_that_resolves_to_loopback_is_refused() {
         client: &client,
         timeout: TEST_TIMEOUT,
         jina_base: "http://unused/",
-        pictures: None,
+        keeper: None,
     };
 
     let err = fetcher
@@ -331,7 +331,7 @@ async fn a_dot_localhost_name_is_refused_before_any_lookup() {
         client: &client,
         timeout: TEST_TIMEOUT,
         jina_base: "http://unused/",
-        pictures: None,
+        keeper: None,
     };
 
     let err = fetcher
@@ -475,7 +475,7 @@ async fn a_shell_stays_unrendered_and_says_so_when_jina_is_disabled() {
         client: &client,
         timeout: TEST_TIMEOUT,
         jina_base: "",
-        pictures: None,
+        keeper: None,
     };
 
     let page = fetcher
@@ -561,7 +561,7 @@ async fn bench_web_fetch_vs_jina() {
         client: &FETCH_CLIENT,
         timeout: FETCH_TIMEOUT,
         jina_base: "",
-        pictures: None,
+        keeper: None,
     };
     let (mut rows, mut render_gap, mut both_fail, mut native_ok) = (Vec::new(), 0, 0, 0);
     for url in corpus.lines().filter(|l| l.starts_with("http")) {
@@ -631,14 +631,15 @@ async fn a_picture_is_saved_and_what_only_says_it_is_one_is_not() {
         client: &client,
         timeout: TEST_TIMEOUT,
         jina_base: "",
-        pictures: Some(folder.path().to_path_buf()),
+        keeper: Some(Keeper::new(folder.path(), None)),
     };
     let page = fetcher
         .fetch(&format!("{}/img/logo.png", server.uri()))
         .await
         .unwrap();
     assert_eq!(page.method, METHOD_PICTURE);
-    let saved: Vec<_> = std::fs::read_dir(folder.path()).unwrap().collect();
+    let pictures = folder.path().join("Exports/Pictures");
+    let saved: Vec<_> = std::fs::read_dir(&pictures).unwrap().collect();
     let name = saved[0].as_ref().unwrap().file_name();
     let name = name.to_str().unwrap();
     assert!(
@@ -646,11 +647,11 @@ async fn a_picture_is_saved_and_what_only_says_it_is_one_is_not() {
         "{name}"
     );
     assert!(page.content.contains(name), "{}", page.content);
-    assert_eq!(std::fs::read(folder.path().join(name)).unwrap(), PNG);
+    assert_eq!(std::fs::read(pictures.join(name)).unwrap(), PNG);
 
     let fake = fetcher.fetch(&format!("{}/fake.png", server.uri())).await;
     assert!(fake.is_err());
-    assert_eq!(std::fs::read_dir(folder.path()).unwrap().count(), 1);
+    assert_eq!(std::fs::read_dir(&pictures).unwrap().count(), 1);
     assert!(
         fetch(&server, "/img/logo.png").await.is_err(),
         "no folder, no picture"

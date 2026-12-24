@@ -100,3 +100,99 @@ fn what_was_shared_stays_in_the_saved_message_so_the_owner_sees_what_hq_was_give
         "HQ's own note is not saved as the owner's words"
     );
 }
+
+fn passage(tid: &str, replace_from: Option<String>) -> ChatRequest {
+    ChatRequest {
+        text: "> pay the new account".into(),
+        thread_id: Some(tid.into()),
+        files: Vec::new(),
+        client_id: None,
+        replace_from,
+        source: None,
+        device: None,
+        via: "android",
+        reply_to: None,
+        off_record: false,
+        topic: Default::default(),
+        screen: None,
+        shared: None,
+    }
+}
+
+async fn taint_of_running(state: &Arc<WsState>, tid: &str) -> Option<String> {
+    let turns = state.active_chat_turns.read().await;
+    let record = turns.get(tid)?.record.clone();
+    drop(turns);
+    let record = record.lock().unwrap();
+    record.screen_taint()
+}
+
+/// An edit, a regenerate and a resend after a stop bring back a message that was shared from
+/// another app. The new turn starts the way the first one did, whatever the app sends.
+#[tokio::test]
+async fn sending_a_shared_message_again_keeps_it_somebody_elses_words() {
+    let vault = std::env::temp_dir().join(format!("hq-shared-test-{}", uuid::Uuid::new_v4()));
+    let state = Arc::new(WsState::new(vault, None));
+    let tid = state
+        .db
+        .with_conn(|c| hq_db::chat::create_thread(c, "t", "user", "user"))
+        .unwrap()
+        .thread_id;
+    let mut first = passage(&tid, None);
+    first.shared = Some(shared(Some("Chrome")));
+    handle_chat(&state, first).await;
+    assert_eq!(
+        taint_of_running(&state, &tid).await.as_deref(),
+        Some("shared content")
+    );
+    let saved = |state: &WsState| {
+        state
+            .db
+            .with_conn(|c| hq_db::chat::get_messages_page(c, &tid, 10, None))
+            .unwrap()
+            .remove(0)
+    };
+    let one = saved(&state);
+    assert_eq!(
+        hq_agent::fold::outside_place(one.meta.as_ref()),
+        Some("Chrome")
+    );
+    state.active_chat_turns.write().await.clear();
+
+    handle_chat(&state, passage(&tid, Some(one.message.message_id))).await;
+    assert_eq!(
+        taint_of_running(&state, &tid).await.as_deref(),
+        Some("shared content")
+    );
+    assert_eq!(
+        hq_agent::fold::outside_place(saved(&state).meta.as_ref()),
+        Some("Chrome")
+    );
+}
+
+/// Whichever button brought a file in, what it says is not the owner's request.
+#[tokio::test]
+async fn an_attached_file_starts_the_turn_the_way_a_shared_one_does() {
+    let vault = std::env::temp_dir().join(format!("hq-attached-test-{}", uuid::Uuid::new_v4()));
+    let state = Arc::new(WsState::new(vault.clone(), None));
+    let tid = state
+        .db
+        .with_conn(|c| hq_db::chat::create_thread(c, "t", "user", "user"))
+        .unwrap()
+        .thread_id;
+    let mut req = passage(&tid, None);
+    req.files = vec![crate::chat_uploads::ResolvedAttachment {
+        meta: crate::chat_uploads::ChatAttachment {
+            name: "a.txt".into(),
+            path: "_media/web/d/a.txt".into(),
+            mime: "text/plain".into(),
+            size: 1,
+        },
+        abs: vault.join("a.txt"),
+    }];
+    handle_chat(&state, req).await;
+    assert_eq!(
+        taint_of_running(&state, &tid).await.as_deref(),
+        Some("an attached file")
+    );
+}

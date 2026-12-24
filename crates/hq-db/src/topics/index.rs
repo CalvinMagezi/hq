@@ -28,6 +28,28 @@ pub struct Entry {
     /// Where the topic stands, from its summary, when that summary is current and was not built
     /// from anything but the owner's side of the chat and HQ's own clean turns.
     pub line: Option<String>,
+    /// What goes on there right now, when anything does.
+    pub now: Option<Now>,
+}
+
+/// What the owner would see on the topic's row in the Topics screen.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Now {
+    /// A request, a question or finished work waits for the owner there.
+    NeedsOwner,
+    /// HQ or a helper is at work there.
+    Working,
+}
+
+fn now_of(conn: &Connection, topic: &store::TopicRow) -> Result<Option<Now>> {
+    if store::needs_owner(conn, topic)? {
+        return Ok(Some(Now::NeedsOwner));
+    }
+    let passed_on = match super::chat::thread_of(conn, &topic.id)? {
+        Some(thread) => super::dispatch::is_open(conn, &thread)?,
+        None => false,
+    };
+    Ok((passed_on || store::running(conn, topic)?).then_some(Now::Working))
 }
 
 /// The index: what is shown, and how many more open topics there are.
@@ -79,6 +101,7 @@ pub fn model_index(conn: &Connection, thread_id: &str, cap: usize) -> Result<Top
                 .map(|s| plain(&s.line, LINE_CHARS))
                 .filter(|l| !l.is_empty());
             index.entries.push(Entry {
+                now: now_of(conn, &topic)?,
                 tag: topic.tag,
                 name,
                 line,
@@ -114,6 +137,22 @@ mod tests {
         let tags: Vec<&str> = index.entries.iter().map(|e| e.tag.as_str()).collect();
         assert_eq!(tags, ["fees", "guessed-by-hq", "website"]);
         assert_eq!(index.more, 0);
+    }
+
+    #[test]
+    fn a_topic_work_was_passed_to_says_hq_is_at_it() {
+        let conn = testkit::migrated();
+        let (thread, m) = testkit::main_with_messages(&conn, 2);
+        let id = topic(&conn, &thread, &m[0], "Website", NameSource::Owner);
+        let now =
+            |conn: &Connection| model_index(conn, &thread, MAX_ENTRIES).unwrap().entries[0].now;
+        assert_eq!(now(&conn), None);
+        let chat = super::super::chat::open(&conn, &id)
+            .unwrap()
+            .unwrap()
+            .thread_id;
+        super::super::dispatch::record(&conn, &id, &chat, "2026-01-01T00:00:00Z").unwrap();
+        assert_eq!(now(&conn), Some(Now::Working));
     }
 
     #[test]
