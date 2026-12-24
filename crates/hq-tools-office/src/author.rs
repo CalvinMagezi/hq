@@ -283,9 +283,8 @@ impl HqTool for OfficeCreateTool {
          `office_export` next to make the .xlsx, .docx or .pptx file the owner opens. Never \
          write a deliverable anywhere else. To start from a ready-made note instead, give \
          `template` (invoice, stock, savings-group, school-fees, sales-dashboard or board-deck) \
-         and a `title`; when the work is for a company the owner has a brand kit for, \
-         give `brand`: its logo, colours and font go on the Word, PowerPoint and PDF files, and its \
-         colours on the Excel file. `accent` (a colour like #0B6E4F) is for a colour with no kit. The templates hold sample rows \
+         and a `title`. Give `brand` for a company that has a brand kit in the vault, or `accent` (a \
+         colour like #0B6E4F) for one that has none. The templates hold sample rows \
          and UGX prices for you or the owner to replace. For a dashboard, start from `sales-dashboard`: its tiles and charts follow the table and \
          export to PDF and PNG. Do not hand-write an HTML page and save it with \
          `vault_write_note`; only if the owner asks for a custom HTML page, make it one \
