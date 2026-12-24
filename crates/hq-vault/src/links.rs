@@ -359,7 +359,7 @@ fn code_ranges(content: &str, body_start: usize) -> Vec<Range<usize>> {
 
 /// A fence-opening line: up to three spaces, then three or more backticks or tildes. A
 /// backtick fence's info string may not contain a backtick (that is inline code).
-fn opening_fence(line: &str) -> Option<(u8, usize)> {
+pub(crate) fn opening_fence(line: &str) -> Option<(u8, usize)> {
     let trimmed = line.trim_start_matches(' ');
     if line.len() - trimmed.len() > 3 {
         return None;
@@ -375,7 +375,7 @@ fn opening_fence(line: &str) -> Option<(u8, usize)> {
     Some((ch, len))
 }
 
-fn is_closing_fence(line: &str, ch: u8, len: usize) -> bool {
+pub(crate) fn is_closing_fence(line: &str, ch: u8, len: usize) -> bool {
     let trimmed = line.trim_start_matches(' ');
     if line.len() - trimmed.len() > 3 {
         return false;

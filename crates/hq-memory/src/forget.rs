@@ -180,7 +180,12 @@ fn refresh_memory_md(db: &Database, vault_path: &Path) -> Result<()> {
         return Ok(());
     }
     if crate::get_consolidation_history(db, 1)?.is_empty() {
-        hq_core::fs_atomic::write_atomic(&memory_md, without_insights_section(&text).as_bytes())?;
+        let _held = hq_vault::note_lock::lock_note(crate::consolidator::MEMORY_NOTE);
+        let text = std::fs::read_to_string(&memory_md)?;
+        let without = without_insights_section(&text);
+        if without != text {
+            hq_core::fs_atomic::write_atomic(&memory_md, without.as_bytes())?;
+        }
         return Ok(());
     }
     crate::MemoryConsolidator::new(db.clone(), vault_path.to_path_buf()).refresh_memory_file()

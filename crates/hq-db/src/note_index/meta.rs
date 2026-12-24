@@ -6,6 +6,7 @@
 
 use chrono::{DateTime, Utc};
 use hq_core::frontmatter_utils::split_frontmatter;
+use hq_vault::frontmatter::yaml_tags;
 use serde_json::{Map, Value, json};
 
 /// Folders inside `Notebooks` that hold HQ's own bookkeeping, not notes the owner reads. A note
@@ -79,8 +80,7 @@ pub fn yaml_str(fm: &serde_yaml::Mapping, key: &str) -> Option<String> {
 }
 
 pub fn yaml_true(fm: &serde_yaml::Mapping, key: &str) -> bool {
-    matches!(fm.get(key), Some(serde_yaml::Value::Bool(true)))
-        || yaml_str(fm, key).as_deref() == Some("true")
+    hq_vault::frontmatter::is_yes(fm.get(key))
 }
 
 pub fn yaml_str_list(fm: &serde_yaml::Mapping, key: &str) -> Vec<String> {
@@ -100,7 +100,7 @@ pub fn yaml_str_list(fm: &serde_yaml::Mapping, key: &str) -> Vec<String> {
 /// The one reading of a note's `tags`, from the start of its text (at most
 /// [`FRONT_MATTER_CAP`] bytes of it are looked at by callers).
 pub fn tags_of_text(text: &str) -> Vec<String> {
-    yaml_str_list(&parse_front_matter(split_frontmatter(text).0), "tags")
+    yaml_tags(parse_front_matter(split_frontmatter(text).0).get("tags"))
 }
 
 /// Body text for a preview: drops headings, fenced code and `[[wikilinks]]`.
@@ -124,7 +124,11 @@ pub fn preview_text(body: &str) -> String {
         out.push_str(&rest[..start]);
         rest = match rest[start..].find("]]") {
             Some(end) => &rest[start + end + 2..],
-            None => "",
+            // Never closed, so not a link: keep the text.
+            None => {
+                out.push_str(&rest[start..]);
+                ""
+            }
         };
     }
     out.push_str(rest);
@@ -166,7 +170,7 @@ pub fn fields_from_head(
     let tags = if fm_text.is_none() && head.starts_with("---") {
         whole_tags()
     } else {
-        yaml_str_list(&fm, "tags")
+        yaml_tags(fm.get("tags"))
     };
     let status = yaml_str(&fm, "status").map(|s| s.to_lowercase());
     let decision_needed = yaml_true(&fm, "decision_needed");

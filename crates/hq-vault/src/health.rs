@@ -516,30 +516,9 @@ fn missing_anchor(
 
 /// The headings of a note, as [`anchor_key`] compares them. Headings in code are not headings.
 fn headings(text: &str) -> HashSet<String> {
-    let mut out = HashSet::new();
-    let mut fence: Option<char> = None;
-    for line in body_of(text).lines() {
-        let t = line.trim_start();
-        if let Some(c) = t.chars().next().filter(|c| matches!(c, '`' | '~')) {
-            let run = t.chars().take_while(|x| *x == c).count();
-            if run >= 3 {
-                fence = match fence {
-                    Some(open) if open == c => None,
-                    None => Some(c),
-                    other => other,
-                };
-                continue;
-            }
-        }
-        if fence.is_some() {
-            continue;
-        }
-        let hashes = t.chars().take_while(|c| *c == '#').count();
-        if (1..=6).contains(&hashes) && t[hashes..].starts_with(' ') {
-            out.insert(anchor_key(t[hashes..].trim().trim_end_matches('#')));
-        }
-    }
-    out
+    crate::sections::headings(body_of(text))
+        .map(|h| anchor_key(h.title))
+        .collect()
 }
 
 /// A heading as a link compares it: letters and digits only, any case. A link to `Q3 plan?`

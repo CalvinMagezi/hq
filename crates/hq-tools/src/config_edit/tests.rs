@@ -658,10 +658,10 @@ fn a_server_that_cannot_be_added_or_removed_is_found_without_writing() {
         file_with("remote_mcp:\n  - name: notes\n    url: https://example.com/mcp\n");
     let before = std::fs::read_to_string(&path).unwrap();
     let server = |name: &str, url: &str| json!({"name": name, "url": url});
-    assert!(added(&path, &server("other", "https://example.com/other")).is_ok());
-    assert!(added(&path, &server("other", "http://example.com/other")).is_err());
-    assert!(added(&path, &server("notes", "https://example.com/other")).is_err());
-    assert!(removed(&path, &json!({"name": "notes"})).is_ok());
-    assert!(removed(&path, &json!({"name": "gone"})).is_err());
+    assert!(added(&before, &server("other", "https://example.com/other")).is_ok());
+    assert!(added(&before, &server("other", "http://example.com/other")).is_err());
+    assert!(added(&before, &server("notes", "https://example.com/other")).is_err());
+    assert!(removed(&before, &json!({"name": "notes"})).is_ok());
+    assert!(removed(&before, &json!({"name": "gone"})).is_err());
     assert_eq!(std::fs::read_to_string(&path).unwrap(), before);
 }

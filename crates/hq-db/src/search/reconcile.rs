@@ -10,6 +10,7 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::{Component, Path, PathBuf};
 
 use anyhow::Result;
+use hq_vault::walk::{is_excluded_dir, is_note_file};
 use rusqlite::Connection;
 
 use crate::write_tx::atomically;
@@ -57,19 +58,6 @@ pub struct SyncReport {
 
 // ─── What the index covers ───────────────────────────────────────────────────
 
-/// Directories the scan never enters: hidden ones (`.git`, `.obsidian`) and the trash.
-fn is_excluded_dir(name: &str) -> bool {
-    name.starts_with('.') || name == "_trash"
-}
-
-/// Plain notes only. Hidden files cover editor swap and lock files (`.foo.md.swp`, `.#foo.md`);
-/// other editors' temp names do not end in `.md`.
-fn is_indexable_file_name(name: &str) -> bool {
-    !name.starts_with('.')
-        && name != "_meta.md"
-        && Path::new(name).extension().is_some_and(|e| e == "md")
-}
-
 /// The canonical, `/`-separated form of `rel` if the index covers it, else `None`.
 ///
 /// Rejects anything that is not a plain relative path under `Notebooks/`: absolute paths,
@@ -85,10 +73,7 @@ pub fn indexable_rel_path(rel: &str) -> Option<String> {
     }
     let (file, dirs) = parts.split_last()?;
     let (root, inner) = dirs.split_first()?;
-    if *root != NOTEBOOKS_DIR
-        || inner.iter().any(|d| is_excluded_dir(d))
-        || !is_indexable_file_name(file)
-    {
+    if *root != NOTEBOOKS_DIR || inner.iter().any(|d| is_excluded_dir(d)) || !is_note_file(file) {
         return None;
     }
     Some(parts.join("/"))
@@ -181,7 +166,7 @@ fn walk_markdown(notebooks_dir: &Path, vault_path: &Path) -> Walk {
                 if !is_excluded_dir(name) {
                     stack.push(entry.path());
                 }
-            } else if file_type.is_file() && is_indexable_file_name(name) {
+            } else if file_type.is_file() && is_note_file(name) {
                 let path = entry.path();
                 let rel = rel_string(&path, vault_path);
                 walk.files.push((path, rel));

@@ -147,7 +147,7 @@ fn connector_changes(hostname: &str, ws_port: u16) -> Vec<Change> {
 }
 
 fn write_changes(path: &std::path::Path, changes: &[Change]) -> anyhow::Result<()> {
-    let content = std::fs::read_to_string(path).unwrap_or_default();
+    let (content, _held) = hq_core::config::safe_write::open_for_edit(path)?;
     let text = edit_config_text(&content, changes)?;
     commit(path, &text).map(drop)
 }

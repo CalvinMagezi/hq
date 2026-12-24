@@ -44,7 +44,7 @@ fn save_seen(vault_path: &Path, mut seen: Vec<String>) {
         let _ = std::fs::create_dir_all(parent);
     }
     if let Ok(s) = serde_json::to_string(&seen) {
-        let _ = std::fs::write(path, s);
+        let _ = hq_core::fs_atomic::write_atomic(&path, s.as_bytes());
     }
 }
 

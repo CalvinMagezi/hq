@@ -112,8 +112,7 @@ fn rewrite_primary(content: &str, name: &str, fallbacks: &[String]) -> anyhow::R
 /// Returns `(new_primary_model, default_model_realigned)` on success.
 pub fn set_primary_backend(name: &str) -> anyhow::Result<(Option<String>, bool)> {
     let path = HqConfig::config_file_path();
-    let content = std::fs::read_to_string(&path)
-        .map_err(|e| anyhow::anyhow!("cannot read {}: {e}", path.display()))?;
+    let (content, held) = super::safe_write::open_for_edit(&path)?;
     let config = HqConfig::load()?;
 
     // Validate the target exists and is enabled before touching the file.
@@ -139,6 +138,7 @@ pub fn set_primary_backend(name: &str) -> anyhow::Result<(Option<String>, bool)>
     // Keep the file a copy of what it was, so a pick that goes wrong can be undone by hand.
     crate::fs_private::write_private(&path.with_extension("yaml.bak-model-switch"), &content)?;
     super::safe_write::write_config_text(&path, &updated)?;
+    drop(held);
 
     // Realign default_model so non-chain paths (status, legacy provider
     // construction, tool presets) resolve to the same model the chain runs.
@@ -239,8 +239,7 @@ pub fn declare_backend_at(
     path: &std::path::Path,
     entry: &super::BackendEntry,
 ) -> anyhow::Result<()> {
-    let content = std::fs::read_to_string(path)
-        .map_err(|e| anyhow::anyhow!("cannot read {}: {e}", path.display()))?;
+    let (content, _held) = super::safe_write::open_for_edit(path)?;
     let updated = insert_backend(&content, entry)?;
     let parsed: serde_yaml::Value = serde_yaml::from_str(&updated)
         .map_err(|e| anyhow::anyhow!("the edited config would not parse: {e}"))?;
@@ -335,8 +334,7 @@ pub fn set_background_backend_at(
     name: &str,
     scope: &super::BackgroundScope,
 ) -> anyhow::Result<()> {
-    let content = std::fs::read_to_string(path)
-        .map_err(|e| anyhow::anyhow!("cannot read {}: {e}", path.display()))?;
+    let (content, _held) = super::safe_write::open_for_edit(path)?;
     if !name.is_empty() {
         let config = HqConfig::load_from_path(path)?;
         match config.backends.backend(name) {

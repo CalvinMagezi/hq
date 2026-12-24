@@ -1,10 +1,9 @@
 //! The notes and attachments a link can name, listed one way.
 //!
 //! The search index, the health report and the fix planner must agree on what a note is, so
-//! this follows the index's rules (`hq_db::search::reconcile`): hidden entries and the trash
-//! are skipped, symlinks are never followed, and `_meta.md` and editor lock files are not
-//! notes. `hq-db` does not depend on this crate, so the rules are repeated here and a test
-//! pins them.
+//! the index (`hq_db::search::reconcile`) uses [`is_excluded_dir`] and [`is_note_file`] too:
+//! hidden entries and the trash are skipped, symlinks are never followed, and `_meta.md` and
+//! editor lock files are not notes.
 
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;

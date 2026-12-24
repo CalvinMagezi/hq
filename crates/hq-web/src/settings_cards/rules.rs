@@ -111,6 +111,7 @@ fn write_note(state: &WsState) -> Result<(), String> {
     kept.sort_by_key(|r| (r.kept_at, r.first_seen));
     let refs: Vec<&Rule> = kept.iter().collect();
     let abs = state.vault_path.join(NOTE_PATH);
+    let _held = hq_vault::note_lock::lock_note(NOTE_PATH);
     if kept.is_empty() && !abs.exists() {
         return Ok(());
     }
