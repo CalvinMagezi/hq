@@ -13,7 +13,8 @@ import java.io.IOException
 /** What a take-over came to. */
 sealed interface TakeoverOutcome {
     data object Done : TakeoverOutcome
-    class Failed(val reason: String) : TakeoverOutcome
+    /** [unchanged]: nothing was put in place, so the same words can be put right and tried again. */
+    class Failed(val reason: String, val unchanged: Boolean = false) : TakeoverOutcome
 }
 
 /**
@@ -129,7 +130,7 @@ object Takeover {
         val app = context.applicationContext
         val hub = BridgeSupervisor.followTarget(app)
         return when (val r = Restore.run(context, Uri.fromFile(copy), BackupSecret.Words(words)) { restored -> claim(app, restored, hub) }) {
-            is RestoreOutcome.Failed -> TakeoverOutcome.Failed(r.reason)
+            is RestoreOutcome.Failed -> TakeoverOutcome.Failed(r.reason, unchanged = true)
             RestoreOutcome.Done -> {
                 BridgeSupervisor.stopFollowing(context)
                 // The bridge still has the replaced database open.

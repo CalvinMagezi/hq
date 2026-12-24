@@ -114,6 +114,26 @@ class ConfigYamlTest {
         assertFalse(second.contains("one.example.com"))
         assertEquals(1, Regex("(?m)^backends:").findAll(second).count())
     }
+
+    @Test fun settingsWrittenAfterTheBlockAreKeptWhenTheUrlChanges() {
+        val first = (ConfigYaml.withBackend("web_port: 5678\n", "https://one.example.com", "", "CUSTOM_API_KEY") as ConfigYaml.Result.Written).text
+        val second = (ConfigYaml.withBackend(first + "\nrelay:\n  mode: direct\n", "https://two.example.com", "", "CUSTOM_API_KEY") as ConfigYaml.Result.Written).text
+        assertTrue(second.contains("web_port: 5678\nrelay:\n  mode: direct\n"))
+        assertFalse(second.contains("one.example.com"))
+        assertTrue(second.contains("two.example.com"))
+        assertEquals(ConfigYaml.Result.HasBackends, ConfigYaml.withBackend(first + "backends:\n  primary: mine\n", "https://example.com", "", "CUSTOM_API_KEY"))
+    }
+}
+
+class KeyCheckAnswerTest {
+    private val asked = FirstRunUi(key = "one", baseUrl = "https://example.com")
+
+    @Test fun anAnswerCountsOnlyForTheKeyThatWasChecked() {
+        assertTrue(asked.copy(checking = true, showKey = true).sameKeyAs(asked))
+        assertFalse(asked.copy(key = "two").sameKeyAs(asked))
+        assertFalse(asked.copy(baseUrl = "https://other.example.com").sameKeyAs(asked))
+        assertFalse(asked.copy(provider = Provider.entries.first { it != asked.provider }).sameKeyAs(asked))
+    }
 }
 
 /**

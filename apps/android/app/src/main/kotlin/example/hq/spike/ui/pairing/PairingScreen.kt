@@ -24,6 +24,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -80,6 +81,7 @@ import example.hq.spike.bridge.FollowState
 import example.hq.spike.bridge.JoinState
 import example.hq.spike.ui.chat.blocks.IconAction
 import example.hq.spike.ui.shell.HqIcons
+import example.hq.spike.ui.shell.LaunchedWhileStarted
 import example.hq.spike.ui.theme.HqType
 import example.hq.spike.ui.theme.asHeading
 import example.hq.spike.ui.theme.codeSize
@@ -99,7 +101,7 @@ fun PairingHost(vm: PairingViewModel, onClose: () -> Unit) {
     val bridge by vm.bridge.collectAsStateWithLifecycle()
     BackHandler { if (ui.screen == PairingScreen.Home) onClose() else vm.home() }
     ProtectScreen(secret = ui.screen == PairingScreen.Show || ui.screen == PairingScreen.Joining || ui.screen == PairingScreen.Edge)
-    Box(Modifier.fillMaxSize().background(Mts.Surface000).statusBarsPadding().navigationBarsPadding().sideSafe()) {
+    Box(Modifier.fillMaxSize().background(Mts.Surface000).statusBarsPadding().navigationBarsPadding().sideSafe().imePadding()) {
         Column(Modifier.fillMaxSize()) {
             if (showsOuterTopBar(ui.screen, bridge.follow)) {
                 TopBar(title(ui.screen)) { if (ui.screen == PairingScreen.Home) onClose() else vm.home() }
@@ -120,7 +122,7 @@ fun PairingHost(vm: PairingViewModel, onClose: () -> Unit) {
                 PairingScreen.Follow -> Follow(vm, bridge)
             }
         }
-        if (ui.takeOverAsk != null) TakeOverDialog(ui.takingOver, ui.planned, ui.moveStep, onGo = { words -> if (ui.planned) vm.moveHere(words) else vm.takeOver(words) }, onClose = { vm.askTakeOver(null) })
+        if (ui.takeOverAsk != null) TakeOverDialog(ui.takingOver, ui.planned, ui.moveStep, ui.takeOverError, onGo = { words -> if (ui.planned) vm.moveHere(words) else vm.takeOver(words) }, onClose = { vm.askTakeOver(null) })
         ui.askRemove?.let { peer -> ConfirmDialog(ConfirmCopy.removeDevice(androidx.compose.ui.platform.LocalContext.current, peer.name.ifBlank { "Unnamed device" }), { vm.askRemove(null) }, vm::confirmRemove, error = ui.removeError) }
         pickPairingNotice(ui, bridge)?.let { notice ->
             Notice(notice.text, notice.isError, Modifier.align(Alignment.BottomCenter)) { vm.dismissLine(notice.source) }
@@ -208,7 +210,7 @@ internal fun Notice(text: String, isError: Boolean, modifier: Modifier, onDismis
 
 @Composable
 private fun Home(vm: PairingViewModel, ui: PairingUi, bridge: BridgeState) {
-    LaunchedEffect(bridge.running) {
+    LaunchedWhileStarted(bridge.running) {
         while (bridge.running) { vm.refresh(); delay(PEERS_REFRESH_MS) }
     }
     Page {
@@ -308,7 +310,13 @@ private fun ConnectorRow(vm: PairingViewModel, bridge: BridgeState) {
     Spacer(Modifier.height(12.dp))
     val on = bridge.connector
     var now by remember { mutableStateOf(System.currentTimeMillis()) }
-    LaunchedEffect(on?.armedUntilMs) { while (true) { now = System.currentTimeMillis(); delay(TICK_MS) } }
+    // Every second only while there is a window to count down.
+    LaunchedWhileStarted(on?.armedUntilMs) {
+        while (true) {
+            now = System.currentTimeMillis()
+            delay(if (on?.armed(now) == true) TICK_MS else PEERS_REFRESH_MS)
+        }
+    }
     if (on == null) {
         PillButton(PairingWords.CONNECTOR_ON, primary = false, tag = "connector-on") { asking = true }
     } else {
@@ -411,7 +419,7 @@ private fun PeerRow(peer: BridgePeer, bridge: BridgeState, vm: PairingViewModel,
 
 /** Asks for the seven backup words and makes this phone the HQ from its held copy. The words stay in this dialog and the restore, nowhere else. */
 @Composable
-private fun TakeOverDialog(working: Boolean, planned: Boolean, step: String?, onGo: (String) -> Unit, onClose: () -> Unit) {
+private fun TakeOverDialog(working: Boolean, planned: Boolean, step: String?, error: String?, onGo: (String) -> Unit, onClose: () -> Unit) {
     var words by remember { mutableStateOf("") }
     androidx.compose.material3.AlertDialog(
         onDismissRequest = { if (!working) onClose() },
@@ -424,9 +432,10 @@ private fun TakeOverDialog(working: Boolean, planned: Boolean, step: String?, on
                     placeholder = { Text(PairingWords.TAKEOVER_HINT) }, keyboardOptions = HqKeyboard.Secret,
                     modifier = Modifier.fillMaxWidth().padding(top = 12.dp).testTag("takeover-words"),
                 )
+                if (!working && error != null) Text(error, style = HqType.BodySm, color = Mts.DangerText, modifier = Modifier.padding(top = 8.dp).testTag("takeover-error"))
             }
         },
-        confirmButton = { if (!working) TextButton(onClick = { onGo(words.also { words = "" }) }, enabled = words.isNotBlank()) { Text(if (planned) PairingWords.MOVE_BUTTON else PairingWords.TAKEOVER_GO, style = HqType.BodyBold, color = Mts.BrandBlue) } },
+        confirmButton = { if (!working) TextButton(onClick = { onGo(words) }, enabled = words.isNotBlank()) { Text(if (planned) PairingWords.MOVE_BUTTON else PairingWords.TAKEOVER_GO, style = HqType.BodyBold, color = Mts.BrandBlue) } },
         dismissButton = { if (!working) TextButton(onClick = onClose) { Text(PairingWords.RELAY_CANCEL, style = HqType.BodyBold, color = Mts.InkMuted) } },
         containerColor = Mts.Surface100,
     )
@@ -455,7 +464,7 @@ private const val MS_PER_SEC = 1_000L
 private fun Show(vm: PairingViewModel, ui: PairingUi, bridge: BridgeState) {
     val context = LocalContext.current
     var now by remember { mutableStateOf(System.currentTimeMillis()) }
-    LaunchedEffect(bridge.ticket) { while (true) { now = System.currentTimeMillis(); delay(TICK_MS) } }
+    LaunchedWhileStarted(bridge.ticket) { while (bridge.ticket != null) { now = System.currentTimeMillis(); delay(TICK_MS) } }
     Page {
         val ticket = bridge.ticket
         val request = bridge.request
