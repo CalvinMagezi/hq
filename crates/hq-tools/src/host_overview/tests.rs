@@ -391,5 +391,10 @@ fn an_outside_agent_sees_which_machines_answer_and_not_their_state() {
     let m = out["machines"][0].as_object().unwrap();
     assert!(!m.contains_key("facts") && !m.contains_key("breaches"));
     assert_eq!(m["status"], "ok");
-    assert!(out["machine_state"].as_str().unwrap().contains("device_state"));
+    assert!(
+        out["machine_state"]
+            .as_str()
+            .unwrap()
+            .contains("device_state")
+    );
 }

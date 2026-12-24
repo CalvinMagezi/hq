@@ -71,6 +71,7 @@ mod origin;
 mod owner_resume;
 mod owner_seen;
 mod pairing_pending;
+mod parked_work_wake;
 mod pr_watch_wake;
 mod prefs_api;
 mod profile_gate;

@@ -372,7 +372,10 @@ fn what_is_plugged_in_is_told_when_asked_and_one_line_each_finds_the_computer() 
     assert_eq!(one["attached"]["android"][0]["model"], "SM_N975F");
 
     let all = answer(&db, &ask(Some("all"), &["attached"], false), vec![], false);
-    assert_eq!(all["machines"][0]["attached"]["android"][0]["state"], "ready");
+    assert_eq!(
+        all["machines"][0]["attached"]["android"][0]["state"],
+        "ready"
+    );
     // Not asked for, not told: an approval for the basic readings does not cover it.
     let basic = answer(&db, &ask(Some("all"), &[], false), vec![], false);
     assert!(basic["machines"][0].get("attached").is_none());
@@ -381,6 +384,11 @@ fn what_is_plugged_in_is_told_when_asked_and_one_line_each_finds_the_computer() 
 #[test]
 fn a_machine_that_cannot_say_what_is_plugged_in_says_why() {
     let db = db_with("laptop", facts(), 1000);
-    let out = answer(&db, &ask(Some("laptop"), &["attached"], false), vec![], false);
+    let out = answer(
+        &db,
+        &ask(Some("laptop"), &["attached"], false),
+        vec![],
+        false,
+    );
     assert_eq!(out["attached"]["why"], "not_reported");
 }

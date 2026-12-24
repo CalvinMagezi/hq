@@ -75,8 +75,7 @@ pub(crate) fn android_volumes(disks: Vec<Disk>) -> Vec<Disk> {
     disks
         .into_iter()
         .filter(|d| {
-            let shared =
-                d.mount.starts_with("/storage/") || d.mount.starts_with("/mnt/media_rw/");
+            let shared = d.mount.starts_with("/storage/") || d.mount.starts_with("/mnt/media_rw/");
             d.mount == "/data" || (shared && data != Some((d.total_bytes, d.free_bytes)))
         })
         .collect()
@@ -599,9 +598,8 @@ mod tests {
 
     #[test]
     fn a_phone_keeps_only_the_owners_storage_and_tells_one_pool_once() {
-        let line = |mount: &str, total: u64, free: u64| {
-            format!("/dev/x {total} 0 {free} 0% {mount}\n")
-        };
+        let line =
+            |mount: &str, total: u64, free: u64| format!("/dev/x {total} 0 {free} 0% {mount}\n");
         let text = [
             "Filesystem 1024-blocks Used Available Capacity Mounted on\n".to_string(),
             line("/", 4800, 0),
