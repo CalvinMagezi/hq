@@ -3,6 +3,12 @@ use super::*;
 use crate::agent_host::{McpAccess, prompt_note};
 use hq_db::session_policies;
 
+mod first_prompt;
+use first_prompt::FirstPrompt::{BlockedFirst, Typed};
+use first_prompt::{
+    STILL_STARTING, STILL_STARTING_UNTYPED, Settled, settle_startup, submit_at_start, unseen_start,
+};
+
 pub(super) fn build_args(
     harness: &Harness,
     session_id: &str,
@@ -370,10 +376,6 @@ pub(super) async fn launch_session(
     .map_err(|e| anyhow::anyhow!("the launch task did not finish: {e}"))?
 }
 
-/// The launch itself. From the moment the workspace exists until its row is
-/// recorded, any failure closes the workspace (and says so if it could not), so
-/// nothing is left untracked. Once the row is written the session is real and
-/// later failures leave it tracked.
 /// A secret for this session and the endpoint to use it on, when HQ is set up
 /// to let launched agents call back and the host can deliver it.
 fn mcp_access(
@@ -443,6 +445,10 @@ fn acp_argv_for(harness: &Harness, l: &Launch<'_>) -> Result<Option<Vec<String>>
     harness.acp_command().map(Some)
 }
 
+/// The launch itself. From the moment the workspace exists until its row is
+/// recorded, any failure closes the workspace (and says so if it could not), so
+/// nothing is left untracked. Once the row is written the session is real, and
+/// what goes wrong after that is a note on its report, not a failed launch.
 pub(super) async fn run_launch(
     db: &Arc<Database>,
     harness: &Harness,
@@ -810,11 +816,14 @@ async fn launch_with(
     let (host, h, name) = (l.host.clone(), harness.clone(), l.session_id.to_string());
     let launched =
         blocking(move || preflight::ensure_started(&host, &h, &name, launched, began)).await??;
-    if let Err(e) = record_placement(db, harness, &l, &launched) {
-        let (host, ws) = (l.host.clone(), launched.workspace_id.clone());
-        let note = blocking(move || preflight::close_note(&host, &ws)).await?;
-        return Err(e.context(note));
-    }
+    let goal_filled_in = match record_placement(db, harness, &l, &launched) {
+        Ok(filled_in) => filled_in,
+        Err(e) => {
+            let (host, ws) = (l.host.clone(), launched.workspace_id.clone());
+            let note = blocking(move || preflight::close_note(&host, &ws)).await?;
+            return Err(e.context(note));
+        }
+    };
     // What a fresh, un-narrowed helper was first told, so the same work can start again on another
     // lane if this one fails before doing anything (`failover`). Never for a resume, a one-shot
     // run or a helper held to the strict sandbox, whose brief is its task's stored text.
@@ -858,18 +867,34 @@ async fn launch_with(
     let name = l.session_id.to_string();
     let trust = harness.spec.trust_pattern;
     let launched_for_settle = launched.clone();
-    let mut settled =
-        blocking(move || settle_startup(&host, &name, trust, &launched_for_settle)).await??;
-
+    // The session is recorded and its agent runs, so nothing past this point fails the launch: a
+    // caller told "failed" would start the work again and take the worktree away from under it.
     let mut note = None;
+    let mut settled =
+        match blocking(move || settle_startup(&host, &name, trust, &launched_for_settle)).await? {
+            Ok(settled) => settled,
+            Err(e) => {
+                note = Some(unseen_start(
+                    &e,
+                    prompt.is_some() && prompt_at_start.is_empty(),
+                ));
+                Settled {
+                    ready: false,
+                    status: launched.agent.as_ref().map(|a| a.status),
+                    screen: None,
+                }
+            }
+        };
+
     if let (Some(prompt), true, true) = (prompt, settled.ready, prompt_at_start.is_empty()) {
         let host = l.host.clone();
         let (name, prompt) = (l.session_id.to_string(), prompt.to_string());
-        match blocking(move || submit_at_start(&host, &name, &prompt)).await?? {
-            Typed(outcome) => note = prompt_note(outcome),
-            BlockedFirst(blocked) => settled = blocked,
+        match blocking(move || submit_at_start(&host, &name, &prompt)).await? {
+            Ok(Typed(outcome)) => note = prompt_note(outcome),
+            Ok(BlockedFirst(blocked)) => settled = blocked,
+            Err(e) => note = Some(unseen_start(&e, true)),
         }
-    } else if !settled.ready && settled.screen.is_none() {
+    } else if note.is_none() && !settled.ready && settled.screen.is_none() {
         note = Some(if prompt.is_some() && prompt_at_start.is_empty() {
             STILL_STARTING_UNTYPED.into()
         } else {
@@ -881,6 +906,9 @@ async fn launch_with(
         (task, _) => task,
     };
     let mut report = launch_report(harness, &l, &launched, &settled, note);
+    if goal_filled_in {
+        report["goal_filled_in"] = json!(super::control::GOAL_FILLED_IN);
+    }
     if strict {
         // What the strict helper can reach of HQ, said plainly: with no connection it has none of
         // `sandbox_request`, `report_blocked` or the context tools, and the owner is told so.
@@ -935,7 +963,7 @@ pub(super) fn record_placement(
     harness: &Harness,
     l: &Launch<'_>,
     launched: &Launched,
-) -> Result<()> {
+) -> Result<bool> {
     let host = l.host.name().to_string();
     let placement_owned = (
         host,
@@ -963,7 +991,8 @@ pub(super) fn record_placement(
             pane_id: pane,
         };
         if resuming {
-            return registry::relaunch(c, name, &placement);
+            registry::relaunch(c, name, &placement)?;
+            return Ok(false);
         }
         registry::insert(
             c,
@@ -989,14 +1018,16 @@ pub(super) fn record_placement(
         if !observe.is_empty() {
             registry::add_observed(c, name, &observe, None)?;
         }
+        let mut filled_in = false;
         if goal.0.is_some() || goal.1.is_some() {
-            registry::set_goal(
+            filled_in = registry::set_goal(
                 c,
                 name,
                 goal.0.as_deref(),
                 goal.1.as_deref(),
                 registry::ACTOR_HQ,
-            )?;
+            )?
+            .is_some_and(|update| update.repaired);
         }
         if let Some((thread, drive)) = &watch {
             start_watch(
@@ -1008,97 +1039,9 @@ pub(super) fn record_placement(
                 },
             )?;
         }
-        Ok(())
+        Ok(filled_in)
     })
 }
-
-pub(super) struct Settled {
-    ready: bool,
-    status: Option<AgentStatus>,
-    /// Screen text when the agent is stuck at a dialog.
-    screen: Option<String>,
-}
-
-pub(super) fn settle_startup(
-    host: &dyn HostBackend,
-    name: &str,
-    trust_pattern: Option<&str>,
-    launched: &Launched,
-) -> Result<Settled, AgentHostError> {
-    let status = launched.agent.as_ref().map(|a| a.status);
-    if launched.ready {
-        return Ok(Settled {
-            ready: true,
-            status,
-            screen: None,
-        });
-    }
-    // Still loading when the launch bound ran out (a slow MCP server, say): there
-    // is no dialog to answer, so this is not reported as one.
-    if status == Some(AgentStatus::Working) {
-        return Ok(Settled {
-            ready: false,
-            status,
-            screen: None,
-        });
-    }
-    let screen = host.read(name, BLOCKED_SCREEN_LINES)?;
-    let accepts_trust = trust_pattern.is_some_and(|p| screen.contains(p));
-    if !accepts_trust {
-        return Ok(Settled {
-            ready: false,
-            status,
-            screen: Some(screen),
-        });
-    }
-    host.send_keys(name, &["enter".to_string()])?;
-    let until = [AgentStatus::Idle, AgentStatus::Done, AgentStatus::Blocked];
-    let agent = host.wait(name, &until, TRUST_SETTLE_TIMEOUT)?;
-    let ready = matches!(agent.status, AgentStatus::Idle | AgentStatus::Done);
-    let screen = if ready {
-        None
-    } else {
-        Some(host.read(name, BLOCKED_SCREEN_LINES)?)
-    };
-    Ok(Settled {
-        ready,
-        status: Some(agent.status),
-        screen,
-    })
-}
-
-pub(super) enum FirstPrompt {
-    Typed(PromptOutcome),
-    BlockedFirst(Settled),
-}
-use FirstPrompt::{BlockedFirst, Typed};
-
-/// Types the first prompt into an agent that looked ready. An agent can show a dialog
-/// (a folder trust question, say) after it first reads as idle; that is a launch that
-/// stopped at a dialog, reported with its screen, not a failed spawn.
-pub(super) fn submit_at_start(
-    host: &dyn HostBackend,
-    name: &str,
-    prompt: &str,
-) -> Result<FirstPrompt, AgentHostError> {
-    match host.submit(name, prompt) {
-        Ok(outcome) => Ok(Typed(outcome)),
-        Err(AgentHostError::Api { code, .. }) if code == AGENT_BLOCKED_CODE => {
-            Ok(BlockedFirst(Settled {
-                ready: false,
-                status: Some(AgentStatus::Blocked),
-                screen: Some(host.read(name, BLOCKED_SCREEN_LINES)?),
-            }))
-        }
-        Err(e) => Err(e),
-    }
-}
-
-/// The host's error code for text refused because the agent waits at a dialog.
-const AGENT_BLOCKED_CODE: &str = "agent_blocked";
-
-pub(super) const STILL_STARTING: &str = "The agent was still starting when the launch bound ran out. A prompt given at launch runs once it is ready; wait for it with harness_session_wait.";
-pub(super) const STILL_STARTING_UNTYPED: &str = "The agent was still starting when the launch bound ran out, so the prompt was not typed. Wait for it with harness_session_wait, then send the prompt.";
 
 pub(super) fn launch_report(
     harness: &Harness,

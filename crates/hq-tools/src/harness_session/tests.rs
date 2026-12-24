@@ -845,6 +845,81 @@ async fn an_agent_still_loading_is_not_reported_as_blocked() {
     );
 }
 
+/// Once the session is recorded its agent runs, so a host that stops answering is a note to check
+/// it, never a failed start that would be begun a second time.
+#[tokio::test]
+async fn a_host_that_stops_answering_after_the_start_does_not_fail_the_launch() {
+    let boom = r#"{"error":{"code":"boom","message":"host went away"},"id":"x"}"#;
+    let started = |id| {
+        [
+            ("workspace create", CREATED.to_string(), None),
+            ("agent start", OK.to_string(), None),
+            ("agent get", agent_json(id, "idle"), None),
+            ("agent prompt", String::new(), Some(boom)),
+        ]
+    };
+    let dialog = [
+        ("workspace create", CREATED.to_string(), None),
+        ("agent start", String::new(), Some(NOT_READY)),
+        ("agent get", agent_json("hs-u2", "blocked"), None),
+        ("agent read", String::new(), Some(boom)),
+    ];
+    for (id, replies) in [("hs-u1", started("hs-u1")), ("hs-u2", dialog)] {
+        let (dir, host) = fake_host(&replies);
+        let db = Arc::new(Database::open_memory().unwrap());
+
+        let report = launch_session(&db, &harness("claude-code"), launch(host, id, Some("go")))
+            .await
+            .expect("the session exists, so the spawn reports it");
+
+        let note = report["note"].as_str().unwrap();
+        assert!(note.contains("host went away"), "{note}");
+        assert!(note.contains("may not have been typed"), "{note}");
+        assert_eq!(
+            get_row(&db, id).unwrap().status,
+            registry::STATUS_RUNNING,
+            "{report}"
+        );
+        assert!(!calls(&dir).contains("workspace close"), "{}", calls(&dir));
+    }
+}
+
+#[tokio::test]
+async fn a_thin_goal_keeps_its_words_and_the_reply_says_it_was_built_out() {
+    let start = |id| {
+        fake_host(&[
+            ("workspace create", CREATED.into(), None),
+            ("agent start", OK.into(), None),
+            ("agent get", agent_json(id, "idle"), None),
+        ])
+    };
+    let db = Arc::new(Database::open_memory().unwrap());
+    let (_dir, host) = start("hs-g1");
+    let thin = Launch {
+        goal: GoalText {
+            goal: Some("Add a line to a.txt"),
+            done_criteria: Some(DONE),
+        },
+        ..launch(host, "hs-g1", None)
+    };
+    let report = launch_session(&db, &harness("claude-code"), thin)
+        .await
+        .unwrap();
+    assert!(report["goal_filled_in"].is_string(), "{report}");
+    let goal = get_row(&db, "hs-g1").unwrap().goal.unwrap();
+    assert!(goal.ends_with("Add a line to a.txt"), "{goal}");
+
+    let (_dir, host) = start("hs-g2");
+    let full = Launch {
+        goal: goal_text(),
+        ..launch(host, "hs-g2", None)
+    };
+    let report = launch_session(&db, &harness("claude-code"), full)
+        .await
+        .unwrap();
+    assert!(report.get("goal_filled_in").is_none(), "{report}");
+}
+
 #[tokio::test]
 async fn a_vouched_trust_dialog_is_accepted_then_the_prompt_is_typed() {
     let (dir, host) = fake_host(&[
@@ -2498,7 +2573,7 @@ async fn a_handoff_to_a_host_whose_harness_never_starts_leaves_nothing_behind() 
 }
 
 #[tokio::test]
-async fn a_failure_after_the_session_was_recorded_says_so_and_keeps_the_thread() {
+async fn a_handoff_whose_prompt_could_not_be_confirmed_says_so_and_keeps_the_thread() {
     let boom = r#"{"error":{"code":"boom","message":"host fell over"},"id":"x"}"#;
     let (_dir, host) = fake_host(&[
         ("workspace create", CREATED.into(), None),
@@ -2508,16 +2583,16 @@ async fn a_failure_after_the_session_was_recorded_says_so_and_keeps_the_thread()
     ]);
     let db = Arc::new(Database::open_memory().unwrap());
 
-    let err = handoff::handoff(&db, Arc::new(host), handoff_req("ext-late"))
+    let report = handoff::handoff(&db, Arc::new(host), handoff_req("ext-late"))
         .await
-        .unwrap_err()
-        .to_string();
+        .unwrap();
 
+    assert_eq!(report["handoff"], "started", "{report}");
+    let note = report["session"]["note"].as_str().unwrap();
     assert!(
-        err.contains("was started for task") && err.contains("is tracked"),
-        "{err}"
+        note.contains("is tracked") && note.contains("host fell over"),
+        "{note}"
     );
-    assert!(!err.contains("nothing has run"), "{err}");
     assert_eq!(count(&db, "SELECT COUNT(*) FROM harness_sessions"), 1);
     assert_eq!(
         count(
