@@ -877,7 +877,8 @@ impl OwnerApproval {
             ValueKind::ActionNeeded,
             hq_tools::approval_note::title_for(tool, &held)
                 .unwrap_or_else(|| format!("HQ wants to run {tool}")),
-            format!(
+            // The text the owner decides by: nothing in it may be there without showing.
+            hq_core::text::show_hidden(&format!(
                 "{}Your chat with HQ asks to run {tool} with exactly these arguments:\n\n{shown}\n\n\
                  {note}{}",
                 self.spoken
@@ -885,7 +886,7 @@ impl OwnerApproval {
                     .map(|q| format!("You said: \u{201c}{q}\u{201d}\n\n"))
                     .unwrap_or_default(),
                 hq_tools::approval_note::closing(tool)
-            ),
+            )),
         )
         .with_dedup_key(key.to_string())
         .owner_only(true);

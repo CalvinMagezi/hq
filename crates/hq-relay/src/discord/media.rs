@@ -101,11 +101,7 @@ pub(super) async fn read_attachments(
         prepared.files.extend(missing);
         prepared.inventory = attachments::build_inventory(&prepared.files);
     }
-    let read = prepared.body.trim();
-    if !read.is_empty() {
-        let marked = hq_agent::context::trust::wrap_untrusted(UNTRUSTED_FILE_SOURCE, read);
-        prepared.body = format!("\n\n{marked}");
-    }
+    prepared.body = crate::relay_common::file_text(&prepared.body);
     prepared
 }
 

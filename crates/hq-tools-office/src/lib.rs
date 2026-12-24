@@ -22,6 +22,14 @@ use serde_json::{Value, json};
 use hq_tool_api::office::OFFICE_TOOL;
 use hq_tool_api::registry::HqTool;
 
+/// Runs work on a file's contents on the blocking pool. The file may come from anyone, so one that
+/// trips a reader fails that call and does not end HQ.
+pub(crate) fn file_work<T: Send + 'static>(
+    work: impl FnOnce() -> T + Send + 'static,
+) -> tokio::task::JoinHandle<T> {
+    tokio::task::spawn_blocking(move || hq_panics::guarded(work))
+}
+
 pub struct OfficeFileTool {
     vault: PathBuf,
 }
@@ -114,7 +122,7 @@ impl HqTool for OfficeFileTool {
                     text(&args, "path").map(str::to_string),
                     text(&args, "job").map(str::to_string),
                 );
-                tokio::task::spawn_blocking(move || match action.as_str() {
+                crate::file_work(move || match action.as_str() {
                     "status" => api::status(&vault, &path?),
                     "confirm" => api::confirm(&vault, &job?),
                     "abandon" => api::abandon(&vault, &job?),

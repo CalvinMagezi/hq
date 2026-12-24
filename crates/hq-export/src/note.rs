@@ -43,8 +43,11 @@ pub async fn export_note(
     }
     let (vault, note_abs) = (vault.to_path_buf(), note_abs.to_path_buf());
     let (brand, languages) = (brand.cloned(), languages.to_vec());
+    // A note that trips the renderer fails its export; it does not end HQ.
     tokio::task::spawn_blocking(move || {
-        export_note_blocking(&vault, &note_abs, format, brand.as_ref(), &languages)
+        hq_panics::guarded(|| {
+            export_note_blocking(&vault, &note_abs, format, brand.as_ref(), &languages)
+        })
     })
     .await
     .map_err(|e| ExportError::Render(format!("export task failed: {e}")))?

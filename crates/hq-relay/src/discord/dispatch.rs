@@ -86,7 +86,7 @@ async fn dispatch_hq_native(
     discord_ctx: serenity::prelude::Context,
     placeholder_id: serenity::model::prelude::MessageId,
     mirror: Mirror,
-    untrusted_input: Option<String>,
+    words: Words,
 ) -> Result<String> {
     let config = crate::native_run::load_config("discord dispatch");
     // A Discord message was just received; a live person is driving this turn.
@@ -105,12 +105,6 @@ async fn dispatch_hq_native(
         content,
     )
     .in_main_chat(mirror.place.main);
-    // The main chat's kept messages only name a file; a channel's own history still shows it, so
-    // the turns after it start marked as well.
-    let untrusted_input = untrusted_input.or_else(|| {
-        (!mirror.place.main && shows_a_file(&inputs.history))
-            .then(|| UNTRUSTED_FILE_SOURCE.to_string())
-    });
     let (history, history_taint) =
         crate::native_run::turn_history(row.db.as_deref(), &config, &mirror, inputs.history);
     let topic_card = crate::native_run::topic_card(row.db.as_deref(), &config, &mirror).await;
@@ -165,7 +159,8 @@ async fn dispatch_hq_native(
             on_detached: Some(on_detached),
             on_child_completion: Some(row.child_sink(send.clone(), DC_PROGRESS_CHARS)),
             permission_preset: inputs.permission_preset,
-            untrusted_input,
+            untrusted_input: words.outside,
+            typed: words.typed,
             ..row.hooks(&config, identity, send, DC_PROGRESS_CHARS)
         },
     )
@@ -249,14 +244,14 @@ pub(super) async fn dispatch_hq(
     placeholder_id: serenity::model::prelude::MessageId,
     images: Vec<hq_core::types::ImageAttachment>,
     mirror: Mirror,
-    untrusted_input: Option<String>,
+    words: Words,
 ) -> Result<Result<String>, &'static str> {
     {
         let mut t = threads.lock().await;
         let state = t
             .entry(channel_key)
             .or_insert_with(ChannelState::new_default);
-        state.claim_turn(content)?;
+        state.claim_turn(content, words.outside.is_some())?;
         state.stage_turn(system_prompt, content, images);
     }
 
@@ -268,7 +263,7 @@ pub(super) async fn dispatch_hq(
         discord_ctx,
         placeholder_id,
         mirror,
-        untrusted_input,
+        words,
     )
     .await;
 
