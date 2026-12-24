@@ -23,7 +23,7 @@ Sometimes HQ is not asking permission but asking what you want: the goal is uncl
 
 In plain words, HQ asks before it:
 
-- runs a command or changes a file on a computer (`host_run` shows the computer, the folder and every word of the command). Two kinds run without a card: a plain look at files or git history, such as `ls`, `git status` or `git log`, and a git, build or test command inside one of your work folders (`agent_host.host_run_unasked_in_work_folders`). Installs, scripts, `cargo run` and anything outside a work folder ask, unless a charter or walk-away covers them (a workspace build in a charter's folder, and under walk-away also installs, project scripts, feature-branch git and a delete, move, copy or reset inside a git project when the computer could keep a restore point first (`host_undo` puts it back), never anything on the hard list in `docs/security/WALK_AWAY.md`);
+- runs a command or changes a file on a computer (`host_run` shows the computer, the folder and every word of the command). Two kinds run without a card: a plain look at files or git history, such as `ls`, `git status` or `git log`, and a git, build or test command inside one of your work folders (`agent_host.host_run_unasked_in_work_folders`). Installs, scripts, `cargo run` and anything outside a work folder ask, unless a charter covers them (a workspace build in a charter's folder);
 - starts a coding helper in a chat that read outside text this turn, or with its sandbox lifted (a clean chat starts one with no card), or sends something to another machine or agent;
 - changes HQ's own settings, or installs an update;
 - commits to git, opens a pull request or merges one (`pr_merge` shows what GitHub reports about each pull request first);
@@ -32,6 +32,8 @@ In plain words, HQ asks before it:
 - changes or deletes an event on your phone's calendar. This one always asks, even in a clean chat, and the card shows the event and the change.
 
 The card shows the exact tool and the exact details, and your answer covers that one request only. Approving one thing never approves the next.
+
+While walk-away mode is on, none of these cards appear. HQ does the ordinary work by itself, sets aside what it may not do alone, and shows it as one list when the time ends. See `docs/WALK_AWAY.md`.
 
 ## One yes for a piece of work
 

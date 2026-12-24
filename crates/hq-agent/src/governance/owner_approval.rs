@@ -530,6 +530,16 @@ impl OwnerApproval {
         Ok(false)
     }
 
+    /// When a request made now lapses. One set aside while the owner is away gets its full time from
+    /// the moment they are back.
+    pub(super) fn lasts_until(&self) -> chrono::DateTime<chrono::Utc> {
+        let from = self
+            .walking_away()
+            .and_then(|ends_at| chrono::DateTime::from_timestamp(ends_at, 0))
+            .unwrap_or_else(chrono::Utc::now);
+        from + chrono::Duration::hours(APPROVAL_TTL_HOURS)
+    }
+
     /// Bound to the arguments and to any stored text the call acts on (a handoff's task text).
     pub(super) fn key(&self, tool: &str, args: &Value, stored: Option<&str>) -> String {
         let digest = hq_core::approval_key::args_digest(args);
@@ -607,7 +617,15 @@ impl OwnerApproval {
             }
             Gate::Wait => {}
         }
-        let waited = self.wait(tool, args, &key, because.clone()).await;
+        // Nobody answers while the owner is away, so the turn does not stand still for it.
+        let limit = if self.walking_away().is_some() {
+            Duration::ZERO
+        } else {
+            APPROVAL_WAIT
+        };
+        let waited = self
+            .wait_with(tool, args, &key, because.clone(), limit, APPROVAL_POLL)
+            .await;
         // Parked, the slot is a parked row; answered inside the wait, it goes back.
         super::parked::unreserve(self, &key);
         match waited {
@@ -804,7 +822,7 @@ impl OwnerApproval {
         )
         .with_dedup_key(key.to_string())
         .owner_only(true);
-        item.expires_at = Some(chrono::Utc::now() + chrono::Duration::hours(APPROVAL_TTL_HOURS));
+        item.expires_at = Some(self.lasts_until());
         let call = hq_db::approval_requests::HeldCall {
             tool,
             args: &held,
@@ -819,17 +837,6 @@ impl OwnerApproval {
             self.bind_candidate(key, &item.id);
         }
         Ok(())
-    }
-
-    async fn wait(
-        &self,
-        tool: &str,
-        args: &Value,
-        key: &str,
-        because: AskedBecause,
-    ) -> Option<String> {
-        self.wait_with(tool, args, key, because, APPROVAL_WAIT, APPROVAL_POLL)
-            .await
     }
 
     /// Waits up to `limit`, reading the request every `poll` and at once whenever an answer rings the bell.
@@ -862,6 +869,7 @@ impl OwnerApproval {
                 () = tokio::time::sleep(poll.min(left)) => {}
             }
         }
+        let away = self.walking_away().is_some();
         let mut text = super::parked::park(self, tool, args, key, because.tainted).unwrap_or_else(|| {
             format!(
                 "Waiting for the owner to approve this {tool} call (sent to their HQ inbox). Tell \
@@ -869,6 +877,9 @@ impl OwnerApproval {
                  same call again; any change to the arguments needs a new approval."
             )
         });
+        if away {
+            return Some(super::parked::set_aside_text(tool));
+        }
         let requests = self.recent_requests();
         if requests >= STREAK_NUDGE_AT && traits::has(tool, Trait::Streak) {
             text.push_str(&streak_hint(requests));

@@ -701,8 +701,12 @@ fn keep_replaced_marks(state: &WsState, thread_id: &str, from: &str, req: &mut C
 }
 
 /// Whether this chat's turn left an approval waiting for the owner, so an app says "HQ needs your
-/// OK to finish" instead of "HQ answered".
+/// OK to finish" instead of "HQ answered". Never while they are walking away: what waits then is
+/// said once, at the end.
 pub(crate) fn waiting_for_owner(db: &hq_db::Database, thread_id: &str) -> bool {
+    if hq_db::charters::walking_away(db, chrono::Utc::now().timestamp()) {
+        return false;
+    }
     let prefix = hq_agent::governance::owner_approval_prefix(&format!("web:{thread_id}"));
     hq_db::value_items::count_waiting_with_prefix(db, &prefix).is_ok_and(|n| n > 0)
 }

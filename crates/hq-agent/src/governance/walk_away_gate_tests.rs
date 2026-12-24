@@ -12,6 +12,8 @@ use serde_json::{Value, json};
 use std::sync::Arc;
 
 const ASKED: &str = "Waiting for the owner";
+/// What a call that needs the owner comes back with while they are away.
+const SET_ASIDE: &str = "Set aside: the owner is away";
 
 struct Echo(&'static str);
 
@@ -114,7 +116,7 @@ impl Away {
 }
 
 fn ran(text: &str) -> bool {
-    text.starts_with('{') && !text.contains(ASKED)
+    text.starts_with('{') && !text.contains(ASKED) && !text.contains(SET_ASIDE)
 }
 
 #[tokio::test]
@@ -172,12 +174,12 @@ async fn the_hard_floor_still_asks_while_walking_away() {
         vec!["brew", "install", "jq"],
     ] {
         let text = away.host(&argv).await;
-        assert!(text.contains(ASKED), "{argv:?}: {text}");
+        assert!(text.contains(SET_ASIDE), "{argv:?}: {text}");
     }
     // HQ's own security: not a reversible setting.
     for tool in ["config_edit", "host_add", "remote_mcp_add"] {
         let text = away.call(tool, json!({"action": "set"}), false).await;
-        assert!(text.contains(ASKED) || !ran(&text), "{tool}: {text}");
+        assert!(text.contains(SET_ASIDE) || !ran(&text), "{tool}: {text}");
     }
     // A merge asks the owner on its own card: it is no class a charter or walk-away covers.
     let text = away
@@ -187,7 +189,7 @@ async fn the_hard_floor_still_asks_while_walking_away() {
             false,
         )
         .await;
-    assert!(text.contains(ASKED) || !ran(&text), "pr_merge: {text}");
+    assert!(text.contains(SET_ASIDE) || !ran(&text), "pr_merge: {text}");
 }
 
 #[tokio::test]
@@ -257,7 +259,7 @@ async fn a_delete_runs_after_outside_text_with_its_restore_point_and_a_default_b
     main.start_now();
     for argv in [vec!["git", "reset", "--hard", "HEAD~1"]] {
         let text = main.host(&argv).await;
-        assert!(text.contains(ASKED), "{argv:?}: {text}");
+        assert!(text.contains(SET_ASIDE), "{argv:?}: {text}");
     }
 }
 
@@ -271,7 +273,7 @@ async fn git_that_writes_a_default_branch_is_the_floors_merge() {
         vec!["git", "merge", "hq/feature-1"],
     ] {
         let text = away.host(&argv).await;
-        assert!(text.contains(ASKED), "{argv:?}: {text}");
+        assert!(text.contains(SET_ASIDE), "{argv:?}: {text}");
     }
     // A push of a feature branch from a checkout of main is still only about the branch it names.
     let text = away.host(&["git", "push", "origin", "hq/feature-1"]).await;
@@ -397,4 +399,198 @@ async fn a_delete_in_a_turn_hq_started_needs_its_restore_point_too() {
         ran(&text) && text.contains(r#""_hq_native_restore":"required""#),
         "{text}"
     );
+}
+
+use hq_tools::host_run::repo_facts::{self, Head, RepoFacts};
+
+/// The two commands of the owner's own report (2026-12-24), in the parent of the project.
+#[tokio::test]
+async fn looks_with_git_dash_c_run_with_and_without_walk_away() {
+    let away = Away::new("feature/x");
+    let parent = std::path::Path::new(&away.root).parent().unwrap();
+    let looks = [
+        vec![
+            "git",
+            "-C",
+            &away.root,
+            "grep",
+            "-n",
+            "getPublicDetail",
+            "origin/main",
+            "--",
+            "packages/backend/convex/academy/detail.ts",
+        ],
+        vec![
+            "git",
+            "-C",
+            &away.root,
+            "show",
+            "origin/main:packages/backend/chats.ts",
+        ],
+    ];
+    for walking in [false, true] {
+        if walking {
+            away.start_now();
+        }
+        for argv in &looks {
+            let args = json!({"host": "laptop", "cwd": parent, "argv": argv});
+            for tainted in [false, true] {
+                let text = away.call("host_run", args.clone(), tainted).await;
+                assert!(ran(&text), "{argv:?}: {text}");
+            }
+        }
+    }
+}
+
+#[tokio::test]
+async fn everyday_shell_lines_and_tools_run_while_walking_away() {
+    let away = Away::new("feature/login");
+    away.start_now();
+    let there = format!("cd {} && pnpm test 2>&1 | tail -40", away.root);
+    for argv in [
+        vec!["sh", "-c", there.as_str()],
+        vec!["bash", "-lc", "git add -A && git commit -m 'Fix login'"],
+        vec!["npx", "tsc", "--noEmit"],
+        vec![
+            "git",
+            "commit",
+            "-m",
+            "Fix login\n\nThe token was read twice.",
+        ],
+        vec!["gh", "pr", "create", "--title", "Fix login", "--body", "x"],
+        vec!["git", "push", "-u", "origin", "feature/login"],
+    ] {
+        let text = away.host(&argv).await;
+        assert!(ran(&text), "{argv:?}: {text}");
+    }
+}
+
+/// The hub is usually another computer: its disk has no such folder, and what is checked out is
+/// the named computer's to say.
+#[tokio::test]
+async fn what_is_checked_out_is_read_on_the_computer_the_command_names() {
+    let away = Away::new("feature/x");
+    away.start_now();
+    let folder = |name: &str| format!("/Users/alice/Documents/GitHub/{name}");
+    let say = |name: &str, repo: &str, head: Head| {
+        let facts = RepoFacts {
+            repo: Some(repo.into()),
+            head,
+        };
+        repo_facts::testing::set("laptop", &folder(name), Some(facts));
+    };
+    say("on-feature", "acme/app", Head::Branch("feature/x".into()));
+    say("on-main", "acme/app", Head::Branch("main".into()));
+    say("detached", "acme/app", Head::Detached { rebasing: None });
+    let rebasing = Head::Detached {
+        rebasing: Some("main".into()),
+    };
+    say("rebasing-main", "acme/app", rebasing);
+    let run = async |name: &str, argv: &[&str]| {
+        let args = json!({"host": "laptop", "cwd": folder(name), "argv": argv});
+        away.call("host_run", args, false).await
+    };
+    let commit = ["git", "commit", "--amend", "--no-edit"];
+    assert!(ran(&run("on-feature", &commit).await));
+    assert!(ran(&run("detached", &commit).await));
+    for name in ["on-main", "rebasing-main", "nobody-knows"] {
+        let text = run(name, &commit).await;
+        assert!(text.contains(SET_ASIDE), "{name}: {text}");
+    }
+    let push = ["git", "push", "origin", "feature/x"];
+    assert!(ran(&run("on-feature", &push).await));
+    // `git -C` from the parent is that folder.
+    let dir = folder("on-main");
+    let args = json!({"host": "laptop", "cwd": "/Users/alice/Documents/GitHub",
+        "argv": ["git", "-C", dir, "commit", "--amend", "--no-edit"]});
+    let text = away.call("host_run", args, false).await;
+    assert!(text.contains(SET_ASIDE), "{text}");
+}
+
+#[tokio::test]
+async fn a_push_to_a_repository_not_on_the_list_goes_only_when_what_it_sends_was_read_and_is_clean()
+{
+    use hq_tools::host_run::outbound::{Checked, Verdict, set_test_rule_verdict};
+    let away = Away::new("feature/unlisted-clean");
+    std::fs::write(
+        std::path::Path::new(&away.root).join(".git/config"),
+        "[remote \"origin\"]\n\turl = https://github.com/acme/other.git\n",
+    )
+    .unwrap();
+    away.start_now();
+    let push = async |branch: &str| away.host(&["git", "push", "origin", branch]).await;
+    set_test_rule_verdict(
+        "feature/unlisted-clean",
+        Some("acme/other"),
+        Verdict::Clear(Checked::placeholder()),
+    );
+    set_test_rule_verdict(
+        "feature/unlisted-secret",
+        Some("acme/other"),
+        Verdict::Ask("it holds a key".into()),
+    );
+    let text = push("feature/unlisted-clean").await;
+    assert!(ran(&text), "{text}");
+    // Bound to that repository, and read again right before it goes.
+    assert!(text.contains("|acme/other"), "{text}");
+    let text = push("feature/unlisted-secret").await;
+    assert!(text.contains(SET_ASIDE), "{text}");
+}
+
+#[tokio::test]
+async fn what_needs_the_owner_is_set_aside_at_once_and_lasts_a_day_past_their_return() {
+    let away = Away::new("feature/x");
+    away.start_now();
+    let before = std::time::Instant::now();
+    let text = away.host(&["git", "push", "origin", "main"]).await;
+    assert!(text.contains(SET_ASIDE), "{text}");
+    assert!(
+        before.elapsed() < std::time::Duration::from_millis(250),
+        "nobody is there to wait for"
+    );
+    let row = hq_db::charters::walk_away_now(&away.db, chrono::Utc::now().timestamp())
+        .unwrap()
+        .unwrap();
+    let waiting = hq_tools::charter::set_aside(&away.db, &row);
+    assert_eq!(waiting.len(), 1);
+    let item = hq_db::value_items::list_by_state(&away.db, hq_core::types::ValueState::Pending)
+        .unwrap()
+        .into_iter()
+        .find(|i| i.id == waiting[0].id)
+        .unwrap();
+    assert_eq!(
+        item.expires_at.unwrap().timestamp(),
+        row.ends_at + 24 * 3600
+    );
+    let summary = hq_tools::charter::walk_away_summary(&away.db, &row, row.ends_at);
+    assert!(summary.contains("set 1 thing aside for you"), "{summary}");
+    assert!(summary.contains("on laptop: git push"), "{summary}");
+}
+
+#[tokio::test]
+async fn a_question_with_a_view_of_its_own_is_hqs_choice_and_the_rest_waits() {
+    let away = Away::new("feature/x");
+    let g = ToolGuardian::new(
+        vec![std::path::PathBuf::from(&away.root)],
+        SecurityProfile::Guarded,
+        PermissionMode::Default,
+    );
+    let tool = ask_owner::AskOwnerTool::new(
+        OwnerApproval::new(away.db.clone(), "web:other-chat"),
+        g.taint().clone(),
+    );
+    away.start_now();
+    let ask = |recommended: bool, second: &str| {
+        json!({"title": "Which layout?", "context": "Two fit.", "questions": [{
+            "question": "Which layout do you want?", "header": "Layout",
+            "options": [{"label": "Cards", "recommended": recommended}, {"label": second}]}]})
+    };
+    let own = tool.call(&ask(true, "Table")).await.unwrap();
+    assert_eq!(own["status"], "own_choice", "{own}");
+    assert_eq!(own["choices"][0]["choice"], "Cards");
+    // No view of its own, and a choice about money: both wait for the owner.
+    for spec in [ask(false, "Table"), ask(true, "Pay for a theme")] {
+        let kept = tool.call(&spec).await.unwrap();
+        assert_eq!(kept["status"], "parked", "{kept}");
+    }
 }

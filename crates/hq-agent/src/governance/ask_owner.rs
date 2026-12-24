@@ -29,7 +29,7 @@ use serde_json::{Value, json};
 
 use super::TaintTracker;
 use super::owner_approval::{
-    APPROVAL_POLL, APPROVAL_TTL_HOURS, MAX_WAITING_APPROVALS, OwnerApproval, WAITING_COUNT_HOURS,
+    APPROVAL_POLL, MAX_WAITING_APPROVALS, OwnerApproval, WAITING_COUNT_HOURS,
 };
 use crate::tools::AgentTool;
 
@@ -92,6 +92,37 @@ pub fn parked_text(ask_id: &str) -> Value {
     })
 }
 
+/// What the model is told when its question is set aside because the owner is walking away.
+fn away_text(ask_id: &str) -> Value {
+    json!({
+        "status": "parked",
+        "ask_id": ask_id,
+        "next": "Set aside: the owner is away and asked not to be disturbed. The question is on the list they get when they are back, and their answer starts a new turn in this chat. Do not ask it again and do not wait. Carry on with every part of the job that does not depend on it.",
+    })
+}
+
+/// The recommended option of every question, when the owner is away and none of it is a choice
+/// that costs much to undo (`Risk::R1` or lower, which HQ works out itself). `None` when a question
+/// has no recommendation: that one waits for the owner.
+fn own_choice(spec: &AskSpec) -> Option<Value> {
+    if spec.risk > hq_core::ask::Risk::R1 {
+        return None;
+    }
+    let choices = spec
+        .questions
+        .iter()
+        .map(|q| {
+            let pick = q.options.iter().find(|o| o.recommended)?;
+            Some(json!({ "question": q.question, "choice": pick.label }))
+        })
+        .collect::<Option<Vec<Value>>>()?;
+    Some(json!({
+        "status": "own_choice",
+        "choices": choices,
+        "next": "The owner is away and asked not to be disturbed, so nobody was asked. Go with your own recommendations above. They are your choices, not the owner's answers: they approve no other call. Say in your final message what you chose and how to change it.",
+    }))
+}
+
 pub struct AskOwnerTool {
     approval: Arc<OwnerApproval>,
     taint: TaintTracker,
@@ -131,7 +162,7 @@ impl AskOwnerTool {
         )
         .with_dedup_key(key.clone())
         .owner_only(true);
-        let expires = chrono::Utc::now() + chrono::Duration::hours(APPROVAL_TTL_HOURS);
+        let expires = self.approval.lasts_until();
         item.expires_at = Some(expires);
         let now = chrono::Utc::now().timestamp();
         let ask = Ask {
@@ -203,7 +234,8 @@ impl AskOwnerTool {
     ) -> Result<(Ask, AskState, Value), String> {
         let spec_json = serde_json::to_value(spec).map_err(|_| unreadable())?;
         let ask = self.raise_reserved(spec, &spec_json)?;
-        let limit = if self.taint.is_unattended() {
+        let away = self.approval.walking_away().is_some();
+        let limit = if away || self.taint.is_unattended() {
             Duration::ZERO
         } else {
             wait_for(wait_secs.unwrap_or(DEFAULT_WAIT_SECS).min(MAX_WAIT_SECS))
@@ -229,7 +261,9 @@ impl AskOwnerTool {
             self.taint.is_tainted(),
         );
         super::parked::unreserve(&self.approval, &ask.dedup_key);
-        let body = if parked.is_some() {
+        let body = if away {
+            away_text(&ask.id)
+        } else if parked.is_some() {
             parked_text(&ask.id)
         } else {
             // A chat nothing can resume (a relay chat, a turn with no chat behind it yet).
@@ -287,6 +321,13 @@ impl AskOwnerTool {
             };
         }
         let spec = AskSpec::parse(args)?;
+        // Nobody answers while the owner is away. A choice that can be undone and that HQ has a
+        // view on is HQ's to make; it says so when they are back.
+        if self.approval.walking_away().is_some()
+            && let Some(own) = own_choice(&spec)
+        {
+            return Ok(own);
+        }
         let wait = args.get("wait_seconds").and_then(Value::as_u64);
         Ok(self.ask(&spec, wait).await?.2)
     }

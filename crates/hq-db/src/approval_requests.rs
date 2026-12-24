@@ -40,6 +40,64 @@ const PERMISSION: &str = "(id IN (SELECT item_id FROM owner_approvals)
         ('owner-approval','machine-read','mcp-connector','sandbox-grants','self-update',
          'session-command','session-folders','session-merge','session-publish','spawn-limits')))";
 
+/// The source of a question HQ asks (`ask_owner`): it lets nothing run, but it waits for the owner.
+const QUESTION_SOURCE: &str = "owner-ask";
+
+/// Whether an item of `source` waits for the owner's answer before HQ goes on: a permission or a
+/// question. While the owner is away these are set aside (`hq_core::walk_away`).
+pub fn waits_for_an_answer(source: &str) -> bool {
+    source == QUESTION_SOURCE || SOURCES.contains(&source)
+}
+
+/// One thing HQ set aside while the owner was away.
+#[derive(Debug, Clone, PartialEq)]
+pub struct SetAside {
+    pub id: String,
+    pub title: String,
+    /// The held call, for a permission the governance layer asked for.
+    pub call: Option<(String, serde_json::Value)>,
+}
+
+/// What still waits for the owner of all that was raised between `from` and `to` (unix seconds),
+/// oldest first. A request a helper's own chat answers is not the owner's and is left out.
+pub fn set_aside(db: &Database, from: i64, to: i64) -> Result<Vec<SetAside>> {
+    use crate::inbox_prefs::Topic;
+    let at = |secs: i64| {
+        DateTime::from_timestamp(secs, 0)
+            .unwrap_or_default()
+            .to_rfc3339()
+    };
+    let sql = format!(
+        "SELECT v.id, v.title, v.source_task, v.owner_only, o.tool, o.args FROM value_items v
+         LEFT JOIN owner_approvals o ON o.item_id = v.id
+         WHERE v.{WAITING} AND v.kind = 'action_needed' AND v.created_at >= ?1 AND v.created_at < ?2
+           AND (v.expires_at IS NULL OR v.expires_at > ?3)
+         ORDER BY v.created_at, v.id"
+    );
+    db.with_conn(|c| {
+        let mut stmt = c.prepare(&sql)?;
+        let rows = stmt.query_map(params![at(from), at(to), Utc::now().to_rfc3339()], |r| {
+            let (tool, args): (Option<String>, Option<String>) = (r.get(4)?, r.get(5)?);
+            let args = args.and_then(|a| serde_json::from_str(&a).ok());
+            let item = SetAside {
+                id: r.get(0)?,
+                title: r.get(1)?,
+                call: tool.zip(args),
+            };
+            Ok((item, r.get::<_, String>(2)?, r.get::<_, bool>(3)?))
+        })?;
+        let mut out = Vec::new();
+        for row in rows {
+            let (item, source, owner_only) = row?;
+            let theirs = owner_only || Topic::of_source(&source) != Topic::Helpers;
+            if theirs && waits_for_an_answer(&source) {
+                out.push(item);
+            }
+        }
+        Ok(out)
+    })
+}
+
 /// Whether a yes to `id` lets something run, so it has to be signed and has to be in time.
 pub(crate) fn is_permission_on(c: &Connection, id: &str) -> Result<bool> {
     let sql = format!("SELECT EXISTS(SELECT 1 FROM value_items WHERE id = ?1 AND {PERMISSION})");

@@ -670,3 +670,82 @@ fn the_usual_ways_of_asking_about_runs_and_branches_need_no_card() {
         assert_eq!(kind(argv), None, "{argv:?}");
     }
 }
+
+#[test]
+fn a_search_of_a_revision_and_the_other_plain_git_looks_are_reads() {
+    let look = |line: &str| {
+        let argv: Vec<&str> = line.split(' ').collect();
+        classify(&json!({"cwd": "/Users/alice/Documents/GitHub", "argv": argv}))
+    };
+    for line in [
+        "git -C /Users/alice/Documents/GitHub/app grep -n getPublicDetail origin/main -- packages/backend/convex/academy/detail.ts",
+        "git -C /Users/alice/Documents/GitHub/app show origin/main:packages/backend/convex/chats/chats.ts",
+        "git grep -n x origin/main -- *.ts packages/web",
+        "git grep x -- src",
+        "git merge-base origin/main HEAD",
+        "git merge-base --is-ancestor a b",
+        "git ls-tree -r --name-only origin/main src",
+        "git cat-file -p HEAD:src/a.ts",
+        "git describe --tags --always",
+        "git for-each-ref --sort=-committerdate --count=10 refs/heads",
+        "git shortlog -sn HEAD",
+        "git rev-list --left-right --count main...feature/x",
+        "git config --get branch.main.merge",
+        "git stash show -p",
+        "git worktree list --porcelain",
+    ] {
+        assert_eq!(look(line), Some(Kind::Reads), "{line}");
+    }
+    for line in [
+        "git grep x -- ../other",
+        "git grep x -- .env",
+        "git grep x -- .env*",
+        "git grep x -- /etc/*",
+        "git grep -Oless x",
+        "git grep x origin/main -- /etc/hosts",
+        "git cat-file -p HEAD:.env",
+        "git cat-file --batch",
+        "git shortlog",
+        "git config user.name x",
+        "git config --get credential.helper",
+        "git config --list",
+        "git ls-remote https://example.com/r.git",
+        "git stash drop",
+    ] {
+        assert_eq!(look(line), None, "{line}");
+    }
+}
+
+/// Looks the owner was asked about on 2026-12-24 with nothing in them to decide.
+#[test]
+fn a_filtered_history_and_a_listing_of_the_owners_notes_are_reads() {
+    let look = |cwd: &str, line: &str| {
+        let argv: Vec<&str> = line.split(' ').collect();
+        classify(&json!({"cwd": cwd, "argv": argv}))
+    };
+    let (code, home) = ("/Users/alice/Documents/GitHub", "/Users/alice");
+    for (cwd, line) in [
+        (
+            code,
+            "git -C /Users/alice/Documents/GitHub/app log --all --oneline --grep=refugee --regexp-ignore-case -20",
+        ),
+        (code, "git -C app log -Srefugee --oneline"),
+        (
+            home,
+            "ls -la /Users/alice/.vault/Notebooks/Projects/Acme/Branding",
+        ),
+    ] {
+        assert_eq!(look(cwd, line), Some(Kind::Reads), "{line}");
+    }
+    assert_eq!(look(home, "which curl"), Some(Kind::Static));
+    for line in [
+        "ls -la /Users/alice/.vault",
+        "ls /Users/alice/.vault/_data",
+        "cat /Users/alice/.vault/Notebooks/../_data/vault.db",
+        "cat /Users/alice/.vault/Notebooks/.env",
+        "ls /Users/alice/.ssh",
+        "ls /Users/alice/.hq",
+    ] {
+        assert_eq!(look(home, line), None, "{line}");
+    }
+}

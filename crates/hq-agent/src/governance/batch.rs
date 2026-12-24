@@ -45,7 +45,13 @@ struct State {
 }
 
 impl Batch {
-    pub(crate) fn new(steps: Vec<Step>) -> Arc<Self> {
+    pub(crate) fn new(mut steps: Vec<Step>) -> Arc<Self> {
+        // As the gate reads each call (`execute_governed`), so the card's words are the call's.
+        for step in &mut steps {
+            if step.tool == hq_tools::host_run::TOOL {
+                step.args = hq_tools::host_run::in_folder(&step.args);
+            }
+        }
         Arc::new(Self {
             steps,
             state: Mutex::default(),

@@ -62,6 +62,17 @@ pub fn candidate(args: &Value) -> Option<Candidate> {
     })
 }
 
+/// Whether `args` is a push the tool may send as the one that was checked: [`candidate`]'s shape,
+/// or the same with `-u`. A rule is only ever made for the first; walk-away lets either through.
+pub fn pushes_one_branch(args: &Value) -> bool {
+    if jobs::background(args) {
+        return false;
+    }
+    super::outbound::push_target(args).is_some_and(|(remote, branch)| {
+        remote == hq_core::publish_check::BOUND_REMOTE_NAME && plain_branch(&branch)
+    })
+}
+
 /// A branch a rule may name: plain (`hq_core::publish_check::is_plain_branch_name`, the same test
 /// a declined push is read with), not under `hq/` (those already run with no card after the
 /// outbound check, so a rule adds nothing), and not one the destination binding refuses.

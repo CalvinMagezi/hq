@@ -236,7 +236,7 @@ pub fn active_for_scope(db: &Database, scope: &str, now: i64) -> Result<Option<R
     let Some(row) = row else { return Ok(None) };
     let why = if now >= row.ends_at {
         Some(EndWhy::TimeUp)
-    } else if row.no_progress_count >= row.no_progress_turns {
+    } else if scope != hq_core::walk_away::SCOPE && row.no_progress_count >= row.no_progress_turns {
         Some(EndWhy::NoProgress)
     } else {
         None
@@ -276,6 +276,16 @@ pub fn end(db: &Database, id: &str, why: EndWhy, now: i64) -> Result<bool> {
 /// The owner's walk-away charter in force at `now`, if any (`hq_core::walk_away`).
 pub fn walk_away_now(db: &Database, now: i64) -> Result<Option<Row>> {
     active_for_scope(db, hq_core::walk_away::SCOPE, now)
+}
+
+/// The newest walk-away and when it ended, or will: the one in force, or the last one there was.
+/// What was raised between its start and that moment was set aside, not asked.
+pub fn last_walk_away(db: &Database) -> Result<Option<(Row, i64)>> {
+    let Some(row) = latest_for_scope(db, hq_core::walk_away::SCOPE)? else {
+        return Ok(None);
+    };
+    let end = ended(db, &row.id)?.map_or(row.ends_at, |(at, _)| at.min(row.ends_at));
+    Ok(Some((row, end)))
 }
 
 /// Whether the owner is walking away at `now`. A store that cannot be read says no.

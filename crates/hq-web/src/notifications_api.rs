@@ -265,6 +265,9 @@ pub(crate) struct NotificationsResponse {
     pub(crate) needs_you_helpers: usize,
     /// Items the tidy moved out of Needs you that can still be restored.
     pub(crate) expired_count: usize,
+    /// While the owner is walking away: how many questions wait for the end. They are in no list and
+    /// no count until then (`docs/security/WALK_AWAY.md`).
+    pub(crate) set_aside: usize,
 }
 
 #[derive(Debug, Deserialize)]
@@ -322,6 +325,20 @@ fn needs_a_human(n: &NotificationItem) -> bool {
 /// helpers, but it never counts toward Needs you.
 fn fleet_handled(n: &NotificationItem) -> bool {
     n.source_group == "helpers" && !n.owner_only
+}
+
+/// Whether an item is one of the questions held back while the owner is walking away: a permission
+/// or a choice that is theirs. A reminder, a sign-in and a notice that something broke are not.
+fn set_aside_while_away(n: &NotificationItem) -> bool {
+    let source = n
+        .metadata
+        .extra
+        .get("source_task")
+        .map_or("", String::as_str);
+    n.state == NotificationState::Pending
+        && n.kind == NotificationKind::ActionNeeded
+        && !fleet_handled(n)
+        && hq_db::approval_requests::waits_for_an_answer(source)
 }
 
 /// A sub-agent run's alert is read in plain words whatever text the row was stored with: rows
@@ -655,6 +672,12 @@ pub(crate) fn aggregate_notifications(
     if !include_agent {
         all.retain(|n| n.audience == "owner");
     }
+    let mut set_aside = 0;
+    if hq_db::charters::walking_away(db, Utc::now().timestamp()) {
+        let before = all.len();
+        all.retain(|n| !set_aside_while_away(n));
+        set_aside = before - all.len();
+    }
     if let Some(cat) = category_filter.filter(|c| *c != "all") {
         all.retain(|n| n.category == cat);
     }
@@ -691,6 +714,7 @@ pub(crate) fn aggregate_notifications(
         needs_you_owner_only,
         needs_you_helpers,
         expired_count,
+        set_aside,
     })
 }
 
