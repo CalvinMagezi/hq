@@ -243,6 +243,8 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
             is ChatEvent.Lagged -> viewModelScope.launch { reconcile() }
             // HQ already had a message that waited here: its saved copy is read in its place.
             is ChatEvent.Duplicate -> event.threadId?.takeIf { it == _state.value.threadId }?.let { id -> viewModelScope.launch { loadMessages(id) } }
+            // Answered on another device, or a new one was made.
+            is ChatEvent.BriefsChanged -> viewModelScope.launch { refreshBrief() }
             is ChatEvent.TopicsSync -> {
                 topics.onSync(event)
                 topicChats.refresh()
@@ -532,7 +534,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
     /** What HQ has for the brief slot right now. Keeps the last answer when HQ is not reachable, and shows none from an HQ without the route. */
     private suspend fun refreshBrief() {
         val found = try { client.currentBrief() } catch (e: HqUnavailable) { return }
-        _state.update { it.copy(brief = found) }
+        _state.update { if (it.brief?.id == found?.id) it.copy(brief = found) else it.copy(brief = found, briefOpen = false, briefFailed = false, briefRefused = null) }
     }
 
     private fun toggleBrief() = _state.update { it.copy(briefOpen = !it.briefOpen) }
@@ -554,9 +556,12 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    /** Says why in HQ's own words when it gave any. A card HQ says is over was answered elsewhere or its day has ended, so it is read again and goes. */
     private fun briefTapFailed(e: Exception) {
         android.util.Log.w("ChatViewModel", "a tap on the brief did not go through", e)
-        _state.update { it.copy(briefBusy = false, briefFailed = true, briefRefused = null) }
+        val hq = e as? HqUnavailable
+        _state.update { it.copy(briefBusy = false, briefFailed = true, briefRefused = Briefs.whyFailed(hq?.status ?: 0, hq?.serverMessage)) }
+        if (Briefs.isOver(hq?.status ?: 0)) viewModelScope.launch { refreshBrief() }
     }
 
     /** Got it, Later today or Skip today: HQ is told, and the card becomes one line with Undo. */

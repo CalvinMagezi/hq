@@ -57,6 +57,16 @@ class BriefModelTest {
         assertNull(rows[1].act)
     }
 
+    @Test fun aRefusalIsSaidInHqsWordsAndACardThatIsOverIsReadAgain() {
+        assertEquals("Those tasks are not on this brief.", Briefs.whyFailed(400, "Those tasks are not on this brief."))
+        assertNull(Briefs.whyFailed(0, null))
+        assertNull(Briefs.whyFailed(500, "database is locked"))
+        assertTrue(Briefs.isOver(409))
+        assertTrue(Briefs.isOver(404))
+        assertFalse(Briefs.isOver(400))
+        assertEquals(example.hq.spike.data.ChatEvent.BriefsChanged, example.hq.spike.data.ChatEvent.parse("""{"type":"briefs:change"}"""))
+    }
+
     @Test fun skipTodayIsOnTheCardOpenOrClosed() {
         for (open in listOf(false, true)) for (canStart in listOf(false, true)) {
             val foot = Briefs.foot(open, canStart)

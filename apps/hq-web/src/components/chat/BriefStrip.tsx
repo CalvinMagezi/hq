@@ -14,6 +14,8 @@ import {
   type BriefAct,
   type SuggestionChoice,
 } from '~/lib/briefsApi'
+import { HqHttpError } from '~/lib/hqAuth'
+import { useRefreshOn } from '~/lib/useRefreshOn'
 import { readBriefFolded, writeBriefFolded } from '~/lib/briefFold'
 
 /** One call to the server. */
@@ -47,6 +49,12 @@ function sectionTitle(section: string): string {
   const key = `brief_section_${section}` as StringKey
   const text = t(key)
   return text === key ? section : text
+}
+
+/** HQ's own reason when it refused the tap; else the line that says to try again. */
+export function whyBriefFailed(err: unknown): string {
+  const refused = err instanceof HqHttpError && Math.floor(err.status / 100) === 4
+  return refused ? err.message : t('brief_failed')
 }
 
 export interface BriefCardProps {
@@ -213,6 +221,7 @@ export function BriefStrip({
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [receipt, setReceipt] = useState<{ what: Receipt; id: string; undo: BriefAct | null } | null>(null)
+  useRefreshOn(['briefs:change'], () => void qc.invalidateQueries({ queryKey: BRIEF_QUERY_KEY }))
   // The line says what happened and goes by itself; a brief that is still live comes back with the next read.
   useEffect(() => {
     if (!receipt) return
@@ -221,6 +230,11 @@ export function BriefStrip({
   }, [receipt])
   if (!idle) return null
   const refresh = () => qc.invalidateQueries({ queryKey: BRIEF_QUERY_KEY })
+  // A card HQ says is over was answered elsewhere or its day has ended: read again, and it goes.
+  const failed = (err: unknown) => {
+    setError(whyBriefFailed(err))
+    if (err instanceof HqHttpError && (err.status === 404 || err.status === 409)) void refresh()
+  }
   const run = async (what: Receipt, id: string, act: Step, undo: BriefAct | null) => {
     setBusy(true)
     setError(null)
@@ -231,7 +245,7 @@ export function BriefStrip({
       await refresh()
     } catch (err) {
       console.warn('BriefStrip: the tap did not go through', err)
-      setError(t('brief_failed'))
+      failed(err)
     } finally {
       setBusy(false)
     }
@@ -285,7 +299,7 @@ export function BriefStrip({
             await refresh()
           } catch (err) {
             console.warn('BriefStrip: the start did not go through', err)
-            setError(t('brief_failed'))
+            failed(err)
           } finally {
             setBusy(false)
           }

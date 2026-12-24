@@ -1,8 +1,9 @@
 import { describe, expect, test } from 'bun:test'
 import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
-import { BriefCard, BriefReceipt, type BriefCardProps } from './BriefStrip'
+import { BriefCard, BriefReceipt, whyBriefFailed, type BriefCardProps } from './BriefStrip'
 import { toBrief, offeredTasks, type Brief } from '~/lib/briefsApi'
+import { HqHttpError } from '~/lib/hqAuth'
 import { readBriefFolded, writeBriefFolded } from '~/lib/briefFold'
 import { t, tn } from '~/strings'
 
@@ -73,6 +74,12 @@ describe('BriefCard', () => {
     expect(out.split(t('brief_skip')).length - 1).toBe(1)
     expect(out).toContain(t('brief_got_it'))
   })
+})
+
+test('a refused tap says why, and only a fault says to try again', () => {
+  expect(whyBriefFailed(new HqHttpError('This brief has ended.', 409))).toBe('This brief has ended.')
+  expect(whyBriefFailed(new HqHttpError('database is locked', 500))).toBe(t('brief_failed'))
+  expect(whyBriefFailed(new TypeError('Failed to fetch'))).toBe(t('brief_failed'))
 })
 
 describe('the folded card', () => {
