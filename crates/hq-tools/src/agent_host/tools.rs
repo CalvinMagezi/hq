@@ -400,6 +400,9 @@ impl HqTool for HostSendTool {
     fn requires_live_user_turn(&self) -> bool {
         true
     }
+    fn checks_arguments(&self) -> bool {
+        true
+    }
     async fn execute(&self, args: Value) -> Result<Value> {
         let host_arg = arg_str(&args, "host");
         let target = arg_str(&args, "target");
@@ -481,6 +484,9 @@ impl HqTool for HostAddTool {
     }
     fn category(&self) -> &str {
         "harness"
+    }
+    fn checks_arguments(&self) -> bool {
+        true
     }
     #[cfg(not(unix))]
     async fn execute(&self, _args: Value) -> Result<Value> {
