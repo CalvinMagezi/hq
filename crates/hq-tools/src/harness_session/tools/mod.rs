@@ -92,6 +92,7 @@ pub fn create_harness_session_tools(
         Box::new(crate::harness_session::command_request::CommandRequestTool { db: db.clone() }),
         Box::new(crate::harness_session::report_done::ReportDoneTool { db: db.clone() }),
         Box::new(crate::harness_session::report_review::ReportReviewTool { db: db.clone() }),
+        Box::new(crate::trail_marks::TrailMarksTool { db: db.clone() }),
         Box::new(crate::harness_session::merge::HarnessSessionRequestMergeTool { db: db.clone() }),
         Box::new(HarnessSessionLinkTool {
             db: db.clone(),

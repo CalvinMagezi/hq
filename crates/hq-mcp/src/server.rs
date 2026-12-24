@@ -207,6 +207,13 @@ mod tests {
             description: "claim".into(),
             category: "tasks".into(),
         }));
+        for name in ["work_board", "trail_marks"] {
+            registry.register(Box::new(Stub {
+                name: name.into(),
+                description: name.into(),
+                category: "tasks".into(),
+            }));
+        }
         let with = gateway::server_instructions(&registry);
         assert!(with.contains("## Working on tasks"));
         for needed in [
@@ -218,6 +225,8 @@ mod tests {
             "task_release",
             "ready_for_review",
             "blocked",
+            "work_board",
+            "trail_marks",
         ] {
             assert!(with.contains(needed), "the protocol must mention {needed}");
         }

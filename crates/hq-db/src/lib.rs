@@ -142,6 +142,7 @@ pub mod tool_routing;
 pub mod tool_usage;
 pub mod tool_usage_audit;
 pub mod topics;
+pub mod trail_marks;
 pub mod turn_actions;
 pub mod turn_load;
 pub mod turn_sessions;
