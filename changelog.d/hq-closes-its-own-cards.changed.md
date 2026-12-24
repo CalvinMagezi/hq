@@ -1,0 +1,1 @@
+**HQ takes down its own cards.** When HQ finds the answer to a question it asked, or the thing it wanted your yes for goes through another way, the card leaves Needs you by itself. Activity shows it under "No longer waiting" with the reason, and you can restore it. Closing a card never approves anything.

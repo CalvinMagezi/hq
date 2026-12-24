@@ -34,6 +34,7 @@ mod ask_owner;
 mod batch;
 #[cfg(test)]
 mod bypass_corpus_tests;
+mod card_close;
 mod charter_cover;
 mod egress;
 mod fleet_s1;
