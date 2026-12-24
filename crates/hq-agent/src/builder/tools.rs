@@ -48,7 +48,7 @@ impl SessionBuilder {
             cache: hq_tools_coding::file_edit::FileStateCache::default(),
             history: hq_tools_coding::file_edit::FileHistory::default(),
         };
-        let mut tools = self.coding_tools(vault_path, &file_state);
+        let mut tools = self.coding_tools(vault_path, &file_state, shared_db.as_ref());
         let services = ToolServices::chat(
             vault_path,
             shared_db,
@@ -88,7 +88,12 @@ impl SessionBuilder {
     }
 
     /// The shell, file, search and web tools, sharing the session's file-state cache.
-    fn coding_tools(&self, vault_path: &Path, state: &FileState) -> Vec<Box<dyn AgentTool>> {
+    fn coding_tools(
+        &self,
+        vault_path: &Path,
+        state: &FileState,
+        db: Option<&Arc<hq_db::Database>>,
+    ) -> Vec<Box<dyn AgentTool>> {
         let state_cache = state.cache.clone();
         let history = state.history.clone();
 
@@ -121,7 +126,7 @@ impl SessionBuilder {
                 self.config.brave_api_key.clone(),
                 self.config.web_search_native,
             )),
-            Box::new(crate::web::WebFetchTool),
+            Box::new(crate::web::WebFetchTool::new(vault_path, db)),
         ]);
         tools
     }

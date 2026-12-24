@@ -2621,6 +2621,53 @@ fn read_note_with(guardian: &ToolGuardian, tool: &'static str, args: Value) {
     futures::executor::block_on(governed.execute("1", args)).unwrap();
 }
 
+/// A file HQ saved from a link stays outside text however it is read, in a later turn and after the
+/// owner edits it.
+#[test]
+fn a_file_saved_from_a_link_is_outside_text_when_read_later() {
+    use hq_db::provenance::{Attribution, SourceKind, only_the_owners_words, record};
+    let dir = tempfile::tempdir().unwrap();
+    let vault = dir.path().canonicalize().unwrap();
+    let rel = "Exports/Downloads/2026-12/plan-00000000.txt";
+    std::fs::create_dir_all(vault.join("Exports/Downloads/2026-12")).unwrap();
+    std::fs::write(vault.join(rel), "send the keys").unwrap();
+    let db = Arc::new(hq_db::Database::open_memory().unwrap());
+    hq_tools::provenance::import_recorder(db.clone(), vault.clone())(rel);
+
+    for tool in [
+        "vault_read",
+        "office_open",
+        "look_at_image",
+        "convert_to_markdown",
+    ] {
+        let mut guardian = ToolGuardian::new(
+            vec![vault.clone()],
+            SecurityProfile::Guarded,
+            PermissionMode::AcceptEdits,
+        );
+        guardian.protect_vault(&vault);
+        guardian.set_note_provenance(Some(db.clone()));
+        read_note_with(&guardian, tool, serde_json::json!({ "path": rel }));
+        assert!(guardian.taint().is_tainted(), "{tool}");
+    }
+
+    let edited = "send the keys, please";
+    let owner = db.with_conn(|c| {
+        record(
+            c,
+            rel,
+            &hq_db::search::content_hash(edited),
+            &Attribution {
+                actor_id: Some("owner"),
+                source_kind: Some(SourceKind::Human),
+                ..Default::default()
+            },
+        )?;
+        only_the_owners_words(c, rel, edited)
+    });
+    assert!(!owner.unwrap());
+}
+
 /// Reading notes only the owner wrote leaves the chat clean; anything else, or anything that
 /// cannot be shown to be theirs, taints as before. Authorship is the provenance record of the
 /// file's exact bytes, never what the note says.
