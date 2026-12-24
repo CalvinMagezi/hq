@@ -19,6 +19,7 @@ use async_trait::async_trait;
 use hq_core::approval_key::args_digest;
 use hq_core::command_policy::{Decision, squash_command};
 use hq_core::types::{ValueItem, ValueKind};
+use hq_db::approval_requests;
 use hq_db::value_items::{self, ApprovalGate, RequestState};
 use hq_tool_api::registry::HqTool;
 use hq_tool_api::util::arg_str;
@@ -137,7 +138,7 @@ fn gate(db: &Database, key: &str, item: impl FnOnce() -> ValueItem) -> Result<Ga
                     "too many command requests are waiting on the owner; wait for them to answer"
                 );
             }
-            value_items::insert(db, &item())?;
+            approval_requests::file(db, &item())?;
             Ok(Gate::Wait)
         }
     }

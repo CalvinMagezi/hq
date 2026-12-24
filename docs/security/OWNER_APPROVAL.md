@@ -452,7 +452,7 @@ retired for being over ten minutes old (`retire_oldest_waiting_since_with_prefix
 may leave many questions open and still ask the next one. What bounds a flood instead is
 `MAX_PARKED_PER_CHAT` (15), kept before the card exists: `parked::reserve` takes the chat's slot in the
 same statement that counts (a `reserved` row, which becomes the parked row when the wait ends and is
-given back if the owner answers inside it, or swept if the turn died), so calls asking at once cannot
+given back if the owner answers inside it), so calls asking at once cannot
 all pass, and `parked_calls::park` enforces the same bound. A store that cannot be read refuses the
 new card and refuses an approved parked call (fail closed). A chat
 that has 15 calls parked gets no new card, and the model is told to carry on with other work. Asking
@@ -471,7 +471,10 @@ says nothing. A turn that was still waiting when Stop was pressed cannot park it
 
 **Rows are never left holding.** A pass that dies while it holds a row (HQ restarted during the
 start) leaves it `resuming`; a row held for more than two minutes is given back
-(`parked_calls::recover_stale`), and every early exit of a pass releases what it held.
+(`parked_calls::recover_stale`), and every early exit of a pass releases what it held. A reply that dies
+while it is asking (Stop, Send now, HQ restarted) leaves its row `reserved`: it is parked if the card
+still waits, so the owner's answer starts a turn, and swept if there is no card. That happens at once on
+Stop and Send now (`recover_ended_turn`) and when HQ starts (`owner_resume::adopt_orphans`).
 
 **The owner is told, in the chat, when an answer does not start a turn:** the chat was archived, or
 refuses a turn HQ starts. The message names the tool and what the owner answered, never the
@@ -590,7 +593,9 @@ keeps the rule it had. Tests: `crates/hq-web/src/approval_reach/tests.rs`.
 ## Stop everything
 
 The owner's one control that takes everything back (`crates/hq-web/src/stop_everything.rs`,
-`POST /api/stop-everything`, `hq stop-everything`). One press, in this order: it revokes every
+`POST /api/stop-everything`, `hq stop-everything`). One press, in this order: it stops every reply in
+progress (`stop_replies`, web server only, once before and once after the rest) and cancels every open
+in-process run; revokes every
 command allow, folder allow, helper folder grant, sandbox grant and standing rule (for every chat:
 there is one long chat, nothing is scoped to one); declines every request still waiting (each tool
 call that asked for approval, and a helper's access, folder, command, merge or publish request); ends every

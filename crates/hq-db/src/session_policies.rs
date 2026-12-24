@@ -28,6 +28,25 @@ pub fn get(c: &Connection, session_id: &str) -> Result<Option<Policy>> {
     Ok(rules.and_then(|r| serde_json::from_str(&r).ok()))
 }
 
+/// "Stop everything": no session keeps a command line the owner approved for it on top of its
+/// policy, so one resumed later asks again. The policy itself stays. Returns how many lines went.
+pub fn forget_approved_commands(c: &Connection) -> Result<usize> {
+    let ids: Vec<String> = c
+        .prepare("SELECT session_id FROM session_policies")?
+        .query_map([], |r| r.get(0))?
+        .collect::<rusqlite::Result<_>>()?;
+    let mut gone = 0;
+    for id in ids {
+        let Some(mut policy) = get(c, &id)?.filter(|p| !p.approved.is_empty()) else {
+            continue;
+        };
+        gone += policy.approved.len();
+        policy.approved.clear();
+        record(c, &id, &policy)?;
+    }
+    Ok(gone)
+}
+
 /// Holds `session_id` to the strict sandbox for every later launch. There is no way back.
 pub fn hold_strict(c: &Connection, session_id: &str) -> Result<()> {
     c.execute(
@@ -60,6 +79,27 @@ mod tests {
             hold_strict(c, "hs-1")?;
             assert!(is_held_strict(c, "hs-1")?);
             assert!(!is_held_strict(c, "hs-2")?);
+            Ok(())
+        })
+        .unwrap();
+    }
+
+    #[test]
+    fn forgetting_approved_commands_leaves_the_policy_it_was_added_to() {
+        let db = Database::open_memory().unwrap();
+        let builder = hq_core::command_policy::resolve("builder", &Default::default())
+            .unwrap()
+            .unwrap();
+        db.with_conn(|c| {
+            record(
+                c,
+                "hs-1",
+                &builder.clone().with_approved("git push origin x"),
+            )?;
+            record(c, "hs-2", &builder)?;
+            assert_eq!(forget_approved_commands(c)?, 1);
+            assert_eq!(get(c, "hs-1")?.as_ref(), Some(&builder));
+            assert_eq!(forget_approved_commands(c)?, 0);
             Ok(())
         })
         .unwrap();

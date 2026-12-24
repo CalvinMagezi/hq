@@ -164,7 +164,7 @@ fn ask(db: &Database, r: &Refusal, call: Option<&serde_json::Value>) -> Result<A
             .with_dedup_key(key.clone())
             .owner_only(true);
             item.expires_at = Some(chrono::Utc::now() + chrono::Duration::hours(REQUEST_TTL_HOURS));
-            value_items::insert(db, &item)?;
+            hq_db::approval_requests::file(db, &item)?;
             park_the_call(db, &key, &item, call);
             Ok(Answer::Waiting)
         }
