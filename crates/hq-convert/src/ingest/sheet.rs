@@ -6,9 +6,13 @@
 //! Excel's old binary `.xls` has no readable format table here, so its numbers
 //! are shown as stored unless LibreOffice re-saves the file first.
 
+use std::collections::{BTreeMap, HashSet};
 use std::io::Cursor;
 
-use calamine::{Data, Reader, SheetVisible, open_workbook_auto_from_rs};
+use calamine::{
+    Data, DataRef, ExcelDateTime, Reader, SheetVisible, Sheets, Xls, XlsOptions, XlsxError,
+    open_workbook_auto_from_rs,
+};
 use chrono::Timelike;
 
 use super::ir::{Block, Inline, Parsed, Table};
@@ -25,6 +29,8 @@ const MAX_COLUMNS: usize = 100;
 pub struct Sheet {
     pub name: String,
     pub rows: Vec<Vec<String>>,
+    /// Rows with something in them after these.
+    pub more: usize,
 }
 
 /// A workbook's visible sheets and how many hidden ones were left out.
@@ -41,6 +47,8 @@ pub fn read(
     limits: &Limits,
 ) -> Result<Parsed, ConvertError> {
     let mut losses = Losses::default();
+    // A title above the table and its header come on top of the data rows.
+    let keep = max_rows.saturating_add(2);
     let book = match kind {
         Kind::Ods => {
             let mut pkg = Package::open(bytes, limits)?;
@@ -52,58 +60,180 @@ pub fn read(
             pkg.check_sizes()?;
             super::xlsx_features::scan(&mut pkg, &mut losses);
             let formats = xlsx_formats::read(&mut pkg);
-            read_calamine(bytes, Some(&formats))?
+            read_xlsx(bytes, &formats, keep)?
         }
         _ => {
             losses.note(
                 LossKind::NumberFormatsNotApplied,
                 "old .xls file: percentages, currency and thousands separators show as plain numbers (LibreOffice, when installed, re-saves the file so they are kept)",
             );
-            read_calamine(bytes, None)?
+            if !super::xls_guard::is_whole(bytes) {
+                return Err(ConvertError::InboundFailed(
+                    "this .xls file is damaged: a list inside it is cut short".into(),
+                ));
+            }
+            read_xls(bytes, keep)?
         }
     };
     assemble(book, max_rows, losses)
 }
 
-fn read_calamine(bytes: &[u8], formats: Option<&CellFormats>) -> Result<Book, ConvertError> {
-    let mut wb = open_workbook_auto_from_rs(Cursor::new(bytes.to_vec()))
-        .map_err(|e| ConvertError::InboundFailed(format!("cannot open spreadsheet: {e}")))?;
-    let sheets: Vec<(String, bool)> = wb
-        .sheets_metadata()
-        .iter()
-        .map(|s| (s.name.clone(), s.visible == SheetVisible::Visible))
-        .collect();
-    let mut book = Book::default();
-    for (name, is_visible) in &sheets {
-        if !is_visible {
-            book.hidden += 1;
-            continue;
-        }
-        let range = wb
-            .worksheet_range(name)
-            .map_err(|e| ConvertError::InboundFailed(format!("cannot read sheet {name}: {e}")))?;
-        // The range starts at its first filled cell; styles are keyed by position on the sheet.
+/// Most cells an old `.xls` may spread over, counting the empty ones between: a little more than one
+/// full sheet. The reader lays every sheet out in full when it opens the file.
+const MAX_XLS_CELLS: usize = 20_000_000;
+
+fn read_xls(bytes: &[u8], keep: usize) -> Result<Book, ConvertError> {
+    let mut options = XlsOptions::default();
+    options.max_cells = MAX_XLS_CELLS;
+    let mut wb = Xls::new_with_options(Cursor::new(bytes), options).map_err(cannot_open)?;
+    let sheets = wb.sheets_metadata().to_vec();
+    book_of(&sheets, |name| {
+        let range = wb.worksheet_range(name).map_err(cannot_read(name))?;
         let (top, left) = range.start().unwrap_or((0, 0));
-        let rows = range
-            .rows()
-            .enumerate()
-            .map(|(i, r)| {
-                r.iter()
-                    .enumerate()
-                    .map(|(j, d)| {
-                        let format =
-                            formats.and_then(|f| f.get(name, top + i as u32, left + j as u32));
-                        cell_text(d, format)
-                    })
-                    .collect()
+        let mut rows = Rows::new(keep);
+        for (r, c, d) in range.used_cells() {
+            rows.add(top + r as u32, left + c as u32, || cell_text(d, None));
+        }
+        Ok(rows)
+    })
+}
+
+fn read_xlsx(bytes: &[u8], formats: &CellFormats, keep: usize) -> Result<Book, ConvertError> {
+    // Cells are read one by one: a stray value far from the rest would make a full grid huge.
+    macro_rules! rows_of {
+        ($cells:expr, $name:expr) => {{
+            let mut cells = $cells;
+            let mut rows = Rows::new(keep);
+            while let Some(cell) = cells.next_cell().map_err(cannot_read($name))? {
+                if matches!(cell.get_value(), DataRef::Empty) {
+                    continue;
+                }
+                let (r, c) = cell.get_position();
+                rows.add(r, c, || {
+                    cell_text(&cell.get_value().clone().into(), formats.get($name, r, c))
+                });
+            }
+            Ok(rows)
+        }};
+    }
+    match open_workbook_auto_from_rs(Cursor::new(bytes)).map_err(cannot_open)? {
+        Sheets::Xlsx(mut wb) => {
+            let sheets = wb.sheets_metadata().to_vec();
+            book_of(&sheets, |name| match wb.worksheet_cells_reader(name) {
+                Ok(cells) => rows_of!(cells, name),
+                // A sheet that is only a chart.
+                Err(XlsxError::NotAWorksheet(_)) => Ok(Rows::new(keep)),
+                Err(e) => Err(cannot_read(name)(e)),
             })
-            .collect();
-        book.sheets.push(Sheet {
-            name: name.clone(),
-            rows,
-        });
+        }
+        Sheets::Xlsb(mut wb) => {
+            let sheets = wb.sheets_metadata().to_vec();
+            book_of(&sheets, |name| {
+                rows_of!(
+                    wb.worksheet_cells_reader(name).map_err(cannot_read(name))?,
+                    name
+                )
+            })
+        }
+        _ => Err(cannot_open("it is not an Excel workbook")),
+    }
+}
+
+fn cannot_open(why: impl std::fmt::Display) -> ConvertError {
+    ConvertError::InboundFailed(format!("cannot open spreadsheet: {why}"))
+}
+
+fn cannot_read<E: std::fmt::Display>(sheet: &str) -> impl Fn(E) -> ConvertError {
+    move |e| ConvertError::InboundFailed(format!("cannot read sheet {sheet}: {e}"))
+}
+
+fn book_of(
+    sheets: &[calamine::Sheet],
+    mut read: impl FnMut(&str) -> Result<Rows, ConvertError>,
+) -> Result<Book, ConvertError> {
+    let mut book = Book::default();
+    for sheet in sheets {
+        if sheet.visible == SheetVisible::Visible {
+            book.sheets.push(read(&sheet.name)?.into_sheet(&sheet.name));
+        } else {
+            book.hidden += 1;
+        }
     }
     Ok(book)
+}
+
+/// Collects a sheet's cells, in any order, into the first rows that hold something.
+struct Rows {
+    /// Most rows kept; the ones after them are only counted.
+    keep: usize,
+    rows: BTreeMap<u32, BTreeMap<u32, String>>,
+    /// Every row that holds something.
+    seen: HashSet<u32>,
+    /// The first column that holds a value, blank text included.
+    left: u32,
+}
+
+impl Rows {
+    fn new(keep: usize) -> Self {
+        Self {
+            keep,
+            rows: BTreeMap::new(),
+            seen: HashSet::new(),
+            left: u32::MAX,
+        }
+    }
+
+    fn add(&mut self, row: u32, col: u32, text: impl FnOnce() -> String) {
+        self.left = self.left.min(col);
+        let past = self.rows.len() >= self.keep
+            && self
+                .rows
+                .last_key_value()
+                .is_none_or(|(last, _)| row > *last);
+        if past && self.seen.contains(&row) {
+            return;
+        }
+        let text = text();
+        if text.is_empty() {
+            return;
+        }
+        self.seen.insert(row);
+        if past {
+            return;
+        }
+        self.rows.entry(row).or_default().insert(col, text);
+        if self.rows.len() > self.keep {
+            self.rows.pop_last();
+        }
+    }
+
+    fn into_sheet(self, name: &str) -> Sheet {
+        let more = self.seen.len() - self.rows.len();
+        let rows = self
+            .rows
+            .into_values()
+            .map(|cells| {
+                let mut row = Vec::new();
+                for (col, text) in cells {
+                    let at = (col - self.left) as usize;
+                    // One past the most shown, so that the cut is reported.
+                    if at > MAX_COLUMNS {
+                        row.resize(MAX_COLUMNS + 1, String::new());
+                        row[MAX_COLUMNS] = text;
+                        break;
+                    }
+                    row.resize(at, String::new());
+                    row.push(text);
+                }
+                row
+            })
+            .collect();
+        Sheet {
+            name: name.to_string(),
+            rows,
+            more,
+        }
+    }
 }
 
 /// The sheets as Markdown blocks: a heading per sheet when there is more than one,
@@ -112,7 +242,12 @@ fn assemble(book: Book, max_rows: usize, mut losses: Losses) -> Result<Parsed, C
     losses.hit_n(LossKind::HiddenContentSkipped, book.hidden);
     let visible = book.sheets.len();
     let mut blocks: Vec<Block> = Vec::new();
-    for Sheet { name, mut rows } in book.sheets {
+    for Sheet {
+        name,
+        mut rows,
+        more,
+    } in book.sheets
+    {
         trim_empty(&mut rows);
         if rows.is_empty() {
             continue;
@@ -133,7 +268,7 @@ fn assemble(book: Book, max_rows: usize, mut losses: Losses) -> Result<Parsed, C
                 ..Default::default()
             })]));
         }
-        let total = rows.len();
+        let total = rows.len() + more;
         if total > max_rows + 1 {
             rows.truncate(max_rows + 1);
             losses.note(
@@ -225,6 +360,13 @@ fn text_cell(s: &str) -> Vec<Inline> {
     out
 }
 
+/// Whether a cell in a date or time format holds something that can be one. The conversion panics
+/// on a number of days far outside any calendar.
+pub(super) fn is_a_time(d: &ExcelDateTime) -> bool {
+    const MOST_DAYS: f64 = 1e8;
+    d.as_f64().abs() < MOST_DAYS
+}
+
 fn cell_text(d: &Data, format: Option<&CellFormat>) -> String {
     let formatted = |f: f64| match format {
         Some(CellFormat::Number(code)) => numfmt::render(code, f),
@@ -236,22 +378,24 @@ fn cell_text(d: &Data, format: Option<&CellFormat>) -> String {
         Data::Int(i) => formatted(*i as f64).unwrap_or_else(|| i.to_string()),
         Data::Float(f) => formatted(*f).unwrap_or_else(|| number(*f)),
         Data::Bool(b) => if *b { "TRUE" } else { "FALSE" }.to_string(),
-        Data::DateTime(dt) => {
-            if dt.is_duration() {
-                match dt.as_duration() {
-                    Some(d) => {
-                        let secs = d.num_seconds();
-                        format!("{}:{:02}:{:02}", secs / 3600, (secs / 60) % 60, secs % 60)
-                    }
-                    None => number(dt.as_f64()),
-                }
-            } else {
-                match dt.as_datetime() {
-                    Some(t) => date_text(t, dt.as_f64(), format),
-                    None => number(dt.as_f64()),
-                }
+        Data::DateTime(dt) if !is_a_time(dt) => number(dt.as_f64()),
+        Data::DateTime(dt) if dt.is_duration() => match dt.as_duration() {
+            Some(d) => {
+                let secs = d.num_seconds().unsigned_abs();
+                let sign = if d.num_seconds() < 0 { "-" } else { "" };
+                format!(
+                    "{sign}{}:{:02}:{:02}",
+                    secs / 3600,
+                    (secs / 60) % 60,
+                    secs % 60
+                )
             }
-        }
+            None => number(dt.as_f64()),
+        },
+        Data::DateTime(dt) => match dt.as_datetime() {
+            Some(t) => date_text(t, dt.as_f64(), format),
+            None => number(dt.as_f64()),
+        },
         Data::DateTimeIso(s) | Data::DurationIso(s) => s.clone(),
         Data::Error(e) => format!("#{e:?}"),
     }
@@ -292,6 +436,7 @@ pub(super) fn number(f: f64) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use calamine::ExcelDateTimeType;
 
     #[test]
     fn numbers_print_without_noise() {
@@ -452,6 +597,47 @@ mod tests {
         };
         let err = read(&workbook(), Kind::Xlsx, 100, &tiny).unwrap_err();
         assert!(matches!(err, ConvertError::TooLarge(_)), "{err}");
+    }
+
+    #[test]
+    fn rows_are_kept_up_to_the_limit_in_any_order_and_the_rest_are_counted() {
+        let mut rows = Rows::new(2);
+        for (r, c, text) in [
+            (9, 3, "late"),
+            (1_000_000, 3, "far"),
+            (0, 2, ""),
+            (4, 5, "b"),
+            (4, 3, "a"),
+            (1_000_000, 4, "far"),
+            (2, 3, "first"),
+        ] {
+            rows.add(r, c, || text.to_string());
+        }
+        let sheet = rows.into_sheet("S");
+        // Counted from the leftmost cell, even one that shows nothing.
+        assert_eq!(sheet.rows, [vec!["", "first"], vec!["", "a", "", "b"]]);
+        assert_eq!(sheet.more, 2);
+
+        // A stray cell at the far edge takes no room, and is still reported as cut.
+        let mut rows = Rows::new(9);
+        rows.add(0, 0, || "x".into());
+        rows.add(1_048_575, 16_383, || "y".into());
+        let sheet = rows.into_sheet("S");
+        assert_eq!(sheet.rows.len(), 2);
+        assert_eq!(sheet.rows[1].len(), MAX_COLUMNS + 1);
+    }
+
+    #[test]
+    fn a_date_cell_with_an_impossible_number_shows_the_number() {
+        let cell = |days, kind| Data::DateTime(ExcelDateTime::new(days, kind, false));
+        for kind in [ExcelDateTimeType::DateTime, ExcelDateTimeType::TimeDelta] {
+            for days in [-1e300, 1e300, f64::NEG_INFINITY, f64::NAN] {
+                assert_eq!(cell_text(&cell(days, kind), None), number(days));
+            }
+        }
+        let spent = |days| cell_text(&cell(days, ExcelDateTimeType::TimeDelta), None);
+        assert_eq!(spent(1.5), "36:00:00");
+        assert_eq!(spent(-0.0625), "-1:30:00");
     }
 
     #[test]

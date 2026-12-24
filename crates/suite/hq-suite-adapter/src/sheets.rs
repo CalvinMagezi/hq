@@ -211,32 +211,45 @@ fn amount_as_written(text: &str, ty: &ColType) -> Option<f64> {
 pub(crate) struct NoteBook {
     pub(crate) book: Workbook,
     /// The table of each sheet block, in note order; its number here is its sheet number.
+    /// What each sheet is called, no two the same.
+    pub(crate) names: Vec<String>,
     pub(crate) tables: Vec<Vec<Vec<String>>>,
+}
+
+/// What a sheet is called, the `index`th of its note. One without a name is `Sheet1`, `Sheet2` and so
+/// on, on screen, in formulas and in the exported file.
+pub(crate) fn sheet_name(block: &TypedBlock, index: usize) -> String {
+    let name = block.info.get("name");
+    name.map_or_else(|| format!("Sheet{}", index + 1), str::to_string)
+}
+
+/// The names of a note's sheets, in order.
+pub(crate) fn sheet_names(blocks: &[TypedBlock]) -> Vec<String> {
+    let sheets = blocks.iter().filter(|b| b.ty == BlockType::Sheet);
+    sheets.enumerate().map(|(i, b)| sheet_name(b, i)).collect()
 }
 
 impl NoteBook {
     pub(crate) fn new(blocks: &[TypedBlock]) -> NoteBook {
         let sheets: Vec<&TypedBlock> = blocks.iter().filter(|b| b.ty == BlockType::Sheet).collect();
-        let names: Vec<String> = sheets
-            .iter()
-            .enumerate()
-            .map(|(i, b)| {
-                b.info
-                    .get("name")
-                    .map_or_else(|| format!("Sheet{}", i + 1), str::to_string)
-            })
-            .collect();
+        let mut names = sheet_names(blocks);
         let mut book = Workbook::new();
         // The engine reads no clock of its own; a note on screen gets today's date here so a
         // `TODAY()` in a calendar or a "days away" column works.
         book.set_clock(unix_days_now());
-        for (id, name) in names.iter().enumerate() {
+        for id in 0..names.len() {
             // Two blocks may carry one name. The second still needs a sheet of its own, or it and
             // every block after it would show another block's values. A formula reads the first.
-            if book.add_sheet(name) != Some(id) {
-                (2..=names.len() + 1)
-                    .find(|n| book.add_sheet(&format!("{name} ({n})")) == Some(id));
+            // The exported workbook numbers them the same way.
+            let mut name = names[id].clone();
+            // `None` is a full book, whose further sheets stay empty.
+            for n in 2..=names.len() + 1 {
+                if book.add_sheet(&name).is_none_or(|at| at == id) {
+                    break;
+                }
+                name = format!("{} {n}", names[id]);
             }
+            names[id] = name;
         }
         let tables: Vec<_> = sheets.iter().map(|b| table_rows(&b.body)).collect();
         for (id, table) in tables.iter().enumerate() {
@@ -253,7 +266,11 @@ impl NoteBook {
                 }
             }
         }
-        NoteBook { book, tables }
+        NoteBook {
+            book,
+            names,
+            tables,
+        }
     }
 }
 
@@ -345,7 +362,7 @@ fn view_in(
                 .collect()
         })
         .collect();
-    let name = block.info.get("name").unwrap_or("Sheet").to_string();
+    let name = sheet_name(block, index);
     Ok(SheetView {
         text: format!("{name}: {count} rows, {cols} columns"),
         name,

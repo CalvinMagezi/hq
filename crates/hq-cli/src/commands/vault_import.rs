@@ -304,9 +304,8 @@ fn inventory_text(inv: &Value) -> String {
     out.push_str(&format!("  formats: {}\n", counts(&inv["by_format"])));
     let can = &inv["can_do_here"];
     out.push_str(&format!(
-        "  this host: OCR {}, PDF tables {}, old .doc/.ppt {}\n",
+        "  this host: OCR {}, old .doc/.ppt {}\n",
         yes(&can["ocr"]),
-        yes(&can["pdf_tables"]),
         yes(&can["legacy_office"]),
     ));
     if inv["search_cut_short"] == true {
@@ -631,7 +630,7 @@ mod tests {
         let inv = serde_json::json!({
             "folder": "(whole vault)", "found": 2, "files": 1, "matching": 2, "total_bytes": 3_000_000u64,
             "by_status": {"pending": 1, "imported": 1}, "by_format": {"pdf": 2},
-            "can_do_here": {"ocr": false, "pdf_tables": true, "legacy_office": false},
+            "can_do_here": {"ocr": false, "legacy_office": false},
             "search_cut_short": false,
             "entries": [{"path": "_media/a.pdf", "bytes": 2_000_000u64, "format": "pdf", "status": "pending", "note": ""}],
         });

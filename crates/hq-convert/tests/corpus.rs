@@ -398,11 +398,10 @@ async fn a_text_file_that_is_not_a_zip_is_not_a_docx() {
 // ------------------------------------------------ paths that need other tools
 
 #[tokio::test]
-#[ignore = "needs pdftotext (poppler-utils)"]
 async fn a_statement_pdf_is_one_table_across_its_pages() {
     let (md, r) = convert("statement.pdf").await;
-    assert_eq!(r.engine, "poppler:pdftotext-layout");
-    assert_eq!((r.stats.tables, r.stats.headings), (1, 0), "{md}");
+    assert_eq!(r.engine, "native:pdf");
+    assert_eq!((r.stats.tables, r.stats.headings), (1, 2), "{md}");
     assert_has(
         &md,
         "statement.pdf",
@@ -419,7 +418,6 @@ async fn a_statement_pdf_is_one_table_across_its_pages() {
 }
 
 #[tokio::test]
-#[ignore = "needs pdftotext (poppler-utils)"]
 async fn an_invoice_pdf_keeps_its_line_items_in_columns() {
     let (md, _) = convert("invoice.pdf").await;
     assert_has(

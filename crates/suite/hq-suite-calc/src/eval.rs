@@ -642,9 +642,9 @@ fn call(name: &str, args: &[Expr], ctx: &mut dyn Cells) -> R {
         }
         "EDATE" => {
             arity(args, 2, 2)?;
-            let serial = num(&run(&args[0], ctx)?)?.trunc();
-            let months = num(&run(&args[1], ctx)?)?.trunc() as i64;
-            Ok(Value::Num(add_months(serial as i64, months)? as f64))
+            let serial = whole(num(&run(&args[0], ctx)?)?);
+            let months = whole(num(&run(&args[1], ctx)?)?);
+            Ok(Value::Num(add_months(serial, months)? as f64))
         }
         "LET" => let_call(args, ctx),
         "POWER" | "QUOTIENT" => {
@@ -917,9 +917,12 @@ fn lookup_row(key: &Value, first: &[Value], lines: &[&[Value]], pick: usize, app
     lines[i].get(pick - 1).cloned().ok_or(CalcError::Ref)
 }
 
-/// A spreadsheet date moved by whole months, keeping the day or the month's last day. Excel counts
-/// 1900 as a leap year, so serials before 1 March 1900 sit one day off the rest, and serial 0 is
-/// the day "0 January 1900"; both are reproduced here so a date column written by Excel agrees.
+/// The whole part of a number used to count days or months, held to a size the date sums can take.
+fn whole(n: f64) -> i64 {
+    const MOST: f64 = 1e9;
+    n.trunc().clamp(-MOST, MOST) as i64
+}
+
 /// Days since 1970 as a spreadsheet serial, with Excel's missing 29 February 1900.
 fn spreadsheet_serial(days_since_1970: i64) -> i64 {
     const SHIFT: i64 = 25569;
@@ -932,6 +935,9 @@ fn spreadsheet_serial(days_since_1970: i64) -> i64 {
     }
 }
 
+/// A spreadsheet date moved by whole months, keeping the day or the month's last day. Excel counts
+/// 1900 as a leap year, so serials before 1 March 1900 sit one day off the rest, and serial 0 is
+/// the day "0 January 1900"; both are reproduced here so a date column written by Excel agrees.
 fn add_months(serial: i64, months: i64) -> Result<i64, CalcError> {
     const SHIFT: i64 = 25569;
     const FIRST_MARCH_1900: i64 = 61;

@@ -382,7 +382,7 @@ fn sheets_of(text: &str) -> Result<Vec<SheetSpec>> {
             .map_or(0, |h| h.saturating_sub(1));
         out.push(SheetSpec {
             heading_rows,
-            name: block.info.get("name").unwrap_or("Sheet").to_string(),
+            name: crate::sheets::sheet_name(&block, out.len()),
             header: grid.header,
             types,
             rows: grid.rows,

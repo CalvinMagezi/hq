@@ -49,8 +49,10 @@ fn date_arg(e: &Expr, ctx: &mut dyn Cells) -> Result<i64, CalcError> {
     Ok(serial as i64)
 }
 
+/// A count of years, months or days. One far outside any calendar is held where the sums that
+/// follow still fit, and comes out as `#NUM!` with the rest that leave the calendar.
 fn int_arg(e: &Expr, ctx: &mut dyn Cells) -> Result<i64, CalcError> {
-    Ok(num(&run(e, ctx)?)?.trunc() as i64)
+    Ok(whole(num(&run(e, ctx)?)?))
 }
 
 fn in_range(serial: i64) -> Result<f64, CalcError> {
