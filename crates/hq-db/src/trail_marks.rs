@@ -1,4 +1,4 @@
-//! Trail marks (`sql/269_trail_marks.sql`): the rules for the short notes agents leave each other.
+//! Trail marks (`sql/270_trail_marks.sql`): the rules for the short notes agents leave each other.
 //!
 //! The rules are borrowed from how ants use scent, keeping only the parts that change what an
 //! agent does next:
