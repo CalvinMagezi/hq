@@ -52,6 +52,8 @@ const ALWAYS_PUSHED_SOURCES: &[&str] = &[
     hq_core::types::REMINDER_SOURCE,
     // A CI watch the owner asked for in chat: "ping me when green" is only useful if it reaches them.
     hq_core::types::PR_WATCH_SOURCE,
+    // The one message that says a walk-away or a charter is over, with what waits.
+    hq_tools::charter::BRIEF_SOURCE,
     // A question with a deadline: a default may fire if it is not seen.
     hq_db::owner_decisions::SOURCE,
 ];

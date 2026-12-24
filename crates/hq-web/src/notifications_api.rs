@@ -273,6 +273,9 @@ pub(crate) struct NotificationsResponse {
     pub(crate) needs_you_helpers: usize,
     /// Items the tidy moved out of Needs you that can still be restored.
     pub(crate) expired_count: usize,
+    /// While the owner is walking away: how many questions wait for the end. They are in no list and
+    /// no count until then (`docs/security/WALK_AWAY.md`).
+    pub(crate) set_aside: usize,
 }
 
 #[derive(Debug, Deserialize)]
@@ -321,6 +324,20 @@ fn needs_a_human(n: &NotificationItem) -> bool {
 /// helpers, but it never counts toward Needs you.
 fn fleet_handled(n: &NotificationItem) -> bool {
     n.source_group == "helpers" && !n.owner_only
+}
+
+/// Whether an item is one of the questions held back while the owner is walking away: a permission
+/// or a choice that is theirs. A reminder, a sign-in and a notice that something broke are not.
+fn set_aside_while_away(n: &NotificationItem) -> bool {
+    let source = n
+        .metadata
+        .extra
+        .get("source_task")
+        .map_or("", String::as_str);
+    n.state == NotificationState::Pending
+        && n.kind == NotificationKind::ActionNeeded
+        && !fleet_handled(n)
+        && hq_db::approval_requests::waits_for_an_answer(source)
 }
 
 /// A sub-agent run's alert is read in plain words whatever text the row was stored with: rows
@@ -548,9 +565,19 @@ pub(crate) fn aggregate_notifications(
     include_agent: bool,
 ) -> Result<NotificationsResponse, anyhow::Error> {
     let category = category_filter.filter(|c| *c != "all");
+    let away = hq_db::charters::walking_away(db, Utc::now().timestamp());
+    let held = std::cell::Cell::new(0);
     let mut all = scan_for_list(db, state_filter, limit, |n| {
-        (include_agent || n.audience == "owner") && category.is_none_or(|c| n.category == c)
+        if !include_agent && n.audience != "owner" {
+            return false;
+        }
+        if away && set_aside_while_away(n) {
+            held.set(held.get() + 1);
+            return false;
+        }
+        category.is_none_or(|c| n.category == c)
     })?;
+    let set_aside = held.get();
     all.sort_by_key(|a| std::cmp::Reverse(a.created_at));
     let quiet = hq_db::inbox_prefs::Silenced::load(db)?;
     for n in &mut all {
@@ -584,6 +611,7 @@ pub(crate) fn aggregate_notifications(
         needs_you_owner_only,
         needs_you_helpers,
         expired_count,
+        set_aside,
     })
 }
 

@@ -49,9 +49,15 @@ struct State {
 impl Batch {
     /// `find` gives the tool of a name, `None` for one this chat does not have.
     pub(crate) fn new(
-        steps: Vec<Step>,
+        mut steps: Vec<Step>,
         find: impl Fn(&str) -> Option<Arc<dyn AgentTool>>,
     ) -> Arc<Self> {
+        // As the gate reads each call (`execute_governed`), so the card's words are the call's.
+        for step in &mut steps {
+            if step.tool == hq_tools::host_run::TOOL {
+                step.args = hq_tools::host_run::in_folder(&step.args);
+            }
+        }
         Arc::new(Self {
             tools: steps.iter().map(|s| find(&s.tool)).collect(),
             steps,

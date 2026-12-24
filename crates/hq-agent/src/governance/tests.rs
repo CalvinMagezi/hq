@@ -1665,9 +1665,11 @@ async fn a_turn_with_nobody_to_ask_runs_only_looks_inside_work_folders() {
         let call = work_call(argv, work);
         let ran = run_on_computer(&guardian, &call).await;
         let seen: Value = serde_json::from_str(&ran).unwrap_or_else(|_| panic!("{call}: {ran}"));
+        // `git -C <folder>` is that command run in that folder.
+        let asked = hq_tools::host_run::in_folder(&call);
         assert_eq!(
             seen[marker],
-            serde_json::json!(hq_core::approval_key::args_digest(&call)),
+            serde_json::json!(hq_core::approval_key::args_digest(&asked)),
             "{call}"
         );
     }

@@ -575,7 +575,7 @@ fn read_argv(args: &[&str]) -> Vec<String> {
 
 /// One read-only call on the host: git with the hardening above and `--no-replace-objects`, or
 /// `test` when the first word is [`TEST_PROGRAM`].
-fn run_git(host: &Host, cwd: &str, args: &[&str]) -> Option<GitOut> {
+pub(super) fn run_git(host: &Host, cwd: &str, args: &[&str]) -> Option<GitOut> {
     let argv = read_argv(args);
     let done = host
         .exec(&ExecAsk {

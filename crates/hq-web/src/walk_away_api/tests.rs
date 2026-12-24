@@ -94,6 +94,11 @@ fn plus_one_hour_adds_an_hour_and_never_passes_a_day_from_now() {
     );
 }
 
+/// The test's own clock: a card raised a second later than `now` would fall outside the walk.
+fn at(secs: i64) -> chrono::DateTime<chrono::Utc> {
+    chrono::DateTime::from_timestamp(secs, 0).unwrap()
+}
+
 #[test]
 fn a_second_start_replaces_the_first_and_stop_ends_it_with_a_summary() {
     let db = Database::open_memory().unwrap();
@@ -123,6 +128,24 @@ fn a_second_start_replaces_the_first_and_stop_ends_it_with_a_summary() {
         now,
     )
     .unwrap();
+    let mut card = ValueItem::new(
+        "owner-approval",
+        ValueKind::ActionNeeded,
+        "HQ wants to run a command on laptop",
+        "b",
+    )
+    .owner_only(true);
+    card.created_at = at(now);
+    let args = json!({"argv": ["git", "push", "origin", "main"]});
+    let call = hq_db::approval_requests::HeldCall {
+        tool: "host_run",
+        args: &args,
+        why: hq_db::owner_approvals::Why::Policy,
+        tainted: false,
+        taint_source: None,
+    };
+    hq_db::approval_requests::file_call(&db, &card, &call).unwrap();
+    assert_eq!(status_json(&db, now)["set_aside"], 1);
     let row = hq_db::charters::end_scope(&db, wa::SCOPE, EndWhy::Stopped, now)
         .unwrap()
         .unwrap();
@@ -130,14 +153,21 @@ fn a_second_start_replaces_the_first_and_stop_ends_it_with_a_summary() {
     let item = hq_db::value_items::list_by_state(&db, hq_core::types::ValueState::Pending)
         .unwrap()
         .into_iter()
-        .find(|i| i.title == "Walk-away is over")
+        .find(|i| i.title == "Walk-away is over. 1 thing waits for you")
         .expect("the end summary is in the inbox");
     assert!(
         item.body.contains("carried on without asking 1 time"),
         "{}",
         item.body
     );
-    assert!(item.body.contains("pr_merge (merge)"), "{}", item.body);
+    // The open card is what waits, not the call the log remembers.
+    assert!(
+        item.body
+            .contains("HQ wants to run a command on laptop: git push"),
+        "{}",
+        item.body
+    );
+    assert!(!item.body.contains("pr_merge"), "{}", item.body);
     assert!(item.body.contains("you stopped it"), "{}", item.body);
     assert!(!hq_db::charters::walking_away(&db, now));
 }
@@ -168,4 +198,58 @@ fn while_walking_away_what_hq_asks_waits_quietly_and_a_message_it_chose_to_send_
         !crate::web_push::walk_away_holds(&db, &fyi),
         "an update is not an ask"
     );
+}
+
+#[test]
+fn a_question_is_in_no_list_and_no_count_until_the_end_and_never_rings_by_itself() {
+    let db = Database::open_memory().unwrap();
+    let now = chrono::Utc::now().timestamp();
+    begin(&db, &cfg(), &body(60), now - 60).unwrap();
+    for (source, title) in [
+        ("owner-approval", "HQ wants to run a command on laptop"),
+        ("owner-ask", "Which colour?"),
+    ] {
+        let mut card = ValueItem::new(source, ValueKind::ActionNeeded, title, "b").owner_only(true);
+        card.created_at = at(now);
+        hq_db::value_items::insert(&db, &card).unwrap();
+    }
+    let mut broke = ValueItem::new("disk_watchdog", ValueKind::ActionNeeded, "Disk full", "b");
+    broke.created_at = at(now);
+    hq_db::value_items::insert(&db, &broke).unwrap();
+    let list = || {
+        let res = crate::notifications_api::aggregate_notifications(
+            &db,
+            Some("pending"),
+            None,
+            50,
+            false,
+        )
+        .unwrap();
+        crate::quiet_hold::held(res, &db, None)
+    };
+    let titles = |r: &crate::notifications_api::NotificationsResponse| {
+        r.notifications
+            .iter()
+            .map(|n| n.title.clone())
+            .collect::<Vec<_>>()
+    };
+    let away = list();
+    // Something that broke is not a question: it is there to see, and it does not ring.
+    assert_eq!(titles(&away), ["Disk full"]);
+    assert_eq!((away.set_aside, away.needs_you_owner_only), (2, 1));
+    hq_db::charters::end_scope(&db, wa::SCOPE, EndWhy::Stopped, now + 1).unwrap();
+    let back = list();
+    assert_eq!(back.notifications.len(), 3);
+    assert_eq!((back.set_aside, back.needs_you_owner_only), (0, 3));
+    assert!(
+        back.notifications.iter().all(|n| !n.alert || n.held),
+        "the summary speaks for them"
+    );
+}
+
+#[test]
+fn the_summary_at_the_end_is_what_rings() {
+    let rings = |source| crate::web_push::alerts_owner(source, true, false, None, false);
+    assert!(rings(hq_tools::charter::BRIEF_SOURCE));
+    assert!(!rings("task_x"));
 }

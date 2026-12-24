@@ -36,14 +36,23 @@ pub(crate) fn mark(
     list: &mut [NotificationItem],
 ) {
     let quiet = crate::web_push::in_quiet_hours(db, configured, now);
-    let walking = hq_db::charters::walking_away(db, now.timestamp());
-    if !quiet && !walking {
+    let now = now.timestamp();
+    let away = hq_db::charters::last_walk_away(db)
+        .inspect_err(|e| tracing::warn!(%e, "quiet hold: reading the walk-away failed"))
+        .ok()
+        .flatten()
+        .map(|(row, end)| (row.created_at, end));
+    if !quiet && away.is_none() {
         return;
     }
     for item in list.iter_mut().filter(|n| n.alert) {
-        // Walking away holds what HQ asks of the owner until the end summary, as quiet hours hold
-        // everything; a message HQ chose to send (`notify_owner`) and a reminder still ring.
-        let walk_holds = walking && !walk_away_rings(item);
+        // Walking away holds everything but a message HQ chose to send (`notify_owner`) and a
+        // reminder. What was raised in that time stays quiet afterwards too: the one summary at the
+        // end speaks for all of it.
+        let raised = item.created_at.timestamp();
+        let walk_holds = away
+            .is_some_and(|(from, end)| now < end || (from..=end).contains(&raised))
+            && !walk_away_rings(item);
         item.held = (quiet && !gets_through(item)) || walk_holds;
     }
 }

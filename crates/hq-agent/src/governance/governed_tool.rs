@@ -855,6 +855,15 @@ impl GovernedTool {
         }
     }
 
+    /// Binds a push to the one repository it was let through for (`host_run::rule`).
+    pub(super) fn mark_rule(args: &mut Value, project: &str) {
+        use hq_tools::host_run::rule::{RULE_ARG, rule_marker};
+        let marker = rule_marker(args, project);
+        if let Some(map) = args.as_object_mut() {
+            map.insert(RULE_ARG.into(), Value::String(marker));
+        }
+    }
+
     /// Binds `host_run`'s marker to exactly these arguments.
     pub(super) fn mark_host_run(args: &mut Value) {
         if let Some(map) = args.as_object_mut() {
@@ -892,7 +901,7 @@ impl GovernedTool {
         }
         let Some(approval) = self.owner_approval.as_ref() else {
             // A turn HQ started itself acts under the chat's charter too (`charter_cover.rs`).
-            if self.unattended_charter_cover(args) {
+            if self.unattended_charter_cover(args).await {
                 return None;
             }
             let denial = self.unasked_denial(args).await;
@@ -993,21 +1002,8 @@ impl GovernedTool {
             && !tainted_ask
             && instead.is_none()
             && !held
-            && let Some(cover) = approval.charter_cover(tool_name, args, self.taint.is_tainted())
+            && self.charter_covers(approval, args).await
         {
-            if let Some(roots) = &cover.confine
-                && let Some(map) = args.as_object_mut()
-            {
-                map.insert(
-                    super::folder_scope::CONFINE_ARG.into(),
-                    roots.iter().map(|r| r.to_string_lossy()).collect(),
-                );
-            }
-            if cover.host_run {
-                Self::mark_host_run(args);
-                Self::mark_pushed_scanned(tool_name, args);
-                hq_tools::host_run::restore::mark_cover(args);
-            }
             return None;
         }
         // A call that would ask may be covered by a rule the owner made for exactly this project,
@@ -1020,14 +1016,7 @@ impl GovernedTool {
                 .await
         {
             Self::mark_host_run(args);
-            if let Some(map) = args.as_object_mut() {
-                let marker =
-                    hq_tools::host_run::rule::rule_marker(&Value::Object(map.clone()), &cover);
-                map.insert(
-                    hq_tools::host_run::rule::RULE_ARG.into(),
-                    Value::String(marker),
-                );
-            }
+            Self::mark_rule(args, &cover);
             return None;
         }
         let site_allowed = super::tainted_calls::fetch_site(tool_name, args)
@@ -1053,7 +1042,14 @@ impl GovernedTool {
         };
         // In a batch, one card can stand for this call and the ones after it (`batch.rs`).
         let note = instead.as_deref();
-        let denial = match super::batch::answer(approval, tool_name, args, &because, note).await {
+        // While the owner is away nobody answers, so each call is set aside by itself and the rest
+        // of the batch goes on.
+        let batched = if approval.walking_away().is_some() {
+            None
+        } else {
+            super::batch::answer(approval, tool_name, args, &because, note).await
+        };
+        let denial = match batched {
             Some(answer) => answer,
             None => {
                 approval
@@ -1185,6 +1181,10 @@ impl GovernedTool {
     /// without duplicating the waterfall itself.
     async fn execute_governed(&self, id: &str, mut args: Value) -> Result<ToolResult> {
         let tool_name = self.inner.name();
+        // `git -C <folder> …` is that command in that folder, for every check below and the run.
+        if tool_name == hq_tools::host_run::TOOL {
+            args = hq_tools::host_run::in_folder(&args);
+        }
         // Only this layer may confine a shell command to a folder (`owner_decision`).
         if let Some(map) = args.as_object_mut() {
             map.remove(super::folder_scope::CONFINE_ARG);

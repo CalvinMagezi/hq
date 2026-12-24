@@ -99,6 +99,7 @@ pub(crate) fn status_json(db: &hq_db::Database, now: i64) -> Value {
         "ends_at": row.ends_at,
         "minutes_left": ((row.ends_at - now).max(0) + 59) / 60,
         "note": note,
+        "set_aside": hq_tools::charter::set_aside(db, &row).len(),
         "summary": hq_tools::charter::walk_away_summary(db, &row, now),
         "max_minutes": wa::MAX_HOURS * 60,
         "extend_minutes": wa::EXTEND_SECS / 60,

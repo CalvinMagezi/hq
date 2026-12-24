@@ -1,9 +1,10 @@
 # Walk-away mode
 
-One decision, "go, for 3 hours", instead of a yes at every step. While it is on, HQ carries on without
-asking inside the work you already gave it, and it ends by itself. It is a charter
+One decision, "go, for 3 hours", instead of a yes at every step. While it is on nothing asks you
+anything: HQ carries on inside the work you already gave it, sets aside the few things it does not do
+without you, and gives you those as one list when it ends. It ends by itself. It is a charter
 (`docs/security/CHARTERS.md`) that belongs to you, not to one chat, with a short list of things that
-still ask. Design brief: vault note `HQ-Walk-Away-Hosts-Tiny-Models-Kibiina-2026-12-20`, section H.0.
+wait for you. Design brief: vault note `HQ-Walk-Away-Hosts-Tiny-Models-Kibiina-2026-12-20`, section H.0.
 
 ## Turning it on and off
 
@@ -25,19 +26,25 @@ Everything an ordinary charter covers, over your whole work instead of a list, a
 
 | What | Covered |
 |------|---------|
-| Builds, tests, installs from a project's lockfile, codegen, a project's own script | In any project folder you work in (the usual places and `agent_host.host_run_work_roots`), on any computer. `host_run/walk_away.rs` holds the shapes. |
-| Git on a feature branch | Commit, rebase, checkout, and `git push [--force-with-lease] origin <branch>` of a repository you allowed HQ to publish to (`github_write.repos`, `agent_host.publish.repos`) |
+| Builds, tests, checks, installs from a project's lockfile, codegen, a project's own script, its containers | In any project folder you work in (the usual places and `agent_host.host_run_work_roots`), on any computer. `host_run/walk_away.rs` and `host_run/walk_away/tools.rs` hold the shapes. |
+| A shell line (`sh -c "cd app && pnpm test 2>&1 \| tail -40"`) | When every step in it is a look or ordinary project work by itself. A variable, a glob, a redirect to a file, a push or a delete inside one is not read, and the line is set aside (`host_run/walk_away/shell.rs`) |
+| Git on a feature branch | Commit, rebase, merge, revert, cherry-pick, checkout, worktrees, and `git push [--force-with-lease] origin <branch>` of a repository you allowed HQ to publish to (`github_write.repos`, `agent_host.publish.repos`), with its pull request (`gh pr create`, nobody named on it) |
+| A push of a feature branch to any other repository | Only when the outbound check read everything it would send on that computer and found nothing (`host_run::outbound`), and never forced. A `agent_host.publish.repos` list you set still wins |
 | Tasks, watches, helper messages, follow-ups, CI and lane work | Any task, not a list |
 | HQ's own reversible settings | The model, skills, slash commands, routines and job cards |
 | Delete, move, copy, `git reset --hard`, `git clean` inside a project | Only with a restore point (below). Without one the call does not run and the step waits for you |
 | Helpers | Up to 20 at once, still sandboxed. Walk-away never turns a sandbox off |
 
+Which branch is checked out, and where `origin` goes, is read on the computer the command names
+(`host_run/repo_facts.rs`), never on the hub's own disk. When that computer cannot say, a command that
+depends on it is set aside.
+
 What the chat has read does not end walk-away's cover (the owner's word, 2026-12-21: nothing asks while
 it is on). A chat's own charter keeps the older rule, where outside text ends its cover for files, shell,
 pushes and settings. The floor below, and each rule that forces a card by itself, are unchanged.
 
-Rules that force a card by themselves do not read the charter, so a chat that read outside text still
-asks for these while walk-away is on. They are the injection defence, and listed here so none is kept
+Rules that force a card by themselves do not read the charter, so in a chat that read outside text
+these are set aside while walk-away is on. They are the injection defence, and listed here so none is kept
 silently (`tainted_calls.rs`, `injection_eval.rs`, `owner_attestation.rs`):
 
 - a call to a remote MCP server, typing into a running coding agent, a phone change, a calendar or
@@ -48,7 +55,7 @@ silently (`tainted_calls.rs`, `injection_eval.rs`, `owner_attestation.rs`):
 - the outbound check on a push: a secret in the diff, a destination nobody expected, a diff it
   cannot read
 
-## The floor: what still asks
+## The floor: what is always set aside
 
 Checked first, so nothing above can cover it (`charter::Floor`, unchanged):
 
@@ -76,13 +83,22 @@ build or script a walk-away covers also gets a point when it can, so an install 
 can be undone; there it never decides whether the command runs. Undo itself always asks on a card in
 chat, since it writes over what is on the disk now.
 
-## What happens to what asks
+## What happens to what is set aside
 
-It does not ping. The approval card is raised as always, waits in your inbox, and neither the phone nor
-web push buzzes for it (`web_push::walk_away_holds`, `quiet_hold::mark`). A `notify_owner` message,
-a reminder, a CI watch and a sign-in still ring: only HQ's own judgement that something truly needs you
-sends those. When it ends there is one summary in the inbox: how long, what HQ did without asking, and
-each thing that waited for you.
+You do not see it until the end. The call does not wait inside the turn: it is parked at once, the model
+is told to carry on with everything else (`parked::set_aside_text`), and the card is in no list, no chat
+and no count while walk-away is on (`notifications_api::set_aside_while_away`). `GET /api/walk-away` says
+how many there are, and **Stop** shows them at once. Neither the phone nor web push buzzes for them, then or
+afterwards (`quiet_hold::mark`). A `notify_owner` message, a reminder, a CI watch and a sign-in still
+ring, and something that broke (a full disk, a computer out of reach) is still in the list.
+
+A question HQ would have put to you (`ask_owner`) is HQ's to settle when every part has an option it
+recommends and nothing in it is risky (R0 or R1, worked out by HQ): it goes with its own pick and says so
+in its reply. Any other question is set aside like a call.
+
+When it ends there is one message, and it is what rings: how long, what HQ did without asking, and what
+waits in Needs you. Each card lasts a full day from that moment, and answering one starts the chat it came
+from again.
 
 HQ's own turns (a pulse, a driver, a follow-up) act under it too: a build in a covered folder runs on
 them with no card (`GovernedTool::unattended_charter_cover`).
