@@ -590,7 +590,7 @@ async fn note_export_response(
     };
     #[cfg(feature = "suite")]
     if matches!(format, hq_export::Format::Xlsx | hq_export::Format::Csv)
-        && let Some(res) = crate::suite_api::sheet_export_response(&abs, format)
+        && let Some(res) = crate::suite_api::sheet_export_response(&state.vault_path, &abs, format)
     {
         return res;
     }

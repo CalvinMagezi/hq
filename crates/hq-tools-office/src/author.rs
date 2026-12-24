@@ -12,6 +12,7 @@ use async_trait::async_trait;
 use serde_json::{Value, json};
 
 use super::text;
+use hq_suite_adapter::author::NoteStyle;
 use hq_tool_api::registry::HqTool;
 
 pub fn create_author_tools(
@@ -222,16 +223,35 @@ async fn export_snapshot(
     };
     let (v, text) = (vault.to_path_buf(), prepared.text);
     let look = hq_suite_adapter::look::page_look(&text, prepared.landscape);
-    let done = tokio::task::spawn_blocking(move || {
-        hq_export::export_note_text_with(&v, &note, &text, fmt, None, &[], &look)
+    let (done, warnings) = tokio::task::spawn_blocking(move || {
+        let done = hq_export::export_note_text_with(&v, &note, &text, fmt, None, &[], &look)?;
+        let brand = hq_export::BrandLook::of_note(&v, &text).ok().flatten();
+        let gaps = brand.map(|b| b.gaps(true)).unwrap_or_default();
+        Ok::<_, hq_export::ExportError>((done, gaps))
     })
     .await?
     .map_err(|e| anyhow::anyhow!("{format} export failed: {e}"))?;
     std::fs::write(dest, &done.output.bytes)?;
     Ok(hq_suite_adapter::author::Exported {
         fidelity: prepared.fidelity,
-        warnings: Vec::new(),
+        warnings,
     })
+}
+
+/// The `brand` parameter: the vault's own brands as an enum, `none` with them when `clearable`.
+/// Built per call, since a brand is a folder in the vault and not a list in the program.
+fn brand_param(vault: &Path, description: &str, clearable: bool) -> Value {
+    let mut known: Vec<String> = hq_convert::brand::discover_brands(vault)
+        .into_iter()
+        .map(|b| b.slug)
+        .collect();
+    if known.is_empty() {
+        return json!({ "type": "string", "description": "No brand kit in the vault yet: a brand is a `Notebooks/Projects/<Name>/Branding/` folder with a `brand-kit.md`." });
+    }
+    if clearable {
+        known.push(hq_suite_adapter::author::NO_BRAND.into());
+    }
+    json!({ "type": "string", "enum": known, "description": description })
 }
 
 /// `office_create`: a native sheet, document or deck note, written from structured content.
@@ -263,8 +283,8 @@ impl HqTool for OfficeCreateTool {
          `office_export` next to make the .xlsx, .docx or .pptx file the owner opens. Never \
          write a deliverable anywhere else. To start from a ready-made note instead, give \
          `template` (invoice, stock, savings-group, school-fees, sales-dashboard or board-deck) \
-         and a `title`; give `accent` (a colour like #0B6E4F) to put the owner's brand colour on \
-         the Word, Excel, PowerPoint and PDF files made from it. The templates hold sample rows \
+         and a `title`. Give `brand` for a company that has a brand kit in the vault, or `accent` (a \
+         colour like #0B6E4F) for one that has none. The templates hold sample rows \
          and UGX prices for you or the owner to replace. For a dashboard, start from `sales-dashboard`: its tiles and charts follow the table and \
          export to PDF and PNG. Do not hand-write an HTML page and save it with \
          `vault_write_note`; only if the owner asks for a custom HTML page, make it one \
@@ -283,7 +303,8 @@ impl HqTool for OfficeCreateTool {
                 "title": { "type": "string" },
                 "folder": { "type": "string", "description": "Vault-relative folder, default Notebooks/Office." },
                 "content": { "type": "string", "description": "Markdown body for doc or slides." },
-                "accent": { "type": "string", "description": "A brand colour like #0B6E4F for the headings, table headers and bars of every file made from this note (Word, Excel, PowerPoint, PDF). Leave out for the house blue. Pick a dark colour: white text sits on it." },
+                "brand": brand_param(&self.vault, "The company this is for: its logo, colours, font and title style go on every file made from the note. Leave out for the owner's own notes.", false),
+                "accent": { "type": "string", "description": "A colour like #0B6E4F for the headings, table headers and bars of every file made from this note (Word, Excel, PowerPoint, PDF). Leave out for the house blue. Pick a dark colour: white text sits on it." },
                 "toc": { "type": "boolean", "description": "Word only: a table of contents after the title." },
                 "header": { "type": "string", "description": "Word only: text for the page header, such as the company name." },
                 "cover": { "type": ["string", "boolean"], "description": "Word and PDF: a cover page before the document. A string is the lines under the title, separated by `|` (for example `Prepared for Kampala schools | December 2026`); true is the title alone. For a proposal or report that leaves the building, not for a one page note." },
@@ -321,6 +342,7 @@ impl HqTool for OfficeCreateTool {
     async fn execute(&self, args: Value) -> Result<Value> {
         use hq_suite_adapter::author::{Kind, SheetInput, create_note};
         let title = text(&args, "title")?.to_string();
+        let style = self.style(&args).await?;
         let folder = args
             .get("folder")
             .and_then(Value::as_str)
@@ -332,7 +354,7 @@ impl HqTool for OfficeCreateTool {
                 hq_suite_adapter::templates::create(&vault, &name, &title, folder.as_deref())
             })
             .await??;
-            self.apply_style(&rel, &args).await?;
+            self.apply_style(&rel, style).await?;
             if let Some(seam) = &self.seam {
                 seam.created(&rel, &args);
             }
@@ -362,7 +384,7 @@ impl HqTool for OfficeCreateTool {
             )
         })
         .await??;
-        self.apply_style(&rel, &args).await?;
+        self.apply_style(&rel, style).await?;
         if let Some(seam) = &self.seam {
             seam.created(&rel, &args);
         }
@@ -374,13 +396,15 @@ impl HqTool for OfficeCreateTool {
 }
 
 impl OfficeCreateTool {
-    /// Writes `accent`, `toc`, `header` and `cover` from the call into the note's frontmatter.
-    async fn apply_style(&self, rel: &str, args: &Value) -> Result<()> {
-        let style = hq_suite_adapter::author::NoteStyle {
+    /// The look the call asks for, checked before a note is written, so a brand that cannot be
+    /// used leaves no plain note behind. `None` when it asks for nothing.
+    async fn style(&self, args: &Value) -> Result<Option<NoteStyle>> {
+        let style = NoteStyle {
             accent: args
                 .get("accent")
                 .and_then(Value::as_str)
                 .map(str::to_string),
+            brand: brand_arg(args),
             toc: args.get("toc").and_then(Value::as_bool).unwrap_or(false),
             header: args
                 .get("header")
@@ -392,15 +416,36 @@ impl OfficeCreateTool {
                 _ => None,
             },
         };
-        if style.accent.is_none() && !style.toc && style.header.is_none() && style.cover.is_none() {
-            return Ok(());
+        if style == NoteStyle::default() {
+            return Ok(None);
         }
-        let (vault, rel) = (self.vault.clone(), rel.to_string());
+        let vault = self.vault.clone();
         tokio::task::spawn_blocking(move || {
-            hq_suite_adapter::author::style_note(&vault, &rel, &style)
+            hq_suite_adapter::author::check_style(&vault, &style).map(|_| Some(style))
         })
         .await?
     }
+
+    /// Writes the look into the note's frontmatter.
+    async fn apply_style(&self, rel: &str, style: Option<NoteStyle>) -> Result<()> {
+        let Some(style) = style else {
+            return Ok(());
+        };
+        write_style(&self.vault, rel, style).await
+    }
+}
+
+fn brand_arg(args: &Value) -> Option<String> {
+    args.get("brand")
+        .and_then(Value::as_str)
+        .map(|b| b.trim().to_lowercase())
+        .filter(|b| !b.is_empty())
+}
+
+async fn write_style(vault: &Path, rel: &str, style: NoteStyle) -> Result<()> {
+    let (vault, rel) = (vault.to_path_buf(), rel.to_string());
+    tokio::task::spawn_blocking(move || hq_suite_adapter::author::style_note(&vault, &rel, &style))
+        .await?
 }
 
 /// Says on an export's result whether the note was checked as it stands, so a file is not passed
@@ -461,7 +506,8 @@ impl HqTool for OfficeExportTool {
             "required": ["path", "format"],
             "properties": {
                 "path": { "type": "string", "description": "The note, vault-relative." },
-                "format": { "type": "string", "enum": ["xlsx", "csv", "docx", "pptx", "pdf", "png"] }
+                "format": { "type": "string", "enum": ["xlsx", "csv", "docx", "pptx", "pdf", "png"] },
+                "brand": brand_param(&self.vault, "Only to change whose brand kit the note uses, from now on: a company's name, or `none` for the house look. Leave out to keep what the note says.", true)
             }
         })
     }
@@ -479,6 +525,13 @@ impl HqTool for OfficeExportTool {
             hq_vault::rel_path::protected_folder(&path, hq_vault::rel_path::PRIVATE_FOLDERS);
         if private.map_or(true, |hit| hit.is_some()) {
             bail!("'{path}' is in a folder HQ keeps private; open it in the app to export it");
+        }
+        if let Some(brand) = brand_arg(&args) {
+            let style = NoteStyle {
+                brand: Some(brand),
+                ..NoteStyle::default()
+            };
+            write_style(&self.vault, &path, style).await?;
         }
         let mut out = export_to_exports(&self.vault, &path, &format).await?;
         if matches!(format.as_str(), "xlsx" | "docx" | "pptx" | "pdf") {
@@ -999,3 +1052,7 @@ mod tests {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "brand_tests.rs"]
+mod brand_tests;

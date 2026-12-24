@@ -99,8 +99,36 @@ boxes for those characters. To add fonts without installing them system-wide,
 put them in `~/.hq/fonts` or point `HQ_EXPORT_FONT_DIR` at a folder (several
 folders are separated like `PATH`).
 
-`--brand` applies a registered brand's accent colour, font and name in the footer
-(see `Notebooks/Projects/<Name>/Branding/brand.yaml`). Brand logos are not drawn yet.
+## Brands
+
+`--brand <slug>` puts a registered brand on the file: its logo in the page header (and on the cover,
+or the opening slide), its colours on titles, headings, tables and charts, its font, and its name in the
+footer. Without the option, a note that names a brand itself (`suite_brand: acme` in its frontmatter)
+gets that one. The Office tools take the same slug as `brand`.
+
+A brand is a folder in the vault, `Notebooks/Projects/<Name>/Branding/`. Its settings are the first
+`yaml` block in `brand-kit.md` that has a `brand:` key, or a `brand.yaml` beside it:
+
+```yaml
+brand: acme                 # the slug
+name: Acme Supplies         # printed in the footer; the folder's name when left out
+primary_color: "#30B040"
+secondary_colors: ["#207A2C", "#E0F5E3"]
+font: Poppins
+logo_light: Assets/logo.png        # for white pages: PNG, JPEG, WebP or SVG
+logo_dark: Assets/logo-white.png   # for dark slides, optional
+title_rule: "#D9A441"              # a short line under titles, optional
+title_align: center                # left when left out
+```
+
+- White text is never put on a colour too pale to carry it: the first secondary colour that is dark
+  enough takes table headers and dark slides, and the palest one the banded rows.
+- A dark slide shows `logo_dark` or no logo. The opening slide is white when the kit has
+  only a `logo_light`, dark otherwise.
+- Poppins is built in for PDF files and pictures. For another font, put its `.ttf` files in
+  `Branding/Fonts/`. Word, PowerPoint and Google files name the font and use the reader's own copy.
+- A kit with no readable logo, or a font this device does not have, is named in the export's warnings.
+- An Excel file takes the brand's colours only.
 
 ## Older PDF engines
 

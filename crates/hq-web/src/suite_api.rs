@@ -226,6 +226,7 @@ pub(crate) async fn export_handler(
 /// A note with `sheet` blocks exports as the suite's own workbook (real formulas, typed columns),
 /// the same bytes the agent's `office_export` makes, and says in `X-Export-Note` what was kept.
 pub(crate) fn sheet_export_response(
+    vault: &std::path::Path,
     abs: &std::path::Path,
     format: hq_export::Format,
 ) -> Option<axum::response::Response> {
@@ -237,7 +238,7 @@ pub(crate) fn sheet_export_response(
             "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
         ),
     };
-    let made = hq_suite_adapter::author::sheet_bytes(&text, ext)?;
+    let made = hq_suite_adapter::author::sheet_bytes(vault, &text, ext)?;
     let (bytes, kept) = match made {
         Ok(ok) => ok,
         Err(e) => return Some(ApiError::bad_request(e.to_string()).into_response()),

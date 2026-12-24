@@ -38,11 +38,16 @@ pub fn build(doc: &Document, theme: &Theme, mode: PageMode, asset_root: Option<&
         nested: 0,
         charts: Vec::new(),
         accent: theme.accent.clone(),
+        brand: theme.brand.clone(),
         landscape: theme.landscape && matches!(mode, PageMode::Paged),
+        char_twips: theme.char_twips(TABLE_TYPE.char, 11.0),
     };
     let body = w.blocks(&doc.blocks);
     let mut source = preamble(doc, theme, mode);
-    if theme.cover.is_some() && matches!(mode, PageMode::Paged) {
+    if let Some(brand) = &theme.brand {
+        source.push_str(&crate::typst_brand::set_up(theme, brand, mode));
+        source.push_str(&crate::typst_brand::opening(&doc.title, theme, brand, mode));
+    } else if theme.cover.is_some() && matches!(mode, PageMode::Paged) {
         // A page of its own: the title low in the upper half, a short rule, the cover lines.
         let _ = write!(
             source,
@@ -77,6 +82,9 @@ pub fn build(doc: &Document, theme: &Theme, mode: PageMode, asset_root: Option<&
         .map(|a| (a.name, a.bytes))
         .collect();
     assets.extend(w.charts);
+    if let Some(logo) = theme.brand.as_ref().and_then(|b| b.logo.as_ref()) {
+        assets.push((crate::typst_brand::LOGO_FILE.to_owned(), logo.png.clone()));
+    }
     Markup { source, assets }
 }
 
@@ -168,8 +176,12 @@ struct Writer {
     charts: Vec<(String, Vec<u8>)>,
     /// The theme's accent, which the charts are drawn in too.
     accent: String,
+    /// The brand the charts take their font from.
+    brand: Option<std::sync::Arc<crate::BrandLook>>,
     /// Pages on their side: a chart as wide as the page would be as tall as one too.
     landscape: bool,
+    /// What a character of body text takes.
+    char_twips: f64,
 }
 
 impl Writer {
@@ -236,7 +248,7 @@ impl Writer {
             }
             Block::Table(t) => self.table(t),
             Block::Svg(_) => String::new(),
-            Block::Chart(c) => match c.svg_in(&self.accent) {
+            Block::Chart(c) => match c.svg_for(&self.accent, self.brand.as_deref()) {
                 Some(svg) => {
                     let name = format!("chart{}.svg", self.charts.len());
                     let alt = c.title.as_deref().unwrap_or("Chart");
@@ -330,7 +342,10 @@ impl Writer {
         let fit = crate::table_fit::fit(
             t,
             across.saturating_sub(self.nested * NEST_INSET),
-            &TABLE_TYPE,
+            &crate::table_fit::Type {
+                char: self.char_twips,
+                ..TABLE_TYPE
+            },
         );
         // Typst shares the width evenly between columns it cannot fit, and a word longer than its
         // share runs into the next column. So a table that needs the whole page gets its widths here.

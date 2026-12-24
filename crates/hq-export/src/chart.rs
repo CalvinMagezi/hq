@@ -256,6 +256,15 @@ impl Chart {
         }
     }
 
+    /// [`Chart::svg_in`] with its words in the brand's own font, when the kit names one.
+    pub fn svg_for(&self, accent: &str, brand: Option<&crate::BrandLook>) -> Option<String> {
+        let svg = self.svg_in(accent)?;
+        Some(match brand.and_then(|b| b.font.as_deref()) {
+            Some(font) => svg.replacen(FONTS, &format!("{}, {FONTS}", xml(font)), 1),
+            None => svg,
+        })
+    }
+
     fn header(&self, svg: &mut String, width: f64) -> f64 {
         let mut y = 8.0;
         if let Some(t) = &self.title {
@@ -601,9 +610,12 @@ fn nice_range(lo: f64, hi: f64) -> (f64, f64, f64) {
     (start, end, step)
 }
 
+/// The fonts a chart asks for, best first.
+const FONTS: &str = "Noto Sans, Libertinus Serif, DejaVu Sans, Roboto, sans-serif";
+
 fn open(w: f64, h: f64) -> String {
     format!(
-        "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"{w}\" height=\"{h}\" viewBox=\"0 0 {w} {h}\" font-family=\"Noto Sans, Libertinus Serif, DejaVu Sans, Roboto, sans-serif\">\n",
+        "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"{w}\" height=\"{h}\" viewBox=\"0 0 {w} {h}\" font-family=\"{FONTS}\">\n",
         w = f(w),
         h = f(h)
     )

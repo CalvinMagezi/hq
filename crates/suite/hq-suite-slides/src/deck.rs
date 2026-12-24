@@ -192,6 +192,26 @@ pub struct Card {
     pub look: Look,
 }
 
+impl Deck {
+    /// The dark colour of table headers, bars and charts, six hex digits: the note's own colour,
+    /// else the brand's, else the house blue.
+    pub fn accent_color(&self) -> String {
+        self.accent
+            .as_deref()
+            .and_then(hq_export::hex6)
+            .or_else(|| self.brand.as_ref().map(|b| b.strong.clone()))
+            .unwrap_or_else(|| crate::pptx::DEFAULT_ACCENT.to_string())
+    }
+
+    /// The pale fill behind a banded row.
+    pub fn band_color(&self) -> String {
+        match &self.brand {
+            Some(b) => b.band.clone(),
+            None => hq_export::tint(&self.accent_color(), 0.92),
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Deck {
     /// The look every card has unless it says otherwise; the title card has it as it is.
@@ -199,6 +219,8 @@ pub struct Deck {
     /// The brand colour (six hex digits) the file's bars, table headers and theme use, in place
     /// of the house blue. Set by the caller from the note's `suite_accent`.
     pub accent: Option<String>,
+    /// The brand the deck is for. Set by the caller from the note's `suite_brand`.
+    pub brand: Option<std::sync::Arc<hq_export::BrandLook>>,
     /// Sentences about a transition or colour the suite could not use, or that is hard to read.
     pub look_problems: Vec<String>,
     pub title: String,
