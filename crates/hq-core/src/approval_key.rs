@@ -17,7 +17,7 @@ const HMAC_BLOCK: usize = 64;
 /// does not depend on what `HOME` holds.
 pub fn key_path() -> PathBuf {
     resolve_key_path(
-        std::env::var_os("HQ_CONFIG_PATH").is_some(),
+        crate::config::HqConfig::explicit_config_path().is_some(),
         std::env::current_exe().ok().as_deref(),
         &std::env::temp_dir(),
         crate::config::HqConfig::config_file_path(),

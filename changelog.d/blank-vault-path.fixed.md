@@ -1,0 +1,1 @@
+**HQ never takes the folder it was started in as your vault.** With an empty `HQ_VAULT_PATH` (a script whose own variable was not set) or an empty `vault_path`, HQ filled the current folder with its own files as a second, empty vault. With an empty `HQ_CONFIG_PATH` it passed over your settings without a word. An empty path now counts as not set.
