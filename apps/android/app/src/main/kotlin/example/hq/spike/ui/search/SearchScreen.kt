@@ -269,7 +269,7 @@ private fun androidx.compose.foundation.lazy.LazyListScope.results(ui: SearchUi,
     val cap = if (all) SearchWords.PREVIEW_ROWS else Int.MAX_VALUE
     fun pick(go: () -> Unit) { actions.onPicked(ui.query); go() }
 
-    if (ui.notesFail != null && (all || ui.scope == SearchScope.Notes || ui.scope == SearchScope.Chats)) item(key = "notes-down") { Failure(ui.notesFail, stopped, goes.onStartHq) }
+    if (ui.notesFail != null && (all || ui.scope == SearchScope.Notes || ui.scope == SearchScope.Chats)) item(key = "notes-down") { Failure(ui.notesFail, stopped, goes.onStartHq) { actions.onQuery(ui.query) } }
     if (ui.savedAtMs != null && (all || ui.scope == SearchScope.Tasks)) item(key = "saved") { SearchWords.savedLine(rememberWords(), ui)?.let { Text(it, style = HqType.BodySm, color = Mts.InkMuted, modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)) } }
     if (ui.hqDown && ui.query.isNotBlank() && ui.scope == SearchScope.Chats) item(key = "wait") { Text(stringResource(R.string.search_notes_wait), style = HqType.BodySm, color = Mts.InkMuted, modifier = Modifier.padding(16.dp)) }
 
@@ -307,7 +307,7 @@ private fun androidx.compose.foundation.lazy.LazyListScope.results(ui: SearchUi,
 }
 
 @Composable
-private fun Failure(fail: NotesFail, stopped: Boolean, onStartHq: () -> Unit) {
+private fun Failure(fail: NotesFail, stopped: Boolean, onStartHq: () -> Unit, onAgain: () -> Unit) {
     Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.Top) {
             Icon(HqIcons.Warning, null, Modifier.size(20.dp), tint = Mts.Amber)
@@ -315,6 +315,8 @@ private fun Failure(fail: NotesFail, stopped: Boolean, onStartHq: () -> Unit) {
         }
         if (stopped) Box(Modifier.heightIn(min = 48.dp).clip(CircleShape).border(1.dp, Mts.Line, CircleShape).clickable(role = Role.Button, onClick = onStartHq).padding(horizontal = 16.dp), contentAlignment = Alignment.Center) {
             Text(stringResource(R.string.conn_start_hq), style = HqType.BodySmBold, color = Mts.Ink)
+        } else if (fail == NotesFail.Timeout) Box(Modifier.heightIn(min = 48.dp).clip(CircleShape).border(1.dp, Mts.Line, CircleShape).clickable(role = Role.Button, onClick = onAgain).padding(horizontal = 16.dp), contentAlignment = Alignment.Center) {
+            Text(stringResource(R.string.settings_try_again), style = HqType.BodySmBold, color = Mts.Ink)
         }
     }
 }

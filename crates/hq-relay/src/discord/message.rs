@@ -31,7 +31,8 @@ impl Handler {
     /// While a turn runs, steer the message into it (or say it is busy) before
     /// any command runs, as Telegram does: a resume or watch mid-turn
     /// would otherwise corrupt the running turn or start a second one.
-    /// Cancel stays exempt so a stuck turn can always be stopped.
+    /// Cancel stays exempt so a stuck turn can always be stopped. A file is
+    /// refused before it is downloaded: a running turn takes words only.
     pub(super) async fn reply_if_busy(
         &self,
         ctx: &Ctx,
@@ -49,7 +50,10 @@ impl Handler {
             .lock()
             .await
             .get(&effective_channel.get())
-            .and_then(|s| s.busy_reply(content));
+            .and_then(|s| match msg.attachments.is_empty() {
+                true => s.busy_reply(content),
+                false => s.busy_with_file_reply(),
+            });
         let Some(reply) = busy else {
             return false;
         };
@@ -242,12 +246,17 @@ impl Handler {
             super::chat_place(msg, channel_key, &title),
             self.thread_sync.clone(),
         );
-        // A quote of someone else's words is untrusted text in this turn.
+        // A quote of someone else's words is untrusted text in this turn, and so is a file, also
+        // one that a resumed turn brings back in its prompt.
         let bot_id = ctx.cache.current_user().id;
         let untrusted_input = self
             .referenced_author(msg, bot_id)
             .await
-            .and_then(|author| author.untrusted_input());
+            .and_then(|author| author.untrusted_input())
+            .or_else(|| {
+                (!msg.attachments.is_empty() || holds_outside_text(&content))
+                    .then(|| UNTRUSTED_FILE_SOURCE.to_string())
+            });
         let result = dispatch_hq(
             &content,
             &enriched_prompt,
@@ -521,7 +530,8 @@ impl Handler {
     }
 }
 
-/// The text to act on: mentions stripped, reply context prepended. `None` when empty.
+/// The text to act on: mentions stripped, reply context prepended. Empty when the message is only
+/// files, `None` when it holds nothing at all.
 pub(super) fn inbound_text(msg: &Message, bot_id: UserId) -> Option<String> {
     let raw = msg
         .content
@@ -529,7 +539,7 @@ pub(super) fn inbound_text(msg: &Message, bot_id: UserId) -> Option<String> {
         .replace(&format!("<@!{bot_id}>"), "")
         .trim()
         .to_string();
-    if raw.is_empty() {
+    if raw.is_empty() && msg.attachments.is_empty() {
         return None;
     }
     Some(match &msg.referenced_message {
@@ -561,6 +571,32 @@ mod tests {
     use crate::relay_common::QuotedAuthor;
 
     const HQ: u64 = 4242;
+
+    fn message(content: &str, attachments: serde_json::Value) -> Message {
+        serde_json::from_value(serde_json::json!({
+            "id": "1", "channel_id": "2", "content": content, "attachments": attachments,
+            "author": {"id": "7", "username": "owner", "discriminator": "0", "avatar": null},
+            "timestamp": "2026-01-01T00:00:00Z", "edited_timestamp": null, "tts": false,
+            "mention_everyone": false, "mentions": [], "mention_roles": [], "embeds": [],
+            "pinned": false, "type": 0,
+        }))
+        .unwrap()
+    }
+
+    #[test]
+    fn a_file_without_words_is_a_message_and_nothing_at_all_is_not() {
+        let file = serde_json::json!([
+            {"id": "3", "filename": "a.png", "size": 1, "url": "u", "proxy_url": "u"}
+        ]);
+        let text = |content: &str, files: &serde_json::Value| {
+            inbound_text(&message(content, files.clone()), UserId::new(HQ))
+        };
+        let none = serde_json::json!([]);
+        assert_eq!(text("", &file).as_deref(), Some(""));
+        assert_eq!(text("<@4242>", &file).as_deref(), Some(""));
+        assert_eq!(text("<@4242> hi", &none).as_deref(), Some("hi"));
+        assert_eq!(text("<@4242> ", &none), None);
+    }
 
     #[test]
     fn only_quotes_from_hq_or_the_owner_are_trusted() {

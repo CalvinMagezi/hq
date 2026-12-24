@@ -714,6 +714,22 @@ fn the_model_card_offers_a_background_model_and_its_switches_only_once_one_is_se
 async fn the_briefs_card_shows_the_default_times_and_changes_one_row_with_undo() {
     let dir = tempfile::tempdir().unwrap();
     let state = WsState::new(dir.path().join("vault"), None);
+    // One morning message is the default, so the card asks only for its time.
+    let card = view_of(&state, Card::Briefs).await.unwrap();
+    assert_eq!(card.row("briefs.style").unwrap().value, json!("message"));
+    assert_eq!(card.row("briefs.morning").unwrap().value, json!("07:30"));
+    assert!(card.row("briefs.midday").is_none());
+    let cards = ok(apply_to(
+        &state,
+        Card::Briefs,
+        change("briefs.style", json!("cards"), Some(json!("message"))),
+    )
+    .await);
+    assert_eq!(
+        cards.undo.expect("it can be undone").value,
+        json!("message")
+    );
+
     let card = view_of(&state, Card::Briefs).await.unwrap();
     assert_eq!(card.row("briefs.morning").unwrap().value, json!("07:30"));
     assert_eq!(card.row("briefs.midday").unwrap().value, json!("12:30"));

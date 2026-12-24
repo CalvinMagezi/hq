@@ -44,6 +44,8 @@ const SWEEP_HOST_TIMEOUT: Duration = Duration::from_secs(3);
 /// How long one pass over the waiting sessions may take; the rest wait for the next sweep.
 const PASS_BUDGET: Duration = Duration::from_secs(20);
 const APPLIED_NOTE: &str = "HQ applied the sandbox access that was approved and restarted you. Retry the command that was blocked.";
+/// Said when the owner took access back. It does not name what: the helper reads that from the denial.
+const TAKEN_BACK_NOTE: &str = "The owner took back some of the sandbox access you had, and HQ restarted you without it. Do not ask for it again or try another route to it; finish what you can without it and report what is blocked.";
 /// How long a restart waits for the helper to finish its turn before it stops it anyway.
 const SETTLE_WAIT: Duration = Duration::from_secs(60);
 
@@ -346,6 +348,14 @@ fn apply_for(db: &Arc<Database>, session: &str, now: i64) -> Result<()> {
     let note = match follow_up(db, session, agent.status)? {
         None => return Ok(()),
         Some(FollowUp::TellDeclined) => decline_note(db, session)?,
+        Some(FollowUp::TakeBack) => {
+            // Stays owed until the process is stopped, so one that cannot restart yet (it has
+            // sub-helpers running) is tried again on a later sweep.
+            if let Restart::Blocked(why) = restart_with_note(db, session, TAKEN_BACK_NOTE, false) {
+                tracing::info!(session, why, "access the owner took back is still in use");
+            }
+            None
+        }
         Some(FollowUp::Restart) => match plan_restart(db, session) {
             Restart::Blocked(why) => Some(format!(
                 "The sandbox access you asked for was approved, but HQ could not restart you to apply it ({why}). It takes effect the next time your session is started. Tell the user that."
@@ -380,6 +390,8 @@ fn decline_note(db: &Database, session: &str) -> Result<Option<String>> {
 
 #[derive(Debug, PartialEq, Eq)]
 enum FollowUp {
+    /// The owner took back access it runs with.
+    TakeBack,
     Restart,
     TellDeclined,
 }
@@ -390,7 +402,9 @@ fn follow_up(db: &Database, session: &str, status: AgentStatus) -> Result<Option
     if !matches!(status, AgentStatus::Idle | AgentStatus::Done) {
         return Ok(None);
     }
-    Ok(if store::restart_due(db, session)? {
+    Ok(if store::taken_back_due(db, session)? {
+        Some(FollowUp::TakeBack)
+    } else if store::restart_due(db, session)? {
         Some(FollowUp::Restart)
     } else {
         (!store::untold_declines(db, session)?.is_empty()).then_some(FollowUp::TellDeclined)
@@ -688,6 +702,10 @@ pub(super) fn launch_delta_with(
     now: i64,
     presets: SandboxDelta,
 ) -> SandboxDelta {
+    // A new process never carries what was taken back.
+    if let Err(e) = store::clear_taken_back(db, session) {
+        tracing::warn!(session, error = %e, "sandbox grants: taken back access not settled at launch");
+    }
     let Some(paths) = paths else {
         return SandboxDelta::default();
     };
@@ -877,6 +895,9 @@ async fn restart(db: &Arc<Database>, session: &str, note: &str) {
             tracing::warn!(session, error = %e, "sandbox grant restart: not marked for a retry");
         }
         return;
+    }
+    if let Err(e) = store::clear_taken_back(db, session) {
+        tracing::warn!(session, error = %e, "sandbox grant restart: taken back access not settled");
     }
     // A restart that brings the helper back without HQ's tools leaves it unable to report or to
     // ask again, so it is tried once more (a link that blinked comes back) and, if the gap
@@ -1798,6 +1819,34 @@ mod tests {
         assert!(note.contains("egress other.org:443"), "{note}");
         assert_eq!(sweep(&f, AgentStatus::Idle), None, "told once");
         assert!(store::sessions_awaiting(&f.db, 200).unwrap().is_empty());
+    }
+
+    #[test]
+    fn access_the_owner_takes_back_restarts_the_helper_without_it_once_it_is_idle() {
+        let f = fixture(true);
+        let Outcome::Approved { id } = ask(&f, Capability::FsWrite, &f.at(".gradle")) else {
+            panic!("approved")
+        };
+        let launch = || {
+            launch_delta(
+                &f.db,
+                &AgentHostConfig::default(),
+                SESSION,
+                Some(&TestPaths(f.home.clone())),
+                200,
+            )
+        };
+        assert!(!launch().writable.is_empty(), "it runs with the folder");
+        assert_eq!(sweep(&f, AgentStatus::Idle), None);
+        assert!(store::revoke(&f.db, &id, 300).unwrap());
+        assert_eq!(sweep(&f, AgentStatus::Working), None, "its turn is not cut");
+        assert_eq!(sweep(&f, AgentStatus::Idle), Some(FollowUp::TakeBack));
+        assert!(launch().writable.is_empty(), "the next start is without it");
+        assert_eq!(
+            sweep(&f, AgentStatus::Idle),
+            None,
+            "one restart, not a loop"
+        );
     }
 
     #[test]

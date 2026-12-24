@@ -496,10 +496,14 @@ pub fn plan_launch_with(
     }
 }
 
-const REFUSAL_NO_SANDBOX: &str = "Command refused: no working sandbox (bubblewrap on Linux, \
-    sandbox-exec on macOS) is available on this host, and governance.bash.sandbox is `required` \
-    (the default). Install bubblewrap, or ask the owner to set governance.bash.sandbox to \
-    `best_effort` or `off` to accept running shell commands without isolation.";
+/// What a shell command is told where none can run. It names the ways that work from here, never a
+/// setting: the sandbox stays required, and sending the owner to a config file is a dead end on a
+/// phone.
+pub const REFUSAL_NO_SANDBOX: &str = "`bash` cannot run on this device: HQ runs shell commands \
+    only inside a sandbox and this device has none (a phone never does). Do it another way: \
+    `host_run` runs a command on a connected computer (`host_list` shows which are on), \
+    `web_fetch` gets something from the web, and the file and vault tools read, write and edit \
+    here. Do not ask the owner to change a setting or to run it by hand.";
 
 /// What the sandbox settings mean on this host.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -508,7 +512,7 @@ pub enum SandboxStatus {
     Active(String),
     /// Sandbox disabled by the operator.
     Disabled,
-    /// No backend and `required`: bash is refused.
+    /// No backend and `required`: bash is refused, so no session is given it.
     Refusing,
     /// No backend and `best_effort`: bash runs unwrapped.
     Unwrapped,
@@ -535,7 +539,7 @@ impl SandboxStatus {
             ),
             Self::Refusing => (
                 "FAIL",
-                "no sandbox backend on this host, so the bash tool refuses every command. \
+                "no sandbox backend on this host, so chats and helpers here get no bash tool. \
                  Install bubblewrap (Linux), or set governance.bash.sandbox to `best_effort` \
                  or `off` in the HQ config to run unwrapped"
                     .into(),

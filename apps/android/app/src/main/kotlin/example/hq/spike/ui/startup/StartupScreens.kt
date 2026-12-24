@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -86,8 +87,9 @@ private const val NANOS = 1e9
 /** The first start: nothing is cached yet, so a screen that says HQ is starting, the four steps, and that a thought can still be saved. */
 @Composable
 fun StartingScreen(step: Int, seconds: Long, onCapture: () -> Unit) {
+    // In the middle while it fits; at large text or with the phone on its side it scrolls, so the button is never out of reach.
     Column(
-        Modifier.fillMaxSize().background(Mts.Surface000).verticalScroll(rememberScrollState()).padding(horizontal = 32.dp, vertical = 16.dp),
+        Modifier.fillMaxSize().background(Mts.Surface000).safeDrawingPadding().verticalScroll(rememberScrollState()).padding(horizontal = 32.dp, vertical = 16.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp, Alignment.CenterVertically), horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         Image(painterResource(R.drawable.hq_mark), null, Modifier.size(88.dp))

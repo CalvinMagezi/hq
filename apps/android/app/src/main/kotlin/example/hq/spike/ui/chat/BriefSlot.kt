@@ -11,8 +11,10 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
@@ -26,10 +28,12 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import example.hq.spike.R
 import example.hq.spike.ui.shell.AttentionGate
 import example.hq.spike.ui.shell.AttentionKind
+import example.hq.spike.ui.shell.HqIcons
 import example.hq.spike.ui.theme.HqType
 import example.hq.spike.ui.theme.Mts
 
@@ -38,6 +42,7 @@ private val BriefShape = RoundedCornerShape(16.dp)
 /** What the card's taps do; the model holds the state and the calls. */
 data class BriefActions(
     val onToggle: () -> Unit = {},
+    val onFold: () -> Unit = {},
     val onGotIt: () -> Unit = {},
     val onSnooze: () -> Unit = {},
     val onSkip: () -> Unit = {},
@@ -80,7 +85,7 @@ private fun receiptWords(what: BriefReceipt): Int = when (what) {
 }
 
 /**
- * The morning, midday or evening brief in the one slot above the composer: the facts line and one big button closed, every
+ * The morning, midday or evening brief in the one slot above the composer: only its headline folded, the facts line and one big button closed, every
  * section with a tap per row open. After a tap it becomes one line, with Undo when the tap can be undone.
  */
 @OptIn(ExperimentalLayoutApi::class)
@@ -104,10 +109,14 @@ fun BriefSlot(state: ChatUiState, actions: BriefActions) {
     AttentionGate(AttentionKind.Offer, "brief-" + brief.id) {
         Column(
             Modifier.padding(horizontal = 16.dp, vertical = 8.dp).fillMaxWidth().clip(BriefShape).background(Mts.Surface100)
-                .border(1.dp, Mts.Hairline, BriefShape).padding(16.dp),
+                .border(1.dp, Mts.Hairline, BriefShape).padding(start = 16.dp, end = 16.dp, bottom = if (state.briefFolded) 0.dp else 16.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            Text(stringResource(slotTitle(brief.slot)), style = HqType.BodySm, color = Mts.InkMuted)
+            BriefFoldRow(brief, state.briefFolded, actions.onFold)
+            if (state.briefFolded) {
+                BriefProblem(state)
+                return@Column
+            }
             Text(brief.headline, style = HqType.BodySmBold, color = Mts.Ink, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
             if (!state.briefOpen) {
                 brief.groups.flatMap { it.rows }.take(Briefs.CLOSED_ROWS).forEach { Text(it.text, style = HqType.BodySm, color = Mts.Ink) }
@@ -133,8 +142,7 @@ fun BriefSlot(state: ChatUiState, actions: BriefActions) {
                     }
                 }
             }
-            val problem = state.briefRefused ?: if (state.briefFailed) stringResource(R.string.brief_failed) else null
-            if (problem != null) Text(problem, style = HqType.BodySm, color = Mts.DangerText, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+            BriefProblem(state)
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Briefs.foot(state.briefOpen, startIds.isNotEmpty()).forEach { f ->
                     when (f) {
@@ -153,6 +161,29 @@ fun BriefSlot(state: ChatUiState, actions: BriefActions) {
             }
         }
     }
+}
+
+/** The top of the card, one tap wide: the headline when folded, the slot's name when not. */
+@Composable
+private fun BriefFoldRow(brief: Brief, folded: Boolean, onFold: () -> Unit) {
+    val does = stringResource(if (folded) R.string.brief_unfold else R.string.brief_fold)
+    Row(
+        Modifier.fillMaxWidth().heightIn(min = 48.dp).clickable(onClickLabel = does, role = Role.Button, onClick = onFold),
+        horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            if (folded) brief.headline else stringResource(slotTitle(brief.slot)),
+            style = if (folded) HqType.BodySmBold else HqType.BodySm, color = if (folded) Mts.Ink else Mts.InkMuted,
+            maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f),
+        )
+        Icon(if (folded) HqIcons.ChevronDown else HqIcons.ChevronUp, null, Modifier.size(20.dp), tint = Mts.InkMuted)
+    }
+}
+
+@Composable
+private fun BriefProblem(state: ChatUiState) {
+    val problem = state.briefRefused ?: if (state.briefFailed) stringResource(R.string.brief_failed) else return
+    Text(problem, style = HqType.BodySm, color = Mts.DangerText, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
 }
 
 @Composable

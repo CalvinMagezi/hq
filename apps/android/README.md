@@ -44,24 +44,24 @@ and the file provider follow `applicationId`. A phone that ran the old `example.
 that app beside this one; they do not share data.
 
 A **release** build (`:app:assembleRelease`) is what people install. It is not debuggable, its Kotlin and
-library code is shrunk by R8 with names kept (`app/proguard-rules.pro`), it is signed only with the release
-key, and it needs `-Phq.bin` and `-Phq.web` like a phone build (and refuses `-Phq.caddy`).
-Gradle refuses to package it unless all three environment variables are set, and
-never signs it with a debug key:
+library code is shrunk by R8 with names kept (`app/proguard-rules.pro`), and it needs `-Phq.bin` and
+`-Phq.web` like a phone build (and refuses `-Phq.caddy`). Gradle builds it **unsigned** and has no way to
+sign it: a build runs plugins and libraries from the internet, and the release key cannot be replaced.
 
 ```bash
-HQ_RELEASE_KEYSTORE=<path to the .jks> HQ_RELEASE_KEYSTORE_PASSWORD=<password> HQ_RELEASE_KEY_ALIAS=<alias> \
-  ./gradlew :app:assembleRelease -Phq.bin=... -Phq.web=... \
+./gradlew :app:assembleRelease -Phq.bin=... -Phq.web=... \
   -Phq.versionCode=<a number higher than the last release> -Phq.versionName=<version>
 ```
 
-**Do not build a release locally.** CI does it: `.github/workflows/release.yml` builds `hq` for Android
-(`android.yml`), builds the web app and this APK in the `release` environment from the secrets
+**Do not make a release locally.** CI does it: `.github/workflows/release.yml` builds `hq` for Android
+(`android.yml`), builds the web app and the APKs in a job with no secrets, and hands the unsigned APKs to
+"Sign Android APK". That job builds nothing. It checks each APK against the hash the build job reported,
+signs it with `scripts/release/android-sign.sh` from the `release` environment's secrets
 `ANDROID_RELEASE_KEYSTORE_B64`, `ANDROID_RELEASE_KEYSTORE_PASSWORD` and `ANDROID_RELEASE_KEY_ALIAS`,
 and fails unless `scripts/release/android-check.sh` finds the release certificate and the app id.
 `versionCode` is the run number of the release that built the APK and `versionName` its version: an APK
 whose inputs did not change keeps both and is attached to the newer release again (see "The HQ engine
-package"), and the manifest's `release` field names the release itself. A second job signs
+package"), and the manifest's `release` field names the release itself. A third job signs
 `android-channel.json` (`{ version, versionCode, url, sha256, minSdk }`) with the release's minisign key and
 attaches it, the APK (`agent-hq-android.apk`) and its `.sha256` to the release. The Promote workflow
 copies that manifest to `channel-stable`, which is the repository's latest release.
@@ -75,6 +75,18 @@ FC:6B:48:A7:9F:DC:3D:EA:90:45:86:4B:7A:09:A0:F9:CC:99:2C:B2:40:66:A3:D6:43:91:FF
 **The key is permanent.** Only an update signed by the same key as the installed app is accepted, and
 uninstalling deletes the vault, the Keystore key and the signed-in sessions. Keep a copy of the keystore
 off GitHub and off the build machine; if it is lost, every phone has to uninstall to move to a new key.
+
+### Changing a dependency
+
+`gradle/verification-metadata.xml` lists the SHA-256 of every plugin and library Gradle downloads, and a
+build stops at a file that is not in it or does not match. After changing a version, add the new files:
+
+```bash
+./gradlew -M sha256 help :app:assembleDebug :app:lintDebug :app:testDebugUnitTest :app:assembleRelease ...
+```
+
+with the tasks `android-app.yml` runs, then read the diff: it should name only what you changed and what
+that pulls in. A changed hash for a version that was already listed is a warning, not something to accept.
 
 ### Updating inside the app
 

@@ -49,6 +49,7 @@ mod cloud;
 pub mod jobs;
 pub mod outbound;
 mod probe;
+pub mod repo_facts;
 pub mod restore;
 pub mod rule;
 pub mod walk_away;
@@ -57,6 +58,7 @@ pub use background::background_look;
 pub use class::Kind as WorkspaceKind;
 pub use class::Setting as RunSetting;
 pub use probe::Kind as ProbeKind;
+pub use probe::in_folder;
 pub use work_folder::is_work_folder;
 
 pub const TOOL: &str = "host_run";
@@ -648,6 +650,10 @@ impl HqTool for HostRunTool {
         hq_core::types::ValidationResult::unless(refusal(args))
     }
 
+    async fn cannot_run_now(&self, args: &Value) -> Option<String> {
+        crate::host_ready::blocked(&host_of(args), crate::host_ready::Needs::Unlocked).await
+    }
+
     async fn execute(&self, args: Value) -> Result<Value> {
         if let Some(why) = refusal(&args) {
             bail!(why);
@@ -664,7 +670,7 @@ impl HqTool for HostRunTool {
         let mut checked_push = None;
         // A push a rule let through (`rule.rs`) is read again too, and goes only to the project
         // the rule names: the repository `origin` gives now must be that one.
-        let rule_project = rule::bound_project(&args).filter(|_| rule::candidate(&args).is_some());
+        let rule_project = rule::bound_project(&args).filter(|_| rule::pushes_one_branch(&args));
         let args = if let Some(project) = rule_project {
             match outbound::check_rule_push(&args).await {
                 Some((Some(seen), outbound::Verdict::Clear(checked))) if seen == project => {

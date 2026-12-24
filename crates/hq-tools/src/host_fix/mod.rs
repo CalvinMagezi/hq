@@ -378,13 +378,20 @@ impl HqTool for HostFixTool {
     async fn validate(&self, args: &Value) -> hq_core::types::ValidationResult {
         hq_core::types::ValidationResult::unless(refusal(args))
     }
+    async fn cannot_run_now(&self, args: &Value) -> Option<String> {
+        if !changes_computer(args) {
+            return None;
+        }
+        crate::host_ready::blocked(&host_word(args), crate::host_ready::Needs::Unlocked).await
+    }
+
     async fn execute(&self, args: Value) -> Result<Value> {
         if let Some(why) = refusal(&args) {
             bail!(why);
         }
         let named = host_word(&args);
         let host = if named.is_empty() {
-            blocking(crate::helper_setup::only_reachable_host).await??
+            blocking(crate::host_ready::only_reachable_host).await??
         } else {
             blocking(move || crate::agent_host::host(Some(&named))).await??
         };

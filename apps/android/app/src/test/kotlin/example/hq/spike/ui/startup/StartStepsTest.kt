@@ -1,10 +1,14 @@
 package example.hq.spike.ui.startup
 
 import androidx.activity.ComponentActivity
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.hasScrollAction
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performSemanticsAction
 import example.hq.spike.ui.theme.HqTheme
 import org.junit.Assert.assertEquals
 import org.junit.Rule
@@ -32,6 +36,19 @@ class StartStepsTest {
         rule.onNodeWithContentDescription("Step 3 of 4, Opening your Vault and tasks").assertExists()
         rule.onNodeWithContentDescription("Step 4 of 4, Almost ready").assertExists()
         rule.onNodeWithText("Capture").performClick()
+        assertEquals(1, captured)
+    }
+
+    @Test @Config(qualifiers = "w740dp-h360dp-land-xhdpi", fontScale = 1.6f)
+    fun onItsSideAtLargeTextTheCaptureButtonIsStillReached() {
+        var captured = 0
+        rule.mainClock.autoAdvance = false
+        rule.setContent { HqTheme { StartingScreen(3, 12) { captured++ } } }
+        rule.mainClock.advanceTimeBy(200)
+        // By hand: performScrollTo waits for a clock that this test holds still.
+        rule.onNode(hasScrollAction()).performSemanticsAction(SemanticsActions.ScrollBy) { it(0f, 5_000f) }
+        rule.mainClock.advanceTimeBy(1_000)
+        rule.onNodeWithText("Capture").assertIsDisplayed().performClick()
         assertEquals(1, captured)
     }
 }

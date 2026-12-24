@@ -1,5 +1,7 @@
 package example.hq.spike.ui.chat
 
+import android.content.SharedPreferences
+import example.hq.spike.data.optStringOrNull
 import org.json.JSONObject
 
 /** One line of a brief. [start] is a task the line offers to begin; [act] is a one-tap action on the whole line (park_stale). */
@@ -21,6 +23,18 @@ enum class BriefReceipt { Acked, Snoozed, Skipped, Started, Tomorrow, Dismissed,
 
 /** The line shown in place of the card after a tap. */
 data class BriefReceiptState(val what: BriefReceipt, val id: String)
+
+/** Whether the card is folded to one line, kept on this phone. */
+class BriefFoldStore(private val prefs: SharedPreferences) {
+    fun read(): Boolean = prefs.getBoolean(KEY, false)
+
+    fun write(folded: Boolean) = prefs.edit().putBoolean(KEY, folded).apply()
+
+    companion object {
+        const val PREFS = "chat_brief"
+        private const val KEY = "folded"
+    }
+}
 
 object Briefs {
     /** The most tasks one tap on the big button starts. */
@@ -46,9 +60,10 @@ object Briefs {
             val parsed = if (rows == null) emptyList() else (0 until rows.length()).mapNotNull { rows.optJSONObject(it) }.mapNotNull { r ->
                 val key = r.optString("key").trim()
                 val text = r.optString("text").trim()
-                val start = r.optString("start").trim()
-                val act = r.optString("act").trim()
-                if (key.isEmpty() || text.isEmpty()) null else BriefRow(key, text, start.ifEmpty { null }, act.ifEmpty { null })
+                // HQ sends null for a row that starts nothing, and Android's `optString` reads that as the word "null": a task to start on every row.
+                val start = r.optStringOrNull("start")?.trim()?.ifEmpty { null }
+                val act = r.optStringOrNull("act")?.trim()?.ifEmpty { null }
+                if (key.isEmpty() || text.isEmpty()) null else BriefRow(key, text, start, act)
             }
             if (section.isEmpty() || parsed.isEmpty()) null else BriefGroup(section, parsed, g.optInt("more", 0))
         }
@@ -60,6 +75,12 @@ object Briefs {
 
     /** Only a plain tap that changed the card's own state can be taken back. */
     fun canUndo(r: BriefReceipt): Boolean = r == BriefReceipt.Acked || r == BriefReceipt.Snoozed || r == BriefReceipt.Skipped
+
+    /** HQ's own reason when it answered and refused the tap; null when it did not answer, or failed itself, and trying again may work. */
+    fun whyFailed(status: Int, said: String?): String? = said?.takeIf { status in 400..499 && it.isNotBlank() }
+
+    /** HQ no longer has this card: 404 it is gone, 409 it has ended. */
+    fun isOver(status: Int): Boolean = status == 404 || status == 409
 
     /** The buttons along the foot of the card. */
     enum class Foot { Start, GotIt, Details, Snooze, Skip }

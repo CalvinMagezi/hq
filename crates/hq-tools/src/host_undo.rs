@@ -298,6 +298,13 @@ impl HqTool for HostUndoTool {
     async fn validate(&self, args: &Value) -> hq_core::types::ValidationResult {
         hq_core::types::ValidationResult::unless(refusal(args))
     }
+    async fn cannot_run_now(&self, args: &Value) -> Option<String> {
+        if !changes_computer(args) {
+            return None;
+        }
+        crate::host_ready::blocked(&host_word(args), crate::host_ready::Needs::Unlocked).await
+    }
+
     async fn execute(&self, args: Value) -> Result<Value> {
         if let Some(why) = refusal(&args) {
             bail!(why);

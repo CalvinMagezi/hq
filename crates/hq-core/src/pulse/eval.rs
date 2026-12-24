@@ -94,11 +94,14 @@ fn run(mut w: World, from: i64, to: i64, mut events: Events, ep: Episode) -> (Ta
                 waiting: w.waiting_asks,
                 oldest: w.ask_created,
                 defaults: w.ask_defaults,
+                newest_default: w.ask_created,
             },
             hash: format!("h{}", w.hash),
             progress_hash: "p".into(),
             lane_free_at: None,
             charter: None,
+            daily: Daily::No,
+            walk_away: false,
         };
         let step = plan(&ep, &facts);
         match step.action {
@@ -118,7 +121,7 @@ fn run(mut w: World, from: i64, to: i64, mut events: Events, ep: Episode) -> (Ta
                 w.waiting_asks = 0;
             }
             Action::Track => t.tracked += 1,
-            Action::Nothing(_) => {}
+            Action::Nothing(_) | Action::Daily { .. } => {}
         }
         // The runner saves only when the row changed.
         let mut saved = step.next.clone();

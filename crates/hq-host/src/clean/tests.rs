@@ -166,6 +166,14 @@ fn a_whole_checkout_is_listed_only_when_finished_clean_and_its_commit_is_on_a_br
             .any(|k| k.id == "worktree:my-app/hs-1" && k.why.contains("changes nobody saved"))
     );
     std::fs::remove_file(wt.join("notes.txt")).unwrap();
+    // So does a finished file git ignores: no status would ever have shown it.
+    std::fs::write(r.repo.join(".git/info/exclude"), "target/\nexports/\n").unwrap();
+    std::fs::create_dir_all(wt.join("exports")).unwrap();
+    std::fs::write(wt.join("exports/report.csv"), "a,b").unwrap();
+    let exported = look(&r.env(vec![], false, 10, 0));
+    assert_eq!(ids(&exported), ["target:my-app/hs-1"]);
+    assert!(exported.kept.iter().any(|k| k.why.contains("git ignores")));
+    std::fs::remove_dir_all(wt.join("exports")).unwrap();
     // A detached checkout on a commit no branch holds would lose work.
     git_in(&wt, &["checkout", "-q", "--detach"]);
     git_in(&wt, &["commit", "-q", "--allow-empty", "-m", "only here"]);

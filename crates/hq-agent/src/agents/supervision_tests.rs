@@ -36,8 +36,13 @@ fn ctx_for(chat: &str) -> ChildExecContext {
 
 fn svc(db: &Arc<Database>) -> (super::service::AgentService, Arc<MarkerProvider>) {
     let provider = MarkerProvider::new("hq-mock");
-    let service =
-        service_with(provider.clone(), 0, 3, vec![std::env::temp_dir()]).with_db(Some(db.clone()));
+    let shell = crate::bash_sandbox::BashSettings {
+        sandbox: hq_core::config::BashSandboxMode::BestEffort,
+        ..Default::default()
+    };
+    let service = service_with(provider.clone(), 0, 3, vec![std::env::temp_dir()])
+        .with_bash_settings(shell)
+        .with_db(Some(db.clone()));
     (service, provider)
 }
 

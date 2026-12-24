@@ -10,7 +10,9 @@ use crate::tools::AgentTool;
 
 use super::{BASH_TIMEOUT_SECS, MAX_OUTPUT_BYTES, text_result, truncate_output};
 use crate::bash_policy::sanitized_env;
-use crate::bash_sandbox::{BashSettings, Launch, plan_launch};
+use crate::bash_sandbox::{
+    BashSettings, Launch, REFUSAL_NO_SANDBOX, SandboxStatus, host_sandbox_status, plan_launch,
+};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -34,6 +36,13 @@ impl BashTool {
         Self {
             settings: Arc::new(settings),
         }
+    }
+
+    /// The tool for a session here, or `None` on a device where it could only refuse (a sandbox is
+    /// required and there is none). A tool that can never run is not offered: the model would pick
+    /// it, and the owner would be asked to approve a command that cannot happen.
+    pub fn if_usable(settings: BashSettings) -> Option<Self> {
+        (host_sandbox_status(&settings) != SandboxStatus::Refusing).then(|| Self::new(settings))
     }
 
     /// The process to spawn for `command`, or the refusal text when the
@@ -119,6 +128,11 @@ impl AgentTool for BashTool {
                 }
             }
         })
+    }
+
+    async fn cannot_run_now(&self, _args: &Value) -> Option<String> {
+        (host_sandbox_status(&self.settings) == SandboxStatus::Refusing)
+            .then(|| REFUSAL_NO_SANDBOX.to_string())
     }
 
     async fn execute(&self, _id: &str, args: Value) -> Result<ToolResult> {

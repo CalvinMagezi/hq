@@ -54,13 +54,35 @@ fn slot_row(state: &WsState, slot: Slot) -> Row {
 pub(super) fn view(state: &WsState) -> CardView {
     let mut list: Vec<Row> = Vec::new();
     list.extend(rows::config_switch(MASTER, "Daily briefs"));
-    list.extend(Slot::ALL.map(|s| slot_row(state, s)));
-    list.push(rows::switch(
-        owner_prefs::BRIEFS_SUGGEST_WORK,
-        "Suggest overnight work",
-        Some("The evening brief may offer up to three tasks a helper could start.".into()),
-        bool_pref(state, owner_prefs::BRIEFS_SUGGEST_WORK, true),
+    let as_message = owner_prefs::three_moments(&state.db);
+    list.push(rows::choice(
+        owner_prefs::BRIEFS_STYLE,
+        "How HQ tells you",
+        Some(
+            "One message: HQ writes to you when work is done, when it is blocked, and once in the morning. Cards: a card three times a day, and HQ asks again when you have not answered."
+                .into(),
+        ),
+        &[
+            (owner_prefs::STYLE_MESSAGE, "One morning message"),
+            (owner_prefs::STYLE_CARDS, "Three cards a day"),
+        ],
+        if as_message {
+            owner_prefs::STYLE_MESSAGE
+        } else {
+            owner_prefs::STYLE_CARDS
+        },
     ));
+    if as_message {
+        list.push(slot_row(state, Slot::Morning));
+    } else {
+        list.extend(Slot::ALL.map(|s| slot_row(state, s)));
+        list.push(rows::switch(
+            owner_prefs::BRIEFS_SUGGEST_WORK,
+            "Suggest overnight work",
+            Some("The evening brief may offer up to three tasks a helper could start.".into()),
+            bool_pref(state, owner_prefs::BRIEFS_SUGGEST_WORK, true),
+        ));
+    }
     list.push(rows::switch(
         owner_prefs::BRIEFS_SAY_NOTHING,
         "Say so on a quiet day",
@@ -74,8 +96,12 @@ pub(super) fn view(state: &WsState) -> CardView {
         title: Card::Briefs.title().into(),
         rows: list,
         note: Some(
-            "A brief is built on this device from your tasks and helpers. No model reads it."
-                .into(),
+            if as_message {
+                "HQ writes the morning message with your usual model, from your tasks and helpers."
+            } else {
+                "A brief is built on this device from your tasks and helpers. No model reads it."
+            }
+            .into(),
         ),
         more: Card::Briefs.more_link().into(),
     }
@@ -84,6 +110,10 @@ pub(super) fn view(state: &WsState) -> CardView {
 pub(super) fn write(state: &WsState, key: &str, value: &Value) -> Result<(), String> {
     if key == MASTER {
         return super::switches::write_config(key, value);
+    }
+    if key == owner_prefs::BRIEFS_STYLE {
+        let v = value.as_str().ok_or("pick one from the card")?;
+        return owner_prefs::set(&state.db, key, v).map_err(|e| e.to_string());
     }
     if Slot::ALL.iter().any(|s| s.pref_key() == key) {
         let v = value.as_str().ok_or("pick a time from the card")?;

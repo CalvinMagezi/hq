@@ -32,6 +32,22 @@ reasonably be approved from a phone (physical, external, or the owner's own deli
 | 10 | `hq_core::merge_check`, `hq-host/merge.rs`, `pr_merge.rs` | **A pull request with no checks, a failed or running check, or a merge commit was refused**, and nothing could override it. | The owner can accept exactly those on the card: `waive: [no_checks, running_checks, failed_checks, merge_commit]` per pull request. See the next section. |
 | 11 | `pr_merge.rs` | `origin/main` did not compile (merge-on-green #1474 and any-branch #1476 both added `MergeAsk` fields). | Fixed in the same change, so the checks on this branch are meaningful. |
 
+## Never a card for a call that cannot run (2026-12-24)
+
+Found when the owner approved a `bash` command on the phone and the shell then refused: a phone has no
+sandbox, so that command could never have run there. The rule since: what the owner approves either
+runs, runs another way or on another computer, or is never offered.
+
+| # | Where | What was wrong | Now |
+|---|---|---|---|
+| 12 | `coding/bash.rs`, `builder/tools.rs`, `agents/service.rs` | `bash` was offered on a device where a sandbox is required and there is none, so every approved command was refused, with words about a config file. | It is not offered there, to a chat or a helper HQ runs itself, and the prompt does not name it. A call to it anyway answers with the ways that work (`host_run`, `web_fetch`, the file tools). No setting is loosened. |
+| 13 | `HqTool::cannot_run_now`, `governance/ready.rs`, `oauth/guard.rs` | The computer was off, locked down, too old or had no phone plugged in; or the program (`gws`) or the sign-in (`github_write`) was missing. The card came first and the refusal after the yes. | The tool is asked just before the card, in the owner's chat, in a turn with nobody there and for a connected agent. If the call cannot run, there is no card and the model is told why and what else works. |
+| 14 | the same | **The yes was used up when the computer went off after the tap.** | The question comes before the approval is looked up, so the yes stays (for its 24 hours) and the same call runs once the computer is back. A computer that drops off in the second between the question and the run can still use one up. |
+| 15 | `governance/batch.rs`, `session/run_steps.rs` | One card for several steps could list a step that could not run. | `run_steps` looks at every step first and says which one is stuck, and the card for calls made together stops before it. |
+
+A new tool that asks the owner and needs a computer, a program or a sign-in answers
+`cannot_run_now`; for a computer that is one line over `hq_tools::host_ready`.
+
 The security decision in row 9: `github_write.repos` and `agent_host.publish.repos` widen what HQ
 may push and open pull requests against, which the guard test used to keep off the phone. They are
 now settable on a card because the alternative was a dead end with a config file at the end of it,
@@ -69,7 +85,6 @@ the unknown field and the model is told to update the host (`host_update`, one c
 | 3 | `budget_gate.rs`, `settings_cards/spending.rs` | A hard LLM budget stops calls ("raising a limit is done on the Spending page"); an unpriced model needs `allow_unpriced_models` in config. The 100% alert is an FYI. | B/C | M: make the alert an approvable "raise one step for this period" and "allow this model". Not built: no spend budget is set today, so the hard stop cannot fire, and the Spending page is the same chat's settings card. |
 | 4 | `session/loop.rs` (`session_cap_usd`, `background_run_usd`) | A background run stops at its cap: "[incomplete: stopped at the session budget cap]". | B | M: raise a parked "continue with $X more?" card. Not built: typing "continue" in the chat starts the next run. |
 | 5 | `fleet_s1.rs`, `pr_watch/wake.rs`, `edge/machine.rs` | After the automatic fix rounds or CI re-runs, HQ "stops and tells the owner", with no way to grant more. | B | M: a parked "N more rounds" card. |
-| 6 | host offline after the tap | The approval is spent, then the call finds the computer offline; a new card is needed. | D, wastes the yes | S to M: probe reachability before the card, or leave the approval unspent on `Unreachable`. |
 | 7 | `hq-host/lockdown.rs` | A lockdown (also tripped by a start-rate breaker) stops `host_run`, `e2e`, `browser`, `my_tool` runs until `hq host unlock` is typed on that machine. | B/D | L: an owner-only "Unlock" card whose answer is signed by an owner key, never an agent key. |
 | 8 | `brain_guard.rs`, `isolation.rs` | Naming a helper on HQ's own brain subscription, or a harness that cannot be isolated after outside text, is refused with no card. | B | M: one-start card, same shape as the spawn-limit card. |
 | 9 | `tainted_calls.rs` (30 fetches), `my_tool` propose after outside text | Flat refusals even when the owner could be asked. | B/C | S to M: route through `ask_instead_note`. |

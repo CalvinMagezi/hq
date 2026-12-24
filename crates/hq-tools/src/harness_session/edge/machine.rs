@@ -367,12 +367,19 @@ impl Machine {
                 resting.join(", ")
             )));
         }
+        // The whole brief, not only the goal: the goal names the pull request, the brief is the work.
+        let id = self.session_id.clone();
+        let brief = self
+            .db
+            .with_conn(move |c| hq_db::session_briefs::get(c, &id))
+            .map_err(fail)?
+            .unwrap_or_else(|| goal.to_string());
         let mut last = None;
         for model in candidates {
             let run = CoderRun {
                 session_id: self.session_id.clone(),
                 checkout: checkout.clone(),
-                goal: goal.to_string(),
+                goal: brief.clone(),
                 ci_tail: ci_tail.clone(),
                 steering: steering.clone(),
                 model: model.clone(),

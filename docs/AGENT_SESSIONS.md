@@ -614,7 +614,10 @@ Two agents editing one working tree overwrite each other, and one running `git s
   that sha detached in its own worktree, so it reviews exactly what was committed.
 - **Cleanup.** At `harness_session_stop`, or when the agent exits, a worktree with nothing
   uncommitted is removed; one with changes is kept and the reply or the exit message says
-  where. The branch keeps every commit either way. `harness_session_resume` makes the
+  where. So is one where the helper wrote files git ignores (an `exports/` folder, a log), which
+  are named; what a build or an install makes again (`target/`, `node_modules/`, `dist/`) does
+  not count, and a reviewer's detached checkout always goes. The branch keeps every commit
+  either way. `harness_session_resume` makes the
   worktree again on its branch, or finds it where it was kept.
 
 ## Sessions that work on a task
@@ -1379,7 +1382,12 @@ and the helper is told to update the host instead of being decided blind. `~` in
 session computer's home.
 
 `hq grants list` shows every request and how it was decided; `hq grants revoke <id|session>` revokes.
-A running session keeps the access until it is stopped. Plan and what is still to come (owner prompts in
+Taking back a grant a running session was started with (here, in the apps, or by revoking the rule that
+approved it) owes that session a restart: on the next sweep after its turn ends HQ stops it, resumes it
+without the access and tells it why (`sandbox_grants::taken_back_due`). A session that cannot be resumed,
+or that has sub-helpers running, is left alone and tried again on later sweeps, so it keeps the access
+until then or until it is stopped. Three things still wait for the session's next start: a standing rule
+it was started under, a profile binding, and a grant that reached its time limit. Plan and what is still to come (owner prompts in
 the web and Android apps, denial diagnostics, brokered commands and devices):
 `docs/plans/delegated-sandbox-grants.md`.
 

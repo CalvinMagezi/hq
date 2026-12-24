@@ -51,6 +51,7 @@ import example.hq.spike.finance.FinanceReviewFields
 import example.hq.spike.finance.FinanceReviewResult
 import example.hq.spike.finance.FinanceReviewRow
 import example.hq.spike.ui.shell.HqIcons
+import example.hq.spike.ui.shell.rememberLeaveTyped
 import example.hq.spike.ui.theme.HqKeyboard
 import example.hq.spike.ui.theme.HqType
 import example.hq.spike.ui.theme.Mts
@@ -225,8 +226,9 @@ private fun ReviewEditor(draft: ReviewDraft, dismiss: () -> Unit, save: (Finance
         }
     }
     val valid = fields.validFor(draft.row)
+    val leave = rememberLeaveTyped(fields != draft.fields, busy = false, dismiss)
     AlertDialog(
-        onDismissRequest = dismiss,
+        onDismissRequest = leave,
         properties = DialogProperties(securePolicy = SecureFlagPolicy.SecureOn),
         title = { Text(reviewTitle(draft.row)) },
         text = {
