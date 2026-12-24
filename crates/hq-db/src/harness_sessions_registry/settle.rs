@@ -99,9 +99,40 @@ pub fn store_done_report(conn: &Connection, id: &str, report: &DoneReport) -> Re
         params![id, serde_json::to_string(report)?],
     )?;
     if n == 1 {
+        // The column above is settle state and is dropped when the helper works again. The event
+        // is the lasting record: routing's scorecard and the drop and power-cut recovery read it.
+        record_event(conn, id, EVENT_REPORTED_DONE, ACTOR_HELPER, None)?;
         changed(id);
     }
     Ok(n == 1)
+}
+
+/// The event a `report_done` leaves in the session's history.
+pub const EVENT_REPORTED_DONE: &str = "reported_done";
+const ACTOR_HELPER: &str = "helper";
+
+/// Longest a helper may still be working after its `report_done` before the report is taken to be
+/// about earlier work. Calling it is meant to be the last step of a turn.
+const REPORT_TAIL_SECS: i64 = 10 * 60;
+
+/// Whether the report a busy helper holds is about the turn it is still in. A sweep that sees the
+/// helper working is often the very turn that reported (the helper is writing its closing line),
+/// and dropping the report then loses it: HQ goes on to ping a helper that already said it is
+/// done. It is old when a sweep saw the helper resting after the report, or when the helper has
+/// kept working long past it. Read before the sweep stores what it saw.
+pub(super) fn report_is_current(conn: &Connection, id: &str, status_now: &str) -> Result<bool> {
+    Ok(conn
+        .query_row(
+            "SELECT done_reported_at IS NOT NULL
+                    AND NOT (COALESCE(last_agent_status, '') IN ('idle', 'done')
+                             AND done_reported_at < COALESCE(last_seen_at, ''))
+                    AND (?2 <> 'working' OR done_reported_at >= datetime('now', ?3))
+             FROM harness_sessions WHERE id = ?1",
+            params![id, status_now, format!("-{REPORT_TAIL_SECS} seconds")],
+            |r| r.get::<_, bool>(0),
+        )
+        .optional()?
+        .unwrap_or(false))
 }
 
 pub fn done_report(conn: &Connection, id: &str) -> Result<Option<DoneReport>> {
@@ -748,6 +779,47 @@ mod tests {
                 [],
             )?;
             assert!(!awaiting_decision(c, 5)?.iter().any(|h| h.id == "hs-closed"));
+            Ok(())
+        })
+        .unwrap();
+    }
+
+    #[test]
+    fn a_report_survives_the_rest_of_the_turn_that_made_it() {
+        let db = Database::open_memory().unwrap();
+        db.with_conn(|c| {
+            driven_helper(c, "hs-a");
+            set_seen(c, "hs-a", "working")?;
+            let said = DoneReport {
+                summary: "Fixed it.".into(),
+                ..Default::default()
+            };
+            store_done_report(c, "hs-a", &said)?;
+            // A sweep mid turn, then a dialog on the way out: the report is this turn's.
+            set_seen(c, "hs-a", "working")?;
+            set_seen(c, "hs-a", "blocked")?;
+            set_seen(c, "hs-a", "working")?;
+            assert_eq!(done_report(c, "hs-a")?, Some(said));
+            let events = list_events(c, "hs-a", 20)?;
+            assert!(events.iter().any(|e| e.kind == EVENT_REPORTED_DONE));
+
+            // The turn ends, and later it is working on something else.
+            c.execute(
+                "UPDATE harness_sessions SET done_reported_at = datetime('now', '-30 seconds')",
+                [],
+            )?;
+            set_seen(c, "hs-a", "done")?;
+            set_seen(c, "hs-a", "working")?;
+            assert_eq!(done_report(c, "hs-a")?, None);
+
+            // One that never stops after reporting is not done.
+            store_done_report(c, "hs-a", &DoneReport::default())?;
+            c.execute(
+                "UPDATE harness_sessions SET done_reported_at = datetime('now', '-11 minutes')",
+                [],
+            )?;
+            set_seen(c, "hs-a", "working")?;
+            assert_eq!(done_report(c, "hs-a")?, None);
             Ok(())
         })
         .unwrap();

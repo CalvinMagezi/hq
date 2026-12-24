@@ -501,9 +501,7 @@ fn harness_block_omits_the_catalog_when_not_weak() {
         crate::tool_policy::Preset::LocalGemma,
         None,
         DerivedPromptBlocks {
-            tool_catalog: Some(
-                "## Your Tools (14 available)\n\n**vault**\n- `vault_find` — search\n",
-            ),
+            tool_catalog: Some("## Your Tools (14 available)\n\n**vault**\n- `find` — search\n"),
             ..Default::default()
         },
     );
@@ -1068,7 +1066,7 @@ async fn a_phone_gets_usage_notes_only_for_the_tools_it_can_call() {
     assert!(named > 0, "the tools that are sent keep their notes");
 }
 
-/// The `hq` alias forwards a fuzzy name to `vault_find`, `vault_note` and `vault_log`. A standard
+/// The `hq` alias forwards a fuzzy name to `find`, `vault_note` and `vault_log`. A standard
 /// session calls those by name, so it only paid for the alias in every request; a weak one keeps it.
 #[tokio::test]
 async fn the_hq_alias_tool_is_for_weak_sessions_only() {
@@ -1090,7 +1088,7 @@ async fn the_hq_alias_tool_is_for_weak_sessions_only() {
             "the alias in a {profile:?} session (mobile: {mobile}): {names:?}"
         );
         if !wants_alias {
-            for t in ["vault_find", "vault_note", "vault_log"] {
+            for t in ["find", "vault_note", "vault_log"] {
                 assert!(
                     names.iter().any(|n| n == t),
                     "{t} is what the alias reached"

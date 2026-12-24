@@ -10,7 +10,7 @@
 use anyhow::Result;
 use async_trait::async_trait;
 use hq_db::chat_search::{self, FoldHit, MessageHit};
-use hq_db::{Database, chat::ChatMessage, thread_folds};
+use hq_db::{Database, chat::ChatMessage, chat_snippet, thread_folds};
 use rusqlite::params;
 use serde_json::{Value, json};
 use std::sync::Arc;
@@ -57,6 +57,12 @@ pub trait SessionSearchProvider: Send + Sync {
 
 /// Most topics one search names.
 const MAX_TOPICS: usize = 4;
+
+/// Characters of one message or summary a search shows. The rest is one `history_restore` away,
+/// and whole bodies made an answer so long that its middle was cut out on the way to the model.
+const SHOWN_CHARS: usize = 600;
+
+const DEFAULT_LIMIT: i64 = 10;
 
 /// Similarity under which a meaning match is noise for the local Model2Vec model.
 const MIN_MEANING_SIMILARITY: f32 = 0.45;
@@ -206,6 +212,7 @@ fn substring_scan(conn: &rusqlite::Connection, f: &SearchFilters) -> Result<Vec<
           WHERE m.content LIKE ?1 ESCAPE '\\'
             AND th.private = 0
             AND m.off_record = 0
+            AND NOT (CASE WHEN json_valid(m.meta) THEN COALESCE(json_extract(m.meta, '$.notice.kind'), '') = 'tidy' ELSE 0 END)
             AND (?2 IS NOT NULL OR th.thread_type <> 'machine')
             AND (?2 IS NULL OR m.thread_id = ?2)
             AND (?3 IS NULL OR m.role = ?3)
@@ -335,7 +342,7 @@ impl HqTool for SessionSearchTool {
                 },
                 "limit": {
                     "type": "integer",
-                    "default": 20,
+                    "default": DEFAULT_LIMIT,
                     "maximum": 100
                 }
             },
@@ -376,7 +383,7 @@ impl HqTool for SessionSearchTool {
         let limit = args
             .get("limit")
             .and_then(|v| v.as_i64())
-            .unwrap_or(20)
+            .unwrap_or(DEFAULT_LIMIT)
             .clamp(1, 100);
 
         let outcome = self
@@ -399,14 +406,18 @@ impl HqTool for SessionSearchTool {
             .messages
             .into_iter()
             .map(|h| {
+                let (content, cut) = chat_snippet::excerpt(&h.message.content, query, SHOWN_CHARS);
                 let mut v = json!({
                     "message_id": h.message.message_id,
                     "message_ref": h.message_ref,
                     "thread_id": h.message.thread_id,
                     "role": h.message.role,
-                    "content": h.message.content,
+                    "content": content,
                     "created_at": h.message.created_at,
                 });
+                if cut {
+                    v["cut"] = json!(true);
+                }
                 if let Some(tag) = outcome.filed_in.get(&h.message.message_id) {
                     v["topic"] = json!(tag);
                 }
@@ -426,7 +437,20 @@ impl HqTool for SessionSearchTool {
             out["topics"] = json!(outcome.topics);
         }
         if !outcome.summaries.is_empty() {
-            out["summaries"] = json!(outcome.summaries);
+            let summaries: Vec<Value> = outcome
+                .summaries
+                .into_iter()
+                .map(|mut hit| {
+                    let (summary, cut) = chat_snippet::excerpt(&hit.summary, query, SHOWN_CHARS);
+                    hit.summary = summary;
+                    let mut v = json!(hit);
+                    if cut {
+                        v["cut"] = json!(true);
+                    }
+                    v
+                })
+                .collect();
+            out["summaries"] = json!(summaries);
         }
         Ok(out)
     }
@@ -1120,5 +1144,46 @@ mod tests {
         assert_eq!(results.len(), 25);
 
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod size_tests {
+    use super::*;
+    use hq_db::chat::{add_message, add_message_with_meta, create_thread};
+
+    #[tokio::test]
+    async fn long_messages_are_cut_to_the_match_and_tidy_notices_are_left_out() {
+        let db = Arc::new(Database::open_memory().unwrap());
+        db.with_conn(|c| {
+            let t = create_thread(c, "t", "user", "user")?.thread_id;
+            let long = format!(
+                "{}the deposit is due {}",
+                "a ".repeat(900),
+                "b ".repeat(900)
+            );
+            add_message(c, &t, "assistant", &long)?;
+            let notice = json!({"notice": {"kind": "tidy", "subject": "s"}});
+            add_message_with_meta(
+                c,
+                &t,
+                "assistant",
+                "Tidied 3 messages: deposit",
+                Some(&notice),
+            )?;
+            Ok(())
+        })
+        .unwrap();
+        let tool = SessionSearchTool::new(db);
+        // A whole word takes the index, part of one takes the substring scan.
+        for query in ["deposit", "depos"] {
+            let out = tool.execute(json!({"query": query})).await.unwrap();
+            assert_eq!(out["count"], 1, "{query}: {out}");
+            let hit = &out["results"][0];
+            assert_eq!(hit["cut"], true);
+            let content = hit["content"].as_str().unwrap();
+            assert!(content.contains("deposit is due"), "{content}");
+            assert!(content.chars().count() < 700, "{}", content.chars().count());
+        }
     }
 }

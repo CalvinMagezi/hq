@@ -46,7 +46,7 @@ const QUESTION_WORDS: &[&str] = &[
 ];
 
 /// `query` with its [`QUESTION_WORDS`] taken out, or as it is when nothing else is left.
-fn content_words(query: &str) -> String {
+pub(crate) fn content_words(query: &str) -> String {
     let kept: Vec<&str> = query
         .split(|c: char| !(c.is_alphanumeric() || c == '_'))
         .filter(|t| !t.is_empty())
@@ -198,7 +198,7 @@ pub fn keyword_search_filtered(
 /// [`keyword_search`] with the notes that hold only some of the words added after the ones that
 /// hold them all. For ranking merged with another search, where one note that happens to have
 /// every word must not hide the rest.
-pub(super) fn keyword_search_wide(
+pub fn keyword_search_wide(
     conn: &Connection,
     query: &str,
     limit: usize,

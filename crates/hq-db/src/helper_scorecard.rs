@@ -69,6 +69,7 @@ struct SessionStub {
 #[derive(Default)]
 struct SessionEventsAgg {
     crashed: bool,
+    reported_done: bool,
     commits: u64,
     auth_quota_sandbox_failures: u64,
     policy_escalations: u64,
@@ -172,7 +173,7 @@ pub fn rollup_at(
                AND e.kind IN (
                    'exited', 'commit', 'policy_decision', 'unblocked',
                    'failed_over', 'sandbox_denied', 'auth_failure',
-                   'quota_failure', 'sandbox_failure'
+                   'quota_failure', 'sandbox_failure', 'reported_done'
                )",
         )?;
         let mut rows = stmt.query(params![since, purpose])?;
@@ -203,6 +204,7 @@ pub fn rollup_at(
                     }
                 }
                 "commit" => agg.commits += 1,
+                "reported_done" => agg.reported_done = true,
                 "policy_decision" => {
                     if detail
                         .as_ref()
@@ -317,11 +319,13 @@ pub fn rollup_at(
             let commits = ev.map_or(0, |e| e.commits);
             total_commits += commits;
 
+            // The column is dropped when a helper is given more work; the event stays.
+            let done_reported = s.done_reported || ev.is_some_and(|e| e.reported_done);
             let ended = s.status != "running";
             if ended
                 && s.purpose == "code"
                 && commits == 0
-                && !s.done_reported
+                && !done_reported
                 && !s.has_review_verdict
             {
                 zero_diff_exit_runs += 1;
@@ -331,10 +335,10 @@ pub fn rollup_at(
                 policy_escalations += e.policy_escalations;
                 all_waits.extend_from_slice(&e.dialog_waits_ms);
             }
-            if s.done_reported {
+            if done_reported {
                 report_done_count += 1;
             }
-            if s.done_reported || (s.purpose == "review" && s.has_review_verdict) {
+            if done_reported || (s.purpose == "review" && s.has_review_verdict) {
                 completed_runs += 1;
             }
             if let Some(tid) = s.mission_id.as_deref() {
@@ -778,6 +782,22 @@ mod tests {
             assert_eq!(rows.len(), 1);
             assert_eq!(rows[0].harness, "antigravity");
             assert_eq!((rows[0].total_runs, rows[0].total_commits), (2, 1));
+            Ok(())
+        })
+        .unwrap();
+    }
+
+    #[test]
+    fn a_report_still_counts_after_the_helper_was_given_more_work() {
+        let db = Database::open_memory().unwrap();
+        db.with_conn(|c| {
+            insert_session(c, "hs-r", "codex", "code", None, "stopped");
+            let report = registry::settle::DoneReport::default();
+            registry::settle::store_done_report(c, "hs-r", &report)?;
+            registry::settle::clear(c, "hs-r")?;
+            let row = &rollup(c, 7, Some("code"))?[0];
+            assert_eq!(row.report_done_count, 1);
+            assert_eq!(row.zero_diff_exit_runs, 0);
             Ok(())
         })
         .unwrap();

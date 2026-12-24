@@ -57,7 +57,7 @@ fn named(tool: &str) -> Option<(&'static str, &'static str, Slot)> {
     Some(match tool {
         "web_search" => ("web_search_for", "web_search", Slot::Query),
         "web_fetch" => ("web_fetch_site", "web_fetch", Slot::Site),
-        "vault_search" | "vault_find" => ("notes_search_for", "notes_search", Slot::Query),
+        "vault_search" | "find" => ("notes_search_for", "notes_search", Slot::Query),
         "vault_read" | "vault_read_section" | "vault_outline" => {
             ("note_read_named", "note_read", Slot::Note)
         }

@@ -286,6 +286,8 @@ mod tests {
             // agents. `canvas` writes design notes and obeys the folder rules (`VaultWrite`).
             "canvas",
             "canvas_look",
+            // What one agent warns the next about. An agent with its own key is who it is for.
+            "trail_marks",
         ];
         for name in names(Trait::KeyNotes) {
             assert_eq!(

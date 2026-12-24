@@ -23,6 +23,7 @@
 # Add a line only after deciding the tool needs no approval.
 # pr_watch only reads pull request checks through the owner's computer and posts one chat line and one notification when they settle: no model call, at most 10 watches, closed to unattended turns (`requires_live_user_turn`), and the text it writes carries only repository names and numbers.
 # trace_export copies ledger rows the owner can already read with `trace` into a new file on the owner's own disk (`_data/ledger/exports/`, mode 0600). It sends nothing out, changes no existing file and reaches only the MCP door on the full key.
+# trail_marks keeps one-line warnings between agents about a repository in HQ's own database: capped per author and per place, fading by itself, refused when it looks like a secret, never sent anywhere, and shown to a reader as a claim.
 agent_delegate
 session_message_send
 brand_assets_add
@@ -47,6 +48,7 @@ harness_session_goal
 helper_browser
 helper_handover
 trace_export
+trail_marks
 work_intake
 harness_session_link
 harness_session_keep

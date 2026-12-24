@@ -19,7 +19,7 @@ use std::sync::Arc;
 pub fn create_shortcut_tools(vault_path: PathBuf, db: Arc<Database>) -> Vec<Box<dyn HqTool>> {
     vec![
         // Vault shortcuts
-        Box::new(vault::VaultFindShortcut::new(db.clone())),
+        Box::new(crate::find::FindTool::new(db.clone())),
         Box::new(
             vault::VaultNoteShortcut::new(vault_path.clone()).with_recorder(
                 crate::provenance::Recorder::new(db.clone(), vault_path.clone()),
@@ -46,7 +46,7 @@ mod tests {
         let tools = create_shortcut_tools(tmp, db);
         assert_eq!(tools.len(), 4, "expected 4 shortcut tools");
         let names: Vec<&str> = tools.iter().map(|t| t.name()).collect();
-        assert!(names.contains(&"vault_find"));
+        assert!(names.contains(&"find"));
         assert!(names.contains(&"vault_note"));
         assert!(names.contains(&"vault_log"));
         assert!(names.contains(&"hq"));

@@ -30,6 +30,8 @@ const MAX_URL_CHARS: usize = 2048;
 const MAX_QUERY_CHARS: usize = 200;
 const MIN_CHARS: u64 = 500;
 const MAX_CHARS: u64 = 40_000;
+/// `look`: the furthest into a page's lines a later read may start.
+const MAX_FROM: u64 = 100_000;
 const SCOPES: [&str; 3] = ["dialog", "main", "form"];
 const MAX_TEXT_CHARS: usize = 2_000;
 const MAX_VALUE_CHARS: usize = 500;
@@ -238,6 +240,9 @@ fn clean_step(step: Option<&Value>) -> Result<Value, Fail> {
     if kind == fill::KIND {
         return fill::clean(step, reference);
     }
+    if browser_policy::TAB_STEPS.contains(&kind) {
+        return Ok(json!({ "kind": kind }));
+    }
     if reference.is_none() && !matches!(kind, "press" | "scroll") {
         return Err(fail("invalid_params", format!("{kind} needs `ref`")));
     }
@@ -368,6 +373,12 @@ fn read_params(params: &Value) -> Result<Value, Fail> {
     }
     if let Some(n) = params.get("max_chars").and_then(Value::as_u64) {
         out["max_chars"] = json!(n.clamp(MIN_CHARS, MAX_CHARS));
+    }
+    if let Some(n) = params.get("from").and_then(Value::as_u64) {
+        out["from"] = json!(n.min(MAX_FROM));
+    }
+    if params.get("links") == Some(&json!(true)) {
+        out["links"] = json!(true);
     }
     Ok(out)
 }
