@@ -1,0 +1,1 @@
+**Hold a key, slide the space bar.** On the HQ keyboard, holding a letter types the mark drawn in its corner, and sliding along the space bar moves the cursor. Typing redraws less, and suggestions are ready sooner after the keyboard starts.
