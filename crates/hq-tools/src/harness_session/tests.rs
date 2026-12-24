@@ -5452,6 +5452,27 @@ fn seed_session(db: &Database, id: &str) {
     .unwrap();
 }
 
+/// Checked before the owner is asked, so no card goes up for a message nobody could get.
+#[tokio::test]
+async fn a_message_to_a_helper_hq_has_no_record_of_is_refused_before_asking() {
+    use hq_core::types::ValidationResult;
+    use hq_tool_api::registry::check_before_asking;
+    let db = Arc::new(Database::open_memory().unwrap());
+    seed_session(&db, "hs-known");
+    let tools = tools::create_harness_session_tools(db, None);
+    let send = tools
+        .iter()
+        .find(|t| t.name() == "harness_session_send")
+        .unwrap();
+    let call = |id: Value| json!({"session_id": id, "text": "hi", "untrusted_turn": true});
+    for bad in [Value::Null, json!(""), json!("hs-gone")] {
+        let checked = check_before_asking(send.as_ref(), &call(bad.clone())).await;
+        assert!(matches!(checked, ValidationResult::Err { .. }), "{bad}");
+    }
+    let checked = check_before_asking(send.as_ref(), &call(json!("hs-known"))).await;
+    assert!(matches!(checked, ValidationResult::Ok), "{checked:?}");
+}
+
 #[test]
 fn an_answer_records_who_gave_it() {
     let (_dir, host) = fake_host(&[
