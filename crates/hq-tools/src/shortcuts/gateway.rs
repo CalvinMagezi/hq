@@ -7,9 +7,9 @@ use std::sync::Arc;
 
 /// Alias table: shorthand key -> canonical tool name.
 const ALIASES: &[(&str, &str)] = &[
-    ("vault", "vault_find"),
-    ("find", "vault_find"),
-    ("search", "vault_find"),
+    ("vault", "find"),
+    ("find", "find"),
+    ("search", "find"),
     ("note", "vault_note"),
     ("write", "vault_note"),
     ("log", "vault_log"),
@@ -62,7 +62,7 @@ fn resolve_tool(tool: &str) -> Option<&'static str> {
 /// Build dispatch args from a plain-English request for a given canonical tool.
 fn build_args_from_request(canonical: &str, request: &str) -> Result<Value, Value> {
     match canonical {
-        "vault_find" => Ok(json!({"topic": request})),
+        "find" => Ok(json!({"query": request})),
         "vault_note" => Ok(json!({"content": request})),
         "vault_log" => Ok(json!({"event": request})),
         _ => Ok(json!({})),
@@ -155,8 +155,8 @@ impl HqGatewayTool {
     /// Construct a fresh instance of the target tool and call execute.
     async fn dispatch(&self, canonical: &str, args: Value) -> anyhow::Result<Value> {
         match canonical {
-            "vault_find" => {
-                vault::VaultFindShortcut::new(self.db.clone())
+            "find" => {
+                crate::find::FindTool::new(self.db.clone())
                     .execute(args)
                     .await
             }
@@ -191,11 +191,10 @@ mod tests {
     /// dispatch(), so the two tables cannot drift apart.
     #[test]
     fn all_aliases_canonicals_are_dispatchable() {
-        let known_canonicals: std::collections::HashSet<&str> =
-            ["vault_find", "vault_note", "vault_log"]
-                .iter()
-                .copied()
-                .collect();
+        let known_canonicals: std::collections::HashSet<&str> = ["find", "vault_note", "vault_log"]
+            .iter()
+            .copied()
+            .collect();
 
         for (_key, canonical) in ALIASES {
             assert!(
@@ -208,7 +207,7 @@ mod tests {
 
     #[test]
     fn resolve_tool_exact_match() {
-        assert_eq!(resolve_tool("vault"), Some("vault_find"));
+        assert_eq!(resolve_tool("vault"), Some("find"));
     }
 
     #[test]

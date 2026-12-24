@@ -22,14 +22,14 @@ struct Probe {
 /// Read-only probes used when the vault has no probe file of its own.
 const BUILTIN_PROBES: &str = r#"
 probes:
-  - name: vault_find answers a topic
-    tool: vault_find
-    args: { topic: "hq" }
-    expect_keys: [notes]
+  - name: find answers a topic
+    tool: find
+    args: { query: "hq" }
+    expect_keys: [hits]
   - name: hq gateway resolves an alias
     tool: hq
     args: { tool: "find", request: "hq" }
-    expect_keys: [_resolved_to, notes]
+    expect_keys: [_resolved_to, hits]
 "#;
 
 /// Top-level YAML structure.
