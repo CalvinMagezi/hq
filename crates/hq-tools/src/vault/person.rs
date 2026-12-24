@@ -13,7 +13,6 @@ use hq_vault::VaultClient;
 use serde_json::{Value, json};
 use std::sync::Arc;
 
-use super::sync_note_index_and_cache;
 use crate::harness_session::UNTRUSTED_TURN_ARG;
 use hq_tool_api::registry::HqTool;
 
@@ -370,18 +369,9 @@ impl HqTool for PersonRecordFactTool {
                 create_person,
             };
             let (path, outcome, _held) = record_fact_locked(&vault, &req, &date)?;
-            if let Ok(note) = vault.read_note(&path) {
-                sync_note_index_and_cache(
-                    db.as_ref(),
-                    &path,
-                    &note.content,
-                    &note.title,
-                    &note.tags,
-                );
-                if let Some(db) = db.as_ref() {
-                    crate::provenance::Recorder::new(db.clone(), vault.vault_path().to_path_buf())
-                        .after_write(&path, &args_owned);
-                }
+            if let Some(db) = db.as_ref() {
+                crate::provenance::Recorder::new(db.clone(), vault.vault_path().to_path_buf())
+                    .after_write(&path, &args_owned);
             }
             Ok(outcome_json(&path, outcome))
         })

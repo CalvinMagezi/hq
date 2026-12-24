@@ -28,9 +28,7 @@ use hq_vault::VaultClient;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
-use super::{
-    names_private_folder, sync_note_index_and_cache, validate_path_in_vault, validate_write_path,
-};
+use super::{names_private_folder, validate_path_in_vault, validate_write_path};
 use crate::provenance::{Recorder, Writer};
 use hq_tool_api::registry::HqTool;
 
@@ -640,13 +638,6 @@ impl Importer {
             // Hold the per-note lock across write, index, record, and read-back; never across .await.
             let _held = hq_vault::note_lock::lock_note(&note_path);
             vault.write_note(&note_path, &to_write)?;
-            sync_note_index_and_cache(
-                db.as_ref(),
-                &note_path,
-                &to_write.content,
-                &to_write.title,
-                &to_write.tags,
-            );
             if let Some(ref db) = db {
                 let recorder = Recorder::new(db.clone(), vault.vault_path().to_path_buf());
                 if let Some(ref args) = writer {
