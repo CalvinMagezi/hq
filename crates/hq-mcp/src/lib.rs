@@ -2,6 +2,7 @@
 
 mod call_shape;
 mod egress;
+mod fit;
 pub mod gateway;
 mod ledger;
 pub mod registry;

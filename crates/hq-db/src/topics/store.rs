@@ -147,7 +147,7 @@ pub fn clean_name(raw: &str) -> Option<String> {
 }
 
 /// Lowercase words joined by `-`, from a name. Empty for a name with no letter or digit.
-fn slug(name: &str) -> String {
+pub(super) fn slug(name: &str) -> String {
     let mut out = String::new();
     for ch in name.chars() {
         if ch.is_alphanumeric() {

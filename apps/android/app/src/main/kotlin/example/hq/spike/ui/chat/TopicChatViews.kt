@@ -5,6 +5,8 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -18,12 +20,14 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
@@ -31,8 +35,12 @@ import androidx.compose.ui.unit.dp
 import example.hq.spike.R
 import example.hq.spike.data.TopicDetail
 import example.hq.spike.data.TopicRef
+import example.hq.spike.data.TopicSaidLine
 import example.hq.spike.ui.chat.blocks.BlockActions
+import example.hq.spike.ui.chat.blocks.Plain
+import example.hq.spike.ui.search.SearchWords
 import example.hq.spike.ui.shell.HqIcons
+import example.hq.spike.ui.shell.rememberWords
 import example.hq.spike.ui.theme.HqType
 import example.hq.spike.ui.theme.Mts
 
@@ -52,28 +60,75 @@ fun TopicChatBar(topic: TopicRef, onBack: () -> Unit, onHistory: () -> Unit) {
     }
 }
 
-/** The top of a topic's own chat: where the topic stands, the way to what was said before, and what writing here does. */
+/** The top of a topic's own chat: where the topic stands, what was last said about it, the way to all of it, and what writing here does. [onRead] opens all of it, at a message when one is named. */
 @Composable
-fun TopicChatIntro(detail: TopicDetail?, blocks: BlockActions, onRead: () -> Unit) {
+fun TopicChatIntro(detail: TopicDetail?, blocks: BlockActions, onRead: (String?) -> Unit) {
     val said = detail?.topic?.messageCount ?: 0
+    val recent = detail?.recent.orEmpty()
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         TopicStandsBox(detail, blocks)
-        if (said > 0) {
+        if (recent.isNotEmpty()) LastSaid(recent, onRead)
+        // With the last words on screen, "History" in the bar is the way to the rest, and the box below speaks for itself.
+        else if (said > 0) {
             Box(
-                Modifier.heightIn(min = 48.dp).clip(PillShape).border(1.dp, Mts.Line, PillShape).clickable(role = Role.Button, onClick = onRead).padding(horizontal = 20.dp),
+                Modifier.heightIn(min = 48.dp).clip(PillShape).border(1.dp, Mts.Line, PillShape).clickable(role = Role.Button) { onRead(null) }.padding(horizontal = 20.dp),
                 contentAlignment = Alignment.Center,
             ) { Text(pluralStringResource(R.plurals.topic_chat_read, said, said), style = HqType.BodySmBold, color = Mts.Ink) }
         }
         // Before HQ has answered, nothing is claimed about what was said.
-        if (detail != null) Text(stringResource(if (said > 0) R.string.topic_chat_lead else R.string.topic_chat_lead_new), style = HqType.BodySm, color = Mts.InkMuted)
+        if (detail != null && recent.isEmpty()) Text(stringResource(if (said > 0) R.string.topic_chat_lead else R.string.topic_chat_lead_new), style = HqType.BodySm, color = Mts.InkMuted)
     }
 }
 
-/** A topic's chat with nothing written in it yet: the intro alone, over the box. */
+/** Where the talk was left in the main chat: who said what, each opening the topic's history at that message. */
 @Composable
-fun EmptyTopicChat(detail: TopicDetail?, blocks: BlockActions, onRead: () -> Unit) {
-    // A long summary scrolls; the end of it, beside the box, is what shows first.
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState(Int.MAX_VALUE)).padding(horizontal = 16.dp, vertical = 12.dp), verticalArrangement = Arrangement.Bottom) {
-        TopicChatIntro(detail, blocks, onRead)
+private fun LastSaid(lines: List<TopicSaidLine>, onOpen: (String?) -> Unit) {
+    val w = rememberWords()
+    Column(Modifier.fillMaxWidth()) {
+        Text(stringResource(R.string.topic_last_said).uppercase(), style = HqType.Group, color = Mts.InkMuted, modifier = Modifier.semantics { heading() })
+        lines.forEach { line ->
+            val day = SearchWords.whenWords(w, line.createdAt, java.time.Instant.now()).orEmpty()
+            Column(
+                Modifier.fillMaxWidth().heightIn(min = 48.dp).clickable(role = Role.Button) { onOpen(line.messageId) }.padding(vertical = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
+                Text(remember(line) { Plain.preview(line.text) }, style = HqType.BodySm, color = Mts.Ink, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                Text(stringResource(if (line.byOwner) R.string.topic_list_said_you else R.string.topic_list_said_hq, day), style = HqType.Caption, color = Mts.InkMuted)
+            }
+        }
     }
+}
+
+/** Ready messages: a tap sends exactly the words on it. */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun TopicStarterRow(items: List<String>, onSay: (String) -> Unit, modifier: Modifier = Modifier) {
+    val label = stringResource(R.string.topic_starters_label)
+    FlowRow(
+        modifier.fillMaxWidth().semantics { contentDescription = label },
+        horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) { items.forEach { text -> QuickButton(text, filled = true) { onSay(text) } } }
+}
+
+/** A topic's chat with nothing written in it yet: the intro and the ready messages, over the box. */
+@Composable
+fun EmptyTopicChat(detail: TopicDetail?, blocks: BlockActions, onSay: (String) -> Unit, onRead: (String?) -> Unit) {
+    // The ready messages stay in reach beside the box; what is above them scrolls, and the end of it shows first.
+    Column(Modifier.fillMaxSize().padding(horizontal = 16.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(12.dp, Alignment.Bottom)) {
+        Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState(Int.MAX_VALUE))) { TopicChatIntro(detail, blocks, onRead) }
+        detail?.starters?.takeIf { it.after == null && it.items.isNotEmpty() }?.let { TopicStarterRow(it.items, onSay) }
+    }
+}
+
+/** When an open topic chat offers ready messages under its last words. */
+object TopicStart {
+    fun under(s: ChatUiState): List<String> {
+        val starters = s.topics.chatDetail?.starters ?: return emptyList()
+        val last = s.messages.lastOrNull() ?: return emptyList()
+        val quiet = s.topics.chat != null && !s.running && s.live == null && !s.failed && !s.hasNewer && s.pickless
+        // What the last reply itself offers is the better answer to it.
+        return if (quiet && last.id == starters.after && QuickReplies.stateOf(s.messages, last) == null) starters.items else emptyList()
+    }
+
+    private val ChatUiState.pickless: Boolean get() = topics.pick == null && topics.page == null
 }
