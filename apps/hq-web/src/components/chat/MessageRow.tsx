@@ -59,11 +59,13 @@ export interface RowProps {
 
 const sameQuoted = (a: Quoted | undefined, b: Quoted | undefined) => a === b || (!!a && !!b && a.role === b.role && a.text === b.text)
 
+const sameWords = (a: string[], b: string[]) => a.length === b.length && a.every((o, i) => o === b[i])
+
 function sameQuick(a: QuickState, b: QuickState): boolean {
   if (a === b) return true
   if (!a || !b || a.kind !== b.kind) return false
   if (a.kind === 'answered' && b.kind === 'answered') return a.text === b.text
-  return a.kind === 'open' && b.kind === 'open' && a.options.length === b.options.length && a.options.every((o, i) => o === b.options[i])
+  return a.kind === 'open' && b.kind === 'open' && a.next === b.next && sameWords(a.options, b.options) && sameWords(a.done ?? [], b.done ?? [])
 }
 
 function sameCan(a: RowProps['can'], b: RowProps['can']): boolean {
