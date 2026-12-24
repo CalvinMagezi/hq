@@ -387,6 +387,8 @@ mod tests {
             ".npmrc",
             ".cargo/credentials.toml",
             ".config/google-chrome/Default/Cookies",
+            ".local/share/com.vercel.cli/auth.json",
+            "Library/Application Support/com.vercel.cli/auth.json",
             "Library/Keychains/login.keychain-db",
         ] {
             assert_eq!(

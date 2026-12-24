@@ -71,6 +71,8 @@ pub const HOME_SECRET_PATHS: &[&str] = &[
     ".cargo/credentials.toml",
     ".azure",
     ".config/rclone",
+    ".local/share/com.vercel.cli",
+    "Library/Application Support/com.vercel.cli",
     ".terraform.d/credentials.tfrc.json",
     ".vault-token",
     ".pgpass",
