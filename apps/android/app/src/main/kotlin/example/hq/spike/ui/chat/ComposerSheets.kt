@@ -53,6 +53,7 @@ import example.hq.spike.ui.shell.SheetBackHandler
 import example.hq.spike.ui.shell.SheetScrim
 import example.hq.spike.ui.shell.rememberSheetDrag
 import example.hq.spike.ui.shell.sheetDrag
+import example.hq.spike.ui.shell.sheetTop
 import example.hq.spike.ui.theme.HqType
 import example.hq.spike.ui.theme.Mts
 import example.hq.spike.ui.theme.HqKeyboard
@@ -62,19 +63,23 @@ private val PickerTop = 152.dp
 private val LiftedTop = 190.dp
 private val SmallText = HqType.Caption.copy(fontSize = 13.sp, lineHeight = 18.sp)
 
+/**
+ * The frame of a sheet from the foot of the screen. With [top] it reaches up to there; without, it is as tall as its content.
+ * [scrolls] is for content with no list of its own: it scrolls when the screen is shorter than it, sideways or with large text.
+ */
 @Composable
-internal fun SheetFrame(onClose: () -> Unit, top: androidx.compose.ui.unit.Dp?, content: @Composable ColumnScope.() -> Unit) {
+internal fun SheetFrame(onClose: () -> Unit, top: androidx.compose.ui.unit.Dp?, scrolls: Boolean = false, content: @Composable ColumnScope.() -> Unit) {
     // Back, the scrim, a drag down and a flick all slide the sheet away first; onClose runs when it is gone.
     val drag = rememberSheetDrag(onClose)
     SheetBackHandler(drag)
     Box(Modifier.fillMaxSize()) {
         SheetScrim(drag)
         Column(
-            Modifier.align(Alignment.BottomCenter).fillMaxWidth().then(if (top != null) Modifier.padding(top = top).fillMaxHeight() else Modifier)
+            Modifier.align(Alignment.BottomCenter).fillMaxWidth().then(if (top != null) Modifier.padding(top = sheetTop(top)).fillMaxHeight() else Modifier.padding(top = 24.dp))
                 .sheetDrag(drag).clip(SheetShape).background(Mts.Surface100).imePadding().navigationBarsPadding(),
         ) {
             Box(Modifier.padding(top = 12.dp, bottom = 12.dp).size(width = 32.dp, height = 4.dp).align(Alignment.CenterHorizontally).background(Mts.Line, RoundedCornerShape(2.dp)))
-            content()
+            if (scrolls) Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()), content = content) else content()
         }
     }
 }
@@ -99,7 +104,7 @@ fun rememberSystemPickers(onFiles: (List<android.net.Uri>) -> Unit, onNotice: (S
 /** "Add to this chat": a note or a task from a picker, a photo or a file from the system's own pickers. */
 @Composable
 fun AddSheet(actions: ChatActions, pickers: SystemPickers) {
-    SheetFrame(actions.onCloseAdd, top = null) {
+    SheetFrame(actions.onCloseAdd, top = null, scrolls = true) {
         Column(Modifier.padding(start = 16.dp, end = 16.dp, bottom = 28.dp)) {
             Text(stringResource(R.string.chat_add_to_this_chat), style = HqType.H2, color = Mts.Ink)
             Text(stringResource(R.string.chat_hq_reads_what_you), style = HqType.BodySm, color = Mts.InkMuted, modifier = Modifier.padding(top = 4.dp, bottom = 14.dp))

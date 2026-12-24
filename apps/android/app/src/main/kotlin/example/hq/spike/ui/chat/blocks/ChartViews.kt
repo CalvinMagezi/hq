@@ -36,6 +36,7 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
@@ -46,6 +47,8 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import example.hq.spike.R
@@ -55,6 +58,7 @@ import example.hq.spike.ui.theme.Mts
 import example.hq.spike.ui.shell.HqIcons
 import kotlin.math.PI
 import kotlin.math.abs
+import kotlin.math.ceil
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
@@ -125,32 +129,51 @@ fun ChartCanvas(spec: ChartSpec, height: Int, selected: Int?, onSelect: ((Int?) 
     val measurer = rememberTextMeasurer()
     val scale = remember(spec) { Charts.yScale(Charts.yValuesOf(spec)) }
     val description = chartDescription(spec)
-    var input = modifier.fillMaxWidth().height(height.dp).semantics { contentDescription = description; role = Role.Image }
+    val scaleOfText = LocalDensity.current.fontScale
+    // Large text takes its room below the plot, not out of it.
+    var input = modifier.fillMaxWidth().height((height + 50 * (scaleOfText - 1f).coerceAtLeast(0f)).dp).semantics { contentDescription = description; role = Role.Image }
     if (onSelect != null) {
-        input = input.pointerInput(spec) { detectTapGestures { p -> onSelect(indexAt(spec, size.width.toFloat(), density, p.x)) } }
-            .pointerInput(spec) { detectDragGestures(onDragEnd = {}, onDrag = { change, _ -> onSelect(indexAt(spec, size.width.toFloat(), density, change.position.x)); change.consume() }) }
+        fun Density.at(size: IntSize, x: Float) = indexAt(spec, plotOf(spec, scale, measurer, size.width.toFloat(), size.height.toFloat()), x)
+        input = input.pointerInput(spec) { detectTapGestures { p -> onSelect(at(size, p.x)) } }
+            .pointerInput(spec) { detectDragGestures(onDragEnd = {}, onDrag = { change, _ -> onSelect(at(size, change.position.x)); change.consume() }) }
     }
     Canvas(input) { drawCartesian(spec, scale, measurer, selected) }
 }
 
-private fun plotLeft(spec: ChartSpec) = if (spec.yLabel.isNotBlank()) LEFT + 12f else LEFT
-private fun plotRight(spec: ChartSpec) = if (spec.type.isColumns) 8f else 12f
-private fun bottomInset(spec: ChartSpec) = if (spec.xLabel.isNotBlank()) 50f else 30f
+/** Where the drawing sits in the canvas, in pixels, and how many labels the x axis skips. Measured, so words at any text size keep clear of each other and of the edge. */
+internal class Plot(val left: Float, val right: Float, val top: Float, val base: Float, val every: Int, val yLabelAt: Float)
 
-private fun indexAt(spec: ChartSpec, widthPx: Float, density: Float, xPx: Float): Int {
+internal fun Density.plotOf(spec: ChartSpec, scale: Charts.YScale, tm: TextMeasurer, width: Float, height: Float): Plot {
+    fun words(s: String) = tm.measure(s, TickStyle, softWrap = false, maxLines = 1, density = this)
+    val ticks = scale.ticks.maxOfOrNull { words(Charts.compact(it)).size.width } ?: 0
+    val yLabel = if (spec.yLabel.isNotBlank()) words(spec.yLabel).size.height.toFloat() else 0f
+    val least = (if (yLabel > 0f) LEFT + 12f else LEFT).dp.toPx()
+    val left = max(least, ticks + yLabel + (if (yLabel > 0f) 12 else 8).dp.toPx())
+    val names = spec.labels.map { words(Charts.clip(it)).size.width.toFloat() }
+    // A line ends at the edge of the plot with its label centred under the last point, so half of that label needs room.
+    val rightInset = if (spec.type.isColumns) 8.dp.toPx() else max(12.dp.toPx(), (names.lastOrNull() ?: 0f) / 2 + 2.dp.toPx())
+    val right = width - rightInset
     val n = spec.labels.size
-    val left = plotLeft(spec) * density
-    val right = widthPx - plotRight(spec) * density
-    val x = xPx.coerceIn(left, right)
-    return if (spec.type.isColumns) (((x - left) / (right - left)) * n).toInt().coerceIn(0, n - 1)
-    else if (n == 1) 0 else (((x - left) / (right - left)) * (n - 1)).roundToInt().coerceIn(0, n - 1)
+    val step = (right - left) / (if (spec.type.isColumns) n else n - 1).coerceAtLeast(1)
+    val fits = if (step <= 0f || spec.type == ChartType.Scatter) 1 else ceil(((names.maxOrNull() ?: 0f) + 6.dp.toPx()) / step).toInt()
+    val below = (if (spec.xLabel.isNotBlank()) 50f else 30f) * max(1f, fontScale)
+    return Plot(left, right, TOP.dp.toPx(), height - below.dp.toPx(), max(Charts.labelEvery(n), fits), 2.dp.toPx() + yLabel / 2)
+}
+
+private fun indexAt(spec: ChartSpec, plot: Plot, xPx: Float): Int {
+    val n = spec.labels.size
+    val x = xPx.coerceIn(plot.left, plot.right)
+    val part = (x - plot.left) / (plot.right - plot.left)
+    return if (spec.type.isColumns) (part * n).toInt().coerceIn(0, n - 1)
+    else if (n == 1) 0 else (part * (n - 1)).roundToInt().coerceIn(0, n - 1)
 }
 
 private fun DrawScope.drawCartesian(spec: ChartSpec, scale: Charts.YScale, tm: TextMeasurer, selected: Int?) {
-    val left = plotLeft(spec).dp.toPx()
-    val right = size.width - plotRight(spec).dp.toPx()
-    val top = TOP.dp.toPx()
-    val base = size.height - bottomInset(spec).dp.toPx()
+    val plot = plotOf(spec, scale, tm, size.width, size.height)
+    val left = plot.left
+    val right = plot.right
+    val top = plot.top
+    val base = plot.base
     val plotH = base - top
     fun y(v: Double) = base - ((v - scale.min) / (scale.max - scale.min)).toFloat() * plotH
     val n = spec.labels.size
@@ -166,11 +189,13 @@ private fun DrawScope.drawCartesian(spec: ChartSpec, scale: Charts.YScale, tm: T
         drawLine(Mts.Hairline, Offset(left, y(t)), Offset(right, y(t)), 1.dp.toPx())
         text(tm, Charts.compact(t), TickStyle, left - 6.dp.toPx(), y(t) + 4.dp.toPx(), Align.End)
     }
-    val every = Charts.labelEvery(n)
-    val labelBase = base + (if (spec.type.isColumns) 18 else 22).dp.toPx()
-    spec.labels.forEachIndexed { i, l -> if (i % every == 0) text(tm, Charts.clip(l), TickStyle, cx(i), labelBase, Align.Center) }
+    val labelBase = base + (if (spec.type.isColumns) 18 else 22).dp.toPx() * max(1f, fontScale)
+    spec.labels.forEachIndexed { i, l -> if (i % plot.every == 0) text(tm, Charts.clip(l), TickStyle, cx(i), labelBase, Align.Center) }
     if (spec.xLabel.isNotBlank()) text(tm, spec.xLabel, TickStyle, (left + right) / 2, size.height - 6.dp.toPx(), Align.Center)
-    if (spec.yLabel.isNotBlank()) rotate(-90f, Offset(10.dp.toPx(), (top + base) / 2)) { text(tm, spec.yLabel, TickStyle, 10.dp.toPx(), (top + base) / 2, Align.Center) }
+    if (spec.yLabel.isNotBlank()) rotate(-90f, Offset(plot.yLabelAt, (top + base) / 2)) {
+        val r = tm.measure(spec.yLabel, TickStyle, softWrap = false, maxLines = 1)
+        drawText(r, topLeft = Offset(plot.yLabelAt - r.size.width / 2f, (top + base) / 2 - r.size.height / 2f))
+    }
 
     when (spec.type) {
         ChartType.Bar -> drawBars(spec, tm, ::y, ::xBar, slot, base)
@@ -263,13 +288,14 @@ private fun DrawScope.drawSelection(spec: ChartSpec, tm: TextMeasurer, i: Int, x
     val bold = ValueStyle.copy(fontSize = 13.sp)
     val widest = (listOf(tm.measure(heading, bold)) + rows.map { tm.measure(it, bold) }).maxOf { it.size.width }
     val w = widest + 20.dp.toPx()
-    val h = (32 + 16 * spec.series.size).dp.toPx()
-    val boxX = if (x + 10.dp.toPx() + w <= size.width) x + 10.dp.toPx() else x - 10.dp.toPx() - w
+    val grow = max(1f, fontScale)
+    val h = (32 + 16 * spec.series.size).dp.toPx() * grow
+    val boxX = (if (x + 10.dp.toPx() + w <= size.width) x + 10.dp.toPx() else x - 10.dp.toPx() - w).coerceAtLeast(0f)
     val boxY = top + 6.dp.toPx()
     drawRoundRect(Mts.Surface200, Offset(boxX, boxY), Size(w, h), CornerRadius(8.dp.toPx()))
     drawRoundRect(Mts.Line, Offset(boxX, boxY), Size(w, h), CornerRadius(8.dp.toPx()), style = Stroke(1.dp.toPx()))
-    text(tm, heading, bold.copy(color = Mts.Ink), boxX + 10.dp.toPx(), boxY + 20.dp.toPx(), Align.Start)
-    rows.forEachIndexed { si, r -> text(tm, r, bold.copy(color = seriesColor(si)), boxX + 10.dp.toPx(), boxY + (38 + 16 * si).dp.toPx(), Align.Start) }
+    text(tm, heading, bold.copy(color = Mts.Ink), boxX + 10.dp.toPx(), boxY + 20.dp.toPx() * grow, Align.Start)
+    rows.forEachIndexed { si, r -> text(tm, r, bold.copy(color = seriesColor(si)), boxX + 10.dp.toPx(), boxY + (38 + 16 * si).dp.toPx() * grow, Align.Start) }
 }
 
 /** Donut or pie with its legend: label, value and share on two lines. */

@@ -174,12 +174,13 @@ class AnswerReceiver : BroadcastReceiver() {
         val w = Words.of(context)
         val deadline = SystemClock.elapsedRealtime() + DEADLINE_MS
         val nm = context.getSystemService(NotificationManager::class.java)
+        AlertPoster.answeredNow(BATCH)
         Thread {
             try {
-                nm.notify(AlertPoster.LOCK_BATCH_ID, say(context, AnswerWords.sending(w), null))
+                nm.notify(NoticeIds.LOCK_BATCH, say(context, AnswerWords.sending(w), null))
                 val target = Hq.of(context, ids.first())
                 if (target == null) {
-                    nm.notify(AlertPoster.LOCK_BATCH_ID, say(context, AnswerWords.Say("Not sent", "This phone is no longer signed in to your server HQ."), null))
+                    nm.notify(NoticeIds.LOCK_BATCH, say(context, AnswerWords.Say("Not sent", "This phone is no longer signed in to your server HQ."), null))
                     return@Thread
                 }
                 val body = JSONObject().put("ids", JSONArray(ids.map { ServerHq.rawId(it) })).put("from", "lock")
@@ -189,10 +190,11 @@ class AnswerReceiver : BroadcastReceiver() {
                 val allowed = out.optJSONArray("approved")?.length() ?: 0
                 val left = out.optJSONArray("skipped")?.length() ?: 0
                 val words = AnswerWords.Say(context.getString(R.string.notice_lock_batch_done_title, allowed.toString()), if (left > 0) context.getString(R.string.notice_lock_batch_done_left, left.toString()) else null)
-                nm.notify(AlertPoster.LOCK_BATCH_ID, say(context, words, null))
+                nm.notify(NoticeIds.LOCK_BATCH, say(context, words, null))
             } catch (e: Exception) {
-                nm.notify(AlertPoster.LOCK_BATCH_ID, say(context, failure(context, e), null))
+                nm.notify(NoticeIds.LOCK_BATCH, say(context, failure(context, e), null))
             } finally {
+                AlertPoster.answeredNow(BATCH)
                 inFlight.remove(BATCH)
                 pending.finish()
             }
@@ -391,7 +393,7 @@ class AnswerReceiver : BroadcastReceiver() {
         private const val WRIST = "wrist"
         private const val LOCK = "lock"
         private const val FROM = "from"
-        private const val BATCH = "batch"
+        internal const val BATCH = "batch"
         private const val IDS = "ids"
         private const val ASKED = "asked_at"
         private const val ASK_ID = "ask_id"

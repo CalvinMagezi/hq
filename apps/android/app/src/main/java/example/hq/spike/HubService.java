@@ -57,6 +57,8 @@ public class HubService extends Service {
     /** The run mode the hq child was started with, so a switch that raced a start can be seen and repeated. */
     private static volatile boolean childActive;
     private static volatile Process caddyProc;
+    /** Ends the wait between a crash of hq and its next start: the owner pressed Start, or changed what may have made it crash. */
+    private static final Bell START = new Bell();
     /** While true the supervisor does not start hq: a restore is replacing the vault it would hold open. */
     /** How many callers hold hq stopped (a restore, the moved-phone check, a safe-mode copy); hq starts again at zero. */
     private static final java.util.concurrent.atomic.AtomicInteger holds = new java.util.concurrent.atomic.AtomicInteger();
@@ -141,7 +143,10 @@ public class HubService extends Service {
     public static void restartHq() {
         synchronized (LOCK) {
             Process p = hqProc;
-            if (p == null || !p.isAlive()) return;
+            if (p == null || !p.isAlive()) {
+                START.ring();
+                return;
+            }
             restartAsked = true;
             p.destroy();
             // hq shuts down in about ten seconds; one that has not gone by then is killed, or the old mode would keep running.
@@ -155,6 +160,14 @@ public class HubService extends Service {
             killer.setDaemon(true);
             killer.start();
         }
+    }
+
+    /**
+     * Starts hq now if it is not running. After a crash its supervisor waits up to a minute before the next try, so a broken hq does not
+     * run the battery down; somebody who presses Start is not made to sit that out. Does nothing to an hq that runs.
+     */
+    public static void startNow() {
+        if (!hqAlive()) START.ring();
     }
 
     /** Records the owner's choice of run mode and restarts hq so it applies. Throws if the mode file cannot be written, and then nothing restarts. */
@@ -351,33 +364,16 @@ public class HubService extends Service {
                 .setContentText(t.getBody()).setContentIntent(tap).setOnlyAlertOnce(true).setLocalOnly(true).setSmallIcon(statIcon(this)).build();
     }
 
-    private static final Object NOTICE_WAKE = new Object();
-    private static boolean noticePoked;
+    private static final Bell NOTICE_WAKE = new Bell();
 
     /** Rung when the connection state changes, so the notice in the shade is looked at now and not at the end of its wait. */
     public static void wakeNotice() {
-        synchronized (NOTICE_WAKE) {
-            noticePoked = true;
-            NOTICE_WAKE.notifyAll();
-        }
+        NOTICE_WAKE.ring();
     }
 
     /** Rung when hq says something changed (a frame on the chat socket), so the alert loop looks now and not at the end of its wait. */
     public static void wakeAlerts() {
         Alerts.wake();
-    }
-
-    /** Waits up to {@code ms}, or until {@link #wakeNotice} is rung (a ring that came before the wait counts). */
-    private static void awaitNoticeWake(long ms) throws InterruptedException {
-        synchronized (NOTICE_WAKE) {
-            long end = android.os.SystemClock.elapsedRealtime() + ms;
-            while (!noticePoked) {
-                long left = end - android.os.SystemClock.elapsedRealtime();
-                if (left <= 0) break;
-                NOTICE_WAKE.wait(left);
-            }
-            noticePoked = false;
-        }
     }
 
     /** Posts the notice again when its words change (a step, a restart, a stop), never for the seconds. */
@@ -394,7 +390,7 @@ public class HubService extends Service {
                 }
                 // The words change when a start step or the link changes, which the screen shows within a second; the notice in the
                 // shade can lag by seconds, and with the screen away nobody is reading it, so it looks a few times a minute then.
-                awaitNoticeWake(example.hq.spike.data.PollWhileShownKt.beatMs(NOTICE_LOOK_MS, NOTICE_LOOK_AWAY_MS, example.hq.spike.update.AppVisibility.INSTANCE.getVisible()));
+                NOTICE_WAKE.await(example.hq.spike.data.PollWhileShownKt.beatMs(NOTICE_LOOK_MS, NOTICE_LOOK_AWAY_MS, example.hq.spike.update.AppVisibility.INSTANCE.getVisible()));
             } catch (InterruptedException e) {
                 return;
             } catch (RuntimeException e) {
@@ -433,7 +429,8 @@ public class HubService extends Service {
                 if (pb == null) {
                     if (!saidUnconfigured) Log.i(TAG, name + " not configured, waiting for its files");
                     saidUnconfigured = true;
-                    if (!pause(gen, held() && isHq ? HELD_POLL_MS : BACKOFF_MAX_MS)) return;
+                    // hq has no command only while it is held, and a hold can end between the two looks at it.
+                    if (!pause(gen, isHq ? HELD_POLL_MS : BACKOFF_MAX_MS)) return;
                     continue;
                 }
                 long t0 = System.currentTimeMillis();
@@ -458,7 +455,15 @@ public class HubService extends Service {
             }
             backoff = HubConfig.nextBackoff(backoff, ranMs, asked, BACKOFF_MIN_MS, BACKOFF_MAX_MS, STABLE_RUN_MS);
             // A restart that was asked for starts again at once; only a child that stopped by itself waits.
-            if (!pause(gen, asked ? 0 : backoff)) return;
+            if (!isHq) {
+                if (!pause(gen, backoff)) return;
+            } else if (!asked) {
+                try {
+                    if (START.await(backoff)) backoff = BACKOFF_MIN_MS;
+                } catch (InterruptedException e) {
+                    return;
+                }
+            }
         }
     }
 
@@ -467,7 +472,12 @@ public class HubService extends Service {
         synchronized (LOCK) {
             if (gen != generation.get()) return null;
             Process p = pb.start();
-            if (isHq) hqProc = p; else caddyProc = p;
+            if (isHq) {
+                hqProc = p;
+                START.clear();
+            } else {
+                caddyProc = p;
+            }
             return p;
         }
     }
@@ -575,9 +585,15 @@ public class HubService extends Service {
             if (hqProc != null) hqProc.destroy();
             if (caddyProc != null) caddyProc.destroy();
         }
+        // The loops of this run end now and not at the end of their waits.
+        START.ring();
+        NOTICE_WAKE.ring();
+        Alerts.wake();
         BridgeSupervisor.INSTANCE.stop();
         example.hq.spike.WorkWake.release();
         example.hq.spike.WorkWake.poke();
+        example.hq.spike.bridge.DeviceFactsWatch.wake();
+        example.hq.spike.bridge.DeviceAppsWatch.wake();
         if (lockReceiver != null) {
             unregisterReceiver(lockReceiver);
             lockReceiver = null;

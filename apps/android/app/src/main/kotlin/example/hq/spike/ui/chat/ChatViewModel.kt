@@ -38,6 +38,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import online.agenthq.lexicon.WordFix
 import example.hq.spike.data.createNote
 import example.hq.spike.data.note
@@ -68,6 +69,8 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
     private val topicChats = TopicChats(client, _state, viewModelScope)
     /** A message from a topic's page is waiting for that topic's chat to be made, so a second tap does not send it twice. */
     private var movingToChat = false
+    /** A message was tapped to send and HQ is being asked something first (the newest messages, or what an edit removes). */
+    private var gettingReady = false
     private val declines = FoldDeclineStore(app.getSharedPreferences(FoldDeclineStore.PREFS, Context.MODE_PRIVATE))
     private val edits = TopicEdits(app, client, _state, viewModelScope, topicActions, topics, declines)
     private val awayPrefs = app.getSharedPreferences(AWAY_PREFS, Context.MODE_PRIVATE)
@@ -263,19 +266,35 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
             is ChatEvent.AdvisorFinished -> event.threadId
             is ChatEvent.TurnEnd -> event.threadId
             is ChatEvent.Failed -> event.threadId
+            is ChatEvent.ReplySoFar -> event.threadId
             else -> return false
         }
         return thread == s.threadId
     }
 
-    /** After a reconnect: a reply we think is still running may have finished while the socket was down. */
+    /**
+     * After a reconnect, or when frames were lost: what this phone missed is read. A reply still being written is asked for from its start,
+     * since the words sent meanwhile never came here. One that finished stays on screen until its saved copy is in the list.
+     */
     private suspend fun reconcile() {
         val s = _state.value
         val id = s.threadId ?: return
         val running = try { client.threads().running } catch (e: HqUnavailable) { return }
-        if (s.live != null && id !in running) _state.update { it.copy(live = null) }
+        if (id in running) askForReply(id)
         // What a dropped socket missed is a stretch at the end; the whole page is read only when that does not join up.
         loadMessages(id, recent = true)
+        if (id !in running) endReply(id, s.live)
+    }
+
+    /** Takes [ended] off the screen, unless a newer reply has started in its place. */
+    private fun endReply(id: String, ended: LiveReply?) {
+        if (ended != null) _state.update { if (it.threadId == id && it.live === ended) it.copy(live = null) else it }
+    }
+
+    /** Asks HQ for the reply being written in [id], if that is the chat on screen and it is showing its newest messages. */
+    private fun askForReply(id: String) {
+        val s = _state.value
+        if (s.threadId == id && !s.hasNewer) services.connection.resume(id)
     }
 
     private fun setDraft(text: String) {
@@ -324,15 +343,23 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
         }
         // Viewing an old place: go to the latest first, so the reply never lands out of sight.
         if (s.hasNewer && replaceFrom == null) {
-            viewModelScope.launch { if (toLatest()) submit(text, null, files, contexts, replyTo) }
+            // Held until HQ answers, so a second tap on Send meanwhile does not send the same words twice.
+            if (gettingReady) return
+            gettingReady = true
+            viewModelScope.launch {
+                val there = try { toLatest() } finally { gettingReady = false }
+                if (there) submit(text, null, files, contexts, replyTo)
+            }
             return
         }
         // An edit or a regenerate in the main chat deletes every later message, topics' included: the owner is told first.
         if (replaceFrom != null && !confirmed && s.topics.on && s.threadId != null && s.threadId == mainThreadId) {
             val sendNow = files ?: s.files.mapNotNull { it.uploaded }
             val ctx = contexts ?: s.contexts
+            if (gettingReady) return
+            gettingReady = true
             viewModelScope.launch {
-                val impact = try { client.editImpact(s.threadId, replaceFrom) } catch (e: HqUnavailable) { null }
+                val impact = try { client.editImpact(s.threadId, replaceFrom) } catch (e: HqUnavailable) { null } finally { gettingReady = false }
                 // A failed question sends on: the server's own guard still refuses what would drop topic messages.
                 if (impact != null && impact.messages > 0) _state.update { it.copy(topics = it.topics.copy(drop = EditDrop(impact, replaceFrom, text, sendNow, ctx, fromComposer))) }
                 else submit(text, replaceFrom, files, contexts, replyTo, confirmed = true)
@@ -398,7 +425,6 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
                 drafts.clear(draftKey(box.threadId))
                 openThread(id, chat = ref)
                 _state.update { it.copy(draft = text, files = box.files, contexts = box.contexts, offRecord = box.offRecord) }
-                resumeIfRunning(id)
             } else {
                 topics.closeTopic()
             }
@@ -415,7 +441,6 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
             val id = topicChats.threadOf(ref.id)
                 ?: return@launch _state.update { it.copy(notice = Notice(getApplication<Application>().getString(R.string.topic_failed))) }
             openThread(id, chat = ref)
-            resumeIfRunning(id)
             topicChats.refresh()
         }
     }
@@ -423,7 +448,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
     /** A reply already being written in the chat just opened: HQ is asked for what it has so far. */
     private suspend fun resumeIfRunning(id: String) {
         val running = try { client.threads().running } catch (e: HqUnavailable) { return }
-        if (id in running && _state.value.threadId == id) services.connection.resume(id)
+        if (id in running) askForReply(id)
     }
 
     private fun queue(clientId: String, text: String, files: List<Attachment>, contexts: List<ContextRef>, fromComposer: Boolean, topic: String? = null) {
@@ -807,22 +832,20 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
                 if (e.status != HTTP_LOCKED) _state.update { it.copy(notice = Notice(getApplication<Application>().getString(line))) }
                 return@launch
             }
-            val row = _state.value.chats.firstOrNull { it.id == threadId }
             val found = around
             val stored = found?.view?.messages ?: w?.messages ?: return@launch
             val shown = OfferFlow.strip(stored.map(::toUi), _state.value.answeredOffers)
-            sessions.cancelPoll()
+            if (_state.value.threadId != threadId) sessions.cancelPoll()
             _state.update {
-                it.copy(
-                    threadId = threadId, earlier = mainThreadId != null && threadId != mainThreadId, title = row?.title ?: it.title,
-                    messages = shown, hasOlder = if (found != null) found.view.older != null else w?.hasOlder == true, hasNewer = if (found != null) found.view.newer != null else w?.hasNewer == true,
+                ChatPlace.landed(
+                    it, threadId, mainThreadId, drafts.read(draftKey(threadId)), shown,
+                    hasOlder = if (found != null) found.view.older != null else w?.hasOlder == true, hasNewer = if (found != null) found.view.newer != null else w?.hasNewer == true,
                     focus = Focus(messageId, ++focusCount, found?.itemId), topics = if (found != null) topics.placed(it.topics.copy(page = null), found) else it.topics,
-                    live = null, failed = false, draft = drafts.read(draftKey(threadId)), contexts = emptyList(), files = emptyList(),
-                    editing = null, replyingTo = null, offRecord = false, pressed = null, offerResult = null, replyCompletedInSession = false, sessions = SessionsUi(),
                 )
             }
             mergeQueued()
             launch { sessions.refresh(threadId) }
+            launch { resumeIfRunning(threadId) }
         }
     }
 
@@ -870,6 +893,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
             }
             _state.update { if (it.threadId != id) it else it.copy(focus = null, scrollToBottom = it.scrollToBottom + 1) }
             mergeQueued()
+            viewModelScope.launch { resumeIfRunning(id) }
             return true
         }
         val page = try { client.messages(id) } catch (e: HqUnavailable) {
@@ -882,6 +906,8 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
             else it.copy(savedAtMs = null, messages = shown, hasOlder = page.size >= HqClient.MESSAGE_PAGE, hasNewer = false, focus = null, scrollToBottom = it.scrollToBottom + 1)
         }
         mergeQueued()
+        // Its words were held back while an old place was open.
+        viewModelScope.launch { resumeIfRunning(id) }
         return true
     }
 
@@ -903,8 +929,11 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
 
     private fun retry() {
         val last = _state.value.messages.lastOrNull { it.speaker == Speaker.User && !it.sending && !it.id.startsWith("local-") } ?: return
-        // A question sent from another device, or before this phone restarted, is not remembered here: its saved words and files are run again.
-        val q = lastQuestion?.takeIf { it.threadId == _state.value.threadId }
+        // Run again needs HQ now: said, not left as a tap that did nothing.
+        if (!_state.value.connected) return _state.update { it.copy(notice = Notice(getApplication<Application>().getString(R.string.chat_regenerate_waits))) }
+        // What this phone remembers is used only for the question that failed. One that waited behind another reply, came from another
+        // device or was sent before a restart is not remembered here: its own saved words and files are run again.
+        val q = lastQuestion?.takeIf { it.threadId == _state.value.threadId && MessageSendState.isSame(it.text, last) }
         submit(q?.text ?: last.text, replaceFrom = last.id, files = q?.files ?: last.files, contexts = q?.contexts ?: emptyList())
     }
 
@@ -928,18 +957,25 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
         mergeQueued()
     }
 
+    /** Shows the chat [id]. One that is already open is not emptied and read again: it goes to its newest message, with the box as it is. */
     private fun openThread(id: String, chat: TopicRef? = null) {
-        val row = _state.value.chats.firstOrNull { it.id == id }
-        _state.update {
-            it.copy(threadId = id, savedAtMs = null, earlier = chat == null && mainThreadId != null && id != mainThreadId, title = row?.title ?: it.title, messages = emptyList(), live = null, failed = false,
-                draft = drafts.read(draftKey(id)), contexts = emptyList(), files = emptyList(), editing = null, replyingTo = null, offRecord = false, pressed = null, hasOlder = false, hasNewer = false, focus = null, offerResult = null, replyCompletedInSession = false, sessions = SessionsUi(), wordFixes = emptyList(), topics = TopicsUi(config = it.topics.config, offerGone = it.topics.offerGone, chat = chat, chats = it.topics.chats))
-        }
+        if (_state.value.threadId == id) return showNewest(id)
+        _state.update { ChatPlace.opened(it, id, chat, mainThreadId, drafts.read(draftKey(id))) }
         sessions.cancelPoll()
         mergeQueued()
         viewModelScope.launch { loadMessages(id) }
+        viewModelScope.launch { resumeIfRunning(id) }
     }
 
-    /** Opens a chat a link names, but only one that is in the list: an unknown id would blank the open chat and send the next message to nothing. */
+    private fun showNewest(id: String) {
+        topics.closeTopic()
+        viewModelScope.launch {
+            if (_state.value.hasNewer) { toLatest(); return@launch }
+            _state.update { it.copy(scrollToBottom = it.scrollToBottom + 1) }
+            reconcile()
+        }
+    }
+
     /** The open chat read again (answered offers stay gone, see [OfferFlow.strip]). */
     fun reloadOpen() {
         viewModelScope.launch {
@@ -981,7 +1017,6 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
 
     private fun focusServed() = _state.update { if (it.focusServed == it.focusDraft) it else it.copy(focusServed = it.focusDraft) }
 
-    /** The app went out of sight for good (not a turn of the screen): the microphone is only ever open in front of the owner. */
     /** The app went out of sight, and came back: see [ComposerDictation.left]. */
     fun dictationLeft() = dictation.left()
     fun dictationReturned(locked: Boolean) = dictation.returned(locked)
@@ -1001,7 +1036,9 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
 
     fun checkAssistantOffer() = localOffers.checkAssistant()
 
+    /** Opens a chat a link names, but only one that is in the list: an unknown id would blank the open chat and send the next message to nothing. */
     fun openLinked(id: String) {
+        if (_state.value.threadId == id) return openThread(id)
         if (_state.value.chats.any { it.id == id }) { openThread(id); return }
         viewModelScope.launch {
             refreshChats()
@@ -1185,10 +1222,19 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
         if (s.savedAtMs != null) {
             // The saved copy is on screen already: it is read again under the reader's eyes, without emptying the chat first.
             openedLatest = true
-            if (first == s.threadId) loadMessages(first, recent = true) else openThread(first)
-        } else if (s.threadId == null && s.messages.isEmpty() && s.draft.isBlank()) {
+            if (first != s.threadId) openThread(first)
+            // The chat link comes up a moment after HQ answers and reads the end of the chat then ([reconcile]), which takes the saved copy's
+            // mark off. Reading it here as well did the same work twice while HQ is busiest starting, so this only steps in when that read did not come.
+            else if (withTimeoutOrNull(LINK_WAIT_MS) { _state.first { it.savedAtMs == null || it.threadId != first } } == null) {
+                loadMessages(first, recent = true)
+                resumeIfRunning(first)
+            }
+        } else if (s.threadId == null && s.messages.isEmpty()) {
             openedLatest = true
             openThread(first)
+            // Words and files that were put in the box while HQ was still starting go with it, after what was already typed there.
+            if (s.draft.isNotBlank()) { addToDraft(s.draft); drafts.clear(draftKey(null)) }
+            if (s.files.isNotEmpty() || s.contexts.isNotEmpty()) _state.update { it.copy(files = s.files, contexts = s.contexts) }
         }
     }
 
@@ -1281,6 +1327,9 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
 
         /** How long a resumed place waits for the chat to learn its thread before it gives up and leaves the chat at the latest. */
         const val RESUME_WAIT_MS = 20_000L
+
+        /** How long the saved copy waits for the chat link to read the chat before the list is read without it. */
+        const val LINK_WAIT_MS = 4_000L
         const val AWAY_PREFS = "chat_away"
         const val AWAY_LEFT = "left_at"
         const val RESULT_MS = 6_000L

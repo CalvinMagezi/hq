@@ -3,6 +3,7 @@ package example.hq.spike.ui.connection
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
@@ -74,8 +75,10 @@ fun ConnectionSheet(status: Connection, facts: ConnectionFacts, actions: Connect
                 }
                 else -> {
                     val words = ConnectionWords.of(status)
-                    Text(stringResource(words.res, *words.args.toTypedArray()), style = HqType.H2, color = Mts.Ink)
-                    ConnectionWords.reason(status)?.let { Text(stringResource(it), style = HqType.BodySm, color = Mts.InkMuted) }
+                    val title = stringResource(words.res, *words.args.toTypedArray())
+                    Text(title, style = HqType.H2, color = Mts.Ink)
+                    ConnectionWords.reason(status)?.let { stringResource(it) }?.takeUnless { ConnectionWords.repeats(title, it) }
+                        ?.let { Text(it, style = HqType.BodySm, color = Mts.InkMuted) }
                     ConnectionWords.outcome(status, true)?.let { Text(stringResource(it), style = HqType.BodySm, color = Mts.InkMuted) }
                     facts.savedAt?.let { Fact(R.string.conn_fact_saved, it) }
                 }
@@ -143,9 +146,10 @@ private fun Amber(icon: androidx.compose.ui.graphics.vector.ImageVector, text: S
 
 @Composable
 private fun Fact(label: Int, value: String) {
-    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-        Text(stringResource(label), style = HqType.BodySm, color = Mts.InkMuted, modifier = Modifier.weight(1f, fill = false))
-        Text(value, style = HqType.BodySmBold, color = Mts.Ink, modifier = Modifier.padding(start = 12.dp).weight(1f, fill = false))
+    // The name keeps to its own width where both fit, and the value goes under it where they do not: neither is squeezed to half the line.
+    FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+        Text(stringResource(label), style = HqType.BodySm, color = Mts.InkMuted, modifier = Modifier.padding(end = 12.dp))
+        Text(value, style = HqType.BodySmBold, color = Mts.Ink)
     }
 }
 

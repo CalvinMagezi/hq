@@ -459,6 +459,12 @@ impl Database {
         self.hub.subscribe()
     }
 
+    /// Wakes what waits on [`Database::changes`] although nothing was written: for a caller that
+    /// sees work a watcher's own timer missed, as one does when the machine slept through it.
+    pub fn wake_watchers(&self) {
+        self.hub.announce();
+    }
+
     /// Looks for other processes' writes every couple of seconds (and not every half minute)
     /// while the guard lives. Hold it for the length of a client connection.
     pub fn hold_fast_checks(&self) -> crate::changes::FastGuard {

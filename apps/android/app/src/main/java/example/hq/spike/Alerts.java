@@ -60,27 +60,10 @@ final class Alerts {
     private Alerts() { }
 
     /** Rung when hq says something changed; the loop looks now and not at the end of its wait. */
-    private static final Object WAKE = new Object();
-    private static boolean woken;
+    private static final Bell WAKE = new Bell();
 
     static void wake() {
-        synchronized (WAKE) {
-            woken = true;
-            WAKE.notifyAll();
-        }
-    }
-
-    /** Waits up to {@code ms}, or until {@link #wake} is rung (a ring that came before the wait, during the look, counts). */
-    private static void awaitWake(long ms) throws InterruptedException {
-        synchronized (WAKE) {
-            long end = android.os.SystemClock.elapsedRealtime() + ms;
-            while (!woken) {
-                long left = end - android.os.SystemClock.elapsedRealtime();
-                if (left <= 0) break;
-                WAKE.wait(left);
-            }
-            woken = false;
-        }
+        WAKE.ring();
     }
 
     /**
@@ -145,7 +128,7 @@ final class Alerts {
                 Log.w(HubService.TAG, "outbox flush failed: " + e.getClass().getSimpleName());
             }
             try {
-                awaitWake(Math.min(nextLookMs(c), example.hq.spike.home.HqStateFeed.dueInMs(c)));
+                WAKE.await(Math.min(nextLookMs(c), example.hq.spike.home.HqStateFeed.dueInMs(c)));
             } catch (InterruptedException e) {
                 return;
             }
@@ -225,6 +208,9 @@ final class Alerts {
         Map<String, JSONObject> items = new LinkedHashMap<>(all);
         items.keySet().removeAll(quiet);
         items.keySet().removeAll(putOff);
+        int asking = 0;
+        for (JSONObject item : items.values()) if (AlertPoster.needsYou(item)) asking++;
+        AlertPoster.waitingNow(c, seenKey, asking, ServerHq.current(c) == null ? 1 : 2);
         List<String> quietNew = HubConfig.unseen(quiet, seen);
         // Inside quiet hours HQ marks what must not buzz: it stays unseen, so it is posted when the hours end.
         List<String> held = heldIds(items);
@@ -371,6 +357,9 @@ final class Alerts {
      */
     static void resetServer(Context c, boolean signedIn) {
         SharedPreferences.Editor edit = c.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().remove(SERVER_ETAG);
+        AlertPoster.forgetWaiting(SERVER_SEEN);
+        // Signed in again: the notice that said this phone was signed out is no longer true.
+        if (signedIn) c.getSystemService(NotificationManager.class).cancel(NoticeIds.SERVER_SIGNED_OUT);
         if (signedIn) edit.putString(SERVER_SEEN, "");
         else edit.remove(SERVER_SEEN);
         edit.apply();
@@ -398,6 +387,7 @@ final class Alerts {
         if (reply.status == 401) {
             ServerHq.markSignedOut(c);
             prefs.edit().remove(SERVER_ETAG).remove(SERVER_SEEN).apply();
+            AlertPoster.forgetWaiting(SERVER_SEEN);
             AlertPoster.serverSignedOut(c);
             return;
         }
