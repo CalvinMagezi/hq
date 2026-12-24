@@ -101,7 +101,11 @@ mod supported {
                 Ok(())
             }
             EdgeAction::List => {
-                for device in list_devices(&config.allowlist_path())? {
+                let devices = list_devices(&config.allowlist_path())?;
+                if devices.is_empty() {
+                    println!("No devices yet. `hq edge invite` adds one.");
+                }
+                for device in devices {
                     println!("{}  {}", device.id, device_name(&config, &device.id));
                 }
                 Ok(())

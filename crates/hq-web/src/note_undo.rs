@@ -449,9 +449,12 @@ mod tests {
     async fn restore_racing_an_hq_tool_write_never_overwrites_the_newer_write() {
         use hq_tool_api::registry::HqTool;
 
+        let (v, state, app) = setup();
         for iter in 0..50 {
-            let (v, state, app) = setup();
-            let id = hq_edits(&v, &state, "---\ntitle: A\n---\nHQ v1");
+            // The owner's own text again, so every round has something to go back to.
+            std::fs::write(v.path().join(REL), OWNER_TEXT).unwrap();
+            crate::vault_api::record_owner_write(&state, &v.path().join(REL));
+            let id = hq_edits(&v, &state, &format!("---\ntitle: A\n---\nHQ v1, {iter}."));
             let vault = Arc::new(hq_vault::VaultClient::new(v.path().to_path_buf()).unwrap());
             let tool = Arc::new(hq_tools::vault::VaultWriteNoteTool::new_with_cache(
                 vault,
@@ -479,7 +482,7 @@ mod tests {
             let mut args = helper_args();
             args["path"] = json!(REL);
             args["title"] = json!("A");
-            args["content"] = json!("HQ v2");
+            args["content"] = json!(format!("HQ v2, {iter}."));
             let t2 = std::thread::spawn(move || {
                 b2.wait();
                 h2.block_on(tool.execute(args)).unwrap();
@@ -500,7 +503,7 @@ mod tests {
             );
             let on_disk = std::fs::read_to_string(v.path().join(REL)).unwrap();
             assert!(
-                on_disk.contains("HQ v2"),
+                on_disk.contains(&format!("HQ v2, {iter}.")),
                 "iter {iter}: restore overwrote newer HQ write (status={status}): {on_disk}"
             );
             let final_hash = hq_db::search::content_hash(&on_disk);

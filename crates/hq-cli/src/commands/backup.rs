@@ -32,7 +32,7 @@ pub struct SecretArgs {
 
 #[derive(Args)]
 pub struct RestoreArgs {
-    /// The backup file
+    /// The backup file, or the folder of backups to take the newest from
     pub archive: PathBuf,
     /// A folder that does not exist yet, or an empty one, to restore the vault into
     #[arg(long)]
@@ -68,6 +68,7 @@ pub enum BackupCommand {
     },
     /// Open a backup and check all of it, without restoring anything
     Verify {
+        /// The backup file, or the folder of backups to take the newest from
         archive: PathBuf,
         #[command(flatten)]
         secret: SecretArgs,
@@ -234,18 +235,31 @@ fn create(
     Ok(())
 }
 
+/// The backup `given` names: itself, or the newest one in it when it is a folder.
+fn one_backup(given: &Path) -> Result<PathBuf> {
+    if !given.is_dir() {
+        return Ok(given.to_path_buf());
+    }
+    let Some((newest, _)) = hq_backup::newest(given)? else {
+        bail!("there is no backup in {}", given.display());
+    };
+    println!("The newest backup there is {}.", newest.display());
+    Ok(newest)
+}
+
 fn verify(
     config: &HqConfig,
     archive: &Path,
     args: &SecretArgs,
     max_size_gib: Option<u64>,
 ) -> Result<()> {
+    let archive = &one_backup(archive)?;
     let manifest =
         hq_backup::verify_limited(archive, &secret(args, config)?, gib_limit(max_size_gib))?;
     println!("{}: all of it checks out.", archive.display());
     println!(
         "  made {} by HQ {}: {} files, {}{}",
-        manifest.created,
+        made_at(&manifest.created),
         manifest.hq_version,
         manifest.file_count(),
         megabytes(manifest.total_bytes()),
@@ -257,6 +271,19 @@ fn verify(
     );
     print_skipped(&manifest.skipped);
     Ok(())
+}
+
+/// When a backup was made, in this machine's time. A backup is untrusted, so what is not a time is
+/// not shown.
+fn made_at(created: &str) -> String {
+    chrono::DateTime::parse_from_rfc3339(created).map_or_else(
+        |_| "at an unknown time".to_string(),
+        |at| {
+            at.with_timezone(&chrono::Local)
+                .format("%Y-%m-%d %H:%M")
+                .to_string()
+        },
+    )
 }
 
 /// Exit code for a restore whose key or phrase did not open the backup.
@@ -284,7 +311,7 @@ pub fn restore(config: &HqConfig, args: &RestoreArgs) -> Result<()> {
 
 fn restore_with(secret: &Secret, args: &RestoreArgs) -> Result<()> {
     let report = hq_backup::restore(&RestoreOptions {
-        archive: &args.archive,
+        archive: &one_backup(&args.archive)?,
         into: &args.into,
         secret,
         config_out: args.config_out.as_deref(),
@@ -299,7 +326,8 @@ fn restore_with(secret: &Secret, args: &RestoreArgs) -> Result<()> {
     );
     println!(
         "  made {} by HQ {}",
-        report.manifest.created, report.manifest.hq_version
+        made_at(&report.manifest.created),
+        report.manifest.hq_version
     );
     if let Some(path) = &report.config_restored {
         println!("  config written to {}", path.display());
@@ -467,6 +495,23 @@ mod tests {
             std::fs::set_permissions(&key, std::fs::Permissions::from_mode(0o644)).unwrap();
             assert!(secret(&none(), &config).is_err());
         }
+    }
+
+    #[test]
+    fn a_folder_stands_for_the_newest_backup_in_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let empty = one_backup(dir.path()).unwrap_err().to_string();
+        assert!(empty.contains("there is no backup in"), "{empty}");
+        let day = |d: u32| {
+            use chrono::TimeZone;
+            let when = chrono::Utc.with_ymd_and_hms(2026, 1, d, 3, 0, 0).unwrap();
+            let path = dir.path().join(hq_backup::file_name(when));
+            std::fs::write(&path, "x").unwrap();
+            path
+        };
+        let (newest, older) = (day(9), day(2));
+        assert_eq!(one_backup(dir.path()).unwrap(), newest);
+        assert_eq!(one_backup(&older).unwrap(), older);
     }
 
     #[test]

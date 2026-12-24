@@ -362,6 +362,7 @@ impl Database {
         });
         let pool = Pool::builder()
             .max_size(8) // The named memdb is one database for every connection in the pool
+            .min_idle(Some(1)) // One stays open, since the database goes with its last connection
             .build(manager)?;
 
         let mut conn = pool.get()?;

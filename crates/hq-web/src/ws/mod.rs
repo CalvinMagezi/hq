@@ -907,7 +907,8 @@ fn spawn_supervised(
     files: Vec<ResolvedAttachment>,
 ) -> tokio::task::AbortHandle {
     let watcher = turn.clone();
-    let task = tokio::spawn(turn.drive(config, message, history, files));
+    let run = turn.drive(config, message, history, files);
+    let task = tokio::spawn(hq_panics::guarded_task(run));
     let abort = task.abort_handle();
     tokio::spawn(async move { watcher.supervise(task).await });
     abort

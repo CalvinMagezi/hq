@@ -29,6 +29,7 @@ suite = [
 ]
 
 [dependencies]
+hq-panics = { workspace = true }
 hq-core = { workspace = true }
 hq-vault = { workspace = true }
 hq-db = { workspace = true }
@@ -70,6 +71,7 @@ hq-relay = { workspace = true }
 hq-memory = { workspace = true }
 axum = { workspace = true }
 futures = { workspace = true }
+notify = { workspace = true }
 tokio-tungstenite = { workspace = true }
 
 hq-mcp = { workspace = true }

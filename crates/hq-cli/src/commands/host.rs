@@ -640,13 +640,25 @@ const STATUS_CONNECT_POLL: std::time::Duration = std::time::Duration::from_milli
 
 fn connect_with_grace(dir: &std::path::Path) -> Result<Client> {
     let deadline = std::time::Instant::now() + STATUS_CONNECT_WAIT;
+    let mut said = false;
     loop {
         match Client::connect(dir) {
             Ok(client) => return Ok(client),
             Err(e) if std::time::Instant::now() >= deadline => {
-                anyhow::bail!("host not running in {}: {e}", dir.display())
+                anyhow::bail!(
+                    "{e}\nThe terminal host is not answering in {}. `hq host install` starts it and keeps it running.",
+                    dir.display()
+                )
             }
-            Err(_) => std::thread::sleep(STATUS_CONNECT_POLL),
+            Err(_) => {
+                if !std::mem::replace(&mut said, true) {
+                    eprintln!(
+                        "No answer yet. Trying for {} seconds, in case it is just starting.",
+                        STATUS_CONNECT_WAIT.as_secs()
+                    );
+                }
+                std::thread::sleep(STATUS_CONNECT_POLL)
+            }
         }
     }
 }

@@ -33,7 +33,9 @@ const JPEG_QUALITY: u8 = 82;
 pub async fn for_model(path: &Path, mime: &'static str) -> (PathBuf, &'static str) {
     let original = path.to_path_buf();
     let work = original.clone();
-    let made = tokio::task::spawn_blocking(move || shrink(&work, &copy_dir())).await;
+    let made =
+        tokio::task::spawn_blocking(move || hq_panics::guarded(|| shrink(&work, &copy_dir())))
+            .await;
     match made {
         Ok(Ok(Some((copy, copy_mime)))) => (copy, copy_mime),
         Ok(Ok(None)) => (original, mime),

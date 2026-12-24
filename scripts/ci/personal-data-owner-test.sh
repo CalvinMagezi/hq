@@ -75,9 +75,24 @@ put docs.md "Ana decides."
 (cd "$root" && git add -A && git -c user.name=t -c user.email=t@example.com commit -q -m one)
 ok scan --history; says "history clean"
 
-# 9. This repository passes.
+# 9. The pass that picks which files to read misses none that the reading would refuse: a zero byte
+#    inside the word, far into the file too, a harmless match inside it, a name with a space or an
+#    accent, a file deleted but still listed.
+new_repo
+printf 'An\0a decides.\n' > "$root/zero.bin"
+{ printf 'a%.0s' {1..90000}; printf '\nQui\0ll\n'; } > "$root/late.txt"
+put joined.txt 'An/Users/<x>a decides.'
+put 'a b.txt' 'Ana'
+put 'é.txt' 'Ana'
+put gone.txt 'Ana'
+put fine.txt 'Nothing here.'
+(cd "$root" && git add -A && rm gone.txt && { bash scripts/personal-data-scan.sh || true; }) > "$t/out" 2>&1
+for f in zero.bin late.txt joined.txt 'a b.txt' 'é.txt'; do says "personal data in $f"; done
+says "5 file(s) match"
+
+# 10. This repository passes.
 root="$repo"
-(cd "$repo" && bash scripts/personal-data-scan.sh) > "$t/out" 2>&1 || { echo "FAIL: this repository does not pass" >&2; grep -v 'null byte' "$t/out" >&2; fails=$((fails + 1)); }
+(cd "$repo" && bash scripts/personal-data-scan.sh) > "$t/out" 2>&1 || { echo "FAIL: this repository does not pass" >&2; cat "$t/out" >&2; fails=$((fails + 1)); }
 
 if [ "$fails" -gt 0 ]; then echo "personal-data-owner-test: $fails failure(s)" >&2; exit 1; fi
 echo "personal-data-owner-test: ok"

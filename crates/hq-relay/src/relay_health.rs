@@ -2,9 +2,9 @@
 //! `hq doctor` reads the status file the relay writes.
 //!
 //! The status file (`_system/relay-status/<platform>.json`) is written by the relay itself.
-//! A relay that keeps a heartbeat (Telegram) also writes `fresh_for_secs`: the file is only
-//! believed while it is younger than that, so a relay that died without writing anything stops
-//! reading as "connected" by itself. A relay without a heartbeat (Discord) is read as written.
+//! It also writes `fresh_for_secs`: the file is only believed while it is younger than that, so a
+//! relay that died without writing anything stops reading as "connected" by itself. A file from
+//! before Discord had a heartbeat carries none and is read as written.
 
 use serde::Deserialize;
 use std::path::Path;

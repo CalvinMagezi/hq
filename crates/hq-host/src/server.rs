@@ -399,7 +399,8 @@ impl Server {
         // stays right and the accept loop keeps running.
         let _ = std::thread::Builder::new().spawn(move || {
             let _slot = slot;
-            conn.run(stream, pending);
+            // A panic while one request is answered ends that connection, not the host.
+            hq_panics::guarded(|| conn.run(stream, pending));
         });
     }
 }

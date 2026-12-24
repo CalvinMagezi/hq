@@ -203,10 +203,12 @@ pub struct ProfileSnapshot {
 #[cfg(unix)]
 mod unix_impl {
     use super::*;
+    use nix::poll::{PollFd, PollFlags, PollTimeout, poll};
     use serde_json::json;
     use std::collections::HashMap;
     use std::fs::{self, DirBuilder, Permissions};
     use std::net::Shutdown;
+    use std::os::fd::AsFd;
     use std::os::unix::fs::{DirBuilderExt, FileTypeExt, MetadataExt, PermissionsExt};
     use std::os::unix::net::{UnixListener, UnixStream};
     use std::path::Path;
@@ -215,7 +217,8 @@ mod unix_impl {
     use std::thread::{self, JoinHandle};
     use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-    const ACCEPT_POLL: Duration = Duration::from_millis(50);
+    /// Rest after a failed accept, so the loop does not spin.
+    const ACCEPT_ERROR_PAUSE: Duration = Duration::from_millis(50);
 
     /// Upper bound on how long a write to a profile's socket may block.
     const WRITE_TIMEOUT: Duration = Duration::from_secs(5);
@@ -312,6 +315,16 @@ mod unix_impl {
         result
     }
 
+    /// Sleeps until a caller connects, or the other end of `woken` closes.
+    fn wait_for_caller(listener: &UnixListener, woken: &UnixStream) {
+        let mut fds = [
+            PollFd::new(listener.as_fd(), PollFlags::POLLIN),
+            PollFd::new(woken.as_fd(), PollFlags::POLLIN),
+        ];
+        // A failed wait (a signal, say) just means looking again at once.
+        let _ = poll(&mut fds, PollTimeout::NONE);
+    }
+
     /// Multi-profile Unix domain socket probe server for Slice 0.
     ///
     /// Listens on a `0600` Unix socket, accepts concurrent Chrome profile
@@ -328,12 +341,16 @@ mod unix_impl {
         paused: Arc<AtomicBool>,
         next_req_id: AtomicU64,
         accept_thread: Option<JoinHandle<()>>,
+        /// Closed at the end, which wakes the thread that waits for callers.
+        wake: UnixStream,
     }
 
     impl ProbeServer {
         /// Binds a new probe server on `socket_path` with `0600` permissions.
         pub fn bind(socket_path: PathBuf) -> Result<Self, ChromeBridgeError> {
             let (listener, socket_identity) = bind_private(&socket_path)?;
+
+            let (wake, woken) = UnixStream::pair()?;
 
             let stop = Arc::new(AtomicBool::new(false));
             let profiles: Profiles = Arc::new(Mutex::new(HashMap::new()));
@@ -374,13 +391,13 @@ mod unix_impl {
                             });
                         }
                         Err(err) if err.kind() == io::ErrorKind::WouldBlock => {
-                            thread::sleep(ACCEPT_POLL);
+                            wait_for_caller(&listener, &woken);
                         }
                         Err(_) => {
                             if stop_bg.load(Ordering::Relaxed) {
                                 break;
                             }
-                            thread::sleep(ACCEPT_POLL);
+                            thread::sleep(ACCEPT_ERROR_PAUSE);
                         }
                     }
                 }
@@ -396,6 +413,7 @@ mod unix_impl {
                 paused,
                 next_req_id: AtomicU64::new(1),
                 accept_thread: Some(accept_thread),
+                wake,
             })
         }
 
@@ -560,6 +578,7 @@ mod unix_impl {
             if self.stop.swap(true, Ordering::Relaxed) {
                 return;
             }
+            let _ = self.wake.shutdown(Shutdown::Both);
             if let Some(handle) = self.accept_thread.take() {
                 let _ = handle.join();
             }
@@ -964,9 +983,8 @@ mod tests {
     /// direction could report `Ok` first and an oversize frame exited 0 (flaky in CI).
     ///
     /// The server here is a bare acceptor that holds each connection until the bridge closes it,
-    /// and the test waits for every round to be served before the next. `ProbeServer` polls for connections every
-    /// `ACCEPT_POLL`, and 300 back-to-back rounds finish inside one poll. A listener's queue
-    /// holds 128 on macOS (Rust's default `listen` backlog there; Linux's is far larger), so
+    /// and the test waits for every round to be served before the next: 300 back-to-back rounds
+    /// can outrun the acceptor. A listener's queue holds 128 on macOS (Rust's default `listen` backlog there; Linux's is far larger), so
     /// round 128 was refused with `ConnectionRefused` on a Mac, every run.
     #[cfg(unix)]
     #[test]

@@ -6,6 +6,7 @@ license.workspace = true
 description = "Agent HQ's built-in host for long-lived coding agents (pty hosting, state detection, control API)"
 
 [dependencies]
+hq-panics = { path = "../hq-panics" }
 hq-sandbox = { path = "../hq-sandbox" }
 hq-acp = { path = "../hq-acp" }
 hq-core = { path = "../hq-core" }
@@ -14,7 +15,7 @@ chrono = { workspace = true }
 # Blocking client: the host is threads, not async. No new crates, the workspace already links reqwest.
 reqwest = { workspace = true, features = ["blocking"] }
 portable-pty = "0.9"
-vt100 = "0.16"
+vt100 = "0.18.1"
 glob = "0.3"
 # The one-use browser challenge (already in the lock file).
 rand = { workspace = true }

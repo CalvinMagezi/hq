@@ -268,7 +268,7 @@ const STEP_ALMOST_READY: usize = 2;
 /// run's flags would have made it. Asking for a different address than the
 /// running one is refused rather than silently ignored.
 fn report_running(config: &HqConfig, args: &StartArgs, bind: &str, port: u16) -> Result<()> {
-    let ours = read_state().filter(|s| s.port == port && super::stop::is_alive(s.pid));
+    let ours = read_state().filter(|s| s.port == port && super::processes::is_alive(s.pid));
     let running = ours
         .as_ref()
         .map_or_else(|| config.web_bind.clone(), |s| s.bind.clone());
@@ -443,7 +443,7 @@ fn stop(_config: &HqConfig, json: bool) -> Result<()> {
     // since the server died, so only a process that still looks like `hq web` is signalled.
     let stopped = match read_state() {
         Some(s) if is_our_server(s.pid) => {
-            super::stop::kill_tree(s.pid);
+            super::processes::end(s.pid, super::stop::PATIENCE);
             true
         }
         _ => false,
@@ -639,7 +639,7 @@ async fn spawn_detached(
         }
         tokio::time::sleep(Duration::from_millis(250)).await;
     }
-    super::stop::kill_tree(child.id());
+    super::processes::end(child.id(), Duration::from_secs(1));
     bail!(
         "the background server did not answer within 20s. See {}",
         log.display()
@@ -670,7 +670,7 @@ fn stop_inheriting_std_handles() {
 
 // ─── Small helpers ──────────────────────────────────────────────────────
 
-enum Probe {
+pub(super) enum Probe {
     Hq,
     Other,
     Free,
@@ -678,7 +678,7 @@ enum Probe {
 
 /// Is an HQ server listening on `addr`? Only an `agent-hq` `/health` counts,
 /// so another program on the port is never mistaken for HQ.
-async fn probe(addr: SocketAddr) -> Probe {
+pub(super) async fn probe(addr: SocketAddr) -> Probe {
     let client = match reqwest::Client::builder()
         .timeout(Duration::from_secs(2))
         .no_proxy()
@@ -764,7 +764,7 @@ fn same_bind(a: &str, b: &str) -> bool {
 /// Is `pid` still a server this command started? `kill -0` alone would accept
 /// any process that inherited a dead server's pid.
 pub(crate) fn is_our_server(pid: u32) -> bool {
-    if !super::stop::is_alive(pid) {
+    if !super::processes::is_alive(pid) {
         return false;
     }
     #[cfg(unix)]

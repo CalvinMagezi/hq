@@ -18,6 +18,11 @@ on:
     workflows: ["CI"]
     types: [requested]
 
+# Only the newest commit of a branch needs its scan: its status is the one the gate waits for.
+concurrency:
+  group: personal-data-pr-${{ github.event.workflow_run.head_repository.full_name }}-${{ github.event.workflow_run.head_branch }}
+  cancel-in-progress: true
+
 permissions: {}
 
 jobs:

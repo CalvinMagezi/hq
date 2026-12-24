@@ -272,18 +272,33 @@ fn find_untagged_recent_notes(dir: &Path, results: &mut Vec<PathBuf>, limit: usi
     }
 }
 
+/// A model's word as one YAML value: plain when nothing in it means something to YAML, else quoted.
+fn yaml_word(word: &str) -> String {
+    let plain = |c: char| c.is_alphanumeric() || matches!(c, '-' | '_' | '/');
+    if word.starts_with(char::is_alphabetic) && word.chars().all(plain) {
+        word.to_string()
+    } else {
+        serde_json::Value::from(word).to_string()
+    }
+}
+
 fn update_note_metadata(path: &Path, category: Option<&str>, tags: &[String]) -> Result<()> {
     let raw = std::fs::read_to_string(path)?;
     // Hand-written notes sometimes start with a blank line before the fence.
     let content = raw.trim_start();
 
+    // The person's own category stays, and two of them would make the header unreadable.
+    let has_category = split_frontmatter(content)
+        .0
+        .is_some_and(|fm| fm.lines().any(|l| l.starts_with("category:")));
     let category_line = category
-        .map(|c| format!("category: {c}\n"))
+        .filter(|_| !has_category)
+        .map(|c| format!("category: {}\n", yaml_word(c)))
         .unwrap_or_default();
     let tag_yaml = format!(
         "{category_line}tags:\n{}",
         tags.iter()
-            .map(|t| format!("  - {t}"))
+            .map(|t| format!("  - {}", yaml_word(t)))
             .collect::<Vec<_>>()
             .join("\n")
     );
@@ -303,13 +318,14 @@ fn update_note_metadata(path: &Path, category: Option<&str>, tags: &[String]) ->
         (None, _) => format!("---\n{tag_yaml}\n---\n\n{content}"),
     };
 
-    hq_core::fs_atomic::write_atomic(path, new_content.as_bytes())?;
+    // Whole or not at all: this is the person's own note.
+    hq_vault::notes::write_atomic(path, new_content.as_bytes())?;
     Ok(())
 }
 
 #[cfg(test)]
 mod tests {
-    use super::update_note_metadata;
+    use super::{update_note_metadata, yaml_word};
 
     #[test]
     fn a_local_triage_writes_tags_without_a_category() {
@@ -321,6 +337,14 @@ mod tests {
             std::fs::read_to_string(&path).unwrap(),
             "---\ntitle: x\ntags:\n  - edge-ai\n---\nbody\n"
         );
+    }
+
+    #[test]
+    fn a_word_yaml_would_read_as_something_else_is_quoted() {
+        assert_eq!(yaml_word("edge-ai"), "edge-ai");
+        assert_eq!(yaml_word("note: big"), "\"note: big\"");
+        assert_eq!(yaml_word("#rust"), "\"#rust\"");
+        assert_eq!(yaml_word("2026"), "\"2026\"");
     }
 
     fn tagged(before: &str) -> String {
@@ -343,6 +367,10 @@ mod tests {
             "---\ncategory: area\ntags:\n  - a\n  - b\n---\nbody\n"
         );
         assert_eq!(tagged("body\n"), format!("---\n{tags}---\n\nbody\n"));
+        assert_eq!(
+            tagged("---\ncategory: mine\n---\nbody\n"),
+            "---\ncategory: mine\ntags:\n  - a\n  - b\n---\nbody\n"
+        );
         let kept = "---\ntags: [x]\n---\nbody\n";
         assert_eq!(tagged(kept), kept);
         assert_eq!(

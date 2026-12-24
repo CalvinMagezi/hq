@@ -331,12 +331,14 @@ async fn supervise(
     let target: Arc<dyn Target> = Arc::new(DbTarget::new(db, vault_path.clone()));
     let engine_config = EngineConfig::with_debounce(config.debounce());
     let mut caught_up_without_watcher = false;
+    let mut last_trouble = String::new();
 
     while !shutdown.is_triggered() {
         let (tx, rx) = tokio::sync::mpsc::channel(CHANNEL_CAPACITY);
         match VaultWatcher::start(&vault_path, &config, tx) {
             Ok(watcher) => {
                 info!(backend = ?watcher.backend, "vault watch: watching Notebooks/ for edits");
+                last_trouble.clear();
                 if let Ok(mut slot) = stats.watcher.lock() {
                     *slot = Some((watcher.backend, watcher.stats.clone()));
                 }
@@ -360,7 +362,12 @@ async fn supervise(
                 warn!("vault watch: pipeline stopped unexpectedly; restarting");
             }
             Err(e) => {
-                warn!(error = %e, "vault watch: not watching; the scheduled scan keeps the index current");
+                // Tried again every minute, so the same trouble is said once.
+                let trouble = e.to_string();
+                if trouble != last_trouble {
+                    warn!(error = %e, "vault watch: not watching; the scheduled scan keeps the index current");
+                    last_trouble = trouble;
+                }
                 stats.record_error(&e);
                 if !caught_up_without_watcher {
                     caught_up_without_watcher = true;
