@@ -195,11 +195,12 @@ fn the_summary_reads_as_one_plain_sentence() {
         declined: 1,
         helpers_stopped: 2,
         unsandboxed: 1,
+        terminals_closed: 1,
         ..Report::default()
     };
     assert_eq!(
         report.summary(),
-        "HQ took back 3 computer permissions, ended 1 approval to run a helper without its sandbox, declined 1 waiting request and stopped 2 helpers. Stopped helpers keep their work and can be resumed."
+        "HQ took back 3 computer permissions, ended 1 approval to run a helper without its sandbox, declined 1 waiting request, closed 1 open terminal and stopped 2 helpers. Stopped helpers keep their work and can be resumed."
     );
     assert!(!report.summary().contains('\u{2014}'), "no em dash");
 }

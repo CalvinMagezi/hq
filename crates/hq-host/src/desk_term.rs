@@ -191,6 +191,7 @@ mod tests {
             "agent.remove",
             "agent.resume",
             "host.exec",
+            "host.terminal_open",
         ] {
             let err = call(&json!({"method": m, "params": {}}), 0).unwrap_err();
             assert_eq!(err.0, "desk_refused", "{m}");

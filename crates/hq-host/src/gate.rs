@@ -63,6 +63,8 @@ const ALLOWED: &[&str] = &[
     "pr.checks",
     "pr.merge",
     "host.exec",
+    // A shell of the owner's own that stays open (`crate::terminal`): what `host.exec` can do, kept.
+    "host.terminal_open",
     "host.tool_run",
     "host.tool_clear",
     "secret.deliver",
@@ -263,6 +265,7 @@ mod tests {
             "pr.checks",
             "pr.merge",
             "host.exec",
+            "host.terminal_open",
             "host.tool_run",
             "host.tool_clear",
             "secret.deliver",
