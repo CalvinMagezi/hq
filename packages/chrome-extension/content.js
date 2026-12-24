@@ -137,6 +137,9 @@
       bits.push("filled from a saved login, value withheld");
     } else if (el.tagName === "INPUT" && (el.type || "").toLowerCase() === "password") {
       bits.push("password, value withheld");
+    } else if (credentialFieldReason(el) || literalRefusal(el)) {
+      // The fields a screenshot masks: a password shown as plain text, a card, a code, a key.
+      if (el.value) bits.push("card, code or password, value withheld");
     } else if (role === "textbox" || role === "searchbox" || role === "combobox") {
       const value = el.isContentEditable ? el.textContent : el.value;
       if (value) bits.push(`value="${clip(String(value), MAX_VALUE_CHARS)}"`);
@@ -759,7 +762,7 @@
   const MASK_ATTR = "data-hq-masked";
   function secretFields() {
     const found = [...document.querySelectorAll("input, textarea")].filter(
-      (el) => isPassword(el) || credentialFieldReason(el),
+      (el) => isPassword(el) || credentialFieldReason(el) || literalRefusal(el),
     );
     // A filled field is masked wherever it is, whatever its type has become since.
     return [...new Set([...found, ...filledElements()])];
