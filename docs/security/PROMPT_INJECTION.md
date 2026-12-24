@@ -38,8 +38,7 @@ normal and the `BypassPermissions` paths.
    - `harness_session_logs`, `host_read`,
      `session_search`;
    - the note-reading vault tools (`vault_read`, `vault_batch_read`,
-     `vault_read_section`, `vault_search`, `vault_find`,
-     `vault_find_similar`, `vault_context`, `context_packet`, and the `hq`
+     `vault_read_section`, `vault_search`, `find`, `vault_find_similar`, `vault_context`, `context_packet`, and the `hq`
      shortcut gateway). `context_packet` and the per-child packets from
      `spawn_subagents` (`context_need`) fence every excerpt as reference data
      in a `<vault_note>` block, escape both fence tags inside note text, and
@@ -53,12 +52,15 @@ normal and the `BypassPermissions` paths.
      for good, also after the owner edits it. A note with no record for its current bytes (edited
      outside HQ's tools, synced in), a path outside the vault, or a session with no database stays
      tainting. Review or acceptance changes nothing. The note searches `vault_search`,
-     `vault_find` and `vault_find_similar` follow the same rule over what they return
+     `find` and `vault_find_similar` follow the same rule over what they return
      (`GovernedTool::owner_results_only`): the chat stays clean only when the answer parses and
      every `path` in it, and every path in a `related` list, is a note that passes the same check,
      with at most 60 paths. Anything else (one other note, an odd shape, a longer answer) taints.
      Context tools (`vault_context` and the rest) return excerpts without a path per piece, so they
-     always taint;
+     always taint. `find` also answers from chats, and only its notes carry a `path`, so it keeps
+     outside words out of the rest itself: a message is quoted only when the owner typed it or
+     the reply read nothing outside (or the owner marked it safe), and a summary only when its
+     block is clean. Anything else is a pointer for `history_restore`, which taints;
    - any tool in the `remote_mcp` category;
    - a file or shell tool that opens the same words where they lie (`governance/local_reads.rs`):
      `read_file`, `read_symbol`, `document_outline` and `grep` on a note, on an attached file under
@@ -67,7 +69,7 @@ normal and the `BypassPermissions` paths.
      judges it, so the owner's own notes stay clean, as do HQ's skills and the code in the owner's
      work folders. `office_edit`, `office_part` and `vault_outline` count for a note that came in
      from outside, not for one HQ wrote;
-   - a task tool whose answer names a task marked `origin_tainted` (a meeting, an invitation, a
+   - a task tool, or `find`, whose answer names a task marked `origin_tainted` (a meeting, an invitation, a
      chat that had read outside text). This one counts as an earlier turn's mark, see below.
 
    A turn can also start tainted (`NativeHqHooks::untrusted_input`): a message that carries an

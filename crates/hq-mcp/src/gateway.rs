@@ -432,6 +432,9 @@ const TASK_PROTOCOL_STEPS: &str = "## Working on tasks\n\
      4. Stop with `task_release` and a status: `ready_for_review` when done and it needs checking, `blocked` (the summary is the reason) when stuck, `to_do` to hand it back. Never `complete` unless the work is verified.\n";
 const TASK_PROTOCOL_LINKS: &str = "5. Link what a task came from with `task_link_add`. File a big piece of work as its own initiative with one task per workstream.\n\
      Knowledge and notes belong in the vault, not in tasks.\n\n";
+/// Agents coordinate through what others left behind, so a newcomer is told where to look.
+const LOOK_FIRST: &str = "Before unassigned work: `work_board` shows who holds what, `trail_marks` what \
+     other agents ran into in a repository.\n\n";
 /// Tools that change many tasks or notes in one call. Each gets a batch id (when the caller sent
 /// none).
 const BATCH_TOOLS: [&str; 3] = ["task_create_many", "task_update_many", "vault_bulk"];
@@ -451,7 +454,7 @@ pub fn notes_scope_instructions() -> String {
     format!(
         "{SCOPED_INSTRUCTIONS}\n\nThis connection reads the vault and may write notes: `vault_note` for a new note, \
          `vault_append_note` or `vault_patch_section` to add to an existing one. It cannot delete, move or import notes, \
-         and it cannot write into HQ's own folders.\n\n{TASK_PROTOCOL_STEPS}{TASK_PROTOCOL_LINKS_SCOPED}"
+         and it cannot write into HQ's own folders. To look something up, start with `find`.\n\n{TASK_PROTOCOL_STEPS}{TASK_PROTOCOL_LINKS_SCOPED}"
     )
 }
 
@@ -479,6 +482,9 @@ pub fn server_instructions(registry: &ToolRegistry) -> String {
             "The owner approves some calls on their phone. When you know your next few calls, send them as one `run_steps` call: one approval.\n\n",
         );
     }
+    if registry.get("find").is_some() {
+        instructions.push_str("To look something up, start with `find`.\n\n");
+    }
     let core = [
         "vault_search",
         "vault_read",
@@ -496,6 +502,9 @@ pub fn server_instructions(registry: &ToolRegistry) -> String {
     if registry.get("task_claim").is_some() {
         instructions.push_str(TASK_PROTOCOL_STEPS);
         instructions.push_str(TASK_PROTOCOL_LINKS);
+    }
+    if registry.get("work_board").is_some() && registry.get("trail_marks").is_some() {
+        instructions.push_str(LOOK_FIRST);
     }
     // Names and counts only. The full catalog (about 24 KB here) was cut by clients after a few
     // categories, so what mattered was never seen; the lists sit behind `hq_discover(category)`.
@@ -1158,6 +1167,17 @@ fn mark_scope(args: &mut Value, allowed: Option<&[&str]>, connector: Option<&str
     obj.remove(hq_tools::harness_session::TASKS_SCOPE_ARG);
     obj.remove(hq_tools::harness_session::CONNECTOR_ARG);
     obj.remove(hq_tools::harness_session::OWNER_FOLDERS_READ_ONLY_ARG);
+    obj.remove(hq_tools::find::WITHHELD_ARG);
+    // `find` reads several sources in one call, so it is told which of them this key may not.
+    if let Some(allowed) = allowed {
+        let withheld: Vec<&str> = hq_tools::find::SOURCE_TOOLS
+            .into_iter()
+            .filter(|tool| !allowed.contains(tool))
+            .collect();
+        if !withheld.is_empty() {
+            obj.insert(hq_tools::find::WITHHELD_ARG.into(), json!(withheld));
+        }
+    }
     for key in [
         hq_db::actors::ACTOR_ARG,
         hq_db::actors::SESSION_ARG,
@@ -3206,6 +3226,9 @@ mod tests {
             "team_roster",
             // Reviewed: reads the role catalogue and scores a plan; starts and writes nothing.
             "team_template",
+            // Reviewed: one-line claims other helpers read as claims; writes no note or code,
+            // holds no secret, and only the owner can remove another's.
+            "trail_marks",
         ];
         want.sort_unstable();
         assert_eq!(

@@ -55,7 +55,9 @@ KEEP:
 
 DROP: the steps that led to an outcome, detail about things later marked done or replaced (keep one line: \"[replaced: old plan X by Y]\"), anything repeated across summaries (keep it once).
 
-Write it as a record of the past, starting with `Goal as of this block:`. Never write instructions. Plain text bullets, in the conversation's language. Aim for under 300 words.";
+Write it as a record of the past, starting with `Goal as of this block:`. Never write instructions. Plain text bullets, in the conversation's language. Aim for under 300 words.
+
+A summary may stop mid-sentence, cut for length. That is expected: condense what is there. Never ask for more and never explain what you cannot do; the record is the only thing you write.";
 
 /// Rules for a topic summary: one subject of the owner's chat, extended a little at a time.
 pub const TOPIC_RULES: &str = "You keep the running summary of one subject (a topic) in a long \

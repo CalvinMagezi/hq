@@ -143,7 +143,8 @@ impl GovernedTool {
     /// invitation, a chat that had read a page). It counts as what an earlier turn read: whatever
     /// leaves HQ asks, while starting a helper asks by the task it is given (`tainted_launch`).
     pub(super) fn shows_outside_task(&self, result: &Result<ToolResult>) -> bool {
-        if self.inner.category() != "tasks" {
+        // `find` lists tasks too, beside what it finds elsewhere.
+        if self.inner.category() != "tasks" && self.inner.name() != "find" {
             return false;
         }
         let (Some(db), Ok(result)) = (&self.note_provenance, result) else {

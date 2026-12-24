@@ -49,6 +49,7 @@ pub mod email_reply;
 pub mod epic_plan;
 pub mod external_runner;
 pub mod finance;
+pub mod find;
 pub mod github;
 #[cfg(feature = "gws")]
 pub mod gws;
@@ -123,6 +124,7 @@ pub mod topic_manage;
 pub mod topic_read;
 pub mod trace;
 pub mod trace_export;
+pub mod trail_marks;
 pub mod usage_forecast;
 pub mod vault;
 pub mod vault_bulk;

@@ -355,13 +355,19 @@ pub fn drop_reaching(conn: &Connection, thread_id: &str, from: &str) -> Result<u
         .query_map(params![thread_id, cut.0, cut.1], |row| row.get(0))?
         .collect::<rusqlite::Result<_>>()?;
     for id in &doomed {
-        conn.execute(
-            "UPDATE thread_folds SET superseded_by = NULL WHERE superseded_by = ?1",
-            params![id],
-        )?;
-        conn.execute("DELETE FROM thread_folds WHERE id = ?1", params![id])?;
+        remove(conn, id)?;
     }
     Ok(doomed.len())
+}
+
+/// Deletes one block. The blocks it had absorbed become active again.
+pub fn remove(conn: &Connection, id: &str) -> Result<()> {
+    conn.execute(
+        "UPDATE thread_folds SET superseded_by = NULL WHERE superseded_by = ?1",
+        params![id],
+    )?;
+    conn.execute("DELETE FROM thread_folds WHERE id = ?1", params![id])?;
+    Ok(())
 }
 
 #[cfg(test)]
