@@ -264,6 +264,16 @@ impl HqTool for HarnessSessionSpawnTool {
         let cfg = crate::harness_session::agent_host_config();
         hq_core::types::ValidationResult::unless(unsandboxed::refusal(args, &cfg))
     }
+    async fn cannot_run_now(&self, args: &Value) -> Option<String> {
+        // Only a start that asks the owner, and only when it names its computer: with none named HQ
+        // picks one that can take it.
+        let host = arg_str(args, "host");
+        if !unsandboxed::requested(args) || host.is_empty() {
+            return None;
+        }
+        crate::host_ready::blocked(&host, crate::host_ready::Needs::Unlocked).await
+    }
+
     async fn execute(&self, args: Value) -> Result<Value> {
         // Kept as asked: a start that finds every slot taken is run again from these words.
         let asked = args.clone();

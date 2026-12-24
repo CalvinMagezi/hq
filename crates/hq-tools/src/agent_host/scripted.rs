@@ -789,6 +789,10 @@ impl HostBackend for ScriptedHost {
     fn agents(&self) -> Result<Vec<AgentInfo>, AgentHostError> {
         ScriptedHost::agents(self)
     }
+    fn lockdown_status(&self) -> Result<Value, AgentHostError> {
+        let status = self.json(&["host", "status"], self.command_timeout)?;
+        Ok(status.get("lockdown").cloned().unwrap_or(Value::Null))
+    }
     fn agent(&self, target: &str) -> Result<Option<AgentInfo>, AgentHostError> {
         ScriptedHost::agent(self, target)
     }
