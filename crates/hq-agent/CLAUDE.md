@@ -42,7 +42,7 @@ Notes for working under `crates/hq-agent/`, moved out of the root `CLAUDE.md` so
   prompt or the tool list (the cached prefix). Keep it that way; a hint that depended on what the
   person had used would break `docs/security/ADOPTION_DATA.md`. Shown and followed hints are
   counted in `hq_db::tool_routing`.
-- **Tool pictures.** A tool on `hq_tool_api::pictures::TOOLS` (today `look_at_image`) returns files
+- **Tool pictures.** A tool on `hq_tool_api::pictures::TOOLS` (today `look_at_image` and `computer_screen`) returns files
   under `_hq_pictures`; `HqToolAdapter` turns them into `ToolResultContent::image`, the session stashes
   them by call id (`session/tool_pictures.rs`) and `process_tool_results` puts them on the `Tool`
   message's `image_parts`. `limit_for_request` keeps at most four in a request and none from before the

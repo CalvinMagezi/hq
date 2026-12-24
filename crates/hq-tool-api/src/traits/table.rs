@@ -127,6 +127,7 @@ pub(super) const TABLE: &[(&str, &[Trait])] = &[
     ("host_update", &[]),
     ("job_card", &[ZoneC, OwnerAttested]),
     ("my_tool", &[UntrustedSource, ZoneC, NoticeR3, OwnerAttested]),
+    ("computer_screen", &[UntrustedSource, OwnerAttested]),
     ("phone_adb", &[OwnerAttested]),
     ("pr_merge", &[ZoneB, OwnerAttested]),
     ("report_blocked", &[KeySession, OwnToolNoAsk]),

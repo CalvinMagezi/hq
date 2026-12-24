@@ -31,6 +31,7 @@ export const ROUTE_TABLE: RouteRow[] = [
   { web: '/tasks?view=timeline', phone: 'hq://web/timeline', replaces: [] },
   { web: '/reminders', phone: 'hq://settings/reminders', replaces: [] },
   { web: '/activity', phone: 'hq://web/activity', replaces: [] },
+  { web: '/screen', phone: 'hq://web/screen', replaces: [] },
   { web: '/helpers', phone: 'hq://helpers', replaces: ['/sessions'] },
   { web: '/helpers/:id', phone: 'hq://helpers/{id}', replaces: ['/sessions?id={id}'] },
   { web: '/inbox', phone: 'hq://inbox', replaces: ['/notifications'] },

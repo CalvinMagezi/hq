@@ -11,6 +11,7 @@ hq-sandbox = { path = "../hq-sandbox" }
 hq-acp = { path = "../hq-acp" }
 hq-core = { path = "../hq-core" }
 hq-mods = { path = "../hq-mods" }
+hq-screen = { path = "../hq-screen" }
 chrono = { workspace = true }
 # Blocking client: the host is threads, not async. No new crates, the workspace already links reqwest.
 reqwest = { workspace = true, features = ["blocking"] }

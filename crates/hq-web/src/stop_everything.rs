@@ -74,6 +74,8 @@ pub struct Report {
     /// Phone sessions (HQ working on the owner's phone through USB debugging) that were open and
     /// are now ended.
     pub phone_sessions: usize,
+    /// Computers HQ had been allowed to click and type on, now closed to it.
+    pub screens: usize,
     /// Terminals HQ had open on a computer, now closed.
     pub terminals_closed: usize,
     /// Helper starts that waited for a slot, now dropped.
@@ -99,6 +101,7 @@ impl Report {
             && self.approvals_voided == 0
             && self.agent_keys_paused == 0
             && self.phone_sessions == 0
+            && self.screens == 0
             && self.terminals_closed == 0
             && self.waiting_starts == 0
             && self.helpers_stopped == 0
@@ -199,6 +202,12 @@ impl Report {
             done.push(format!(
                 "ended {}",
                 count(self.phone_sessions, "phone session")
+            ));
+        }
+        if self.screens > 0 {
+            done.push(format!(
+                "ended its control of {}",
+                count(self.screens, "computer screen")
             ));
         }
         if self.terminals_closed > 0 {
@@ -336,6 +345,11 @@ pub fn run(db: &Database) -> Report {
         let (ended, failed) = hq_tools::phone_adb::end_phone_sessions();
         r.phone_sessions = ended;
         r.failed.extend(failed);
+        Ok(())
+    });
+
+    step(&mut report, "the control of screens", |r| {
+        r.screens = hq_tools::computer_screen::end_all();
         Ok(())
     });
 

@@ -14,6 +14,8 @@ enum class WebPage(val slug: String, @StringRes val title: Int, @StringRes val s
     Timeline("timeline", R.string.web_timeline, R.string.web_line_timeline, "/tasks?view=timeline"),
     /** What helpers and connections did, and what can get in. */
     Activity("activity", R.string.web_activity, R.string.web_line_activity, "/activity"),
+    /** A computer's screen, to see it and to click and type on it. */
+    Screen("screen", R.string.web_screen, R.string.web_line_screen, "/screen"),
     /** Only opened from the Public address screen, with the pending request as its entry. */
     Connect("connect", R.string.web_connect, R.string.web_line_connect, "/connect"),
     /** Another paired phone's whole web app, shown through the bridge while this phone shows that HQ. It keeps its own header. */

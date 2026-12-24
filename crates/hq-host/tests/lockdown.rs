@@ -88,6 +88,11 @@ fn lockdown_stops_every_agent_and_refuses_new_ones() {
         error_code(c.call("agent.spawn", sleeper("c"))),
         "locked_down"
     );
+    // The screen closes too: no picture and no clicks, though it still says what it is.
+    let click = json!({ "actions": [{ "type": "click", "x": 0.5, "y": 0.5 }] });
+    assert_eq!(error_code(c.call("screen.look", json!({}))), "locked_down");
+    assert_eq!(error_code(c.call("screen.act", click)), "locked_down");
+    c.call("screen.status", json!({})).unwrap();
     let status = c.call("host.status", json!({})).unwrap();
     assert_eq!(status["lockdown"]["source"], "operator");
     assert_eq!(read_lockdown(&run).unwrap().reason, "mass spawn");

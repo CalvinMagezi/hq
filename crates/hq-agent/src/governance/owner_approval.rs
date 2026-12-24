@@ -152,6 +152,9 @@ pub fn needs_owner(tool: &str, category: &str, args: &Value) -> bool {
     if tool == hq_tools::browser::TOOL {
         return hq_tools::browser::needs_owner_card(args);
     }
+    if tool == hq_tools::computer_screen::TOOL {
+        return hq_tools::computer_screen::needs_owner_card(args);
+    }
     if tool == hq_tool_api::office::OFFICE_TOOL {
         let action = args
             .get("action")
@@ -818,6 +821,10 @@ impl OwnerApproval {
                 && tool == hq_tools::browser::TOOL
                 && hq_tools::browser::sign_in::types_a_login(&held))
             .then(|| hq_tools::browser::sign_in::TAINT_NOTE.to_string())
+        });
+        let taint = taint.or_else(|| {
+            (because.tainted && tool == hq_tools::computer_screen::TOOL)
+                .then(|| hq_tools::computer_screen::TAINT_NOTE.to_string())
         });
         let taint = taint.or_else(|| {
             (because.tainted && tool == hq_tools::phone_adb::TOOL)

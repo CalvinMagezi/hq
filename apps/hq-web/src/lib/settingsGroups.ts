@@ -23,7 +23,7 @@ export interface SettingsRowDef {
   id: string
   label: StringKey
   /** Null for a row that acts instead of opening a page (Sign out this browser). */
-  path: SettingsPath | '/activity' | '/helpers' | '/tasks' | '/reminders' | null
+  path: SettingsPath | '/activity' | '/screen' | '/helpers' | '/tasks' | '/reminders' | null
 }
 
 export interface SettingsGroupDef {
@@ -64,6 +64,7 @@ export function allSettingsGroups({ lite, hub }: WhereHqRuns): SettingsGroupDef[
         { id: 'work_tasks', label: 'row_work_tasks', path: '/tasks' },
         { id: 'work_reminders', label: 'row_work_reminders', path: '/reminders' },
         { id: 'work_helpers', label: 'row_work_helpers', path: '/helpers' },
+        { id: 'work_screen', label: 'row_work_screen', path: '/screen' },
       ],
     },
     {
@@ -113,7 +114,7 @@ export function allSettingsGroups({ lite, hub }: WhereHqRuns): SettingsGroupDef[
 }
 
 /** The rows Home lists: the short screen. The rest hang off these pages (see `relatedRows`) or are found by search. */
-const SHOWN = new Set(['work_tasks', 'work_helpers', 'devices', 'keys', 'notifications', 'time', 'version', 'data', 'signout', 'safety', 'folders', 'access', 'activity', 'backup'])
+const SHOWN = new Set(['work_tasks', 'work_helpers', 'work_screen', 'devices', 'keys', 'notifications', 'time', 'version', 'data', 'signout', 'safety', 'folders', 'access', 'activity', 'backup'])
 
 /** Lite has no other door to its tasks and reminders, so Lite keeps both on Home. */
 const LITE_SHOWN = new Set(['work_reminders'])

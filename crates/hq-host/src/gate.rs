@@ -29,7 +29,8 @@ pub const GATE_DENIED_EXIT: i32 = 64;
 /// from a fixed list of places by id (`crate::clean`); there is no method that takes a path. The two
 /// `host.ops_*` methods restart one of HQ's own services, stop a process HQ started, sleep or
 /// restart the machine (`crate::ops`); none takes a command, a service name or a bare process
-/// number. The four
+/// number. The three `screen.*` methods are the computer's own screen (`hq_screen`): one still
+/// picture, and pointer and key actions from a fixed list. A locked-down host refuses both. The four
 /// `host.restore_*` methods keep a picture of a git repository around a command and put back what the
 /// command changed, by point id (`crate::restore`); none takes a command or a ref name.
 const ALLOWED: &[&str] = &[
@@ -75,6 +76,9 @@ const ALLOWED: &[&str] = &[
     "desktop.mod_set",
     "desktop.mod_undo",
     "desktop.mod_remove",
+    "screen.status",
+    "screen.look",
+    "screen.act",
     "e2e.open",
     "e2e.call",
     "e2e.close",
@@ -276,6 +280,9 @@ mod tests {
             "desktop.mod_set",
             "desktop.mod_undo",
             "desktop.mod_remove",
+            "screen.status",
+            "screen.look",
+            "screen.act",
             "e2e.open",
             "e2e.call",
             "e2e.close",

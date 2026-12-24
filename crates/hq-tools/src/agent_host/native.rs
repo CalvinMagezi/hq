@@ -51,6 +51,8 @@ const LANE_CALL_TIMEOUT: Duration = Duration::from_secs(70);
 const BROWSER_CALL_TIMEOUT: Duration = Duration::from_secs(40);
 /// A phone operation: the host's own limits add up to a few minutes for an install (three reads of
 /// the phone, the file check, the install itself), and it answers when it is done or has failed.
+/// A picture of a screen, or a list of clicks and keys, typing included.
+const SCREEN_CALL_TIMEOUT: Duration = Duration::from_secs(45);
 const PHONE_CALL_TIMEOUT: Duration = Duration::from_secs(300);
 const PHONE_LOOK_TIMEOUT: Duration = Duration::from_secs(60);
 const BROWSER_METHODS: [&str; 24] = [
@@ -835,6 +837,19 @@ impl HostBackend for NativeBackend {
             _ => PHONE_LOOK_TIMEOUT,
         };
         self.call_within(method, params.clone(), within)
+    }
+
+    fn screen(&self, method: &str, params: &Value) -> Result<Value, AgentHostError> {
+        // Only the screen methods, and never through a desktop-terminal name.
+        if self.desk_name.is_some()
+            || !matches!(method, "screen.status" | "screen.look" | "screen.act")
+        {
+            return Err(AgentHostError::Api {
+                code: "unsupported".into(),
+                message: format!("{method} is not something that host can do"),
+            });
+        }
+        self.call_within(method, params.clone(), SCREEN_CALL_TIMEOUT)
     }
 
     fn browser(&self, method: &str, params: &Value) -> Result<Value, AgentHostError> {

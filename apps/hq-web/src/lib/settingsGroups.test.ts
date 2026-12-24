@@ -35,7 +35,7 @@ describe('the short Settings list (the board, 2026-12-06)', () => {
     const rows = settingsGroups(HERE).flatMap((g) => g.rows.map((r) => t(r.label)))
     expect(rows).toEqual([
       'Other devices',
-      'Tasks', 'Helpers',
+      'Tasks', 'Helpers', 'Computer screens',
       'AI service and keys',
       'Notifications', 'Time zone', 'Install and version', 'Data used', 'Sign out this browser',
       'What HQ may do', 'Folders helpers may use', 'Access', 'Activity',

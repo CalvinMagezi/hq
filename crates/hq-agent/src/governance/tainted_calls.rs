@@ -201,6 +201,13 @@ pub(super) fn tainted_reason_for(
         hq_tools::phone_adb::TOOL if hq_tools::phone_adb::tainted_asks(args) => {
             Some("would change something on the owner's phone".into())
         }
+        // One yes opens a computer's screen for a while. Pictures of the screen do not end that,
+        // but text from beyond the owner's computers does: each step is asked again.
+        hq_tools::computer_screen::TOOL
+            if hq_tools::computer_screen::drives(args) && taint.read_beyond_own_computers() =>
+        {
+            Some("would click and type on your computer".into())
+        }
         // `web_fetch` and `web_search` never ask: `web_refusal` decides them mechanically.
         _ => hq_tools::device_actions::tainted_reason(tool, args),
     }
@@ -888,5 +895,21 @@ mod tests {
                 );
             }
         }
+    }
+
+    /// Looking at a screen does not end the control the owner allowed; text from anywhere else
+    /// makes every click ask again.
+    #[test]
+    fn a_screen_look_does_not_pause_screen_control_and_a_web_page_does() {
+        let tool = hq_tools::computer_screen::TOOL;
+        let act = json!({"action": "act", "host": "desk", "actions": [{"type": "move"}]});
+        let look = json!({"action": "look", "host": "desk"});
+        let seen = TaintTracker::new();
+        seen.mark(tool);
+        assert_eq!(tainted_reason(tool, &act, &TaintTracker::new()), None);
+        assert_eq!(tainted_reason(tool, &act, &seen), None);
+        seen.mark("web_search");
+        assert!(tainted_reason(tool, &act, &seen).is_some());
+        assert_eq!(tainted_reason(tool, &look, &seen), None);
     }
 }

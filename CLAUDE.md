@@ -75,7 +75,7 @@ placeholders (`example.com`, `hq.example.ts.net`, `<owner>/<repo>`).
 
 ## Rules
 
-- All source lives in `crates/`, with standard Rust conventions (snake_case).
+- All source lives in `crates/`.
 - `.vault/` is the center: shared memory, context engine, knowledge base.
 - Frontmatter is parsed with the `gray_matter` crate.
 - **No job queue**: the filesystem job queue (`_jobs/`) is retired. All work
@@ -125,6 +125,7 @@ assistant loads when it works there. Start from the file nearest the code you ar
 | `crates/hq-pack/CLAUDE.md` | Deployment packs (parked) |
 | `crates/hq-relay/CLAUDE.md` | Discord and Telegram |
 | `crates/hq-rights/CLAUDE.md` | Data rights (parked) |
+| `crates/hq-screen/CLAUDE.md` | Screen control |
 | `crates/hq-tool-catalogue/CLAUDE.md` | The tool catalogue |
 | `crates/hq-tools/CLAUDE.md` | HQ tools, harness sessions and the features built on them |
 | `crates/hq-tools-web/CLAUDE.md` | Web tools and remote MCP servers |
@@ -187,7 +188,6 @@ can reach 100 GB or more in weeks.
 
 - On macOS, a weekly launchd job (`com.agent-hq.cargo-gc`, optional) runs
   `scripts/cargo-gc.sh` at 4am Sunday.
-- Prefer `cargo nextest run -p <crate>` over a workspace-wide run.
 - Run `./scripts/cargo-gc.sh` after `./scripts/install-hq.sh` has built, installed
   and verified a release binary, rather than leaving `target/debug` around.
 
@@ -233,7 +233,7 @@ reference to them in old notes or skills as stale:
   touchpoint generators (morning brief, digest composer and similar), and the
   CodeProposal approve-and-run path.
 - The Cursor and Claude Code singleton tools (replaced by `harness_session`),
-  browser and computer-use automation (two bounded exceptions: the owner's own-apps e2e test lane, `docs/plans/e2e-browser-testing-and-desktop.md`; and the `HQ-BROWSER` MV3 Native Messaging bridge, `packages/chrome-extension/` and `hq chrome-bridge`, which the owner explicitly authorized as the replacement for the retired legacy Chrome extension bridge), and the
+  browser and computer-use automation (three bounded exceptions: screen control of your own computers, `crates/hq-screen/`; the owner's own-apps e2e test lane, `docs/plans/e2e-browser-testing-and-desktop.md`; and the `HQ-BROWSER` MV3 Native Messaging bridge, `packages/chrome-extension/` and `hq chrome-bridge`, which the owner explicitly authorized as the replacement for the retired legacy Chrome extension bridge), and the
   desktop, mobile, WhatsApp and Obsidian clients.
 - Plan mode (`PermissionMode::Plan`, `SessionMode`): HQ plans in tasks and the vault before it executes.
 - `hq-audio` (voice transcription), `hq-company` (company registry and secret

@@ -46,6 +46,8 @@ import appCss from '../../app.css?url'
 // is in the head only on /tasks, which the shell (made once, for the home address) lacks: React
 // reports the differing <link> as hydration error 418 and redraws the page.
 import '~/components/tasks/leaf.css'
+// The Screen page's styles, here for the same reason.
+import '~/components/screen/screen.css'
 import { t } from '~/strings'
 import { startDataCounter } from '~/lib/dataUsage'
 import { useCatchUp, useRefreshOn } from '~/lib/useRefreshOn'

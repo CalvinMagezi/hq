@@ -972,7 +972,8 @@ impl Conn {
             "events.poll" => self.poll_events(&params),
             m if m.starts_with("desktop.")
                 || m.starts_with("e2e.")
-                || m.starts_with("browser.") =>
+                || m.starts_with("browser.")
+                || m.starts_with("screen.") =>
             {
                 self.desk_arm(m, &params)
             }
