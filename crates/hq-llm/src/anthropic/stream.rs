@@ -5,6 +5,7 @@ use std::collections::HashMap;
 
 use super::wire::parse_usage;
 use crate::provider::{LlmError, StreamChunk};
+use crate::stream::Decoder;
 
 /// Mutable state threaded across streamed SSE frames.
 ///
@@ -37,37 +38,31 @@ impl AnthropicStreamState {
     fn tool_index_for(&self, block_index: u64) -> Option<usize> {
         self.tool_index_by_block.get(&block_index).copied()
     }
-
-    /// Whether a terminal `message_stop` frame has been seen.
-    pub(crate) fn is_done(&self) -> bool {
-        self.done_emitted
-    }
 }
 
-/// Drain every complete `\n`-terminated line from `buf`, parse `data:` frames,
-/// and translate them into [`StreamChunk`]s. Any partial trailing line is left
-/// in `buf` for the next byte chunk.
-pub(crate) fn drain_sse(
-    buf: &mut Vec<u8>,
-    state: &mut AnthropicStreamState,
-) -> Vec<Result<StreamChunk>> {
-    let mut out = Vec::new();
-    while let Some(pos) = buf.iter().position(|&b| b == b'\n') {
-        let line_bytes: Vec<u8> = buf.drain(..=pos).collect();
-        let line = String::from_utf8_lossy(&line_bytes);
-        let line = line.trim();
-        let Some(data) = line.strip_prefix("data:") else {
-            continue;
-        };
-        let data = data.trim();
-        if data.is_empty() {
-            continue;
+impl Decoder for AnthropicStreamState {
+    fn payload(&mut self, data: &str) -> Result<Vec<StreamChunk>> {
+        let json: serde_json::Value = serde_json::from_str(data)
+            .map_err(|e| LlmError::Network(format!("unreadable stream frame: {e}")))?;
+        if json["type"] == "error" {
+            return Err(crate::provider_error::classify(None, None, data).into());
         }
-        if let Ok(json) = serde_json::from_str::<serde_json::Value>(data) {
-            out.append(&mut handle_stream_json(&json, state));
-        }
+        Ok(handle_stream_json(&json, self))
     }
-    out
+
+    fn finished(&self) -> bool {
+        self.done_emitted
+    }
+
+    /// Closing without a `message_stop` is a cut reply, never a finished one: no `Done` is made
+    /// up, so the session keeps the partial text as a failed turn.
+    fn closed(&mut self, cause: Option<LlmError>) -> Result<Vec<StreamChunk>> {
+        Err(cause
+            .unwrap_or_else(|| {
+                LlmError::Network("the stream closed before message_stop (truncated)".into())
+            })
+            .into())
+    }
 }
 
 /// Translate a single decoded Anthropic stream event into zero or more
@@ -75,7 +70,7 @@ pub(crate) fn drain_sse(
 pub(super) fn handle_stream_json(
     json: &serde_json::Value,
     state: &mut AnthropicStreamState,
-) -> Vec<Result<StreamChunk>> {
+) -> Vec<StreamChunk> {
     let mut out = Vec::new();
     match json.get("type").and_then(|t| t.as_str()).unwrap_or("") {
         "message_start" => {
@@ -85,7 +80,7 @@ pub(super) fn handle_stream_json(
                     && !state.model_emitted
                 {
                     state.model_emitted = true;
-                    out.push(Ok(StreamChunk::ModelInfo(model.to_string())));
+                    out.push(StreamChunk::ModelInfo(model.to_string()));
                 }
                 if let Some(usage) = msg.get("usage") {
                     let (input, output, cache_read, cache_write) = parse_usage(Some(usage));
@@ -112,12 +107,12 @@ pub(super) fn handle_stream_json(
                     .unwrap_or("")
                     .to_string();
                 let tool_index = state.assign_tool_index(block_index);
-                out.push(Ok(StreamChunk::ToolCallDelta {
+                out.push(StreamChunk::ToolCallDelta {
                     index: tool_index,
                     id: Some(id),
                     name: Some(name),
                     arguments_delta: String::new(),
-                }));
+                });
             }
         }
         "content_block_delta" => {
@@ -128,14 +123,14 @@ pub(super) fn handle_stream_json(
                         if let Some(text) = delta.get("text").and_then(|t| t.as_str())
                             && !text.is_empty()
                         {
-                            out.push(Ok(StreamChunk::Text(text.to_string())));
+                            out.push(StreamChunk::Text(text.to_string()));
                         }
                     }
                     "thinking_delta" => {
                         if let Some(thinking) = delta.get("thinking").and_then(|t| t.as_str())
                             && !thinking.is_empty()
                         {
-                            out.push(Ok(StreamChunk::Reasoning(thinking.to_string())));
+                            out.push(StreamChunk::Reasoning(thinking.to_string()));
                         }
                     }
                     "input_json_delta" => {
@@ -144,12 +139,12 @@ pub(super) fn handle_stream_json(
                             .and_then(|p| p.as_str())
                             .unwrap_or("");
                         if let Some(tool_index) = state.tool_index_for(block_index) {
-                            out.push(Ok(StreamChunk::ToolCallDelta {
+                            out.push(StreamChunk::ToolCallDelta {
                                 index: tool_index,
                                 id: None,
                                 name: None,
                                 arguments_delta: partial.to_string(),
-                            }));
+                            });
                         }
                     }
                     // signature_delta and any future block deltas are ignored.
@@ -165,47 +160,17 @@ pub(super) fn handle_stream_json(
             }
         }
         "message_stop" => {
-            out.push(Ok(StreamChunk::Usage {
+            out.push(StreamChunk::Usage {
                 input_tokens: state.input_tokens,
                 output_tokens: state.output_tokens,
                 cache_read_tokens: state.cache_read_tokens,
                 cache_write_tokens: state.cache_write_tokens,
-            }));
-            out.push(Ok(StreamChunk::Done));
+            });
+            out.push(StreamChunk::Done);
             state.done_emitted = true;
-        }
-        "error" => {
-            let err = json.get("error");
-            let err_type = err
-                .and_then(|e| e.get("type"))
-                .and_then(|t| t.as_str())
-                .unwrap_or("");
-            let message = err
-                .and_then(|e| e.get("message"))
-                .and_then(|m| m.as_str())
-                .unwrap_or("stream error")
-                .to_string();
-            out.push(Err(stream_error_to_llm(err_type, message).into()));
         }
         // "ping" and "content_block_stop" carry no payload we surface.
         _ => {}
     }
     out
-}
-
-/// Map a mid-stream Anthropic `error` event to a structured [`LlmError`].
-fn stream_error_to_llm(err_type: &str, message: String) -> LlmError {
-    match err_type {
-        "overloaded_error" => LlmError::Overloaded,
-        "rate_limit_error" => LlmError::RateLimit { retry_after: None },
-        "authentication_error" | "permission_error" => LlmError::Auth {
-            status: 401,
-            message,
-        },
-        "api_error" => LlmError::ServerError {
-            status: 500,
-            message,
-        },
-        _ => LlmError::Other(anyhow::anyhow!("stream error: {message}")),
-    }
 }
