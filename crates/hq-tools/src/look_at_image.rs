@@ -241,7 +241,8 @@ impl HqTool for LookAtImageTool {
             raw.iter()
                 .map(|r| {
                     let full = resolve(&vault, r)?;
-                    prepare(&full, &dir).map(|p| (r.clone(), p))
+                    // A picture that trips the decoder fails this call; it does not end HQ.
+                    hq_panics::guarded(|| prepare(&full, &dir)).map(|p| (r.clone(), p))
                 })
                 .collect::<Result<Vec<_>>>()
         })

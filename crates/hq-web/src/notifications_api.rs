@@ -134,7 +134,7 @@ fn approval_from_row(row: &rusqlite::Row) -> rusqlite::Result<Option<serde_json:
         "pattern": pattern,
         "rule": rule,
         "tool": tool,
-        "args": args,
+        "args": shown_args(&args),
         "loses": verb.is_some(),
         "verb": verb,
         "thread_id": thread_id,
@@ -148,11 +148,27 @@ fn approval_from_row(row: &rusqlite::Row) -> rusqlite::Result<Option<serde_json:
     })))
 }
 
+/// The arguments as an app shows them: nothing in them may be there without showing.
+fn shown_args(args: &serde_json::Value) -> serde_json::Value {
+    use serde_json::Value;
+    match args {
+        Value::String(s) => Value::String(hq_core::text::show_hidden(s)),
+        Value::Array(items) => items.iter().map(shown_args).collect(),
+        Value::Object(map) => map
+            .iter()
+            .map(|(k, v)| (hq_core::text::show_hidden(k), shown_args(v)))
+            .collect(),
+        other => other.clone(),
+    }
+}
+
 /// HQ's own explanation from an approval's stored text, with the exact arguments and the fixed lines
 /// around them taken out: the card shows those as rows, and the exact request sits behind "Show the
 /// exact request". `None` when nothing else was said.
 pub(crate) fn hq_words(description: &str, args: &serde_json::Value) -> Option<String> {
-    let pretty = serde_json::to_string_pretty(args).unwrap_or_default();
+    // Written out as the card's text writes them, or the two would not match.
+    let pretty =
+        hq_core::text::show_hidden(&serde_json::to_string_pretty(args).unwrap_or_default());
     let mut text = description.to_string();
     if !pretty.is_empty() {
         text = text.replace(&pretty, "");

@@ -24,3 +24,20 @@ pub fn is_origin_tainted(conn: &Connection, task: &str) -> Result<bool> {
         .map(|v| v != 0)
         .unwrap_or(false))
 }
+
+/// Whether `text` names, by id or display id, a task whose words could have come from outside text.
+pub fn names_origin_tainted(conn: &Connection, text: &str) -> Result<bool> {
+    let words: std::collections::HashSet<&str> = text
+        .split(|c: char| !(c.is_ascii_alphanumeric() || c == '-' || c == '_'))
+        .collect();
+    let mut stmt =
+        conn.prepare_cached("SELECT id, display_id FROM tasks WHERE origin_tainted = 1")?;
+    let mut rows = stmt.query([])?;
+    while let Some(row) = rows.next()? {
+        let (id, display): (String, Option<String>) = (row.get(0)?, row.get(1)?);
+        if words.contains(id.as_str()) || display.is_some_and(|d| words.contains(d.as_str())) {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}

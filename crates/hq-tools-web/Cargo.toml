@@ -7,6 +7,7 @@ description = "HQ's web tools (search, fetch, the remote MCP bridge) and image g
 
 [dependencies]
 hq-core = { workspace = true }
+hq-panics = { workspace = true }
 hq-tool-api = { workspace = true }
 hq-llm = { workspace = true }
 hq-convert = { workspace = true }

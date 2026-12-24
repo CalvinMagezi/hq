@@ -64,7 +64,7 @@ fn command_path(vault_path: &Path, name: &str) -> PathBuf {
 /// frontmatter, so a renamed file can never disagree with its own lookup key.
 fn parse_command_file(path: &Path, name: &str) -> Option<CustomCommand> {
     let raw = std::fs::read_to_string(path).ok()?;
-    let matter = gray_matter::Matter::<gray_matter::engine::YAML>::new();
+    let matter = gray_matter::Matter::<hq_vault::frontmatter::NoteYaml>::new();
     let result = matter.parse(&raw);
 
     let description = result

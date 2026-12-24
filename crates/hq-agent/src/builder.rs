@@ -236,6 +236,8 @@ pub struct SessionBuilder {
     resume_allows: Vec<String>,
     /// Text the owner wrote themselves; see [`Self::owner_words`].
     owner_words: Vec<String>,
+    /// Text that reached the chat from outside; see [`Self::seen_words`].
+    seen_words: Vec<String>,
     /// A declared backend (or its model) the session's own turns run on, instead of the chain.
     pinned_model: Option<String>,
     /// Set once the session is pinned: its children then run on its provider, never on the
@@ -295,6 +297,7 @@ impl SessionBuilder {
             resumed_by_answer: false,
             resume_allows: Vec::new(),
             owner_words: Vec::new(),
+            seen_words: Vec::new(),
             pinned_model: None,
             pinned: false,
             pinned_backend: None,
@@ -574,6 +577,14 @@ impl SessionBuilder {
         self
     }
 
+    /// Text in the model's view that arrived from outside: files the owner attached, what an
+    /// earlier message quoted. Addresses in it count as seen, so `web_fetch` may open exactly
+    /// those, but it names no host as the owner's.
+    pub fn seen_words(mut self, words: impl IntoIterator<Item = String>) -> Self {
+        self.seen_words.extend(words);
+        self
+    }
+
     pub fn session_profile(mut self, profile: SessionProfile) -> Self {
         self.session_profile = profile;
         self
@@ -715,6 +726,9 @@ impl SessionBuilder {
         }
         for words in &self.owner_words {
             taint.note_owner_words(words);
+        }
+        for words in &self.seen_words {
+            taint.note_seen_text(words);
         }
         self.egress_gate = Some(Arc::new(hq_tools::egress_gate::Gate::new(
             self.config.egress.clone(),

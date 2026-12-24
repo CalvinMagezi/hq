@@ -125,6 +125,7 @@ impl EventHandler for Handler {
         let Some(text) = inbound_text(&msg, bot_id) else {
             return;
         };
+        let words = self.words(&msg, bot_id).await;
         let effective_channel_id = msg.channel_id.get();
         let effective_channel = ChannelId::new(effective_channel_id);
 
@@ -137,7 +138,7 @@ impl EventHandler for Handler {
         // Commands go by the words alone; the turn gets the files too.
         let lower = text.to_lowercase();
         if self
-            .reply_if_busy(&ctx, &msg, effective_channel, &text, &lower)
+            .reply_if_busy(&ctx, &msg, effective_channel, &text, &words)
             .await
         {
             return;
@@ -156,9 +157,12 @@ impl EventHandler for Handler {
             std::ops::ControlFlow::Break(()) => return,
             std::ops::ControlFlow::Continue(prompt) => prompt,
         };
-        let (content, images) = match replaced {
-            Some(prompt) => (prompt, Vec::new()),
-            None if msg.attachments.is_empty() => (text, Vec::new()),
+        let (content, images, words) = match replaced {
+            Some(prompt) => {
+                let words = words.of_stored(&prompt);
+                (prompt, Vec::new(), words)
+            }
+            None if msg.attachments.is_empty() => (text, Vec::new(), words),
             None => {
                 // Reading a scan can take a while, so show that something is happening.
                 let _ = effective_channel.broadcast_typing(&ctx.http).await;
@@ -171,11 +175,16 @@ impl EventHandler for Handler {
                             path,
                             mime_type: mime.to_string(),
                         });
-                (content, images.collect())
+                (content, images.collect(), words)
             }
         };
-        self.run_turn(&ctx, &msg, effective_channel, content, images, title)
-            .await;
+        let turn = message::Turn {
+            content,
+            images,
+            title,
+            words,
+        };
+        self.run_turn(&ctx, &msg, effective_channel, turn).await;
     }
 
     async fn interaction_create(&self, ctx: serenity::prelude::Context, interaction: Interaction) {

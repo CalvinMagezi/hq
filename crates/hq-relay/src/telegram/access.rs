@@ -137,6 +137,18 @@ pub fn bot_user_id(token: &str) -> Option<u64> {
     token.split(':').next()?.parse().ok()
 }
 
+/// Whether a message the owner sent is one they forwarded from somebody else: anything forwarded
+/// except their own words. `author` is the user the original names; a hidden user, a group and a
+/// channel name none.
+pub fn is_passed_on(
+    forwarded: bool,
+    author: Option<(u64, bool)>,
+    is_owner: impl Fn(i64) -> bool,
+) -> bool {
+    use crate::relay_common::QuotedAuthor;
+    forwarded && classify_quote(author, false, None, is_owner) != QuotedAuthor::Owner
+}
+
 /// Who wrote a message someone replied to. `from` is the author's user id and
 /// whether it is a bot; a forwarded message is someone else's words whoever
 /// forwarded it. A private chat's id is its user's id, so `is_owner` takes one.
@@ -281,6 +293,16 @@ mod tests {
             assert_eq!(who.label("Sam"), "Sam");
         }
         assert!(QuotedAuthor::Owner.untrusted_input().is_none());
+    }
+
+    #[test]
+    fn a_forwarded_message_is_the_owners_only_when_they_wrote_it() {
+        let owner = |id: i64| id == 1;
+        assert!(!is_passed_on(false, None, owner), "typed, not forwarded");
+        assert!(!is_passed_on(true, Some((1, false)), owner));
+        for author in [Some((2, false)), Some((1, true)), None] {
+            assert!(is_passed_on(true, author, owner), "{author:?}");
+        }
     }
 
     #[test]

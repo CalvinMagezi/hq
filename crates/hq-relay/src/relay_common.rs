@@ -61,13 +61,16 @@ impl ChannelState {
 
     /// The reply for a message that arrives while a turn is running, or `None`
     /// when the chat is free. A running turn with a steer inbox takes the text.
-    pub fn busy_reply(&self, text: &str) -> Option<&'static str> {
+    ///
+    /// `outside` is a message that carries text the owner did not write. It never joins a running
+    /// turn: that turn cannot start over as one that holds outside text, so the message waits.
+    pub fn busy_reply(&self, text: &str, outside: bool) -> Option<&'static str> {
         if !self.turn_in_flight {
             return None;
         }
         // The running turn cannot be told that this text is not the owner's, so it never gets it.
-        if holds_outside_text(text) {
-            return Some(FILE_WHILE_BUSY_REPLY);
+        if outside || holds_outside_text(text) {
+            return Some(OUTSIDE_WHILE_BUSY_REPLY);
         }
         match &self.pending_steer {
             Some(inbox) => {
@@ -78,15 +81,9 @@ impl ChannelState {
         }
     }
 
-    /// The reply for a file that arrives while a turn is running, or `None` when the chat is
-    /// free. A running turn takes words only.
-    pub fn busy_with_file_reply(&self) -> Option<&'static str> {
-        self.turn_in_flight.then_some(FILE_WHILE_BUSY_REPLY)
-    }
-
     /// Take the chat's single-flight slot, or return the busy reply.
-    pub fn claim_turn(&mut self, text: &str) -> Result<(), &'static str> {
-        if let Some(reply) = self.busy_reply(text) {
+    pub fn claim_turn(&mut self, text: &str, outside: bool) -> Result<(), &'static str> {
+        if let Some(reply) = self.busy_reply(text, outside) {
             return Err(reply);
         }
         self.turn_in_flight = true;
@@ -327,8 +324,57 @@ pub(crate) fn quote_reply(who: &str, quoted: &str, body: &str) -> String {
     format!("[Replying to {who}: \"{quoted}\"]\n\n{body}")
 }
 
+/// The owner's own words in a message, and what else it carried.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct Words {
+    /// Exactly what the owner typed, without a quote, a forwarded text or a file's contents.
+    /// `None` when a stored prompt runs in place of the message.
+    pub(crate) typed: Option<String>,
+    /// Why the turn starts as one that has read outside text, if it does.
+    pub(crate) outside: Option<String>,
+}
+
+impl Words {
+    /// The same message when a stored `prompt` runs in its place: nothing in it was typed now, and it
+    /// may bring back a file's text.
+    pub(crate) fn of_stored(self, prompt: &str) -> Self {
+        Self {
+            typed: None,
+            outside: self
+                .outside
+                .or_else(|| holds_outside_text(prompt).then(|| UNTRUSTED_FILE_SOURCE.to_string())),
+        }
+    }
+}
+
+/// The taint source a turn starts with when the owner passed on somebody else's message.
+pub(crate) const FORWARDED_SOURCE: &str = "a forwarded message";
+
+/// The text read out of an attached file, inside the block that marks it as content and not as the
+/// owner's words. Empty stays empty.
+pub(crate) fn file_text(body: &str) -> String {
+    if body.trim().is_empty() {
+        return String::new();
+    }
+    format!(
+        "\n\n{}",
+        hq_agent::context::trust::wrap_untrusted(UNTRUSTED_FILE_SOURCE, body.trim())
+    )
+}
+
+/// What the model reads for a forwarded message: the text as somebody else's, never as a request.
+pub(crate) fn forwarded_text(text: &str) -> String {
+    if text.trim().is_empty() {
+        return String::new();
+    }
+    format!(
+        "The owner forwarded this message to you. Someone else wrote it.\n\n{}",
+        hq_agent::context::trust::wrap_untrusted("a message forwarded from another chat", text)
+    )
+}
+
+const OUTSIDE_WHILE_BUSY_REPLY: &str = "Still working on your last message, so this one was not read. Send it again when that is done, or /cancel first.";
 const STEERING_REPLY: &str = "Steering, will apply at the next step.";
-const FILE_WHILE_BUSY_REPLY: &str = "I'm still working on your last message and can't take a file until it's done, so I haven't read this one. Send it again after my answer, or /cancel to stop.";
 // A watch firing holds the slot without a steer inbox, so the message has nowhere to go.
 const NO_STEER_INBOX_REPLY: &str = "Busy with a background task that can't take mid-run input, so your message wasn't queued. Resend in a moment, or /cancel to clear the slot.";
 

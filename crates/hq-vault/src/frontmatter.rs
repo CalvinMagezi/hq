@@ -1,10 +1,85 @@
 use anyhow::Result;
 use std::collections::HashMap;
 
+/// How deep a frontmatter block may nest. Real notes use two or three levels.
+const MAX_DEPTH: usize = 64;
+/// How many times it may repeat a value by name (`*name`). Notes do not use these at all, and each
+/// repeat can multiply everything the one before it stood for.
+const MAX_ALIASES: usize = 8;
+
+/// The YAML of a note, for `gray_matter`. A note may come from anywhere (a clone, an import, a
+/// shared folder), and the reader underneath neither bounds how deep a block nests nor how large it
+/// grows when it repeats itself, so a block no person would write reads as no frontmatter.
+pub struct NoteYaml;
+
+impl gray_matter::engine::Engine for NoteYaml {
+    fn parse(content: &str) -> gray_matter::Pod {
+        if is_plain(content) {
+            gray_matter::engine::YAML::parse(content)
+        } else {
+            gray_matter::Pod::Null
+        }
+    }
+}
+
+/// Whether a frontmatter block stays within [`MAX_DEPTH`] and [`MAX_ALIASES`]. Lists written in
+/// brackets are not counted here, since the reader bounds those itself.
+fn is_plain(yaml: &str) -> bool {
+    // Marks that open a word: `&` names a value and `*` repeats it.
+    let marks = |mark: char| {
+        let mut before = ' ';
+        let mut count = 0;
+        let mut chars = yaml.chars().peekable();
+        while let Some(c) = chars.next() {
+            let opens = before.is_whitespace() || ",[]{}:-?\"'".contains(before);
+            if c == mark && opens && chars.peek().is_some_and(|n| !n.is_whitespace()) {
+                count += 1;
+            }
+            before = c;
+        }
+        count
+    };
+    // A repeat needs a named value; without one the stars are only emphasis in a text.
+    if marks('&') > 0 && marks('*') > MAX_ALIASES {
+        return false;
+    }
+    // The columns at which something is open: an indented line, or a `- ` or `? ` on it.
+    let mut open: Vec<usize> = Vec::new();
+    for line in yaml.split(['\n', '\r']) {
+        let body = line.trim_start_matches([' ', '\t']);
+        if body.is_empty() || body.starts_with('#') {
+            continue;
+        }
+        let mut column = line.len() - body.len();
+        open.retain(|c| *c < column);
+        open.push(column);
+        let mut rest = body;
+        while let Some(after) = rest.strip_prefix(['-', '?'])
+            && after.starts_with([' ', '\t'])
+        {
+            let inner = after.trim_start_matches([' ', '\t']);
+            column += rest.len() - inner.len();
+            open.push(column);
+            rest = inner;
+            if open.len() > MAX_DEPTH {
+                return false;
+            }
+        }
+        if open.len() > MAX_DEPTH {
+            return false;
+        }
+    }
+    true
+}
+
 /// Parse a markdown file into frontmatter + content body.
 pub(crate) fn parse(raw: &str) -> Result<(HashMap<String, serde_yaml::Value>, String)> {
-    let matter = gray_matter::Matter::<gray_matter::engine::YAML>::new();
+    let matter = gray_matter::Matter::<NoteYaml>::new();
     let result = matter.parse(raw);
+    if !is_plain(&result.matter) {
+        // Kept in the body, so a tool that reads this note and writes it back loses nothing.
+        return Ok((HashMap::new(), raw.to_string()));
+    }
 
     let frontmatter: HashMap<String, serde_yaml::Value> = match result.data {
         Some(gray_matter::Pod::Hash(map)) => {
@@ -419,6 +494,41 @@ mod tests {
             keys,
             ["title", "created", "updated", "alpha", "mid", "zeta"]
         );
+    }
+
+    #[test]
+    fn a_block_that_grows_or_nests_without_end_is_not_read_as_properties() {
+        // Each row repeats the one before it nine times: 9^9 values from a few hundred bytes.
+        let mut grows = String::from("---\na0: &a0 [x, x, x]\n");
+        for i in 1..9 {
+            let again = vec![format!("*a{}", i - 1); 9].join(", ");
+            grows.push_str(&format!("a{i}: &a{i} [{again}]\n"));
+        }
+        grows.push_str("---\nhello\n");
+        let dashes = format!("---\na:\n {}x\n---\nhello\n", "- ".repeat(50_000));
+        let returns = format!("---\na:\r {}x\n---\nhello\n", "- ".repeat(50_000));
+        let mut maps = String::from("---\n");
+        for i in 0..200 {
+            maps.push_str(&format!("{}a:\n", " ".repeat(i)));
+        }
+        maps.push_str("---\nhello\n");
+        for note in [grows, dashes, returns, maps] {
+            let (fm, body) = parse(&note).unwrap();
+            assert!(fm.is_empty(), "{}", &note[..40]);
+            assert_eq!(body, note, "nothing of the note is lost");
+        }
+    }
+
+    #[test]
+    fn ordinary_blocks_keep_their_properties() {
+        let deep = "---\ntags:\n  - one\n  - two\nplan:\n  steps:\n    - name: a\n      with:\n        x: 1\n\
+                    note: \"*this* and *that* and *more* and *more* and *so* *on* *and* *on* *yes*\"\n\
+                    ---\nhello\n";
+        let (fm, body) = parse(deep).unwrap();
+        assert_eq!(fm.len(), 3);
+        assert_eq!(body, "hello");
+        let (fm, _) = parse("---\nshared: &s [1, 2]\nagain: *s\n---\nhello\n").unwrap();
+        assert_eq!(fm["again"], fm["shared"]);
     }
 
     #[test]

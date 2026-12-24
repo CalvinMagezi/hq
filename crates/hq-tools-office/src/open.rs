@@ -274,7 +274,7 @@ pub async fn open_file(
             folder.to_string(),
             title.clone(),
         );
-        let report = tokio::task::spawn_blocking(move || {
+        let report = crate::file_work(move || {
             import::import_workbook(
                 &v,
                 &f,
@@ -502,7 +502,7 @@ pub async fn open_file(
 /// Writes a copy of the file at `rel` with the cells or words of `set` changed, into Exports.
 pub async fn change_in_place(vault: &Path, rel: &str, set: Vec<Value>) -> Result<Value> {
     let file = resolve(vault, rel)?;
-    let done = tokio::task::spawn_blocking({
+    let done = crate::file_work({
         let file = file.clone();
         move || in_place::set(&file, &set)
     })
@@ -612,7 +612,7 @@ impl HqTool for OfficeOpenTool {
                 .get("from")
                 .and_then(Value::as_u64)
                 .map_or(1, |n| u32::try_from(n).unwrap_or(u32::MAX));
-            return tokio::task::spawn_blocking(move || in_place::look(&path, &tab, from)).await?;
+            return crate::file_work(move || in_place::look(&path, &tab, from)).await?;
         }
         let folder = hq_tool_api::util::arg_str(&args, "folder");
         let title = hq_tool_api::util::arg_str(&args, "title");

@@ -118,7 +118,7 @@ struct Front {
 
 /// Splits a note into its front matter and body. A file without front matter has an empty one.
 pub(crate) fn split_front(raw: &str) -> Result<(serde_yaml::Value, String)> {
-    let matter = gray_matter::Matter::<gray_matter::engine::YAML>::new();
+    let matter = gray_matter::Matter::<hq_vault::frontmatter::NoteYaml>::new();
     let parsed = matter.parse(raw);
     let front = match &parsed.data {
         Some(pod @ gray_matter::Pod::Hash(_)) => hq_vault::frontmatter::pod_to_yaml_value(pod),

@@ -81,6 +81,37 @@ pub(super) fn owners_part_of_tainted_turn(
     (!own.is_empty()).then(|| format!("user: {own}"))
 }
 
+/// The turn as memory reads it, or `None` when there is nothing to learn from.
+///
+/// A tainted turn gives only what the owner typed ([`owners_part_of_tainted_turn`]). In a clean one
+/// the reply counts too, but what stands under the owner's name is still only what they typed: a
+/// file they attached or a message they quoted is in the prompt, and its words are not theirs.
+pub(super) fn text_to_learn_from(
+    exchange: &[(String, String)],
+    tainted: bool,
+    owner_typed: bool,
+    typed: Option<&str>,
+) -> Option<String> {
+    if tainted {
+        return owners_part_of_tainted_turn(exchange, owner_typed, typed);
+    }
+    let blocks = exchange.iter().map(|(role, content)| {
+        let content = if role == "user" {
+            own_words(content, typed)
+        } else {
+            content.as_str()
+        };
+        (role.as_str(), content)
+    });
+    Some(hq_memory::local_extract::turn_text(blocks))
+}
+
+/// The owner's own words in a prompt: what the surface says they typed, else the prompt without
+/// the message it quotes.
+fn own_words<'a>(prompt: &'a str, typed: Option<&'a str>) -> &'a str {
+    typed.unwrap_or_else(|| crate::fold::owners_own_words(prompt).unwrap_or_default())
+}
+
 /// Where a turn came from, kept with the memory learned from it.
 #[derive(Debug, Clone)]
 pub struct TurnSource {
@@ -154,11 +185,15 @@ fn turn_decisions(local: bool) -> Option<Arc<hq_llm::decision::Decisions>> {
 /// Reads what the owner typed in this turn for standing rules (`hq_memory::rules`). A rule found
 /// is only suggested: it goes live when the owner presses Keep on the Memory card, so nothing here
 /// changes what HQ is told. Best-effort and local: no model, nothing leaves the device.
-pub(super) fn learn_standing_rules(db: &hq_db::Database, exchange: &[(String, String)]) {
+pub(super) fn learn_standing_rules(
+    db: &hq_db::Database,
+    exchange: &[(String, String)],
+    typed: Option<&str>,
+) {
     let typed = exchange
         .iter()
         .filter(|(role, _)| role == "user")
-        .map(|(_, content)| content.as_str())
+        .map(|(_, content)| own_words(content, typed))
         .collect::<Vec<_>>()
         .join("\n");
     if typed.trim().is_empty() {
@@ -244,26 +279,20 @@ pub fn wire_post_turn_ingestion(
             return;
         }
         if source.owner_typed && !tainted {
-            learn_standing_rules(&db, &exchange);
+            learn_standing_rules(&db, &exchange, source.typed.as_deref());
         }
         let reply_chars: usize = exchange
             .iter()
             .filter(|(role, _)| role == "assistant")
             .map(|(_, content)| content.len())
             .sum();
-        let text = if tainted {
-            let Some(own) =
-                owners_part_of_tainted_turn(&exchange, source.owner_typed, source.typed.as_deref())
-            else {
-                return;
-            };
-            own
-        } else {
-            exchange
-                .iter()
-                .map(|(role, content)| format!("{role}: {content}"))
-                .collect::<Vec<_>>()
-                .join("\n---\n")
+        let Some(text) = text_to_learn_from(
+            &exchange,
+            tainted,
+            source.owner_typed,
+            source.typed.as_deref(),
+        ) else {
+            return;
         };
         // A short answer is not worth a note, except when the owner asked for one: "Remember
         // that ..." is answered with "Noted." and must still be kept.

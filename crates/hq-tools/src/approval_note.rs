@@ -278,7 +278,7 @@ fn words(key: &str) -> String {
 /// A value as plain text, cut at `limit` characters. The flag is false when it was cut.
 fn plain(value: &Value, limit: usize) -> (String, bool) {
     let text = match value {
-        Value::String(s) => s.trim().to_string(),
+        Value::String(s) => hq_core::text::show_hidden(s.trim()),
         Value::Bool(true) => "Yes".into(),
         Value::Bool(false) => "No".into(),
         Value::Number(n) => n.to_string(),

@@ -469,7 +469,10 @@ impl Fetcher<'_> {
         notes: &mut Vec<String>,
     ) -> (String, &'static str) {
         let base = final_url.to_string();
-        let reading = tokio::task::spawn_blocking(move || read_page(&html, &base));
+        // A page that trips the parser is not read; it does not end HQ.
+        let reading = tokio::task::spawn_blocking(move || {
+            hq_panics::guarded(move || read_page(&html, &base))
+        });
         let Ok(Ok(page)) = tokio::time::timeout(READ_TIMEOUT, reading).await else {
             notes.push("this page could not be read: its HTML is too large or too tangled".into());
             return (String::new(), METHOD_HTML);
