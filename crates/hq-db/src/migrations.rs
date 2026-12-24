@@ -204,8 +204,12 @@ pub fn run(conn: &Connection) -> Result<()> {
         // VACUUM cannot run inside a transaction — execute_batch runs each
         // statement independently so this is safe.
         conn.execute_batch("PRAGMA auto_vacuum = INCREMENTAL;")?;
-        conn.execute_batch("VACUUM;")?;
-        info!("one-time: enabled incremental auto_vacuum via full VACUUM");
+        // It needs the write lock and room for a second copy of the file. Neither is a reason not
+        // to open the database: the next open tries again.
+        match conn.execute_batch("VACUUM;") {
+            Ok(()) => info!("one-time: enabled incremental auto_vacuum via full VACUUM"),
+            Err(e) => tracing::warn!("could not rebuild the database to reclaim space: {e}"),
+        }
     }
 
     Ok(())

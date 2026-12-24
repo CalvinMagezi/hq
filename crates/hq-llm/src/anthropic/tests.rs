@@ -1,5 +1,8 @@
 use super::stream::handle_stream_json;
+use super::wire::{parse_messages_response, parse_usage};
 use super::*;
+use crate::provider::StreamChunk;
+use crate::stream::Decoder;
 use futures::StreamExt;
 use hq_core::types::{ChatMessage, MessageRole, ToolCall, ToolDefinition};
 use serde_json::json;
@@ -274,9 +277,7 @@ fn stream_message_start_emits_model_info_once() {
         "message": {"model": "claude-sonnet-4-6", "usage": {"input_tokens": 20, "output_tokens": 1}}
     });
     let chunks = handle_stream_json(&frame, &mut state);
-    assert!(
-        matches!(chunks.as_slice(), [Ok(StreamChunk::ModelInfo(m))] if m == "claude-sonnet-4-6")
-    );
+    assert!(matches!(chunks.as_slice(), [StreamChunk::ModelInfo(m)] if m == "claude-sonnet-4-6"));
     assert_eq!(state.input_tokens, 20);
     // A second message_start does not re-emit the model.
     assert!(handle_stream_json(&frame, &mut state).is_empty());
@@ -292,7 +293,7 @@ fn stream_text_and_thinking_deltas_translate() {
     });
     assert!(matches!(
         handle_stream_json(&text, &mut state).as_slice(),
-        [Ok(StreamChunk::Text(t))] if t == "Hello"
+        [StreamChunk::Text(t)] if t == "Hello"
     ));
 
     let thinking = json!({
@@ -302,7 +303,7 @@ fn stream_text_and_thinking_deltas_translate() {
     });
     assert!(matches!(
         handle_stream_json(&thinking, &mut state).as_slice(),
-        [Ok(StreamChunk::Reasoning(t))] if t == "hmm"
+        [StreamChunk::Reasoning(t)] if t == "hmm"
     ));
 }
 
@@ -327,12 +328,12 @@ fn stream_tool_use_start_and_input_json_delta_assemble_by_index() {
     let chunks = handle_stream_json(&start, &mut state);
     match chunks.as_slice() {
         [
-            Ok(StreamChunk::ToolCallDelta {
+            StreamChunk::ToolCallDelta {
                 index,
                 id,
                 name,
                 arguments_delta,
-            }),
+            },
         ] => {
             assert_eq!(*index, 0);
             assert_eq!(id.as_deref(), Some("toolu_1"));
@@ -350,12 +351,12 @@ fn stream_tool_use_start_and_input_json_delta_assemble_by_index() {
     });
     match handle_stream_json(&delta, &mut state).as_slice() {
         [
-            Ok(StreamChunk::ToolCallDelta {
+            StreamChunk::ToolCallDelta {
                 index,
                 id,
                 name,
                 arguments_delta,
-            }),
+            },
         ] => {
             assert_eq!(*index, 0);
             assert!(id.is_none());
@@ -381,13 +382,13 @@ fn stream_message_stop_emits_usage_then_done() {
     assert!(matches!(
         chunks.as_slice(),
         [
-            Ok(StreamChunk::Usage {
+            StreamChunk::Usage {
                 input_tokens: 10,
                 output_tokens: 42,
                 cache_read_tokens: 0,
                 cache_write_tokens: 0,
-            }),
-            Ok(StreamChunk::Done)
+            },
+            StreamChunk::Done
         ]
     ));
     assert!(state.done_emitted);
@@ -423,86 +424,28 @@ fn stream_message_start_captures_cache_split_into_usage() {
     assert!(matches!(
         chunks.as_slice(),
         [
-            Ok(StreamChunk::Usage {
+            StreamChunk::Usage {
                 input_tokens: 55,
                 cache_read_tokens: 25,
                 cache_write_tokens: 4,
                 ..
-            }),
-            Ok(StreamChunk::Done)
+            },
+            StreamChunk::Done
         ]
     ));
 }
 
 #[test]
 fn stream_error_event_becomes_structured_error() {
-    let mut state = AnthropicStreamState::default();
     let frame =
         json!({"type": "error", "error": {"type": "overloaded_error", "message": "Overloaded"}});
-    let chunks = handle_stream_json(&frame, &mut state);
-    assert_eq!(chunks.len(), 1);
-    let err = chunks.into_iter().next().unwrap().unwrap_err();
-    assert!(
-        err.downcast_ref::<LlmError>()
-            .is_some_and(|e| matches!(e, LlmError::Overloaded))
-    );
-}
-
-#[test]
-fn drain_sse_buffers_frames_split_across_byte_chunks() {
-    let mut state = AnthropicStreamState::default();
-    let mut buf: Vec<u8> = Vec::new();
-
-    // First byte chunk ends mid-frame (no trailing newline on the data line).
-    buf.extend_from_slice(b"event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"model\":\"claude-x\",\"usage\":{\"input_tokens\":5}}}\n\nevent: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"Hel");
-    let first = drain_sse(&mut buf, &mut state);
-    assert!(matches!(first.as_slice(), [Ok(StreamChunk::ModelInfo(m))] if m == "claude-x"));
-
-    // Second byte chunk completes the split text frame.
-    buf.extend_from_slice(b"lo\"}}\n\n");
-    let second = drain_sse(&mut buf, &mut state);
-    assert!(matches!(second.as_slice(), [Ok(StreamChunk::Text(t))] if t == "Hello"));
-}
-
-// ─── HTTP error classification ──────────────────────────────
-
-#[test]
-fn classify_error_maps_statuses_and_bodies() {
-    let rate = classify_anthropic_error(
-        429,
-        br#"{"type":"error","error":{"type":"rate_limit_error","message":"slow down"}}"#,
-    );
-    assert!(matches!(rate, LlmError::RateLimit { .. }));
-
-    let auth = classify_anthropic_error(
-        401,
-        br#"{"type":"error","error":{"type":"authentication_error","message":"bad key"}}"#,
-    );
-    assert!(matches!(auth, LlmError::Auth { status: 401, .. }));
-
-    let overloaded = classify_anthropic_error(
-        529,
-        br#"{"type":"error","error":{"type":"overloaded_error","message":"overloaded"}}"#,
-    );
-    assert!(matches!(overloaded, LlmError::Overloaded));
-
-    let server = classify_anthropic_error(
-        500,
-        br#"{"type":"error","error":{"type":"api_error","message":"boom"}}"#,
-    );
-    assert!(matches!(server, LlmError::ServerError { status: 500, .. }));
-
-    let overflow = classify_anthropic_error(
-        400,
-        br#"{"type":"error","error":{"type":"invalid_request_error","message":"prompt is too long: 250000 tokens > 200000 maximum"}}"#,
-    );
-    assert!(matches!(overflow, LlmError::ContextOverflow { .. }));
-
-    let too_large = classify_anthropic_error(
-        413,
-        br#"{"type":"error","error":{"type":"request_too_large","message":"body too big"}}"#,
-    );
-    assert!(matches!(too_large, LlmError::ContextOverflow { .. }));
+    let err = AnthropicStreamState::default()
+        .payload(&frame.to_string())
+        .unwrap_err();
+    assert!(matches!(
+        err.downcast_ref::<LlmError>(),
+        Some(LlmError::Overloaded)
+    ));
 }
 
 // ─── Streaming transport (truncation) ───────────────────────

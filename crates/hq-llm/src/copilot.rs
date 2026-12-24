@@ -23,21 +23,18 @@
 //! once.
 
 use std::collections::HashMap;
-use std::pin::Pin;
-use std::sync::OnceLock;
-use std::time::{Duration, Instant};
+use std::sync::{Arc, OnceLock};
+use std::time::{Duration, Instant, SystemTime};
 
 use anyhow::Result;
 use async_trait::async_trait;
 use tokio::sync::RwLock;
-use tokio_stream::Stream;
-use tokio_stream::wrappers::ReceiverStream;
 
 use crate::anthropic::{
-    AnthropicStreamState, DEFAULT_MAX_TOKENS, build_messages_body, classify_anthropic_error,
-    drain_sse, parse_messages_response, parse_usage,
+    AnthropicStreamState, DEFAULT_MAX_TOKENS, build_messages_body, parse_answer, read_answer,
 };
-use crate::provider::{ChatRequest, ChatResponse, LlmError, LlmProvider, StreamChunk};
+use crate::provider::{ChatRequest, ChatResponse, ChunkStream, LlmError, LlmProvider};
+use crate::stream::{open_retried, pump, retried};
 
 /// Base URL for the GitHub Copilot API.
 pub const COPILOT_BASE_URL: &str = "https://api.githubcopilot.com";
@@ -415,7 +412,9 @@ pub(crate) struct SessionToken {
     /// The `tid=...;exp=...;...` value sent as `Authorization: Bearer <jwt>`.
     pub(crate) jwt: String,
     pub(crate) api_base: Option<String>,
-    expires_at: Instant,
+    /// Wall clock, because the token runs out while a phone or laptop sleeps and `Instant` stands
+    /// still then.
+    expires_at: SystemTime,
 }
 
 /// Process-wide session-token cache, keyed by the raw token it was exchanged
@@ -478,7 +477,7 @@ pub(crate) async fn cached_session_token_at(
     if !force {
         let cache = session_cache().read().await;
         if let Some(session) = cache.get(raw_token)
-            && session.expires_at > Instant::now()
+            && session.expires_at > SystemTime::now()
         {
             return Ok(session.clone());
         }
@@ -493,7 +492,7 @@ pub(crate) async fn cached_session_token_at(
             SessionToken {
                 jwt: raw_token.to_string(),
                 api_base: None,
-                expires_at: Instant::now() + EXCHANGE_FAILURE_FALLBACK_TTL,
+                expires_at: SystemTime::now() + EXCHANGE_FAILURE_FALLBACK_TTL,
             }
         }
     };
@@ -591,7 +590,7 @@ pub(crate) fn parse_session_token(json: &serde_json::Value) -> Result<SessionTok
     Ok(SessionToken {
         jwt,
         api_base,
-        expires_at: Instant::now() + session_ttl(json),
+        expires_at: SystemTime::now() + session_ttl(json),
     })
 }
 
@@ -618,6 +617,7 @@ fn session_ttl(json: &serde_json::Value) -> Duration {
 }
 
 /// GitHub Copilot provider. Speaks the Anthropic Messages wire format.
+#[derive(Clone)]
 pub struct CopilotProvider {
     http: reqwest::Client,
     /// Set only by the test constructor, bypassing the process-wide cache
@@ -644,7 +644,7 @@ impl CopilotProvider {
             session_override: Some(SessionToken {
                 jwt: token.to_string(),
                 api_base: Some(base_url.to_string()),
-                expires_at: Instant::now() + Duration::from_secs(3600),
+                expires_at: SystemTime::now() + Duration::from_secs(3600),
             }),
         }
     }
@@ -725,7 +725,7 @@ impl CopilotProvider {
 
     /// Get a session token and send the request with automatic 401 retry on
     /// a forced re-exchange. The `streaming` flag adds the SSE accept header
-    /// when true.
+    /// when true. A non-2xx answer comes back as the error it stands for.
     async fn send_with_retry(
         &self,
         body: &serde_json::Value,
@@ -748,14 +748,13 @@ impl CopilotProvider {
 
         // A stream's headers come at once; a buffered answer's come when it is ready.
         let send = |request: reqwest::RequestBuilder| async move {
-            let sent = if streaming {
-                crate::http::send_within(request, crate::http::STREAM_START_TIMEOUT)
-                    .await
-                    .map_err(crate::http::Stalled::into_error)?
-            } else {
-                request.send().await
-            };
-            sent.map_err(|e| LlmError::from_request_error(&e))
+            if streaming {
+                return crate::stream::send(request, Some(crate::http::STREAM_START_TIMEOUT)).await;
+            }
+            request
+                .send()
+                .await
+                .map_err(|e| LlmError::from_request_error(&e))
         };
 
         let mut resp = send(build(&session)).await?;
@@ -767,6 +766,9 @@ impl CopilotProvider {
             resp = send(build(&session)).await?;
         }
 
+        if !resp.status().is_success() {
+            return Err(crate::provider_error::from_response(resp).await);
+        }
         Ok(resp)
     }
 }
@@ -785,119 +787,33 @@ impl LlmProvider for CopilotProvider {
 
     async fn chat(&self, request: &ChatRequest) -> Result<ChatResponse> {
         let body = build_messages_body(request, DEFAULT_MAX_TOKENS, false);
-        let resp = self.send_with_retry(&body, false).await?;
-
-        let status = resp.status().as_u16();
-        let bytes = resp
-            .bytes()
-            .await
-            .map_err(|e| LlmError::Other(anyhow::anyhow!("failed to read response: {e}")))?;
-
-        if !(200..300).contains(&status) {
-            return Err(classify_anthropic_error(status, &bytes).into());
-        }
-
-        let json: serde_json::Value = serde_json::from_slice(&bytes).map_err(|e| {
-            LlmError::Other(anyhow::anyhow!("failed to parse Copilot response: {e}"))
-        })?;
-
-        let message = parse_messages_response(&json)?;
-        let model = json
-            .get("model")
-            .and_then(|m| m.as_str())
-            .unwrap_or(&request.model)
-            .to_string();
-        let (input_tokens, output_tokens, cache_read_tokens, cache_write_tokens) =
-            parse_usage(json.get("usage"));
-
-        Ok(ChatResponse {
-            message,
-            input_tokens,
-            output_tokens,
-            cache_read_tokens,
-            cache_write_tokens,
-            reasoning_tokens: 0,
-            provider_cost_usd: None,
-            model,
-        })
+        let json =
+            retried(|| async { read_answer(self.send_with_retry(&body, false).await?).await })
+                .await?;
+        parse_answer(&json, &request.model)
     }
 
-    async fn chat_stream(
-        &self,
-        request: &ChatRequest,
-    ) -> Result<Pin<Box<dyn Stream<Item = Result<StreamChunk>> + Send>>> {
-        let body = build_messages_body(request, DEFAULT_MAX_TOKENS, true);
-        let resp = self.send_with_retry(&body, true).await?;
-
-        let status = resp.status().as_u16();
-        if !(200..300).contains(&status) {
-            let bytes = resp.bytes().await.unwrap_or_default();
-            return Err(classify_anthropic_error(status, &bytes).into());
-        }
-
-        let (tx, rx) = tokio::sync::mpsc::channel::<Result<StreamChunk>>(64);
-        tokio::spawn(async move {
-            let mut byte_stream = resp.bytes_stream();
-            let mut buf: Vec<u8> = Vec::new();
-            let mut state = AnthropicStreamState::default();
-
-            loop {
-                let next = tokio::select! {
-                    biased;
-                    _ = tx.closed() => return,
-                    next = crate::http::next_within(&mut byte_stream, crate::http::STREAM_IDLE_TIMEOUT) => next,
-                };
-                let next = match next {
-                    Ok(next) => next,
-                    Err(stalled) => {
-                        let _ = tx.send(Err(stalled.into_error().into())).await;
-                        return;
-                    }
-                };
-
-                match next {
-                    Some(Ok(bytes)) => {
-                        buf.extend_from_slice(&bytes);
-                        for chunk in drain_sse(&mut buf, &mut state) {
-                            let is_err = chunk.is_err();
-                            if tx.send(chunk).await.is_err() {
-                                return;
-                            }
-                            if is_err {
-                                return;
-                            }
-                        }
-                        if state.is_done() {
-                            return;
-                        }
-                    }
-                    Some(Err(e)) => {
-                        let _ = tx.send(Err(LlmError::from_request_error(&e).into())).await;
-                        return;
-                    }
-                    None => {
-                        if !state.is_done() {
-                            let _ = tx
-                                .send(Err(LlmError::Network(
-                                    "Copilot stream closed before message_stop (truncated response)"
-                                        .to_string(),
-                                )
-                                .into()))
-                                .await;
-                        }
-                        return;
-                    }
-                }
-            }
-        });
-
-        Ok(Box::pin(ReceiverStream::new(rx)))
+    async fn chat_stream(&self, request: &ChatRequest) -> Result<ChunkStream> {
+        let body = Arc::new(build_messages_body(request, DEFAULT_MAX_TOKENS, true));
+        let provider = self.clone();
+        open_retried(Arc::new(move || {
+            let (provider, body) = (provider.clone(), body.clone());
+            Box::pin(async move {
+                Ok(pump(
+                    provider.send_with_retry(&body, true).await?,
+                    Some(crate::http::STREAM_IDLE_TIMEOUT),
+                    AnthropicStreamState::default(),
+                ))
+            })
+        }))
+        .await
     }
 }
 
 #[cfg(test)]
 mod http_tests {
     use super::*;
+    use crate::provider::StreamChunk;
     use futures::StreamExt;
     use hq_core::types::{ChatMessage, MessageRole};
     use tokio::io::{AsyncReadExt, AsyncWriteExt};

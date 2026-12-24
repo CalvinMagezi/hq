@@ -39,6 +39,7 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import example.hq.spike.R
 import example.hq.spike.ui.shell.HqIcons
+import example.hq.spike.ui.chat.blocks.Plain
 import example.hq.spike.ui.theme.HqType
 import example.hq.spike.ui.theme.Mts
 import kotlin.math.roundToInt
@@ -62,10 +63,13 @@ internal object SwipeReply {
 /** The words of a quote line: one line of the answered message, or a stand-in when it is not loaded. */
 internal object QuoteWords {
     private const val MAX = 80
-    private val SPACE = Regex("\\s+")
 
+    /** How much of a long message is looked at, so its marks can go and enough words are still left. */
+    private const val LOOK = 5
+
+    /** The first words as they read on the screen: one line, without the marks that make bold or a heading. */
     fun snippet(text: String, max: Int = MAX): String {
-        val one = text.replace(SPACE, " ").trim()
+        val one = Plain.preview(text.take(max * LOOK))
         return if (one.length > max) one.take(max - 1).trimEnd() + "…" else one
     }
 }

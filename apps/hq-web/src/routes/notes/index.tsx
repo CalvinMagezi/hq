@@ -53,7 +53,7 @@ export function NotesHomeView({ pinned, recent, folders, onRetryPinned, onRetryR
             detailLabel={t('notes_your_notes')}
             detail={
                 <>
-                    <PaneHead title={t('notes_your_notes')}>
+                    <PaneHead title={t('notes_your_notes')} className="an-home-head">
                         {trashLink}
                         {onNewMeeting && (
                             <button type="button" className="a-btn compact secondary" onClick={onNewMeeting}>
@@ -121,7 +121,7 @@ function VaultHome() {
             trashLink={
                 <Link to="/notes/trash" className="a-btn compact secondary">
                     <Trash2 className="a-ic" aria-hidden="true" />
-                    {t('notes_trash')}
+                    <span className="an-head-lbl">{t('notes_trash')}</span>
                 </Link>
             }
             intro={

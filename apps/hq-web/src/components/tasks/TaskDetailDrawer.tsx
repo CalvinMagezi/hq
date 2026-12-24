@@ -19,6 +19,7 @@ import { PaneHead } from '../ui/Panes'
 import './tasks.css'
 import { t } from '~/strings'
 import { MarkdownViewer } from '../MarkdownViewer'
+import { calendarDay } from '~/lib/time'
 
 export interface HiddenBy {
   kind: 'list' | 'parent'
@@ -394,8 +395,8 @@ export function TaskDetailSide({ task, onClose }: { task: TaskItem; onClose?: ()
       <div className="tk-body">
         <div className="tk-stack a-pad">
           <div className="a-card l-lines">
-            {row(t('task_start'), task.start_date)}
-            {row(t('task_due'), task.due_date)}
+            {row(t('task_start'), task.start_date && calendarDay(task.start_date))}
+            {row(t('task_due'), task.due_date && calendarDay(task.due_date))}
             {row(t('task_work_started'), task.work_started_at ? formatLocalTime(task.work_started_at) : null)}
             {row(t('task_first_ready'), task.first_ready_for_review_at ? formatLocalTime(task.first_ready_for_review_at) : null)}
             {row(t('task_completed'), task.completed_at ? formatLocalTime(task.completed_at) : null)}

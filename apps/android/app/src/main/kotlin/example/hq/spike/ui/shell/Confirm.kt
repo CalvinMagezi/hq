@@ -30,6 +30,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import example.hq.spike.ui.chat.Spinner
 import example.hq.spike.ui.theme.HqType
@@ -95,7 +96,7 @@ private fun AskButton(label: String, modifier: Modifier, enabled: Boolean, busy:
 private fun ActLabel(label: String, busy: Boolean, color: Color) {
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
         if (busy) Spinner(16, color)
-        Text(label, style = HqType.BodySmBold, color = color, maxLines = 2)
+        Text(label, style = HqType.BodySmBold, color = color, textAlign = TextAlign.Center, maxLines = 2)
     }
 }
 
@@ -106,7 +107,7 @@ private fun KeepButton(label: String, modifier: Modifier, enabled: Boolean, onCl
         modifier.heightIn(min = 48.dp).pressFrame(press, enabled).clip(CircleShape).border(1.dp, Mts.Line, CircleShape).alpha(if (enabled) 1f else 0.5f)
             .pressClick(press, enabled, onClick = onClick).padding(horizontal = 16.dp),
         contentAlignment = Alignment.Center,
-    ) { Text(label, style = HqType.BodySmBold, color = Mts.Ink, maxLines = 2) }
+    ) { Text(label, style = HqType.BodySmBold, color = Mts.Ink, textAlign = TextAlign.Center, maxLines = 2) }
 }
 
 /**

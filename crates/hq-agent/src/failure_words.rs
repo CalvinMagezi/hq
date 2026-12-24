@@ -22,39 +22,25 @@ enum Cause {
     Credit,
     /// The request is longer than the model can read.
     TooLong,
+    /// The service turned this request down: the same message there gets the same answer.
+    Refused,
     /// The service failed on its side.
     Service,
     /// Anything else.
     Unknown,
 }
 
-/// The HTTP status a streaming reader reports as "Invalid status code: 500 Internal Server Error".
-/// An OpenAI-compatible stream wraps it as a "network error", but the service did answer: the status
-/// says whose problem it is, and "your signal" is the wrong thing to tell the owner about a 500.
-fn status_of(e: &str) -> Option<u16> {
-    let rest = e.split("invalid status code:").nth(1)?;
-    rest.trim_start().get(..3)?.parse().ok()
-}
-
 fn classify(error: &str) -> Cause {
     let e = error.to_ascii_lowercase();
-    if let Some(status) = status_of(&e) {
-        match status {
-            401 | 403 => return Cause::Key,
-            402 => return Cause::Credit,
-            408 => return Cause::Connection,
-            413 => return Cause::TooLong,
-            429 => return Cause::Busy,
-            500..=599 => return Cause::Service,
-            // Any other refusal is the request's fault, not the link's.
-            400..=499 => return Cause::Unknown,
-            _ => {}
-        }
-    }
     let has = |words: &[&str]| words.iter().any(|w| e.contains(w));
-    // Order matters: a stalled stream is wrapped as "transient error", and a context overflow
-    // can mention a token limit that is not a payment problem.
-    if has(&[
+    // Order matters. The classes the error types name outright come first, because the provider's
+    // own words after them can mention anything. A stalled stream is wrapped as "transient error",
+    // and a context overflow can mention a token limit that is not a payment problem.
+    if has(&["auth error (402)"]) {
+        Cause::Credit
+    } else if has(&["request refused ("]) {
+        Cause::Refused
+    } else if has(&[
         "context overflow",
         "context window",
         "maximum context",
@@ -124,6 +110,10 @@ pub fn plain(error: &str, kept: bool) -> String {
             "That is more than the model can read at once.",
             "Try a shorter message, or pick a model that reads more in Settings.",
         ),
+        Cause::Refused => (
+            "The AI service turned this message down.",
+            "Try saying it another way, or pick another model in Settings.",
+        ),
         Cause::Service => (
             "The AI service had a problem on its side.",
             "Try again in a moment.",
@@ -182,24 +172,12 @@ mod tests {
             ("context overflow: maximum context length", Cause::TooLong),
             ("server error (503): upstream said no", Cause::Service),
             (
-                "network error: Invalid status code: 500 Internal Server Error",
-                Cause::Service,
-            ),
-            (
-                "backend transient error: network error: Invalid status code: 429 Too Many Requests",
-                Cause::Busy,
-            ),
-            (
-                "network error: Invalid status code: 401 Unauthorized",
-                Cause::Key,
-            ),
-            (
-                "network error: Invalid status code: 402 Payment Required",
+                "backend auth error: auth error (402): You have used all your premium requests",
                 Cause::Credit,
             ),
             (
-                "network error: Invalid status code: 400 Bad Request",
-                Cause::Unknown,
+                "backend unavailable: request refused (400): connection id is not valid",
+                Cause::Refused,
             ),
             ("something nobody planned for", Cause::Unknown),
         ];

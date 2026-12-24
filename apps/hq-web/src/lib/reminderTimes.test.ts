@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test'
-import { epochInZone, groupOf, groupReminders, localString, parseLocalInput, repeatSpec, timeChoices } from './reminderTimes'
+import { dueLine, epochInZone, groupOf, groupReminders, localString, parseLocalInput, repeatSpec, timeChoices } from './reminderTimes'
 
 const KAMPALA = 'Africa/Kampala'
 const LONDON = 'Europe/London'
@@ -26,6 +26,14 @@ describe('wall clock times in the owner zone', () => {
     expect(parseLocalInput('2026-11-27T16:00', KAMPALA)).toBe(Date.UTC(2026, 10, 27, 13, 0))
     expect(parseLocalInput('soon', KAMPALA)).toBeNull()
   })
+})
+
+test('when it rings, in the owner zone and one way of writing it', () => {
+  const at = (day: number, hour: number) => epochInZone(KAMPALA, 2026, 11, day, hour, 0)
+  expect(dueLine(at(27, 16), NOW, KAMPALA)).toBe('16:00 today')
+  expect(dueLine(at(28, 0), NOW, KAMPALA)).toBe('00:00 tomorrow')
+  expect(dueLine(at(26, 9), NOW, KAMPALA)).toBe('09:00 yesterday')
+  expect(dueLine(at(30, 9), NOW, KAMPALA)).toBe('Mon 30 Nov, 09:00')
 })
 
 describe('the quick times', () => {

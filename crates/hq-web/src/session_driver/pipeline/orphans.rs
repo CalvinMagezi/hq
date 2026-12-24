@@ -61,6 +61,7 @@ fn has_pull_request(db: &hq_db::Database, task: &Task) -> bool {
 pub(super) async fn take(ctx: &Ctx<'_>, row: &HarnessSessionRow) -> Option<Outcome> {
     if has_event(ctx.db, &row.id, EVENT_REVIEW_STARTED)
         || has_event(ctx.db, &row.id, EVENT_ORPHAN)
+        || later::waiting(ctx.db, &row.id).is_some_and(|w| ctx.now < w.next_at + RETRY_SECS)
         || retry_not_before(&row.id, ctx.now)
     {
         return None;

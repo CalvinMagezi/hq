@@ -10,18 +10,21 @@ class WordMemory(private val english: () -> WordIndex) {
     private val shown = mutableMapOf<String, List<String>>()
     private val turnedDown = LinkedHashSet<String>()
 
-    /** Words in something the owner sent. Two uses make a word theirs, so one typing slip is not offered back. */
-    fun learn(text: String) {
-        for (word in ownWords(text)) {
+    /** Words in something the owner sent. Two uses make a word theirs, so one typing slip is not offered back. False when none were. */
+    fun learn(text: String): Boolean {
+        val own = ownWords(text)
+        for (word in own) {
             used[word] = (used.remove(word) ?: 0) + 1
         }
         while (used.size > MAX_WORDS) used.remove(used.keys.first())
+        return own.isNotEmpty()
     }
 
-    /** The names one [source] shows now. They replace what that source said before, and count at once. */
-    fun given(source: String, names: Collection<String>) {
+    /** The names one [source] shows now. They replace what that source said before, and count at once. False when they are the same. */
+    fun given(source: String, names: Collection<String>): Boolean {
         // Sorted out only when asked for, so showing names never loads the word list.
-        shown[source] = names.toList()
+        val now = names.toList()
+        return shown.put(source, now) != now
     }
 
     /** The owner said [option] was not what "[heard]" meant. */

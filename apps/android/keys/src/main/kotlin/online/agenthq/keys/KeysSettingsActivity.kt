@@ -2,13 +2,17 @@ package online.agenthq.keys
 
 import android.Manifest
 import android.content.Intent
+import android.content.pm.PackageManager
+import android.net.Uri
 import android.os.Bundle
+import android.os.SystemClock
 import android.provider.Settings
 import android.view.inputmethod.InputMethodManager
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -37,7 +41,34 @@ import androidx.compose.ui.unit.sp
 import java.util.Locale
 
 class KeysSettingsActivity : ComponentActivity() {
-    private fun askForMic() = requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), 1)
+    private var setup by mutableStateOf(Setup())
+    private var micAskedAt = 0L
+
+    private val micAnswer = registerForActivityResult(ActivityResultContracts.RequestPermission()) { allowed ->
+        setup = readSetup()
+        // After two refusals Android answers no at once and shows nothing, so a tap would seem to do nothing.
+        if (!allowed && SystemClock.uptimeMillis() - micAskedAt < SHOWED_NOTHING_MS) {
+            startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", packageName, null)))
+        }
+    }
+
+    private fun askForMic() {
+        micAskedAt = SystemClock.uptimeMillis()
+        micAnswer.launch(Manifest.permission.RECORD_AUDIO)
+    }
+
+    // Also runs when Android's keyboard picker closes, which never takes this screen away.
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (hasFocus) setup = readSetup()
+    }
+
+    private fun readSetup() = Setup(
+        enabled = getSystemService(InputMethodManager::class.java).enabledInputMethodList.any { it.packageName == packageName },
+        chosen = Settings.Secure.getString(contentResolver, Settings.Secure.DEFAULT_INPUT_METHOD)?.startsWith("$packageName/") == true,
+        mic = checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED,
+        timing = KeyTimings.summary(),
+    )
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -52,31 +83,50 @@ class KeysSettingsActivity : ComponentActivity() {
                 verticalArrangement = Arrangement.spacedBy(Tokens.Gap),
             ) {
                 BasicText(stringResource(R.string.app_name), style = TextStyle(color = Tokens.Ink, fontSize = 28.sp))
-                SetupStep(R.string.enable_keyboard, R.string.enable_help) {
+                SetupStep(R.string.enable_keyboard, if (setup.enabled) R.string.enable_done else R.string.enable_help) {
                     startActivity(Intent(Settings.ACTION_INPUT_METHOD_SETTINGS))
                 }
-                SetupStep(R.string.select_keyboard, R.string.select_help) {
+                SetupStep(R.string.select_keyboard, if (setup.chosen) R.string.select_done else R.string.select_help) {
                     getSystemService(InputMethodManager::class.java).showInputMethodPicker()
                 }
-                SetupStep(R.string.allow_mic, R.string.allow_mic_help, ::askForMic)
-                var cleared by remember { mutableStateOf(false) }
-                SetupStep(R.string.forget, if (cleared) R.string.forgotten else R.string.forget_help) {
-                    PersonalStore.forget(this@KeysSettingsActivity)
-                    cleared = true
+                SetupStep(R.string.allow_mic, if (setup.mic) R.string.allow_mic_done else R.string.allow_mic_help) {
+                    if (!setup.mic) askForMic()
                 }
-                TypingSpeed()
+                ForgetStep { PersonalStore.forget(this@KeysSettingsActivity) }
+                TypingSpeed(setup.timing)
             }
         }
     }
 
+    /** How far setting up has come, and the speed so far, as of when this screen was last in front. */
+    private data class Setup(
+        val enabled: Boolean = false,
+        val chosen: Boolean = false,
+        val mic: Boolean = false,
+        val timing: KeyTimings.Summary? = null,
+    )
+
     internal companion object {
         const val ASK_MIC = "ask_mic"
+        private const val SHOWED_NOTHING_MS = 400L
+    }
+}
+
+/** What was learned cannot be brought back, so one stray tap does not erase it. */
+@Composable
+private fun ForgetStep(forget: () -> Unit) {
+    var asked by remember { mutableStateOf(false) }
+    var done by remember { mutableStateOf(false) }
+    val details = if (done) R.string.forgotten else if (asked) R.string.forget_sure else R.string.forget_help
+    SetupStep(R.string.forget, details) {
+        if (asked) forget()
+        done = asked
+        asked = !asked
     }
 }
 
 @Composable
-private fun TypingSpeed() {
-    val timing = KeyTimings.summary()
+private fun TypingSpeed(timing: KeyTimings.Summary?) {
     val text = if (timing == null) {
         stringResource(R.string.speed_none)
     } else {

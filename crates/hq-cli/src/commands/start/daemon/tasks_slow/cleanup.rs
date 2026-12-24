@@ -110,13 +110,15 @@ pub async fn run_vault_cleanup(vault_path: &Path, db: &Database) -> Result<()> {
     Ok(())
 }
 
-/// Weekly incremental vacuum of `vault.db`, which reclaims fragmented pages.
+/// The most one clean-up hands back: 20,000 pages of 4 KB, about 80 MB.
+const VACUUM_PAGES: i64 = 20_000;
+
+/// Weekly: gives the disk back the space deleted rows left in `vault.db`.
 pub async fn run_db_vacuum(_vault_path: &Path, db: &Database) -> Result<()> {
-    db.with_conn(|conn| {
-        conn.execute_batch("PRAGMA incremental_vacuum(2000);")?;
-        Ok(())
-    })?;
-    info!("vault.db incremental vacuum complete");
+    let freed = db
+        .call(|conn| hq_db::maintenance::reclaim_space(conn, VACUUM_PAGES))
+        .await?;
+    info!(pages = freed, "vault.db gave back unused space");
     Ok(())
 }
 

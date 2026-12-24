@@ -8,13 +8,14 @@ import { openSignIn } from '~/components/SignInPrompt'
 import {
   SCOPE_CHOICES,
   approveConnectRequest,
-  clockTime,
   denyConnectRequest,
   fetchConnectRequest,
   safeRedirect,
+  unixToMs,
   type ConnectRequest,
   type GrantScope,
 } from '~/lib/connectorApi'
+import { clockTime } from '~/lib/time'
 
 const HTTP_UNAUTHORIZED = 401
 const HTTP_NOT_FOUND = 404
@@ -131,9 +132,9 @@ export function ConsentForm(p: ConsentFormProps) {
       <form onSubmit={submit} className="flex flex-col gap-4">
         <p className="a-body-sm">{t('connect_ask', { client: req.client_name })}</p>
         <div>
-          <div className="a-drow" style={{ padding: 0 }}><span>{t('connect_asked_at', { time: clockTime(req.created_at) })}</span></div>
+          <div className="a-drow" style={{ padding: 0 }}><span>{t('connect_asked_at', { time: clockTime(unixToMs(req.created_at)) })}</span></div>
           <div className="a-drow" style={{ padding: 0 }}><span>{t('connect_returns_to', { host: req.redirect_host })}</span></div>
-          <div className="a-drow" style={{ padding: 0 }}><span>{t('connect_open_until', { time: clockTime(req.expires_at) })}</span></div>
+          <div className="a-drow" style={{ padding: 0 }}><span>{t('connect_open_until', { time: clockTime(unixToMs(req.expires_at)) })}</span></div>
         </div>
 
         <fieldset className="flex flex-col gap-2">

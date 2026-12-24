@@ -55,9 +55,13 @@ pub(crate) fn spawn_session_driver(state: Arc<WsState>) {
         // The pass comes sooner while a finished helper waits for HQ's decision, so the pings keep
         // their interval; otherwise it is the slow fallback it always was.
         let mut delay = PASS_EVERY;
+        // The supervisor usually runs in the daemon's process, whose wakes ring nothing here.
+        let mut changes = state.db.changes();
+        let mut known = pending_wakes(&state);
         loop {
             tokio::select! {
                 Some(id) = rx.recv() => announce(&state, &id),
+                _ = left_a_new_wake(&state, &mut changes, &known) => {}
                 _ = tokio::time::sleep(delay) => {}
                 _ = TURN_ENDED.notified() => {}
             }
@@ -65,6 +69,8 @@ pub(crate) fn spawn_session_driver(state: Arc<WsState>) {
                 announce(&state, &id);
             }
             drive_due(&state).await;
+            // What is still pending waits for its chat or its time, and not for another look.
+            known = pending_wakes(&state);
             delay = if settle::settling(&state) {
                 settle::SETTLE_PASS_EVERY
             } else {
@@ -72,6 +78,27 @@ pub(crate) fn spawn_session_driver(state: Arc<WsState>) {
             };
         }
     });
+}
+
+type Wakes = std::collections::HashSet<(String, String)>;
+
+fn pending_wakes(state: &WsState) -> Wakes {
+    state
+        .db
+        .with_conn(registry::settle::pending_wakes)
+        .unwrap_or_default()
+}
+
+/// Returns once the database holds a wake that the last pass did not see, whichever process left
+/// it. Any other write costs one small read and wakes nothing.
+async fn left_a_new_wake(state: &WsState, changes: &mut hq_db::changes::Changes, known: &Wakes) {
+    loop {
+        if changes.wait(hq_db::changes::IDLE_FALLBACK).await
+            && !pending_wakes(state).is_subset(known)
+        {
+            return;
+        }
+    }
 }
 
 /// Tell every open tab that a session changed, so task and Sessions panels refresh now instead of on a timer.
@@ -176,7 +203,9 @@ async fn handle_due(
             .with_conn(|c| registry::set_owner(c, &row.id, None));
         return;
     }
-    if state.active_chat_turns.read().await.contains_key(&thread) {
+    if state.active_chat_turns.read().await.contains_key(&thread)
+        || pipeline::not_due(&state.db, &row)
+    {
         return;
     }
     let reason = row.pm_wake.clone().unwrap_or_else(|| CHECK_IN.to_string());
@@ -187,6 +216,7 @@ async fn handle_due(
     if !matches!(claimed, Ok(true)) {
         return;
     }
+    let _ = state.db.with_conn(|c| registry::settle::asked(c, &row.id));
     let task = linked_task(state, &row);
     let meta = |mode: &str| json!({"session_id": row.id, "reason": reason, "mode": mode});
     if reason == registry::WAKE_MOVED {
@@ -376,7 +406,7 @@ async fn handle_due(
         crate::ws::DriverStart::Busy | crate::ws::DriverStart::NoConfig => {
             let _ = state
                 .db
-                .with_conn(|c| registry::set_wake(c, &row.id, &reason));
+                .with_conn(|c| registry::hand_back_wake(c, &row.id, &reason));
         }
         // The wake is dropped, not handed back, or it would be refused on every pass.
         crate::ws::DriverStart::Refused => {

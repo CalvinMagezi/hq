@@ -25,6 +25,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
@@ -32,11 +33,11 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.sp
 import java.time.Instant
 import java.time.ZoneId
-import java.time.format.DateTimeFormatter
 
 private val WidgetHeadingSize = 16.sp
 private val WidgetBodySize = 14.sp
@@ -47,6 +48,7 @@ private const val APPROVAL_WHOLE_LINES = 6
 internal fun TodayWidgetGroup(
     rows: TodayWidgetRows,
     pendingApprovalId: String?,
+    noAnswer: Boolean,
     nowMs: Long,
     onApprovalVerdict: (String, ApprovalVerdict) -> Unit,
     onAskChoice: (String, String) -> Unit,
@@ -59,7 +61,7 @@ internal fun TodayWidgetGroup(
     if (!rows.hasContent) return
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(Tokens.Gap)) {
         if (rows.approvalCount > 0 || rows.approvals.isNotEmpty() || rows.approvalFailed) {
-            ApprovalsWidget(rows, pendingApprovalId, onApprovalVerdict, onOpenAsks)
+            ApprovalsWidget(rows, pendingApprovalId, noAnswer, onApprovalVerdict, onOpenAsks)
         }
         if (rows.asks.isNotEmpty()) AsksWidget(rows.asks, pendingApprovalId, onAskChoice, onOpenAsks)
         if (rows.helpers.isNotEmpty()) RunningHelpersWidget(rows.helpers, onOpenHelper)
@@ -73,6 +75,7 @@ internal fun TodayWidgetGroup(
 private fun ApprovalsWidget(
     rows: TodayWidgetRows,
     pendingApprovalId: String?,
+    noAnswer: Boolean,
     onVerdict: (String, ApprovalVerdict) -> Unit,
     onOpen: () -> Unit,
 ) {
@@ -89,6 +92,7 @@ private fun ApprovalsWidget(
             }
         }
         if (rows.approvalFailed) WidgetDetail(stringResource(R.string.widget_approval_failed), Tokens.Waiting)
+        else if (noAnswer) WidgetDetail(stringResource(R.string.widget_no_answer), Tokens.Waiting)
     }
 }
 
@@ -173,7 +177,13 @@ private fun RowScope.VerdictButton(label: String, accept: Boolean, neutral: Bool
             .padding(horizontal = Tokens.Inset),
         contentAlignment = Alignment.Center,
     ) {
-        BasicText(label, style = TextStyle(fontFamily = Tokens.Font, color = Tokens.Ink, fontSize = WidgetBodySize))
+        BasicText(
+            label,
+            Modifier.padding(vertical = Tokens.Gap / 2),
+            TextStyle(fontFamily = Tokens.Font, color = Tokens.Ink, fontSize = WidgetBodySize, textAlign = TextAlign.Center),
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+        )
     }
 }
 
@@ -235,7 +245,7 @@ private fun TaskLine(row: TaskWidgetRow) {
     val text = row.activeTitle?.let { stringResource(R.string.widget_tasks_line, running, it) } ?: running
     BasicText(
         text,
-        Modifier.fillMaxWidth().padding(horizontal = Tokens.Inset).heightIn(min = Tokens.TouchTarget),
+        Modifier.fillMaxWidth().padding(horizontal = Tokens.Inset, vertical = Tokens.Gap),
         style = TextStyle(fontFamily = Tokens.Font, color = Tokens.Muted, fontSize = WidgetDetailSize),
         maxLines = 1,
         overflow = TextOverflow.Ellipsis,
@@ -322,7 +332,7 @@ internal fun calendarTime(row: CalendarWidgetRow, nowMs: Long): String {
     val zone = ZoneId.systemDefault()
     val start = Instant.ofEpochMilli(row.startMs).atZone(zone)
     val today = Instant.ofEpochMilli(nowMs).atZone(zone).toLocalDate()
-    val time = start.format(DateTimeFormatter.ofPattern("HH:mm"))
+    val time = LocalContext.current.timeOfDay(row.startMs)
     return if (start.toLocalDate() == today.plusDays(1)) stringResource(R.string.calendar_tomorrow, time) else time
 }
 
@@ -338,21 +348,19 @@ private fun WidgetCard(
     Column(
         Modifier.fillMaxWidth().clip(shape).background(Tokens.Panel.copy(alpha = Tokens.PanelOpacity))
             .border(Tokens.PanelBorder, edge, shape)
-            .heightIn(min = Tokens.TouchTarget).padding(Tokens.Inset),
-        verticalArrangement = Arrangement.spacedBy(Tokens.Gap),
+            .heightIn(min = Tokens.TouchTarget),
     ) {
-        if (onHeaderClick != null) {
-            Box(
-                Modifier.fillMaxWidth().heightIn(min = Tokens.TouchTarget)
-                    .clickable(role = Role.Button, onClick = onHeaderClick),
-                contentAlignment = Alignment.CenterStart,
-            ) {
-                BasicText(title, Modifier.semantics { heading() }, headingStyle)
-            }
-        } else {
+        // A heading that can be tapped is as tall as a finger. Its own room stands in for the padding, so all cards line up.
+        val tap = if (onHeaderClick == null) Modifier.padding(top = Tokens.Inset, bottom = Tokens.Gap)
+            else Modifier.clickable(role = Role.Button, onClick = onHeaderClick).heightIn(min = Tokens.TouchTarget)
+        Box(Modifier.fillMaxWidth().then(tap).padding(horizontal = Tokens.Inset), contentAlignment = Alignment.CenterStart) {
             BasicText(title, Modifier.semantics { heading() }, headingStyle)
         }
-        content()
+        Column(
+            Modifier.fillMaxWidth().padding(start = Tokens.Inset, end = Tokens.Inset, bottom = Tokens.Inset),
+            verticalArrangement = Arrangement.spacedBy(Tokens.Gap),
+            content = content,
+        )
     }
 }
 

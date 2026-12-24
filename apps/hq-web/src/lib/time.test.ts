@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test'
-import { dateByAge, relTime, shortAge } from './time'
+import { calendarDay, clockTime, dateByAge, dayAndTime, daysAgo, relTime, shortAge, shortDay } from './time'
 
 const NOW = new Date(2026, 9, 29, 15, 0, 0).getTime()
 const ago = (ms: number) => NOW - ms
@@ -27,7 +27,7 @@ test('shortAge is the compact row form', () => {
 test('dateByAge: a clock time today, yesterday, a date, a date with the year', () => {
   expect(dateByAge(ago(30 * MIN), NOW)).toMatch(/\d/)
   expect(dateByAge(ago(DAY), NOW)).toBe('yesterday')
-  expect(dateByAge(ago(12 * DAY), NOW)).toBe(new Intl.DateTimeFormat(undefined, { day: 'numeric', month: 'short' }).format(ago(12 * DAY)))
+  expect(dateByAge(ago(12 * DAY), NOW)).toBe('17 Oct')
   expect(dateByAge(ago(400 * DAY), NOW)).toMatch(/2025/)
   expect(dateByAge('nonsense', NOW)).toBe('Not known')
 })
@@ -62,4 +62,23 @@ test('dateByAge decides today and yesterday in the display zone', () => {
   // 22:30 UTC is already 01:30 on the 6th in Nairobi, so 20:00 UTC on the 5th is yesterday there.
   expect(dateByAge(Date.UTC(2026, 10, 5, 20, 0), now, 'Africa/Nairobi')).toBe('yesterday')
   expect(dateByAge(Date.UTC(2026, 10, 5, 20, 0), now, 'UTC')).toMatch(/\d/)
+})
+
+test('one way to write a time: 24-hour, day before month, in the zone asked for', () => {
+  const now = Date.UTC(2026, 10, 5, 22, 30)
+  expect(clockTime(now, 'Africa/Nairobi')).toBe('01:30')
+  expect(clockTime(now, 'UTC')).toBe('22:30')
+  expect(shortDay(now, now, 'Africa/Nairobi')).toBe('6 Nov')
+  expect(dayAndTime(now, now, 'UTC')).toBe('5 Nov, 22:30')
+  expect(dayAndTime(Date.UTC(2025, 10, 5, 8, 0), now, 'UTC')).toBe('5 Nov 2025, 08:00')
+  expect(daysAgo(Date.UTC(2026, 10, 5, 20, 0), now, 'Africa/Nairobi')).toBe(1)
+  expect(clockTime('nonsense')).toBe('')
+  expect(dayAndTime('nonsense')).toBe('')
+})
+
+test('a calendar day is a day in every zone, and other text stays as written', () => {
+  const now = Date.UTC(2026, 10, 5, 12)
+  expect(calendarDay('2026-12-19', now)).toBe('19 Dec')
+  expect(calendarDay('2027-01-02', now)).toBe('2 Jan 2027')
+  expect(calendarDay('soon', now)).toBe('soon')
 })

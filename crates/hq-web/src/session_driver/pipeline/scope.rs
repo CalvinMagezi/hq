@@ -30,6 +30,15 @@ impl Scope {
     }
 }
 
+/// Why there is no scope.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Missing {
+    /// Nothing the owner granted covers the work.
+    NotCovered,
+    /// The computer did not say which repository the folder is: out of reach, or no GitHub origin.
+    Unreadable,
+}
+
 /// The scope of the work `row` did, or `None` when nothing the owner granted covers it. `None`
 /// leaves the wake to the ordinary driver flow, which tells the chat: it is never a silent drop.
 pub(super) async fn resolve(
@@ -37,22 +46,39 @@ pub(super) async fn resolve(
     row: &HarnessSessionRow,
     checkout: Option<&session_checkouts::Checkout>,
 ) -> Option<Scope> {
+    find(ctx, row, checkout).await.ok()
+}
+
+/// [`resolve`], saying which of the two it is when there is none.
+pub(super) async fn find(
+    ctx: &Ctx<'_>,
+    row: &HarnessSessionRow,
+    checkout: Option<&session_checkouts::Checkout>,
+) -> Result<Scope, Missing> {
     if let Some(card) = card_for(ctx.db, ctx.thread, ctx.now) {
-        return Some(Scope::from_card(&card));
+        return Ok(Scope::from_card(&card));
     }
-    let checkout = checkout?;
+    let checkout = checkout.ok_or(Missing::NotCovered)?;
     let branch = checkout
         .branch
         .clone()
-        .filter(|b| hq_agent::governance::is_hq_branch(b))?;
+        .filter(|b| hq_agent::governance::is_hq_branch(b))
+        .ok_or(Missing::NotCovered)?;
     let folder = checkout.folder.trim();
     if folder.is_empty() {
-        return None;
+        return Err(Missing::NotCovered);
     }
     // The host says which repository this is: the owner's grant names a repository, and a
     // checkout's own record names only a folder.
-    let repo = ctx.ops.origin_repo(&row.host, folder).await?;
-    granted(ctx, &repo, &branch).then(|| Scope {
+    let repo = ctx
+        .ops
+        .origin_repo(&row.host, folder)
+        .await
+        .ok_or(Missing::Unreadable)?;
+    if !granted(ctx, &repo, &branch) {
+        return Err(Missing::NotCovered);
+    }
+    Ok(Scope {
         host: row.host.clone(),
         folder: folder.to_string(),
         branch,

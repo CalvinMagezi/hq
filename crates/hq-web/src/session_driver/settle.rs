@@ -51,10 +51,19 @@ pub(super) async fn pass(state: &Arc<WsState>, cfg: &hq_core::config::AgentHostC
     {
         tracing::warn!(error = %e, "session-driver: reported-done check failed");
     }
-    if let Err(e) = state
-        .db
-        .with_conn(|c| settle::wake_due_pings(c, &limits).map(drop))
-    {
+    let answering: Vec<String> = state
+        .active_chat_turns
+        .read()
+        .await
+        .keys()
+        .cloned()
+        .collect();
+    if let Err(e) = state.db.with_conn(|c| {
+        for thread in &answering {
+            settle::defer_pings(c, &limits, thread)?;
+        }
+        settle::wake_due_pings(c, &limits).map(drop)
+    }) {
         tracing::warn!(error = %e, "session-driver: finish pings failed");
     }
     escalate(state, &limits).await;

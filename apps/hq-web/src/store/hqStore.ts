@@ -5,6 +5,9 @@ import { idbStateStorage } from '~/lib/offlineCache'
 import { compareTasksByActivity } from '~/components/tasks/hierarchy'
 import { isFleetHandled } from '~/lib/notificationsApi'
 
+/** A list nothing has filled yet. The saved copy fills only these, so a list HQ already sent is told apart by reference. */
+const NOT_LOADED: never[] = []
+
 interface HQState {
   wsConnected: boolean
   setWsConnected: (v: boolean) => void
@@ -27,6 +30,8 @@ interface HQState {
   /** Updates not read yet: what the Activity tab counts. */
   unreadUpdatesCount: number
   setNotificationCounts: (unread: number, pending: number, unreadUpdates?: number) => void
+  /** HQ has sent the counts since the page opened. Not persisted. */
+  countsLoaded: boolean
   /** Coding agents waiting on the person; drives the Workbench nav badge. Not persisted. */
   needsYouCount: number
   /** Helpers working right now, for the status line's "Connected · 2 working". Not persisted. */
@@ -55,6 +60,30 @@ interface HQState {
   setInitiatives: (initiatives: import('~/lib/tasksApi').Initiative[]) => void
 }
 
+/**
+ * Lays the copy saved on this device under what the page already has. The read is async, so HQ's own answer can land
+ * first; the saved copy must never replace it, or the Inbox says "all caught up" over waiting requests.
+ */
+export function mergeSaved(persistedState: unknown, current: HQState): HQState {
+  const saved = (persistedState ?? {}) as Partial<HQState>
+  const list = <T,>(now: T[], before: T[] | undefined): T[] => (now === NOT_LOADED && Array.isArray(before) ? before : now)
+  const tasks = list(current.tasks, saved.tasks)
+  return {
+    ...current,
+    tasks: tasks === current.tasks ? tasks : [...tasks].sort(compareTasksByActivity),
+    spaces: list(current.spaces, saved.spaces),
+    folders: list(current.folders, saved.folders),
+    initiatives: list(current.initiatives, saved.initiatives),
+    notifications: list(current.notifications, saved.notifications),
+    ...(current.countsLoaded
+      ? {}
+      : {
+          unreadNotificationsCount: saved.unreadNotificationsCount ?? current.unreadNotificationsCount,
+          pendingApprovalsCount: saved.pendingApprovalsCount ?? current.pendingApprovalsCount,
+        }),
+  }
+}
+
 export const useHQStore = create<HQState>()(
   persist(
     (set) => ({
@@ -70,14 +99,16 @@ export const useHQStore = create<HQState>()(
       chatDraft: null,
       setChatDraft: (chatDraft) => set({ chatDraft }),
 
-      notifications: [],
+      notifications: NOT_LOADED,
       setNotifications: (notifications) => set({ notifications }),
       unreadNotificationsCount: 0,
       pendingApprovalsCount: 0,
       unreadUpdatesCount: 0,
+      countsLoaded: false,
       // An older HQ sends no unread-updates count: then the waiting items less the requests are the nearest answer.
       setNotificationCounts: (unreadNotificationsCount, pendingApprovalsCount, unreadUpdates) =>
         set({
+          countsLoaded: true,
           unreadNotificationsCount,
           pendingApprovalsCount,
           unreadUpdatesCount: unreadUpdates ?? Math.max(0, unreadNotificationsCount - pendingApprovalsCount),
@@ -102,7 +133,7 @@ export const useHQStore = create<HQState>()(
       systemNotice: null,
       setSystemNotice: (systemNotice) => set({ systemNotice }),
 
-      tasks: [],
+      tasks: NOT_LOADED,
       setTasks: (tasks) => set({ tasks: [...tasks].sort(compareTasksByActivity) }),
       upsertTask: (task) =>
         set((s) => {
@@ -113,26 +144,17 @@ export const useHQStore = create<HQState>()(
       removeTask: (id) => set((s) => ({ tasks: s.tasks.filter((t) => t.id !== id) })),
       selectedTaskId: null,
       setSelectedTaskId: (id) => set({ selectedTaskId: id }),
-      spaces: [],
+      spaces: NOT_LOADED,
       setSpaces: (spaces) => set({ spaces }),
-      folders: [],
+      folders: NOT_LOADED,
       setFolders: (folders) => set({ folders }),
-      initiatives: [],
+      initiatives: NOT_LOADED,
       setInitiatives: (initiatives) => set({ initiatives }),
     }), {
     name: 'hq-store',
     // Lists that paint instantly on the next visit, refreshed from the server behind them.
     storage: createJSONStorage(() => idbStateStorage),
-    merge: (persistedState, currentState) => {
-      const persisted = (persistedState as Partial<HQState>) || {}
-      return {
-        ...currentState,
-        ...persisted,
-        tasks: Array.isArray(persisted.tasks)
-          ? [...persisted.tasks].sort(compareTasksByActivity)
-          : currentState.tasks,
-      }
-    },
+    merge: mergeSaved,
     partialize: (s) => ({
       tasks: s.tasks,
       spaces: s.spaces,

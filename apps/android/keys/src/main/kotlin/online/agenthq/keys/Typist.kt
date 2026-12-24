@@ -1,0 +1,291 @@
+package online.agenthq.keys
+
+import android.text.InputType
+import android.text.TextUtils
+import android.view.KeyEvent
+import android.view.inputmethod.EditorInfo
+import android.view.inputmethod.InputConnection
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import online.agenthq.lexicon.WordList
+
+/**
+ * What each key does to the text box, and the keys and suggestions to show for it. The words come from
+ * [dictionary], null until it has loaded, and [personal]. [sendKey] sends a key event, for what only one can do.
+ */
+internal class Typist(
+    private val connection: () -> InputConnection?,
+    private val sendKey: (Int) -> Unit,
+    private val dictionary: () -> WordList?,
+    private val personal: () -> Personal?,
+) {
+    var layout by mutableStateOf(KeyboardLayout())
+        private set
+    var strip by mutableStateOf(Strip.Off)
+        private set
+
+    private val box = TextBox(connection)
+    private var options = 0
+    private var capsModes = 0
+    private var suggests = false
+    private var corrects = false
+    private var multiLine = false
+    /** Off where an app asks for no learning, as private windows do. */
+    var learns = false
+        private set
+
+    // Held in memory only, for the word just fixed and the word the person took back. Never stored.
+    private var lastAuto: AutoCorrection? = null
+    private var rejected: String? = null
+    private var suggested: Pair<String, Suggestions>? = null
+    /** The space before the cursor came with a picked suggestion, not from the space bar. */
+    private var spaceIsOurs = false
+    private var lastShiftAt = 0L
+    private var lastSpaceAt = 0L
+
+    fun open(editor: EditorInfo?, restarting: Boolean, compact: Boolean) {
+        val inputType = editor?.inputType ?: InputType.TYPE_NULL
+        options = editor?.imeOptions ?: 0
+        capsModes = requestedCapsMode(inputType)
+        suggests = suggestionsAllowed(inputType)
+        corrects = correctsUnasked(inputType)
+        multiLine = inputType and InputType.TYPE_MASK_CLASS == InputType.TYPE_CLASS_TEXT &&
+            inputType and InputType.TYPE_TEXT_FLAG_MULTI_LINE != 0
+        learns = suggests && options and EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING == 0
+        val field = fieldFor(inputType, options)
+        // Some apps restart the same box after every few letters; what was just done there still counts.
+        if (!restarting) {
+            forgetLast()
+            layout = KeyboardLayout.opening(field, compact)
+        } else if (layout.field.kind != field.kind) {
+            layout = KeyboardLayout.opening(field, compact)
+        } else {
+            layout = layout.copy(field = field, compact = compact)
+        }
+        box.open(editor?.initialSelStart ?: -1, editor?.initialSelEnd ?: -1)
+    }
+
+    fun close() {
+        suggests = false
+        corrects = false
+        learns = false
+        forgetLast()
+        box.forget()
+        strip = Strip.Off
+    }
+
+    private fun forgetLast() {
+        lastAuto = null
+        rejected = null
+        suggested = null
+        spaceIsOurs = false
+        lastShiftAt = 0L
+        lastSpaceAt = 0L
+    }
+
+    /** Something other than a key changed the text: the mic, a paste. */
+    fun textChanged() {
+        box.forget()
+        lastAuto = null
+        spaceIsOurs = false
+        refresh()
+    }
+
+    /** What the person has taught the keyboard was loaded or erased. */
+    fun wordsChanged() {
+        suggested = null
+        refreshSuggestions()
+    }
+
+    fun paste(text: String) {
+        box.type(text)
+        textChanged()
+    }
+
+    fun moved(oldStart: Int, start: Int, end: Int) {
+        if (!box.moved(oldStart, start, end)) return
+        spaceIsOurs = false
+        refresh()
+    }
+
+    fun press(key: Key, now: Long) {
+        val doubleTap = key.action == KeyAction.SHIFT && now - lastShiftAt < DOUBLE_TAP_MS
+        lastShiftAt = if (key.action == KeyAction.SHIFT && !doubleTap) now else 0L
+        val secondSpace = key.label == " " && now - lastSpaceAt < DOUBLE_SPACE_MS
+        lastSpaceAt = if (key.label == " " && !secondSpace) now else 0L
+        layout = layout.after(key, doubleTap)
+        val undo = lastAuto
+        lastAuto = null
+        val ourSpace = spaceIsOurs
+        spaceIsOurs = false
+        when (key.action) {
+            KeyAction.TEXT -> type(key.label, secondSpace, ourSpace)
+            KeyAction.BACKSPACE -> if (undo == null || !revert(undo)) backspace()
+            KeyAction.ENTER -> enter()
+            KeyAction.SWITCH_PAGE -> refreshShift()
+            KeyAction.SHIFT -> Unit
+        }
+    }
+
+    private fun type(label: String, secondSpace: Boolean, ourSpace: Boolean) {
+        val separator = label.singleOrNull()?.takeIf(::endsWord)
+        if (ourSpace && separator != null && box.before().endsWith(" ")) {
+            // The space is there already, and a mark belongs against the word.
+            if (separator == ' ' || (separator in CLOSING && box.replace(" ", label))) return refresh()
+        }
+        if (secondSpace && fullStop()) return
+        val fixed = if (separator != null) autoCorrect() else null
+        if (!box.type(label)) return
+        lastAuto = fixed?.copy(separator = label)
+        if (separator != null) learn(separated = true)
+        refresh()
+    }
+
+    /** One delete. Text the keyboard can see is taken out directly, so it keeps its place among fast key presses. */
+    private fun backspace() {
+        if (readsText && box.deleteOne()) return refresh()
+        // The app acts on a key event in its own time; its report of the cursor moving brings the refresh.
+        sendKey(KeyEvent.KEYCODE_DEL)
+        box.forget()
+    }
+
+    /** The next delete while backspace is held down. */
+    fun repeatDelete(repeat: Repeat) {
+        lastAuto = null
+        spaceIsOurs = false
+        val length = if (repeat.wholeWord && readsText) wordDeleteLength(box.before()) else 0
+        if (length > 0 && box.delete(length)) refresh() else backspace()
+    }
+
+    // "word " and another space gives "word. ". A backspace right after puts the two spaces back.
+    private fun fullStop(): Boolean {
+        if (!suggests || !box.atWordEnd() || !endsSentenceOnSecondSpace(box.before())) return false
+        if (!box.replace(" ", ". ")) return false
+        lastAuto = AutoCorrection("  ", ".", " ")
+        refresh()
+        return true
+    }
+
+    private fun enter() {
+        // What an action sends off cannot be taken back, so it goes as typed.
+        val newLine = layout.field.enter == EnterKey.NEWLINE
+        val fixed = if (newLine && multiLine) autoCorrect() else null
+        learn(separated = false)
+        when {
+            !newLine -> {
+                connection()?.performEditorAction(options and EditorInfo.IME_MASK_ACTION)
+                box.forget()
+            }
+            multiLine -> if (box.type("\n")) lastAuto = fixed?.copy(separator = "\n")
+            else -> {
+                sendKey(KeyEvent.KEYCODE_ENTER)
+                box.forget()
+            }
+        }
+        refresh()
+    }
+
+    fun pick(candidate: Candidate) {
+        val word = if (candidate.next) null else (wordAtCursor() ?: return)
+        val written = candidate.text + " "
+        if (word == null) {
+            if (!box.type(written)) return
+        } else {
+            if (!box.replace(word.text, written)) return refresh()
+            if (candidate.typed && learns) {
+                personal()?.keep(word.text, midSentence = !word.atSentenceStart)
+                suggested = null
+            }
+        }
+        learn(separated = true)
+        lastAuto = null
+        rejected = null
+        spaceIsOurs = true
+        lastSpaceAt = 0L
+        refresh()
+    }
+
+    // Replaces the word before the cursor with its clear correction, if it has one. Run before a separator goes
+    // in. Returns what it did so a backspace can take it back.
+    private fun autoCorrect(): AutoCorrection? {
+        if (!corrects) return null
+        val words = dictionary() ?: return null
+        val word = wordAtCursor() ?: return null
+        if (word.text == rejected) return null
+        val fix = suggestionsFor(word, words).autoCorrect ?: return null
+        return if (box.replace(word.text, fix)) AutoCorrection(word.text, fix, " ") else null
+    }
+
+    // Backspace right after an autocorrection puts the typed word back, without its separator.
+    private fun revert(fixed: AutoCorrection): Boolean {
+        if (!box.replace(fixed.corrected + fixed.separator, fixed.typed)) return false
+        rejected = fixed.typed
+        // Two spaces taken back are not a word.
+        if (learns) personal()?.keep(fixed.typed.trim(), midSentence = false)
+        suggested = null
+        refresh()
+        return true
+    }
+
+    /** Takes note of the word just finished. [separated] when its space or mark is already in the box. */
+    private fun learn(separated: Boolean) {
+        if (!learns || dictionary() == null || !box.atWordEnd()) return
+        val own = personal() ?: return
+        val before = if (separated) box.before().dropLast(1) else box.before()
+        val (word, start) = lastWord(before) ?: return
+        own.learn(previousWord(before.substring(0, start)), word, midSentence = typedWordBefore(before)?.atSentenceStart == false)
+        suggested = null
+    }
+
+    /** Nothing is read from a box that takes neither suggestions nor capitals: a password, a number, an address. */
+    private val readsText get() = suggests || capsModes != 0
+
+    fun refresh() {
+        refreshShift()
+        refreshSuggestions()
+    }
+
+    private fun refreshShift() {
+        if (layout.page != Page.LETTERS || layout.capsLock) return
+        val shifted = capsModes != 0 && box.before().let { TextUtils.getCapsMode(it, it.length, capsModes) } != 0
+        layout = layout.copy(shifted = shifted)
+    }
+
+    private fun wordAtCursor(): TypedWord? = if (box.atWordEnd()) typedWordBefore(box.before()) else null
+
+    private fun refreshSuggestions() {
+        if (!suggests) {
+            strip = Strip.Off
+            return
+        }
+        // The first call starts the background load; until it lands the strip is empty.
+        val words = dictionary()
+        val word = if (words != null) wordAtCursor() else null
+        if (word?.text != rejected) rejected = null
+        val found = if (word != null && words != null) suggestionsFor(word, words) else Suggestions.None
+        val candidates = found.candidates.ifEmpty { if (word == null) nextWords() else emptyList() }
+        strip = Strip(visible = true, candidates = candidates, autoCorrect = found.autoCorrect.takeIf { corrects && word?.text != rejected })
+    }
+
+    // What usually follows the word just typed, offered before the next one is started.
+    private fun nextWords(): List<Candidate> {
+        if (!box.atWordEnd()) return emptyList()
+        val previous = previousWord(box.before()) ?: return emptyList()
+        return personal()?.next(previous, 3).orEmpty().map { Candidate(it, typed = false, next = true) }
+    }
+
+    // A key press and the correction that follows it ask about the same word, so it is looked up once.
+    private fun suggestionsFor(word: TypedWord, words: WordList): Suggestions {
+        val key = "${word.atSentenceStart}:${word.text}"
+        suggested?.let { (asked, answer) -> if (asked == key) return answer }
+        return suggest(word, words, personal()).also { suggested = key to it }
+    }
+}
+
+private const val DOUBLE_TAP_MS = 350L
+private const val DOUBLE_SPACE_MS = 1_100L
+/** Marks that sit against the word before them. */
+private const val CLOSING = ".,!?;:)]}"
+
+private data class AutoCorrection(val typed: String, val corrected: String, val separator: String)

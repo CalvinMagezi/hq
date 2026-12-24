@@ -712,7 +712,12 @@ impl LlmRouter {
                 continue;
             };
             let provider: Arc<dyn LlmProvider> = match spec.client {
-                Client::Cerebras => Arc::new(crate::cerebras::CerebrasProvider::new(&api_key)),
+                Client::Cerebras => {
+                    Arc::new(crate::openai_compat::OpenRouterProvider::new_with_base(
+                        &api_key,
+                        "https://api.cerebras.ai/v1",
+                    ))
+                }
                 Client::OpenRouter => {
                     Arc::new(crate::openai_compat::OpenRouterProvider::new(&api_key))
                 }
