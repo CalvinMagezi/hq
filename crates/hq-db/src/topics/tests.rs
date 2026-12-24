@@ -570,6 +570,37 @@ fn needs_owner_and_running_follow_the_topics_tasks_and_sessions() {
 }
 
 #[test]
+fn a_topic_says_where_it_stands_until_the_messages_it_was_written_from_change() {
+    let conn = migrated();
+    let (_, m) = main_with_messages(&conn, 6);
+    let id = fold_ids(&conn, &[1, 2, 3], &m, &new("Shop website")).topics[0]
+        .id
+        .clone();
+    let line = |conn: &Connection| {
+        let topic = store::get(conn, &id).unwrap().unwrap();
+        store::to_wire(conn, &topic).unwrap().line
+    };
+    assert_eq!(line(&conn), None, "nothing written yet");
+    super::summary::save(
+        &conn,
+        &id,
+        "Text",
+        "Waiting on the quote",
+        &m[3],
+        false,
+        "m",
+    )
+    .unwrap();
+    assert_eq!(line(&conn).as_deref(), Some("Waiting on the quote"));
+    let topic = store::get(&conn, &id).unwrap().unwrap();
+    let detail = serde_json::to_value(store::to_wire(&conn, &topic).unwrap()).unwrap();
+    assert_eq!(detail["line"], "Waiting on the quote");
+    conn.execute("DELETE FROM topic_messages WHERE message_id = ?1", [&m[1]])
+        .unwrap();
+    assert_eq!(line(&conn), None, "one of its messages left the topic");
+}
+
+#[test]
 fn a_card_carries_its_first_time_and_the_event_that_undoes_it_until_something_else_happens() {
     let conn = migrated();
     let (thread, m) = main_with_messages(&conn, 8);

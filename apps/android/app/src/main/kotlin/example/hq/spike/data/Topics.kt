@@ -44,6 +44,8 @@ data class Topic(
     val running: Boolean,
     /** The topic's own chat (contract section 11); null until its first message there, and from an HQ without topic chats. */
     val chat: TopicChat? = null,
+    /** One line of where it stands; null until HQ has written one, and from an HQ that does not send it. */
+    val line: String? = null,
 ) {
     val id: String get() = ref.id
     val name: String get() = ref.name
@@ -66,6 +68,7 @@ data class Topic(
                 needsOwner = o.optBoolean("needs_owner", false),
                 running = o.optBoolean("running", false),
                 chat = TopicChat.from(o.optJSONObject("chat")),
+                line = o.optStringOrNull("line"),
             )
         }
 
