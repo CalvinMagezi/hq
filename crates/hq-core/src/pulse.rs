@@ -12,6 +12,8 @@
 
 use serde::{Deserialize, Serialize};
 
+pub mod moments;
+
 /// Source of the return card shown after a dormant stretch. Device only (`types::DEVICE_ONLY_SOURCES`)
 /// and outside the shared nudge budget like the briefs: one card per away episode.
 pub const RETURN_SOURCE: &str = "pulse_return";
@@ -211,6 +213,28 @@ pub struct Asks {
     pub oldest: i64,
     /// How many of them carry a reversible `default_after`.
     pub defaults: u32,
+    /// When the newest of those was put to the owner.
+    pub newest_default: i64,
+}
+
+/// Whether today's one summary message is still to be said ([`moments`]).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum Daily {
+    #[default]
+    No,
+    /// It comes within hours, this morning: what finished overnight goes in it.
+    Soon,
+    /// Due, written by one short turn.
+    Due,
+    /// That turn left nothing in the chat: say the counts in fixed words.
+    Plain,
+}
+
+impl Daily {
+    /// Whether it is to be said now.
+    pub fn is_due(self) -> bool {
+        matches!(self, Daily::Due | Daily::Plain)
+    }
 }
 
 /// Everything one pass reads, as plain values.
@@ -231,6 +255,9 @@ pub struct Facts {
     pub lane_free_at: Option<i64>,
     /// The chat's charter, when one that covers the driver's limits is in force.
     pub charter: Option<CharterFacts>,
+    pub daily: Daily,
+    /// The owner walked away on purpose (`crate::walk_away`): nothing reaches them until it ends.
+    pub walk_away: bool,
 }
 
 /// What the planner needs of a charter (`docs/security/CHARTERS.md`): the owner already said yes to
@@ -257,6 +284,9 @@ pub enum Why {
     Sleeping,
     Dormant,
     WaitingForLane,
+    /// Work is left over but none of it just finished: the morning's summary has it.
+    LeftForSummary,
+    WalkAway,
 }
 
 impl Why {
@@ -272,6 +302,8 @@ impl Why {
             Why::Sleeping => "sleeping",
             Why::Dormant => "dormant",
             Why::WaitingForLane => "waiting_for_lane",
+            Why::LeftForSummary => "left_for_summary",
+            Why::WalkAway => "walk_away",
         }
     }
 }
@@ -297,6 +329,10 @@ pub enum Action {
     /// Three tries went unseen and the grace passed: answer every waiting ask that has a
     /// reversible default with it, and say so on the return card.
     TakeDefaults,
+    /// Say today's one summary: in one short turn, or in fixed words when no lane has room.
+    Daily {
+        plain: bool,
+    },
 }
 
 #[derive(Debug, Clone)]

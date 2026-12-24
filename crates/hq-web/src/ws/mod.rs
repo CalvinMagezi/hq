@@ -1346,8 +1346,15 @@ impl ChatTurn {
         // MCP client's `hq_ask`, is history in the chat; it alerts only when it ends by asking the
         // owner something (`reply_notice`).
         // A routine's answer is what the owner asked for in writing, so it notifies like a reply.
-        let for_owner = self.is_owner_reply()
-            || (failure.is_none() && !content.trim().is_empty() && self.routine_run().is_some());
+        // So does a pulse turn that says work is done, unless it asks something: that is a need.
+        let said = failure.is_none() && !content.trim().is_empty();
+        let tells = self
+            .record
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .tells_owner()
+            && !crate::reply_notice::proposes_to_owner(content);
+        let for_owner = self.is_owner_reply() || (said && (tells || self.routine_run().is_some()));
         self.send(TurnEnd {
             thread_id: self.tid.clone(),
             message_id,
@@ -1816,7 +1823,20 @@ mod tests {
     /// reply from the same turn is saved like one from a driver.
     #[tokio::test]
     async fn a_wrap_turn_that_says_no_reply_saves_nothing() {
-        for (text, saved) in [("NO_REPLY", false), ("Two helpers finished.", true)] {
+        // (what it says, whether it is there to tell the owner something, saved, for them, a need)
+        for (text, tell, saved, for_owner, needs) in [
+            ("NO_REPLY", false, false, false, false),
+            ("NO_REPLY", true, false, false, false),
+            ("Two helpers finished.", false, true, false, false),
+            ("The fix is merged.", true, true, true, false),
+            (
+                "It is merged.\nQuick replies: Ship it | Wait",
+                true,
+                true,
+                false,
+                true,
+            ),
+        ] {
             let state = test_state();
             let tid = state
                 .db
@@ -1824,7 +1844,7 @@ mod tests {
                 .unwrap()
                 .thread_id;
             let mut record = TurnRecord::with_driver(
-                json!({"mode": hq_db::pulse::WRAP_MODE, "waking_since": 1}),
+                json!({"mode": hq_db::pulse::WRAP_MODE, "waking_since": 1, "tell": tell}),
             );
             record.observe(&hq_core::types::SessionEvent::TextDelta(text.to_string()));
             let turn = ChatTurn {
@@ -1855,7 +1875,8 @@ mod tests {
             let assistant = messages.iter().filter(|m| m.role == "assistant").count();
             assert_eq!(assistant == 1, saved, "{text}");
             assert_eq!(end["message_id"].is_null(), !saved, "{text}");
-            assert_eq!(end["needs_owner"], false);
+            assert_eq!(end["for_owner"], for_owner, "{text}");
+            assert_eq!(end["needs_owner"], needs, "{text}");
         }
     }
 
