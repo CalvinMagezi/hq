@@ -7,6 +7,7 @@ Notes for working under `crates/hq-tools-web/`, moved out of the root `CLAUDE.md
 | What | Path |
 |------|------|
 | Remote MCP servers (`remote_mcp:` config) | `crates/hq-tools-web/src/remote_mcp.rs` |
+| Saving a file or picture from a link | `crates/hq-tools-web/src/web/save.rs` |
 
 ## Remote MCP servers
 

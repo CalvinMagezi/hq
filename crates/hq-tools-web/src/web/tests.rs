@@ -431,6 +431,7 @@ fn fetched_page_reports_provenance_and_truncation() {
         total_chars: 12,
         truncated: false,
         notes: vec!["scanned PDF".into()],
+        saved: None,
     }
     .truncate_to(2);
     assert!(page.truncated);
