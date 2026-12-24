@@ -1,0 +1,1 @@
+When only the AI service stops answering, the web app no longer says that HQ can't be reached. You can change an AI key, a spending limit, memory and chat app settings, comments save, and tasks waiting to be sent go out.

@@ -1,0 +1,1 @@
+A topic's "Where it stands" reads as a proper list on the web, without raw marks and message codes. On a laptop the topic and work panels sit beside the chat instead of covering it, and the topic's whole name shows.

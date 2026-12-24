@@ -12,7 +12,8 @@ import { TaskActivity } from './TaskActivity'
 import { TaskDecisions } from './TaskDecisions'
 import { TaskVerification } from './verification/TaskVerification'
 import { useIsStale } from './staleContext'
-import { DateRangeInputs, EstimateInput, PRIORITIES, SectionLabel, isInvalidEstimate, parseEstimate } from './taskFields'
+import { DateRangeInputs, EstimateInput, PRIORITIES, SectionLabel, isInvalidEstimate } from './taskFields'
+import { draftOf, draftPatch, type TaskDraft } from './taskDraft'
 import { formatLocalTime } from './timeFormat'
 import { Dialog } from '../ui/Dialog'
 import { PaneHead } from '../ui/Panes'
@@ -35,18 +36,19 @@ interface Props {
   onClose: () => void
   /** Opens the details pane as a side sheet; shown only below 1400 px. */
   onDetails?: () => void
-  onUpdate: (id: string, patch: Record<string, unknown>) => Promise<void>
+  /** Answers false when HQ did not take the change. */
+  onUpdate: (id: string, patch: Record<string, unknown>) => Promise<unknown>
   /** Brings a deleted task back. */
-  onRestore?: (id: string) => Promise<void>
+  onRestore?: (id: string) => Promise<unknown>
   /** Hides the task from the lists, or shows it again. Agents are not affected either way. */
   onArchive?: (task: TaskItem) => unknown
   onUnarchive?: (task: TaskItem) => unknown
   /** Set when the task has no stamp of its own but its list or parent is archived, which hides it all the same. */
   hiddenBy?: HiddenBy
   /** Deletes the task; `purge` deletes a deleted one for good. */
-  onDelete: (id: string, cascade: boolean, purge?: boolean) => Promise<void>
+  onDelete: (id: string, cascade: boolean, purge?: boolean) => Promise<unknown>
   onSelectTask: (id: string) => void
-  onCreateSubtask: (parent: TaskItem, title: string) => Promise<void>
+  onCreateSubtask: (parent: TaskItem, title: string) => Promise<unknown>
   busy: boolean
 }
 
@@ -67,34 +69,14 @@ export function TaskDetailMain({
   onCreateSubtask,
   busy,
 }: Props) {
-  const [editing, setEditing] = useState(false)
-  const [draftTitle, setDraftTitle] = useState('')
-  const [draftDescription, setDraftDescription] = useState('')
-  const [draftTags, setDraftTags] = useState('')
-  const [draftAssignees, setDraftAssignees] = useState('')
-  const [draftDueDate, setDraftDueDate] = useState('')
-  const [draftStartDate, setDraftStartDate] = useState('')
-  const [draftEstimate, setDraftEstimate] = useState('')
-  const [draftReason, setDraftReason] = useState('')
-  const [draftWaiting, setDraftWaiting] = useState('')
-  const [draftLong, setDraftLong] = useState(false)
+  // The form's words, with what they were when it opened. HQ, a helper or a tap on a priority can change the task while
+  // the form is open: that never touches what is being typed.
+  const [edit, setEdit] = useState<{ id: string; opened: TaskDraft; now: TaskDraft } | null>(null)
   const [confirmingDelete, setConfirmingDelete] = useState(false)
-
   useEffect(() => {
-    if (!task) return
-    setEditing(false)
-    setDraftTitle(task.title)
-    setDraftDescription(task.description)
-    setDraftTags(task.tags.join(', '))
-    setDraftAssignees(task.assignees.join(', '))
-    setDraftDueDate(task.due_date ?? '')
-    setDraftStartDate(task.start_date ?? '')
-    setDraftEstimate(task.estimate_minutes === null ? '' : String(task.estimate_minutes))
-    setDraftReason(task.blocked_reason ?? '')
-    setDraftWaiting(task.waiting_on ?? '')
-    setDraftLong(task.long_horizon)
+    setEdit(null)
     setConfirmingDelete(false)
-  }, [task])
+  }, [task?.id])
 
   const stale = useIsStale(task?.id ?? '')
 
@@ -102,29 +84,15 @@ export function TaskDetailMain({
   const archived = task.archived_at !== null
   const shelved = task.shelved_at !== null
 
+  const draft = edit?.id === task.id ? edit.now : null
+  const set = (change: Partial<TaskDraft>) => setEdit((e) => e && { ...e, now: { ...e.now, ...change } })
+
   const handleSaveEdit = async () => {
-    if (isInvalidEstimate(draftEstimate)) return
-    const tags = draftTags
-      .split(',')
-      .map((t) => t.trim())
-      .filter(Boolean)
-    await onUpdate(task.id, {
-      title: draftTitle,
-      description: draftDescription,
-      tags,
-      assignees: draftAssignees
-        .split(',')
-        .map((a) => a.trim())
-        .filter(Boolean),
-      due_date: draftDueDate || null,
-      start_date: draftStartDate || null,
-      estimate_minutes: parseEstimate(draftEstimate),
-      long_horizon: draftLong,
-      ...(task.status === 'blocked'
-        ? { blocked_reason: draftReason.trim() || null, waiting_on: draftWaiting.trim() || null }
-        : {}),
-    })
-    setEditing(false)
+    if (!edit || isInvalidEstimate(edit.now.estimate)) return
+    const patch = draftPatch(edit.opened, edit.now, task.status === 'blocked')
+    // A save HQ did not take keeps the form open, with the words in it.
+    if (Object.keys(patch).length > 0 && (await onUpdate(task.id, patch)) === false) return
+    setEdit(null)
   }
 
   const parent = task.parent_task_id ? allTasks.find((t) => t.id === task.parent_task_id) : undefined
@@ -145,18 +113,18 @@ export function TaskDetailMain({
           </button>
         }
       >
-        {editing ? (
+        {draft ? (
           <>
-            <button type="button" onClick={handleSaveEdit} disabled={busy || isInvalidEstimate(draftEstimate)} className="a-ib" aria-label={t('quick_note_save')}>
+            <button type="button" onClick={handleSaveEdit} disabled={busy || isInvalidEstimate(draft.estimate)} className="a-ib" aria-label={t('quick_note_save')}>
               <Check className="a-ic" aria-hidden="true" />
             </button>
-            <button type="button" onClick={() => setEditing(false)} className="a-ib" aria-label={t('dl_btn_cancel')}>
+            <button type="button" onClick={() => setEdit(null)} className="a-ib" aria-label={t('dl_btn_cancel')}>
               <XIcon className="a-ic" aria-hidden="true" />
             </button>
           </>
         ) : (
           !archived && (
-            <button type="button" onClick={() => setEditing(true)} className="a-ib" aria-label={t('note_editor_edit')}>
+            <button type="button" onClick={() => setEdit({ id: task.id, opened: draftOf(task), now: draftOf(task) })} className="a-ib" aria-label={t('note_editor_edit')}>
               <Pencil className="a-ic" aria-hidden="true" />
             </button>
           )
@@ -181,7 +149,7 @@ export function TaskDetailMain({
             {t('close')}
           </button>
         </Menu>
-        {onDetails && !editing && (
+        {onDetails && !draft && (
           <button type="button" className="a-ib tk-details-btn" onClick={onDetails} aria-label={t('inbox_details')}>
             <Info className="a-ic" aria-hidden="true" />
           </button>
@@ -248,8 +216,8 @@ export function TaskDetailMain({
             )}
           </div>
 
-          {editing && (
-            <input value={draftTitle} onChange={(e) => setDraftTitle(e.target.value)} className="a-input" aria-label={t('task_title_label')} />
+          {draft && (
+            <input value={draft.title} onChange={(e) => set({ title: e.target.value })} className="a-input" aria-label={t('task_title_label')} />
           )}
 
           {parent && (
@@ -276,8 +244,8 @@ export function TaskDetailMain({
 
           <div>
             <SectionLabel>{t('task_drawer_description')}</SectionLabel>
-            {editing ? (
-              <textarea value={draftDescription} onChange={(e) => setDraftDescription(e.target.value)} rows={5} className="a-input" />
+            {draft ? (
+              <textarea value={draft.description} onChange={(e) => set({ description: e.target.value })} rows={5} aria-label={t('task_drawer_description')} className="a-input" />
             ) : task.description ? (
               <div className="a-body">
                 <MarkdownViewer content={task.description} bare />
@@ -298,40 +266,40 @@ export function TaskDetailMain({
             </div>
           </div>
 
-          {editing && (
+          {draft && (
             <>
               <div className="tk-two">
-                <DateRangeInputs start={draftStartDate} due={draftDueDate} onStart={setDraftStartDate} onDue={setDraftDueDate} inputClass={DATE_INPUT_CLASS} label={label} />
-                <EstimateInput value={draftEstimate} onChange={setDraftEstimate} inputClass={DATE_INPUT_CLASS} label={label} />
+                <DateRangeInputs start={draft.start} due={draft.due} onStart={(start) => set({ start })} onDue={(due) => set({ due })} inputClass={DATE_INPUT_CLASS} label={label} />
+                <EstimateInput value={draft.estimate} onChange={(estimate) => set({ estimate })} inputClass={DATE_INPUT_CLASS} label={label} />
               </div>
               {task.status === 'blocked' && (
                 <div className="tk-two">
                   <div>
                     <SectionLabel>{t('task_drawer_why_blocked')}</SectionLabel>
-                    <input value={draftReason} onChange={(e) => setDraftReason(e.target.value)} maxLength={500} placeholder={t('task_drawer_in_the_way')} className="a-input" />
+                    <input value={draft.reason} onChange={(e) => set({ reason: e.target.value })} aria-label={t('task_drawer_why_blocked')} maxLength={500} placeholder={t('task_drawer_in_the_way')} className="a-input" />
                   </div>
                   <div>
                     <SectionLabel>{t('task_drawer_waiting_on')}</SectionLabel>
-                    <input value={draftWaiting} onChange={(e) => setDraftWaiting(e.target.value)} maxLength={500} placeholder={t('task_drawer_waiting_hint')} className="a-input" />
+                    <input value={draft.waiting} onChange={(e) => set({ waiting: e.target.value })} aria-label={t('task_drawer_waiting_on')} maxLength={500} placeholder={t('task_drawer_waiting_hint')} className="a-input" />
                   </div>
                 </div>
               )}
               <label className="l-choice">
-                <input type="checkbox" checked={draftLong} onChange={(e) => setDraftLong(e.target.checked)} />
+                <input type="checkbox" checked={draft.long} onChange={(e) => set({ long: e.target.checked })} />
                 {t('task_drawer_long_running')}
               </label>
               <div>
                 <SectionLabel>{t('task_drawer_assigned_label')}</SectionLabel>
-                <input value={draftAssignees} onChange={(e) => setDraftAssignees(e.target.value)} placeholder={t('task_drawer_assigned_hint')} className="a-input" />
+                <input value={draft.assignees} onChange={(e) => set({ assignees: e.target.value })} aria-label={t('task_drawer_assigned_label')} placeholder={t('task_drawer_assigned_hint')} className="a-input" />
               </div>
               <div>
                 <SectionLabel>{t('task_drawer_tags_label')}</SectionLabel>
-                <input value={draftTags} onChange={(e) => setDraftTags(e.target.value)} placeholder={t('task_drawer_tags_hint')} className="a-input" />
+                <input value={draft.tags} onChange={(e) => set({ tags: e.target.value })} aria-label={t('task_drawer_tags_label')} placeholder={t('task_drawer_tags_hint')} className="a-input" />
               </div>
             </>
           )}
 
-          {!editing && task.status === 'blocked' && (task.blocked_reason || task.waiting_on) && (
+          {!draft && task.status === 'blocked' && (task.blocked_reason || task.waiting_on) && (
             <div className="a-card">
               {task.blocked_reason && <p className="a-body-sm-b">{t('task_blocked_line', { reason: task.blocked_reason })}</p>}
               {task.waiting_on && <p className="a-body-sm a-muted">{t('task_waiting_on', { ids: task.waiting_on })}</p>}
@@ -339,7 +307,7 @@ export function TaskDetailMain({
             </div>
           )}
 
-          {!editing && (task.tags.length > 0 || task.assignees.length > 0) && (
+          {!draft && (task.tags.length > 0 || task.assignees.length > 0) && (
             <div className="tk-meta">
               {task.assignees.length > 0 && (
                 <span className="a-kind" title={t('task_assigned_to')}>
@@ -354,7 +322,7 @@ export function TaskDetailMain({
             </div>
           )}
 
-          <TaskRelations task={task} allTasks={allTasks} busy={busy} onUpdate={onUpdate} onSelectTask={onSelectTask} onCreateSubtask={onCreateSubtask} />
+          <TaskRelations key={`relations-${task.id}`} task={task} allTasks={allTasks} busy={busy} onUpdate={onUpdate} onSelectTask={onSelectTask} onCreateSubtask={onCreateSubtask} />
           <TaskDecisions key={`decisions-${task.id}`} taskId={task.id} />
           <TaskCheckpoint key={`checkpoint-${task.id}`} task={task} />
           <TaskTime key={`time-${task.id}`} task={task} />

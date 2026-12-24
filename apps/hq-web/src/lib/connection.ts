@@ -258,7 +258,7 @@ export function useConnection(options?: UseConnectionOptions): UseConnectionResu
   useEffect(() => {
     if (view.state === 'unreachable') {
       wasUnreachableRef.current = true
-    } else if (wasUnreachableRef.current && (view.state === 'connected' || view.state === 'starting')) {
+    } else if (wasUnreachableRef.current && (hqAnswers(view.state) || view.state === 'starting')) {
       wasUnreachableRef.current = false
       useHQStore.getState().setSystemNotice(t('back'))
     }
@@ -403,4 +403,11 @@ export function useSharedConnection(): ConnectionState {
     () => shared,
     () => shared,
   )
+}
+
+/** Whether HQ itself answers. With only the AI service down it does, and just the chat has to wait. */
+export const hqAnswers = (state: ConnectionState): boolean => state === 'connected' || state === 'ai_down'
+
+export function useHqAnswers(): boolean {
+  return hqAnswers(useSharedConnection())
 }

@@ -9,7 +9,8 @@ import { conflictWhere, stripFrontmatter } from '~/lib/noteConflict'
 import { keepBoth as keepBothNote, liveNoteApi, saveNote, seeTheirVersion, type NoteApi, type SaveStep, type TheirVersion } from '~/lib/noteSave'
 import type { NoteConflict } from '~/lib/vaultApi'
 import '~/components/vault/notes.css'
-import { keepUnsaved, onBeforeReload, takeUnsaved } from '~/lib/version'
+import { dropNoteDraft, keepNoteDraft, noteDraft } from '~/lib/noteDrafts'
+import { useHqAnswers } from '~/lib/connection'
 import { caretUnder } from '~/lib/newMeeting'
 import { useKeyWords } from '~/lib/keyWords'
 
@@ -76,7 +77,11 @@ export function NoteEditor({ content, filePath, base, onSaved, leaveRef, api = l
     const [asking, setAsking] = useState<Asking | null>(null)
     const [busy, setBusy] = useState(false)
 
-    useEffect(() => setBase(base), [base])
+    // A draft typed over an older version keeps that version as its base, so saving it asks instead of overwriting.
+    const olderBase = useRef(false)
+    useEffect(() => {
+        if (!olderBase.current) setBase(base)
+    }, [base])
 
     // Strip frontmatter for editing; the server handles preservation on save
     const bodyOnly = stripFrontmatter(content)
@@ -85,16 +90,14 @@ export function NoteEditor({ content, filePath, base, onSaved, leaveRef, api = l
     // Keyed on the body, so a frontmatter-only change (Copy link adding the note's id, a pin) keeps
     // what is being typed; the new base still arrives through `base`.
     useEffect(() => {
-        const keptText = takeUnsaved(`note:${filePath}`)
-        setEditContent(keptText ?? bodyOnly)
-        setDirty(keptText !== null && keptText !== bodyOnly)
+        const draft = noteDraft(filePath)
+        const typed = draft !== null && draft.text !== bodyOnly
+        if (draft && !typed) dropNoteDraft(filePath)
+        olderBase.current = typed && draft.base !== base
+        if (typed) setBase(draft.base)
+        setEditContent(typed ? draft.text : bodyOnly)
+        setDirty(typed)
     }, [bodyOnly, filePath])
-
-    // A reload for a newer HQ must not lose what has not been saved.
-    useEffect(() => {
-        if (!dirty) return
-        return onBeforeReload(() => keepUnsaved(`note:${filePath}`, editContent))
-    }, [dirty, filePath, editContent])
 
     const areaRef = useRef<HTMLTextAreaElement | null>(null)
     useEffect(() => {
@@ -108,17 +111,20 @@ export function NoteEditor({ content, filePath, base, onSaved, leaveRef, api = l
         const area = areaRef.current
         if (!area) return
         const next = applyFormat(editContent, area.selectionStart, area.selectionEnd, kind)
-        setEditContent(next.text)
-        setDirty(true)
+        handleChange(next.text)
         requestAnimationFrame(() => {
             area.focus()
             area.setSelectionRange(next.start, next.end)
         })
     }
 
+    const textRef = useRef(editContent)
+    textRef.current = editContent
     const handleChange = (value: string) => {
+        textRef.current = value
         setEditContent(value)
         setDirty(true)
+        keepNoteDraft(filePath, value, base0)
     }
 
     const handleSave = useCallback(async (): Promise<SaveStep | null> => {
@@ -127,7 +133,12 @@ export function NoteEditor({ content, filePath, base, onSaved, leaveRef, api = l
         setFailed(false)
         const step = await saveNote(api, filePath, editContent, base0)
         if (step.kind === 'saved') {
-            setDirty(false)
+            // What was typed while the save was on its way is not in it, and stays unsaved.
+            const typedSince = textRef.current !== editContent
+            if (typedSince) keepNoteDraft(filePath, textRef.current, step.hash ?? base0)
+            else dropNoteDraft(filePath)
+            setDirty(typedSince)
+            olderBase.current = false
             if (step.hash) setBase(step.hash)
             onSaved?.()
         } else if (step.kind === 'conflict') {
@@ -138,6 +149,15 @@ export function NoteEditor({ content, filePath, base, onSaved, leaveRef, api = l
         setSaving(false)
         return step
     }, [api, dirty, saving, conflict, filePath, editContent, base0, onSaved])
+
+    // A save that failed because HQ could not be reached goes again by itself when it can.
+    const connected = useHqAnswers()
+    const waits = failed && !connected
+    const wasWaiting = useRef(false)
+    useEffect(() => {
+        if (wasWaiting.current && connected && failed) void handleSave()
+        wasWaiting.current = waits
+    }, [waits, connected, failed, handleSave])
 
     const seeTheirs = async () => {
         const seen = await seeTheirVersion(api, filePath, editContent)
@@ -153,6 +173,8 @@ export function NoteEditor({ content, filePath, base, onSaved, leaveRef, api = l
             setFailed(true)
             return
         }
+        dropNoteDraft(filePath)
+        olderBase.current = false
         setEditContent(done.theirs.text)
         setBase(done.theirs.hash)
         setDirty(false)
@@ -202,7 +224,7 @@ export function NoteEditor({ content, filePath, base, onSaved, leaveRef, api = l
     }, [leaveRef])
 
     const discard = () => {
-        takeUnsaved(`note:${filePath}`)
+        dropNoteDraft(filePath)
         setDirty(false)
         const go = asking?.go
         setAsking(null)
@@ -293,7 +315,7 @@ export function NoteEditor({ content, filePath, base, onSaved, leaveRef, api = l
             )}
             {failed && (
                 <div role="alert" className="a-banner">
-                    <span style={{ color: 'var(--warn)' }}>{t('fail_save_changes_no_reply')}</span>
+                    <span style={{ color: 'var(--warn)' }}>{t(waits ? 'note_save_waits' : 'fail_save_changes_no_reply')}</span>
                     <button type="button" className="a-link" onClick={() => void handleSave()}>{t('note_editor_retry')}</button>
                 </div>
             )}

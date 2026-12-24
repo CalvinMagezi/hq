@@ -1,7 +1,7 @@
 import { useQueryClient } from '@tanstack/react-query'
 import { useEffect, useReducer, useState } from 'react'
 import { TriangleAlert } from 'lucide-react'
-import type { ConnectionState } from '~/lib/connection'
+import { hqAnswers, type ConnectionState } from '~/lib/connection'
 import { useInHub } from '~/lib/hubWindow'
 import { placeSavedAt } from '~/lib/savedCopy'
 import { t } from '~/strings'
@@ -16,8 +16,8 @@ const PLACE_KEYS: Record<string, string[]> = {
 
 export const savedKeysFor = (pathname: string): string[] | null => PLACE_KEYS[pathname.split('/')[1] ?? ''] ?? null
 
-/** Signed out wipes every store, so it has no copy to name; Connected needs no strip. */
-export const stripShown = (state: ConnectionState): boolean => state !== 'connected' && state !== 'signed_out'
+/** Signed out wipes every store, so it has no copy to name; while HQ answers, what is on screen is live. */
+export const stripShown = (state: ConnectionState): boolean => !hqAnswers(state) && state !== 'signed_out'
 
 /** "Saved in this browser at 14:32", or "on Tue 3 Nov" for a copy from before today. */
 export function savedLine(savedAt: number | null, now: number = Date.now(), inHub = false): string {
@@ -32,7 +32,7 @@ export function placeSavedTime(queries: { queryKey: readonly unknown[]; state: {
   return times.length ? Math.max(...times) : null
 }
 
-/** One strip per place under the status line while HQ is not Connected. */
+/** One strip per place under the status line while HQ does not answer. */
 export function SavedStrip({ state, pathname }: { state: ConnectionState; pathname: string }) {
   const client = useQueryClient()
   const [, redraw] = useReducer((n: number) => n + 1, 0)

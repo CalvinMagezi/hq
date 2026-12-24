@@ -25,6 +25,7 @@ import {
   listSandboxGrants,
   taskProfileFromGrants,
 } from '~/lib/sandboxGrantsApi'
+import { useHelperWords } from '~/lib/helperWords'
 
 const FIELD_CLASS = 'a-input'
 const PURPOSE_WORDS: Record<Purpose, 'helpers_new_purpose_general' | 'helpers_new_purpose_research' | 'helpers_new_purpose_review' | 'helpers_new_purpose_monitor'> = {
@@ -67,7 +68,8 @@ export function NewAgentDialog({ onClose, onStarted, task }: Props) {
   const [folder, setFolder] = useState('')
   const [harness, setHarness] = useState('')
   const [purpose, setPurpose] = useState<Purpose>('general')
-  const [prompt, setPrompt] = useState('')
+  // A tap beside the sheet closes it: what was asked for is there again the next time.
+  const [prompt, setPrompt] = useHelperWords(`new:${task?.id ?? ''}`)
   const [label, setLabel] = useState('')
   const [branch, setBranch] = useState('')
   const [note, setNote] = useState(NOTHING_ATTACHED)
@@ -145,6 +147,7 @@ export function NewAgentDialog({ onClose, onStarted, task }: Props) {
         ...(note ? { note: note.id } : {}),
         ...(repo.trim() ? { repo: repo.trim() } : {}),
       })
+      setPrompt('')
       if (launched.blocked || launched.note) setReport(launched)
       else onStarted(launched.session_id)
     } catch (e) {

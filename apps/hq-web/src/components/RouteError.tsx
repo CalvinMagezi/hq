@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react'
 import type { ErrorComponentProps } from '@tanstack/react-router'
-import { useSharedConnection } from '~/lib/connection'
+import { hqAnswers, useSharedConnection } from '~/lib/connection'
 import { isStaleBuildError, recoverPage, type Recovery } from '~/lib/staleBuild'
 import { t } from '~/strings'
 
@@ -17,7 +17,7 @@ export function RouteError({ error }: ErrorComponentProps) {
     if (codeMissing) look()
   }, [codeMissing, look])
   useEffect(() => {
-    if (found === 'down' && connection === 'connected') look()
+    if (found === 'down' && hqAnswers(connection)) look()
   }, [found, connection, look])
   if (found === null || found === 'reloading') return null
   const down = found === 'down'

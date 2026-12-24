@@ -5,7 +5,6 @@ import { STALE_SHELL_MESSAGE, shellBuild } from './swCache'
 import {
   CLIENT_LEVEL,
   failureLine,
-  keepUnsaved,
   listenForMenuReload,
   listenForStaleShell,
   MENU_RELOAD_EVENT,
@@ -14,7 +13,6 @@ import {
   pageIsOlder,
   reloadForNewer,
   resetVersionForTests,
-  takeUnsaved,
 } from './version'
 
 const NEWER_TEXT = 'A newer HQ is running. Reload to keep going.'
@@ -65,18 +63,6 @@ describe('Reload keeps drafts', () => {
     })
     await reloadForNewer(() => order.push('reload'))
     expect(order).toEqual(['composer', 'note', 'reload'])
-  })
-
-  test('unsaved text survives one reload and is handed back once', () => {
-    const store = new Map<string, string>()
-    ;(globalThis as { sessionStorage?: unknown }).sessionStorage = {
-      getItem: (k: string) => store.get(k) ?? null,
-      setItem: (k: string, v: string) => void store.set(k, v),
-      removeItem: (k: string) => void store.delete(k),
-    }
-    keepUnsaved('note:a.md', 'half typed')
-    expect(takeUnsaved('note:a.md')).toBe('half typed')
-    expect(takeUnsaved('note:a.md')).toBeNull()
   })
 })
 

@@ -412,13 +412,16 @@ function TasksPage() {
   const [bulkDonePending, setBulkDonePending] = useState<TaskItem[] | null>(null)
   const [doneAsk, setDoneAsk] = useState<{ id: string; patch: Record<string, unknown>; why: Exclude<DoneQuestion, null> } | null>(null)
 
+  /** Answers whether it went through; a failure is also said on the page. */
   const withBusy = async (fn: () => Promise<void>, fallback: string) => {
     setBusy(true)
     try {
       await fn()
+      return true
     } catch (e) {
       console.error(`${fallback}:`, e)
       setNotice(failWords(e, fallback))
+      return false
     } finally {
       setBusy(false)
     }
@@ -488,8 +491,10 @@ function TasksPage() {
     try {
       const task = await createTaskClient({ title, parent_task_id: parent.id, created_by: 'operator' })
       upsertTask(task)
+      return true
     } catch (e) {
       setNotice(failWords(e, t('tasks_sub_add_failed')))
+      return false
     }
   }
 
