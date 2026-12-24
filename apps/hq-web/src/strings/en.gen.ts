@@ -3317,7 +3317,7 @@ export const en = {
   grants_tile_asked: "Asked you",
   grants_tile_refused: "Refused",
   grants_tile_days: "In the last 7 days",
-  grants_allowed_intro: "What HQ and its helpers may do without asking you. Take any of it back and HQ asks again.",
+  grants_allowed_intro: "What HQ and its helpers may do without asking you. Take any of it back and HQ asks again. A helper already at work keeps it until its turn ends or it is restarted.",
   vault_back_to_chat: "Back to chat",
   note_reply_open_chat: "Open in chat",
   note_ask_label: "Ask HQ about this note",

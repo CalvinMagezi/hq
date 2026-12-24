@@ -1378,7 +1378,12 @@ and the helper is told to update the host instead of being decided blind. `~` in
 session computer's home.
 
 `hq grants list` shows every request and how it was decided; `hq grants revoke <id|session>` revokes.
-A running session keeps the access until it is stopped. Plan and what is still to come (owner prompts in
+Taking back a grant a running session was started with (here, in the apps, or by revoking the rule that
+approved it) owes that session a restart: on the next sweep after its turn ends HQ stops it, resumes it
+without the access and tells it why (`sandbox_grants::taken_back_due`). A session that cannot be resumed,
+or that has sub-helpers running, is left alone and tried again on later sweeps, so it keeps the access
+until then or until it is stopped. Three things still wait for the session's next start: a standing rule
+it was started under, a profile binding, and a grant that reached its time limit. Plan and what is still to come (owner prompts in
 the web and Android apps, denial diagnostics, brokered commands and devices):
 `docs/plans/delegated-sandbox-grants.md`.
 
