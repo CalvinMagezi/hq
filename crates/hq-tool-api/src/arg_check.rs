@@ -28,6 +28,70 @@ const SET_BY_HQ: [&str; 5] = [
     "untrusted_turn",
 ];
 
+/// Words HQ's own tools use for one thing, each group in the order they are offered: a note is
+/// `path` in one tool, `note` or `file` in the next, and a model carries the word over.
+const SAME_THING: [&[&str]; 8] = [
+    &["path", "note", "file", "note_path", "file_path", "filename"],
+    &[
+        "query",
+        "q",
+        "search",
+        "search_query",
+        "keywords",
+        "question",
+    ],
+    &["content", "body", "text", "markdown", "message"],
+    &["limit", "count", "max", "max_results", "top_k", "n"],
+    &["folder", "directory", "dir", "notebook"],
+    &["title", "name", "label", "subject"],
+    &["at", "time", "when", "due", "due_date", "date"],
+    &["since", "after", "from"],
+];
+
+/// The argument `key` was probably meant as, out of the ones not given yet: another word for the
+/// same thing first, since a short word is a letter or two from many others (`path` from `at`),
+/// then the closest spelling.
+fn meant<'a>(free: &[&'a str], key: &str) -> Option<&'a str> {
+    let key = key.trim().to_lowercase();
+    SAME_THING
+        .iter()
+        .filter(|group| group.contains(&key.as_str()))
+        .flat_map(|group| group.iter())
+        .find_map(|word| free.iter().find(|name| *name == word))
+        .or_else(|| nearest(free, &key, 1).first().map(|&i| &free[i]))
+        .copied()
+}
+
+/// The arguments the schema requires that the call left out.
+fn missing_from<'a>(parameters: &'a Value, args: &Map<String, Value>) -> Vec<&'a str> {
+    parameters
+        .get("required")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .filter(|name| args.get(*name).is_none_or(Value::is_null))
+        .collect()
+}
+
+/// One argument that does not exist and one required argument missing are almost certainly the
+/// same thing.
+fn only_pair<'a>(unknown: usize, missing: &[&'a str]) -> Option<&'a str> {
+    match missing {
+        [name] if unknown == 1 => Some(name),
+        _ => None,
+    }
+}
+
+/// The required arguments a call left out, for a tool that failed without checking for them.
+pub fn missing(parameters: &Value, args: &Value) -> Vec<String> {
+    let none = Map::new();
+    missing_from(parameters, args.as_object().unwrap_or(&none))
+        .into_iter()
+        .map(str::to_string)
+        .collect()
+}
+
 /// The arguments with safe type slips fixed, and what is still wrong with them.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Checked {
@@ -60,35 +124,28 @@ pub fn check(parameters: &Value, args: Value) -> Checked {
         .get("additionalProperties")
         .is_some_and(|v| v != &Value::Bool(false));
     let prop_names: Vec<&str> = props.keys().map(String::as_str).collect();
-    let required: Vec<&str> = parameters
-        .get("required")
-        .and_then(Value::as_array)
-        .map(|r| r.iter().filter_map(Value::as_str).collect())
-        .unwrap_or_default();
-    let missing: Vec<&str> = required
-        .iter()
-        .copied()
-        .filter(|name| map.get(*name).is_none_or(Value::is_null))
-        .collect();
+    let missing = missing_from(parameters, &map);
     let unknown: Vec<String> = map
         .keys()
-        .filter(|k| !k.starts_with(RESERVED_PREFIX) && !props.contains_key(*k) && !open)
+        .filter(|k| {
+            !k.starts_with(RESERVED_PREFIX)
+                && !SET_BY_HQ.contains(&k.as_str())
+                && !props.contains_key(*k)
+                && !open
+        })
         .cloned()
         .collect();
 
     for key in &unknown {
         // Offer the closest name the caller has not already used. When the spelling is nowhere
         // near but exactly one argument was sent that does not exist and exactly one required
-        // argument is missing, the two are almost certainly the same thing (`file` for `path`).
+        // argument is missing, the two are almost certainly the same thing.
         let free: Vec<&str> = prop_names
             .iter()
             .copied()
             .filter(|n| !map.contains_key(*n))
             .collect();
-        let guess = nearest(&free, key, 1)
-            .first()
-            .map(|&i| free[i])
-            .or_else(|| (unknown.len() == 1 && missing.len() == 1).then(|| missing[0]));
+        let guess = meant(&free, key).or_else(|| only_pair(unknown.len(), &missing));
         problems.push(match guess {
             Some(g) => format!("`{key}` is not an argument (did you mean `{g}`?)"),
             None => format!("`{key}` is not an argument"),
@@ -135,6 +192,15 @@ pub fn likely_ignored(parameters: &Value, args: &Value) -> Vec<String> {
         .map(String::as_str)
         .filter(|name| !map.contains_key(*name))
         .collect();
+    let missing = missing_from(parameters, map);
+    let unknown = map
+        .keys()
+        .filter(|key| {
+            !key.starts_with(RESERVED_PREFIX)
+                && !SET_BY_HQ.contains(&key.as_str())
+                && !props.contains_key(*key)
+        })
+        .count();
     map.iter()
         .filter(|(key, value)| {
             !value.is_null()
@@ -143,9 +209,13 @@ pub fn likely_ignored(parameters: &Value, args: &Value) -> Vec<String> {
         })
         .filter_map(|(key, value)| {
             let Some(schema) = props.get(key) else {
-                return (!open).then(|| match nearest(&free, key, 1).first() {
-                    Some(&i) => format!("`{key}` is not an argument (did you mean `{}`?)", free[i]),
-                    None => format!("`{key}` is not an argument"),
+                return (!open).then(|| {
+                    match meant(&free, key).or_else(|| only_pair(unknown, &missing)) {
+                        Some(name) => {
+                            format!("`{key}` is not an argument (did you mean `{name}`?)")
+                        }
+                        None => format!("`{key}` is not an argument"),
+                    }
                 });
             };
             let types = allowed_types(schema);
@@ -348,17 +418,31 @@ mod tests {
         assert_eq!(p, ["`limt` is not an argument (did you mean `limit`?)"]);
         // Nothing like it by spelling, but it is the only unknown name and `path` is the only
         // missing required one, so it is offered.
-        let p = problems(json!({"file": "a.md"}));
+        let p = problems(json!({"thing": "a.md"}));
         assert_eq!(
             p,
             [
-                "`file` is not an argument (did you mean `path`?)",
+                "`thing` is not an argument (did you mean `path`?)",
                 "`path` is required"
             ]
         );
         // With two unknown names the pairing would be a guess, so none is made.
-        let p = problems(json!({"file": "a.md", "bogus": 1}));
+        let p = problems(json!({"thing": "a.md", "bogus": 1}));
         assert!(p.iter().all(|m| !m.contains("did you mean")), "{p:?}");
+    }
+
+    #[test]
+    fn another_word_for_the_same_thing_beats_a_close_spelling() {
+        let free = |names: &[&'static str], key: &str| meant(names, key);
+        // `office_edit` takes `note` and `at`; `path` used to be told `at`.
+        assert_eq!(free(&["action", "at", "note", "by"], "path"), Some("note"));
+        assert_eq!(free(&["query", "limit", "mode"], "q"), Some("query"));
+        assert_eq!(free(&["title", "path"], "file"), Some("path"));
+        assert_eq!(free(&["query", "notebook"], "folder"), Some("notebook"));
+        assert_eq!(free(&["title", "at", "repeat"], "time"), Some("at"));
+        // No such word among them, and two letters are not a spelling of four.
+        assert_eq!(free(&["at", "by"], "path"), None);
+        assert_eq!(free(&["limit", "mode"], "limt"), Some("limit"));
     }
 
     #[test]
@@ -409,7 +493,7 @@ mod tests {
     fn runtime_arguments_are_never_checked() {
         let c = check(
             &schema(),
-            json!({"path": "a", "_hq_connector": "x", "_hq_caller_session": "s"}),
+            json!({"path": "a", "_hq_connector": "x", "_hq_caller_session": "s", "batch_id": "b"}),
         );
         assert!(c.problems.is_empty(), "{:?}", c.problems);
         assert_eq!(c.args["_hq_connector"], "x");
