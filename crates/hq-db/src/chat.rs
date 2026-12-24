@@ -527,7 +527,9 @@ pub fn add_message_marked(
     let stamped = crate::work_stamp::stamp_meta(conn, meta);
     let meta_text = stamped.as_ref().or(meta).map(serde_json::Value::to_string);
 
-    conn.execute(
+    // One unit: the message, its chat's place in the list and its topic.
+    crate::write_tx::atomically(conn, "add_message", || -> Result<()> {
+        conn.execute(
         "INSERT INTO chat_messages
             (message_id, thread_id, role, content, created_at, meta, recorded_via, reply_to, off_record)
          VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
@@ -544,29 +546,37 @@ pub fn add_message_marked(
         ],
     )?;
 
-    conn.execute(
-        "UPDATE chat_threads SET updated_at = ?1, last_message_preview = ?2
+        conn.execute(
+            "UPDATE chat_threads SET updated_at = ?1, last_message_preview = ?2
           WHERE thread_id = ?3",
-        params![now, preview, thread_id],
-    )?;
+            params![now, preview, thread_id],
+        )?;
 
-    // What is written in a topic's chat belongs to the topic (`topics::chat`). Best effort, as below.
-    if let Err(e) = crate::topics::chat::file_message(conn, thread_id, &message_id, role, &now) {
-        tracing::warn!(thread_id, "a topic chat message was not filed: {e:#}");
-    }
+        // What is written in a topic's chat belongs to the topic (`topics::chat`). Best effort, as below.
+        if let Err(e) = crate::topics::chat::file_message(conn, thread_id, &message_id, role, &now)
+        {
+            tracing::warn!(thread_id, "a topic chat message was not filed: {e:#}");
+        }
 
-    // Work on an initiative opens its topic (`topics::initiative`). Best effort: a message is never
-    // refused for want of a topic.
-    if let Some(work) = stamped
-        .as_ref()
-        .or(meta)
-        .and_then(|m| m.get(crate::topics::wire::WORK_META_KEY))
-        .and_then(|w| serde_json::from_value::<crate::topics::wire::WorkStamp>(w.clone()).ok())
-        && let Err(e) =
-            crate::topics::initiative::assign_on_write(conn, thread_id, &message_id, &now, &work)
-    {
-        tracing::warn!(thread_id, "topic for a work message was not set: {e:#}");
-    }
+        // Work on an initiative opens its topic (`topics::initiative`). Best effort: a message is never
+        // refused for want of a topic.
+        if let Some(work) = stamped
+            .as_ref()
+            .or(meta)
+            .and_then(|m| m.get(crate::topics::wire::WORK_META_KEY))
+            .and_then(|w| serde_json::from_value::<crate::topics::wire::WorkStamp>(w.clone()).ok())
+            && let Err(e) = crate::topics::initiative::assign_on_write(
+                conn,
+                thread_id,
+                &message_id,
+                &now,
+                &work,
+            )
+        {
+            tracing::warn!(thread_id, "topic for a work message was not set: {e:#}");
+        }
+        Ok(())
+    })?;
 
     Ok(ChatMessage {
         message_id,
@@ -832,31 +842,33 @@ pub(crate) fn message_position(
 /// regenerate replaces them). Returns how many went; 0 when the message is
 /// not in that thread. The thread's preview falls back to its new last message.
 pub fn delete_messages_from(conn: &Connection, thread_id: &str, message_id: &str) -> Result<usize> {
-    let Some((created, rowid)) = message_position(conn, thread_id, message_id)? else {
-        return Ok(0);
-    };
-    // Fold blocks that summarize a deleted message would put it back in the model's view.
-    crate::thread_folds::drop_reaching(conn, thread_id, message_id)?;
-    let doomed = crate::topics::cascade::before_delete(conn, thread_id, &created, rowid)?;
-    let deleted = conn.execute(
-        "DELETE FROM chat_messages WHERE thread_id = ?1 AND (created_at, rowid) >= (?2, ?3)",
-        params![thread_id, created, rowid],
-    )?;
-    // Topic rows of the deleted messages went with them; drop the folds and topics left empty.
-    crate::topics::cascade::after_delete(conn, &doomed)?;
-    let last: Option<String> = conn
+    crate::write_tx::atomically(conn, "delete_messages", || {
+        let Some((created, rowid)) = message_position(conn, thread_id, message_id)? else {
+            return Ok(0);
+        };
+        // Fold blocks that summarize a deleted message would put it back in the model's view.
+        crate::thread_folds::drop_reaching(conn, thread_id, message_id)?;
+        let doomed = crate::topics::cascade::before_delete(conn, thread_id, &created, rowid)?;
+        let deleted = conn.execute(
+            "DELETE FROM chat_messages WHERE thread_id = ?1 AND (created_at, rowid) >= (?2, ?3)",
+            params![thread_id, created, rowid],
+        )?;
+        // Topic rows of the deleted messages went with them; drop the folds and topics left empty.
+        crate::topics::cascade::after_delete(conn, &doomed)?;
+        let last: Option<String> = conn
         .query_row(
             "SELECT content FROM chat_messages WHERE thread_id = ?1 ORDER BY created_at DESC, rowid DESC LIMIT 1",
             params![thread_id],
             |row| row.get(0),
         )
         .optional()?;
-    let preview = last.map(|c| c.chars().take(PREVIEW_CHARS).collect::<String>());
-    conn.execute(
-        "UPDATE chat_threads SET last_message_preview = ?1 WHERE thread_id = ?2",
-        params![preview, thread_id],
-    )?;
-    Ok(deleted)
+        let preview = last.map(|c| c.chars().take(PREVIEW_CHARS).collect::<String>());
+        conn.execute(
+            "UPDATE chat_threads SET last_message_preview = ?1 WHERE thread_id = ?2",
+            params![preview, thread_id],
+        )?;
+        Ok(deleted)
+    })
 }
 
 /// The evidence form a graph relation uses to point at one chat message:
@@ -945,6 +957,32 @@ pub fn archive_thread(conn: &Connection, thread_id: &str) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Mutation: the message is saved on its own. A failure in the next step then leaves a message
+    /// in a chat whose place in the list never moved, and the sender told it was not saved.
+    #[test]
+    fn a_message_is_saved_with_its_chat_or_not_at_all() {
+        let conn = Connection::open_in_memory().unwrap();
+        crate::migrations::run(&conn).unwrap();
+        let t = create_thread(&conn, "t", "user", "user").unwrap().thread_id;
+        conn.execute_batch(
+            "CREATE TEMP TRIGGER no_update BEFORE UPDATE ON main.chat_threads
+             BEGIN SELECT RAISE(ABORT, 'disk full'); END",
+        )
+        .unwrap();
+        assert!(add_message(&conn, &t, "user", "hello").is_err());
+        conn.execute_batch("DROP TRIGGER no_update").unwrap();
+        assert!(get_messages(&conn, &t, 10).unwrap().is_empty());
+
+        let first = add_message(&conn, &t, "user", "hello").unwrap();
+        conn.execute_batch(
+            "CREATE TEMP TRIGGER no_update BEFORE UPDATE ON main.chat_threads
+             BEGIN SELECT RAISE(ABORT, 'disk full'); END",
+        )
+        .unwrap();
+        assert!(delete_messages_from(&conn, &t, &first.message_id).is_err());
+        assert_eq!(get_messages(&conn, &t, 10).unwrap().len(), 1);
+    }
 
     #[test]
     fn the_message_a_turn_answered_is_the_exact_text_else_the_newest_of_the_owner() {
