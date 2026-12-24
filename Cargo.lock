@@ -5283,6 +5283,7 @@ dependencies = [
  "hq-llm",
  "hq-tool-api",
  "html2text",
+ "percent-encoding",
  "regex",
  "reqwest 0.12.28",
  "ring",

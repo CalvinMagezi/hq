@@ -274,6 +274,33 @@ pub struct TopicDetail {
     /// The topic's own chat, when it has one (section 11). The server adds it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub chat: Option<TopicChat>,
+    /// The last things said about the topic elsewhere, oldest first, while its own chat is still
+    /// empty: so opening it shows where the talk was left.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub recent: Vec<Said>,
+    /// What the owner may want to say next here. Absent when there is nothing to offer.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub starters: Option<Starters>,
+}
+
+/// One earlier message of a topic, cut short.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Said {
+    pub message_id: String,
+    /// `user` or `assistant`.
+    pub role: String,
+    pub text: String,
+    pub created_at: String,
+}
+
+/// Ready messages for a topic's own chat. A tap sends exactly the words.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Starters {
+    pub items: Vec<String>,
+    /// The newest message of the topic's chat when these were worked out, absent while it is empty.
+    /// An app shows them only while that is still its newest message.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub after: Option<String>,
 }
 
 /// A topic's own chat: where to send, and whether anything is happening in it.

@@ -111,7 +111,7 @@ private fun SentStep(text: String) {
 }
 
 @Composable
-private fun QuickButton(text: String, filled: Boolean, onClick: () -> Unit) {
+internal fun QuickButton(text: String, filled: Boolean, onClick: () -> Unit) {
     Row(
         Modifier.heightIn(min = 48.dp).clip(ButtonShape).background(if (filled) Mts.Surface200 else Mts.Surface100)
             .border(1.dp, Mts.Line, ButtonShape).clickable(role = Role.Button, onClick = onClick)

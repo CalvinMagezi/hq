@@ -162,7 +162,8 @@ pub fn unbind_folder(conn: &Connection, topic: &str, path: &str, ctx: Ctx<'_>) -
     })
 }
 
-/// Makes a topic with no messages, named by the owner, to give a folder a subject. Undo removes it.
+/// Makes a topic with no messages: named by the owner to give a folder a subject, or by HQ for work
+/// it passes there (`ctx.actor`). Undo removes it.
 pub fn create_topic(conn: &Connection, name: &str, ctx: Ctx<'_>) -> Result<Outcome> {
     if let Some(done) = replay(conn, ctx.op)? {
         return Ok(done);
@@ -170,7 +171,11 @@ pub fn create_topic(conn: &Connection, name: &str, ctx: Ctx<'_>) -> Result<Outco
     let name = store::clean_name(name).ok_or(ActionError::BadName)?;
     atomically(conn, || {
         let thread = super::actions::main_chat(conn)?;
-        let t = store::create(conn, &thread, &name, NameSource::Owner, None)?;
+        let source = match ctx.actor {
+            super::actions::Actor::Hq => NameSource::Hq,
+            _ => NameSource::Owner,
+        };
+        let t = store::create(conn, &thread, &name, source, None)?;
         let topic_ids: BTreeSet<String> = [t.id.clone()].into();
         let detail = Detail {
             snapshot: Snapshot::default(),

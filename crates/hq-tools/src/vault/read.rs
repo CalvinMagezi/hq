@@ -108,7 +108,17 @@ impl HqTool for VaultReadTool {
         let (note, raw) = tokio::task::spawn_blocking(move || {
             vault.read_note_with_raw(&path_owned).map_err(|e| {
                 match same_name_elsewhere(vault.vault_path(), &path_owned) {
-                    found if found.is_empty() => e,
+                    found if found.is_empty() => {
+                        if vault.vault_path().join(&path_owned).exists() {
+                            e
+                        } else {
+                            let folder = path_owned.rsplit_once('/').map_or("", |(f, _)| f);
+                            anyhow::anyhow!(
+                                "no note at '{path_owned}'. Find it with vault_search, or see what \
+                                 is there with vault_list directory='{folder}'."
+                            )
+                        }
+                    }
                     found => anyhow::anyhow!(
                         "no note at '{path_owned}'. It may have moved: a note with that name is \
                          at '{}'.",
@@ -476,6 +486,13 @@ impl HqTool for VaultContextTool {
                 "memory": read("_system/MEMORY.md"),
                 "preferences": read("_system/PREFERENCES.md"),
                 "heartbeat": read("_system/HEARTBEAT.md"),
+                // Where each one is, so a part cut to fit a reply can be read in full.
+                "files": {
+                    "soul": "_system/SOUL.md",
+                    "memory": "_system/MEMORY.md",
+                    "preferences": "_system/PREFERENCES.md",
+                    "heartbeat": "_system/HEARTBEAT.md",
+                },
             }))
         })
         .await??;
@@ -507,7 +524,8 @@ impl HqTool for VaultListTool {
     }
 
     fn description(&self) -> &str {
-        "List markdown files in a vault directory. Optionally recurse into subdirectories."
+        "List the notes in a vault directory, and the folders inside it. Optionally recurse into \
+         subdirectories."
     }
 
     fn parameters(&self) -> Value {
@@ -526,7 +544,12 @@ impl HqTool for VaultListTool {
     }
 
     async fn execute(&self, args: Value) -> Result<Value> {
-        let dir = args.get("directory").and_then(|v| v.as_str()).unwrap_or("");
+        // `path` and `folder` are what callers try first, having just used vault_read.
+        let dir = ["directory", "path", "folder"]
+            .iter()
+            .find_map(|key| args.get(*key).and_then(|v| v.as_str()))
+            .unwrap_or("")
+            .trim_end_matches('/');
         let recursive = args
             .get("recursive")
             .and_then(|v| v.as_bool())
@@ -535,17 +558,56 @@ impl HqTool for VaultListTool {
 
         let vault = self.vault.clone();
         let dir_owned = dir.to_string();
-        let paths = tokio::task::spawn_blocking(move || {
-            if recursive {
-                vault.list_notes_recursive(&dir_owned)
-            } else {
-                vault.list_notes(&dir_owned)
+        let out = tokio::task::spawn_blocking(move || -> Result<Value> {
+            let here = vault.vault_path().join(&dir_owned);
+            // An empty list for a folder that is not there reads as "no notes", so say which.
+            if !here.is_dir() {
+                return Ok(json!({
+                    "paths": [],
+                    "count": 0,
+                    "note": format!(
+                        "There is no folder at '{dir_owned}'. vault_list with no directory shows the top folders."
+                    ),
+                }));
             }
+            let (paths, folders) = if recursive {
+                (vault.list_notes_recursive(&dir_owned)?, Vec::new())
+            } else {
+                (vault.list_notes(&dir_owned)?, folders_in(&here, &dir_owned)?)
+            };
+            let mut out = json!({ "paths": paths, "count": paths.len() });
+            if !folders.is_empty() {
+                out["folders"] = json!(folders);
+            }
+            Ok(out)
         })
         .await??;
-
-        Ok(json!({ "paths": paths, "count": paths.len() }))
+        Ok(out)
     }
+}
+
+/// The folders directly inside `here`, as vault paths. Hidden folders, `_data` and the trash are
+/// left out, as in a recursive listing, and symlinks are not followed.
+fn folders_in(here: &std::path::Path, dir: &str) -> Result<Vec<String>> {
+    let mut folders = Vec::new();
+    for entry in std::fs::read_dir(here)? {
+        let entry = entry?;
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if !entry.file_type()?.is_dir()
+            || name.starts_with('.')
+            || name == "_data"
+            || name == "_trash"
+        {
+            continue;
+        }
+        folders.push(if dir.is_empty() {
+            name
+        } else {
+            format!("{dir}/{name}")
+        });
+    }
+    folders.sort();
+    Ok(folders)
 }
 
 // ─── VaultBatchReadTool ─────────────────────────────────────────
