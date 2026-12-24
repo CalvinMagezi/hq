@@ -50,4 +50,5 @@
     <string name="show_symbols">Numbers and symbols</string>
     <string name="show_letters">Letters</string>
     <string name="suggestions">Suggestions</string>
+    <string name="type_mark">Type %1$s</string>
 </resources>

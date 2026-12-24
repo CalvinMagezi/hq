@@ -6,6 +6,8 @@ internal data class Key(
     val label: String,
     val action: KeyAction = KeyAction.TEXT,
     val weight: Float = 1f,
+    /** The mark that holding the key types, drawn small in its corner. */
+    val hint: String? = null,
 )
 
 internal enum class Page { LETTERS, SYMBOLS, PAD }
@@ -32,7 +34,7 @@ internal data class KeyboardLayout(
             symbols -> symbolRows
             shifted || capsLock -> letterRows.map { it.uppercase() }
             else -> letterRows
-        }.map(::textKeys)
+        }.map(::textKeys).let { rows -> if (symbols) rows else rows.mapIndexed(::hinted) }
 
         val start = if (symbols) emptyList() else listOf(Key("⇧", KeyAction.SHIFT, WIDE))
         val editingRow = start + characters.last() + Key("⌫", KeyAction.BACKSPACE, WIDE)
@@ -94,6 +96,11 @@ internal data class KeyboardLayout(
         private val compactSymbolRows = listOf("@#%&*()-+_=$~|[]{}", "!?\"':;/")
 
         private fun textKeys(characters: String) = characters.map { Key(it.toString()) }
+
+        // Where each mark sits is where people already look for it on other phone keyboards.
+        private val letterHints = listOf("%\\|=[]<>{}", "@#\$_&-+()", "*\"':;!?")
+
+        private fun hinted(row: Int, keys: List<Key>) = keys.mapIndexed { column, key -> key.copy(hint = letterHints[row][column].toString()) }
 
         /** The keys a text box opens with. */
         fun opening(field: Field, compact: Boolean) = KeyboardLayout(field.kind.startPage, field = field, compact = compact)
