@@ -74,6 +74,19 @@ fn notebook_folder(raw: &str) -> String {
     }
 }
 
+/// The folder under `Notebooks/` that a `vault_note` call with these arguments writes into.
+fn asked_folder(args: &Value) -> String {
+    let folder = args.get("folder").and_then(Value::as_str);
+    notebook_folder(folder.unwrap_or("Inbox"))
+}
+
+/// The vault folder a `vault_note` call would write into, for a caller that is held out of some.
+/// It is read by the same code the write uses, so no spelling is judged as one folder and written
+/// to another.
+pub fn vault_note_folder(args: &Value) -> String {
+    format!("Notebooks/{}", asked_folder(args))
+}
+
 /// Longest title, in characters, that becomes a file name.
 const MAX_TITLE_CHARS: usize = 120;
 
@@ -184,13 +197,7 @@ impl HqTool for VaultNoteShortcut {
             .and_then(|v| v.as_str())
             .ok_or_else(|| anyhow::anyhow!("missing required parameter: content"))?
             .to_string();
-        let folder = args
-            .get("folder")
-            .and_then(|v| v.as_str())
-            .unwrap_or("Inbox")
-            .to_string();
-
-        let folder = notebook_folder(&folder);
+        let folder = asked_folder(&args);
 
         // Content that arrives with its own frontmatter keeps one block, merged with ours: wrapping
         // it in a second block is what left nested and unreadable properties in notes.

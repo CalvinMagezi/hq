@@ -113,6 +113,8 @@ struct Skipped {
     too_large: usize,
     not_text: usize,
     unreadable: usize,
+    /// Files with a match that hold keys or secrets ([`super::search::is_secret_file`]).
+    withheld: usize,
 }
 
 impl Skipped {
@@ -135,6 +137,7 @@ impl Skipped {
         .into_iter()
         .filter(|(n, _)| *n > 0)
         .map(|(n, why)| format!("{n} file(s) were not searched because they are {why}."))
+        .chain((self.withheld > 0).then(|| super::search::withheld_note(self.withheld)))
         .collect()
     }
 }
@@ -205,6 +208,12 @@ impl Run<'_> {
         };
         let lines: Vec<&str> = text.lines().collect();
         let matched: Vec<bool> = lines.iter().map(|l| self.regex.is_match(l)).collect();
+        // A file the call names itself was judged before the search started.
+        if path != self.opts.path && matched.contains(&true) && super::search::is_secret_file(path)
+        {
+            self.skipped.withheld += 1;
+            return;
+        }
         let context = self.opts.context;
         let shown = path.display().to_string();
         let mut last_printed: Option<usize> = None;

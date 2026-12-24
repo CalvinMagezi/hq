@@ -485,12 +485,13 @@ pass says it.
 Not built yet: one card for several waiting requests, a repeat push, and the same for Telegram and
 Discord chats (`docs/plans/unattended-work.md`, W1).
 
+A relay turn whose `vault.db` cannot be opened has no inbox to ask through, so a call that needs the
+owner is refused with that reason (`OwnerApproval::unreachable`).
+
 ## Not covered yet
 
 - `hq chat` in a terminal: an inbox approval for your own terminal is awkward, so a terminal prompt
   is the better design. Tracked in `TECHDEBT.md`.
-- A relay turn whose `vault.db` cannot be opened runs without asking (it logs a warning), because
-  there is no inbox to ask through.
 
 ## Fields on an approval item (for the apps)
 

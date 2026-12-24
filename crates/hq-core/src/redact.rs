@@ -12,18 +12,32 @@ use std::sync::LazyLock;
 /// device tokens `hqw_`, paired devices' MCP keys `hqd_`, launched agents' session tokens `hqs_`,
 /// the connector's `hqo_`, `hqr_`, `hqc_` and task lease tokens `hql_`), Stripe live secret keys,
 /// Google API keys, Slack tokens, and Telegram bot tokens (`<bot id>:<35 characters>`, also inside
-/// `api.telegram.org/bot<token>/`, so no word boundary in front).
-pub const KEY_SHAPES: [&str; 10] = [
+/// `api.telegram.org/bot<token>/`, so no word boundary in front). Then GitLab, Hugging Face and npm
+/// tokens, Google sign-in tokens and client secrets, Groq, xAI and Perplexity keys, Tailscale keys,
+/// Supabase tokens and secret keys, and Stripe webhook secrets.
+pub const KEY_SHAPES: [&str; 22] = [
     r"\bsk-[A-Za-z0-9][A-Za-z0-9_-]{15,}",
     r"ghp_[A-Za-z0-9]{20,}",
     r"gh[oprsu]_[A-Za-z0-9]{20,}",
-    r"AKIA[0-9A-Z]{16}",
+    r"A[KS]IA[0-9A-Z]{16}",
     r"github_pat_[A-Za-z0-9_]{22,}",
     r"\bhq[cdlorsw]_[0-9a-f]{64}",
     r"\b[sr]k_live_[A-Za-z0-9]{16,}",
     r"\bAIza[0-9A-Za-z_-]{35}",
     r"\bxox[abprs]-[A-Za-z0-9-]{10,}",
     r"[0-9]{8,10}:[A-Za-z0-9_-]{35}",
+    r"\bglpat-[A-Za-z0-9_-]{20,}",
+    r"\bhf_[A-Za-z0-9]{30,}",
+    r"\bnpm_[A-Za-z0-9]{36}",
+    r"\bya29\.[A-Za-z0-9_-]{20,}",
+    r"\bGOCSPX-[A-Za-z0-9_-]{20,}",
+    r"\bgsk_[A-Za-z0-9]{40,}",
+    r"\bxai-[A-Za-z0-9]{40,}",
+    r"\bpplx-[A-Za-z0-9]{40,}",
+    r"\btskey-[a-z]+-[A-Za-z0-9]{8,}(?:-[A-Za-z0-9]+)?",
+    r"\bsbp_[0-9a-f]{40}",
+    r"\bsb_secret_[A-Za-z0-9_-]{20,}",
+    r"\bwhsec_[A-Za-z0-9+=]{24,}",
 ];
 
 /// Shapes only the paste guard stops: a signed web token, and Stripe test and publishable keys.
@@ -76,17 +90,24 @@ const BEARER_AT: usize = 4;
 /// so counters such as `max_tokens: 4096` are left alone.
 static SECRET_ASSIGNMENT: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(
-        r#"(?i)\b([A-Z0-9_]*(?:API_?KEY|TOKEN|SECRET|PASSWORD))(["']?\s*[:=]\s*)(["']?)([^\s"']{8,})"#,
+        r#"(?i)\b([A-Z0-9_]*(?:API_?KEY|TOKEN|SECRET|PASSWORD|PASSWD|PASSPHRASE|(?:PRIVATE|SECRET|ACCESS)_KEY))(["']?\s*[:=]\s*)(["']?)([^\s"']{8,})"#,
     )
     .expect("static assignment pattern must compile")
+});
+
+/// The password in `scheme://user:password@host`, as database addresses carry it. The name and the
+/// host stay, so the line still says what was connected to.
+static URL_PASSWORD: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r#"(?i)\b([a-z][a-z0-9+.-]*://[^\s/:@"'<>]*:)([^\s/@"'<>]+)@"#)
+        .expect("static pattern must compile")
 });
 
 /// Replace anything matching a known secret shape with a placeholder, applied to anything pulled
 /// from a transcript before it is written to `_pending/`. FR-008: this module stores raw transcript
 /// slices, and a live Discord bot token was captured verbatim (mode 0644) via this exact path. Not a
 /// substitute for not copying transcripts at all: a pattern-based backstop, not a guarantee.
-/// ponytail: known shapes only ([`KEY_SHAPES`], [`BOT_TOKEN_SHAPE`], Bearer headers, PEM blocks and
-/// secret assignments); a novel secret shape slips through. Upgrade to entropy-based detection if
+/// ponytail: known shapes only ([`KEY_SHAPES`], [`BOT_TOKEN_SHAPE`], Bearer headers, PEM blocks,
+/// passwords in addresses and secret assignments); a novel secret shape slips through. Upgrade to entropy-based detection if
 /// that proves insufficient in practice.
 pub fn redact_secrets(text: &str) -> String {
     let mut out = BOT_TOKEN_PATTERN
@@ -107,6 +128,7 @@ pub fn redact_secrets(text: &str) -> String {
     for pattern in SECRET_PATTERNS.iter() {
         out = pattern.replace_all(&out, "[REDACTED]").into_owned();
     }
+    let out = URL_PASSWORD.replace_all(&out, "${1}[REDACTED]@");
     SECRET_ASSIGNMENT
         .replace_all(&out, "$1$2$3[REDACTED]")
         .into_owned()
@@ -148,6 +170,10 @@ pub fn credential_spans(text: &str) -> Vec<String> {
         .captures_iter(text)
         .filter(|c| credential_like(&c[4]));
     spans.extend(assigned.map(|c| c[4].to_string()));
+    let in_addresses = URL_PASSWORD
+        .captures_iter(text)
+        .filter(|c| credential_like(&c[2]));
+    spans.extend(in_addresses.map(|c| c[2].to_string()));
     let bearers = BEARER_VALUE
         .captures_iter(text)
         .filter(|c| credential_like(&c[1]));
@@ -162,7 +188,16 @@ static BEARER_VALUE: LazyLock<Regex> = LazyLock::new(|| {
 });
 
 const PLACEHOLDER: &str = "[REDACTED]";
-const SECRET_KEY_SUFFIXES: [&str; 5] = ["api_key", "token", "secret", "password", "passphrase"];
+const SECRET_KEY_SUFFIXES: [&str; 8] = [
+    "api_key",
+    "token",
+    "secret",
+    "password",
+    "passwd",
+    "passphrase",
+    "private_key",
+    "secret_key",
+];
 
 /// What is safe to log about a shell command: the program, the number of
 /// arguments, the length and the number of leading `NAME=value` assignments.
@@ -261,6 +296,58 @@ mod tests {
             looks_like_credential(&format!(r#"{{"api_key": "{}"}}"#, "a1b2c3d4e5".repeat(2))),
             "the JSON form"
         );
+    }
+
+    #[test]
+    fn keys_of_other_services_are_credentials() {
+        let body = "a1B2c3D4".repeat(8);
+        for (prefix, len) in [
+            ("glpat-", 20),
+            ("hf_", 34),
+            ("npm_", 36),
+            ("ya29.", 60),
+            ("GOCSPX-", 28),
+            ("gsk_", 52),
+            ("xai-", 60),
+            ("pplx-", 48),
+            ("tskey-auth-", 12),
+            ("sb_secret_", 30),
+            ("whsec_", 32),
+        ] {
+            let key = format!("{prefix}{}", &body[..len]);
+            assert_eq!(
+                redact_secrets(&format!("use {key} now")),
+                "use [REDACTED] now",
+                "{prefix}"
+            );
+            assert!(looks_like_credential(&key), "{prefix}");
+        }
+        for word in [
+            "npm_config_registry",
+            "hf_transfer",
+            "the glpat- prefix",
+            "xai-grok",
+        ] {
+            assert_eq!(redact_secrets(word), word);
+        }
+    }
+
+    #[test]
+    fn a_password_inside_an_address_goes_and_the_address_stays() {
+        let url = |password: &str| format!("postgres://app:{password}@db.example.com:5432/main");
+        assert_eq!(redact_secrets(&url("hunter2")), url("[REDACTED]"));
+        assert!(looks_like_credential(&url(&"a1b2".repeat(5))));
+        assert!(
+            !looks_like_credential(&url("postgres")),
+            "a local default does not block sending text out"
+        );
+        for plain in [
+            "https://example.com:8443/a@b",
+            "http://127.0.0.1:5678/x and me@example.com",
+            "ssh://git@example.com:22/x.git",
+        ] {
+            assert_eq!(redact_secrets(plain), plain);
+        }
     }
 
     #[test]
@@ -385,6 +472,7 @@ mod tests {
         );
         for untouched in [
             "max_tokens: 100",
+            "private_key_path: /etc/example/key",
             "max_tokens: 4096",
             "input_token: 1234",
             "password_hint: ask the owner",
