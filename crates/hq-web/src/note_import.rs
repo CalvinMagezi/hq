@@ -449,7 +449,6 @@ mod tests {
         ];
         let no_ocr = Capabilities {
             ocr: false,
-            pdf_tables: false,
             legacy_office: false,
         };
         let res = import_with_caps(&w.state, "photo.png", Bytes::from_static(PNG), &no_ocr).await;

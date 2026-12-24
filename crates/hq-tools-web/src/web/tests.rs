@@ -1060,7 +1060,13 @@ async fn a_sleeping_peer_falls_through_to_brave_and_is_cooled_down() {
 #[test]
 fn a_page_that_nests_without_end_is_read_up_to_there_and_cannot_stop_hq() {
     // Ten thousand nested lists used to overflow the stack, and so end the process.
-    for deep in ["<ul><li>x ", "<blockquote>x ", "<div>x "] {
+    for deep in [
+        "<ul><li>x ",
+        "<blockquote>x ",
+        "<div>x ",
+        "<table><tr><td>x ",
+        "<b><i>x ",
+    ] {
         let html = format!(
             "<html><head><title>T</title></head><body><p>First words.</p><script>no()</script>{}",
             deep.repeat(50_000)

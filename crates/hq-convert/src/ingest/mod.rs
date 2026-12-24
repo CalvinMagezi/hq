@@ -22,6 +22,8 @@ pub mod package;
 pub mod page;
 mod pdf;
 mod pdf_layout;
+mod pdf_limits;
+mod pdf_text;
 mod pptx;
 pub mod report;
 mod rtf;
@@ -64,8 +66,6 @@ use crate::types::ConvertError;
 pub struct Capabilities {
     /// OCR for scanned PDFs and pictures of text.
     pub ocr: bool,
-    /// Tables in PDFs rebuilt from the page layout (poppler's `pdftotext`).
-    pub pdf_tables: bool,
     /// Old `.doc` and `.ppt` files, through LibreOffice.
     pub legacy_office: bool,
 }
@@ -74,7 +74,6 @@ pub struct Capabilities {
 pub fn capabilities() -> Capabilities {
     Capabilities {
         ocr: crate::ocr::OcrEngine::available(),
-        pdf_tables: which::which("pdftotext").is_ok(),
         legacy_office: legacy::available(),
     }
 }
@@ -298,40 +297,41 @@ pub async fn convert_bytes(
             finish(parsed, &mut losses, engine)
         }
         Kind::Pdf => {
-            let dir = tempfile::tempdir().map_err(ConvertError::Io)?;
-            let file = dir.path().join("input.pdf");
-            tokio::fs::write(&file, bytes.as_slice()).await?;
-            if let Some(layout) = pdf::layout(&file).await {
-                let parsed = ir::Parsed {
-                    blocks: layout.blocks,
-                    title: None,
-                    losses: Losses::default(),
-                };
-                finish(parsed, &mut losses, "poppler:pdftotext-layout".to_string())
-            } else {
-                let layer = pdf::text_layer(&file).await;
-                match layer {
-                    Ok(md) if md.trim().chars().count() >= pdf::MIN_TEXT_CHARS => {
-                        if looks_tabular(&md) {
-                            losses.note(
+            let source = bytes.clone();
+            let read = tokio::time::timeout(PDF_TIMEOUT, blocking(move || pdf_text::read(&source)));
+            let read = read.await.unwrap_or_else(|_| {
+                Err(ConvertError::InboundFailed(
+                    "this PDF took too long to read".into(),
+                ))
+            });
+            let text = match read {
+                Ok(parsed) => Ok(finish(parsed, &mut losses, "native:pdf".to_string())),
+                Err(e @ ConvertError::Encrypted(_)) => return Err(e),
+                Err(e) => Err(e),
+            };
+            match text {
+                Ok(text) if text.0.trim().chars().count() >= pdf::MIN_TEXT_CHARS => {
+                    if !text.0.contains("| --- |") && looks_tabular(&text.0) {
+                        losses.note(
                             LossKind::LayoutNotPreserved,
                             "PDF text carries no table layout; rows and columns may be merged, so check amounts against the original",
                         );
-                        }
-                        (md, None, "transmutation:pdf".to_string())
                     }
-                    other if opts.ocr == OcrMode::Auto => {
-                        let _ = other;
-                        let parsed = pdf::ocr_pdf(&file).await?;
-                        finish(parsed, &mut losses, "ocr:tesseract".to_string())
-                    }
-                    Ok(_) => {
-                        return Err(ConvertError::InboundFailed(
-                            "this PDF has almost no text and OCR is off".into(),
-                        ));
-                    }
-                    Err(e) => return Err(e),
+                    text
                 }
+                _ if opts.ocr == OcrMode::Auto => {
+                    let dir = tempfile::tempdir().map_err(ConvertError::Io)?;
+                    let file = dir.path().join("input.pdf");
+                    tokio::fs::write(&file, bytes.as_slice()).await?;
+                    let parsed = pdf::ocr_pdf(&file).await?;
+                    finish(parsed, &mut losses, "ocr:tesseract".to_string())
+                }
+                Ok(_) => {
+                    return Err(ConvertError::InboundFailed(
+                        "this PDF has almost no text and OCR is off".into(),
+                    ));
+                }
+                Err(e) => return Err(e),
             }
         }
         Kind::Image => {
@@ -418,6 +418,9 @@ pub async fn convert_bytes(
         saved,
     })
 }
+
+/// Longest a PDF may take to read. A few kilobytes can ask for the same drawing a billion times.
+const PDF_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(120);
 
 /// Stack for a reader. Readers call themselves for each level of nesting, and one held to
 /// `xml_depth::MAX_DEPTH` levels can still need more than the 2 MB a pool thread has. Only what

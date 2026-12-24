@@ -104,7 +104,7 @@ async fn office_files_are_read_up_to_the_limit_and_refused_past_it() {
             .unwrap_or_else(|e| panic!("{name}: {e}"));
         assert!(read.markdown.contains("hello"), "{name}: {}", read.markdown);
     }
-    for (name, bytes, ext) in packaged(20_000) {
+    for (name, bytes, ext) in packaged(3_000).into_iter().chain(packaged(60_000)) {
         let Err(ConvertError::TooLarge(why)) = read(bytes, ext).await else {
             panic!("{name} was not refused");
         };
@@ -189,9 +189,21 @@ async fn a_deep_page_keeps_its_words_and_says_what_was_lost() {
 
 #[tokio::test]
 async fn a_page_of_nothing_but_opening_tags_is_read_up_to_where_it_goes_deep() {
+    for open in [
+        "<ul><li>x",
+        "<table><tr><td>x",
+        "<div>x",
+        "<span>x",
+        "<b><i>x",
+    ] {
+        for levels in [3_000, 60_000] {
+            let page = format!("<body><p>First.</p>{}", open.repeat(levels));
+            let read = read(page.into_bytes(), "html").await.unwrap();
+            assert!(read.markdown.starts_with("First."), "{open}");
+        }
+    }
     let page = format!("<body><p>First.</p>{}", "<ul><li>x".repeat(50_000));
     let read = read(page.into_bytes(), "html").await.unwrap();
-    assert!(read.markdown.starts_with("First."));
     assert!(
         read.report
             .warnings
