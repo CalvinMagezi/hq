@@ -6,8 +6,11 @@
 use anyhow::{Context, Result};
 use hq_core::types::{Note, PinnedScanReport, SystemContext};
 use std::collections::HashMap;
-use std::path::Path;
-use tracing::debug;
+use std::fs::Metadata;
+use std::path::{Path, PathBuf};
+use std::sync::{LazyLock, Mutex};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use tracing::{debug, warn};
 
 const SYSTEM_DIR: &str = "_system";
 
@@ -160,13 +163,20 @@ pub fn get_system_context_keeping(
     vault_path: &Path,
     keep: &PinFilter<'_>,
 ) -> Result<SystemContext> {
-    let soul = read_system_file(vault_path, SOUL_FILE)?;
-    let memory = read_system_file(vault_path, MEMORY_FILE)?;
-    let preferences = read_system_file(vault_path, PREFERENCES_FILE)?;
-    let heartbeat = read_system_file(vault_path, HEARTBEAT_FILE)?;
+    // One file that cannot be read must not cost the chat the others.
+    let read = |name: &str| {
+        read_system_file(vault_path, name).unwrap_or_else(|e| {
+            warn!(file = name, error = %e, "system file left out of the context");
+            String::new()
+        })
+    };
+    let soul = read(SOUL_FILE);
+    let memory = read(MEMORY_FILE);
+    let preferences = read(PREFERENCES_FILE);
+    let heartbeat = read(HEARTBEAT_FILE);
 
     // Parse config key-value table from CONFIG.md
-    let config_raw = read_system_file(vault_path, CONFIG_FILE)?;
+    let config_raw = read(CONFIG_FILE);
     let config = parse_config_table(&config_raw);
 
     // Scan for pinned notes
@@ -208,7 +218,7 @@ pub fn pin_is_in_prompt_already(rel_path: &str) -> bool {
 /// Decides whether a pinned note (vault-relative path, raw content) is loaded.
 pub type PinFilter<'a> = dyn Fn(&str, &str) -> bool + 'a;
 
-/// Scan [`PINNED_SCAN_DIRS`] recursively for notes with `pinned: true`, at
+/// Scan [`PINNED_SCAN_DIRS`] recursively for notes with `pinned: true`, in name order, at
 /// most 10 in total, and report which directories existed vs. were missing
 /// so a caller can surface the scan instead of silently returning nothing.
 ///
@@ -235,63 +245,120 @@ pub fn get_pinned_notes_report(
             continue;
         }
         report.scanned.push((*dir_name).to_string());
-        collect_pinned(&dir, vault_path, &mut pinned, PINNED_CAP, keep)?;
+        collect_pinned(&dir, vault_path, &mut pinned, keep);
     }
 
     Ok((pinned, report))
 }
 
-fn collect_pinned(
-    dir: &Path,
-    vault_root: &Path,
-    out: &mut Vec<Note>,
-    limit: usize,
-    keep: &PinFilter<'_>,
-) -> Result<()> {
-    if out.len() >= limit {
-        return Ok(());
-    }
-
-    let entries = match std::fs::read_dir(dir) {
-        Ok(e) => e,
-        Err(_) => return Ok(()),
+/// Collects the pinned notes under `dir` into `out` until it holds [`PINNED_CAP`], in name order
+/// so the same vault gives every chat the same pins. Symlinks are not followed (the search index
+/// does not either), and a folder or a note that cannot be read is passed over: one bad file must
+/// not cost a chat its identity and its memory.
+fn collect_pinned(dir: &Path, vault_root: &Path, out: &mut Vec<Note>, keep: &PinFilter<'_>) {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
     };
+    let mut entries: Vec<_> = entries.flatten().collect();
+    entries.sort_by_key(|e| e.file_name());
 
     for entry in entries {
-        if out.len() >= limit {
-            break;
+        if out.len() >= PINNED_CAP {
+            return;
         }
-        let entry = entry?;
+        let Ok(kind) = entry.file_type() else {
+            continue;
+        };
         let path = entry.path();
-
-        if path.is_dir() {
-            let name = path.file_name().unwrap_or_default().to_string_lossy();
+        let Ok(rel) = path.strip_prefix(vault_root) else {
+            continue;
+        };
+        if kind.is_dir() {
             // The old versions of HQ's own notes are copies, frontmatter and all, so each one
             // would pin itself and ride in every prompt beside the note it is a copy of.
-            let is_history = path
-                .strip_prefix(vault_root)
-                .is_ok_and(|rel| rel == HISTORY_DIR);
-            if !name.starts_with('.') && !is_history {
-                collect_pinned(&path, vault_root, out, limit, keep)?;
+            let hidden = entry.file_name().to_string_lossy().starts_with('.');
+            if !hidden && rel != Path::new(HISTORY_DIR) {
+                collect_pinned(&path, vault_root, out, keep);
             }
-        } else if path.extension().is_some_and(|ext| ext == "md") {
-            // The parsed frontmatter decides, never the words somewhere in the file.
-            if let Ok(content) = std::fs::read_to_string(&path)
-                && is_pinned(&content)
-                && let Ok(rel) = path.strip_prefix(vault_root)
+        } else if kind.is_file()
+            && path.extension().is_some_and(|ext| ext == "md")
+            && let Some(raw) = entry
+                .metadata()
+                .ok()
+                .and_then(|m| read_if_pinned(&path, &m))
+        {
+            let rel = rel.to_string_lossy().to_string();
+            if keep(&rel, &raw)
+                && let Ok(note) = crate::notes::read_note(vault_root, &rel)
             {
-                let rel_str = rel.to_string_lossy().to_string();
-                if !keep(&rel_str, &content) {
-                    continue;
-                }
-                if let Ok(note) = crate::notes::read_note(vault_root, &rel_str) {
-                    out.push(note);
-                }
+                out.push(note);
             }
         }
     }
+}
 
-    Ok(())
+/// What a file looked like when it was last read: size, change time, and on unix the inode
+/// change time, which a tool that puts an old modified time back cannot reset.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Stamp {
+    len: u64,
+    modified: SystemTime,
+    changed: (i64, i64),
+}
+
+impl Stamp {
+    /// `None` when the file changed so recently that another write could leave the same stamp.
+    fn settled(meta: &Metadata) -> Option<Self> {
+        let modified = meta.modified().ok()?;
+        #[cfg(unix)]
+        let changed = {
+            use std::os::unix::fs::MetadataExt;
+            (meta.ctime(), meta.ctime_nsec())
+        };
+        #[cfg(not(unix))]
+        let changed = (0, 0);
+        let latest = u64::try_from(changed.0)
+            .map(|secs| UNIX_EPOCH + Duration::from_secs(secs))
+            .map_or(modified, |c| c.max(modified));
+        let old_enough = SystemTime::now()
+            .duration_since(latest)
+            .is_ok_and(|age| age >= Duration::from_secs(3));
+        old_enough.then_some(Self {
+            len: meta.len(),
+            modified,
+            changed,
+        })
+    }
+}
+
+/// Notes read before and found not pinned, by absolute path. Every chat turn looks for pins in
+/// the whole vault, and nearly every note is not one, so this turns reading every note on every
+/// turn into looking at its size and times.
+static NOT_PINNED: LazyLock<Mutex<HashMap<PathBuf, Stamp>>> = LazyLock::new(Mutex::default);
+
+/// Forget everything past this many notes rather than grow without end (moved and deleted notes
+/// leave their old paths behind).
+const NOT_PINNED_MAX: usize = 50_000;
+
+/// The note's text if its properties pin it.
+fn read_if_pinned(path: &Path, meta: &Metadata) -> Option<String> {
+    let stamp = Stamp::settled(meta);
+    let known = |map: &HashMap<PathBuf, Stamp>| stamp.is_some() && map.get(path) == stamp.as_ref();
+    if known(&NOT_PINNED.lock().unwrap_or_else(|p| p.into_inner())) {
+        return None;
+    }
+    let raw = std::fs::read_to_string(path).ok()?;
+    if is_pinned(&raw) {
+        return Some(raw);
+    }
+    if let Some(stamp) = stamp {
+        let mut map = NOT_PINNED.lock().unwrap_or_else(|p| p.into_inner());
+        if map.len() >= NOT_PINNED_MAX {
+            map.clear();
+        }
+        map.insert(path.to_path_buf(), stamp);
+    }
+    None
 }
 
 /// Whether the note's own frontmatter says `pinned: true` (or `yes`). Text that merely contains
@@ -300,16 +367,7 @@ fn is_pinned(raw: &str) -> bool {
     if !raw.contains("pinned") {
         return false;
     }
-    let Ok((fm, _)) = crate::frontmatter::parse(raw) else {
-        return false;
-    };
-    match fm.get("pinned") {
-        Some(serde_yaml::Value::Bool(b)) => *b,
-        Some(serde_yaml::Value::String(s)) => {
-            s.eq_ignore_ascii_case("yes") || s.eq_ignore_ascii_case("true")
-        }
-        _ => false,
-    }
+    crate::frontmatter::parse(raw).is_ok_and(|(fm, _)| crate::frontmatter::is_pinned(&fm))
 }
 
 /// Parse a markdown table (key-value) from CONFIG.md.
@@ -412,6 +470,91 @@ mod tests {
         let mut paths: Vec<&str> = pinned.iter().map(|n| n.path.as_str()).collect();
         paths.sort_unstable();
         assert_eq!(paths, ["Notebooks/real.md", "Notebooks/yes.md"]);
+    }
+
+    #[test]
+    fn one_unreadable_system_file_does_not_cost_the_others() {
+        let dir = tempfile::tempdir().unwrap();
+        let sys = dir.path().join("_system");
+        std::fs::create_dir_all(&sys).unwrap();
+        std::fs::write(sys.join("SOUL.md"), "I am HQ.").unwrap();
+        std::fs::write(sys.join("MEMORY.md"), [0xff, 0xfe, b'x']).unwrap();
+        std::fs::write(sys.join("PIN.md"), "---\npinned: true\n---\n\nx").unwrap();
+        let ctx = get_system_context(dir.path()).unwrap();
+        assert_eq!(ctx.soul, "I am HQ.");
+        assert!(ctx.memory.is_empty());
+        assert_eq!(ctx.pinned_notes.len(), 1);
+    }
+
+    #[test]
+    fn a_note_pinned_or_unpinned_later_is_noticed() {
+        let dir = tempfile::tempdir().unwrap();
+        let notebooks = dir.path().join("Notebooks");
+        std::fs::create_dir_all(&notebooks).unwrap();
+        let note = notebooks.join("a.md");
+        let old = SystemTime::now() - Duration::from_secs(3600);
+        let write = |raw: &str| {
+            std::fs::write(&note, raw).unwrap();
+            // The modified time never moves, so on unix only the inode change time tells.
+            std::fs::File::options()
+                .write(true)
+                .open(&note)
+                .unwrap()
+                .set_modified(old)
+                .unwrap();
+        };
+        let pins = || {
+            get_pinned_notes_report(dir.path(), &|_, _| true)
+                .unwrap()
+                .0
+                .len()
+        };
+
+        write("---\npinned: false\n---\n\nbody");
+        assert_eq!(pins(), 0);
+        assert_eq!(pins(), 0);
+        write("---\npinned: true\n---\n\nbody.");
+        assert_eq!(pins(), 1);
+        write("---\npinned: false\n---\n\nbody");
+        assert_eq!(pins(), 0);
+    }
+
+    #[test]
+    fn a_settled_note_is_read_once_and_a_fresh_one_every_time() {
+        let dir = tempfile::tempdir().unwrap();
+        let note = dir.path().join("a.md");
+        std::fs::write(&note, "plain").unwrap();
+        let meta = std::fs::metadata(&note).unwrap();
+        assert!(Stamp::settled(&meta).is_none(), "written just now");
+
+        let stamp = Stamp {
+            len: 5,
+            modified: UNIX_EPOCH,
+            changed: (0, 0),
+        };
+        NOT_PINNED.lock().unwrap().insert(note.clone(), stamp);
+        std::fs::write(&note, "---\npinned: true\n---\n").unwrap();
+        let meta = std::fs::metadata(&note).unwrap();
+        assert!(read_if_pinned(&note, &meta).is_some(), "the stamp differs");
+    }
+
+    #[test]
+    fn pins_come_in_name_order_whatever_order_they_were_made_in() {
+        let dir = tempfile::tempdir().unwrap();
+        let pin = |rel: &str| {
+            let path = dir.path().join(rel);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, "---\npinned: true\n---\n\nx").unwrap();
+        };
+        for i in (0..12).rev() {
+            pin(&format!("Notebooks/n{i:02}.md"));
+        }
+        pin("Notebooks/Alpha/z.md");
+        let (pinned, _) = get_pinned_notes_report(dir.path(), &|_, _| true).unwrap();
+        let paths: Vec<&str> = pinned.iter().map(|n| n.path.as_str()).collect();
+        assert_eq!(paths[0], "Notebooks/Alpha/z.md");
+        assert_eq!(paths[1], "Notebooks/n00.md");
+        assert_eq!(paths[9], "Notebooks/n08.md");
     }
 
     #[test]

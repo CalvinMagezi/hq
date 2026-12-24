@@ -9,6 +9,7 @@
 //! Ported from vault-memory/src/consolidator.ts.
 
 use anyhow::Result;
+use hq_core::fs_atomic::write_atomic;
 use hq_db::Database;
 use hq_llm::provider::LlmProvider;
 use std::collections::HashMap;
@@ -19,6 +20,9 @@ use tracing::{info, warn};
 use crate::db::{get_consolidation_history, get_unconsolidated_memories, store_consolidation};
 use crate::llm_bridge::MemoryLlm;
 use crate::types::{Connection, ConsolidationResult, Memory};
+
+/// The vault's memory note.
+pub(crate) const MEMORY_NOTE: &str = "_system/MEMORY.md";
 
 /// Tags an auto-generated MEMORY.md line as model output, not something the owner stated.
 const INFERRED_MARKER: &str = "(inferred)";
@@ -226,15 +230,17 @@ impl MemoryConsolidator {
             return Ok(());
         }
 
-        let memory_path = self.vault_path.join("_system").join("MEMORY.md");
+        // Held from the read to the write, so a line another writer adds meanwhile is not lost.
+        let _held = hq_vault::note_lock::lock_note(MEMORY_NOTE);
+        let memory_path = self.vault_path.join(MEMORY_NOTE);
         if !memory_path.exists() {
             // Seed the file so subsequent cycles can maintain it.
             if let Some(parent) = memory_path.parent() {
                 std::fs::create_dir_all(parent)?;
             }
-            std::fs::write(
+            write_atomic(
                 &memory_path,
-                "---\nnoteType: system-file\nfileName: memory\nversion: 1\npinned: true\n---\n\n# HQ Memory\n\n",
+                b"---\nnoteType: system-file\nfileName: memory\nversion: 1\npinned: true\n---\n\n# HQ Memory\n\n",
             )?;
             info!("created _system/MEMORY.md (was missing)");
         }
@@ -323,7 +329,7 @@ impl MemoryConsolidator {
             updated
         };
 
-        hq_core::fs_atomic::write_atomic(&memory_path, final_content.as_bytes())?;
+        write_atomic(&memory_path, final_content.as_bytes())?;
         info!("updated _system/MEMORY.md with agent insights");
         Ok(())
     }
@@ -692,7 +698,10 @@ actionable: {actionable}
         use tokio::task::JoinSet;
         let mut set: JoinSet<(String, std::io::Result<()>)> = JoinSet::new();
         for (path, content) in collector {
-            set.spawn_blocking(move || (path.clone(), std::fs::write(&path, content)));
+            set.spawn_blocking(move || {
+                let wrote = write_atomic(std::path::Path::new(&path), content.as_bytes());
+                (path, wrote)
+            });
         }
         let mut written = 0u32;
         while let Some(res) = set.join_next().await {

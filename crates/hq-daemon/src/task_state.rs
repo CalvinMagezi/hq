@@ -40,16 +40,13 @@ impl TaskState {
         }
     }
 
-    /// Save state to disk (atomic: write to temp, then rename).
+    /// Save state to disk, all of it or none.
     pub fn save(&self, vault_path: &Path) -> Result<()> {
         let path = Self::path(vault_path);
         if let Some(parent) = path.parent() {
             std::fs::create_dir_all(parent)?;
         }
-        let tmp = path.with_extension("json.tmp");
-        let json = serde_json::to_string_pretty(self)?;
-        std::fs::write(&tmp, json)?;
-        std::fs::rename(&tmp, &path)?;
+        hq_core::fs_atomic::write_atomic(&path, serde_json::to_string_pretty(self)?.as_bytes())?;
         Ok(())
     }
 

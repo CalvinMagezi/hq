@@ -530,6 +530,35 @@ fn default_web_bind() -> String {
 const SERVER_CONFIG_PATH: &str = "/opt/hq/config.yaml";
 const SERVER_VAULT_PATH: &str = "/opt/hq/.vault";
 
+/// `content` with the top-level `key` set to `value`. Only a line that starts with the key is
+/// that key: the same name nested under a section, or in a comment, is left alone. A JSON string
+/// is a YAML string, so a quote or a backslash in the value stays part of it.
+fn with_top_level_key(content: &str, key: &str, value: &str) -> anyhow::Result<String> {
+    let new_line = format!("{key}: {}\n", serde_json::to_string(value)?);
+    let is_key = |line: &str| {
+        line.strip_prefix(key)
+            .and_then(|rest| rest.strip_prefix(':'))
+            .is_some_and(|rest| rest.is_empty() || rest.starts_with(char::is_whitespace))
+    };
+    let mut out = String::with_capacity(content.len() + new_line.len());
+    let mut done = false;
+    for line in content.split_inclusive('\n') {
+        if !done && is_key(line) {
+            out.push_str(&new_line);
+            done = true;
+        } else {
+            out.push_str(line);
+        }
+    }
+    if !done {
+        if !out.is_empty() && !out.ends_with('\n') {
+            out.push('\n');
+        }
+        out.push_str(&new_line);
+    }
+    Ok(out)
+}
+
 /// The platform an HQ build runs on, as far as the edition it can be is concerned.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Platform {
@@ -813,17 +842,10 @@ impl HqConfig {
     }
 
     /// The defaults → config-file layers of the merge chain, without the
-    /// final env-var layer. Shared by `load_from_path()` (which adds env on
-    /// top) and `load_file_layer_only()` (which doesn't) — the latter is
-    /// what `save()` rewrites from, so an env-supplied secret never gets
-    /// written back into the committed-shaped YAML file.
-    fn file_layer_figment(config_path: &std::path::Path) -> Figment {
-        Self::file_layer_figment_from(std::fs::read_to_string(config_path).ok().as_deref())
-    }
-
-    /// [`Self::file_layer_figment`] over file text the caller already read, so one load reads the
-    /// file once.
-    fn file_layer_figment_from(text: Option<&str>) -> Figment {
+    /// final env-var layer, over the file's text (`None` when there is no file). Shared by
+    /// `load_from_path()`, which adds env on top, and `save_patch_to_path()`, which doesn't, so
+    /// an env-supplied secret never gets written back into the YAML file.
+    fn file_layer_figment(text: Option<&str>) -> Figment {
         let mut probe = Figment::new();
         if let Some(layer) = text.map(config_yaml) {
             probe = probe.merge(layer);
@@ -888,8 +910,8 @@ impl HqConfig {
     /// The guts of `load()`, parameterized on the config file path so it's
     /// testable without touching `HQ_CONFIG_PATH`/`~/.hq/config.yaml`.
     pub fn load_from_path(config_path: &std::path::Path) -> anyhow::Result<Self> {
-        let text = std::fs::read_to_string(config_path).ok();
-        let figment = Self::file_layer_figment_from(text.as_deref())
+        let text = safe_write::read_config_text(config_path)?;
+        let figment = Self::file_layer_figment(text.as_deref())
             // HQ_VAULT_PATH, HQ_OPENROUTER_API_KEY, HQ_RELAY__DISCORD_TOKEN, etc.
             // `.split("__")` maps a double underscore to nesting, so secrets on
             // nested config sections (relay/remote_mcp) can be
@@ -960,11 +982,9 @@ impl HqConfig {
         config_path: &std::path::Path,
         patch: impl FnOnce(&mut HqConfig),
     ) -> anyhow::Result<HqConfig> {
-        let mut updated: HqConfig = Self::file_layer_figment(config_path).extract()?;
+        let (text, _held) = safe_write::open_for_edit(config_path)?;
+        let mut updated: HqConfig = Self::file_layer_figment(Some(&text)).extract()?;
         patch(&mut updated);
-        if let Some(parent) = config_path.parent() {
-            crate::fs_private::create_private_dir_all(parent)?;
-        }
         let mut doc = serde_yaml::to_value(&updated)?;
         topics::drop_default_values(&mut doc);
         let yaml = serde_yaml::to_string(&doc)?;
@@ -1113,31 +1133,8 @@ impl HqConfig {
     /// for scalar string/bool/int fields at the top level.
     pub fn set_key(key: &str, value: &str) -> anyhow::Result<()> {
         let config_path = Self::config_file_path();
-        let mut content = if config_path.exists() {
-            std::fs::read_to_string(&config_path)?
-        } else {
-            String::new()
-        };
-
-        let pattern = format!("{key}: ");
-        let new_line = format!("{key}: \"{value}\"");
-
-        if let Some(pos) = content.find(&pattern) {
-            let line_end = content[pos..]
-                .find('\n')
-                .map(|i| pos + i)
-                .unwrap_or(content.len());
-            content.replace_range(pos..line_end, &new_line);
-        } else {
-            if !content.ends_with('\n') && !content.is_empty() {
-                content.push('\n');
-            }
-            content.push_str(&new_line);
-            content.push('\n');
-        }
-
-        safe_write::write_config_text(&config_path, &content)?;
-        Ok(())
+        let (content, _held) = safe_write::open_for_edit(&config_path)?;
+        safe_write::write_config_text(&config_path, &with_top_level_key(&content, key, value)?)
     }
 
     pub fn company_by_id(&self, id: &str) -> Option<&CompanyConfig> {

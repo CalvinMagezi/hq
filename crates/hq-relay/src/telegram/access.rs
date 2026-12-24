@@ -115,8 +115,10 @@ fn try_pair(vault_path: &Path, chat_id: i64, is_private: bool, text: &str, now: 
         return ChatGate::PairingHelp(CODE_REFUSED_REPLY);
     }
     let owner_file = hq_core::telegram_access::owner_file(vault_path);
-    let written = std::fs::create_dir_all(owner_file.parent().unwrap_or(vault_path))
-        .and_then(|()| std::fs::write(&owner_file, chat_id.to_string()));
+    let written =
+        std::fs::create_dir_all(owner_file.parent().unwrap_or(vault_path)).and_then(|()| {
+            hq_core::fs_atomic::write_atomic(&owner_file, chat_id.to_string().as_bytes())
+        });
     if let Err(e) = written {
         tracing::error!(error = %e, "telegram: pairing code accepted but owner file could not be written");
         return ChatGate::Drop;

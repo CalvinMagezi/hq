@@ -357,13 +357,15 @@ impl MyTool {
         owner_attestation::require(args)?;
         let t = self.find(&arg_str(args, "name"))?;
         let path = self.path();
+        let (current, held) = hq_core::config::safe_write::open_for_edit(&path)?;
         let text = crate::config_edit::remove_entry_text(
-            &std::fs::read_to_string(&path)?,
+            &current,
             "self_tools",
             "self-made tool",
             &t.name,
         )?;
         let done = crate::config_edit::commit(&path, &text)?;
+        drop(held);
         hq_db::self_tools::forget(&self.db, &t.name)?;
         // The scratch folder is best effort: a computer that is off keeps it until the next run
         // of a tool of that name, which starts from a clean copy anyway.

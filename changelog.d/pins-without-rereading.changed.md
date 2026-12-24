@@ -1,0 +1,1 @@
+**Each chat turn starts quicker on a big vault.** HQ no longer rereads every note to find the pinned ones, only those that changed. With more than ten pins, the ten it reads are now the first by folder and name, so they stay the same from one turn to the next.

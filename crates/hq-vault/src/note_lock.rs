@@ -8,7 +8,7 @@
 //! each read the old text and the second write would erase the first. After the in-process stripe,
 //! a guard takes an exclusive advisory lock on `_data/locks/note-<stripe>.lock` in the vault (see
 //! [`bind_vault`]); the operating system frees it if the holder dies. If the lock file cannot be
-//! opened or the lock is not free within [`FILE_LOCK_WAIT`], the guard carries on with the
+//! opened or the lock is not free within [`hq_core::fs_lock::LOCK_WAIT`], the guard carries on with the
 //! in-process lock alone and says so in the log: a stuck neighbour must never freeze HQ.
 //!
 //! Lock order: always take the note lock before any database connection, never hold two note
@@ -20,7 +20,7 @@ use std::fs::File;
 use std::hash::{Hash, Hasher};
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 /// How many locks the notes share. A path always maps to the same one, so two writers of one note
 /// meet; unrelated notes may share a lock, which only makes them wait a moment.
@@ -30,10 +30,6 @@ const NOTE_LOCKS: usize = 32;
 std::thread_local! {
     static HELD_STRIPES: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
 }
-
-/// How long a guard waits for another process to let go of a note before it carries on without the
-/// file lock. A write takes milliseconds, so this is only ever reached by a wedged neighbour.
-pub const FILE_LOCK_WAIT: Duration = Duration::from_secs(5);
 
 /// The vault whose `_data/locks` folder holds the lock files, set by [`bind_vault`].
 static VAULT: Mutex<Option<PathBuf>> = Mutex::new(None);
@@ -51,45 +47,16 @@ pub fn bind_vault(vault: &Path) {
 /// cannot be done.
 fn lock_file(slot: usize) -> Option<File> {
     let vault = VAULT.lock().unwrap_or_else(|p| p.into_inner()).clone()?;
-    lock_file_in(&vault, slot, FILE_LOCK_WAIT)
+    lock_file_in(&vault, slot, hq_core::fs_lock::LOCK_WAIT)
 }
 
 fn lock_file_in(vault: &Path, slot: usize, wait: Duration) -> Option<File> {
     let dir = vault.join("_data").join("locks");
-    let opened = std::fs::create_dir_all(&dir).and_then(|()| {
-        std::fs::OpenOptions::new()
-            .create(true)
-            .truncate(false)
-            .write(true)
-            .open(dir.join(format!("note-{slot}.lock")))
-    });
-    let file = match opened {
-        Ok(file) => file,
-        Err(e) => {
-            tracing::debug!(error = %e, "note lock file unavailable; using the in-process lock only");
-            return None;
-        }
-    };
-    let started = Instant::now();
-    loop {
-        match file.try_lock() {
-            Ok(()) => return Some(file),
-            Err(std::fs::TryLockError::WouldBlock) => {
-                if started.elapsed() >= wait {
-                    tracing::warn!(
-                        slot,
-                        "another process has held a note lock for {wait:?}; writing without the file lock"
-                    );
-                    return None;
-                }
-                std::thread::sleep(Duration::from_millis(2));
-            }
-            Err(std::fs::TryLockError::Error(e)) => {
-                tracing::debug!(error = %e, "note file lock failed; using the in-process lock only");
-                return None;
-            }
-        }
+    if let Err(e) = std::fs::create_dir_all(&dir) {
+        tracing::debug!(error = %e, "note lock folder unavailable; using the in-process lock only");
+        return None;
     }
+    hq_core::fs_lock::lock_exclusive(&dir.join(format!("note-{slot}.lock")), wait)
 }
 
 /// Guard returned by [`lock_note`]. Holds the stripe mutex, and the file lock when there is one,
@@ -151,6 +118,7 @@ mod tests {
     use super::*;
     use std::sync::{Arc, Barrier};
     use std::time::Duration;
+    use std::time::Instant;
 
     #[test]
     fn spellings_of_one_path_share_a_lock() {

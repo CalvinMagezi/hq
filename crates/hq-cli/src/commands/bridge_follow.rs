@@ -55,7 +55,7 @@ fn write_peer_list(path: &Path, key: &'static str, ids: &[String]) -> Result<()>
             .map(|i| serde_yaml::Value::String(i.clone()))
             .collect(),
     );
-    let content = std::fs::read_to_string(path).unwrap_or_default();
+    let (content, _held) = hq_core::config::safe_write::open_for_edit(path)?;
     let text = edit_config_text(&content, &[(&["bridge", key], rendered, value)])?;
     commit(path, &text).map(drop)
 }
@@ -104,7 +104,7 @@ pub(super) fn write_followers_with(
             .map(|i| serde_yaml::Value::String(i.clone()))
             .collect(),
     );
-    let content = std::fs::read_to_string(path).unwrap_or_default();
+    let (content, _held) = hq_core::config::safe_write::open_for_edit(path)?;
     let listen_value = listen.map(|l| serde_yaml::Value::String(l.to_string()));
     let mut edits: Vec<(&[&str], String, serde_yaml::Value)> =
         vec![(&["bridge", "followers"], rendered, value)];

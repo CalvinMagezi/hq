@@ -83,6 +83,7 @@ fn add(vault: &VaultClient, args: &[String]) -> Result<()> {
         anyhow::bail!("Usage: hq memory add \"<fact>\"");
     }
     let fact = args.join(" ");
+    let _held = hq_vault::note_lock::lock_note("_system/MEMORY.md");
     let mut memory = vault.read_system_file("MEMORY.md")?;
 
     if memory.is_empty() {
