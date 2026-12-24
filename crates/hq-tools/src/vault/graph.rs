@@ -229,12 +229,18 @@ impl HqTool for VaultSearchTool {
                     "path": r.note_path,
                     "title": r.title,
                     "notebook": r.notebook,
-                    "snippet": r.snippet,
-                    "relevance": r.relevance,
+                    "relevance": (r.relevance * 100.0).round() / 100.0,
                     "match_type": format!("{:?}", r.match_type),
-                    "tags": r.tags,
                     "last_touched": last_touched,
                 });
+                // Left out when empty: a key with nothing in it costs tokens on every hit.
+                if !r.snippet.is_empty() {
+                    hit["snippet"] = json!(r.snippet);
+                }
+                let tags = few_tags(&r.tags);
+                if !tags.is_empty() {
+                    hit["tags"] = json!(tags);
+                }
                 // A hit has no text to read, so only what the name and the date say can be told
                 // here (a model's insight note, a dated snapshot, a long-untouched note); the
                 // full check runs when the note is read.
@@ -269,6 +275,20 @@ impl HqTool for VaultSearchTool {
         }
         Ok(found)
     }
+}
+
+/// Most tags one search hit shows. Some notes carry twenty or more, mostly repeats, which cost
+/// more than the hit they sit on. `vault_read` still returns them all.
+const SHOWN_TAGS: usize = 8;
+
+/// The first [`SHOWN_TAGS`] different tags, in the note's order.
+fn few_tags(tags: &[String]) -> Vec<&str> {
+    let mut seen = std::collections::HashSet::new();
+    tags.iter()
+        .map(|t| t.trim())
+        .filter(|t| !t.is_empty() && seen.insert(t.to_lowercase()))
+        .take(SHOWN_TAGS)
+        .collect()
 }
 
 /// Format a note's last-cache-write time (epoch seconds) as a short relative

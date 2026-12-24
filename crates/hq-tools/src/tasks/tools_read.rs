@@ -151,7 +151,7 @@ impl HqTool for TaskListTool {
         let want_stale = args.get("stale").and_then(Value::as_bool).unwrap_or(false);
         let stale_hours = i64::try_from(self.settings.stale_hours()).unwrap_or(i64::MAX);
         let ttl = super::tools_lease::ttl_secs(&self.settings);
-        let (tasks, total, short_rows) = self
+        let (tasks, total, short_rows, partial) = self
             .db
             .call_waiting(hq_db::pool::INTERACTIVE_WAIT, move |c| {
                 let scope = match &caller {
@@ -198,18 +198,45 @@ impl HqTool for TaskListTool {
                 }
                 filter.limit = Some(limit);
                 filter.offset = offset;
-                let tasks = t::list_tasks(c, &filter)?;
+                let mut tasks = t::list_tasks(c, &filter)?;
+                let mut total = t::count_tasks(c, &filter)?;
+                // `search` asks for every word, so one word too many finds nothing. Rather than
+                // answer "no such task", show the ones that hold some of them.
+                let mut partial = false;
+                if total == 0
+                    && offset == 0
+                    && let Some(search) = &filter.search
+                    && search.split_whitespace().nth(1).is_some()
+                {
+                    let found = t::search_any_word(c, &filter, search)?;
+                    total = found.len() as i64;
+                    partial = total > 0;
+                    tasks = found
+                        .into_iter()
+                        .take(limit)
+                        .map(|(task, _)| task)
+                        .collect();
+                }
                 let short_rows = compact
                     .then(|| super::compact::rows(c, &tasks))
                     .transpose()?;
-                Ok((tasks, t::count_tasks(c, &filter)?, short_rows))
+                Ok((tasks, total, short_rows, partial))
             })
             .await?;
+        // Said only when it happened, so a normal page stays as it was.
+        let noted = |mut out: Value| {
+            if partial {
+                out["partial"] =
+                    json!("no task holds every word searched: these hold some, most first");
+                out["has_more"] = json!(false);
+            }
+            out
+        };
         if let Some(rows) = short_rows {
             let next_offset = offset + rows.len();
             return Ok(with_onboarding(
                 &args,
-                json!({
+                noted(json!({
                     "count": rows.len(),
                     "total": total,
                     "offset": offset,
@@ -218,7 +245,7 @@ impl HqTool for TaskListTool {
                     "as_of": as_of,
                     "columns": super::compact::COLUMNS,
                     "rows": rows
-                }),
+                })),
             ));
         }
         // Full descriptions push a list past the MCP gateway's size cap, which cuts
@@ -237,14 +264,14 @@ impl HqTool for TaskListTool {
         let next_offset = offset + tasks.len();
         Ok(with_onboarding(
             &args,
-            json!({
+            noted(json!({
                 "count": tasks.len(),
                 "total": total,
                 "offset": offset,
                 "has_more": (next_offset as i64) < total,
                 "as_of": as_of,
                 "tasks": rows.collect::<Vec<_>>()
-            }),
+            })),
         ))
     }
 }

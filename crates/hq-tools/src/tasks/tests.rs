@@ -4271,6 +4271,16 @@ async fn the_list_finds_a_queue_searches_polls_and_sorts() {
         .await
         .unwrap();
     assert_eq!(titles(&found), ["Fix login redirect"]);
+    assert!(found.get("partial").is_none());
+    let close = call_tool(
+        &tools,
+        "task_list",
+        json!({ "search": "the login redirect page" }),
+    )
+    .await
+    .unwrap();
+    assert_eq!(titles(&close)[0], "Fix login redirect", "{close}");
+    assert!(close["partial"].is_string(), "{close}");
     assert!(
         call_tool(&tools, "task_list", json!({ "sort": "random" }))
             .await

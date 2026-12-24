@@ -2800,12 +2800,12 @@ fn searching_notes_only_the_owner_wrote_leaves_the_chat_clean() {
     let owners = search("Notebooks/mine.md", &["Notebooks/also-mine.md"]);
     assert!(!tainted_by("vault_search", owners.clone(), true));
     let found = serde_json::json!({"notes": [{"title": "t", "content": "my own plan", "path": "Notebooks/mine.md"}]});
-    assert!(!tainted_by("vault_find", found.to_string(), true));
+    assert!(!tainted_by("find", found.to_string(), true));
     let similar =
         serde_json::json!({"similar": [{"path": "./Notebooks/also-mine.md"}], "count": 1});
     assert!(!tainted_by("vault_find_similar", similar.to_string(), true));
     let nothing = serde_json::json!({"notes": [], "message": "No notes found"});
-    assert!(!tainted_by("vault_find", nothing.to_string(), true));
+    assert!(!tainted_by("find", nothing.to_string(), true));
 
     let too_many: Vec<&str> = vec!["Notebooks/also-mine.md"; 61];
     for answer in [

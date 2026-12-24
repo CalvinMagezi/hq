@@ -512,6 +512,9 @@ mod rollout;
 #[cfg(test)]
 mod rollout_tests;
 mod rows;
+mod search;
+#[cfg(test)]
+mod search_tests;
 mod shadow;
 mod shelf;
 #[cfg(test)]
@@ -564,6 +567,7 @@ pub use rework::*;
 pub use rollout::*;
 use rows::*;
 pub use rows::{list_task_events, validate_date};
+pub use search::*;
 pub use shadow::*;
 pub use shelf::*;
 pub use stale::*;

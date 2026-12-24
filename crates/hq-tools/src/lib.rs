@@ -48,6 +48,7 @@ pub mod egress_report;
 pub mod epic_plan;
 pub mod external_runner;
 pub mod finance;
+pub mod find;
 pub mod github;
 #[cfg(feature = "gws")]
 pub mod gws;

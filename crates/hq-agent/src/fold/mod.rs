@@ -632,11 +632,57 @@ pub fn render_input_tagged(
     out
 }
 
+/// How a model begins when it declines to write the record instead of writing it.
+const REFUSALS: [&str; 8] = [
+    "i can't",
+    "i can’t",
+    "i cannot",
+    "i'm unable",
+    "i am unable",
+    "i'm not able",
+    "i'm sorry",
+    "i apologize",
+];
+
+/// Whether `text` answers the request for a record with why it will not give one. Only the first
+/// words are looked at: a record quoting the owner saying "I can't" is still a record.
+fn is_refusal(text: &str) -> bool {
+    let start: String = text
+        .trim_start_matches(|c: char| !c.is_alphanumeric())
+        .chars()
+        .take(20)
+        .collect::<String>()
+        .to_lowercase();
+    REFUSALS.iter().any(|r| start.starts_with(r))
+}
+
+/// Takes back blocks that hold a refusal where a record should be, saved before refusals were
+/// refused. A distilled block gives its place back to the summaries it replaced; the newest block
+/// leaves its messages to be folded again. One in the middle with nothing under it stays, since
+/// removing it would hide its messages altogether.
+fn heal_refusals(db: &Database, thread_id: &str) -> Result<()> {
+    db.with_conn(|conn| {
+        let blocks = thread_folds::active(conn, thread_id)?;
+        for (i, block) in blocks.iter().enumerate() {
+            let body = block
+                .summary
+                .split_once('\n')
+                .filter(|(first, _)| first.starts_with("Period: "))
+                .map_or(block.summary.as_str(), |(_, rest)| rest);
+            if is_refusal(body) && (block.tier > 1 || i + 1 == blocks.len()) {
+                tracing::warn!(thread_id, fold = block.id, "dropping a refused summary");
+                thread_folds::remove(conn, &block.id)?;
+            }
+        }
+        Ok(())
+    })
+}
+
 /// A model's summary made safe to keep: trimmed, secrets redacted, cut to size, with the period
-/// it covers in front. Empty when the model wrote nothing.
+/// it covers in front. Empty when the model wrote nothing, or refused to write it.
 fn finish_summary(raw: &str, first_day: &str, last_day: &str) -> String {
     let text = hq_core::redact::redact_secrets(raw.trim());
-    if text.trim().is_empty() {
+    if text.trim().is_empty() || is_refusal(&text) {
         return String::new();
     }
     let text = truncate_to_tokens(&text, MAX_SUMMARY_TOKENS);
@@ -663,6 +709,7 @@ pub async fn fold_thread(
     let Some(_guard) = RunGuard::take(thread_id) else {
         return Ok(Vec::new());
     };
+    heal_refusals(db, thread_id)?;
     let mut done = Vec::new();
     for _ in 0..MAX_FOLDS_PER_RUN {
         let tail = db.with_conn(|conn| {
@@ -707,7 +754,7 @@ pub async fn fold_thread(
             last.created_at.get(..10).unwrap_or(""),
         );
         if summary.is_empty() {
-            bail!("the fold summary came back empty");
+            bail!("the fold summary came back empty or refused");
         }
         let model = summarizer.model();
         let fold = db.with_conn(|conn| {
@@ -789,7 +836,7 @@ async fn distill(
     let last_day = last_line.rsplit(' ').next().unwrap_or("").to_string();
     let summary = finish_summary(&raw, &first_day, &last_day);
     if summary.is_empty() {
-        bail!("the distilled summary came back empty");
+        bail!("the distilled summary came back empty or refused");
     }
     let absorbed: Vec<String> = chosen.iter().map(|b| b.id.clone()).collect();
     let model = summarizer.model();

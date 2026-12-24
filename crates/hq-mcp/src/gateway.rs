@@ -449,7 +449,7 @@ pub fn notes_scope_instructions() -> String {
     format!(
         "{SCOPED_INSTRUCTIONS}\n\nThis connection reads the vault and may write notes: `vault_note` for a new note, \
          `vault_append_note` or `vault_patch_section` to add to an existing one. It cannot delete, move or import notes, \
-         and it cannot write into HQ's own folders.\n\n{TASK_PROTOCOL_STEPS}{TASK_PROTOCOL_LINKS_SCOPED}"
+         and it cannot write into HQ's own folders. To look something up, start with `find`.\n\n{TASK_PROTOCOL_STEPS}{TASK_PROTOCOL_LINKS_SCOPED}"
     )
 }
 
@@ -476,6 +476,9 @@ pub fn server_instructions(registry: &ToolRegistry) -> String {
         instructions.push_str(
             "The owner approves some calls on their phone. When you know your next few calls, send them as one `run_steps` call: one approval.\n\n",
         );
+    }
+    if registry.get("find").is_some() {
+        instructions.push_str("To look something up, start with `find`.\n\n");
     }
     let core = [
         "vault_search",
@@ -1156,6 +1159,17 @@ fn mark_scope(args: &mut Value, allowed: Option<&[&str]>, connector: Option<&str
     obj.remove(hq_tools::harness_session::TASKS_SCOPE_ARG);
     obj.remove(hq_tools::harness_session::CONNECTOR_ARG);
     obj.remove(hq_tools::harness_session::OWNER_FOLDERS_READ_ONLY_ARG);
+    obj.remove(hq_tools::find::WITHHELD_ARG);
+    // `find` reads several sources in one call, so it is told which of them this key may not.
+    if let Some(allowed) = allowed {
+        let withheld: Vec<&str> = hq_tools::find::SOURCE_TOOLS
+            .into_iter()
+            .filter(|tool| !allowed.contains(tool))
+            .collect();
+        if !withheld.is_empty() {
+            obj.insert(hq_tools::find::WITHHELD_ARG.into(), json!(withheld));
+        }
+    }
     for key in [
         hq_db::actors::ACTOR_ARG,
         hq_db::actors::SESSION_ARG,

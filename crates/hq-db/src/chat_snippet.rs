@@ -86,6 +86,38 @@ fn mark(text: &str, stems: &[String]) -> Vec<Part> {
     joined
 }
 
+/// [`snippet`] as plain text for a model, and whether any of `text` was left out. A short text
+/// comes back whole, line breaks and all.
+pub fn excerpt(text: &str, query: &str, max: usize) -> (String, bool) {
+    if text.chars().count() <= max {
+        return (text.to_string(), false);
+    }
+    let cut: String = snippet(text, query, max)
+        .into_iter()
+        .map(|p| p.text)
+        .collect();
+    (cut, true)
+}
+
+/// The share of the query's words that `text` holds, 0 to 1, comparable across any two texts.
+/// Words that only make a question a question are left out. 0 for a query with no words.
+pub fn coverage(text: &str, query: &str) -> f64 {
+    let stems: Vec<String> = terms(&crate::search::content_words(query))
+        .iter()
+        .map(|t| stem_prefix(t))
+        .collect();
+    if stems.is_empty() {
+        return 0.0;
+    }
+    let lower = text.to_lowercase();
+    let words: Vec<&str> = lower.split(|c: char| !is_word_char(c)).collect();
+    let held = stems
+        .iter()
+        .filter(|s| words.iter().any(|w| w.starts_with(s.as_str())))
+        .count();
+    held as f64 / stems.len() as f64
+}
+
 /// About `max` characters of `text` near the first match of `query`, with matches marked and an
 /// ellipsis where it was cut. Whitespace is collapsed, so a long reply with line breaks reads as
 /// one line.

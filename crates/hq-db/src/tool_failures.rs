@@ -263,7 +263,7 @@ mod tests {
             );
             fail(
                 c,
-                "vault_find",
+                "find",
                 "s3",
                 NOW - 2 * DAY,
                 "missing required parameter: topic",
