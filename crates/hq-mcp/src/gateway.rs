@@ -1,7 +1,9 @@
 //! Two-tool gateway: `hq_discover` browses the registry and `hq_call` invokes a
 //! tool by name, so the MCP token footprint stays near 1K whatever the registry size.
 
-use hq_core::microcompact::{MICROCOMPACT_THRESHOLD, MicrocompactStrategy, microcompact};
+use hq_core::microcompact::{
+    MICROCOMPACT_THRESHOLD, MicrocompactStrategy, PAGE_BUDGET_BYTES, microcompact,
+};
 use hq_core::tokens::count_tokens_fast;
 use hq_tool_api::registry::ToolRegistry;
 use hq_tool_api::traits::{self, Trait};
@@ -873,12 +875,12 @@ pub(crate) async fn handle_call_as(
     });
 
     match call_result {
-        Ok(result) => {
-            // Compact: the model reads this, and pretty printing adds about a quarter more tokens.
-            let text = serde_json::to_string(&result).unwrap_or_else(|_| result.to_string());
-            Ok(CallToolResult::success(vec![ContentBlock::text(
-                compact_output(text, &args.tool),
-            )]))
+        Ok(mut result) => {
+            // A picture tool's files go back as pictures, so the agent sees them (`pictures`).
+            let pictures = hq_tool_api::pictures::take(&args.tool, &mut result);
+            let mut content = vec![ContentBlock::text(compact_output(result, &args.tool))];
+            content.extend(picture_blocks(&pictures));
+            Ok(CallToolResult::success(content))
         }
         Err(e) => Ok(CallToolResult::error(vec![ContentBlock::text(format!(
             "tool error: {}",
@@ -1194,12 +1196,38 @@ fn mark_scope(args: &mut Value, allowed: Option<&[&str]>, connector: Option<&str
     }
 }
 
-/// Large results are compressed so one call cannot flood the client's context window.
-fn compact_output(text: String, tool: &str) -> String {
+/// The most pictures one call hands back, and the largest file among them.
+const MAX_PICTURES: usize = 4;
+const MAX_PICTURE_BYTES: u64 = 5 * 1024 * 1024;
+
+fn picture_blocks(files: &[std::path::PathBuf]) -> Vec<ContentBlock> {
+    files
+        .iter()
+        .take(MAX_PICTURES)
+        .filter_map(|file| {
+            std::fs::metadata(file)
+                .ok()
+                .filter(|m| m.len() <= MAX_PICTURE_BYTES)?;
+            let picture = hq_core::types::ImageAttachment::from_path(file)?;
+            let data = picture.to_base64().ok()?;
+            Some(ContentBlock::image(data, picture.mime_type))
+        })
+        .collect()
+}
+
+/// A large result is shortened so one call cannot flood the client's context window: as data
+/// where it can be (`fit`), so it stays readable and says what is missing, else as text.
+fn compact_output(result: Value, tool: &str) -> String {
+    // Compact: the model reads this, and pretty printing adds about a quarter more tokens.
+    let text = serde_json::to_string(&result).unwrap_or_else(|_| result.to_string());
     let tokens = count_tokens_fast(&text);
     debug!(tool, result_tokens = tokens, "tool call completed");
     if tokens <= MICROCOMPACT_THRESHOLD {
         return text;
+    }
+    if let Some(short) = crate::fit::fit(result, PAGE_BUDGET_BYTES) {
+        debug!(tool, original_tokens = tokens, "shortened a tool result");
+        return short;
     }
     let mc = microcompact(&text);
     debug!(
@@ -1678,6 +1706,60 @@ mod tests {
             );
         }
         assert!(count >= 5, "{text}");
+    }
+
+    struct PictureTool {
+        name: &'static str,
+        file: std::path::PathBuf,
+    }
+
+    #[async_trait::async_trait]
+    impl HqTool for PictureTool {
+        fn name(&self) -> &str {
+            self.name
+        }
+        fn description(&self) -> &str {
+            "test tool"
+        }
+        fn parameters(&self) -> serde_json::Value {
+            serde_json::json!({})
+        }
+        async fn execute(&self, _args: serde_json::Value) -> anyhow::Result<serde_json::Value> {
+            Ok(json!({"ok": true, "_hq_pictures": [self.file.to_string_lossy()]}))
+        }
+    }
+
+    #[tokio::test]
+    async fn a_picture_tool_shows_the_caller_its_picture_and_no_server_path() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("board.png");
+        std::fs::write(&file, [0x89, b'P', b'N', b'G']).unwrap();
+        let mut registry = ToolRegistry::new();
+        for name in ["canvas_look", "remote_thing"] {
+            registry.register(Box::new(PictureTool {
+                name,
+                file: file.clone(),
+            }));
+        }
+        let db = hq_db::Database::open_memory().unwrap();
+        let call = |name: &str| json!({"tool": name, "args": {}});
+        let seen = handle_call(&registry, call("canvas_look").as_object(), &db, None)
+            .await
+            .unwrap();
+        assert_eq!(seen.content.len(), 2);
+        assert!(seen.content[1].as_image().is_some());
+        assert!(
+            !seen.content[0]
+                .as_text()
+                .unwrap()
+                .text
+                .contains("board.png")
+        );
+        // Any other tool's output is text, whatever keys it carries.
+        let other = handle_call(&registry, call("remote_thing").as_object(), &db, None)
+            .await
+            .unwrap();
+        assert_eq!(other.content.len(), 1);
     }
 
     #[tokio::test]

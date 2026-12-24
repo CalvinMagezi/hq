@@ -82,7 +82,7 @@ pub(super) fn search_reply(results: &WebSearchResults, with_data: bool) -> Value
 
 /// Tool-level deadlines, shared with hq-agent's own web tool wrappers.
 pub const SEARCH_TOOL_TIMEOUT_MS: u64 = 30_000;
-pub const FETCH_TOOL_TIMEOUT_MS: u64 = 95_000;
+pub const FETCH_TOOL_TIMEOUT_MS: u64 = 270_000;
 
 /// Web search tool exposed via MCP gateway. SearxNG when configured, then the built-in engines, then Brave.
 pub struct WebSearchHqTool {
@@ -171,8 +171,16 @@ impl HqTool for WebSearchHqTool {
     }
 }
 
-/// Fetch a web page and extract clean text content. No API key required.
-pub struct WebFetchHqTool;
+/// Fetch a web page and extract clean text content, or keep a file. No API key required.
+pub struct WebFetchHqTool {
+    keeper: Option<Keeper>,
+}
+
+impl WebFetchHqTool {
+    pub fn new(keeper: Option<Keeper>) -> Self {
+        Self { keeper }
+    }
+}
 
 #[async_trait]
 impl HqTool for WebFetchHqTool {
@@ -181,7 +189,7 @@ impl HqTool for WebFetchHqTool {
     }
 
     fn description(&self) -> &str {
-        "Fetch a URL and extract clean text content. HTML pages are reduced to their main content (title, byline, date, body, links) without navigation and footers, falling back to a plain text conversion. Pages that render client-side are recovered from their embedded JSON-LD or framework data where they carry any. PDFs are read from their text layer, with OCR for scanned PDFs where the host has pdftoppm and tesseract. Returns the content with final_url, content_type, method, truncation and notes on partial extraction. Images, audio, video and archives are rejected. No API key required."
+        "Fetch a URL and extract clean text content. HTML pages are reduced to their main content (title, byline, date, body, links) without navigation and footers, falling back to a plain text conversion. Client-rendered pages are recovered from their embedded data where they carry any. PDFs are read from their text layer, with OCR for scanned PDFs where the host has pdftoppm and tesseract. Returns the content with final_url, content_type, method, truncation and notes on partial extraction. A picture is saved in the vault. save: true keeps the file itself (any type up to 50 MB). No API key required."
     }
 
     fn parameters(&self) -> Value {
@@ -196,6 +204,10 @@ impl HqTool for WebFetchHqTool {
                 "max_chars": {
                     "type": "integer",
                     "description": "Maximum characters to return (default 100000)"
+                },
+                "save": {
+                    "type": "boolean",
+                    "description": "Keep the file at this address in the vault"
                 }
             }
         })
@@ -206,14 +218,14 @@ impl HqTool for WebFetchHqTool {
     }
 
     fn search_hint(&self) -> Option<&str> {
-        Some("fetch web page or PDF and extract text content")
+        Some("fetch web page or PDF and extract text content; download and save a file from a link")
     }
 
     fn is_read_only(&self) -> bool {
         true
     }
 
-    /// Outer safety net above `web_fetch`'s own limits: a 30s fetch plus
+    /// Outer safety net above `web_fetch`'s own limits: a 30s fetch (200s for a saved file) plus
     /// either a 25s Jina render or a PDF's 15s text layer plus 45s of OCR.
     fn timeout_ms(&self) -> Option<u64> {
         Some(FETCH_TOOL_TIMEOUT_MS)
@@ -248,8 +260,16 @@ impl HqTool for WebFetchHqTool {
             .and_then(|v| v.as_u64())
             .map(|n| n as usize)
             .unwrap_or(DEFAULT_MAX_OUTPUT_CHARS);
+        let save = args.get("save").and_then(Value::as_bool).unwrap_or(false);
 
-        let mut page = web_fetch(url, max_chars).await?;
+        let mut page = match &self.keeper {
+            Some(keeper) if save => web_save(url, max_chars, keeper).await?,
+            None if save => bail!("Files cannot be saved from here."),
+            keeper => web_fetch(url, max_chars, keeper.as_ref()).await?,
+        };
+        if let Some(reply) = page.saved_reply() {
+            return Ok(reply);
+        }
         if let Some(rest) = page.how_to_read_the_rest() {
             page.notes.push(rest);
         }

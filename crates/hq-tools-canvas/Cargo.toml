@@ -7,6 +7,7 @@ description = "The canvas tools: screens, mind maps and flowcharts written as ma
 
 [dependencies]
 hq-canvas = { workspace = true }
+hq-db = { workspace = true }
 hq-tool-api = { workspace = true }
 hq-vault = { workspace = true }
 anyhow = { workspace = true }

@@ -44,7 +44,9 @@ terminal). One press, and HQ:
 - ends every approval to run a helper without its sandbox;
 - closes every terminal it keeps open on a computer, and what was running in it. A computer that is off
   or out of reach keeps its terminal, but HQ can no longer type into it without asking you;
-- stops every running helper. Helpers keep their work and can be resumed.
+- stops every running helper. Helpers keep their work and can be resumed;
+- ends the commands HQ runs in the background on a computer, and programs a helper started that are
+  still running after it.
 
 There is no list of things to keep: anything HQ needs again asks you again. A step that fails (a
 computer that does not answer) is named and the rest still run, and one Inbox line says what it did.

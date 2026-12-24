@@ -106,8 +106,23 @@ impl AgentTool for WebSearchTool {
 
 // ─── WebFetchTool ───────────────────────────────────────────────
 
-/// Fetch a URL and extract clean text content. No API key required.
-pub struct WebFetchTool;
+/// Fetch a URL and extract clean text content, or keep a file. No API key required.
+pub struct WebFetchTool {
+    keeper: web::Keeper,
+}
+
+impl WebFetchTool {
+    /// Files go into `vault`; `db` records that they came from outside.
+    pub fn new(vault: &std::path::Path, db: Option<&std::sync::Arc<hq_db::Database>>) -> Self {
+        let record = db.map(|db| hq_tools::provenance::import_recorder(db.clone(), vault.into()));
+        Self {
+            keeper: web::Keeper::new(vault, record),
+        }
+    }
+}
+
+/// Characters of a saved file's text returned beside its path, unless more is asked for.
+const SAVED_TEXT_CHARS: usize = 8_000;
 
 #[async_trait]
 impl AgentTool for WebFetchTool {
@@ -123,22 +138,13 @@ impl AgentTool for WebFetchTool {
 
     fn description(&self) -> &str {
         concat!(
-            "Fetch a URL and extract clean text content. ",
-            "Automatically converts HTML to readable plain text and reads PDFs ",
-            "(text layer, or OCR for scanned PDFs where the host supports it).\n\n",
-            "Use this tool when you need to:\n",
-            "- Read documentation pages or articles\n",
-            "- Download API responses (JSON, text)\n",
-            "- Extract content from web pages and PDFs found via web_search\n\n",
-            "Parameters:\n",
-            "- url (required): The URL to fetch (http/https only)\n",
-            "- max_chars (optional): Max characters to return (default 50000)\n\n",
-            "Output starts with a provenance line: final URL, content type and extraction ",
-            "method. HTML is reduced to the article or main content with its links. ",
-            "Client-rendered pages are recovered from data embedded in the HTML, which is ",
-            "noted in the output.\n\n",
-            "Security: Blocks file://, localhost, and private IP addresses, including via redirects.\n",
-            "Images, audio, video and archives are rejected. Use bash + curl for those.",
+            "Fetch a URL as clean text: web pages with their links, API responses, and PDFs ",
+            "(OCR for scans where the host can). Output starts with the final URL, content type ",
+            "and method; text recovered from a client-rendered page is noted.\n\n",
+            "A picture is saved in the vault and its path returned. save: true keeps the file ",
+            "itself (PDF, Office, picture, zip, any type up to 50 MB) in the vault and shows the ",
+            "owner a card to open it. Audio, video and archives are only kept, never read.\n\n",
+            "Blocks file://, localhost and private addresses, including via redirects.",
         )
     }
 
@@ -154,6 +160,10 @@ impl AgentTool for WebFetchTool {
                 "max_chars": {
                     "type": "integer",
                     "description": "Maximum characters to return (default 50000)"
+                },
+                "save": {
+                    "type": "boolean",
+                    "description": "Keep the file in the vault"
                 }
             }
         })
@@ -173,15 +183,21 @@ impl AgentTool for WebFetchTool {
             .and_then(|v| v.as_str())
             .ok_or_else(|| anyhow::anyhow!("missing required parameter: url"))?;
 
+        let save = args.get("save").and_then(Value::as_bool).unwrap_or(false);
         let max_chars = args
             .get("max_chars")
             .and_then(|v| v.as_u64())
             .map(|n| n as usize)
-            .unwrap_or(50_000);
+            .unwrap_or(if save { SAVED_TEXT_CHARS } else { 50_000 });
 
-        debug!(url = %url, max_chars, "agent web_fetch");
+        debug!(url = %url, max_chars, save, "agent web_fetch");
 
-        match web::web_fetch(url, max_chars).await {
+        let fetched = if save {
+            web::web_save(url, max_chars, &self.keeper).await
+        } else {
+            web::web_fetch(url, max_chars, Some(&self.keeper)).await
+        };
+        match fetched {
             Ok(page) => Ok(text_result(page.to_text())),
             Err(e) => Ok(text_result(format!("Fetch failed: {}", e))),
         }

@@ -11,15 +11,9 @@ const VALUE_DISMISS_PREFIX: &str = "value_dismiss_";
 const NOTIF_KEEP_PREFIX: &str = "notif_keep_";
 const NOTIF_MUTE_PREFIX: &str = "notif_mute_";
 
-/// Parse a value-bus callback_data string back to (action, token).
-pub fn parse_value_callback_data(data: &str) -> Option<(&'static str, &str)> {
-    if let Some(id) = data.strip_prefix(VALUE_APPROVE_PREFIX) {
-        Some(("approve", id))
-    } else if let Some(id) = data.strip_prefix(VALUE_DISMISS_PREFIX) {
-        Some(("dismiss", id))
-    } else {
-        None
-    }
+/// Whether a tap is on an old Approve or Dismiss button.
+pub fn is_value_callback(data: &str) -> bool {
+    data.starts_with(VALUE_APPROVE_PREFIX) || data.starts_with(VALUE_DISMISS_PREFIX)
 }
 
 /// Parse a keep/mute tap's callback_data back into `(trait_key, gate_value)`.
@@ -48,14 +42,11 @@ mod tests {
 
     #[test]
     fn old_buttons_are_still_understood() {
-        assert_eq!(
-            parse_value_callback_data("value_approve_ab12cd34"),
-            Some(("approve", "ab12cd34"))
-        );
+        assert!(is_value_callback("value_approve_ab12cd34"));
         assert_eq!(
             parse_reaction_callback_data("notif_mute_notif.github.ci"),
             Some(("notif.github.ci".to_string(), "noise"))
         );
-        assert_eq!(parse_value_callback_data("other"), None);
+        assert!(!is_value_callback("other"));
     }
 }

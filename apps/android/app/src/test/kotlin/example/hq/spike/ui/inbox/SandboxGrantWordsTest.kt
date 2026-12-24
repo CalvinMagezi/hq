@@ -15,9 +15,18 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class SandboxGrantWordsTest {
+    private val filesAndNewerFolders = listOf(
+        "~/.config/gws",
+        "~/Library/Application Support/com.vercel.cli",
+        "~/.local/share/com.vercel.cli",
+        "~/.cargo/credentials.toml",
+        "~/.pypirc",
+        "~/.terraform.d/credentials.tfrc.json",
+    )
+
     @Test
     fun savedLoginFoldersAreRecognisedAndOtherReadsAreNot() {
-        for (path in listOf("~/.azure", "/home/user/.kube", "/home/user/.aws/", "/srv/work/.config/gcloud", "~/.config/gh")) {
+        for (path in listOf("~/.azure", "/home/user/.kube", "/home/user/.aws/", "/srv/work/.config/gcloud", "~/.config/gh") + filesAndNewerFolders) {
             assertTrue(path, SandboxGrantWords.isLoginFolder("fs_read", path))
         }
         assertTrue(!SandboxGrantWords.isLoginFolder("fs_write", "~/.azure"))

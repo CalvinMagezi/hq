@@ -43,6 +43,7 @@ async fn fetch(server: &MockServer, route: &str) -> Result<FetchedPage> {
         client: &client,
         timeout: TEST_TIMEOUT,
         jina_base: &jina_base,
+        keeper: None,
     };
     fetcher.fetch(&format!("{}{route}", server.uri())).await
 }
@@ -266,6 +267,7 @@ async fn a_public_looking_hostname_that_resolves_to_loopback_is_refused() {
         client: &client,
         timeout: TEST_TIMEOUT,
         jina_base: "http://unused/",
+        keeper: None,
     };
 
     let err = fetcher
@@ -302,6 +304,7 @@ async fn a_redirect_to_a_hostname_that_resolves_to_loopback_is_refused() {
         client: &client,
         timeout: TEST_TIMEOUT,
         jina_base: "http://unused/",
+        keeper: None,
     };
 
     let err = fetcher
@@ -328,6 +331,7 @@ async fn a_dot_localhost_name_is_refused_before_any_lookup() {
         client: &client,
         timeout: TEST_TIMEOUT,
         jina_base: "http://unused/",
+        keeper: None,
     };
 
     let err = fetcher
@@ -471,6 +475,7 @@ async fn a_shell_stays_unrendered_and_says_so_when_jina_is_disabled() {
         client: &client,
         timeout: TEST_TIMEOUT,
         jina_base: "",
+        keeper: None,
     };
 
     let page = fetcher
@@ -556,6 +561,7 @@ async fn bench_web_fetch_vs_jina() {
         client: &FETCH_CLIENT,
         timeout: FETCH_TIMEOUT,
         jina_base: "",
+        keeper: None,
     };
     let (mut rows, mut render_gap, mut both_fail, mut native_ok) = (Vec::new(), 0, 0, 0);
     for url in corpus.lines().filter(|l| l.starts_with("http")) {
@@ -609,4 +615,45 @@ async fn bench_web_fetch_vs_jina() {
     if let Ok(out) = std::env::var("HQ_FETCH_BENCH_OUT") {
         std::fs::write(out, serde_json::to_string_pretty(&rows).unwrap()).unwrap();
     }
+}
+
+/// A public logo needs no `curl`: it is saved under a name HQ picks, and the model is told where.
+#[tokio::test]
+async fn a_picture_is_saved_and_what_only_says_it_is_one_is_not() {
+    const PNG: &[u8] = b"\x89PNG\r\n\x1a\nrest";
+    let server = MockServer::start().await;
+    let image = |body: &[u8]| ResponseTemplate::new(200).set_body_raw(body.to_vec(), "image/png");
+    mount(&server, "/img/logo.png", image(PNG)).await;
+    mount(&server, "/fake.png", image(b"#!/bin/sh")).await;
+    let folder = tempfile::tempdir().unwrap();
+    let client = test_client(&server);
+    let fetcher = Fetcher {
+        client: &client,
+        timeout: TEST_TIMEOUT,
+        jina_base: "",
+        keeper: Some(Keeper::new(folder.path(), None)),
+    };
+    let page = fetcher
+        .fetch(&format!("{}/img/logo.png", server.uri()))
+        .await
+        .unwrap();
+    assert_eq!(page.method, METHOD_PICTURE);
+    let pictures = folder.path().join("Exports/Pictures");
+    let saved: Vec<_> = std::fs::read_dir(&pictures).unwrap().collect();
+    let name = saved[0].as_ref().unwrap().file_name();
+    let name = name.to_str().unwrap();
+    assert!(
+        name.starts_with("logo-") && name.ends_with(".png"),
+        "{name}"
+    );
+    assert!(page.content.contains(name), "{}", page.content);
+    assert_eq!(std::fs::read(pictures.join(name)).unwrap(), PNG);
+
+    let fake = fetcher.fetch(&format!("{}/fake.png", server.uri())).await;
+    assert!(fake.is_err());
+    assert_eq!(std::fs::read_dir(&pictures).unwrap().count(), 1);
+    assert!(
+        fetch(&server, "/img/logo.png").await.is_err(),
+        "no folder, no picture"
+    );
 }
