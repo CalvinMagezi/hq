@@ -74,7 +74,7 @@ async fn a_named_peer_gets_the_report_as_it_is_and_a_stranger_does_not() {
         let report = report.clone();
         Arc::new(move || report.lock().unwrap().clone())
     };
-    let listener = FactsListener::serve(source).await.unwrap();
+    let listener = FactsListener::serve(source);
 
     let a32 = Machine::new("a32", None).await;
     let rogue = Machine::new("rogue", None).await;
@@ -106,7 +106,7 @@ async fn a_named_peer_gets_the_report_as_it_is_and_a_stranger_does_not() {
 
 #[tokio::test]
 async fn a_device_with_nothing_to_say_is_an_error_not_an_empty_report() {
-    let listener = FactsListener::serve(Arc::new(Vec::new)).await.unwrap();
+    let listener = FactsListener::serve(Arc::new(Vec::new));
     let a32 = Machine::new("a32", None).await;
     let mut services = Services::new(BTreeMap::new());
     listener.offer(&mut services, [a32.bridge.id()].into());
@@ -121,7 +121,7 @@ async fn a_device_with_nothing_to_say_is_an_error_not_an_empty_report() {
 
 #[tokio::test]
 async fn an_empty_list_offers_nothing() {
-    let listener = FactsListener::serve(Arc::new(Vec::new)).await.unwrap();
+    let listener = FactsListener::serve(Arc::new(Vec::new));
     let mut services = Services::new(BTreeMap::new());
     listener.offer(&mut services, Default::default());
     assert!(services.targets.is_empty());

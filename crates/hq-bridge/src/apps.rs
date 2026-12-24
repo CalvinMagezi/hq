@@ -8,13 +8,16 @@
 //!
 //! Unlike the facts report this is asked only when someone asks, never on a rhythm.
 
-use crate::{Bridge, DoorTarget, Services, open_service};
+use crate::{
+    Bridge, DoorTarget, Services,
+    door::{InProcessDoor, in_process},
+    open_service,
+};
 use anyhow::{Context, Result, bail};
 use iroh::EndpointId;
-use std::{collections::BTreeSet, net::SocketAddr, sync::Arc, time::Duration};
+use std::{collections::BTreeSet, sync::Arc, time::Duration};
 use tokio::{
-    io::{AsyncReadExt, AsyncWriteExt},
-    net::TcpListener,
+    io::{AsyncReadExt, AsyncWriteExt, DuplexStream},
     sync::Semaphore,
     task::JoinHandle,
 };
@@ -36,18 +39,19 @@ const ASK_TIMEOUT: Duration = Duration::from_secs(15);
 /// say".
 pub type AppsSource = Arc<dyn Fn(&str) -> Vec<u8> + Send + Sync>;
 
-/// Answers asks on a loopback port. Dropping it stops the listener.
+/// Answers asks from the paired peers it is offered to, in this process and on no port. Dropping it
+/// stops the listener.
 pub struct AppsListener {
-    addr: SocketAddr,
+    door: InProcessDoor,
     task: JoinHandle<()>,
 }
 
-async fn read_kind(tcp: &mut tokio::net::TcpStream) -> Option<&'static str> {
+async fn read_kind(stream: &mut DuplexStream) -> Option<&'static str> {
     let mut line = Vec::new();
     let read = async {
         let mut byte = [0u8; 1];
         while line.len() < 16 {
-            if tcp.read(&mut byte).await.ok()? == 0 || byte[0] == b'\n' {
+            if stream.read(&mut byte).await.ok()? == 0 || byte[0] == b'\n' {
                 break;
             }
             line.push(byte[0]);
@@ -60,34 +64,29 @@ async fn read_kind(tcp: &mut tokio::net::TcpStream) -> Option<&'static str> {
 }
 
 impl AppsListener {
-    pub async fn serve(source: AppsSource) -> std::io::Result<Self> {
-        let listener = TcpListener::bind(("127.0.0.1", 0)).await?;
-        let addr = listener.local_addr()?;
+    pub fn serve(source: AppsSource) -> Self {
+        let (door, mut listener) = in_process();
         let slots = Arc::new(Semaphore::new(MAX_STREAMS));
         let task = tokio::spawn(async move {
-            while let Ok((mut tcp, _)) = listener.accept().await {
+            while let Some(mut stream) = listener.accept().await {
                 let Ok(slot) = slots.clone().try_acquire_owned() else {
                     continue;
                 };
                 let source = source.clone();
                 tokio::spawn(async move {
-                    if let Some(kind) = read_kind(&mut tcp).await {
+                    if let Some(kind) = read_kind(&mut stream).await {
                         let mut body = tokio::task::spawn_blocking(move || source(kind))
                             .await
                             .unwrap_or_default();
                         body.truncate(MAX_BYTES);
-                        let _ = tcp.write_all(&body).await;
+                        let _ = stream.write_all(&body).await;
                     }
-                    let _ = tcp.shutdown().await;
+                    let _ = stream.shutdown().await;
                     drop(slot);
                 });
             }
         });
-        Ok(Self { addr, task })
-    }
-
-    pub fn addr(&self) -> SocketAddr {
-        self.addr
+        Self { door, task }
     }
 
     /// Adds the service to `services` for exactly `peers`. An empty set adds nothing.
@@ -97,7 +96,7 @@ impl AppsListener {
         }
         services
             .targets
-            .insert(SERVICE.into(), DoorTarget::Tcp(self.addr));
+            .insert(SERVICE.into(), DoorTarget::InProcess(self.door.clone()));
         services.peers.insert(SERVICE.into(), peers);
     }
 }

@@ -8,14 +8,16 @@
 //! one line of JSON, a [`Reply`]. What the holder does is not decided here: [`Responder`] is called
 //! once per ask, and only one ask runs at a time.
 
-use crate::{Bridge, DoorTarget, Services, open_service};
+use crate::{
+    Bridge, DoorTarget, Services,
+    door::{InProcessDoor, in_process},
+    open_service,
+};
 use anyhow::{Context, Result, bail};
 use iroh::EndpointId;
 use serde::{Deserialize, Serialize};
-use std::{
-    collections::BTreeSet, future::Future, net::SocketAddr, pin::Pin, sync::Arc, time::Duration,
-};
-use tokio::{io::AsyncWriteExt, net::TcpListener, sync::Semaphore, task::JoinHandle};
+use std::{collections::BTreeSet, future::Future, pin::Pin, sync::Arc, time::Duration};
+use tokio::{io::AsyncWriteExt, sync::Semaphore, task::JoinHandle};
 
 /// The name the handover is offered under to the named peers.
 pub const SERVICE: &str = "hub-handover";
@@ -59,19 +61,19 @@ impl Reply {
 /// What the holder does when asked. Called once per ask.
 pub type Responder = Arc<dyn Fn() -> Pin<Box<dyn Future<Output = Reply> + Send>> + Send + Sync>;
 
-/// Answers handover asks on a loopback port. Dropping it stops the listener.
+/// Answers handover asks from the paired peers it is offered to, in this process and on no port. Dropping it
+/// stops the listener.
 pub struct HandoverListener {
-    addr: SocketAddr,
+    door: InProcessDoor,
     task: JoinHandle<()>,
 }
 
 impl HandoverListener {
-    pub async fn serve(responder: Responder) -> std::io::Result<Self> {
-        let listener = TcpListener::bind(("127.0.0.1", 0)).await?;
-        let addr = listener.local_addr()?;
+    pub fn serve(responder: Responder) -> Self {
+        let (door, mut listener) = in_process();
         let one_at_a_time = Arc::new(Semaphore::new(1));
         let task = tokio::spawn(async move {
-            while let Ok((mut tcp, _)) = listener.accept().await {
+            while let Some(mut stream) = listener.accept().await {
                 let responder = responder.clone();
                 let slot = one_at_a_time.clone().try_acquire_owned();
                 tokio::spawn(async move {
@@ -82,16 +84,12 @@ impl HandoverListener {
                             .unwrap_or_else(|_| Reply::refused("the phone did not finish in time")),
                     };
                     let line = serde_json::to_vec(&reply).unwrap_or_default();
-                    let _ = tcp.write_all(&line).await;
-                    let _ = tcp.shutdown().await;
+                    let _ = stream.write_all(&line).await;
+                    let _ = stream.shutdown().await;
                 });
             }
         });
-        Ok(Self { addr, task })
-    }
-
-    pub fn addr(&self) -> SocketAddr {
-        self.addr
+        Self { door, task }
     }
 
     /// Adds the service to `services` for exactly `peers`. An empty set adds nothing.
@@ -101,7 +99,7 @@ impl HandoverListener {
         }
         services
             .targets
-            .insert(SERVICE.into(), DoorTarget::Tcp(self.addr));
+            .insert(SERVICE.into(), DoorTarget::InProcess(self.door.clone()));
         services.peers.insert(SERVICE.into(), peers);
     }
 }

@@ -10,11 +10,15 @@
 //! The asker is the one that wants the answer, so a device that is switched off or asleep is simply
 //! silent, and the asker keeps the last facts it had, labelled with their age.
 
-use crate::{Bridge, DoorTarget, Services, open_service};
+use crate::{
+    Bridge, DoorTarget, Services,
+    door::{InProcessDoor, in_process},
+    open_service,
+};
 use anyhow::{Context, Result, bail};
 use iroh::EndpointId;
-use std::{collections::BTreeSet, net::SocketAddr, sync::Arc, time::Duration};
-use tokio::{io::AsyncWriteExt, net::TcpListener, sync::Semaphore, task::JoinHandle};
+use std::{collections::BTreeSet, sync::Arc, time::Duration};
+use tokio::{io::AsyncWriteExt, sync::Semaphore, task::JoinHandle};
 
 /// The name the facts are offered under to the named peers.
 pub const SERVICE: &str = "device-facts";
@@ -29,19 +33,19 @@ const ASK_TIMEOUT: Duration = Duration::from_secs(10);
 /// to say yet".
 pub type FactsSource = Arc<dyn Fn() -> Vec<u8> + Send + Sync>;
 
-/// Answers asks on a loopback port. Dropping it stops the listener.
+/// Answers asks from the paired peers it is offered to, in this process and on no port. Dropping it
+/// stops the listener.
 pub struct FactsListener {
-    addr: SocketAddr,
+    door: InProcessDoor,
     task: JoinHandle<()>,
 }
 
 impl FactsListener {
-    pub async fn serve(source: FactsSource) -> std::io::Result<Self> {
-        let listener = TcpListener::bind(("127.0.0.1", 0)).await?;
-        let addr = listener.local_addr()?;
+    pub fn serve(source: FactsSource) -> Self {
+        let (door, mut listener) = in_process();
         let slots = Arc::new(Semaphore::new(MAX_STREAMS));
         let task = tokio::spawn(async move {
-            while let Ok((mut tcp, _)) = listener.accept().await {
+            while let Some(mut stream) = listener.accept().await {
                 let Ok(slot) = slots.clone().try_acquire_owned() else {
                     continue;
                 };
@@ -52,17 +56,13 @@ impl FactsListener {
                         .await
                         .unwrap_or_default();
                     body.truncate(MAX_BYTES);
-                    let _ = tcp.write_all(&body).await;
-                    let _ = tcp.shutdown().await;
+                    let _ = stream.write_all(&body).await;
+                    let _ = stream.shutdown().await;
                     drop(slot);
                 });
             }
         });
-        Ok(Self { addr, task })
-    }
-
-    pub fn addr(&self) -> SocketAddr {
-        self.addr
+        Self { door, task }
     }
 
     /// Adds the service to `services` for exactly `peers`. An empty set adds nothing.
@@ -72,7 +72,7 @@ impl FactsListener {
         }
         services
             .targets
-            .insert(SERVICE.into(), DoorTarget::Tcp(self.addr));
+            .insert(SERVICE.into(), DoorTarget::InProcess(self.door.clone()));
         services.peers.insert(SERVICE.into(), peers);
     }
 }

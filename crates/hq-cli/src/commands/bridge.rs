@@ -548,7 +548,7 @@ async fn offer_follow(
         .map_err(|_| anyhow!("bridge.followers: not a machine id"))?;
     let source: hq_bridge::follow::TokenSource =
         Arc::new(|| HqConfig::load().ok().and_then(|c| c.web_auth_token));
-    let listener = hq_bridge::follow::FollowListener::serve(source).await?;
+    let listener = hq_bridge::follow::FollowListener::serve(source);
     let services =
         services.get_or_insert_with(|| hq_bridge::Services::new(std::collections::BTreeMap::new()));
     listener.offer(services, peers);
@@ -591,7 +591,7 @@ async fn offer_state(
         .map(|id| id.parse::<EndpointId>())
         .collect::<Result<std::collections::BTreeSet<_>, _>>()
         .map_err(|_| anyhow!("bridge.followers: not a machine id"))?;
-    let listener = hq_bridge::state::StateListener::serve(Arc::new(own_state)).await?;
+    let listener = hq_bridge::state::StateListener::serve(Arc::new(own_state));
     let services =
         services.get_or_insert_with(|| hq_bridge::Services::new(std::collections::BTreeMap::new()));
     listener.offer(services, peers);
@@ -633,8 +633,7 @@ async fn offer_facts(
         .map(|id| id.parse::<EndpointId>())
         .collect::<Result<std::collections::BTreeSet<_>, _>>()
         .map_err(|_| anyhow!("bridge.facts_peers: not a machine id"))?;
-    let listener =
-        hq_bridge::facts::FactsListener::serve(Arc::new(move || own_facts_report(&db))).await?;
+    let listener = hq_bridge::facts::FactsListener::serve(Arc::new(move || own_facts_report(&db)));
     let services =
         services.get_or_insert_with(|| hq_bridge::Services::new(std::collections::BTreeMap::new()));
     listener.offer(services, peers);
@@ -663,8 +662,7 @@ async fn offer_apps(
         .map_err(|_| anyhow!("bridge.apps_peers: not a machine id"))?;
     let listener = hq_bridge::apps::AppsListener::serve(Arc::new(|kind: &str| {
         hq_tools::device_apps::ask_app_raw(kind)
-    }))
-    .await?;
+    }));
     let services =
         services.get_or_insert_with(|| hq_bridge::Services::new(std::collections::BTreeMap::new()));
     listener.offer(services, peers);
@@ -691,8 +689,7 @@ async fn offer_lease(
         .map(|id| id.parse::<EndpointId>())
         .collect::<Result<std::collections::BTreeSet<_>, _>>()
         .map_err(|_| anyhow!("bridge.followers: not a machine id"))?;
-    let listener =
-        hq_bridge::lease::LeaseListener::serve(hq_bridge::lease::open_voter(&db)?).await?;
+    let listener = hq_bridge::lease::LeaseListener::serve(hq_bridge::lease::open_voter(&db)?);
     let services =
         services.get_or_insert_with(|| hq_bridge::Services::new(std::collections::BTreeMap::new()));
     listener.offer(services, peers);
@@ -720,8 +717,7 @@ async fn offer_handover(
         .map_err(|_| anyhow!("bridge.followers: not a machine id"))?;
     let listener = hq_bridge::handover::HandoverListener::serve(
         super::bridge_control::handover_responder(hook),
-    )
-    .await?;
+    );
     let services =
         services.get_or_insert_with(|| hq_bridge::Services::new(std::collections::BTreeMap::new()));
     listener.offer(services, peers);
@@ -1087,7 +1083,7 @@ fn forget_edge(db: &Database) -> Result<()> {
 }
 
 async fn serve(net: &NetArgs, db: Database) -> Result<()> {
-    hq_bridge::open_files::raise();
+    hq_core::open_files::raise();
     let role = net.role_or(Role::Machine);
     let bridge = start(net, db, true, Some(role)).await?;
     start_set_up(&bridge, role).await?;
