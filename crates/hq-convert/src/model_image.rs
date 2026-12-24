@@ -237,10 +237,10 @@ mod tests {
         };
         let mode = |p: &Path| std::fs::metadata(p).unwrap().permissions().mode() & 0o777;
         open(&out, 0o755);
-        let (copy, _) = shrink(&src, &out).unwrap().unwrap();
+        let (copy, _) = prepare(&src, &out).unwrap();
         assert_eq!((mode(&out), mode(&copy)), (0o700, 0o600));
         open(&copy, 0o644);
-        let (again, _) = shrink(&src, &out).unwrap().unwrap();
+        let (again, _) = prepare(&src, &out).unwrap();
         assert_eq!((again, mode(&copy)), (copy.clone(), 0o600));
     }
 
