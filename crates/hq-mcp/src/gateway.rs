@@ -710,6 +710,13 @@ pub(crate) async fn handle_call_as(
         ));
     }
 
+    if let Some(why) = crate::call_shape::problem(obj) {
+        return Err(ErrorData::invalid_params(
+            format!("{}: {why}", args.tool),
+            None,
+        ));
+    }
+
     let mut call_args = args.args.unwrap_or(json!({}));
     if call_args.is_null() {
         call_args = json!({});
@@ -2161,6 +2168,23 @@ mod tests {
         let set = serde_json::json!({"action": "set", "key": "daemon.reminders", "value": false});
         assert!(!needs_owner_confirmation(&registry, "config_edit", &read));
         assert!(needs_owner_confirmation(&registry, "config_edit", &set));
+    }
+
+    #[tokio::test]
+    async fn arguments_that_cannot_carry_a_mark_never_reach_a_tool() {
+        let mut registry = ToolRegistry::new();
+        registry.register(Box::new(DummyTool {
+            name: "config_edit",
+        }));
+        let db = hq_db::Database::open_memory().unwrap();
+        for args in [serde_json::json!("{}"), serde_json::json!(["x"])] {
+            let call = serde_json::json!({"tool": "config_edit", "args": args});
+            let marked = mark_spawned_session(call.as_object(), "hs-1").unwrap();
+            let refused = handle_call(&registry, Some(&marked), &db, None)
+                .await
+                .unwrap_err();
+            assert!(refused.message.contains("nothing ran"), "{refused:?}");
+        }
     }
 
     #[tokio::test]
