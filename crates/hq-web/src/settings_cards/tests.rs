@@ -348,6 +348,10 @@ async fn a_tap_changes_one_row_its_undo_puts_it_back_and_an_old_card_cannot_over
         );
     }
 
+    let memory = view_of(&state, Card::Memory).await.unwrap();
+    let recall = memory.row("daemon.memory_recall").unwrap();
+    assert_ne!(recall.detail, rows::what_of(&recall.key));
+
     // Notifications: a kind is silenced and turned back on, a pause runs and ends.
     let tips = ok(apply_to(
         &state,
