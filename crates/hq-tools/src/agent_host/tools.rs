@@ -426,12 +426,18 @@ impl HqTool for HostSendTool {
 }
 
 /// Checks the target first so a stale pane id or a sleeping host sends nothing.
-pub(super) fn send_to(
+pub(crate) fn send_to(
     h: &dyn HostBackend,
     target: &str,
     text: &str,
     keys: &[String],
 ) -> Result<Value> {
+    // Typing into the owner's own shell has its own asking rules, which this tool does not apply.
+    if hq_host::is_terminal_name(target) {
+        bail!(
+            "{target} is one of HQ's own terminals: type into it with host_terminal, nothing sent"
+        );
+    }
     let agent = match h.agent(target) {
         Err(e) if e.is_unreachable() => bail!("host {} unreachable, nothing sent", h.name()),
         Err(e) => return Err(e.into()),

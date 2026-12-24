@@ -77,6 +77,8 @@ pub struct Report {
     /// Phone sessions (HQ working on the owner's phone through USB debugging) that were open and
     /// are now ended.
     pub phone_sessions: usize,
+    /// Terminals HQ had open on a computer, now closed.
+    pub terminals_closed: usize,
     /// Helper starts that waited for a slot, now dropped.
     pub waiting_starts: usize,
     /// Helpers that were running and are now stopped. They keep their work and can be resumed.
@@ -103,6 +105,7 @@ impl Report {
             && self.approvals_voided == 0
             && self.agent_keys_paused == 0
             && self.phone_sessions == 0
+            && self.terminals_closed == 0
             && self.waiting_starts == 0
             && self.helpers_stopped == 0
             && self.programs_stopped == 0
@@ -206,6 +209,12 @@ impl Report {
             done.push(format!(
                 "ended {}",
                 count(self.phone_sessions, "phone session")
+            ));
+        }
+        if self.terminals_closed > 0 {
+            done.push(format!(
+                "closed {}",
+                count(self.terminals_closed, "open terminal")
             ));
         }
         if self.waiting_starts > 0 {
@@ -354,6 +363,14 @@ pub fn run(db: &Database) -> Report {
     step(&mut report, "the phone sessions", |r| {
         let (ended, failed) = hq_tools::phone_adb::end_phone_sessions();
         r.phone_sessions = ended;
+        r.failed.extend(failed);
+        Ok(())
+    });
+
+    // A terminal is the owner's own shell: whatever HQ left running in it stops here.
+    step(&mut report, "the open terminals", |r| {
+        let (closed, failed) = hq_tools::host_terminal::close_every();
+        r.terminals_closed = closed;
         r.failed.extend(failed);
         Ok(())
     });

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { ArrowLeft, GitBranch, Loader2, Settings2, X } from 'lucide-react'
 import { t, tn } from '~/strings'
 import { feedMessages, feedRows, pendingTail } from '~/lib/topicsFeed'
@@ -37,8 +37,8 @@ interface Props {
   outbox: ReturnType<typeof useChatOutbox>
   /** Changes when the main chat saves a message, so the topic's page is read again. */
   latestSaved: string
-  /** The topic strip, shown here too where this pane covers the chat. */
-  strip?: ReactNode
+  /** Where the arrow leads on a narrow screen: the main chat this pane lies over, or the list of topics. */
+  backTo?: 'main' | 'topics'
   onClose: () => void
   /** Opens another topic here (after a merge). */
   onOpen: (topic: TopicRef) => void
@@ -53,7 +53,7 @@ const atEnd = (body: HTMLElement) => FOLLOW_PX > body.scrollHeight - body.scroll
  * One topic beside the chat: where it stands, everything said about it, and its own chat at the bottom. Replies here run
  * beside the main chat's, so neither waits for the other. Edit and regenerate are off here.
  */
-export function TopicPane({ opened, sessions, connected, connState, send, outbox, latestSaved, strip, onClose, onOpen }: Props) {
+export function TopicPane({ opened, sessions, connected, connState, send, outbox, latestSaved, backTo = 'main', onClose, onOpen }: Props) {
   const { topic } = opened
   // The chat's newest saved message: a reply ending there reads the topic's page again.
   const [chatSaved, setChatSaved] = useState('')
@@ -116,7 +116,7 @@ export function TopicPane({ opened, sessions, connected, connState, send, outbox
   return (
     <section className="hq-topic" aria-label={topic.name} data-topic-pane={topic.id}>
       <div className="a-pane-head hq-topic-head">
-        <button type="button" className="a-ib sm hq-topic-back" aria-label={t('topic_back_main')} onClick={onClose}>
+        <button type="button" className="a-ib sm hq-topic-back" aria-label={t(backTo === 'topics' ? 'topic_chat_back' : 'topic_back_main')} onClick={onClose}>
           <ArrowLeft className="a-ic sm" aria-hidden="true" />
         </button>
         <GitBranch className="a-ic sm hq-topic-icon" aria-hidden="true" />
@@ -138,12 +138,11 @@ export function TopicPane({ opened, sessions, connected, connState, send, outbox
             <Settings2 className="a-ic sm" aria-hidden="true" />
           </button>
         )}
-        <button type="button" className="a-ib sm hq-topic-close" aria-label={t('topic_return_main')} title={t('topic_return_main')} onClick={onClose}>
+        <button type="button" className="a-ib sm hq-topic-close" aria-label={t(backTo === 'topics' ? 'close' : 'topic_return_main')} title={t(backTo === 'topics' ? 'close' : 'topic_return_main')} onClick={onClose}>
           <X className="a-ic sm" aria-hidden="true" />
         </button>
       </div>
 
-      {strip}
       <div ref={bodyRef} className="hq-topic-body">
         {view.load.status === 'loading' && (
           <p className="a-body-sm a-muted hq-topic-state" role="status">

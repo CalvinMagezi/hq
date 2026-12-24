@@ -52,7 +52,7 @@ pub mod jobs;
 pub mod outbound;
 pub mod own_repo;
 pub mod private_save;
-mod probe;
+pub(crate) mod probe;
 pub mod repo_facts;
 pub mod restore;
 pub mod rule;
@@ -429,7 +429,7 @@ fn clip(text: &str) -> String {
     format!("{head}\n[... cut: the rest is not shown]")
 }
 
-fn too_old(host: &Host) -> anyhow::Error {
+pub(crate) fn too_old(host: &Host) -> anyhow::Error {
     anyhow::anyhow!(
         "{} cannot run commands yet: its host program is too old to know how. Update it with host_update (check, then apply; the owner approves that on a card) and ask again.",
         host.name()

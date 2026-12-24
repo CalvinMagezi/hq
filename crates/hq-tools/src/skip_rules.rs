@@ -193,6 +193,8 @@ impl Lines {
         let mut commands = Vec::new();
         match tool {
             "bash" => commands = split_line(&arg_str(args, "command")),
+            // What is typed into an open terminal: a phone's own shell line reads the same.
+            "host_terminal" => commands = split_line(&arg_str(args, "text")),
             "google_workspace" => {
                 let mut words = vec!["gws".to_string()];
                 words.extend(

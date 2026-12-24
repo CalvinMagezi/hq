@@ -100,6 +100,8 @@ impl GovernedTool {
             .and_then(|r| self.taint.spill_was_soft(r));
         let stays_clean = (tool_name == hq_tools::host_run::TOOL
             && !hq_tools::host_run::output_taints(args))
+            || (tool_name == hq_tools::host_terminal::TOOL
+                && !hq_tools::host_terminal::output_taints(args))
             || (tool_name == hq_tools::my_tool::TOOL && !hq_tools::my_tool::output_taints(args))
             || (tool_name == hq_tools::e2e::TOOL && !hq_tools::e2e::output_taints(args))
             || (tool_name == hq_tools::browser::TOOL && !hq_tools::browser::output_taints(args))
@@ -350,7 +352,7 @@ impl GovernedTool {
     /// its arguments so the start runs as shown, not narrowed. Only this layer sets it.
     pub(super) fn mark_tainted_launch(&self, args: &mut Value) {
         if self.tainted_launch_note(args).is_some() {
-            Self::insert_digest(args, hq_tools::harness_session::tainted_launch::MARKER_ARG);
+            Self::mark(args, hq_tools::harness_session::tainted_launch::MARKER_ARG);
         }
     }
 
@@ -819,21 +821,6 @@ impl GovernedTool {
         }
     }
 
-    /// An unasked push that passed the outbound check carries a second marker, so the tool reads
-    /// the commits again right before it pushes.
-    pub(super) fn mark_pushed_scanned(tool_name: &str, args: &mut Value) {
-        if tool_name == hq_tools::host_run::TOOL
-            && hq_tools::host_run::is_hq_push(args)
-            && let Some(map) = args.as_object_mut()
-        {
-            let digest = hq_core::approval_key::args_digest(&Value::Object(map.clone()));
-            map.insert(
-                hq_tools::host_run::outbound::SCANNED_ARG.into(),
-                Value::String(digest),
-            );
-        }
-    }
-
     /// The project a rule covers this call for, or `None`: the call asks.
     async fn rule_cover(
         &self,
@@ -852,18 +839,10 @@ impl GovernedTool {
         }
     }
 
-    /// Binds a push to the one repository it was let through for (`host_run::rule`).
-    pub(super) fn mark_rule(args: &mut Value, project: &str) {
-        use hq_tools::host_run::rule::{RULE_ARG, rule_marker};
-        let marker = rule_marker(args, project);
-        if let Some(map) = args.as_object_mut() {
-            map.insert(RULE_ARG.into(), Value::String(marker));
-        }
-    }
-
-    /// Binds `host_run`'s marker to exactly these arguments.
-    pub(super) fn mark_host_run(args: &mut Value) {
-        Self::insert_digest(args, hq_tools::host_run::MARKER_ARG);
+    /// Whether an allow to type in a terminal is paused: the chat has read somebody else's text (a
+    /// web page, a mail, another agent), and a shell can carry anything out.
+    fn typing_paused(&self) -> bool {
+        self.inner.name() == hq_tools::host_terminal::TOOL && self.taint.read_beyond_own_computers()
     }
 
     /// In `PermissionMode::Default`, a call that needs the owner runs only once they approve
@@ -970,9 +949,14 @@ impl GovernedTool {
         // command, and never on a turn with nobody to ask.
         if !self.taint.is_unattended()
             && !held
+            && !self.typing_paused()
             && let Some(cover) = approval.command_cover(tool_name, args)
         {
             approval.note_command_use(&cover);
+            if tool_name == hq_tools::host_terminal::TOOL {
+                Self::mark(args, hq_tools::host_terminal::MARKER_ARG);
+                return None;
+            }
             if cover.cloud {
                 self.trip_push(CLOUD_ALLOW_SOURCE);
             }
@@ -1111,6 +1095,7 @@ impl GovernedTool {
             map.remove(hq_tools::browser::MARKER_ARG);
             map.remove(hq_tools::browser::SESSION_ARG);
             map.remove(hq_tools::host_run::MARKER_ARG);
+            map.remove(hq_tools::host_terminal::MARKER_ARG);
             map.remove(hq_tools::host_run::restore::RESTORE_ARG);
             map.remove(hq_tools::owner_attestation::APPROVED_ARG);
             // The chat a job card belongs to is the runtime's word, set below and never the model's.

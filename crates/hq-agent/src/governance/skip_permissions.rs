@@ -179,7 +179,7 @@ impl GovernedTool {
             Self::mark_host_run(args);
         }
         if tainted_launch::applies(tool) {
-            Self::insert_digest(args, tainted_launch::MARKER_ARG);
+            Self::mark(args, tainted_launch::MARKER_ARG);
         }
     }
 
@@ -187,61 +187,6 @@ impl GovernedTool {
         let now = chrono::Utc::now().timestamp();
         if let Err(e) = hq_db::skip_permissions::log(&approval.db, tool, outcome, step, now) {
             tracing::warn!(%e, "skip permissions: logging a call failed");
-        }
-    }
-
-    /// Puts the digest of exactly these arguments under `key`: what a tool that acts only on an
-    /// approval checks before it acts.
-    pub(super) fn insert_digest(args: &mut Value, key: &str) {
-        if let Some(map) = args.as_object_mut() {
-            map.remove(key);
-            let digest = hq_core::approval_key::args_digest(&Value::Object(map.clone()));
-            map.insert(key.into(), Value::String(digest));
-        }
-    }
-
-    /// The owner approved exactly this call: tells the tool so, bound to its arguments.
-    pub(super) fn mark_approved(&self, args: &mut Value) {
-        use hq_tools::{
-            browser, harness_session::unsandboxed, host_clean, host_fix, host_run, host_undo,
-            host_update,
-        };
-        let tool = self.inner.name();
-        let marker = if tool == unsandboxed::SPAWN_TOOL && unsandboxed::requested(args) {
-            Some(unsandboxed::MARKER_ARG)
-        } else if tool == host_run::TOOL
-            // Also a read-only look that had to ask because the chat read outside text: the owner
-            // saw that exact command on a card and said yes, so it runs, bound to those words.
-            && (host_run::changes_computer(args)
-                || super::tainted_calls::host_probe_asks(tool, args, &self.taint))
-        {
-            Some(host_run::MARKER_ARG)
-        } else if tool == host_update::TOOL && host_update::changes_computer(args) {
-            Some(host_update::MARKER_ARG)
-        } else if tool == host_clean::TOOL && host_clean::changes_computer(args) {
-            Some(host_clean::MARKER_ARG)
-        } else if tool == host_fix::TOOL && host_fix::changes_computer(args) {
-            Some(host_fix::MARKER_ARG)
-        } else if tool == host_undo::TOOL && host_undo::changes_computer(args) {
-            Some(host_undo::MARKER_ARG)
-        } else if tool == browser::TOOL && browser::needs_owner_card(args) {
-            Some(browser::MARKER_ARG)
-        } else {
-            None
-        };
-        if let Some(marker) = marker {
-            Self::insert_digest(args, marker);
-        }
-        // A helper started after the chat read outside text.
-        self.mark_tainted_launch(args);
-        // Only now does the settings tool get the secret that lets it write. No other path sets it.
-        if hq_tools::owner_attestation::attested_tools().contains(&tool)
-            && let Some(map) = args.as_object_mut()
-        {
-            map.insert(
-                hq_tools::owner_attestation::APPROVED_ARG.into(),
-                hq_tools::owner_attestation::attestation().into(),
-            );
         }
     }
 }

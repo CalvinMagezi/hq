@@ -123,6 +123,9 @@ pub fn needs_owner(tool: &str, category: &str, args: &Value) -> bool {
     if tool == hq_tools::host_run::TOOL {
         return hq_tools::host_run::changes_computer(args);
     }
+    if tool == hq_tools::host_terminal::TOOL {
+        return hq_tools::host_terminal::needs_yes(args);
+    }
     if tool == hq_tools::my_tool::TOOL {
         return hq_tools::my_tool::changes_hq(args);
     }
@@ -313,7 +316,22 @@ impl OwnerApproval {
     /// Whether the owner allowed this kind of `host_run` command, on this computer, in this folder,
     /// for this chat. Only a workspace kind or a cloud command by its exact label can be allowed
     /// (`host_run::grantable_kind`); a store that cannot be read covers nothing.
+    ///
+    /// For `host_terminal` the kind is typing and the place is one terminal: what asks every time
+    /// (`host_terminal::asks_every_time`) is never covered, and no standing rule exists.
     pub fn command_cover(&self, tool: &str, args: &Value) -> Option<CommandCover> {
+        if tool == hq_tools::host_terminal::TOOL {
+            let (host, terminal) = hq_tools::host_terminal::allow_place(args)?;
+            return self
+                .command_granted(&host, &terminal, hq_tools::host_terminal::KIND)
+                .then(|| CommandCover {
+                    host,
+                    cwd: terminal,
+                    kind: hq_tools::host_terminal::KIND.into(),
+                    cloud: false,
+                    rule: None,
+                });
+        }
         if tool != hq_tools::host_run::TOOL {
             return None;
         }
@@ -325,12 +343,7 @@ impl OwnerApproval {
                 .map(|v| v.trim().to_string())
         };
         let (host, cwd) = (text("host")?, text("cwd")?);
-        let granted =
-            hq_db::owner_command_grants::allows(&self.db, &self.scope, &host, &cwd, &kind)
-                .unwrap_or_else(|e| {
-                    tracing::warn!(%e, "owner approval: reading command allows failed");
-                    false
-                });
+        let granted = self.command_granted(&host, &cwd, &kind);
         // No chat allow: a standing rule for this exact kind, folder and computer may cover it
         // (`governance/approval_rules.rs` reads it; only the listed local kinds ever have one,
         // never a cloud command, and a store that cannot be read covers nothing).
@@ -346,6 +359,15 @@ impl OwnerApproval {
             cloud,
             rule,
         })
+    }
+
+    fn command_granted(&self, host: &str, cwd: &str, kind: &str) -> bool {
+        hq_db::owner_command_grants::allows(&self.db, &self.scope, host, cwd, kind).unwrap_or_else(
+            |e| {
+                tracing::warn!(%e, "owner approval: reading command allows failed");
+                false
+            },
+        )
     }
 
     /// Whether this chat ran a cloud read or a cloud command allow, so a push of an `hq/` branch
@@ -812,6 +834,10 @@ impl OwnerApproval {
         let taint = taint.or_else(|| {
             (because.tainted && tool == hq_tools::host_run::TOOL)
                 .then(|| hq_tools::host_run::TAINT_NOTE.to_string())
+        });
+        let taint = taint.or_else(|| {
+            (because.tainted && tool == hq_tools::host_terminal::TOOL)
+                .then(|| hq_tools::host_terminal::TAINT_NOTE.to_string())
         });
         let taint = taint.or_else(|| {
             (because.tainted && tool == hq_tools::desktop_mod::TOOL)

@@ -198,6 +198,7 @@ type Topic = TopicRef & {
   state: "open" | "settled"; kept_open: boolean; initiative_id?: string;
   created_at: string; last_activity_at: string; settled_at?: string;
   message_count: number; folded: boolean; needs_owner: boolean; running: boolean;
+  line?: string;          // one line of where it stands, by the same rule as a card's `line`
 };
 type TopicDetail = {
   topic: Topic; stretches: number;
