@@ -134,7 +134,8 @@ pub fn remove_note(conn: &Connection, path: &str) -> Result<()> {
 
 /// Get total number of FTS-indexed notes.
 pub fn indexed_count(conn: &Connection) -> Result<usize> {
-    let count: usize = conn.query_row("SELECT COUNT(*) FROM notes_fts", [], |row| row.get(0))?;
+    let count: usize =
+        conn.query_row("SELECT COUNT(*) FROM notes_fts_rows", [], |row| row.get(0))?;
     Ok(count)
 }
 

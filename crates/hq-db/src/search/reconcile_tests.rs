@@ -787,6 +787,31 @@ fn which_embeddings_a_capped_search_loads_does_not_depend_on_row_order() {
     assert_eq!(first, order(&conn));
 }
 
+/// Mutation: a vector of another size is padded or cut to fit. It then scores like a real match.
+#[test]
+fn a_vector_of_another_size_is_never_a_match() {
+    let conn = db();
+    for (name, vector) in [
+        ("a", vec![1.0, 0.0]),
+        ("b", vec![1.0]),
+        ("c", vec![0.6, 0.8]),
+    ] {
+        let path = format!("Notebooks/{name}.md");
+        index_note(&conn, &path, name, "body", "tag-one tag-two").unwrap();
+        store_embedding(&conn, &path, &vector, "m").unwrap();
+    }
+    let found = semantic_search(&conn, &[1.0, 0.0], "m", 10).unwrap();
+    let got: Vec<(&str, f64)> = found
+        .iter()
+        .map(|r| (r.title.as_str(), (r.relevance * 100.0).round()))
+        .collect();
+    assert_eq!(got, [("a", 100.0), ("c", 60.0)]);
+    assert_eq!(found[0].tags, ["tag-one", "tag-two"]);
+    let similar = find_similar_notes(&conn, "Notebooks/a.md", 10, 0.5).unwrap();
+    assert_eq!(similar.len(), 1);
+    assert_eq!(similar[0].title, "c");
+}
+
 #[test]
 fn repair_reports_leftovers_in_every_table_and_removes_them_only_when_asked() {
     let conn = db();

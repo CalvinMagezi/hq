@@ -1,0 +1,1 @@
+**Quicker lookups on a large history.** Search by meaning is about four times faster on ten thousand notes and uses far less memory. Saving a note, checking for a repeated Needs-you item and reading helper activity no longer read a whole table each time.

@@ -934,6 +934,8 @@ fn switch_off(
 /// Another one right after it adds nothing, so it is not posted until something else about the
 /// session has been said (a block, a driver reply, a stop notice).
 fn last_post_was_finished_update(state: &WsState, session_id: &str) -> bool {
+    // An update a week old is no longer the news. The bound also keeps this off the whole history.
+    let since = (chrono::Utc::now() - chrono::Duration::days(7)).to_rfc3339();
     state
         .db
         .with_conn(|c| {
@@ -941,9 +943,10 @@ fn last_post_was_finished_update(state: &WsState, session_id: &str) -> bool {
                 .query_row(
                     "SELECT json_extract(meta, '$.driver.reason'), json_extract(meta, '$.driver.mode')
                      FROM chat_messages
-                     WHERE json_extract(meta, '$.driver.session_id') = ?1
+                     WHERE role = 'assistant' AND created_at > ?2
+                       AND json_extract(meta, '$.driver.session_id') = ?1
                      ORDER BY created_at DESC, rowid DESC LIMIT 1",
-                    [session_id],
+                    rusqlite::params![session_id, since],
                     |r| Ok((r.get(0)?, r.get(1)?)),
                 )
                 .ok();
@@ -984,7 +987,8 @@ pub(crate) fn drive_turns_today(state: &WsState, session_id: &str) -> i64 {
         .with_conn(|c| {
             Ok(c.query_row(
                 "SELECT COUNT(*) FROM chat_messages
-                 WHERE json_extract(meta, '$.driver.session_id') = ?1
+                 WHERE role = 'assistant'
+                   AND json_extract(meta, '$.driver.session_id') = ?1
                    AND json_extract(meta, '$.driver.mode') = 'drive'
                    AND created_at > ?2",
                 rusqlite::params![session_id, since],

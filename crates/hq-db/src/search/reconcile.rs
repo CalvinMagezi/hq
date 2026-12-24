@@ -609,7 +609,7 @@ pub struct IndexFreshness {
 pub fn index_freshness(conn: &Connection) -> Result<IndexFreshness> {
     let count = |sql: &str| -> Result<usize> { Ok(conn.query_row(sql, [], |r| r.get(0))?) };
     Ok(IndexFreshness {
-        keyword_indexed: count("SELECT COUNT(*) FROM notes_fts")?,
+        keyword_indexed: count("SELECT COUNT(*) FROM notes_fts_rows")?,
         embedded: count("SELECT COUNT(*) FROM embeddings")?,
         awaiting_embedding: count(
             "SELECT COUNT(*) FROM notes_fts_rows WHERE path NOT IN (SELECT note_path FROM embeddings)",
