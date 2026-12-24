@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'bun:test'
 import {
   AWAY_MS,
+  AwayWatch,
   formatShiftRange,
   formatSpend,
   formatWaitingSince,
@@ -115,7 +116,7 @@ describe('formatting helpers', () => {
   test('formats range, waiting time, and spend', () => {
     const from = new Date(2026, 11, 9, 18, 40).getTime()
     const to = new Date(2026, 11, 10, 8, 10).getTime()
-    expect(formatShiftRange(from, to)).toBe('While you were away · 18:40 to 08:10')
+    expect(formatShiftRange(from, to)).toBe('18:40 to 08:10')
 
     const localIso = new Date(2026, 11, 10, 7, 46).toISOString()
     expect(formatWaitingSince(localIso)).toBe('since 07:46')
@@ -154,5 +155,38 @@ describe('away decision and shortcut', () => {
     expect(isShiftKey({ ...base, shiftKey: false })).toBe(false)
     expect(isShiftKey({ ...base, altKey: true })).toBe(false)
     expect(isShiftKey({ ...base, code: 'KeyK' })).toBe(false)
+  })
+})
+
+describe('AwayWatch', () => {
+  const memory = () => {
+    const kept = new Map<string, string>()
+    return { getItem: (k: string) => kept.get(k) ?? null, setItem: (k: string, v: string) => void kept.set(k, v) }
+  }
+  const T = 1_700_000_000_000
+
+  test('an absence is reported once, from when the person left', () => {
+    const away = new AwayWatch(memory(), T)
+    away.leaving(T + 5000)
+    away.back(T + 5000 + AWAY_MS)
+    expect(away.take()).toBe(T + 5000)
+    expect(away.take()).toBeUndefined()
+    away.back(T + 6000 + AWAY_MS)
+    expect(away.take()).toBeUndefined()
+  })
+
+  test('a long stretch in another view of the window is not an absence', () => {
+    const away = new AwayWatch(memory(), T)
+    for (let at = T; at <= T + 2 * AWAY_MS; at += 1500) away.seen(at)
+    away.back(T + 2 * AWAY_MS + 1500)
+    expect(away.take()).toBeUndefined()
+  })
+
+  test('an absence kept from before the window was reopened still counts', () => {
+    const storage = memory()
+    new AwayWatch(storage, T)
+    const later = new AwayWatch(storage, T + AWAY_MS)
+    later.back(T + AWAY_MS)
+    expect(later.take()).toBe(T)
   })
 })

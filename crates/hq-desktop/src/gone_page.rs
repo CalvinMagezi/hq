@@ -10,9 +10,9 @@ use axum::http::{HeaderMap, header};
 pub enum Why {
     /// The HQ behind the window does not answer.
     Gone,
-    /// The person stopped HQ from HQ Hub on purpose.
+    /// The person stopped HQ from AgentHQ on purpose.
     Stopped,
-    /// HQ Hub will not send the window's sign-in to what answers: the line says why.
+    /// AgentHQ will not send the window's sign-in to what answers: the line says why.
     Held(&'static str),
 }
 
@@ -37,11 +37,11 @@ fn words(why: Why, phone: bool) -> Words {
     match (why, phone) {
         (Why::Stopped, _) => Words {
             title: "HQ is stopped",
-            body: "You stopped HQ from HQ Hub.",
-            next: "Open HQ Hub, choose This computer, and press Start.",
+            body: "You stopped HQ from the Building page.",
+            next: "Choose Building in the sidebar, then This computer, and press Start HQ.",
         },
         (Why::Held(line), _) => Words {
-            title: "HQ Hub is not opening HQ yet",
+            title: "AgentHQ is not opening HQ yet",
             body: line,
             next: HELD_NEXT,
         },
@@ -53,7 +53,7 @@ fn words(why: Why, phone: bool) -> Words {
         (Why::Gone, false) => Words {
             title: "HQ is not answering",
             body: "HQ on this Mac is not running, or is still starting.",
-            next: "Give it a moment. If it stays like this, open HQ Hub, choose This computer, and press Start.",
+            next: "Give it a moment. If it stays like this, choose Building in the sidebar, then This computer, and press Start HQ.",
         },
     }
 }

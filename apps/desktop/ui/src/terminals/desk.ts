@@ -12,12 +12,12 @@ export const MAX_CHANGE_ROWS = 6
 
 export type PaneEdge = 'working' | 'waiting' | 'idle'
 
-/** The muted line under the floor name: how many desks are on the current tab, and the split keys
+/** The muted line under the floor name: how many terminals share the current tab, and the split keys
  * that actually exist in the Terminals menu. */
 export function floorLine(root: Node): string {
   const count = panesOf(root).length
-  if (count <= 1) return `${tn('term_helpers', 1)}. ${SPLIT_KEYS}`
-  let desks = tn('term_helpers', count)
+  if (count <= 1) return `${tn('term_panes', 1)}. ${SPLIT_KEYS}`
+  let desks = tn('term_panes', count)
   if (count === 2 && root.kind === 'split') {
     desks = root.dir === 'right' ? t('term_two_side') : t('term_two_stacked')
   }

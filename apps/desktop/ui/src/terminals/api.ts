@@ -34,6 +34,9 @@ export interface Backend {
   onPane(handler: (event: PaneEvent) => void): Promise<() => void>
   onCommand(handler: (command: string) => void): Promise<() => void>
   onView(handler: (view: string) => void): Promise<() => void>
+  /** The window came to the front, or something else did. The web views share one window, so a page's own focus
+   * events cannot say this. */
+  onFront(handler: (front: boolean) => void): Promise<() => void>
   /** How many things the web app says wait for the person (what its page title leads with). */
   onWaiting(handler: (waiting: number) => void): Promise<() => void>
   /** One read from this machine's own HQ, by name; HQ's JSON as it came. Fails when HQ cannot be read. */

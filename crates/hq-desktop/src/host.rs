@@ -130,7 +130,7 @@ pub enum HostError {
     AlreadyRunning,
     #[error("the HQ host was not started by this app, so this app will not stop it")]
     NotOurs,
-    #[error("HQ's program is not installed here, or this app cannot see it. Install HQ, or choose its program in HQ Hub's settings. Looked in: {}", .0.iter().map(|p| p.display().to_string()).collect::<Vec<_>>().join(", "))]
+    #[error("HQ's program is not installed here, or this app cannot see it. Install HQ, or choose its program on the Building page. Looked in: {}", .0.iter().map(|p| p.display().to_string()).collect::<Vec<_>>().join(", "))]
     ProgramNotFound(Vec<PathBuf>),
     #[error("could not start the HQ host: {0}")]
     Spawn(String),
