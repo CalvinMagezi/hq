@@ -26,6 +26,7 @@ use serde_json::{Value, json};
 use super::choose::{Choice, Context, Lane, lanes_for_with, pick_with};
 use super::lane_walk::{Try, fall_through};
 use super::spawn_limits::{Reservation, reserve};
+use super::weight::{self, Signals};
 use super::{GoalText, NewWatch, Purpose, SpawnRequest, error_screen, spawn_on_as};
 use crate::agent_host::{self, Host, HostBackend, WorktreeBase};
 
@@ -853,8 +854,18 @@ async fn try_attempt(
     super::fallback::cool_down_for(db, host.name(), &row.harness, failure.kind, failure.words());
     let tried: Vec<String> = chain.iter().map(|r| canonical_lane(&r.harness)).collect();
     let ctx = {
-        let db2 = db.clone();
-        agent_host::blocking(move || Context::load(&db2, purpose)).await?
+        let (db2, cfg2) = (db.clone(), cfg.clone());
+        // As heavy as it was when it was first started: a large piece of work is not handed to a
+        // lane trusted only with errands because the first one could not sign in.
+        let work = weight::assess(&Signals {
+            purpose: Some(purpose),
+            brief_chars: brief.chars().count(),
+            ..Default::default()
+        });
+        agent_host::blocking(move || {
+            Context::load(&db2, purpose).with_work(&cfg2.agent_host, &work)
+        })
+        .await?
     };
     // What the work was started under, kept on the replacement: a delegated worker stays inside
     // the lanes its team allows, a reviewer keeps avoiding the agents of the sessions it watches,

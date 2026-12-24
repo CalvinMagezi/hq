@@ -101,5 +101,5 @@ export function boot({ tab, frames, onFrame, onCdp, attachError } = {}) {
     }
     return sent.find((m) => m.type === "cmd_result");
   }
-  return { run, sent, frameCalls, cdpCalls, log, state, store, listeners, deliver: (m) => deliver(m), created, emit };
+  return { run, chrome, sent, frameCalls, cdpCalls, log, state, store, listeners, deliver: (m) => deliver(m), created, emit };
 }

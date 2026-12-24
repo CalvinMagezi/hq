@@ -9,7 +9,7 @@ mod update;
 mod wire;
 
 pub use client::{
-    Capabilities, ClientError, Connection, ModelChoice, ModelMenu, parse_capabilities,
+    Capabilities, ClientError, Connection, ModelChoice, ModelMenu, Waker, parse_capabilities,
     parse_model_menu,
 };
 pub use dialog::{Choice, Dialog, DialogOption, OptionKind, outcome, parse_dialog};

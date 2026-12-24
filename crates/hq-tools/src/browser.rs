@@ -427,11 +427,6 @@ fn resolve_act_target(host: &Host, args: &Value) -> Result<(String, i64, String)
     Ok((profile, tab, origin))
 }
 
-/// Whether `host` is the computer HQ itself runs on.
-fn is_this_computer(host: &str) -> bool {
-    host == hq_core::config::NATIVE_HOST || host == hq_core::config::LOCAL_HOST
-}
-
 /// How the approval and the session proof a call carries are signed, which depends on who checks
 /// them. The host on this computer shares this install's approval key. A host on another computer
 /// cannot, so it checks an Ed25519 signature by the gate key this server already calls it with,
@@ -447,7 +442,7 @@ impl Signing {
     /// `hq host gate-key <name>` and listed on that computer; without one nothing is signed, so
     /// the owner is not asked a question the host would then refuse.
     fn for_host(name: &str) -> Result<Self> {
-        if is_this_computer(name) {
+        if hq_core::config::is_own_host(name) {
             return Ok(Self::Install);
         }
         #[cfg(unix)]
@@ -750,6 +745,22 @@ fn host_error(host: &Host, e: &AgentHostError) -> anyhow::Error {
     }
 }
 
+/// The error of the call itself. A step that went out and was never answered for may have pressed
+/// something, so it is never reported as "nothing changed", which would invite a second press.
+fn call_error(host: &Host, action: &str, e: &AgentHostError) -> anyhow::Error {
+    let unanswered = match e {
+        AgentHostError::Unreachable { .. } => true,
+        AgentHostError::Api { code, .. } => code == "timeout",
+    };
+    if unanswered && matches!(action, "act" | "act_batch") {
+        return anyhow::anyhow!(
+            "{} did not say how that went, so it may have worked. Look at the page before you try it again.",
+            host.name()
+        );
+    }
+    host_error(host, e)
+}
+
 /// Ends every browser grant on every computer HQ can reach, for the owner's "stop everything". A
 /// grant lives only in a running host's memory, so a computer that is off or too old to know the
 /// call has none to end. Returns a line for each computer that should have answered and did not.
@@ -903,7 +914,7 @@ impl HqTool for BrowserTool {
             }
             host.browser(&method, &params)
                 .map(|r| shape(&action, r))
-                .map_err(|e| host_error(&host, &e))
+                .map_err(|e| call_error(&host, &action, &e))
         })
         .await?
     }

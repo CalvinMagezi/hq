@@ -11,6 +11,7 @@ use super::scope::{DiffStats, Scope};
 use super::snapshot::{self, Baseline, FilePatch};
 use anyhow::{Result, anyhow};
 use async_trait::async_trait;
+use hq_core::text::counted;
 use hq_db::Database;
 use hq_db::harness_sessions_registry as registry;
 use serde_json::json;
@@ -543,8 +544,8 @@ impl Machine {
         super::logs::append(
             &self.session_id,
             &format!(
-                "paused before pushing: {} file(s) outside the declared scope: {}",
-                outside.len(),
+                "paused before pushing: {} outside the declared scope: {}",
+                counted(outside.len(), "file"),
                 outside.join(", ")
             ),
         );
@@ -594,8 +595,8 @@ impl Machine {
             };
             if let Some(why) = unanswerable {
                 let why = format!(
-                    "no scope decision for {} file(s) outside the declared scope ({}): {why}; nothing was pushed",
-                    outside.len(),
+                    "no scope decision for {} outside the declared scope ({}): {why}; nothing was pushed",
+                    counted(outside.len(), "file"),
                     outside.join(", ")
                 );
                 // False means an answer arrived first: the next look reads it.
@@ -699,7 +700,7 @@ impl Machine {
         let suffix = if files.is_empty() {
             String::new()
         } else {
-            format!(" ({} file(s))", files.len())
+            format!(" ({})", counted(files.len(), "file"))
         };
         super::logs::append(
             &self.session_id,
@@ -1047,10 +1048,7 @@ impl Machine {
 
     fn spend_line(&self) -> String {
         match self.row() {
-            Ok(r) => format!(
-                "{} tokens in, {} out, ${:.4}, {} fix attempt(s)",
-                r.tokens_in, r.tokens_out, r.cost_usd, r.fix_attempts
-            ),
+            Ok(r) => super::spend(&r),
             Err(_) => String::new(),
         }
     }
