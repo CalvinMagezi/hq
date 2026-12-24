@@ -224,10 +224,10 @@ pub use lockdown::{
 };
 #[cfg(unix)]
 pub use merge::{Report as MergeReport, Request as MergeRequest, merge as merge_pull_request};
+// The chat side splits a file into pieces on any system, also one that cannot be a host itself.
+pub use proto::{MAX_FILE_BYTES, MAX_PIECE_BYTES};
 #[cfg(unix)]
-pub use proto::{
-    MAX_FILE_BYTES, MAX_LINE_BYTES, MAX_PIECE_BYTES, PROTOCOL_VERSION, Request, Response,
-};
+pub use proto::{MAX_LINE_BYTES, PROTOCOL_VERSION, Request, Response};
 #[cfg(unix)]
 pub use publish::{
     Report as PublishReport, Request as PublishRequest, publish as publish_worktree,
