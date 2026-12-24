@@ -6,6 +6,7 @@ license.workspace = true
 description = "Native export of vault notes to PDF, PNG, SVG and other formats, with no external tools"
 
 [dependencies]
+hq-panics = { path = "../hq-panics" }
 hq-convert = { path = "../hq-convert" }
 pulldown-cmark = { workspace = true }
 base64 = { workspace = true }

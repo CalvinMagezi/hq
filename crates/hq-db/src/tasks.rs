@@ -556,7 +556,7 @@ pub use merge::*;
 pub use messages::*;
 pub use now::*;
 pub use org::*;
-pub use origin::{is_origin_tainted, mark_origin_tainted};
+pub use origin::{is_origin_tainted, mark_origin_tainted, names_origin_tainted};
 pub use overview::{INITIATIVE_AGE_COLUMNS, initiative_ages, overview};
 pub use pickup::*;
 pub use queue::*;

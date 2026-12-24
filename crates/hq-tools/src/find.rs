@@ -468,8 +468,13 @@ fn said(
         ("user", _) => "owner",
         _ => "hq",
     };
+    // An owner message that brought in a file, a passage, the screen or a forward carries the
+    // `outside` mark (`hq_agent::fold::OUTSIDE_KEY`). One saved before the mark shows the blocks.
+    let brought_in = field("outside").is_some()
+        || content.contains("<<<UNTRUSTED_SOURCE_DATA>>>")
+        || content.contains("<hq-attachments>");
     let clean = !unreadable
-        && !content.contains("<<<UNTRUSTED_SOURCE_DATA>>>")
+        && !brought_in
         && match role {
             "user" => source != Some("mcp"),
             // A reply with no stamp was saved before replies were stamped: nobody knows what

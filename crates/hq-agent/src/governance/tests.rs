@@ -2762,6 +2762,45 @@ fn reading_notes_only_the_owner_wrote_leaves_the_chat_clean() {
         true
     ));
     assert!(tainted_by("vault_read", one("Notebooks/mine.md"), false));
+    // The file tools open the same notes, so they count the same.
+    std::fs::create_dir_all(vault.join("skills/x")).unwrap();
+    std::fs::write(vault.join("skills/x/SKILL.md"), "how to").unwrap();
+    std::fs::create_dir_all(vault.join("_media/web")).unwrap();
+    std::fs::write(vault.join("_media/web/sent.txt"), "from someone").unwrap();
+    let file = |rel: &str| serde_json::json!({ "file_path": vault.join(rel) });
+    for clean in ["Notebooks/mine.md", "skills/x/SKILL.md"] {
+        assert!(!tainted_by("read_file", file(clean), true), "{clean}");
+    }
+    for outside in [
+        "Notebooks/agent.md",
+        "Notebooks/imported.md",
+        "skills/../Notebooks/agent.md",
+        "_media/web/sent.txt",
+    ] {
+        assert!(tainted_by("read_file", file(outside), true), "{outside}");
+    }
+    // Part of a note through an office tool or its outline: outside text only where it came in.
+    for (tool, argument) in [
+        ("office_edit", "path"),
+        ("office_part", "note"),
+        ("vault_outline", "path"),
+    ] {
+        let of = |rel: &str| serde_json::json!({ argument: rel });
+        assert!(!tainted_by(tool, of("Notebooks/mine.md"), true), "{tool}");
+        assert!(!tainted_by(tool, of("Notebooks/agent.md"), true), "{tool}");
+        assert!(
+            tainted_by(tool, of("Notebooks/imported.md"), true),
+            "{tool}"
+        );
+    }
+    let shell =
+        |rel: &str| serde_json::json!({ "command": format!("cat {}", vault.join(rel).display()) });
+    assert!(!tainted_by("bash", shell("Notebooks/mine.md"), true));
+    assert!(tainted_by("bash", shell("Notebooks/agent.md"), true));
+    assert!(tainted_by("bash", shell("Notebooks/*.md"), true));
+    let folder = |path: &std::path::Path| serde_json::json!({ "pattern": "x", "path": path });
+    assert!(tainted_by("grep", folder(&vault), true));
+    assert!(tainted_by("grep", folder(&vault.join("_media")), true));
     // Tools that return snippets of notes nobody named still taint.
     assert!(tainted_by(
         "vault_context",
@@ -2803,6 +2842,70 @@ impl crate::tools::AgentTool for Answers {
             details: None,
             context_modifier: None,
         })
+    }
+}
+
+/// A task made from outside text carries its words into any chat that reads the task. The mark counts
+/// as an earlier turn's: what leaves HQ asks, and a helper start asks by the task it is given.
+#[test]
+fn reading_a_task_that_came_from_outside_text_marks_the_chat_as_an_earlier_turn_would() {
+    let db = Arc::new(hq_db::Database::open_memory().unwrap());
+    let ids = db
+        .with_conn(|c| {
+            use hq_db::tasks as t;
+            t::create_initiative(c, "in-1", "personal", None, "Site", "site", "SITE")?;
+            let mut ids = Vec::new();
+            for (id, title) in [("tk-1", "Pay the plumber"), ("tk-11", "From an invitation")] {
+                let task = t::NewTask {
+                    title,
+                    created_by: "test",
+                    ..Default::default()
+                };
+                ids.push(t::create_task(c, id, "in-1", &task)?.display_id);
+            }
+            t::mark_origin_tainted(c, "tk-11")?;
+            Ok(ids)
+        })
+        .unwrap();
+    let read = |text: String| {
+        let mut g = ToolGuardian::new(
+            vec![PathBuf::from("/tmp")],
+            SecurityProfile::Guarded,
+            PermissionMode::AcceptEdits,
+        );
+        g.set_note_provenance(Some(db.clone()));
+        let tool = g.govern(Box::new(InCategory("tasks", Answers("task_list", text))));
+        futures::executor::block_on(tool.execute("1", serde_json::json!({}))).unwrap();
+        (g.taint().is_tainted(), g.taint().is_fresh())
+    };
+    assert_eq!(read(r#"[{"id":"tk-1"}]"#.into()), (false, false));
+    assert_eq!(read(format!("{}: pay", ids[0])), (false, false));
+    assert_eq!(read(r#"[{"id":"tk-11"}]"#.into()), (true, false));
+    assert_eq!(read(format!("- {}: come", ids[1])), (true, false));
+}
+
+/// `Answers` under a category of its own.
+struct InCategory(&'static str, Answers);
+
+#[async_trait::async_trait]
+impl crate::tools::AgentTool for InCategory {
+    fn name(&self) -> &str {
+        self.1.name()
+    }
+    fn description(&self) -> &str {
+        self.1.description()
+    }
+    fn parameters(&self) -> Value {
+        self.1.parameters()
+    }
+    fn is_read_only(&self) -> bool {
+        true
+    }
+    fn category(&self) -> &str {
+        self.0
+    }
+    async fn execute(&self, id: &str, args: Value) -> Result<ToolResult> {
+        self.1.execute(id, args).await
     }
 }
 
@@ -3734,4 +3837,35 @@ async fn a_computer_fix_asks_on_a_card_and_a_forged_marker_is_stripped() {
     forged[marker] = serde_json::json!(hq_core::approval_key::args_digest(&call));
     let seen: Value = serde_json::from_str(&run_fix(&guardian, &forged).await).unwrap();
     assert!(seen.get(marker).is_none(), "{seen}");
+}
+
+/// `find` lists tasks beside what else it finds, so it answers to the task tools' rule: a task
+/// made from outside text marks the chat, one the owner made does not.
+#[test]
+fn a_find_that_names_a_task_from_outside_text_marks_the_chat() {
+    let dir = tempfile::tempdir().unwrap();
+    let vault = dir.path().canonicalize().unwrap();
+    let db = Arc::new(hq_db::Database::open_memory().unwrap());
+    tainted_task(&db, "Come on Friday.");
+    let found = |id: &str| {
+        let mut g = ToolGuardian::new(
+            vec![vault.clone()],
+            SecurityProfile::Guarded,
+            PermissionMode::AcceptEdits,
+        );
+        g.protect_vault(&vault);
+        g.set_note_provenance(Some(db.clone()));
+        let answer = serde_json::json!({"hits": [{"kind": "task", "id": id}], "count": 1});
+        let tool = g.govern(Box::new(InCategory(
+            "vault",
+            Answers("find", answer.to_string()),
+        )));
+        futures::executor::block_on(tool.execute("1", serde_json::json!({"query": "x"}))).unwrap();
+        g.taint().is_tainted()
+    };
+    let id: String = db
+        .with_conn(|c| Ok(hq_db::tasks::get_task(c, "tk-1")?.unwrap().display_id))
+        .unwrap();
+    assert!(found(&id));
+    assert!(!found("SITE-999"));
 }

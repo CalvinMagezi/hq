@@ -193,17 +193,7 @@ pub fn stored_text(db: &Database, tool: &str, args: &Value) -> anyhow::Result<Op
 /// The prompt with anything invisible or direction-changing written out, so the card shows what
 /// would be typed and nothing can hide in it.
 fn visible(s: &str) -> String {
-    s.chars()
-        .map(|c| {
-            let hidden = (c.is_control() && c != '\n' && c != '\t')
-                || matches!(c, '\u{200b}'..='\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}' | '\u{feff}');
-            if hidden {
-                format!("[U+{:04X}]", c as u32)
-            } else {
-                c.to_string()
-            }
-        })
-        .collect()
+    hq_core::text::show_hidden(s)
 }
 
 /// What the helper can reach when its harness cannot be kept from the owner's own servers.
