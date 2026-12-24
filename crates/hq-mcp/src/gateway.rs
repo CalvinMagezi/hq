@@ -3199,6 +3199,9 @@ mod tests {
             "team_roster",
             // Reviewed: reads the role catalogue and scores a plan; starts and writes nothing.
             "team_template",
+            // Reviewed: one-line claims other helpers read as claims; writes no note or code,
+            // holds no secret, and only the owner can remove another's.
+            "trail_marks",
         ];
         want.sort_unstable();
         assert_eq!(

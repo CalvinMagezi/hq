@@ -1402,6 +1402,9 @@ switched Drive off for by hand, is the owner's to close):
    not as a finish, so a result that never reached the vault shows up as blocked work. A done
    report moves the task to review like a finished turn and leaves the helper's own words on the
    task, quoted. The helper guide tells helpers to call it as their last step.
+   The report stays on the session when the rest of that turn is still running (up to ten minutes),
+   and is recorded as a `reported_done` event that later work does not erase. A report may also carry
+   `traps`, `marks_helped` and `marks_wrong` (`docs/TRAIL_MARKS.md`).
 2. **HQ is told once the helper is done and idle.** The host's finished turn is the first ask, as
    before. A helper that called `report_done` and went idle without the host reporting a finished
    turn is treated as finished after 20 seconds (`reported_done` wake). The driver prompt carries a

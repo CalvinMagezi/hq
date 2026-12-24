@@ -1024,6 +1024,9 @@ pub fn list_for_thread(conn: &Connection, thread: &str) -> Result<Vec<HarnessSes
 /// Record the agent status a sweep saw. Only a change in status counts as a
 /// change for watchers; `last_seen_at` moves every sweep.
 pub fn set_seen(conn: &Connection, id: &str, agent_status: &str) -> Result<()> {
+    let busy = matches!(agent_status, "working" | "blocked");
+    // Asked before the columns it reads are overwritten below.
+    let just_reported = busy && settle::report_is_current(conn, id, agent_status)?;
     let moved = conn.execute(
         "UPDATE harness_sessions SET last_agent_status = ?1
          WHERE id = ?2 AND last_agent_status IS NOT ?1",
@@ -1033,7 +1036,10 @@ pub fn set_seen(conn: &Connection, id: &str, agent_status: &str) -> Result<()> {
         "UPDATE harness_sessions SET last_seen_at = datetime('now') WHERE id = ?1",
         params![id],
     )?;
-    if matches!(agent_status, "working" | "blocked") {
+    if just_reported {
+        // Still in the turn that called `report_done`: stop the clock, keep what it said.
+        settle::end(conn, id)?;
+    } else if busy {
         // Working again (or waiting at a prompt): whatever was waiting on HQ's decision is moot.
         settle::clear(conn, id)?;
     }
