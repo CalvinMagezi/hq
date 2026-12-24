@@ -3,7 +3,7 @@
 
 use std::path::Path;
 
-use anyhow::{Result, bail};
+use anyhow::{Context, Result, bail};
 use serde_yaml::Value;
 
 use super::{HqConfig, known_top_level_keys, safe_write};
@@ -15,7 +15,8 @@ impl HqConfig {
         let path = Self::config_file_path();
         let default = top_level_default(key, &path)?;
         let text = if path.exists() {
-            std::fs::read_to_string(&path)?
+            std::fs::read_to_string(&path)
+                .with_context(|| format!("cannot read {}", path.display()))?
         } else {
             String::new()
         };
