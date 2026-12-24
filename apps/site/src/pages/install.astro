@@ -3,7 +3,8 @@ import Layout from '../layouts/Layout.astro';
 import CodeBlock from '../components/CodeBlock.astro';
 import { installChannels } from '../data/install-channels';
 import Media from '../components/Media.astro';
-import { links, REPO } from '../data/site';
+import NewTag from '../components/NewTag.astro';
+import { CHECKED_BUILD, links, REPO } from '../data/site';
 
 const cloneCmd = `git clone ${REPO}.git\ncd hq`;
 const rustupCmd = "curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh";
@@ -112,7 +113,7 @@ const pickerOptions = [
         <h2 id="android-h" class="reveal">Start here: HQ on your Android phone</h2>
         <p class="lede reveal">
           HQ is mobile first: the phone is home base. The Android app runs <code>hq</code> as a foreground service with the
-          <code>mobile</code> profile: the daemon, chat, tasks, Vault, inbox, the web app and both chat relays, with a data
+          <code>mobile</code> profile: the daemon, chat, tasks, Vault, inbox, the web app and the Telegram relay, with a data
           saver for metered plans. It has no agent shell, because Android has no sandbox HQ can use, so coding agents run on
           a laptop or server and the phone starts and supervises them.
         </p>
@@ -148,9 +149,11 @@ const pickerOptions = [
           then <strong>Updates</strong>. Neither has network permission.
         </p>
         <ul class="facts">
-          <li><strong>HQ Home</strong> is a launcher: a Today screen with the clock, next event and suggested apps, an A to Z app list, and widgets that show what HQ is waiting on.</li>
-          <li><strong>HQ Keys</strong> is a keyboard with offline spelling and correction, a clipboard, a number row, and a mic key that uses the speech model downloaded in HQ (Android 12 or newer).</li>
+          <li><strong>HQ Home</strong> is a launcher: a Today screen with the clock and next event, a list of your apps, and widgets that show what HQ is waiting on.</li>
+          <li><strong>HQ Keys</strong> is a keyboard with offline spelling and correction and a number row.</li>
         </ul>
+        <NewTag since={CHECKED_BUILD} />
+        <p class="body">HQ Home suggests apps for the hour and does sums and timers. HQ Keys has a clipboard and a mic key that uses the speech model downloaded in HQ (Android 12 or newer).</p>
       </div>
       <h3 class="h2-sm reveal">Build it yourself (developers)</h3>
       <ol class="steps steps-grid">

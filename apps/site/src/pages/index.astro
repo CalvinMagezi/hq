@@ -77,7 +77,7 @@ const abilities = [
   { title: 'Prepares your meetings', body: 'New meeting opens a note with the event and its attendees filled in. It can read Google Meet captions or Gemini notes afterwards, write the minutes and hold your actions as proposed tasks.', since: CHECKED_BUILD },
   { title: 'Uses your Chrome, on your terms', body: 'Lend a helper the sites you name, for as long as you choose. HQ can sign in with a login you saved, and the model never sees the password.', since: CHECKED_BUILD },
   { title: 'Finishes office files', body: 'Word, Excel, PowerPoint and PDF, with real tables, formulas and charts.', newer: 'It edits a copy of a file someone sent you and keeps how it looks.' },
-  { title: 'Keeps your mobile-money ledger', body: 'MTN and Airtel Money messages become rows you review. The ledger sits in a folder agents cannot read, and no message, amount or name goes to a model.' },
+  { title: 'Keeps your mobile-money ledger', body: 'MTN and Airtel Money messages become rows you review. The ledger sits in a private folder that agents are refused, and HQ reads the messages without a model.' },
   { title: 'Keeps time', body: 'Reminders ring on the phone with Done and snooze. Routines run on a schedule you approve once.', newer: 'One message each morning says what matters today.' },
   { title: 'Searches the web without a key', body: 'Google, DuckDuckGo, Brave, Mojeek and engines for news, science and code, from inside HQ. There is nothing to sign up for.' },
   { title: 'Lets other assistants in, one key each', body: 'Claude, ChatGPT, Gemini, Cursor and VS Code can use HQ over MCP. Each gets its own narrow key, which you can pause or cut off.', newer: 'An Activity page shows what each one did.' },
@@ -311,7 +311,9 @@ const trust = [
                   <img src={s.src} alt={s.alt} width={s.width} height={s.height} loading="lazy" decoding="async" />
                 </div>
               </div>
-              <figcaption class="small">{s.caption}</figcaption>
+              <figcaption class="small">
+                {s.caption} {s.id === 'web-topics' && <NewTag since={CHECKED_BUILD} />}
+              </figcaption>
             </figure>
           ))
         }
@@ -887,11 +889,8 @@ const trust = [
   .sec:has([data-active='web-notes']) .see-glow {
     background: radial-gradient(closest-side, rgba(34, 255, 55, 0.13), transparent);
   }
-  .sec:has([data-active='web-tasks']) .see-glow {
+  .sec:has([data-active='web-topics']) .see-glow {
     background: radial-gradient(closest-side, rgba(46, 49, 145, 0.45), transparent);
-  }
-  .sec:has([data-active='web-inbox']) .see-glow {
-    background: radial-gradient(closest-side, rgba(0, 198, 250, 0.18), transparent);
   }
   .see-head {
     display: flex;
