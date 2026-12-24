@@ -39,6 +39,7 @@ internal class Dictator(
     private var recognizer: SpeechRecognizer? = null
     private var before = ""
     private var heard = false
+    private var listening = false
 
     val active: Boolean get() = recognizer != null
 
@@ -51,6 +52,7 @@ internal class Dictator(
         val hq = service() ?: return onState(VoiceState.Problem(R.string.voice_needs_hq))
         before = connection()?.getTextBeforeCursor(LOOKBACK, 0)?.toString().orEmpty()
         heard = false
+        listening = false
         val made = SpeechRecognizer.createSpeechRecognizer(context, hq)
         recognizer = made
         made.setRecognitionListener(Listener(made))
@@ -63,8 +65,13 @@ internal class Dictator(
         )
     }
 
-    /** The mic was tapped again: hear no more, and put in what was said. */
+    /**
+     * The mic was tapped again: hear no more, and put in what was said. When it has not begun to listen, or was
+     * already told to stop and HQ does not answer, it ends here instead of waiting.
+     */
     fun stop() {
+        if (!listening) return cancel()
+        listening = false
         recognizer?.stopListening()
     }
 
@@ -95,7 +102,9 @@ internal class Dictator(
         private val current get() = recognizer === mine
 
         override fun onReadyForSpeech(params: Bundle?) {
-            if (current) onState(VoiceState.Listening)
+            if (!current) return
+            listening = true
+            onState(VoiceState.Listening)
         }
 
         override fun onPartialResults(partialResults: Bundle?) {

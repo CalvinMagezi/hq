@@ -62,20 +62,31 @@ function sourceText(dirs: string[]): string {
   return out.join('\n')
 }
 
-/** Whether the code names `key`: as a quoted key, or by a prefix it builds keys from (`note_export_${f}`). */
-export function webUses(key: string, code: string): boolean {
-  if (code.includes(`'${key}'`) || code.includes(`"${key}"`) || code.includes('`' + key + '`')) return true
+interface NamedKeys {
+  /** Keys written out in quotes. */
+  whole: Set<string>
+  /** Prefixes the code builds keys from: `note_export_${f}` or 'note_export_' + f. */
+  prefixes: Set<string>
+}
+
+/** Every key and key prefix the code names, in one pass: searching the whole source once per key took 25 seconds. */
+function namedKeys(code: string): NamedKeys {
+  // The closing quote is only looked at, so it can open the next match.
+  const whole = new Set([...code.matchAll(/(['"`])(?=([a-z][a-z0-9_]*)\1)/g)].map((m) => m[2]))
+  const prefixes = new Set([...code.matchAll(/`([a-z][a-z0-9_]*_)\$\{|(['"])(?=([a-z][a-z0-9_]*_)\2 \+)/g)].map((m) => m[1] ?? m[3]))
+  return { whole, prefixes }
+}
+
+function isNamed(key: string, { whole, prefixes }: NamedKeys): boolean {
+  if (whole.has(key)) return true
   const parts = key.split('_')
-  for (let i = 1; i < parts.length; i++) {
-    const pre = parts.slice(0, i).join('_') + '_'
-    if (code.includes('`' + pre + '${') || code.includes(`'${pre}' +`) || code.includes(`"${pre}" +`)) return true
-  }
-  return false
+  return parts.some((_, i) => i > 0 && prefixes.has(`${parts.slice(0, i).join('_')}_`))
 }
 
 /** The web's share of the catalogue: the phone's own sentences stay out of the page and the worker. */
 export function webKeys(cat: Catalogue, code: string = sourceText(WEB_SOURCES)): Catalogue {
-  return Object.fromEntries(Object.entries(cat).filter(([k]) => webUses(k, code)))
+  const named = namedKeys(code)
+  return Object.fromEntries(Object.entries(cat).filter(([k]) => isNamed(k, named)))
 }
 
 export function webFile(cat: Catalogue): string {

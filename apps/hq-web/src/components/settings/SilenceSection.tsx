@@ -2,6 +2,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useState } from 'react'
 import { SILENCE_TOPICS, fetchSilences, silenceTopic, unsilenceTopic, type SilenceRow, type SilenceTopic, type Silences } from '~/lib/notificationsApi'
 import { t, type StringKey } from '~/strings'
+import { clockTime, weekday } from '~/lib/time'
 
 const KEY = ['inbox-silences']
 const HOUR = 60
@@ -23,7 +24,7 @@ const TOPIC_ABOUT: Record<SilenceTopic, StringKey> = {
   email: 'topic_email_about',
 }
 
-const untilWords = (until: string) => new Intl.DateTimeFormat(undefined, { weekday: 'short', hour: 'numeric', minute: '2-digit' }).format(new Date(until))
+const untilWords = (until: string) => `${weekday(until)} ${clockTime(until)}`
 
 /** Where the pause stands, in one line. */
 export function pauseLine(pause: SilenceRow): string | null {

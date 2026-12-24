@@ -1,7 +1,8 @@
 // Times for reminders, worked out in the zone the owner's reminders mean (their saved zone), not the
 // browser's, so "this evening" is the evening where they are. Pure: every function takes the clock.
 
-import { zoneOffsetMinutes } from './time'
+import { t, type StringKey } from '~/strings'
+import { clockTime, daysAgo, shortDay, weekday, zoneOffsetMinutes } from './time'
 
 const MINUTE_MS = 60_000
 const HOUR_MS = 60 * MINUTE_MS
@@ -144,6 +145,15 @@ export function groupOf(dueMs: number, nowMs: number, zone: string): ReminderGro
   if (ahead <= 0) return 'today'
   if (ahead === 1) return 'tomorrow'
   return 'later'
+}
+
+const NEAR_DAYS: Record<string, StringKey> = { '-1': 'reminders_due_tomorrow', '0': 'reminders_due_today', '1': 'reminders_due_yesterday' }
+
+/** When a reminder rings: "17:14 today", "09:00 tomorrow", "Fri 25 Dec, 09:00". */
+export function dueLine(dueMs: number, nowMs: number, zone: string): string {
+  const time = clockTime(dueMs, zone)
+  const near = NEAR_DAYS[String(daysAgo(dueMs, nowMs, zone))]
+  return near ? t(near, { time }) : `${weekday(dueMs, 'short', zone)} ${shortDay(dueMs, nowMs, zone)}, ${time}`
 }
 
 export function groupReminders<T extends { due_epoch: number }>(items: T[], nowMs: number, zone: string): { group: ReminderGroup; items: T[] }[] {

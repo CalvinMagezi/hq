@@ -2,7 +2,7 @@
 // request ran out, why an answer failed, and the notifications card's 7 day "Not now".
 
 import { t } from '~/strings'
-import { dateByAge, displayZone } from './time'
+import { dateByAge, daysAgo, displayZone } from './time'
 import type { NotificationItem } from './notificationsApi'
 
 export type CardKind = 'sign_in' | 'question' | 'ask' | 'approval' | 'task_check' | 'stuck' | 'update'
@@ -85,19 +85,11 @@ export function serverHqLine(n: NotificationItem): string | null {
   return x.server_hq_name ? t('inbox_on_server_hq', { name: x.server_hq_name }) : t('inbox_on_server_hq_bare')
 }
 
-const DAY_MS = 24 * 60 * 60 * 1000
-
-function dayStamp(ms: number, zone: string): number {
-  const p = new Intl.DateTimeFormat('en-CA', { timeZone: zone }).format(ms)
-  return Date.parse(`${p}T00:00:00Z`)
-}
-
 /** Heading for one day of the Done tab: Today, Yesterday, then the date. */
 export function dayHeading(createdAt: string, now: number = Date.now(), zone: string = displayZone()): string {
   const ms = new Date(createdAt).getTime()
   if (!Number.isFinite(ms)) return t('time_unknown')
-  const days = Math.round((dayStamp(now, zone) - dayStamp(ms, zone)) / DAY_MS)
-  if (days <= 0) return t('chat_group_today')
+  if (daysAgo(ms, now, zone) <= 0) return t('chat_group_today')
   return dateByAge(ms, now, zone)
 }
 

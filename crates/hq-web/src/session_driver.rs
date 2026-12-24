@@ -176,7 +176,9 @@ async fn handle_due(
             .with_conn(|c| registry::set_owner(c, &row.id, None));
         return;
     }
-    if state.active_chat_turns.read().await.contains_key(&thread) {
+    if state.active_chat_turns.read().await.contains_key(&thread)
+        || pipeline::not_due(&state.db, &row)
+    {
         return;
     }
     let reason = row.pm_wake.clone().unwrap_or_else(|| CHECK_IN.to_string());
@@ -376,7 +378,7 @@ async fn handle_due(
         crate::ws::DriverStart::Busy | crate::ws::DriverStart::NoConfig => {
             let _ = state
                 .db
-                .with_conn(|c| registry::set_wake(c, &row.id, &reason));
+                .with_conn(|c| registry::hand_back_wake(c, &row.id, &reason));
         }
         // The wake is dropped, not handed back, or it would be refused on every pass.
         crate::ws::DriverStart::Refused => {

@@ -143,6 +143,22 @@ export async function fetchTasksClient(
   })
 }
 
+export interface TaskCounts {
+  open: number
+  /** Ready to check or stuck: waiting on the person. */
+  waiting: number
+}
+
+/** How many tasks are open and how many wait on the person, from the list's totals and not its rows. */
+export async function fetchTaskCounts(): Promise<TaskCounts> {
+  const total = async (status?: TaskStatus) => {
+    const page: TaskPage = await readJson(await hqFetch(`/api/tasks?shelf=exclude&limit=1${status ? `&status=${status}` : ''}`))
+    return page.total
+  }
+  const [all, complete, ready, blocked] = await Promise.all([total(), total('complete'), total('ready_for_review'), total('blocked')])
+  return { open: all - complete, waiting: ready + blocked }
+}
+
 export async function fetchSpacesClient(): Promise<{ spaces: Space[] }> {
   return readJson(await hqFetch('/api/spaces'))
 }

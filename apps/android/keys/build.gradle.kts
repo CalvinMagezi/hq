@@ -48,7 +48,11 @@ android {
     }
     buildFeatures { compose = true }
     lint { abortOnError = true }
-    testOptions { unitTests.isIncludeAndroidResources = true }
+    testOptions {
+        unitTests.isIncludeAndroidResources = true
+        // The Android images the tests run on come from Google's copy of Maven Central, which turns away busy build machines (see :app).
+        unitTests.all { it.systemProperty("robolectric.dependency.repo.url", "https://maven-central.storage-download.googleapis.com/maven2") }
+    }
 }
 
 kotlin {

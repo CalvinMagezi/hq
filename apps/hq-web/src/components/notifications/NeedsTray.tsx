@@ -89,7 +89,7 @@ export function NeedsTray({ pathname }: { pathname: string }) {
             {failed && <span role="alert" className="a-cap a-warn-t">{t('approval_banner_failed')}</span>}
           </span>
           {held > 1 && (
-            <button type="button" className="a-btn quiet compact" onClick={() => setOpenId(lead.id)}>
+            <button type="button" className="a-btn quiet compact hq-needs-tray-more" onClick={() => setOpenId(lead.id)}>
               {t('approval_banner_more', { n: held - 1 })}
             </button>
           )}

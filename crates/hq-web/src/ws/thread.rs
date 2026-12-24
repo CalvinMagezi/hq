@@ -25,12 +25,7 @@ pub(super) fn open_thread(
 ) {
     let (message, files) = (req.text.as_str(), req.files.as_slice());
     let db = &state.db;
-    // A message that names no chat goes to the one main chat, as every surface does. It used to
-    // open a chat of its own, which nothing lists any more, so it would have sat out of view.
-    let tid = req.thread_id.clone().or_else(|| {
-        db.with_conn(|conn| hq_db::chat::main_thread(conn).map(|t| t.thread_id))
-            .ok()
-    });
+    let tid = req.thread_id.clone();
     let history = tid
         .as_deref()
         .map(|t| thread_history_before(db, t, &fold_config(state), req.off_record))

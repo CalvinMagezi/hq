@@ -37,7 +37,6 @@ internal class ClipActions(
 /** The list of copies, shown in place of the keys and as tall as them. */
 @Composable
 internal fun ClipboardPanel(clips: List<Clip>, height: Dp, actions: ClipActions) {
-    val half = Tokens.Gap / 4
     Column(Modifier.fillMaxWidth().height(height)) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Action(stringResource(R.string.back_to_keys), Tokens.Ink, actions.close)
@@ -58,7 +57,7 @@ internal fun ClipboardPanel(clips: List<Clip>, height: Dp, actions: ClipActions)
             }
             for (clip in clips) {
                 Row(
-                    Modifier.fillMaxWidth().padding(half).clip(RoundedCornerShape(Tokens.SmallRadius)).background(Tokens.Panel),
+                    Modifier.fillMaxWidth().padding(Tokens.KeyInset).clip(RoundedCornerShape(Tokens.SmallRadius)).background(Tokens.Panel),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Box(

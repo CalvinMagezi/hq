@@ -109,3 +109,74 @@ fn a_kind_without_rules_and_a_missing_pane_are_refused() {
         .unwrap_err();
     assert_eq!(err.code(), Some("agent_not_found"));
 }
+
+/// Shows `screen` in the pane whose script waits for the next numbered file in its folder. The
+/// clear goes out with the text: a blank screen in between would read as an idle agent.
+fn show(dir: &std::path::Path, step: usize, screen: &str) {
+    let part = dir.join(format!("{step}.part"));
+    std::fs::write(
+        &part,
+        format!("\x1b[2J\x1b[H{}", screen.replace('\n', "\r\n")),
+    )
+    .unwrap();
+    std::fs::rename(&part, dir.join(step.to_string())).unwrap();
+}
+
+fn wait_for(c: &mut Client, what: &str, ok: impl Fn(&serde_json::Value) -> bool) {
+    let end = Instant::now() + WAIT;
+    loop {
+        let info = c.call("agent.get", json!({ "name": "t1" })).unwrap();
+        if ok(&info) {
+            return;
+        }
+        assert!(Instant::now() < end, "never {what}: {info}");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}
+
+/// Someone opened the transcript over a working agent, and its turn ended behind it.
+#[test]
+fn a_turn_that_ends_behind_the_transcript_viewer_is_still_finished() {
+    let screens = tempfile::tempdir().unwrap();
+    let host = Running::start();
+    let mut c = host.client();
+    c.call(
+        "agent.spawn",
+        json!({
+            "name": "t1",
+            "argv": ["sh", "-c", "for n in 1 2 3; do while [ ! -f $n ]; do sleep 0.05; done; cat $n; done; sleep 30"],
+            "cwd": screens.path(),
+            "rows": 24,
+            "cols": 80,
+        }),
+    )
+    .unwrap();
+    c.call(
+        "agent.set_detect",
+        json!({ "name": "t1", "agent": "claude" }),
+    )
+    .unwrap();
+
+    show(
+        screens.path(),
+        1,
+        "⏵⏵ bypass permissions · esc to interrupt\n",
+    );
+    wait_for(&mut c, "working", |i| i["state"] == "working");
+    show(
+        screens.path(),
+        2,
+        "Showing detailed transcript · ctrl+o to toggle\n",
+    );
+    wait_for(&mut c, "covered by the viewer", |i| {
+        i["rule"] == "transcript_viewer"
+    });
+    // Long enough for the host's own look, four times a second, to see the viewer too.
+    std::thread::sleep(Duration::from_millis(600));
+    assert_eq!(state_of(&mut c, "t1").as_deref(), Some("working"));
+
+    show(screens.path(), 3, "❯ \n  ⏵⏵ bypass permissions\n");
+    wait_for(&mut c, "finished", |i| {
+        i["state"] == "idle" && i["done"] == true
+    });
+}

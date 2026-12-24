@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { t } from '~/strings'
 import { foldLine, type AwayCardView } from '~/lib/awayCard'
 import { undoFolds } from '~/lib/topicActions'
+import { clockTime } from '~/lib/time'
 
 interface Props {
   view: AwayCardView
@@ -10,8 +11,6 @@ interface Props {
   /** The folds of this return were put back: refetch what is drawn. */
   onFoldsUndone?: () => void
 }
-
-const time = (at: number) => new Date(at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })
 
 /** What happened while the person was away: three rows, "and N more", and the way to the whole list in Activity. */
 export function AwayCard({ view, onSeeAll, onClear, onFoldsUndone }: Props) {
@@ -28,7 +27,7 @@ export function AwayCard({ view, onSeeAll, onClear, onFoldsUndone }: Props) {
     <section className="hq-away" aria-label={t('away_card_title')}>
       <div className="hq-away-head">
         <b>{t('away_card_title')}</b>
-        <span className="a-cap a-muted">{t('activity_away_since', { time: time(view.since) })}</span>
+        <span className="a-cap a-muted">{t('activity_away_since', { time: clockTime(view.since) })}</span>
         <span className="hq-away-gap" />
         <button type="button" className="a-link" onClick={onClear}>
           {t('activity_away_clear')}
