@@ -27,11 +27,23 @@ fn text<'a>(value: &'a Value, key: &str) -> &'a str {
     value[key].as_str().unwrap_or("?")
 }
 
+/// A stored UTC time on this machine's clock; anything else as it is.
+fn on_this_clock(at: &str) -> String {
+    chrono::DateTime::parse_from_rfc3339(at).map_or_else(
+        |_| at.to_string(),
+        |t| {
+            t.with_timezone(&chrono::Local)
+                .format("%Y-%m-%d %H:%M")
+                .to_string()
+        },
+    )
+}
+
 fn render(report: &Value, out: &mut dyn Write) -> Result<()> {
     writeln!(
         out,
         "What left this machine since {}",
-        text(report, "since")
+        on_this_clock(text(report, "since"))
     )?;
 
     writeln!(out, "\nFolder rules:")?;
@@ -43,6 +55,9 @@ fn render(report: &Value, out: &mut dyn Write) -> Result<()> {
     }
 
     writeln!(out, "\nModel calls:")?;
+    if list(report, "model_calls").is_empty() {
+        writeln!(out, "  none")?;
+    }
     for call in list(report, "model_calls") {
         writeln!(
             out,
@@ -55,6 +70,9 @@ fn render(report: &Value, out: &mut dyn Write) -> Result<()> {
     }
 
     writeln!(out, "\nNotes by folder:")?;
+    if list(report, "notes_by_folder").is_empty() {
+        writeln!(out, "  none")?;
+    }
     for row in list(report, "notes_by_folder") {
         writeln!(
             out,
@@ -79,7 +97,7 @@ fn render(report: &Value, out: &mut dyn Write) -> Result<()> {
                 "  {}  {what} {}  ({})",
                 text(note, "note"),
                 text(note, "to"),
-                text(note, "last"),
+                on_this_clock(text(note, "last")),
             )?;
         }
     }

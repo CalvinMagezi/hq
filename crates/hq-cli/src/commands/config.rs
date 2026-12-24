@@ -5,15 +5,19 @@ use hq_core::config::HqConfig;
 pub async fn run(config: &HqConfig, key: Option<&str>, value: Option<&str>) -> Result<()> {
     if let (Some(key), Some(value)) = (key, value) {
         // Set a config value
-        set_config(key, value)?;
-        println!("Set {} = {}", key, value);
+        HqConfig::set_key(key, value)?;
+        // A key or token is not repeated on the screen.
+        if is_secret(key) {
+            println!("Set {key}.");
+        } else {
+            println!("Set {key} = {value}");
+        }
         return Ok(());
     }
 
     if let Some(key) = key {
         // Show a specific key
-        let val = get_config_value(config, key);
-        println!("{}: {}", key, val);
+        println!("{key}: {}", get_config_value(config, key)?);
         return Ok(());
     }
 
@@ -113,8 +117,14 @@ fn mask_key(key: &Option<String>) -> String {
     }
 }
 
-fn get_config_value(config: &HqConfig, key: &str) -> String {
-    match key {
+fn is_secret(key: &str) -> bool {
+    ["key", "token", "secret", "password"]
+        .iter()
+        .any(|word| key.contains(word))
+}
+
+fn get_config_value(config: &HqConfig, key: &str) -> Result<String> {
+    Ok(match key {
         "vault_path" => config.vault_path.display().to_string(),
         "default_model" => config.default_model.clone(),
         "ws_port" => config.ws_port.to_string(),
@@ -127,17 +137,39 @@ fn get_config_value(config: &HqConfig, key: &str) -> String {
         "agent.context_meter" => config.agent.context_meter.to_string(),
         "discord_enabled" => config.relay.discord_enabled.to_string(),
         "telegram_enabled" => config.relay.telegram_enabled.to_string(),
-        _ => format!("(unknown key: {})", key),
-    }
-}
-
-fn set_config(key: &str, value: &str) -> Result<()> {
-    HqConfig::set_key(key, value)
+        _ => {
+            HqConfig::check_key(key)?;
+            match serde_json::to_value(config)?.get(key) {
+                // A number or a switch is never a secret, so it can be shown without a rule for it.
+                Some(v @ (serde_json::Value::Bool(_) | serde_json::Value::Number(_))) => {
+                    v.to_string()
+                }
+                Some(serde_json::Value::Null) | None => "(not set)".to_string(),
+                _ => format!(
+                    "(set in {}, not shown here)",
+                    HqConfig::config_read_path().display()
+                ),
+            }
+        }
+    })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_setting_is_shown_only_when_it_exists_and_is_no_secret() {
+        let config = HqConfig {
+            web_auth_token: Some("throwaway".into()),
+            ..HqConfig::default()
+        };
+        assert_eq!(get_config_value(&config, "local_only").unwrap(), "false");
+        let token = get_config_value(&config, "web_auth_token").unwrap();
+        assert!(!token.contains("throwaway"), "{token}");
+        assert!(get_config_value(&config, "show").is_err());
+        assert!(is_secret("web_auth_token") && !is_secret("ws_port"));
+    }
 
     #[test]
     fn a_key_is_masked_by_characters_not_bytes() {

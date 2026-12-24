@@ -39,6 +39,7 @@ mod reminders;
 pub mod safe_write;
 mod self_tools;
 mod self_update;
+mod set_key;
 mod skills;
 mod stack;
 mod suite;
@@ -529,35 +530,6 @@ fn default_web_bind() -> String {
 /// fallback `hq chat` in a pane silently loads defaults with no backends.
 const SERVER_CONFIG_PATH: &str = "/opt/hq/config.yaml";
 const SERVER_VAULT_PATH: &str = "/opt/hq/.vault";
-
-/// `content` with the top-level `key` set to `value`. Only a line that starts with the key is
-/// that key: the same name nested under a section, or in a comment, is left alone. A JSON string
-/// is a YAML string, so a quote or a backslash in the value stays part of it.
-fn with_top_level_key(content: &str, key: &str, value: &str) -> anyhow::Result<String> {
-    let new_line = format!("{key}: {}\n", serde_json::to_string(value)?);
-    let is_key = |line: &str| {
-        line.strip_prefix(key)
-            .and_then(|rest| rest.strip_prefix(':'))
-            .is_some_and(|rest| rest.is_empty() || rest.starts_with(char::is_whitespace))
-    };
-    let mut out = String::with_capacity(content.len() + new_line.len());
-    let mut done = false;
-    for line in content.split_inclusive('\n') {
-        if !done && is_key(line) {
-            out.push_str(&new_line);
-            done = true;
-        } else {
-            out.push_str(line);
-        }
-    }
-    if !done {
-        if !out.is_empty() && !out.ends_with('\n') {
-            out.push('\n');
-        }
-        out.push_str(&new_line);
-    }
-    Ok(out)
-}
 
 /// The platform an HQ build runs on, as far as the edition it can be is concerned.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1126,15 +1098,6 @@ impl HqConfig {
     /// Path to the SQLite database
     pub fn db_path(&self) -> PathBuf {
         self.vault_path.join("_data").join("vault.db")
-    }
-
-    /// Write a top-level key = value into the config YAML file.
-    /// Creates the file if it doesn't exist. Simple line-based patch — works
-    /// for scalar string/bool/int fields at the top level.
-    pub fn set_key(key: &str, value: &str) -> anyhow::Result<()> {
-        let config_path = Self::config_file_path();
-        let (content, _held) = safe_write::open_for_edit(&config_path)?;
-        safe_write::write_config_text(&config_path, &with_top_level_key(&content, key, value)?)
     }
 
     pub fn company_by_id(&self, id: &str) -> Option<&CompanyConfig> {
