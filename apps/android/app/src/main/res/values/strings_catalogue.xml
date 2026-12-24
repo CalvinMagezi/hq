@@ -6814,6 +6814,9 @@
     <string name="term_ask_titled">Ask HQ: %1$s</string>
     <string name="term_ask_hq">Ask HQ</string>
     <string name="term_ask_hint">Ask HQ about this terminal (Shift Cmd A)</string>
+    <string name="term_max_on">Make this one full size (Shift Cmd F)</string>
+    <string name="term_max_off">Show all of them again (Shift Cmd F)</string>
+    <string name="term_max_show_all">Show all %1$s</string>
     <string name="term_slow_draw">This computer cannot draw the terminal quickly; text may look wrong.</string>
     <string name="term_ended_code">Ended with code %1$s.</string>
     <string name="term_exited_code">Exited with code %1$s. Press any key to close.</string>

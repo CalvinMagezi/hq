@@ -72,6 +72,15 @@ pub(super) fn what_of(path: &str) -> Option<String> {
     Some(format!("{first}{}.", chars.as_str()))
 }
 
+/// The row with words for the owner under its label. The key's own line in `config_edit` is written
+/// for the model that changes settings, and says how a thing works rather than what it does for them.
+pub(super) fn said(row: Option<Row>, words: &str) -> Option<Row> {
+    row.map(|r| Row {
+        detail: Some(words.into()),
+        ..r
+    })
+}
+
 /// A listed config key as a switch row. A key that is not listed or not a bool is left out, so a
 /// card can never offer a setting the chat tool may not change.
 pub(super) fn config_switch(path: &str, label: &str) -> Option<Row> {

@@ -1,0 +1,1 @@
+**Settings cards in the chat are readable again.** A choice such as "Off, Learn quietly, Tell HQ too" was squeezed into a tall oval, a letter or two per line. Each option now stays on one line and the choice moves under its label when there is no room beside it.

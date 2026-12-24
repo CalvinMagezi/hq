@@ -231,6 +231,8 @@ describe('WorkPane tabs', () => {
     expect(aligned).toMatch(/\.a-meta\{[^}]*flex-wrap:wrap/)
     expect(css).toMatch(/\.hq-msg-actions\{[^}]*flex-wrap:wrap/)
     expect(css).toContain('@media (hover:none),(pointer:coarse){.hq-msg-actions{display:none}}')
+    // With a mouse the actions float over the bubble, so hidden buttons keep no empty row under each message.
+    expect(css).toMatch(/@media \(hover:hover\) and \(pointer:fine\)\{\s*\.hq-msg\{position:relative\}\s*\.hq-msg-actions\{position:absolute/)
     // Narrow non-embedded screens hide the duplicate chat pane head and portal panel/needs/lock into .a-top.
     expect(css).toContain('html:not([data-embed="1"]) .hq-chat-head{display:none}')
     expect(css).toContain('.hq-top-chat-actions:not(:empty){display:inline-flex}')

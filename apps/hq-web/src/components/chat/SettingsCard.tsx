@@ -108,7 +108,7 @@ function RowView({ row, busy, onChange }: { row: CardRow; busy: boolean; onChang
   const labelId = `hq-scard-${row.key.replace(/[^a-z0-9]/gi, '-')}`
   const c = row.control
   return (
-    <div className="hq-scard-row">
+    <div className={c.type === 'choice' ? 'hq-scard-row pick' : 'hq-scard-row'}>
       <span className="hq-scard-label">
         <b id={labelId} className="a-body-sm">{row.label}</b>
         {row.detail && <i className="a-cap a-muted">{row.detail}</i>}
