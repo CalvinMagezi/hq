@@ -20,6 +20,8 @@ pub const TOOLS: &[&str] = &[
     "host_file",
     "canvas_look",
     "office_part",
+    "browser",
+    "helper_browser",
 ];
 
 /// The picture files `tool` returned in `value`, taken out of it so they are not printed as text.

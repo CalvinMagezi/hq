@@ -1,1 +1,2 @@
 # paths skipped by scripts/personal-data-scan.sh, one per line
+crates/hq-tools/src/github/testdata/test_app_key.pem

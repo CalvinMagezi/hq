@@ -16,3 +16,6 @@ d62e036cf5527b02cdb0063373a4f165f624896f:crates/hq-tools/src/host_run/cloud_test
 2dc33af0f77a6eefb6922d3bc1b7029f0e91196d:crates/hq-db/src/approval_decisions.rs:curl-auth-user:1185
 2dc33af0f77a6eefb6922d3bc1b7029f0e91196d:crates/hq-db/src/approval_decisions.rs:generic-api-key:1029
 2dc33af0f77a6eefb6922d3bc1b7029f0e91196d:crates/hq-db/src/approval_decisions.rs:generic-api-key:1039
+# Reviewed: a made-up value in the test that a trail mark refuses secrets; a later
+# commit builds it at run time.
+e0d7ab9a188194eb159fd2a0437468d81d3b2933:crates/hq-db/src/trail_marks.rs:generic-api-key:409

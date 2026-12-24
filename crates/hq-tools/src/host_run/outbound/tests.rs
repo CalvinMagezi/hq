@@ -23,6 +23,7 @@ struct Repo {
     replace: bool,
     /// Where an executable `pre-push` exists, as a part of its path.
     hook_at: Option<&'static str>,
+    hook_id: &'static str,
     /// `core.hooksPath` values, as `scope<TAB>value` lines.
     hooks_paths: &'static str,
     /// What `log --format=raw` prints.
@@ -47,6 +48,7 @@ impl Repo {
             shallow_file: false,
             replace: false,
             hook_at: None,
+            hook_id: "0000\n",
             hooks_paths: "",
             headers: format!(
                 "commit {TIP}\ntree {TIP}\nauthor A <a@example.com> 1 +0000\ncommitter A <a@example.com> 1 +0000\n\n    fix the parser\n"
@@ -113,6 +115,7 @@ impl Repo {
                     ""
                 },
             ),
+            "hash-object" => out(0, self.hook_id),
             "ls-remote" if self.ls_remote_fails => out(128, ""),
             "ls-remote" => out(0, &self.heads),
             "rev-list" => out(0, &"c\n".repeat(self.commits)),
@@ -882,6 +885,63 @@ fn a_pre_push_hook_asks_in_the_default_folder_and_wherever_hooks_path_points() {
             .iter()
             .any(|a| a[0] == "!test" && a[2].starts_with("/dev/null"))
     );
+}
+
+#[test]
+fn the_projects_own_hook_is_replaced_by_its_check_and_not_by_a_question() {
+    let wrapper = concat!(env!("CARGO_MANIFEST_DIR"), "/../../scripts/git-hook.sh");
+    let id = std::process::Command::new("git")
+        .args(["hash-object", "--no-filters", "--", wrapper])
+        .output()
+        .unwrap();
+    assert_eq!(
+        String::from_utf8_lossy(&id.stdout).trim(),
+        REPO_HOOK,
+        "scripts/git-hook.sh changed: put its new id in REPO_HOOK"
+    );
+
+    let ours = || Repo {
+        hook_at: Some(".git/hooks/pre-push"),
+        hook_id: REPO_HOOK,
+        ..Repo::clean()
+    };
+    let push_to = |repo: &Repo, list: &str, public_repo: &str| {
+        let limits = Limits {
+            words: PrivateWords::new(list, &[]),
+            public_repo: public_repo.into(),
+            ..Limits::default()
+        };
+        asks(&decide(&mut |a| repo.answer(a), "origin", "hq/x", &limits))
+    };
+    let push = |repo: &Repo, list: &str| push_to(repo, list, "");
+    assert!(!push(&ours(), "zorblatt"));
+    // The word in a change, in a file name, a list that cannot be read, and a real mailbox.
+    let patch = Repo {
+        patch: "abc\nfix\n+for Zorblatt\n".into(),
+        ..ours()
+    };
+    assert!(push(&patch, "zorblatt"));
+    assert!(!push(&patch, ""));
+    let named = Repo {
+        names: "zorblatt.txt\n",
+        ..ours()
+    };
+    assert!(push(&named, "zorblatt"));
+    assert!(push(&ours(), "broken("));
+    let mailbox = Repo {
+        headers: ours().headers.replace("a@example.com", "a@quill.example"),
+        ..ours()
+    };
+    assert!(push(&mailbox, ""));
+    // Without the hook the repository did not ask for this, and nothing changes for it.
+    let plain = Repo {
+        patch: patch.patch.clone(),
+        ..Repo::clean()
+    };
+    assert!(!push(&plain, "zorblatt"));
+    // Except HQ's own, which anybody can read.
+    assert!(push_to(&plain, "zorblatt", "ACME/widgets"));
+    assert!(!push_to(&plain, "", "acme/widgets"));
 }
 
 #[test]

@@ -47,6 +47,7 @@ pub mod paths;
 pub mod presence;
 pub mod privacy;
 pub mod private_details;
+pub mod private_words;
 pub mod prose_quality;
 pub mod public_ip;
 pub mod publish_check;

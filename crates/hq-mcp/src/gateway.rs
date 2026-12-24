@@ -432,6 +432,9 @@ const TASK_PROTOCOL_STEPS: &str = "## Working on tasks\n\
      4. Stop with `task_release` and a status: `ready_for_review` when done and it needs checking, `blocked` (the summary is the reason) when stuck, `to_do` to hand it back. Never `complete` unless the work is verified.\n";
 const TASK_PROTOCOL_LINKS: &str = "5. Link what a task came from with `task_link_add`. File a big piece of work as its own initiative with one task per workstream.\n\
      Knowledge and notes belong in the vault, not in tasks.\n\n";
+/// Agents coordinate through what others left behind, so a newcomer is told where to look.
+const LOOK_FIRST: &str = "Before unassigned work: `work_board` shows who holds what, `trail_marks` what \
+     other agents ran into in a repository.\n\n";
 /// Tools that change many tasks or notes in one call. Each gets a batch id (when the caller sent
 /// none).
 const BATCH_TOOLS: [&str; 3] = ["task_create_many", "task_update_many", "vault_bulk"];
@@ -496,6 +499,9 @@ pub fn server_instructions(registry: &ToolRegistry) -> String {
     if registry.get("task_claim").is_some() {
         instructions.push_str(TASK_PROTOCOL_STEPS);
         instructions.push_str(TASK_PROTOCOL_LINKS);
+    }
+    if registry.get("work_board").is_some() && registry.get("trail_marks").is_some() {
+        instructions.push_str(LOOK_FIRST);
     }
     // Names and counts only. The full catalog (about 24 KB here) was cut by clients after a few
     // categories, so what mattered was never seen; the lists sit behind `hq_discover(category)`.
@@ -3206,6 +3212,9 @@ mod tests {
             "team_roster",
             // Reviewed: reads the role catalogue and scores a plan; starts and writes nothing.
             "team_template",
+            // Reviewed: one-line claims other helpers read as claims; writes no note or code,
+            // holds no secret, and only the owner can remove another's.
+            "trail_marks",
         ];
         want.sort_unstable();
         assert_eq!(
