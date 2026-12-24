@@ -63,7 +63,11 @@ fn kind_of(file: &Path) -> Result<&'static str> {
 /// The file's real path, inside the vault and not through a link.
 fn resolve(vault: &Path, rel: &str) -> Result<PathBuf> {
     let rel = rel.trim().trim_start_matches("./");
-    if rel.is_empty() || rel.starts_with('/') || rel.contains('\\') || rel.contains("..") {
+    if rel.is_empty()
+        || rel.starts_with('/')
+        || rel.contains('\\')
+        || hq_vault::rel_path::climbs(rel)
+    {
         bail!("`file` must be a path inside the vault, such as `_media/budget.xlsx`");
     }
     hq_tool_api::util::assert_within_vault(vault, rel)?;

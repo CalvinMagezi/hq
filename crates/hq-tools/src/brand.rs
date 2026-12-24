@@ -162,22 +162,27 @@ impl HqTool for BrandAssetsAddTool {
         "Save a logo/icon into a brand's Assets/ folder (Notebooks/Projects/<Brand>/Branding/Assets/), \
          creating the folder if this is the brand's first asset. Use when a logo arrives via email, \
          Telegram, or any other inbound source — this is what grows the brand knowledge base over \
-         time instead of re-asking for the same asset."
+         time instead of re-asking for the same asset. For a picture on the web, save it with \
+         `web_fetch` first and pass the path it gives as `from`."
     }
 
     fn parameters(&self) -> Value {
         json!({
             "type": "object",
-            "required": ["brand", "filename", "content_base64"],
+            "required": ["brand", "filename"],
             "properties": {
                 "brand": brand_param_schema(&self.vault_path),
                 "filename": {
                     "type": "string",
                     "description": "Filename to save as under Assets/ (e.g. 'logo-dark.svg'). No '..' or absolute paths."
                 },
+                "from": {
+                    "type": "string",
+                    "description": "A file already saved in the vault's Exports folder, such as 'Exports/Pictures/logo.png'. Give this or content_base64."
+                },
                 "content_base64": {
                     "type": "string",
-                    "description": "Base64-encoded file content."
+                    "description": "Base64-encoded file content, when the file is not in the vault yet."
                 },
                 "kind": {
                     "type": "string",
@@ -206,13 +211,14 @@ impl HqTool for BrandAssetsAddTool {
             .ok_or_else(|| anyhow!("missing required arg: filename"))?;
         let relative = safe_relative_filename(filename)?;
 
-        let content_b64 = args
-            .get("content_base64")
-            .and_then(|v| v.as_str())
-            .ok_or_else(|| anyhow!("missing required arg: content_base64"))?;
-        let bytes = base64::engine::general_purpose::STANDARD
-            .decode(content_b64)
-            .map_err(|e| anyhow!("invalid base64 in content_base64: {e}"))?;
+        let given = |key: &str| args.get(key).and_then(Value::as_str);
+        let bytes = match (given("from"), given("content_base64")) {
+            (Some(from), None) => saved_export(&self.vault_path, from)?,
+            (None, Some(content)) => base64::engine::general_purpose::STANDARD
+                .decode(content)
+                .map_err(|e| anyhow!("invalid base64 in content_base64: {e}"))?,
+            _ => return Err(anyhow!("give either from or content_base64")),
+        };
 
         let kind = args.get("kind").and_then(|v| v.as_str()).unwrap_or("other");
 
@@ -231,6 +237,22 @@ impl HqTool for BrandAssetsAddTool {
             "size_bytes": bytes.len(),
         }))
     }
+}
+
+/// The bytes of a file HQ saved in the vault's `Exports` folder. Nothing else in the vault can be
+/// copied out through here, and a link that leaves the folder does not count as being in it.
+fn saved_export(vault: &Path, from: &str) -> Result<Vec<u8>> {
+    let exports = vault.join("Exports");
+    let inside = safe_relative_filename(from)
+        .ok()
+        .and_then(|p| vault.join(p).canonicalize().ok())
+        .filter(|p| {
+            exports
+                .canonicalize()
+                .is_ok_and(|root| p.starts_with(root) && p.is_file())
+        })
+        .ok_or_else(|| anyhow!("{from} is not a file in the vault's Exports folder"))?;
+    Ok(std::fs::read(inside)?)
 }
 
 /// Create the brand-asset tools.
@@ -299,6 +321,44 @@ mod tests {
             .unwrap();
         let assets = out["assets"].as_array().unwrap();
         assert!(assets.iter().any(|a| a == "logo.svg"));
+    }
+
+    #[tokio::test]
+    async fn a_picture_saved_from_the_web_becomes_an_asset_and_nothing_else_does() {
+        let vault = tempfile::tempdir().unwrap();
+        let root = vault.path();
+        std::fs::create_dir_all(root.join("Notebooks/Projects/ExampleProject/Branding")).unwrap();
+        std::fs::create_dir_all(root.join("Exports/Pictures")).unwrap();
+        std::fs::write(root.join("Exports/Pictures/logo.png"), b"png").unwrap();
+        std::fs::write(root.join("Notebooks/private.md"), b"mine").unwrap();
+        let add = BrandAssetsAddTool {
+            vault_path: root.to_path_buf(),
+        };
+        let call =
+            |from: &str| json!({"brand": "exampleproject", "filename": "logo.png", "from": from});
+        add.execute(call("Exports/Pictures/logo.png"))
+            .await
+            .unwrap();
+        let saved = root.join("Notebooks/Projects/ExampleProject/Branding/Assets/logo.png");
+        assert_eq!(std::fs::read(saved).unwrap(), b"png");
+        for other in [
+            "Notebooks/private.md",
+            "Exports/../Notebooks/private.md",
+            "/etc/hostname",
+            "Exports/Pictures",
+        ] {
+            assert!(add.execute(call(other)).await.is_err(), "{other}");
+        }
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(
+                root.join("Notebooks/private.md"),
+                root.join("Exports/Pictures/link.png"),
+            )
+            .unwrap();
+            let linked = add.execute(call("Exports/Pictures/link.png")).await;
+            assert!(linked.is_err());
+        }
     }
 
     #[tokio::test]

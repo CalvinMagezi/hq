@@ -801,8 +801,11 @@ pub struct SandboxConfig {
     #[serde(default)]
     pub profile: SandboxProfile,
 
-    /// Keep `~/.ssh`, `~/.aws`, `~/.config/gh`, `~/.kube`, `~/.docker`, `~/.gnupg`,
-    /// `~/.netrc`, `~/.npmrc` and `~/.git-credentials` out of the agent's reach.
+    /// Keep your saved logins out of the agent's reach: `~/.ssh`, `~/.gnupg`, the cloud and
+    /// code-host tools' (`~/.aws`, `~/.azure`, `~/.config/gcloud`, `~/.config/gh`, `~/.kube`,
+    /// `~/.docker` and the like) and the files package tools keep a token in (`~/.netrc`,
+    /// `~/.npmrc`, `~/.git-credentials`, `~/.pypirc`, `~/.cargo/credentials.toml`). A helper that
+    /// needs a cloud login asks for that one on a card.
     /// Default true. Only the `open` profile reads this: `strict` always hides them.
     /// Turn it off when agents should push over ssh, use `gh`, `aws` or `kubectl`
     /// as you do; anything a prompt-injected agent can read it can send anywhere.

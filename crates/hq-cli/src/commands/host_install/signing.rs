@@ -89,12 +89,12 @@ fn ensure_identity(home: &Path) -> Result<PathBuf> {
     let kc = keychain.to_string_lossy().into_owned();
     if !identity_ready(&keychain) {
         let _ = std::fs::remove_file(&keychain);
-        let work = std::env::temp_dir().join(format!("hq-sign-{}", std::process::id()));
-        std::fs::create_dir_all(&work)?;
-        std::fs::set_permissions(&work, std::os::unix::fs::PermissionsExt::from_mode(0o700))?;
-        let result = create_identity(&work, &kc);
-        let _ = std::fs::remove_dir_all(&work);
-        result?;
+        // Beside the keychain, in HQ's own folder: the key passes through here in a file, and the
+        // shared temporary folder is one a coding agent can read. `tempdir_in` makes it 0700.
+        let hq_dir = keychain.parent().context("the keychain has no folder")?;
+        std::fs::create_dir_all(hq_dir)?;
+        let work = tempfile::tempdir_in(hq_dir)?;
+        create_identity(work.path(), &kc)?;
     }
     tool("security", &["unlock-keychain", "-p", "", &kc])?;
     Ok(keychain)

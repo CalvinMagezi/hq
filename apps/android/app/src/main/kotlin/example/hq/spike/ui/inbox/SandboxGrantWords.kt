@@ -87,7 +87,12 @@ object SandboxGrantWords {
         )
     }
 
-    private val LOGIN_FOLDER = Regex("""(^|/)\.(azure|kube|aws)/?$|(^|/)\.config/(gcloud|gh)/?$""")
+    /** The same places as `ASKABLE_CREDENTIAL_DIRS` in `hq_core::grants`: folders, and the one file some tools use. */
+    private val LOGIN_FOLDER = Regex(
+        """(^|/)(\.(azure|kube|aws|pypirc)|\.config/(gcloud|gh|gws)""" +
+            """|(\.local/share|Library/Application Support)/com\.vercel\.cli""" +
+            """|\.cargo/credentials(\.toml)?|\.terraform\.d/credentials\.tfrc\.json)/?$""",
+    )
 
     /**
      * A saved cloud login (`~/.azure` and the like). HQ lets the owner reveal it to one session only,
