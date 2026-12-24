@@ -65,6 +65,10 @@ impl ChannelState {
         if !self.turn_in_flight {
             return None;
         }
+        // The running turn cannot be told that this text is not the owner's, so it never gets it.
+        if holds_outside_text(text) {
+            return Some(FILE_WHILE_BUSY_REPLY);
+        }
         match &self.pending_steer {
             Some(inbox) => {
                 queue_steer(inbox, text.to_string());
@@ -72,6 +76,12 @@ impl ChannelState {
             }
             None => Some(NO_STEER_INBOX_REPLY),
         }
+    }
+
+    /// The reply for a file that arrives while a turn is running, or `None` when the chat is
+    /// free. A running turn takes words only.
+    pub fn busy_with_file_reply(&self) -> Option<&'static str> {
+        self.turn_in_flight.then_some(FILE_WHILE_BUSY_REPLY)
     }
 
     /// Take the chat's single-flight slot, or return the busy reply.
@@ -294,6 +304,23 @@ impl QuotedAuthor {
     }
 }
 
+/// The label and the taint source of a file sent to the chat. The owner sends it, but somebody
+/// else may have written it, so what it says is never taken for the owner's words.
+pub(crate) const UNTRUSTED_FILE_SOURCE: &str = "a file attached to a chat message";
+
+/// Whether a prompt or a kept message holds text marked as coming from outside.
+pub(crate) fn holds_outside_text(text: &str) -> bool {
+    text.contains(hq_agent::context::trust::UNTRUSTED_OPEN)
+}
+
+/// Whether a chat's own history still shows a file: the text read out of one, or a picture.
+pub(crate) fn shows_a_file(history: &[hq_core::types::ChatMessage]) -> bool {
+    history.iter().any(|m| {
+        m.role == hq_core::types::MessageRole::User
+            && (!m.image_parts.is_empty() || holds_outside_text(&m.content))
+    })
+}
+
 /// Prefix a message with the one it replies to, so the model sees the thread.
 pub(crate) fn quote_reply(who: &str, quoted: &str, body: &str) -> String {
     let quoted = hq_core::text::truncate_chars(quoted, QUOTE_CHARS);
@@ -301,6 +328,7 @@ pub(crate) fn quote_reply(who: &str, quoted: &str, body: &str) -> String {
 }
 
 const STEERING_REPLY: &str = "Steering, will apply at the next step.";
+const FILE_WHILE_BUSY_REPLY: &str = "I'm still working on your last message and can't take a file until it's done, so I haven't read this one. Send it again after my answer, or /cancel to stop.";
 // A watch firing holds the slot without a steer inbox, so the message has nowhere to go.
 const NO_STEER_INBOX_REPLY: &str = "Busy with a background task that can't take mid-run input, so your message wasn't queued. Resend in a moment, or /cancel to clear the slot.";
 

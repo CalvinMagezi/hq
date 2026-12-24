@@ -31,7 +31,8 @@ impl Handler {
     /// While a turn runs, steer the message into it (or say it is busy) before
     /// any command runs, as Telegram does: a resume or watch mid-turn
     /// would otherwise corrupt the running turn or start a second one.
-    /// Cancel stays exempt so a stuck turn can always be stopped.
+    /// Cancel stays exempt so a stuck turn can always be stopped. A file is
+    /// refused before it is downloaded: a running turn takes words only.
     pub(super) async fn reply_if_busy(
         &self,
         ctx: &Ctx,
@@ -49,7 +50,10 @@ impl Handler {
             .lock()
             .await
             .get(&effective_channel.get())
-            .and_then(|s| s.busy_reply(content));
+            .and_then(|s| match msg.attachments.is_empty() {
+                true => s.busy_reply(content),
+                false => s.busy_with_file_reply(),
+            });
         let Some(reply) = busy else {
             return false;
         };
@@ -242,12 +246,17 @@ impl Handler {
             super::chat_place(msg, channel_key, &title),
             self.thread_sync.clone(),
         );
-        // A quote of someone else's words is untrusted text in this turn.
+        // A quote of someone else's words is untrusted text in this turn, and so is a file, also
+        // one that a resumed turn brings back in its prompt.
         let bot_id = ctx.cache.current_user().id;
         let untrusted_input = self
             .referenced_author(msg, bot_id)
             .await
-            .and_then(|author| author.untrusted_input());
+            .and_then(|author| author.untrusted_input())
+            .or_else(|| {
+                (!msg.attachments.is_empty() || holds_outside_text(&content))
+                    .then(|| UNTRUSTED_FILE_SOURCE.to_string())
+            });
         let result = dispatch_hq(
             &content,
             &enriched_prompt,

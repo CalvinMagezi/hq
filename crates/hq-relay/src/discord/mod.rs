@@ -136,24 +136,8 @@ impl EventHandler for Handler {
 
         // Commands go by the words alone; the turn gets the files too.
         let lower = text.to_lowercase();
-        let (content, images) = if msg.attachments.is_empty() {
-            (text.clone(), Vec::new())
-        } else {
-            // Reading a scan can take a while, so show that something is happening.
-            let _ = effective_channel.broadcast_typing(&ctx.http).await;
-            let read = read_attachments(&msg.attachments, &self.vault_path).await;
-            let content = read.prompt(&text);
-            let images =
-                read.images
-                    .into_iter()
-                    .map(|(path, mime)| hq_core::types::ImageAttachment {
-                        path,
-                        mime_type: mime.to_string(),
-                    });
-            (content, images.collect())
-        };
         if self
-            .reply_if_busy(&ctx, &msg, effective_channel, &content, &lower)
+            .reply_if_busy(&ctx, &msg, effective_channel, &text, &lower)
             .await
         {
             return;
@@ -165,12 +149,30 @@ impl EventHandler for Handler {
             return;
         }
         // A resume or first watch firing replaces the command text for the rest of the turn.
-        let content = match self
+        let replaced = match self
             .registry_step(&ctx, &msg, effective_channel, &text, &lower)
             .await
         {
             std::ops::ControlFlow::Break(()) => return,
-            std::ops::ControlFlow::Continue(prompt) => prompt.unwrap_or(content),
+            std::ops::ControlFlow::Continue(prompt) => prompt,
+        };
+        let (content, images) = match replaced {
+            Some(prompt) => (prompt, Vec::new()),
+            None if msg.attachments.is_empty() => (text, Vec::new()),
+            None => {
+                // Reading a scan can take a while, so show that something is happening.
+                let _ = effective_channel.broadcast_typing(&ctx.http).await;
+                let read = read_attachments(&msg.attachments, &self.vault_path).await;
+                let content = read.prompt(&text);
+                let images =
+                    read.images
+                        .into_iter()
+                        .map(|(path, mime)| hq_core::types::ImageAttachment {
+                            path,
+                            mime_type: mime.to_string(),
+                        });
+                (content, images.collect())
+            }
         };
         self.run_turn(&ctx, &msg, effective_channel, content, images, title)
             .await;
