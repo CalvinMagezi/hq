@@ -895,6 +895,19 @@ impl Conn {
                 let report = crate::exec::run(&req).map_err(|e| body(e.code(), e.message()))?;
                 Ok(json!(report))
             }
+            // Files the owner's chat moves to or from this computer (`owner_files`).
+            "host.file_look" | "host.file_read" | "host.file_write" => {
+                if let Some(lock) = self.host.lockdown_status() {
+                    return Err(body(
+                        "locked_down",
+                        format!(
+                            "this host is locked down ({}); no file is moved until it is unlocked there",
+                            lock.reason
+                        ),
+                    ));
+                }
+                crate::owner_files::call(method, &params)
+            }
             // A shell for HQ's chat that stays open. `spawn` refuses it on a locked-down host.
             "host.terminal_open" => {
                 let p: TerminalParams = parse(&params)?;

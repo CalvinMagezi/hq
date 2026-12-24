@@ -169,6 +169,14 @@ fn plain_language_tool_search_benchmark() {
         ("list open tasks", "task_list"),
         ("merge my pull request", "pr_merge"),
         ("run a command on my laptop", "host_run"),
+        (
+            "open a terminal on my laptop and keep it open",
+            "host_terminal",
+        ),
+        (
+            "copy a screenshot from my laptop into the chat",
+            "host_file",
+        ),
     ];
     let mut failures = Vec::new();
     for (query, expected) in cases {

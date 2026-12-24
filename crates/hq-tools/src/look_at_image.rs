@@ -43,13 +43,13 @@ impl LookAtImageTool {
 
 /// Where the scaled copies go: outside the vault, so a copy is never mistaken for a note or
 /// synced like one.
-fn copies_dir() -> PathBuf {
+pub(crate) fn copies_dir() -> PathBuf {
     std::env::temp_dir().join("hq-look")
 }
 
-/// The file `rel` names, which must be an existing file inside the vault and not in a private
+/// The file `raw` names, which must be an existing file inside the vault and not in a private
 /// folder (`_system`, `_threads`, `_data`), once symlinks are followed.
-fn resolve(vault: &Path, raw: &str) -> Result<PathBuf> {
+pub(crate) fn resolve(vault: &Path, raw: &str) -> Result<PathBuf> {
     let root = vault.canonicalize().context("the vault is not reachable")?;
     let rel = match Path::new(raw).strip_prefix(&root) {
         Ok(inside) => inside.to_string_lossy().into_owned(),
@@ -57,10 +57,10 @@ fn resolve(vault: &Path, raw: &str) -> Result<PathBuf> {
     };
     let parsed = hq_vault::rel_path::RelPath::parse(&rel)?;
     if parsed.is_root() {
-        bail!("name a picture file, not the vault itself");
+        bail!("name a file, not the vault itself");
     }
     if parsed.top_in(hq_vault::rel_path::PRIVATE_FOLDERS).is_some() {
-        bail!("{} is private to HQ; pictures there are not shown", rel);
+        bail!("{} is private to HQ", rel);
     }
     let full = root
         .join(parsed.normalized())
@@ -74,7 +74,7 @@ fn resolve(vault: &Path, raw: &str) -> Result<PathBuf> {
             .top_in(hq_vault::rel_path::PRIVATE_FOLDERS)
             .is_some()
     {
-        bail!("{rel} is private to HQ; pictures there are not shown");
+        bail!("{rel} is private to HQ");
     }
     if !full.is_file() {
         bail!("{rel} is not a file");
@@ -83,8 +83,8 @@ fn resolve(vault: &Path, raw: &str) -> Result<PathBuf> {
 }
 
 /// A picture ready to show: where the scaled copy is and the sizes.
-struct Prepared {
-    file: PathBuf,
+pub(crate) struct Prepared {
+    pub(crate) file: PathBuf,
     shown: (u32, u32),
     original: (u32, u32),
 }
@@ -104,7 +104,7 @@ fn flatten(img: DynamicImage) -> DynamicImage {
     DynamicImage::ImageRgb8(out)
 }
 
-fn prepare(src: &Path, dir: &Path) -> Result<Prepared> {
+pub(crate) fn prepare(src: &Path, dir: &Path) -> Result<Prepared> {
     if ImageFormat::from_path(src).is_err() {
         bail!(
             "{} is not a picture file (png, jpg, gif or webp)",
@@ -159,7 +159,7 @@ fn prepare(src: &Path, dir: &Path) -> Result<Prepared> {
 }
 
 /// Remove scaled copies nobody has asked for in a day. Best effort.
-fn sweep(dir: &Path) {
+pub(crate) fn sweep(dir: &Path) {
     let Ok(entries) = std::fs::read_dir(dir) else {
         return;
     };

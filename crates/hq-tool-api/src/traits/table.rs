@@ -123,6 +123,7 @@ pub(super) const TABLE: &[(&str, &[Trait])] = &[
     ("host_read", &[ConnectorConfirm, UntrustedSource]),
     ("host_run", &[UntrustedSource, ZoneB]),
     ("host_send", &[ConnectorConfirm, ZoneB, Outward]),
+    ("host_file", &[UntrustedSource, ZoneB]),
     ("host_terminal", &[UntrustedSource, ZoneB]),
     ("host_update", &[]),
     ("job_card", &[ZoneC, OwnerAttested]),
