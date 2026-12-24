@@ -6311,6 +6311,8 @@
     <string name="brief_got_it">Got it</string>
     <string name="brief_details">Details</string>
     <string name="brief_hide_details">Hide details</string>
+    <string name="brief_fold">Fold to one line</string>
+    <string name="brief_unfold">Show the whole card</string>
     <string name="brief_snooze">Later today</string>
     <string name="brief_skip">Skip today</string>
     <plurals name="brief_start">

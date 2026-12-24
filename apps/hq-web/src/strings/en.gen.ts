@@ -3650,6 +3650,8 @@ export const en = {
   brief_got_it: "Got it",
   brief_details: "Details",
   brief_hide_details: "Hide details",
+  brief_fold: "Fold to one line",
+  brief_unfold: "Show the whole card",
   brief_snooze: "Later today",
   brief_skip: "Skip today",
   brief_start: {"one":"Start {n} task","other":"Start {n} tasks"},

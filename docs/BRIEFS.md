@@ -94,6 +94,9 @@ brief is made, and a quiet day has no row. What an ask, a helper-hour, an away-h
 
 ## The card
 
+The top of the card folds it to one line, its headline, and the same tap brings the card back. Each device
+remembers the choice, so the next brief comes folded too. The fold tells HQ nothing: the brief is still live.
+
 Closed, the card shows the facts, one primary button (Start N tasks, or Got it when nothing is offered),
 Details and Skip today, on the phone and the web. Skip today is always there, so a brief you do not want
 to act on is one tap, and the line that follows carries Undo. Details adds Later today and, when work is

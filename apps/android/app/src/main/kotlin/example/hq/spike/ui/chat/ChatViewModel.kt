@@ -49,7 +49,8 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
     private val drafts = DraftKeeper(PrefsDraftStore(app.getSharedPreferences(DRAFT_PREFS, Context.MODE_PRIVATE)), viewModelScope)
     private val starToasts = StarToastCount(app.getSharedPreferences(StarToastCount.PREFS, Context.MODE_PRIVATE))
     private var resultTimer: Job? = null
-    private val _state = MutableStateFlow(ChatUiState())
+    private val briefFold = BriefFoldStore(app.getSharedPreferences(BriefFoldStore.PREFS, Context.MODE_PRIVATE))
+    private val _state = MutableStateFlow(ChatUiState(briefFolded = briefFold.read()))
     val state: StateFlow<ChatUiState> = _state
 
     /** Client ids of the questions this phone sent, so their saved copies can replace the local ones. */
@@ -105,7 +106,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
 
     val actions = ChatActions(
         onDraft = ::setDraft, onDictate = dictation::start, onStopDictating = dictation::stop, onDictateSend = ::stopAndSend, onAcceptFix = ::acceptFix, onRejectFix = ::rejectFix, onPicking = dictation::expectAway, onWantSpeech = { example.hq.spike.voice.VoiceEngines.speechReady(getApplication<Application>()).want() }, onSend = ::send, onRetrySend = ::retrySend, onRemoveQueued = ::removeQueued, onQuickReply = ::quickReply, onQuickOther = ::replyTo, onNowPick = ::pickNow, onNowAnswer = ::answerNow,
-        brief = BriefActions(onToggle = ::toggleBrief, onGotIt = { actOnBrief("ack", BriefReceipt.Acked) }, onSnooze = { actOnBrief("snooze", BriefReceipt.Snoozed) }, onSkip = { actOnBrief("skip", BriefReceipt.Skipped) }, onStart = ::startFromBrief, onChoose = ::chooseOnBrief, onUndo = ::undoBrief, onRowAct = ::rowActOnBrief),
+        brief = BriefActions(onToggle = ::toggleBrief, onFold = ::foldBrief, onGotIt = { actOnBrief("ack", BriefReceipt.Acked) }, onSnooze = { actOnBrief("snooze", BriefReceipt.Snoozed) }, onSkip = { actOnBrief("skip", BriefReceipt.Skipped) }, onStart = ::startFromBrief, onChoose = ::chooseOnBrief, onUndo = ::undoBrief, onRowAct = ::rowActOnBrief),
         onStop = ::stop, onSendNow = ::sendNow, onRetry = ::retry,
         onBackToMain = ::backToMain, onOpenChat = ::openThread,
         onUndo = ::noticeAction, onDismissNotice = { _state.update { it.copy(notice = null) } },
@@ -242,6 +243,8 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
             is ChatEvent.Lagged -> viewModelScope.launch { reconcile() }
             // HQ already had a message that waited here: its saved copy is read in its place.
             is ChatEvent.Duplicate -> event.threadId?.takeIf { it == _state.value.threadId }?.let { id -> viewModelScope.launch { loadMessages(id) } }
+            // Answered on another device, or a new one was made.
+            is ChatEvent.BriefsChanged -> viewModelScope.launch { refreshBrief() }
             is ChatEvent.TopicsSync -> {
                 topics.onSync(event)
                 topicChats.refresh()
@@ -531,10 +534,16 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
     /** What HQ has for the brief slot right now. Keeps the last answer when HQ is not reachable, and shows none from an HQ without the route. */
     private suspend fun refreshBrief() {
         val found = try { client.currentBrief() } catch (e: HqUnavailable) { return }
-        _state.update { it.copy(brief = found) }
+        _state.update { if (it.brief?.id == found?.id) it.copy(brief = found) else it.copy(brief = found, briefOpen = false, briefFailed = false, briefRefused = null) }
     }
 
     private fun toggleBrief() = _state.update { it.copy(briefOpen = !it.briefOpen) }
+
+    private fun foldBrief() {
+        val folded = !_state.value.briefFolded
+        briefFold.write(folded)
+        _state.update { it.copy(briefFolded = folded) }
+    }
 
     /** The line that replaces the card for a few seconds; it clears itself unless a newer one took its place. */
     private fun showBriefReceipt(what: BriefReceipt, id: String) {
@@ -547,9 +556,12 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    /** Says why in HQ's own words when it gave any. A card HQ says is over was answered elsewhere or its day has ended, so it is read again and goes. */
     private fun briefTapFailed(e: Exception) {
         android.util.Log.w("ChatViewModel", "a tap on the brief did not go through", e)
-        _state.update { it.copy(briefBusy = false, briefFailed = true, briefRefused = null) }
+        val hq = e as? HqUnavailable
+        _state.update { it.copy(briefBusy = false, briefFailed = true, briefRefused = Briefs.whyFailed(hq?.status ?: 0, hq?.serverMessage)) }
+        if (Briefs.isOver(hq?.status ?: 0)) viewModelScope.launch { refreshBrief() }
     }
 
     /** Got it, Later today or Skip today: HQ is told, and the card becomes one line with Undo. */
@@ -952,7 +964,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
         }
         sessions.cancelPoll()
         _state.update {
-            ChatUiState(connected = it.connected, draft = drafts.read(draftKey(null)), chats = it.chats, suggestions = it.suggestions, now = it.now, nowShowAt = it.nowShowAt, laterSupported = it.laterSupported, pillChoices = it.pillChoices, answeredOffers = it.answeredOffers, pillsCleared = it.pillsCleared, offline = it.offline)
+            ChatUiState(connected = it.connected, draft = drafts.read(draftKey(null)), chats = it.chats, suggestions = it.suggestions, now = it.now, nowShowAt = it.nowShowAt, laterSupported = it.laterSupported, pillChoices = it.pillChoices, answeredOffers = it.answeredOffers, pillsCleared = it.pillsCleared, offline = it.offline, briefFolded = it.briefFolded)
         }
         mergeQueued()
     }

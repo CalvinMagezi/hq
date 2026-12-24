@@ -349,12 +349,13 @@ pub fn carry_for(db: &Database, today: &str) -> Result<Vec<String>> {
     })
 }
 
-/// Every task put on a later brief, whatever day it leads.
-pub fn carried(db: &Database) -> Result<BTreeSet<String>> {
+/// Tasks put on tomorrow's brief on `today`. One put off on an earlier day is due on today's card,
+/// so it is not here.
+pub fn carried_past(db: &Database, today: &str) -> Result<BTreeSet<String>> {
     db.with_conn(|c| {
         let ids = c
-            .prepare("SELECT task_id FROM brief_carry")?
-            .query_map([], |r| r.get(0))?
+            .prepare("SELECT task_id FROM brief_carry WHERE day >= ?1")?
+            .query_map(params![today], |r| r.get(0))?
             .collect::<rusqlite::Result<_>>()?;
         Ok(ids)
     })
