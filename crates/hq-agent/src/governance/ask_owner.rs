@@ -294,7 +294,7 @@ impl AskOwnerTool {
 
 /// In tests a wait is a few polls, not seconds.
 fn wait_for(secs: u64) -> Duration {
-    if cfg!(test) {
+    if cfg!(any(test, feature = "test-util")) {
         APPROVAL_POLL * 3
     } else {
         Duration::from_secs(secs)
