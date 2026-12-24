@@ -790,7 +790,7 @@ pub(crate) fn say_pictures(
 impl CopilotProvider {
     pub fn new() -> Self {
         Self {
-            http: crate::http::SHARED_HTTP_CLIENT.clone(),
+            http: crate::http::chat_client(),
             session_override: None,
         }
     }
@@ -801,7 +801,7 @@ impl CopilotProvider {
     #[cfg(test)]
     fn new_with_base_and_token(base_url: &str, token: &str) -> Self {
         Self {
-            http: crate::http::SHARED_HTTP_CLIENT.clone(),
+            http: crate::http::chat_client(),
             session_override: Some(SessionToken {
                 jwt: token.to_string(),
                 api_base: Some(base_url.to_string()),

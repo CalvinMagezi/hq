@@ -342,6 +342,8 @@ async fn dispatch(state: &Arc<WsState>, text: &str) {
                 .presence(&client, looking, std::time::Instant::now());
             if looking {
                 crate::owner_seen::note(state, &client, hq_db::owner_presence::KIND_LOOKING);
+                // The next message is likely soon: keep the way to the model open for it.
+                tokio::spawn(hq_llm::warm::owner_is_looking());
             }
             crate::topic_idle::note_presence(state, looking).await;
         }
