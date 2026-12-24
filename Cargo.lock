@@ -4796,6 +4796,7 @@ dependencies = [
  "chrono",
  "dirs",
  "encoding_rs",
+ "html5ever 0.39.0",
  "image",
  "quick-xml 0.42.0",
  "regex",

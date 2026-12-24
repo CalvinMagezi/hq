@@ -19,6 +19,7 @@ mod numfmt;
 mod odf;
 mod ods;
 pub mod package;
+pub mod page;
 mod pdf;
 mod pdf_layout;
 mod pptx;
@@ -34,6 +35,7 @@ mod text;
 mod xlsx_charts;
 mod xlsx_features;
 mod xlsx_formats;
+mod xml_depth;
 mod xmlconv;
 
 use std::path::Path;
@@ -416,11 +418,28 @@ pub async fn convert_bytes(
     })
 }
 
+/// Stack for a reader. Readers call themselves for each level of nesting, and one held to
+/// `xml_depth::MAX_DEPTH` levels can still need more than the 2 MB a pool thread has. Only what
+/// is used takes memory.
+const READER_STACK: usize = 32 * 1024 * 1024;
+
+/// Runs a reader on a thread of its own with [`READER_STACK`].
+fn with_room<T: Send + 'static>(
+    f: impl FnOnce() -> Result<T, ConvertError> + Send + 'static,
+) -> Result<T, ConvertError> {
+    std::thread::Builder::new()
+        .name("hq-convert".into())
+        .stack_size(READER_STACK)
+        .spawn(f)?
+        .join()
+        .unwrap_or_else(|_| Err(ConvertError::Other("reader stopped".into())))
+}
+
 /// Runs a synchronous reader on the blocking pool.
 async fn blocking<T: Send + 'static>(
     f: impl FnOnce() -> Result<T, ConvertError> + Send + 'static,
 ) -> Result<T, ConvertError> {
-    tokio::task::spawn_blocking(f)
+    tokio::task::spawn_blocking(move || with_room(f))
         .await
         .map_err(|e| ConvertError::Other(format!("reader stopped: {e}")))?
 }
@@ -432,12 +451,11 @@ async fn native(
     read: impl FnOnce(&mut package::Package<'_>) -> Result<ir::Parsed, ConvertError> + Send + 'static,
 ) -> Result<ir::Parsed, ConvertError> {
     let limits = opts.limits.clone();
-    tokio::task::spawn_blocking(move || {
+    blocking(move || {
         let mut pkg = package::Package::open(&bytes, &limits)?;
         read(&mut pkg)
     })
     .await
-    .map_err(|e| ConvertError::Other(format!("reader stopped: {e}")))?
 }
 
 /// A PDF whose text is mostly short lines carrying several numbers is probably a table.
