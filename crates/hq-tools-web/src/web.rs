@@ -128,6 +128,6 @@ use chain::*;
 use client::*;
 use fetch::*;
 use native::*;
-use readable::{embedded_text, extract_article};
+use readable::{all_text, embedded_text, extract_article};
 use sanitize::*;
 use types::*;

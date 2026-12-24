@@ -30,6 +30,9 @@ calamine = { version = "0.39", features = ["chrono"] }
 # Already in the lockfile through calamine; the pre-scan in `ingest/sheet_guard.rs` streams with it.
 quick-xml = "0.42"
 scraper = { workspace = true }
+# The parser under scraper, driven piece by piece so a page can be stopped while it is read. Keep it
+# at the version scraper uses.
+html5ever = "0.39"
 encoding_rs = "0.8"
 sha2 = { workspace = true }
 chrono = { workspace = true }

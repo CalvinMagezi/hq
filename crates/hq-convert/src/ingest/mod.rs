@@ -19,6 +19,7 @@ mod numfmt;
 mod odf;
 mod ods;
 pub mod package;
+pub mod page;
 mod pdf;
 mod pdf_layout;
 mod pptx;
@@ -34,6 +35,7 @@ mod text;
 mod xlsx_charts;
 mod xlsx_features;
 mod xlsx_formats;
+mod xml_depth;
 mod xmlconv;
 
 use std::path::Path;
@@ -416,12 +418,29 @@ pub async fn convert_bytes(
     })
 }
 
-/// Runs a synchronous reader on the blocking pool. A file that trips a parser (a panic) is an
-/// error for that file, not the end of HQ.
+/// Stack for a reader. Readers call themselves for each level of nesting, and one held to
+/// `xml_depth::MAX_DEPTH` levels can still need more than the 2 MB a pool thread has. Only what
+/// is used takes memory.
+const READER_STACK: usize = 32 * 1024 * 1024;
+
+/// Runs a reader on a thread of its own with [`READER_STACK`]. A file that trips a parser (a panic)
+/// is an error for that file, not the end of HQ.
+fn with_room<T: Send + 'static>(
+    f: impl FnOnce() -> Result<T, ConvertError> + Send + 'static,
+) -> Result<T, ConvertError> {
+    std::thread::Builder::new()
+        .name("hq-convert".into())
+        .stack_size(READER_STACK)
+        .spawn(|| hq_panics::guarded(f))?
+        .join()
+        .unwrap_or_else(|_| Err(ConvertError::Other("reader stopped".into())))
+}
+
+/// Runs a synchronous reader on the blocking pool.
 async fn blocking<T: Send + 'static>(
     f: impl FnOnce() -> Result<T, ConvertError> + Send + 'static,
 ) -> Result<T, ConvertError> {
-    tokio::task::spawn_blocking(|| hq_panics::guarded(f))
+    tokio::task::spawn_blocking(move || with_room(f))
         .await
         .map_err(|e| ConvertError::Other(format!("reader stopped: {e}")))?
 }
