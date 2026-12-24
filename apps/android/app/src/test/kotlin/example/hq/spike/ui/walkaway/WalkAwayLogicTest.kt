@@ -33,4 +33,11 @@ class WalkAwayLogicTest {
         assertEquals(2 to 10, WalkAwayLogic.hoursAndMinutes(130))
         assertEquals(0 to 0, WalkAwayLogic.hoursAndMinutes(-3))
     }
+
+    @Test fun aLostConnectionKeepsWalkAwayOnlyUntilItsOwnEnd() {
+        val on = WalkAwayStatus(active = true, endsAtSecs = 10_000, minutesLeft = 60)
+        assertEquals(on.copy(minutesLeft = 2), WalkAwayLogic.unheard(on, nowSecs = 9_881))
+        assertEquals(on.copy(active = false, minutesLeft = 0), WalkAwayLogic.unheard(on, nowSecs = 10_000))
+        assertEquals(WalkAwayStatus(), WalkAwayLogic.unheard(WalkAwayStatus(), nowSecs = 10_000))
+    }
 }

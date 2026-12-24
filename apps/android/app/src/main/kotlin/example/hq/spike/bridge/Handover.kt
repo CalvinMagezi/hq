@@ -19,7 +19,8 @@ import kotlinx.coroutines.withTimeoutOrNull
 /** What a planned move came to. */
 sealed interface MoveOutcome {
     data object Done : MoveOutcome
-    class Failed(val reason: String) : MoveOutcome
+    /** [unchanged]: the other phone was not asked for anything yet, so the words can be put right and tried again. */
+    class Failed(val reason: String, val unchanged: Boolean = false) : MoveOutcome
 }
 
 /**
@@ -172,7 +173,7 @@ object Handover {
     suspend fun move(context: Context, peerId: String, words: String, step: (String) -> Unit): MoveOutcome {
         val app = context.applicationContext
         step("Checking the backup words.")
-        Takeover.checkWords(app, words)?.let { return MoveOutcome.Failed(it) }
+        Takeover.checkWords(app, words)?.let { return MoveOutcome.Failed(it, unchanged = true) }
         step("Asking that phone to turn its HQ down and take a last backup.")
         BridgeSupervisor.resetHandover()
         if (!BridgeSupervisor.send(BridgeWire.handoverRequest(peerId))) return MoveOutcome.Failed("Pairing is off. Switch it on and try again.")

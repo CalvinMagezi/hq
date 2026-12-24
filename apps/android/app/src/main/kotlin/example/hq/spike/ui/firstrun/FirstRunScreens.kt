@@ -32,6 +32,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.key
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -67,8 +68,10 @@ fun FirstRunHost(ui: FirstRunUi, actions: FirstRunActions) {
     val step = ui.step ?: return
     val locked = ui.busy || ui.restoring
     BackHandler(enabled = (step != Step.Welcome && step != Step.Moved) || locked) { if (!locked) actions.onBack() }
+    // Each step opens at its top, not as far down as the one before was scrolled.
+    val scroll = key(step) { rememberScrollState() }
     Column(
-        Modifier.fillMaxSize().background(Mts.Surface000).statusBarsPadding().navigationBarsPadding().sideSafe().imePadding().verticalScroll(rememberScrollState()).padding(horizontal = 24.dp, vertical = 24.dp),
+        Modifier.fillMaxSize().background(Mts.Surface000).statusBarsPadding().navigationBarsPadding().sideSafe().imePadding().verticalScroll(scroll).padding(horizontal = 24.dp, vertical = 24.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
         when (step) {
