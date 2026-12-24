@@ -14,12 +14,14 @@ const schema = z.object({
 });
 
 // Scrollable code and tables must be reachable by keyboard, and a table header cell needs a name.
-const accessible = (html: string) =>
-  html
+const accessible = (html: string) => {
+  let tables = 0;
+  return html
     .replace(/<pre>/g, '<pre tabindex="0">')
-    .replace(/<table>/g, '<div class="table-scroll" role="region" aria-label="Table" tabindex="0"><table>')
+    .replace(/<table>/g, () => `<div class="table-scroll" role="region" aria-label="Table ${(tables += 1)}" tabindex="0"><table>`)
     .replace(/<\/table>/g, '</table></div>')
     .replace(/<th>\s*<\/th>/g, '<th><span class="visually-hidden">Item</span></th>');
+};
 
 const repoDocs: Loader = {
   name: 'repo-docs',

@@ -1,0 +1,18 @@
+---
+import { stableBuild } from '../data/site';
+
+interface Props {
+  since: number;
+}
+
+const waiting = (await stableBuild()) < Astro.props.since;
+---
+
+{waiting && <span class="tag tag-blue">Test version</span>}
+
+<style>
+  .tag {
+    align-self: flex-start;
+    justify-self: start;
+  }
+</style>
