@@ -44,6 +44,7 @@ import androidx.compose.ui.unit.em
 import example.hq.spike.R
 import example.hq.spike.data.TopicDetail
 import example.hq.spike.ui.chat.blocks.BlockActions
+import example.hq.spike.ui.chat.blocks.ReplyBody
 import example.hq.spike.ui.shell.HqIcons
 import example.hq.spike.ui.theme.HqType
 import example.hq.spike.ui.theme.Mts
@@ -68,6 +69,11 @@ object TopicPages {
     /** The chips under the title: pull requests, tasks and helpers that belong to the topic, each only when there are some. */
     fun chipCounts(detail: TopicDetail?): Triple<Int, Int, Int> =
         if (detail == null) Triple(0, 0, 0) else Triple(detail.pullRequests.size, detail.tasks.size, detail.sessions.size)
+
+    /** "Where it stands" for reading: the message codes HQ's own model looks things up by, "(m:1a2b3c4d)", are left out. */
+    fun stands(summary: String?): String? = summary?.replace(MESSAGE_CODES, "")?.trim()?.takeIf { it.isNotEmpty() }
+
+    private val MESSAGE_CODES = Regex("[ \\t]*[(\\[]\\s*(?:[mf]:[0-9a-fA-F]{6,}[\\s,;]*)+[)\\]]")
 }
 
 /**
@@ -174,7 +180,7 @@ private fun TopicMessages(state: ChatUiState, page: TopicPage, actions: ChatActi
                 }
             }
             // The top of the list: what the topic holds, where it stands, and why edit is off here.
-            item(key = "head") { TopicTop(page) }
+            item(key = "head") { TopicTop(page, blocks) }
         }
         // With topic chats a message from here does not wait for the chat underneath.
         if (!state.topics.hasChats && state.running && state.live != null || state.offline) QueueNote(state)
@@ -193,7 +199,7 @@ private fun QueueNote(state: ChatUiState) {
 
 /** The chips, "Where it stands" and the note that edit is off, above the first message. */
 @Composable
-private fun TopicTop(page: TopicPage) {
+private fun TopicTop(page: TopicPage, blocks: BlockActions) {
     val (prs, tasks, helpers) = remember(page.detail) { TopicPages.chipCounts(page.detail) }
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         if (prs + tasks + helpers > 0) {
@@ -203,11 +209,12 @@ private fun TopicTop(page: TopicPage) {
                 if (helpers > 0) Pill(pluralStringResource(R.plurals.topic_chip_helpers, helpers, helpers))
             }
         }
-        page.detail?.summary?.let { summary ->
+        val summary = remember(page.detail) { TopicPages.stands(page.detail?.summary) }
+        if (summary != null) {
             val shape = RoundedCornerShape(12.dp)
             Column(Modifier.fillMaxWidth().clip(shape).background(Mts.Surface100).border(1.dp, Mts.Hairline, shape).padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text(stringResource(R.string.topic_where_it_stands).uppercase(), style = HqType.Group.copy(letterSpacing = 0.06.em), color = Mts.InkMuted)
-                Text(summary, style = HqType.BodySm, color = Mts.Ink)
+                ReplyBody(summary, blocks)
             }
         }
         Text(stringResource(R.string.topic_edit_off), style = HqType.Caption, color = Mts.InkMuted)
