@@ -106,6 +106,7 @@ mod teams_api;
 mod thread_search_api;
 mod threads_api;
 pub mod tls;
+mod topic_cards_api;
 mod topic_chat_api;
 mod topic_idle;
 mod topic_notes_api;

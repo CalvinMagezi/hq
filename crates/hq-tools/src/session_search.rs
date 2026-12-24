@@ -15,6 +15,7 @@ use rusqlite::params;
 use serde_json::{Value, json};
 use std::sync::Arc;
 
+use crate::topic_find;
 use crate::vault::QueryEmbedder;
 use hq_tool_api::registry::HqTool;
 
@@ -40,6 +41,11 @@ pub struct SearchFilters {
 pub struct SearchOutcome {
     pub messages: Vec<MessageHit>,
     pub summaries: Vec<FoldHit>,
+    /// The topics the words are about, best first, as a model may see them. Only when the search
+    /// was not already inside one.
+    pub topics: Vec<Value>,
+    /// The topic each message is filed in, as `#tag`, by message id.
+    pub filed_in: std::collections::HashMap<String, String>,
 }
 
 /// The Provider side of `SessionSearchTool`'s Definition/Consumer split: how a search is run.
@@ -48,6 +54,9 @@ pub struct SearchOutcome {
 pub trait SessionSearchProvider: Send + Sync {
     async fn search(&self, filters: SearchFilters) -> Result<SearchOutcome>;
 }
+
+/// Most topics one search names.
+const MAX_TOPICS: usize = 4;
 
 /// Similarity under which a meaning match is noise for the local Model2Vec model.
 const MIN_MEANING_SIMILARITY: f32 = 0.45;
@@ -99,6 +108,15 @@ impl SessionSearchProvider for SqliteSessionSearchProvider {
             },
             None => None,
         };
+        let topics_on = crate::topic_read::topics_on(&self.db);
+        let topics = if topics_on && filters.topic_id.is_none() {
+            let found =
+                topic_find::find(&self.db, self.embedder.as_ref(), &filters.query, MAX_TOPICS)
+                    .await?;
+            topic_find::shown_all(&self.db, &found)?
+        } else {
+            Vec::new()
+        };
         self.db.with_conn(|conn| {
             let asked = match &filters.session_id {
                 Some(id) => hq_db::turn_sessions::message_for_session(conn, id)?,
@@ -114,7 +132,7 @@ impl SessionSearchProvider for SqliteSessionSearchProvider {
             messages.truncate(usize::try_from(filters.limit).unwrap_or_default());
             // No topic named: the topic the owner is in is a tiebreaker. Its hits come first in the
             // order the search gave them, and every other hit is still there after them.
-            if filters.topic_id.is_none() && crate::topic_read::topics_on(&self.db) {
+            if filters.topic_id.is_none() && topics_on {
                 prefer_the_topic_in_front(conn, &mut messages);
             }
             // Fold summaries are cut by date and mix subjects, so a topic search has none.
@@ -137,9 +155,20 @@ impl SessionSearchProvider for SqliteSessionSearchProvider {
                 }
             }
             summaries.truncate(5);
+            let mut filed_in = std::collections::HashMap::new();
+            if topics_on {
+                for m in &messages {
+                    let id = &m.message.message_id;
+                    if let Some(t) = hq_db::topics::store::topic_of_message(conn, id)? {
+                        filed_in.insert(id.clone(), format!("#{}", t.tag));
+                    }
+                }
+            }
             Ok(SearchOutcome {
                 messages,
                 summaries,
+                topics,
+                filed_in,
             })
         })
     }
@@ -263,9 +292,9 @@ impl HqTool for SessionSearchTool {
     }
 
     fn description(&self) -> &str {
-        "Search earlier chat history: messages by keywords, role, thread and date, plus the \
-         summaries that older parts of long chats were folded into. A folded message says which \
-         summary (f:...) stands for it; history_restore returns the originals."
+        "Search earlier chat history: messages, the summaries older parts were folded into, and the \
+         topics the words are about. A folded message names its summary (f:...); history_restore \
+         returns the originals."
     }
 
     fn behavioral_prompt(&self) -> Option<&str> {
@@ -282,34 +311,32 @@ impl HqTool for SessionSearchTool {
             "type": "object",
             "properties": {
                 "query": {
-                    "type": "string",
-                    "description": "Words to search for in messages and summaries."
+                    "type": "string"
                 },
                 "thread_id": {
                     "type": "string",
-                    "description": "Only this chat thread."
+                    "description": "Only this chat."
                 },
                 "role": {
                     "type": "string",
-                    "description": "Only messages from this role, \"user\" or \"assistant\"."
+                    "enum": ["user", "assistant"]
                 },
                 "after": {
                     "type": "string",
-                    "description": "Only messages after this ISO-8601 time."
+                    "description": "ISO-8601."
                 },
                 "before": {
                     "type": "string",
-                    "description": "Only messages before this ISO-8601 time."
+                    "description": "ISO-8601."
                 },
                 "topic": {
                     "type": "string",
-                    "description": "Only this topic's messages: its tag from the topic list."
+                    "description": "Only this topic, by #tag."
                 },
                 "limit": {
                     "type": "integer",
                     "default": 20,
-                    "maximum": 100,
-                    "description": "Max messages."
+                    "maximum": 100
                 }
             },
             "required": ["query"]
@@ -380,6 +407,9 @@ impl HqTool for SessionSearchTool {
                     "content": h.message.content,
                     "created_at": h.message.created_at,
                 });
+                if let Some(tag) = outcome.filed_in.get(&h.message.message_id) {
+                    v["topic"] = json!(tag);
+                }
                 if let Some(f) = h.folded_into {
                     v["folded_into"] = json!(f);
                 }
@@ -391,6 +421,9 @@ impl HqTool for SessionSearchTool {
             out["note"] = json!(
                 "nothing found in that topic: the tag may be wrong (use one from the topic list) or the words may not appear there"
             );
+        }
+        if !outcome.topics.is_empty() {
+            out["topics"] = json!(outcome.topics);
         }
         if !outcome.summaries.is_empty() {
             out["summaries"] = json!(outcome.summaries);
@@ -567,17 +600,17 @@ impl HqTool for HistoryRestoreTool {
             "properties": {
                 "ref": {
                     "type": "string",
-                    "description": "A fold ref (f:1a2b3c4d) from an \"Earlier in this chat\" summary or session_search, a message ref (m:1a2b3c4d), or a topic tag (#website)."
+                    "description": "f:1a2b3c4d, m:1a2b3c4d or a topic's #tag."
                 },
                 "thread_id": {
                     "type": "string",
-                    "description": "Only look in this chat thread."
+                    "description": "Only this chat."
                 },
                 "around": {
                     "type": "integer",
                     "default": 3,
                     "maximum": 20,
-                    "description": "With a message ref: how many messages before and after it to include."
+                    "description": "With m:..., how many messages on each side."
                 }
             },
             "required": ["ref"]
@@ -642,7 +675,7 @@ mod provider_injection_tests {
                         folded_into: None,
                     })
                     .collect(),
-                summaries: Vec::new(),
+                ..SearchOutcome::default()
             })
         }
     }

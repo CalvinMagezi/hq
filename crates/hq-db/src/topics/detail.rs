@@ -131,6 +131,8 @@ pub fn detail(conn: &Connection, topic: &TopicRow) -> Result<TopicDetail> {
         folders: Vec::new(),
         // Whether a reply is running is the server's to know, so the route adds this too.
         chat: None,
+        recent: super::starters::recent(conn, topic)?,
+        starters: super::starters::for_topic(conn, topic, chrono::Utc::now())?,
     })
 }
 
