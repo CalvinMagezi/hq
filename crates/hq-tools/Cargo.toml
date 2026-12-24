@@ -9,6 +9,7 @@ tempfile = "3"
 hq-host = { workspace = true }
 hq-lease = { workspace = true }
 hq-mods = { workspace = true }
+hq-lockbox = { workspace = true }
 hq-core = { workspace = true }
 hq-tool-api = { workspace = true }
 hq-finance = { workspace = true }

@@ -60,7 +60,8 @@ fun SecretRequestCard(
     ) {
         Text(stringResource(R.string.secret_request_title), style = HqType.BodyBold, color = Mts.Ink)
         Text(
-            stringResource(R.string.secret_request_target, request.host, "${request.cwd}/${request.envFile}"),
+            if (request.targetKind == SecretWords.LOCKBOX) request.envFile
+            else stringResource(R.string.secret_request_target, request.host, "${request.cwd}/${request.envFile}"),
             style = HqType.BodySm.copy(fontFamily = FontFamily.Monospace), color = Mts.InkMuted, modifier = Modifier.testTag("secret-target"),
         )
         if (request.reason.isNotBlank()) Text(request.reason, style = HqType.BodySm, color = Mts.Ink)
@@ -105,7 +106,7 @@ fun SecretReceiptCard(receipt: SecretResolution, modifier: Modifier = Modifier) 
 
 /** Holds the window secure while [active] (a line is being typed in or holds a value), and lets go when it is not, or the card is dismissed or answered. */
 @Composable
-private fun SecretEntryGuard(active: Boolean) {
+internal fun SecretEntryGuard(active: Boolean) {
     val window = activityOf(LocalContext.current)?.window ?: return
     DisposableEffect(window, active) {
         if (active) SecretEntryWindow.hold(window)

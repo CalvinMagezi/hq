@@ -79,6 +79,7 @@ pub(crate) const CATALOGUE: &[ToolSpec] = &[
     #[cfg(feature = "gws")]
     spec("google_workspace", Surfaces::Mcp, google_workspace),
     spec("github", Surfaces::Both, github),
+    spec("lockbox", Surfaces::Chat, lockbox),
     spec("advisor", Surfaces::Chat, advisor).db(),
     // The machine.
     spec("coding", Surfaces::Both, coding_files),
@@ -500,6 +501,14 @@ fn github(s: &ToolServices) -> Tools {
         .map(|c| c.github_write.repos.clone())
         .unwrap_or_default();
     hq_tools::github::create_github_tools(&repos)
+}
+
+/// The owner's keys, by name. The chat only: a helper or an outside agent asks for its own.
+fn lockbox(_: &ToolServices) -> Tools {
+    vec![
+        Box::new(hq_tools::lockbox::LockboxTool),
+        Box::new(hq_tools::lockbox::LockboxCallTool),
+    ]
 }
 
 /// A second opinion from another model family, read from `advisor:` in the config.

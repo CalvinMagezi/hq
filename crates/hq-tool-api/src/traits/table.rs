@@ -276,6 +276,9 @@ pub(super) const TABLE: &[(&str, &[Trait])] = &[
     ("github_read", &[UntrustedSource]),
     ("web_fetch", &[UntrustedSource, SeenUrlSource, NoticeR1, EagerPhone]),
     ("web_search", &[UntrustedSource, SeenUrlSource, EagerPhone, CapabilityFloor]),
+    // lockbox
+    ("lockbox", &[]),
+    ("lockbox_call", &[UntrustedSource, Outward, OwnerAttested]),
     // workspace
     ("google_workspace", &[ConnectorConfirm, UntrustedSource, ZoneB, Outward]),
     // (the chat's own tools, not HqTools)

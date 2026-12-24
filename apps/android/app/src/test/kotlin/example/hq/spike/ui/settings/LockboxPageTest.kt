@@ -1,0 +1,127 @@
+package example.hq.spike.ui.settings
+
+import androidx.activity.ComponentActivity
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performTextInput
+import example.hq.spike.data.LockboxItem
+import example.hq.spike.data.LockboxPermission
+import example.hq.spike.data.LockboxState
+import example.hq.spike.data.LockboxUse
+import example.hq.spike.data.NewLockboxKey
+import example.hq.spike.ui.secrets.SecretEntryWindow
+import example.hq.spike.ui.theme.HqTheme
+import java.time.Instant
+import org.json.JSONObject
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
+
+/** The Lockbox page: what is in it, putting one in, taking permission back, and shutting it. */
+@RunWith(RobolectricTestRunner::class)
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+@Config(sdk = [35], qualifiers = "w390dp-h2000dp-xxhdpi")
+class LockboxPageTest {
+    @get:Rule val rule = createAndroidComposeRule<ComponentActivity>()
+
+    @org.junit.Before fun english() = java.util.Locale.setDefault(java.util.Locale.ENGLISH)
+
+    private val now = Instant.parse("2026-12-24T12:00:00Z")
+    private val box = LockboxState(
+        items = listOf(LockboxItem("notes", "Notes, work", listOf("api.example.com"), true)), shut = false, trouble = null,
+        permissions = listOf(LockboxPermission(JSONObject().put("agent", "Claude"), "Claude", "notes", mayChange = false)),
+        uses = listOf(LockboxUse(now.epochSecond - 300, "HQ", "notes", "GET api.example.com", ok = false)),
+    )
+    private val done = mutableListOf<String>()
+    private var added: NewLockboxKey? = null
+
+    private fun show(b: LockboxState? = box, unread: Boolean = false, error: String? = null) {
+        val actions = LockboxActions(
+            onAdd = { added = it; true }, onRemove = { done += "remove $it" }, onSwitch = { n, on -> done += "$n $on" },
+            onShut = { done += "shut $it" }, onTakeBack = { done += "back ${it.whoName}" }, onRetry = { done += "retry" },
+        )
+        rule.setContent { HqTheme { LockboxContent(b, unread, busy = false, error = error, actions = actions, now = now) } }
+    }
+
+    private fun tap(text: String) = rule.onNodeWithText(text).performScrollTo().performClick()
+
+    @Test fun aKeySaysWhereItGoesWhoMayUseItAndWhatDid() {
+        show()
+        rule.onNodeWithText("Sent only to api.example.com").assertIsDisplayed()
+        rule.onNodeWithText("May read with Notes, work").performScrollTo().assertIsDisplayed()
+        rule.onNodeWithText("HQ \u00b7 GET api.example.com \u00b7 refused \u00b7 5 min ago").performScrollTo().assertIsDisplayed()
+        tap("Revoke")
+        tap("Turn off")
+        tap("Shut the Lockbox")
+        assertEquals(listOf("back Claude", "notes false", "shut true"), done)
+    }
+
+    @Test fun removingAsksOnceMore() {
+        show()
+        tap("Remove")
+        assertTrue(done.isEmpty())
+        tap("Remove for good")
+        assertEquals(listOf("remove notes"), done)
+    }
+
+    @Test fun aShutLockboxOffersToOpen() {
+        show(box.copy(shut = true, trouble = "x"))
+        rule.onNodeWithText("The Lockbox is shut").assertIsDisplayed()
+        tap("Open the Lockbox")
+        assertEquals(listOf("shut false"), done)
+    }
+
+    @Test fun aFailedReadSaysSoAndNeverSaysEmpty() {
+        show(null, unread = true)
+        rule.onNodeWithText("Your Lockbox could not be loaded").assertIsDisplayed()
+        tap("Try again")
+        assertEquals(listOf("retry"), done)
+    }
+
+    @Test fun aTypedKeyGoesOutOnceAndTheWindowIsSecureWhileItIsThere() {
+        show(box.copy(items = emptyList(), permissions = emptyList(), uses = emptyList()))
+        rule.onNodeWithTag("lockbox-add").performScrollTo().performClick()
+        rule.onNodeWithTag("lockbox-save").performScrollTo().assertIsNotEnabled()
+        assertFalse(SecretEntryWindow.held(rule.activity.window))
+        rule.onNodeWithTag("lockbox-key").performScrollTo().performTextInput("sk-test")
+        rule.waitForIdle()
+        assertTrue(SecretEntryWindow.held(rule.activity.window))
+        rule.onNodeWithTag("lockbox-label").performScrollTo().performTextInput("Notes, work")
+        rule.onNodeWithTag("lockbox-sites").performScrollTo().performTextInput("api.example.com")
+        rule.onNodeWithTag("lockbox-save").performScrollTo().assertIsEnabled().performClick()
+        rule.waitForIdle()
+        val key = added!!
+        assertEquals("notes-work", key.name)
+        assertEquals("bearer", key.sendAs)
+        assertEquals(mapOf("key" to "sk-test"), key.values)
+        assertFalse(key.replace)
+        assertFalse(SecretEntryWindow.held(rule.activity.window))
+    }
+
+    @Test fun theFormKnowsWhatEachWayNeeds() {
+        val key = mapOf("key" to "k")
+        assertNull(LockboxFacts.newKey("Notes", "", LockboxSend.Bearer, "", key, null))
+        assertNull(LockboxFacts.newKey("Notes", "a.example.com", LockboxSend.Header, " ", key, null))
+        assertEquals("header:X-Key", LockboxFacts.newKey("Notes", "a.example.com", LockboxSend.Header, "X-Key", key, null)!!.sendAs)
+        assertNull(LockboxFacts.newKey("Notes", "a.example.com", LockboxSend.Basic, "", mapOf("username" to "me"), null))
+        assertTrue(LockboxFacts.newKey("Notes, work", "a.example.com", LockboxSend.Bearer, "", key, box.copy(items = listOf(LockboxItem("notes-work", "", emptyList(), true))))!!.replace)
+        assertEquals(listOf("a.example.com", "b.example.com"), LockboxFacts.sites("a.example.com, b.example.com\n"))
+    }
+
+    @Test fun theLockboxIsUnderWhatHqMayDo() {
+        assertEquals(listOf(SettingsPage.Safety, SettingsPage.Lockbox), SettingsRoutes.stack("lockbox"))
+    }
+}

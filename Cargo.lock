@@ -4332,6 +4332,7 @@ dependencies = [
  "hq-core",
  "hq-db",
  "hq-llm",
+ "hq-lockbox",
  "hq-memory",
  "hq-syntax",
  "hq-tool-api",
@@ -4459,6 +4460,7 @@ dependencies = [
  "hq-host",
  "hq-lease",
  "hq-llm",
+ "hq-lockbox",
  "hq-mcp",
  "hq-memory",
  "hq-net",
@@ -4789,6 +4791,23 @@ dependencies = [
  "tokio-stream",
  "tracing",
  "wiremock",
+]
+
+[[package]]
+name = "hq-lockbox"
+version = "0.9.2"
+dependencies = [
+ "base64 0.22.1",
+ "chacha20poly1305",
+ "rand 0.8.8",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tracing",
+ "url",
+ "zeroize",
 ]
 
 [[package]]
@@ -5180,6 +5199,7 @@ dependencies = [
  "hq-host",
  "hq-lease",
  "hq-llm",
+ "hq-lockbox",
  "hq-memory",
  "hq-mods",
  "hq-syntax",
@@ -5278,6 +5298,7 @@ dependencies = [
  "hq-convert",
  "hq-core",
  "hq-llm",
+ "hq-lockbox",
  "hq-tool-api",
  "html2text",
  "regex",
@@ -5386,6 +5407,7 @@ dependencies = [
  "hq-finance",
  "hq-host",
  "hq-llm",
+ "hq-lockbox",
  "hq-mcp",
  "hq-memory",
  "hq-panics",

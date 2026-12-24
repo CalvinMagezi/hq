@@ -1,0 +1,55 @@
+import { describe, expect, test } from 'bun:test'
+import { renderToStaticMarkup } from 'react-dom/server'
+import { nameFrom, siteName, sitesFrom, whoName, type Lockbox } from '~/lib/lockboxApi'
+import { LockboxView } from './LockboxView'
+
+const none = () => {}
+const box = (over: Partial<Lockbox> = {}): Lockbox => ({
+  items: [
+    { name: 'notes', label: 'Notes, work', kind: 'api_key', origins: ['https://api.example.com'], send_as: 'bearer', on: true, updated_at: 0 },
+  ],
+  shut: false,
+  trouble: null,
+  permissions: [],
+  uses: [],
+  ...over,
+})
+const show = (b: Lockbox, adding = false) =>
+  renderToStaticMarkup(
+    <LockboxView box={b} busy={false} canChange error={null} adding={adding} onAdding={none} onAdd={none} onRemove={none} onSwitch={none} onShut={none} onDisallow={none} />,
+  )
+
+describe('the Lockbox screen', () => {
+  test('a key is listed by what the owner calls it, with the only places it may go', () => {
+    const html = show(box())
+    expect(html).toContain('Notes, work')
+    expect(html).toContain('api.example.com')
+    expect(html).not.toContain('lockbox-shut')
+  })
+
+  test('after Stop everything it says it is shut and offers to open it', () => {
+    const html = show(box({ shut: true, trouble: 'x' }))
+    expect(html).toContain('lockbox-shut')
+    expect(html).toContain('Open the Lockbox')
+  })
+
+  test('a permission names who holds it and what it allows', () => {
+    const html = show(box({ permissions: [{ who: { agent: 'Claude' }, item: 'notes', access: 'read' }] }))
+    expect(html).toContain('Claude')
+    expect(html).toContain('May read with Notes, work')
+  })
+
+  test('a refused use is said to be refused', () => {
+    const html = show(box({ uses: [{ at: 1_700_000_000, who: 'Claude', item: 'notes', what: 'GET api.example.com', ok: false }] }))
+    expect(html).toContain('refused')
+  })
+
+  test('names, sites and holders are read from plain words', () => {
+    expect(nameFrom('Notion, Work ')).toBe('notion-work')
+    expect(nameFrom('!!')).toBe('')
+    expect(nameFrom('a'.repeat(47) + ' b')).toBe('a'.repeat(47))
+    expect(sitesFrom('a.example.com, b.example.com\n')).toEqual(['a.example.com', 'b.example.com'])
+    expect(siteName('https://a.example.com')).toBe('a.example.com')
+    expect(whoName({ device: 'Air' })).toBe('Air')
+  })
+})

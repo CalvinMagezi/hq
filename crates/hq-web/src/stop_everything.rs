@@ -74,6 +74,8 @@ pub struct Report {
     /// Phone sessions (HQ working on the owner's phone through USB debugging) that were open and
     /// are now ended.
     pub phone_sessions: usize,
+    /// Keys and sign-ins in the Lockbox, which is now shut until the owner opens it.
+    pub lockbox_items: usize,
     /// Terminals HQ had open on a computer, now closed.
     pub terminals_closed: usize,
     /// Helper starts that waited for a slot, now dropped.
@@ -99,6 +101,7 @@ impl Report {
             && self.approvals_voided == 0
             && self.agent_keys_paused == 0
             && self.phone_sessions == 0
+            && self.lockbox_items == 0
             && self.terminals_closed == 0
             && self.waiting_starts == 0
             && self.helpers_stopped == 0
@@ -201,6 +204,12 @@ impl Report {
                 count(self.phone_sessions, "phone session")
             ));
         }
+        if self.lockbox_items > 0 {
+            done.push(format!(
+                "shut the Lockbox with {} in it",
+                count(self.lockbox_items, "key")
+            ));
+        }
         if self.terminals_closed > 0 {
             done.push(format!(
                 "closed {}",
@@ -223,6 +232,9 @@ impl Report {
         };
         if self.helpers_stopped > 0 {
             text.push_str(" Stopped helpers keep their work and can be resumed.");
+        }
+        if self.lockbox_items > 0 {
+            text.push_str(" HQ uses no key of yours until you open the Lockbox in Settings.");
         }
         if !self.failed.is_empty() {
             text.push_str(" Not done: ");
@@ -254,6 +266,11 @@ pub fn run(db: &Database) -> Report {
     let mut report = Report::default();
     let now = chrono::Utc::now().timestamp();
 
+    // The Lockbox first: one small file, and from here on no key of the owner's is used.
+    step(&mut report, "the Lockbox", |r| {
+        r.lockbox_items = shut_lockbox()?;
+        Ok(())
+    });
     // Work inside HQ stops first, so nothing it does next races the steps below.
     step(&mut report, "the work inside HQ", |r| {
         r.runs_cancelled = db.with_conn(|c| hq_db::subagent_runs::cancel_every_open(c, now))?;
@@ -374,6 +391,18 @@ pub fn run(db: &Database) -> Report {
         Ok(())
     });
     report
+}
+
+/// Shuts the Lockbox. Returns how many items that shut in: none when it was shut already, is empty
+/// or is not on this machine.
+fn shut_lockbox() -> anyhow::Result<usize> {
+    let Ok(lockbox) = hq_lockbox::installed() else {
+        return Ok(0);
+    };
+    if lockbox.is_frozen() || lockbox.list().is_empty() {
+        return Ok(0);
+    }
+    Ok(lockbox.freeze()?)
 }
 
 /// Runs one step; a failure becomes a line in the report instead of ending the press.

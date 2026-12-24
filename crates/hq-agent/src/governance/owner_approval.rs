@@ -86,6 +86,9 @@ pub fn needs_owner(tool: &str, category: &str, args: &Value) -> bool {
     if tool == hq_tools::pr_merge::TOOL {
         return hq_tools::pr_merge::changes_repository(args);
     }
+    if tool == hq_tools::lockbox::CALL_TOOL {
+        return hq_tools::lockbox::changes_something(args);
+    }
     if tool == hq_tools::tasks::bulk_plan::TOOL {
         return hq_tools::tasks::bulk_plan::asks_owner(args);
     }
