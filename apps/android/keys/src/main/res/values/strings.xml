@@ -5,6 +5,8 @@
     <string name="select_keyboard">2. Select HQ Keys</string>
     <string name="enable_help">Turn on HQ Keys in Android’s on-screen keyboard settings.</string>
     <string name="select_help">Choose HQ Keys in Android’s keyboard picker.</string>
+    <string name="enable_done">Done: HQ Keys is on.</string>
+    <string name="select_done">Done: HQ Keys is your keyboard.</string>
     <string name="shift">Shift</string>
     <string name="caps_lock">Caps lock</string>
     <string name="clipboard">Clipboard</string>
@@ -18,6 +20,7 @@
     <string name="clip_remove">Delete</string>
     <string name="allow_mic">3. Allow the mic (optional)</string>
     <string name="allow_mic_help">For speaking instead of typing. The HQ app does the listening on this phone.</string>
+    <string name="allow_mic_done">Done: HQ Keys may use the mic.</string>
     <string name="voice_start">Speak</string>
     <string name="voice_stop">Stop listening</string>
     <string name="voice_starting">Getting ready…</string>
@@ -31,6 +34,7 @@
     <string name="voice_needs_android_12">Voice needs Android 12 or newer.</string>
     <string name="forget">Forget learned words</string>
     <string name="forget_help">HQ Keys learns your own words and what usually follows what, on this phone only. Tap to erase that.</string>
+    <string name="forget_sure">Tap again to erase every word it learned. This cannot be undone.</string>
     <string name="forgotten">Erased.</string>
     <string name="speed">Typing speed on this phone</string>
     <string name="speed_none">Type a few words with HQ Keys, then open this screen again.</string>
@@ -38,6 +42,11 @@
     <string name="backspace">Backspace</string>
     <string name="space">Space</string>
     <string name="enter">Enter</string>
+    <string name="enter_go">Go</string>
+    <string name="enter_search">Search</string>
+    <string name="enter_send">Send</string>
+    <string name="enter_next">Next</string>
+    <string name="enter_done">Done</string>
     <string name="show_symbols">Numbers and symbols</string>
     <string name="show_letters">Letters</string>
     <string name="suggestions">Suggestions</string>

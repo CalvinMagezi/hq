@@ -87,13 +87,18 @@ class HqStateTest {
         assertTrue(HqState.parse(json())!!.isLive(now))
     }
 
+    @Test fun aHelperInAStateFromANewerHqIsLeftOutAloneAndTheRestStays() {
+        val newer = HqState.parse(json().replace("waiting", "paused"))!!
+        assertEquals(listOf("First", "Third"), newer.agents.map { it.name })
+        assertEquals(2, newer.approvals)
+    }
+
     @Test fun ignoresAbsentMalformedAndUnsupportedPayloads() {
         assertNull(HqState.parse(null))
         assertNull(HqState.parse("garbage"))
         assertNull(HqState.parse("{}"))
         assertNull(HqState.parse(json(version = 2)))
         assertNull(HqState.parse(json().replace(now.toString(), "$now.5")))
-        assertNull(HqState.parse(json().replace("waiting", "unknown")))
         assertNull(HqState.parse(json().replace("\"approvals\": 2", "\"approvals\": -2")))
     }
 }

@@ -206,8 +206,8 @@ pub fn latest_for(db: &Database, repo: &str, number: u64) -> Result<Option<PrWat
     })
 }
 
-/// Remembers the fingerprint of the failure HQ is about to try to fix.
-pub fn set_signature(db: &Database, id: &str, signature: &str) -> Result<()> {
+/// Remembers the fingerprint of the failure HQ is about to try to fix. `None` forgets it.
+pub fn set_signature(db: &Database, id: &str, signature: Option<&str>) -> Result<()> {
     db.with_conn(|c| {
         c.execute(
             "UPDATE pr_watches SET last_signature = ?2 WHERE id = ?1",
@@ -378,7 +378,7 @@ mod tests {
             last_signature: None,
         };
         create(&db, &new("w-old-aaaa", 100), 5).unwrap();
-        set_signature(&db, "w-old-aaaa", "sig-1").unwrap();
+        set_signature(&db, "w-old-aaaa", Some("sig-1")).unwrap();
         end(&db, "w-old-aaaa", RED, 150).unwrap();
         create(&db, &new("w-new-aaaa", 200), 5).unwrap();
         // A watch of two pull requests says nothing about either one alone.

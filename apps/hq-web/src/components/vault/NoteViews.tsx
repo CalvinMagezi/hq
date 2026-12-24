@@ -61,7 +61,7 @@ export function FolderView({ dirPath, entries, counts, mtimes, onNewHere, onMove
                         {onMove && (
                             <button type="button" className="a-btn quiet compact" onClick={onMove}>
                                 <FolderInput className="a-ic" aria-hidden="true" />
-                                {t('notes_move_folder')}
+                                <span className="an-head-lbl">{t('notes_move_folder')}</span>
                             </button>
                         )}
                         <button type="button" className="a-btn compact" onClick={onNewHere}>

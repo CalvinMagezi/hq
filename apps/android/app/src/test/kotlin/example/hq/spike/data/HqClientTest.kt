@@ -67,6 +67,15 @@ class HqClientTest {
         assertTrue(requests[1].contains("offset=500"))
     }
 
+    @Test fun theTaskListAsksForANumberOfRowsAndLeavesOutWhatWasArchived() = runBlocking {
+        client().tasks()
+        client().tasks(parentId = "t-1")
+        client().tasks(archived = true)
+        // The page size went out as the name of a class once, and HQ refused every task list.
+        assertEquals(listOf("500", "500", "500"), requests.map { q -> q.split('&').single { it.startsWith("limit=") }.substringAfter('=') })
+        assertEquals(listOf(true, false, false), requests.map { "shelf=exclude" in it })
+    }
+
     @Test fun aRowThatCamesInTwoPagesIsKeptOnce() = runBlocking {
         // A task changed between the two reads, so the last row of the first page is the first row of the second.
         answer = { q -> if (q.contains("offset=0")) 200 to page(0, 500, true) else 200 to page(499, 3, false) }

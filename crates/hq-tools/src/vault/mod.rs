@@ -1,6 +1,5 @@
 //! Vault tools — native, token-efficient, multi-agent tools for reading, writing, searching, and managing vault notes.
 
-use hq_db::Database;
 use hq_vault::VaultClient;
 use serde_json::{Value, json};
 use std::sync::Arc;
@@ -63,35 +62,6 @@ pub(crate) fn attach_freshness(
     {
         obj.insert("freshness".into(), marks.to_json());
     }
-}
-
-pub(crate) fn sync_note_index_and_cache(
-    db: Option<&Arc<Database>>,
-    path: &str,
-    content: &str,
-    title: &str,
-    tags: &[String],
-) {
-    let Some(db) = db else { return };
-    let path_owned = path.to_string();
-    let content_owned = content.to_string();
-    let title_owned = title.to_string();
-    let tags_str = tags.join(" ");
-    let token_count = ((content_owned.len() * 2).div_ceil(7)) as i64;
-
-    let _ = db.with_conn(move |conn| {
-        let _ =
-            hq_db::search::index_note(conn, &path_owned, &title_owned, &content_owned, &tags_str);
-        let _ = hq_db::vault_cache::write_note_cached(
-            conn,
-            &path_owned,
-            &content_owned,
-            &title_owned,
-            None,
-            Some(token_count),
-        );
-        Ok(())
-    });
 }
 
 // ─── Tool Factory ────────────────────────────────────────────────
@@ -165,6 +135,7 @@ pub fn create_vault_tools(
 #[cfg(test)]
 mod vault_tools_tests {
     use super::*;
+    use hq_db::Database;
     use hq_tool_api::registry::HqTool;
     use tempfile::TempDir;
 

@@ -573,8 +573,7 @@ async fn apply_item(env: &Env<'_>, sweep: &t::Sweep, item: &t::SweepItem) -> Res
         })?;
         let (done, window) = outcome;
         if let Some(at) = window {
-            crate::tasks::notify_veto_window(vault_path.to_path_buf(), done.clone(), clock(at))
-                .await;
+            crate::tasks::notify_veto_window(vault_path.to_path_buf(), done.clone(), at).await;
         }
         return Ok(Applied::Moved {
             status: done.status.clone(),

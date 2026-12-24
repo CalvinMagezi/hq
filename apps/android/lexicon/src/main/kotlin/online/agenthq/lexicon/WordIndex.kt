@@ -86,6 +86,14 @@ class WordIndex(words: List<String>) {
         return String(chars)
     }
 
+    /** True when the word [id] is longer than [prefix] and starts with it. */
+    internal fun extends(id: Int, prefix: String): Boolean {
+        val start = starts[id]
+        if (starts[id + 1] - start <= prefix.length) return false
+        for (i in prefix.indices) if (bytes[start + i] != prefix[i].code.toByte()) return false
+        return true
+    }
+
     /**
      * Up to [limit] (at most [KEEP]) words within [maxDistance] (1 or 2) edits of [word], best first: a
      * smaller edit distance wins, then a dropped or swapped letter over a wrong or extra one, then the more common word. A word that is itself in the

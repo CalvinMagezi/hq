@@ -42,7 +42,7 @@ internal class HqStateCache(filesDir: File) {
     fun load(): HqState? = runCatching { HqState.parse(file.readText()) }.getOrNull()
 
     @Synchronized
-    fun save(json: String): Boolean = runCatching { writeAtomically(file, json) }.isSuccess
+    fun save(json: String): Boolean = runCatching { writeAtomically(file, json, durable = false) }.isSuccess
 
     @Synchronized
     fun clear() {

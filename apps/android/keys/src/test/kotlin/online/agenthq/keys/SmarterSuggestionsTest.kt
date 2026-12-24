@@ -1,14 +1,13 @@
 package online.agenthq.keys
 
-import java.io.File
-import online.agenthq.lexicon.WordIndex
+import online.agenthq.lexicon.WordList
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class SmarterSuggestionsTest {
-    private fun typed(text: String, start: Boolean = false) = suggest(TypedWord(text, start), index, completions)
+    private fun typed(text: String, start: Boolean = false) = suggest(TypedWord(text, start), shippedWords)
     private fun texts(s: Suggestions) = s.candidates.map { it.text }
 
     @Test
@@ -53,25 +52,8 @@ class SmarterSuggestionsTest {
         assertEquals(0, slip("wrd", "word"))
         assertEquals(1, slip("woord", "word"))
         assertEquals(2, slip("woxd", "wood"))
-        val tiny = WordIndex(listOf("cat", "cot"))
+        val tiny = WordList(listOf("cat", "cot"))
         // "p" sits beside "o", not "a", so "cpt" means "cot" although "cat" is the more common word.
         assertEquals("cot", suggest(TypedWord("cpt", false), tiny).autoCorrect)
-    }
-
-    @Test
-    fun completionsAreCommonLongerWordsInOrder() {
-        val small = Completions(listOf("the", "there", "then", "them"))
-        assertEquals(listOf("there", "then"), small.of("the", 2))
-        assertEquals(emptyList<String>(), small.of("t", 3))
-        assertEquals(emptyList<String>(), small.of("zz", 3))
-    }
-
-    private companion object {
-        val words: List<String> by lazy {
-            listOf("../lexicon/src/main/res/raw/words_en.txt", "lexicon/src/main/res/raw/words_en.txt").map(::File).first { it.exists() }
-                .readLines().filter { it.isNotEmpty() }
-        }
-        val index by lazy { WordIndex(words) }
-        val completions by lazy { Completions(words) }
     }
 }

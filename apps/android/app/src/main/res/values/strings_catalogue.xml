@@ -1424,6 +1424,7 @@
     <string name="data_used_row_window">Counted on your phone this month</string>
     <string name="backup_row">Last backup %1$s ago</string>
     <string name="backup_not_reported">Backups are set up where HQ runs.</string>
+    <string name="backup_row_none">No backup yet</string>
     <string name="card_newer_title">A newer HQ is running</string>
     <string name="card_newer_body">Reload to keep going. Drafts are kept.</string>
     <string name="card_newer_act">Reload</string>
@@ -3867,6 +3868,8 @@
     <string name="settings_backup_on_body">Last backup %1$s ago. It runs every day where HQ runs.</string>
     <string name="settings_backup_overdue">Last backup %1$s ago. A new one should be made every 24 hours.</string>
     <string name="settings_backup_failed">The last backup did not finish.</string>
+    <string name="settings_backup_none_title">No backup is set up</string>
+    <string name="settings_backup_none_body">HQ is not making copies of your notes and chats on a schedule. That is turned on where HQ runs.</string>
     <string name="settings_backup_unknown_title">Backups are set up where HQ runs</string>
     <string name="settings_backup_unknown_body">This HQ does not tell the web about its backups yet.</string>
     <string name="settings_app_running">Running</string>
@@ -4883,8 +4886,8 @@
     <string name="work_tasks_line">%1$s open · %2$s waiting on you</string>
     <string name="work_tasks_line_clear">%1$s open · none waiting on you</string>
     <string name="work_helpers_none">None working here</string>
-    <string name="work_helpers_line">%1$s working here · %2$s need you</string>
-    <string name="work_helpers_line_clear">%1$s working here · none need you</string>
+    <string name="work_helpers_line">%1$s working here · %2$s waiting on you</string>
+    <string name="work_helpers_line_clear">%1$s working here · none waiting on you</string>
     <string name="notes_dot_new">New in your Vault</string>
     <plurals name="inbox_catch_up_body">
         <item quantity="one">%1$s are waiting. %2$s is from a helper and more than a day old. Clear it\? It is cleared, not allowed.</item>
@@ -5707,6 +5710,9 @@
     <string name="reminders_nudge_note">HQ asks again after 30 minutes, after 2 hours, and on the next two mornings.</string>
     <string name="reminders_set">Set reminder</string>
     <string name="reminders_setting">Setting the reminder</string>
+    <string name="reminders_due_today">%1$s today</string>
+    <string name="reminders_due_tomorrow">%1$s tomorrow</string>
+    <string name="reminders_due_yesterday">%1$s yesterday</string>
     <string name="reminders_set_notice">Reminder set for %1$s.</string>
     <string name="reminders_tab_upcoming">Upcoming</string>
     <string name="reminders_tab_done">Finished</string>

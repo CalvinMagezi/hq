@@ -2,7 +2,7 @@ import { TriangleAlert, Hourglass, Repeat } from 'lucide-react'
 import './tasks.css'
 import type { TaskItem } from '~/lib/tasksApi'
 import { STATUS_LABELS, parseSqliteUtc } from '~/lib/tasksApi'
-import { relTime } from '~/lib/time'
+import { calendarDay, relTime } from '~/lib/time'
 import { parseDay, todayDay } from './dates'
 import { t, tn } from '~/strings'
 import { useIsStale } from './staleContext'
@@ -61,7 +61,7 @@ export function TaskCard({ task, onSelect, parentLabel, compact = false, select,
   if (task.blocked_by.length > 0) meta.push(t('task_waiting_on', { ids: task.blocked_by.join(', ') }))
   if (task.assignees.length > 0) meta.push(t('task_for', { who: task.assignees.join(', ') }))
   if (workingNow) meta.push(t('task_is_working', { who: workingNow }))
-  if (task.due_date) meta.push(task.due_date)
+  if (task.due_date && lateness?.late !== false) meta.push(t('tasks_due_on', { day: calendarDay(task.due_date) }))
   if (task.tags.length > 0) meta.push(task.tags.join(', '))
   meta.push(formatTime(task.updated_at))
 

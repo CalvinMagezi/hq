@@ -13,11 +13,13 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.key
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
@@ -40,18 +42,22 @@ internal fun HomeWidgetTile(
     val info = remember(host, widget.appWidgetId, widget.provider) { host.info(widget) } ?: return
     Box(modifier.size(width, height).clipToBounds()) {
         if (arrangement.draggedWidget?.widget == widget) return@Box
-        AndroidView(
-            factory = { host.createView(widget, info) },
-            modifier = Modifier.fillMaxSize(),
-            update = { view ->
-                view.importantForAccessibility = if (editing) {
-                    View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
-                } else {
-                    View.IMPORTANT_FOR_ACCESSIBILITY_AUTO
-                }
-                view.reportSize(width, height)
-            },
-        )
+        // An app can draw its widget differently for a phone on its side, and picks when the view is made.
+        val orientation = LocalConfiguration.current.orientation
+        key(orientation) {
+            AndroidView(
+                factory = { host.createView(widget, info) },
+                modifier = Modifier.fillMaxSize(),
+                update = { view ->
+                    view.importantForAccessibility = if (editing) {
+                        View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
+                    } else {
+                        View.IMPORTANT_FOR_ACCESSIBILITY_AUTO
+                    }
+                    view.reportSize(width, height)
+                },
+            )
+        }
         if (editing) {
             // Keep RemoteViews taps out of the edit gesture path.
             Box(Modifier.fillMaxSize().pointerInput(Unit) {

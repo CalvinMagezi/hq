@@ -128,6 +128,24 @@ pub fn expire_superseded(db: &Database, source_task: &str, keep_key: &str) -> Re
     })
 }
 
+/// [`expire_superseded`] for a producer that keeps one line per subject: only the open items whose
+/// key starts with `prefix` make way for `keep_key`.
+pub fn expire_older(
+    db: &Database,
+    source_task: &str,
+    prefix: &str,
+    keep_key: &str,
+) -> Result<usize> {
+    db.with_conn(|c| {
+        Ok(c.execute(
+            "UPDATE value_items SET state = 'expired' \
+             WHERE source_task = ?1 AND substr(dedup_key, 1, length(?2)) = ?2 \
+               AND dedup_key <> ?3 AND state IN ('pending','routed','delivered')",
+            params![source_task, prefix, keep_key],
+        )?)
+    })
+}
+
 /// Canonical emit: atomically insert unless an active or dismissed item with
 /// the same (kind, dedup_key) already exists, in which case collapse (skip).
 /// Housekeeping nudges and digests share one budget of [`NUDGE_DAILY_CAP`] per rolling
@@ -1192,6 +1210,23 @@ mod tests {
             0
         );
         assert!(crate::inbox_prefs::is_notice(Some(today)));
+    }
+
+    #[test]
+    fn a_line_per_subject_makes_way_for_its_own_next_day_only() {
+        let db = Database::open_memory().unwrap();
+        for key in ["due-tk_1-2026-11-07", "due-tk_12-2026-11-07"] {
+            let item = ValueItem::new("due_reminder", ValueKind::Fyi, "t", "b");
+            emit(&db, &item.with_dedup_key(key)).unwrap();
+        }
+        let expire = |keep: &str| expire_older(&db, "due_reminder", "due-tk_1-", keep).unwrap();
+        assert_eq!(expire("due-tk_1-2026-11-07"), 0);
+        assert_eq!(expire("due-tk_1-2026-11-08"), 1);
+        assert_eq!(
+            expire("due-tk_1-2026-11-08"),
+            0,
+            "the other task keeps its line"
+        );
     }
 
     #[test]

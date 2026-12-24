@@ -7,7 +7,7 @@ use hq_vault::VaultClient;
 use serde_json::{Value, json};
 use std::sync::Arc;
 
-use super::{sync_note_index_and_cache, validate_write_path};
+use super::validate_write_path;
 use hq_tool_api::registry::HqTool;
 
 /// Links in `text`, written into the note at `path`, that reach no note or fit several. The tools
@@ -184,7 +184,6 @@ impl HqTool for VaultWriteNoteTool {
                         }
                     }
                     vault.write_note(&path, &note)?;
-                    sync_note_index_and_cache(db.as_ref(), &path, &content, &title, &tags);
                     Ok(())
                 },
             )
@@ -275,14 +274,6 @@ impl HqTool for VaultAppendNoteTool {
                 &args,
                 || {
                     vault.append_to_note(&path_owned, &content_owned, heading_owned.as_deref())?;
-                    let note = vault.read_note(&path_owned)?;
-                    sync_note_index_and_cache(
-                        db.as_ref(),
-                        &path_owned,
-                        &note.content,
-                        &note.title,
-                        &note.tags,
-                    );
                     Ok(())
                 },
             )
@@ -372,14 +363,6 @@ impl HqTool for VaultPatchSectionTool {
                 &args,
                 || {
                     vault.patch_section(&path_owned, &heading_owned, &content_owned)?;
-                    let note = vault.read_note(&path_owned)?;
-                    sync_note_index_and_cache(
-                        db.as_ref(),
-                        &path_owned,
-                        &note.content,
-                        &note.title,
-                        &note.tags,
-                    );
                     Ok(())
                 },
             )

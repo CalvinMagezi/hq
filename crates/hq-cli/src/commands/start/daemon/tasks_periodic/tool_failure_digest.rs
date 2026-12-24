@@ -20,10 +20,14 @@ fn rate(failures: u64, calls: u64) -> f64 {
     failures as f64 * PERCENT / calls as f64
 }
 
-/// The week's item, or none for a week with calls and no failures. A week with no calls at
-/// all is reported, because that means telemetry stopped, not that nothing broke.
+/// The week's item, or none for a week with calls and no failures. A week with no calls after one
+/// that had some is reported, because telemetry may have stopped. After a quiet week, or on a new
+/// install, there is nothing to miss.
 pub fn digest_item(d: &FailureDigest, week: &str) -> Option<ValueItem> {
     let dedup = format!("tool-failures-{week}");
+    if d.calls == 0 && d.last_week_calls == 0 {
+        return None;
+    }
     if d.calls == 0 {
         let body = "No tool calls were recorded in the last 7 days. Either HQ was idle or tool \
                     telemetry stopped; check that the daemon and the MCP gateway are running.";
@@ -172,7 +176,15 @@ mod tests {
             ..Default::default()
         };
         assert!(digest_item(&clean, "2026-W45").is_none());
-        let silent = digest_item(&FailureDigest::default(), "2026-W45").unwrap();
+        assert!(
+            digest_item(&FailureDigest::default(), "2026-W45").is_none(),
+            "a new install has nothing to miss"
+        );
+        let went_quiet = FailureDigest {
+            last_week_calls: 40,
+            ..Default::default()
+        };
+        let silent = digest_item(&went_quiet, "2026-W45").unwrap();
         assert!(silent.title.contains("No tool calls"));
         assert!(silent.body.contains("telemetry"));
     }
@@ -244,6 +256,21 @@ mod tests {
         };
         assert_eq!(count(), 0);
         config.daemon.tool_failure_digest = true;
+        run_tool_failure_digest(&db, &config).await.unwrap();
+        assert_eq!(
+            count(),
+            0,
+            "a new install that never used a tool is not news"
+        );
+        db.with_conn(|c| {
+            c.execute(
+                "INSERT INTO tool_usage (tool_name, agent_name, session_id, timestamp, success)
+                 VALUES ('vault_read', 'chat', 's1', ?1, 1)",
+                [chrono::Utc::now().timestamp() - 10 * 24 * 60 * 60],
+            )?;
+            Ok(())
+        })
+        .unwrap();
         run_tool_failure_digest(&db, &config).await.unwrap();
         run_tool_failure_digest(&db, &config).await.unwrap();
         assert_eq!(count(), 1, "the silent-week item is posted once per week");

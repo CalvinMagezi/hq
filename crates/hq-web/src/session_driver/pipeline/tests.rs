@@ -14,7 +14,7 @@ pub(super) fn pass() -> String {
     r#"{"criteria":[{"text":"works","result":"pass"}],"summary":"ok"}"#.to_string()
 }
 
-fn fail() -> String {
+pub(super) fn fail() -> String {
     r#"{"criteria":[{"text":"has tests","result":"fail","note":"none added"}]}"#.to_string()
 }
 
@@ -1118,7 +1118,7 @@ pub(super) fn granted_ops(db: &Arc<Database>) -> FakeOps {
     }
 }
 
-fn ctx_at<'a>(db: &'a Database, ops: &'a FakeOps, now: i64) -> Ctx<'a> {
+pub(super) fn ctx_at<'a>(db: &'a Database, ops: &'a FakeOps, now: i64) -> Ctx<'a> {
     Ctx {
         now,
         ..ctx(db, ops, 3)
@@ -1648,7 +1648,7 @@ async fn a_host_older_than_hq_holds_the_push_until_it_is_updated_and_never_parks
 
 #[tokio::test]
 async fn a_push_that_fails_for_a_passing_reason_is_retried_then_parked_at_the_limit() {
-    let script = vec![Err("publish failed: the host is unreachable".to_string())];
+    let script = vec![Err("publish failed: timed out".to_string())];
     let (db, ops, task, reviewer) = approved(script).await;
     let card = job_cards::active_for_scope(&db, &format!("web:{THREAD}"), NOW)
         .unwrap()
@@ -1679,6 +1679,32 @@ async fn a_push_that_fails_for_a_passing_reason_is_retried_then_parked_at_the_li
     assert_eq!(status_of(&db, &task), t::STATUS_BLOCKED);
     assert!(has_event(&db, &reviewer, EVENT_SETTLED));
     assert!(pr_watches::watching(&db).unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn a_push_waits_out_a_night_with_its_computer_asleep() {
+    let asleep = || Err("publish failed: host 'laptop' unreachable: timed out".to_string());
+    let mut script: Vec<_> = (0..12).map(|_| asleep()).collect();
+    script.push(published_ok());
+    let (db, ops, task, reviewer) = approved(script).await;
+    let card = job_cards::active_for_scope(&db, &format!("web:{THREAD}"), NOW)
+        .unwrap()
+        .unwrap();
+    let scope = scope_of(&card);
+    let r = row(&db, &reviewer);
+    let mut said = Vec::new();
+    for look in 0..13 {
+        let now = NOW + look * 3000;
+        let out = review_reported(&ctx_at(&db, &ops, now), &r, Some(&task), Some(&scope)).await;
+        assert!(out.notices.is_empty(), "look {look}: {out:?}");
+        assert_eq!(out.deferred, look < 12, "look {look}: {out:?}");
+        said.extend(out.digest);
+    }
+    assert!(
+        said.len() == 2 && said[0].contains("out of reach") && said[1].contains(PR_URL),
+        "{said:?}"
+    );
+    assert_eq!(status_of(&db, &task), t::STATUS_READY_FOR_REVIEW);
 }
 
 #[tokio::test]

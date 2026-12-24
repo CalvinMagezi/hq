@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- A keyboard with its space bar in HQ green. Drawn inside the middle 66 dp that every icon shape keeps. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp" android:height="108dp" android:viewportWidth="108" android:viewportHeight="108">
+    <path android:strokeColor="#FFFFFFFF" android:strokeWidth="3.5" android:strokeLineJoin="round"
+        android:pathData="M35,38h38a6,6 0 0 1 6,6v20a6,6 0 0 1 -6,6h-38a6,6 0 0 1 -6,-6v-20a6,6 0 0 1 6,-6z"/>
+    <path android:strokeColor="#FFFFFFFF" android:strokeWidth="4.5" android:strokeLineCap="round"
+        android:pathData="M38,47h0.1M46,47h0.1M54,47h0.1M62,47h0.1M70,47h0.1M42,54h0.1M50,54h0.1M58,54h0.1M66,54h0.1"/>
+    <path android:strokeColor="#FF22FF37" android:strokeWidth="4.5" android:strokeLineCap="round" android:pathData="M45,61.5h18"/>
+</vector>

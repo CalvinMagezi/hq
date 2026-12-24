@@ -1051,7 +1051,7 @@ pub async fn finish_as(
                     crate::tasks::notify_veto_window(
                         vault_path.to_path_buf(),
                         task,
-                        release_at.map(clock).unwrap_or_default(),
+                        release_at.unwrap_or_default(),
                     )
                     .await;
                 }

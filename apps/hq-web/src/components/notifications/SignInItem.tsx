@@ -1,13 +1,13 @@
 import { useState } from 'react'
 import { Dialog } from '~/components/ui/Dialog'
 import { t } from '~/strings'
+import { clockTime, daysAgo, shortDay } from '~/lib/time'
 
-/** "14:32 today", or "14:32 on 3 Nov" for an older item, in this browser's clock. */
+/** "14:32 today", or "14:32 on 3 Nov" for an older item. */
 export function signInTime(createdAt: string, now: Date = new Date()): string {
-  const at = new Date(createdAt)
-  const time = at.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' })
-  if (at.toDateString() === now.toDateString()) return t('new_signin_today', { time })
-  return t('new_signin_day', { time, date: at.toLocaleDateString('en-GB', { day: 'numeric', month: 'short' }) })
+  const time = clockTime(createdAt)
+  if (daysAgo(createdAt, now.getTime()) === 0) return t('new_signin_today', { time })
+  return t('new_signin_day', { time, date: shortDay(createdAt, now.getTime()) })
 }
 
 /** The two sentences of a new sign-in card, from the device's name and the item's time. */

@@ -63,7 +63,7 @@ fn choose_by_rule(
         now: chrono::Utc::now().timestamp(),
         turn_tools,
         ready: ready_detectors(&offers),
-        today: chrono::Local::now().date_naive(),
+        today: hq_db::owner_prefs::wall_clock(db, chrono::Utc::now()).1,
     };
     db.with_conn(|c| for_turn(c, &input))
         .inspect_err(|e| tracing::warn!("offers: could not choose an offer: {e}"))

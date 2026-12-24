@@ -407,6 +407,11 @@ pub fn finish_run(
 /// lost and never run again; the routine's next planned time runs as usual.
 pub fn settle_after_restart(db: &Database, now: i64) -> Result<usize> {
     db.with_conn(|c| {
+        c.execute(
+            "UPDATE routines SET last_result='HQ stopped before the last run finished.'
+             WHERE id IN (SELECT routine_id FROM routine_runs WHERE state IN ('claimed','running'))",
+            [],
+        )?;
         Ok(c.execute(
             "UPDATE routine_runs SET state='lost', finished_at=?1,
                     result='HQ stopped before this run finished.'

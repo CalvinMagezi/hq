@@ -186,8 +186,8 @@ impl SocketLock {
     }
 
     /// Reads a frame from the client before it is handled: `{"type":"unlock","token":...}` sets
-    /// this socket's unlock (no token locks it), and a message, stop or resume for a Private chat
-    /// is refused while locked.
+    /// this socket's unlock (no token locks it), and a message, stop, send now or resume for a
+    /// Private chat is refused while locked.
     pub(crate) fn inbound(&self, state: &WsState, text: &str) -> Inbound {
         let Ok(f) = serde_json::from_str::<FrameRef>(text) else {
             return Inbound::Pass;
@@ -198,13 +198,15 @@ impl SocketLock {
                     f.token.filter(|t| !t.is_empty());
                 Inbound::Unlocked
             }
-            Some("chat" | "stop" | "resume") => match f.thread_id.filter(|t| !t.is_empty()) {
-                Some(tid) if !self.allows(state, &tid, Instant::now()) => Inbound::Refuse {
-                    thread_id: tid,
-                    client_id: f.client_id,
-                },
-                _ => Inbound::Pass,
-            },
+            Some("chat" | "stop" | "send_now" | "resume") => {
+                match f.thread_id.filter(|t| !t.is_empty()) {
+                    Some(tid) if !self.allows(state, &tid, Instant::now()) => Inbound::Refuse {
+                        thread_id: tid,
+                        client_id: f.client_id,
+                    },
+                    _ => Inbound::Pass,
+                }
+            }
             _ => Inbound::Pass,
         }
     }
@@ -358,6 +360,13 @@ mod tests {
                 client_id: Some("c1".into())
             }
         );
+        for kind in ["stop", "send_now", "resume"] {
+            let frame = format!(r#"{{"type":"{kind}","thread_id":"{secret}"}}"#);
+            assert!(
+                matches!(sock.inbound(&state, &frame), Inbound::Refuse { .. }),
+                "{kind}"
+            );
+        }
 
         let token = state.unlocks.issue(Instant::now());
         assert_eq!(

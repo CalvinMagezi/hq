@@ -119,6 +119,8 @@
   <string name="vault_age_minutes">%1$dm</string>
   <string name="vault_age_hours">%1$dh</string>
   <string name="vault_age_days">%1$dd</string>
+  <string name="widget_no_answer">No answer from HQ yet. You can try again.</string>
+  <string name="event_now">Now</string>
   <string name="calendar_all_day">All day</string>
   <string name="calendar_tomorrow">Tomorrow %1$s</string>
 </resources>

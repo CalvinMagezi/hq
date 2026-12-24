@@ -107,6 +107,8 @@ async fn deliver(state: &Arc<WsState>, wake: &wakes::Wake, now: i64) {
                 crate::session_driver::CiFixReaction::Fallback => {
                     start_turn(state, wake, &thread, prompt, now).await;
                 }
+                // Left claimed: it is handed out again once the claim goes stale.
+                crate::session_driver::CiFixReaction::Later => {}
             }
         }
     }
@@ -173,6 +175,7 @@ async fn deliver_green(
                 return;
             }
             crate::session_driver::CiFixReaction::Fallback => decision.rebase = false,
+            crate::session_driver::CiFixReaction::Later => return,
         }
     }
     let busy = state.active_chat_turns.read().await.contains_key(thread);

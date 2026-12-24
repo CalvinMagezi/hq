@@ -198,7 +198,6 @@ pub fn ensure_folder(db: &Arc<Database>, vault: &Path, team_id: &str) {
         modified_at: Utc::now(),
     };
     if client.write_note(&path, &note).is_ok() {
-        crate::vault::sync_note_index_and_cache(Some(db), &path, &content, &note.title, &note.tags);
         crate::provenance::Recorder::new(db.clone(), vault.to_path_buf())
             .record(&path, &crate::provenance::Writer::system("team_folder"));
     }
@@ -253,7 +252,6 @@ fn write_note(
         modified_at: Utc::now(),
     };
     VaultClient::new(vault.to_path_buf())?.write_note(&path, &note)?;
-    crate::vault::sync_note_index_and_cache(Some(db), &path, &content, &title, &note.tags);
     crate::provenance::Recorder::new(db.clone(), vault.to_path_buf())
         .record(&path, &crate::provenance::Writer::system("team_rollup"));
     let look = needs_a_look(&workers).len();

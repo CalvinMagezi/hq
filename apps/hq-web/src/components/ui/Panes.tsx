@@ -131,9 +131,9 @@ export function Panes({ list, detail, side, showDetail, sideOpen, sideHidden, li
 }
 
 /** A pane's head row: back (below 1024 px), the title, then its own buttons. */
-export function PaneHead({ title, back, children }: { title: ReactNode; back?: ReactNode; children?: ReactNode }) {
+export function PaneHead({ title, back, className = '', children }: { title: ReactNode; back?: ReactNode; className?: string; children?: ReactNode }) {
   return (
-    <div className="a-pane-head">
+    <div className={`a-pane-head ${className}`.trim()}>
       {back}
       <h2 className="a-h3">{title}</h2>
       {children}

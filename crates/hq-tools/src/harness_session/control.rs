@@ -291,9 +291,6 @@ pub(super) fn live_view(row: &HarnessSessionRow, live: &Liveness, cfg: &AgentHos
     view
 }
 
-/// Says that a blocked agent waits at a dialog HQ can read, with its number and kind. The
-/// dialog's own text is the agent's output, so it comes only from `harness_session_pending`,
-/// which the governance layer counts as untrusted content the way it counts the logs.
 /// What a finished turn of an ACP agent adds to a session's view: how it ended, the files its edit
 /// tools reported, its tokens and what it said last. All of it is the agent's own report, so a
 /// caller reads `result` as data and checks the files against the repository.
@@ -354,6 +351,9 @@ pub(super) fn with_next_lane(report: &mut Value, harness: &str) {
     }
 }
 
+/// Says that a blocked agent waits at a dialog HQ can read, with its number and kind. The
+/// dialog's own text is the agent's output, so it comes only from `harness_session_pending`,
+/// which the governance layer counts as untrusted content the way it counts the logs.
 pub(super) fn with_pending(view: &mut Value, agent: &AgentInfo) {
     if let (Some(dialog), Some(seq)) = (&agent.pending, agent.pending_seq) {
         view["pending_seq"] = json!(seq);
@@ -545,6 +545,9 @@ pub fn watch(db: &Arc<Database>, session_id: &str, mut w: NewWatch<'_>) -> Resul
     Ok(json!({ "session": row }))
 }
 
+/// Told to whoever gave a goal too thin to steer by, when it is set and when a helper starts.
+pub(super) const GOAL_FILLED_IN: &str = "the goal or definition of done was too thin to judge completion by, so HQ kept the earlier text or built it out from the words it had, and drives the helper by that";
+
 /// Record what a session is for and how anyone could tell it is done. HQ owns Drive: text too
 /// thin to judge completion by is filled in (`harness_drive_gate::repaired`) and driving goes on,
 /// and a watched, running session that was only observed (one attached by hand) is driven now.
@@ -585,9 +588,7 @@ pub fn set_goal(
         "mode": mode_name(row.drive),
     });
     if update.repaired {
-        report["goal_filled_in"] = json!(
-            "the text was too thin to judge completion by, so HQ kept the earlier goal or wrote one from the helper's label, and drives the helper by it"
-        );
+        report["goal_filled_in"] = json!(GOAL_FILLED_IN);
     }
     Ok(report)
 }
@@ -1365,6 +1366,10 @@ fn stop_on_with_checkout(
         registry::record_event(c, &id, "stopped", "hq", Some(&reason))
     })?;
     screen_changed(session_id);
+    // Nothing it was asking can be answered any more, so no device keeps asking it.
+    if let Err(e) = hq_db::dialog_alerts::end_session(db, session_id) {
+        tracing::warn!(session = %session_id, error = %e, "stop: could not clear the session's alerts");
+    }
     // Sessions started for this one stop with it.
     let stopped_children = stop_children(db, session_id);
     let mut report = json!({ "session_id": session_id, "status": "stopped" });

@@ -38,6 +38,7 @@ import { useLiveRunning } from '~/store/threadStore'
 import { useWS } from '~/context/WebSocketContext'
 import { useRefreshOn } from '~/lib/useRefreshOn'
 import { t, tn } from '~/strings'
+import { clockTime } from '~/lib/time'
 
 type ApprovalAction =
   | 'approve'
@@ -65,7 +66,6 @@ const RESOLVED_SHOWN = 3
 /** Delay before an answered approval card clears itself from the slot above the composer. */
 export const RESOLVED_DISMISS_MS = 8_000
 const HTTP_CONFLICT = 409
-const clock = (at: number) => new Date(at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
 
 interface Props {
   threadId: string | null
@@ -510,7 +510,7 @@ function ApprovalEntry({ item, threadId, canReview = true, grants, starters, bus
       </p>
       {said && (
         <p className="text-xs" data-testid="approval-said">
-          {t('chat_approval_you_said', { words: words ?? '' })} · {clock(Date.parse(item.created_at))}
+          {t('chat_approval_you_said', { words: words ?? '' })} · {clockTime(Date.parse(item.created_at))}
         </p>
       )}
       <ApprovalCard

@@ -18,6 +18,7 @@ function fakeBrowser() {
   const deps: WipeDeps = {
     resetMemory: () => told.push('memory'),
     removeIdb: async (k) => void idb.delete(k),
+    idbKeys: async () => [...idb.keys()],
     removeLocal: (k) => void local.delete(k),
     deleteCache: async (n) => caches.delete(n),
     unsubscribePush: async () => {
@@ -43,6 +44,14 @@ describe('wipeWith', () => {
     expect(b.local.get('hq-install-dismissed')).toBe('1')
     expect(b.local.get('hq.clock.timeZone')).toBe('Africa/Kampala')
     expect(b.caches.has('hq-static')).toBe(true)
+  })
+
+  test('the comments kept with each note go too, and another HQ keeps its own', async () => {
+    const b = fakeBrowser()
+    b.idb.set('hq-suite-comments:Notebooks/Plans: 2027.md:hq-a', 'saved')
+    b.idb.set('hq-suite-comments:Notebooks/Plan.md:hq-b', 'kept')
+    await wipeWith(b.deps, { hqId: A })
+    expect([...b.idb.keys()].filter((k) => k.startsWith('hq-suite-comments'))).toEqual(['hq-suite-comments:Notebooks/Plan.md:hq-b'])
   })
 
   test('a store that fails does not stop the rest', async () => {

@@ -761,6 +761,38 @@ async fn a_blocked_dialog_behind_a_running_turn_is_answered_when_the_turn_ends_n
     );
 }
 
+/// The supervisor usually runs in the daemon's process, whose writes ring no hook in this one: the
+/// row alone has to be enough, without waiting for the minute's pass.
+#[tokio::test]
+async fn a_wake_written_without_ringing_this_process_is_heard_from_the_database() {
+    let state = test_state();
+    let thread = watched_with_wake(&state);
+    let set = |wake: Option<&'static str>| {
+        state
+            .db
+            .with_conn(move |c| {
+                Ok(c.execute(
+                    "UPDATE harness_sessions SET pm_wake = ?1 WHERE id = 'hs-w'",
+                    [wake],
+                )?)
+            })
+            .unwrap()
+    };
+    set(None);
+    spawn_session_driver(state.clone());
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert!(messages(&state, &thread).is_empty());
+
+    set(Some("blocked"));
+    let heard = tokio::time::timeout(PASS_EVERY / 4, async {
+        while messages(&state, &thread).is_empty() {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    })
+    .await;
+    assert!(heard.is_ok(), "the wake waited for the next tick");
+}
+
 #[tokio::test]
 async fn a_finished_driven_sessions_slot_goes_to_the_oldest_one_the_cap_held_back() {
     let state = test_state();
@@ -1077,7 +1109,8 @@ async fn an_undecided_helper_is_pinged_then_the_chat_hears_once_and_nothing_else
         .with_conn(|c| {
             registry::claim_wake(c, "hs-w", registry::settle::WAKE_FINISH_PING)?;
             c.execute(
-                "UPDATE harness_sessions SET settle_since = datetime('now', '-95 seconds'), settle_pings = 3 WHERE id = 'hs-w'",
+                "UPDATE harness_sessions SET settle_since = datetime('now', '-95 seconds'), settle_pings = 3,
+                   settle_pinged_at = datetime('now', '-31 seconds') WHERE id = 'hs-w'",
                 [],
             )?;
             Ok(())
@@ -1978,4 +2011,45 @@ fn an_unchanged_session_is_quiet_until_the_skip_limit_or_a_change() {
     assert!(!quiet::nothing_new(&state, &row, None), "a change is news");
     quiet::forget(&row.id);
     assert!(!quiet::nothing_new(&state, &row, None), "forgotten");
+}
+
+/// A wait used to hand its wake back on every pass, which told the watchers the session changed,
+/// which started the next pass: the driver went round without a pause for as long as it waited.
+#[tokio::test]
+async fn a_step_that_waits_for_its_time_leaves_the_driver_at_rest() {
+    let state = test_state();
+    watched_with_wake(&state);
+    let id = "hs-w".to_string();
+    let later = chrono::Utc::now().timestamp() + 300;
+    for (event, wake) in [
+        ("pipeline_publish_deferred", "publish_retry"),
+        ("pipeline_step_deferred", "step_retry"),
+    ] {
+        let detail =
+            json!({"kind": "owner", "attempts": 1, "since": 1, "next_at": later}).to_string();
+        state
+            .db
+            .with_conn(|c| {
+                registry::record_event(c, &id, event, registry::ACTOR_HQ, Some(&detail))?;
+                registry::set_wake(c, &id, wake)
+            })
+            .unwrap();
+        let changes = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let (seen, watched) = (changes.clone(), id.clone());
+        registry::on_change(move |changed| {
+            if changed == watched {
+                seen.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            }
+        });
+        for _ in 0..3 {
+            drive_due(&state).await;
+        }
+        assert_eq!(changes.load(std::sync::atomic::Ordering::SeqCst), 0);
+        let row = state
+            .db
+            .with_conn(|c| registry::get(c, &id))
+            .unwrap()
+            .unwrap();
+        assert_eq!(row.pm_wake.as_deref(), Some(wake), "the wait is kept");
+    }
 }

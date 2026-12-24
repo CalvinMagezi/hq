@@ -7,6 +7,7 @@ import './tasks.css'
 import { parentLabelFor } from './hierarchy'
 import { usePointerDrag, type DragPoint } from './usePointerDrag'
 import { boardKey, moveTargets, visibleDone } from './boardMoves'
+import { calendarDay } from '~/lib/time'
 
 interface Props {
   tasks: TaskItem[]
@@ -86,7 +87,7 @@ export function TaskBoardView({ tasks, allById, onSelect, onMove }: Props) {
       <>
         <span className="a-trow-title">{task.title}</span>
         <span className="a-trow-meta">
-          {[task.display_id, parent, task.due_date].filter(Boolean).join(' · ')}
+          {[task.display_id, parent, task.due_date && t('tasks_due_on', { day: calendarDay(task.due_date) })].filter(Boolean).join(' · ')}
           {late?.late && (
             <>
               {' · '}
