@@ -491,6 +491,31 @@ mod instruction_folder_tests {
         list.execute(json!({})).await.unwrap();
     }
 
+    /// Who may write to the bots and which pairing is under way sit beside the identity notes.
+    /// A read-only key opens the notes, not those.
+    #[tokio::test]
+    async fn read_tools_do_not_open_hidden_files_in_the_private_folders() {
+        let (dir, vault) = vault();
+        let system = dir.path().join("_system");
+        std::fs::create_dir_all(&system).unwrap();
+        std::fs::write(system.join(".pairing-telegram.json"), "{}").unwrap();
+        std::fs::write(system.join("SOUL.md"), "# Soul").unwrap();
+        let read = VaultReadTool::new(vault.clone());
+        let batch = VaultBatchReadTool::new(vault.clone());
+        for path in [
+            "_system/.pairing-telegram.json",
+            "./_system/./.pairing-telegram.json",
+            "_System/.pairing-telegram.json",
+        ] {
+            assert!(read.execute(json!({"path": path})).await.is_err(), "{path}");
+            let res = batch.execute(json!({"paths": [path]})).await;
+            assert!(res.is_err(), "{path}");
+        }
+        read.execute(json!({"path": "_system/SOUL.md"}))
+            .await
+            .unwrap();
+    }
+
     /// With no range the first page comes back with where to go on; a range is exact. The hash
     /// is of the whole file either way, so a write that names it still works after a paged read.
     #[tokio::test]

@@ -1,7 +1,7 @@
 //! Shared utility functions used across hq-tools modules.
 
 use serde_json::Value;
-use std::path::Path;
+use std::path::{Component, Path, PathBuf};
 
 /// Reads a string argument, defaulting to `""` when absent or not a string.
 pub fn arg_str(args: &Value, key: &str) -> String {
@@ -24,48 +24,59 @@ pub fn arg_str_list(args: &Value, key: &str) -> Vec<String> {
         .unwrap_or_default()
 }
 
-/// Canonical-containment check: rejects `rel` if, once joined to `vault_path`,
-/// it resolves outside the vault root (e.g. via a symlink). A not-yet-created
-/// file has nothing on disk to canonicalize, so when the candidate can't be
-/// canonicalized this compares both sides lexically instead — canonicalizing
-/// only the vault root in that case would false-positive whenever the vault
-/// itself sits under a symlinked prefix (e.g. macOS temp dirs under
-/// `/var` -> `/private/var`), rejecting every not-yet-existing path. This is
-/// defense-in-depth alongside (not a replacement for) string-level checks
-/// like rejecting `..` or absolute paths.
+/// Rejects `rel` if, once joined to `vault_path`, it leads outside the vault: through `..`, or
+/// through a link, also when the file itself is not there yet. This is defense in depth beside
+/// (not a replacement for) string-level checks like rejecting `..` or absolute paths.
 pub fn assert_within_vault(vault_path: &Path, rel: &str) -> anyhow::Result<()> {
     let candidate = vault_path.join(rel);
-    let (vault_cmp, cand_cmp) = match candidate.canonicalize() {
-        Ok(cand_canon) => (
-            vault_path
-                .canonicalize()
-                .unwrap_or_else(|_| vault_path.to_path_buf()),
-            cand_canon,
-        ),
-        // Not-yet-existing target: nothing to canonicalize, so resolve `.`/`..`
-        // lexically instead. `Path::starts_with` is a pure component-prefix
-        // match with no `..` awareness — comparing the raw joined path would
-        // let e.g. "../../etc/passwd" satisfy starts_with(vault_path) despite
-        // actually resolving outside it.
-        Err(_) => (
-            lexically_normalize(vault_path),
-            lexically_normalize(&candidate),
-        ),
-    };
-    if !cand_cmp.starts_with(&vault_cmp) {
+    // A link to nothing would be written through, to wherever it points.
+    let dangling = !candidate.exists() && candidate.symlink_metadata().is_ok();
+    if dangling || !resolve_for_check(&candidate).starts_with(resolve_for_check(vault_path)) {
         anyhow::bail!("path escapes the vault: {}", rel);
     }
     Ok(())
 }
 
+/// Where `path` really points, for a policy check: the deepest ancestor that exists is resolved
+/// through every symlink, and the rest is appended with `.` and `..` applied lexically. Parts that
+/// do not exist cannot be links, so this is exact, unlike falling back to the raw path, which let
+/// `<allowed>/../secret` or a linked parent through for a file that does not exist yet.
+pub fn resolve_for_check(path: &Path) -> PathBuf {
+    let absolute = if path.is_absolute() {
+        path.to_path_buf()
+    } else {
+        std::env::current_dir()
+            .unwrap_or_else(|_| PathBuf::from("/"))
+            .join(path)
+    };
+    let components: Vec<Component> = absolute.components().collect();
+    for split in (0..=components.len()).rev() {
+        let head: PathBuf = components[..split].iter().collect();
+        let Ok(mut resolved) = head.canonicalize() else {
+            continue;
+        };
+        for part in &components[split..] {
+            match part {
+                Component::ParentDir => {
+                    resolved.pop();
+                }
+                Component::Normal(name) => resolved.push(name),
+                _ => {}
+            }
+        }
+        return resolved;
+    }
+    absolute
+}
+
 /// Resolves `.`/`..` components without touching the filesystem (unlike
 /// `canonicalize`, which requires the path to exist).
-pub fn lexically_normalize(path: &Path) -> std::path::PathBuf {
-    let mut out = std::path::PathBuf::new();
+pub fn lexically_normalize(path: &Path) -> PathBuf {
+    let mut out = PathBuf::new();
     for component in path.components() {
         match component {
-            std::path::Component::CurDir => {}
-            std::path::Component::ParentDir => {
+            Component::CurDir => {}
+            Component::ParentDir => {
                 out.pop();
             }
             other => out.push(other.as_os_str()),
@@ -130,6 +141,28 @@ mod tests {
         let outside_name = outside.path().file_name().unwrap().to_str().unwrap();
         let rel = format!("../{outside_name}/does-not-exist.md");
         assert!(assert_within_vault(dir.path(), &rel).is_err());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn assert_within_vault_follows_links_for_a_file_that_is_not_there_yet() {
+        use std::os::unix::fs::symlink;
+        let outside = tempfile::TempDir::new().unwrap();
+        let dir = tempfile::TempDir::new().unwrap();
+        let vault = dir.path().join("vault");
+        std::fs::create_dir_all(vault.join("Notebooks")).unwrap();
+        symlink(outside.path(), vault.join("Notebooks/out")).unwrap();
+        symlink(outside.path().join("none.md"), vault.join("Notebooks/a.md")).unwrap();
+        for rel in [
+            "Notebooks/out/new.md",
+            "Notebooks/out/more/new.md",
+            "Notebooks/a.md",
+        ] {
+            assert!(assert_within_vault(&vault, rel).is_err(), "{rel}");
+        }
+        // A vault that is itself reached through a link is the usual case on a Mac.
+        symlink(&vault, dir.path().join("linked")).unwrap();
+        assert_within_vault(&dir.path().join("linked"), "Notebooks/sub/new.md").unwrap();
     }
 
     #[test]

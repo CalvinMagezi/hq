@@ -731,6 +731,34 @@ async fn create_from_note_places_into_existing_matching_initiative() {
     assert_eq!(result["task"]["title"], "notes");
 }
 
+#[tokio::test]
+async fn create_from_note_takes_no_file_from_hqs_own_folders() {
+    let db = Arc::new(Database::open_memory().unwrap());
+    let vault_dir = tempfile::tempdir().unwrap();
+    let vault_path = vault_dir.path().to_path_buf();
+    let vault = Arc::new(VaultClient::new(vault_path.clone()).unwrap());
+    for folder in ["_data", "_system"] {
+        std::fs::create_dir_all(vault_path.join(folder)).unwrap();
+        std::fs::write(vault_path.join(folder).join("x.md"), "made-up").unwrap();
+    }
+    let tools = create_task_tools(vault_path, vault, db.clone());
+    let tool = tools
+        .iter()
+        .find(|t| t.name() == "task_create_from_note")
+        .unwrap();
+    for path in ["_data/x.md", "./_system/x.md", "Notebooks/../_data/x.md"] {
+        assert!(
+            tool.execute(json!({ "note_path": path })).await.is_err(),
+            "{path}"
+        );
+    }
+    assert!(
+        db.with_conn(|c| t::list_initiatives(c, None, None))
+            .unwrap()
+            .is_empty()
+    );
+}
+
 /// The motivating real-world case end to end: a research note filed under
 /// a folder ("Daily") that matches no List, with no tags, but whose own
 /// heading overlaps an existing List's name closely enough that it should

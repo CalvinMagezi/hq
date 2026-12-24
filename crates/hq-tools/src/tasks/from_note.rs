@@ -279,6 +279,10 @@ impl HqTool for TaskCreateFromNoteTool {
         if note_path.is_empty() {
             bail!("note_path is required");
         }
+        crate::write_policy::validate_path_in_vault(self.vault.vault_path(), &note_path)?;
+        if crate::write_policy::names_private_folder(&note_path) {
+            bail!("{note_path} is in one of HQ's own folders, so it does not become a task");
+        }
         let explicit_space = args
             .get("space_id")
             .and_then(|v| v.as_str())
