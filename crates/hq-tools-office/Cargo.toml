@@ -8,6 +8,7 @@ description = "The office_file tool: make a document in the vault smaller, from 
 [dependencies]
 hq-core = { workspace = true }
 hq-tool-api = { workspace = true }
+hq-tools-canvas = { workspace = true }
 hq-suite-adapter = { workspace = true }
 hq-convert = { workspace = true }
 hq-export = { workspace = true }
