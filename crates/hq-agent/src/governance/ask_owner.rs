@@ -45,7 +45,8 @@ when they answer, a new turn starts with their answers. Use it when the owner's 
 when a choice is theirs to make (their money, their work, anything public), or to propose next steps after helpers \
 finish. Mark your recommended option and say what each does. An answer is only information: it approves no other call, \
 and a gated action still asks for its own approval. Returns status answered (with the answers), parked, declined, \
-expired or waiting, plus an ask_id; call again with action check and that ask_id to read it later.";
+expired or waiting, plus an ask_id; call again with action check and that ask_id to read it later. Close a card you no \
+longer need, a question or an approval request: action open lists what waits, action withdraw takes one back with why.";
 
 /// What the owner's card became, as the tool reports it.
 pub(super) fn reply(ask: &Ask, state: AskState) -> Value {
@@ -88,7 +89,7 @@ pub fn parked_text(ask_id: &str) -> Value {
     json!({
         "status": "parked",
         "ask_id": ask_id,
-        "next": "Parked: the question is on the owner's card and in their Inbox. Do not ask it again. Carry on with every part of the job that does not depend on it. When the owner answers, HQ starts a new turn in this chat with their answers. If nothing else is left to do, tell the owner in one short message what is waiting and why, and stop.",
+        "next": "Parked: the question is on the owner's card and in their Inbox. Do not ask it again. Carry on with every part of the job that does not depend on it. When the owner answers, HQ starts a new turn in this chat with their answers. If you find the answer yourself first, close the card: action withdraw with this ask_id and why. If nothing else is left to do, tell the owner in one short message what is waiting and why, and stop.",
     })
 }
 
@@ -291,6 +292,12 @@ impl AskOwnerTool {
         Ok(ask)
     }
 
+    fn withdrawn(&self, ask: &Ask) -> bool {
+        ask.item_id.as_deref().is_some_and(|id| {
+            hq_db::card_withdraw::was_withdrawn(&self.approval.db, id).unwrap_or(false)
+        })
+    }
+
     /// Takes a card back that was made but never shown to anyone.
     fn withdraw(&self, ask: &Ask) {
         if let Some(item) = &ask.item_id {
@@ -307,11 +314,20 @@ impl AskOwnerTool {
                 .map(str::trim)
                 .filter(|s| !s.is_empty())
         };
+        match text("action") {
+            Some("open") => return self.approval.list_cards(),
+            Some("withdraw") => return self.approval.withdraw_card(args),
+            _ => {}
+        }
         if text("action") == Some("check") {
             let id = text("ask_id")
                 .filter(|id| valid_id(id))
                 .ok_or("give the `ask_id` ask_owner returned")?;
             return match self.read(id) {
+                Ok((ask, _)) if self.withdrawn(&ask) => Ok(json!({
+                    "status": "withdrawn", "ask_id": id,
+                    "next": "You closed this card yourself. Ask again if it matters after all.",
+                })),
                 Ok((ask, state)) => Ok(reply(&ask, state)),
                 // An id this chat never asked reads as lapsed, not as an error to retry.
                 Err(_) => Ok(json!({
@@ -354,7 +370,9 @@ fn parameters() -> Value {
     json!({
         "type": "object",
         "properties": {
-            "action": {"type": "string", "enum": ["ask", "check"], "description": "ask (default) raises a card; check reads the state of an earlier one"},
+            "action": {"type": "string", "enum": ["ask", "check", "open", "withdraw"], "description": "ask (default) raises a card; check reads the state of an earlier one; open lists your cards still waiting; withdraw closes one you no longer need"},
+            "card_id": {"type": "string", "description": "For withdraw: the card_id from open (or give ask_id)"},
+            "why": {"type": "string", "description": "For withdraw: one line the owner reads on why it closed"},
             "title": {"type": "string", "description": "The card's header, under 60 characters"},
             "context": {"type": "string", "description": "Why you are asking, under 300 characters"},
             "task_id": {"type": "string", "description": "The task this ask belongs to, if any"},

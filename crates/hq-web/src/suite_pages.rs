@@ -1,6 +1,6 @@
 //! `/api/suite/pages` and `/api/suite/page`: a deck, document or sheet note as the pages a person
 //! would see, drawn locally by the engine that writes the PDF (`hq_suite_adapter::look`, the same
-//! pictures `office_export png` saves). The apps show them beside the note's own view, so the
+//! pictures `office_export png` saves), and a canvas note as its boards (`hq_tools_canvas`). The apps show them beside the note's own view, so the
 //! owner sees what HQ made without opening Word, Excel or PowerPoint.
 //!
 //! One render makes every page, so the pages of the last few notes are kept for a few minutes,
@@ -102,13 +102,28 @@ async fn looked_at(state: &WsState, rel: &str) -> Result<Arc<Looked>, ApiError> 
         return Ok(hit);
     }
     let (vault, rel) = (state.vault_path.clone(), rel.to_string());
-    let looked = tokio::task::spawn_blocking(move || look::render(&vault, &rel, MAX_PAGES))
+    let looked = tokio::task::spawn_blocking(move || draw(&vault, &rel))
         .await
         .map_err(ApiError::internal)?
         .map_err(|e| ApiError::unprocessable(format!("{e:#}")))?;
     let looked = Arc::new(looked);
     keep(stamp, looked.clone());
     Ok(looked)
+}
+
+/// The pictures of a note: a canvas note's boards, anything else as it would print.
+fn draw(vault: &std::path::Path, rel: &str) -> anyhow::Result<Looked> {
+    let text = std::fs::read_to_string(vault.join(rel))?;
+    if !hq_tools_canvas::is_canvas(&text) {
+        return look::render(vault, rel, MAX_PAGES);
+    }
+    let pages = hq_tools_canvas::pages(vault, rel, MAX_PAGES)?;
+    Ok(Looked {
+        kind: "canvas".into(),
+        images: pages.images,
+        pages: pages.boards,
+        warnings: pages.findings,
+    })
 }
 
 /// How many pages the note has, what kind it is and what the layout measured.

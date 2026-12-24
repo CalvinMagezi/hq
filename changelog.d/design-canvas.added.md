@@ -1,0 +1,1 @@
+**HQ can design.** A canvas of its own for app screens, mockups, mind maps, flowcharts and posters. HQ writes what is on it, draws it, checks it (cut-off words, faint text, buttons too small to tap) and exports PNG, JPG or SVG. Canvas notes show their boards as pages in the web app.

@@ -154,6 +154,25 @@ Inbox, and its questions and answers live in `owner_asks` (`sql/230_owner_asks.s
 options `yes` and `no` and keeps its old reply (`answer`: yes, no, waiting, expired), reading a
 dismissal as no.
 
+## HQ closing a card it no longer needs
+
+A card leaves Needs you without the owner touching it in two cases (`governance/card_close.rs`,
+`hq_db::card_withdraw`):
+
+- **The call went ahead anyway.** A rule, a folder allow, a charter, walk-away or a mode that does
+  not ask let exactly that call run, so its waiting card and parked call are closed. A helper start
+  narrowed for outside text does not count: it is not what the card would have run.
+- **HQ answered it itself.** `ask_owner` has `open` (the cards still waiting) and `withdraw` (one of
+  them, with a line saying why). While anything waits, the turn's note lists it, so an answer typed
+  into the chat, or found while working, closes the card.
+
+Closing is the opposite of answering. The item goes to `expired` with
+`hq_cleared:withdrawn: <why>`: it is not a decline (the same call may ask again), it signs and spends
+no approval, and nothing runs because of it. An answer the owner gave first stands. Only cards under
+the owner's chat approval prefixes are reachable, never a sign-in, a connector, a helper's request or
+another chat's card. Activity shows it under "No longer waiting" and Restore brings it back, with its
+parked call. Terminal dialogs of helpers close themselves once the helper moves on (unchanged).
+
 ## Folder allow
 
 An approval card for a command or an edit offers "Allow <folder> for this chat". Answering it
@@ -405,7 +424,7 @@ A call still unanswered after the 60 second wait is **parked**: a row in `parked
 keys), whether the chat had read outside text, and the 24 hour expiry. The model is told the call is
 parked, not to repeat it or look for a way around it, and to carry on with everything that does not
 depend on it (`governance::parked`). Only web chats park; the row is written by the governance layer
-and nothing a model can call reads or writes it.
+and nothing a model can call reads or writes it, except that closing a card (above) retires its row.
 
 `crates/hq-web/src/owner_resume.rs` looks at the parked calls every few seconds:
 

@@ -18,6 +18,7 @@ pub const TOOLS: &[&str] = &[
     "look_at_image",
     "office_check",
     "host_file",
+    "canvas_look",
     "computer_screen",
 ];
 

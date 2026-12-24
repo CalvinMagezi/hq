@@ -155,6 +155,8 @@ pub(super) const TABLE: &[(&str, &[Trait])] = &[
     ("inbox_clear", &[]),
     ("notify_owner", &[EagerPhone]),
     // office
+    ("canvas", &[]),
+    ("canvas_look", &[UntrustedSource]),
     ("office_check", &[UntrustedSource]),
     ("office_create", &[]),
     ("office_edit", &[]),

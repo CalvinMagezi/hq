@@ -506,7 +506,7 @@ impl OwnerApproval {
 
     /// The request prefixes that share this chat's waiting cap, this chat's first. The main chat
     /// and the topic chats have one cap between them; any other chat has its own.
-    fn cap_prefixes(&self) -> anyhow::Result<Vec<String>> {
+    pub(super) fn cap_prefixes(&self) -> anyhow::Result<Vec<String>> {
         let mut prefixes = vec![self.prefix()];
         let thread = self
             .scope

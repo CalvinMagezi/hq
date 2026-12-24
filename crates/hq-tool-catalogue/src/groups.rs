@@ -37,6 +37,7 @@ pub(crate) const CATALOGUE: &[ToolSpec] = &[
     spec("convert", Surfaces::Both, convert),
     spec("look_at_image", Surfaces::Chat, look_at_image),
     spec("office", Surfaces::Both, office),
+    spec("canvas", Surfaces::Both, canvas),
     spec("prose_lint", Surfaces::Both, prose_lint),
     spec("brand", Surfaces::Both, brand),
     // Sessions, hosts and helpers.
@@ -158,6 +159,13 @@ fn office(s: &ToolServices) -> Tools {
         let _ = s;
         Vec::new()
     }
+}
+
+fn canvas(s: &ToolServices) -> Tools {
+    hq_tools_canvas::create_canvas_tools(
+        s.vault_path.clone(),
+        hq_tools::provenance::office_seam(s.db.as_ref(), &s.vault_path),
+    )
 }
 
 fn prose_lint(_: &ToolServices) -> Tools {
