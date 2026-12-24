@@ -5,7 +5,7 @@ import { HelpersAsk } from '~/components/settings/HelpersAsk'
 import { useState } from 'react'
 import { fetchSettings, type HqSettings } from '~/lib/settingsApi'
 import { t, type StringKey } from '~/strings'
-import { useSharedConnection } from '~/lib/connection'
+import { useHqAnswers } from '~/lib/connection'
 import { BackupView, FoldersView, SafetyView, type SafetyTab } from '~/components/settings/SettingsViews'
 import { BACKUP_STATUS_KEY, fetchBackupStatus } from '~/lib/backupStatus'
 import { Dialog } from '~/components/ui/Dialog'
@@ -57,7 +57,7 @@ function LoadFailed({ words = 'settings_failed_safety', onRetry }: { words?: Str
 
 export function SessionFoldersSection() {
   const client = useQueryClient()
-  const reachable = useSharedConnection() === 'connected'
+  const reachable = useHqAnswers()
   const { data, error } = useQuery({
     queryKey: SESSION_FOLDERS_QUERY_KEY,
     queryFn: listSessionFolders,
@@ -192,7 +192,7 @@ const retryUnlessMissing = (failureCount: number, err: unknown) => !isMissingRou
 
 export function AccessSection() {
   const client = useQueryClient()
-  const reachable = useSharedConnection() === 'connected'
+  const reachable = useHqAnswers()
   const grants = useQuery({
     queryKey: SANDBOX_GRANTS_QUERY_KEY,
     queryFn: () => listSandboxGrants(),

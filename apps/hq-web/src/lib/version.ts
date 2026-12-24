@@ -139,28 +139,6 @@ export async function reloadForNewer(reload: () => void = () => window.location.
   reload()
 }
 
-const UNSAVED_PREFIX = 'hq.unsaved:'
-
-/** Keeps text that is not saved anywhere else across one reload (this tab only). */
-export function keepUnsaved(key: string, text: string) {
-  try {
-    sessionStorage.setItem(UNSAVED_PREFIX + key, text)
-  } catch {
-    // Storage can be blocked; the reload then drops it.
-  }
-}
-
-/** The text kept for `key` before a reload, once. */
-export function takeUnsaved(key: string): string | null {
-  try {
-    const text = sessionStorage.getItem(UNSAVED_PREFIX + key)
-    sessionStorage.removeItem(UNSAVED_PREFIX + key)
-    return text
-  } catch {
-    return null
-  }
-}
-
 /** The failure line for an action: the "newer HQ" form when HQ refused with 426, else `fallback`. */
 export function failureLine(err: unknown, newerKey: Parameters<typeof t>[0], fallback: string): string {
   return (err as { status?: number } | null)?.status === HTTP_UPGRADE_REQUIRED ? t(newerKey) : fallback

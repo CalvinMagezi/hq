@@ -10,11 +10,12 @@ import { useHQStore } from '~/store/hqStore'
 import { useThreadStore } from '~/store/threadStore'
 import { clearDrafts } from '~/components/chat/draftStore'
 import { currentHqId, keyFor, LEGACY_KEYS } from './savedCopy'
+import { clearNoteDrafts, NOTE_DRAFTS_KEY } from './noteDrafts'
 
 /** One HQ's stores, each named `{name}:{hq_id}` (shared parts rule 7). */
 export const WIPED_IDB_NAMES = ['hq-query-cache', 'hq-store', 'hq-thread-store', 'hq-outbox']
 // The token itself is dropped by hqAuth before the wipe starts (see refuseSignIn).
-export const WIPED_LOCAL_NAMES = ['hq-drafts', 'hq-last-sync', 'hq-helpers-saved']
+export const WIPED_LOCAL_NAMES = ['hq-drafts', 'hq-last-sync', 'hq-helpers-saved', NOTE_DRAFTS_KEY]
 export const API_CACHE = 'hq-api'
 /** Names from before the stores were keyed by HQ id; always cleared too. */
 const LEGACY_LOCAL_KEYS = ['hq.chat.drafts', 'hq-last-sync']
@@ -80,6 +81,7 @@ function resetMemory() {
   useHQStore.setState(useHQStore.getInitialState(), true)
   useThreadStore.setState(useThreadStore.getInitialState(), true)
   clearDrafts()
+  clearNoteDrafts()
 }
 
 async function unsubscribePush() {

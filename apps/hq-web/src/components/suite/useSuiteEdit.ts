@@ -4,7 +4,7 @@ import { updateNote } from '~/lib/vaultApi'
 import { HqHttpError } from '~/lib/hqAuth'
 import { toastAlert } from '~/lib/toast'
 import { editable } from '~/lib/hqmdEdit'
-import { useSharedConnection } from '~/lib/connection'
+import { hqAnswers, useSharedConnection } from '~/lib/connection'
 import { replayLive, suiteOutbox as outbox } from '~/lib/commentOutbox'
 import { currentHqId } from '~/lib/savedCopy'
 import { isSharedComputer } from '~/lib/sharedComputer'
@@ -70,7 +70,7 @@ export function useSuiteEdit({ path, content, hash, onSaved }: Options) {
       if (n > 0) setState('queued')
     })
     void refreshConflict()
-    if (connection !== 'connected') return
+    if (!hqAnswers(connection)) return
     void replaySuiteEdits(outbox, id, updateNote, (e) => !(e instanceof HqHttpError)).then(async (r) => {
       waiting.current = (await waitingCount(outbox, id, path)) > 0
       if (r.sent.includes(path)) {

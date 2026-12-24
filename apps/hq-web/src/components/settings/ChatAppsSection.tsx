@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { ExternalLink, Loader2 } from 'lucide-react'
-import { useSharedConnection } from '~/lib/connection'
+import { useHqAnswers } from '~/lib/connection'
 import { Dialog } from '~/components/ui/Dialog'
 import { SettingsSkeleton } from './SettingsSkeleton'
 import { t } from '~/strings'
@@ -338,7 +338,7 @@ function ChatAppCard({ platform, data, restarter }: CardProps) {
 
   const envLocked = app.token_from_env || app.enabled_from_env
   const connected = app.token_set && app.enabled
-  const reachable = useSharedConnection() === 'connected'
+  const reachable = useHqAnswers()
   const editable = data.writable && !envLocked
   const save = (token: string) => run(async () => applyChange((await saveChatToken(platform, token)).can_restart))
 

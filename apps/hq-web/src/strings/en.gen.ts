@@ -1699,6 +1699,8 @@ export const en = {
   note_leave_discard: "Discard changes",
   note_save_saved: "Saved",
   note_save_unsaved: "Unsaved changes",
+  note_save_waits: "Not saved yet. Your changes are kept here, and they save by themselves when HQ can be reached.",
+  note_draft_waiting: "You have changes to this note that are not saved.",
   note_save_saving: "Saving…",
   note_save_failed: "Couldn't save",
   note_editor_edit: "Edit",

@@ -223,6 +223,19 @@ async fn a_save_from_an_older_version_is_refused_and_writes_nothing() {
     let ok = json!({"path": "Notebooks/Inbox/Plan.md", "content": "mine", "base": fresh});
     let res = note_update_handler(State(state.clone()), Json(ok)).await;
     assert_eq!(res.status(), StatusCode::OK);
+    // The answer names the version just written, so a second save straight after is not a conflict.
+    let bytes = axum::body::to_bytes(res.into_body(), usize::MAX)
+        .await
+        .unwrap();
+    let body: Value = serde_json::from_slice(&bytes).unwrap();
+    assert_eq!(
+        body["hash"],
+        hq_db::search::content_hash(&std::fs::read_to_string(&path).unwrap())
+    );
+    let next =
+        json!({"path": "Notebooks/Inbox/Plan.md", "content": "mine too", "base": body["hash"]});
+    let res = note_update_handler(State(state.clone()), Json(next)).await;
+    assert_eq!(res.status(), StatusCode::OK);
 }
 
 #[tokio::test]
