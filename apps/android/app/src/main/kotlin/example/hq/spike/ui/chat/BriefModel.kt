@@ -1,5 +1,6 @@
 package example.hq.spike.ui.chat
 
+import android.content.SharedPreferences
 import org.json.JSONObject
 
 /** One line of a brief. [start] is a task the line offers to begin; [act] is a one-tap action on the whole line (park_stale). */
@@ -21,6 +22,18 @@ enum class BriefReceipt { Acked, Snoozed, Skipped, Started, Tomorrow, Dismissed,
 
 /** The line shown in place of the card after a tap. */
 data class BriefReceiptState(val what: BriefReceipt, val id: String)
+
+/** Whether the card is folded to one line, kept on this phone. */
+class BriefFoldStore(private val prefs: SharedPreferences) {
+    fun read(): Boolean = prefs.getBoolean(KEY, false)
+
+    fun write(folded: Boolean) = prefs.edit().putBoolean(KEY, folded).apply()
+
+    companion object {
+        const val PREFS = "chat_brief"
+        private const val KEY = "folded"
+    }
+}
 
 object Briefs {
     /** The most tasks one tap on the big button starts. */

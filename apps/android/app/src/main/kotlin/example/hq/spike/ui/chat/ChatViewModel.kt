@@ -49,7 +49,8 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
     private val drafts = DraftKeeper(PrefsDraftStore(app.getSharedPreferences(DRAFT_PREFS, Context.MODE_PRIVATE)), viewModelScope)
     private val starToasts = StarToastCount(app.getSharedPreferences(StarToastCount.PREFS, Context.MODE_PRIVATE))
     private var resultTimer: Job? = null
-    private val _state = MutableStateFlow(ChatUiState())
+    private val briefFold = BriefFoldStore(app.getSharedPreferences(BriefFoldStore.PREFS, Context.MODE_PRIVATE))
+    private val _state = MutableStateFlow(ChatUiState(briefFolded = briefFold.read()))
     val state: StateFlow<ChatUiState> = _state
 
     /** Client ids of the questions this phone sent, so their saved copies can replace the local ones. */
@@ -105,7 +106,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
 
     val actions = ChatActions(
         onDraft = ::setDraft, onDictate = dictation::start, onStopDictating = dictation::stop, onDictateSend = ::stopAndSend, onAcceptFix = ::acceptFix, onRejectFix = ::rejectFix, onPicking = dictation::expectAway, onWantSpeech = { example.hq.spike.voice.VoiceEngines.speechReady(getApplication<Application>()).want() }, onSend = ::send, onRetrySend = ::retrySend, onRemoveQueued = ::removeQueued, onQuickReply = ::quickReply, onQuickOther = ::replyTo, onNowPick = ::pickNow, onNowAnswer = ::answerNow,
-        brief = BriefActions(onToggle = ::toggleBrief, onGotIt = { actOnBrief("ack", BriefReceipt.Acked) }, onSnooze = { actOnBrief("snooze", BriefReceipt.Snoozed) }, onSkip = { actOnBrief("skip", BriefReceipt.Skipped) }, onStart = ::startFromBrief, onChoose = ::chooseOnBrief, onUndo = ::undoBrief, onRowAct = ::rowActOnBrief),
+        brief = BriefActions(onToggle = ::toggleBrief, onFold = ::foldBrief, onGotIt = { actOnBrief("ack", BriefReceipt.Acked) }, onSnooze = { actOnBrief("snooze", BriefReceipt.Snoozed) }, onSkip = { actOnBrief("skip", BriefReceipt.Skipped) }, onStart = ::startFromBrief, onChoose = ::chooseOnBrief, onUndo = ::undoBrief, onRowAct = ::rowActOnBrief),
         onStop = ::stop, onSendNow = ::sendNow, onRetry = ::retry,
         onBackToMain = ::backToMain, onOpenChat = ::openThread,
         onUndo = ::noticeAction, onDismissNotice = { _state.update { it.copy(notice = null) } },
@@ -536,6 +537,12 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
 
     private fun toggleBrief() = _state.update { it.copy(briefOpen = !it.briefOpen) }
 
+    private fun foldBrief() {
+        val folded = !_state.value.briefFolded
+        briefFold.write(folded)
+        _state.update { it.copy(briefFolded = folded) }
+    }
+
     /** The line that replaces the card for a few seconds; it clears itself unless a newer one took its place. */
     private fun showBriefReceipt(what: BriefReceipt, id: String) {
         val mine = BriefReceiptState(what, id)
@@ -952,7 +959,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
         }
         sessions.cancelPoll()
         _state.update {
-            ChatUiState(connected = it.connected, draft = drafts.read(draftKey(null)), chats = it.chats, suggestions = it.suggestions, now = it.now, nowShowAt = it.nowShowAt, laterSupported = it.laterSupported, pillChoices = it.pillChoices, answeredOffers = it.answeredOffers, pillsCleared = it.pillsCleared, offline = it.offline)
+            ChatUiState(connected = it.connected, draft = drafts.read(draftKey(null)), chats = it.chats, suggestions = it.suggestions, now = it.now, nowShowAt = it.nowShowAt, laterSupported = it.laterSupported, pillChoices = it.pillChoices, answeredOffers = it.answeredOffers, pillsCleared = it.pillsCleared, offline = it.offline, briefFolded = it.briefFolded)
         }
         mergeQueued()
     }

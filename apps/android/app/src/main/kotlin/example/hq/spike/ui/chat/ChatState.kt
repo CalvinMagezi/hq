@@ -186,6 +186,8 @@ data class ChatUiState(
     /** The morning, midday or evening brief HQ has for now (`GET /api/briefs/current`); null when there is none. */
     val brief: Brief? = null,
     val briefOpen: Boolean = false,
+    /** The brief is one line, its headline. Kept on this phone, so the next brief comes folded too. */
+    val briefFolded: Boolean = false,
     /** A tap on the brief is on its way. */
     val briefBusy: Boolean = false,
     /** A tap did not reach HQ, or HQ's own reason a start cannot go ahead ([briefRefused]). */

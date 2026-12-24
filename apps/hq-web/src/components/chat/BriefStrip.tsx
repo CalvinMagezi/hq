@@ -1,6 +1,6 @@
 import { useEffect, useState, type ReactNode } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { X } from 'lucide-react'
+import { ChevronDown, ChevronUp, X } from 'lucide-react'
 import { t, tn, type StringKey } from '~/strings'
 import {
   BRIEF_QUERY_KEY,
@@ -14,6 +14,7 @@ import {
   type BriefAct,
   type SuggestionChoice,
 } from '~/lib/briefsApi'
+import { readBriefFolded, writeBriefFolded } from '~/lib/briefFold'
 
 /** One call to the server. */
 type Step = { (): Promise<void> }
@@ -51,9 +52,12 @@ function sectionTitle(section: string): string {
 export interface BriefCardProps {
   brief: Brief
   open: boolean
+  /** The card is one line, its headline, until it is tapped. */
+  folded: boolean
   busy: boolean
   error: string | null
   onToggle: () => void
+  onFold: () => void
   onGotIt: () => void
   onSnooze: () => void
   onSkip: () => void
@@ -64,16 +68,23 @@ export interface BriefCardProps {
   onRowAct: (act: string) => void
 }
 
-/** One brief: the facts line and one big button closed; every section with its own taps open. */
+/** One brief: only its headline folded; the facts line and one big button closed; every section with its own taps open. */
 export function BriefCard(p: BriefCardProps) {
   const offered = offeredTasks(p.brief)
   const startAll = offered.slice(0, 3)
   const rows = p.brief.groups.flatMap((g) => g.rows)
   return (
-    <section className="a-card hq-brief" aria-label={t('brief_label')} data-testid="brief-card">
-      <p className="text-xs a-muted">{t(SLOT_KEY[p.brief.slot])}</p>
-      <p className="text-sm font-semibold">{p.brief.headline}</p>
-      {!p.open && (
+    <section className={p.folded ? 'a-card hq-brief is-folded' : 'a-card hq-brief'} aria-label={t('brief_label')} data-testid="brief-card">
+      <button type="button" className="hq-brief-fold" aria-expanded={!p.folded} title={t(p.folded ? 'brief_unfold' : 'brief_fold')} onClick={p.onFold} data-testid="brief-fold">
+        {p.folded ? (
+          <span className="hq-brief-line text-sm font-semibold">{p.brief.headline}</span>
+        ) : (
+          <span className="hq-brief-line text-xs a-muted">{t(SLOT_KEY[p.brief.slot])}</span>
+        )}
+        {p.folded ? <ChevronDown className="a-ic sm" aria-hidden="true" /> : <ChevronUp className="a-ic sm" aria-hidden="true" />}
+      </button>
+      {!p.folded && <p className="text-sm font-semibold">{p.brief.headline}</p>}
+      {!p.folded && !p.open && (
         <ul className="hq-brief-facts" data-testid="brief-facts">
           {rows.slice(0, CLOSED_ROWS).map((r) => (
             <li key={r.key} className="text-xs">
@@ -82,7 +93,7 @@ export function BriefCard(p: BriefCardProps) {
           ))}
         </ul>
       )}
-      {p.open && (
+      {!p.folded && p.open && (
         <div data-testid="brief-open">
           {p.brief.groups.map((g) => (
             <div key={g.section} className="hq-brief-group">
@@ -131,36 +142,38 @@ export function BriefCard(p: BriefCardProps) {
           {p.error}
         </p>
       )}
-      <div className="hq-brief-actions">
-        {startAll.length > 0 ? (
-          <button type="button" className="a-btn" disabled={p.busy} onClick={() => p.onStart(startAll)}>
-            {tn('brief_start', startAll.length)}
-          </button>
-        ) : (
-          <button type="button" className="a-btn" disabled={p.busy} onClick={p.onGotIt}>
-            {t('brief_got_it')}
-          </button>
-        )}
-        <button type="button" className="a-btn secondary" onClick={p.onToggle} aria-expanded={p.open}>
-          {p.open ? t('brief_hide_details') : t('brief_details')}
-        </button>
-        {p.open && (
-          <>
-            {startAll.length > 0 && (
-              <button type="button" className="a-btn secondary" disabled={p.busy} onClick={p.onGotIt}>
-                {t('brief_got_it')}
-              </button>
-            )}
-            <button type="button" className="a-btn secondary" disabled={p.busy} onClick={p.onSnooze}>
-              {t('brief_snooze')}
+      {!p.folded && (
+        <div className="hq-brief-actions">
+          {startAll.length > 0 ? (
+            <button type="button" className="a-btn" disabled={p.busy} onClick={() => p.onStart(startAll)}>
+              {tn('brief_start', startAll.length)}
             </button>
-          </>
-        )}
-        {/* Always on the card, open or closed: not wanting to start anything is a normal answer. */}
-        <button type="button" className="a-btn secondary" disabled={p.busy} onClick={p.onSkip} data-testid="brief-skip">
-          {t('brief_skip')}
-        </button>
-      </div>
+          ) : (
+            <button type="button" className="a-btn" disabled={p.busy} onClick={p.onGotIt}>
+              {t('brief_got_it')}
+            </button>
+          )}
+          <button type="button" className="a-btn secondary" onClick={p.onToggle} aria-expanded={p.open}>
+            {p.open ? t('brief_hide_details') : t('brief_details')}
+          </button>
+          {p.open && (
+            <>
+              {startAll.length > 0 && (
+                <button type="button" className="a-btn secondary" disabled={p.busy} onClick={p.onGotIt}>
+                  {t('brief_got_it')}
+                </button>
+              )}
+              <button type="button" className="a-btn secondary" disabled={p.busy} onClick={p.onSnooze}>
+                {t('brief_snooze')}
+              </button>
+            </>
+          )}
+          {/* Always on the card, open or closed: not wanting to start anything is a normal answer. */}
+          <button type="button" className="a-btn secondary" disabled={p.busy} onClick={p.onSkip} data-testid="brief-skip">
+            {t('brief_skip')}
+          </button>
+        </div>
+      )}
     </section>
   )
 }
@@ -196,6 +209,7 @@ export function BriefStrip({
   const qc = useQueryClient()
   const { data } = useQuery({ queryKey: BRIEF_QUERY_KEY, queryFn: fetchBrief, enabled: idle, staleTime: REFRESH_MS, refetchInterval: REFRESH_MS, retry: false })
   const [open, setOpen] = useState(false)
+  const [folded, setFolded] = useState(readBriefFolded)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [receipt, setReceipt] = useState<{ what: Receipt; id: string; undo: BriefAct | null } | null>(null)
@@ -245,9 +259,14 @@ export function BriefStrip({
     <BriefCard
       brief={brief}
       open={open}
+      folded={folded}
       busy={busy}
       error={error}
       onToggle={() => setOpen((o) => !o)}
+      onFold={() => {
+        writeBriefFolded(!folded)
+        setFolded(!folded)
+      }}
       onGotIt={() => void act('acked', 'ack')}
       onSnooze={() => void act('snoozed', 'snooze')}
       onSkip={() => void act('skipped', 'skip')}
