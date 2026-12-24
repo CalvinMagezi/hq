@@ -1,7 +1,7 @@
 import { keepPreviousData, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useEffect, useState } from 'react'
 import { SettingsSkeleton } from '~/components/settings/SettingsSkeleton'
-import { useSharedConnection } from '~/lib/connection'
+import { useHqAnswers } from '~/lib/connection'
 import {
   MEMORY_QUERY_KEY,
   editMemory,
@@ -24,7 +24,7 @@ const SEARCH_DELAY_MS = 250
 export function MemorySection() {
   const client = useQueryClient()
   const { prefs, set: setPrefValue } = usePrefs()
-  const reachable = useSharedConnection() === 'connected'
+  const reachable = useHqAnswers()
   const [filter, setFilter] = useState<MemoryFilter>('all')
   const [query, setQuery] = useState('')
   const [searched, setSearched] = useState('')

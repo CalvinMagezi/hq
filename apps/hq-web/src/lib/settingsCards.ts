@@ -2,6 +2,7 @@
 // rows, its choices and its values, comes from HQ when the card is drawn, so nothing a model wrote can reach a button.
 
 import { HqHttpError, hqJson } from './hqAuth'
+import type { SettingsPath } from './settingsGroups'
 
 export interface CardChoice {
   value: string
@@ -136,14 +137,19 @@ export const canStep = (c: { min: number; max: number; step: number }, now: numb
 /** A card with more than one row stays open after a change, so a few can be set one after the other; a single row collapses to its line. */
 export const staysOpen = (card: SettingsCard) => card.rows.length > 1
 
+/** The web page for each name in a card's `more` link. The phone has a page of its own for more of them. */
+const MORE_PAGES = new Map<string, SettingsPath>([
+  ['keys', '/settings/keys'],
+  ['memory', '/settings/memory'],
+  ['notifications', '/settings/browser'],
+  ['spending', '/settings/spending'],
+  ['topics', '/settings/chat'],
+])
+
 /** Where a card's `more` link goes on the web: the page that has it, else Settings. Only `hq://settings/` links are followed. */
-export function moreTarget(link: string): '/settings/keys' | '/settings/memory' | '/settings/spending' | '/settings' | null {
+export function moreTarget(link: string): SettingsPath | '/settings' | null {
   const m = /^hq:\/\/settings\/([a-z_]+)$/.exec(link)
-  if (!m) return null
-  if (m[1] === 'keys') return '/settings/keys'
-  if (m[1] === 'memory') return '/settings/memory'
-  if (m[1] === 'spending') return '/settings/spending'
-  return '/settings'
+  return m ? (MORE_PAGES.get(m[1]) ?? '/settings') : null
 }
 
 export async function readCard(id: string): Promise<SettingsCard | null> {

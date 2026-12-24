@@ -176,7 +176,7 @@ export function TaskVerificationView({ data, taskStatus, nowMs, busy, confirming
 interface Props {
   task: TaskItem
   /** The page's own task update, so the board sees the change at once. */
-  onUpdate: (id: string, patch: Record<string, unknown>) => Promise<void>
+  onUpdate: (id: string, patch: Record<string, unknown>) => Promise<unknown>
 }
 
 /** Hidden for a task verification has nothing to say about: never verified and not waiting on it. */

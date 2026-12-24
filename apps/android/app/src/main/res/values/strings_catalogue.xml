@@ -2884,6 +2884,8 @@
     <string name="note_leave_discard">Discard changes</string>
     <string name="note_save_saved">Saved</string>
     <string name="note_save_unsaved">Unsaved changes</string>
+    <string name="note_save_waits">Not saved yet. Your changes are kept here, and they save by themselves when HQ can be reached.</string>
+    <string name="note_draft_waiting">You have changes to this note that are not saved.</string>
     <string name="note_save_saving">Saving…</string>
     <string name="note_save_failed">Couldn\'t save</string>
     <string name="note_editor_edit">Edit</string>

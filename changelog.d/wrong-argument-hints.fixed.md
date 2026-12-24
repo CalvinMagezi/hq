@@ -1,0 +1,1 @@
+**HQ corrects itself faster after a wrong tool call.** When it uses the wrong word for an argument, such as `path` where a tool says `note`, the answer now names the right one. Reading a note or searching with a wrong or missing argument says so instead of failing with "Is a directory" or quietly ignoring it.

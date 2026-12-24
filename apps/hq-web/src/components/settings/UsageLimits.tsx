@@ -3,7 +3,7 @@ import { useState } from 'react'
 import { AlertCircle, MoreHorizontal, RefreshCw, TriangleAlert } from 'lucide-react'
 import { toastAlert, toastUndo } from '~/lib/toast'
 import { failureLine } from '~/lib/version'
-import { useSharedConnection } from '~/lib/connection'
+import { useHqAnswers } from '~/lib/connection'
 import { dayAndTime, shortDay, spendResetLine } from '~/lib/time'
 import { copilotUsageQuery, formatCompact } from '~/lib/copilotUsageApi'
 import { t, tn } from '~/strings'
@@ -122,7 +122,7 @@ function Loading() {
 
 function LimitsPanel({ onOpenSheet }: { onOpenSheet: (editing: BudgetDef | null) => void }) {
   const qc = useQueryClient()
-  const away = useSharedConnection() !== 'connected'
+  const away = !useHqAnswers()
   const { data, isLoading, isError, refetch } = useQuery(budgetsQuery)
   const save = useMutation({
     mutationFn: (defs: BudgetDef[]) =>
@@ -375,7 +375,7 @@ function ServicesPanel() {
 /** Spending limits: limits first, then the forecast, what used the most and each AI service. */
 export function UsagePage() {
   const qc = useQueryClient()
-  const away = useSharedConnection() !== 'connected'
+  const away = !useHqAnswers()
   const budgets = useQuery(budgetsQuery).data
   const providers = useQuery(providersQuery).data
   const forecast = useQuery(forecastQuery).data

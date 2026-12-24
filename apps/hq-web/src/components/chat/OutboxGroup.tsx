@@ -25,7 +25,7 @@ export function OutboxGroup({ entries, state, inHub, sending, behindReply, textO
         <div className="a-li" key={e.client_id}>
           <div className="a-li-main">
             <b>{textOf(e)}</b>
-            <span>
+            <span className="hq-outbox-line">
               {e.waited
                 ? t('fail_send_message_waited')
                 : sending?.client_id === e.client_id

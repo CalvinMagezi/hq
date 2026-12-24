@@ -183,25 +183,36 @@ pub async fn validate_and_execute(tool: &dyn HqTool, args: Value) -> Result<Valu
     if tool.checks_arguments() {
         return validated(tool, checked_arguments(tool, args)?).await;
     }
-    let ignored = crate::arg_check::likely_ignored(&tool.parameters(), &args);
+    let parameters = tool.parameters();
+    let ignored = crate::arg_check::likely_ignored(&parameters, &args);
+    let missing = crate::arg_check::missing(&parameters, &args);
     let result = validated(tool, args).await;
-    if ignored.is_empty() {
-        return result;
-    }
-    let ignored = ignored.join("; ");
     match result {
-        Ok(Value::Object(mut answer)) => {
+        Ok(Value::Object(mut answer)) if !ignored.is_empty() => {
             answer.insert(
                 IGNORED_KEY.to_string(),
                 Value::String(format!(
-                    "{ignored}. That part of the call was probably not used."
+                    "{}. That part of the call was probably not used.",
+                    ignored.join("; ")
                 )),
             );
             Ok(Value::Object(answer))
         }
         Ok(answer) => Ok(answer),
         Err(e) => {
-            let said = format!("{e} ({ignored})");
+            // A tool that reads a missing path as "" fails on the folder, and never says why.
+            let said = format!("{e:#} {}", ignored.join(" "));
+            let mut why = ignored;
+            why.extend(
+                missing
+                    .iter()
+                    .filter(|name| !said.contains(name.as_str()))
+                    .map(|name| format!("`{name}` is required")),
+            );
+            if why.is_empty() {
+                return Err(e);
+            }
+            let said = format!("{e} ({})", why.join("; "));
             Err(e.context(said))
         }
     }
@@ -1169,7 +1180,11 @@ mod tests {
             "test"
         }
         fn parameters(&self) -> Value {
-            serde_json::json!({"type": "object", "properties": {"path": {"type": "string"}}})
+            serde_json::json!({
+                "type": "object",
+                "properties": {"path": {"type": "string"}},
+                "required": ["path"],
+            })
         }
         async fn execute(&self, _: Value) -> Result<Value> {
             Err(anyhow::Error::new(std::fmt::Error).context("cannot read it"))
@@ -1218,8 +1233,8 @@ mod tests {
         );
         assert_eq!(
             said,
-            "`file` is not an argument; `limit` should be a whole number, not a string. That part \
-             of the call was probably not used."
+            "`file` is not an argument (did you mean `path`?); `limit` should be a whole number, \
+             not a string. That part of the call was probably not used."
         );
 
         let fine = serde_json::json!({"path": "a.md", "limit": 5});
@@ -1231,7 +1246,16 @@ mod tests {
     async fn an_error_names_the_wrong_argument_and_keeps_its_type() {
         let args = serde_json::json!({"file": "a.md"});
         let e = validate_and_execute(&Fails, args).await.unwrap_err();
-        assert_eq!(e.to_string(), "cannot read it (`file` is not an argument)");
+        assert_eq!(
+            e.to_string(),
+            "cannot read it (`file` is not an argument (did you mean `path`?))"
+        );
+        assert!(e.downcast_ref::<std::fmt::Error>().is_some());
+
+        let e = validate_and_execute(&Fails, serde_json::json!({}))
+            .await
+            .unwrap_err();
+        assert_eq!(e.to_string(), "cannot read it (`path` is required)");
         assert!(e.downcast_ref::<std::fmt::Error>().is_some());
     }
 }
