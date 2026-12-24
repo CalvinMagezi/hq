@@ -83,6 +83,7 @@ pub mod report_review;
 pub mod review_profile;
 pub mod review_run;
 pub mod scorecard;
+pub mod skip_cover;
 pub mod spawn_card;
 pub mod spec;
 pub mod stack;

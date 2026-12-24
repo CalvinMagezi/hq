@@ -6,25 +6,14 @@
 //! the owner's two configuration files, which no agent can write, and opens read-only exactly the
 //! files they name, one level of nesting deep. Nothing else under HOME opens with them.
 
+use crate::sandbox::{HQ_HOME_DIR, SECRET_HOME_DIRS, SECRET_HOME_FILES};
 use std::path::{Path, PathBuf};
 
 /// Where git looks for the owner's configuration: the classic file and the XDG one.
 const ROOTS: &[&str] = &[".gitconfig", ".config/git/config"];
 /// Directories under HOME an include never opens, however it is spelled. A line in a git file
 /// should not be a way to reach a login or HQ's own state.
-const NEVER: &[&str] = &[
-    ".ssh",
-    ".gnupg",
-    ".aws",
-    ".kube",
-    ".docker",
-    ".config/gh",
-    ".azure",
-    ".hq",
-    ".netrc",
-    ".npmrc",
-    ".git-credentials",
-];
+const NEVER: &[&[&str]] = &[SECRET_HOME_DIRS, SECRET_HOME_FILES, &[HQ_HOME_DIR]];
 /// A configuration file is small. A bigger one is not read, which also keeps a device or a huge
 /// file from stalling a launch.
 const MAX_BYTES: u64 = 256 * 1024;
@@ -60,7 +49,11 @@ fn allowed(path: &Path, home: &Path) -> bool {
     let home = home.canonicalize().unwrap_or_else(|_| home.to_path_buf());
     real.is_file()
         && real.starts_with(&home)
-        && !NEVER.iter().any(|n| real.starts_with(home.join(n)))
+        && !NEVER
+            .iter()
+            .copied()
+            .flatten()
+            .any(|n| real.starts_with(home.join(n)))
 }
 
 fn includes_of(file: &Path, home: &Path) -> Vec<PathBuf> {

@@ -45,6 +45,7 @@ fn unsandboxed(passthrough: &[&str]) -> BashSettings {
         read_only: false,
         vault: None,
         confined_to: None,
+        free: false,
     }
 }
 
@@ -285,6 +286,7 @@ async fn required_sandbox_runs_real_commands_with_spaced_paths() {
         read_only: false,
         vault: None,
         confined_to: None,
+        free: false,
     };
     let target = spaced.join("note.txt");
     let command = format!("echo hi > '{0}' && cat '{0}'", target.display());
@@ -338,6 +340,36 @@ async fn bash_children_cannot_read_the_daemon_environment() {
     let out = run_bash(unsandboxed(&[]), &command).await;
     let counts: Vec<&str> = out.lines().take(2).map(str::trim).collect();
     assert_eq!(counts, ["0", "0"], "daemon env readable: {out}");
+}
+
+/// With the owner's Skip permissions switch on, a command may write anywhere and use what is plugged
+/// in, and HQ's own places stay shut. A look-only or folder-bound shell is not widened.
+#[test]
+fn a_free_command_reaches_everything_but_hqs_own_places() {
+    let settings = settings_with(BashSandboxMode::Required);
+    let free = SandboxContext::for_process(&settings.free());
+    assert!(free.writable.contains(&PathBuf::from("/")));
+    let usual = SandboxContext::for_process(&settings);
+    assert_eq!(free.hidden_dirs, usual.hidden_dirs);
+    assert_eq!(free.readonly_dirs, usual.readonly_dirs);
+    let ssh = dirs::home_dir().unwrap().join(".ssh");
+    assert!(!free.masked_files.iter().any(|p| p.starts_with(&ssh)));
+
+    let args = strings(&bwrap_args(&free, "true"));
+    assert_eq!(args[..3], ["--bind", "/", "/"]);
+    assert_eq!(args[3..6], ["--dev-bind", "/dev", "/dev"]);
+    assert_eq!(
+        args.windows(3)
+            .filter(|w| w[1] == "/" && w[2] == "/")
+            .count(),
+        1,
+        "a second bind of the root would cover /proc: {args:?}"
+    );
+
+    let looks = BashSettings::read_only(&Default::default()).free();
+    assert!(!looks.free);
+    let bound = settings.confined_to(vec![PathBuf::from("/tmp")]).free();
+    assert!(!bound.free);
 }
 
 fn settings_with(mode: BashSandboxMode) -> BashSettings {

@@ -1,6 +1,7 @@
 package example.hq.spike.ui.chat
 
 import example.hq.spike.data.EditImpact
+import example.hq.spike.data.MessageHit
 import example.hq.spike.data.Topic
 import example.hq.spike.data.TopicDetail
 import example.hq.spike.data.TopicItem
@@ -63,6 +64,8 @@ data class TopicsUi(
     val chatDetail: TopicDetail? = null,
     /** Every topic, for the Topics screen. */
     val list: TopicList = TopicList(),
+    /** What was said inside topics that holds the words typed on the Topics screen. */
+    val said: TopicSaid = TopicSaid(),
 ) {
     val on: Boolean get() = config?.enabled == true
     /** This HQ gives each topic a chat of its own (contract 2). */
@@ -71,6 +74,12 @@ data class TopicsUi(
 
 /** Every topic, as the Topics screen draws them. [topics] is null until HQ has answered once; [failed] when it was asked and did not. */
 data class TopicList(val topics: List<Topic>? = null, val failed: Boolean = false)
+
+/**
+ * The messages found for [query], each with the topic it belongs to. [working] while HQ is asked again: the last [hits] stay until the new
+ * ones come, so the list does not blank at every pause in typing. [partial]: no message holds every word.
+ */
+data class TopicSaid(val query: String = "", val hits: List<MessageHit> = emptyList(), val working: Boolean = false, val failed: Boolean = false, val partial: Boolean = false)
 
 enum class PickMode { Fold, Move }
 

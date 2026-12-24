@@ -5970,6 +5970,19 @@
     <string name="topic_list_about">HQ sorts your chat into topics while you\'re away. Tap one to see where it stands and carry on.</string>
     <string name="topic_list_empty">No topics yet. HQ makes one when you\'ve talked about a subject for a while and then stepped away.</string>
     <string name="topic_list_none">No topic matches.</string>
+    <string name="topic_list_unread">New answers</string>
+    <string name="topic_list_said">Said in a topic</string>
+    <string name="topic_list_said_you">You, %1$s</string>
+    <string name="topic_list_said_hq">HQ, %1$s</string>
+    <string name="topic_list_said_working">Looking through what was said</string>
+    <string name="topic_list_said_failed">Couldn\'t look through what was said.</string>
+    <string name="topic_list_said_partial">No message has all of those words. These have some of them.</string>
+    <plurals name="topic_list_tab_unread">
+        <item quantity="one">Topics, %1$s has a new answer</item>
+        <item quantity="other">Topics, %1$s have new answers</item>
+    </plurals>
+    <string name="topic_card_in">In the topic %1$s</string>
+    <string name="topic_notice_in">%1$s in %2$s</string>
     <string name="topic_list_pick">Pick a topic to read where it stands and carry on.</string>
     <string name="topic_list_loading">Reading your topics</string>
     <string name="topic_list_failed">HQ did not answer, so your topics are not shown.</string>
@@ -6473,6 +6486,20 @@
         <item quantity="other">%1$s files</item>
     </plurals>
     <string name="edge_diff_merge_prompt">Please run pr_merge to review and merge %1$s.</string>
+    <string name="skip_perm_title">Skip permissions</string>
+    <string name="skip_perm_on_title">Skip permissions is on</string>
+    <string name="skip_perm_chip">Skipping permissions</string>
+    <string name="skip_perm_body">HQ runs what you ask for on every computer and phone it can reach, and asks you nothing. Leave it off for sensitive work.</string>
+    <string name="skip_perm_on_body">It stays on until you turn it off.</string>
+    <string name="skip_perm_on_until">It turns itself off at %1$s.</string>
+    <plurals name="skip_perm_ran">
+        <item quantity="one">%1$s step ran without a question.</item>
+        <item quantity="other">%1$s steps ran without a question.</item>
+    </plurals>
+    <string name="skip_perm_turn_on">Turn on</string>
+    <string name="skip_perm_turn_off">Turn off</string>
+    <string name="skip_perm_timer_title">Or only for a while</string>
+    <string name="skip_perm_waits_title">Still waits for you</string>
     <string name="walk_away_open">Walk away</string>
     <string name="walk_away_on_label">Walking away, %1$s left</string>
     <string name="walk_away_strip">HQ is carrying on without asking. Ends %1$s.</string>
@@ -6788,6 +6815,9 @@
     <string name="term_ask_titled">Ask HQ: %1$s</string>
     <string name="term_ask_hq">Ask HQ</string>
     <string name="term_ask_hint">Ask HQ about this terminal (Shift Cmd A)</string>
+    <string name="term_max_on">Make this one full size (Shift Cmd F)</string>
+    <string name="term_max_off">Show all of them again (Shift Cmd F)</string>
+    <string name="term_max_show_all">Show all %1$s</string>
     <string name="term_slow_draw">This computer cannot draw the terminal quickly; text may look wrong.</string>
     <string name="term_ended_code">Ended with code %1$s.</string>
     <string name="term_exited_code">Exited with code %1$s. Press any key to close.</string>

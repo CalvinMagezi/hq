@@ -44,6 +44,7 @@ fn expected_content(ext: &str) -> Option<Kind> {
 pub const FILE_TOOLS: &[&str] = &[
     "file_deliver",
     "office_export",
+    "canvas",
     "convert_from_markdown",
     "vault_export",
     "vault_export_pdf",

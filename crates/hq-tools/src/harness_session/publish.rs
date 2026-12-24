@@ -347,7 +347,8 @@ pub(super) async fn publish_reviewed(
             session_id,
             (&wt.host, &plan.repo, &wt.branch),
             chrono::Utc::now().timestamp(),
-        );
+        )
+        || super::skip_cover::covers_now(db, session_id);
     if cfg.ask_first && !cfg.lists(&plan.repo) && !carded {
         let (db, repo) = (db.clone(), plan.repo.clone());
         match agent_host::blocking(move || gate(&db, &repo)).await?? {

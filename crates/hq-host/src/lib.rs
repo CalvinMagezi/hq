@@ -81,6 +81,10 @@ mod gate;
 #[cfg(unix)]
 mod git_includes;
 #[cfg(unix)]
+mod git_wall;
+#[cfg(unix)]
+mod guarded_files;
+#[cfg(unix)]
 pub mod handoff;
 #[cfg(unix)]
 mod hooks;
@@ -94,7 +98,9 @@ mod tool_run;
 mod tty;
 /// Git with every program a repository can name pinned off, for code outside any sandbox.
 #[cfg(unix)]
-pub use host_git::{for_push as hardened_git_for_push, hardened as hardened_git};
+pub use git_wall::{Guarded, guard_git};
+#[cfg(unix)]
+pub use host_git::{for_push as hardened_git_for_push, gh_in, hardened as hardened_git};
 #[cfg(unix)]
 pub mod browser_logins;
 #[cfg(unix)]
@@ -123,10 +129,14 @@ mod merge;
 #[cfg(unix)]
 mod ops;
 #[cfg(unix)]
+mod owner_files;
+#[cfg(unix)]
 mod pane;
 #[cfg(unix)]
 mod phone_adb;
 pub mod phone_allow;
+#[cfg(unix)]
+mod planted;
 #[cfg(unix)]
 mod programs;
 mod proto;
@@ -224,6 +234,8 @@ pub use lockdown::{
 };
 #[cfg(unix)]
 pub use merge::{Report as MergeReport, Request as MergeRequest, merge as merge_pull_request};
+// The chat side splits a file into pieces on any system, also one that cannot be a host itself.
+pub use proto::{MAX_FILE_BYTES, MAX_PIECE_BYTES};
 #[cfg(unix)]
 pub use proto::{MAX_LINE_BYTES, PROTOCOL_VERSION, Request, Response};
 #[cfg(unix)]

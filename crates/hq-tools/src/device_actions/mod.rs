@@ -13,8 +13,8 @@ pub mod store;
 pub use link::{DEVICE_UNREACHABLE, DeviceLink, Emit, PhoneClock, code, unreachable};
 pub use spec::{
     DeviceRun, DeviceToolSpec, RiskClass, RunFuture, always_ask_reason, finalize_for,
-    is_untrusted_source, offered, outcome_is_known, register, result_is_acceptable_for, spec_for,
-    spec_for_action, tainted_reason,
+    is_untrusted_source, offered, outcome_is_known, reaches_someone, register,
+    result_is_acceptable_for, spec_for, spec_for_action, tainted_reason,
 };
 pub use store::{DeviceActionStore, Reject};
 

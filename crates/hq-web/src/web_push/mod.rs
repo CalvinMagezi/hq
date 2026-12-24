@@ -58,7 +58,7 @@ const ALWAYS_PUSHED_SOURCES: &[&str] = &[
     hq_db::owner_decisions::SOURCE,
 ];
 
-/// A request that counts toward Needs you but never buzzes.
+/// A request that never buzzes and never counts: the day's message says it waits.
 const QUIET_ASK_SOURCE: &str = hq_agent::skill_review::HOLD_SOURCE;
 
 /// Whether an inbox item may buzz the owner's devices at all: the one rule behind web push and the
@@ -332,6 +332,11 @@ impl WebPush {
                 tracing::debug!(id = %item.id, "web push: walking away, left in the inbox");
                 continue;
             }
+            if skip_permissions_holds(db, &item) {
+                hq_db::value_items::claim_push(db, &item.id)?;
+                tracing::debug!(id = %item.id, "web push: skip permissions is on, left in the inbox");
+                continue;
+            }
             let decision = if rings_always(&item) || rings_in_sleep(db, &item) {
                 gate::Decision::Send
             } else {
@@ -404,6 +409,7 @@ impl WebPush {
         db: &hq_db::Database,
         count: usize,
         needs: bool,
+        topic_id: Option<&str>,
     ) -> Result<usize> {
         self.gate.refresh(db, Utc::now());
         if self.gate.is_quiet(Utc::now()) {
@@ -414,7 +420,7 @@ impl WebPush {
         } else {
             PushKind::Updates
         };
-        let payload = reply_payload(count, needs);
+        let payload = reply_payload(count, needs, topic_id);
         let opts = Delivery {
             urgent: needs,
             ttl_secs: REPLY_TTL_SECS,
@@ -484,6 +490,14 @@ pub(crate) fn walk_away_holds(db: &hq_db::Database, item: &ValueItem) -> bool {
     PushKind::of(item) == PushKind::Needs
         && !walk_away_rings(item.source_task.as_str())
         && hq_db::charters::walking_away(db, Utc::now().timestamp())
+}
+
+/// While skip permissions is on, an approval HQ held (money, a message to somebody) waits in Needs
+/// you and in the one line at the end of the reply, with no push of its own. A question HQ really
+/// has still rings.
+pub(crate) fn skip_permissions_holds(db: &hq_db::Database, item: &ValueItem) -> bool {
+    item.source_task == hq_db::owner_approvals::SOURCE
+        && hq_db::skip_permissions::is_on(db, Utc::now().timestamp())
 }
 
 /// The sources that ring while walking away.
@@ -698,7 +712,7 @@ const REPLY_TOPIC: &str = "hq-reply";
 const REPLY_TOPIC_NEEDS: &str = "hq-reply-needs";
 
 /// The push for `count` replies HQ gave while the owner was not looking. Fixed words.
-pub(crate) fn reply_payload(count: usize, needs: bool) -> Vec<u8> {
+pub(crate) fn reply_payload(count: usize, needs: bool, topic_id: Option<&str>) -> Vec<u8> {
     let (title, body, tag, kind) = if needs {
         (
             "HQ needs you",
@@ -723,7 +737,7 @@ pub(crate) fn reply_payload(count: usize, needs: bool) -> Vec<u8> {
         "title": title,
         "body": body,
         "kind": kind.name(),
-        "url": "/chat",
+        "url": topic_id.map_or_else(|| "/chat".to_string(), |id| format!("/topics/{id}")),
         "tag": tag,
     });
     serde_json::to_vec(&body).unwrap_or_default()
@@ -885,7 +899,7 @@ mod tests {
         assert!(alerts("task_ready_for_review", false, None));
         // A dismiss-only notice asks for no decision.
         assert!(!alerts("disk-watchdog", false, Some("disk-watchdog-root")));
-        // A skill change waiting for a yes counts in Needs you and never buzzes, with push_all too.
+        // A skill change waiting for a yes never buzzes, with push_all too.
         assert!(!alerts(
             "skill_hold",
             false,
@@ -1450,7 +1464,7 @@ mod tests {
         choose(&db, &format!("{base}/ok/needs"), "needs", false);
         let push = push(dir.path(), false);
 
-        assert_eq!(push.push_reply(&db, 1, false).await.unwrap(), 1);
+        assert_eq!(push.push_reply(&db, 1, false, None).await.unwrap(), 1);
         {
             let reqs = received.requests.lock().unwrap();
             assert_eq!(reqs.len(), 1);
@@ -1462,7 +1476,7 @@ mod tests {
             assert_eq!(reqs[0].1["ttl"], REPLY_TTL_SECS.to_string());
             assert_eq!(reqs[0].1["urgency"], "normal");
         }
-        assert_eq!(push.push_reply(&db, 3, true).await.unwrap(), 1);
+        assert_eq!(push.push_reply(&db, 3, true, None).await.unwrap(), 1);
         let reqs = received.requests.lock().unwrap();
         assert_eq!(
             reqs[1].0, "ok/needs",
@@ -1474,13 +1488,16 @@ mod tests {
 
     #[test]
     fn a_reply_notice_says_nothing_of_the_reply() {
-        let one: serde_json::Value = serde_json::from_slice(&reply_payload(1, false)).unwrap();
+        let one: serde_json::Value =
+            serde_json::from_slice(&reply_payload(1, false, None)).unwrap();
         assert_eq!(one["title"], "HQ replied");
         assert_eq!(one["url"], "/chat");
         assert_eq!(one["tag"], REPLY_TAG);
         assert_eq!(one["kind"], "updates");
-        let many: serde_json::Value = serde_json::from_slice(&reply_payload(4, true)).unwrap();
+        let many: serde_json::Value =
+            serde_json::from_slice(&reply_payload(4, true, Some("t1"))).unwrap();
         assert_eq!(many["title"], "HQ needs you (4)");
+        assert_eq!(many["url"], "/topics/t1", "a topic's reply opens the topic");
         assert_eq!(many["kind"], "needs");
         assert_ne!(many["tag"], one["tag"], "a need never replaces plain news");
     }
@@ -1497,7 +1514,7 @@ mod tests {
             ..Default::default()
         };
         let push = WebPush::new(dir.path(), &cfg, &[]).unwrap();
-        assert_eq!(push.push_reply(&db, 1, false).await.unwrap(), 0);
+        assert_eq!(push.push_reply(&db, 1, false, None).await.unwrap(), 0);
         assert!(received.requests.lock().unwrap().is_empty());
     }
 }

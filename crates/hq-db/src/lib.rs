@@ -16,6 +16,7 @@ pub mod bridge_setup;
 pub mod briefs;
 pub mod builder_outcomes;
 pub mod calendar;
+pub mod card_withdraw;
 pub mod changes;
 pub mod charters;
 pub mod chat;
@@ -53,6 +54,7 @@ pub mod machine_grants;
 pub mod machines;
 pub mod restore_points;
 pub mod secret_scrub;
+pub mod skip_permissions;
 
 pub mod envelope_audit;
 pub mod failover_attempts;

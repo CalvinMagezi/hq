@@ -650,6 +650,7 @@ class ShellActivity : ComponentActivity() {
             // for every key typed and every streamed word (RedrawScopeTest).
             val notifUi = remember(notifFacts) { notifFacts?.let { NotifUi(it, ::turnOnNotifications) } }
             var currentPlace by remember { mutableStateOf(start) }
+            val topicsKept = androidx.compose.runtime.saveable.rememberSaveableStateHolder()
             val watchedSessions = chatState.sessions.sessions.map { it.id }.toSet()
             val chatResolved = resolvedOfChat(inboxState.resolved, chatState.threadId, watchedSessions)
             // An answered card leaves at once, before the list catches up, so it cannot be answered twice or sit under its own outcome.
@@ -716,7 +717,7 @@ class ShellActivity : ComponentActivity() {
                     onUsage = { target -> if (usageDetail != null) usageOpen = true else if (target == ChipTarget.Spending) openSpending() else openAiService() },
                     onSpending = { openSpending() }, spendingHint = UsageSheetWords.menuHint(usageWords, usageDetail),
                     notesDot = notesState.dot, status = shown,
-                    topicsDot = example.hq.spike.ui.chat.TopicListRules.anyRunning(chatState.topics), topicOpen = chatState.topics.chat != null,
+                    topicsDot = example.hq.spike.ui.chat.TopicListRules.anyRunning(chatState.topics), topicsUnread = example.hq.spike.ui.chat.TopicListRules.unreadCount(chatState.topics), topicOpen = chatState.topics.chat != null,
                     // The Chat tab is always the main chat, and the Topics tab opens on the list: a topic's chat is left behind when the owner moves.
                     onGo = { to -> if (to == Place.Chat || to == Place.Topics) chat.leaveTopicChat() },
                     onSearch = { openSearch(example.hq.spike.ui.search.SearchStart()) }, onOpenSearch = ::openSearch, onSettings = settings.actions.onOpen, updateDot = settingsState.updateDot,
@@ -744,7 +745,7 @@ class ShellActivity : ComponentActivity() {
                         )
                     }),
                     trayCovered = trayCovered,
-                    overlay = { trayAt?.let { at -> example.hq.spike.ui.inbox.NeedsTrayPage(inboxState, inbox.actions, at, onAt = { trayAt = it }, onClose = { trayAt = null }) }; ShellOverlays(chatState, notesState, inboxState, tasksState, helpersState); if (walkAwayUi.sheetOpen) example.hq.spike.ui.walkaway.WalkAwaySheet(walkAwayUi, onChoose = walkAway::start, onNote = walkAway::note, onClose = walkAway::close); if (!locked) example.hq.spike.ui.shell.WhatsNewPopupHost(whatsNew); if (connectionOpen) ConnectionHost(shown, freeBytes); if (usageOpen && usageDetail != null) UsageSheet(usageDetail, onSpending = { openSpending() }, onService = { openAiService() }, onClose = { usageOpen = false }); if (upgraderOpen || postReplyNotifOpen) NotifUpgraderSheet(onAllow = { upgraderOpen = false; postReplyNotifOpen = false; NotifAccess.markPostReplyAsked(this); turnOnNotifications(NotifOrigin.Later) }, onClose = { upgraderOpen = false; postReplyNotifOpen = false; NotifAccess.markPostReplyAsked(this) }); CompositionLocalProvider(example.hq.spike.ui.shell.LocalCoversBar provides true) { SettingsHost(settingsState, settings.actions, onTopicsChanged = chat::reloadOpen); SearchHost(searchState, shown); if (tasksState.away.open) AwayHost(tasksState); web?.let { page -> WebHostScreen(page, onClose = { web = null }, onStartHq = ::tryStartAgain, onNotes = { web = null; requested = Place.Notes }) } } },
+                    overlay = { trayAt?.let { at -> example.hq.spike.ui.inbox.NeedsTrayPage(inboxState, inbox.actions, at, onAt = { trayAt = it }, onClose = { trayAt = null }) }; ShellOverlays(chatState, notesState, inboxState, tasksState, helpersState) { trayAt = null }; if (walkAwayUi.sheetOpen) example.hq.spike.ui.walkaway.WalkAwaySheet(walkAwayUi, onChoose = walkAway::start, onNote = walkAway::note, onClose = walkAway::close); if (!locked) example.hq.spike.ui.shell.WhatsNewPopupHost(whatsNew); if (connectionOpen) ConnectionHost(shown, freeBytes); if (usageOpen && usageDetail != null) UsageSheet(usageDetail, onSpending = { openSpending() }, onService = { openAiService() }, onClose = { usageOpen = false }); if (upgraderOpen || postReplyNotifOpen) NotifUpgraderSheet(onAllow = { upgraderOpen = false; postReplyNotifOpen = false; NotifAccess.markPostReplyAsked(this); turnOnNotifications(NotifOrigin.Later) }, onClose = { upgraderOpen = false; postReplyNotifOpen = false; NotifAccess.markPostReplyAsked(this) }); CompositionLocalProvider(example.hq.spike.ui.shell.LocalCoversBar provides true) { SettingsHost(settingsState, settings.actions, onTopicsChanged = chat::reloadOpen); SearchHost(searchState, shown); if (tasksState.away.open) AwayHost(tasksState); web?.let { page -> WebHostScreen(page, onClose = { web = null }, onStartHq = ::tryStartAgain, onNotes = { web = null; requested = Place.Notes }) } } },
                 ) { place ->
                     // The Needs-you layer is drawn over the Chat, so it neither changes the place the shell is in nor whether the thread is on screen.
                     if (place != Place.Inbox) currentPlace = place
@@ -752,10 +753,19 @@ class ShellActivity : ComponentActivity() {
                     // A link, an alert or a message sent from a topic's page can open a topic's chat while the Chat tab is lit. The view model is asked, as the drawn state may be one frame old.
                     if (place == Place.Chat) LaunchedEffect(chatState.topics.chat?.id) { if (chat.state.value.topics.chat != null) requested = Place.Topics }
                     val chatShown = inChat(place)
-                    if (place != Place.Inbox) LaunchedEffect(chatShown) { example.hq.spike.update.AppVisibility.inChat = chatShown; if (chatShown) example.hq.spike.ui.chat.clearReplyNotice(this@ShellActivity) }
+                    // Which chat it is, so an answer in a topic counts as seen only when that topic is the one on screen.
+                    val shownChat = if (!chatShown) null else chatState.threadId.takeIf { chatState.topics.chat != null } ?: example.hq.spike.update.AppVisibility.MAIN_CHAT
+                    if (place != Place.Inbox) LaunchedEffect(shownChat) { example.hq.spike.update.AppVisibility.shownChat = shownChat; if (chatShown) example.hq.spike.ui.chat.clearReplyNotice(this@ShellActivity) }
                     when (place) {
                         Place.Chat -> chatPlace()
-                        Place.Topics -> if (chatState.topics.chat != null) chatPlace() else TopicsScreen(chatState.topics, onOpen = { ref -> chat.showTopic(ref); if (!chatState.topics.hasChats) requested = Place.Chat }, onRefresh = chat.actions.onTopicsRefresh, onSettings = { settings.actions.onOpen(); settings.actions.onPage(SettingsPage.Topics) })
+                        // The list keeps its place and what was typed while a topic's chat is open, so Back returns to the same row.
+                        Place.Topics -> if (chatState.topics.chat != null) chatPlace() else topicsKept.SaveableStateProvider("topics") {
+                            TopicsScreen(
+                                chatState.topics, onOpen = { ref -> chat.showTopic(ref); if (!chatState.topics.hasChats) requested = Place.Chat },
+                                onOpenHit = { hit -> if (!chat.openHit(hit)) requested = Place.Chat }, onSearch = chat.actions.onTopicsSearch,
+                                onRefresh = chat.actions.onTopicsRefresh, onSettings = { settings.actions.onOpen(); settings.actions.onPage(SettingsPage.Topics) },
+                            )
+                        }
                         Place.Notes -> NotesPlace(notesState)
                         Place.Inbox -> InboxPlace(inboxState, chatState, tasksState)
                         Place.Tasks -> TasksPlace(tasksState)
@@ -833,7 +843,7 @@ class ShellActivity : ComponentActivity() {
                 onTask = { t -> shownResult { go(Place.Tasks); tasks.openById(t.id) { } } },
                 onChat = { c -> shownResult { go(Place.Chat); chat.actions.onOpenChat(c.id) } },
                 onHelper = { h -> shownResult { go(Place.Helpers); helpers.openSession(h.id) } },
-                onMessage = { m -> shownResult { go(Place.Chat); chat.openAt(m.threadId, m.messageId) } },
+                onMessage = { m -> shownResult { go(if (chat.isTopicChat(m.threadId)) Place.Topics else Place.Chat); chat.openAt(m.threadId, m.messageId) } },
                 onTopic = { t -> shownResult { go(if (chat.showTopic(t.topic)) Place.Topics else Place.Chat) } },
                 onBringBack = { t -> shownResult { go(Place.Chat); chat.bringBack(t.topic) } },
                 onTagTopic = { ref -> shownResult { notes.openTopic(ref) } },
@@ -902,7 +912,7 @@ class ShellActivity : ComponentActivity() {
 
     /** What sits over the whole shell: Notes pages first (they cover the bars), then Chat's sheets and pages. */
     @androidx.compose.runtime.Composable
-    private fun ShellOverlays(chatState: ChatUiState, notesState: NotesUi, inboxState: InboxUi, tasksState: TasksUi, helpersState: HelpersUi) {
+    private fun ShellOverlays(chatState: ChatUiState, notesState: NotesUi, inboxState: InboxUi, tasksState: TasksUi, helpersState: HelpersUi, onLeaveTray: () -> Unit) {
         val go = LocalGoTo.current
         // A question asked from a note is a message in the thread that names the note, so its card is read from there each time.
         val noteAsks = androidx.compose.runtime.remember(chatState.messages) { example.hq.spike.ui.chat.NoteAsks.cards(chatState.messages) }
@@ -926,7 +936,7 @@ class ShellActivity : ComponentActivity() {
             }
         }
         ChatOverlays(chatState, chat.actions, onOpenHelper = { id -> chat.actions.onCloseSessions(); helpers.openSession(id) { go(Place.Helpers) } }) { path -> notes.openFromChat(path) }
-        inboxState.details?.let { InboxDetails(it, inboxState.answering[it.id], inboxState.offline, inbox.actions, starters = inboxState.sandboxStarters) { card -> inbox.actions.onDetails(null); openFromInbox(card, go) } }
+        inboxState.details?.let { InboxDetails(it, inboxState.answering[it.id], inboxState.offline, inbox.actions, starters = inboxState.sandboxStarters, onTopic = { ref -> inbox.actions.onDetails(null); onLeaveTray(); go(if (chat.showTopic(ref)) Place.Topics else Place.Chat) }) { card -> inbox.actions.onDetails(null); openFromInbox(card, go) } }
         SignOutAsk(inboxState, inbox.actions)
         inboxState.allowed?.let { a -> AllowedPage(a, inbox.actions) { thread -> inbox.actions.onAllowedDone(); chat.actions.onOpenChat(thread); go(Place.Chat) } }
         tasksState.detail?.let { TaskPage(it, tasksState.today, tasks.actions) }

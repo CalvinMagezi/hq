@@ -40,6 +40,9 @@ export function Sheet({ title, onClose, children, placement = 'center', footer, 
     const el = ref.current
     if (!el) return
     if (!el.open) el.showModal()
+    // `autoFocus` runs before the sheet is open, so it is lost and the close button has the keyboard.
+    // The field that should have it says so.
+    el.querySelector<HTMLElement>('[data-autofocus]')?.focus()
     return () => {
       if (el.open) el.close()
       opener?.focus?.()

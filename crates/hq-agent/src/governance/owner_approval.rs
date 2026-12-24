@@ -78,6 +78,15 @@ const WEB_SCOPE_PREFIX: &str = "web:";
 const SOURCE: &str = hq_db::owner_approvals::SOURCE;
 const KEY_PREFIX: &str = "owner-approval";
 
+/// Whether a `model_switch` call names a model. With none it only lists them.
+pub(super) fn changes_model(args: &Value) -> bool {
+    hq_tools::model_control::background_arg(args).is_some()
+        || args
+            .get("model")
+            .and_then(Value::as_str)
+            .is_some_and(|m| !m.trim().is_empty())
+}
+
 /// Whether a call to `tool` (in `category`) with `args` waits for the owner.
 pub fn needs_owner(tool: &str, category: &str, args: &Value) -> bool {
     if tool == hq_tools::config_edit::CONFIG_TOOL {
@@ -90,11 +99,12 @@ pub fn needs_owner(tool: &str, category: &str, args: &Value) -> bool {
         return hq_tools::tasks::bulk_plan::asks_owner(args);
     }
     if tool == "model_switch" {
-        return hq_tools::model_control::background_arg(args).is_some()
-            || args
-                .get("model")
-                .and_then(Value::as_str)
-                .is_some_and(|m| !m.trim().is_empty());
+        return changes_model(args);
+    }
+    // Listing the owner's own slash commands changes none of them.
+    if tool == "slash_command_manage" && args.get("action").and_then(Value::as_str) == Some("list")
+    {
+        return false;
     }
     if tool == hq_tools::task_lifecycle_settings::TOOL {
         return hq_tools::task_lifecycle_settings::changes_settings(
@@ -115,6 +125,9 @@ pub fn needs_owner(tool: &str, category: &str, args: &Value) -> bool {
     }
     if tool == hq_tools::host_terminal::TOOL {
         return hq_tools::host_terminal::needs_yes(args);
+    }
+    if tool == hq_tools::host_file::TOOL {
+        return hq_tools::host_file::asks(args).is_some();
     }
     if tool == hq_tools::my_tool::TOOL {
         return hq_tools::my_tool::changes_hq(args);
@@ -500,7 +513,7 @@ impl OwnerApproval {
 
     /// The request prefixes that share this chat's waiting cap, this chat's first. The main chat
     /// and the topic chats have one cap between them; any other chat has its own.
-    fn cap_prefixes(&self) -> anyhow::Result<Vec<String>> {
+    pub(super) fn cap_prefixes(&self) -> anyhow::Result<Vec<String>> {
         let mut prefixes = vec![self.prefix()];
         let thread = self
             .scope
@@ -604,6 +617,36 @@ impl OwnerApproval {
         because: AskedBecause,
         why_here: Option<&str>,
     ) -> Option<String> {
+        // Nobody answers while the owner is away, so the turn does not stand still for it.
+        let limit = if self.walking_away().is_some() {
+            Duration::ZERO
+        } else {
+            APPROVAL_WAIT
+        };
+        self.check_within(tool, args, because, why_here, limit)
+            .await
+    }
+
+    /// [`Self::check_asked_noted`] that leaves the card on the owner's list and goes on at once.
+    pub async fn check_without_waiting(
+        &self,
+        tool: &str,
+        args: &Value,
+        because: AskedBecause,
+        why_here: Option<&str>,
+    ) -> Option<String> {
+        self.check_within(tool, args, because, why_here, Duration::ZERO)
+            .await
+    }
+
+    async fn check_within(
+        &self,
+        tool: &str,
+        args: &Value,
+        because: AskedBecause,
+        why_here: Option<&str>,
+        limit: Duration,
+    ) -> Option<String> {
         if self.unreachable {
             return Some(UNREACHABLE.into());
         }
@@ -639,12 +682,6 @@ impl OwnerApproval {
             }
             Gate::Wait => {}
         }
-        // Nobody answers while the owner is away, so the turn does not stand still for it.
-        let limit = if self.walking_away().is_some() {
-            Duration::ZERO
-        } else {
-            APPROVAL_WAIT
-        };
         let waited = self
             .wait_with(tool, args, &key, because.clone(), limit, APPROVAL_POLL)
             .await;
@@ -804,6 +841,10 @@ impl OwnerApproval {
         let taint = taint.or_else(|| {
             (because.tainted && tool == hq_tools::host_terminal::TOOL)
                 .then(|| hq_tools::host_terminal::TAINT_NOTE.to_string())
+        });
+        let taint = taint.or_else(|| {
+            (because.tainted && tool == hq_tools::host_file::TOOL)
+                .then(|| hq_tools::host_file::TAINT_NOTE.to_string())
         });
         let taint = taint.or_else(|| {
             (because.tainted && tool == hq_tools::desktop_mod::TOOL)

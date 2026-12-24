@@ -351,7 +351,7 @@ export function SearchPanel({ start, close }: { start: OpenDetail; close: () => 
   const tagRows = useMemo<Record<TagKind, Row[]>>(() => {
     const out: Record<TagKind, Row[]> = { topic: [], notes: [], messages: [] }
     if (!tagData) return out
-    const openTopic = (id: string) => () => void navigate({ to: '/notes/topic/$id', params: { id } })
+    const openTopic = (id: string) => () => void navigate({ to: '/topics/$id', params: { id } })
     const found = tagData.topic ? [tagData.topic] : tagData.candidates
     out.topic = found.map((x) => ({
       id: `topic:${x.id}`,

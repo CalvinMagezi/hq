@@ -61,7 +61,8 @@ the mailbox are checked.
 The same checks hold `github_write` (words) and `git_pr` (words, mailbox and credentials, for its
 texts and every commit it pushes). An unasked `host_run` push runs no hook either. Where the
 repository installed this project's own hook (`scripts/git-hook.sh`, known by its content) HQ makes
-the hook's check for words and mailboxes and asks the owner on a finding; any other `pre-push` hook
+the hook's check for words and mailboxes and asks the owner on a finding. A push to HQ's own public
+repository is held to the private words with or without the hook; any other `pre-push` hook
 still asks each time.
 
 ## One check for every way out
@@ -105,7 +106,8 @@ nor a document the owner would not want public. A pattern list is a net with hol
 that has read hostile text can choose to get around it. **The destination binding is the real
 limit**: it decides where something may go, and no scan changes that. In particular, a public
 `origin` publishes to anyone: whatever is pushed there is readable by everyone and by every crawler
-at once. Keep unasked pushes to repositories where that is acceptable, and use
+at once. For HQ's own public repository the check looks for private details too
+(`hq_core::private_details`), which is the same kind of net. Keep unasked pushes to repositories where that is acceptable, and use
 `agent_host.publish.repos` to list the ones HQ may publish to.
 
 ## What HQ never does

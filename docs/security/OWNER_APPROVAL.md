@@ -47,6 +47,7 @@ off everywhere.
 - installing coding helpers and opening their sign-in on a computer (`helper_setup` with `setup`, `install` or `login`): one approval for the whole batch, asked in every mode but bypass; `docs/HELPER_SETUP.md`
 - other machines and agents: `host_add`, `host_send`, and starting a coding agent (`harness_session_spawn`, `work_intake`, `agent_delegate`), which is as strong as `bash`. Steering an agent already started (`harness_session_send`, `harness_session_answer`) does not ask in a clean session; see below for a tainted one
 - a line typed into a terminal HQ keeps open on one of the owner's computers (`host_terminal`): the computer, the terminal and the whole text, bound to the approval by `_hq_native_host_terminal`. An allow (`approve_pattern`, kind `typing`) covers one terminal on one computer for eight hours. It never covers what `host_terminal::asks_every_time` names, it pauses while the chat holds text from beyond the owner's own computers (`TaintTracker::read_beyond_own_computers`), and Stop everything takes it back and closes the terminal. See "A terminal that stays open" in `docs/AGENT_HOST.md`;
+- a file put on one of the owner's computers (`host_file`) that replaces one, or goes outside the owner's own folders or among programs and settings (`host_file::asks`); and any `put` while the chat holds text from beyond the owner's own computers. Governance sets `_hq_native_host_file` for every `put` it lets through, with or without a card, and the tool writes nothing without it;
 - a command on one of the owner's computers (`host_run`): the computer, the folder and the command as a list of words, shown verbatim on the card with each word quoted so no two commands look alike. Like the calendar changes it asks in every mode but bypass and in a clean chat, except for a fixed set of read-only looks (`which`, `--version`, `--help`, `ls`/`cat`/`head`, and `sed -n` printing numbered lines, inside a project folder or named in full under a home folder, `git status|log|diff`, `gh ... view|list|status`: `crates/hq-tools/src/host_run/probe.rs`) that run with no card in the owner's own chat (`which`, `--version` and `--help` also after it read outside text; the ones that read files, history or GitHub only before it, except that a chat whose only outside text came from an earlier local look (`ls`, `cat`, `head`, `sed -n`, `git ...`, never `gh`) taints softly, `taint::SOFT_SOURCE`, and still lets another local look run: any other source replaces the soft one, for the rest of the turn and in the next turn's stamp), and that ask like any command otherwise. A turn with nobody to ask runs only the computer facts and the file and `git` looks inside a work folder (`host_run/background.rs`), never `gh`, and runs no other command. It is refused to a helper, a team or a connector. The tool runs only with a marker the governance layer sets after spending an approval of exactly those arguments, so another word, folder or computer needs its own approval and one approval is one run, except that the owner can allow one workspace kind (`git commit`, `cargo test`, ...) in one folder on one computer for one chat for 8 hours (`owner_command_grants`); a cloud command from a short list of programs can be allowed by its exact label (below); every other sensitive command (a push outside `hq/`, delete, anything that runs another program) never gets that offer. Secrets on the command line are refused before any card, and what it prints taints the chat like other outside text. `docs/AGENT_HOST.md`, "Running a command from chat"
 - moving an office file's original to the trash: `office_file` with `action: confirm` (the HQ Suite; the original stays recoverable for 30 days, and `status`, `shrink`, `abandon` and `undo` never ask)
 - exports to a path: `convert_from_markdown`, `vault_export` and `vault_export_pdf` when given `output`
@@ -153,6 +154,25 @@ Inbox, and its questions and answers live in `owner_asks` (`sql/230_owner_asks.s
 options `yes` and `no` and keeps its old reply (`answer`: yes, no, waiting, expired), reading a
 dismissal as no.
 
+## HQ closing a card it no longer needs
+
+A card leaves Needs you without the owner touching it in two cases (`governance/card_close.rs`,
+`hq_db::card_withdraw`):
+
+- **The call went ahead anyway.** A rule, a folder allow, a charter, walk-away or a mode that does
+  not ask let exactly that call run, so its waiting card and parked call are closed. A helper start
+  narrowed for outside text does not count: it is not what the card would have run.
+- **HQ answered it itself.** `ask_owner` has `open` (the cards still waiting) and `withdraw` (one of
+  them, with a line saying why). While anything waits, the turn's note lists it, so an answer typed
+  into the chat, or found while working, closes the card.
+
+Closing is the opposite of answering. The item goes to `expired` with
+`hq_cleared:withdrawn: <why>`: it is not a decline (the same call may ask again), it signs and spends
+no approval, and nothing runs because of it. An answer the owner gave first stands. Only cards under
+the owner's chat approval prefixes are reachable, never a sign-in, a connector, a helper's request or
+another chat's card. Activity shows it under "No longer waiting" and Restore brings it back, with its
+parked call. Terminal dialogs of helpers close themselves once the helper moves on (unchanged).
+
 ## Folder allow
 
 An approval card for a command or an edit offers "Allow <folder> for this chat". Answering it
@@ -180,6 +200,45 @@ card, and can list and stop each allowed folder in the chat's details.
 - **A nudge.** From the third approval request for commands and edits in thirty minutes, the card
   says so and offers helpers, and the model is told to offer the folder allow or a helper
   (`STREAK_NUDGE_AT`). Setting helpers up: `docs/HELPER_SETUP.md`.
+
+## Commands nobody listed
+
+The rule for a card is: it cannot be undone, or it reaches somebody other than the owner. A list of
+safe spellings cannot say that, so what is on no list is held to it by the wall it runs in
+(`crates/hq-tools/src/host_run/everyday.rs`). Four kinds run with no card in a chat the owner is in:
+
+- **Work** in a work folder, with a restore point before a delete, move or reset.
+- **A private save** in the owner's own Drive, once Google says nobody else can see the file.
+- **A push only the owner can see** (`own_repo.rs`): one feature branch to `origin`, or a
+  `gh pr create` that names no reviewer, in a private repository that belongs to a person and has no
+  other collaborator and no open invitation. GitHub is asked each time, and no answer means a card.
+  What a push sends goes through the outbound check first and again right before it goes, so a key,
+  a workflow file or a protected branch still asks, and so does any push once the chat read a cloud
+  account. The pull request runs behind the wall that leaves `gh` its login.
+  **HQ's own repository** (`agent_host.update.repo`) is public and is let through as well, for a push
+  only: the owner said yes to that one. The outbound check then also looks for private details in the
+  commit messages and added lines (`hq_core::private_details`, the shapes the personal-data scan in CI
+  uses, plus phone numbers and the owner's names from the settings), for every push there that
+  raises no card. A chat with hard outside text in view still asks, because no list of shapes knows a private
+  sentence from any other. The commit author's own name and email are not looked at.
+- **Sealed**: anything else that can be of use without sending or signing in. In a git project in a
+  work folder the wall has one opening (`ExecWall::Project`, `everyday::Changes`): the project
+  folder, after a restore point was taken. What a restore point does not hold stays closed for
+  writing: git's own files, what git ignores, a repository inside the project, a file also linked
+  from outside it, and the hook and settings files the helper wall protects. One of those the
+  command makes new gets another name when it ends (`crates/hq-host/src/planted.rs`). A command that is there to write does not run when no
+  point can be kept or the computer cannot make that wall; any other runs with no opening at all.
+  Its words are read only to spare a run that must fail, such as a copy to another folder. The wall
+  is what holds.
+
+Only governance marks a call as one of these (`_hq_native_sealed`, `_hq_native_private_save`,
+`_hq_native_own_repo` and the rule marker, each bound to the arguments; a caller's own is stripped), after the owner's allows and before the card. A
+sealed run fails closed: no wall, no run. Its output counts as outside text, softly, so what could
+carry it off the computer still asks. A turn HQ started by itself gets none of the four.
+
+What this does not hold back: work in a project runs the project's own code with the network on, as
+a test or a build always did, so a chat that read hostile text could have HQ write a script and run
+it. The wall hides logins and HQ's own files from it, not the project.
 
 ## Cloud commands and the push tripwire
 
@@ -405,7 +464,7 @@ A call still unanswered after the 60 second wait is **parked**: a row in `parked
 keys), whether the chat had read outside text, and the 24 hour expiry. The model is told the call is
 parked, not to repeat it or look for a way around it, and to carry on with everything that does not
 depend on it (`governance::parked`). Only web chats park; the row is written by the governance layer
-and nothing a model can call reads or writes it.
+and nothing a model can call reads or writes it, except that closing a card (above) retires its row.
 
 `crates/hq-web/src/owner_resume.rs` looks at the parked calls every few seconds:
 
@@ -602,8 +661,10 @@ in-process run; revokes every
 command allow, folder allow, helper folder grant, sandbox grant and standing rule (for every chat:
 there is one long chat, nothing is scoped to one); declines every request still waiting (each tool
 call that asked for approval, and a helper's access, folder, command, merge or publish request); ends every
-approval to run a helper without its sandbox, which stops that helper; and stops every other
-running helper. There is no list of things to keep. A helper keeps its work and can be resumed, and
+approval to run a helper without its sandbox, which stops that helper; stops every other
+running helper; and then ends the background commands (`host_run` with `background`) and the
+programs helpers left running (`host_fix/left_running.rs`: only ones whose environment carries a
+helper's mark, only this user's, and never HQ itself). There is no list of things to keep. A helper keeps its work and can be resumed, and
 anything HQ needs again asks again.
 
 It is not reachable by a model: the route sits behind the web credential, Lite does not serve it,

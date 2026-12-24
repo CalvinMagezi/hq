@@ -372,13 +372,21 @@ What it cannot do:
   and `~/.claude.json` when a launch profile sets its own `CLAUDE_CONFIG_DIR`; and the login
   and history directories of the other coding agents (`~/.codex`, `~/.gemini`, `~/.cursor`,
   `~/.hermes` and so on). Each agent keeps its own and none can read another's.
-- **Read or write the credential stores** (by default): `~/.ssh`, `~/.gnupg`, `~/.aws`,
-  `~/.kube`, `~/.docker`, `~/.config/gh`, `~/.netrc`, `~/.npmrc` and `~/.git-credentials`.
-  This is the one default kept on purpose: anything an agent can read it can send anywhere,
+- **Read or write your saved logins** (by default): `~/.ssh`, `~/.gnupg`, `~/.aws`, `~/.azure`,
+  `~/.kube`, `~/.docker`, `~/.config/gh`, `~/.config/gcloud`, `~/.config/gws` (and `gws-<name>`),
+  the Vercel folder (`com.vercel.cli`), and the files `~/.netrc`, `~/.npmrc`, `~/.git-credentials`,
+  `~/.pypirc`, `~/.cargo/credentials` (and `.toml`) and `~/.terraform.d/credentials.tfrc.json`.
+  This default is kept on purpose: anything an agent can read it can send anywhere,
   and a prompt-injected agent would use your keys as readily as you would. The cost is that
-  `git` over ssh, `gh`, `aws` and `kubectl` do not work from an agent until you allow them.
-  `hide_credentials: false` lifts it for every agent. `agent_readable` reveals one
-  directory, read-only, to one kind of agent without that.
+  `git` over ssh, `gh`, `aws`, `az` and `kubectl` do not work from an agent until you allow them.
+  An agent that needs a cloud or package login asks for that one with `sandbox_request`, and you
+  answer on a card (`docs/AGENT_SESSIONS.md`, "Cloud logins"). `hide_credentials: false` lifts the
+  default for every agent. `agent_readable` reveals one directory or file, read-only, to one kind of
+  agent without that. `~/.azure` is given as a private copy, since `az` writes to its folder.
+- **Read your browsers' data**: the profile folders of Chrome, Chromium, Brave, Edge, Firefox,
+  Safari, Arc, Vivaldi and Opera, which hold your cookies and saved passwords, whatever
+  `hide_credentials` says. A browser an agent starts for a test needs a profile of its own (Playwright
+  makes one). For a page you are signed in to, it asks for your browser through HQ.
 - **Write the files your own tools run later, outside the sandbox**: shell startup files
   (`~/.zshrc`, `~/.bashrc`, `~/.profile` and the others), `~/.gitconfig` and `~/.config/git`,
   login items (`~/.config/autostart`, `~/.config/systemd/user`, `~/Library/LaunchAgents`),
@@ -396,8 +404,16 @@ What it cannot do:
   above them cannot be renamed, so `~/.local/bin` cannot be moved aside for a planted copy;
   other files in them stay writable. Codex and Copilot cannot record a folder as trusted in
   their own config from inside the sandbox, so the host does it before the launch (see the
-  agent table). A project's own `.git/hooks`, `.git/config`,
+  agent table). What your start files `source`, what your git configuration includes, and the
+  usual shell folders (`~/.oh-my-zsh`, `~/.config/zsh`, `~/.config/fish` and a few more) are
+  read-only too, unless they are the agent's own project. So are the programs HQ runs by itself
+  (`git`, `gh`, `gws`, `az`, `kubectl`, `vercel`, `hq`, `rg` and the document tools such as
+  `pandoc`, `tesseract`, `pdftotext` and `soffice`), wherever the host's PATH finds them, with the
+  Homebrew or npm package each one leads into. The price: an agent cannot `brew upgrade` one of
+  those; do it in your own terminal. A project's own `.git/hooks`, `.git/config`,
   `.mcp.json` and `.claude/settings.json` are writable.
+- **Read the HQ desktop app's own data** (its web view's storage and cookies), where the app's
+  sign-in to HQ is kept.
 - **Start `open`, `osascript` or `launchctl`** (macOS), or look up the launcher service. An app
   started that way runs outside the sandbox.
 - **Drive the machine's control sockets.** The open profile shares `/run`, so the Docker
@@ -556,7 +572,11 @@ with `none`.
 
 A strict agent cannot write `~/.claude/settings*.json`, `~/.claude/hooks`, or in its
 project `.git/hooks`, `.git/config`, `.mcp.json` and `.claude/settings*.json`,
-where it could plant code you run later outside the sandbox, and it cannot start
+where it could plant code you run later outside the sandbox, nor move the project's `.git` or
+`.claude` folder. The same holds in a repository it was given beside its project. A folder it was
+given counts by its real path: one that has become a link by the next start is not opened. A
+linked worktree opens its repository's git folder only when that repository names the worktree
+back. And it cannot start
 `open`, `osascript` or `launchctl`. The host refuses to start a strict agent in a
 directory that contains your home, the host directory or a secret directory.
 
@@ -584,9 +604,19 @@ would run with the host's reach rather than the agent's. So host git runs with
 `core.fsmonitor=false`, no hooks (`core.hooksPath=/dev/null`, which also stops
 `post-checkout` on `worktree add`), no transport at all (`protocol.allow=never`, so no lazy
 fetch, `core.sshCommand` or remote helper), `log.showSignature=false` (no `gpg.program`), and
-every filter driver the configuration names emptied for that command. The only diff the host
+every filter driver the configuration names emptied for that command, the ones named by the
+submodules checked out in it included. The only diff the host
 asks for is `git diff-tree --no-ext-diff --no-textconv` between two trees, so `textconv` and
 external diff drivers never run.
+
+Those settings are read before the command runs, so on top of them git runs inside the open
+profile's wall (`git_wall.rs`): it sees the repository and everything a terminal sees, but not HQ's
+own files, nor your logins unless the command is a push or signs a commit. The same goes for the
+copy that sets a worktree up, for the desktop app's look at what changed, and for the git other
+parts of HQ run in a helper's folder. It costs about 4 ms a command. Two cases have no wall: a
+repository that is the vault or lies in it, and a machine with no sandbox program.
+
+A publish pushes to the one address it checked, and refuses a remote that lists more than one.
 
 #### What a turn changed
 
@@ -1012,7 +1042,8 @@ and `crates/hq-tools/src/host_undo.rs`; the record of points is `restore_points`
 **What a point holds.** A picture of the repository's working tree before the command and another after
 it, each every file git does not ignore (tracked files with their unsaved changes, and new files git has
 not been told about), made with a private copy of the index so the repository's own index, branch and
-files are never touched. Both are kept under `refs/hq/restore/<id>` in the repository itself, so git
+files are never touched. It holds the bytes on the disk: a file git was told to overlook
+(`skip-worktree`, `assume-unchanged`) or converts (line endings, Git LFS) is in it as it is. Both are kept under `refs/hq/restore/<id>` in the repository itself, so git
 keeps them, for 14 days or the newest 200. Nothing leaves the computer.
 
 **Undo changes only what the command changed, and only where nobody has changed it since.** For each
@@ -1036,6 +1067,13 @@ command that changed nothing leaves no point), `host.restore_list` and `host.res
 (a fenced method, refused on a locked-down host). An older host answers `unknown_method`: a command
 that needs a point then does not run, and the tool says to update it with `host_update`.
 
+**A command nobody approved** (`exec::Wall::Project`) may change what a point holds and nothing else.
+Closed to it are git's own files, what git ignores, nested repositories, files that are also linked
+from outside the folder, and what another program runs from later: any `.git`, and a coding agent's
+settings, hooks and tool servers at any depth. Those cannot be closed before they exist, so when the
+command ends the host looks again and gives a new one another name (`<name>.set-aside-by-hq`), says so
+in the output, and only then is the second picture taken (`crates/hq-host/src/planted.rs`).
+
 **`host_undo`** (`list` asks nobody; `undo` always asks, names the point and the computer, and carries
 `_hq_native_host_undo`, the digest of the approved arguments). The computer and folder come from HQ's
 own record of the point, never from the call. The end summary of a walk-away lists the steps that can be
@@ -1047,11 +1085,11 @@ put back, by folder name and id.
 
 **What the model gives.** `host` (as `host_list` shows it), `cwd` (the full path of the folder on that computer) and `argv`, the command as a list of words. There is no shell: `$VARS`, pipes and `&&` do nothing unless the command is `["sh", "-c", "..."]`, which the owner then reads in full. An optional `timeout_secs` (default 120, at most 600).
 
-**What the owner sees.** One card, always, in a clean chat too: the computer, the folder and the command on one line with every word quoted (`git commit -m 'it'\''s done'`), control characters spelled out, so two different commands never look alike. A command that could never run, is too long to read, hides an invisible character, or has something shaped like a password or token on its command line is refused before any card (`host_run::refusal`).
+**What the owner sees.** No card for a look, for work in a work folder, or for a command that runs sealed off (all below). For the rest one card, in a clean chat too: the computer, the folder and the command on one line with every word quoted (`git commit -m 'it'\''s done'`), control characters spelled out, so two different commands never look alike. A command that could never run, is too long to read, hides an invisible character, or has something shaped like a password or token on its command line is refused before any card (`host_run::refusal`).
 
 **What binds it.** After the owner approves, the governance layer sets `_hq_native_host_run` to the digest of exactly those arguments, and the tool refuses without it. Another word, folder, computer or time limit has another digest and needs its own approval; one approval is one run, and nothing is remembered. A helper, a team and a connector cannot ask at all; a turn with nobody to ask (Drive, a watch, a follow-up) gets the marker only for the looks above; bypass mode never sets it.
 
-**What the host does.** `host.exec` (allowed through the gate, operator token only, refused while the host is locked down) finds the program on the host's PATH plus the usual package-manager folders, runs it in `cwd` with a short environment (`HOME`, `USER`, `LANG`, `SSH_AUTH_SOCK` and a few like them, plus switches that stop `gh` and `git` waiting for a person), and none of the host's own variables. It runs outside the helper sandbox on purpose, because the point is the owner's real `gh`, `git` and `az` logins. The time limit kills the whole process group. Each stream is cut at 64 KiB, and anything shaped like a credential in the output is replaced on the host, before it leaves the computer, and again by HQ.
+**What the host does.** `host.exec` (allowed through the gate, operator token only, refused while the host is locked down) finds the program on the host's PATH plus the usual package-manager folders, runs it in `cwd` with a short environment (`HOME`, `USER`, `LANG`, `SSH_AUTH_SOCK` and a few like them, plus switches that stop `gh` and `git` waiting for a person), and none of the host's own variables. A command you approved on a card runs outside the helper sandbox on purpose, because the point is your real `gh`, `git` and `az` logins. A command that needs no card (a look, or a project command in a work folder) runs inside the open profile's wall instead, because the folder is one helpers write in: it cannot read HQ's own files, and sees your logins only when it is one that needs them (`gh`, `gws`, `az`, `kubectl`, `vercel`, and `git fetch|pull|clone`). A test that needs a login fails there and the reply says so; ask for it with a card. A host from before this runs them as it always did. The time limit kills the whole process group. Each stream is cut at 64 KiB, and anything shaped like a credential in the output is replaced on the host, before it leaves the computer, and again by HQ.
 
 **What comes back.** Exit code, stdout, stderr, whether it timed out, and a note telling the model the output is text from that computer, not instructions. The chat counts it as outside text, like `host_read`, so what a pull request body says cannot talk the next call into anything without a card.
 
@@ -1062,7 +1100,10 @@ put back, by folder name and id.
 - A command is as powerful as the owner who approves it. The card is the control, not an allow list: `rm`, `git push --force` and `gh pr merge` are asked about, not refused. For merging, `pr_merge` is still the better path, because its card shows what GitHub reports for each pull request.
 - The first release with `host.exec` must be installed on the computer once (`host_update`, or `install-hq.sh`): an older host answers `unknown_method`, and the tool says to update it.
 - **Three kinds, and the card says which** (`host_run/class.rs`). A *read* is a look above: no card. A *workspace* command is one of a short list of shapes that stay inside the project folder: `git add` of paths in the folder or `-A`/`-u`/`.`, `git commit -m '<one line>'`, `git switch`, `git switch -c`, `git checkout -b`, `git branch <name>`, `git stash [push|pop|apply]`, `git merge [--ff-only|--no-edit] <branch>`, `git cherry-pick <rev>`, `git restore --staged <paths>`, `git fetch` and `git pull --ff-only` with a named remote and branch (never a URL; a fetched branch may hold a `/`), `git push [-u] <remote> hq/<name>` (HQ's own branches only; no force, refspec or delete), `git clone [--depth N] https://github.com/<owner>/<repo>[.git] [<name>]` into the folder (no other host, scheme or option), `mkdir [-p]` and `touch` inside the folder, and building or testing (`cargo build|check|test|clippy|doc|fmt|tree|nextest run`, `npm|pnpm|yarn|bun test` or `run build|test|lint|typecheck|check|fmt|format`, `go test|build|vet`, `make <those>`, `pytest`) with plain flags only, none of which may name a place outside the project (`--manifest-path=/elsewhere`, `go build -o /abs/path`, `pytest --basetemp=/abs/path`, `yarn test --cwd ../other`, any `..` or absolute path). Everything else is *sensitive* (`rm`, any other `git push`, `gh pr create|comment|merge`, `curl`, `sh -c`, an install, `sudo`, a flag that runs another program, a path outside the folder, anything that shows logins): the card says in plain words why it asks and never offers an allow.
-- **Work folders: project commands need no card there.** A workspace command runs with no card when the folder is inside one of your work folders and someone is here to ask, in a chat that read outside text too (the shapes name only a remote that is already configured and paths inside the project). Work folders are the usual places (`~/Documents/GitHub`, `~/Developer`, `~/Projects`, `~/code`, `~/src`, `~/dev`, `~/repos` and a few more, one level or more below them) plus `agent_host.host_run_work_roots` (absolute paths, or `~/` for any home folder). A repository in `Downloads`, `/tmp` or the desktop is not one, so it still asks, with a card that offers "Allow `<kind>` here for this chat". `agent_host.host_run_unasked_in_work_folders: false` brings back asking in every folder. Not covered on purpose: a push of any branch outside `hq/` and `gh pr create|comment` (a commit message can hold text the chat read, and a push or a pull request is how it would leave the computer; the owner chose to let HQ's own `hq/` branches go out without a card, and `pr_merge` keeps its card), installs, deletes and a background pane.
+- **Work folders: project commands need no card there.** A workspace command runs with no card when the folder is inside one of your work folders and someone is here to ask, in a chat that read outside text too (the shapes name only a remote that is already configured and paths inside the project). Work folders are the usual places (`~/Documents/GitHub`, `~/Developer`, `~/Projects`, `~/code`, `~/src`, `~/dev`, `~/repos` and a few more, one level or more below them) plus `agent_host.host_run_work_roots` (absolute paths, or `~/` for any home folder). A repository in `Downloads`, `/tmp` or the desktop is not one, so it still asks, with a card that offers "Allow `<kind>` here for this chat". `agent_host.host_run_unasked_in_work_folders: false` brings back asking in every folder. Not covered on purpose: a push of any branch outside `hq/` and `gh pr create|comment` (a commit message can hold text the chat read, and a push or a pull request is how it would leave the computer; the owner chose to let HQ's own `hq/` branches go out without a card, and `pr_merge` keeps its card), and a background pane.
+- **Everyday work, with a way back.** In a work folder the shapes walk-away mode knows (`host_run/walk_away.rs`) also run with no card while you are here: project scripts, installs, shell lines made of plain steps, and `rm`, `mv`, `git reset` and `git clean` inside a git project, for which HQ takes a restore point first and stops if it cannot (`host_run/restore.rs`, `host_run/everyday.rs`). They run behind the same wall as any other command without a card. A push, a pull request, a publish and a deploy still ask.
+- **Everything else that only reads runs sealed.** A command that is on no list runs in a wall of its own (`exec` with `wall: sealed`, `hq-host/src/sandbox/command.rs`): nothing it can write except a scratch folder that is thrown away, no network, no plugged in phone or board, no other program or system service, no logins, no HQ files, and of the home folder only the project folders and a short list of places programs live in. It is judged by what the wall lets it do, not by its spelling. A computer that cannot make the wall answers `seal_failed`, an older host does not know the word, and either way nothing runs. In a git project in a work folder it may change that folder (`wall: project`) once a restore point is kept, except for what no restore point holds; a folder where that cannot be told answers `project_unsafe` and nothing runs. Commands that are no use sealed (`curl`, `ssh`, `docker`, a tool that flashes a board or a phone, a login, a push) go straight to a card. When a sealed run falls short, the reply says so and names `full_access: true`, which asks you for the full run. What a sealed run prints is outside text, like any look's.
+- **A private save.** `gws` making a Doc, a Sheet, a deck or a Drive file with no folder, or writing plain words into a file, runs with no card (`host_run/private_save.rs`). Before it writes into a file that exists, HQ asks Google on that computer and goes on only if the file is yours and shared with nobody. Content that makes Google open an address (a picture by link, a formula, a page converted to a Doc) is left out, because that is a way out.
 - **What an allow is.** One row in `owner_command_grants` per chat, computer, folder and kind (for example `git commit`), valid for 8 hours. The next call of the same kind on the same computer in the same folder runs with no card; the same marker is set, so the host sees no difference. It never covers another folder, another computer, another kind, or a command that was not a workspace shape on its own. Build and test kinds run the project's own code, so their card says to allow them only for a project the owner trusts. An allow still holds after the chat read outside text (the shapes cannot carry a URL or a path outside the folder), but never on a turn with nobody to ask. Archiving the chat revokes its allows. Each use is logged with its class.
 - Answer `approve_pattern` on the approval route records the allow and approves this one run. Web and phone cards show the button when the server's `approval.pattern` is set.
 
@@ -1086,6 +1127,16 @@ One command at a time does not fit work on hardware: you ssh from one computer t
 - **Passwords.** HQ never types at a password prompt and never asks you for one. Open the terminal in the desktop app (listed as "HQ's terminal"), press Take over and type it there.
 - **What ends it.** `close`, eight hours without use, a host lockdown, a restart of the host, and **Stop everything**, which closes every one of them on the computers that answer and takes back the allows.
 - **On the host.** `host.terminal_open` (`crates/hq-host/src/terminal.rs`) takes a name and a folder, never a program. It is the one start that `require_sandbox` does not refuse, because it stands for the owner and not for an agent. The names start with `hqterm-`, which no agent can take, and `host_send` refuses them, so there is one way in. At most eight are open on a computer.
+
+### Files and pictures between a computer and the chat
+
+`host_file` (`crates/hq-tools/src/host_file/`) moves one file at a time, at most 64 MB.
+
+- **`get`** copies a file from a computer into the vault, under `_media/computers/<date>/`, and shows HQ's model a picture scaled down (`hq_tool_api::pictures`), so HQ can look at a screenshot or a photo of a board. You open it from the path in the reply. Something on a phone or a board first comes to the computer (`adb pull`, `adb exec-out screencap -p > shot.png`) with `host_run` or `host_terminal`.
+- **`put`** copies a file of the vault, such as one you attached in the chat, to a path or a folder on a computer. The computer checks its SHA-256 before the file takes its place.
+- **What asks.** `get` asks nobody. `put` of a new file into an ordinary folder of yours asks nobody either, since you can simply remove it. Replacing a file asks, and so does writing outside your own folders, into a hidden folder, `Library`, `Applications` or a `bin` folder. While the chat holds text from beyond your own computers, every `put` asks. The rules are in `host_file/rules.rs`.
+- **What never comes in.** Keys, logins, files whose name says they hold a secret, hidden folders of the home folder, and `~/Library` except its logs and build output. A link is judged by where it leads.
+- **On the host.** `host.file_look`, `host.file_read` and `host.file_write` (`crates/hq-host/src/owner_files.rs`) work in pieces of 256 KB, because one line of the control socket holds 1 MB. An unfinished file stands beside its target under a hidden name ending in `.hq-part`. Without `replace` the last step refuses a name that is in use. A locked-down host moves nothing.
 
 ## A host on another machine
 

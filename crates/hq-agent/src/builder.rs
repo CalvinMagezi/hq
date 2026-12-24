@@ -419,6 +419,11 @@ impl SessionBuilder {
         self
     }
 
+    /// Whether this session may only look (`DontAsk`).
+    pub(crate) fn only_reads(&self) -> bool {
+        self.permission_mode == PermissionMode::DontAsk
+    }
+
     /// Set the runtime permission mode for governance (independent of
     /// `security_profile`). See `PermissionMode`.
     pub fn permission_mode(mut self, mode: PermissionMode) -> Self {
@@ -828,6 +833,14 @@ impl SessionBuilder {
             },
         )
         .await;
+        // What this chat still waits on the owner for, so a card that is no longer needed is closed.
+        if let Some(note) = self
+            .owner_approval
+            .as_ref()
+            .and_then(|a| a.open_cards_note())
+        {
+            session.append_turn_context(note);
+        }
 
         Ok(session)
     }

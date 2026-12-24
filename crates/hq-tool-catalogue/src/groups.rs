@@ -37,6 +37,7 @@ pub(crate) const CATALOGUE: &[ToolSpec] = &[
     spec("convert", Surfaces::Both, convert),
     spec("look_at_image", Surfaces::Chat, look_at_image),
     spec("office", Surfaces::Both, office),
+    spec("canvas", Surfaces::Both, canvas),
     spec("prose_lint", Surfaces::Both, prose_lint),
     spec("brand", Surfaces::Both, brand),
     // Sessions, hosts and helpers.
@@ -153,6 +154,13 @@ fn office(s: &ToolServices) -> Tools {
     }
 }
 
+fn canvas(s: &ToolServices) -> Tools {
+    hq_tools_canvas::create_canvas_tools(
+        s.vault_path.clone(),
+        hq_tools::provenance::office_seam(s.db.as_ref(), &s.vault_path),
+    )
+}
+
 fn prose_lint(_: &ToolServices) -> Tools {
     hq_tools::prose_lint::create_prose_lint_tools()
 }
@@ -246,7 +254,11 @@ fn harness_session(s: &ToolServices) -> Tools {
 }
 
 fn host(s: &ToolServices) -> Tools {
-    hq_tools::host_overview::create_host_tools_in_chat(s.db(), s.web_thread())
+    let mut tools = hq_tools::host_overview::create_host_tools_in_chat(s.db(), s.web_thread());
+    tools.push(Box::new(hq_tools::host_file::HostFileTool::new(
+        s.vault_path.clone(),
+    )));
+    tools
 }
 
 /// Can HQ be left running tonight: a read from stored facts, chat only.

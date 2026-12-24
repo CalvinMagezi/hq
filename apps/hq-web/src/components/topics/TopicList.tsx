@@ -1,28 +1,43 @@
 import { useState } from 'react'
-import { useNavigate } from '@tanstack/react-router'
+import { Link, useNavigate } from '@tanstack/react-router'
 import { Loader2 } from 'lucide-react'
 import { t, tn } from '~/strings'
 import type { Topic } from '~/lib/topicsApi'
 import { isNewTopic, matchingTopics, topicNeedsOwner, topicRunning, topicSections } from '~/lib/topicSections'
 import { standsLine } from '~/lib/topicStands'
-import { shortDay } from '~/lib/time'
+import type { MessageHit } from '~/lib/threadSearchApi'
+import { dayAndTime, shortDay } from '~/lib/time'
+import { Marked } from '../chat/Marked'
+import { useSaidInTopics } from './useSaidInTopics'
 
 interface Props {
   /** Every topic; undefined until HQ has answered. */
   topics: Topic[] | undefined
-  chats: Topic[]
   failed: boolean
   onRetry: () => void
   /** The topic open beside the list. */
   current?: string
 }
 
-/** Every topic in one list: what waits on the owner, what HQ is working on, the recent ones, and settled ones folded away. */
-export function TopicList({ topics, chats, failed, onRetry, current }: Props) {
+/**
+ * Every topic in one list: what waits on the owner, new answers, what HQ is working on, the recent ones, and settled ones
+ * folded away. The field on top finds a topic by its name at once, then by any words said in it.
+ */
+export function TopicList({ topics, failed, onRetry, current }: Props) {
   const [query, setQuery] = useState('')
   const searching = query.trim() !== ''
-  const s = topicSections(matchingTopics(topics ?? [], query), chats)
-  const none = !s.needs.length && !s.working.length && !s.recent.length && !s.settled.length
+  const navigate = useNavigate()
+  const said = useSaidInTopics(query)
+  // The open topic is in front of the owner: its answer is not new, whatever the last read said.
+  const seen = (topics ?? []).map((x) => (x.id === current && x.chat ? { ...x, chat: { ...x.chat, unread: false } } : x))
+  const s = topicSections(matchingTopics(seen, query))
+  const named = [...s.needs, ...s.unread, ...s.working, ...s.recent, ...s.settled]
+  const none = named.length === 0 && said.hits.length === 0 && !said.working
+  const openFirst = () => {
+    const hit = said.hits[0]
+    if (named.length > 0) void navigate({ to: '/topics/$id', params: { id: named[0].id } })
+    else if (hit?.topic) void navigate({ to: '/topics/$id', params: { id: hit.topic.id }, search: { at: hit.messageId } })
+  }
   const row = (topic: Topic) => <TopicRow key={topic.id} topic={topic} current={topic.id === current} />
   const group = (title: string, list: Topic[]) =>
     list.length > 0 && (
@@ -51,10 +66,22 @@ export function TopicList({ topics, chats, failed, onRetry, current }: Props) {
   }
   return (
     <div className="hq-topics-list">
-      <input className="a-input" type="search" value={query} onChange={(e) => setQuery(e.target.value)} placeholder={t('topic_list_search')} aria-label={t('topic_list_search')} />
+      <input
+        className="a-input"
+        type="search"
+        enterKeyHint="search"
+        value={query}
+        onChange={(e) => setQuery(e.target.value)}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter' && searching && !e.nativeEvent.isComposing) openFirst()
+        }}
+        placeholder={t('topic_list_search')}
+        aria-label={t('topic_list_search')}
+      />
       {!searching && <p className="a-body-sm a-muted">{t('topic_list_about')}</p>}
       {none && <p className="a-body-sm a-muted">{t('topic_list_none')}</p>}
       {group(t('topic_needs_you'), s.needs)}
+      {group(t('topic_list_unread'), s.unread)}
       {group(t('topic_list_working'), s.working)}
       {group(t('topic_list_recent'), s.recent)}
       {/* A search shows what it found: settled topics are not hidden from it. */}
@@ -69,6 +96,20 @@ export function TopicList({ topics, chats, failed, onRetry, current }: Props) {
               {s.settled.map(row)}
             </details>
           )}
+      {said.hits.length > 0 && (
+        <section aria-label={t('topic_list_said')} aria-busy={said.working}>
+          <h2 className="a-grp">{t('topic_list_said')}</h2>
+          {said.partial && <p className="a-cap a-muted">{t('topic_list_said_partial')}</p>}
+          {said.hits.map((hit) => (
+            <SaidRow key={hit.messageId} hit={hit} />
+          ))}
+        </section>
+      )}
+      {said.asked && said.hits.length === 0 && (said.working || said.failed) && (
+        <p className="a-body-sm a-muted" role="status">
+          {t(said.failed ? 'topic_list_said_failed' : 'topic_list_said_working')}
+        </p>
+      )}
     </div>
   )
 }
@@ -96,5 +137,20 @@ function TopicRow({ topic, current }: { topic: Topic; current: boolean }) {
         <span>{t('topic_search_hit', { tag: topic.tag, date: facts })}</span>
       </span>
     </button>
+  )
+}
+
+/** Words said inside a topic: a tap opens the topic at that message. */
+function SaidRow({ hit }: { hit: MessageHit }) {
+  const topic = hit.topic
+  if (!topic) return null
+  return (
+    <Link to="/topics/$id" params={{ id: topic.id }} search={{ at: hit.messageId }} className="a-row hq-topics-row hq-find-row">
+      <span className="a-row-main">
+        <b>{topic.name}</b>
+        <Marked parts={hit.snippet} />
+        <span>{t(hit.role === 'user' ? 'topic_list_said_you' : 'topic_list_said_hq', { date: dayAndTime(hit.createdAt) })}</span>
+      </span>
+    </Link>
   )
 }

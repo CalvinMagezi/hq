@@ -15,12 +15,11 @@ use hq_db::topics::actions::{self, ActionError, Ctx, Outcome};
 use hq_db::topics::view::{self, Dir, Mode, Pos};
 use hq_db::topics::wire::{
     ActionResult, CONTRACT_VERSION, FoldRequest, KeepOpenRequest, MergeRequest, MessagesView,
-    MoveRequest, RenameRequest, SYNC_FRAME_TYPE, SyncFrame, Topic, TopicState, TopicsConfig,
+    MoveRequest, RenameRequest, SYNC_FRAME_TYPE, SyncFrame, TopicState, TopicsConfig,
 };
 use hq_db::topics::{detail, initiative, store};
 use rusqlite::Connection;
 use serde::Deserialize;
-use serde_json::json;
 
 use crate::WsState;
 use crate::error::ApiError;
@@ -146,7 +145,7 @@ pub(crate) struct ListQuery {
     has_chat: Option<u8>,
 }
 
-/// `GET /api/topics?state=&q=&limit=&has_chat=`: topics for a picker, or the topic chats.
+/// `GET /api/topics?state=&q=&limit=&has_chat=`: every topic, or only those with a chat.
 pub(crate) async fn list_handler(
     State(state): State<Arc<WsState>>,
     Query(q): Query<ListQuery>,
@@ -160,21 +159,7 @@ pub(crate) async fn list_handler(
         _ => None,
     };
     let limit = q.limit.unwrap_or(DEFAULT_LIST).clamp(1, MAX_LIST);
-    if q.has_chat == Some(1) {
-        return crate::topic_chat_api::list(&state, filter, q.q, limit).await;
-    }
-    let listed: anyhow::Result<Vec<Topic>> = state
-        .db_blocking(move |c| {
-            store::list(c, filter, q.q.as_deref(), limit)?
-                .iter()
-                .map(|t| store::to_wire(c, t))
-                .collect()
-        })
-        .await;
-    match listed {
-        Ok(topics) => Json(json!({ "topics": topics })).into_response(),
-        Err(e) => ApiError::from(e).into_response(),
-    }
+    crate::topic_chat_api::list(&state, filter, q.q, limit, q.has_chat == Some(1)).await
 }
 
 /// `GET /api/topics/{id}`.

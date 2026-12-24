@@ -581,13 +581,18 @@ async fn by_policy(
         });
         return PolicyStep::Answering;
     }
-    let Some(rules) = policy::of(&db_arc, &row.id) else {
+    let Some(rules) = policy::answering(&db_arc, &row.id) else {
         return PolicyStep::NotJudged;
     };
     let common_dir = policy::git_common_dir_for(&db_arc, &row.id, &row.cwd);
-    let Some(decision) =
-        policy::judge_with_common_dir(&rules, dialog, &row.cwd, common_dir.as_deref())
-    else {
+    let Some(decision) = policy::standing(
+        &db_arc,
+        &row.id,
+        &rules,
+        dialog,
+        &row.cwd,
+        common_dir.as_deref(),
+    ) else {
         return PolicyStep::NotJudged;
     };
     let host = match (resolve.as_ref())(&row.host) {

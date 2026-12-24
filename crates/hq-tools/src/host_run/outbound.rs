@@ -25,7 +25,9 @@
 //! - the author or committer (name, email) or an extra header of a commit, read raw, or the text of
 //!   a commit message or change holds a credential shape, or carries a mark where the
 //!   host blanked or cut text (`publish_check::has_host_marker`), or is a binary patch, or any git
-//!   call failed, timed out or was cut.
+//!   call failed, timed out or was cut;
+//! - the repository is HQ's own, which anybody can read, and a commit message or an added line holds
+//!   a private detail of the owner (`hq_core::private_details`).
 //!
 //! Every read runs with `--no-replace-objects`. The commits to read are those the destination does
 //! not already have: the base comes from `git ls-remote` of the validated address, never from the
@@ -43,6 +45,7 @@
 //! Limit: a credential that is encoded, split, encrypted or only a secret in meaning is not found
 //! by shape. The destination is the real limit (`docs/security/PUBLISH.md`).
 
+use hq_core::private_details;
 use hq_core::private_words::{PrivateWords, is_public_address};
 use hq_core::publish_check::{
     DestinationBinding, ObservedDestination, check_content, check_destination, env_secrets,
@@ -302,16 +305,9 @@ pub fn benign_key(key: &str) -> bool {
 
 /// The id git gives `scripts/git-hook.sh`, the hook this project installs in its own clones: it runs
 /// the check for personal data. A push from the throwaway repository runs no hook, so where this
-/// one is installed HQ makes the same check itself ([`Held::words`], author addresses) instead of
+/// one is installed HQ makes the same check itself ([`Limits::words`], author addresses) instead of
 /// asking each time. Any other hook, or this one with a single byte changed, still asks.
 const REPO_HOOK: &str = "8e2ac620698197b665ee30b1dc0c65c31a89f1df";
-
-/// What may not be in what leaves: live secrets everywhere, and the owner's private words where the
-/// repository installed [`REPO_HOOK`].
-pub struct Held<'a> {
-    pub secrets: &'a [String],
-    pub words: &'a Result<PrivateWords, String>,
-}
 
 /// Decides one push. `git` runs a read-only call on the computer (the arguments after `git`, or
 /// `!test <flag> <path>` for the `test` program) and gives `None` when it could not be run. Pure
@@ -320,21 +316,50 @@ pub fn decide(
     git: &mut dyn FnMut(&[&str]) -> Option<GitOut>,
     remote: &str,
     branch: &str,
-    allowed_repos: &[String],
-    secrets: &[String],
+    limits: &Limits,
 ) -> Verdict {
-    decide_bound(
-        git,
-        remote,
-        branch,
-        HQ_BRANCHES,
-        allowed_repos,
-        &Held {
-            secrets,
-            words: &Ok(PrivateWords::default()),
-        },
-        &mut None,
-    )
+    decide_bound(git, remote, branch, HQ_BRANCHES, limits, &mut None)
+}
+
+/// What a push is held against.
+pub struct Limits {
+    /// The repositories HQ may publish to; empty means any.
+    pub repos: Vec<String>,
+    /// Secrets of this process, looked for as they are.
+    pub secrets: Vec<String>,
+    /// HQ's own repository, which anybody can read: a push there is read for private details too.
+    pub public_repo: String,
+    /// The owner's names, looked for there.
+    pub names: Vec<String>,
+    /// The owner's private words, looked for there and where the repository installed
+    /// [`REPO_HOOK`]. A list that cannot be read holds such a push back.
+    pub words: Result<PrivateWords, String>,
+}
+
+impl Default for Limits {
+    fn default() -> Self {
+        Self {
+            repos: Vec::new(),
+            secrets: Vec::new(),
+            public_repo: String::new(),
+            names: Vec::new(),
+            words: Ok(PrivateWords::default()),
+        }
+    }
+}
+
+impl Limits {
+    /// The ones in force now.
+    fn now() -> Self {
+        let config = hq_core::config::HqConfig::load_cached().unwrap_or_default();
+        Self {
+            repos: config.agent_host.publish.repos.clone(),
+            secrets: env_secrets(),
+            public_repo: config.agent_host.update.repo().to_string(),
+            names: super::own_repo::owner_names(&config),
+            words: PrivateWords::load(),
+        }
+    }
 }
 
 /// The branches an unasked push may name: HQ's own.
@@ -348,10 +373,10 @@ pub fn decide_bound(
     remote: &str,
     branch: &str,
     pattern: &str,
-    allowed_repos: &[String],
-    held: &Held<'_>,
+    limits: &Limits,
     project: &mut Option<String>,
 ) -> Verdict {
+    let (allowed_repos, secrets) = (&limits.repos, &limits.secrets);
     const UNREADABLE: &str = "HQ could not read what this push would send";
     let mut read = |args: &[&str]| -> Result<GitOut, Verdict> {
         match git(args) {
@@ -555,7 +580,7 @@ pub fn decide_bound(
     ];
     headers.extend(&range);
     let headers = text!(&headers);
-    if let Err(why) = check_content(&headers, held.secrets) {
+    if let Err(why) = check_content(&headers, secrets) {
         return ask(format!("what it would send is held back: {why}"));
     }
     let mut patch = vec![
@@ -574,9 +599,10 @@ pub fn decide_bound(
     if patch.contains("GIT binary patch") || patch.lines().any(|l| l.starts_with("Binary files ")) {
         return ask("it sends a binary file, which HQ cannot read for credentials");
     }
-    if let Err(why) = check_content(&patch, held.secrets) {
+    if let Err(why) = check_content(&patch, secrets) {
         return ask(format!("what it would send is held back: {why}"));
     }
+    let public = slug.eq_ignore_ascii_case(&limits.public_repo);
     if checks_words {
         let mut people = headers
             .lines()
@@ -588,7 +614,9 @@ pub fn decide_bound(
         }) {
             return ask("a commit names an address that is not a GitHub no-reply one");
         }
-        match held.words {
+    }
+    if checks_words || public {
+        match &limits.words {
             Err(why) => return ask(why.as_str()),
             Ok(w) if [&headers, &names, &patch].iter().any(|t| w.found_in(t)) => {
                 return ask("it holds a word from your private list");
@@ -596,7 +624,34 @@ pub fn decide_bound(
             Ok(_) => {}
         }
     }
+    if public {
+        let sent = messages(&headers).chain(added(&patch, &names));
+        if private_details::found(sent, &private_details::name_words(&limits.names)) {
+            return ask(
+                "anybody can read this repository, and what it would send holds a private detail (a home folder, an email address, a phone number or your name)",
+            );
+        }
+    }
     Verdict::Clear(checked)
+}
+
+/// The lines of the commit messages in `log --format=raw`, which prints them behind four spaces.
+/// The author and committer are left out: they are on every commit the repository already shows.
+fn messages(headers: &str) -> impl Iterator<Item = &str> {
+    headers.lines().filter_map(|l| l.strip_prefix("    "))
+}
+
+/// The lines a patch adds. The `+++` line that names a file is not one, and is known by the name
+/// being on the list of changed files, not by its look, so an added line cannot pass for it.
+fn added<'a>(patch: &'a str, names: &str) -> impl Iterator<Item = &'a str> {
+    let headings: std::collections::HashSet<String> = names
+        .lines()
+        .flat_map(|name| [format!("+++ b/{name}"), format!("+++ b/{name}\t")])
+        .collect();
+    patch
+        .lines()
+        .filter(move |l| !headings.contains(*l))
+        .filter_map(|l| l.strip_prefix('+'))
 }
 
 /// The words of one read: git with the hardening above and `--no-replace-objects`, or `test` when
@@ -623,6 +678,7 @@ pub(super) fn run_git(host: &Host, cwd: &str, args: &[&str]) -> Option<GitOut> {
             argv,
             cwd: cwd.to_string(),
             timeout_secs: Some(GIT_TIMEOUT_SECS),
+            wall: None,
         })
         .ok()?;
     if done.timed_out {
@@ -644,6 +700,7 @@ pub fn record_push(host: &Host, cwd: &str, checked: &Checked) -> Result<(), Stri
                 argv,
                 cwd: cwd.to_string(),
                 timeout_secs: Some(GIT_TIMEOUT_SECS),
+                wall: None,
             })
             .map_err(|e| format!("{e}"))?;
         if done.timed_out || done.exit_code != Some(0) {
@@ -720,11 +777,6 @@ async fn run_check(
 ) -> (Option<String>, Verdict) {
     let named = arg_str(args, "host").trim().to_string();
     let cwd = arg_str(args, "cwd");
-    let allowed = hq_core::config::HqConfig::load_cached()
-        .map(|c| c.agent_host.publish.repos)
-        .unwrap_or_default();
-    let secrets = env_secrets();
-    let words = PrivateWords::load();
     let (remote, branch, pattern) = (remote.to_string(), branch.to_string(), pattern.to_string());
     let verdict = blocking(move || {
         let host = crate::agent_host::host(Some(&named)).ok()?;
@@ -734,11 +786,7 @@ async fn run_check(
             &remote,
             &branch,
             &pattern,
-            &allowed,
-            &Held {
-                secrets: &secrets,
-                words: &words,
-            },
+            &Limits::now(),
             &mut project,
         );
         Some((project, verdict))

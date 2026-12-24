@@ -33,7 +33,7 @@ pub(super) fn view(state: &WsState) -> CardView {
             owner_prefs::memory_consolidation_on(&state.db, config_default),
         ),
     ];
-    list.extend(rows::config_choice(
+    let recall = rows::config_choice(
         RECALL,
         "Bring up",
         &[
@@ -42,7 +42,8 @@ pub(super) fn view(state: &WsState) -> CardView {
             ("shadow", "Most important (checking)"),
             ("off", "Nothing from chats"),
         ],
-    ));
+    );
+    list.extend(rows::said(recall, "Which saved notes HQ reads before it answers. \"Checking\" also records which ones would have fitted, without using them."));
     list.extend(rules::rows(state));
     CardView {
         id: Card::Memory.id().into(),

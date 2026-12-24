@@ -49,8 +49,10 @@ impl<'a> Real<'a> {
 fn run_fixed(argv: &[String]) -> Result<Ran, String> {
     let (name, args) = argv.split_first().ok_or("empty command")?;
     let path = crate::exec::search_path();
-    let program = which::which_in(name, Some(&path), Path::new("/"))
-        .map_err(|_| format!("`{name}` is not on this computer"))?;
+    // These are the system's own, so its copy comes before one on a path an agent can write to.
+    let program = hq_sandbox::root_owned_program(name, std::env::split_paths(&path))
+        .or_else(|| which::which_in(name, Some(&path), Path::new("/")).ok())
+        .ok_or_else(|| format!("`{name}` is not on this computer"))?;
     let mut cmd = Command::new(&program);
     cmd.args(args)
         .current_dir("/")

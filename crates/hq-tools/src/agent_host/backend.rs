@@ -91,6 +91,9 @@ pub struct CommandRun {
     pub env: Vec<(String, String)>,
     /// The folder it runs in; the host's scratch folder when `None`.
     pub cwd: Option<String>,
+    /// Whether it sees the owner's logins, as a helper the owner let out of its sandbox does.
+    /// HQ's own files stay hidden from it.
+    pub logins: bool,
     /// What the host is told about who started it and why (`spawned_by_kind`, `purpose`,
     /// `label`), shown by a window that lists the host's agents. Display only.
     pub meta: Vec<(String, String)>,
@@ -348,6 +351,20 @@ pub trait HostBackend: Send + Sync + std::fmt::Debug {
         Err(AgentHostError::Api {
             code: "unsupported".into(),
             message: format!("host '{}' cannot open a terminal", self.name()),
+        })
+    }
+
+    /// One of the three file methods (`host.file_look`, `_read`, `_write`): a file of the owner's
+    /// own moved to or from this machine, a piece at a time (`host_file`). Only the built-in host
+    /// can, and only a build that knows them.
+    fn owner_file(
+        &self,
+        _method: &str,
+        _params: &serde_json::Value,
+    ) -> Result<serde_json::Value, AgentHostError> {
+        Err(AgentHostError::Api {
+            code: "unsupported".into(),
+            message: format!("host '{}' cannot move files", self.name()),
         })
     }
 
@@ -897,6 +914,13 @@ impl<T: HostBackend + ?Sized> HostBackend for Arc<T> {
     }
     fn terminal_open(&self, name: &str, cwd: Option<&str>) -> Result<String, AgentHostError> {
         (**self).terminal_open(name, cwd)
+    }
+    fn owner_file(
+        &self,
+        method: &str,
+        params: &serde_json::Value,
+    ) -> Result<serde_json::Value, AgentHostError> {
+        (**self).owner_file(method, params)
     }
     fn tool_run(&self, ask: &super::ToolRunAsk) -> Result<ExecOutcome, AgentHostError> {
         (**self).tool_run(ask)

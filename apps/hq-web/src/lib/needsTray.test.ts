@@ -20,6 +20,14 @@ describe('the Needs you tray', () => {
     expect(listed.map((i) => i.waiting.blocks)).toEqual([true, true, false])
   })
 
+  test('a request raised in the topic on screen is left to that topic', () => {
+    const asked = { ...items.approval, chat_topic: { id: 'tp', tag: 'shop', name: 'Shop' } }
+    expect(trayItems([asked], '/topics/tp')).toHaveLength(0)
+    expect(trayItems([asked], '/topics/other')).toHaveLength(1)
+    expect(trayItems([asked], '/topics')).toHaveLength(1)
+    expect(trayLine(asked)).toStartWith('#shop · ')
+  })
+
   test('the pages that already show the cards have no tray', () => {
     for (const path of ['/chat', '/inbox/val_1', '/bar', '/signin']) expect(trayHiddenOn(path)).toBe(true)
     for (const path of ['/', '/tasks', '/helpers/abc', '/settings', '/notes']) expect(trayHiddenOn(path)).toBe(false)

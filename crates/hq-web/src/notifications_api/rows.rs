@@ -41,7 +41,19 @@ pub(crate) fn scan_value_items(
     enrich_items(db, scan_value_rows(db, state_filter)?)
 }
 
-/// Adds the per-card lookups (`with_site_approvals`, `with_folder_nudge`) to `items`. Each is one
+/// The item with the topic its chat belongs to.
+fn with_chat_topic(conn: &rusqlite::Connection, mut item: NotificationItem) -> NotificationItem {
+    item.chat_topic = item.chat.as_deref().and_then(|chat| {
+        hq_db::topics::chat::topic_of(conn, chat)
+            .inspect_err(|e| tracing::debug!("inbox: a card's topic was not read: {e:#}"))
+            .ok()
+            .flatten()
+            .map(|t| t.as_ref())
+    });
+    item
+}
+
+/// Adds the per-card lookups (`with_site_approvals`, `with_folder_nudge`, `with_chat_topic`) to `items`. Each is one
 /// or two queries, so a list that will be cut down does it after the cut.
 pub(super) fn enrich_items(
     db: &hq_db::Database,
@@ -50,7 +62,10 @@ pub(super) fn enrich_items(
     db.with_conn(|conn| {
         Ok(items
             .into_iter()
-            .map(|item| with_folder_nudge(conn, with_site_approvals(conn, item)))
+            .map(|item| {
+                let item = with_folder_nudge(conn, with_site_approvals(conn, item));
+                with_chat_topic(conn, item)
+            })
             .collect())
     })
 }

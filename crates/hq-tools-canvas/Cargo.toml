@@ -1,0 +1,20 @@
+[package]
+name = "hq-tools-canvas"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "The canvas tools: screens, mind maps and flowcharts written as markup into a vault note, drawn and checked by hq-canvas."
+
+[dependencies]
+hq-canvas = { workspace = true }
+hq-db = { workspace = true }
+hq-tool-api = { workspace = true }
+hq-vault = { workspace = true }
+anyhow = { workspace = true }
+async-trait = { workspace = true }
+serde_json = { workspace = true }
+tokio = { workspace = true }
+
+[dev-dependencies]
+tempfile = { workspace = true }
+image = { version = "0.25", default-features = false, features = ["png"] }

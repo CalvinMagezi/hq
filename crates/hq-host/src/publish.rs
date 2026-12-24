@@ -116,7 +116,7 @@ pub fn publish_with(
             req.branch
         ));
     }
-    let slug = origin_slug(&path, req)?;
+    let (url, slug) = origin(&path, req)?;
     let default = default_branch(&path)?;
     if is_protected_branch(req.branch, Some(&default)) {
         return refuse(format!(
@@ -183,7 +183,7 @@ pub fn publish_with(
     if req.check_only {
         return Ok(report);
     }
-    push(&path, &head, req.branch, req.replace)?;
+    push(&path, &url, &head, req.branch, req.replace)?;
     let (url, existing) = open_pr(gh, root, &slug, &default, req)?;
     report.url = Some(url);
     report.existing = existing;
@@ -353,7 +353,7 @@ fn check_text(req: &Request) -> Result<(), WorktreeError> {
 
 /// `owner/name` of `origin`, which must be `expected` when the caller named one, and which no
 /// repository setting may redirect a push away from.
-fn origin_slug(path: &Path, req: &Request) -> Result<String, WorktreeError> {
+fn origin(path: &Path, req: &Request) -> Result<(String, String), WorktreeError> {
     match crate::host_git::push_redirects(path) {
         Some(keys) if keys.is_empty() => {}
         Some(keys) => {
@@ -364,9 +364,17 @@ fn origin_slug(path: &Path, req: &Request) -> Result<String, WorktreeError> {
         }
         None => return refuse("git could not read the repository's configuration"),
     }
-    let url = git(path, &["config", "--get", &format!("remote.{REMOTE}.url")]).map_err(|_| {
-        WorktreeError::Refused(format!("the repository has no remote named {REMOTE}"))
-    })?;
+    let url = git(
+        path,
+        &["config", "--get-all", &format!("remote.{REMOTE}.url")],
+    )
+    .map_err(|_| WorktreeError::Refused(format!("the repository has no remote named {REMOTE}")))?;
+    // Git pushes to every address a remote lists.
+    if url.lines().count() != 1 {
+        return refuse(format!(
+            "{REMOTE} has more than one address; leave one, so it is clear where a push goes"
+        ));
+    }
     let Some(slug) = repo_slug_of_url(&url) else {
         return refuse("the remote's address does not name an owner and repository");
     };
@@ -375,7 +383,7 @@ fn origin_slug(path: &Path, req: &Request) -> Result<String, WorktreeError> {
             refuse(format!("origin is {slug}, not {want}"))
         }
         None if !req.check_only => refuse("repo_slug is required"),
-        _ => Ok(slug),
+        _ => Ok((url, slug)),
     }
 }
 
@@ -606,7 +614,15 @@ fn blob_text(path: &Path, sha: &str) -> Result<String, WorktreeError> {
 /// Pushes the commit that was checked, not whatever `HEAD` is by now: the agent keeps running.
 /// No tags, no deletion, and forced only with `replace`: then git refuses unless the remote branch
 /// is still exactly at that commit, so nobody's later commits are overwritten.
-fn push(path: &Path, head: &str, branch: &str, replace: Option<&str>) -> Result<(), WorktreeError> {
+/// Pushes `head` to the address that was checked, not to the remote's name: the name could be given
+/// another address in between.
+fn push(
+    path: &Path,
+    url: &str,
+    head: &str,
+    branch: &str,
+    replace: Option<&str>,
+) -> Result<(), WorktreeError> {
     let Some(mut cmd) = crate::host_git::for_push(path) else {
         return refuse("the repository's own configuration names a program a push would run");
     };
@@ -616,12 +632,15 @@ fn push(path: &Path, head: &str, branch: &str, replace: Option<&str>) -> Result<
         cmd.arg(format!("--force-with-lease=refs/heads/{branch}:{old}"));
     }
     let out = cmd
-        .args([REMOTE, &refspec])
+        .args(["--", url, &refspec])
         .stdout(Stdio::null())
         .stderr(Stdio::piped())
         .output()
         .map_err(|e| WorktreeError::Step("push_failed", format!("git could not run: {e}")))?;
     if out.status.success() {
+        // What git does by itself when it is given the remote's name.
+        let tracking = format!("refs/remotes/{REMOTE}/{branch}");
+        let _ = git(path, &["update-ref", &tracking, head]);
         return Ok(());
     }
     let err = String::from_utf8_lossy(&out.stderr);
@@ -1273,6 +1292,32 @@ mod tests {
         let mut req = f.req("feat/x");
         req.repo_slug = Some("acme/other");
         assert!(refusal(f.publish(&req)).contains("not acme/other"));
+    }
+
+    #[test]
+    fn a_push_goes_to_one_address_and_the_remote_branch_is_known_after() {
+        let f = fixture();
+        f.commit("a.txt", "one\n");
+        let other = f.root.join("other/widgets.git");
+        fs::create_dir_all(&other).unwrap();
+        run(&other, &["init", "-q", "--bare"]);
+        let other = other.to_str().unwrap();
+        let first = f.origin.to_str().unwrap();
+        // The last address is the one `git config --get` shows.
+        run(&f.worktree, &["remote", "set-url", "origin", other]);
+        run(
+            &f.worktree,
+            &["remote", "set-url", "--add", "origin", first],
+        );
+        let why = refusal(f.publish(&f.req("feat/x")));
+        assert!(why.contains("more than one address"), "{why}");
+        run(
+            &f.worktree,
+            &["remote", "set-url", "--delete", "origin", "other"],
+        );
+        let done = f.publish(&f.req("feat/x")).unwrap();
+        let known = git(&f.worktree, &["rev-parse", "refs/remotes/origin/feat/x"]);
+        assert_eq!(known.unwrap(), done.head);
     }
 
     #[test]

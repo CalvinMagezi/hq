@@ -3,7 +3,7 @@
 //! `turn_changes` reads a picture's difference and may cut it short. A restore point puts file
 //! contents back, so a read that was cut short must be a failure, never a smaller file.
 
-use std::io::Read;
+use std::io::{Read, Write};
 use std::path::Path;
 use std::process::Stdio;
 use std::time::{Duration, Instant};
@@ -23,12 +23,34 @@ pub(super) fn bytes(
     args: &[&str],
     limit: u64,
 ) -> Option<Vec<u8>> {
+    call(dir, env, args, None, limit)
+}
+
+/// Whether a git command that reads `input` (a list of paths) ends well.
+pub(super) fn feed(dir: &Path, env: &[(&str, &str)], args: &[&str], input: Vec<u8>) -> bool {
+    call(dir, env, args, Some(input), LIST_LIMIT).is_some()
+}
+
+fn call(
+    dir: &Path,
+    env: &[(&str, &str)],
+    args: &[&str],
+    input: Option<Vec<u8>>,
+    limit: u64,
+) -> Option<Vec<u8>> {
     let mut cmd = host_git::command(dir)?;
     cmd.args(args)
         .envs(env.iter().copied())
         .stdout(Stdio::piped())
         .stderr(Stdio::null());
+    if input.is_some() {
+        cmd.stdin(Stdio::piped());
+    }
     let mut child = cmd.spawn().ok()?;
+    if let (Some(input), Some(mut stdin)) = (input, child.stdin.take()) {
+        // On its own, so a git that stops reading early never holds this one up.
+        std::thread::spawn(move || stdin.write_all(&input));
+    }
     let out = child.stdout.take()?;
     let reader = std::thread::spawn(move || {
         let mut bytes = Vec::new();

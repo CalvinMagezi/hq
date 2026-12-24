@@ -26,6 +26,10 @@ impl GovernedTool {
             // A line typed into a terminal: exactly these words, in this terminal.
             t if t == hq_tools::host_terminal::TOOL => hq_tools::host_terminal::needs_yes(args)
                 .then_some(hq_tools::host_terminal::MARKER_ARG),
+            // A file put on a computer: exactly this one, to exactly this place.
+            t if t == hq_tools::host_file::TOOL => {
+                hq_tools::host_file::writes(args).then_some(hq_tools::host_file::MARKER_ARG)
+            }
             // An update of a computer's host: exactly this call, host and versions included.
             t if t == hq_tools::host_update::TOOL => hq_tools::host_update::changes_computer(args)
                 .then_some(hq_tools::host_update::MARKER_ARG),
@@ -86,6 +90,7 @@ impl GovernedTool {
     /// Sets `marker` to the digest of exactly these arguments.
     pub(super) fn mark(args: &mut Value, marker: &str) {
         if let Some(map) = args.as_object_mut() {
+            map.remove(marker);
             let digest = hq_core::approval_key::args_digest(&Value::Object(map.clone()));
             map.insert(marker.into(), Value::String(digest));
         }

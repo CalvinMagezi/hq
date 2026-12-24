@@ -384,7 +384,7 @@ Agent-HQ is a Cargo workspace of about 45 crates. The main ones:
 | `hq-db` | SQLite connection pool, FTS5 full-text search, embeddings, graph links |
 | `hq-llm` | LLM provider trait + OpenRouter + Ollama integration |
 | `hq-agent` | Session loop, sub-agents (`AgentService`), coding tools, governance rules, 5-layer context engine |
-| `hq-tools` | About 100 tools (vault, tasks, skills, harness sessions, GWS, remote MCP, etc.); `hq_discover` lists them live |
+| `hq-tools` | More than 200 tools (vault, tasks, skills, harness sessions, GWS, remote MCP, etc.); `hq_discover` lists them live |
 | `hq-tool-catalogue` | The one list of tools, built for the MCP server and the native chat |
 | `hq-tool-api` | The `HqTool` trait and `ToolRegistry`, plus the helpers every tool uses; depends only on `hq-core` |
 | `hq-tools-office` | The `office_file` tool (make a document in the vault smaller), over the HQ Suite |

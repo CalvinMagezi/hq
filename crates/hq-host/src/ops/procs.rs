@@ -10,7 +10,9 @@ use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
-use hq_core::machine_ops::{OpResult, Outcome, Proc, id_name, parse_proc_id, proc_id};
+use hq_core::machine_ops::{
+    FROM_A_COMMAND, OpResult, Outcome, Proc, id_name, parse_proc_id, proc_id,
+};
 
 use super::services::Found;
 use super::{Env, Machine, result};
@@ -115,7 +117,7 @@ pub(super) fn mine(env: &Env, found: &[Found], raws: Vec<Raw>) -> Vec<Proc> {
         .filter_map(|r| {
             let (left_over, from) = match owner_of(env, r, &by_pid, &services)? {
                 Owner::Pane(name) => (false, name.to_string()),
-                Owner::Command => (false, "a command you approved".to_string()),
+                Owner::Command => (false, FROM_A_COMMAND.to_string()),
                 Owner::LeftOver => (true, checkout_of(env, r.cwd.as_ref())),
             };
             let name = id_name(&r.name);

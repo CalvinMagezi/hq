@@ -205,6 +205,18 @@ impl App {
         let presence_dir = desktop_dir.join("presence");
         let notice_prefs_path = notice_prefs::path_in(&desktop_dir);
         let helper_dir = hq_core::config::native_host_dir();
+        // The folders shown are ones agents write to, and what git runs there is theirs.
+        #[cfg(unix)]
+        {
+            let run_dir = helper_dir.clone();
+            hq_host::guard_git(move || {
+                let config = hq_core::config::HqConfig::load().ok()?;
+                Some(hq_host::Guarded {
+                    run_dir: run_dir.clone(),
+                    hq: hq_host::HqPaths::of_config(&config),
+                })
+            });
+        }
         let helper_sink: Sink = {
             let sink = sink.clone();
             std::sync::Arc::new(move |pane, event| sink(&format!("{HELPER_PREFIX}{pane}"), event))

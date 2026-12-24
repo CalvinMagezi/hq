@@ -34,7 +34,37 @@ marked.use({ extensions: [wikilinkExtension] })
 configureMarked()
 markedReady = true
 
+// A reply that did not change draws the same every time, and each one was read and cleaned again on every
+// return to the chat (twice per message: the first paint, then the effect). The newest ones are kept.
+const drawn = new Map<string, string>()
+const DRAWN_MAX_CHARS = 2_000_000
+let drawnChars = 0
+
 function renderHtml(markdown: string, chipIds = false): string {
+    const key = `${chipIds ? 1 : 0}${markdown}`
+    const kept = drawn.get(key)
+    if (kept !== undefined) {
+        // Read again, so it is the last to go.
+        drawn.delete(key)
+        drawn.set(key, kept)
+        return kept
+    }
+    const html = drawHtml(markdown, chipIds)
+    // Code still waiting for its colours is drawn again once they can be had.
+    const size = key.length + html.length
+    if (!html.includes(PENDING_COLOUR) && size < DRAWN_MAX_CHARS / 4) {
+        drawn.set(key, html)
+        drawnChars += size
+        for (const [oldKey, oldHtml] of drawn) {
+            if (drawnChars <= DRAWN_MAX_CHARS) break
+            drawn.delete(oldKey)
+            drawnChars -= oldKey.length + oldHtml.length
+        }
+    }
+    return html
+}
+
+function drawHtml(markdown: string, chipIds: boolean): string {
     const raw = marked.parse(markdown, { async: false }) as string
     const sanitized = DOMPurify.sanitize(raw, { USE_PROFILES: { html: true }, ADD_ATTR: ['data-copy-text', 'data-vault-note', 'data-vault-file', 'data-chart-slot', 'data-table-copy', 'data-table-expand'] })
     const html = fillChartSlots(blockRemoteImages(sanitized))

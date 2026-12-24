@@ -36,6 +36,8 @@ const OPS_TIMEOUT: Duration = Duration::from_secs(60);
 const CLEAN_LOOK_TIMEOUT: Duration = Duration::from_secs(40);
 /// Removing a large build folder can take minutes.
 const CLEAN_APPLY_TIMEOUT: Duration = Duration::from_secs(900);
+/// One piece of a file, also over a slow connection.
+const FILE_PIECE_TIMEOUT: Duration = Duration::from_secs(60);
 /// A picture of a big working tree, or an undo, reads and writes many files.
 const RESTORE_TIMEOUT: Duration = Duration::from_secs(150);
 /// Looking for a release is the host's own network round trips (pointer, then manifest).
@@ -710,10 +712,14 @@ impl HostBackend for NativeBackend {
             .collect();
         // No agent kind, so the host reads no state from it; the sandbox is the one every
         // agent on this host starts under. `meta` is left out when empty, for older hosts.
+        let sandbox = match &self.lift {
+            Some((wide, _)) if run.logins => Some(wide),
+            _ => self.sandbox.as_ref(),
+        };
         let mut params = json!({
             "name": run.name, "argv": run.argv,
             "cwd": run.cwd.as_deref().unwrap_or(SETUP_CWD), "agent": null,
-            "env": env, "sandbox": self.sandbox,
+            "env": env, "sandbox": sandbox,
         });
         if !meta.is_empty() {
             params["meta"] = Value::Object(meta);
@@ -1309,13 +1315,45 @@ impl HostBackend for NativeBackend {
         // The command may run as long as it was allowed to, plus the time to start and to answer.
         let within = Duration::from_secs(ask.timeout_secs.unwrap_or(EXEC_DEFAULT_SECS).min(600))
             + EXEC_SLACK;
-        let v = self.call_within("host.exec", params, within)?;
+        let v = match self.call_within("host.exec", params, within) {
+            // A host from before the wall runs the command as it always did, until it is updated.
+            // A sealed one is not run without its wall: nobody has said yes to it.
+            Err(e)
+                if e.unknown_field() == Some("wall")
+                    && !matches!(
+                        ask.wall,
+                        Some(super::ExecWall::Sealed | super::ExecWall::Project)
+                    ) =>
+            {
+                let plain = ExecAsk {
+                    wall: None,
+                    ..ask.clone()
+                };
+                let params = serde_json::to_value(plain).map_err(|e| bad_reply("host.exec", e))?;
+                self.call_within("host.exec", params, within)?
+            }
+            other => other?,
+        };
         serde_json::from_value(v).map_err(|e| bad_reply("host.exec", e))
     }
 
     fn terminal_open(&self, name: &str, cwd: Option<&str>) -> Result<String, AgentHostError> {
         let v = self.call("host.terminal_open", json!({ "name": name, "cwd": cwd }))?;
         Ok(v["cwd"].as_str().unwrap_or_default().to_string())
+    }
+
+    fn owner_file(&self, method: &str, params: &Value) -> Result<Value, AgentHostError> {
+        // Only the three file methods: this is not a way to call any other host method by name.
+        if !matches!(
+            method,
+            "host.file_look" | "host.file_read" | "host.file_write"
+        ) {
+            return Err(AgentHostError::Api {
+                code: "unsupported".into(),
+                message: format!("{method} is not a file method"),
+            });
+        }
+        self.call_within(method, params.clone(), FILE_PIECE_TIMEOUT)
     }
 
     fn tool_run(&self, ask: &super::ToolRunAsk) -> Result<ExecOutcome, AgentHostError> {

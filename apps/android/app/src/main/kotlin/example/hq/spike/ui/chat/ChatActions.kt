@@ -128,6 +128,8 @@ class ChatActions(
     val onCloseGroup: () -> Unit = {},
     /** Reads the list of topics again: the Topics screen came up, or its tab was tapped at the top. */
     val onTopicsRefresh: () -> Unit = {},
+    /** The words typed on the Topics screen, to find in what was said there. */
+    val onTopicsSearch: (String) -> Unit = {},
     /** Undo on the fold line: puts back every fold of this return. */
     val onUndoFolds: () -> Unit = {},
     /** Folding, moving and fixing topics by hand, and HQ's fold suggestion. */

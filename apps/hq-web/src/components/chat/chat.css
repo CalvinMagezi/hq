@@ -40,6 +40,14 @@ dialog.hq-sheet.hq-chats-sheet{top:120px;max-height:none}
 /* Hover shows a message's actions on a desktop; a touch screen has no hover, so they stay. */
 .hq-msg-actions{display:flex;flex-wrap:wrap;gap:2px;min-width:0;max-width:100%;opacity:0}
 .hq-msg:hover .hq-msg-actions,.hq-msg:focus-within .hq-msg-actions{opacity:1}
+/* With a mouse they float on the bubble's lower edge, so no message keeps an empty row for buttons nobody sees. */
+@media (hover:hover) and (pointer:fine){
+.hq-msg{position:relative}
+.hq-msg-actions{position:absolute;right:12px;bottom:-16px;z-index:2;flex-wrap:nowrap;max-width:none;padding:2px;border:1px solid var(--hairline);border-radius:var(--radius-pill);background:var(--surface-200);pointer-events:none}
+.hq-msg-actions .a-ib{width:28px;height:28px;min-width:28px;min-height:28px}
+.hq-msg-actions:empty{display:none}
+.hq-msg:hover .hq-msg-actions,.hq-msg:focus-within .hq-msg-actions{pointer-events:auto}
+}
 /* A touch screen has no hover: a held message opens its sheet, which holds the same actions. */
 @media (hover:none),(pointer:coarse){.hq-msg-actions{display:none}}
 .hq-offer{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin-top:8px;padding-top:8px;border-top:1px solid var(--hairline)}
@@ -65,6 +73,11 @@ dialog.hq-sheet.hq-chats-sheet{top:120px;max-height:none}
 .hq-scard-row{display:flex;align-items:center;justify-content:space-between;gap:12px;min-height:48px}
 .hq-scard-label{display:flex;flex-direction:column;min-width:0}
 .hq-scard-step{display:inline-flex;align-items:center;gap:8px}
+/* A choice keeps each option on one line: beside its label when both fit, else under it, and on more rows when even that is too narrow. */
+.hq-scard-row.pick{flex-wrap:wrap;padding:6px 0}
+.hq-scard-row.pick .hq-scard-label{flex:1 1 240px}
+.hq-scard-row.pick .a-seg{flex:0 1 auto;flex-wrap:wrap;max-width:100%;border-radius:24px}
+.hq-scard-row.pick .a-seg-item{flex:1 0 auto;justify-content:center;white-space:nowrap}
 .hq-scard-done{display:flex;align-items:center;gap:8px;min-height:48px;margin:0}
 .hq-scard-done b{flex:1 1 auto}
 .hq-nextsteps{display:flex;flex-wrap:wrap;align-items:center;gap:8px;max-width:760px;margin:0 auto}
@@ -333,7 +346,11 @@ dialog.hq-sheet.a-sheet.hq-table-full .a-scroll-x{overflow:auto;max-height:calc(
 .a-row-main .hq-topics-dot,.hq-place-dot{display:inline-block;width:8px;height:8px;border-radius:4px;background:var(--brand-green)}
 .a-row-main .hq-topics-dot{margin-right:8px}
 .hq-place-dot{position:absolute;top:-2px;right:-4px}
+/* News, not something waiting on the owner: green where the Inbox count is amber. */
+.a-pill .a-badge.hq-topics-count{background:var(--brand-green);color:var(--on-green)}
+.a-nav-item .a-pill .a-badge.hq-topics-count{right:-8px}
 .a-row-main .hq-topics-new{display:inline;margin-left:8px;padding:1px 6px;border:1px solid var(--line);border-radius:8px;font:400 12px/16px var(--font-sans)}
+.hq-in-topic{display:inline-block;padding:4px 0;color:var(--ink-muted);text-decoration:underline;text-underline-offset:2px}
 .hq-topics-pick,.hq-topics-off{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:12px;height:100%;padding:24px;text-align:center}
 
 /* Topics: picking messages to fold or move (T-Phone-Fold). The whole row is one checkbox; what is inside cannot be tapped. */
@@ -397,8 +414,10 @@ dialog.hq-sheet.a-sheet.hq-table-full .a-scroll-x{overflow:auto;max-height:calc(
 .hq-bar-send{display:flex;gap:8px;align-items:center}
 .hq-bar-send textarea{flex:1;min-width:0;resize:none;padding:8px 10px;border:1px solid var(--hairline);border-radius:var(--radius-md);background:var(--surface-000);color:var(--ink);font:inherit}
 
-/* Walk-away: the clock is green while it is on. */
-.hq-walk-on{color:var(--brand-green)}
+/* Skip permissions: amber while on, with the word beside it where there is room. */
+.a-ib.sm.hq-skip-on{color:var(--warn);width:auto;min-width:44px;padding-inline:10px;gap:6px;border-radius:22px}
+.hq-skip-word{font-size:var(--text-sm,13px);white-space:nowrap}
+@media (max-width:640px){.hq-skip-word{display:none}}
 .hq-walk-strip{flex-wrap:wrap}
 .hq-driving{align-self:flex-start;max-width:100%}
 .hq-driving span{min-width:0;overflow:hidden;text-overflow:ellipsis}

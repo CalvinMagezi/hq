@@ -34,6 +34,30 @@ fn git_push_in(dir: Option<&std::path::Path>) -> Result<tokio::process::Command>
     })
 }
 
+/// The GitHub CLI in a repository, refused as a push is ([`git_push_in`]).
+fn gh_in(dir: Option<&std::path::Path>) -> Result<tokio::process::Command> {
+    let dir = match dir {
+        Some(d) => d.to_path_buf(),
+        None => std::env::current_dir()?,
+    };
+    #[cfg(unix)]
+    return hq_host::gh_in(&dir)
+        .map(tokio::process::Command::from)
+        .ok_or_else(|| {
+            anyhow::anyhow!(
+                "refusing to run gh in {}: its .git/config names a program that git would run. \
+                 Open the pull request yourself.",
+                dir.display()
+            )
+        });
+    #[cfg(not(unix))]
+    {
+        let mut cmd = tokio::process::Command::new("gh");
+        cmd.current_dir(dir);
+        Ok(cmd)
+    }
+}
+
 /// The hardened command where the host's builder exists (unix: the editions that run coding
 /// agents). Lite on Windows has no coding-agent host, so no sandbox boundary to keep, and runs
 /// plain `git` in `dir`.
@@ -627,10 +651,7 @@ impl HqTool for GitPrTool {
             }
         }
 
-        let mut cmd = tokio::process::Command::new("gh");
-        if let Some(dir) = &dir {
-            cmd.current_dir(dir);
-        }
+        let mut cmd = gh_in(dir.as_deref())?;
         cmd.args(["pr", "create", "--title", title, "--body", body]);
 
         if draft {
