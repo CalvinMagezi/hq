@@ -922,6 +922,40 @@ async fn the_replacement_takes_the_slot_of_the_session_it_replaces() {
 }
 
 #[tokio::test]
+async fn a_large_piece_of_work_moves_to_a_lane_trusted_with_it() {
+    // The next lane in the owner's order is cursor, which is trusted with standard work.
+    for (brief, lane) in [
+        ("Fix the login", "cursor"),
+        (&"detail ".repeat(500), "codex"),
+    ] {
+        let db = Arc::new(Database::open_memory().unwrap());
+        let row = failed_session(&db, "hs-old");
+        db.with_conn(|c| {
+            c.execute("DELETE FROM session_briefs WHERE session_id = 'hs-old'", [])?;
+            hq_db::session_briefs::record(c, "hs-old", brief)
+        })
+        .unwrap();
+        let mut cfg = config();
+        cfg.agent_host.routing.code = vec!["claude-code".into(), "cursor".into(), "codex".into()];
+        let (_dir, host) = scripted(0, 0);
+        let out = attempt_from_driver(
+            &db,
+            &cfg,
+            &row,
+            SIGN_IN,
+            &driver_chat(),
+            Arc::new(host),
+            &[],
+        )
+        .await;
+        let Outcome::Moved(moved) = out else {
+            panic!("not moved: {out:?}");
+        };
+        assert_eq!(moved.harness, lane);
+    }
+}
+
+#[tokio::test]
 async fn a_delegated_worker_stays_inside_the_lanes_its_team_allows() {
     let db = Arc::new(Database::open_memory().unwrap());
     plain_session(&db, "hs-lead", "codex");

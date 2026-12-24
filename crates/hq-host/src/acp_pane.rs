@@ -15,7 +15,7 @@ use crate::turn_changes::Gauge;
 use crate::turn_record::TurnChanges;
 use hq_acp::{
     AgentState as WireState, Choice, ClientError, Connection, FailureKind, OptionKind, StopReason,
-    ToolKind, TurnEnd,
+    ToolKind, TurnEnd, Waker,
 };
 use serde_json::json;
 use std::collections::VecDeque;
@@ -25,7 +25,9 @@ use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
-const TICK: Duration = Duration::from_millis(50);
+/// Longest the driver sleeps with nothing to do. A message from the agent, its end and a command
+/// each end the sleep at once, so this is only a safety net.
+const IDLE_WAIT: Duration = Duration::from_secs(5);
 const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(30);
 const COMMAND_ACK_TIMEOUT: Duration = Duration::from_secs(5);
 const STOP_GRACE: Duration = Duration::from_secs(2);
@@ -115,6 +117,8 @@ pub(crate) struct AcpPane {
     pub model: Option<String>,
     view: Arc<Mutex<View>>,
     cmds: Sender<Cmd>,
+    /// Ends the driver's sleep, so a command is taken at once.
+    waker: Waker,
 }
 
 impl AcpPane {
@@ -217,6 +221,7 @@ impl AcpPane {
             facts: AcpFacts::default(),
         }));
         let (tx, rx) = channel();
+        let waker = conn.waker();
         let driver = Driver {
             conn,
             cmds: rx,
@@ -247,6 +252,7 @@ impl AcpPane {
             model,
             view,
             cmds: tx,
+            waker,
         };
         Ok((pane, driver))
     }
@@ -365,6 +371,7 @@ impl AcpPane {
     pub(crate) fn kill(&self) {
         self.stopping.store(true, Ordering::SeqCst);
         let _ = self.cmds.send(Cmd::Stop);
+        self.waker.wake();
     }
 
     /// Asked to stop, though the process may not have ended yet.
@@ -388,6 +395,7 @@ impl AcpPane {
         self.cmds
             .send(make(ack))
             .map_err(|_| HostError::Exited(name.to_string()))?;
+        self.waker.wake();
         match done.recv_timeout(COMMAND_ACK_TIMEOUT) {
             Ok(Ok(())) => Ok(()),
             Ok(Err(why)) => Err(HostError::Io(why)),
@@ -490,10 +498,11 @@ impl Driver {
         self.measured = self.conn.tracker.state_seq();
         let mut queue: VecDeque<String> = VecDeque::new();
         let mut synced = std::mem::take(&mut self.synced);
+        let mut first = true;
         let code = loop {
             // What an agent sends is not ours: one that trips the reader ends this helper, and the
             // other helpers and terminals of the host go on.
-            match hq_panics::catch(|| self.pass(&mut queue, &mut synced)) {
+            match hq_panics::catch(|| self.pass(&mut queue, &mut synced, &mut first)) {
                 Ok(None) => {}
                 Ok(Some(code)) => break code,
                 Err(_) => break self.conn.kill_group() as u32,
@@ -503,11 +512,21 @@ impl Driver {
     }
 
     /// One look at the commands and at the agent. The exit code once this helper has ended.
-    fn pass(&mut self, queue: &mut VecDeque<String>, synced: &mut Synced) -> Option<u32> {
-        if !self.take_commands(queue) {
+    fn pass(
+        &mut self,
+        queue: &mut VecDeque<String>,
+        synced: &mut Synced,
+        first: &mut bool,
+    ) -> Option<u32> {
+        let Some(took) = self.take_commands(queue) else {
             return Some(self.stop());
-        }
-        let Ok(heard) = self.conn.pump(TICK) else {
+        };
+        // What a command changed, and the state the agent starts in, are shown before sleeping.
+        let wait = match took || std::mem::take(first) {
+            true => Duration::ZERO,
+            false => IDLE_WAIT,
+        };
+        let Ok(heard) = self.conn.pump(wait) else {
             return Some(self.conn.kill_group() as u32);
         };
         self.check_answer();
@@ -516,10 +535,13 @@ impl Driver {
         None
     }
 
-    /// Runs the commands waiting. `false` means stop.
-    fn take_commands(&mut self, queue: &mut VecDeque<String>) -> bool {
+    /// Runs the commands waiting and says whether there were any. `None` means stop.
+    fn take_commands(&mut self, queue: &mut VecDeque<String>) -> Option<bool> {
+        let mut took = false;
         loop {
-            match self.cmds.try_recv() {
+            let cmd = self.cmds.try_recv();
+            took |= cmd.is_ok();
+            match cmd {
                 Ok(Cmd::Prompt(text, ack)) if queue.len() >= MAX_QUEUED_PROMPTS => {
                     let _ = ack.send(Err("too many prompts are waiting for this agent".into()));
                     drop(text);
@@ -536,9 +558,9 @@ impl Driver {
                     queue.clear();
                     let _ = ack.send(self.conn.cancel().map_err(|e| e.to_string()));
                 }
-                Ok(Cmd::Stop) => return false,
-                Err(std::sync::mpsc::TryRecvError::Empty) => return true,
-                Err(std::sync::mpsc::TryRecvError::Disconnected) => return false,
+                Ok(Cmd::Stop) => return None,
+                Err(std::sync::mpsc::TryRecvError::Empty) => return Some(took),
+                Err(std::sync::mpsc::TryRecvError::Disconnected) => return None,
             }
         }
     }

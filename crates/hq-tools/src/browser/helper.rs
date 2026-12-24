@@ -113,7 +113,7 @@ impl HqTool for HelperBrowserTool {
             add_session(&mut params, &helper, "browser.helper", &signing, &challenge)?;
             let reply = host
                 .browser("browser.helper", &params)
-                .map_err(|e| host_error(&host, &e))?;
+                .map_err(|e| call_error(&host, &action, &e))?;
             Ok(if action == "tabs" {
                 let mut out = tabs_reply(&reply);
                 out["origins"] = reply["origins"].clone();

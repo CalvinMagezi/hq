@@ -776,8 +776,7 @@ impl Host {
     }
 
     /// Starts an agent over ACP. The process runs under the same sandbox as a pty agent, with
-    /// pipes in place of a terminal. It is not brought back after a host restart: the protocol's
-    /// session resume is not wired in yet.
+    /// pipes in place of a terminal. After a host restart it comes back on its own session.
     fn start_acp(&self, spec: SpawnSpec) -> Result<PaneInfo, HostError> {
         if !valid_name(&spec.name) {
             return Err(HostError::InvalidName(spec.name));
@@ -1278,7 +1277,6 @@ impl Host {
     }
 }
 
-/// Writes the resumable running agents to the state file, if there is one.
 /// A place under the agent cap held while an ACP agent launches.
 struct StartSlot {
     starting: Arc<Mutex<BTreeSet<String>>>,
@@ -1291,6 +1289,7 @@ impl Drop for StartSlot {
     }
 }
 
+/// Writes the resumable running agents to the state file, if there is one.
 fn save_state(panes: &Registry, acp: &AcpRegistry, awaiting: &Awaiting, state: Option<&StateFile>) {
     let Some(state) = state else { return };
     let waiting: Vec<PaneRecord> = lock(awaiting).values().cloned().collect();

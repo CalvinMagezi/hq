@@ -33,6 +33,7 @@ const DEFAULT_PAGE_CHARS = 12000;
 // A page read is cut well below the native message cap; the host clamps max_chars lower still.
 const MAX_PAGE_CHARS = 40000;
 const FRAME_TIMEOUT_MS = 5000;
+const DEBUGGER_TIMEOUT_MS = 10_000;
 
 // Acting. Tier A (plain page events, no debugger infobar) is the default; Tier B attaches
 // chrome.debugger for one step and always detaches.
@@ -55,6 +56,9 @@ const WAIT_MAX_MS = 15000;
 const WAIT_POLL_MS = 300;
 // A popup the step just before `wait` opened still counts.
 const POPUP_GRACE_MS = 10000;
+// How long a command gives a tab that was just opened, or just sent to another page, to arrive there.
+const ARRIVE_MS = 5000;
+const ARRIVE_POLL_MS = 100;
 const KEY_CODES = {
   Enter: 13, Tab: 9, Escape: 27, Backspace: 8, Delete: 46, " ": 32, ArrowLeft: 37, ArrowUp: 38,
   ArrowRight: 39, ArrowDown: 40, Home: 36, End: 35, PageUp: 33, PageDown: 34,
@@ -414,12 +418,41 @@ async function targetTab(tabId) {
   }
 }
 
-function withTimeout(promise, ms) {
-  return Promise.race([
-    promise,
-    new Promise((_, reject) => setTimeout(() => reject(new Error("frame timed out")), ms)),
-  ]);
+// The tab once it is on the page it was sent to. A tab opened a moment ago has no address yet, and
+// one on its way elsewhere (`pendingUrl`) still shows the page it leaves. One that takes longer
+// is read as it stands.
+async function arrivedTab(tabId) {
+  let tab = await targetTab(tabId);
+  const until = Date.now() + ARRIVE_MS;
+  const onItsWay = () => (tab.url ? tab.pendingUrl && tab.pendingUrl !== tab.url : tab.status === "loading");
+  while (onItsWay() && Date.now() < until) {
+    await sleep(ARRIVE_POLL_MS);
+    tab = await targetTab(tab.id);
+  }
+  if (!tab.url && onItsWay()) {
+    throw new CmdError("still_loading", "The page has not answered yet. Use `wait` on this tab, then try again.");
+  }
+  return tab;
 }
+
+class TimedOut extends Error {}
+
+function withTimeout(promise, ms) {
+  let timer;
+  const late = new Promise((_, reject) => {
+    timer = setTimeout(() => reject(new TimedOut("no answer in time")), ms);
+  });
+  return Promise.race([promise, late]).finally(() => clearTimeout(timer));
+}
+
+const UNCONFIRMED =
+  "The page took the step but stopped answering, so it may have worked. It may be showing a message box that only the owner can answer in Chrome, or still be working. Look at the page before you try it again.";
+
+const pageBusy = () =>
+  new CmdError(
+    "page_busy",
+    "The page is not answering. It may be showing a message box that only the owner can answer in Chrome, or still be working. Use `wait`, or ask the owner to look at the tab.",
+  );
 
 // Tabs open before the extension was installed have no content script yet.
 async function ensureReader(tabId) {
@@ -429,10 +462,19 @@ async function ensureReader(tabId) {
   } catch (_) {
     // fall through to injection
   }
-  await chrome.scripting.executeScript({
-    target: { tabId, allFrames: true },
-    files: ["content.js"],
-  });
+  try {
+    // While a message box is open Chrome never runs this, and never says so.
+    const injected = chrome.scripting.executeScript({
+      target: { tabId, allFrames: true },
+      files: ["content.js"],
+    });
+    await withTimeout(injected, FRAME_TIMEOUT_MS);
+  } catch (err) {
+    if (err instanceof TimedOut) throw pageBusy();
+    const message = String(err?.message ?? err);
+    if (!/error page/i.test(message)) throw err;
+    throw new CmdError("page_failed", "That address did not open: Chrome is showing its own error page there.");
+  }
 }
 
 // A helper's command carries the sites the owner lent it (`allowed_origins`). The host checks the
@@ -461,7 +503,8 @@ const helperGroups = new Map();
 async function groupTab(tabId, title) {
   if (!title || !chrome.tabs.group) return;
   try {
-    const groupId = helperGroups.get(title);
+    // Chrome stops an idle worker and this map with it; the group itself is still there by name.
+    const groupId = helperGroups.get(title) ?? (await chrome.tabGroups?.query({ title }))?.[0]?.id;
     const fresh = () => chrome.tabs.group({ tabIds: [tabId] });
     const id = groupId === undefined ? await fresh() : await chrome.tabs.group({ tabIds: [tabId], groupId }).catch(fresh);
     helperGroups.set(title, id);
@@ -496,7 +539,7 @@ function frameBlock(frameId, snap, kind) {
 }
 
 async function readPage(kind, msg) {
-  const tab = await targetTab(msg.tab_id);
+  const tab = await arrivedTab(msg.tab_id);
   if (!pageUrlOk(tab.url)) {
     throw new CmdError("restricted_tab", `Cannot read this kind of page: ${tab.url}`);
   }
@@ -581,6 +624,18 @@ async function frameCall(tabId, frameId, request) {
   }
 }
 
+// A step in the page, told apart from the other questions because it changes something: null only
+// when no reader was there to take it. A step that was taken but not answered may have worked, and
+// running it again could press a button twice.
+async function frameStep(tabId, frameId, step) {
+  try {
+    return await withTimeout(chrome.tabs.sendMessage(tabId, { hq: "act", step }, { frameId }), FRAME_TIMEOUT_MS);
+  } catch (err) {
+    if (/receiving end does not exist/i.test(String(err?.message ?? err))) return null;
+    return { ok: false, unanswered: true, code: "unconfirmed", message: UNCONFIRMED };
+  }
+}
+
 async function isCrossOriginFrame(tab, frameId) {
   if (frameId === FRAME_ID_TOP) return false;
   const frames = (await chrome.webNavigation.getAllFrames({ tabId: tab.id })) ?? [];
@@ -632,7 +687,13 @@ async function detachAll() {
   for (const tabId of new Set([...attachedTabs, ...stuckTabs])) await detachTab(tabId);
 }
 
-const cdp = (target, method, params) => chrome.debugger.sendCommand(target, method, params);
+async function cdp(target, method, params) {
+  try {
+    return await withTimeout(chrome.debugger.sendCommand(target, method, params), DEBUGGER_TIMEOUT_MS);
+  } catch (err) {
+    throw err instanceof TimedOut ? pageBusy() : err;
+  }
+}
 
 // Where an iframe's origin sits in the top page, so a point inside the frame can be aimed at.
 // `point` is where the click lands inside the frame; a frame that is not on top there, or that
@@ -866,7 +927,9 @@ async function actStep(tab, step, expectOrigin, sites) {
   let res = null;
   const direct = step.trusted === true || step.kind === "upload" || (await isCrossOriginFrame(tab, frameId));
   if (!direct) {
-    res = await frameCall(tab.id, frameId, { hq: "act", step: local });
+    res = await frameStep(tab.id, frameId, local);
+    // Nothing more to ask of a page that is not answering.
+    if (res?.unanswered) return { tier, res, diff: null };
   }
   if (direct || res === null || res.retry_trusted) {
     tier = "B";
@@ -1002,7 +1065,7 @@ async function everyFrame(tabId, request) {
 }
 
 async function screenshot(msg) {
-  const tab = await targetTab(msg.tab_id);
+  const tab = await arrivedTab(msg.tab_id);
   if (!pageUrlOk(tab.url)) {
     throw new CmdError("restricted_tab", `Cannot capture this kind of page: ${tab.url}`);
   }
@@ -1189,6 +1252,8 @@ async function runCommand(msg) {
       }
       const tab = await chrome.tabs.create({ url: msg.url, active: false });
       await groupTab(tab.id, msg.group);
+      // A page that is slow, or never answers, is still an opened tab.
+      await arrivedTab(tab.id).catch(() => {});
       return { tab_id: tab.id, url: msg.url };
     }
     case "close": {

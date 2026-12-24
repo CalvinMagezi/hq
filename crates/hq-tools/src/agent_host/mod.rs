@@ -29,7 +29,7 @@ pub mod tools;
 mod transport;
 
 use anyhow::Context;
-use hq_core::config::{AgentHostConfig, HqConfig, LOCAL_HOST, NATIVE_HOST};
+use hq_core::config::{AgentHostConfig, HqConfig, LOCAL_HOST, NATIVE_HOST, is_own_host};
 #[cfg(unix)]
 use hq_core::config::{
     HostTransport, MAX_LAUNCH_BOUND_SECS, MIN_LAUNCH_BOUND_SECS, RemoteHostConfig, native_host_dir,
@@ -761,7 +761,7 @@ fn build(cfg: &AgentHostConfig, name: &str) -> anyhow::Result<Host> {
         return Ok(Arc::new(desk_backend(cfg, base)?));
     }
     // `local` was the host on this machine; it now names the built-in one.
-    if name == NATIVE_HOST || name == LOCAL_HOST {
+    if is_own_host(name) {
         let launch = cfg
             .launch_bound_secs
             .clamp(MIN_LAUNCH_BOUND_SECS, MAX_LAUNCH_BOUND_SECS);
@@ -789,7 +789,7 @@ fn build(cfg: &AgentHostConfig, name: &str) -> anyhow::Result<Host> {
 #[cfg(unix)]
 fn desk_backend(cfg: &AgentHostConfig, base: &str) -> anyhow::Result<NativeBackend> {
     let desk = format!("{base}{DESK_SUFFIX}");
-    if base == NATIVE_HOST || base == LOCAL_HOST {
+    if is_own_host(base) {
         return Ok(NativeBackend::new(native_host_dir())
             .with_command_timeout(Duration::from_secs(cfg.command_timeout_secs))
             .into_desk(&desk));

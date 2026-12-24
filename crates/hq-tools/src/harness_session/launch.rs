@@ -187,6 +187,39 @@ pub(super) fn launch_meta(l: &Launch<'_>, harness: &str) -> Vec<(String, String)
     meta
 }
 
+/// `args` as this session may run them: with its command policy's denies, and with Codex told not
+/// to add a sandbox inside HQ's, which is the boundary. Every way a session starts goes through
+/// this, the host's own restart of it included.
+fn guarded_args(
+    harness: &Harness,
+    args: Vec<String>,
+    policy: Option<&hq_core::command_policy::Policy>,
+    unsandboxed: Option<crate::agent_host::Lift>,
+) -> Vec<String> {
+    super::autonomy::with_outer_sandbox(
+        with_policy_args(args, policy),
+        harness.spec.kind,
+        &agent_host_config(),
+        !matches!(unsandboxed, Some(crate::agent_host::Lift::Full)),
+    )
+}
+
+/// How the host brings this session back into the conversation `token`, under the rules it
+/// started with.
+pub(super) fn restart_args_into(
+    db: &Arc<Database>,
+    harness: &Harness,
+    session_id: &str,
+    token: &str,
+) -> Vec<String> {
+    guarded_args(
+        harness,
+        build_args(harness, session_id, Some(token), true),
+        super::policy::of(db, session_id).as_ref(),
+        still_unsandboxed(db, session_id),
+    )
+}
+
 /// Copilot's default start allows every tool and denies a fixed list; under a policy the
 /// denies are the policy's. A profile with its own arguments is left as it is.
 pub(super) fn with_policy_args(
@@ -745,15 +778,7 @@ async fn launch_with(
         None if l.resuming => still_unsandboxed(db, l.session_id),
         None => None,
     };
-    // HQ's sandbox is the boundary: Codex must not try to apply its own inside it.
-    let nested = |args: Vec<String>| {
-        super::autonomy::with_outer_sandbox(
-            args,
-            harness.spec.kind,
-            &agent_host_config(),
-            !matches!(unsandboxed, Some(crate::agent_host::Lift::Full)),
-        )
-    };
+    let guarded = |args| guarded_args(harness, args, l.policy, unsandboxed);
     let mut env = launch_env(harness, l.session_id);
     // Scratch files go in the helper's own worktree, not the shared temporary folder, which is
     // where a sandboxed tool keeps hitting a wall (`agent_host.autonomy.scratch_tmp`).
@@ -784,11 +809,12 @@ async fn launch_with(
                 )
             })?,
             None => {
-                let mut args = with_policy_args(
-                    build_args(harness, l.session_id, l.resume_token, l.resuming),
-                    l.policy,
-                );
-                args = nested(args);
+                let mut args = guarded(build_args(
+                    harness,
+                    l.session_id,
+                    l.resume_token,
+                    l.resuming,
+                ));
                 args.extend(prompt_at_start.iter().cloned());
                 args
             }
@@ -796,9 +822,7 @@ async fn launch_with(
         command: profile.and_then(|p| p.command.clone()),
         resume_args: match l.one_shot {
             Some(_) => None,
-            None => {
-                restart_args(harness, l.session_id).map(|a| nested(with_policy_args(a, l.policy)))
-            }
+            None => restart_args(harness, l.session_id).map(guarded),
         },
         mcp,
         start_timeout: l.host.launch_bound(),
@@ -1465,6 +1489,17 @@ mod launch_status_tests {
             registry::set_status(c, id, registry::STATUS_STOPPED)
         })
         .unwrap();
+    }
+
+    #[test]
+    fn a_codex_brought_back_by_its_host_still_leaves_the_sandbox_to_hq() {
+        let db = Arc::new(Database::open_memory().unwrap());
+        stopped_session(&db, "hs-c");
+        let codex = crate::harness_session::spec::resolve("codex").unwrap();
+        let args = restart_args_into(&db, &codex, "hs-c", "conv-x");
+        let flag = args.iter().position(|a| a.starts_with("sandbox_mode="));
+        let resume = args.iter().position(|a| a == "resume");
+        assert!(flag.is_some() && flag < resume, "{args:?}");
     }
 
     #[test]

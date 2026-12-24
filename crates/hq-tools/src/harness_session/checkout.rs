@@ -97,12 +97,15 @@ pub(super) fn check_writers(
         // Gone from its host, as the supervisor reads it, the session is about to be marked
         // exited. A host that cannot say counts it as there.
         let agents = listed.get_or_insert_with(|| host.agents());
-        if let Ok(agents) = agents
-            && !agents
+        let mut start = "Start this one";
+        if let Ok(agents) = agents {
+            let there = agents
                 .iter()
-                .any(|a| a.name.as_deref() == Some(w.agent_name.as_str()) && !a.exited)
-        {
-            continue;
+                .find(|a| a.name.as_deref() == Some(w.agent_name.as_str()) && !a.exited);
+            let Some(there) = there else { continue };
+            if there.status == AgentStatus::Done {
+                start = "It has finished its turn: give it this work with harness_session_send, or read its result and end it with harness_session_stop. To keep both, start this one";
+            }
         }
         let theirs = if w.owns.is_empty() {
             "the whole folder".to_string()
@@ -110,7 +113,7 @@ pub(super) fn check_writers(
             w.owns.join(", ")
         };
         bail!(
-            "session {} ('{}') already writes in {folder} ({theirs}). Two agents in one working tree overwrite each other. Start this one in its own worktree with worktree: {{\"branch\": \"<new branch>\"}} (a reviewer: {{\"detached\": \"<commit>\"}}), or give both sessions owns paths that do not overlap.",
+            "session {} ('{}') already writes in {folder} ({theirs}). Two agents in one working tree overwrite each other. {start} in its own worktree with worktree: {{\"branch\": \"<new branch>\"}} (a reviewer: {{\"detached\": \"<commit>\"}}), or give both sessions owns paths that do not overlap.",
             w.session_id,
             if w.label.is_empty() {
                 "unlabelled"

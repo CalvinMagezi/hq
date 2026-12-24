@@ -540,7 +540,7 @@ fn edge_terminal_summary(
         "stopped" => format!("**Session {name} stopped.**{task_note}"),
         _ => format!("**Needs you: session {name} is blocked.**{task_note}"),
     };
-    let mut lines = vec![headline, format!("- Outcome: {outcome}")];
+    let mut lines = vec![headline];
     if let Some(pr) = er.pr_url.as_deref().filter(|s| !s.is_empty()) {
         lines.push(format!("- PR: {pr}"));
     }
@@ -569,8 +569,8 @@ fn edge_terminal_summary(
         ));
     }
     lines.push(format!(
-        "- Spend: {} in / {} out, ${:.4}, {} fix attempt(s)",
-        er.tokens_in, er.tokens_out, er.cost_usd, er.fix_attempts
+        "- Spend: {}",
+        hq_tools::harness_session::edge::spend(er)
     ));
     if let Some(reason) = er
         .blocked_reason
@@ -916,8 +916,14 @@ fn switch_off(
         .last_agent_status
         .as_deref()
         .map_or(String::new(), |s| format!(" Its agent status was {s}."));
+    let next = match row.status == registry::STATUS_RUNNING {
+        true => {
+            "It stays running. Write to it, here or in Helpers, and HQ drives it again with a fresh budget."
+        }
+        false => "Resume it, here or in Helpers, to carry on where it stopped.",
+    };
     let note = format!(
-        "**HQ stopped driving session {}.** {stop} The session last reported {reported}.{status}{} It stays running. Write to it, here or in Helpers, and HQ drives it again with a fresh budget.",
+        "**HQ stopped driving session {}.** {stop} The session last reported {reported}.{status}{} {next}",
         session_name(row),
         task_sentence(task)
     );
