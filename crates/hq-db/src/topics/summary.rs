@@ -81,6 +81,21 @@ pub fn valid(conn: &Connection, topic_id: &str) -> Result<Option<Summary>> {
     Ok((upto_exists && covers == Some(s.covers)).then_some(s))
 }
 
+/// The line of every topic whose summary is still valid ([`valid`]) and says something.
+pub fn valid_lines(conn: &Connection) -> Result<std::collections::HashMap<String, String>> {
+    let mut stmt = conn.prepare(
+        "SELECT s.topic_id, s.line FROM topic_summaries s
+           JOIN chat_messages u ON u.message_id = s.upto_message_id
+          WHERE trim(s.line) <> '' AND s.covers = (
+                SELECT COUNT(*) FROM topic_messages tm
+                  JOIN chat_messages m ON m.message_id = tm.message_id
+                 WHERE tm.topic_id = s.topic_id
+                   AND (m.created_at, m.rowid) <= (u.created_at, u.rowid))",
+    )?;
+    let rows = stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?;
+    Ok(rows.collect::<rusqlite::Result<_>>()?)
+}
+
 /// Writes (or replaces) a topic's summary, read up to `upto_message_id`.
 pub fn save(
     conn: &Connection,

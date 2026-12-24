@@ -152,6 +152,10 @@ enum ClientMsg {
         client: String,
         #[serde(default)]
         looking: bool,
+        /// The chats on screen: thread ids, or `main`. An older app sends none and means the main
+        /// chat.
+        #[serde(default)]
+        chats: Option<Vec<String>>,
     },
     #[serde(other)]
     Other,
@@ -336,14 +340,19 @@ async fn dispatch(state: &Arc<WsState>, text: &str) {
             thread_id: Some(tid),
         } if !tid.is_empty() => resume_reply(state, &tid).await,
         ClientMsg::Resume { .. } => info!("ws chat resume requested with no thread_id"),
-        ClientMsg::Presence { client, looking } => {
-            state
-                .reply_notices
-                .presence(&client, looking, std::time::Instant::now());
+        ClientMsg::Presence {
+            client,
+            looking,
+            chats,
+        } => {
+            let seen =
+                state
+                    .reply_notices
+                    .presence(&client, looking, chats, std::time::Instant::now());
             if looking {
                 crate::owner_seen::note(state, &client, hq_db::owner_presence::KIND_LOOKING);
             }
-            crate::topic_idle::note_presence(state, looking).await;
+            crate::topic_idle::note_seen(state, seen).await;
         }
         ClientMsg::Other => info!(msg = %text, "ws client message"),
     }
@@ -709,6 +718,20 @@ pub(crate) fn waiting_for_owner(db: &hq_db::Database, thread_id: &str) -> bool {
     }
     let prefix = hq_agent::governance::owner_approval_prefix(&format!("web:{thread_id}"));
     hq_db::value_items::count_waiting_with_prefix(db, &prefix).is_ok_and(|n| n > 0)
+}
+
+/// [`waiting_for_owner`] for every chat at once: the ids of the chats with a request waiting.
+pub(crate) fn chats_waiting_for_owner(db: &hq_db::Database) -> std::collections::HashSet<String> {
+    if hq_db::charters::walking_away(db, chrono::Utc::now().timestamp()) {
+        return Default::default();
+    }
+    hq_db::value_items::waiting_keys_with_prefix(db, "owner-approval:web:")
+        .inspect_err(|e| tracing::warn!("topic chats: waiting requests not read: {e:#}"))
+        .unwrap_or_default()
+        .iter()
+        .filter_map(|key| hq_db::notification_chat::web_chat_of(key))
+        .map(str::to_string)
+        .collect()
 }
 
 /// Starts a reply the user did not type: the session driver's turn in a chat

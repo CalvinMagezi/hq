@@ -38,6 +38,8 @@ export interface TopicChat {
   threadId: string
   running: boolean
   needsOwner: boolean
+  /** HQ has written in it since the owner last had it on screen, on any device. */
+  unread: boolean
   lastReplyAt?: string
 }
 
@@ -130,7 +132,7 @@ export function parseChat(raw: unknown): TopicChat | undefined {
   const r = obj(raw)
   const threadId = str(r?.thread_id)
   if (!r || !threadId) return undefined
-  return { threadId, running: r.running === true, needsOwner: r.needs_owner === true, lastReplyAt: str(r.last_reply_at) }
+  return { threadId, running: r.running === true, needsOwner: r.needs_owner === true, unread: r.unread === true, lastReplyAt: str(r.last_reply_at) }
 }
 
 export function parseTopic(raw: unknown): Topic | null {
@@ -338,17 +340,11 @@ export const topicsApi = {
     return out
   },
 
-  /** For pickers (merge, move, fold into): never a screen of its own. */
+  /** The Topics page, and pickers (merge, move, fold into). Each topic comes with its chat when it has one. */
   list: async (opts: { state?: 'open' | 'settled' | 'all'; q?: string; limit?: number } = {}): Promise<Topic[]> => {
     const q = new URLSearchParams({ state: opts.state ?? 'all', limit: String(opts.limit ?? 50) })
     if (opts.q) q.set('q', opts.q)
     const raw = obj(await hqJson<unknown>(`/api/topics?${q.toString()}`))
-    return Array.isArray(raw?.topics) ? raw.topics.flatMap((t) => parseTopic(t) ?? []) : []
-  },
-
-  /** The open topics that have a chat of their own, for the strip over the chat. */
-  chats: async (limit = 30): Promise<Topic[]> => {
-    const raw = obj(await hqJson<unknown>(`/api/topics?state=open&has_chat=1&limit=${limit}`))
     return Array.isArray(raw?.topics) ? raw.topics.flatMap((t) => parseTopic(t) ?? []) : []
   },
 

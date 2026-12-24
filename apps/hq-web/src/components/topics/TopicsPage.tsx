@@ -28,7 +28,7 @@ interface Props {
 export function TopicsPage({ id, at }: Props) {
   const navigate = useNavigate()
   const { config, on } = useTopicsConfig(true)
-  const { topics, chats, failed, retry } = useTopicList(on)
+  const { topics, failed, retry } = useTopicList(on)
   // A topic past the end of the list, or one an old link names by a tag it no longer has.
   const listed = topics?.find((x) => x.id === id)
   const asked = useQuery({ queryKey: ['topic-ref', id], queryFn: () => topicsApi.detail(id ?? ''), enabled: on && !!id && (!!topics || failed) && !listed, retry: false })
@@ -57,7 +57,7 @@ export function TopicsPage({ id, at }: Props) {
   return (
     <TopicsUiContext.Provider value={ui}>
       <Panes
-        list={<TopicList topics={topics} chats={chats} failed={failed} onRetry={retry} current={id} />}
+        list={<TopicList topics={topics} failed={failed} onRetry={retry} current={id} />}
         listLabel={t('place_topics')}
         detail={
           ref ? (

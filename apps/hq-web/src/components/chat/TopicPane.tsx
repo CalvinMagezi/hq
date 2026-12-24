@@ -27,6 +27,7 @@ import { loadMessages } from '~/lib/threadApi'
 import type { useChatOutbox } from './useChatOutbox'
 import type { useSharedConnection } from '~/lib/connection'
 import { TopicStands } from './TopicStands'
+import { showTopicChat } from '~/lib/chatsShown'
 
 interface Props {
   opened: OpenedTopic
@@ -63,8 +64,13 @@ export function TopicPane({ opened, sessions, connected, connState, send, outbox
   const liveRef = useRef<HTMLDivElement>(null)
   const inputRef = useRef<HTMLTextAreaElement>(null)
   const placed = useRef(false)
+  // Whether the reader was at the end when they last scrolled: what grows or shrinks after that does not change it.
+  const following = useRef(true)
   const picking = usePicking()
   const [fixing, setFixing] = useState(false)
+
+  // HQ is told this topic is in front of the owner, so what it says here is not new to them anywhere.
+  useEffect(() => showTopicChat(chat.threadId), [chat.threadId])
 
   const newest = newestSaved(chat.messages)
   useEffect(() => setChatSaved(String(newest ?? '')), [newest])
@@ -89,20 +95,21 @@ export function TopicPane({ opened, sessions, connected, connState, send, outbox
     }
     // New words at the end follow the reader only when they were already at the end, or wrote them.
     const own = tail.length > 0 && tail[tail.length - 1].messageId.startsWith('local-')
-    if (own || atEnd(body)) body.scrollTop = body.scrollHeight
+    if (own || following.current) body.scrollTop = body.scrollHeight
   }, [view.load.status, rows.length, opened.messageId, opened.focus])
   useEffect(() => {
     placed.current = false
   }, [topic.id, opened.messageId])
-  // A streaming reply grows without redrawing this pane: watch its size instead.
+  // A streaming reply grows, and a request that waits takes room below, without redrawing this pane: watch their sizes instead.
   useEffect(() => {
     const body = bodyRef.current
     const live = liveRef.current
     if (!body || !live || typeof ResizeObserver === 'undefined') return
     const watch = new ResizeObserver(() => {
-      if (atEnd(body)) body.scrollTop = body.scrollHeight
+      if (placed.current && following.current) body.scrollTop = body.scrollHeight
     })
     watch.observe(live)
+    watch.observe(body)
     return () => watch.disconnect()
   }, [view.load.status])
 
@@ -143,7 +150,7 @@ export function TopicPane({ opened, sessions, connected, connState, send, outbox
         </button>
       </div>
 
-      <div ref={bodyRef} className="hq-topic-body">
+      <div ref={bodyRef} className="hq-topic-body" onScroll={(e) => (following.current = atEnd(e.currentTarget))}>
         {view.load.status === 'loading' && (
           <p className="a-body-sm a-muted hq-topic-state" role="status">
             <Loader2 className="a-ic sm animate-spin" aria-hidden="true" /> {t('topic_loading')}

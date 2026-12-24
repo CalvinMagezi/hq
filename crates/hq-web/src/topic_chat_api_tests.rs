@@ -60,6 +60,39 @@ async fn a_topic_chat_opens_once_and_shows_on_the_topic_and_in_the_filtered_list
     let topics = listed["topics"].as_array().unwrap();
     assert_eq!(topics.len(), 1, "{listed}");
     assert_eq!(topics[0]["chat"]["thread_id"], first["thread_id"]);
+    assert_eq!(topics[0]["chat"]["unread"], false, "nothing said in it");
+
+    // One read is enough: the whole list says which topics have a chat, and that it does.
+    let thread = first["thread_id"].as_str().unwrap().to_string();
+    let all = || async { call(&app, "GET", "/api/topics?state=all").await.1 };
+    let chat_in = |v: &serde_json::Value| {
+        let rows = v["topics"].as_array().unwrap();
+        assert_eq!(rows.len(), 2, "{v}");
+        let row = |id: &str| rows.iter().find(|t| t["id"] == id).unwrap().clone();
+        assert!(row(&other).get("chat").is_none());
+        row(&topic)["chat"].clone()
+    };
+    let list = all().await;
+    assert_eq!(list["chats"], true);
+    assert_eq!(chat_in(&list)["thread_id"], first["thread_id"]);
+
+    // An answer is new until some device shows the chat, and stays read after it closes.
+    state
+        .db
+        .with_conn(|c| hq_db::chat::add_message(c, &thread, "assistant", "Done"))
+        .unwrap();
+    assert_eq!(chat_in(&all().await)["unread"], true);
+    let look = |on: bool| {
+        let chats = Some(vec![thread.clone()]);
+        state
+            .reply_notices
+            .presence("phone", on, chats, std::time::Instant::now())
+    };
+    let seen = look(true);
+    assert_eq!(chat_in(&all().await)["unread"], false, "on screen now");
+    crate::topic_idle::note_seen(&state, seen).await;
+    look(false);
+    assert_eq!(chat_in(&all().await)["unread"], false);
 
     hq_db::owner_prefs::set(&state.db, hq_db::owner_prefs::TOPICS_ENABLED, "false").unwrap();
     let (status, _) = call(&app, "POST", &path).await;

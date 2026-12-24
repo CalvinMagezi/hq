@@ -3,14 +3,18 @@ package example.hq.spike.ui.chat
 import androidx.activity.ComponentActivity
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
+import example.hq.spike.data.MessageHit
+import example.hq.spike.data.SnippetPart
 import example.hq.spike.data.Topic
 import example.hq.spike.data.TopicChat
 import example.hq.spike.data.TopicRef
@@ -54,6 +58,45 @@ class TopicsTabTest {
     )
 
     private fun count(text: String, n: Int) = rule.onAllNodesWithText(text).assertCountEquals(n)
+
+    private fun hit(id: String, topic: String, words: String) = MessageHit(
+        messageId = id, threadId = "th-$topic", threadTitle = "", inMain = false, role = "assistant", createdAt = now, recordedVia = "", folded = false,
+        snippet = listOf(SnippetPart(words, false)), topic = TopicRef("t-$topic", topic.lowercase(), topic),
+    )
+
+    /** The list as the shell holds it: a topic's chat takes its place, and Back brings it back as it was left. */
+    @Test fun whatWasTypedAndFoundIsStillThereAfterATopicIsOpenedAndLeft() {
+        var inside by mutableStateOf(false)
+        var ui by mutableStateOf(topics)
+        val asked = mutableListOf<String>()
+        var opened: MessageHit? = null
+        rule.setContent {
+            HqTheme {
+                val kept = rememberSaveableStateHolder()
+                if (!inside) kept.SaveableStateProvider("topics") {
+                    TopicsScreen(ui, onOpen = {}, onRefresh = {}, onSettings = {}, onOpenHit = { opened = it; inside = true }, onSearch = { asked += it; if (it == "quote") ui = topics.copy(said = TopicSaid("quote", listOf(hit("m1", "Garden plan", "The quote for the fence is in")))) })
+                }
+            }
+        }
+        rule.onNode(hasSetTextAction()).performTextInput("quote")
+        count("SAID IN A TOPIC", 1)
+        // The topic whose line holds the word, and the message said in another one.
+        count("Shop website", 1)
+        rule.onNodeWithText("The quote for the fence is in").performClick()
+        rule.runOnIdle { assertEquals("m1", opened?.messageId); inside = false }
+        rule.onNodeWithText("quote").assertExists()
+        count("The quote for the fence is in", 1)
+        rule.onNodeWithContentDescription("Clear").performClick()
+        count("SAID IN A TOPIC", 0)
+        count("Rent papers", 1)
+        rule.runOnIdle { assertEquals("", asked.last()) }
+    }
+
+    @Test fun anAnswerNotLookedAtYetHasItsOwnGroup() {
+        val answered = topic("Old trip", state = TopicState.Settled).let { it.copy(chat = it.chat!!.copy(unread = true)) }
+        rule.setContent { HqTheme { TopicsScreen(topics.copy(list = TopicList(listOf(topic("Shop website"), answered))), onOpen = {}, onRefresh = {}, onSettings = {}) } }
+        listOf("NEW ANSWERS", "Old trip", "RECENT", "Shop website").forEach { count(it, 1) }
+    }
 
     @Test fun theTabListsEveryTopicFindsOneAndOpensIt() {
         var opened by mutableStateOf<TopicRef?>(null)

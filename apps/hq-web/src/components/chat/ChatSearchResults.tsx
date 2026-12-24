@@ -2,7 +2,8 @@ import { useEffect, useState } from 'react'
 import { Loader2 } from 'lucide-react'
 import { t, tn } from '~/strings'
 import { dayAndTime, relTime, shortDay } from '~/lib/time'
-import { MIN_SEARCH_CHARS, searchThreads, type SearchFrom, type SearchHas, type SearchPeriod, type SnippetPart, type ThreadSearchResult } from '~/lib/threadSearchApi'
+import { MIN_SEARCH_CHARS, searchThreads, type SearchFrom, type SearchHas, type SearchPeriod, type ThreadSearchResult } from '~/lib/threadSearchApi'
+import { Marked } from './Marked'
 import { MessageWindowSheet } from './MessageWindowSheet'
 import { useTopicsUi } from './TopicsContext'
 import { runAction } from '~/lib/topicActions'
@@ -201,21 +202,6 @@ export function TopicHit({ topic, onShow, onBroughtBack }: { topic: Topic; onSho
       </span>
     </div>
   )
-}
-
-function Marked({ parts }: { parts: SnippetPart[] }) {
-  return (
-    <span className="hq-find-text">
-      {parts.map((part, i) => (
-        <Part key={i} part={part} />
-      ))}
-    </span>
-  )
-}
-
-function Part({ part }: { part: SnippetPart }) {
-  const Tag = part.match ? 'mark' : 'span'
-  return <Tag>{part.text}</Tag>
 }
 
 export const searchIsLive = (query: string) => query.trim().length >= MIN_SEARCH_CHARS

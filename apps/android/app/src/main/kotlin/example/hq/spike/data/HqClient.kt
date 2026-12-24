@@ -216,6 +216,8 @@ class HqClient(private val token: () -> String, private val base: String = LOCAL
         val file: String? = null,
         /** The web chat this notification belongs to (`chat`), or null when it does not belong to one chat. */
         val chat: String? = null,
+        /** The topic whose own chat it was raised in; null for the main chat, for one that belongs to no chat, and from an older HQ. */
+        val chatTopic: TopicRef? = null,
         /** True when the server included the top-level `chat` field (false on older servers). */
         val hasChat: Boolean = false,
         /** HQ's label and risk tier for a waiting ask, for a notice's words. Null from an older HQ and on every other item. */

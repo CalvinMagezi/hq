@@ -15,16 +15,22 @@ name, folds them behind a card, and brings them back when you return to them.
 of a narrow web page, and a link in the side rail on a wide one and in the desktop app. It lists
 
 - **Needs you**: something in that topic waits for your answer,
+- **New answers**: HQ answered in that topic's chat and you have not looked yet, on any device (the tab
+  shows how many),
 - **HQ is working on**: a reply or a helper is running there (the tab has a green dot while one is),
 - **Recent**: the other open topics, newest first, with **New** on those made in the last day,
 - **Settled**: the quiet ones, behind one tap.
 
 Each row says where the topic stands, once HQ has written that. The search field looks at names, tags
-and that line.
+and that line at once, and then at what was said: messages that hold your words come under **Said in a
+topic**, and a tap opens the topic at that message.
 
 Tap a topic to open it. It has a chat of its own, so a long piece of work runs beside the main chat
 instead of queuing behind it: it opens with where it stands, the way to everything said before, and a
-box to carry on in. On the phone Back returns to the list, and the Chat tab is always the main chat.
+box to carry on in. On the phone Back returns to the list as you left it, and the Chat tab is always the main chat.
+
+A request raised in a topic says so on its card, and so does the notice when HQ answers there while you
+are not looking: a tap opens that topic.
 
 Topics are on unless you turn them off. Your own answer in the app wins over the config file.
 
