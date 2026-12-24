@@ -280,7 +280,9 @@ pub fn nearest(names: &[&str], wanted: &str, n: usize) -> Vec<usize> {
             let lower = name.to_lowercase();
             let dist = edit_distance(&wanted_lower, &lower);
             let shared = token_set(&lower).intersection(&wanted_terms).count();
-            let is_close = dist <= close;
+            // As many changes as the shorter name has letters is another name, not a typo.
+            let is_close =
+                dist <= close && dist < wanted_lower.chars().count().min(lower.chars().count());
             (is_close || shared > 0).then_some((
                 usize::from(!is_close),
                 dist,
@@ -447,6 +449,7 @@ mod tests {
         assert_eq!(pick("fetch_web")[0], "web_fetch");
         assert!(pick("completely_unrelated_thing").is_empty());
         assert!(nearest(&names, "", 3).is_empty());
+        assert!(nearest(&["at", "by"], "path", 3).is_empty());
         assert_eq!(nearest(&names, "vault", 1).len(), 1);
     }
 }
