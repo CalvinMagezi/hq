@@ -158,6 +158,30 @@ pub fn judge_with_common_dir(
     Some(decision)
 }
 
+/// What stands for `session`'s dialog now: its policy's word, or the owner's Skip permissions while
+/// that covers the session (`skip_cover`).
+pub fn standing(
+    db: &Database,
+    session: &str,
+    policy: &Policy,
+    dialog: &PendingDialog,
+    folder: &str,
+    git_common_dir: Option<&str>,
+) -> Option<Decision> {
+    let said = judge_with_common_dir(policy, dialog, folder, git_common_dir);
+    if super::skip_cover::covers_now(db, session) {
+        return super::skip_cover::dialog(policy, dialog, said);
+    }
+    said
+}
+
+/// The policy a dialog of `session` is answered under: its own, or while Skip permissions covers it
+/// a stand-in for one started with none.
+pub fn answering(db: &Arc<Database>, session: &str) -> Option<Policy> {
+    of(db, session)
+        .or_else(|| super::skip_cover::covers_now(db, session).then(super::skip_cover::stand_in))
+}
+
 /// The one-time yes a policy may pick: never a "remember" option or a text field.
 pub fn yes_option(dialog: &PendingDialog) -> Option<u32> {
     let options: Vec<hq_db::dialog_alerts::DialogOption> = dialog
@@ -211,7 +235,7 @@ pub fn act(
     seq: u64,
 ) -> Option<Acted> {
     let common = git_common_dir_for(db, &row.id, &row.cwd);
-    let decision = judge_with_common_dir(policy, dialog, &row.cwd, common.as_deref())?;
+    let decision = standing(db, &row.id, policy, dialog, &row.cwd, common.as_deref())?;
     let (choice, acted) = match &decision {
         Decision::Allow { .. } => match yes_option(dialog) {
             Some(id) => (Some(Choice::Option(id)), Acted::Allowed { option: id }),

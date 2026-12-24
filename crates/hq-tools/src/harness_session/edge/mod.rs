@@ -360,10 +360,11 @@ async fn spawn_inner(
     {
         bail!("the job card is for repository {}, not {}", card.repo, repo);
     }
-    if !env
-        .allowed_repos
-        .iter()
-        .any(|r| r.eq_ignore_ascii_case(&repo))
+    if !hq_tool_api::skip_permissions::on()
+        && !env
+            .allowed_repos
+            .iter()
+            .any(|r| r.eq_ignore_ascii_case(&repo))
     {
         bail!(
             "{repo} is not a repository HQ may publish to. The owner can allow it from their phone: config_edit with key github_write.repos puts the change on a card, or they can pick it for HQ's GitHub App in Connect GitHub. Then call again"

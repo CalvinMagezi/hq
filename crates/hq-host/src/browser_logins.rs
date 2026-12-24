@@ -7,6 +7,10 @@
 //! ones that count: at use the index must agree with them, so editing the index file alone cannot
 //! add a site.
 //!
+//! The values are encrypted before the vault gets them ([`seal`]), since on a Mac other programs
+//! of the owner's can read the vault. An entry saved before that is encrypted the first time the
+//! store is opened.
+//!
 //! Nothing here sends a value anywhere. The owner creates logins; no model-facing code path calls
 //! `add` or `remove`.
 
@@ -17,6 +21,9 @@ use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use zeroize::Zeroizing;
+
+mod seal;
+use seal::{Sealer, is_sealed};
 
 type Fail = SecretDeliverError;
 
@@ -115,6 +122,9 @@ struct Meta {
 struct Index {
     #[serde(default)]
     logins: Vec<Entry>,
+    /// Every entry in the vault is encrypted: an entry that is not was put there by something else.
+    #[serde(default)]
+    sealed: bool,
 }
 
 /// What the owner typed for a new login.
@@ -135,6 +145,20 @@ pub struct Logins<'a> {
 /// `<hq dir>/browser/logins.json`.
 pub fn default_index_path(hq_dir: &Path) -> PathBuf {
     hq_dir.join("browser").join("logins.json")
+}
+
+/// Encrypts this computer's logins if an older HQ saved them plain. Called as the host starts, so
+/// a login nobody uses does not stay as it was.
+pub fn seal_this_computers() {
+    let index = default_index_path(&hq_core::config::HqConfig::hq_dir());
+    if !index.exists() {
+        return;
+    }
+    let done = crate::secret_targets::system_vault()
+        .and_then(|vault| Logins::new(vault.as_ref(), index).seal_saved());
+    if let Err(e) = done {
+        eprintln!("hq host: the saved logins could not be encrypted yet: {e}");
+    }
 }
 
 fn entry_name(name: &str, field: &str) -> String {
@@ -174,7 +198,8 @@ impl<'a> Logins<'a> {
         }
     }
 
-    fn write_index(&self, index: &Index) -> Result<(), Fail> {
+    /// The index's folder, made private.
+    fn folder(&self) -> Result<&Path, Fail> {
         let dir = self
             .index
             .parent()
@@ -182,6 +207,43 @@ impl<'a> Logins<'a> {
         fs::create_dir_all(dir)
             .and_then(|()| fs::set_permissions(dir, fs::Permissions::from_mode(0o700)))
             .map_err(|e| fail("write_failed", format!("saved-logins folder: {e}")))?;
+        Ok(dir)
+    }
+
+    /// Encrypts what was saved before entries were encrypted. Once, for all of them: the index
+    /// then says so, and a plain entry is refused from there on.
+    pub fn seal_saved(&self) -> Result<(), Fail> {
+        let mut index = self.read_index()?;
+        if index.sealed || index.logins.is_empty() {
+            return Ok(());
+        }
+        let sealer = Sealer::open(self.folder()?)?;
+        for login in &index.logins {
+            for field in [USERNAME, PASSWORD, META] {
+                let entry = entry_name(&login.name, field);
+                let stored = self.vault.get(SERVICE, &entry)?.map(Zeroizing::new);
+                if let Some(plain) = stored.filter(|v| !is_sealed(v)) {
+                    self.vault
+                        .put(SERVICE, &entry, &sealer.seal(&entry, &plain)?)?;
+                }
+            }
+        }
+        index.sealed = true;
+        self.write_index(&index)
+    }
+
+    /// One entry of the vault, decrypted.
+    fn read_entry(&self, entry: &str) -> Result<Option<Zeroizing<String>>, Fail> {
+        let Some(stored) = self.vault.get(SERVICE, entry)? else {
+            return Ok(None);
+        };
+        Sealer::open(self.folder()?)?
+            .unseal(entry, &stored)
+            .map(Some)
+    }
+
+    fn write_index(&self, index: &Index) -> Result<(), Fail> {
+        self.folder()?;
         let text = serde_json::to_string_pretty(index)
             .map_err(|_| fail("write_failed", "could not write the index"))?;
         crate::secrets::atomic_write_0600(&self.index, &text)
@@ -229,7 +291,12 @@ impl<'a> Logins<'a> {
         }
         origins.sort();
 
+        self.seal_saved()?;
+        let sealer = Sealer::open(self.folder()?)?;
+        let put =
+            |entry: &str, value: &str| self.vault.put(SERVICE, entry, &sealer.seal(entry, value)?);
         let mut index = self.read_index()?;
+        index.sealed = true;
         let meta_entry = entry_name(new.name, META);
         if index.logins.iter().any(|e| e.name == new.name)
             || self.vault.get(SERVICE, &meta_entry)?.is_some()
@@ -252,14 +319,9 @@ impl<'a> Logins<'a> {
         })
         .map_err(|_| fail("write_failed", "could not encode the login"))?;
 
-        let written = self
-            .vault
-            .put(SERVICE, &entry_name(new.name, USERNAME), new.username)
-            .and_then(|()| {
-                self.vault
-                    .put(SERVICE, &entry_name(new.name, PASSWORD), new.password)
-            })
-            .and_then(|()| self.vault.put(SERVICE, &meta_entry, &meta))
+        let written = put(&entry_name(new.name, USERNAME), new.username)
+            .and_then(|()| put(&entry_name(new.name, PASSWORD), new.password))
+            .and_then(|()| put(&meta_entry, &meta))
             .and_then(|()| {
                 index.logins.push(entry.clone());
                 index.logins.sort_by(|a, b| a.name.cmp(&b.name));
@@ -299,9 +361,9 @@ impl<'a> Logins<'a> {
     pub fn check_origin(&self, name: &str, origin: &str) -> Result<Vec<String>, Fail> {
         check_name(name)?;
         let origin = parse_origin(origin)?;
+        self.seal_saved()?;
         let raw = self
-            .vault
-            .get(SERVICE, &entry_name(name, META))?
+            .read_entry(&entry_name(name, META))?
             .ok_or_else(|| fail("unknown_login", format!("no saved login named {name}")))?;
         let meta: Meta = serde_json::from_str(&raw)
             .map_err(|_| fail("login_unreadable", format!("login {name} is not readable")))?;
@@ -333,9 +395,7 @@ impl<'a> Logins<'a> {
             ));
         }
         self.check_origin(name, origin)?;
-        self.vault
-            .get(SERVICE, &entry_name(name, field))?
-            .map(Zeroizing::new)
+        self.read_entry(&entry_name(name, field))?
             .ok_or_else(|| fail("missing_field", format!("login {name} has no {field}")))
     }
 }

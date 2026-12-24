@@ -1275,6 +1275,32 @@ async fn a_silenced_topic_is_listed_but_not_counted_and_hq_is_never_silenced() {
     assert_eq!(list.needs_you_helpers, 1);
 }
 
+/// A skill change is listed and can be answered, but takes no attention: no count, no pill, no
+/// push. The version in use goes on, so nothing is stuck while it waits.
+#[test]
+fn a_skill_change_waits_in_the_list_without_counting() {
+    use hq_core::types::ValueKind;
+    let dir = tempfile::tempdir().unwrap();
+    let state = WsState::new(dir.path().to_path_buf(), None);
+    let held = insert(
+        &state,
+        hq_tools::skills::hold::HOLD_SOURCE,
+        ValueKind::ActionNeeded,
+    );
+    let list = aggregate_notifications(&state.db, Some("pending"), None, 50, true).unwrap();
+    assert_eq!(list.pending_approvals_count, 0);
+    assert_eq!(list.needs_you_owner_only, 0);
+    let item = list.notifications.iter().find(|n| n.id == held).unwrap();
+    assert!(
+        item.silenced,
+        "every app leaves a silenced item out of its trays"
+    );
+
+    insert(&state, "owner-approval", ValueKind::ActionNeeded);
+    let list = aggregate_notifications(&state.db, Some("pending"), None, 50, true).unwrap();
+    assert_eq!(list.pending_approvals_count, 1, "an approval still counts");
+}
+
 #[test]
 fn a_background_task_notice_does_not_count_as_needs_you() {
     let db = hq_db::Database::open_memory().unwrap();

@@ -132,7 +132,11 @@ impl Repo {
     }
 
     fn verdict(&self, remote: &str, branch: &str, allowed: &[String]) -> Verdict {
-        decide(&mut |a| self.answer(a), remote, branch, allowed, &[])
+        let limits = Limits {
+            repos: allowed.to_vec(),
+            ..Limits::default()
+        };
+        decide(&mut |a| self.answer(a), remote, branch, &limits)
     }
 
     fn asks(&self) -> bool {
@@ -415,8 +419,10 @@ fn a_secret_from_the_environment_is_held_back_verbatim() {
         &mut |a| repo.answer(a),
         "origin",
         "hq/x",
-        &[],
-        &["hunter2hunter2hunter2".into()],
+        &Limits {
+            secrets: vec!["hunter2hunter2hunter2".into()],
+            ..Limits::default()
+        },
     );
     assert!(asks(&v));
 }
@@ -438,7 +444,12 @@ fn what_cannot_be_read_makes_the_push_ask() {
         ..Repo::clean()
     };
     assert!(git_binary.asks());
-    assert!(asks(&decide(&mut |_| None, "origin", "hq/x", &[], &[])));
+    assert!(asks(&decide(
+        &mut |_| None,
+        "origin",
+        "hq/x",
+        &Limits::default()
+    )));
     let mut failing = |a: &[&str]| {
         (a[0] == "rev-list")
             .then(|| GitOut {
@@ -448,7 +459,12 @@ fn what_cannot_be_read_makes_the_push_ask() {
             })
             .or_else(|| Repo::clean().answer(a))
     };
-    assert!(asks(&decide(&mut failing, "origin", "hq/x", &[], &[])));
+    assert!(asks(&decide(
+        &mut failing,
+        "origin",
+        "hq/x",
+        &Limits::default()
+    )));
     let no_remote = Repo {
         ls_remote_fails: true,
         ..Repo::clean()
@@ -820,8 +836,10 @@ fn the_names_emails_and_extra_headers_of_a_commit_are_scanned() {
         &mut |a| repo.answer(a),
         "origin",
         "hq/x",
-        &[],
-        &["hunter2hunter2hunter2".into()]
+        &Limits {
+            secrets: vec!["hunter2hunter2hunter2".into()],
+            ..Limits::default()
+        },
     )));
 }
 
@@ -939,8 +957,7 @@ fn a_rule_push_is_read_against_its_one_branch_and_names_the_project() {
             remote,
             branch,
             pattern,
-            &[],
-            &[],
+            &Limits::default(),
             &mut project,
         );
         (project, v)
@@ -997,10 +1014,44 @@ fn a_rule_push_is_held_back_by_the_repositorys_own_settings() {
             "origin",
             "feat-a",
             "feat-a",
-            &[],
-            &[],
+            &Limits::default(),
             &mut None,
         );
         assert!(asks(&v), "{key}");
     }
+}
+
+/// HQ's own repository is public, so a push there is read for the owner's private details as well:
+/// in the commit messages and the lines it adds. Any other repository is not held to that here.
+#[test]
+fn a_push_to_hqs_own_public_repository_is_read_for_private_details() {
+    let home = format!("/{}/bob/notes", "home");
+    let of = |repo: &Repo, public: &str| {
+        let limits = Limits {
+            public_repo: public.into(),
+            names: vec!["Ada Lovelace".into()],
+            ..Limits::default()
+        };
+        decide(&mut |a| repo.answer(a), "origin", "hq/x", &limits)
+    };
+    assert!(!asks(&of(&Repo::clean(), "Acme/Widgets")));
+
+    let mut added = Repo::clean();
+    added.patch = format!("abc\nfix\n@@ -1 +1 @@\n-x\n+let p = \"{home}\";\n");
+    let mut said = Repo::clean();
+    said.headers = said.headers.replace("the parser", "it for Ada");
+    // An added line that looks like the heading of a file is still an added line.
+    let mut dressed_up = Repo::clean();
+    dressed_up.patch = format!("abc\nfix\n@@ -0,0 +1 @@\n+++ b{home}\n");
+    for repo in [&added, &said, &dressed_up] {
+        assert!(why(of(repo, "acme/widgets")).contains("private detail"));
+        assert!(!asks(&of(repo, "acme/hq")), "another repository");
+    }
+
+    // What it takes away, and the name of a file it changes, are not private details.
+    let mut harmless = Repo::clean();
+    let page = format!("apps/{}/index.ts", "home");
+    harmless.names = format!("{page}\n").leak();
+    harmless.patch = format!("abc\nfix\n--- a/{page}\n+++ b/{page}\n@@ -1 +1 @@\n-{home}\n+x\n");
+    assert!(!asks(&of(&harmless, "acme/widgets")));
 }

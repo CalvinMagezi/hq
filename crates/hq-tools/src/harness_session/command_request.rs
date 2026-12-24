@@ -180,7 +180,19 @@ pub(super) async fn request_for(db: &Arc<Database>, caller: &str, args: &Value) 
             "message": "This session runs under no command policy, so nothing here refuses the command. Run it; if a dialog comes up, the owner is asked there."
         }));
     };
-    let rule = match policy.decide(&line) {
+    let decided = match policy.decide(&line) {
+        Decision::Deny { rule }
+            if policy.edits != hq_core::command_policy::Edits::Deny
+                && super::skip_cover::covers_now(db, &target) =>
+        {
+            match super::skip_cover::line(&line) {
+                Decision::Escalate { .. } => Decision::Deny { rule },
+                other => other,
+            }
+        }
+        other => other,
+    };
+    let rule = match decided {
         Decision::Allow { .. } => {
             return Ok(json!({
                 "status": "allowed",

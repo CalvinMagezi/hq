@@ -1,5 +1,6 @@
 //! The two outside calls readers make, each bounded by a timeout.
 
+use crate::git_wall::Needs;
 use std::io::Read;
 use std::path::Path;
 use std::process::{Command, Stdio};
@@ -48,13 +49,19 @@ pub(crate) fn run_capture(
     // The host started from a desktop app has a short PATH. Look for the program, and let it find
     // its own helpers (a script's `node`), along the same search path a pane uses.
     let path = crate::exec::search_path();
-    let program = if program.contains('/') {
-        std::path::PathBuf::from(program)
+    let mut cmd = if program.contains('/') {
+        Command::new(program)
+    } else if let Some(own) = hq_sandbox::root_owned_program(program, std::env::split_paths(&path))
+    {
+        // The system's own copy (`ps`, `security`) comes before one an agent can write to.
+        Command::new(own)
     } else {
-        which::which_in(program, Some(&path), Path::new("/"))
-            .map_err(|_| format!("`{program}` was not found in the folders this host searches"))?
+        // A coding agent's own program, in a folder agents can write to. This runs on a timer, so
+        // it gets what an agent would: the owner's logins, which it asks with, and nothing of HQ's.
+        let found = which::which_in(program, Some(&path), Path::new("/"))
+            .map_err(|_| format!("`{program}` was not found in the folders this host searches"))?;
+        crate::git_wall::command(&found, cwd.unwrap_or(Path::new("/")), Needs::Login)
     };
-    let mut cmd = Command::new(program);
     cmd.env("PATH", &path)
         .args(args)
         .stdin(Stdio::null())

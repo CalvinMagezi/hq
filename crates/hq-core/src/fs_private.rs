@@ -25,6 +25,13 @@ pub fn create_private_dir_all(dir: &Path) -> io::Result<()> {
     }
 }
 
+/// `dir` made private: created 0700, and tightened to that when it was already there with a looser
+/// mode. For a folder that is HQ's alone.
+pub fn ensure_private_dir(dir: &Path) -> io::Result<()> {
+    create_private_dir_all(dir)?;
+    make_private(dir).map(drop)
+}
+
 /// Writes `contents` to `path` as mode 0600, tightening a file that already
 /// existed with a looser mode. The file is created private, so there is no
 /// window where it is world-readable.

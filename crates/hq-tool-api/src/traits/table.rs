@@ -14,7 +14,7 @@ pub(super) const TABLE: &[(&str, &[Trait])] = &[
     ("team_roster", &[KeySession, KeyDesktopSession, OwnToolNoAsk]),
     ("team_template", &[KeySession, OwnToolNoAsk]),
     // agents
-    ("approvals_census", &[]),
+    ("approvals_census", &[ReadOnly]),
     ("hq_presence", &[KeyRead, KeyPresence, KeyHandoff, KeyNotes, KeyAgent, ReadOnly]),
     ("list_agents", &[]),
     ("load_agent", &[]),
@@ -26,7 +26,7 @@ pub(super) const TABLE: &[(&str, &[Trait])] = &[
     ("subagent_run_status", &[UntrustedSource]),
     // brand
     ("brand_assets_add", &[]),
-    ("brand_assets_list", &[]),
+    ("brand_assets_list", &[ReadOnly]),
     // chat
     ("hq_ask", &[KeyHandoff]),
     ("hq_ask_result", &[KeyHandoff]),
@@ -154,8 +154,8 @@ pub(super) const TABLE: &[(&str, &[Trait])] = &[
     ("inbox_clear", &[]),
     ("notify_owner", &[EagerPhone]),
     // office
-    ("canvas", &[]),
-    ("canvas_look", &[UntrustedSource]),
+    ("canvas", &[KeyAgent, VaultWrite]),
+    ("canvas_look", &[KeyAgent, UntrustedSource]),
     ("office_check", &[UntrustedSource]),
     ("office_create", &[]),
     ("office_edit", &[]),
@@ -187,7 +187,7 @@ pub(super) const TABLE: &[(&str, &[Trait])] = &[
     // session
     ("session_list", &[]),
     // skills
-    ("list_skills", &[SkillTool]),
+    ("list_skills", &[SkillTool, ReadOnly]),
     ("load_skill", &[SkillTool, EagerPhone]),
     ("skill_manage", &[ConnectorConfirm, ZoneC, NoticeR3, SkillTool]),
     // system
@@ -256,7 +256,7 @@ pub(super) const TABLE: &[(&str, &[Trait])] = &[
     ("vault_frontmatter_update", &[KeyNotes, KeyAgent, VaultWrite]),
     ("vault_health", &[]),
     ("vault_import", &[VaultWrite, UntrustedSource]),
-    ("vault_inventory", &[]),
+    ("vault_inventory", &[ReadOnly]),
     ("vault_links", &[KeyRead, KeyHandoff, KeyNotes, KeyAgent, ReadOnly]),
     ("vault_list", &[KeyRead, KeyHandoff, KeyNotes, KeyAgent, EagerPhone, ReadOnly]),
     ("vault_log", &[]),

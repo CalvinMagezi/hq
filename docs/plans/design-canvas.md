@@ -35,6 +35,18 @@ a layout takes a few milliseconds and a phone board draws in well under 100 ms.
 "Infinite canvas" means an unlimited plane of named boards: boards are laid side by side or
 placed by hand, and the whole plane can be exported as one picture.
 
+## Shared canvases
+
+A board, mind map or flowchart is one part, so several writers can hold one each. Helpers go
+through `office_part` (the same leases as documents): a helper sees its own board, the markup
+rules and a picture, and a write is refused if the board changed since it read it. A shared id
+on another board is renamed, not refused, because helpers cannot see each other's ids. Agents
+with their own connection use `canvas edit`, which applies by id to the latest note; drawing
+over a canvas needs `if_hash`. Over MCP, `canvas_look` and `office_part` hand back real images.
+
+Not built: a lease visible to `canvas edit` (HQ can still change a board a helper holds, and the
+helper's write is then refused), and parts smaller than a board.
+
 ## Stages
 
 1. **Done in the first change:** engine, both tools, checks, PNG, JPG and SVG, web note pages, a

@@ -1,11 +1,11 @@
-//! Inline keyboard taps: value-bus Approve/Dismiss and notification keep/mute.
+//! Inline keyboard taps on messages sent before relays stopped carrying notices: notification
+//! keep/mute, and a pointer to the app for an old Approve or Dismiss.
 
 use teloxide::prelude::*;
 
-/// Single callback_query endpoint for every inline keyboard this relay
-/// sends: value-bus Approve/Dismiss (`mailbox.rs::build_value_action_keyboard`)
-/// and notif keep/mute (`reaction_keyboard`).
-pub(super) async fn value_bus_callback_handler(
+/// Single callback_query endpoint for every inline keyboard this relay ever sent. A request is
+/// answered only in HQ's own apps, so an old Approve here records nothing.
+pub(super) async fn callback_handler(
     bot: Bot,
     callback: teloxide::types::CallbackQuery,
 ) -> ResponseResult<()> {
@@ -29,15 +29,8 @@ pub(super) async fn value_bus_callback_handler(
             let _ = hq_daemon::user_model::apply_user_reply(&vault_path, &trait_key, value);
             let verb = if value == "noise" { "muted" } else { "kept" };
             format!("Got it — {verb} {trait_key}.")
-        } else if let Some((action, token)) = super::mailbox::parse_value_callback_data(data) {
-            let value_action = match action {
-                "approve" => hq_daemon::ValueAction::Approve,
-                _ => hq_daemon::ValueAction::Dismiss,
-            };
-            match hq_daemon::record_engagement(&vault_path, token, value_action) {
-                Ok(true) => "Recorded.".to_string(),
-                _ => "Already handled.".to_string(),
-            }
+        } else if super::mailbox::is_value_callback(data) {
+            crate::relay_common::ANSWER_IN_HQ.to_string()
         } else {
             // Still answer an unknown tap so the client stops its loading spinner.
             let _ = bot.answer_callback_query(callback.id).await;

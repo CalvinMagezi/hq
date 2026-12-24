@@ -103,6 +103,11 @@ pub fn is_untrusted_source(tool_name: &str) -> bool {
     matches!(risk_of(tool_name), Some((_, RiskClass::Read)))
 }
 
+/// Whether the tool sends something to another person.
+pub fn reaches_someone(tool_name: &str) -> bool {
+    matches!(risk_of(tool_name), Some((_, RiskClass::Outbound)))
+}
+
 /// Why this call needs the owner whether or not the thread is tainted, or `None`.
 pub fn always_ask_reason(tool_name: &str, args: &Value) -> Option<String> {
     match risk_of(tool_name)? {

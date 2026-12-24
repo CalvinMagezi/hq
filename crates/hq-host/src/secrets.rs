@@ -165,8 +165,9 @@ impl SecretRedactor {
         Self::default()
     }
 
-    /// Registers (or updates) a secret value for `var_name`. Values shorter than
-    /// [`MIN_REDACT_LEN`] are ignored so common short strings never corrupt host output.
+    /// Registers a secret value for `var_name`. Values shorter than [`MIN_REDACT_LEN`] are ignored
+    /// so common short strings never corrupt host output. A value delivered earlier under the same
+    /// name stays hidden: another project has it still, and so may an agent that is running.
     pub fn register(&self, var_name: &str, value: &str) {
         if var_name.is_empty() || value.len() < MIN_REDACT_LEN {
             return;
@@ -176,8 +177,10 @@ impl SecretRedactor {
             return;
         }
         let mut entries = self.entries.lock().unwrap_or_else(|p| p.into_inner());
-        entries.retain(|e| e.var_name != var_name);
         for needle in needles {
+            if entries.iter().any(|e| e.value == needle) {
+                continue;
+            }
             entries.push(RegisteredSecret {
                 var_name: var_name.to_string(),
                 value: needle,
@@ -202,13 +205,6 @@ impl SecretRedactor {
             }
         }
         out
-    }
-
-    /// Clears all registered secrets (zeroizing memory).
-    #[cfg(test)]
-    pub fn clear(&self) {
-        let mut entries = self.entries.lock().unwrap_or_else(|p| p.into_inner());
-        entries.clear();
     }
 }
 
@@ -880,6 +876,19 @@ mod tests {
     }
 
     #[test]
+    fn one_name_with_a_value_per_project_hides_every_value() {
+        let redactor = SecretRedactor::new();
+        redactor.register("API_KEY", "value-of-the-first-project");
+        redactor.register("API_KEY", "value-of-the-second-project");
+        redactor.register("API_KEY", "value-of-the-second-project");
+        assert_eq!(
+            redactor.redact("value-of-the-first-project value-of-the-second-project"),
+            "[REDACTED:API_KEY] [REDACTED:API_KEY]"
+        );
+        assert_eq!(redactor.entries.lock().unwrap().len(), 2);
+    }
+
+    #[test]
     fn redactor_enforces_min_length_and_masks_escaped_and_multiline_secrets() {
         let redactor = SecretRedactor::new();
 
@@ -936,7 +945,6 @@ mod tests {
             "second_secret_line_beta".into(),
             "footer".into(),
         ]);
-        global_redactor().clear();
         assert_eq!(
             scrubbed_lines,
             vec!["header", "[REDACTED:MULTI_KEY]", "footer"]

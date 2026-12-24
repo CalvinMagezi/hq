@@ -84,7 +84,7 @@ async fn learning_gh_on_a_laptop_from_a_phone_hub() {
         let args = look(argv);
         assert!(!changes_computer(&args), "{argv:?} needs no card");
         assert!(refusal(&args).is_none(), "{argv:?}");
-        let out = run(&host, &args).unwrap();
+        let out = run(&host, &args, false).unwrap();
         assert_eq!(out["ok"], true, "{out}");
         printed.push(out["stdout"].as_str().unwrap().to_string());
     }

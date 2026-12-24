@@ -28,7 +28,9 @@ export interface SandboxGrantActionsProps {
   onAnswer: (answer: SandboxGrantAnswer) => void
 }
 
-const LOGIN_FOLDERS = /(^|\/)\.(azure|kube|aws)\/?$|(^|\/)\.config\/(gcloud|gh)\/?$/
+// The same places as `ASKABLE_CREDENTIAL_DIRS` in `hq_core::grants`: folders, and the one file some tools use.
+const LOGIN_FOLDERS =
+  /(^|\/)(\.(azure|kube|aws|pypirc)|\.config\/(gcloud|gh|gws)|(\.local\/share|Library\/Application Support)\/com\.vercel\.cli|\.cargo\/credentials(\.toml)?|\.terraform\.d\/credentials\.tfrc\.json)\/?$/
 
 function isLoginFolder(resource: string): boolean {
   return LOGIN_FOLDERS.test(resource.trim())

@@ -56,7 +56,7 @@ fn wikilink_re() -> &'static Regex {
 
 fn safe_vault_path(p: &str) -> bool {
     let p = p.trim();
-    !p.is_empty() && !p.starts_with('/') && !p.contains("..") && p.ends_with(".md")
+    !p.is_empty() && !p.starts_with('/') && !hq_vault::rel_path::climbs(p) && p.ends_with(".md")
 }
 
 /// Read typed and plain edges from a page body. `page_path` is the fallback evidence.

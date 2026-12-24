@@ -4,7 +4,8 @@
 //! it started on its own) and the runs it started inside itself, every permission to act on a computer (the commands and folders
 //! the owner allowed a chat, the folders allowed for helpers, every sandbox grant and standing
 //! rule), every request still waiting for a yes or no (declined), every approval to run a helper
-//! with its sandbox off, and every helper still running. It takes back everything each time. There
+//! with its sandbox off, every helper still running, and last every command and program HQ started
+//! on a computer that a stopped helper left behind. It takes back everything each time. There
 //! is no list of things to keep, so there is nothing to forget to update and nothing to argue
 //! about when it matters.
 //!
@@ -60,6 +61,8 @@ pub struct Report {
     pub job_cards: usize,
     /// Charters that were in force, now over: nothing they covered runs without a card.
     pub charters: usize,
+    /// Skip permissions was on and is off now.
+    pub skip_permissions: bool,
     /// Rules learned from the owner's approvals (push this branch of this repository), now removed.
     /// They are made again by approving the same thing three times.
     pub approval_rules: usize,
@@ -82,6 +85,8 @@ pub struct Report {
     pub watches: usize,
     /// Helpers that were running and are now stopped. They keep their work and can be resumed.
     pub helpers_stopped: usize,
+    /// Commands HQ was running on a computer and programs a helper had left behind, now ended.
+    pub programs_stopped: usize,
     /// What could not be done, in words. Empty when everything went through.
     pub failed: Vec<String>,
 }
@@ -95,6 +100,7 @@ impl Report {
             && self.unsandboxed == 0
             && self.job_cards == 0
             && self.charters == 0
+            && !self.skip_permissions
             && self.approval_rules == 0
             && self.machine_reads == 0
             && self.declined == 0
@@ -105,6 +111,7 @@ impl Report {
             && self.waiting_starts == 0
             && self.watches == 0
             && self.helpers_stopped == 0
+            && self.programs_stopped == 0
     }
 
     /// Computer permissions of every kind that were taken back.
@@ -158,6 +165,9 @@ impl Report {
         }
         if self.job_cards > 0 {
             done.push(format!("ended {}", count(self.job_cards, "job card")));
+        }
+        if self.skip_permissions {
+            done.push("turned off Skip permissions".to_string());
         }
         if self.charters > 0 {
             done.push(format!("ended {}", count(self.charters, "charter")));
@@ -221,6 +231,15 @@ impl Report {
         }
         if self.helpers_stopped > 0 {
             done.push(format!("stopped {}", count(self.helpers_stopped, "helper")));
+        }
+        if self.programs_stopped > 0 {
+            done.push(format!(
+                "ended {}",
+                count(
+                    self.programs_stopped,
+                    "program it had running on your computers"
+                )
+            ));
         }
         let mut text = if done.is_empty() {
             "Nothing was open.".to_string()
@@ -312,6 +331,15 @@ pub fn run(db: &Database) -> Report {
         r.watches = hq_db::watches::cancel_all(db, now)?;
         Ok(())
     });
+    // The widest yes of all: every call after this press asks again.
+    step(&mut report, "Skip permissions", |r| {
+        r.skip_permissions = hq_db::skip_permissions::turn_off(
+            db,
+            hq_db::skip_permissions::EndWhy::StopEverything,
+            now,
+        )?;
+        Ok(())
+    });
     // A charter is a standing yes for a piece of work: it ends before any helper is stopped.
     step(&mut report, "the charters", |r| {
         r.charters = hq_db::charters::end_all(db, now)?;
@@ -383,6 +411,20 @@ pub fn run(db: &Database) -> Report {
         let running = db.with_conn(|c| registry::list(c, Some(registry::STATUS_RUNNING), 1000))?;
         let (stopped, failed) = stop_all(&shared, running);
         r.helpers_stopped += stopped;
+        r.failed.extend(failed);
+        Ok(())
+    });
+    step(&mut report, "the background commands", |r| {
+        let (stopped, failed) =
+            hq_tools::host_run::jobs::stop_all(db, &|name| hq_tools::agent_host::host(Some(name)))?;
+        r.programs_stopped += stopped;
+        r.failed.extend(failed);
+        Ok(())
+    });
+    // After the helpers: what one had detached is only then nobody's.
+    step(&mut report, "the programs left running", |r| {
+        let (ended, failed) = hq_tools::host_fix::left_running::end_everywhere();
+        r.programs_stopped += ended;
         r.failed.extend(failed);
         Ok(())
     });
