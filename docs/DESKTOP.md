@@ -147,7 +147,7 @@ missing note changes nothing) and a Mac host with this build.
 | Option Space | Show or hide the desk bar from any app: a small panel with the oldest request waiting for you (Enter takes the safe answer, Decline), and a box that sends a message to HQ's chat. Tab moves to the box, Esc or a click outside hides it. Also App menu, Show desk bar. See "The desk bar" in `docs/security/DESKTOP.md` |
 | Cmd Esc | Step out of the terminal you are in to HQ; whatever runs there keeps running. Plain Esc always goes to the terminal |
 | Cmd N | A new space: type a folder (`~` works, Tab completes), Enter |
-| Cmd B | Fold the sidebar to a column of icons, or open it again. Dragging its right edge also resizes it (double-click the edge for the usual width); the width is remembered |
+| Cmd B | While you write a note: bold. Everywhere else: fold the sidebar to a column of icons, or open it again. Dragging its right edge also resizes it (double-click the edge for the usual width); the width is remembered |
 | Cmd D, Shift Cmd D | Split right, split down |
 | Alt Cmd arrows | Up and down change space, left and right change pane |
 | Ctrl Cmd arrows | Move the focused pane one place that way: it trades places with the pane there, the layout keeps its shape and the shells keep running. At the edge nothing happens |
@@ -156,7 +156,7 @@ missing note changes nothing) and a Mac host with this build.
 | Alt Shift Cmd `[` and `]` | Move this terminal one place left or right in the strip (dragging a tab does the same) |
 | Shift Cmd `[` and `]` | The previous and next terminal |
 | Cmd and left or right arrow, Cmd Backspace | Inside a terminal: start of the line, end of the line, delete to the start of the line (what Terminal and Ghostty do) |
-| Option and left or right arrow, Cmd K | Inside a terminal: back or forward one word (`ESC b`, `ESC f`, which zsh and Claude Code both take), and clear the terminal's scrollback (`terminals/keys.ts`) |
+| Option and left or right arrow, Cmd K | Inside a terminal: back or forward one word (`ESC b`, `ESC f`, which zsh and Claude Code both take), and clear the terminal's scrollback (`terminals/keys.ts`). Cmd K on any other page is search |
 | Cmd F, Cmd G, Shift Cmd G | Inside a terminal: find in its scrollback (a bar in the pane's top right), next match, previous match. Escape closes the bar |
 | Cmd click on a web address | Opens it in the browser. Only http and https; the app checks the text again (`terminals/links.rs`) because it came from a program's output |
 | Cmd End, Cmd Home | Inside a terminal: scroll to the newest output, or to the oldest. A terminal scrolled up also shows a small "Newest" button in its corner |
@@ -165,7 +165,9 @@ missing note changes nothing) and a Mac host with this build.
 | Right-click a terminal in the strip | Rename, Move left or right, Combine with another terminal (side by side or stacked), Close. Combining puts every pane of this terminal into the other and keeps the shells running; a space left empty goes away |
 | Cmd W | Close this pane, which closes its tab and then its space when it was the last one |
 
-Cmd W closes the pane while the terminals are showing, and the HQ view otherwise. Every key lives in the menu bar (`crates/hq-desktop/src/terminals/menu.rs`),
+Cmd W closes the pane while the terminals are showing, and the HQ view otherwise. With the desk bar in front it
+puts the bar away, and with the window minimized it does nothing. A key that acts on a web page (new note, new chat, Cmd K, Cmd R)
+goes to the page in front, or brings its page there first; it never acts on one you cannot see. Every key lives in the menu bar (`crates/hq-desktop/src/terminals/menu.rs`),
 so a key is changed in one place.
 
 Closing a pane that runs an agent opens the **End the helper** dialog first, keeping the agent alive until you confirm. The dialog looks at the helper's git folder (`git status` and `git diff --numstat`) and lists up to six uncommitted tracked or untracked files with their added and removed line counts (plus a count of any remaining files, or a note when the folder is clean or cannot be read), so you can see what stays on disk before stopping the agent.

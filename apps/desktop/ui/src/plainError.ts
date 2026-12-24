@@ -33,3 +33,9 @@ export function plainError(e: unknown): string {
   const said = plainWords(raw).trim()
   return said === '' || said === '[object Object]' ? FALLBACK : said
 }
+
+/** `plainError` standing on its own line: it starts with a capital, whatever part of HQ worded it. */
+export function errorLine(e: unknown): string {
+  const said = plainError(e)
+  return said.charAt(0).toUpperCase() + said.slice(1)
+}

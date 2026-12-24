@@ -274,11 +274,12 @@ impl PresenceOut {
                 .seen
                 .insert(note.space.clone(), agent_panes(&note.panes));
         }
-        let body = serde_json::to_string(&Presence {
-            updated: 0,
-            ..note.clone()
-        })
-        .unwrap_or_default();
+        // The seconds each agent has been at it move by themselves: they alone are no change, or
+        // every note with an agent in it would be written at every look.
+        let mut same = note.clone();
+        same.updated = 0;
+        same.panes.iter_mut().for_each(|p| p.since_secs = 0);
+        let body = serde_json::to_string(&same).unwrap_or_default();
         let fresh = state
             .last
             .get(&note.space)
@@ -328,8 +329,11 @@ mod tests {
         assert_eq!(written[0].panes[0].cwd, "/w/a/src");
         assert_eq!(written[0].updated, 100);
 
-        // Nothing changed and little time passed: the file is left as it was.
-        out.update(&layout, &agents, 105);
+        // Nothing changed and little time passed: the file is left as it was. The agent has been at
+        // it five seconds longer, which is no change.
+        let mut later = agents.clone();
+        later.get_mut(&pane).unwrap().since_secs = 35;
+        out.update(&layout, &later, 105);
         assert_eq!(presence::read_all(dir.path())[0].updated, 100);
         // A state change is written at once.
         let idle: BTreeMap<String, AgentView> =

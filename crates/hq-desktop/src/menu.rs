@@ -8,6 +8,7 @@
 //! and tested.
 
 use crate::words::word;
+use crate::workspace::View;
 
 /// What choosing an item does in the HQ window.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -41,6 +42,43 @@ pub const RELOAD_SCRIPT: &str = "(() => {\
     .then((reg) => reg && reg.waiting && reg.waiting.postMessage({ type: 'SKIP_WAITING' }))\
     .catch(() => undefined)\
     .then(reload);\
+})()";
+
+/// Where a key that means something to a web page goes, given what the window shows. A menu key
+/// works whatever is in front, and one that acts on a page out of sight changes what the person
+/// finds there later (a search box left open, a page loaded again) and nothing they can see now.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Route {
+    /// To the web page, which is in front.
+    Page,
+    /// To the web page, after it is brought to the front at this place.
+    Open(&'static str),
+    /// To the Terminals page, as this command: the key has a meaning of its own there.
+    Terminals(&'static str),
+    Nothing,
+}
+
+/// Where `action` goes while `showing` is in front. A place to go to is always gone to.
+pub fn route(action: Action, showing: &View) -> Route {
+    match (action, showing) {
+        (Action::Go(path), _) => Route::Open(path),
+        (_, View::Web(_)) => Route::Page,
+        // Cmd K clears a terminal, as it does in Terminal and iTerm.
+        (Action::Web("hq:open-search"), View::Terminals) => Route::Terminals("clear_scrollback"),
+        (Action::Web("hq:open-search" | "hq:new-chat"), _) => Route::Open("/chat"),
+        (Action::Web("hq:open-quick-note"), _) => Route::Open("/notes"),
+        (Action::Web(_) | Action::Reload, _) => Route::Nothing,
+    }
+}
+
+/// Offers Cmd B to the web page before it folds the sidebar, and answers whether the page took it:
+/// in a note it makes the selected words bold. The menu has the key first, so the page never hears
+/// it any other way. Only a text field is asked.
+pub const BOLD_SCRIPT: &str = "(() => {\
+  const at = document.activeElement;\
+  if (!at || !(at.isContentEditable || at.tagName === 'TEXTAREA')) return false;\
+  return !at.dispatchEvent(new KeyboardEvent('keydown', \
+    { key: 'b', code: 'KeyB', metaKey: true, bubbles: true, cancelable: true }));\
 })()";
 
 /// The events the page listens for on behalf of the menu.
@@ -164,6 +202,38 @@ mod tests {
     use crate::window::main_path_allowed;
     use std::collections::HashSet;
     use std::path::Path;
+
+    #[test]
+    fn a_key_never_acts_on_a_page_out_of_sight() {
+        let web = View::Web("/notes".into());
+        for item in sections().into_iter().flat_map(|s| s.items) {
+            let is_go = matches!(item.action, Action::Go(_));
+            let expected = if is_go {
+                route(item.action, &View::Hub)
+            } else {
+                Route::Page
+            };
+            assert_eq!(route(item.action, &web), expected, "{}", item.id);
+            for hidden in [View::Terminals, View::Hub] {
+                let to = route(item.action, &hidden);
+                assert_ne!(to, Route::Page, "{} with {hidden:?} in front", item.id);
+                if let Route::Open(path) = to {
+                    assert!(main_path_allowed(path).is_some(), "{path}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn the_search_key_clears_a_terminal_and_searches_everywhere_else() {
+        let search = find("palette").unwrap().action;
+        assert_eq!(
+            route(search, &View::Terminals),
+            Route::Terminals("clear_scrollback")
+        );
+        assert_eq!(route(search, &View::Hub), Route::Open("/chat"));
+        assert_eq!(route(Action::Reload, &View::Terminals), Route::Nothing);
+    }
 
     #[test]
     fn every_place_an_item_opens_is_one_the_window_allows() {

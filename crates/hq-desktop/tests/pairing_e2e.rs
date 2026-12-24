@@ -548,3 +548,28 @@ async fn the_app_shares_its_model_only_while_switched_on_and_only_with_its_hub()
     assert!(app.host.snapshot().await.services.is_empty());
     app.host.stop().await;
 }
+
+#[tokio::test]
+async fn a_port_another_program_holds_is_named_in_plain_words() {
+    let taken = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let db = Database::open_memory().unwrap();
+    let host = PairingController::new(
+        PairingConfig {
+            key: dir.path().join("bridge.key"),
+            bind: vec![taken.local_addr().unwrap()],
+            relay: RelayMode::Disabled,
+            name: "desk".into(),
+            with_addrs: true,
+            tuning: tuning(),
+        },
+        move || Ok(db.clone()),
+        None,
+    );
+    let e = host.start().await.expect_err("the port is taken");
+    let said = hq_desktop::plain::words(&format!("{e:#}"));
+    assert!(
+        said.contains("another program is already using that port"),
+        "{said}"
+    );
+}

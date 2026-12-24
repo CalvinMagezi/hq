@@ -72,3 +72,12 @@ export function isTextField(el: { tagName?: string; classList?: { contains(name:
   if (tag === 'INPUT' || tag === 'SELECT') return true
   return tag === 'TEXTAREA' && !isTerminalInput(el)
 }
+
+/** Whether the terminal may take the keyboard from `active`, the element that has it now. A field being typed in always
+ * keeps it. Anything else (a row of the sidebar reached with Tab) keeps it too when only a timed look asks: what the
+ * person just did (`asked`) may move the keyboard, a poll may only pick it up where nothing has it. */
+export function mayTakeKeyboard(active: Parameters<typeof isTextField>[0], asked: boolean): boolean {
+  if (isTextField(active)) return false
+  const tag = active?.tagName?.toUpperCase()
+  return asked || tag === undefined || tag === 'BODY' || isTerminalInput(active)
+}

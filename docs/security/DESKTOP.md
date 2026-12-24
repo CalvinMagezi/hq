@@ -408,6 +408,8 @@ safe answer and the other one, and a box that sends a message to HQ's chat.
   lose work), a sandbox grant and an agent's dialog never appear in it; they wait in Needs you.
 - **Corners and focus.** The panel is rounded by clipping its content layer (a transparent window would
   need `macOSPrivateApi`, which stays off). Losing the keyboard, which a click outside does, hides it.
+  Putting it away with a key gives the keyboard back to the program it came up over: the shell keeps that program's
+  process number from the moment the bar opens until it goes, and reads nothing else about it.
 
 ## 15. Agent allowance in the signal bar
 

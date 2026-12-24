@@ -1,6 +1,6 @@
 // Notices controls on the Rules tab.
 import { invoke } from '@tauri-apps/api/core'
-import { $, guarded } from './dom'
+import { $, guarded, onPress } from './dom'
 
 interface Notices {
   level: 'all' | 'needs_only' | 'off'
@@ -36,12 +36,8 @@ async function saveNotices(flipSound: boolean) {
 
 export function wireNotices() {
   $('notice-level').addEventListener('change', () => guarded('notice-warning', () => saveNotices(false)))
-  $('notice-sound').addEventListener('click', () => guarded('notice-warning', () => saveNotices(true)))
-  $('notice-settings').addEventListener('click', () =>
-    guarded('notice-warning', async () => {
-      await invoke('notices_open_settings')
-    }),
-  )
+  onPress('notice-sound', 'notice-warning', () => saveNotices(true))
+  onPress('notice-settings', 'notice-warning', () => invoke('notices_open_settings'))
   void guarded('notice-warning', refreshNotices)
   // The answer macOS gives changes when the person flips it in System Settings and comes back.
   window.addEventListener('focus', () => void guarded('notice-warning', refreshNotices))

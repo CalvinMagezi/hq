@@ -1,0 +1,1 @@
+**The desktop sidebar keeps reading an agent after its terminal is started again.** When the terminal host restarted and an agent resumed within a second or so, its row could stay on "unknown" and never say Working or Needs you.
