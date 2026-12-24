@@ -57,17 +57,19 @@ data class TopicsUi(
     val drop: EditDrop? = null,
     /** The open thread is this topic's own chat; null in the main chat and in any other. */
     val chat: TopicRef? = null,
-    /** The topics that have a chat of their own, for the strip over the chat. */
+    /** The topics that have a chat of their own, as the server lists them: what runs there and what waits. */
     val chats: List<Topic> = emptyList(),
-    /** The sheet listing every topic is open; null while it is shut, empty until HQ has answered. */
-    val all: TopicList? = null,
+    /** What HQ knows of the open topic chat ([chat]): where it stands and how much was said. Null until it has answered. */
+    val chatDetail: TopicDetail? = null,
+    /** Every topic, for the Topics screen. */
+    val list: TopicList = TopicList(),
 ) {
     val on: Boolean get() = config?.enabled == true
     /** This HQ gives each topic a chat of its own (contract 2). */
     val hasChats: Boolean get() = on && (config?.contract ?: 0) >= 2
 }
 
-/** Every topic, as the sheet draws them. [topics] is null while it is being read; [failed] when HQ did not answer. */
+/** Every topic, as the Topics screen draws them. [topics] is null until HQ has answered once; [failed] when it was asked and did not. */
 data class TopicList(val topics: List<Topic>? = null, val failed: Boolean = false)
 
 enum class PickMode { Fold, Move }

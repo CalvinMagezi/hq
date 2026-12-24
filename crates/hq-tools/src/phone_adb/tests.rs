@@ -303,3 +303,22 @@ fn the_start_card_says_the_secure_settings_grant_stays() {
     );
     assert!(card.chars().count() <= crate::approval_note::card_limit(TOOL));
 }
+
+/// The card for a phone session is only worth asking when a phone there can take it.
+#[test]
+fn no_card_when_no_phone_is_ready() {
+    let none = json!({ "phones": [], "in_words": "No phone is connected." });
+    assert!(
+        no_phone(&none, "")
+            .unwrap()
+            .contains("No phone is connected.")
+    );
+    let locked_out = json!({ "phones": [{ "serial": "A1", "state": "unauthorized" }] });
+    assert!(no_phone(&locked_out, "").is_some());
+    let one = json!({ "phones": [{ "serial": "A1", "state": "ready" }] });
+    assert_eq!(no_phone(&one, ""), None);
+    assert_eq!(no_phone(&one, "A1"), None);
+    assert!(no_phone(&one, "B2").is_some(), "another phone was named");
+    // A host that lists phones in a shape this side does not know: the call itself will tell.
+    assert_eq!(no_phone(&json!({}), ""), None);
+}

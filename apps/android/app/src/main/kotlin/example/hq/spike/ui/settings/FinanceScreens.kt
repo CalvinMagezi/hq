@@ -102,10 +102,7 @@ internal fun FinancePage(onReview: () -> Unit) {
         if (allowed) {
             Notice(stringResource(R.string.finance_allowed_note), HqIcons.Check)
         } else {
-            Notice(stringResource(if (asked) R.string.finance_denied_note else R.string.finance_need_access), HqIcons.Info, warn = asked)
-            Column(Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
-                CardButton(stringResource(R.string.finance_allow), true) { ask.launch(Manifest.permission.READ_SMS) }
-            }
+            AccessAsk(asked, R.string.finance_need_access, R.string.finance_denied_note, R.string.finance_allow) { ask.launch(Manifest.permission.READ_SMS) }
         }
         if (enabled && allowed && autoImport) autoProblem?.let {
             Notice(stringResource(it.messageRes), HqIcons.Info, warn = true)

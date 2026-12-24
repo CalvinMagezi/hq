@@ -16,6 +16,13 @@ pub async fn run(config: &HqConfig) -> Result<()> {
     let (note_count, db_size) = vault.get_stats()?;
 
     println!("HQ:        {}", super::ps::answering(config).await.1);
+    let settings = HqConfig::config_read_path();
+    let there = if settings.is_file() {
+        ""
+    } else {
+        " (not there, so HQ uses its own defaults)"
+    };
+    println!("Settings:  {}{there}", settings.display());
     println!("Vault:     {}", config.vault_path.display());
     println!("Files:     {note_count} (HQ's own included)");
 

@@ -31,6 +31,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import example.hq.spike.R
 import example.hq.spike.data.HqServices
 import example.hq.spike.data.SinkInfo
+import example.hq.spike.ui.shell.rememberLeaveTyped
 import example.hq.spike.ui.theme.HqType
 import example.hq.spike.ui.theme.Mts
 import kotlinx.coroutines.launch
@@ -51,7 +52,11 @@ internal fun ColdStorageCard() {
     val scope = rememberCoroutineScope()
     var sinks by remember { mutableStateOf<Result<List<SinkInfo>>?>(null) }
     var version by remember { mutableIntStateOf(0) }
-    LaunchedEffect(version) { sinks = null; sinks = runCatching { client.suiteSinks() } }
+    LaunchedEffect(version) {
+        // A list already on screen stays there while it is read again.
+        if (sinks?.isSuccess != true) sinks = null
+        sinks = runCatching { client.suiteSinks() }
+    }
     var adding by remember { mutableStateOf(false) }
     val maker = StoreMaker.shared
     val making by maker.state.collectAsStateWithLifecycle()
@@ -91,8 +96,9 @@ internal fun ColdStorageCard() {
         var name by remember { mutableStateOf("") }
         var addr by remember { mutableStateOf("127.0.0.1:5700") }
         val busy = making is StoreMaker.State.Making
+        val leave = rememberLeaveTyped(name.isNotBlank(), busy) { adding = false }
         AlertDialog(
-            onDismissRequest = { adding = false },
+            onDismissRequest = leave,
             title = { Text(stringResource(R.string.cold_add_title), style = HqType.BodyBold, color = Mts.Ink) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -109,7 +115,7 @@ internal fun ColdStorageCard() {
                     modifier = Modifier.heightIn(min = 48.dp),
                 ) { Text(stringResource(R.string.cold_make), style = HqType.BodyBold, color = Mts.BrandBlue) }
             },
-            dismissButton = { TextButton({ adding = false }, Modifier.heightIn(min = 48.dp)) { Text(stringResource(R.string.cold_cancel), style = HqType.BodyBold, color = Mts.InkMuted) } },
+            dismissButton = { TextButton(leave, Modifier.heightIn(min = 48.dp)) { Text(stringResource(R.string.cold_cancel), style = HqType.BodyBold, color = Mts.InkMuted) } },
             containerColor = Mts.Surface100,
         )
     }
@@ -135,8 +141,9 @@ internal fun ColdStorageCard() {
         var code by remember(sink) { mutableStateOf("") }
         var failed by remember(sink) { mutableStateOf(false) }
         var busy by remember(sink) { mutableStateOf(false) }
+        val leave = rememberLeaveTyped(code.isNotBlank(), busy) { checking = null }
         AlertDialog(
-            onDismissRequest = { checking = null },
+            onDismissRequest = leave,
             title = { Text(stringResource(R.string.cold_check_title, sink.id), style = HqType.BodyBold, color = Mts.Ink) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -148,6 +155,7 @@ internal fun ColdStorageCard() {
                 TextButton(
                     onClick = {
                         busy = true
+                        result = null
                         scope.launch {
                             runCatching { client.suiteCheckSink(sink.id, code.trim()) }
                                 .onSuccess { r -> result = r.text; checking = null }
@@ -158,7 +166,7 @@ internal fun ColdStorageCard() {
                     modifier = Modifier.heightIn(min = 48.dp),
                 ) { Text(stringResource(R.string.cold_check_run), style = HqType.BodyBold, color = Mts.BrandBlue) }
             },
-            dismissButton = { TextButton({ checking = null }, Modifier.heightIn(min = 48.dp)) { Text(stringResource(R.string.cold_cancel), style = HqType.BodyBold, color = Mts.InkMuted) } },
+            dismissButton = { TextButton(leave, Modifier.heightIn(min = 48.dp)) { Text(stringResource(R.string.cold_cancel), style = HqType.BodyBold, color = Mts.InkMuted) } },
             containerColor = Mts.Surface100,
         )
     }

@@ -373,7 +373,7 @@ export function SearchPanel({ start, close }: { start: OpenDetail; close: () => 
       id: `tagmsg:${m.messageId}`,
       title: t('topic_search_hit', { tag: tagData.topic?.tag ?? '', date: dayAndTime(m.createdAt) }),
       sub: m.snippet.map((part) => part.text).join(''),
-      open: () => void navigate({ to: '/chat', search: topicId ? { topic: topicId, at: m.messageId } : {} }),
+      open: () => void (topicId ? navigate({ to: '/topics/$id', params: { id: topicId }, search: { at: m.messageId } }) : navigate({ to: '/chat' })),
       preview: { kind: t('search_chip_messages'), text: m.snippet.map((part) => part.text).join('') },
     }))
     return out

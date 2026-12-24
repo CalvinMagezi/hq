@@ -79,6 +79,9 @@ pub struct SpawnSpec {
     pub scrollback_rows: usize,
     /// Confinement for the process; None starts it unsandboxed.
     pub sandbox: Option<SandboxSpec>,
+    /// A shell of the owner's own for HQ's chat (`terminal::open`), not an agent: it runs without a
+    /// sandbox even on a host that starts only sandboxed agents. No caller of the socket can set it.
+    pub(crate) owner_shell: bool,
     /// Stop the agent once it has been silent and not working for this long, so
     /// agents nobody is watching do not pile up. It stays resumable.
     pub idle_ttl: Option<Duration>,
@@ -124,6 +127,7 @@ impl SpawnSpec {
             cols: DEFAULT_COLS,
             scrollback_rows: DEFAULT_SCROLLBACK_ROWS,
             sandbox: None,
+            owner_shell: false,
             idle_ttl: None,
             meta: Default::default(),
             transport: Transport::Pty,
@@ -639,8 +643,13 @@ impl Host {
         if !valid_name(&spec.name) {
             return Err(HostError::InvalidName(spec.name));
         }
+        // The names of HQ's terminals say "the owner's shell": nothing else may carry one.
+        if crate::names::is_terminal_name(&spec.name) && !spec.owner_shell {
+            return Err(HostError::InvalidName(spec.name));
+        }
         check_size(spec.rows, spec.cols)?;
         if self.require_sandbox
+            && !spec.owner_shell
             && spec
                 .sandbox
                 .as_ref()

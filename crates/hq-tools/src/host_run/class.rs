@@ -231,6 +231,18 @@ fn git(rest: &[&str]) -> Option<String> {
                     _ => false,
                 }
         }
+        // What the remote has, by the name the folder already gives it.
+        "ls-remote" => {
+            let named = match rest {
+                ["--heads" | "--tags", tail @ ..] => tail,
+                _ => rest,
+            };
+            match named {
+                ["origin"] => true,
+                ["origin", name] => branch_name(name),
+                _ => false,
+            }
+        }
         "pull" => {
             rest.first() == Some(&"--ff-only")
                 && rest.len() <= 3

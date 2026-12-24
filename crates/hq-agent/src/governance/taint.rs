@@ -186,6 +186,24 @@ pub fn is_soft_source(source: &str) -> bool {
     source == SOFT_SOURCE
 }
 
+/// Tools whose output comes from the owner's own computers and what is plugged into them. It counts
+/// as outside text for every rule. The one thing told apart by it: an allow to type in a terminal
+/// would end at the first line the terminal printed if that alone paused it.
+const OWN_COMPUTER_SOURCES: &[&str] = &[hq_tools::host_run::TOOL, hq_tools::host_terminal::TOOL];
+
+/// Whether `source` is only the owner's own computer speaking.
+pub fn is_own_computer_source(source: &str) -> bool {
+    is_soft_source(source) || OWN_COMPUTER_SOURCES.contains(&source)
+}
+
+/// Whether the recorded source `old` gives way to `new`, where otherwise the first one stays: a soft
+/// one to any hard one, and the owner's own computer to anybody else's text, so that a web page read
+/// after a command is not hidden behind the command.
+pub fn source_gives_way(old: &str, new: &str) -> bool {
+    (is_soft_source(old) && !is_soft_source(new))
+        || (is_own_computer_source(old) && !is_own_computer_source(new))
+}
+
 /// Tool category whose every member is an untrusted source.
 const UNTRUSTED_SOURCE_CATEGORY: &str = "remote_mcp";
 
@@ -302,7 +320,12 @@ impl TaintTracker {
         }
         let fire = {
             let mut guard = self.state.lock().expect("TaintTracker lock poisoned");
-            let replace = provenance > guard.1;
+            let replace = provenance > guard.1
+                || (provenance == guard.1
+                    && guard
+                        .0
+                        .as_deref()
+                        .is_some_and(|old| source_gives_way(old, tool_name)));
             if replace {
                 *guard = (Some(tool_name.to_string()), provenance);
             }
@@ -372,6 +395,15 @@ impl TaintTracker {
     /// outward-facing rule; it only lets one more local read-only look run with no card.
     pub fn is_hard_tainted(&self) -> bool {
         self.provenance() > TaintProvenance::Soft
+    }
+
+    /// Whether the session has read text from beyond the owner's own computers (a web page, a mail,
+    /// another agent), which pauses an allow to type in a terminal.
+    pub fn read_beyond_own_computers(&self) -> bool {
+        self.is_external_tainted()
+            && self
+                .source()
+                .is_none_or(|source| !is_own_computer_source(&source))
     }
 
     /// Whether this session has read external untrusted content (e.g. `web_fetch`, `web_search`,

@@ -53,6 +53,7 @@ jobs:
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
           bun-version: ${{ env.BUN_VERSION }}
+          no-cache: true
 
       # bash, not the default pwsh: pwsh does not expand `$GITHUB_WORKSPACE`, so the retry script was
       # never found, the install silently did not run, and `vite` was missing at the build.
@@ -60,7 +61,7 @@ jobs:
         shell: bash
         working-directory: apps/hq-web
         run: |
-          bash ../../scripts/ci/retry.sh bun install --frozen-lockfile
+          bash ../../scripts/ci/retry.sh bun install --frozen-lockfile --ignore-scripts
           bun run build
 
       - name: Build hq.exe
@@ -80,7 +81,7 @@ jobs:
         shell: pwsh
         run: |
           $version = (cargo metadata --no-deps --format-version 1 --locked | ConvertFrom-Json).packages | Where-Object name -eq 'hq-cli' | ForEach-Object version
-          $short = "${{ env.SRC_SHA }}".Substring(0, 7)
+          $short = $env:SRC_SHA.Substring(0, 7)
           $name = "hq-lite-$version-$short-windows-x86_64"
           $dir = "dist\$name"
           New-Item -ItemType Directory -Force "$dir\web" | Out-Null

@@ -31,6 +31,13 @@ impl HqTool for Fake {
         let refused = args.get("cannot_run").map(|_| "It cannot run.".into());
         hq_core::types::ValidationResult::unless(refused)
     }
+    /// Its computer is off while the file `off` names exists.
+    async fn cannot_run_now(&self, args: &Value) -> Option<String> {
+        let off = args["off"].as_str()?;
+        std::path::Path::new(off)
+            .exists()
+            .then(|| "'laptop' is not connected.".to_string())
+    }
     async fn execute(&self, _args: Value) -> anyhow::Result<Value> {
         Ok(json!({"ran": self.0}))
     }
@@ -648,6 +655,42 @@ async fn a_call_that_cannot_run_is_refused_without_asking_the_owner() {
     );
     let asked = hq_db::value_items::list_filtered(&state.db, None, None, 50).unwrap();
     assert!(asked.iter().all(|i| !i.title.contains(" wants to run ")));
+}
+
+/// A connector's call for a computer that is off is not put to the owner, and a yes they gave
+/// while it was on is still there when it is back.
+#[tokio::test]
+async fn a_computer_that_is_off_asks_nobody_and_keeps_the_approval() {
+    let (app, state, vault) = app_and_db();
+    let token = full_access(&app).await;
+    let off = vault.path().join("off");
+    let call = call_with(
+        "vault_delete",
+        json!({"path": "skills/a/SKILL.md", "off": off.to_string_lossy()}),
+    );
+
+    let (_, _, asked) = send(&app, mcp(&token, call.clone())).await;
+    assert!(text_of(&asked).contains("Waiting for the owner"), "{asked}");
+    let ask = newest_request(&state.db);
+    assert!(hq_db::value_items::approve_by_id(&state.db, &ask.id).unwrap());
+
+    std::fs::write(&off, "").unwrap();
+    let (_, _, told) = send(&app, mcp(&token, call.clone())).await;
+    assert!(
+        text_of(&told).contains("'laptop' is not connected. Nothing ran"),
+        "{told}"
+    );
+    let steps = json!({"steps": [
+        {"tool": "git_status", "args": {}},
+        {"tool": "git_commit", "args": {"message": "one", "off": off.to_string_lossy()}},
+    ]});
+    let (_, _, batch) = send(&app, mcp(&token, call_with("run_steps", steps))).await;
+    assert_eq!(batch["result"]["isError"], true, "{batch}");
+    assert_eq!(newest_request(&state.db).id, ask.id, "no second card");
+
+    std::fs::remove_file(&off).unwrap();
+    let (_, _, ran) = send(&app, mcp(&token, call)).await;
+    assert!(text_of(&ran).contains("\"ran\""), "{ran}");
 }
 
 /// The three gateway names are one door: a risky call waits for the owner whichever name carried

@@ -38,6 +38,8 @@ export function placeTitle(pathname: string): string {
       return t('place_tasks')
     case 'notes':
       return t('place_notes')
+    case 'topics':
+      return t('place_topics')
     case 'helpers':
       return t('place_helpers')
     case 'inbox':

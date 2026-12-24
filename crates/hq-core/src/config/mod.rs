@@ -1000,10 +1000,14 @@ impl HqConfig {
     /// uses: `HQ_CONFIG_PATH`, else `~/.hq/config.yaml`. Never the server
     /// fallback, so a shell on a server cannot silently edit the daemon's config.
     pub fn config_file_path() -> PathBuf {
-        match std::env::var("HQ_CONFIG_PATH") {
-            Ok(path) => PathBuf::from(path),
-            Err(_) => Self::hq_dir().join("config.yaml"),
-        }
+        Self::explicit_config_path().unwrap_or_else(|| Self::hq_dir().join("config.yaml"))
+    }
+
+    /// The path `HQ_CONFIG_PATH` names. Set but empty counts as not set, as for the vault path.
+    pub(crate) fn explicit_config_path() -> Option<PathBuf> {
+        std::env::var_os("HQ_CONFIG_PATH")
+            .filter(|path| !path.is_empty())
+            .map(PathBuf::from)
     }
 
     /// Path `load()` reads: as `config_file_path`, except that with no explicit
@@ -1013,7 +1017,7 @@ impl HqConfig {
     /// guard) use this; writers must not.
     pub fn config_read_path() -> PathBuf {
         read_path(
-            std::env::var_os("HQ_CONFIG_PATH").map(PathBuf::from),
+            Self::explicit_config_path(),
             Self::hq_dir().join("config.yaml"),
             std::path::Path::new(SERVER_CONFIG_PATH),
         )

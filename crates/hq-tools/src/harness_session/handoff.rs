@@ -299,8 +299,8 @@ async fn run_handoff(db: &Arc<Database>, host: Host, req: HandoffRequest) -> Res
     // session's finished turns and questions would sit where the owner never looks.
     let thread = db.with_conn(hq_db::chat::main_thread)?.thread_id;
     let sessions_before = sessions_of_task(db, &task.id);
-    let prompt = non_blank(&req.prompt)
-        .map_or_else(|| default_prompt(&task, &req.acceptance), str::to_string);
+    let prompt = super::brief::typed_by_handoff(&req.prompt, &req.description, &req.acceptance)
+        .unwrap_or_else(|| default_prompt(&task, &req.acceptance));
     let spawned = super::spawn_on(
         db,
         host.clone(),

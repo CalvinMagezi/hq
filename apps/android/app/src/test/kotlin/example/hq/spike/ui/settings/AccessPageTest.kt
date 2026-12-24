@@ -63,7 +63,7 @@ class AccessPageTest {
 
     @Test fun theIntroFollowsTheTiles() {
         show()
-        rule.onNodeWithText("What HQ and its helpers may do without asking you. Take any of it back and HQ asks again.").assertIsDisplayed()
+        rule.onNodeWithText("What HQ and its helpers may do without asking you. Take any of it back and HQ asks again. A helper already at work keeps it until its turn ends or it is restarted.").assertIsDisplayed()
     }
 
     @Test fun noAnswerYetMeansNoTiles() {

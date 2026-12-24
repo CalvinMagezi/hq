@@ -67,9 +67,14 @@ pub(crate) async fn current_handler(State(state): State<Arc<WsState>>) -> Respon
     let db = state.db.clone();
     let res = tokio::task::spawn_blocking(move || {
         let (today, _) = hq_tools::briefs::local_clock(&db, now);
-        let found = store::current(&db, &today.format("%Y-%m-%d").to_string(), now.timestamp())?;
+        // The day's summary is a chat message then, so there is no card to show.
+        if hq_db::owner_prefs::three_moments(&db) {
+            return Ok(None);
+        }
+        let today = today.format("%Y-%m-%d").to_string();
+        let found = store::current(&db, &today, now.timestamp())?;
         let mut hidden = store::dismissed(&db, now.timestamp())?;
-        hidden.extend(store::carried(&db)?);
+        hidden.extend(store::carried_past(&db, &today)?);
         // Read only when the card carries the park row, so a card without one costs no query.
         let has_park = found
             .as_ref()

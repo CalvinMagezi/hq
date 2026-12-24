@@ -72,9 +72,12 @@ jobs:
         run: |
           bash scripts/ci/install-rust.sh "$RUST_TOOLCHAIN" --target "$HQ_TARGET"
 
+      # Not when release.yml calls this: what people install is built from the commit and the crates
+      # Cargo.lock pins, never from a cache another job on main could have written.
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        if: ${{ !inputs.version }}
         with:
-          prefix-key: release-android-hq
+          prefix-key: android-hq
           save-if: ${{ github.ref == 'refs/heads/main' }}
 
       - name: Install the NDK

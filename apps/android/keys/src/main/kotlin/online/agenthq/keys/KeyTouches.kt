@@ -1,5 +1,7 @@
 package online.agenthq.keys
 
+import kotlin.math.abs
+
 /** Where a key sits. */
 internal data class KeyPosition(val row: Int, val column: Int)
 
@@ -22,20 +24,34 @@ internal class KeyTouches(
         fun lifted(at: KeyPosition)
         fun type(key: Key)
         fun backspaceHeld(held: Boolean)
+
+        /** A finger is on a key that types a second mark when held. Call [held] if it stays. */
+        fun mayHold(finger: Long)
+
+        /** A finger on the space bar set off sideways. False where the cursor cannot be moved, so it stays a space. */
+        fun slideStarted(): Boolean
+
+        /** Move the cursor one character, left when [step] is -1 and right when it is 1. */
+        fun slide(step: Int)
+        fun slideEnded()
     }
 
-    private class Touch(val at: KeyPosition, val key: Key)
+    private class Touch(val at: KeyPosition, val key: Key, val downX: Float)
 
     private val fingers = HashMap<Long, Touch>()
     private var pending: Touch? = null
     private var deleting: Long? = null
+    private var sliding: Long? = null
+    /** Where the sliding finger was when the cursor last moved. */
+    private var slidFrom = 0f
 
     fun down(finger: Long, x: Float, y: Float) {
         // First, so that a page or capitals the last key brings are in place before this one is looked up.
+        endSlide()
         flush()
         val rows = rows()
         val at = keyAt(rows, x, y)
-        val touch = Touch(at, rows[at.row][at.column])
+        val touch = Touch(at, rows[at.row][at.column], x)
         fingers[finger] = touch
         on.landed(at)
         if (touch.key.action == KeyAction.BACKSPACE) {
@@ -44,7 +60,45 @@ internal class KeyTouches(
             on.backspaceHeld(true)
         } else {
             pending = touch
+            if (touch.key.hint != null) on.mayHold(finger)
         }
+    }
+
+    /** A finger is moving. Only one that rests on the space bar, with nothing typed after it, means anything. */
+    fun move(finger: Long, x: Float) {
+        if (sliding == finger) {
+            while (x - slidFrom >= SLIDE_STEP) step(1)
+            while (slidFrom - x >= SLIDE_STEP) step(-1)
+            return
+        }
+        val touch = fingers[finger] ?: return
+        if (pending !== touch || touch.key.label != " " || abs(x - touch.downX) < SLIDE_START) return
+        if (!on.slideStarted()) return
+        pending = null
+        sliding = finger
+        // The first character goes at once, so the slide is felt to have begun.
+        slidFrom = x - if (x > touch.downX) SLIDE_STEP else -SLIDE_STEP
+        move(finger, x)
+    }
+
+    /** The finger of [mayHold] has stayed. If its letter has not gone in yet, the mark goes in instead. */
+    fun held(finger: Long) {
+        val touch = fingers[finger] ?: return
+        val hint = touch.key.hint ?: return
+        if (pending !== touch) return
+        pending = null
+        on.type(Key(hint))
+    }
+
+    private fun step(by: Int) {
+        slidFrom += by * SLIDE_STEP
+        on.slide(by)
+    }
+
+    private fun endSlide() {
+        if (sliding == null) return
+        sliding = null
+        on.slideEnded()
     }
 
     fun up(finger: Long, x: Float, y: Float) {
@@ -63,6 +117,7 @@ internal class KeyTouches(
 
     private fun lift(finger: Long, touch: Touch) {
         fingers.remove(finger)
+        if (sliding == finger) endSlide()
         if (deleting == finger) {
             deleting = null
             on.backspaceHeld(false)
@@ -90,6 +145,10 @@ internal class KeyTouches(
 
     private companion object {
         const val LETTERS_ACROSS = 10
+        /** How far, as a part of the keys' width, a thumb goes before it is a slide and not a sloppy space. */
+        const val SLIDE_START = 1f / 12
+        /** And how far for each character after that. */
+        const val SLIDE_STEP = 1f / 36
     }
 }
 

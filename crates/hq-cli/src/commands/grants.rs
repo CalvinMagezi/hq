@@ -111,7 +111,7 @@ fn revoke(db: &Database, target: &str, out: &mut impl Write) -> Result<()> {
     }
     writeln!(
         out,
-        "Revoked {n}. A running session keeps the access until it is stopped; resume it to start without it."
+        "Revoked {n}. A running helper is restarted without it once its turn ends. One that cannot be restarted keeps it until it is stopped."
     )?;
     Ok(())
 }

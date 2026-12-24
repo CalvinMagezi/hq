@@ -14,7 +14,7 @@ object ChatPlace {
         threadId = id, savedAtMs = null, earlier = chat == null && mainThreadId != null && id != mainThreadId, title = titleOf(s, id),
         messages = emptyList(), live = null, failed = false, hasOlder = false, hasNewer = false, focus = null, pressed = null, offerResult = null,
         replyCompletedInSession = false, sessions = SessionsUi(),
-        topics = TopicsUi(config = s.topics.config, offerGone = s.topics.offerGone, chat = chat, chats = s.topics.chats),
+        topics = TopicsUi(config = s.topics.config, offerGone = s.topics.offerGone, chat = chat, chats = s.topics.chats, list = s.topics.list),
     ).box(draft)
 
     /** The chat [id] at one message, for a search result. In the chat that is already open the box is left as it is. */

@@ -348,7 +348,7 @@ fn read_if_pinned(path: &Path, meta: &Metadata) -> Option<String> {
         return None;
     }
     let raw = std::fs::read_to_string(path).ok()?;
-    if is_pinned(&raw) {
+    if crate::frontmatter::pins_itself(&raw) {
         return Some(raw);
     }
     if let Some(stamp) = stamp {
@@ -359,15 +359,6 @@ fn read_if_pinned(path: &Path, meta: &Metadata) -> Option<String> {
         map.insert(path.to_path_buf(), stamp);
     }
     None
-}
-
-/// Whether the note's own frontmatter says `pinned: true` (or `yes`). Text that merely contains
-/// the words, in the body, a quoted mail or a code block, does not pin it.
-fn is_pinned(raw: &str) -> bool {
-    if !raw.contains("pinned") {
-        return false;
-    }
-    crate::frontmatter::parse(raw).is_ok_and(|(fm, _)| crate::frontmatter::is_pinned(&fm))
 }
 
 /// Parse a markdown table (key-value) from CONFIG.md.

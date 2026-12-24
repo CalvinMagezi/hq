@@ -701,8 +701,12 @@ fn keep_replaced_marks(state: &WsState, thread_id: &str, from: &str, req: &mut C
 }
 
 /// Whether this chat's turn left an approval waiting for the owner, so an app says "HQ needs your
-/// OK to finish" instead of "HQ answered".
+/// OK to finish" instead of "HQ answered". Never while they are walking away: what waits then is
+/// said once, at the end.
 pub(crate) fn waiting_for_owner(db: &hq_db::Database, thread_id: &str) -> bool {
+    if hq_db::charters::walking_away(db, chrono::Utc::now().timestamp()) {
+        return false;
+    }
     let prefix = hq_agent::governance::owner_approval_prefix(&format!("web:{thread_id}"));
     hq_db::value_items::count_waiting_with_prefix(db, &prefix).is_ok_and(|n| n > 0)
 }
@@ -1209,7 +1213,9 @@ impl ChatTurn {
             return;
         };
         let line = match failure {
-            None => hq_tools::routines::prompt::result_line(content),
+            None => hq_tools::routines::prompt::result_line(
+                &hq_core::quick_replies::split_trailer(content).0,
+            ),
             Some(reason) => format!("Did not finish: {reason}"),
         };
         if let Err(e) = hq_db::routines::finish_run(
@@ -1299,7 +1305,8 @@ impl ChatTurn {
         // A pulse turn that found nothing for the owner says `NO_REPLY`: nothing is saved or shown.
         let silent = failure.is_none() && {
             let mut record = self.record.lock().unwrap_or_else(|e| e.into_inner());
-            let silent = record.is_pulse_wrap() && content.trim() == crate::pulse::NO_REPLY;
+            let said = hq_core::quick_replies::split_trailer(content).0;
+            let silent = record.is_pulse_wrap() && said.trim() == crate::pulse::NO_REPLY;
             if silent {
                 record.silence();
             }
@@ -1325,7 +1332,7 @@ impl ChatTurn {
         let unseen = if streamed {
             unseen
         } else {
-            content.to_string()
+            hq_core::quick_replies::split_trailer(content).0
         };
         if !unseen.is_empty() {
             self.send(TextDelta {
@@ -1342,19 +1349,20 @@ impl ChatTurn {
         // MCP client's `hq_ask`, is history in the chat; it alerts only when it ends by asking the
         // owner something (`reply_notice`).
         // A routine's answer is what the owner asked for in writing, so it notifies like a reply.
-        let for_owner = self.is_owner_reply()
-            || (failure.is_none() && !content.trim().is_empty() && self.routine_run().is_some());
+        // So does a pulse turn that says work is done, unless it asks something: that is a need.
+        let said = failure.is_none() && !content.trim().is_empty();
+        let (tells, wants) = {
+            let record = self.record.lock().unwrap_or_else(|e| e.into_inner());
+            (record.tells_owner(), record.wants_owner(content))
+        };
+        let tells = tells && !wants;
+        let for_owner = self.is_owner_reply() || (said && (tells || self.routine_run().is_some()));
         self.send(TurnEnd {
             thread_id: self.tid.clone(),
             message_id,
             waiting_for_owner: Some(waiting),
             for_owner: Some(for_owner),
-            needs_owner: Some(
-                !for_owner
-                    && failure.is_none()
-                    && self.ask.is_none()
-                    && crate::reply_notice::proposes_to_owner(content),
-            ),
+            needs_owner: Some(!for_owner && failure.is_none() && self.ask.is_none() && wants),
             topic_chat: topic_chat::of(&self.db, self.tid.as_deref()),
             ..Default::default()
         });
@@ -1808,11 +1816,68 @@ mod tests {
         }
     }
 
+    /// The buttons' line is never text on a screen: not while the reply streams, not for a page
+    /// that joins part way, and words that only start like it are shown.
+    #[tokio::test]
+    async fn the_line_that_becomes_buttons_is_held_back_from_the_stream() {
+        let state = test_state();
+        let mut rx = state.tx.subscribe();
+        let mut stream = |parts: &[&str]| {
+            let turn = ChatTurn {
+                db: state.db.clone(),
+                tx: state.tx.clone(),
+                turns: state.active_chat_turns.clone(),
+                tid: Some("t".into()),
+                record: Arc::new(std::sync::Mutex::new(TurnRecord::default())),
+                ask: None,
+                spoken: None,
+                offer: None,
+                device: None,
+                secret_requests: state.secret_requests.clone(),
+            };
+            let sink = turn.event_sink(Arc::new(AtomicBool::new(false)));
+            for p in parts {
+                sink(SessionEvent::TextDelta(p.to_string()));
+            }
+            let mut shown = String::new();
+            while let Ok(ev) = rx.try_recv() {
+                let ev: serde_json::Value = serde_json::from_str(&ev).unwrap();
+                shown.push_str(ev["content"].as_str().unwrap());
+            }
+            let record = turn.record.lock().unwrap();
+            assert_eq!(record.content_so_far(), shown);
+            shown
+        };
+        let parts = ["Done", ".\nQui", "ck rep", "lies: Check it", " | Undo it"];
+        assert_eq!(stream(&parts), "Done.\n");
+        assert_eq!(stream(&["Quick", " note: é", " ok"]), "Quick note: é ok");
+    }
+
     /// A pulse wrap turn that says `NO_REPLY` leaves nothing in the chat and no alert; any other
     /// reply from the same turn is saved like one from a driver.
     #[tokio::test]
     async fn a_wrap_turn_that_says_no_reply_saves_nothing() {
-        for (text, saved) in [("NO_REPLY", false), ("Two helpers finished.", true)] {
+        // (what it says, whether it is there to tell the owner something, saved, for them, a need)
+        for (text, tell, saved, for_owner, needs) in [
+            ("NO_REPLY", false, false, false, false),
+            ("NO_REPLY", true, false, false, false),
+            (
+                "NO_REPLY\nQuick replies: Start 023 | Not now",
+                true,
+                false,
+                false,
+                false,
+            ),
+            ("Two helpers finished.", false, true, false, false),
+            ("The fix is merged.", true, true, true, false),
+            (
+                "It is merged.\nQuick replies: Ship it | Wait",
+                true,
+                true,
+                false,
+                true,
+            ),
+        ] {
             let state = test_state();
             let tid = state
                 .db
@@ -1820,7 +1885,7 @@ mod tests {
                 .unwrap()
                 .thread_id;
             let mut record = TurnRecord::with_driver(
-                json!({"mode": hq_db::pulse::WRAP_MODE, "waking_since": 1}),
+                json!({"mode": hq_db::pulse::WRAP_MODE, "waking_since": 1, "tell": tell}),
             );
             record.observe(&hq_core::types::SessionEvent::TextDelta(text.to_string()));
             let turn = ChatTurn {
@@ -1851,7 +1916,8 @@ mod tests {
             let assistant = messages.iter().filter(|m| m.role == "assistant").count();
             assert_eq!(assistant == 1, saved, "{text}");
             assert_eq!(end["message_id"].is_null(), !saved, "{text}");
-            assert_eq!(end["needs_owner"], false);
+            assert_eq!(end["for_owner"], for_owner, "{text}");
+            assert_eq!(end["needs_owner"], needs, "{text}");
         }
     }
 

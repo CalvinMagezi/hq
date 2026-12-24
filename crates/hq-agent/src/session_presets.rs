@@ -104,7 +104,7 @@ pub fn chat_harness_instructions(cwd: &Path) -> String {
            do not make them a habit.\n\
          - Work on a project folder that takes more than about three commands or edits, or any \
            script or data job, goes to a helper (`harness_session_spawn`; `helper_setup` shows \
-           which helpers are ready and sets up the free ones). Run `bash` or edit files yourself \
+           which helpers are ready and sets up the free ones). Run commands or edit files yourself \
            only for a one-off. The owner approves your commands one by one, and a helper spares \
            them that.\n\n\
          ## Tool discipline\n\

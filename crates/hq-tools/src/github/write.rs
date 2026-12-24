@@ -128,6 +128,25 @@ impl HqTool for GithubWriteTool {
         ValidationResult::of(self.request(args))
     }
 
+    async fn cannot_run_now(&self, args: &Value) -> Option<String> {
+        let (app, record, request) = self.request(args).ok()?;
+        if record.is_some() {
+            // The App only reaches the repositories the owner picked for it.
+            return app
+                .ensure_picked(&request.repo)
+                .await
+                .err()
+                .map(|e| format!("{e:#}."));
+        }
+        env_token().is_err().then(|| {
+            "HQ has no GitHub sign-in it may write with, so this cannot be published yet. The \
+             owner connects it once from the phone (Settings, Connect GitHub), or a helper on a \
+             connected computer publishes with that computer's own login \
+             (`harness_session_publish`)."
+                .to_string()
+        })
+    }
+
     async fn execute(&self, args: Value) -> Result<Value> {
         let (app, record, mut request) = self.request(&args)?;
         if let Some(line) = self.credit_for(&request.repo) {

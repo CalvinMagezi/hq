@@ -17,11 +17,13 @@ import org.json.JSONObject
 import example.hq.spike.data.HqServices
 import example.hq.spike.data.Connection
 import example.hq.spike.data.HqUnavailable
+import example.hq.spike.data.QuickKind
 import example.hq.spike.data.SendMarks
 import example.hq.spike.data.TopicRef
 import example.hq.spike.data.bringTopicBack
 import example.hq.spike.data.editImpact
 import example.hq.spike.data.topicChats
+import example.hq.spike.data.topicDetail
 import example.hq.spike.data.StoredMessage
 import example.hq.spike.data.SavedChat
 import example.hq.spike.data.SavedCopy
@@ -49,7 +51,8 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
     private val drafts = DraftKeeper(PrefsDraftStore(app.getSharedPreferences(DRAFT_PREFS, Context.MODE_PRIVATE)), viewModelScope)
     private val starToasts = StarToastCount(app.getSharedPreferences(StarToastCount.PREFS, Context.MODE_PRIVATE))
     private var resultTimer: Job? = null
-    private val _state = MutableStateFlow(ChatUiState())
+    private val briefFold = BriefFoldStore(app.getSharedPreferences(BriefFoldStore.PREFS, Context.MODE_PRIVATE))
+    private val _state = MutableStateFlow(ChatUiState(briefFolded = briefFold.read()))
     val state: StateFlow<ChatUiState> = _state
 
     /** Client ids of the questions this phone sent, so their saved copies can replace the local ones. */
@@ -105,7 +108,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
 
     val actions = ChatActions(
         onDraft = ::setDraft, onDictate = dictation::start, onStopDictating = dictation::stop, onDictateSend = ::stopAndSend, onAcceptFix = ::acceptFix, onRejectFix = ::rejectFix, onPicking = dictation::expectAway, onWantSpeech = { example.hq.spike.voice.VoiceEngines.speechReady(getApplication<Application>()).want() }, onSend = ::send, onRetrySend = ::retrySend, onRemoveQueued = ::removeQueued, onQuickReply = ::quickReply, onQuickOther = ::replyTo, onNowPick = ::pickNow, onNowAnswer = ::answerNow,
-        brief = BriefActions(onToggle = ::toggleBrief, onGotIt = { actOnBrief("ack", BriefReceipt.Acked) }, onSnooze = { actOnBrief("snooze", BriefReceipt.Snoozed) }, onSkip = { actOnBrief("skip", BriefReceipt.Skipped) }, onStart = ::startFromBrief, onChoose = ::chooseOnBrief, onUndo = ::undoBrief, onRowAct = ::rowActOnBrief),
+        brief = BriefActions(onToggle = ::toggleBrief, onFold = ::foldBrief, onGotIt = { actOnBrief("ack", BriefReceipt.Acked) }, onSnooze = { actOnBrief("snooze", BriefReceipt.Snoozed) }, onSkip = { actOnBrief("skip", BriefReceipt.Skipped) }, onStart = ::startFromBrief, onChoose = ::chooseOnBrief, onUndo = ::undoBrief, onRowAct = ::rowActOnBrief),
         onStop = ::stop, onSendNow = ::sendNow, onRetry = ::retry,
         onBackToMain = ::backToMain, onOpenChat = ::openThread,
         onUndo = ::noticeAction, onDismissNotice = { _state.update { it.copy(notice = null) } },
@@ -131,7 +134,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
         onAskNote = ::askAboutNote,
         onOpenTopic = topics::openTopic, onFocusComposer = ::focusComposer, onFocusServed = ::focusServed, onCloseTopic = topics::closeTopic, onRetryTopic = topics::retryPage,
         onTopicOlder = topics::pageOlder, onTopicNewer = topics::pageNewer, onOpenGroup = topics::openGroup, onCloseGroup = topics::closeGroup,
-        onOpenTopicChat = ::openTopicChat, onTopicsAll = topicChats::openList, onCloseTopicsAll = topicChats::closeList,
+        onTopicsRefresh = topicChats::refresh,
         onUndoFolds = topicActions::undoFolds,
         topicEdits = TopicEditActions(
             onStartFold = edits::startFold, onToggle = edits::toggle, onCancelPick = edits::cancelPick, onName = edits::setName, onClearInto = edits::clearInto,
@@ -242,6 +245,8 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
             is ChatEvent.Lagged -> viewModelScope.launch { reconcile() }
             // HQ already had a message that waited here: its saved copy is read in its place.
             is ChatEvent.Duplicate -> event.threadId?.takeIf { it == _state.value.threadId }?.let { id -> viewModelScope.launch { loadMessages(id) } }
+            // Answered on another device, or a new one was made.
+            is ChatEvent.BriefsChanged -> viewModelScope.launch { refreshBrief() }
             is ChatEvent.TopicsSync -> {
                 topics.onSync(event)
                 topicChats.refresh()
@@ -435,7 +440,6 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
 
     /** Shows a topic's own chat on this screen, making it on first use. */
     private fun openTopicChat(ref: TopicRef) {
-        topicChats.closeList()
         if (_state.value.topics.chat?.id == ref.id) return topics.closeTopic()
         viewModelScope.launch {
             val id = topicChats.threadOf(ref.id)
@@ -489,15 +493,20 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /**
-     * A quick-reply button sends its text as the reply to its card. While a reply runs or HQ cannot be reached the text goes into
-     * the field on that card instead, so the tap is never lost.
+     * A quick-reply button sends its text as the reply to its card. While a reply runs or HQ cannot be reached, a suggestion waits in
+     * line like any message, so several can be tapped one after the other. An answer to a question goes into the field on that card
+     * instead, as a message that waits cannot carry the card it answers.
      */
     private fun quickReply(cardId: String, text: String) {
         val s = _state.value
-        if (s.findMessage(cardId)?.takeIf { !it.id.startsWith("local-") } == null) return
-        if (s.connected && !s.running && !s.offline) submit(text, replaceFrom = null, files = emptyList(), contexts = emptyList(), replyTo = cardId)
-        // The words go after what is already typed; an edit in the box is ended first, so its old files do not travel with the answer.
-        else _state.update { (if (it.editing != null) leaveEdit(it) else it).let { left -> left.copy(replyingTo = cardId, draft = draftWith(left.draft, text), focusDraft = left.focusDraft + 1) } }
+        val card = s.findMessage(cardId)?.takeIf { !it.id.startsWith("local-") } ?: return
+        val open = s.connected && !s.running && !s.offline && outbox.all().none { it.threadId == s.threadId }
+        when {
+            card.quickKind == QuickKind.Next || (card.quickKind == QuickKind.Steps && !open) -> sendPrompt(text)
+            s.connected && !s.running && !s.offline -> submit(text, replaceFrom = null, files = emptyList(), contexts = emptyList(), replyTo = cardId)
+            // The words go after what is already typed; an edit in the box is ended first, so its old files do not travel with the answer.
+            else -> _state.update { (if (it.editing != null) leaveEdit(it) else it).let { left -> left.copy(replyingTo = cardId, draft = draftWith(left.draft, text), focusDraft = left.focusDraft + 1) } }
+        }
     }
 
     private fun sendPrompt(text: String) {
@@ -531,10 +540,16 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
     /** What HQ has for the brief slot right now. Keeps the last answer when HQ is not reachable, and shows none from an HQ without the route. */
     private suspend fun refreshBrief() {
         val found = try { client.currentBrief() } catch (e: HqUnavailable) { return }
-        _state.update { it.copy(brief = found) }
+        _state.update { if (it.brief?.id == found?.id) it.copy(brief = found) else it.copy(brief = found, briefOpen = false, briefFailed = false, briefRefused = null) }
     }
 
     private fun toggleBrief() = _state.update { it.copy(briefOpen = !it.briefOpen) }
+
+    private fun foldBrief() {
+        val folded = !_state.value.briefFolded
+        briefFold.write(folded)
+        _state.update { it.copy(briefFolded = folded) }
+    }
 
     /** The line that replaces the card for a few seconds; it clears itself unless a newer one took its place. */
     private fun showBriefReceipt(what: BriefReceipt, id: String) {
@@ -547,9 +562,12 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    /** Says why in HQ's own words when it gave any. A card HQ says is over was answered elsewhere or its day has ended, so it is read again and goes. */
     private fun briefTapFailed(e: Exception) {
         android.util.Log.w("ChatViewModel", "a tap on the brief did not go through", e)
-        _state.update { it.copy(briefBusy = false, briefFailed = true, briefRefused = null) }
+        val hq = e as? HqUnavailable
+        _state.update { it.copy(briefBusy = false, briefFailed = true, briefRefused = Briefs.whyFailed(hq?.status ?: 0, hq?.serverMessage)) }
+        if (Briefs.isOver(hq?.status ?: 0)) viewModelScope.launch { refreshBrief() }
     }
 
     /** Got it, Later today or Skip today: HQ is told, and the card becomes one line with Undo. */
@@ -952,7 +970,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
         }
         sessions.cancelPoll()
         _state.update {
-            ChatUiState(connected = it.connected, draft = drafts.read(draftKey(null)), chats = it.chats, suggestions = it.suggestions, now = it.now, nowShowAt = it.nowShowAt, laterSupported = it.laterSupported, pillChoices = it.pillChoices, answeredOffers = it.answeredOffers, pillsCleared = it.pillsCleared, offline = it.offline)
+            ChatUiState(connected = it.connected, draft = drafts.read(draftKey(null)), chats = it.chats, suggestions = it.suggestions, now = it.now, nowShowAt = it.nowShowAt, laterSupported = it.laterSupported, pillChoices = it.pillChoices, answeredOffers = it.answeredOffers, pillsCleared = it.pillsCleared, offline = it.offline, briefFolded = it.briefFolded)
         }
         mergeQueued()
     }
@@ -965,6 +983,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
         mergeQueued()
         viewModelScope.launch { loadMessages(id) }
         viewModelScope.launch { resumeIfRunning(id) }
+        if (chat != null) topicChats.readDetail(chat)
     }
 
     private fun showNewest(id: String) {
@@ -1049,6 +1068,16 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    /** A topic a link names by its id. An unknown one says so and leaves the list on screen. */
+    fun openLinkedTopic(id: String) {
+        viewModelScope.launch {
+            var missing = R.string.topic_err_unknown_topic
+            val ref = _state.value.topics.list.topics?.firstOrNull { it.id == id }?.ref
+                ?: try { client.topicDetail(id)?.topic?.ref } catch (e: HqUnavailable) { missing = R.string.topic_failed; null }
+            if (ref != null) openTopicChat(ref) else _state.update { it.copy(notice = Notice(getApplication<Application>().getString(missing))) }
+        }
+    }
+
     /**
      * Reads the newest messages. After a reply only a stretch at the end is new, so [recent] reads 30 instead of 100: each message carries the
      * steps and files of its turn, and the phone parses all of it. If the 30 do not join up with what is shown, the whole page is read.
@@ -1104,7 +1133,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
         mergeQueued()
     }
 
-    private fun toUi(m: StoredMessage) = UiMessage.saved(m.id, if (m.role == "user") Speaker.User else Speaker.Reply, m.content, m.tools, m.createdAt, spoken = m.spoken, offer = m.offer, clientId = m.clientId, replyFiles = m.files.map { Attachment(it.name, it.path, it.mime, it.size, it.note, it.fidelity) }, marks = Marks(m.replyTo, m.starredAt != null, m.offRecord), quickReplies = m.quickReplies, work = m.workMeta, settingsCards = m.settingsCards, taint = m.taint, advice = m.advice)
+    private fun toUi(m: StoredMessage) = UiMessage.saved(m.id, if (m.role == "user") Speaker.User else Speaker.Reply, m.content, m.tools, m.createdAt, spoken = m.spoken, offer = m.offer, clientId = m.clientId, replyFiles = m.files.map { Attachment(it.name, it.path, it.mime, it.size, it.note, it.fidelity) }, marks = Marks(m.replyTo, m.starredAt != null, m.offRecord), quickReplies = m.quickReplies, quickKind = m.quickKind, work = m.workMeta, settingsCards = m.settingsCards, taint = m.taint, advice = m.advice)
 
     /**
      * Collapses the offer to its result line at once and tells HQ. Yes acts after HQ has taken the answer (or has no route for it),
@@ -1191,11 +1220,21 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
         _state.update { it.copy(contexts = items.take(MAX_ATTACHED)) }
     }
 
-    /** A topic found in search: the main chat is shown and the topic opens over it. */
-    fun showTopic(ref: TopicRef) {
+    /** A topic found in search or in the Vault: its own chat, on the Topics tab. True for that; false on an HQ without topic chats, where it opens over the main chat. */
+    fun showTopic(ref: TopicRef): Boolean {
+        if (_state.value.topics.hasChats) {
+            openTopicChat(ref)
+            return true
+        }
         val main = mainThreadId
         if (main != null && _state.value.threadId != main) openThread(main)
         topics.openTopic(ref, null)
+        return false
+    }
+
+    /** Out of a topic's chat: this screen holds the main chat again, which is what the Chat tab shows. */
+    fun leaveTopicChat() {
+        if (_state.value.topics.chat != null) backToMain()
     }
 
     /** A settled topic found in search comes back as a card at the latest place; the line at the bottom says so, with Undo. */

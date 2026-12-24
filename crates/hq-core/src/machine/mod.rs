@@ -17,7 +17,7 @@ mod tests;
 pub use bin_dirs::{HOME_BIN_DIRS, home_bin_dirs};
 pub use cache::{cached_age, load_cached, load_cached_profile, refresh};
 pub use probe::{probe_machine, probe_machine_fast, which_binary};
-pub use render::render_markdown;
+pub use render::{SHELL_LINE, render_markdown};
 
 /// Past this a profile is called stale: longer than the longest time between two probes, which is
 /// a day on a phone.

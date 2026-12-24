@@ -484,6 +484,22 @@ impl HqTool for MyTool {
         "harness"
     }
 
+    async fn cannot_run_now(&self, args: &Value) -> Option<String> {
+        // The two calls that ask the owner and need a computer: a new tool's test run, and a run
+        // that touches folders.
+        let host = match action_of(args).as_str() {
+            "register" => {
+                let (name, digest) = (arg_str(args, "name"), arg_str(args, "digest"));
+                hq_db::self_tools::get_source(&self.db, name.trim(), digest.trim())
+                    .ok()??
+                    .host
+            }
+            "run" => configured(args)?.host,
+            _ => return None,
+        };
+        crate::host_ready::blocked(&host, crate::host_ready::Needs::Unlocked).await
+    }
+
     async fn execute(&self, args: Value) -> Result<Value> {
         let name = arg_str(&args, "name");
         let name = name.trim();

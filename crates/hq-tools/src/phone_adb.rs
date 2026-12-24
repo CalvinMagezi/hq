@@ -216,6 +216,20 @@ fn host_error(host: &Host, e: &AgentHostError) -> anyhow::Error {
     }
 }
 
+/// Why no phone plugged into the computer could take the call, from what `phone.status` says.
+fn no_phone(status: &Value, serial: &str) -> Option<String> {
+    let ready = status["phones"].as_array()?.iter().any(|p| {
+        p["state"] == "ready" && (serial.is_empty() || p["serial"].as_str() == Some(serial))
+    });
+    // The host's own words for how the phones stand (`describe` there), never the phone's.
+    let words = status["in_words"].as_str().unwrap_or_default();
+    (!ready).then(|| {
+        format!("No phone there is ready for this. {words}")
+            .trim_end()
+            .to_string()
+    })
+}
+
 /// One call to the computer's host: its method and parameters in, its reply or an error in words.
 type Ask<'a> = &'a dyn Fn(&str, Value) -> Result<Value>;
 
@@ -324,6 +338,20 @@ impl HqTool for PhoneAdbTool {
     async fn validate(&self, args: &Value) -> hq_core::types::ValidationResult {
         hq_core::types::ValidationResult::unless(refusal(args))
     }
+    async fn cannot_run_now(&self, args: &Value) -> Option<String> {
+        if !changes_phone(args) {
+            return None;
+        }
+        let (host, serial) = (word(args, "host"), word(args, "serial"));
+        crate::host_ready::blocked_then(&host, crate::host_ready::Needs::Unlocked, move |host| {
+            match host.phone("phone.status", &json!({})) {
+                Ok(status) => no_phone(&status, &serial),
+                Err(e) => Some(host_error(host, &e).to_string()),
+            }
+        })
+        .await
+    }
+
     async fn execute(&self, args: Value) -> Result<Value> {
         if let Some(why) = refusal(&args) {
             bail!(why);
@@ -337,7 +365,7 @@ impl HqTool for PhoneAdbTool {
         owner_attestation::require_when(!matches!(action.as_str(), "status" | "stop"), &args)?;
         let named = word(&args, "host");
         let host = if named.is_empty() {
-            blocking(crate::helper_setup::only_reachable_host).await??
+            blocking(crate::host_ready::only_reachable_host).await??
         } else {
             blocking(move || crate::agent_host::host(Some(&named))).await??
         };
