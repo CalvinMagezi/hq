@@ -261,7 +261,7 @@ impl SessionBuilder {
             .filter(|t| {
                 t.tool_policy() <= profile_policy || traits::has(t.name(), Trait::CapabilityFloor)
             })
-            // A model that can call `vault_find`, `vault_note` and `vault_log` by name has no use
+            // A model that can call `find`, `vault_note` and `vault_log` by name has no use
             // for the alias that forwards to them, and its schema and note ride in every request.
             .filter(|t| {
                 matches!(self.session_profile, SessionProfile::Weak)

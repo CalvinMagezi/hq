@@ -274,6 +274,12 @@ kind = "fragment"
 reason = "`tag_term` is empty or one literal with `?` markers; the tags are bound."
 
 [[allow]]
+file = "crates/hq-db/src/tasks/search.rs"
+id = "31f0a1cfc6ef"
+kind = "fragment"
+reason = "`sources` holds two literal SELECTs, `held` is numbered LIKE placeholders with every word bound, and the limit is a `usize` capped at 100."
+
+[[allow]]
 file = "crates/hq-db/src/tasks/sweeps.rs"
 id = "0e7b9f8ce1cc"
 kind = "integer"
