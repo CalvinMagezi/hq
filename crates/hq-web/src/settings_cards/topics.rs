@@ -2,7 +2,7 @@
 //! before it folds or settles. Tidying sends read messages to the fold model's provider (as chat
 //! folds already do), so it has its own plain switch here; the summaries stay on the Settings page.
 
-use hq_core::settings_cards::{Card, CardView, Row};
+use hq_core::settings_cards::{Card, CardView};
 use serde_json::Value;
 
 use super::rows;
@@ -22,7 +22,7 @@ pub(super) fn view(state: &WsState) -> CardView {
         crate::topics_api::enabled(state),
     )];
     let tidy = rows::config_switch(CLASSIFY, "Tidy while I'm away");
-    list.extend(said(tidy, "HQ sorts what you have read into topics and puts it behind cards, with Undo. The messages go to your AI service, as chat summaries do."));
+    list.extend(rows::said(tidy, "HQ sorts what you have read into topics and puts it behind cards, with Undo. The messages go to your AI service, as chat summaries do."));
     let route = rows::config_choice(
         ROUTE,
         "Work out the topic",
@@ -32,14 +32,14 @@ pub(super) fn view(state: &WsState) -> CardView {
             ("card", "Tell HQ too"),
         ],
     );
-    list.extend(said(route, "This device guesses which topic each message is about. \"Tell HQ too\" also reminds HQ of what belongs to that topic before it answers."));
+    list.extend(rows::said(route, "This device guesses which topic each message is about. \"Tell HQ too\" also reminds HQ of what belongs to that topic before it answers."));
     let fold = rows::config_stepper(FOLD, "Fold after", 15, "minutes");
-    list.extend(said(
+    list.extend(rows::said(
         fold,
         "How long you are away before a topic's messages go behind one card in the chat.",
     ));
     let settle = rows::config_stepper(SETTLE, "Settle after", 1, "days");
-    list.extend(said(settle, "A topic this long without a message moves to Settled, at the end of the Topics list. A new message brings it back."));
+    list.extend(rows::said(settle, "A topic this long without a message moves to Settled, at the end of the Topics list. A new message brings it back."));
     CardView {
         id: Card::Topics.id().into(),
         title: Card::Topics.title().into(),
@@ -47,15 +47,6 @@ pub(super) fn view(state: &WsState) -> CardView {
         note: Some("Your topics are on the Topics tab, beside Chat. Tap one to see where it stands and carry on.".into()),
         more: Card::Topics.more_link().into(),
     }
-}
-
-/// The row with words for the owner under its label. The key's own line in `config_edit` is written
-/// for the model that changes settings, and says how a thing works rather than what it does for them.
-fn said(row: Option<Row>, words: &str) -> Option<Row> {
-    row.map(|r| Row {
-        detail: Some(words.into()),
-        ..r
-    })
 }
 
 pub(super) fn write(state: &WsState, key: &str, value: &Value) -> Result<(), String> {

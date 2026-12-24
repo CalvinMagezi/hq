@@ -1,0 +1,1 @@
+**Cmd F finds in the chat.** On a computer, Cmd F (Ctrl F off a Mac) now searches everything said in the chat. The desktop window had no find at all, and a browser's own only saw the messages on screen.

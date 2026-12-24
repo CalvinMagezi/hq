@@ -8,6 +8,12 @@ export function isMacPlatform(platform?: string): boolean {
   return MAC_PLATFORM.test(p)
 }
 
+/** Cmd F on a Mac, Ctrl F elsewhere. A Mac's Ctrl F moves the caret forward in a text box, so it is left alone. */
+export function findsChat(e: Pick<KeyboardEvent, 'key' | 'ctrlKey' | 'metaKey' | 'shiftKey' | 'altKey'>, mac: boolean = isMacPlatform()): boolean {
+  if (e.shiftKey || e.altKey || e.key.toLowerCase() !== 'f') return false
+  return mac ? e.metaKey && !e.ctrlKey : e.ctrlKey && !e.metaKey
+}
+
 /**
  * A shortcut in the words of the keyboard in front of the person. HQ's one-modifier shortcuts take Cmd as well as
  * Ctrl, so a Mac reads ⌘. The ones with a second modifier keep Ctrl, the key that reaches the page: the browser has
