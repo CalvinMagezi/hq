@@ -19,6 +19,8 @@ const WHY_CHARS: usize = 300;
 pub(super) enum Kind {
     Transient,
     Owner,
+    /// The computer the branch is on is out of reach (a laptop asleep).
+    Host,
 }
 
 /// A publish that is waiting, as kept on the reviewer.
@@ -39,6 +41,8 @@ pub(super) enum Fault {
     Transient(String),
     /// It waits for the owner to do something outside the work.
     Owner(String),
+    /// The computer cannot be reached: a night asleep is not five failed tries.
+    Host(String),
 }
 
 /// Reads what the publish tool answered. The host's refusals carry their code in the text
@@ -80,6 +84,9 @@ pub(super) fn classify(error: &str) -> Fault {
     }
     if low.contains("publish refused (refused)") || low.contains("publish refused (invalid)") {
         return Fault::Park(why);
+    }
+    if later::out_of_reach(error) {
+        return Fault::Host(why);
     }
     Fault::Transient(why)
 }
@@ -183,6 +190,7 @@ pub(super) async fn publish(
         Fault::Park(why) => park(ctx, task, builder, &format!("The push was refused: {why}")).await,
         Fault::Transient(why) => defer(ctx, task, (builder, reviewer), Kind::Transient, &why).await,
         Fault::Owner(why) => defer(ctx, task, (builder, reviewer), Kind::Owner, &why).await,
+        Fault::Host(why) => defer(ctx, task, (builder, reviewer), Kind::Host, &why).await,
     }
 }
 
@@ -196,16 +204,20 @@ async fn defer(
     why: &str,
 ) -> Outcome {
     let prior = waiting(ctx.db, reviewer);
-    let attempts = prior.as_ref().map_or(1, |w| w.attempts + 1);
+    let attempts = prior
+        .as_ref()
+        .filter(|w| w.kind == kind)
+        .map_or(1, |w| w.attempts + 1);
     let since = prior.as_ref().map_or(ctx.now, |w| w.since);
     let gave_up = match kind {
         Kind::Transient => attempts as usize > TRANSIENT_DELAYS_SECS.len(),
-        Kind::Owner => ctx.now - since > OWNER_WAIT_SECS,
+        Kind::Owner | Kind::Host => ctx.now - since > OWNER_WAIT_SECS,
     };
     if gave_up {
         let why = match kind {
             Kind::Transient => format!("The push kept failing after {attempts} tries: {why}"),
             Kind::Owner => format!("The push was still waiting for you after a day: {why}"),
+            Kind::Host => format!("Its computer has been out of reach for a day: {why}"),
         };
         return park(ctx, task, builder, &why).await;
     }
@@ -213,7 +225,7 @@ async fn defer(
         Kind::Transient => {
             TRANSIENT_DELAYS_SECS[(attempts as usize - 1).min(TRANSIENT_DELAYS_SECS.len() - 1)]
         }
-        Kind::Owner => OWNER_POLL_SECS,
+        Kind::Owner | Kind::Host => OWNER_POLL_SECS,
     };
     let state = Waiting {
         kind,
@@ -244,6 +256,10 @@ async fn defer(
         )),
         (Kind::Transient, true) => out.digest.push(format!(
             "{} is approved; the push failed for now ({why}), so HQ tries again shortly.",
+            task.display_id
+        )),
+        (Kind::Host, true) => out.digest.push(format!(
+            "{} is approved; its computer is out of reach, so HQ publishes it once it is back.",
             task.display_id
         )),
         _ => {}

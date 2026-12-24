@@ -42,6 +42,10 @@ export function placeTitle(pathname: string): string {
       return t('place_helpers')
     case 'inbox':
       return t('place_inbox')
+    case 'reminders':
+      return t('reminders_title')
+    case 'activity':
+      return t('act_title')
     case 'settings':
       return t('place_settings')
     default:

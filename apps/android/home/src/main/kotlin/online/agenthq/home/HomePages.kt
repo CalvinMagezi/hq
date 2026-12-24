@@ -5,8 +5,10 @@ import androidx.compose.foundation.gestures.ScrollScope
 import androidx.compose.foundation.gestures.TargetedFlingBehavior
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.PagerDefaults
 import androidx.compose.foundation.pager.PagerState
@@ -27,8 +29,13 @@ import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.delay
 
 private const val MIN_TODAY_ROWS = 3
+/** Below this height the row of suggested apps would leave Today no room of its own, as on a phone held sideways. */
+private val SuggestedMinHeight = 520.dp
+private const val ANSWER_WAIT_MS = 30_000L
 
 internal data class HomeHqControls(
     val mode: Mode,
@@ -69,7 +76,7 @@ internal fun HomePages(
         val suggestedFits = dockFits &&
             maxHeight >= Tokens.TouchTarget * 2 + Tokens.TileHeight * (MIN_TODAY_ROWS + 1)
         // In a meeting or focusing, home does not offer distractions.
-        val suggested = if (minimal && suggestedFits && !locked && !arrangement.editing && hq.mode == Mode.Normal &&
+        val suggested = if (minimal && suggestedFits && maxHeight >= SuggestedMinHeight && !locked && !arrangement.editing && hq.mode == Mode.Normal &&
             actions.todayWidgets.shows(TodayWidget.Suggested)
         ) {
             val inDock = actions.favourites.ids.toHashSet()
@@ -117,6 +124,9 @@ internal fun HomePages(
                     .filter { it.packageName != HQ_PACKAGE }
                 if (hqApp != null || favourites.isNotEmpty()) {
                     MinimalDock(hqApp, favourites, reduceMotion, actions::launch, actions::moveFavourite)
+                } else if (snapshot == null) {
+                    // The apps are on their way: keep their place, so nothing jumps when they land.
+                    Spacer(Modifier.height(Tokens.TouchTarget))
                 }
             }
         }
@@ -143,18 +153,28 @@ private fun HomeToday(
     val held = feed.phase == HqPhase.Reconnecting
     val target = if (minimal) Modifier.homeTarget(arrangement, HomeTarget(emptyPage = TODAY_PAGE.toHomePage()))
         else Modifier
-    val now = System.currentTimeMillis()
+    val now = rememberNow()
     val widgetRows = if (minimal) todayWidgetRows(state, locked, now, todayWidgets, held) else null
     var pendingApprovalId by remember { mutableStateOf<String?>(null) }
     var seenUpdatedAt by remember { mutableStateOf(state?.updatedAt ?: 0L) }
     var sendFailed by remember { mutableStateOf(false) }
+    var noAnswer by remember { mutableStateOf(false) }
     val stamp = state?.updatedAt ?: 0L
     LaunchedEffect(stamp) {
         if (stamp != seenUpdatedAt) {
             seenUpdatedAt = stamp
             pendingApprovalId = null
             sendFailed = false
+            noAnswer = false
         }
+    }
+    LaunchedEffect(pendingApprovalId) {
+        if (pendingApprovalId == null) return@LaunchedEffect
+        noAnswer = false
+        delay(ANSWER_WAIT_MS)
+        // HQ says something new when it takes an answer. It has not, so the buttons come back.
+        pendingApprovalId = null
+        noAnswer = true
     }
     val failApproval = { id: String, verdict: ApprovalVerdict ->
         pendingApprovalId = id
@@ -175,6 +195,7 @@ private fun HomeToday(
             TodayWidgetGroup(
                 widgetRows.copy(approvalFailed = widgetRows.approvalFailed || sendFailed),
                 pendingApprovalId,
+                noAnswer,
                 now,
                 failApproval,
                 sendAsk,

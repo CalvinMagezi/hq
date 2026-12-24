@@ -1979,3 +1979,44 @@ fn an_unchanged_session_is_quiet_until_the_skip_limit_or_a_change() {
     quiet::forget(&row.id);
     assert!(!quiet::nothing_new(&state, &row, None), "forgotten");
 }
+
+/// A wait used to hand its wake back on every pass, which told the watchers the session changed,
+/// which started the next pass: the driver went round without a pause for as long as it waited.
+#[tokio::test]
+async fn a_step_that_waits_for_its_time_leaves_the_driver_at_rest() {
+    let state = test_state();
+    watched_with_wake(&state);
+    let id = "hs-w".to_string();
+    let later = chrono::Utc::now().timestamp() + 300;
+    for (event, wake) in [
+        ("pipeline_publish_deferred", "publish_retry"),
+        ("pipeline_step_deferred", "step_retry"),
+    ] {
+        let detail =
+            json!({"kind": "owner", "attempts": 1, "since": 1, "next_at": later}).to_string();
+        state
+            .db
+            .with_conn(|c| {
+                registry::record_event(c, &id, event, registry::ACTOR_HQ, Some(&detail))?;
+                registry::set_wake(c, &id, wake)
+            })
+            .unwrap();
+        let changes = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let (seen, watched) = (changes.clone(), id.clone());
+        registry::on_change(move |changed| {
+            if changed == watched {
+                seen.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            }
+        });
+        for _ in 0..3 {
+            drive_due(&state).await;
+        }
+        assert_eq!(changes.load(std::sync::atomic::Ordering::SeqCst), 0);
+        let row = state
+            .db
+            .with_conn(|c| registry::get(c, &id))
+            .unwrap()
+            .unwrap();
+        assert_eq!(row.pm_wake.as_deref(), Some(wake), "the wait is kept");
+    }
+}

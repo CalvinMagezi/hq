@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- A house with its door in HQ green, the sister of the keyboard's icon. Drawn inside the middle 66 dp that every shape keeps. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp" android:height="108dp" android:viewportWidth="108" android:viewportHeight="108">
+    <path android:strokeColor="#FFFFFFFF" android:strokeWidth="3.5" android:strokeLineJoin="round" android:strokeLineCap="round"
+        android:pathData="M31,53L54,33L77,53M37,49v22a4,4 0 0 0 4,4h26a4,4 0 0 0 4,-4v-22"/>
+    <path android:strokeColor="#FF22FF37" android:strokeWidth="4.5" android:strokeLineCap="round" android:pathData="M54,61v13"/>
+</vector>

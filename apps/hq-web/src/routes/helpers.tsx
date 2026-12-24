@@ -314,7 +314,7 @@ function AgentList({ away, offWhy, list, hosts, selectedId, showArchived, onShow
           <div className="a-stale" role="status">
             <TriangleAlert className="a-ic" aria-hidden="true" />
             <span>
-              {savedLine(saved.at, Date.now(), undefined, inHub)} {offWhy}
+              {savedLine(saved.at, Date.now(), inHub)} {offWhy}
             </span>
           </div>
         )}

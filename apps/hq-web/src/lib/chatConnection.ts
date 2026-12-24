@@ -1,5 +1,6 @@
 import type { ConnectionState } from '~/lib/connection'
 import { t } from '~/strings'
+import { clockTime } from './time'
 
 type Key = Parameters<typeof t>[0]
 
@@ -25,9 +26,9 @@ export function bannerKey(state: ConnectionState, sharedComputer: boolean, reply
 }
 
 /** The line under the banner naming the copy on screen; only for HQ out of reach, and never on a shared computer. */
-export function savedBannerLine(state: ConnectionState, sharedComputer: boolean, inHub: boolean, newestMessageAt: number | null, locale?: string): string | null {
+export function savedBannerLine(state: ConnectionState, sharedComputer: boolean, inHub: boolean, newestMessageAt: number | null): string | null {
   if ((state !== 'unreachable' && state !== 'offline') || sharedComputer || newestMessageAt === null) return null
-  const time = new Intl.DateTimeFormat(locale, { hour: 'numeric', minute: '2-digit' }).format(new Date(newestMessageAt))
+  const time = clockTime(newestMessageAt)
   return t(inHub ? 'chat_banner_saved_window' : 'chat_banner_saved', { time })
 }
 
