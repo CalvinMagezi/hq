@@ -234,7 +234,7 @@ pub fn plain_links(markdown: &str, note_dir: &Path, vault: &Path) -> String {
 }
 
 /// Returns `(frontmatter, body)`. Text without a closed `---` block comes back whole.
-fn split_frontmatter(raw: &str) -> (Option<String>, &str) {
+pub(crate) fn split_frontmatter(raw: &str) -> (Option<String>, &str) {
     let text = raw.strip_prefix('\u{feff}').unwrap_or(raw);
     // Editors and generators often leave blank lines or a BOM before the
     // fence, and a fence may carry trailing spaces; a missed fence turns the

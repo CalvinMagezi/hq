@@ -1,6 +1,10 @@
 //! Look of an exported document: accent colour, font and footer text.
 
+use std::sync::Arc;
+
 use hq_convert::brand::BrandKit;
+
+use crate::brand_look::BrandLook;
 
 pub const DEFAULT_ACCENT: &str = "#1f4e79";
 
@@ -24,6 +28,8 @@ pub struct Theme {
     /// A cover page before the document: the title, then these lines, separated by `|`. `None`
     /// for no cover page; `Some("")` for a cover with only the title.
     pub cover: Option<String>,
+    /// The brand the file is made for: its logo, colours and title style.
+    pub brand: Option<Arc<BrandLook>>,
 }
 
 impl Default for Theme {
@@ -36,6 +42,7 @@ impl Default for Theme {
             header: String::new(),
             landscape: false,
             cover: None,
+            brand: None,
         }
     }
 }
@@ -76,20 +83,36 @@ impl Theme {
 
 impl Theme {
     pub fn from_brand(brand: &BrandKit) -> Self {
+        Self::branded(Arc::new(BrandLook::from_kit(brand)))
+    }
+
+    /// The look of every file made for `brand`. The accent is its readable dark colour.
+    pub fn branded(brand: Arc<BrandLook>) -> Self {
         Theme {
-            accent: valid_hex(&brand.primary_color).unwrap_or_else(|| DEFAULT_ACCENT.to_owned()),
-            font: clean_name(&brand.font),
-            footer: brand.brand.trim().chars().take(60).collect(),
+            accent: format!("#{}", brand.strong),
+            font: brand.font.clone(),
+            footer: brand.name.clone(),
+            brand: Some(brand),
             ..Theme::default()
         }
     }
-}
 
-fn valid_hex(value: &str) -> Option<String> {
-    let value = value.trim();
-    let digits = value.strip_prefix('#')?;
-    let ok = matches!(digits.len(), 3 | 6 | 8) && digits.chars().all(|c| c.is_ascii_hexdigit());
-    ok.then(|| format!("#{}", digits.to_ascii_lowercase()))
+    /// Twentieths of a point the widest usual character (a digit) takes at `points`: `plain` for
+    /// the house font, more for a brand's font, which may be wider.
+    pub(crate) fn char_twips(&self, plain: f64, points: f64) -> f64 {
+        const BRAND_FONT_EM: f64 = 0.6;
+        match &self.font {
+            Some(_) => plain.max(BRAND_FONT_EM * points * 20.0),
+            None => plain,
+        }
+    }
+
+    /// The colour of the document title, `#rrggbb`: the brand's own colour, else the accent.
+    pub fn title_color(&self) -> String {
+        self.brand
+            .as_ref()
+            .map_or_else(|| self.accent.clone(), |b| format!("#{}", b.title_color()))
+    }
 }
 
 /// A colour written as `#rgb`, `#rrggbb`, `rgb` or `rrggbb` as six uppercase hex digits with no
@@ -138,7 +161,7 @@ pub fn contrast_with_white(hex: &str) -> f64 {
     1.05 / (luminance + 0.05)
 }
 
-fn clean_name(value: &str) -> Option<String> {
+pub(crate) fn clean_name(value: &str) -> Option<String> {
     let name: String = value
         .chars()
         .filter(|c| c.is_alphanumeric() || matches!(c, ' ' | '-'))
@@ -156,6 +179,7 @@ mod tests {
         assert_eq!(hex6("#1f4e79").as_deref(), Some("1F4E79"));
         assert_eq!(hex6("0b6").as_deref(), Some("00BB66"));
         assert!(hex6("green").is_none() && hex6("#12345").is_none());
+        assert!(hex6("#12\") + x").is_none());
         assert_eq!(tint("000000", 0.5), "808080");
         assert_eq!(tint("1F4E79", 1.0), "FFFFFF");
         assert!(contrast_with_white("1F4E79") > 7.0);
@@ -163,15 +187,6 @@ mod tests {
             contrast_with_white("F5D90A") < 3.0,
             "a pale yellow cannot carry white text"
         );
-    }
-
-    #[test]
-    fn hex_colours_are_validated() {
-        assert_eq!(valid_hex("#1F4E79").as_deref(), Some("#1f4e79"));
-        assert_eq!(valid_hex("#abc").as_deref(), Some("#abc"));
-        assert!(valid_hex("red").is_none());
-        assert!(valid_hex("#12345").is_none());
-        assert!(valid_hex("#12\") + x").is_none());
     }
 
     #[test]

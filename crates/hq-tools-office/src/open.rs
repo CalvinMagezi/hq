@@ -439,10 +439,8 @@ pub async fn open_file(
         );
         if let Some(header) = parts.header {
             let style = hq_suite_adapter::author::NoteStyle {
-                accent: None,
-                toc: false,
                 header: Some(header.clone()),
-                cover: None,
+                ..Default::default()
             };
             match hq_suite_adapter::author::style_note(vault, &note, &style) {
                 Ok(()) => warnings.push(format!(

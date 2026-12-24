@@ -10,12 +10,12 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
 use crate::types::ConvertError;
 
 /// A brand discovered in the vault: its slug (used in tool calls and
-/// `brand.yaml`) paired with its `Notebooks/Projects/<dir_name>` directory.
+/// the settings) paired with its `Notebooks/Projects/<dir_name>` directory.
 #[derive(Debug, Clone)]
 pub struct BrandProject {
     pub slug: String,
@@ -27,9 +27,44 @@ struct BrandSlugOnly {
     brand: String,
 }
 
+/// The note that holds a brand's kit for people, beside its `Assets/`.
+const KIT_NOTE: &str = "brand-kit.md";
+
+/// A brand's settings as YAML and the file they came from: the first `yaml` block of
+/// `brand-kit.md` that names a `brand`, else `brand.yaml`. The note wins, so changing the kit is
+/// editing one note, from any device, and the two can never disagree about what is used.
+fn settings(branding_dir: &Path) -> std::io::Result<(String, PathBuf)> {
+    let note = branding_dir.join(KIT_NOTE);
+    if let Some(block) = fs::read_to_string(&note)
+        .ok()
+        .and_then(|t| settings_block(&t))
+    {
+        return Ok((block, note));
+    }
+    let manifest = branding_dir.join("brand.yaml");
+    fs::read_to_string(&manifest).map(|raw| (raw, manifest))
+}
+
+fn settings_block(note: &str) -> Option<String> {
+    let mut lines = note.lines();
+    while let Some(line) = lines.next() {
+        let Some(fence) = line.trim_start().strip_prefix("```") else {
+            continue;
+        };
+        let body: Vec<&str> = lines
+            .by_ref()
+            .take_while(|l| !l.trim_start().starts_with("```"))
+            .collect();
+        if matches!(fence.trim(), "yaml" | "yml") && body.iter().any(|l| l.starts_with("brand:")) {
+            return Some(body.join("\n"));
+        }
+    }
+    None
+}
+
 /// Discover every brand registered in the vault: any
 /// `Notebooks/Projects/<X>/Branding/` directory. The slug comes from
-/// `brand.yaml`'s `brand` field when a manifest already exists, else the
+/// settings' `brand` field when there are any, else the
 /// project directory name lowercased. Brands are vault content, not a
 /// compiled-in list — registering a new one needs only a new vault folder,
 /// no code change or rebuild.
@@ -47,9 +82,9 @@ pub fn discover_brands(vault_path: &Path) -> Vec<BrandProject> {
             continue;
         }
         let dir_name = entry.file_name().to_string_lossy().into_owned();
-        let slug = fs::read_to_string(branding_dir.join("brand.yaml"))
+        let slug = settings(&branding_dir)
             .ok()
-            .and_then(|raw| serde_yaml::from_str::<BrandSlugOnly>(&raw).ok())
+            .and_then(|(raw, _)| serde_yaml::from_str::<BrandSlugOnly>(&raw).ok())
             .map(|b| b.brand)
             .unwrap_or_else(|| dir_name.to_lowercase());
         brands.push(BrandProject { slug, dir_name });
@@ -73,9 +108,21 @@ fn unknown_brand_error(vault_path: &Path, brand_slug: &str) -> ConvertError {
     ))
 }
 
-#[derive(Debug, Clone, Deserialize)]
+/// Where a brand's titles sit.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum TitleAlign {
+    #[default]
+    Left,
+    Center,
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
 pub struct BrandKit {
     pub brand: String,
+    /// The name printed in a file's footer. Left out, it is the project folder's name.
+    #[serde(default)]
+    pub name: String,
     pub primary_color: String,
     #[serde(default)]
     pub secondary_colors: Vec<String>,
@@ -84,6 +131,14 @@ pub struct BrandKit {
     pub logo_light: Option<PathBuf>,
     #[serde(default)]
     pub logo_dark: Option<PathBuf>,
+    /// The colour of a thin line under a title. Left out, there is no line.
+    #[serde(default)]
+    pub title_rule: Option<String>,
+    #[serde(default)]
+    pub title_align: TitleAlign,
+    /// `Branding/Fonts/`, when the kit carries its own font files.
+    #[serde(skip)]
+    pub font_dir: Option<PathBuf>,
     #[serde(default)]
     pub reference_docx: Option<PathBuf>,
     #[serde(default)]
@@ -125,20 +180,39 @@ fn resolve_relative(vault: &Path, base: &Path, path: PathBuf) -> Option<PathBuf>
     crate::vault_guard::readable_in_vault(&root, &real).then_some(real)
 }
 
-/// Read `Notebooks/Projects/<Brand>/Branding/brand.yaml`, resolving asset
-/// paths relative to that `Branding/` directory so the manifest itself stays
-/// portable.
+/// The brand a note is for, from its `suite_brand` frontmatter key.
+pub fn note_brand(raw: &str) -> Option<String> {
+    let (front, _) = crate::note_pdf::split_frontmatter(raw);
+    let front: serde_yaml::Value = serde_yaml::from_str(&front?).ok()?;
+    let slug = front.get("suite_brand")?.as_str()?.trim();
+    (!slug.is_empty()).then(|| slug.to_owned())
+}
+
+/// Read a brand's settings (the `yaml` block of `Branding/brand-kit.md`, else
+/// `Branding/brand.yaml`), resolving asset paths relative to that `Branding/`
+/// directory so the settings themselves stay portable.
 pub fn load_brand_kit(vault_path: &Path, brand_slug: &str) -> Result<BrandKit, ConvertError> {
     let dir = branding_dir(vault_path, brand_slug)?;
-    let manifest_path = dir.join("brand.yaml");
-    let raw = std::fs::read_to_string(&manifest_path).map_err(|e| {
+    let (raw, from) = settings(&dir).map_err(|e| {
         ConvertError::Other(format!(
-            "no brand.yaml for '{brand_slug}' at {}: {e}",
-            manifest_path.display()
+            "no brand.yaml for '{brand_slug}' at {}, and no yaml block in its {KIT_NOTE}: {e}",
+            dir.display()
         ))
     })?;
-    let mut kit: BrandKit = serde_yaml::from_str(&raw)
-        .map_err(|e| ConvertError::Other(format!("invalid brand.yaml for '{brand_slug}': {e}")))?;
+    let mut kit: BrandKit = serde_yaml::from_str(&raw).map_err(|e| {
+        let file = from.file_name().unwrap_or_default().to_string_lossy();
+        ConvertError::Other(format!(
+            "invalid settings for '{brand_slug}' in {file}: {e}"
+        ))
+    })?;
+    if kit.name.trim().is_empty() {
+        kit.name = dir
+            .parent()
+            .and_then(Path::file_name)
+            .map_or_else(|| kit.brand.clone(), |n| n.to_string_lossy().into_owned());
+    }
+    kit.font_dir =
+        resolve_relative(vault_path, &dir, PathBuf::from("Fonts")).filter(|p| p.is_dir());
 
     kit.logo_light = kit
         .logo_light
@@ -168,8 +242,8 @@ mod tests {
             dir.join("brand.yaml"),
             r##"
 brand: northwind
-primary_color: "#35b544"
-secondary_colors: ["#e1f4e4", "#2a8a34"]
+primary_color: "#30b040"
+secondary_colors: ["#e0f5e3", "#207a2c"]
 font: Inter
 logo_light: Assets/logo.png
 "##,
@@ -183,7 +257,7 @@ logo_light: Assets/logo.png
         write_northwind_kit(vault.path());
 
         let kit = load_brand_kit(vault.path(), "northwind").unwrap();
-        assert_eq!(kit.primary_color, "#35b544");
+        assert_eq!(kit.primary_color, "#30b040");
         assert_eq!(kit.font, "Inter");
         assert_eq!(
             kit.logo_light.unwrap(),
@@ -246,6 +320,44 @@ logo_light: Assets/logo.png
             "logo_light: Assets/logo.png\nreference_docx: ref.docx",
         );
         assert!(kit.logo_light.is_some() && kit.reference_docx.is_some());
+    }
+
+    #[test]
+    fn the_kit_note_holds_the_settings_and_wins_over_the_file() {
+        let vault = tempfile::tempdir().unwrap();
+        write_northwind_kit(vault.path());
+        let dir = vault.path().join("Notebooks/Projects/Northwind/Branding");
+        assert_eq!(
+            load_brand_kit(vault.path(), "northwind").unwrap().name,
+            "Northwind"
+        );
+        let note = |yaml: &str| {
+            let text =
+                format!("# Kit\n\n```yaml\nother: 1\n```\n\n```yaml\n{yaml}\n```\n\nMore.\n");
+            std::fs::write(dir.join("brand-kit.md"), text).unwrap();
+        };
+        note(
+            "brand: northwind\nname: Northwind Ltd\nprimary_color: \"#0b6e4f\"\nfont: Poppins\ntitle_rule: \"#d9a441\"\ntitle_align: center\nlogo_light: Assets/logo.png",
+        );
+        std::fs::create_dir_all(dir.join("Fonts")).unwrap();
+        let kit = load_brand_kit(vault.path(), "northwind").unwrap();
+        assert_eq!(
+            (kit.name.as_str(), kit.primary_color.as_str()),
+            ("Northwind Ltd", "#0b6e4f")
+        );
+        assert_eq!(kit.title_align, TitleAlign::Center);
+        assert!(kit.title_rule.is_some() && kit.logo_light.is_some() && kit.font_dir.is_some());
+
+        std::fs::remove_file(dir.join("brand.yaml")).unwrap();
+        assert!(
+            load_brand_kit(vault.path(), "northwind").is_ok(),
+            "the note is enough"
+        );
+        note("brand: northwind\nfont: 3: 4");
+        let err = load_brand_kit(vault.path(), "Northwind")
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("brand-kit.md"), "{err}");
     }
 
     #[test]

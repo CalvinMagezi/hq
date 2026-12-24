@@ -424,7 +424,10 @@ fn export_params(vault_path: &std::path::Path, with_format: bool) -> Value {
     if let Some(obj) = brand_schema.as_object_mut() {
         obj.insert(
             "description".into(),
-            json!("Brand slug: applies that brand's accent colour, font and footer."),
+            json!(
+                "Brand slug: the file gets that brand's logo, colours, font and footer. Left out, \
+                 the note's own `suite_brand` is used."
+            ),
         );
     }
     let mut props = json!({

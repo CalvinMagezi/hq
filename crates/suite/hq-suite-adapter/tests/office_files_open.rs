@@ -101,6 +101,7 @@ fn libreoffice_opens_a_word_file() {
         header: "Draft for review".into(),
         accent: None,
         cover: Some("Prepared for the field team | December 2026".into()),
+        brand: None,
     };
     let bytes = hq_suite_docs::render_docx_with("Field report", DOC, None, &opts).unwrap();
     open_in_libreoffice(

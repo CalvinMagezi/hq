@@ -8,6 +8,7 @@ use std::path::Path;
 use hq_convert::brand::BrandKit;
 use hq_convert::note_pdf::prepare_note_with;
 
+use crate::brand_look::BrandLook;
 use crate::doc::Document;
 use crate::error::ExportError;
 use crate::formats::{ExportOptions, Format, Output, export};
@@ -83,6 +84,16 @@ impl PageLook {
     }
 }
 
+/// The theme for a note: the kit the caller names, else the brand the note says it is for.
+fn brand_theme(vault: &Path, raw: &str, brand: Option<&BrandKit>) -> Result<Theme, ExportError> {
+    if let Some(kit) = brand {
+        return Ok(Theme::from_brand(kit));
+    }
+    BrandLook::of_note(vault, raw)
+        .map(|look| look.map(Theme::branded).unwrap_or_default())
+        .map_err(|e| ExportError::Unsupported(e.to_string()))
+}
+
 /// The synchronous form of [`export_note`], for callers already off the
 /// async runtime.
 pub fn export_note_blocking(
@@ -139,7 +150,7 @@ pub fn export_note_text_with(
     let doc = Document::from_markdown(prepared.title.clone(), &prepared.markdown);
     let opts = ExportOptions {
         render: RenderOptions {
-            theme: look.theme(brand.map(Theme::from_brand).unwrap_or_default()),
+            theme: look.theme(brand_theme(vault, raw, brand)?),
             asset_root: Some(vault.to_path_buf()),
             ..Default::default()
         },
@@ -171,7 +182,7 @@ pub fn note_pages_png(
     let prepared = prepare_note_with(raw, &stem, note_dir, vault, true);
     let doc = Document::from_markdown(prepared.title.clone(), &prepared.markdown);
     let opts = crate::render::RenderOptions {
-        theme: look.theme(Theme::default()),
+        theme: look.theme(brand_theme(vault, raw, None)?),
         asset_root: Some(vault.to_path_buf()),
         ..Default::default()
     };

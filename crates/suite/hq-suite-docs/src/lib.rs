@@ -7,9 +7,11 @@
 //! as a test: read a file into a record, render the record, read the render, and require the two
 //! records to be equal on headings, paragraphs, lists, tables, links and the pictures they hold.
 
+use std::sync::Arc;
+
 use hq_convert::ingest::ConvertOptions;
 use hq_export::doc::{Block, Document, Inline, ListItem};
-use hq_export::{ExportOptions, Format, RenderOptions};
+use hq_export::{BrandLook, ExportOptions, Format, RenderOptions};
 
 #[derive(Debug, thiserror::Error)]
 pub enum DocsError {
@@ -30,6 +32,8 @@ pub struct DocxOptions {
     pub accent: Option<String>,
     /// A cover page: the lines under the title, separated by `|` (empty for the title alone).
     pub cover: Option<String>,
+    /// The brand the note is for (`suite_brand`), which the caller loads from the vault.
+    pub brand: Option<Arc<BrandLook>>,
 }
 
 impl DocxOptions {
@@ -41,6 +45,7 @@ impl DocxOptions {
             header: meta.header.unwrap_or_default(),
             accent: meta.accent,
             cover: meta.cover,
+            brand: None,
         }
     }
 }
@@ -69,6 +74,11 @@ pub fn render_docx_with(
     // (every note `office_create` makes starts with one) would print it twice.
     let markdown = without_leading_title(title, &markdown);
     let doc = Document::from_markdown(title, &markdown);
+    let base = options
+        .brand
+        .clone()
+        .map(hq_export::Theme::branded)
+        .unwrap_or_default();
     let opts = ExportOptions {
         render: RenderOptions {
             asset_root: asset_root.map(std::path::Path::to_path_buf),
@@ -79,8 +89,8 @@ pub fn render_docx_with(
                 accent: options
                     .accent
                     .as_ref()
-                    .map_or_else(|| hq_export::Theme::default().accent, |c| format!("#{c}")),
-                ..hq_export::Theme::default()
+                    .map_or_else(|| base.accent.clone(), |c| format!("#{c}")),
+                ..base
             },
             ..RenderOptions::default()
         },

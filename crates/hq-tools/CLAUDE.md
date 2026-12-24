@@ -155,7 +155,7 @@ skills you install yourself. Brands are vault content, not a compiled-in list:
 `hq_convert::brand::discover_brands` scans `Notebooks/Projects/*/Branding/` at
 call time, so `brand_assets_list`, `brand_assets_add` and the `brand` parameter
 of `convert_from_markdown` offer only the brands registered in that vault. Add
-one with `Notebooks/Projects/<Name>/Branding/brand.yaml`.
+one with `Notebooks/Projects/<Name>/Branding/`, its settings in a `yaml` block of `brand-kit.md` or in `brand.yaml`.
 `hq_convert::brand::BrandKit` (`crates/hq-convert/src/brand.rs`) resolves a brand
 and `outbound.rs` uses it to pick a per-brand pandoc reference doc. The
 `prose_lint` tool (`crates/hq-tools/src/prose_lint.rs`) is a mechanical check for

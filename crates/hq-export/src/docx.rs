@@ -12,6 +12,7 @@ use docx_rs as d;
 
 use crate::assets::AssetLoader;
 use crate::doc::{Align, Block, Document, Inline, ListItem, Table};
+use crate::docx_brand;
 use crate::error::ExportError;
 use crate::theme::Theme;
 use crate::util::{callout_color, capitalise};
@@ -73,34 +74,15 @@ impl Piece {
 
 struct Writer {
     accent: String,
+    brand: Option<std::sync::Arc<crate::BrandLook>>,
+    /// What a character of table text takes at full size.
+    char_twips: f64,
     next_numbering: usize,
     abstracts: Vec<d::AbstractNumbering>,
     numberings: Vec<d::Numbering>,
     assets: AssetLoader,
     /// How many boxes (quote, callout) the block being written sits inside.
     nested: usize,
-}
-
-/// The cover: a third of a page of air, the title large in the accent colour, one grey line per
-/// cover line, then a page break so the document starts on its own page.
-fn cover_page(title: &str, lines: &[String]) -> Vec<Child> {
-    let mut out = vec![Child::p(
-        d::Paragraph::new()
-            .style("Title")
-            .line_spacing(d::LineSpacing::new().before(3400).after(300))
-            .add_run(d::Run::new().add_text(title).size(80)),
-    )];
-    for line in lines {
-        out.push(Child::p(
-            d::Paragraph::new()
-                .line_spacing(d::LineSpacing::new().before(0).after(120))
-                .add_run(d::Run::new().add_text(line).size(28).color("555555")),
-        ));
-    }
-    out.push(Child::p(
-        d::Paragraph::new().add_run(d::Run::new().add_break(d::BreakType::Page)),
-    ));
-    out
 }
 
 pub fn to_docx(
@@ -122,6 +104,8 @@ pub fn to_docx(
     };
     let mut w = Writer {
         accent: accent.clone(),
+        brand: theme.brand.clone(),
+        char_twips: theme.char_twips(CHAR_TWIPS, 10.0),
         // docx-rs always writes a default numbering definition with id 1; reusing
         // that id would give the file two definitions with the same id.
         next_numbering: 2,
@@ -131,15 +115,12 @@ pub fn to_docx(
         nested: 0,
     };
 
-    let mut children = if theme.cover.is_some() {
-        cover_page(&doc.title, &theme.cover_lines())
-    } else {
-        vec![Child::p(
-            d::Paragraph::new()
-                .style("Title")
-                .add_run(d::Run::new().add_text(&doc.title)),
-        )]
+    let brand = theme.brand.as_deref();
+    let opening = match theme.cover {
+        Some(_) => docx_brand::cover(&doc.title, &theme.cover_lines(), brand),
+        None => docx_brand::title(&doc.title, brand),
     };
+    let mut children: Vec<Child> = opening.into_iter().map(Child::p).collect();
     if theme.toc {
         // Not a heading style, so the contents do not list themselves.
         children.push(Child::p(
@@ -176,19 +157,13 @@ pub fn to_docx(
                 .after(120),
         )
         .page_size(11906, 16838)
-        .page_margin(
-            d::PageMargin::new()
-                .top(1247)
-                .bottom(1361)
-                .left(1134)
-                .right(1134),
-        )
+        .page_margin(docx_brand::margins(theme))
         .add_style(
             d::Style::new("Title", d::StyleType::Paragraph)
                 .name("Title")
                 .size(48)
                 .bold()
-                .color(&accent)
+                .color(brand.map_or(accent.as_str(), |b| b.title_color()))
                 .line_spacing(d::LineSpacing::new().before(0).after(200)),
         );
     for (n, size) in [40usize, 32, 28, 26, 24, 22].into_iter().enumerate() {
@@ -218,14 +193,8 @@ pub fn to_docx(
     }
     footer = footer.add_page_num(d::PageNum::new());
     docx = docx.footer(d::Footer::new().add_paragraph(footer));
-    if let Some(header_text) = theme.header_line() {
-        docx = docx.header(
-            d::Header::new().add_paragraph(
-                d::Paragraph::new()
-                    .align(d::AlignmentType::Left)
-                    .add_run(d::Run::new().add_text(header_text).size(16).color("777777")),
-            ),
-        );
+    if let Some(header) = docx_brand::header(theme) {
+        docx = docx.header(header);
     }
     if theme.cover.is_some() {
         // The cover carries no header and no page number. The library numbers header files with
@@ -469,7 +438,7 @@ impl Writer {
             .saturating_sub(indent.max(0) as usize)
             .saturating_sub(self.nested * BOX_INSET)
             .max(2000);
-        let (widths, size) = column_widths(t, available);
+        let (widths, size) = column_widths(t, available, self.char_twips);
         let tight = d::LineSpacing::new().before(0).after(0);
         let mut rows = Vec::new();
         let header: Vec<d::TableCell> = (0..n)
@@ -503,7 +472,9 @@ impl Writer {
                 .cant_split()
                 .row_height(HEADER_ROW_MARK),
         );
-        for row in &t.rows {
+        for (at, row) in t.rows.iter().enumerate() {
+            let brand = self.brand.as_ref().filter(|_| at % 2 == 1);
+            let band = brand.map(|b| b.band.clone());
             let cells: Vec<d::TableCell> = (0..n)
                 .map(|i| {
                     let content = row.get(i).map(Vec::as_slice).unwrap_or(&[]);
@@ -518,9 +489,13 @@ impl Writer {
                         content,
                         &fmt,
                     );
-                    d::TableCell::new()
+                    let cell = d::TableCell::new()
                         .width(widths[i], d::WidthType::Dxa)
-                        .add_paragraph(p)
+                        .add_paragraph(p);
+                    match &band {
+                        Some(fill) => cell.shading(d::Shading::new().fill(fill)),
+                        None => cell,
+                    }
                 })
                 .collect();
             rows.push(d::TableRow::new(cells).cant_split());
@@ -601,7 +576,8 @@ impl Writer {
                 Inline::Link { url, content } => {
                     let linked = Fmt {
                         underline: true,
-                        color: Some(self.accent.clone()),
+                        // Not in a table header, whose text is white on the accent.
+                        color: fmt.color.clone().or_else(|| Some(self.accent.clone())),
                         ..fmt.clone()
                     };
                     if is_external(url) {
@@ -641,7 +617,7 @@ impl Writer {
 
     /// A drawn chart as a picture, or `None` when it cannot be drawn (the table is written instead).
     fn chart_picture(&mut self, chart: &crate::chart::Chart) -> Option<d::Pic> {
-        let png = crate::render::chart_png(chart, &self.accent)?;
+        let png = crate::render::chart_png(chart, &self.accent, self.brand.as_deref())?;
         let (w, h) = image::ImageReader::new(Cursor::new(&png))
             .with_guessed_format()
             .ok()?
@@ -699,12 +675,12 @@ const CHAR_TWIPS: f64 = 108.0;
 const CELL_PAD: usize = 220;
 
 /// Column widths for `t` that fit `available`, and the text size to use.
-fn column_widths(t: &Table, available: usize) -> (Vec<usize>, usize) {
+fn column_widths(t: &Table, available: usize, char: f64) -> (Vec<usize>, usize) {
     let fit = crate::table_fit::fit(
         t,
         available,
         &crate::table_fit::Type {
-            char: CHAR_TWIPS,
+            char,
             pad: CELL_PAD,
             scales: &[1.0, 0.85],
         },
@@ -1292,7 +1268,7 @@ mod tests {
         let Block::Table(t) = &doc.blocks[0] else {
             panic!("{:?}", doc.blocks)
         };
-        let (w, _) = column_widths(t, TEXT_WIDTH);
+        let (w, _) = column_widths(t, TEXT_WIDTH, CHAR_TWIPS);
         assert_eq!(w.iter().sum::<usize>(), TEXT_WIDTH);
         assert!(w[0] >= 26 * 108 + CELL_PAD && w[1] < 1_000, "{w:?}");
     }

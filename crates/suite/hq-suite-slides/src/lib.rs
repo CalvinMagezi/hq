@@ -4,9 +4,15 @@
 //! each level 2 heading a card. `hq-suite-adapter` reads the note and writes the file; this crate
 //! only turns text into bytes.
 
+use std::sync::Arc;
+
+use hq_export::BrandLook;
+
+pub mod brand;
 pub mod deck;
 pub mod pptx;
 
+pub use brand::{CardFrame, Opening};
 pub use deck::{Card, Deck, Item, Kind, Layout, Look, Run, Speed, Transition};
 pub use pptx::{Picture, PictureLoader, PptxError, PptxReport, render_pptx};
 
@@ -29,7 +35,20 @@ pub fn pptx_from_markdown_with(
     accent: Option<&str>,
     load: PictureLoader<'_>,
 ) -> Result<(Deck, Vec<u8>, PptxReport), PptxError> {
+    pptx_for_brand(title, markdown, accent, None, load)
+}
+
+/// As [`pptx_from_markdown_with`], with a brand's logo, fonts, colours and title style. `accent`
+/// still wins over the brand's dark colour.
+pub fn pptx_for_brand(
+    title: &str,
+    markdown: &str,
+    accent: Option<&str>,
+    brand: Option<Arc<BrandLook>>,
+    load: PictureLoader<'_>,
+) -> Result<(Deck, Vec<u8>, PptxReport), PptxError> {
     let mut deck = Deck::from_markdown(title, markdown);
+    deck.brand = brand;
     deck.accent = accent.map(str::to_string);
     let (bytes, report) = render_pptx(&deck, load)?;
     Ok((deck, bytes, report))

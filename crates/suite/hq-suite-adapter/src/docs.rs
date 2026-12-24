@@ -17,7 +17,7 @@ struct NoteForRender {
     rel: String,
     title: String,
     body: String,
-    /// What the frontmatter asks of a Word file (`suite_toc`, `suite_header`).
+    /// What the frontmatter asks of a Word file (`suite_toc`, `suite_header`, `suite_brand`).
     docx: hq_suite_docs::DocxOptions,
 }
 
@@ -39,7 +39,10 @@ fn read_note(vault: &Path, note: &Path) -> Result<NoteForRender> {
     });
     // Review comments never reach a rendered file, and `[[Projects/Kitende]]` reads as "Kitende".
     let body = plain_links(vault, &rel, &hq_suite_md::strip_comments(body_of(&text)));
-    let docx = hq_suite_docs::DocxOptions::from_frontmatter(doc.frontmatter());
+    let docx = hq_suite_docs::DocxOptions {
+        brand: hq_export::BrandLook::of_note(vault, &text)?,
+        ..hq_suite_docs::DocxOptions::from_frontmatter(doc.frontmatter())
+    };
     Ok(NoteForRender {
         rel,
         title,
@@ -154,10 +157,11 @@ pub fn render_slides(vault: &Path, note: &Path, out: Option<&Path>) -> Result<Sl
     let n = read_note(vault, note)?;
     let dir = n.rel.rsplit_once('/').map_or("", |(d, _)| d).to_string();
     let load = |src: &str| load_picture(vault, &dir, src);
-    let (deck, bytes, report) = hq_suite_slides::pptx_from_markdown_with(
+    let (deck, bytes, report) = hq_suite_slides::pptx_for_brand(
         &n.title,
         &n.body,
         n.docx.accent.as_deref(),
+        n.docx.brand.clone(),
         &load,
     )
     .map_err(|e| anyhow::anyhow!("{e}"))?;
@@ -198,6 +202,7 @@ fn deck_of(vault: &Path, note: &Path) -> Result<(hq_suite_slides::Deck, Loader)>
     let dir = n.rel.rsplit_once('/').map_or("", |(d, _)| d).to_string();
     let mut deck = hq_suite_slides::Deck::from_markdown(&n.title, &n.body);
     deck.accent = n.docx.accent.clone();
+    deck.brand = n.docx.brand.clone();
     let root = vault.to_path_buf();
     let load: Loader = Box::new(move |src| load_picture(&root, &dir, src));
     Ok((deck, load))
