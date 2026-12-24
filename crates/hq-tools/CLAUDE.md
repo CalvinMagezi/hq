@@ -126,6 +126,10 @@ Notes for working under `crates/hq-tools/`, moved out of the root `CLAUDE.md` so
   mistyped argument gets a specific error with the closest real name and the call shape; `"5"` for 5 is
   fixed. Opt in only when the schema lists every argument `execute` reads: one it does not list is
   refused. Runtime `_hq_*` keys are never checked. Today: `session_search`, `tool_output_read`.
+- **Never a card for a call that cannot run.** A tool that asks the owner and needs a computer, a
+  program or a sign-in answers `HqTool::cannot_run_now` (`host_ready::blocked` for a computer). It is
+  asked just before the card and before an approval is spent; see
+  `docs/security/APPROVAL_DEAD_ENDS.md`.
 
 ## Skills and document generation (optional)
 

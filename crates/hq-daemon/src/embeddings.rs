@@ -17,8 +17,8 @@ use anyhow::Result;
 use hq_core::config::{Audience, EgressConfig, EmbeddingProvider, Recipient};
 use hq_db::Database;
 use hq_db::search::{
-    NOTEBOOKS_DIR, PathOutcome, content_hash, pending_embeddings, reconcile_path,
-    remove_path_everywhere, store_embedding_of,
+    NOTEBOOKS_DIR, PathOutcome, content_hash, pending_embeddings, reconcile_path, remove_note,
+    store_embedding_of,
 };
 use hq_memory::generate_embedding;
 use hq_vault::VaultClient;
@@ -229,7 +229,7 @@ fn forget_if_gone(
             // run. Its file is missing, so drop what is held for it. An absent Notebooks/ is a
             // missing mount as likely as an empty vault, so remove nothing then.
             PathOutcome::Ignored if vault_path.join(NOTEBOOKS_DIR).is_dir() => {
-                remove_path_everywhere(conn, &rel)?;
+                remove_note(conn, &rel)?;
                 Ok(PathOutcome::Removed)
             }
             other => Ok(other),

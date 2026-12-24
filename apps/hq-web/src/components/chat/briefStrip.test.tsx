@@ -1,8 +1,10 @@
 import { describe, expect, test } from 'bun:test'
 import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
-import { BriefCard, BriefReceipt, type BriefCardProps } from './BriefStrip'
+import { BriefCard, BriefReceipt, whyBriefFailed, type BriefCardProps } from './BriefStrip'
 import { toBrief, offeredTasks, type Brief } from '~/lib/briefsApi'
+import { HqHttpError } from '~/lib/hqAuth'
+import { readBriefFolded, writeBriefFolded } from '~/lib/briefFold'
 import { t, tn } from '~/strings'
 
 const morning: Brief = {
@@ -34,8 +36,8 @@ const evening: Brief = {
 }
 
 const noop = () => {}
-const draw = (brief: Brief, open = false) => {
-  const props: BriefCardProps = { brief, open, busy: false, error: null, onToggle: noop, onGotIt: noop, onSnooze: noop, onSkip: noop, onStart: noop, onChoose: noop, onRowAct: noop }
+const draw = (brief: Brief, open = false, folded = false) => {
+  const props: BriefCardProps = { brief, open, folded, busy: false, error: null, onToggle: noop, onFold: noop, onGotIt: noop, onSnooze: noop, onSkip: noop, onStart: noop, onChoose: noop, onRowAct: noop }
   return renderToStaticMarkup(createElement(BriefCard, props))
 }
 
@@ -71,6 +73,49 @@ describe('BriefCard', () => {
     expect(out).toContain(t('brief_skip'))
     expect(out.split(t('brief_skip')).length - 1).toBe(1)
     expect(out).toContain(t('brief_got_it'))
+  })
+})
+
+test('a refused tap says why, and only a fault says to try again', () => {
+  expect(whyBriefFailed(new HqHttpError('This brief has ended.', 409))).toBe('This brief has ended.')
+  expect(whyBriefFailed(new HqHttpError('database is locked', 500))).toBe(t('brief_failed'))
+  expect(whyBriefFailed(new TypeError('Failed to fetch'))).toBe(t('brief_failed'))
+})
+
+describe('the folded card', () => {
+  test('is its headline and one button that opens it again, whatever was open before', () => {
+    for (const open of [false, true]) {
+      const out = draw(evening, open, true)
+      expect(out).toContain(evening.headline)
+      expect(out).toContain('aria-expanded="false"')
+      expect(out).toContain(t('brief_unfold'))
+      expect(out.split('<button').length - 1).toBe(1)
+      expect(out).not.toContain('T-7 Tidy the notes')
+      expect(out).not.toContain('2 requests wait')
+    }
+  })
+
+  test('the whole card has a way to fold it', () => {
+    expect(draw(morning)).toContain(t('brief_fold'))
+  })
+
+  test('the choice is kept in the browser, and blocked storage reads as not folded', () => {
+    const g = globalThis as { window?: unknown }
+    const had = g.window
+    const store = new Map<string, string>()
+    try {
+      g.window = { localStorage: { getItem: (k: string) => store.get(k) ?? null, setItem: (k: string, v: string) => void store.set(k, v), removeItem: (k: string) => void store.delete(k) } }
+      expect(readBriefFolded()).toBe(false)
+      writeBriefFolded(true)
+      expect(readBriefFolded()).toBe(true)
+      writeBriefFolded(false)
+      expect(readBriefFolded()).toBe(false)
+      g.window = {}
+      writeBriefFolded(true)
+      expect(readBriefFolded()).toBe(false)
+    } finally {
+      g.window = had
+    }
   })
 })
 

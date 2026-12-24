@@ -57,6 +57,14 @@ impl LlmProvider for DummyProvider {
 
 /// A service with a registry containing one known leaf/text-only harness
 /// ("groq") and one known agentic harness ("claude-code").
+/// A shell a child is given whether or not the machine running the tests has a sandbox.
+fn unsandboxed_shell() -> crate::bash_sandbox::BashSettings {
+    crate::bash_sandbox::BashSettings {
+        sandbox: hq_core::config::BashSandboxMode::BestEffort,
+        ..Default::default()
+    }
+}
+
 fn service_with_fleet() -> AgentService {
     let entries: Vec<(String, Arc<dyn SessionBackend>)> = vec![
         (
@@ -312,6 +320,7 @@ fn a_confined_child_has_file_tools_and_no_shell() {
     let root = [std::path::PathBuf::from("/tmp/hq-confined")];
     let names = |confined: bool| -> Vec<String> {
         service_with_fleet()
+            .with_bash_settings(unsandboxed_shell())
             .build_inprocess_tools(&config, &provider, &root, confined, false, false)
             .iter()
             .map(|t| t.name().to_string())

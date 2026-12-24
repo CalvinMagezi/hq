@@ -1,4 +1,4 @@
-use anyhow::Result;
+use anyhow::{Context, Result};
 use hq_core::types::{Note, SystemContext};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -13,8 +13,9 @@ pub struct VaultClient {
 
 impl VaultClient {
     pub fn new(vault_path: PathBuf) -> Result<Self> {
-        if !vault_path.exists() {
-            std::fs::create_dir_all(&vault_path)?;
+        if !vault_path.is_dir() {
+            std::fs::create_dir_all(&vault_path)
+                .with_context(|| format!("cannot use {} as the vault", vault_path.display()))?;
         }
         // Every note writer in this process now locks across processes in this vault too.
         crate::note_lock::bind_vault(&vault_path);
@@ -206,6 +207,13 @@ impl VaultClient {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_vault_path_that_is_a_file_is_refused_by_name() {
+        let file = tempfile::NamedTempFile::new().unwrap();
+        let error = VaultClient::new(file.path().to_path_buf()).unwrap_err();
+        assert!(error.to_string().contains(file.path().to_str().unwrap()));
+    }
 
     fn note(path: &str) -> Note {
         Note {

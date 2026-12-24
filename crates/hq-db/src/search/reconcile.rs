@@ -238,10 +238,9 @@ pub(super) fn delete_content_rows(conn: &Connection, path: &str) -> Result<usize
     })
 }
 
-/// Remove every trace of a deleted note from the search state.
-///
-/// For a note that is gone. A move uses `remove_note` instead.
-pub fn remove_path_everywhere(conn: &Connection, path: &str) -> Result<()> {
+/// Remove what search holds of a note that was deleted or moved: its row, embedding, sync state,
+/// cached copy, list row and links.
+pub fn remove_note(conn: &Connection, path: &str) -> Result<()> {
     delete_content_rows(conn, path)?;
     Ok(())
 }
@@ -552,7 +551,7 @@ fn sync_tree(conn: &Connection, notebooks_dir: &Path, subtree: Option<&str>) -> 
         if indexable_rel_path(&path).is_some() && is_plain_note(vault_path, &path) {
             continue;
         }
-        match remove_path_everywhere(conn, &path) {
+        match remove_note(conn, &path) {
             Ok(()) => report.removed += 1,
             Err(e) => {
                 tracing::warn!(path = %path, error = %e, "vault sync: could not remove note");
@@ -686,7 +685,7 @@ pub fn repair_orphans(conn: &Connection, vault_path: &Path, apply: bool) -> Resu
             .map(String::from)
             .collect();
         for path in &orphans {
-            remove_path_everywhere(conn, path)?;
+            remove_note(conn, path)?;
         }
         report.removed = orphans.len();
     }

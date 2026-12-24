@@ -73,6 +73,12 @@ impl SessionBuilder {
             let memory_text = build_memory_context(&inputs.shared_db, &sys_ctx.memory, recent);
 
             let (mut machine_block, can_build_self) = machine_block(vault_path);
+            if crate::bash_sandbox::host_sandbox_status(&self.bash_settings(vault_path))
+                == crate::bash_sandbox::SandboxStatus::Refusing
+            {
+                machine_block =
+                    machine_block.map(|b| b.replace(hq_core::machine::SHELL_LINE, NO_SHELL_LINE));
+            }
             if self.config.profile == hq_core::config::Profile::Mobile {
                 machine_block = Some(format!(
                     "{}\n\n{PHONE_NOTE}",
@@ -224,6 +230,10 @@ on GitHub from here. On a computer, find or `git clone` the repository with `hos
 folder, start the helper with `harness_session_spawn` (its `host`, the task, a `hq/` worktree branch) and open its pull request \
 with `harness_session_publish`. None of these asks the owner. Ask with `ask_owner` only when \
 something is truly theirs to decide: spending money, deleting their work, publishing in public.";
+
+/// Instead of [`hq_core::machine::SHELL_LINE`] where `bash` is not offered.
+const NO_SHELL_LINE: &str =
+    "There is no `bash` tool here: run commands on a connected computer with `host_run`.";
 
 /// The machine block for the harness instructions, and whether this machine can build HQ itself.
 fn machine_block(vault_path: &Path) -> (Option<String>, bool) {

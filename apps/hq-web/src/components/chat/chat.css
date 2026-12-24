@@ -46,6 +46,10 @@ dialog.hq-sheet.hq-chats-sheet{top:120px;max-height:none}
 .hq-now{display:flex;flex-wrap:wrap;align-items:center;gap:8px;max-width:760px;margin:0 auto}
 .hq-now-item{display:inline-flex;align-items:center;gap:2px}
 .hq-brief{max-width:760px;margin:0 auto;display:flex;flex-direction:column;gap:6px}
+.hq-brief.is-folded{padding-top:0;padding-bottom:0}
+.hq-brief-fold{display:flex;align-items:center;gap:8px;width:100%;min-height:44px;margin:-10px 0;padding:0;border:0;background:none;color:inherit;font:inherit;text-align:left;cursor:pointer}
+.hq-brief.is-folded .hq-brief-fold{margin:0}
+.hq-brief-line{flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .hq-brief ul{margin:0;padding:0;list-style:none;display:flex;flex-direction:column;gap:4px}
 .hq-brief-group{display:flex;flex-direction:column;gap:2px}
 .hq-brief-row{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:6px}

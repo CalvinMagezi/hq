@@ -1,0 +1,1 @@
+On the phone, the Today card no longer offers to start tasks that are not there. It read a row with nothing to start as a task, so Start failed every time and Got it never showed. A tap HQ refuses now says why, a card answered elsewhere goes away by itself, a task with a long id can be started, and a task put off to tomorrow comes back the next morning.

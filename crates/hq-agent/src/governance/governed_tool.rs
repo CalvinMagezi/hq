@@ -315,6 +315,9 @@ impl GovernedTool {
         // Bypass mode never had the web policy, so a fetch is not put to the owner here.
         let note = self.ask_instead_note(args, false)?;
         let approval = self.owner_approval.as_ref()?;
+        if let Some(why) = self.cannot_run(args).await {
+            return Some(why);
+        }
         let because = super::AskedBecause {
             why: hq_db::owner_approvals::Why::Taint,
             tainted: self.taint.is_tainted(),
@@ -654,7 +657,7 @@ impl GovernedTool {
                 }
             }
         }
-        if let Some(denial) = self.unasked_denial(&args) {
+        if let Some(denial) = self.unasked_denial(&args).await {
             return Ok(text_result(denial));
         }
         if askable {
@@ -723,7 +726,7 @@ impl GovernedTool {
 
     /// In a tainted session with no approval store, what may not run because nobody can be
     /// asked; counted, and put in the owner's inbox as what was left for them.
-    fn unasked_denial(&self, args: &Value) -> Option<String> {
+    async fn unasked_denial(&self, args: &Value) -> Option<String> {
         if self.owner_approval.is_some() {
             return None;
         }
@@ -739,13 +742,17 @@ impl GovernedTool {
         // a card and the owner's yes resumes the chat, so the refusal is not the end of it.
         if self.taint.is_unattended()
             && let Some(raiser) = &self.park_raiser
-            && let Some(waiting) = raiser.raise(tool_name, args, self.taint.is_tainted())
         {
-            info!(
-                tool = tool_name,
-                "unattended turn: raised a card for the owner"
-            );
-            return Some(waiting);
+            if let Some(why) = self.cannot_run(args).await {
+                return Some(why);
+            }
+            if let Some(waiting) = raiser.raise(tool_name, args, self.taint.is_tainted()) {
+                info!(
+                    tool = tool_name,
+                    "unattended turn: raised a card for the owner"
+                );
+                return Some(waiting);
+            }
         }
         self.record_denial("denial threshold exceeded under the injection policy");
         warn!(tool = tool_name, denial = %denial, "tainted session with nobody to ask");
@@ -888,7 +895,7 @@ impl GovernedTool {
             if self.unattended_charter_cover(args) {
                 return None;
             }
-            let denial = self.unasked_denial(args);
+            let denial = self.unasked_denial(args).await;
             if denial.is_none() {
                 self.mark_unasked_probe(args);
             }
@@ -1028,6 +1035,10 @@ impl GovernedTool {
         if !asks || site_allowed {
             self.mark_unasked_probe(args);
             return None;
+        }
+        // Never a card for a call that could not run, nor an approval used up by one (`ready.rs`).
+        if let Some(why) = self.cannot_run(args).await {
+            return Some(why);
         }
         // Taint alone is what asked when no rule of the tool's own did.
         let why = if default_ask || always_ask {
@@ -1396,6 +1407,10 @@ impl AgentTool for GovernedTool {
 
     fn behavioral_prompt(&self) -> Option<&str> {
         self.inner.behavioral_prompt()
+    }
+
+    async fn cannot_run_now(&self, args: &Value) -> Option<String> {
+        self.inner.cannot_run_now(args).await
     }
 
     async fn execute(&self, id: &str, args: Value) -> Result<ToolResult> {
