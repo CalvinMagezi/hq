@@ -38,22 +38,78 @@ pub const KEEP_DAYS: i64 = 14;
 /// Changed paths a report names.
 pub const MAX_NAMED: usize = 12;
 
+/// The folders coding agents keep a project's settings in.
+const AGENT_FOLDERS: &[&str] = &[
+    ".claude",
+    ".cursor",
+    ".codex",
+    ".gemini",
+    ".agents",
+    ".opencode",
+    ".copilot",
+];
+/// What in one of those can start a program or say what the agent may do. The rest is text it
+/// reads (rules, skills, agents, commands).
+const AGENT_ORDERS: &[&str] = &[
+    "settings.json",
+    "settings.local.json",
+    "config.toml",
+    "config.json",
+    "cli.json",
+    "permissions.json",
+    "sandbox.json",
+    "environment.json",
+    "opencode.json",
+    "opencode.jsonc",
+    "hooks",
+    "hooks.json",
+    "mcp",
+    "mcp.json",
+    "mcp_config.json",
+    "mcp-config.json",
+    "plugin",
+    "plugins",
+];
+
 /// Whether `path` ends in a name another program takes orders from: git, in any folder that holds
-/// a `.git`, and a coding agent in its settings, hooks and tool servers. Those run later and with
-/// none of a command's limits, so a command nobody approved does not get to write one. In any
-/// case, as a Mac's disk does not tell them apart.
+/// a `.git`, and a coding agent or an editor in its settings, hooks and tool servers. Those run
+/// later and with none of a command's limits, so a command nobody approved does not get to write
+/// one. In any case, as a Mac's disk does not tell them apart.
 pub fn runs_later(path: &std::path::Path) -> bool {
     let mut names = path
         .components()
         .rev()
         .map(|c| c.as_os_str().to_string_lossy().to_ascii_lowercase());
-    match names.next().as_deref() {
-        Some(".git" | ".mcp.json") => true,
-        Some("settings.json" | "settings.local.json" | "hooks") => {
-            names.next().as_deref() == Some(".claude")
+    let Some(name) = names.next() else {
+        return false;
+    };
+    let folder = names.next().unwrap_or_default();
+    match folder.as_str() {
+        _ if matches!(
+            name.as_str(),
+            ".git" | ".mcp.json" | "opencode.json" | "opencode.jsonc"
+        ) =>
+        {
+            true
         }
-        _ => false,
+        ".github" => matches!(name.as_str(), "hooks" | "mcp.json"),
+        ".vscode" => matches!(name.as_str(), "mcp.json" | "tasks.json"),
+        // Copilot's own, below GitHub's.
+        "copilot" => {
+            names.next().as_deref() == Some(".github")
+                && matches!(name.as_str(), "settings.json" | "settings.local.json")
+        }
+        ".codex" if name == "rules" => true,
+        folder => AGENT_FOLDERS.contains(&folder) && AGENT_ORDERS.contains(&name.as_str()),
     }
+}
+
+/// Whether `name` is a folder that holds such files, so putting a whole folder there, or a link,
+/// brings them with it.
+pub fn holds_orders(name: &std::ffi::OsStr) -> bool {
+    let name = name.to_string_lossy().to_ascii_lowercase();
+    matches!(name.as_str(), ".git" | ".github" | ".vscode")
+        || AGENT_FOLDERS.contains(&name.as_str())
 }
 
 /// Whether `id` is a point id a host made.
@@ -178,5 +234,48 @@ mod tests {
         assert_eq!(command_head(&w(&["git", "reset", "--hard"])), "git reset");
         assert_eq!(command_head(&w(&["/bin/rm", "-rf", "build"])), "rm");
         assert_eq!(command_head(&w(&["git", "-C", "x"])), "git");
+    }
+
+    #[test]
+    fn what_a_later_program_takes_orders_from_is_told_from_text_it_reads() {
+        let runs = |p: &str| runs_later(std::path::Path::new(p));
+        for path in [
+            ".git",
+            "sub/.GIT",
+            ".mcp.json",
+            "app/.claude/settings.local.json",
+            ".claude/hooks",
+            ".cursor/hooks.json",
+            ".cursor/mcp.json",
+            ".codex/config.toml",
+            ".codex/rules",
+            ".gemini/settings.json",
+            ".agents/hooks.json",
+            ".github/copilot/settings.json",
+            ".github/hooks",
+            ".vscode/tasks.json",
+            "opencode.json",
+            ".opencode/plugins",
+        ] {
+            assert!(runs(path), "{path}");
+        }
+        for path in [
+            "",
+            "hooks",
+            "src/config.toml",
+            "settings.json",
+            "mcp.json",
+            ".claude/agents/a.md",
+            ".claude/rules",
+            ".cursor/rules",
+            ".agents/skills",
+            ".github/workflows/ci.yml",
+            ".vscode/settings.json",
+            "copilot/settings.json",
+            ".claude/worktrees/x/settings.json",
+        ] {
+            assert!(!runs(path), "{path}");
+        }
+        assert!(holds_orders(".Cursor".as_ref()) && !holds_orders("cursor".as_ref()));
     }
 }

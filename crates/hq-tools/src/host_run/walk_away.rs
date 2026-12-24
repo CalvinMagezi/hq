@@ -168,7 +168,7 @@ fn gives_orders(cwd: &str, word: &str) -> bool {
     path.ancestors().any(hq_core::restore_point::runs_later)
         || path
             .file_name()
-            .is_some_and(|name| name.eq_ignore_ascii_case(".claude"))
+            .is_some_and(hq_core::restore_point::holds_orders)
 }
 
 /// A shell line whose every step is ordinary work or a look, in one project folder.

@@ -85,7 +85,7 @@ pub(crate) const PROJECT_READONLY: &[&str] = &[
     ".claude/hooks",
 ];
 /// The folders those sit in, which must stay where they are.
-pub(crate) const PROJECT_PINNED: &[&str] = &[".git", ".claude"];
+const PROJECT_PINNED: &[&str] = &[".git", ".claude"];
 /// The open profile's one guard on writes: what the operator's own tools run
 /// from later, outside the sandbox, and so what an agent could plant code in to
 /// get past the wall around HQ's directory. Nothing an agent needs for

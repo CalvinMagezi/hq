@@ -154,6 +154,8 @@ fn a_file_another_program_takes_orders_from_is_not_ordinary_work() {
         sh("cd .claude && echo '{}' > settings.json"),
         sh("cd .claude && cp ./new/settings.json ."),
         sh("mkdir -p sub/.git && echo x > sub/.git/config"),
+        sh("mkdir -p .cursor .codex; echo '{}' > .cursor/hooks.json; echo x > .codex/config.toml"),
+        sh("mkdir -p .gemini && echo '{}' > .gemini/settings.json"),
         vec!["cp", "new.json", ".mcp.json"],
         vec!["mv", "agent", ".claude"],
         vec!["cp", "-r", "hooks", ".claude/"],

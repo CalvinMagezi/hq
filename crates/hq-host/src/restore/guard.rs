@@ -147,7 +147,7 @@ pub(super) fn untracked(dir: &Path) -> Result<(), Why> {
 }
 
 /// Most paths a command is closed off from one by one.
-const MAX_CLOSED: usize = 300;
+const MAX_CLOSED: usize = 1_000;
 
 /// What is in `dir` that a picture does not hold: git's own files, what git ignores, and
 /// repositories of their own. A command that nobody approved may change the rest of the folder,

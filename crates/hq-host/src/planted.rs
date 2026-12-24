@@ -16,15 +16,15 @@ use std::ffi::{OsStr, OsString};
 use std::os::unix::fs::{MetadataExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 
-use hq_core::restore_point::runs_later;
+use hq_core::restore_point::{holds_orders, runs_later};
 
-use crate::sandbox::{Opening, PROJECT_PINNED};
+use crate::sandbox::Opening;
 
 /// Most files and folders looked through before a command runs. After it there is no limit, or a
 /// command could hide what it leaves behind a pile of files.
 const MAX_ENTRIES: usize = 200_000;
 /// Most places closed off for what this file finds.
-const MAX_CLOSED: usize = 300;
+const MAX_CLOSED: usize = 1_000;
 /// What is added to a name.
 const ASIDE: &str = ".set-aside-by-hq";
 
@@ -54,8 +54,7 @@ fn is(name: &OsStr, other: &str) -> bool {
 
 fn acted_on(path: &Path, is_link: bool) -> bool {
     // A link under such a folder's name brings a whole folder of settings with it.
-    let folder = |name: &OsStr| PROJECT_PINNED.iter().any(|dir| is(name, dir));
-    runs_later(path) || (is_link && path.file_name().is_some_and(folder))
+    runs_later(path) || (is_link && path.file_name().is_some_and(holds_orders))
 }
 
 /// Looks through `project` without following a link, and not into what is in `closed`.
@@ -264,6 +263,8 @@ mod tests {
             ".claude/settings.json",
             ".claude/hooks/x.sh",
             ".claude/agents/kept.md",
+            ".cursor/hooks.json",
+            ".codex/config.toml",
             "app/.claude/settings.local.json",
             "src/.git/config",
             "lib/.GIT/hooks/post-checkout",
@@ -286,6 +287,8 @@ mod tests {
             ".claude/settings.json",
             ".claude/hooks",
             "app/.claude/settings.local.json",
+            ".cursor/hooks.json",
+            ".codex/config.toml",
             "app/.git",
             "src/.git",
             "src/.claude",
@@ -299,7 +302,7 @@ mod tests {
             assert!(fs::symlink_metadata(aside).is_ok(), "{file}: {said:?}");
             assert!(said.iter().any(|l| l.contains(&format!("renamed {file} "))));
         }
-        assert_eq!(said.len(), 10, "{said:?}");
+        assert_eq!(said.len(), 12, "{said:?}");
         for file in [".claude/agents/kept.md", "app/.claude/settings.json"] {
             assert!(project.join(file).exists(), "{file}");
         }
