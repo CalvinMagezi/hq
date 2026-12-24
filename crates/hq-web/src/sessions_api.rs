@@ -18,6 +18,7 @@ use std::sync::Arc;
 use crate::WsState;
 use crate::error::ApiError;
 use crate::session_driver::broadcast_sync;
+use crate::sign_out_watch::SignOutWatch;
 
 pub(crate) fn session_json(conn: &Connection, row: &HarnessSessionRow) -> anyhow::Result<Value> {
     let task = match row.mission_id.as_deref() {
@@ -620,6 +621,7 @@ pub(crate) async fn screen_stream_handler(
     State(state): State<Arc<WsState>>,
     AxumPath(id): AxumPath<String>,
     Query(q): Query<ScreenQuery>,
+    sign_out: SignOutWatch,
 ) -> Response {
     if let Err(e) = require_row(&state, &id) {
         return e.into_response();
@@ -629,10 +631,7 @@ pub(crate) async fn screen_stream_handler(
             .into_response();
     };
     // Like the chat socket, the view ends on a sign-out: it was opened with a credential that may be gone.
-    let mut auth_epoch = state.auth_epoch.subscribe();
-    let signed_out = async move {
-        let _ = auth_epoch.changed().await;
-    };
+    let signed_out = sign_out.signed_out();
     let state = StreamState {
         db: Arc::new(state.db.clone()),
         id,
@@ -1587,7 +1586,17 @@ mod tests {
         );
     }
 
-    async fn stream_body(state: &Arc<WsState>, sign_out_first: bool) -> String {
+    #[derive(PartialEq)]
+    enum SignOut {
+        BeforeItOpens,
+        OnceOpen,
+    }
+
+    async fn stream_body(state: &Arc<WsState>, sign_out: Option<SignOut>) -> String {
+        let watch = SignOutWatch::starting_now(state);
+        if sign_out == Some(SignOut::BeforeItOpens) {
+            state.end_web_sessions();
+        }
         let response = screen_stream_handler(
             State(state.clone()),
             AxumPath("hs-done".into()),
@@ -1595,9 +1604,10 @@ mod tests {
                 lines: None,
                 styled: None,
             }),
+            watch,
         )
         .await;
-        if sign_out_first {
+        if sign_out == Some(SignOut::OnceOpen) {
             state.end_web_sessions();
         }
         let body = tokio::time::timeout(
@@ -1618,8 +1628,11 @@ mod tests {
             .db
             .with_conn(|c| registry::set_status(c, "hs-done", registry::STATUS_STOPPED))
             .unwrap();
-        assert!(stream_body(&state, false).await.contains("event: screen"));
-        assert!(!stream_body(&state, true).await.contains("event: screen"));
+        assert!(stream_body(&state, None).await.contains("event: screen"));
+        for when in [SignOut::BeforeItOpens, SignOut::OnceOpen] {
+            let body = stream_body(&state, Some(when)).await;
+            assert!(!body.contains("event: screen"), "{body}");
+        }
     }
 
     #[tokio::test]
@@ -1632,6 +1645,7 @@ mod tests {
                 lines: None,
                 styled: None,
             }),
+            SignOutWatch::starting_now(&state),
         )
         .await;
         assert_eq!(stream.status(), StatusCode::NOT_FOUND);

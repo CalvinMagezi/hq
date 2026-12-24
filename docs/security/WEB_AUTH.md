@@ -239,7 +239,8 @@ out everywhere" can still tell HQ from a stranger before it acts on the 401. A n
 not base64url without padding, or not 16 to 64 bytes, gets a 400 and no answer; the length is
 checked before decoding. The route is not rate limited: one HMAC per request costs no more than
 the rest of the hello. Nothing else in HQ is signed with the web token, so the answer is good
-for nothing but this. Device tokens are not covered; the clients that check are the ones that
+for nothing but this. Whoever asks can test guesses against the answer, so the web token has to be
+long and random (`openssl rand -hex 32`); HQ warns at start about one shorter than 20 characters. Device tokens are not covered; the clients that check are the ones that
 hold the configured token (the Android app and the desktop app).
 
 Test vector (`crates/hq-core/src/server_proof.rs`): token `example-web-token`, nonce bytes
@@ -361,7 +362,8 @@ token, so a non-loopback bind still needs one at startup.
   (`Cache-Control: no-store`). It voids the pending device code before and after
   that transaction, and holds a lock that the code exchange also takes, so a code
   redeemed during a rotate cannot mint a token after it and two rotates run one at a
-  time (the second caller's token is the one that survives). It then voids socket
+  time (a second one that was waiting is refused with a 409, since the sign-in it came
+  with may be gone). It then voids socket
   tickets, closes every open chat socket and live session view (an epoch each one
   watches), revokes every claude.ai connector grant and closes the connector's
   approval window (`mcp_connector::revoke_all`), drops every Web Push subscription,
@@ -469,6 +471,30 @@ is set, which makes the skip a failure. CI should build the app and set it.
 `Content-Disposition: attachment` and `Content-Security-Policy: sandbox`, so
 opening one of those URLs cannot run script on HQ's origin. The PWA shows
 vault images through blob URLs, which this does not affect.
+
+## What a sign-out ends
+
+A request is let in once, when its headers arrive. Each one starts a `SignOutWatch`
+(`crates/hq-web/src/sign_out_watch.rs`) before its credential is looked at, and the watch ends
+what outlives that moment: the chat socket, a live session view, and a body still being sent.
+Handlers that hand out something a sign-in could be made from (a socket ticket, a device code)
+look at the watch after making it. Signing out one device also voids the pending device code.
+
+## Files the notes routes do not serve
+
+The vault folder also holds HQ's own state. `crates/hq-web/src/kept_files.rs` names it: everything
+under `_data/` except the notes in `finance`, `books` and `imports`, hidden files in `_system`,
+`_threads` and `_data`, hidden folders at the top, and `.git` anywhere. `WsState::path_allowed` answers 404 for it on every
+route that takes a vault path (read, write, asset, export, versions, tree and the Suite's), for every
+edition, also through a link that leads there. A new route that takes a vault path asks
+`path_allowed` first.
+
+## Connections
+
+`crates/hq-web/src/listen.rs` serves the web port and the paired-devices door. It holds at most 1,024
+connections, or half of the files the process may open if that is less, and closes one that sends no
+request for 150 seconds. A socket or a stream that was let in is not timed out. A chat frame is at
+most 4 MB; files go through `/api/chat/uploads`.
 
 ## Cross-origin requests
 

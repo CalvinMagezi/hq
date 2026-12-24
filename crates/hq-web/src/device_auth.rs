@@ -5,6 +5,7 @@
 
 use crate::WsState;
 use crate::error::ApiError;
+use crate::sign_out_watch::SignOutWatch;
 use axum::Json;
 use axum::extract::State;
 use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
@@ -116,7 +117,7 @@ impl DeviceCodes {
         (format_code(&code), expires_at)
     }
 
-    /// Voids the pending code, for a sign-out everywhere.
+    /// Voids the pending code, for a sign-out: the device that is gone may have asked for it.
     pub(crate) fn clear(&self) {
         self.ledger().pending = None;
     }
@@ -192,11 +193,18 @@ pub(crate) fn no_store(status: StatusCode, body: serde_json::Value) -> Response 
 }
 
 /// `POST /api/auth/device-code`: behind the web token, so only a signed-in device gets one.
-pub(crate) async fn device_code_handler(State(state): State<Arc<WsState>>) -> Response {
+pub(crate) async fn device_code_handler(
+    State(state): State<Arc<WsState>>,
+    sign_out: SignOutWatch,
+) -> Response {
     if !state.web_auth_enabled_async().await {
         return ApiError::not_found().into_response();
     }
     let (code, expires_at) = state.device_codes.issue(now());
+    if sign_out.is_over() {
+        state.device_codes.clear();
+        return StatusCode::UNAUTHORIZED.into_response();
+    }
     no_store(
         StatusCode::OK,
         json!({ "code": code, "expires_at": expires_at, "expires_in": CODE_TTL_SECS }),

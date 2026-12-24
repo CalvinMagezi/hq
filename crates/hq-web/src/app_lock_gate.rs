@@ -19,7 +19,6 @@ use axum::{
     middleware::Next,
     response::{IntoResponse, Response},
 };
-use serde::Deserialize;
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -93,14 +92,28 @@ pub(crate) fn hide_private_previews(state: &WsState) -> bool {
     state.db.with_conn(hq_db::app_lock::is_set).unwrap_or(true)
 }
 
-#[derive(Deserialize)]
+/// The parts of a frame the lock goes by. Each is read on its own, so one part of an unexpected
+/// type never hides which chat the frame is about.
 struct FrameRef {
-    #[serde(rename = "type")]
     kind: Option<String>,
     thread_id: Option<String>,
     private: Option<bool>,
     token: Option<String>,
     client_id: Option<String>,
+}
+
+impl FrameRef {
+    fn read(frame: &str) -> Option<Self> {
+        let v: serde_json::Value = serde_json::from_str(frame).ok()?;
+        let text = |key: &str| v.get(key).and_then(|x| x.as_str()).map(str::to_owned);
+        Some(Self {
+            kind: text("type"),
+            thread_id: text("thread_id"),
+            private: v.get("private").and_then(serde_json::Value::as_bool),
+            token: text("token"),
+            client_id: text("client_id"),
+        })
+    }
 }
 
 /// What to do with a frame a client sent.
@@ -168,7 +181,7 @@ impl SocketLock {
         if !frame.contains("\"thread_id\"") {
             return true;
         }
-        let Ok(f) = serde_json::from_str::<FrameRef>(frame) else {
+        let Some(f) = FrameRef::read(frame) else {
             return true;
         };
         let Some(tid) = f.thread_id.filter(|t| !t.is_empty()) else {
@@ -190,7 +203,7 @@ impl SocketLock {
     /// this socket's unlock (no token locks it), and a message, stop, send now or resume for a
     /// Private chat is refused while locked.
     pub(crate) fn inbound(&self, state: &WsState, text: &str) -> Inbound {
-        let Ok(f) = serde_json::from_str::<FrameRef>(text) else {
+        let Some(f) = FrameRef::read(text) else {
             return Inbound::Pass;
         };
         match f.kind.as_deref() {
@@ -368,6 +381,13 @@ mod tests {
                 client_id: Some("c1".into())
             }
         );
+        for odd in [r#""private":1"#, r#""token":{}"#, r#""client_id":7"#] {
+            let frame = format!(r#"{{"type":"chat","thread_id":"{secret}",{odd}}}"#);
+            assert!(
+                matches!(sock.inbound(&state, &frame), Inbound::Refuse { .. }),
+                "{odd}"
+            );
+        }
         for kind in ["stop", "send_now", "resume"] {
             let frame = format!(r#"{{"type":"{kind}","thread_id":"{secret}"}}"#);
             assert!(

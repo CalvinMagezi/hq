@@ -143,6 +143,15 @@ pub(crate) struct JobBody {
     job: String,
 }
 
+/// Refuses a path the notes routes do not serve (`WsState::path_allowed`), as if it were not there.
+fn may_open(state: &WsState, path: &str) -> Result<(), ApiError> {
+    if state.path_allowed(path) {
+        Ok(())
+    } else {
+        Err(ApiError::not_found())
+    }
+}
+
 /// A refusal or failure comes back as a sentence the app can show.
 fn refused(e: anyhow::Error) -> ApiError {
     ApiError::unprocessable(format!("{e:#}"))
@@ -161,6 +170,7 @@ pub(crate) async fn file_handler(
     State(state): State<Arc<WsState>>,
     Query(q): Query<PathQuery>,
 ) -> Result<impl IntoResponse, ApiError> {
+    may_open(&state, &q.path)?;
     let vault = state.vault_path.clone();
     let status = blocking(move || hq_suite_adapter::api::status(&vault, &q.path)).await?;
     Ok(Json(status))
@@ -291,6 +301,7 @@ pub(crate) async fn shrink_handler(
     State(state): State<Arc<WsState>>,
     Json(b): Json<PathBody>,
 ) -> Result<impl IntoResponse, ApiError> {
+    may_open(&state, &b.path)?;
     // Detached: a phone that gives up waiting must not cancel a shrink halfway, which would leave
     // pictures stored without a job and make the retry's saving look larger than it is.
     let vault = state.vault_path.clone();
@@ -385,6 +396,7 @@ pub(crate) async fn sheet_handler(
     State(state): State<Arc<WsState>>,
     Query(q): Query<SheetQuery>,
 ) -> Result<impl IntoResponse, ApiError> {
+    may_open(&state, &q.path)?;
     let vault = state.vault_path.clone();
     let view = blocking(move || {
         hq_suite_adapter::sheets::view(
@@ -403,6 +415,7 @@ pub(crate) async fn sheet_cell_handler(
     State(state): State<Arc<WsState>>,
     Json(b): Json<CellEdit>,
 ) -> Result<impl IntoResponse, ApiError> {
+    may_open(&state, &b.path)?;
     let vault = state.vault_path.clone();
     let path = b.path.clone();
     let view = blocking(move || {
@@ -427,6 +440,7 @@ pub(crate) async fn plot_handler(
     State(state): State<Arc<WsState>>,
     Query(q): Query<ShapeQuery>,
 ) -> Result<impl IntoResponse, ApiError> {
+    may_open(&state, &q.path)?;
     let vault = state.vault_path.clone();
     let narrow = q.narrow()?;
     let chart = blocking(move || {
@@ -443,6 +457,7 @@ pub(crate) async fn tile_handler(
     State(state): State<Arc<WsState>>,
     Query(q): Query<ShapeQuery>,
 ) -> Result<impl IntoResponse, ApiError> {
+    may_open(&state, &q.path)?;
     let vault = state.vault_path.clone();
     let narrow = q.narrow()?;
     let view = blocking(move || {
@@ -503,6 +518,7 @@ pub(crate) async fn blocks_handler(
     State(state): State<Arc<WsState>>,
     Query(q): Query<PathQuery>,
 ) -> Result<impl IntoResponse, ApiError> {
+    may_open(&state, &q.path)?;
     let vault = state.vault_path.clone();
     Ok(Json(
         blocking(move || hq_suite_adapter::blocks::list(&vault, &q.path)).await?,
@@ -513,6 +529,7 @@ pub(crate) async fn block_edit_handler(
     State(state): State<Arc<WsState>>,
     Json(b): Json<BlockBody>,
 ) -> Result<impl IntoResponse, ApiError> {
+    may_open(&state, &b.path)?;
     let vault = state.vault_path.clone();
     let (Some(index), Some(hash), Some(markdown)) = (b.index, b.hash.clone(), b.markdown.clone())
     else {
@@ -534,6 +551,7 @@ pub(crate) async fn block_insert_handler(
     State(state): State<Arc<WsState>>,
     Json(b): Json<BlockBody>,
 ) -> Result<impl IntoResponse, ApiError> {
+    may_open(&state, &b.path)?;
     let vault = state.vault_path.clone();
     let markdown = b.markdown.clone().unwrap_or_default();
     let after = b.index.zip(b.hash.clone());
@@ -557,6 +575,7 @@ pub(crate) async fn block_delete_handler(
     State(state): State<Arc<WsState>>,
     Json(b): Json<BlockBody>,
 ) -> Result<impl IntoResponse, ApiError> {
+    may_open(&state, &b.path)?;
     let vault = state.vault_path.clone();
     let (Some(index), Some(hash)) = (b.index, b.hash.clone()) else {
         return Err(ApiError::bad_request(

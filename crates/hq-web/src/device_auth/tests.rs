@@ -467,6 +467,43 @@ async fn signing_out_everywhere_closes_an_open_chat_socket() {
     server.abort();
 }
 
+#[tokio::test]
+async fn a_frame_far_larger_than_any_message_ends_the_socket() {
+    use futures::{SinkExt, StreamExt};
+    use tokio_tungstenite::tungstenite::{Message, client::IntoClientRequest};
+    let _serial = SERIAL.lock().await;
+    let (app, _state, _vault) = router_with_state(Some(TOKEN));
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let server = tokio::spawn(axum::serve(listener, app).into_future());
+    for (megabytes, stays_open) in [(3, true), (5, false)] {
+        let mut request = format!("ws://{addr}/ws").into_client_request().unwrap();
+        request
+            .headers_mut()
+            .insert("authorization", format!("Bearer {TOKEN}").parse().unwrap());
+        let (mut socket, _) = tokio_tungstenite::connect_async(request).await.unwrap();
+        let padding = "x".repeat(megabytes * 1024 * 1024);
+        let frame = serde_json::json!({"type": "nothing", "padding": padding}).to_string();
+        let _ = socket.send(Message::text(frame)).await;
+        let _ = socket
+            .send(Message::Ping(b"still here".as_slice().into()))
+            .await;
+        let ponged = tokio::time::timeout(SOCKET_CLOSE_WAIT, async {
+            loop {
+                match socket.next().await {
+                    None | Some(Err(_)) => return false,
+                    Some(Ok(frame)) if frame.is_close() => return false,
+                    Some(Ok(frame)) if frame.is_pong() => return true,
+                    Some(Ok(_)) => {}
+                }
+            }
+        })
+        .await;
+        assert_eq!(ponged, Ok(stays_open), "{megabytes} MB");
+    }
+    server.abort();
+}
+
 fn seed_push(state: &WsState, endpoint: &str, device: Option<&str>) {
     hq_db::push_subscriptions::upsert(&state.db, endpoint, "k", "a", None, device).unwrap();
 }

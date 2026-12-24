@@ -2,6 +2,7 @@
 
 mod api;
 pub mod hello;
+pub mod listen;
 mod status_ai;
 pub use api::HEALTH_SERVICE;
 pub use router::create_router;
@@ -48,6 +49,7 @@ mod handoff_api;
 mod helper_runs_api;
 mod helper_setup_api;
 mod host_state;
+mod kept_files;
 mod lane_quotas_api;
 mod list_etag;
 mod lock_guard;
@@ -92,6 +94,7 @@ mod settings_api;
 mod settings_cards;
 mod setup_api;
 mod shelf_api;
+mod sign_out_watch;
 mod standing_allow;
 mod star_api;
 pub mod stop_everything;
@@ -307,8 +310,12 @@ impl WsState {
     }
 
     /// Whether a client-supplied vault path may be read or written. Everything outside the
-    /// vault is refused elsewhere; under Lite, HQ's own and hidden folders are refused too.
+    /// vault is refused elsewhere. HQ's own state (`kept_files`) is refused in every edition;
+    /// under Lite, all of HQ's own and hidden folders are.
     pub(crate) fn path_allowed(&self, rel: &str) -> bool {
+        if kept_files::is_kept(rel) || kept_files::leads_to_kept(&self.vault_path, rel) {
+            return false;
+        }
         !self.profile().is_lite() || !vault_api::lite_hides(rel)
     }
 
