@@ -10,7 +10,7 @@ use std::collections::BTreeMap;
 
 use serde_json::{Value, json};
 
-use crate::agent_host::{ExecAsk, ExecOutcome, HostBackend};
+use crate::agent_host::{ExecAsk, ExecOutcome, ExecWall, HostBackend};
 
 /// Most stack tags a profile keeps (the ones with the most changed lines).
 const MAX_TAGS: usize = 3;
@@ -174,6 +174,7 @@ fn gather_with(
             .collect(),
         cwd: cwd.to_string(),
         timeout_secs: Some(GIT_TIMEOUT_SECS),
+        wall: Some(ExecWall::Closed),
     })?;
     if done.timed_out || done.exit_code != Some(0) {
         return None;

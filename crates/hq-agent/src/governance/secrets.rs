@@ -198,6 +198,32 @@ fn always_denied_roots_with(
     roots
 }
 
+/// Whether `path` is one of HQ's own: its config and keys, its host's tokens, the Google sign-ins it
+/// works with, another process's environment. What is left of [`SecretTier::Always`] are the owner's
+/// own logins, which their Skip permissions switch opens (`skip_permissions.rs`).
+pub(super) fn is_hqs_own(path: &Path) -> bool {
+    let resolved = super::paths::resolve_for_check(path);
+    if is_proc_environ(path) || is_proc_environ(&resolved) {
+        return true;
+    }
+    let logins: Vec<PathBuf> = dirs::home_dir()
+        .map(|home| {
+            HOME_SECRET_PATHS
+                .iter()
+                .filter(|rel| !rel.starts_with(".hq/") && !rel.starts_with(".config/gws"))
+                .map(|rel| home.join(rel))
+                .collect()
+        })
+        .unwrap_or_default();
+    [path, resolved.as_path()].into_iter().any(|p| {
+        always_denied_roots()
+            .iter()
+            .any(|root| !logins.contains(root) && p.starts_with(root))
+            || is_gws_account_dir(p)
+            || is_hq_config_sibling(p)
+    })
+}
+
 fn is_always_secret_location(path: &Path, resolved: &Path) -> bool {
     if always_denied_roots()
         .iter()

@@ -333,7 +333,10 @@ These are in Thread A's open list and this design depends on them:
 
 - **The Keychain entry is readable by anything running as the owner that can call `security`.**
   An item written by `security add-generic-password` trusts the `security` binary, so another
-  process of the same user could read it without a prompt. HQ blocks that from helper shells
+  process of the same user could read it without a prompt. Since 2026-12-24 what it reads is of no
+  use alone: each value is encrypted (ChaCha20-Poly1305, bound to its entry's name) with a key in
+  `~/.hq/browser/logins.key` (`0600`), which helpers cannot read, and logins saved earlier are
+  encrypted when the host next starts. HQ also blocks the read from helper shells
   (command classes plus the sandbox) but not from a process outside HQ's control. A stronger store
   would be an item whose access list names only the signed `hq` binary, written through the
   Security framework. That needs a stable code signature, and dev builds do not have one, so every

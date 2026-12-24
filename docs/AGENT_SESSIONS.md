@@ -1296,8 +1296,9 @@ attested; the helper's `reason` is shown to the owner as its own words and never
   same arguments still returns the answer (an agent whose idle state the host cannot read needs to).
   A declined request is not asked twice; three declined or refused requests stop further ones.
 - **Ask the owner, every time,** for a read of exactly `~/.azure`, `~/.kube`, `~/.aws`,
-  `~/.config/gcloud` or `~/.config/gh` (see "Cloud logins" below). No profile and no standing rule covers it.
-- **Refuse**, without asking anyone, for other credentials (ssh and signing keys, anything inside a login
+  `~/.config/gcloud`, `~/.config/gh`, `~/.config/gws`, the Vercel folder (`com.vercel.cli`),
+  `~/.cargo/credentials.toml`, `~/.pypirc` or `~/.terraform.d/credentials.tfrc.json` (see "Cloud logins" below). No profile and no standing rule covers it.
+- **Refuse**, without asking anyone, for other credentials (ssh and signing keys, browser data, anything inside a login
   folder), HQ's own files, other agents' state, the home directory and its parents, `..`, relative paths
   and port 0.
 
@@ -1487,8 +1488,9 @@ stored text). The caller's own prompt is not typed, and the launch report now sa
 helper more, write it into the task description before starting it, or send it with
 `harness_session_send`, which shows the owner the exact text to approve.
 
-**Cloud logins** (`az`, `kubectl`, `aws`, `gcloud`, `gh`): a helper that needs one asks with
-`sandbox_request`, `fs_read` and exactly that folder (`~/.azure`). It always becomes an owner card, even
+**Cloud logins** (`az`, `kubectl`, `aws`, `gcloud`, `gh`, `gws`, `vercel`, and what `cargo`, `twine` and
+`terraform` keep in one file): a helper that needs one asks with `sandbox_request`, `fs_read` and exactly
+that folder or file (`~/.azure`). It always becomes an owner card, even
 when a profile or standing rule covers other reads, and the card offers only the one-session approval: no
 task, repository or starter choice. Approving reveals the folder read-only to that one session for up to a
 day, and the session restarts to pick it up. Anything the login can do, the helper can do while it runs, so
@@ -1504,7 +1506,7 @@ access, it appears in the Access view where one tap revokes it (and the grants i
 or another repository's rule never counts. Starter answers (`allow_starter`) now last 30 days.
 
 `az` cannot run from a read-only folder (it writes `az.json` and its token cache on every start and
-crashes with a permission error), so for `~/.azure` under the strict profile the host does not mount the
+crashes with a permission error), so for `~/.azure` the host does not mount the
 real folder. It copies it (without `logs`, `commands` and `telemetry`, at most 64 MB, no links) into
 `.hq-cloud/azure` in the helper's own worktree, mode 0700, with a `.gitignore` of `*` so git never sees it,
 and starts the helper with `AZURE_CONFIG_DIR` pointing at the copy. The copy is removed when the session
@@ -1532,7 +1534,7 @@ approving the walls one by one. `harness_session_spawn` takes `sandbox` and `san
 | `sandbox` | What the helper gets | Still walled |
 |---|---|---|
 | (left out) or `on` | The normal sandbox for the chat and the config | |
-| `off` | The open profile with the saved logins visible (`~/.azure`, `~/.aws`, `~/.kube`, `~/.config/gh`, `~/.ssh`, `.npmrc`, `.netrc`, `.git-credentials`): your whole filesystem, any network host, `az`, `gh` and git as in your terminal. Wins over a narrowed (strict) session | HQ's own tokens, `~/.hq`, the vault database, the config file, other agents' logins and other processes' environments |
+| `off` | The open profile with the saved logins visible (`~/.azure`, `~/.aws`, `~/.kube`, `~/.config/gh`, `~/.ssh`, `.npmrc`, `.netrc`, `.git-credentials` and the rest of the list in `docs/AGENT_HOST.md`): your whole filesystem, any network host, `az`, `gh` and git as in your terminal. Wins over a narrowed (strict) session | HQ's own tokens, `~/.hq`, the vault database, the config file, other agents' logins, your browsers' data and other processes' environments |
 | `none` | No sandbox at all (the host's `mode: none`) | Nothing: HQ's tokens, `~/.hq` and the vault database are readable too |
 
 **Every start is asked.** The call is in the always-ask class: your chat shows an approval card in every

@@ -120,9 +120,12 @@ fn ran(text: &str) -> bool {
 }
 
 #[tokio::test]
-async fn with_no_walk_away_a_script_asks() {
+async fn with_no_walk_away_a_script_outside_the_work_folders_can_only_look() {
     let away = Away::new("hq/feature-1");
     let text = away.host(&["python3", "scripts/gen.py"]).await;
+    let sealed = hq_tools::host_run::everyday::SEALED_ARG;
+    assert!(ran(&text) && text.contains(sealed), "{text}");
+    let text = away.host(&["npx", "tsc", "--noEmit"]).await;
     assert!(text.contains(ASKED), "{text}");
 }
 
@@ -293,7 +296,8 @@ async fn outside_text_does_not_end_walk_away_cover() {
     // that force a card by themselves, still ask (see `docs/security/WALK_AWAY.md`).
     // A settings change after outside text is a rule of its own (`injection_verdict`), not the
     // charter's: it still asks. It is on the list the owner is shown (`docs/security/WALK_AWAY.md`).
-    let text = away.call("model_switch", json!({}), true).await;
+    let switch = json!({"model": "expensive"});
+    let text = away.call("model_switch", switch, true).await;
     assert!(!ran(&text), "{text}");
     let text = away
         .call("host_run", away.sh(&["python3", "scripts/gen.py"]), true)
@@ -487,7 +491,9 @@ async fn what_is_checked_out_is_read_on_the_computer_the_command_names() {
     };
     say("rebasing-main", "acme/app", rebasing);
     let run = async |name: &str, argv: &[&str]| {
-        let args = json!({"host": "laptop", "cwd": folder(name), "argv": argv});
+        // As a call everyday mode leaves alone, so the walk-away is what decides.
+        let args =
+            json!({"host": "laptop", "cwd": folder(name), "argv": argv, "full_access": true});
         away.call("host_run", args, false).await
     };
     let commit = ["git", "commit", "--amend", "--no-edit"];
@@ -502,7 +508,7 @@ async fn what_is_checked_out_is_read_on_the_computer_the_command_names() {
     // `git -C` from the parent is that folder.
     let dir = folder("on-main");
     let args = json!({"host": "laptop", "cwd": "/Users/alice/Documents/GitHub",
-        "argv": ["git", "-C", dir, "commit", "--amend", "--no-edit"]});
+        "argv": ["git", "-C", dir, "commit", "--amend", "--no-edit"], "full_access": true});
     let text = away.call("host_run", args, false).await;
     assert!(text.contains(SET_ASIDE), "{text}");
 }

@@ -20,6 +20,7 @@ allowed_back_edges = [
 [layers]
 # 1: free of the tangle
 helper_catalog = 1
+skip_rules = 1
 inbox_clear = 1
 write_policy = 1
 note_index = 1
@@ -36,6 +37,7 @@ brand = 1
 approvals_census = 1
 egress_gate = 1
 egress_report = 1
+email_reply = 1
 budget_status = 1
 convert = 1
 look_at_image = 1
@@ -133,6 +135,7 @@ scorecard = 19
 contacts = 19
 context_gateway = 19
 device_actions = 19
+skip_permissions = 19
 finance = 19
 handoff = 19
 team_rollup = 19

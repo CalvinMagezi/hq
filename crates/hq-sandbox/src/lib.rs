@@ -34,6 +34,10 @@ pub struct HiddenDir {
 pub struct ReadRestriction {
     pub root: PathBuf,
     pub allow: Vec<PathBuf>,
+    /// Whether `root` itself can be listed (the names in it, nothing of what they hold). A program
+    /// started there cannot tell its own folder on macOS without it. Seatbelt only: bubblewrap's
+    /// `root` is a new folder that holds what is let in and nothing else.
+    pub list_root: bool,
 }
 
 /// What the agent may reach over the network.
@@ -80,6 +84,11 @@ pub struct AgentSandbox {
     /// and `writable` then have nothing left to allow. Without it the filesystem
     /// is read-only apart from `project`, `writable` and `writable_files`.
     pub open_filesystem: bool,
+    /// The working directory is not writable either: a command that may only look.
+    pub readonly_project: bool,
+    /// No plugged in device and no other program (a board, a phone, a debugger, a signal), and
+    /// nothing left of a folder that is emptied: for a command nobody approved.
+    pub alone: bool,
     /// Directories the agent may write under (besides `project`).
     pub writable: Vec<PathBuf>,
     /// Files the agent may write, with their temporary siblings
@@ -171,6 +180,34 @@ pub fn wrap(
     }
 }
 
+/// What a command nobody approved is kept from on macOS besides files and the network, which
+/// bubblewrap does with its own `/dev` and pid namespace. Opening a serial port can reset the board
+/// on it, so that is closed to reads too; USB programs that use no such port go through IOKit. A
+/// system service does what it is asked with rights of its own (erase a disk, run a shortcut), so
+/// only looking up a user, logging and notices stay.
+const ALONE_DENIALS: &str = concat!(
+    r##"(deny file-read* file-write* file-ioctl"##,
+    r##" (regex #"^/dev/(cu|tty)\.") (regex #"^/dev/r?disk"))"##,
+    // Whatever the script calls it, a project's own secrets.
+    r##"(deny file-read-data file-write* (regex #"/\.env(\.[^/]*)?$"))"##,
+    // A second name inside a folder it may write would open a file outside it.
+    "(deny file-link)",
+    "(deny iokit-open)",
+    "(deny signal)(allow signal (target same-sandbox))",
+    "(deny mach-lookup)(allow mach-lookup",
+    " (global-name \"com.apple.system.opendirectoryd.libinfo\")",
+    " (global-name \"com.apple.system.logger\")",
+    " (global-name \"com.apple.system.notification_center\"))",
+);
+
+/// The directories the agent may write under.
+fn written_roots(s: &AgentSandbox) -> impl Iterator<Item = &PathBuf> {
+    (!s.readonly_project)
+        .then_some(&s.project)
+        .into_iter()
+        .chain(&s.writable)
+}
+
 /// The sandbox-exec profile. Rules later in the profile win, so the broad
 /// denials come first and the narrow allowances after them.
 pub fn seatbelt_profile(s: &AgentSandbox) -> String {
@@ -178,8 +215,7 @@ pub fn seatbelt_profile(s: &AgentSandbox) -> String {
 
     if !s.open_filesystem {
         p.push_str("(deny file-write*)");
-        let subpaths: Vec<String> = std::iter::once(&s.project)
-            .chain(&s.writable)
+        let subpaths: Vec<String> = written_roots(s)
             .map(|d| format!("(subpath {})", sbpl_string(d)))
             .collect();
         let files: Vec<String> = s
@@ -192,11 +228,14 @@ pub fn seatbelt_profile(s: &AgentSandbox) -> String {
                 ]
             })
             .collect();
-        p.push_str(&format!(
-            "(allow file-write* {} {})",
-            subpaths.join(" "),
-            files.join(" ")
-        ));
+        // An allow with nothing named would allow everything.
+        if !(subpaths.is_empty() && files.is_empty()) {
+            p.push_str(&format!(
+                "(allow file-write* {} {})",
+                subpaths.join(" "),
+                files.join(" ")
+            ));
+        }
     }
 
     if !s.readonly_files.is_empty() {
@@ -228,6 +267,10 @@ pub fn seatbelt_profile(s: &AgentSandbox) -> String {
             .allow
             .iter()
             .map(|a| format!("(subpath {})", sbpl_string(a)))
+            .chain(
+                r.list_root
+                    .then(|| format!("(literal {})", sbpl_string(&r.root))),
+            )
             .collect();
         if !allowed.is_empty() {
             p.push_str(&format!("(allow file-read-data {})", allowed.join(" ")));
@@ -268,9 +311,14 @@ pub fn seatbelt_profile(s: &AgentSandbox) -> String {
     if s.hide_other_processes {
         p.push_str("(deny process-info* (target others))");
     }
+    if s.alone {
+        p.push_str(ALONE_DENIALS);
+    }
     match &s.network {
         Network::Full => {}
-        Network::Off => p.push_str("(deny network-outbound (remote ip))"),
+        // Every kind, unix sockets included: a socket on this machine (a container runtime, a key
+        // agent, the name resolver) is a way out too.
+        Network::Off => p.push_str("(deny network*)"),
         Network::Proxy {
             port,
             unix_sockets,
@@ -314,6 +362,26 @@ pub fn seatbelt_profile(s: &AgentSandbox) -> String {
     p
 }
 
+/// What a host that runs as root must not hand on. Bubblewrap leaves root its capabilities, and
+/// with these a program inside could take the mounts that hide a directory away again, or read
+/// round them. It gives none to an ordinary user, for whom this changes nothing.
+const DROPPED_CAPABILITIES: &[&str] = &[
+    "--cap-drop",
+    "CAP_SYS_ADMIN",
+    "--cap-drop",
+    "CAP_SYS_PTRACE",
+    "--cap-drop",
+    "CAP_SYS_MODULE",
+    "--cap-drop",
+    "CAP_SYS_RAWIO",
+    "--cap-drop",
+    "CAP_SYS_CHROOT",
+    "--cap-drop",
+    "CAP_DAC_READ_SEARCH",
+    "--cap-drop",
+    "CAP_MKNOD",
+];
+
 /// The bubblewrap argv: read-only root, fresh `/dev` and `/proc` in a new pid
 /// namespace (so other processes' environments are out of reach), writable
 /// roots bound back in, hidden directories replaced by an empty tmpfs with only
@@ -356,6 +424,7 @@ pub fn bwrap_args(s: &AgentSandbox, argv: &[String]) -> Result<Vec<OsString>, Un
             "--die-with-parent",
             "--new-session",
         ])
+        .chain(DROPPED_CAPABILITIES)
         .map(OsString::from)
         .collect();
     for dir in &s.private_tmp {
@@ -367,7 +436,7 @@ pub fn bwrap_args(s: &AgentSandbox, argv: &[String]) -> Result<Vec<OsString>, Un
             args.extend(["--ro-bind".into(), path.into(), path.into()]);
         }
     }
-    for dir in std::iter::once(&s.project).chain(&s.writable) {
+    for dir in written_roots(s) {
         args.extend(["--bind".into(), dir.into(), dir.into()]);
     }
     // After the writable roots (a later bind would shadow a pin inside one) and
@@ -378,12 +447,7 @@ pub fn bwrap_args(s: &AgentSandbox, argv: &[String]) -> Result<Vec<OsString>, Un
         .pinned_dirs
         .iter()
         .filter(|d| d.is_dir())
-        .filter(|d| {
-            s.open_filesystem
-                || std::iter::once(&s.project)
-                    .chain(&s.writable)
-                    .any(|w| d.starts_with(w))
-        })
+        .filter(|d| s.open_filesystem || written_roots(s).any(|w| d.starts_with(w)))
         .collect();
     pins.sort_by_key(|d| d.components().count());
     for dir in pins {
@@ -420,6 +484,12 @@ pub fn bwrap_args(s: &AgentSandbox, argv: &[String]) -> Result<Vec<OsString>, Un
     }
     for file in &s.masked_files {
         args.extend(["--ro-bind".into(), "/dev/null".into(), file.into()]);
+    }
+    // A write to the emptied folder would seem to work and be gone at the end.
+    if s.alone {
+        for r in &s.read_restrictions {
+            args.extend(["--remount-ro".into(), (&r.root).into()]);
+        }
     }
     args.extend(["--chdir".into(), (&s.project).into(), "--".into()]);
     if let Some((port, relay)) = relay {
@@ -509,6 +579,12 @@ pub fn trusted_program(name: &str) -> Option<PathBuf> {
         );
     }
     Some(found)
+}
+
+/// `name` from the first of `dirs` where only root can write it, or `None` when every copy there
+/// is one the user could change.
+pub fn root_owned_program(name: &str, dirs: impl Iterator<Item = PathBuf>) -> Option<PathBuf> {
+    trusted_in(name, dirs)
 }
 
 /// True the first time this process sees `path`. The host asks for `gh` and `git` on every call, and
