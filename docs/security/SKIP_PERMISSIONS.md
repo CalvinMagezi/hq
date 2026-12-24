@@ -5,8 +5,8 @@ connected app it can reach, and asks you nothing. It is modelled on Claude Code'
 `--dangerously-skip-permissions`, with two short lists that still wait and a few things nothing opens.
 Turn it off for sensitive work: HQ then behaves as `docs/WHAT_HQ_ASKS.md` says.
 
-It takes the place of walk-away mode on the web and in the Mac app. The phone app keeps the walk-away
-clock until its own update (`docs/techdebt/walk-away-until-the-phone-app-has-the-switch.md`).
+It takes the place of walk-away mode in the phone app, on the web and in the Mac app. An older phone app
+still has the walk-away clock (`docs/techdebt/walk-away-until-the-phone-app-has-the-switch.md`).
 
 ## Turning it on and off
 
