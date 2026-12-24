@@ -57,7 +57,11 @@ pub fn read(pkg: &mut Package<'_>) -> Result<Book, ConvertError> {
         }
         let mut rows = Vec::new();
         collect_rows(table, &mut rows);
-        book.sheets.push(Sheet { name, rows });
+        book.sheets.push(Sheet {
+            name,
+            rows,
+            more: 0,
+        });
     }
     if book.sheets.is_empty() && book.hidden == 0 {
         return Err(ConvertError::InboundFailed(

@@ -1,4 +1,5 @@
 use super::*;
+use hq_convert::ingest::page::{Page, parse_page};
 
 pub(super) const JINA_READER_BASE: &str = "https://r.jina.ai/";
 // A genuinely empty extraction (nav labels only, no real copy) vs. a real
@@ -106,17 +107,49 @@ pub(super) fn looks_like_empty_spa_shell(extracted_text: &str, raw_html_len: usi
     false
 }
 
-/// Parsing hostile markup (tens of thousands of nested elements) is slow, so
-/// extraction runs off the async workers and is abandoned past this.
-const EXTRACT_TIMEOUT: Duration = Duration::from_secs(3);
+/// Longest a page may take to read. Reading runs off the async workers and is abandoned past this.
+const READ_TIMEOUT: Duration = Duration::from_secs(20);
 
-async fn off_thread<T: Send + 'static>(
-    work: impl FnOnce() -> Option<T> + Send + 'static,
-) -> Option<T> {
-    tokio::time::timeout(EXTRACT_TIMEOUT, tokio::task::spawn_blocking(work))
-        .await
-        .ok()?
-        .ok()?
+/// What one HTML page held.
+pub(super) struct ReadPage {
+    pub(super) content: String,
+    pub(super) method: &'static str,
+    /// The page nests too deeply, and only what comes before that was read.
+    pub(super) cut: bool,
+    /// Nothing but a client-rendered shell; `content` is what little text it has.
+    pub(super) shell: bool,
+}
+
+/// Main-content extraction first. A page that comes back as an empty client-rendered shell is
+/// recovered from its embedded JSON-LD or framework data. The plain conversion is kept if neither
+/// has anything.
+pub(super) fn read_page(html: &str, base: &str) -> ReadPage {
+    let Page { doc, cut } = parse_page(html);
+    // The converter calls itself once for each level, so it never sees a page that was cut.
+    let text = if cut {
+        all_text(&doc)
+    } else {
+        html_to_text(html, HTML_TEXT_WIDTH)
+    };
+    let found = |content, method| ReadPage {
+        content,
+        method,
+        cut,
+        shell: false,
+    };
+    if cut || !looks_like_empty_spa_shell(&text, html.len()) {
+        return match extract_article(&doc, base, text.len()) {
+            Some(article) => found(article.render(), METHOD_ARTICLE),
+            None => found(text, METHOD_HTML),
+        };
+    }
+    match embedded_text(&doc) {
+        Some(embedded) => found(embedded, METHOD_EMBEDDED),
+        None => ReadPage {
+            shell: true,
+            ..found(text, METHOD_HTML)
+        },
+    }
 }
 
 /// Environment switch for the third-party Jina Reader fallback: it is off unless this is set to
@@ -426,10 +459,8 @@ impl Fetcher<'_> {
         }
     }
 
-    /// Main-content extraction first. A page that comes back as an empty
-    /// client-rendered shell is recovered from its embedded JSON-LD or
-    /// framework data, then through Jina Reader if enabled; the original
-    /// extraction is kept if neither has anything.
+    /// Reads the page itself, then through Jina Reader if it is only a client-rendered shell and
+    /// that is enabled; the original text is kept if neither has anything.
     async fn extract_html(
         &self,
         url: &str,
@@ -437,20 +468,21 @@ impl Fetcher<'_> {
         html: String,
         notes: &mut Vec<String>,
     ) -> (String, &'static str) {
-        let html: std::sync::Arc<str> = html.into();
-        let text = html_to_text(&html, HTML_TEXT_WIDTH);
-        if !looks_like_empty_spa_shell(&text, html.len()) {
-            let (page, base, plain_len) = (html.clone(), final_url.to_string(), text.len());
-            let article = off_thread(move || extract_article(&page, &base, plain_len)).await;
-            return match article {
-                Some(article) => (article.render(), METHOD_ARTICLE),
-                None => (text, METHOD_HTML),
-            };
+        let base = final_url.to_string();
+        let reading = tokio::task::spawn_blocking(move || read_page(&html, &base));
+        let Ok(Ok(page)) = tokio::time::timeout(READ_TIMEOUT, reading).await else {
+            notes.push("this page could not be read: its HTML is too large or too tangled".into());
+            return (String::new(), METHOD_HTML);
+        };
+        if page.cut {
+            notes.push("the page nests thousands of elements inside each other and was read only up to there, so text may be missing".into());
         }
-        let page = html.clone();
-        if let Some(embedded) = off_thread(move || embedded_text(&page)).await {
+        if page.method == METHOD_EMBEDDED {
             notes.push("page is client-rendered; text recovered from the data embedded in its HTML, so it may be a summary rather than the full page".into());
-            return (embedded, METHOD_EMBEDDED);
+        }
+        let text = page.content;
+        if !page.shell {
+            return (text, page.method);
         }
         if self.jina_base.is_empty() {
             notes.push("page looks client-rendered and the Jina Reader fallback is disabled; text may be incomplete".into());

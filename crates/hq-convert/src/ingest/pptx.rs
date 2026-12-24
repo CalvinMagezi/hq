@@ -5,7 +5,10 @@ use std::collections::HashMap;
 
 use roxmltree::Node;
 
-use super::ir::{Block, Inline, ListItem, Parsed, Run, Table, clean_alt, is_mono_font, marked_alt};
+use super::ir::{
+    Block, Inline, ListItem, MAX_LIST_LEVEL, Parsed, Run, Table, clean_alt, is_mono_font,
+    marked_alt,
+};
 use super::package::{Package, attr, child, core_title, is, parse_xml, read_rels, resolve_part};
 use super::report::{LossKind, Losses};
 use crate::types::ConvertError;
@@ -333,7 +336,8 @@ impl Slide<'_> {
             let level = ppr
                 .and_then(|x| x.attribute("lvl"))
                 .and_then(|v| v.parse::<usize>().ok())
-                .unwrap_or(0);
+                .unwrap_or(0)
+                .min(MAX_LIST_LEVEL);
             let numbered = ppr.and_then(|x| child(x, A, "buAutoNum")).is_some();
             let bulleted = ppr.and_then(|x| child(x, A, "buChar")).is_some();
             let none = ppr.and_then(|x| child(x, A, "buNone")).is_some();

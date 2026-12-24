@@ -26,6 +26,29 @@ pub fn truncate_chars_ellipsis(s: &str, max: usize) -> String {
     format!("{}…", truncate_chars(s, max.saturating_sub(1)))
 }
 
+/// The longest ending [`short_file_name`] keeps, in bytes: `.numbers` and the like, but not the
+/// second half of a sentence with a full stop in it.
+const MAX_ENDING_BYTES: usize = 12;
+
+/// `name` cut to `max_bytes` with its ending (`.pdf`) kept, since the ending is what says how to
+/// read the file. File systems limit a name in bytes, so letters of two bytes or more count so.
+pub fn short_file_name(name: &str, max_bytes: usize) -> String {
+    if name.len() <= max_bytes {
+        return name.to_string();
+    }
+    let ending = name
+        .rfind('.')
+        .filter(|at| *at > 0)
+        .map(|at| &name[at..])
+        .filter(|e| (2..=MAX_ENDING_BYTES.min(max_bytes)).contains(&e.len()) && !e.contains(' '))
+        .unwrap_or("");
+    let mut cut = max_bytes - ending.len();
+    while !name.is_char_boundary(cut) {
+        cut -= 1;
+    }
+    format!("{}{ending}", name[..cut].trim_end())
+}
+
 /// Cut tool output to `max_bytes` on a char boundary and append the truncation note.
 ///
 /// `hint` lands inside the note's brackets, so a caller can add guidance.
@@ -72,6 +95,22 @@ pub fn counted(n: usize, word: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_long_file_name_keeps_its_ending() {
+        assert_eq!(short_file_name("a.pdf", 10), "a.pdf");
+        assert_eq!(short_file_name("quarterly report.pdf", 12), "quarterl.pdf");
+        assert_eq!(short_file_name("quarterly report.pdf", 14), "quarterly.pdf");
+        assert_eq!(short_file_name(&"é".repeat(9), 5), "éé");
+        assert_eq!(short_file_name("ééé.md", 6), "é.md");
+        // No ending, or a full stop in the middle of a sentence.
+        assert_eq!(short_file_name("abcdefgh", 4), "abcd");
+        assert_eq!(
+            short_file_name("Paid it. See the other one", 10),
+            "Paid it. S"
+        );
+        assert_eq!(short_file_name(".abcdefgh", 4), ".abc");
+    }
 
     #[test]
     fn truncate_chars_counts_characters_not_bytes() {

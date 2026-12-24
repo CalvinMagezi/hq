@@ -8,7 +8,7 @@
 //! the reply in-process through the company's gws connector.
 
 use crate::notif_gate::parse_event_header;
-use anyhow::Result;
+use anyhow::{Context, Result};
 use chrono::{DateTime, Utc};
 use hq_core::types::MailboxMessage;
 use serde::{Deserialize, Serialize};
@@ -17,13 +17,13 @@ use std::path::Path;
 const PENDING_FILE: &str = "_system/pending-emails.json";
 const TTL_HOURS: i64 = 24;
 
-/// Serializes `take_pending`'s read-modify-write against the pending-emails
-/// file. Telegram and Discord relays both run as tasks in the same `hq start
+/// Serializes every read-modify-write of the pending-emails file, so a draft added
+/// while another is being sent is not written over. Telegram and Discord relays both run as tasks in the same `hq start
 /// all` process and can race a rapid double-click/double-send on the same
 /// token; without this, two concurrent reads could both see the token still
 /// present and both fire the send. A `std::sync::Mutex` (not tokio's) is
 /// correct here since `take_pending` is itself synchronous file I/O.
-static TAKE_PENDING_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+static PENDING_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 /// True if this mailbox message is an email-triage event.
 pub fn is_email_triage(msg: &MailboxMessage) -> bool {
@@ -43,15 +43,16 @@ pub struct Triage {
 /// "fyi" classification) means no reply is drafted.
 pub fn parse_triage(llm: &str) -> Triage {
     let section = |name: &str| -> Option<String> {
-        let lower = llm.to_lowercase();
-        let key = format!("{}:", name.to_lowercase());
+        // ASCII case only: full case folding changes byte lengths, and these are byte offsets.
+        let lower = llm.to_ascii_lowercase();
+        let key = format!("{}:", name.to_ascii_lowercase());
         let start = lower.find(&key)? + key.len();
         // value runs to the next ALL-CAPS section header or end.
         let rest = &llm[start..];
         let end = ["CLASSIFICATION:", "SUMMARY:", "DRAFT:"]
             .iter()
             .filter_map(|h| {
-                let p = rest.to_uppercase().find(h)?;
+                let p = rest.to_ascii_uppercase().find(h)?;
                 if p > 0 { Some(p) } else { None }
             })
             .min()
@@ -101,15 +102,28 @@ struct PendingStore {
 }
 
 impl PendingStore {
-    fn load(vault_path: &Path, now: DateTime<Utc>) -> Self {
-        let mut s: PendingStore = std::fs::read_to_string(vault_path.join(PENDING_FILE))
-            .ok()
-            .and_then(|c| serde_json::from_str(&c).ok())
-            .unwrap_or_default();
+    /// A file that cannot be read is an error, not an empty list: the next save would drop every
+    /// draft in it. One that is not a list any more is set aside, since no later look would mend it.
+    fn load(vault_path: &Path, now: DateTime<Utc>) -> Result<Self> {
+        let path = vault_path.join(PENDING_FILE);
+        let mut s: PendingStore = match std::fs::read_to_string(&path) {
+            Ok(text) => match serde_json::from_str(&text) {
+                Ok(list) => list,
+                Err(e) => {
+                    let aside = path.with_extension(format!("broken-{}.json", now.timestamp()));
+                    std::fs::rename(&path, &aside)
+                        .with_context(|| format!("could not set a broken {PENDING_FILE} aside"))?;
+                    tracing::warn!(error = %e, kept = %aside.display(), "email: the list of waiting replies was broken, so it was set aside");
+                    PendingStore::default()
+                }
+            },
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => PendingStore::default(),
+            Err(e) => return Err(e).with_context(|| format!("could not read {PENDING_FILE}")),
+        };
         // prune expired
         s.items
             .retain(|p| now.signed_duration_since(p.created_at).num_hours() < TTL_HOURS);
-        s
+        Ok(s)
     }
     fn save(&self, vault_path: &Path) -> Result<()> {
         let path = vault_path.join(PENDING_FILE);
@@ -123,22 +137,26 @@ impl PendingStore {
 
 /// Store a pending send.
 pub fn add_pending(vault_path: &Path, pe: PendingEmail) -> Result<()> {
-    let mut store = PendingStore::load(vault_path, Utc::now());
+    let _guard = PENDING_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let mut store = PendingStore::load(vault_path, Utc::now())?;
     store.items.retain(|p| p.token != pe.token);
     store.items.push(pe);
     store.save(vault_path)
 }
 
-/// Take (remove + return) a pending send by token. None if missing/expired.
+/// Take (remove + return) a pending send by token. `Ok(None)` if missing/expired.
 /// Consuming and race-safe within one process: two concurrent calls for the
-/// same token can never both return `Some` (see `TAKE_PENDING_LOCK`).
-pub fn take_pending(vault_path: &Path, token: &str) -> Option<PendingEmail> {
-    let _guard = TAKE_PENDING_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    let mut store = PendingStore::load(vault_path, Utc::now());
-    let idx = store.items.iter().position(|p| p.token == token)?;
+/// same token can never both return `Some` (see `PENDING_LOCK`). An error means the
+/// removal was not saved, so the caller must not send: a second tap would send it again.
+pub fn take_pending(vault_path: &Path, token: &str) -> Result<Option<PendingEmail>> {
+    let _guard = PENDING_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let mut store = PendingStore::load(vault_path, Utc::now())?;
+    let Some(idx) = store.items.iter().position(|p| p.token == token) else {
+        return Ok(None);
+    };
     let pe = store.items.remove(idx);
-    let _ = store.save(vault_path);
-    Some(pe)
+    store.save(vault_path)?;
+    Ok(Some(pe))
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -163,11 +181,19 @@ pub async fn resolve_email_action(
     action: EmailAction,
     revision: Option<String>,
 ) -> Option<String> {
-    let pe = take_pending(vault_path, token)?;
+    let mut pe = match take_pending(vault_path, token) {
+        Ok(found) => found?,
+        Err(e) => {
+            tracing::warn!(error = %e, "email: the list of waiting replies could not be updated");
+            return Some(format!("Nothing was sent: {e:#}"));
+        }
+    };
     let reply = match action {
         EmailAction::Skip => format!("Skipped — \"{}\" won't be sent.", pe.subject),
         EmailAction::Send => {
-            let body = revision.unwrap_or(pe.draft);
+            if let Some(revised) = revision {
+                pe.draft = revised;
+            }
             // Falls back to the configured default company for legacy pending emails.
             let company_id = if pe.company_id.is_empty() {
                 hq_core::config::HqConfig::load_cached()
@@ -179,14 +205,30 @@ pub async fn resolve_email_action(
                 pe.company_id.clone()
             };
             let subject = format!("Re: {}", pe.subject);
-            match crate::email_send::send_via_company(&company_id, &pe.from, &subject, &body).await
+            match crate::email_send::send_via_company(&company_id, &pe.from, &subject, &pe.draft)
+                .await
             {
                 Ok(()) => "✅ Sent.".to_string(),
-                Err(e) => format!("⚠️ Send failed: {e}"),
+                Err(e) => failed_send(vault_path, pe, &e),
             }
         }
     };
     Some(reply)
+}
+
+/// Puts a reply that did not go out back in the list, with the owner's own wording if they
+/// changed it, so it can be sent again. Nothing sends it without them asking.
+fn failed_send(vault_path: &Path, pe: PendingEmail, error: &anyhow::Error) -> String {
+    let token = pe.token.clone();
+    match add_pending(vault_path, pe) {
+        Ok(()) => {
+            format!("⚠️ Send failed: {error}\nThe reply is kept. Try again with: send {token}")
+        }
+        Err(e) => {
+            tracing::warn!(error = %e, "email: an unsent reply could not be put back");
+            format!("⚠️ Send failed: {error}\nThe reply could not be kept either: {e:#}")
+        }
+    }
 }
 
 /// Parse a Telegram reply like "send a1b2c3", "skip a1b2c3", or
@@ -368,7 +410,7 @@ mod tests {
             item.body
         );
         assert!(
-            take_pending(tmp.path(), &token).is_some(),
+            take_pending(tmp.path(), &token).unwrap().is_some(),
             "the send command finds it"
         );
         assert!(
@@ -402,7 +444,7 @@ mod tests {
         let handles: Vec<_> = (0..8)
             .map(|_| {
                 let vault = vault.clone();
-                std::thread::spawn(move || take_pending(&vault, "racetok1").is_some())
+                std::thread::spawn(move || take_pending(&vault, "racetok1").unwrap().is_some())
             })
             .collect();
         let hits: usize = handles
@@ -502,11 +544,11 @@ mod tests {
             },
         )
         .unwrap();
-        let pe = take_pending(tmp.path(), "abc123").unwrap();
+        let pe = take_pending(tmp.path(), "abc123").unwrap().unwrap();
         assert_eq!(pe.message_id, "msg-1");
         assert_eq!(pe.draft, "the draft");
         // gone after take
-        assert!(take_pending(tmp.path(), "abc123").is_none());
+        assert!(take_pending(tmp.path(), "abc123").unwrap().is_none());
     }
 
     #[test]
@@ -607,7 +649,82 @@ mod tests {
             company_id: "acme".into(),
         };
         add_pending(tmp.path(), pe.clone()).unwrap();
-        let got = take_pending(tmp.path(), "abc123").unwrap();
+        let got = take_pending(tmp.path(), "abc123").unwrap().unwrap();
         assert_eq!(got.company_id, "acme");
+    }
+
+    fn waiting(token: &str) -> PendingEmail {
+        PendingEmail {
+            token: token.into(),
+            message_id: "msg-1".into(),
+            from: "x@example.com".into(),
+            subject: "Hello".into(),
+            draft: "the draft".into(),
+            created_at: Utc::now(),
+            company_id: "no-such-company".into(),
+        }
+    }
+
+    #[tokio::test]
+    async fn a_reply_that_did_not_go_out_is_kept_with_the_owners_wording() {
+        let tmp = TempDir::new().unwrap();
+        add_pending(tmp.path(), waiting("abc123")).unwrap();
+        let revised = Some("my own words".to_string());
+        let reply = resolve_email_action(tmp.path(), "abc123", EmailAction::Send, revised)
+            .await
+            .unwrap();
+        assert!(reply.contains("Send failed"), "{reply}");
+        assert!(reply.contains("send abc123"), "{reply}");
+        let kept = take_pending(tmp.path(), "abc123").unwrap().unwrap();
+        assert_eq!(kept.draft, "my own words");
+    }
+
+    #[tokio::test]
+    async fn an_unreadable_list_sends_nothing_and_a_broken_one_is_kept_aside() {
+        let tmp = TempDir::new().unwrap();
+        let path = tmp.path().join(PENDING_FILE);
+        // A directory in its place: there, and not readable as a file.
+        std::fs::create_dir_all(&path).unwrap();
+        assert!(add_pending(tmp.path(), waiting("abc123")).is_err());
+        let reply = resolve_email_action(tmp.path(), "abc123", EmailAction::Send, None)
+            .await
+            .unwrap();
+        assert!(reply.starts_with("Nothing was sent"), "{reply}");
+
+        std::fs::remove_dir(&path).unwrap();
+        std::fs::write(&path, "{ half a file").unwrap();
+        add_pending(tmp.path(), waiting("abc123")).unwrap();
+        assert!(take_pending(tmp.path(), "abc123").unwrap().is_some());
+        let kept = std::fs::read_dir(path.parent().unwrap())
+            .unwrap()
+            .map(|f| f.unwrap().path())
+            .find(|p| p.to_string_lossy().contains("broken-"))
+            .expect("the broken file is kept");
+        assert_eq!(std::fs::read_to_string(kept).unwrap(), "{ half a file");
+    }
+
+    #[test]
+    fn drafts_added_at_the_same_time_are_all_kept() {
+        let tmp = TempDir::new().unwrap();
+        std::thread::scope(|s| {
+            for n in 0..8 {
+                let vault = tmp.path();
+                s.spawn(move || add_pending(vault, waiting(&format!("tok{n}"))).unwrap());
+            }
+        });
+        for n in 0..8 {
+            let got = take_pending(tmp.path(), &format!("tok{n}")).unwrap();
+            assert!(got.is_some(), "draft {n} was lost");
+        }
+    }
+
+    #[test]
+    fn letters_that_change_length_with_case_do_not_break_the_reading() {
+        let t = parse_triage(
+            "İİİ CLASSIFICATION: needs-reply\nSUMMARY: the ﬁnal oﬀer ŉ ΐ\nDRAFT: Merhaba İpek",
+        );
+        assert!(t.needs_reply);
+        assert_eq!(t.summary, "the ﬁnal oﬀer ŉ ΐ");
+        assert_eq!(t.draft.as_deref(), Some("Merhaba İpek"));
     }
 }

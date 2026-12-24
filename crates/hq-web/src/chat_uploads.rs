@@ -27,7 +27,7 @@ pub(crate) const MAX_UPLOAD_BYTES: usize = 25 * 1024 * 1024;
 pub(crate) const MAX_ATTACHMENTS: usize = 10;
 /// Vault-relative folder every web upload lands under.
 const UPLOAD_DIR: &str = "_media/web";
-const MAX_NAME_CHARS: usize = 120;
+const MAX_NAME_BYTES: usize = 160;
 const FALLBACK_NAME: &str = "file";
 const MARKER_OPEN: &str = hq_agent::fold::ATTACHMENTS_OPEN;
 const MARKER_CLOSE: &str = hq_agent::fold::ATTACHMENTS_CLOSE;
@@ -197,9 +197,9 @@ pub(crate) fn sanitize_file_name(raw: &str) -> String {
                 '_'
             }
         })
-        .take(MAX_NAME_CHARS)
         .collect();
-    let trimmed = cleaned.trim().trim_start_matches('.').trim();
+    let short = hq_core::text::short_file_name(cleaned.trim(), MAX_NAME_BYTES);
+    let trimmed = short.trim_start_matches('.').trim();
     if trimmed.is_empty() {
         FALLBACK_NAME.to_string()
     } else {
@@ -375,9 +375,12 @@ mod tests {
         assert_eq!(sanitize_file_name(".env"), "env");
         assert_eq!(sanitize_file_name("a<b>|c.png"), "a_b__c.png");
         assert_eq!(sanitize_file_name("   "), FALLBACK_NAME);
-        assert_eq!(
-            sanitize_file_name(&"é".repeat(300)).chars().count(),
-            MAX_NAME_CHARS
+        assert_eq!(sanitize_file_name(&"é".repeat(300)).len(), MAX_NAME_BYTES);
+        // The ending says what the file is; without it HQ cannot read a long-named one.
+        let long = sanitize_file_name(&format!("{}.pdf", "Lease agreement ".repeat(20)));
+        assert!(
+            long.ends_with(".pdf") && long.len() <= MAX_NAME_BYTES,
+            "{long}"
         );
     }
 

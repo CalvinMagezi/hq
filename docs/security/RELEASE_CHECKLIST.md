@@ -36,9 +36,9 @@ must be green on that exact tag before anything is published.
       `FC:6B:48:A7:9F:DC:3D:EA:90:45:86:4B:7A:09:A0:F9:CC:99:2C:B2:40:66:A3:D6:43:91:FF:41:2A:07:29:5A`
       (the release workflow fails otherwise, through `scripts/release/android-check.sh`) and the
       app id is `online.agenthq.app`. The keystore (`ANDROID_RELEASE_KEYSTORE_B64`) exists only in the
-      `release` environment and in an offline backup; the build job deletes its decoded copy. The
-      keystore job runs Gradle and has no minisign key; the job that holds the minisign key runs no
-      build code. Plan: before 2027, register the app id and this signing key in Google's Android
+      `release` environment and in an offline backup; the signing job deletes its decoded copy. The
+      job that runs Gradle has no key at all; the jobs that hold the keystore and the minisign key run
+      no build code. Plan: before 2027, register the app id and this signing key in Google's Android
       developer verification (not enforced in Uganda earlier), and keep the key for the life of the id.
 - [ ] **Helper install lines.** The install line each helper row shows in HQ Hub (`crates/hq-desktop/src/helpers.rs`, `SPECS`) ships with HQ. Check each against the helper's own page before the release; helpers without a line must still have none.
 - [ ] **Personal defaults.** No owner-specific hostnames, paths or endpoints

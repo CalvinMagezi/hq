@@ -160,17 +160,6 @@ fn import_tool_lines(
             ),
         ),
     });
-    lines.push(if caps.pdf_tables {
-        Line("ok", "tables in PDFs are rebuilt from the page layout (pdftotext)".into())
-    } else {
-        Line(
-            "--",
-            format!(
-                "pdftotext not found: PDFs still import, but their tables come out as loose text. {}",
-                install("poppler-utils", "poppler")
-            ),
-        )
-    });
     lines.push(if caps.legacy_office {
         Line("ok", "old .doc, .ppt and .xls files open through LibreOffice".into())
     } else {
@@ -1572,29 +1561,22 @@ mod import_tool_tests {
     use super::*;
     use hq_convert::ingest::Capabilities;
 
-    fn caps(ocr: bool, pdf_tables: bool, legacy_office: bool) -> Capabilities {
-        Capabilities {
-            ocr,
-            pdf_tables,
-            legacy_office,
-        }
+    fn caps(ocr: bool, legacy_office: bool) -> Capabilities {
+        Capabilities { ocr, legacy_office }
     }
 
     #[test]
-    fn a_machine_with_everything_says_so_in_three_lines() {
-        let lines = import_tool_lines(&caps(true, true, true), true, false);
-        assert_eq!(
-            lines.iter().map(|l| l.0).collect::<Vec<_>>(),
-            ["ok", "ok", "ok"]
-        );
+    fn a_machine_with_everything_says_so_in_two_lines() {
+        let lines = import_tool_lines(&caps(true, true), true, false);
+        assert_eq!(lines.iter().map(|l| l.0).collect::<Vec<_>>(), ["ok", "ok"]);
     }
 
     #[test]
     fn a_bare_server_is_told_what_each_tool_buys_and_how_to_get_it() {
-        let lines = import_tool_lines(&caps(false, false, false), false, false);
+        let lines = import_tool_lines(&caps(false, false), false, false);
         assert_eq!(
             lines.iter().map(|l| l.0).collect::<Vec<_>>(),
-            ["warn", "--", "--"]
+            ["warn", "--"]
         );
         assert!(
             lines[0]
@@ -1604,15 +1586,12 @@ mod import_tool_tests {
             lines[0].1
         );
         assert!(lines[0].1.contains("blocked"), "{}", lines[0].1);
-        assert!(
-            lines[1].1.contains("loose text") && lines[1].1.contains("apt install poppler-utils")
-        );
-        assert!(lines[2].1.contains("libreoffice-writer") && lines[2].1.contains(".xls"));
+        assert!(lines[1].1.contains("libreoffice-writer") && lines[1].1.contains(".xls"));
     }
 
     #[test]
     fn ocr_without_pdftoppm_works_for_pictures_only() {
-        let lines = import_tool_lines(&caps(true, true, true), false, false);
+        let lines = import_tool_lines(&caps(true, true), false, false);
         assert_eq!(lines[0].0, "warn");
         assert!(
             lines[0].1.contains("scanned PDFs need pdftoppm"),
@@ -1623,16 +1602,16 @@ mod import_tool_tests {
 
     #[test]
     fn macos_is_pointed_at_brew() {
-        let lines = import_tool_lines(&caps(false, false, false), false, true);
+        let lines = import_tool_lines(&caps(false, false), false, true);
         assert!(
             lines[0].1.contains("brew install tesseract poppler"),
             "{}",
             lines[0].1
         );
         assert!(
-            lines[2].1.contains("brew install --cask libreoffice"),
+            lines[1].1.contains("brew install --cask libreoffice"),
             "{}",
-            lines[2].1
+            lines[1].1
         );
         assert!(lines.iter().all(|l| !l.1.contains("apt ")));
     }

@@ -59,6 +59,11 @@ impl HqTool for VaultReadTool {
         "vault_read"
     }
 
+    fn checks_arguments(&self) -> bool {
+        // The schema lists every argument `execute` reads.
+        true
+    }
+
     fn description(&self) -> &str {
         "Read a vault note by relative path. A long note comes back a page at a time: while `more` is true, call again with start_line = `next_start_line`."
     }

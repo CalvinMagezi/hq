@@ -11,7 +11,7 @@ use std::path::Path;
 use anyhow::Result;
 use hq_db::Database;
 use hq_db::memories_owner::add_tombstone;
-use hq_db::search::remove_path_everywhere;
+use hq_db::search::remove_note;
 use hq_vault::VaultClient;
 use rusqlite::OptionalExtension;
 use serde::Serialize;
@@ -92,7 +92,7 @@ pub fn forget(db: &Database, vault_path: &Path, id: i64) -> Result<Option<Forget
     for rel in notes {
         let file = vault_path.join(&rel);
         if file.is_file() && std::fs::remove_file(&file).is_ok() {
-            db.with_conn(|conn| remove_path_everywhere(conn, &rel))?;
+            db.with_conn(|conn| remove_note(conn, &rel))?;
             report.insight_notes_removed.push(rel);
         }
     }
@@ -236,7 +236,7 @@ fn drop_from_concept_pages(
         changed = true;
         if refs.is_empty() && only_what_hq_wrote(&note.content) {
             if std::fs::remove_file(vault_path.join(&rel)).is_ok() {
-                db.with_conn(|conn| remove_path_everywhere(conn, &rel))?;
+                db.with_conn(|conn| remove_note(conn, &rel))?;
                 report.concept_pages_removed += 1;
             }
         } else {

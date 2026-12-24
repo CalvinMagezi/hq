@@ -21,7 +21,13 @@ workflow cannot drop them without a test going red:
   tool-version    every tool installed with taiki-e/install-action names a version (`nextest@0.9.1`),
                   so a new release of a tool cannot break every pull request on its own.
   gate            every job of ci.yml is a need of `CI gate`, or is listed in NOT_IN_GATE with why.
-  gate-cannot-lie no job of ci.yml sets `continue-on-error: true`.
+  gate-cannot-lie no job of ci.yml sets `continue-on-error: true`, and one that runs `if: always()` to sum
+                  up other jobs needs `changes` too: when `changes` fails, those jobs are only skipped.
+  release-cache   a job that builds or signs what people install (RELEASE_WORKFLOWS) restores no cache.
+                  Any job on main can write one, so a cache would let other code into a signed release.
+  signing-builds  a job that reads a secret runs no build tool. Gradle, cargo, bun and npm run code from
+                  the internet, which must not share a machine with a signing key.
+  install-scripts `bun install` runs with `--ignore-scripts`, so a package cannot run code by being installed.
 
 Exit 0 when clean, 1 with one line per violation, 2 when the files cannot be read.
 """
@@ -54,10 +60,28 @@ NOT_IN_GATE = {
     "personal-data-denylist": "push to main only; pull requests get the scan from personal-data-pr.yml, which the gate awaits",
 }
 
+# Workflows whose jobs build or sign what people install.
+RELEASE_WORKFLOWS = {
+    "release.yml", "release-mac.yml", "windows-lite.yml", "desktop-release.yml", "docker.yml", "publish-npm.yml",
+    "pages.yml", "promote.yml",
+}
+# Workflows release.yml calls and that also run on their own, with the `if:` that keeps a cache step
+# out of the release.
+CALLED_BY_RELEASE = {"android.yml": "${{ !inputs.version }}"}
+# (workflow file, job id) -> why a job of a release workflow may restore a cache.
+CACHE_ALLOWED = {
+    ("release.yml", "test"): "only runs tests; nothing it builds is published",
+}
+
 GATE_JOB = "ci-gate"
 FIXTURES = [False]  # set by --fixtures; the stale-list check below is for the real files
 HOSTED = re.compile(r"^(ubuntu|macos|windows)-[\w.]+$")
 SECRET_REF = re.compile(r"secrets\.([A-Za-z0-9_]+)")
+CACHE_ACTION = re.compile(r"^(actions/cache(/restore)?|Swatinem/rust-cache|gradle/actions/setup-gradle)@")
+# These actions restore a cache of their own unless told not to: (action, input, value that turns it off).
+CACHES_UNLESS = (("oven-sh/setup-bun@", "no-cache", True), ("actions/setup-node@", "package-manager-cache", False))
+BUILD_TOOL = re.compile(r"(?:^|[\s;&|(/])(?:gradlew|cargo|bunx?|npm|npx|pnpm|yarn)\s", re.M)
+BUN_INSTALL = re.compile(r"\bbun (?:install|i)\b[^\n;&|]*")
 TOOLCHAIN_LINE = re.compile(r"^\s*RUST_TOOLCHAIN:\s*[\"']?([^\"'\s#]+)", re.M)
 
 
@@ -159,6 +183,20 @@ def check_file(path: Path) -> list[str]:
 
         for step in job.get("steps") or []:
             use = str(step.get("uses", ""))
+            run = str(step.get("run", ""))
+            if refs and BUILD_TOOL.search(run):
+                bad("signing-builds", jid, "a job that reads a secret runs a build tool; build in a job without secrets")
+            for cmd in BUN_INSTALL.findall(run):
+                if "--ignore-scripts" not in cmd:
+                    bad("install-scripts", jid, f"`{cmd.strip()}` without `--ignore-scripts`")
+            called = CALLED_BY_RELEASE.get(name)
+            if called or (name in RELEASE_WORKFLOWS and (name, jid) not in CACHE_ALLOWED):
+                caches = bool(CACHE_ACTION.match(use)) or any(
+                    use.startswith(action) and (step.get("with") or {}).get(key) is not off
+                    for action, key, off in CACHES_UNLESS
+                )
+                if caches and not (called and step.get("if") == called):
+                    bad("release-cache", jid, f"`{use.split('@')[0]}` restores a cache in a job that makes a release")
             if use.startswith("taiki-e/install-action@"):
                 tool = str((step.get("with") or {}).get("tool", ""))
                 for t in [x.strip() for x in tool.split(",") if x.strip()]:
@@ -167,6 +205,10 @@ def check_file(path: Path) -> list[str]:
 
         if name == "ci.yml" and job.get("continue-on-error") is True:
             bad("gate-cannot-lie", jid, "`continue-on-error: true` on a job lets a failure pass")
+        if name == "ci.yml" and "changes" in jobs and "always()" in str(job.get("if", "")):
+            needs = job.get("needs") or []
+            if "changes" not in ([needs] if isinstance(needs, str) else needs):
+                bad("gate-cannot-lie", jid, "`if: always()` without `changes` in `needs`, so its failure looks like a skip")
 
     if name == "ci.yml":
         gate = jobs.get(GATE_JOB)

@@ -1,6 +1,6 @@
 //! ingest-event processing worker — the "agents reason about events" layer.
 //!
-//! Drains the `agent-worker` mailbox on its own 20s loop. For each event it:
+//! Works through the `agent-worker` mailbox on its own loop, one message at a time. For each event it:
 //!   1. gate-filters (drops learned noise BEFORE spending any tokens),
 //!   2. reasons about it via the LLM router (terse triage),
 //!   3. writes a result note to `.vault/_events/<date>/`.
@@ -30,6 +30,15 @@ pub async fn run_agent_worker_loop(vault_path: PathBuf) {
         interval_secs = WORKER_LOOP_INTERVAL_SECS,
         "agent-worker: dedicated reasoning loop started"
     );
+    // What the last run was working on when it stopped.
+    match mailbox::put_back_unfinished(&vault_path, WORKER_MAILBOX) {
+        Ok(0) => {}
+        Ok(n) => info!(
+            events = n,
+            "agent-worker: picking up events a restart cut short"
+        ),
+        Err(e) => warn!(error = %e, "agent-worker: could not pick up unfinished events"),
+    }
     loop {
         // Armed before the drain, so a message that arrives during it wakes the next wait.
         let arrived = hq_core::mailbox::arrivals().notified();
@@ -48,21 +57,27 @@ pub async fn run_agent_worker_loop(vault_path: PathBuf) {
 /// Drain and process the worker mailbox. Returns the number of events reasoned
 /// about (drops are skipped without spending tokens and don't count).
 pub async fn run_agent_worker_cycle(vault_path: &Path) -> anyhow::Result<usize> {
-    let msgs = mailbox::receive_messages(vault_path, WORKER_MAILBOX)?;
-    if msgs.is_empty() {
+    let mut waiting = mailbox::take_each(vault_path, WORKER_MAILBOX)?.peekable();
+    if waiting.peek().is_none() {
         return Ok(0);
     }
     let router = LlmRouter::from_env();
     let mut processed = 0;
-    for msg in msgs {
-        match process_event(vault_path, &router, &msg).await {
-            Ok(true) => processed += 1,
-            Ok(false) => info!(from = %msg.from, "agent-worker: event gated as noise, skipped"),
+    for taken in waiting {
+        let from = taken.message.from.clone();
+        match process_event(vault_path, &router, &taken.message).await {
+            Ok(true) => {
+                processed += 1;
+                taken.done();
+            }
+            Ok(false) => {
+                info!(%from, "agent-worker: event gated as noise, skipped");
+                taken.done();
+            }
             Err(e) => {
-                // receive_messages already deleted the file; re-enqueue so a
-                // transient failure (disk, relay) retries instead of losing the event.
-                let _ = mailbox::send_message_quietly(vault_path, &msg);
-                warn!(error = %e, from = %msg.from, "agent-worker: processing failed, requeued");
+                // A transient failure (disk, relay) is tried again instead of losing the event.
+                taken.put_back();
+                warn!(error = %e, %from, "agent-worker: processing failed, tried again later");
             }
         }
     }

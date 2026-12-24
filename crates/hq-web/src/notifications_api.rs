@@ -18,6 +18,14 @@ use crate::standing_allow::{ALLOW_FOLDER_ACTION, ALLOW_PATTERN_ACTION, ALLOW_RUL
 #[cfg(test)]
 use hq_db::notification_chat::web_chat_of;
 
+mod rows;
+#[cfg(test)]
+pub(crate) use rows::scan_value_items;
+pub(crate) use rows::scan_value_rows;
+#[cfg(test)]
+use rows::{VALUE_ITEM_COLUMNS, open_where, settled_where};
+use rows::{enrich_items, scan_for_list};
+
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub(crate) enum NotificationKind {
@@ -305,15 +313,6 @@ pub(crate) struct NotificationActionResponse {
     pub(crate) message: String,
 }
 
-/// Each item with the dialog it is about, when it is a blocked session's alert (`dialog_alerts`).
-const VALUE_ITEM_COLUMNS: &str = "SELECT v.id, v.source_task, v.kind, v.title, v.body, v.artifact_path, v.score, v.state, v.created_at, v.link, \
-     d.session_id, d.pending_seq, d.kind, d.question, d.command, d.options, d.approve_option, d.answered_at IS NOT NULL, \
-     v.dedup_key, o.tool, o.args, v.read_at IS NOT NULL, v.owner_only, v.expired_reason, o.tainted, \
-     c.project, c.destination, c.offered AND c.countable, c.shape, v.expires_at \
-     FROM value_items v LEFT JOIN dialog_alerts d ON d.item_id = v.id \
-     LEFT JOIN owner_approvals o ON o.item_id = v.id \
-     LEFT JOIN approval_rule_candidates c ON c.item_id = v.id";
-
 /// A pending action-needed item counts toward Needs you only when someone must decide it.
 fn needs_a_human(n: &NotificationItem) -> bool {
     n.owner_only || !n.notice
@@ -363,18 +362,6 @@ fn owner_wording(
 
 pub(crate) fn is_notice(dedup_key: Option<&str>) -> bool {
     hq_db::inbox_prefs::is_notice(dedup_key)
-}
-
-fn state_where(state_filter: Option<&str>) -> &'static str {
-    match state_filter {
-        Some("pending") => " WHERE v.state IN ('pending', 'delivered')",
-        Some("approved") => " WHERE v.state = 'engaged'",
-        Some("dismissed") => " WHERE v.state = 'dismissed'",
-        Some("resolved") | Some("history") => {
-            " WHERE v.state IN ('engaged', 'dismissed', 'expired')"
-        }
-        _ => "",
-    }
 }
 
 /// The dialog columns of a joined row, when the item has one.
@@ -569,97 +556,6 @@ fn notification_from_row(
     Ok(item)
 }
 
-/// Collect value-bus items from the SQLite database, each with the extra facts its card shows.
-#[cfg(test)]
-pub(crate) fn scan_value_items(
-    db: &hq_db::Database,
-    state_filter: Option<&str>,
-) -> Result<Vec<NotificationItem>, anyhow::Error> {
-    enrich_items(db, scan_value_rows(db, state_filter)?)
-}
-
-/// Adds the per-card lookups (`with_site_approvals`, `with_folder_nudge`) to `items`. Each is one
-/// or two queries, so a list that will be cut down does it after the cut.
-fn enrich_items(
-    db: &hq_db::Database,
-    items: Vec<NotificationItem>,
-) -> Result<Vec<NotificationItem>, anyhow::Error> {
-    db.with_conn(|conn| {
-        Ok(items
-            .into_iter()
-            .map(|item| with_folder_nudge(conn, with_site_approvals(conn, item)))
-            .collect())
-    })
-}
-
-/// The value-bus rows as stored: no per-card lookups.
-pub(crate) fn scan_value_rows(
-    db: &hq_db::Database,
-    state_filter: Option<&str>,
-) -> Result<Vec<NotificationItem>, anyhow::Error> {
-    db.with_conn(|conn| {
-        // An item cleared off the Done list is on no list.
-        let filter = state_where(state_filter);
-        let cleared = if filter.is_empty() {
-            " WHERE v.cleared_at IS NULL"
-        } else {
-            " AND v.cleared_at IS NULL"
-        };
-        let sql = format!("{VALUE_ITEM_COLUMNS}{filter}{cleared}");
-        let mut stmt = conn.prepare(&sql)?;
-        Ok(stmt
-            .query_map([], |row| notification_from_row(conn, row))?
-            .collect::<rusqlite::Result<Vec<_>>>()?)
-    })
-}
-
-/// Adds `recent_requests` to an approval item a folder allow could cover: how many approvals for
-/// commands and edits its chat has raised lately, so the card can offer the folder allow or a
-/// helper from the third one on. A read that fails leaves the item without the field.
-fn with_folder_nudge(conn: &rusqlite::Connection, mut item: NotificationItem) -> NotificationItem {
-    let Some(approval) = item.metadata.approval.as_mut() else {
-        return item;
-    };
-    let (Some(scope), Some(tool)) = (
-        approval["scope"].as_str().map(str::to_string),
-        approval["tool"].as_str().map(str::to_string),
-    ) else {
-        return item;
-    };
-    if !hq_tool_api::traits::has(tool.as_str(), hq_tool_api::traits::Trait::Streak) {
-        return item;
-    }
-    let prefix = hq_agent::governance::owner_approval_prefix(&scope);
-    if let Ok(n) = hq_db::owner_folder_grants::recent_requests_in(
-        conn,
-        &prefix,
-        hq_tool_api::traits::names(hq_tool_api::traits::Trait::Streak),
-        hq_agent::governance::STREAK_WINDOW_SECS,
-    ) {
-        approval["recent_requests"] = n.into();
-        approval["nudge_at"] = hq_agent::governance::STREAK_NUDGE_AT.into();
-    }
-    item
-}
-
-/// Adds `site_approvals` to an approval item that names a site: how many times the owner
-/// answered "Allow once" for that site (display only: `approve_site` works at any count). A read that fails leaves the item without the field.
-fn with_site_approvals(
-    conn: &rusqlite::Connection,
-    mut item: NotificationItem,
-) -> NotificationItem {
-    let Some(approval) = item.metadata.approval.as_mut() else {
-        return item;
-    };
-    let Some(site) = approval["site"].as_str().map(str::to_string) else {
-        return item;
-    };
-    if let Ok(n) = hq_db::fetch_sites::allowed_once_for_host(conn, &site) {
-        approval["site_approvals"] = n.into();
-    }
-    item
-}
-
 /// Aggregate all notifications matching filters.
 pub(crate) fn aggregate_notifications(
     db: &hq_db::Database,
@@ -668,19 +564,20 @@ pub(crate) fn aggregate_notifications(
     limit: usize,
     include_agent: bool,
 ) -> Result<NotificationsResponse, anyhow::Error> {
-    let mut all = scan_value_rows(db, state_filter)?;
-    if !include_agent {
-        all.retain(|n| n.audience == "owner");
-    }
-    let mut set_aside = 0;
-    if hq_db::charters::walking_away(db, Utc::now().timestamp()) {
-        let before = all.len();
-        all.retain(|n| !set_aside_while_away(n));
-        set_aside = before - all.len();
-    }
-    if let Some(cat) = category_filter.filter(|c| *c != "all") {
-        all.retain(|n| n.category == cat);
-    }
+    let category = category_filter.filter(|c| *c != "all");
+    let away = hq_db::charters::walking_away(db, Utc::now().timestamp());
+    let held = std::cell::Cell::new(0);
+    let mut all = scan_for_list(db, state_filter, limit, |n| {
+        if !include_agent && n.audience != "owner" {
+            return false;
+        }
+        if away && set_aside_while_away(n) {
+            held.set(held.get() + 1);
+            return false;
+        }
+        category.is_none_or(|c| n.category == c)
+    })?;
+    let set_aside = held.get();
     all.sort_by_key(|a| std::cmp::Reverse(a.created_at));
     let quiet = hq_db::inbox_prefs::Silenced::load(db)?;
     for n in &mut all {

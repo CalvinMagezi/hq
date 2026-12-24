@@ -346,7 +346,10 @@ async fn a_request_made_offline_is_saved_on_disk_and_starts_when_the_network_ret
         &net,
         || Ok(setup(Rig::new(&world))),
         None,
-        None,
+        Some(crate::harness_session::NewWatch {
+            thread: "th-1",
+            drive: true,
+        }),
     )
     .await
     .unwrap();
@@ -376,10 +379,12 @@ async fn a_request_made_offline_is_saved_on_disk_and_starts_when_the_network_ret
     let waiting = db.with_conn(hq_db::edge_checkpoints::pending).unwrap();
     assert_eq!(waiting.len(), 1);
     assert_eq!(waiting[0].repo.as_deref(), Some("example/app"));
+    let mut kept = serde_json::from_str::<Value>(&waiting[0].args).unwrap();
     assert_eq!(
-        serde_json::from_str::<Value>(&waiting[0].args).unwrap(),
-        args()
+        kept.as_object_mut().unwrap().remove(QUEUED_WATCH),
+        Some(json!({ "thread": "th-1", "drive": true }))
     );
+    assert_eq!(kept, args());
 
     // Still offline: nothing starts.
     assert!(
@@ -399,6 +404,13 @@ async fn a_request_made_offline_is_saved_on_disk_and_starts_when_the_network_ret
     assert_eq!(still[0].last_error.as_deref(), Some("not installed yet"));
 
     let started = dispatch_queued(&db, &net, || Ok(setup(Rig::new(&world)))).await;
+    // The chat that asked hears how it ends, as if the network had never been away.
+    let session = db
+        .with_conn(|c| registry::get(c, &started[0]))
+        .unwrap()
+        .unwrap();
+    assert_eq!(session.owner_thread.as_deref(), Some("th-1"));
+    assert!(session.drive);
     assert_eq!(started.len(), 1);
     let id = started[0].clone();
     until("the dispatched session to finish", || !is_driving(&id)).await;

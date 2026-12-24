@@ -1,0 +1,1 @@
+**A file with a very long name is read again.** HQ cut the name and lost its ending, such as `.pdf`, so it could no longer tell what the file was. This was so for files added in chat and sent on Telegram.

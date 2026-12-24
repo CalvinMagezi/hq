@@ -24,6 +24,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.LifecycleResumeEffect
 import example.hq.spike.R
 import example.hq.spike.calendar.AndroidCalendarStore
 import example.hq.spike.calendar.CalendarPrefs
@@ -44,29 +45,31 @@ internal fun CalendarPage() {
     val store = remember { AndroidCalendarStore(c) }
     var allowed by remember { mutableStateOf(AndroidCalendarStore.hasPermission(c)) }
     var asked by remember { mutableStateOf(false) }
-    var calendars by remember { mutableStateOf<List<WritableCalendar>>(emptyList()) }
+    var calendars by remember { mutableStateOf<List<WritableCalendar>?>(null) }
     var chosen by remember { mutableStateOf(prefs.get()) }
     val ask = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
         allowed = AndroidCalendarStore.hasPermission(c)
         asked = true
     }
+    LifecycleResumeEffect(Unit) { allowed = AndroidCalendarStore.hasPermission(c); onPauseOrDispose { } }
     LaunchedEffect(allowed) {
-        calendars = if (allowed) withContext(Dispatchers.IO) { store.writableCalendars() } else emptyList()
+        calendars = if (allowed) withContext(Dispatchers.IO) { store.writableCalendars() } else null
     }
     Page {
         Text(stringResource(R.string.cal_intro), style = HqType.BodySm, color = Mts.InkMuted, modifier = Modifier.padding(start = 20.dp, top = 8.dp, end = 20.dp))
         if (!allowed) {
-            Notice(stringResource(if (asked) R.string.cal_denied_note else R.string.cal_need_access), HqIcons.Info, warn = asked)
-            Column(Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) { CardButton(stringResource(R.string.cal_allow), true) { ask.launch(CALENDAR_PERMISSIONS) } }
+            AccessAsk(asked, R.string.cal_need_access, R.string.cal_denied_note, R.string.cal_allow) { ask.launch(CALENDAR_PERMISSIONS) }
             return@Page
         }
         Label(stringResource(R.string.cal_group_calendars))
-        if (calendars.isEmpty()) {
+        // Not read yet is not the same as none: the page says nothing until the phone has answered.
+        val found = calendars ?: return@Page
+        if (found.isEmpty()) {
             Notice(stringResource(R.string.cal_none_writable), HqIcons.Info)
             return@Page
         }
         Group {
-            calendars.forEachIndexed { i, cal ->
+            found.forEachIndexed { i, cal ->
                 if (i > 0) Divider()
                 CalendarChoice(cal, picked = cal.id == chosen) { prefs.setPreferred(cal.id); chosen = cal.id }
             }
