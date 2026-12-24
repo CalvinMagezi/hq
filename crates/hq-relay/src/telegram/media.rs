@@ -214,7 +214,8 @@ impl MediaOut<'_> {
             }
         };
         let prepared = attachments::prepare_attachments(&[(filename.to_string(), path)]).await;
-        self.augmented.push_str(&prepared.body);
+        self.augmented
+            .push_str(&crate::relay_common::file_text(&prepared.body));
         self.images
             .extend(prepared.images.into_iter().map(|(path, mime)| {
                 hq_core::types::ImageAttachment {

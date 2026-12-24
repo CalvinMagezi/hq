@@ -641,7 +641,8 @@ async fn handle_chat(state: &Arc<WsState>, mut req: ChatRequest) {
             req.screen
                 .as_ref()
                 .map(request::ScreenShare::taint_source)
-                .or_else(|| req.shared.as_ref().map(request::SharedShare::taint_source)),
+                .or_else(|| req.shared.as_ref().map(request::SharedShare::taint_source))
+                .or_else(|| (!req.files.is_empty()).then(|| request::ATTACHED_SOURCE.to_string())),
         );
         r.set_shared_files(req.shared.as_ref().map(request::SharedShare::file_label));
         r.set_user_message(user_message);
@@ -696,8 +697,10 @@ async fn handle_chat(state: &Arc<WsState>, mut req: ChatRequest) {
 
 /// An edit or regenerate keeps the marks of the message it replaces: a message sent off the record
 /// stays off it whatever the app sends (an older app does not know the flag), and a reply keeps what
-/// it answered unless the new send names another. When the old message cannot be read, the edit is
-/// treated as off the record, so a failure never moves words onto the record.
+/// it answered unless the new send names another. One that brought in content from another app is
+/// still such a message, so the new turn starts the way the first one did. When the old message
+/// cannot be read, the edit is treated as off the record, so a failure never moves words onto the
+/// record.
 fn keep_replaced_marks(state: &WsState, thread_id: &str, from: &str, req: &mut ChatRequest) {
     let old = state
         .db
@@ -707,6 +710,10 @@ fn keep_replaced_marks(state: &WsState, thread_id: &str, from: &str, req: &mut C
             req.off_record |= old.marks.off_record;
             if req.reply_to.is_none() {
                 req.reply_to = old.marks.reply_to;
+            }
+            if req.shared.is_none() && req.screen.is_none() {
+                req.shared = hq_agent::fold::outside_place(old.meta.as_ref())
+                    .map(request::SharedShare::from_mark);
             }
         }
         Ok(None) => {}

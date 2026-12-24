@@ -320,9 +320,10 @@ async fn snapshot_note(vault: &Path, note_rel: &str, stamp: &str) -> Result<Vec<
     let resolved = hq_convert::note_pdf::resolve_note(vault, note_rel)
         .with_context(|| "the note is not in the vault".to_string())?;
     let (v, rel) = (vault.to_path_buf(), note_rel.to_string());
-    let prepared =
-        tokio::task::spawn_blocking(move || hq_suite_adapter::snapshot::prepare(&v, &rel))
-            .await??;
+    let prepared = tokio::task::spawn_blocking(move || {
+        hq_panics::guarded(|| hq_suite_adapter::snapshot::prepare(&v, &rel))
+    })
+    .await??;
     let dir = vault.join(hq_tool_api::files::exports_month_dir());
     std::fs::create_dir_all(&dir)?;
     let stem = format!(
@@ -336,7 +337,7 @@ async fn snapshot_note(vault: &Path, note_rel: &str, stamp: &str) -> Result<Vec<
     ] {
         let (v, note, text) = (vault.to_path_buf(), resolved.clone(), prepared.text.clone());
         let done = tokio::task::spawn_blocking(move || {
-            hq_export::export_note_text(&v, &note, &text, format, None, &[])
+            hq_panics::guarded(|| hq_export::export_note_text(&v, &note, &text, format, None, &[]))
         })
         .await?
         .map_err(|e| anyhow::anyhow!("{ext} snapshot failed: {e}"))?;

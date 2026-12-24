@@ -12,7 +12,8 @@ fails=0
 new_repo() {
     root=$(mktemp -d -p "$t")
     mkdir -p "$root/scripts"
-    cp "$repo/scripts/personal-data-scan.sh" "$repo/scripts/personal-data-baseline.txt" "$root/scripts/"
+    cp "$repo/scripts/personal-data-scan.sh" "$repo/scripts/personal-data-baseline.txt" \
+        "$repo/scripts/secret-shapes.txt" "$repo/scripts/photo-metadata.py" "$root/scripts/"
     git -C "$root" init -q
     printf 'MIT License\n\nCopyright (c) 2026 Ana Quill\n' > "$root/LICENSE"
 }

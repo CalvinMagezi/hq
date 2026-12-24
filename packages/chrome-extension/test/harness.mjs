@@ -52,6 +52,10 @@ export function boot({ tab, frames, onFrame, onCdp, attachError } = {}) {
     tabs: {
       query: async () => [{ ...state.tab }],
       get: async () => ({ ...state.tab }),
+      goBack: async () => {
+        if (state.noHistory) throw new Error("Cannot find a next page in history.");
+        state.went = "back";
+      },
       onCreated: event("created"),
       onRemoved: event("removed"),
       sendMessage: async (_tabId, req, { frameId }) => {

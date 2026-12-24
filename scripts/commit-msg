@@ -1,0 +1,10 @@
+#!/usr/bin/env bash
+# Commit-msg hook: a message is published with its commit, and a squash merge copies it to main.
+# Installed by scripts/install-hooks.sh.
+set -euo pipefail
+root=$(git rev-parse --show-toplevel)
+cd "$root"
+if ! bash scripts/personal-data-scan.sh --message "$1"; then
+    echo "Commit blocked: the message holds personal data or a key. Your text is still in $1" >&2
+    exit 1
+fi

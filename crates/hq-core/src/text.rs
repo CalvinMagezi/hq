@@ -49,6 +49,49 @@ pub fn short_file_name(name: &str, max_bytes: usize) -> String {
     format!("{}{ending}", name[..cut].trim_end())
 }
 
+/// `s` with every character that shows as nothing, or that turns the reading direction, written out
+/// as `[U+202E]`. For text the owner decides by: what they read is then what is there. Line breaks
+/// and tabs stay, and so does the joiner inside an emoji.
+pub fn show_hidden(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    let mut chars = s.chars().peekable();
+    let mut before = ' ';
+    while let Some(c) = chars.next() {
+        let in_emoji = c == '\u{200d}'
+            && before as u32 >= 0x2190
+            && chars.peek().is_some_and(|next| *next as u32 >= 0x2190);
+        if is_hidden(c) && !in_emoji {
+            out.push_str(&format!("[U+{:04X}]", c as u32));
+        } else {
+            out.push(c);
+        }
+        before = c;
+    }
+    out
+}
+
+/// Whether a character shows as nothing or turns the reading direction.
+fn is_hidden(c: char) -> bool {
+    (c.is_control() && c != '\n' && c != '\t')
+        || matches!(
+            c,
+            '\u{ad}'
+                | '\u{34f}'
+                | '\u{61c}'
+                | '\u{115f}'
+                | '\u{1160}'
+                | '\u{180e}'
+                | '\u{200b}'..='\u{200f}'
+                | '\u{2028}'..='\u{202e}'
+                | '\u{2060}'..='\u{206f}'
+                | '\u{3164}'
+                | '\u{feff}'
+                | '\u{ffa0}'
+                | '\u{fff9}'..='\u{fffb}'
+                | '\u{e0000}'..='\u{e0fff}'
+        )
+}
+
 /// Cut tool output to `max_bytes` on a char boundary and append the truncation note.
 ///
 /// `hint` lands inside the note's brackets, so a caller can add guidance.
@@ -110,6 +153,23 @@ mod tests {
             "Paid it. S"
         );
         assert_eq!(short_file_name(".abcdefgh", 4), ".abc");
+    }
+
+    #[test]
+    fn hidden_characters_are_written_out_and_ordinary_text_is_left_alone() {
+        assert_eq!(show_hidden("pay\u{202e}moc"), "pay[U+202E]moc");
+        assert_eq!(
+            show_hidden("a\u{200b}b\u{e0041}\r"),
+            "a[U+200B]b[U+E0041][U+000D]"
+        );
+        assert_eq!(show_hidden("a\u{200d}b"), "a[U+200D]b");
+        for plain in [
+            "two lines\n\tand a tab",
+            "caf\u{e9} \u{1f469}\u{200d}\u{1f4bb} \u{2764}\u{fe0f}",
+            "\u{0645}\u{0631}\u{062d}\u{0628}\u{0627}",
+        ] {
+            assert_eq!(show_hidden(plain), plain);
+        }
     }
 
     #[test]

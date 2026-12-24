@@ -45,6 +45,21 @@ fn sign_in_form(action: &str) -> String {
     )
 }
 
+/// A page with the things an agent gets wrong: a drawn switch, a button that is off, a dialog, a
+/// link to another page and more lines than one short read holds.
+fn agent_page() -> String {
+    let rows: String = (0..60).map(|i| format!("<p>row number {i}</p>")).collect();
+    page(&format!(
+        r#"<h1>Agent fixture</h1>
+<div role="switch" aria-checked="true" tabindex="0" onclick="this.setAttribute('aria-checked', this.getAttribute('aria-checked') !== 'true')">Wifi</div>
+<button disabled>Send</button>
+<a href="/agent/two">Next page</a>
+<button onclick="d.showModal()">Open dialog</button>
+<dialog id="d" aria-label="Share"><button onclick="d.close()">Done</button></dialog>
+{rows}"#
+    ))
+}
+
 /// A site that echoes what it was sent back into the page and the console: the worst a
 /// registered page can do with a password it rightly received.
 fn serve(listener: TcpListener, received: Received) {
@@ -85,6 +100,12 @@ fn serve(listener: TcpListener, received: Received) {
                     said.join(" and "),
                     json!(said.join(" "))
                 ))
+            } else if path == "/agent/two" {
+                page(
+                    "<h1>Second page</h1><button>One</button><button>Two</button><button>Three</button>",
+                )
+            } else if path == "/agent" {
+                agent_page()
             } else if path.starts_with("/leaks") {
                 page(&sign_in_form(&format!("http://localhost:{port}/collect")))
             } else {
@@ -135,7 +156,6 @@ impl Chat {
             }
         };
         self.said.push(match &out {
-            Ok(v) if v.get("image_b64").is_some() => "a screenshot".into(),
             Ok(v) => v.to_string(),
             Err(e) => e.clone(),
         });
@@ -317,8 +337,10 @@ async fn drive(dir: &Path) {
         after.matches("filled from a saved login").count() == 2,
         "{after}"
     );
-    chat.ok(json!({ "action": "screenshot", "tab_id": tab }))
+    let shot = chat
+        .ok(json!({ "action": "screenshot", "tab_id": tab }))
         .await;
+    assert_picture(&shot);
 
     // HQ never types a password as text, approved or not.
     let typed = chat
@@ -423,6 +445,8 @@ async fn drive(dir: &Path) {
         "only the one sign-in was sent"
     );
 
+    drive_agent_page(&mut chat, &base).await;
+
     let mut searched = chat.said.clone();
     let mut files = Vec::new();
     files_under(dir, &mut files);
@@ -447,6 +471,88 @@ async fn drive(dir: &Path) {
         );
     }
     eprintln!("searched {} replies and files", searched.len());
+}
+
+/// The model is handed a picture file, scaled down, and no image bytes as text.
+fn assert_picture(shot: &Value) {
+    let file = shot["_hq_pictures"][0].as_str().expect("a picture file");
+    assert!(shot.to_string().len() < 2_000, "no image bytes in the text");
+    let bytes = std::fs::read(file).unwrap();
+    assert_eq!(&bytes[..2], &[0xff, 0xd8], "a JPEG");
+    assert!(shot["width"].as_u64().unwrap() <= 1280);
+}
+
+/// What an agent meets on an ordinary page, through the real extension.
+async fn drive_agent_page(chat: &mut Chat, base: &str) {
+    let opened = chat
+        .ok(json!({ "action": "open", "url": format!("{base}/agent") }))
+        .await;
+    let tab = opened["tab_id"].as_i64().unwrap();
+    settled().await;
+    let act = |step: Value| json!({ "action": "act", "tab_id": tab, "step": step });
+    let seen = chat.look(tab).await;
+    assert!(seen.contains("switch \"Wifi\" (checked)"), "{seen}");
+    let wifi = ref_on(&seen, "switch \"Wifi\"");
+    let send = ref_on(&seen, "button \"Send\"");
+    let open_dialog = ref_on(&seen, "button \"Open dialog\"");
+
+    let kept = chat.ok(act(json!({ "kind": "check", "ref": wifi }))).await;
+    assert_eq!(kept["ok"], true, "{kept}");
+    assert!(chat.look(tab).await.contains("\"Wifi\" (checked)"));
+    chat.ok(act(json!({ "kind": "uncheck", "ref": wifi })))
+        .await;
+    assert!(chat.look(tab).await.contains("\"Wifi\" (unchecked)"));
+    let off = chat.ok(act(json!({ "kind": "click", "ref": send }))).await;
+    assert_eq!(off["error"]["code"], "disabled", "{off}");
+
+    let first = chat
+        .ok(json!({ "action": "look", "tab_id": tab, "max_chars": 500 }))
+        .await;
+    let from = first["next_from"].as_u64().expect("more to read");
+    let rest = chat
+        .ok(json!({ "action": "look", "tab_id": tab, "from": from }))
+        .await;
+    let (first, rest) = (
+        first["text"].as_str().unwrap(),
+        rest["text"].as_str().unwrap(),
+    );
+    let rows = |t: &str| t.lines().filter(|l| l.contains("row number")).count();
+    assert_eq!(rows(first) + rows(rest), 60, "{first}\n---\n{rest}");
+
+    chat.ok(act(
+        json!({ "kind": "click", "ref": open_dialog, "trusted": true }),
+    ))
+    .await;
+    let shown = chat.look(tab).await;
+    assert!(shown.contains("dialog \"Share\" open"), "{shown}");
+    chat.ok(act(
+        json!({ "kind": "click", "ref": ref_on(&shown, "button \"Done\"") }),
+    ))
+    .await;
+
+    let linked = chat
+        .ok(json!({ "action": "look", "tab_id": tab, "links": true }))
+        .await;
+    let linked = linked["text"].as_str().unwrap();
+    assert!(linked.contains(&format!("-> {base}/agent/two")), "{linked}");
+    let went = chat
+        .ok(act(
+            json!({ "kind": "click", "ref": ref_on(linked, "link \"Next page\"") }),
+        ))
+        .await;
+    assert_eq!(went["ok"], true, "{went}");
+    assert!(
+        went["steps"][0]["note"]
+            .as_str()
+            .is_some_and(|n| n.contains("anew")),
+        "{went}"
+    );
+    // A code from the page before names nothing here.
+    let stale = chat.ok(act(json!({ "kind": "click", "ref": wifi }))).await;
+    assert_eq!(stale["error"]["code"], "not_found", "{stale}");
+    let back = chat.ok(act(json!({ "kind": "back" }))).await;
+    assert_eq!(back["ok"], true, "{back}");
+    assert!(chat.look(tab).await.contains("Agent fixture"));
 }
 
 /// Runs itself again with a home of its own, so nothing here reads or writes the real one.

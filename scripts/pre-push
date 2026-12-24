@@ -1,0 +1,33 @@
+#!/usr/bin/env bash
+# Pre-push hook. GitHub keeps every commit that was ever pushed, a deleted branch's and a
+# force-pushed one's too, so this is the last moment at which stopping helps. It reads each commit
+# the remote does not have: its message, author, file names and every line it added.
+# Installed by scripts/install-hooks.sh. A clone that means to publish a real address as its author
+# says so once: git config hq.allowPublicEmail true
+set -euo pipefail
+cd "$(git rev-parse --show-toplevel)"
+remote="$1"
+# A push to a bare URL has no remote-tracking refs, so every ref we know counts as published.
+known="--remotes"
+if git remote | grep -qxF -- "$remote"; then known="--remotes=$remote"; fi
+if [ "$(git config --type=bool hq.allowPublicEmail 2> /dev/null || echo false)" = true ]; then
+    export HQ_ALLOW_PUBLIC_EMAIL=1
+fi
+if [ -z "${PERSONAL_DENYLIST:-}" ] && [ ! -s "${AGENT_HQ_DENYLIST:-$HOME/.config/agent-hq/denylist}" ]; then
+    echo "pre-push: no private list on this machine, so names of people and companies are not checked." >&2
+fi
+blocked() {
+    echo "Push blocked: $1" >&2
+    echo "  Nothing has left this machine. Change the commits (git commit --amend, git rebase -i), then push again." >&2
+    exit 1
+}
+text=$(mktemp)
+trap 'rm -f "$text"' EXIT
+while read -r _ sha remote_ref _; do
+    case $sha in *[!0]*) ;; *) continue ;; esac
+    printf '%s\n' "${remote_ref#refs/*/}" > "$text"
+    if [ "$(git cat-file -t "$sha")" = tag ]; then git cat-file tag "$sha" | sed -e '1,/^$/d' >> "$text"; fi
+    bash scripts/personal-data-scan.sh --text "$text" || blocked "the name of $remote_ref or its tag text holds personal data."
+    commit=$(git rev-parse --verify -q "$sha^{commit}") || blocked "$remote_ref does not point at a commit, so it cannot be read."
+    bash scripts/personal-data-scan.sh --commits "$commit --not $known" || blocked "see the commits above."
+done

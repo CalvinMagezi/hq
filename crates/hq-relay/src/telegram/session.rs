@@ -31,7 +31,7 @@ use super::mailbox::run_mailbox_poller;
 use super::media::{MediaResult, handle_media, merge_album};
 use super::supervisor::{heartbeat, probe};
 use crate::chat_commands::CommandReply;
-use crate::relay_common::{ChannelState, split_message, write_relay_status};
+use crate::relay_common::{ChannelState, Words, split_message, write_relay_status};
 use crate::relay_supervisor::{Standing, TaskGuard};
 
 use crate::relay_common::load_system_prompt_with_env;
@@ -42,6 +42,15 @@ const ALBUM_DEBOUNCE: std::time::Duration = std::time::Duration::from_millis(150
 const TYPING_REFRESH: std::time::Duration = std::time::Duration::from_secs(4);
 const PLACEHOLDER_TEXT: &str = "Thinking\u{2026} \u{258D}";
 const SKILL_HINT_BUDGET: usize = 2000;
+
+/// One message, ready to run as a turn.
+struct Turn {
+    text: String,
+    /// `text` as the commands read it, for a chat that turns out to be busy.
+    text_clean: String,
+    images: Vec<hq_core::types::ImageAttachment>,
+    words: Words,
+}
 
 type Threads = Arc<TokioMutex<HashMap<i64, ChannelState>>>;
 
@@ -240,6 +249,42 @@ impl TgRelay {
         )
     }
 
+    /// Whether the owner forwarded this message from somebody else, so its text is not theirs.
+    fn passed_on(&self, msg: &teloxide::types::Message) -> bool {
+        use teloxide::types::MessageOrigin;
+        let author = match msg.forward_origin() {
+            Some(MessageOrigin::User { sender_user, .. }) => {
+                Some((sender_user.id.0, sender_user.is_bot))
+            }
+            _ => None,
+        };
+        super::access::is_passed_on(msg.forward_origin().is_some(), author, |id| {
+            super::access::is_owner_chat(&self.vault_path, &self.hq_cfg.relay, id)
+        })
+    }
+
+    /// What the owner typed in this message, and why it holds more than that, if it does.
+    fn words(&self, msg: &teloxide::types::Message, has_files: bool) -> Words {
+        let typed = msg.text().or_else(|| msg.caption()).unwrap_or_default();
+        if self.passed_on(msg) {
+            return Words {
+                typed: Some(String::new()),
+                outside: Some(crate::relay_common::FORWARDED_SOURCE.to_string()),
+            };
+        }
+        // A quote of someone else's words is untrusted text in the owner's turn.
+        let quoted = msg
+            .reply_to_message()
+            .filter(|reply| reply.text().is_some())
+            .and_then(|reply| self.quoted_author(reply).untrusted_input());
+        Words {
+            typed: Some(typed.to_string()),
+            outside: quoted.or_else(|| {
+                has_files.then(|| crate::relay_common::UNTRUSTED_FILE_SOURCE.to_string())
+            }),
+        }
+    }
+
     async fn handle(&self, bot: Bot, msg: teloxide::types::Message) {
         let chat_key = msg.chat.id.0;
         match authorize_chat(
@@ -272,6 +317,7 @@ impl TgRelay {
             tracing::info!(chat_id = chat_key, "telegram: empty message, skipping");
             return;
         }
+        let words = self.words(&msg, !media.files.is_empty());
         let raw_text = media.text;
         let text = match msg.reply_to_message() {
             Some(reply) => match reply.text() {
@@ -302,9 +348,20 @@ impl TgRelay {
         let text_clean = normalize_command(&text);
         let text_lower = text_clean.to_lowercase();
         if self
-            .reply_if_busy(&bot, &msg, &text_clean, &text_lower)
+            .reply_if_busy(&bot, &msg, &text_clean, &text_lower, &words)
             .await
         {
+            return;
+        }
+        // A forwarded message is something to read, never a command, an approval or a watch.
+        if self.passed_on(&msg) {
+            let turn = Turn {
+                text,
+                text_clean,
+                images: media.images,
+                words,
+            };
+            self.run_turn(&bot, &msg, caller, turn).await;
             return;
         }
         let cmd_ctx = CommandContext {
@@ -320,15 +377,24 @@ impl TgRelay {
             return;
         }
         // A resume or first watch firing replaces the command text for the rest of the turn.
-        let text = match self
+        let (text, words) = match self
             .registry_step(&bot, &msg, &caller, &text_lower, &text_clean)
             .await
         {
             ControlFlow::Break(()) => return,
-            ControlFlow::Continue(prompt) => prompt.unwrap_or(text),
+            ControlFlow::Continue(Some(prompt)) => {
+                let words = words.of_stored(&prompt);
+                (prompt, words)
+            }
+            ControlFlow::Continue(None) => (text, words),
         };
-        self.run_turn(&bot, &msg, caller, text, &text_clean, media.images)
-            .await;
+        let turn = Turn {
+            text,
+            text_clean,
+            images: media.images,
+            words,
+        };
+        self.run_turn(&bot, &msg, caller, turn).await;
     }
 
     /// Text or caption, mirrored to the web UI, with media attached. An album's
@@ -350,10 +416,18 @@ impl TgRelay {
             text_len = raw_text.len(),
             "telegram: incoming message"
         );
+        let passed_on = self.passed_on(msg);
         if !raw_text.trim().is_empty() {
+            let mark =
+                passed_on.then(|| serde_json::json!({ hq_agent::fold::OUTSIDE_KEY: "Telegram" }));
             self.thread_sync
-                .record(&self.place(&msg.chat), "user", &raw_text, None);
+                .record(&self.place(&msg.chat), "user", &raw_text, mark.as_ref());
         }
+        let raw_text = if passed_on {
+            crate::relay_common::forwarded_text(&raw_text)
+        } else {
+            raw_text
+        };
         let media = handle_media(bot, msg, raw_text, &self.vault_path, &self.bot_token).await;
         let Some(group) = msg.media_group_id().map(|g| g.to_string()) else {
             return Some(media);
@@ -406,6 +480,7 @@ impl TgRelay {
         msg: &teloxide::types::Message,
         text_clean: &str,
         text_lower: &str,
+        words: &Words,
     ) -> bool {
         if text_lower == "/cancel"
             || text_lower == "!cancel"
@@ -418,7 +493,7 @@ impl TgRelay {
             .lock()
             .await
             .get(&msg.chat.id.0)
-            .and_then(|s| s.busy_reply(text_clean));
+            .and_then(|s| s.busy_reply(text_clean, words.outside.is_some()));
         let Some(reply) = busy else {
             return false;
         };
@@ -469,10 +544,14 @@ impl TgRelay {
         bot: &Bot,
         msg: &teloxide::types::Message,
         caller: Arc<CallerContext>,
-        text: String,
-        text_clean: &str,
-        images: Vec<hq_core::types::ImageAttachment>,
+        turn: Turn,
     ) {
+        let Turn {
+            text,
+            text_clean,
+            images,
+            words,
+        } = turn;
         let chat_key = msg.chat.id.0;
         let typing = spawn_typing(bot.clone(), msg.chat.id);
         let placeholder_id = match bot.send_message(msg.chat.id, PLACEHOLDER_TEXT).await {
@@ -495,7 +574,7 @@ impl TgRelay {
         let claimed = {
             let mut t = self.threads.lock().await;
             let state = t.entry(chat_key).or_insert_with(ChannelState::new_default);
-            let claimed = state.claim_turn(text_clean);
+            let claimed = state.claim_turn(&text_clean, words.outside.is_some());
             if claimed.is_ok() {
                 state.stage_turn(&enriched_prompt, &text, images);
             }
@@ -518,11 +597,6 @@ impl TgRelay {
             Err(anyhow::anyhow!("empty task description"))
         } else {
             let threads = self.threads.clone();
-            // A quote of someone else's words is untrusted text in the owner's turn.
-            let untrusted_input = msg
-                .reply_to_message()
-                .filter(|reply| reply.text().is_some())
-                .and_then(|reply| self.quoted_author(reply).untrusted_input());
             let reply = dispatch_hq(
                 &text,
                 &enriched_prompt,
@@ -533,7 +607,7 @@ impl TgRelay {
                 threads,
                 caller,
                 mirror.clone(),
-                untrusted_input,
+                words,
             );
             Ok(reply.await)
         };

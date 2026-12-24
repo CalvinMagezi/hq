@@ -84,3 +84,7 @@ crates/hq-desktop/.hq-test-*
 
 # Scratch folders some tests leave in the crate folder
 crates/*/.tmp*/
+
+# Python leaves these beside a script it ran; they hold the path of the machine.
+__pycache__/
+*.pyc

@@ -36,13 +36,27 @@ copyright lines. Write "the owner" in docs and a made-up name such as Ana in tes
 
 ## Git hooks
 
-Run `./scripts/install-hooks.sh` once per clone. It links `scripts/pre-commit`
-into `.git/hooks`, and from then on every commit:
+Run `./scripts/install-hooks.sh` once per clone, and again if you ran it before it
+installed three hooks. From then on every commit:
 
 - runs rustfmt over the staged `.rs` files and re-stages them, so the CI format
   check never fails on formatting alone (`HQ_SKIP_FMT=1 git commit ...` skips
   this for one commit);
-- refuses staged changes that look like secrets or personal data.
+- refuses staged changes, or a commit message, that look like secrets or personal data.
+
+Every push reads each commit the remote does not have yet: its message, its author, its
+file names and every line it added, a line a later commit took out again included. This
+is a public repository and GitHub keeps every commit it was given, a force-pushed or
+deleted one too, so the push is the last moment at which stopping helps.
+
+- **Your address.** A commit has to carry a GitHub no-reply address (GitHub, Settings,
+  Emails). If you do publish yours, say so once: `git config hq.allowPublicEmail true`.
+- **Names only you know.** People, companies, private repositories and your own hosts go in
+  `~/.config/agent-hq/denylist`, one extended regex per line. It never leaves your machine.
+- **A made-up key in a test** carries `gitleaks:allow` in a comment on its line.
+- **A photo** with a place, a camera or an owner's name in it is refused. Strip it first.
+- To check something by hand: `bash scripts/personal-data-scan.sh --text FILE` (its first
+  lines list the other modes).
 
 A file that is only partly staged is not rewritten, since re-staging it would
 pull your unstaged edits into the commit. The hook stops and asks you to run
