@@ -892,8 +892,11 @@ impl Conn {
                     cwd: &p.cwd,
                     timeout_secs: p.timeout_secs,
                 };
-                let report = crate::exec::run(&req).map_err(|e| body(e.code(), e.message()))?;
-                Ok(json!(report))
+                let report = match p.wall {
+                    Some(wall) => self.host.run_walled(&req, wall),
+                    None => crate::exec::run(&req),
+                };
+                Ok(json!(report.map_err(|e| body(e.code(), e.message()))?))
             }
             // Self-made tools the owner approved by digest, run in a sandbox (`tool_run`).
             "host.tool_run" | "host.tool_clear" => {

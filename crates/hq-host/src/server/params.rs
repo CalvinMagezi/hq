@@ -100,6 +100,9 @@ pub(super) struct ExecParams {
     pub(super) cwd: String,
     #[serde(default)]
     pub(super) timeout_secs: Option<u64>,
+    /// Set when nobody approved the command itself (see [`crate::exec::Wall`]).
+    #[serde(default)]
+    pub(super) wall: Option<crate::exec::Wall>,
 }
 
 #[derive(Deserialize)]

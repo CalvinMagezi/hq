@@ -26,6 +26,7 @@
 use serde_json::Value;
 
 use super::probe::{self, inside_path, plain, plain_cwd, revision};
+use crate::agent_host::ExecWall;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Class {
@@ -80,6 +81,35 @@ pub fn runs_unasked(args: &Value, setting: Setting) -> bool {
         Class::Workspace => setting.work_folder,
         Class::Sensitive => false,
     }
+}
+
+/// Programs that are no use without the owner's own login.
+const NEEDS_LOGIN: &[&str] = &["gh", "gws", "az", "kubectl", "vercel"];
+/// Git commands that reach a remote, which may need one.
+const GIT_REACHES_REMOTE: &[&str] = &["fetch", "pull", "clone"];
+
+/// The wall this command runs behind, or `None` for one the owner approves on a card. Whatever runs
+/// with no card gets one: the folder may be one a helper works in, so a test, a hook or a setting
+/// in the repository can be code nobody read. An `hq/` push has its own check and its own clean
+/// repository (`outbound.rs`), so it has none. `work_folder` is whether this folder runs
+/// workspace commands unasked.
+pub fn wall_of(args: &Value, work_folder: bool) -> Option<ExecWall> {
+    let argv = words(args)?;
+    let (program, sub) = (*argv.first()?, argv.get(1).copied().unwrap_or_default());
+    match class_of(args) {
+        Class::Sensitive => return None,
+        Class::Workspace if !work_folder || (program == "git" && sub == "push") => return None,
+        Class::Read | Class::Workspace => {}
+    }
+    let login =
+        NEEDS_LOGIN.contains(&program) || (program == "git" && GIT_REACHES_REMOTE.contains(&sub));
+    // `gh --version` shows the program's own words and needs nothing.
+    let words_only = probe::classify(args) == Some(probe::Kind::Static);
+    Some(if login && !words_only {
+        ExecWall::Logins
+    } else {
+        ExecWall::Closed
+    })
 }
 
 pub fn class_of(args: &Value) -> Class {

@@ -1202,6 +1202,25 @@ impl Host {
         lock(&self.run_dir).clone()
     }
 
+    /// Runs one command nobody approved behind the wall this host's agents have.
+    pub(crate) fn run_walled(
+        &self,
+        req: &crate::exec::Request,
+        wall: crate::exec::Wall,
+    ) -> Result<crate::exec::Report, crate::worktree::WorktreeError> {
+        let run_dir = self.run_dir().ok_or_else(|| {
+            crate::worktree::WorktreeError::Refused(
+                "the host has no run directory to protect".into(),
+            )
+        })?;
+        let walled = crate::exec::Walled {
+            wall,
+            run_dir: &run_dir,
+            hq: &self.hq_paths,
+        };
+        crate::exec::run_walled(req, &walled)
+    }
+
     pub fn set_run_dir(&self, dir: &Path) {
         *lock(&self.run_dir) = Some(dir.to_path_buf());
     }

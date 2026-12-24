@@ -270,7 +270,9 @@ pub fn seatbelt_profile(s: &AgentSandbox) -> String {
     }
     match &s.network {
         Network::Full => {}
-        Network::Off => p.push_str("(deny network-outbound (remote ip))"),
+        // Every kind, unix sockets included: a socket on this machine (a container runtime, a key
+        // agent, the name resolver) is a way out too.
+        Network::Off => p.push_str("(deny network*)"),
         Network::Proxy {
             port,
             unix_sockets,
@@ -314,6 +316,26 @@ pub fn seatbelt_profile(s: &AgentSandbox) -> String {
     p
 }
 
+/// What a host that runs as root must not hand on. Bubblewrap leaves root its capabilities, and
+/// with these a program inside could take the mounts that hide a directory away again, or read
+/// round them. It gives none to an ordinary user, for whom this changes nothing.
+const DROPPED_CAPABILITIES: &[&str] = &[
+    "--cap-drop",
+    "CAP_SYS_ADMIN",
+    "--cap-drop",
+    "CAP_SYS_PTRACE",
+    "--cap-drop",
+    "CAP_SYS_MODULE",
+    "--cap-drop",
+    "CAP_SYS_RAWIO",
+    "--cap-drop",
+    "CAP_SYS_CHROOT",
+    "--cap-drop",
+    "CAP_DAC_READ_SEARCH",
+    "--cap-drop",
+    "CAP_MKNOD",
+];
+
 /// The bubblewrap argv: read-only root, fresh `/dev` and `/proc` in a new pid
 /// namespace (so other processes' environments are out of reach), writable
 /// roots bound back in, hidden directories replaced by an empty tmpfs with only
@@ -356,6 +378,7 @@ pub fn bwrap_args(s: &AgentSandbox, argv: &[String]) -> Result<Vec<OsString>, Un
             "--die-with-parent",
             "--new-session",
         ])
+        .chain(DROPPED_CAPABILITIES)
         .map(OsString::from)
         .collect();
     for dir in &s.private_tmp {
@@ -509,6 +532,12 @@ pub fn trusted_program(name: &str) -> Option<PathBuf> {
         );
     }
     Some(found)
+}
+
+/// `name` from the first of `dirs` where only root can write it, or `None` when every copy there
+/// is one the user could change.
+pub fn root_owned_program(name: &str, dirs: impl Iterator<Item = PathBuf>) -> Option<PathBuf> {
+    trusted_in(name, dirs)
 }
 
 /// True the first time this process sees `path`. The host asks for `gh` and `git` on every call, and

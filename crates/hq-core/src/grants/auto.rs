@@ -183,10 +183,12 @@ pub fn hard_denied_path(path: &Path, cfg: &AutonomyConfig) -> bool {
     {
         return true;
     }
-    // `.git/hooks` and `.git/config`, in a repository or a linked worktree's git folder.
-    names
-        .windows(2)
-        .any(|w| w[0] == ".git" && GIT_RUN_LATER.contains(&w[1].as_str()))
+    // A repository's own folder, which holds them, and `hooks` and `config` anywhere below it: a
+    // linked worktree and a submodule each have their own.
+    names.iter().position(|n| n == ".git").is_some_and(|at| {
+        let below = &names[at + 1..];
+        below.is_empty() || below.iter().any(|n| GIT_RUN_LATER.contains(&n.as_str()))
+    })
 }
 
 fn host_denied(host: &str, cfg: &AutonomyConfig) -> bool {
@@ -582,5 +584,32 @@ mod tests {
             ),
             Decision::Refuse(_)
         ));
+    }
+
+    #[test]
+    fn a_repositorys_own_folder_and_what_runs_from_it_are_always_asked() {
+        let c = cfg();
+        let repo = Path::new("/Users/me/Documents/GitHub/app");
+        let x = AutoContext {
+            worktree: &repo.join("packages/a"),
+            repo,
+            ..ctx(&c, true)
+        };
+        let write = |path: &str| {
+            let path = repo.join(path);
+            judge(&req(Capability::FsWrite, &path.to_string_lossy()), &x).is_some()
+        };
+        for path in [
+            ".git",
+            ".git/hooks",
+            ".git/config",
+            ".git/worktrees/w/config.worktree",
+            ".git/modules/sub/hooks/post-checkout",
+        ] {
+            assert!(!write(path), "{path}");
+        }
+        for path in ["node_modules", "packages/b", ".git/objects"] {
+            assert!(write(path), "{path}");
+        }
     }
 }

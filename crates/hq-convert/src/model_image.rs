@@ -50,8 +50,16 @@ pub async fn for_model(path: &Path, mime: &'static str) -> (PathBuf, &'static st
     }
 }
 
+/// In HQ's own folder and not the shared temporary one: files here are written and removed by
+/// name, and a coding agent, which can write the temporary folder but not HQ's, could put a link
+/// to something else in their place.
 fn copy_dir() -> PathBuf {
-    std::env::temp_dir().join("hq-model-pictures")
+    if cfg!(test) {
+        return std::env::temp_dir().join("hq-model-pictures-test");
+    }
+    dirs::home_dir()
+        .unwrap_or_else(std::env::temp_dir)
+        .join(".hq/cache/model-pictures")
 }
 
 /// What `fit` makes of a picture's size: the same size when it already fits, else scaled to

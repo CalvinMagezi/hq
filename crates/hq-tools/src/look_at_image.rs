@@ -42,9 +42,13 @@ impl LookAtImageTool {
 }
 
 /// Where the scaled copies go: outside the vault, so a copy is never mistaken for a note or
-/// synced like one.
+/// synced like one. In HQ's own folder and not the shared temporary one, where a coding agent could
+/// put a link to something else in a copy's place.
 fn copies_dir() -> PathBuf {
-    std::env::temp_dir().join("hq-look")
+    if cfg!(test) {
+        return std::env::temp_dir().join("hq-look-test");
+    }
+    hq_core::config::HqConfig::hq_dir().join("cache/look")
 }
 
 /// The file `rel` names, which must be an existing file inside the vault and not in a private

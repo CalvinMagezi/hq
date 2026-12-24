@@ -256,6 +256,11 @@ jobs:
           cargo check -p hq-cli --all-targets --locked
           cargo check -p hq-cli --all-targets --features tunnel --locked
 
+      # What keeps a helper away from HQ is a different mechanism on a Mac (Seatbelt), and this is
+      # the only place it runs before a release does.
+      - name: Try the helper sandbox for real
+        run: cargo test -p hq-sandbox -p hq-host --lib --locked -- sandbox git_wall exec tool_run
+
       # The release cross-compiles the Intel Mac binary on this runner and runs it under
       # Rosetta; this proves both on every PR, so a release never finds out first.
       - name: Cross-compile for Intel Macs and run it under Rosetta

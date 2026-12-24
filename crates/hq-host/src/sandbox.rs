@@ -17,6 +17,11 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
+mod command;
+mod links;
+pub(crate) use command::{make_protected, wall_command};
+use links::{parent_is_real, pinned_parents, through_a_link_in, with_link_targets};
+
 /// HQ's own directory under HOME, which no setting reveals.
 pub(crate) const HQ_HOME_DIR: &str = ".hq";
 /// Directories under HOME that hold credentials and have no place in an agent.
@@ -82,6 +87,8 @@ const PROJECT_READONLY: &[&str] = &[
     ".claude/settings.local.json",
     ".claude/hooks",
 ];
+/// The folders those sit in, which must stay where they are.
+const PROJECT_PINNED: &[&str] = &[".git", ".claude"];
 /// The open profile's one guard on writes: what the operator's own tools run
 /// from later, outside the sandbox, and so what an agent could plant code in to
 /// get past the wall around HQ's directory. Nothing an agent needs for
@@ -707,7 +714,12 @@ fn wall(spec: &SandboxSpec, t: &Target, bridge: Option<&Bridge>) -> Result<Wall,
             .filter(|p| !walled.iter().any(|w| p.starts_with(w)))
             .collect()
     };
-    let hq_hidden = outside(canonical(t.hq.hidden.iter().cloned()));
+    // Seatbelt closes one that does not exist yet too (the desktop app may be opened later).
+    let hq_hidden = outside(if t.bwrap {
+        canonical(t.hq.hidden.iter().cloned())
+    } else {
+        real_places(t.hq.hidden.iter().cloned())
+    });
     // The rest are kept where they do not exist yet: Seatbelt denies them anyway,
     // and before a bubblewrap launch the directories and env files are made (see
     // `make_missing`), while a missing file is skipped there.
@@ -719,7 +731,7 @@ fn wall(spec: &SandboxSpec, t: &Target, bridge: Option<&Bridge>) -> Result<Wall,
     // The UI of a checkout the agent is building is the agent's to rebuild.
     let hq_served: Vec<PathBuf> = outside(real_places(t.hq.served.iter().cloned()))
         .into_iter()
-        .filter(|d| !d.starts_with(&project))
+        .filter(|d| home.starts_with(&project) || !d.starts_with(&project))
         .collect();
     hidden.extend(hq_hidden.iter().map(|dir| HiddenDir {
         dir: dir.clone(),
@@ -824,13 +836,28 @@ fn strict_policy(
         .into_iter()
         .filter(|d| !private_tmp.iter().any(|p| d.starts_with(p)));
     let linked = linked_git_dirs(&project);
+    // Where the agent can put a link of its own, before anything it asked for.
+    let its_own: Vec<PathBuf> = canonical(
+        [project.clone()]
+            .into_iter()
+            .chain(TMP_ROOTS.iter().map(PathBuf::from))
+            .chain(spec.writable.iter().filter(|p| !p.is_symlink()).cloned()),
+    );
+    let given = |paths: &[PathBuf]| -> Vec<PathBuf> {
+        paths
+            .iter()
+            .filter(|p| !through_a_link_in(p, &its_own))
+            .cloned()
+            .collect()
+    };
+    let asked_writable = given(&spec.writable);
     let writable = canonical(
         under(home, HOME_WRITABLE)
             .into_iter()
             .chain([claude_dir.to_path_buf()])
             .chain(shared_tmp)
             .chain(own_tmp)
-            .chain(spec.writable.iter().cloned())
+            .chain(asked_writable.iter().cloned())
             .chain(linked.iter().flat_map(|(g, c)| linked_writable(g, c))),
     );
     // A writable root that contains HOME, the run directory or a secret directory
@@ -870,8 +897,25 @@ fn strict_policy(
         .iter()
         .flat_map(|(gitdir, _)| linked_protected(&project, gitdir))
         .collect();
+    // A folder it was given beside its project can hold a repository, or be part of one, whose own
+    // hooks and settings are as closed as the project's.
+    let given_repos: Vec<(PathBuf, PathBuf)> = canonical(asked_writable.iter().cloned())
+        .into_iter()
+        .filter_map(|w| Some((crate::git_wall::top_of(&w)?, w)))
+        .collect();
+    let in_given = |names: &[&str]| -> Vec<PathBuf> {
+        given_repos
+            .iter()
+            .flat_map(|(top, w)| {
+                under(top, names)
+                    .into_iter()
+                    .filter(move |p| p.starts_with(w))
+            })
+            .collect()
+    };
     let (project_files, project_dirs): (Vec<_>, Vec<_>) = under(&project, PROJECT_READONLY)
         .into_iter()
+        .chain(in_given(PROJECT_READONLY))
         .chain(linked_guard)
         .partition(|p| {
             p.extension().is_some() || p.ends_with("config") || p.ends_with("config.worktree")
@@ -891,7 +935,7 @@ fn strict_policy(
         .cloned()
         .chain(hq_hidden.iter().filter(|_| !bwrap).cloned())
         .collect();
-    let pinned_dirs = pinned_parents(
+    let mut pinned_dirs = pinned_parents(
         hq_hidden
             .iter()
             .chain(&hq_readonly)
@@ -901,12 +945,21 @@ fn strict_policy(
             .map(PathBuf::as_path),
         home,
     );
+    // Moved aside, a repository's own folder would make room for one with other hooks.
+    pinned_dirs.extend(
+        under(&project, PROJECT_PINNED)
+            .into_iter()
+            .chain(in_given(PROJECT_PINNED))
+            .filter(|p| p.is_dir()),
+    );
+    pinned_dirs.sort();
+    pinned_dirs.dedup();
     let read_allow = canonical(
         under(home, HOME_READABLE)
             .into_iter()
             .chain([claude_dir.to_path_buf()])
             .chain(default_claude.then(|| home.join(".claude.json")))
-            .chain(spec.readable.iter().cloned())
+            .chain(given(&spec.readable))
             .chain(agent_readable)
             .chain(crate::git_includes::included_files(home))
             .chain(linked.iter().flat_map(|(_, c)| linked_readable(c)))
@@ -1099,48 +1152,6 @@ fn open_policy(t: &Target, wall: Wall) -> AgentSandbox {
         denied_sockets,
         network: Network::Full,
     }
-}
-
-/// Whether the directories above `path` are themselves real, with no symlink on
-/// the way (the last component may still be a link).
-fn parent_is_real(path: &Path) -> bool {
-    path.parent()
-        .is_none_or(|dir| dir.canonicalize().is_ok_and(|real| real == dir))
-}
-
-/// The paths, and for any that is a symlink where it leads: Seatbelt judges the
-/// resolved path, so a rule on a dotfile linked into a dotfiles repo has to name
-/// the repo's copy too.
-fn with_link_targets(paths: Vec<PathBuf>) -> Vec<PathBuf> {
-    let mut out: Vec<PathBuf> = Vec::new();
-    for path in paths {
-        if let Ok(real) = path.canonicalize()
-            && real != path
-        {
-            out.push(real);
-        }
-        out.push(path);
-    }
-    out.sort();
-    out.dedup();
-    out
-}
-
-/// The directories above each protected path, up to but not including HOME (or
-/// the filesystem root): moving one would carry the path out from under the rule
-/// that names it.
-fn pinned_parents<'a>(protected: impl Iterator<Item = &'a Path>, home: &Path) -> Vec<PathBuf> {
-    let mut out: Vec<PathBuf> = protected
-        .flat_map(|p| {
-            p.ancestors()
-                .skip(1)
-                .take_while(|a| *a != home && a.parent().is_some())
-                .map(Path::to_path_buf)
-        })
-        .collect();
-    out.sort();
-    out.dedup();
-    out
 }
 
 /// Under bubblewrap a protected path that does not exist gets no rule (a bind needs
@@ -1395,6 +1406,7 @@ pub(crate) fn confine(
     if bwrap {
         make_missing(spec.profile, &home_path, claude.as_ref(), cwd, hq);
     }
+    let hq = &command::launch_paths(hq, spec.profile, &home_path, cwd, bwrap);
     let wrapped = claude
         .ok_or_else(|| HostError::Io("HOME is not set".into()))
         .and_then(|claude| {
@@ -2003,12 +2015,17 @@ mod tests {
         )
         .unwrap();
         assert!(!s.open_filesystem);
-        let hq_files = [f.root.join("realbin"), f.root.join("nobin")];
+        let others = [
+            f.root.join("realbin"),
+            f.root.join("nobin"),
+            f.project.join(".git"),
+            f.project.join(".claude"),
+        ];
         assert!(
             s.pinned_dirs.iter().all(|d| d.starts_with(&f.vault)
                 || f.config_dir.starts_with(d)
-                || hq_files.contains(d)),
-            "only HQ's own paths are pinned: {:?}",
+                || others.contains(d)),
+            "only HQ's own paths and the repository's own folders are pinned: {:?}",
             s.pinned_dirs
         );
         assert!(matches!(s.network, Network::Proxy { port: 18080, .. }));
@@ -2090,20 +2107,14 @@ mod tests {
         let f = fixture();
         let claude = f.claude();
         // The repository lives under HOME, which the strict wall reads only by allow list.
-        let common = f.home.join("code/app/.git");
-        let admin = common.join("worktrees/helper");
-        std::fs::create_dir_all(&admin).unwrap();
-        for sub in ["objects", "refs", "logs", "hooks"] {
+        let main = f.home.join("code/app");
+        let common = main.join(".git");
+        let _ = std::fs::remove_dir_all(f.project.join(".git"));
+        crate::linked_git::link_for_test(&main, "helper", &f.project);
+        for sub in ["refs", "logs", "hooks"] {
             std::fs::create_dir_all(common.join(sub)).unwrap();
         }
         std::fs::write(common.join("config"), "[remote \"origin\"]\n").unwrap();
-        std::fs::write(admin.join("commondir"), "../..\n").unwrap();
-        let _ = std::fs::remove_dir_all(f.project.join(".git"));
-        std::fs::write(
-            f.project.join(".git"),
-            format!("gitdir: {}\n", admin.display()),
-        )
-        .unwrap();
         let s = policy(
             &spec_with(Profile::Strict),
             &f.target(&claude, true),
@@ -2571,5 +2582,65 @@ mod tests {
             .filter(|p| p.exists() && parent_is_real(p))
             .collect();
         assert_eq!(kept, vec![real]);
+    }
+
+    fn strict_with(f: &Fixture, project: &Path, writable: Vec<PathBuf>) -> AgentSandbox {
+        let claude = f.claude();
+        let spec = SandboxSpec {
+            writable,
+            ..spec_with(Profile::Strict)
+        };
+        let t = Target {
+            cwd: project,
+            ..f.target(&claude, true)
+        };
+        policy(&spec, &t, Some(18080), None).unwrap()
+    }
+
+    /// The folder was real when the agent was given it, and a link by the next start.
+    #[cfg(unix)]
+    #[test]
+    fn a_folder_swapped_for_a_link_opens_nothing_and_the_owners_own_link_still_works() {
+        let f = fixture();
+        let documents = f.home.join("Documents");
+        let real_cache = f.home.join("disk/cache");
+        std::fs::create_dir_all(&documents).unwrap();
+        std::fs::create_dir_all(&real_cache).unwrap();
+        let swapped = f.project.join("scratch");
+        std::os::unix::fs::symlink(&documents, &swapped).unwrap();
+        let owners = f.home.join("cache");
+        std::os::unix::fs::symlink(&real_cache, &owners).unwrap();
+        let asked = vec![swapped.clone(), swapped.join("deeper"), owners];
+        std::fs::create_dir_all(documents.join("deeper")).unwrap();
+        let s = strict_with(&f, &f.project, asked);
+        assert!(
+            !s.writable.iter().any(|w| w.starts_with(&documents)),
+            "{:?}",
+            s.writable
+        );
+        assert!(s.writable.contains(&real_cache));
+        let readable = &s.read_restrictions.last().unwrap().allow;
+        assert!(!readable.iter().any(|r| r.starts_with(&documents)));
+    }
+
+    /// A helper in one package of a repository that was given the whole of it.
+    #[test]
+    fn a_repository_given_beside_the_project_keeps_its_hooks_and_settings_closed() {
+        let f = fixture();
+        let repo = f.home.join("code/mono");
+        let package = repo.join("packages/a");
+        std::fs::create_dir_all(&package).unwrap();
+        std::fs::create_dir_all(repo.join(".git/hooks")).unwrap();
+        std::fs::write(repo.join(".git/config"), "[core]\n").unwrap();
+        for given in [repo.clone(), repo.join(".git")] {
+            let s = strict_with(&f, &package, vec![given.clone()]);
+            assert!(s.writable.contains(&given));
+            assert!(s.readonly_subpaths.contains(&repo.join(".git/hooks")));
+            assert!(s.readonly_files.contains(&repo.join(".git/config")));
+            assert!(s.pinned_dirs.contains(&repo.join(".git")), "{given:?}");
+        }
+        // One that holds nothing of the repository's own adds no rule.
+        let s = strict_with(&f, &package, vec![repo.join("packages")]);
+        assert!(!s.readonly_files.contains(&repo.join(".git/config")));
     }
 }

@@ -8,6 +8,7 @@ use crate::names::check_folder_name;
 use serde::Serialize;
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::process::Command;
 
 /// The folder under the HQ folder that holds every worktree.
 pub const WORKTREES_DIR: &str = "worktrees";
@@ -103,7 +104,12 @@ impl From<std::io::Error> for WorktreeError {
 /// Runs git in `dir` with no prompt, no inherited repository from the environment, and none
 /// of the commands the repository's own configuration names (`crate::host_git`).
 pub(crate) fn git(dir: &Path, args: &[&str]) -> Result<String, WorktreeError> {
-    let mut cmd = crate::host_git::command(dir).ok_or_else(|| {
+    said(crate::host_git::command(dir), args)
+}
+
+/// What `cmd` with `args` prints, or what git gave as the reason it failed.
+fn said(cmd: Option<Command>, args: &[&str]) -> Result<String, WorktreeError> {
+    let mut cmd = cmd.ok_or_else(|| {
         WorktreeError::Git("git could not read the repository's configuration".into())
     })?;
     let out = cmd
@@ -444,7 +450,8 @@ pub fn remove(root: &Path, path: &Path) -> Result<Removed, WorktreeError> {
             dirty: true,
         });
     }
-    git(&path, &["worktree", "remove", path_arg(&path)?])?;
+    let remove = crate::host_git::command_removing(&path);
+    said(remove, &["worktree", "remove", path_arg(&path)?])?;
     if let Some(parent) = path.parent() {
         let _ = fs::remove_dir(parent);
     }
@@ -457,7 +464,6 @@ pub fn remove(root: &Path, path: &Path) -> Result<Removed, WorktreeError> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::process::Command;
 
     fn branch(name: &str) -> Base {
         Base::Branch {

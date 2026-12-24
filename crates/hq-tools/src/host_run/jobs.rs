@@ -245,6 +245,24 @@ pub fn sweep(db: &Database, resolve: Resolve<'_>, now: i64) -> Result<Swept> {
     Ok(swept)
 }
 
+/// Ends every background run that is still going (Stop everything), and says which could not be
+/// ended. The daemon's next pass writes each one's line in the chat.
+pub fn stop_all(db: &Database, resolve: Resolve<'_>) -> Result<(usize, Vec<String>)> {
+    let mut stopped = 0;
+    let mut failed = Vec::new();
+    for job in host_jobs::running(db)? {
+        let done = resolve(&job.host).and_then(|h| Ok(h.close_workspace(&job.pane)?));
+        match done {
+            Ok(()) => stopped += 1,
+            Err(e) => failed.push(format!(
+                "a background command on {} was not stopped ({e})",
+                job.host
+            )),
+        }
+    }
+    Ok((stopped, failed))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

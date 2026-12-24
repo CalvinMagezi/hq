@@ -42,7 +42,9 @@ terminal). One press, and HQ:
   helpers, every sandbox grant and every standing rule;
 - declines every request still waiting for your yes or no;
 - ends every approval to run a helper without its sandbox;
-- stops every running helper. Helpers keep their work and can be resumed.
+- stops every running helper. Helpers keep their work and can be resumed;
+- ends the commands HQ runs in the background on a computer, and programs a helper started that are
+  still running after it.
 
 There is no list of things to keep: anything HQ needs again asks you again. A step that fails (a
 computer that does not answer) is named and the rest still run, and one Inbox line says what it did.

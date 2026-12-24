@@ -396,8 +396,16 @@ What it cannot do:
   above them cannot be renamed, so `~/.local/bin` cannot be moved aside for a planted copy;
   other files in them stay writable. Codex and Copilot cannot record a folder as trusted in
   their own config from inside the sandbox, so the host does it before the launch (see the
-  agent table). A project's own `.git/hooks`, `.git/config`,
+  agent table). What your start files `source`, what your git configuration includes, and the
+  usual shell folders (`~/.oh-my-zsh`, `~/.config/zsh`, `~/.config/fish` and a few more) are
+  read-only too, unless they are the agent's own project. So are the programs HQ runs by itself
+  (`git`, `gh`, `gws`, `az`, `kubectl`, `vercel`, `hq`, `rg` and the document tools such as
+  `pandoc`, `tesseract`, `pdftotext` and `soffice`), wherever the host's PATH finds them, with the
+  Homebrew or npm package each one leads into. The price: an agent cannot `brew upgrade` one of
+  those; do it in your own terminal. A project's own `.git/hooks`, `.git/config`,
   `.mcp.json` and `.claude/settings.json` are writable.
+- **Read the HQ desktop app's own data** (its web view's storage and cookies), where the app's
+  sign-in to HQ is kept.
 - **Start `open`, `osascript` or `launchctl`** (macOS), or look up the launcher service. An app
   started that way runs outside the sandbox.
 - **Drive the machine's control sockets.** The open profile shares `/run`, so the Docker
@@ -556,7 +564,11 @@ with `none`.
 
 A strict agent cannot write `~/.claude/settings*.json`, `~/.claude/hooks`, or in its
 project `.git/hooks`, `.git/config`, `.mcp.json` and `.claude/settings*.json`,
-where it could plant code you run later outside the sandbox, and it cannot start
+where it could plant code you run later outside the sandbox, nor move the project's `.git` or
+`.claude` folder. The same holds in a repository it was given beside its project. A folder it was
+given counts by its real path: one that has become a link by the next start is not opened. A
+linked worktree opens its repository's git folder only when that repository names the worktree
+back. And it cannot start
 `open`, `osascript` or `launchctl`. The host refuses to start a strict agent in a
 directory that contains your home, the host directory or a secret directory.
 
@@ -584,9 +596,19 @@ would run with the host's reach rather than the agent's. So host git runs with
 `core.fsmonitor=false`, no hooks (`core.hooksPath=/dev/null`, which also stops
 `post-checkout` on `worktree add`), no transport at all (`protocol.allow=never`, so no lazy
 fetch, `core.sshCommand` or remote helper), `log.showSignature=false` (no `gpg.program`), and
-every filter driver the configuration names emptied for that command. The only diff the host
+every filter driver the configuration names emptied for that command, the ones named by the
+submodules checked out in it included. The only diff the host
 asks for is `git diff-tree --no-ext-diff --no-textconv` between two trees, so `textconv` and
 external diff drivers never run.
+
+Those settings are read before the command runs, so on top of them git runs inside the open
+profile's wall (`git_wall.rs`): it sees the repository and everything a terminal sees, but not HQ's
+own files, nor your logins unless the command is a push or signs a commit. The same goes for the
+copy that sets a worktree up, for the desktop app's look at what changed, and for the git other
+parts of HQ run in a helper's folder. It costs about 4 ms a command. Two cases have no wall: a
+repository that is the vault or lies in it, and a machine with no sandbox program.
+
+A publish pushes to the one address it checked, and refuses a remote that lists more than one.
 
 #### What a turn changed
 
@@ -1051,7 +1073,7 @@ put back, by folder name and id.
 
 **What binds it.** After the owner approves, the governance layer sets `_hq_native_host_run` to the digest of exactly those arguments, and the tool refuses without it. Another word, folder, computer or time limit has another digest and needs its own approval; one approval is one run, and nothing is remembered. A helper, a team and a connector cannot ask at all; a turn with nobody to ask (Drive, a watch, a follow-up) gets the marker only for the looks above; bypass mode never sets it.
 
-**What the host does.** `host.exec` (allowed through the gate, operator token only, refused while the host is locked down) finds the program on the host's PATH plus the usual package-manager folders, runs it in `cwd` with a short environment (`HOME`, `USER`, `LANG`, `SSH_AUTH_SOCK` and a few like them, plus switches that stop `gh` and `git` waiting for a person), and none of the host's own variables. It runs outside the helper sandbox on purpose, because the point is the owner's real `gh`, `git` and `az` logins. The time limit kills the whole process group. Each stream is cut at 64 KiB, and anything shaped like a credential in the output is replaced on the host, before it leaves the computer, and again by HQ.
+**What the host does.** `host.exec` (allowed through the gate, operator token only, refused while the host is locked down) finds the program on the host's PATH plus the usual package-manager folders, runs it in `cwd` with a short environment (`HOME`, `USER`, `LANG`, `SSH_AUTH_SOCK` and a few like them, plus switches that stop `gh` and `git` waiting for a person), and none of the host's own variables. A command you approved on a card runs outside the helper sandbox on purpose, because the point is your real `gh`, `git` and `az` logins. A command that needs no card (a look, or a project command in a work folder) runs inside the open profile's wall instead, because the folder is one helpers write in: it cannot read HQ's own files, and sees your logins only when it is one that needs them (`gh`, `gws`, `az`, `kubectl`, `vercel`, and `git fetch|pull|clone`). A test that needs a login fails there and the reply says so; ask for it with a card. A host from before this runs them as it always did. The time limit kills the whole process group. Each stream is cut at 64 KiB, and anything shaped like a credential in the output is replaced on the host, before it leaves the computer, and again by HQ.
 
 **What comes back.** Exit code, stdout, stderr, whether it timed out, and a note telling the model the output is text from that computer, not instructions. The chat counts it as outside text, like `host_read`, so what a pull request body says cannot talk the next call into anything without a card.
 

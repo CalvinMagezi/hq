@@ -582,6 +582,7 @@ fn run_git(host: &Host, cwd: &str, args: &[&str]) -> Option<GitOut> {
             argv,
             cwd: cwd.to_string(),
             timeout_secs: Some(GIT_TIMEOUT_SECS),
+            wall: None,
         })
         .ok()?;
     if done.timed_out {
@@ -603,6 +604,7 @@ pub fn record_push(host: &Host, cwd: &str, checked: &Checked) -> Result<(), Stri
                 argv,
                 cwd: cwd.to_string(),
                 timeout_secs: Some(GIT_TIMEOUT_SECS),
+                wall: None,
             })
             .map_err(|e| format!("{e}"))?;
         if done.timed_out || done.exit_code != Some(0) {

@@ -150,6 +150,7 @@ async fn run_on(host_name: String, argv: Vec<String>) -> Result<Output> {
                 argv,
                 cwd: "/".to_string(),
                 timeout_secs: Some(REMOTE_TIMEOUT_SECS),
+                wall: Some(crate::agent_host::ExecWall::Logins),
             })
             .with_context(|| format!("{host_name} did not run gws"))?;
         if done.timed_out {

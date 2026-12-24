@@ -452,6 +452,11 @@ fn a_background_run_starts_a_pane_says_its_end_once_and_is_cleared_a_day_later()
         jobs::Swept::default()
     );
     assert!(main_chat(&db).is_empty());
+    // Stop everything closes its pane; the pass after that sees the end and writes the line.
+    assert_eq!(jobs::stop_all(&db, &resolve).unwrap(), (1, Vec::new()));
+    let log = std::fs::read_to_string(dir.path().join("calls.log")).unwrap();
+    assert!(log.contains(&format!("workspace close {pane}")), "{log}");
+    std::fs::write(dir.path().join("calls.log"), "").unwrap();
 
     std::fs::write(
         dir.path().join("agent.json"),
