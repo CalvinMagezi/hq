@@ -30,7 +30,7 @@ const hasCaptions = onDisk(clipMeta.captions);
 const showGif = item.kind === 'gif' && hasFile && hasPoster;
 ---
 
-<figure class="media" data-media={item.id} data-anim={showGif ? '' : undefined}>
+<figure class:list={['media', { 'media-tall': item.height > item.width }]} data-media={item.id} data-anim={showGif ? '' : undefined}>
   <div class="media-frame">
     {
       item.kind === 'image' && hasFile && (
@@ -107,3 +107,9 @@ const showGif = item.kind === 'gif' && hasFile && hasPoster;
     )
   }
 </figure>
+
+<style>
+  .media-tall {
+    max-width: 300px;
+  }
+</style>

@@ -47,14 +47,14 @@ export const mac = {
     { label: 'Time', value: 'About 15 minutes', note: 'Mostly waiting.' },
     { label: 'You need', value: 'macOS and Terminal', note: 'Terminal is already on your Mac. A small tool that checks the download is genuine comes first.' },
     { label: 'Cost', value: 'Free', note: 'An AI key only if this Mac runs HQ on its own.' },
-    { label: 'Heads up', value: 'The Mac app is not signed yet', note: 'The Mac app (AgentHQ) exists, but it is not offered as a download until it is signed.', alert: true },
+    { label: 'Heads up', value: 'The Mac app is not notarized yet', note: 'The steps below install HQ itself. The Mac app (AgentHQ) is not offered as a one-click download until Apple has notarized it.', alert: true },
   ] satisfies Fact[],
   steps: [
     { title: 'Open Terminal', body: 'Press Command and Space, type Terminal, press Return. A window with a blinking cursor opens. That is all it is.' },
     { title: 'Install the checker, once', body: 'HQ checks that every download is signed by the project, and a Mac needs one small tool for that. Paste this line and press Return.', code: 'brew install minisign', link: { href: 'https://brew.sh', text: 'If Terminal says command not found: brew, install Homebrew first' } },
     { title: 'Paste the HQ line', body: 'This installs HQ without the web app and shows a code for your phone to scan.', code: 'curl -fsSL https://agent-hq.online/install.sh | bash -s -- --pair' },
-    { title: 'Pair with your phone', body: 'The Mac shows a QR code. On your phone, tap Scan the code. The phone shows six digits. Type them on the Mac. No account and no VPN.' },
-    { title: 'Check it worked', body: 'Your phone lists this Mac under Helpers. To run HQ on the Mac itself, leave off --pair.' },
+    { title: 'Pair with your phone', body: 'The Mac shows a QR code. On your phone, open Settings, then Other devices, and tap Scan code. The phone shows six digits. Type them on the Mac. No account and no VPN.' },
+    { title: 'Check it worked', body: 'Your phone lists this Mac under Settings, Other devices, Computers and tools. To run HQ on the Mac itself, leave off --pair.' },
   ] satisfies Step[],
 };
 
