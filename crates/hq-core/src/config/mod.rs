@@ -39,6 +39,7 @@ mod reminders;
 pub mod safe_write;
 mod self_tools;
 mod self_update;
+mod set_key;
 mod skills;
 mod stack;
 mod suite;
@@ -1106,38 +1107,6 @@ impl HqConfig {
     /// Path to the SQLite database
     pub fn db_path(&self) -> PathBuf {
         self.vault_path.join("_data").join("vault.db")
-    }
-
-    /// Write a top-level key = value into the config YAML file.
-    /// Creates the file if it doesn't exist. Simple line-based patch — works
-    /// for scalar string/bool/int fields at the top level.
-    pub fn set_key(key: &str, value: &str) -> anyhow::Result<()> {
-        let config_path = Self::config_file_path();
-        let mut content = if config_path.exists() {
-            std::fs::read_to_string(&config_path)?
-        } else {
-            String::new()
-        };
-
-        let pattern = format!("{key}: ");
-        let new_line = format!("{key}: \"{value}\"");
-
-        if let Some(pos) = content.find(&pattern) {
-            let line_end = content[pos..]
-                .find('\n')
-                .map(|i| pos + i)
-                .unwrap_or(content.len());
-            content.replace_range(pos..line_end, &new_line);
-        } else {
-            if !content.ends_with('\n') && !content.is_empty() {
-                content.push('\n');
-            }
-            content.push_str(&new_line);
-            content.push('\n');
-        }
-
-        safe_write::write_config_text(&config_path, &content)?;
-        Ok(())
     }
 
     pub fn company_by_id(&self, id: &str) -> Option<&CompanyConfig> {

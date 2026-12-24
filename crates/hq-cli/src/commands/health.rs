@@ -149,7 +149,7 @@ pub async fn check(config: &HqConfig) -> usize {
     let (probe, said) = super::ps::answering(config).await;
     let said = format!("HQ is {said}");
     match probe {
-        Probe::Hq => ok(&said),
+        Probe::Hq | Probe::Starting => ok(&said),
         Probe::Other => {
             fail(&said);
             issues += 1;

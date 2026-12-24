@@ -57,11 +57,24 @@ fn each_writer_leaves_a_file_the_loader_accepts() {
     assert!(loaded.backends.backends.iter().any(|b| b.name == "gamma"));
     assert_eq!(loaded.backends.primary, "beta", "the rest is untouched");
 
-    // set_key: the scalar line editor behind `hq config set`.
+    // set_key: the scalar line editor behind `hq config <key> <value>`.
     HqConfig::set_key("default_model", "custom-model").unwrap();
     let loaded = HqConfig::load_from_path(&path).unwrap();
     assert_eq!(loaded.default_model, "custom-model");
     assert_eq!(loaded.backends.backends.len(), 3);
+
+    HqConfig::set_key("ws_port", "5700").unwrap();
+    HqConfig::set_key("local_only", "false").unwrap();
+    HqConfig::set_key("default_model", "a \"quoted\" name").unwrap();
+    let loaded = HqConfig::load_from_path(&path).unwrap();
+    assert_eq!((loaded.ws_port, loaded.local_only), (5700, false));
+    assert_eq!(loaded.default_model, "a \"quoted\" name");
+    HqConfig::set_key("default_model", "custom-model").unwrap();
+
+    // A name HQ does not know changes nothing.
+    let before = std::fs::read_to_string(&path).unwrap();
+    assert!(HqConfig::set_key("name", "Bob").is_err());
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), before);
 
     // A write the loader would reject (a word for a port number) is refused, and the file stays.
     let before = std::fs::read_to_string(&path).unwrap();

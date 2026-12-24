@@ -115,6 +115,16 @@ fn days_ago(at: i64, now: i64) -> i64 {
     (now - at).max(0) / DAY
 }
 
+/// A length of time in the largest unit that says it well.
+fn how_long(secs: i64) -> String {
+    let (count, unit) = match secs.max(0) {
+        s if s < 90 * 60 => (s / 60, "minute"),
+        s if s < 2 * DAY => (s / 3600, "hour"),
+        s => (s / DAY, "day"),
+    };
+    format!("{count} {unit}{}", if count == 1 { "" } else { "s" })
+}
+
 fn render_adoption(r: &AdoptionReport, out: &mut dyn Write) -> Result<()> {
     let Some(first) = r.first_message_at else {
         writeln!(out, "Nobody has written to HQ on this machine yet.")?;
@@ -129,8 +139,8 @@ fn render_adoption(r: &AdoptionReport, out: &mut dyn Write) -> Result<()> {
     match &r.first_value {
         Some((says, secs)) => writeln!(
             out,
-            "  First useful result:  {} min after it ({})",
-            secs / 60,
+            "  First useful result:  {} after it ({})",
+            how_long(*secs),
             says.to_lowercase()
         )?,
         None => writeln!(out, "  First useful result:  none beyond plain chat yet")?,
@@ -314,7 +324,7 @@ mod tests {
         render_adoption(&r, &mut out).unwrap();
         let text = String::from_utf8(out).unwrap();
         assert!(text.contains("30 days ago"));
-        assert!(text.contains("5 min after it (find something you wrote down earlier)"));
+        assert!(text.contains("5 minutes after it (find something you wrote down earlier)"));
         assert!(text.contains("4 of the last 7, 15 of the last 28"));
         assert!(text.contains("1 this week, 3 last week"));
         assert!(text.contains("Used this week (1 of 10 ready; last week 2)"));
