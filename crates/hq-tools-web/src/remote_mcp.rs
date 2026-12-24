@@ -30,6 +30,33 @@ fn http_client() -> Result<reqwest::Client> {
         .build()?)
 }
 
+/// `api_key: lockbox:<name>` in `remote_mcp` names an item of the Lockbox instead of holding a key.
+const LOCKBOX_REF: &str = "lockbox:";
+
+/// The header that carries `item` to `url`, and the opened item.
+fn from_lockbox(
+    item: &str,
+    url: &str,
+) -> Result<(
+    reqwest::header::HeaderName,
+    reqwest::header::HeaderValue,
+    hq_lockbox::Opened,
+)> {
+    let url = reqwest::Url::parse(url)?;
+    let opened = hq_lockbox::installed()?.open(
+        item,
+        &hq_lockbox::Who::Hq,
+        hq_lockbox::Access::Change,
+        &format!("MCP {}", url.host_str().unwrap_or("?")),
+    )?;
+    opened.meta.require(&url)?;
+    let (name, value) = opened.secret.header(&opened.meta)?;
+    let mut value = reqwest::header::HeaderValue::from_str(&value)
+        .map_err(|_| anyhow::anyhow!("the key holds a character a header cannot carry"))?;
+    value.set_sensitive(true);
+    Ok((name.as_str().parse()?, value, opened))
+}
+
 struct RemoteMcpClient {
     http: reqwest::Client,
     server: RemoteMcpServer,
@@ -46,8 +73,16 @@ impl RemoteMcpClient {
             .post(&self.server.url)
             .header("Accept", "application/json, text/event-stream")
             .json(&req);
+        // A key of the Lockbox is opened for this one request and kept only to clean the reply.
+        let mut opened = None;
         if let Some(key) = &self.server.api_key {
-            builder = builder.bearer_auth(key);
+            if let Some(item) = key.strip_prefix(LOCKBOX_REF) {
+                let (name, value, item) = from_lockbox(item.trim(), &self.server.url)?;
+                builder = builder.header(name, value);
+                opened = Some(item);
+            } else {
+                builder = builder.bearer_auth(key);
+            }
         }
         let resp = builder.send().await?;
 
@@ -58,7 +93,10 @@ impl RemoteMcpClient {
                 "{name} MCP server answered {method} with a redirect ({status}), which is not followed: set the final URL in remote_mcp"
             );
         }
-        let bytes = crate::web::read_limited(resp, MAX_RESPONSE_BYTES).await?;
+        let mut bytes = crate::web::read_limited(resp, MAX_RESPONSE_BYTES).await?;
+        if let Some(item) = &opened {
+            bytes = item.secret.scrub(&String::from_utf8_lossy(&bytes)).into();
+        }
         let body: Value = match serde_json::from_slice(&bytes) {
             Ok(body) => body,
             Err(_) if !status.is_success() => {

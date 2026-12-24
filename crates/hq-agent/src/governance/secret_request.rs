@@ -13,9 +13,9 @@ use async_trait::async_trait;
 use hq_core::types::{ToolResult, ValueItem, ValueKind};
 use hq_db::value_items;
 use hq_tools::secret_intake::{
-    DEFAULT_ENV_FILE, DEFAULT_TTL_SECS, PendingSecretView, SECRET_REQUEST_SOURCE,
+    DEFAULT_ENV_FILE, DEFAULT_TTL_SECS, LockboxTarget, PendingSecretView, SECRET_REQUEST_SOURCE,
     SecretRequestCreate, SecretRequestStore, SecretResolution, SecretStatus, SecretVarSpec,
-    TARGET_KINDS, dedup_key, target_summary,
+    TARGET_KINDS, TARGET_LOCKBOX, dedup_key, target_summary,
 };
 use serde_json::{Value, json};
 
@@ -27,7 +27,7 @@ pub const SECRET_REQUEST_TOOL: &str = "secret_request";
 
 const DESCRIPTION: &str = "Request secret environment variables from the owner via a masked \
 zero-knowledge card in Web chat and Inbox. The owner enters the values directly and HQ delivers \
-them straight to the chosen target (a git-ignored env file, the host Keychain, a helper session's environment, or Convex or Vercel) without the model ever seeing the values. \
+them straight to the chosen target (the Lockbox, where HQ keeps the keys it uses itself, a git-ignored env file, the host Keychain, a helper session's environment, or Convex or Vercel) without the model ever seeing the values. \
 Returns metadata only: { status: \"delivered\" | \"cancelled\" | \"expired\", request_id, \
 vars_delivered, target_summary }.";
 
@@ -71,7 +71,6 @@ impl SecretRequestTool {
                 .map(str::trim)
                 .filter(|s| !s.is_empty())
         };
-        let host = str_field("host").ok_or("`host` is required")?.to_string();
         let target_kind = str_field("target_kind")
             .ok_or_else(|| {
                 format!(
@@ -86,6 +85,10 @@ impl SecretRequestTool {
                 TARGET_KINDS.join(", ")
             ));
         }
+        if target_kind == TARGET_LOCKBOX {
+            return self.lockbox_args(args);
+        }
+        let host = str_field("host").ok_or("`host` is required")?.to_string();
         // The store checks which kinds need a folder; the keychain and a helper's environment do not.
         let cwd = str_field("cwd").unwrap_or_default().to_string();
         let env_file = str_field("env_file")
@@ -144,6 +147,43 @@ impl SecretRequestTool {
             environment: str_field("environment").map(str::to_string),
             session_id: str_field("session_id").map(str::to_string),
             service_name: str_field("service_name").map(str::to_string),
+            lockbox: None,
+        })
+    }
+
+    /// A key for the Lockbox: the owner types it once and HQ uses it by name from then on.
+    fn lockbox_args(&self, args: &Value) -> Result<SecretRequestCreate, String> {
+        let text = |key: &str| args.get(key).and_then(Value::as_str).unwrap_or("").trim();
+        let lockbox = hq_lockbox::installed().map_err(|e| e.to_string())?;
+        let name = text("item").to_string();
+        // Said now, before the owner types a key that could not be kept.
+        if let Some(why) = lockbox.trouble() {
+            return Err(why);
+        }
+        let sites = args
+            .get("sites")
+            .and_then(Value::as_array)
+            .ok_or("`sites` lists where the key may be sent, like https://api.example.com")?
+            .iter()
+            .filter_map(|s| s.as_str().map(str::to_string))
+            .collect();
+        Ok(SecretRequestCreate {
+            thread_id: self.thread_id(),
+            host: "HQ".into(),
+            target_kind: TARGET_LOCKBOX.into(),
+            reason: text("reason").to_string(),
+            ttl_secs: args
+                .get("ttl_secs")
+                .and_then(Value::as_u64)
+                .unwrap_or(DEFAULT_TTL_SECS),
+            lockbox: Some(LockboxTarget {
+                replaces: lockbox.meta(&name).is_ok(),
+                name,
+                label: text("label").to_string(),
+                sites,
+                send_as: hq_lockbox::SendAs::parse(text("send_as")).map_err(|e| e.to_string())?,
+            }),
+            ..Default::default()
         })
     }
 
@@ -233,16 +273,16 @@ impl AgentTool for SecretRequestTool {
     fn parameters(&self) -> Value {
         json!({
             "type": "object",
-            "required": ["host", "target_kind", "vars", "reason"],
+            "required": ["target_kind", "reason"],
             "properties": {
                 "host": {
                     "type": "string",
-                    "description": "Target host name (e.g. 'local' or paired host name)"
+                    "description": "Target host name (e.g. 'local' or paired host name). Required for every kind but lockbox"
                 },
                 "target_kind": {
                     "type": "string",
-                    "enum": ["repo_env", "host_keychain", "helper_env", "convex_env", "vercel_env"],
-                    "description": "Where the values go: 'repo_env' (git-ignored env file), 'host_keychain' (OS Keychain, or an owner-only file on Linux), 'helper_env' (a named helper session's environment at spawn), 'convex_env' or 'vercel_env' (set through that CLI, value on stdin)"
+                    "enum": ["lockbox", "repo_env", "host_keychain", "helper_env", "convex_env", "vercel_env"],
+                    "description": "Where the values go: 'lockbox' (a tool's API key HQ will use itself, through the `lockbox` tool: give `item`, `sites` and `send_as`, nothing else is needed), 'repo_env' (git-ignored env file), 'host_keychain' (OS Keychain, or an owner-only file on Linux), 'helper_env' (a named helper session's environment at spawn), 'convex_env' or 'vercel_env' (set through that CLI, value on stdin)"
                 },
                 "cwd": {
                     "type": "string",
@@ -265,8 +305,23 @@ impl AgentTool for SecretRequestTool {
                     "type": "string",
                     "description": "Relative git-ignored env file path inside cwd (default: '.env.local')"
                 },
+                "item": {
+                    "type": "string",
+                    "description": "lockbox: short name for the key, lowercase, such as 'notion'"
+                },
+                "label": { "type": "string", "description": "lockbox: what the owner calls it, such as 'Notion, work'" },
+                "sites": {
+                    "type": "array",
+                    "items": { "type": "string" },
+                    "description": "lockbox: every site the key may be sent to, whole, such as https://api.notion.com. The owner sees them on the card and it is never sent anywhere else"
+                },
+                "send_as": {
+                    "type": "string",
+                    "description": "lockbox: 'bearer' (default), 'basic' (account name and password) or 'header:X-Api-Key'"
+                },
                 "vars": {
                     "type": "array",
+                    "description": "Required for every kind but lockbox",
                     "minItems": 1,
                     "items": {
                         "type": "object",

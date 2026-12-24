@@ -126,7 +126,7 @@ private fun ModelStep(ui: FirstRunUi, actions: FirstRunActions) {
         }
     }
     if (ui.provider.needsBaseUrl) {
-        PlainField(FirstRunWords.BASE_URL_LABEL, ui.baseUrl, FirstRunWords.BASE_URL_HINT, !ui.busy, KeyboardType.Uri, actions.onBaseUrl)
+        PlainField(FirstRunWords.BASE_URL_LABEL, ui.baseUrl, FirstRunWords.BASE_URL_HINT, !ui.busy, KeyboardType.Uri, onChange = actions.onBaseUrl)
         PlainField(FirstRunWords.MODEL_NAME_LABEL, ui.modelName, "", !ui.busy, onChange = actions.onModelName)
     }
     SecretField(FirstRunWords.KEY_LABEL, ui.key, FirstRunWords.KEY_HINT, ui.showKey, !ui.busy, bad = ui.error != null, onShow = actions.onShowKey, onChange = actions.onKey)

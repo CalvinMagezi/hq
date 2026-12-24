@@ -500,7 +500,8 @@ pub struct RemoteMcpServer {
     /// Tool-name prefix, e.g. `diagrams` gives `diagrams_discover`.
     pub name: String,
     pub url: String,
-    /// Sent as `Authorization: Bearer <api_key>` when set.
+    /// Sent as `Authorization: Bearer <api_key>` when set. `lockbox:<name>` sends the item of that
+    /// name from the Lockbox instead, so the key is not in this file.
     #[serde(default)]
     pub api_key: Option<String>,
     /// Keep the tools out of sessions not driven by a live user turn. On by

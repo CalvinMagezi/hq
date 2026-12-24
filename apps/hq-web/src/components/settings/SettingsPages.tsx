@@ -21,6 +21,7 @@ import { CopilotConnect } from '~/components/settings/CopilotConnect'
 import { ModelPicker } from '~/components/settings/ModelPicker'
 import { SESSION_FOLDERS_QUERY_KEY, listSessionFolders, revokeSessionFolder, type FolderGrant } from '~/lib/sessionFoldersApi'
 import { AccessView } from '~/components/settings/AccessView'
+import { LockboxSection } from './LockboxSection'
 import { MemorySection } from '~/components/settings/MemorySection'
 import { RelatedPages } from '~/components/settings/RelatedPages'
 import { SANDBOX_GRANTS_QUERY_KEY, SANDBOX_PROFILES_QUERY_KEY, SANDBOX_RULES_QUERY_KEY, SANDBOX_SUMMARY_QUERY_KEY, getSandboxSummary, listSandboxGrants, listSandboxProfiles, listSandboxRules, revokeSandboxGrant } from '~/lib/sandboxGrantsApi'
@@ -258,6 +259,10 @@ export function AccessSection() {
 
 export function AccessPage() {
   return <AccessSection />
+}
+
+export function LockboxPage() {
+  return <LockboxSection />
 }
 
 export function MemoryPage() {

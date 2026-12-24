@@ -1,0 +1,89 @@
+// The Lockbox: the owner's keys for online tools (`/api/lockbox`, docs/security/LOCKBOX.md). Only the
+// owner's own apps may call these routes, and no answer ever holds a key.
+
+import { hqJson } from './hqAuth'
+
+export const LOCKBOX_QUERY_KEY = ['lockbox'] as const
+
+export type SendAs = 'bearer' | 'basic' | 'nowhere' | { header: string }
+
+export interface LockboxItem {
+  name: string
+  label: string
+  kind: 'api_key' | 'sign_in' | 'website_login' | string
+  origins: string[]
+  send_as: SendAs
+  on: boolean
+  updated_at: number
+}
+
+/** `hq` and `owner`, or a named helper or device. */
+export type LockboxWho = 'hq' | 'owner' | { agent: string } | { device: string }
+
+export interface LockboxPermission {
+  who: LockboxWho
+  item: string
+  access: 'read' | 'change'
+  until?: number
+}
+
+export interface LockboxUse {
+  at: number
+  who: string
+  item: string
+  what: string
+  ok: boolean
+}
+
+export interface Lockbox {
+  items: LockboxItem[]
+  shut: boolean
+  /** Why nothing in it can be used now, in words. */
+  trouble: string | null
+  permissions: LockboxPermission[]
+  uses: LockboxUse[]
+}
+
+export interface NewKey {
+  name: string
+  label: string
+  sites: string[]
+  send_as: string
+  values: Record<string, string>
+  replace: boolean
+}
+
+/** One change; HQ answers it with the whole Lockbox as it now is. */
+export type LockboxChange = () => Promise<Lockbox>
+export type Done = () => void
+
+const item = (name: string) => `/api/lockbox/items/${encodeURIComponent(name)}`
+
+export const lockboxApi = {
+  show: () => hqJson<Lockbox>('/api/lockbox'),
+  put: (key: NewKey) => hqJson<Lockbox>('/api/lockbox/items', 'POST', key),
+  remove: (name: string) => hqJson<Lockbox>(item(name), 'DELETE'),
+  setOn: (name: string, on: boolean) => hqJson<Lockbox>(`${item(name)}/on`, 'POST', { on }),
+  setShut: (shut: boolean) => hqJson<Lockbox>('/api/lockbox/shut', 'POST', { shut }),
+  disallow: (p: LockboxPermission) => hqJson<Lockbox>('/api/lockbox/permissions/remove', 'POST', { who: p.who, item: p.item }),
+}
+
+export const whoName = (who: LockboxWho): string =>
+  typeof who === 'string' ? who : 'agent' in who ? who.agent : who.device
+
+/** A site without the part every site has. */
+export const siteName = (origin: string): string => origin.replace(/^https:\/\//, '')
+
+/** The short name HQ calls a key by, from what the owner calls it: "Notion, work" gives `notion-work`. */
+export function nameFrom(label: string): string {
+  return label
+    .toLowerCase()
+    .normalize('NFKD')
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 48)
+    .replace(/-+$/, '')
+}
+
+/** The sites typed in one box: separated by commas, spaces or lines. */
+export const sitesFrom = (text: string): string[] => text.split(/[\s,]+/).filter(Boolean)
