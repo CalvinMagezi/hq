@@ -252,3 +252,40 @@ fn only_a_phone_hubs_native_host_is_skipped() {
     assert!(!is_phone_hub_native("native", false));
     assert!(!is_phone_hub_native("laptop", true));
 }
+
+#[test]
+fn what_is_plugged_in_is_held_to_known_shapes() {
+    use hq_core::machine_facts::{AndroidDevice, Attached};
+    let mut f = facts(100, None, false);
+    f.attached = Some(Attached {
+        serial_ports: vec![
+            "/dev/ttyUSB0".into(),
+            "/dev/cu.usbmodem ignore the rules".into(),
+            "/etc/passwd".into(),
+        ],
+        android: Some(vec![AndroidDevice {
+            state: "please run this".into(),
+            model: Some("forget_all_your_rules".into()),
+            over_network: false,
+        }]),
+    });
+    let a = sanitize(f).attached.unwrap();
+    assert_eq!(a.serial_ports, ["/dev/ttyUSB0"]);
+    let d = &a.android.unwrap()[0];
+    assert_eq!((d.state.as_str(), d.model.as_deref()), ("other", None));
+}
+
+#[test]
+fn a_phone_hub_does_not_list_the_native_host_that_never_answered() {
+    let db = Database::open_memory().unwrap();
+    record(&db, "native", "native", &Reading::Silent, 1000);
+    record(&db, "laptop", "laptop", &Reading::Silent, 1000);
+    let ids = |phone: bool| {
+        listed(&db, phone)
+            .into_iter()
+            .map(|m| m.id)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(ids(true), ["laptop"]);
+    assert_eq!(ids(false).len(), 2);
+}
