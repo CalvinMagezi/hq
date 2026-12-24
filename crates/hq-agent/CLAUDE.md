@@ -58,6 +58,9 @@ Notes for working under `crates/hq-agent/`, moved out of the root `CLAUDE.md` so
   for that, and with `context_fold.stable_prompt` the memories, concept matches and the deferred-tool
   list ride in the turn note (without it they still sit at the end of the system message). `crates/hq-agent/src/builder/cache_prefix_tests.rs` builds two turns and
   compares the fronts; add a case there when a new line enters the system message.
+  A tool that `tool_search` loads changes that front too. `context_fold.stable_tools` (off by default) leaves
+  the list alone: the search answers with the schema and the model runs the tool through `call_tool`
+  (`session/loaded_tools.rs`), which the loop turns into the real call before any rule or event sees it.
 - **Reading a file by its declarations.** `document_outline` and `read_symbol`
   (`crates/hq-agent/src/coding/ast.rs`) sit on `crates/hq-syntax` (tree-sitter: Dart, TypeScript,
   JavaScript, Rust, Python, Kotlin, JSON, YAML, TOML). They are in the sub-agent toolset

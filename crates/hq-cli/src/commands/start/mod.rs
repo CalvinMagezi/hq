@@ -370,6 +370,7 @@ pub(crate) fn build_web_state(
         tracing::error!("ws: web push stays off: {e}");
         eprintln!("web push not enabled: {e}");
     }
+    state.open_reply_journal();
     let state = Arc::new(state);
     hq_web::install_ask_runner(&state);
     state

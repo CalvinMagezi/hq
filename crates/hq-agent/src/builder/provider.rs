@@ -42,6 +42,21 @@ pub(super) struct Backends {
     pub(super) has_override: bool,
 }
 
+impl Backends {
+    /// Opens the connection the turn's first request will use while the session is still being
+    /// built. On a mobile link the handshakes take most of a second, and connections are not kept
+    /// open between messages.
+    pub(super) fn warm(&self) {
+        let provider = match &self.chain {
+            Some(chain) if !self.has_override => chain.utility_provider(),
+            _ => Some(self.provider.clone()),
+        };
+        if let Some(provider) = provider {
+            tokio::spawn(async move { provider.warm().await });
+        }
+    }
+}
+
 pub(super) fn resolve_backends(
     config: &HqConfig,
     provider_override: Option<Arc<dyn LlmProvider>>,

@@ -40,14 +40,24 @@ impl LlmProvider for OpenRouterProvider {
         "openrouter"
     }
 
+    async fn warm(&self) {
+        let (base, _) = self.copilot_aware_credential(false).await;
+        crate::http::open_connection(&self.http, &base).await;
+    }
+
     async fn chat(&self, request: &ChatRequest) -> Result<ChatResponse> {
         let out = self.outgoing(request, false)?;
         let json = retried(|| self.post_buffered(&out)).await?;
         if self.responses_api {
             return crate::responses::parse_response(&json, &request.model);
         }
+        let finish = &json["choices"][0]["finish_reason"];
+        if finish == "content_filter" {
+            return Err(crate::provider_error::filtered().into());
+        }
         let usage = Usage::read(&json["usage"], self.is_openrouter_endpoint());
         Ok(ChatResponse {
+            cut_short: finish == "length",
             message: parse_flexible_response(&json)?,
             input_tokens: usage.input,
             output_tokens: usage.output,

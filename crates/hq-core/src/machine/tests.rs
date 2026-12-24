@@ -251,7 +251,7 @@ fn the_built_in_engines_count_as_a_usable_backend_when_enabled() {
 #[test]
 fn an_unchanged_probe_renews_the_age_and_writes_nothing() {
     let dir = tempfile::tempdir().unwrap();
-    let profile = probe_machine_fast(None);
+    let mut profile = probe_machine_fast(None);
     cache::store(dir.path(), &profile).unwrap();
     let md = dir.path().join("_system/MACHINE.md");
     let json = dir.path().join("_system/machine.json");
@@ -261,6 +261,8 @@ fn an_unchanged_probe_renews_the_age_and_writes_nothing() {
         f.set_modified(old).unwrap();
     }
     let json_before = std::fs::read_to_string(&json).unwrap();
+    // The next probe is hours later and finds the same machine.
+    profile.generated_at += chrono::Duration::hours(3);
     cache::store(dir.path(), &profile).unwrap();
     let age = |p: &std::path::Path| {
         std::fs::metadata(p)

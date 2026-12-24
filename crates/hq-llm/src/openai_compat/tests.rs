@@ -18,6 +18,7 @@ fn kind(chunk: &Result<StreamChunk>) -> &'static str {
         Ok(StreamChunk::ModelInfo(_)) => "model",
         Ok(StreamChunk::Usage { .. }) => "usage",
         Ok(StreamChunk::Billing { .. }) => "billing",
+        Ok(StreamChunk::CutShort) => "cut",
         Ok(StreamChunk::Done) => "done",
         Err(_) => "error",
     }

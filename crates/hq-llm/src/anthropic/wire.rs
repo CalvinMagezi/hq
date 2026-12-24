@@ -6,6 +6,27 @@ use hq_core::types::{ChatMessage, MessageRole, ToolCall};
 
 use crate::provider::{ChatRequest, ChatResponse};
 
+/// The output limit sent when the caller sets none, which the Messages API requires. The model's
+/// thinking counts against it too, so a small one cuts replies and long tool calls in the middle. A
+/// buffered call asks for less: nothing arrives until all of it is written.
+pub(crate) fn output_limit(model: &str, stream: bool) -> u32 {
+    let model = model.to_ascii_lowercase();
+    let highest = if !model.contains("claude") {
+        8_192
+    } else if model.contains("claude-3") {
+        4_096
+    } else if ["opus-4-0", "opus-4-1", "opus-4.1", "opus-4-2025"]
+        .iter()
+        .any(|m| model.contains(m))
+        || model.ends_with("opus-4")
+    {
+        32_000
+    } else {
+        64_000
+    };
+    highest.min(if stream { 64_000 } else { 16_000 })
+}
+
 /// Build the Anthropic Messages request body from a generic [`ChatRequest`].
 ///
 /// Pure and deterministic so it can be unit-tested without a network. System
@@ -74,9 +95,13 @@ pub(crate) fn build_messages_body(
         }
     }
 
+    // Room for thinking never goes past what the model may write at all.
+    let max_tokens = crate::output_cap::on_wire(&req.model, req.max_tokens)
+        .map(|m| m.min(default_max_tokens.max(req.max_tokens.unwrap_or(0))))
+        .unwrap_or(default_max_tokens);
     let mut body = serde_json::json!({
         "model": req.model,
-        "max_tokens": req.max_tokens.unwrap_or(default_max_tokens),
+        "max_tokens": max_tokens,
         "messages": messages,
     });
     let obj = body.as_object_mut().expect("json object literal");
@@ -257,11 +282,22 @@ fn block_before_turn_context(
         .and_then(|b| b.as_object_mut())
 }
 
+/// Whether an answer stopped at a limit instead of ending by itself. `at` holds the `stop_reason`.
+/// A refusal comes as a normal 200 answer, usually an empty one, so it is made an error here.
+pub(crate) fn stopped_early(at: &serde_json::Value) -> Result<bool, crate::provider::LlmError> {
+    match at["stop_reason"].as_str() {
+        Some("refusal") => Err(crate::provider_error::filtered()),
+        Some("max_tokens" | "model_context_window_exceeded") => Ok(true),
+        _ => Ok(false),
+    }
+}
+
 /// A whole buffered Messages answer as a [`ChatResponse`].
 pub(crate) fn parse_answer(json: &serde_json::Value, asked: &str) -> Result<ChatResponse> {
     let (input_tokens, output_tokens, cache_read_tokens, cache_write_tokens) =
         parse_usage(json.get("usage"));
     Ok(ChatResponse {
+        cut_short: stopped_early(json)?,
         message: parse_messages_response(json)?,
         input_tokens,
         output_tokens,

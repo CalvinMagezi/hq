@@ -18,13 +18,14 @@ fn labelled(p: &MachineProfile, names: &[&str]) -> String {
 
 /// Render the prompt-facing block. Kept under ~900 bytes: this ships in
 /// every system prompt on every surface.
+///
+/// It says nothing about when it was made. The block sits in the part of a request the provider
+/// keeps cached, so a time in it would make the provider read the whole chat again after every
+/// probe. The file's age says how old it is ([`super::cached_age`]).
 pub fn render_markdown(p: &MachineProfile) -> String {
     let mut out = String::with_capacity(1024);
     out.push_str("# Machine Profile\n");
-    out.push_str(&format!(
-        "_Probed {} by hq-daemon. Call `system_info` for live checks._\n\n",
-        p.generated_at.format("%Y-%m-%d %H:%M UTC")
-    ));
+    out.push_str("_Kept current by hq-daemon. Call `system_info` for live checks._\n\n");
 
     let host_kind = if p.in_container {
         "container"

@@ -163,6 +163,10 @@ impl LlmProvider for HoldProvider {
         self.inner.name()
     }
 
+    async fn warm(&self) {
+        self.inner.warm().await;
+    }
+
     async fn chat(&self, request: &ChatRequest) -> Result<ChatResponse> {
         let answer = self.inner.chat(request).await;
         if answer.is_ok() {
@@ -286,6 +290,7 @@ mod tests {
                 bail!("down");
             }
             Ok(ChatResponse {
+                cut_short: false,
                 message: hq_core::types::ChatMessage {
                     role: hq_core::types::MessageRole::Assistant,
                     content: "Hello.".into(),

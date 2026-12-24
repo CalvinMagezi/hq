@@ -451,7 +451,7 @@ fn report_machine_profile(config: &HqConfig) {
         Ok(modified) => {
             let age = modified.elapsed().unwrap_or_default();
             let mins = age.as_secs() / 60;
-            if age > std::time::Duration::from_secs(6 * 3600) {
+            if age > hq_core::machine::STALE_AFTER {
                 println!(
                     "  warn  {} is {mins} minutes old — is the daemon running?",
                     path.display()

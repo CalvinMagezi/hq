@@ -51,6 +51,33 @@ pub(super) type SharedRecord = Arc<Mutex<TurnRecord>>;
 /// The line under a reply that HQ stopped in the middle of.
 pub(super) const RESTART_NOTE: &str = "_HQ restarted before this reply was finished._";
 
+/// Shown when the model gave the owner nothing at all, after being asked again.
+const NOTHING_WRITTEN: &str = "_The AI service sent back an empty reply. Send your message again, or pick another model in \
+     Settings._";
+
+/// What was written, with the line that says why there is no more of it.
+pub(super) fn cut_text(written: &str) -> String {
+    let written = written.trim_end();
+    let gap = if written.is_empty() { "" } else { "\n\n" };
+    format!("{written}{gap}{RESTART_NOTE}")
+}
+
+/// A running reply as the journal keeps it (`journal.rs`).
+#[derive(serde::Serialize, serde::Deserialize)]
+pub(super) struct ReplySoFar {
+    /// The saved message it answers.
+    pub question: Option<String>,
+    pub content: String,
+    pub meta: Option<Value>,
+    pub via: Option<String>,
+    pub off_record: bool,
+    pub topic: Option<String>,
+    /// It wrote something or used a tool.
+    pub did_work: bool,
+    /// HQ started it, not a message of the owner's.
+    pub by_hq: bool,
+}
+
 #[derive(Default)]
 pub(crate) struct TurnRecord {
     content: String,
@@ -62,6 +89,8 @@ pub(crate) struct TurnRecord {
     credited_steps: usize,
     /// Set by the one save that happens; a second caller finds it and backs off.
     saved: bool,
+    /// The file this reply is kept in while it runs (`journal`).
+    journal: Option<std::path::PathBuf>,
     /// For a reply the session driver started: which session and why.
     driver: Option<Value>,
     /// The one thing HQ offers under this reply, chosen on the device.
@@ -160,6 +189,35 @@ pub(super) struct ReplyToSave {
 }
 
 impl TurnRecord {
+    pub(super) fn set_journal(&mut self, path: std::path::PathBuf) {
+        self.journal = Some(path);
+    }
+
+    /// The reply's file, to remove now that it is in its chat.
+    pub(super) fn take_journal(&mut self) -> Option<std::path::PathBuf> {
+        self.journal.take()
+    }
+
+    /// The running reply as it stands. `None` once it was saved.
+    pub(super) fn so_far(&self) -> Option<ReplySoFar> {
+        (!self.saved).then(|| ReplySoFar {
+            question: self.user_message.clone(),
+            content: self.content.clone(),
+            meta: self.meta(true),
+            via: self.via.map(str::to_string),
+            off_record: self.off_record,
+            topic: self.topic.clone(),
+            did_work: !self.content.trim().is_empty() || !self.steps.is_empty(),
+            by_hq: self.driver.is_some(),
+        })
+    }
+
+    /// Grows whenever there is more to keep. `None` once the reply was saved.
+    pub(super) fn size_so_far(&self) -> Option<(usize, usize, usize)> {
+        let finished = self.steps.iter().filter(|s| s.result.is_some()).count();
+        (!self.saved).then_some((self.content.len(), self.steps.len(), finished))
+    }
+
     /// The reply's text so far, for a page that lost its socket mid-reply.
     pub(super) fn content_so_far(&self) -> &str {
         &self.content
@@ -283,7 +341,6 @@ impl TurnRecord {
         self.files.clear();
     }
 
-    /// Whether the session driver started this reply, not the user.
     /// Whether the session driver (not a sub-agent follow-up) started this reply.
     pub(super) fn is_session_driver_turn(&self) -> bool {
         self.driver
@@ -523,12 +580,34 @@ impl TurnRecord {
         if !did_work && self.driver.is_some() {
             return;
         }
-        let written = self.content.trim_end().len();
-        self.content.truncate(written);
-        if written > 0 {
-            self.content.push_str("\n\n");
+        self.content = cut_text(&self.content);
+    }
+
+    /// How a reply that ended with `last` reads: the text to keep, and the part of it no screen has
+    /// shown yet.
+    ///
+    /// A run that ended on a later step, or from outside (the time limit), gives only the reason.
+    /// It goes under what the owner has already read, which used to be replaced by it.
+    pub(super) fn closing(&self, last: &str, failed: bool, for_owner: bool) -> (String, String) {
+        let written = self.content.trim_end();
+        if written.trim().is_empty() {
+            let text = if last.trim().is_empty() && !failed && for_owner {
+                NOTHING_WRITTEN
+            } else {
+                last
+            };
+            return (text.to_string(), text.to_string());
         }
-        self.content.push_str(RESTART_NOTE);
+        if !failed || last.trim().is_empty() || last.contains(written.trim()) {
+            return (last.to_string(), String::new());
+        }
+        // A step that broke off after some words gives those words, then the reason, and the
+        // screen has had both.
+        let (reason, unseen) = match last.rsplit_once("\n\n") {
+            Some((_, reason)) => (reason, String::new()),
+            None => (last, format!("\n\n{last}")),
+        };
+        (format!("{written}\n\n{reason}"), unseen)
     }
 
     /// Takes the reply for saving, once. `final_text` replaces the streamed text
@@ -786,6 +865,44 @@ fn scrub(v: &Value) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn wrote(text: &str) -> TurnRecord {
+        TurnRecord {
+            content: text.into(),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn a_run_stopped_from_outside_keeps_what_was_written() {
+        let (text, unseen) = wrote("Half an answer ").closing("_Too long._", true, true);
+        assert_eq!(text, "Half an answer\n\n_Too long._");
+        assert_eq!(unseen, "\n\n_Too long._");
+    }
+
+    #[test]
+    fn a_later_step_that_broke_off_keeps_the_earlier_ones() {
+        let record = wrote("Looking. Found it, the ans");
+        let (text, unseen) =
+            record.closing("Found it, the ans\n\n_The connection dropped._", true, true);
+        assert_eq!(
+            text,
+            "Looking. Found it, the ans\n\n_The connection dropped._"
+        );
+        assert_eq!(unseen, "", "the screen showed the error already");
+    }
+
+    #[test]
+    fn a_finished_run_is_kept_as_it_ended() {
+        let (text, unseen) = wrote("Looking. The answer.").closing("The answer.", false, true);
+        assert_eq!((text.as_str(), unseen.as_str()), ("The answer.", ""));
+    }
+
+    #[test]
+    fn only_the_owner_is_told_that_nothing_came() {
+        assert_eq!(wrote("").closing("", false, true).0, NOTHING_WRITTEN);
+        assert_eq!(wrote("").closing("", false, false).0, "");
+    }
 
     fn start(id: &str, args: Value) -> SessionEvent {
         SessionEvent::ToolStart {

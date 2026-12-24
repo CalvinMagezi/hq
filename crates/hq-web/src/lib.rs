@@ -161,6 +161,8 @@ pub struct WsState {
     /// Whether the server listens on loopback only, which is the one place the
     /// `/mcp` development switch may apply.
     pub web_bind_is_loopback: bool,
+    /// Keeps running replies on disk against a kill; see `open_reply_journal`.
+    pub(crate) reply_journal: Option<ws::ReplyJournal>,
     /// Single-use tickets for opening `/ws` when a web token is set.
     pub(crate) ws_tickets: Arc<auth::WsTickets>,
     /// Live app-lock unlocks: only a request carrying one sees Private chats in search.
@@ -237,6 +239,7 @@ impl WsState {
             web_auth_token: None,
             allowed_origins,
             web_bind_is_loopback,
+            reply_journal: None,
             ws_tickets: Arc::new(auth::WsTickets::default()),
             unlocks: Default::default(),
             connector: None,

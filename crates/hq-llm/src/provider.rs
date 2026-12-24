@@ -111,6 +111,9 @@ pub enum StreamChunk {
         name: Option<String>,
         arguments_delta: String,
     },
+    /// The model reached its output limit, so what came is not the whole answer. Sent before
+    /// `Done`; a reply that ended by itself has none.
+    CutShort,
     /// Stream finished
     Done,
     /// Usage information
@@ -162,6 +165,22 @@ pub struct ChatResponse {
     /// The provider's own billed figure for this call, when it reports one.
     pub provider_cost_usd: Option<f64>,
     pub model: String,
+    /// The model reached its output limit, so this is not the whole answer.
+    pub cut_short: bool,
+}
+
+/// A tool call's arguments as the model wrote them. No text is a call without arguments. Text that
+/// is not a JSON object (cut in the middle, or badly written) stays a string, so nothing takes it
+/// for a call without arguments and runs it.
+pub fn tool_arguments(text: &str) -> serde_json::Value {
+    if text.trim().is_empty() {
+        return serde_json::json!({});
+    }
+    match serde_json::from_str(text) {
+        Ok(serde_json::Value::Null) => serde_json::json!({}),
+        Ok(value) => value,
+        Err(_) => serde_json::Value::String(text.to_string()),
+    }
 }
 
 /// Trait for LLM providers (OpenRouter, Anthropic, Google, Ollama).
@@ -169,6 +188,12 @@ pub struct ChatResponse {
 pub trait LlmProvider: Send + Sync {
     /// Provider name (e.g., "openrouter", "anthropic")
     fn name(&self) -> &str;
+
+    /// Get ready for a request that is about to come: renew the sign-in and open the connection, so
+    /// the work done to build the request and the handshakes happen side by side. Sends nothing of
+    /// the chat, and a failure is for the request itself to meet. Does nothing unless a provider
+    /// has something to prepare.
+    async fn warm(&self) {}
 
     /// Non-streaming chat completion.
     async fn chat(&self, request: &ChatRequest) -> Result<ChatResponse>;
@@ -244,6 +269,7 @@ mod tests {
     async fn a_buffered_reply_keeps_its_reasoning_and_billing() {
         use tokio_stream::StreamExt;
         let resp = ChatResponse {
+            cut_short: false,
             message: ChatMessage {
                 image_parts: Vec::new(),
                 role: hq_core::types::MessageRole::Assistant,

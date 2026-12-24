@@ -512,3 +512,9 @@ file = "crates/hq-web/src/session_driver.rs"
 id = "f1ba4d5fd838"
 kind = "not-sql"
 reason = "Prose handed to a helper; the piece is a fixed sentence picked by `has_tools`."
+
+[[allow]]
+file = "crates/hq-db/src/thread_folds.rs"
+id = "eda492736505"
+kind = "fragment"
+reason = "`only` is one of two fixed conditions, private to the file; the thread, the place and the limit are bound."

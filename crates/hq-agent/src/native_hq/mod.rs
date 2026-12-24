@@ -368,11 +368,7 @@ pub async fn run_native_hq(
     // One line from the self-management table and the kind of turn, in the per-turn note and not
     // the cached system prompt. The owner's own typed turn withholds nothing, so gets no line.
     if let Some(line) = hq_core::self_management::withheld_note(provenance) {
-        let context = match session.turn_context() {
-            Some(existing) => format!("{line}\n{existing}"),
-            None => line,
-        };
-        session.set_turn_context(context);
+        session.prepend_turn_context(line);
     }
     // Memory is the owner's: only their own turns are learned from, and only they are shown what
     // was learned. An MCP question gets neither.
@@ -394,20 +390,12 @@ pub async fn run_native_hq(
     // The owner's own time, in their zone, for words like "tomorrow at 4". It rides in the per-turn
     // note, not the cached system prompt.
     if let Some(line) = owner_clock_line(config, &hooks) {
-        let context = match session.turn_context() {
-            Some(existing) => format!("{line}\n{existing}"),
-            None => line,
-        };
-        session.set_turn_context(context);
+        session.prepend_turn_context(line);
     }
     // Which computers answer and whether their builds match HQ's own, in one line and only when
     // something differs. Read from the device's own table: no call on the turn, nothing sent out.
     if let Some(line) = host_builds_line(config) {
-        let context = match session.turn_context() {
-            Some(existing) => format!("{line}\n{existing}"),
-            None => line,
-        };
-        session.set_turn_context(context);
+        session.prepend_turn_context(line);
     }
     // FR-017: the current turn's images, forwarded separately from
     // `history` — see `NativeHqHooks::image_parts`'s doc comment for why
@@ -421,11 +409,7 @@ pub async fn run_native_hq(
     // the others as tags), so it takes the index's place.
     let index = crate::fold::topic_index::take(&mut hooks.history);
     if let Some(text) = topic_note(hooks.topic_card.take(), index) {
-        let context = match session.turn_context() {
-            Some(existing) => format!("{existing}\n{text}"),
-            None => text,
-        };
-        session.set_turn_context(context);
+        session.append_turn_context(text);
     }
     for msg in hooks.history {
         if msg.role != MessageRole::System {
@@ -518,7 +502,7 @@ pub async fn run_native_hq(
             {
                 Ok(inner) => inner,
                 Err(_) => {
-                    let text = "Request timed out. Try breaking it into smaller steps.".to_string();
+                    let text = "_This took longer than HQ lets a reply run, so it was stopped. Try asking for one part of it at a time._".to_string();
                     return Ok(NativeHqResult {
                         text,
                         success: false,

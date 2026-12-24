@@ -57,6 +57,7 @@ impl LlmProvider for MockProvider {
             bail!("{}", self.fail_error)
         }
         Ok(ChatResponse {
+            cut_short: false,
             message: ChatMessage {
                 image_parts: Vec::new(),
                 role: MessageRole::Assistant,
@@ -1571,6 +1572,7 @@ impl LlmProvider for EchoModelProvider {
 
     async fn chat(&self, request: &ChatRequest) -> anyhow::Result<ChatResponse> {
         Ok(ChatResponse {
+            cut_short: false,
             message: ChatMessage {
                 image_parts: Vec::new(),
                 role: MessageRole::Assistant,

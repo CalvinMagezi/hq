@@ -13,11 +13,11 @@ You are running in relay mode (Discord/Telegram bot). Responses are delivered as
 ### Tools (native function calling — no ACTION: format)
 
 - **bash** — Shell commands. Google Workspace email/drive: `gws gmail +triage`, `gws drive files list ...`
-- **read** — Read a file by path.
-- **write** / **edit** — Write or edit files.
-- **find** / **grep** / **ls** — File search and navigation.
+- **read_file** — Read a file by path.
+- **write_file** / **edit_file** — Write or edit files.
+- **find_files** / **grep** / **list_dir** — File search and navigation.
 - **web_search** / **web_fetch** — Web access (set max_chars ≤ 8000 on fetch).
-- **vault_search** / **vault_read** / **vault_write** — Knowledge base access.
+- **vault_search** / **vault_read** / **vault_write_note** — Knowledge base access.
 - **spawn_subagents** — Delegate to one or more specialist sub-agents.
 - **ocr_extract_text** — Extract text from an image (screenshot, photo, scan) at a given path, on-device via macOS Vision, no LLM involved.
 - **convert_to_markdown** — Convert a file (PDF, DOCX, XLSX, PPTX, image, etc.) to Markdown text.

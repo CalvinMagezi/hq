@@ -495,9 +495,11 @@ async fn run_agent_chat(
                             err = render::fg(&theme.error),
                         );
                     }
-                    SessionResult::TimeLimitReached(_) => {
+                    SessionResult::TimeLimitReached(text) => {
+                        // The last line says which limit it was.
                         println!(
-                            "\x1b[{warn}m  [time limit reached]\x1b[0m",
+                            "\x1b[{warn}m  [{why}]\x1b[0m",
+                            why = text.lines().last().unwrap_or_default().trim_matches('_'),
                             warn = render::fg(&theme.warning),
                         );
                     }
