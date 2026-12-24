@@ -108,6 +108,8 @@ class Ears(app: Context) {
             var slow = false
             // True while the last piece read has been neither decoded nor kept.
             var unfed = true
+            // True when the engine's own pause rule ended it: the words are out already, so nothing more is waited for.
+            var settled = false
             var shown = ""
             var streamAt = 0L
             var changedAt = 0L
@@ -141,17 +143,23 @@ class Ears(app: Context) {
                         val quiet = SystemClock.elapsedRealtime() - changedAt
                         if (text.isBlank() && SystemClock.elapsedRealtime() - streamAt > patience.nothingMs) break
                         if (text.isNotBlank() && quiet > patience.pauseMs) break
-                    } else if (engine.isEndpoint(st)) break
+                    } else if (engine.isEndpoint(st)) {
+                        settled = SystemClock.elapsedRealtime() - started < longest
+                        break
+                    }
                 }
                 n = mic.read(chunk, 0, chunk.size)
                 if (n < 0) throw IOException("microphone read failed ($n)")
                 unfed = true
             }
+            // What was said before Stop and not read yet: decoding on a slow phone lets it pile up in the microphone's buffer.
+            val late = buildList {
+                if (unfed && n > 0) add(chunk.copyOf(n))
+                if (!settled && active()) addAll(unread(mic))
+            }
             mic.stop()
             // Stopped before the model was ready: what was said is waiting, so wait for the model instead of dropping it.
             if (recognizer == null && active()) {
-                if (unfed && n > 0) backlog.add(chunk, n)
-                unfed = false
                 loader?.join(LOAD_WAIT_MS)
                 if (recognizer == null) throw IllegalStateException("recogniser did not load")
                 onLoad(Load.Ready)
@@ -162,9 +170,8 @@ class Ears(app: Context) {
                 backlog.drain().forEach { piece -> feed(s, piece, piece.size) }
             }
             if (engine == null || st == null) "" else {
-                if (unfed && n > 0) feed(st, chunk, n)
-                // A streaming model holds the last word back until it hears what follows: a little silence lets it out.
-                st.acceptWaveform(FloatArray(TAIL_SAMPLES), RATE)
+                late.forEach { piece -> feed(st, piece, piece.size) }
+                if (!settled) LastWords.letOut(quiet = { st.acceptWaveform(FloatArray(it), RATE) }, ready = { engine.isReady(st) }, decode = { engine.decode(st) })
                 st.inputFinished()
                 while (engine.isReady(st)) engine.decode(st)
                 readable(engine.getResult(st).text, !patient)
@@ -175,6 +182,17 @@ class Ears(app: Context) {
             mic.release()
             stream?.release()
         }
+    }
+
+    /** What the microphone recorded and nobody has read yet, without waiting for more. */
+    private fun unread(mic: AudioRecord): List<ShortArray> = buildList {
+        val piece = ShortArray(CHUNK)
+        while (size < BUFFER_CHUNKS) {
+            val n = mic.read(piece, 0, piece.size, AudioRecord.READ_NON_BLOCKING)
+            if (n <= 0) break
+            add(piece.copyOf(n))
+        }
+        piece.fill(0)
     }
 
     private fun feed(stream: com.k2fsa.sherpa.onnx.OnlineStream, samples: ShortArray, n: Int) =
@@ -192,6 +210,7 @@ class Ears(app: Context) {
         const val PCM_SCALE = 32_768f
         /** Ten seconds of 16-bit audio, so decoding what waited for the model never makes Android drop what is said meanwhile. */
         const val BUFFER_BYTES = RATE * 2 * 10
+        const val BUFFER_CHUNKS = BUFFER_BYTES / 2 / CHUNK
         const val LONGEST_REQUEST_MS = 30_000L
         /** Past this the voice sheet's label falls back to Getting ready. */
         const val SLOW_LOAD_MS = 2_500L
@@ -199,7 +218,6 @@ class Ears(app: Context) {
         const val BACKLOG_CHUNKS = 150
         /** How long a stopped request waits for a model that is still loading. */
         const val LOAD_WAIT_MS = 30_000L
-        const val TAIL_SAMPLES = RATE / 2
         const val FEATURE_DIM = 80
         const val THREADS = 2
         /** Silence that ends a request once something was said; short enough to feel like a conversation. */

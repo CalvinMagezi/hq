@@ -169,8 +169,8 @@ class ComposerDictation(
     /** Ends listening. The words heard so far stay in the box; the last of them arrive a moment later. */
     fun stop() {
         stopFlag.set(true)
-        // With the model still loading, the words are a moment away: say so instead of going on looking like it listens.
-        state.update { if (it.dictation.active && it.dictation.cold) it.copy(dictation = it.dictation.copy(phase = DictationPhase.Finishing)) else it }
+        // The last words are a moment away (longer with the model still loading): say so at once instead of going on looking like it listens.
+        state.update { if (it.dictation.phase == DictationPhase.Listening || it.dictation.active && it.dictation.cold) it.copy(dictation = it.dictation.copy(phase = DictationPhase.Finishing)) else it }
     }
 
     /** Ends listening, then runs [after] once the last words are in the box. With nothing listening it runs at once. */
