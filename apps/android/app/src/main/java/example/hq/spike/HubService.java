@@ -452,6 +452,10 @@ public class HubService extends Service {
             }
             boolean asked = isHq && restartAsked;
             if (asked) restartAsked = false;
+            // An engine that keeps stopping is given up on: the next start uses the app's own hq.
+            if (isHq && !asked && gen == generation.get() && example.hq.spike.engine.HqBinary.exited(this, ranMs)) {
+                example.hq.spike.update.UpdateNotices.INSTANCE.engineSetAside(this);
+            }
             backoff = HubConfig.nextBackoff(backoff, ranMs, asked, BACKOFF_MIN_MS, BACKOFF_MAX_MS, STABLE_RUN_MS);
             // A restart that was asked for starts again at once; only a child that stopped by itself waits.
             if (!pause(gen, asked ? 0 : backoff)) return;
@@ -486,12 +490,13 @@ public class HubService extends Service {
     private ProcessBuilder hqProcess() {
         if (held()) return null;
         SecretStore.importPending(this, new File(getFilesDir(), "secrets.in"));
-        WebAssets.sync(this);
+        // The app's own hq or the engine package's, chosen afresh at every start; the web pages come from the same place.
+        File lib = example.hq.spike.engine.HqBinary.choose(this).getLib();
+        WebAssets.sync(this, example.hq.spike.engine.HqBinary.source(this));
         boolean active = HubConfig.isActive(readSmall(new File(getFilesDir(), "mode")));
         childActive = active;
         Log.i(TAG, "hq mode: " + (active ? "active (daemon, relays)" : "standby (web only)"));
         getSystemService(NotificationManager.class).notify(NOTIFICATION_ID, notification(active));
-        File lib = new File(getApplicationInfo().nativeLibraryDir, "libhq.so");
         File home = new File(getFilesDir(), "hqhome");
         home.mkdirs();
         List<String> cmd = new ArrayList<>();

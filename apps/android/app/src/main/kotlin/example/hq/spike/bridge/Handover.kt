@@ -71,7 +71,7 @@ object Handover {
     /** One backup with the key and folder this phone's backups already use, taken while HQ is stopped. Null when it worked. */
     private fun lastBackup(app: Context): String? {
         val home = File(app.filesDir, "hqhome")
-        val lib = File(app.applicationInfo.nativeLibraryDir, "libhq.so")
+        val lib = example.hq.spike.engine.HqBinary.current(app)
         val output = File(app.cacheDir, "handover-backup.txt")
         val pb = ProcessBuilder(listOf(lib.path, "backup", "create")).redirectErrorStream(true).redirectOutput(output)
         pb.environment().apply {

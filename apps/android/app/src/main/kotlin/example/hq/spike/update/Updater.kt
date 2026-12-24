@@ -21,11 +21,12 @@ import kotlinx.coroutines.flow.update
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import example.hq.spike.HubService
+import example.hq.spike.engine.HqBinary
 import example.hq.spike.voice.VoiceEngines
 
 /**
  * Updates without the Play Store. The channel manifest is trusted only after `libhq.so update verify-file` accepts its minisign signature
- * (the release key is compiled into that binary); the APK is trusted only because its SHA-256 is in that signed manifest. Android then checks
+ * (the release key is compiled into that binary, and the check always runs the app's own copy, never the engine's); the APK is trusted only because its SHA-256 is in that signed manifest. Android then checks
  * the APK's own signature against the installed one, so a build signed with another key can never replace this app.
  * The owner starts every download and install; a check only sets [state]. The APK comes over the shared download engine, so it asks
  * before spending mobile data, resumes after a cut, and is checked against the signed size and hash before anything uses it.
@@ -63,6 +64,7 @@ object Updater {
     private const val KEY_SNOOZE_UNTIL = "snooze_until"
     private const val KEY_AUTO = "auto_when_away"
     private const val KEY_AUTO_AT = "auto_installed_at"
+    private const val KEY_AUTO_SIGNED = "switch_auto_install"
     private const val KEY_OPEN_AT = "installing_open_at"
     private const val KEY_SESSION = "install_session"
     private const val KEY_INSTALL_AT = "install_at"
@@ -141,6 +143,9 @@ object Updater {
         while (alive()) {
             if (UpdateLogic.due(prefs(context).getLong(KEY_LAST_CHECK, 0), System.currentTimeMillis())) check(context)
             tryAuto(context)
+            SecondaryPackage.entries.forEach {
+                try { SecondaryUpdater.forPackage(it).tryAuto(context) } catch (e: RuntimeException) { Log.w(TAG, "auto update stopped: ${e.javaClass.simpleName}") }
+            }
             if (!sleep(WATCH_POLL_MS)) return
         }
     }
@@ -207,7 +212,11 @@ object Updater {
     private fun settle(context: Context, verdict: UpdateVerdict?, before: UpdateState) {
         when (verdict) {
             null -> set(context, if (before is UpdateState.Checking) UpdateState.Idle else before)
-            UpdateVerdict.UpToDate -> { dropSaved(context); current = null; set(context, UpdateState.UpToDate) }
+            UpdateVerdict.UpToDate -> {
+                if (SecondaryPackage.entries.none { SecondaryUpdater.forPackage(it).offered }) dropSaved(context)
+                current = null
+                set(context, UpdateState.UpToDate)
+            }
             is UpdateVerdict.Available -> offer(context, verdict.manifest)
             is UpdateVerdict.NeedsNewerAndroid -> set(context, UpdateState.NeedsNewerAndroid(verdict.minSdk, verdict.version))
             is UpdateVerdict.InstalledWithdrawn -> {
@@ -508,15 +517,16 @@ object Updater {
         if (!manifestFile.exists() || !sigFile.exists()) return
         if (!signatureHolds(context, manifestFile, sigFile)) { dropSaved(context); return }
         val manifest = UpdateLogic.parse(manifestFile.readText()) ?: run { dropSaved(context); return }
+        val others = considerOthers(context, manifest, channel(context) == UpdateChannel.Main)
         val verdict = UpdateLogic.verdict(manifest, installedCode(context), Build.VERSION.SDK_INT, bucket(context), channel(context) == UpdateChannel.Main, true)
         when (verdict) {
             is UpdateVerdict.Available -> { current = verdict.manifest; set(context, if (readyApk(context, manifest)) UpdateState.Downloaded(manifest) else UpdateState.Available(manifest)) }
             is UpdateVerdict.NeedsNewerAndroid -> set(context, UpdateState.NeedsNewerAndroid(verdict.minSdk, verdict.version))
             is UpdateVerdict.InstalledWithdrawn -> set(context, UpdateState.InstalledWithdrawn(installedName(context), verdict.fix))
-            else -> dropSaved(context)
+            else -> if (!others) dropSaved(context)
         }
-        val engine = Downloads.get(ITEM_ID)
-        if (engine != null && current != null && flow.value is UpdateState.Available) onDownload(engine.state.value)
+        val download = Downloads.get(ITEM_ID)
+        if (download != null && current != null && flow.value is UpdateState.Available) onDownload(download.state.value)
     }
 
     private fun savedDir(context: Context) = File(context.noBackupFilesDir, DIR).apply { mkdirs() }
@@ -632,19 +642,29 @@ object Updater {
         if (selectedChannel != channel(context) || !UpdateLogic.seqOk(manifest, p.getLong(KEY_SEQ, 0))) return null
         val bucket = bucket(context)
         val ignoreRollout = selectedChannel == UpdateChannel.Main
-        for (pkg in SecondaryPackage.entries) {
-            SecondaryUpdater.forPackage(pkg).consider(context, manifest, Build.VERSION.SDK_INT, bucket, ignoreRollout)
-        }
-        p.edit().putLong(KEY_SEQ, manifest.seq).putBoolean(KEY_SAVE_COPY, manifest.switches.saveCopy).putBoolean(KEY_START_COVER, manifest.switches.startCoverRemoval)
+        val others = considerOthers(context, manifest, ignoreRollout)
+        p.edit().putBoolean(KEY_AUTO_SIGNED, manifest.switches.autoInstall).putLong(KEY_SEQ, manifest.seq).putBoolean(KEY_SAVE_COPY, manifest.switches.saveCopy).putBoolean(KEY_START_COVER, manifest.switches.startCoverRemoval)
             .putBoolean(KEY_LOCK_ASSIST, manifest.switches.lockScreenAssistant).putStringSet(KEY_LOCK_OFF_MODELS, manifest.switches.lockScreenAssistOffModels.toSet()).apply()
         val offered = p.getLong(KEY_OFFERED, 0) == manifest.versionCode
         val verdict = UpdateLogic.verdict(manifest, installedCode(context), Build.VERSION.SDK_INT, bucket, ignoreRollout, offered)
-        if (verdict is UpdateVerdict.Available || verdict is UpdateVerdict.NeedsNewerAndroid || verdict is UpdateVerdict.InstalledWithdrawn) {
+        // Kept too when only another package is offered, so that offer survives a restart of the app.
+        if (others || verdict is UpdateVerdict.Available || verdict is UpdateVerdict.NeedsNewerAndroid || verdict is UpdateVerdict.InstalledWithdrawn) {
             val dir = savedDir(context)
             manifestFile.copyTo(File(dir, UpdateLogic.CHANNEL_FILE), overwrite = true)
             sigFile.copyTo(File(dir, UpdateLogic.CHANNEL_FILE + ".minisig"), overwrite = true)
         }
         return verdict
+    }
+
+    /** Offers the keyboard, launcher and engine from a verified manifest; true when any of them has something newer. */
+    private fun considerOthers(context: Context, manifest: ChannelManifest, ignoreRollout: Boolean): Boolean {
+        val engine = manifest.secondary[SecondaryPackage.Engine]
+        HqBinary.remember(context, engine?.versionCode, engine?.minApp ?: 0, manifest.withdrawn)
+        val bucket = bucket(context)
+        for (pkg in SecondaryPackage.entries) {
+            SecondaryUpdater.forPackage(pkg).consider(context, manifest, Build.VERSION.SDK_INT, bucket, ignoreRollout)
+        }
+        return SecondaryPackage.entries.any { SecondaryUpdater.forPackage(it).offered }
     }
 
     private fun installedCode(context: Context): Long {
@@ -730,6 +750,9 @@ object Updater {
         val p = prefs(context)
         return p.getLong(KEY_SNOOZE_CODE, 0) == m.versionCode && System.currentTimeMillis() < p.getLong(KEY_SNOOZE_UNTIL, 0)
     }
+
+    /** The owner's switch and the signed one as last seen; the keyboard, launcher and engine follow the same two. */
+    internal fun autoAllowedNow(context: Context): Boolean = UpdateLogic.enabled() && autoOn(context) && prefs(context).getBoolean(KEY_AUTO_SIGNED, true)
 
     private fun autoAllowed(context: Context, m: ChannelManifest): Boolean = UpdateLogic.enabled() && m.switches.autoInstall && autoOn(context) && !snoozed(context, m)
 
