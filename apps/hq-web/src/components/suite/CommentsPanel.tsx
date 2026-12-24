@@ -10,6 +10,7 @@ import { isSharedComputer } from '~/lib/sharedComputer'
 import { blockChoice, commentable, countComments, pickAnchor, splitComments, type AnchorHint } from '~/lib/commentView'
 import { toastAlert, toastNotice } from '~/lib/toast'
 import { Sheet } from '../ui/Sheet'
+import { calendarDay } from '~/lib/time'
 import './suite.css'
 
 /** What the Comments button needs from a viewer: where the note lives, its text, and whether it may be changed. */
@@ -30,6 +31,8 @@ export interface CommentsProps {
 /** One call that changes the comments and answers with the new list. */
 type Write = { (): Promise<{ comments?: unknown; revision?: unknown }> }
 
+/** How much of a comment's stored stamp is its `YYYY-MM-DD`. */
+const ISO_DAY = 10
 const BY_KEY = 'hq.suite.commentBy'
 const readBy = () => {
   try {
@@ -43,17 +46,6 @@ const saveBy = (by: string) => {
     localStorage.setItem(BY_KEY, by)
   } catch {
     // The label is a convenience; without storage it is typed again.
-  }
-}
-
-/** `2026-11-20` as the reader's own short date; anything else as written. */
-function shortDate(at: string): string {
-  const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(at)
-  if (!m) return at
-  try {
-    return new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3])).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' })
-  } catch {
-    return at
   }
 }
 
@@ -379,7 +371,7 @@ export function CommentItem({ c, onResolve, onDiscard, disabled }: { c: ShownCom
   const who = c.by?.trim() || t('suite_comment_unsigned')
   return (
     <li className={`su-cmt${c.state === 'resolved' ? ' is-resolved' : ''}${c.waitingId || c.resolving ? ' is-waiting' : ''}`}>
-      <p className="a-cap a-muted su-cmt-meta">{c.at ? `${who} · ${shortDate(c.at)}` : who}</p>
+      <p className="a-cap a-muted su-cmt-meta">{c.at ? `${who} · ${calendarDay(c.at.slice(0, ISO_DAY))}` : who}</p>
       {(c.anchor_preview || c.orphaned) && (
         <blockquote className="su-cmt-anchor a-body-sm">
           {c.orphaned && <b className="su-cmt-orphan">{t('suite_comment_orphaned')} </b>}

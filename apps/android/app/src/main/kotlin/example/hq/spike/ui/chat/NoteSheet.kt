@@ -31,9 +31,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import example.hq.spike.R
@@ -126,15 +128,25 @@ private fun NoteBody(sheet: NoteSheet, blocks: BlockActions, modifier: Modifier)
 private fun Footer(onOpenInNotes: () -> Unit, onAsk: () -> Unit) {
     Column(Modifier.fillMaxWidth()) {
         Box(Modifier.fillMaxWidth().height(1.dp).background(Mts.Hairline))
-        Row(Modifier.fillMaxWidth().padding(start = 16.dp, top = 12.dp, end = 16.dp, bottom = 28.dp).navigationBarsPadding(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Box(
-                Modifier.weight(1f).heightIn(min = 48.dp).clip(CircleShape).background(Mts.BrandGreen).clickable(role = Role.Button, onClick = onOpenInNotes).padding(horizontal = 24.dp),
-                contentAlignment = Alignment.Center,
-            ) { Text(stringResource(R.string.chat_open_in_notes), style = HqType.BodySmBold, color = Mts.OnGreen, maxLines = 1) }
-            Box(
-                Modifier.heightIn(min = 48.dp).clip(CircleShape).border(1.dp, Mts.Line, CircleShape).clickable(role = Role.Button, onClick = onAsk).padding(horizontal = 24.dp),
-                contentAlignment = Alignment.Center,
-            ) { Text(stringResource(R.string.chat_ask_about_this), style = HqType.BodySmBold, color = Mts.Ink, maxLines = 1) }
+        val room = Modifier.fillMaxWidth().padding(start = 16.dp, top = 12.dp, end = 16.dp, bottom = 28.dp).navigationBarsPadding()
+        // Beside each other, large text cuts "Open in Vault" to its first word.
+        if (LocalDensity.current.fontScale >= STACK_SCALE) Column(room, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            FooterButton(R.string.chat_open_in_notes, filled = true, Modifier.fillMaxWidth(), onOpenInNotes)
+            FooterButton(R.string.chat_ask_about_this, filled = false, Modifier.fillMaxWidth(), onAsk)
+        } else Row(room, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            FooterButton(R.string.chat_open_in_notes, filled = true, Modifier.weight(1f), onOpenInNotes)
+            FooterButton(R.string.chat_ask_about_this, filled = false, Modifier, onAsk)
         }
     }
+}
+
+private const val STACK_SCALE = 1.25f
+
+@Composable
+private fun FooterButton(label: Int, filled: Boolean, modifier: Modifier, onClick: () -> Unit) {
+    Box(
+        modifier.heightIn(min = 48.dp).clip(CircleShape).then(if (filled) Modifier.background(Mts.BrandGreen) else Modifier.border(1.dp, Mts.Line, CircleShape))
+            .clickable(role = Role.Button, onClick = onClick).padding(horizontal = 24.dp),
+        contentAlignment = Alignment.Center,
+    ) { Text(stringResource(label), style = HqType.BodySmBold, color = if (filled) Mts.OnGreen else Mts.Ink, textAlign = TextAlign.Center, maxLines = 2) }
 }

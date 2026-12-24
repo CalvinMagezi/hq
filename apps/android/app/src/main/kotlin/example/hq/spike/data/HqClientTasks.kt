@@ -9,11 +9,14 @@ import org.json.JSONObject
 
 // The task calls of [HqClient]: the tree, briefings, lists, edits and comments, one extension each.
 
+/** Leaves out what the owner archived: it stays valid for helpers and links, and only the everyday lists skip it, as on the web. */
+private const val OFF_THE_SHELF = "shelf=exclude"
+
 /** Where tasks live: spaces hold folders and initiatives, a folder holds initiatives, and every task belongs to one initiative. */
 suspend fun HqClient.taskTree(): example.hq.spike.ui.tasks.TaskTree {
     val spaces = send(authed("/api/spaces").build()) { t -> JSONObject(t).optJSONArray("spaces").objects().map { example.hq.spike.ui.tasks.TaskSpace(it.getString("id"), it.optString("name", it.getString("id"))) } }
     val folders = send(authed("/api/folders").build()) { t -> JSONObject(t).optJSONArray("folders").objects().map { example.hq.spike.ui.tasks.TaskFolder(it.getString("id"), it.optString("space_id"), it.optString("name", it.getString("id"))) } }
-    val initiatives = send(authed("/api/initiatives").build()) { t ->
+    val initiatives = send(authed("/api/initiatives?$OFF_THE_SHELF").build()) { t ->
         JSONObject(t).optJSONArray("initiatives").objects().map { example.hq.spike.ui.tasks.TaskInitiative(it.getString("id"), it.optString("space_id"), it.optStringOrNull("folder_id"), it.optString("name", it.getString("id"))) }
     }
     return example.hq.spike.ui.tasks.TaskTree(spaces, folders, initiatives)
@@ -44,7 +47,7 @@ suspend fun HqClient.initiativeBriefing(id: String): example.hq.spike.ui.tasks.B
 }
 
 /** The tasks in progress, newest first, with their count: what the Tasks widget shows. */
-suspend fun HqClient.inProgress(limit: Int): Pair<List<example.hq.spike.capture.TaskLine>, Int> = send(authed("/api/tasks?status=in_progress&top_level_only=true&limit=$limit").build()) { text ->
+suspend fun HqClient.inProgress(limit: Int): Pair<List<example.hq.spike.capture.TaskLine>, Int> = send(authed("/api/tasks?status=in_progress&top_level_only=true&$OFF_THE_SHELF&limit=$limit").build()) { text ->
     val o = JSONObject(text)
     val rows = o.optJSONArray("tasks").objects().map { example.hq.spike.capture.TaskLine(it.getString("id"), example.hq.spike.capture.Widgets.numberOf(it.optString("display_id", "")), it.optString("title", "")) }
     rows to o.optInt("total", rows.size)
@@ -62,7 +65,7 @@ suspend fun HqClient.tasks(parentId: String? = null, archived: Boolean = false):
     val all = LinkedHashMap<String, HqClient.TaskItem>()
     var offset = 0
     while (all.size < HqClient.TASK_CAP) {
-        val query = "limit=$HqClient.TASK_PAGE&offset=$offset" + (parentId?.let { "&parent_task_id=$it" } ?: "&top_level_only=true") + (if (archived) "&archived=true" else "")
+        val query = "limit=${HqClient.TASK_PAGE}&offset=$offset" + (parentId?.let { "&parent_task_id=$it" } ?: if (archived) "&top_level_only=true&archived=true" else "&top_level_only=true&$OFF_THE_SHELF")
         val (page, more) = send(authed("/api/tasks?$query").build()) { text ->
             val o = JSONObject(text)
             o.optJSONArray("tasks").objects().map { taskOf(it) } to o.optBoolean("has_more", false)

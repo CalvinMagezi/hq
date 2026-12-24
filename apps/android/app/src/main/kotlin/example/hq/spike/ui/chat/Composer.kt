@@ -30,6 +30,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
@@ -42,6 +43,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.LiveRegionMode
@@ -102,7 +104,7 @@ private fun ItemChips(state: ChatUiState, actions: ChatActions) {
 @Composable
 private fun Chip(icon: ImageVector, label: String, removeLabel: String, onRemove: () -> Unit) {
     Row(
-        Modifier.heightIn(min = 48.dp).widthIn(max = 220.dp).clip(CircleShape).background(Mts.Surface200).border(1.dp, Mts.Hairline, CircleShape).padding(start = 12.dp),
+        Modifier.heightIn(min = 48.dp).widthIn(max = 280.dp).clip(CircleShape).background(Mts.Surface200).border(1.dp, Mts.Hairline, CircleShape).padding(start = 12.dp),
         horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically,
     ) {
         Icon(icon, null, Modifier.size(16.dp), tint = Mts.Ink)
@@ -123,7 +125,7 @@ private fun FileChips(files: List<PendingFile>, actions: ChatActions) {
         files.forEach { file ->
             val failed = file.status == FileStatus.Failed
             Row(
-                Modifier.heightIn(min = 48.dp).widthIn(max = 200.dp).clip(ChipShape).background(Mts.Surface100).border(1.dp, if (failed) Mts.DangerText else Mts.Hairline, ChipShape)
+                Modifier.heightIn(min = 48.dp).widthIn(max = 240.dp).clip(ChipShape).background(Mts.Surface100).border(1.dp, if (failed) Mts.DangerText else Mts.Hairline, ChipShape)
                     .then(if (file.retryable) Modifier.clickable(role = Role.Button, onClickLabel = "Try uploading ${file.name} again") { actions.onRetryFile(file.id) } else Modifier)
                     .padding(start = 8.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically,
@@ -132,10 +134,11 @@ private fun FileChips(files: List<PendingFile>, actions: ChatActions) {
                     Icon(HqIcons.File, null, Modifier.size(18.dp), tint = Mts.Ink)
                 }
                 Column(Modifier.weight(1f, fill = false)) {
-                    Text(file.name, style = HqType.ToolLine, color = Mts.Ink, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.widthIn(max = 110.dp))
+                    Text(file.name, style = HqType.ToolLine, color = Mts.Ink, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.widthIn(max = 140.dp))
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Text(fileLine(file), style = HqType.Caption, color = if (failed) Mts.DangerText else Mts.InkMuted, maxLines = 1)
-                        if (file.retryable) Text(stringResource(R.string.chat_retry), style = HqType.NavLabel, color = Mts.Ink)
+                        Text(fileLine(file), style = HqType.Caption, color = if (failed) Mts.DangerText else Mts.InkMuted, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
+                        // Never squeezed: with no room it broke one letter to a line and pushed the box down.
+                        if (file.retryable) Text(stringResource(R.string.chat_retry), style = HqType.NavLabel, color = Mts.Ink, maxLines = 1, softWrap = false)
                     }
                 }
                 Box(Modifier.size(48.dp).clickable(role = Role.Button, onClickLabel = "Remove ${file.name}") { actions.onRemoveFile(file.id) }.semantics { contentDescription = "Remove ${file.name}" }, contentAlignment = Alignment.Center) {
@@ -168,7 +171,11 @@ private fun sizeWords(size: Long): String = when {
 
 @Composable
 private fun MessageRow(state: ChatUiState, actions: ChatActions, onVoice: (Int, Int) -> Unit, sendHeld: Boolean) {
-    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.Bottom) {
+    // Beside the buttons the box is a third of a phone's width with words in it. Once they need a second line it takes the whole width, over the
+    // buttons, and keeps it until it is empty, so it does not jump back and forth while a line is written and taken back.
+    var tall by rememberSaveable { mutableStateOf(false) }
+    if (tall && state.draft.isEmpty()) tall = false
+    ComposerRow(tall) {
         Box(Modifier.size(48.dp).clip(CircleShape).clickable(role = Role.Button, onClickLabel = "Add to this chat", onClick = actions.onOpenAdd).semantics { contentDescription = "Add to this chat" }, contentAlignment = Alignment.Center) {
             Icon(HqIcons.Plus, null, Modifier.size(24.dp), tint = Mts.Ink)
         }
@@ -188,9 +195,9 @@ private fun MessageRow(state: ChatUiState, actions: ChatActions, onVoice: (Int, 
         val field = rememberFieldText(state.draft, CursorAt(state.dictation.rev, state.dictation.cursor), actions.onDraft)
         BasicTextField(
             value = field.value, onValueChange = field.onChange, readOnly = listening, textStyle = HqType.Body.copy(color = Mts.Ink),
-            cursorBrush = SolidColor(Mts.Ink), maxLines = MAX_LINES,
+            cursorBrush = SolidColor(Mts.Ink), maxLines = MAX_LINES, onTextLayout = { if (it.lineCount > 1) tall = true },
             // A box being written in may be dictated into next: have the speech model ready.
-            modifier = Modifier.weight(1f).onFocusChanged { if (it.isFocused) actions.onWantSpeech() }.focusRequester(focus).heightIn(min = 48.dp).clip(FieldShape).background(Mts.Surface100)
+            modifier = Modifier.fillMaxWidth().onFocusChanged { if (it.isFocused) actions.onWantSpeech() }.focusRequester(focus).heightIn(min = 48.dp).clip(FieldShape).background(Mts.Surface100)
                 .border(1.dp, Mts.Line, FieldShape).padding(horizontal = 16.dp, vertical = 11.dp),
             decorationBox = { inner ->
                 Box {
@@ -203,40 +210,70 @@ private fun MessageRow(state: ChatUiState, actions: ChatActions, onVoice: (Int, 
             keyboardOptions = HqKeyboard.Sentences,
             visualTransformation = remember(state.wordFixes) { underlineFixes(state.wordFixes) },
         )
-        // Off the record sits by the send button; an edit keeps the edited message's marks, so it is not offered then.
-        if (state.editing == null) OffRecordToggle(state.offRecord, actions.onToggleOffRecord)
-        val tick = rememberTick()
-        // One tick when the microphone is really open: that is when to start talking.
-        val haptic = rememberHaptic()
-        var lastPhase by remember { mutableStateOf(state.dictation.phase) }
-        LaunchedEffect(state.dictation.phase) {
-            if (state.dictation.phase == DictationPhase.Listening && lastPhase != DictationPhase.Listening) haptic(Haptic.Tick)
-            lastPhase = state.dictation.phase
-        }
-        // Three controls at rest: Plus, the field, and one button that is voice, send or stop. With words in the box the microphone stays beside
-        // Send so the owner can add more where the cursor is. While the microphone listens, the button that ends it sits beside Send.
-        val selection = field.value.selection
-        if (listening) {
-            val phase = state.dictation.phase
-            if (phase == DictationPhase.Listening) DictationStopButton { tick(); actions.onStopDictating() }
-            else DictationWaitButton(canStop = phase == DictationPhase.Starting) { tick(); actions.onStopDictating() }
-            // While the model loads the box can still be empty with words waiting, so Send is open then too.
-            val waiting = phase == DictationPhase.Listening && state.dictation.cold
-            SendButton(phase != DictationPhase.Finishing && (state.canSend || waiting) && !sendHeld) { tick(); actions.onDictateSend() }
-        } else when (ChatSlot.sendKey(state.running, state.draft, state.files.isNotEmpty() || state.editing != null, canQueue = state.editing == null)) {
-            SendKey.Stop -> StopButton { tick(); actions.onStop() }
-            SendKey.StopAndSend -> {
-                StopButton { tick(); actions.onStop() }
-                SendButton(state.canSend && !sendHeld) { tick(); actions.onSend() }
+        Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
+            // Off the record sits by the send button; an edit keeps the edited message's marks, so it is not offered then.
+            if (state.editing == null) OffRecordToggle(state.offRecord, actions.onToggleOffRecord)
+            val tick = rememberTick()
+            // One tick when the microphone is really open: that is when to start talking.
+            val haptic = rememberHaptic()
+            var lastPhase by remember { mutableStateOf(state.dictation.phase) }
+            LaunchedEffect(state.dictation.phase) {
+                if (state.dictation.phase == DictationPhase.Listening && lastPhase != DictationPhase.Listening) haptic(Haptic.Tick)
+                lastPhase = state.dictation.phase
             }
-            SendKey.Send -> {
-                VoiceButton { onVoice(selection.min, selection.max) }
-                SendButton(state.canSend && !sendHeld) { tick(); actions.onSend() }
+            // Three controls at rest: Plus, the field, and one button that is voice, send or stop. With words in the box the microphone stays beside
+            // Send so the owner can add more where the cursor is. While the microphone listens, the button that ends it sits beside Send.
+            val selection = field.value.selection
+            if (listening) {
+                val phase = state.dictation.phase
+                if (phase == DictationPhase.Listening) DictationStopButton { tick(); actions.onStopDictating() }
+                else DictationWaitButton(canStop = phase == DictationPhase.Starting) { tick(); actions.onStopDictating() }
+                // While the model loads the box can still be empty with words waiting, so Send is open then too.
+                val waiting = phase == DictationPhase.Listening && state.dictation.cold
+                SendButton(phase != DictationPhase.Finishing && (state.canSend || waiting) && !sendHeld) { tick(); actions.onDictateSend() }
+            } else when (ChatSlot.sendKey(state.running, state.draft, state.files.isNotEmpty() || state.editing != null, canQueue = state.editing == null)) {
+                SendKey.Stop -> StopButton { tick(); actions.onStop() }
+                SendKey.StopAndSend -> {
+                    StopButton { tick(); actions.onStop() }
+                    SendButton(state.canSend && !sendHeld) { tick(); actions.onSend() }
+                }
+                SendKey.Send -> {
+                    VoiceButton { onVoice(selection.min, selection.max) }
+                    SendButton(state.canSend && !sendHeld) { tick(); actions.onSend() }
+                }
+                SendKey.Voice -> VoiceButton { onVoice(selection.min, selection.max) }
             }
-            SendKey.Voice -> VoiceButton { onVoice(selection.min, selection.max) }
         }
     }
 }
+
+/**
+ * Plus, the box and the buttons at the end: in one line, or, when [tall], the box over the full width with the buttons under it. The buttons are in
+ * the same place either way, at the bottom corners, and the box stays the same node, so it keeps its cursor and the keyboard.
+ */
+@Composable
+private fun ComposerRow(tall: Boolean, content: @Composable () -> Unit) {
+    Layout(content, Modifier.fillMaxWidth()) { (plus, box, buttons), limits ->
+        val gap = 4.dp.roundToPx()
+        val loose = limits.copy(minWidth = 0, minHeight = 0)
+        val start = plus.measure(loose)
+        val end = buttons.measure(loose)
+        val width = limits.maxWidth
+        val beside = (width - start.width - end.width - gap * 2).coerceAtLeast(0)
+        val inset = if (tall) TALL_INSET.roundToPx() else 0
+        val room = if (tall) width - inset * 2 else beside
+        val field = box.measure(loose.copy(minWidth = room, maxWidth = room))
+        val row = maxOf(start.height, end.height)
+        val height = if (tall) field.height + gap + row else maxOf(field.height, row)
+        layout(width, height) {
+            start.placeRelative(0, height - start.height)
+            field.placeRelative(if (tall) inset else start.width + gap, if (tall) 0 else height - field.height)
+            end.placeRelative(width - end.width, height - end.height)
+        }
+    }
+}
+
+private val TALL_INSET = 4.dp
 
 @Composable
 private fun SendButton(enabled: Boolean, onSend: () -> Unit) {

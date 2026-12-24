@@ -17,6 +17,7 @@ import {
   type DeviceList,
   type SignedInDevice,
 } from '~/lib/deviceSignIn'
+import { clockTime, daysAgo, shortDay } from '~/lib/time'
 
 const TICK_MS = 1000
 const MS_PER_SECOND = 1000
@@ -136,11 +137,6 @@ export function SignInAnother() {
   )
 }
 
-/** "3 Nov": the day a device signed in, short. */
-export function shortDay(unixSeconds: number): string {
-  return new Date(unixSeconds * MS_PER_SECOND).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' })
-}
-
 /** The device's name with the shared mark, from what HQ stores; never the raw user agent. */
 export function deviceName(d: Pick<SignedInDevice, 'label' | 'shared'>): string {
   return d.shared ? t('device_shared', { device: d.label }) : d.label
@@ -148,14 +144,10 @@ export function deviceName(d: Pick<SignedInDevice, 'label' | 'shared'>): string 
 
 /** The line under a device: when it signed in and when it was last used. */
 export function deviceLine(d: SignedInDevice, nowMs: number): string {
-  const signedIn = new Date(d.created_at * MS_PER_SECOND)
-  const today = new Date(nowMs)
-  if (d.new && signedIn.toDateString() === today.toDateString()) {
-    const time = signedIn.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' })
-    return t('device_line_new', { time })
-  }
-  if (d.last_used_at === null) return t(d.keep ? 'device_line_unused_kept' : 'device_line_unused', { date: shortDay(d.created_at) })
-  const vars = { date: shortDay(d.created_at), used: lastUsedText(d.last_used_at, nowMs) }
+  const signedIn = d.created_at * MS_PER_SECOND
+  if (d.new && daysAgo(signedIn, nowMs) === 0) return t('device_line_new', { time: clockTime(signedIn) })
+  if (d.last_used_at === null) return t(d.keep ? 'device_line_unused_kept' : 'device_line_unused', { date: shortDay(signedIn, nowMs) })
+  const vars = { date: shortDay(signedIn, nowMs), used: lastUsedText(d.last_used_at, nowMs) }
   return t(d.keep ? 'device_line_kept' : 'device_line', vars)
 }
 

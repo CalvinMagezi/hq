@@ -24,6 +24,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
@@ -52,7 +53,7 @@ private fun PageFrame(title: String, onBack: () -> Unit, trailing: @Composable (
     Column(Modifier.fillMaxSize().background(Mts.Surface000).consumeTouches().statusBarsPadding()) {
         Row(Modifier.fillMaxWidth().height(64.dp).padding(start = 4.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(0.dp)) {
             IconAction(HqIcons.ArrowBack, "Back", iconSize = 24.dp, onClick = onBack)
-            Text(title, style = HqType.BodyBold, color = Mts.Ink, maxLines = 1, modifier = Modifier.weight(1f).padding(start = 4.dp))
+            Text(title, style = HqType.BodyBold, color = Mts.Ink, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f).padding(start = 4.dp))
             trailing()
         }
         Box(Modifier.weight(1f).fillMaxWidth().navigationBarsPadding()) { content() }

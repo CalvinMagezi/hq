@@ -1,17 +1,17 @@
 import { describe, expect, test } from 'bun:test'
 import { helpersLine, tasksLine } from './workLines'
 
-const task = (status: string, archived = false) => ({ status, archived_at: archived ? '2026-01-01' : null }) as never
-
 describe('the Work rows', () => {
   test('say how many are open and how many wait on the person', () => {
-    expect(tasksLine([task('to_do'), task('in_progress'), task('ready_for_review'), task('blocked')])).toBe('4 open · 2 waiting on you')
-    expect(tasksLine([task('to_do'), task('complete'), task('to_do', true)])).toBe('1 open · none waiting on you')
-    expect(tasksLine([])).toBe('Nothing open')
+    expect(tasksLine({ open: 4, waiting: 2 })).toBe('4 open · 2 waiting on you')
+    expect(tasksLine({ open: 1, waiting: 0 })).toBe('1 open · none waiting on you')
+    expect(tasksLine({ open: 0, waiting: 0 })).toBe('Nothing open')
   })
   test('count helpers that are running, and say when none wait', () => {
-    const s = (status: string, archived = false) => ({ status, archived, reachable: true, agent_status: 'working', pending_wake: null }) as never
-    expect(helpersLine([s('running'), s('exited')])).toBe('1 working here · none need you')
+    const s = (status: string, agent_status = 'working') => ({ status, archived: false, reachable: true, agent_status, pending_wake: null }) as never
+    expect(helpersLine([s('running'), s('exited')])).toBe('1 working here · none waiting on you')
+    expect(helpersLine([s('running'), s('running', 'idle'), s('running', 'blocked')])).toBe('1 working here · 1 waiting on you')
+    expect(helpersLine([s('running', 'idle')])).toBe('None working here')
     expect(helpersLine([])).toBe('None working here')
   })
 })

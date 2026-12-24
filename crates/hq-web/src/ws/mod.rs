@@ -554,6 +554,15 @@ fn save_reply_message(
 /// sending at once cannot both start a reply in the same chat.
 async fn handle_chat(state: &Arc<WsState>, mut req: ChatRequest) {
     let mut turns = state.active_chat_turns.write().await;
+    // A message that names no chat goes to the one main chat, as every surface does. Settled before
+    // anything reads the id, so it is saved there and waits its turn like any other message there.
+    if req.thread_id.as_deref().is_none_or(str::is_empty) {
+        req.thread_id = state
+            .db
+            .with_conn(|conn| hq_db::chat::main_thread(conn).map(|t| t.thread_id))
+            .inspect_err(|e| tracing::warn!("chat: could not find the main chat: {e:#}"))
+            .ok();
+    }
     if let Some(t) = req.thread_id.clone() {
         let t = &t;
         if let Some(slot) = turns.get(t) {

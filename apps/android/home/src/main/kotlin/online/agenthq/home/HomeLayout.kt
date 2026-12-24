@@ -1,6 +1,7 @@
 package online.agenthq.home
 
 import java.io.File
+import java.io.FileOutputStream
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption
 import org.json.JSONArray
@@ -190,10 +191,14 @@ internal class LayoutStore(private val file: File) {
         runCatching { writeAtomically(file, layout.encode()) }.isSuccess
 }
 
-internal fun writeAtomically(file: File, content: String) {
+/** Replaces [file] in one step. [durable] waits until it is on the disk, so a phone that dies right after still has it. */
+internal fun writeAtomically(file: File, content: String, durable: Boolean = true) {
     val temporary = File.createTempFile(file.name, ".tmp", file.parentFile)
     try {
-        temporary.writeText(content)
+        FileOutputStream(temporary).use { out ->
+            out.write(content.toByteArray())
+            if (durable) out.fd.sync()
+        }
         Files.move(
             temporary.toPath(),
             file.toPath(),

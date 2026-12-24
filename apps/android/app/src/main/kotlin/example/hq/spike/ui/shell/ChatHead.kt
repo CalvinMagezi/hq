@@ -36,6 +36,9 @@ object ChatHead {
 
     fun narrow(widthDp: Int): Boolean = widthDp < NARROW_BELOW_DP
 
+    /** Large text takes the room a narrow phone does not have, so the pill gives up its words there too and the status beside it stays whole. */
+    fun shortPill(widthDp: Int, fontScale: Float): Boolean = narrow((widthDp / fontScale).toInt())
+
     /** "2 need you", "1 needs you"; null when nothing waits, because then there is no pill. */
     fun pillWords(w: Words, needs: Int): String? = if (needs <= 0) null else w.n(R.plurals.chat_needs_pill, needs, Counts.badge(needs))
 
