@@ -11,6 +11,7 @@ import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.defaultMinSize
@@ -24,6 +25,8 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -36,6 +39,7 @@ import androidx.compose.material3.rememberSwipeToDismissBoxState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -64,10 +68,9 @@ import example.hq.spike.R
 import example.hq.spike.ui.shell.ConfirmCopy
 import example.hq.spike.ui.shell.ConfirmDialog
 import example.hq.spike.data.HqClient.TaskItem
-import example.hq.spike.ui.chat.ActionRow
-import example.hq.spike.ui.chat.SheetFrame
 import example.hq.spike.ui.chat.blocks.IconAction
 import example.hq.spike.ui.shell.HqIcons
+import example.hq.spike.ui.shell.NewButton
 import example.hq.spike.ui.shell.Words
 import example.hq.spike.ui.shell.rememberWords
 import example.hq.spike.ui.theme.HqType
@@ -82,19 +85,23 @@ import kotlinx.coroutines.delay
 private const val LINE_MS = 4_000L
 private const val TITLE_LINES = 2
 private const val META_LINES = 2
+private const val LARGE_TEXT = 1.3f
 
 /** The Tasks place: Today, Upcoming and All, with a checkbox on each row and swipes to finish or move. */
 @Composable
 fun TasksScreen(shownUi: TasksUi, actions: TasksActions, onHelpers: () -> Unit = {}) {
     val w = rememberWords()
-    val ui = shownUi.copy(words = w)
+    // The new-task sheet and the task page are drawn elsewhere, so a letter typed there does not sort these lists again.
+    val ui = shownUi.copy(words = w, quick = null, detail = null).let { remember(it) { it } }
     androidx.activity.compose.BackHandler(enabled = ui.selected.isNotEmpty(), onBack = actions.onClearSelection)
+    val list = androidx.compose.foundation.lazy.rememberLazyListState()
+    example.hq.spike.ui.shell.ReselectEffect(example.hq.spike.ui.shell.Place.Tasks, list)
     Box(Modifier.fillMaxSize()) {
         Column(Modifier.fillMaxSize()) {
             if (ui.selected.isEmpty()) Tabs(w, ui.tab, actions.onTab) else SelectionBar(ui, actions)
-            Box(Modifier.weight(1f).fillMaxWidth()) { Feed(ui, actions, onHelpers) }
+            Box(Modifier.weight(1f).fillMaxWidth()) { Feed(ui, list, actions, onHelpers) }
         }
-        if (ui.selected.isEmpty()) NewTaskButton(Modifier.align(Alignment.BottomEnd).padding(16.dp)) { actions.onQuick(QuickState()) }
+        if (ui.selected.isEmpty()) NewButton(stringResource(R.string.tasks_new_task), list, Modifier.align(Alignment.BottomEnd).padding(16.dp)) { actions.onQuick(QuickState()) }
         ui.bulkAsk?.let { ask ->
             ConfirmDialog(ConfirmCopy.bulkDone(androidx.compose.ui.platform.LocalContext.current, ui.selected.size), onKeep = { actions.onBulkAsk(null) }, onAct = { actions.onBulkAsk(ask) })
         }
@@ -106,12 +113,8 @@ fun TasksScreen(shownUi: TasksUi, actions: TasksActions, onHelpers: () -> Unit =
             )
         }
         when (ui.bulkPrompt) {
-            "status" -> SheetFrame({ actions.onBulkPrompt(null) }, top = null) {
-                BulkEdit.STATUS_CHOICES.forEach { s -> ActionRow(HqIcons.Check, TasksLogic.statusWords(w, s), null, { actions.onBulk(Bulk.Status(s)) }) }
-            }
-            "priority" -> SheetFrame({ actions.onBulkPrompt(null) }, top = null) {
-                BulkEdit.PRIORITY_CHOICES.forEach { (key, label) -> ActionRow(HqIcons.Check, label, null, { actions.onBulk(Bulk.Priority(key)) }) }
-            }
+            "status" -> ChoiceSheet(w.s(R.string.tasks_set_status), BulkEdit.STATUS_CHOICES.map { it to TasksLogic.statusWords(w, it) }, null, { actions.onBulkPrompt(null) }) { actions.onBulk(Bulk.Status(it)) }
+            "priority" -> ChoiceSheet(w.s(R.string.tasks_set_priority), BulkEdit.PRIORITY_CHOICES, null, { actions.onBulkPrompt(null) }) { actions.onBulk(Bulk.Priority(it)) }
         }
         ui.line?.let { Snack(it, actions, Modifier.align(Alignment.BottomCenter).padding(bottom = 4.dp)) }
     }
@@ -132,12 +135,10 @@ private fun Tabs(w: Words, tab: TaskTab, onTab: (TaskTab) -> Unit) {
 }
 
 @Composable
-private fun Feed(ui: TasksUi, actions: TasksActions, onHelpers: () -> Unit) {
+private fun Feed(ui: TasksUi, list: androidx.compose.foundation.lazy.LazyListState, actions: TasksActions, onHelpers: () -> Unit) {
     val w = rememberWords()
     val groups = ui.groups
     val onAll = ui.tab == TaskTab.All
-    val list = androidx.compose.foundation.lazy.rememberLazyListState()
-    example.hq.spike.ui.shell.ReselectEffect(example.hq.spike.ui.shell.Place.Tasks, list)
     LazyColumn(Modifier.fillMaxSize(), state = list, contentPadding = PaddingValues(bottom = 96.dp)) {
         if (onAll) item(key = "chips") { AllChips(ui, actions.onChip) }
         if (onAll) item(key = "seeas") { SeeAsRow() }
@@ -149,10 +150,12 @@ private fun Feed(ui: TasksUi, actions: TasksActions, onHelpers: () -> Unit) {
         groups.forEach { g ->
             if (g.title.isNotBlank()) item(key = "h-${g.key}") { GroupHeader(g, g.key in ui.expanded, actions.onToggleGroup) }
             if (g.key == "waiting" && !onAll) {
+                // With no initiatives at all there is one group, and a heading that says "No initiative" adds nothing.
+                val plain = ui.waitingGroups.let { it.size == 1 && it[0].initiativeId == null }
                 ui.waitingGroups.forEach { sg ->
-                    val open = sg.isOpen(ui.waitingOpen)
+                    val open = plain || sg.isOpen(ui.waitingOpen)
                     val showAll = sg.isAllShown(ui.expanded)
-                    item(key = "h-${sg.key}") { WaitingGroupHeader(sg, open) { actions.onToggleWaitingGroup(sg.key) } }
+                    if (!plain) item(key = "h-${sg.key}") { WaitingGroupHeader(sg, open) { actions.onToggleWaitingGroup(sg.key) } }
                     if (sg.canMarkOldReviewed) {
                         item(key = "bulk-${sg.key}") { MarkOldReviewedRow(sg, ui.bulking) { actions.onBulkReviewAsk(sg) } }
                     }
@@ -191,11 +194,12 @@ private fun ScopeChip(name: String, onClear: () -> Unit) {
 }
 
 /** Right under the All chips: the web app's Board and Timeline, shown in the app's own screen. */
+@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable
 private fun SeeAsRow() {
     val open = LocalOpenWeb.current
-    Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text(stringResource(R.string.tasks_see_as), style = HqType.BodySm, color = Mts.InkMuted, modifier = Modifier.weight(1f, fill = false))
+    FlowRow(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp), itemVerticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text(stringResource(R.string.tasks_see_as), style = HqType.BodySm, color = Mts.InkMuted)
         listOf(WebPage.Board, WebPage.Timeline).forEach { page ->
             Box(Modifier.heightIn(min = 48.dp).clip(CircleShape).clickable(role = Role.Button) { open(page) }.padding(horizontal = 8.dp), contentAlignment = Alignment.Center) {
                 Text(stringResource(page.title), style = HqType.BodySmBold, color = Mts.BrandBlue)
@@ -214,7 +218,10 @@ private fun AllChips(ui: TasksUi, onChip: (AllChip) -> Unit) {
         AllChip.entries.forEach { c ->
             val on = c == ui.chip
             val n = TasksLogic.chipCount(ui.scoped, c)
-            Box(Modifier.heightIn(min = 48.dp).clip(CircleShape).selectable(selected = on, role = Role.Tab, onClick = { onChip(c) }), contentAlignment = Alignment.Center) {
+            val seen = remember { BringIntoViewRequester() }
+            // One frame later, because a chip that has not been placed yet cannot be scrolled to.
+            if (on) LaunchedEffect(Unit) { androidx.compose.runtime.withFrameNanos { }; seen.bringIntoView() }
+            Box(Modifier.bringIntoViewRequester(seen).heightIn(min = 48.dp).clip(CircleShape).selectable(selected = on, role = Role.Tab, onClick = { onChip(c) }), contentAlignment = Alignment.Center) {
                 Row(
                     Modifier.heightIn(min = 36.dp).clip(CircleShape).then(if (on) Modifier.background(Mts.BrandGreen, CircleShape).border(1.dp, Mts.BrandGreen, CircleShape) else Modifier.border(1.dp, Mts.Line, CircleShape)).padding(horizontal = 14.dp),
                     horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically,
@@ -383,6 +390,7 @@ private fun GroupHeader(g: TaskGroup, open: Boolean, onToggle: (String) -> Unit)
         if (g.badge) Box(Modifier.defaultMinSize(minWidth = 20.dp, minHeight = 20.dp).background(Mts.Surface200, RoundedCornerShape(10.dp)).padding(horizontal = 6.dp), contentAlignment = Alignment.Center) {
             Text("${g.tasks.size}", style = HqType.Caption.copy(fontWeight = FontWeight.Bold, lineHeight = 20.sp), color = Mts.Ink)
         }
+        if (g.collapsible) Icon(if (open) HqIcons.ChevronUp else HqIcons.ChevronDown, null, Modifier.size(18.dp), tint = Mts.InkMuted)
     }
 }
 
@@ -426,22 +434,14 @@ internal fun TaskRow(t: TaskItem, today: LocalDate, actions: TasksActions, now: 
                     buildAnnotatedString { meta.forEach { r -> withStyle(SpanStyle(color = if (r.amber) Mts.Amber else Mts.InkMuted, fontWeight = if (r.bold) FontWeight.Bold else FontWeight.Normal)) { append(r.text) } } },
                     style = HqType.BodySm, maxLines = META_LINES, overflow = TextOverflow.Ellipsis,
                 )
-                if (Aging.isOld(t.updatedAt, now)) Text(w.s(R.string.tasks_old), style = HqType.Caption.copy(fontWeight = FontWeight.Bold), color = Mts.Amber, modifier = Modifier.padding(top = 2.dp))
             }
-            if (t.status == "ready_for_review") Box(
+            // The button opens the task, as the row does, so at a large text size the title gets its room.
+            if (t.status == "ready_for_review" && androidx.compose.ui.platform.LocalDensity.current.fontScale < LARGE_TEXT) Box(
                 Modifier.padding(top = 14.dp, start = 8.dp).heightIn(min = 48.dp).clip(CircleShape).border(1.dp, Mts.Line, CircleShape).clickable(role = Role.Button) { actions.onOpen(t) }.padding(horizontal = 14.dp),
                 contentAlignment = Alignment.Center,
             ) { Text(stringResource(R.string.tasks_check_it), style = HqType.BodySmBold, color = Mts.Ink) }
         }
     }
-}
-
-@Composable
-private fun NewTaskButton(modifier: Modifier, onClick: () -> Unit) {
-    Row(
-        modifier.heightIn(min = 56.dp).clip(CircleShape).background(Mts.BrandGreen).clickable(role = Role.Button, onClick = onClick).padding(start = 20.dp, end = 24.dp),
-        horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically,
-    ) { Icon(HqIcons.Plus, null, Modifier.size(24.dp), tint = Mts.OnGreen); Text(stringResource(R.string.tasks_new_task), style = HqType.BodySmBold, color = Mts.OnGreen) }
 }
 
 @Composable

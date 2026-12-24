@@ -25,7 +25,7 @@ class AnswerWordsTest {
     }
 
     @Test fun decliningAHelperSaysItIsWaitingAndWhatToDoNext() {
-        assertEquals(AnswerWords.Say("Not now. Claude is waiting.", "Sent at 14:33. You can tell it what to do instead."), AnswerWords.answered(w, true, false, "Claude", "14:33"))
+        assertEquals(AnswerWords.Say("Declined. Claude is waiting.", "Sent at 14:33. You can tell it what to do instead."), AnswerWords.answered(w, true, false, "Claude", "14:33"))
     }
 
     @Test fun aHelperWithoutAKnownNameIsStillNamedPlainly() {
@@ -34,7 +34,7 @@ class AnswerWordsTest {
 
     @Test fun aTaskApprovalHasNoOneToName() {
         assertEquals(AnswerWords.Say("Allowed.", "Sent at 14:33."), AnswerWords.answered(w, false, true, null, "14:33"))
-        assertEquals(AnswerWords.Say("Not now. Nothing was done.", "Sent at 14:33."), AnswerWords.answered(w, false, false, null, "14:33"))
+        assertEquals(AnswerWords.Say("Declined. Nothing was done.", "Sent at 14:33."), AnswerWords.answered(w, false, false, null, "14:33"))
     }
 
     @Test fun theSendingLineIsTheBoardsWordsWithOneEllipsisCharacter() {

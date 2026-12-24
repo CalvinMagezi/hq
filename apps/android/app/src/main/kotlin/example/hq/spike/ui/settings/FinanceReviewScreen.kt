@@ -169,7 +169,7 @@ private fun ReviewActions(state: ReviewState, selected: Int, refresh: () -> Unit
         state.busy -> Notice(stringResource(R.string.finance_review_loading), HqIcons.Info)
         error != null -> {
             Notice(stringResource(error), HqIcons.Info, warn = true)
-            Column(Modifier.padding(horizontal = 16.dp)) {
+            Column(Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
                 CardButton(stringResource(R.string.notice_action_try_again), false, refresh)
             }
         }

@@ -36,6 +36,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.CircleShape
@@ -127,6 +128,7 @@ internal val SmallText = HqType.Caption.copy(fontSize = 13.sp, lineHeight = 18.s
 private const val LINE_MS = 4_000L
 private const val REFRESH_MS = 15_000L
 private const val PAIR_POLL_MS = 3_000L
+private const val LARGE_TEXT = 1.3f
 private val BAR_HEIGHT = 8.dp
 private const val DISABLED_ALPHA = 0.5f
 internal const val SCRIM_ALPHA = 0.62f
@@ -368,9 +370,10 @@ internal fun Label(text: String, modifier: Modifier = Modifier) = Text(
     modifier = modifier.asHeading().padding(start = 16.dp, top = 20.dp, end = 16.dp, bottom = 4.dp),
 )
 
+/** [spaced] is for a group right under another group, so the two read as two and not as one with a seam. */
 @Composable
-internal fun Group(content: @Composable () -> Unit) {
-    Column(Modifier.padding(start = 16.dp, top = 4.dp, end = 16.dp).fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(Mts.Surface100)) { content() }
+internal fun Group(spaced: Boolean = false, content: @Composable () -> Unit) {
+    Column(Modifier.padding(start = 16.dp, top = if (spaced) 12.dp else 4.dp, end = 16.dp).fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(Mts.Surface100)) { content() }
 }
 
 @Composable
@@ -380,7 +383,7 @@ internal fun Divider() = Box(Modifier.fillMaxWidth().size(0.dp, 1.dp).background
 internal fun Notice(text: String, icon: ImageVector = HqIcons.Lock, warn: Boolean = false) {
     val shape = RoundedCornerShape(12.dp)
     Row(
-        Modifier.padding(start = 16.dp, top = 4.dp, end = 16.dp).fillMaxWidth().clip(shape).background(Mts.Surface100).border(1.dp, if (warn) Mts.Amber else Mts.Hairline, shape).padding(horizontal = 16.dp, vertical = 12.dp),
+        Modifier.padding(start = 16.dp, top = 8.dp, end = 16.dp).fillMaxWidth().clip(shape).background(Mts.Surface100).border(1.dp, if (warn) Mts.Amber else Mts.Hairline, shape).padding(horizontal = 16.dp, vertical = 12.dp),
         horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.Top,
     ) {
         Icon(icon, null, Modifier.size(22.dp), tint = if (warn) Mts.Amber else Mts.InkMuted)
@@ -412,7 +415,7 @@ private fun Fact(row: FactRow, first: Boolean, onOpen: (SettingsPage) -> Unit = 
     Column(Modifier.fillMaxWidth().then(modifier).then(tap).padding(horizontal = 16.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
             Text(row.title, style = HqType.BodyBold, color = Mts.Ink, modifier = Modifier.weight(1f))
-            Text(row.value, style = HqType.BodySm, color = if (row.good) Mts.BrandGreen else Mts.InkMuted, textAlign = TextAlign.End, modifier = Modifier.widthIn(max = VALUE_MAX))
+            if (row.value.isNotBlank()) Text(row.value, style = HqType.BodySm, color = if (row.good) Mts.BrandGreen else Mts.InkMuted, textAlign = TextAlign.End, modifier = Modifier.widthIn(max = VALUE_MAX))
             if (row.opens != null) Icon(HqIcons.ChevronRight, null, Modifier.size(20.dp), tint = Mts.InkMuted)
         }
         row.text?.let { Text(it, style = SmallText, color = Mts.InkMuted) }
@@ -434,7 +437,7 @@ internal val LocalSettingsRetry = staticCompositionLocalOf<() -> Unit> { {} }
 /** One row that tries again; the page shows what changes when HQ answers. */
 @Composable
 internal fun TryAgain(onClick: () -> Unit) {
-    Group {
+    Group(spaced = true) {
         Column(Modifier.fillMaxWidth().heightIn(min = 56.dp).clickable(role = Role.Button, onClick = onClick).padding(horizontal = 16.dp, vertical = 8.dp), verticalArrangement = Arrangement.Center) {
             Text(stringResource(R.string.settings_try_again), style = HqType.BodyBold, color = Mts.Ink)
         }
@@ -450,6 +453,7 @@ private fun Unanswered(ui: SettingsUi, route: String, have: Boolean): Boolean {
     if (have) return false
     val w = example.hq.spike.ui.shell.rememberWords()
     val retry = LocalSettingsRetry.current
+    Box(Modifier.size(0.dp, 8.dp))
     when {
         !ui.loaded -> Waiting(ui)
         route in ui.snap.unavailable -> {
@@ -635,7 +639,9 @@ private fun Safety(ui: SettingsUi, actions: SettingsActions) {
         Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 10.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             SettingsWords.SafetyTab.entries.forEach { t ->
                 val on = t == ui.safetyTab
-                Box(Modifier.heightIn(min = 48.dp).clip(CircleShape).selectable(selected = on, role = Role.Tab, onClick = { actions.onTab(t) }), contentAlignment = Alignment.Center) {
+                val view = remember { androidx.compose.foundation.relocation.BringIntoViewRequester() }
+                if (on) LaunchedEffect(Unit) { androidx.compose.runtime.withFrameNanos { }; view.bringIntoView() }
+                Box(Modifier.bringIntoViewRequester(view).heightIn(min = 48.dp).clip(CircleShape).selectable(selected = on, role = Role.Tab, onClick = { actions.onTab(t) }), contentAlignment = Alignment.Center) {
                     Box(
                         Modifier.heightIn(min = 36.dp).clip(CircleShape).then(if (on) Modifier.background(Mts.BrandGreen, CircleShape).border(1.dp, Mts.BrandGreen, CircleShape) else Modifier.border(1.dp, Mts.Line, CircleShape)).padding(horizontal = 14.dp),
                         contentAlignment = Alignment.Center,
@@ -692,7 +698,7 @@ private fun HelperPolicy(current: SettingsWords.HelperPolicy?) {
 @Composable
 private fun ModelPickRow(actions: SettingsActions) {
     var connecting by remember { mutableStateOf(false) }
-    Group {
+    Group(spaced = true) {
         Row(Modifier.fillMaxWidth().heightIn(min = 56.dp).clickable(role = Role.Button, onClick = actions.onModelOpen).padding(horizontal = 16.dp, vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
             Text(stringResource(R.string.settings_model_row), style = HqType.BodyBold, color = Mts.Ink, modifier = Modifier.weight(1f))
             Icon(HqIcons.ChevronRight, null, Modifier.size(18.dp), tint = Mts.InkMuted)
@@ -817,9 +823,10 @@ private fun AppCardView(c: SettingsWords.AppCard, platform: String, busy: Boolea
             c.bot?.let { KeyValue(stringResource(R.string.settings_bot), it) }
             KeyValue(stringResource(R.string.settings_your_account), c.owner, if (c.linked) Mts.BrandGreen else Mts.InkMuted)
             if (!c.linked) GreenButton(stringResource(R.string.settings_link_my, c.name), enabled = !busy) { actions.onPair(platform, false) }
-            Row(Modifier.offset(x = (-12).dp), horizontalArrangement = Arrangement.spacedBy(0.dp)) {
-                if (c.linked) TextLink(stringResource(R.string.settings_link_different), Mts.Ink, enabled = !busy) { actions.onAskReplace(platform) }
-                TextLink(stringResource(R.string.settings_disconnect), Mts.Ink, enabled = !busy) { actions.onAskDisconnect(platform) }
+            // Two lines at large text: in one row the second word was squeezed to a letter a line.
+            androidx.compose.foundation.layout.FlowRow(Modifier.offset(x = (-12).dp)) {
+                if (c.linked) TextLink(stringResource(R.string.settings_link_different), Mts.BrandBlue, enabled = !busy) { actions.onAskReplace(platform) }
+                TextLink(stringResource(R.string.settings_disconnect), Mts.DangerText, enabled = !busy) { actions.onAskDisconnect(platform) }
             }
         } else {
             Text(stringResource(R.string.settings_add_bot, c.name), style = HqType.BodySm, color = Mts.InkMuted)
@@ -832,11 +839,11 @@ private fun AppCardView(c: SettingsWords.AppCard, platform: String, busy: Boolea
 internal fun GreenButton(label: String, enabled: Boolean = true, busy: Boolean = false, modifier: Modifier = Modifier.fillMaxWidth(), onClick: () -> Unit) {
     val press = example.hq.spike.ui.shell.rememberPress()
     Row(
-        modifier.heightIn(min = 48.dp).pressFrame(press, enabled && !busy).clip(CircleShape).background(if (enabled) Mts.BrandGreen else Mts.Surface200).pressClick(press, enabled, example.hq.spike.ui.shell.Haptic.Confirm, onClick = onClick),
+        modifier.heightIn(min = 48.dp).pressFrame(press, enabled && !busy).clip(CircleShape).background(if (enabled) Mts.BrandGreen else Mts.Surface200).pressClick(press, enabled, example.hq.spike.ui.shell.Haptic.Confirm, onClick = onClick).padding(horizontal = 16.dp, vertical = 8.dp),
         horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally), verticalAlignment = Alignment.CenterVertically,
     ) {
         if (busy) Spinner(18, Mts.OnGreen)
-        Text(label, style = HqType.BodySmBold, color = if (enabled) Mts.OnGreen else Mts.InkMuted)
+        Text(label, style = HqType.BodySmBold, color = if (enabled) Mts.OnGreen else Mts.InkMuted, textAlign = TextAlign.Center)
     }
 }
 
@@ -894,7 +901,7 @@ private fun SetupApp(ui: SettingsUi, actions: SettingsActions) {
             }
             if (checked && setup.intentOff) Text(SettingsWords.intentOff(example.hq.spike.ui.shell.rememberWords()), style = HqType.BodySm, color = Mts.Amber)
             if (!checked) setup.error?.let { Text(it, style = HqType.BodySm, color = Mts.DangerText) }
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+            val check: @Composable () -> Unit = {
                 Row(
                     Modifier.heightIn(min = 48.dp).clip(CircleShape).background(Mts.Surface200).clickable(enabled = typed.isNotBlank() && !setup.checking && !setup.saving, role = Role.Button) { actions.onCheckToken(typed) }.padding(horizontal = 24.dp),
                     horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically,
@@ -902,8 +909,13 @@ private fun SetupApp(ui: SettingsUi, actions: SettingsActions) {
                     if (setup.checking) Spinner(18)
                     Text(stringResource(if (setup.checking) R.string.settings_checking_dots else R.string.settings_check_token), style = HqType.BodySmBold, color = Mts.Ink)
                 }
-                GreenButton(stringResource(if (setup.saving) R.string.settings_restarting_btn else R.string.settings_save_restart), enabled = checked && !setup.saving, busy = setup.saving, modifier = Modifier.weight(1f)) { actions.onSaveToken(typed) }
             }
+            val save: @Composable (Modifier) -> Unit = { m ->
+                GreenButton(stringResource(if (setup.saving) R.string.settings_restarting_btn else R.string.settings_save_restart), enabled = checked && !setup.saving, busy = setup.saving, modifier = m) { actions.onSaveToken(typed) }
+            }
+            // Side by side the second button ran out of room for its words at large text.
+            if (LocalConfiguration.current.fontScale >= LARGE_TEXT) { check(); save(Modifier.fillMaxWidth()) }
+            else Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) { check(); save(Modifier.weight(1f)) }
         }
     }
 }
@@ -925,7 +937,11 @@ private fun PairApp(ui: SettingsUi, actions: SettingsActions) {
             Text(SettingsWords.pairBlurb(w, platform), style = HqType.Body, color = Mts.InkMuted, textAlign = TextAlign.Center)
             val shape = RoundedCornerShape(12.dp)
             Row(Modifier.fillMaxWidth().clip(shape).background(Mts.Surface100).border(1.dp, Mts.Hairline, shape).padding(start = 20.dp, top = 12.dp, end = 8.dp, bottom = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text(pair.code, style = HqType.H2.copy(fontFamily = FontFamily.Monospace, fontSize = codeSize(34), lineHeight = 44.sp, letterSpacing = 0.06.em), color = if (expired) Mts.InkMuted else Mts.Ink, modifier = Modifier.weight(1f))
+                // One line at every text size and screen width: a code broken in two is easy to mistype.
+                androidx.compose.foundation.text.BasicText(
+                    pair.code, Modifier.weight(1f), style = HqType.H2.copy(fontFamily = FontFamily.Monospace, lineHeight = 44.sp, letterSpacing = 0.06.em, color = if (expired) Mts.InkMuted else Mts.Ink),
+                    softWrap = false, maxLines = 1, autoSize = androidx.compose.foundation.text.TextAutoSize.StepBased(minFontSize = 18.sp, maxFontSize = codeSize(34)),
+                )
                 IconAction(HqIcons.Copy, stringResource(R.string.settings_copy_code), iconSize = 22.dp) { actions.onCopy(pair.code) }
             }
             if (!expired) {
@@ -1013,7 +1029,7 @@ private fun Devices(ui: SettingsUi, actions: SettingsActions) {
             Label(stringResource(R.string.settings_server_hq_title))
             InfoCard(stringResource(R.string.moved_server_signed_out_title), stringResource(R.string.moved_server_signed_out_body))
         }
-        Box(Modifier.padding(start = 4.dp, top = 4.dp)) { TextLink(stringResource(R.string.sign_out_all_act), Mts.Ink, enabled = ui.busy == null && !ui.restarting) { actions.onSignOutAll(true) } }
+        Box(Modifier.padding(start = 4.dp, top = 4.dp)) { TextLink(stringResource(R.string.sign_out_all_act), Mts.DangerText, enabled = ui.busy == null && !ui.restarting) { actions.onSignOutAll(true) } }
     }
 }
 
@@ -1068,9 +1084,9 @@ private fun Spending(ui: SettingsUi, actions: SettingsActions) {
 private fun BudgetCardView(c: SettingsWords.BudgetCard) {
     val fill = when (c.tone) { SettingsWords.BudgetTone.Ok -> Mts.BrandGreen; SettingsWords.BudgetTone.Warning -> Mts.Amber; SettingsWords.BudgetTone.Exceeded -> Mts.DangerText }
     Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.Bottom) {
+        Column {
             Text(c.title, style = HqType.BodyBold, color = Mts.Ink)
-            Text(c.covers, style = SmallText, color = Mts.InkMuted, modifier = Modifier.weight(1f))
+            if (c.covers.isNotBlank()) Text(c.covers, style = SmallText, color = Mts.InkMuted)
         }
         Text(c.used, style = HqType.BodySm, color = Mts.Ink)
         Box(
@@ -1228,7 +1244,7 @@ private fun KeySheetView(sheet: KeySheet, actions: SettingsActions) {
             }
             sheet.error?.let { Text(it, style = HqType.BodySm, color = Mts.DangerText, modifier = Modifier.padding(start = 16.dp, top = 0.dp)) }
             SettingsWords.keyHelpUrl(sheet.id)?.let { url ->
-                Box(Modifier.heightIn(min = 48.dp).clickable(role = Role.Button) { runCatching { context.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(url)).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)) } }.padding(horizontal = 12.dp), contentAlignment = Alignment.CenterStart) {
+                Box(Modifier.heightIn(min = 48.dp).clickable(role = Role.Button) { runCatching { context.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(url)).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)) } }, contentAlignment = Alignment.CenterStart) {
                     Text(stringResource(R.string.settings_where_do_i_find), style = HqType.BodySmBold, color = Mts.BrandBlue)
                 }
             }
@@ -1271,7 +1287,7 @@ private fun CaptureWidgets(ui: SettingsUi, actions: SettingsActions) {
                 }
             }
         }
-        Group {
+        Group(spaced = true) {
             Row(Modifier.fillMaxWidth().heightIn(min = 64.dp).padding(horizontal = 16.dp, vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(16.dp), verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
                     Text(stringResource(R.string.settings_summarize_links), style = HqType.BodyBold, color = Mts.Ink)
@@ -1293,7 +1309,7 @@ private fun CaptureWidgets(ui: SettingsUi, actions: SettingsActions) {
                 )
             }
         }
-        Group {
+        Group(spaced = true) {
             listOf(stringResource(R.string.start_capture), stringResource(R.string.inbox_tab_needs), stringResource(R.string.place_tasks)).forEachIndexed { i, name ->
                 if (i > 0) Divider()
                 Row(Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -1461,7 +1477,7 @@ internal fun CardButton(label: String, filled: Boolean, onClick: () -> Unit) {
     ) { Text(label, style = HqType.BodySmBold, color = if (filled) Mts.OnGreen else Mts.Ink, textAlign = androidx.compose.ui.text.style.TextAlign.Center) }
 }
 
-/** What the old phone should know before a move: only notes travel, and the copy button waits for the safe-mode .zip. */
+/** What the old phone should know before a move: only notes travel. The copy itself is "Save a copy now" at the top of the page. */
 @Composable
 private fun MovingCard() {
     val shape = RoundedCornerShape(12.dp)
@@ -1472,10 +1488,6 @@ private fun MovingCard() {
         Text(stringResource(R.string.old_phone_title), style = HqType.BodyBold, color = Mts.Ink)
         Text(stringResource(R.string.old_phone_body), style = HqType.BodySm, color = Mts.Ink)
         Text(stringResource(R.string.old_phone_older), style = HqType.BodySm, color = Mts.Ink)
-        Row(
-            Modifier.heightIn(min = 48.dp).clip(CircleShape).background(Mts.Surface200).padding(horizontal = 24.dp).semantics { disabled() },
-            verticalAlignment = Alignment.CenterVertically,
-        ) { Text(stringResource(R.string.old_phone_save_copy), style = HqType.BodySmBold, color = Mts.InkMuted) }
         Text(stringResource(R.string.old_phone_note), style = HqType.BodySm, color = Mts.InkMuted)
     }
 }

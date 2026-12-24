@@ -6,6 +6,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
@@ -31,6 +32,7 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
@@ -223,12 +225,16 @@ private fun ReminderRow(r: Reminder, now: ZonedDateTime, onDone: () -> Unit, onS
         val tags = listOfNotNull(r.repeat, if (r.nudge) stringResource(R.string.reminders_keeps_asking) else null, if (r.tainted) stringResource(R.string.reminders_set_outside) else null)
         if (tags.isNotEmpty()) Text(tags.joinToString(" · "), style = HqType.BodySm, color = Mts.InkMuted)
         r.note?.let { Text(it, style = HqType.BodySm, color = Mts.Ink) }
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-            PrimaryButton(stringResource(R.string.reminders_mark_done), Modifier.weight(1f), onClick = onDone)
-            OutlineButton(stringResource(R.string.reminders_snooze_hour), Modifier.weight(1f), maxLines = 2) { onSnooze(hour) }
-            OutlineButton(stringResource(R.string.reminders_snooze_tomorrow), Modifier.weight(1f), maxLines = 2) { onSnooze(tomorrow) }
+        // Each button is as wide as its words and moves to the next line when it does not fit, so none is cut.
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp), itemVerticalAlignment = Alignment.CenterVertically) {
+            PrimaryButton(stringResource(R.string.reminders_mark_done), onClick = onDone)
+            OutlineButton(stringResource(R.string.reminders_snooze_hour)) { onSnooze(hour) }
+            OutlineButton(stringResource(R.string.reminders_snooze_tomorrow)) { onSnooze(tomorrow) }
+            val stop = stringResource(R.string.reminders_stop_aria, r.title)
+            Box(Modifier.heightIn(min = 48.dp).clip(CircleShape).clickable(role = Role.Button, onClick = onStop).semantics { contentDescription = stop }.padding(horizontal = 16.dp), contentAlignment = Alignment.Center) {
+                Text(stringResource(R.string.reminders_stop_short), style = HqType.BodySmBold, color = Mts.InkMuted)
+            }
         }
-        OutlineButton(stringResource(R.string.reminders_stop), Modifier.fillMaxWidth(), onClick = onStop)
     }
 }
 
@@ -267,7 +273,7 @@ private fun NewReminderForm(zone: ZoneId, onSet: (title: String, at: ZonedDateTi
     val options = remember { RemindersLogic.options(now, monday = true) }
     var title by rememberSaveable { mutableStateOf("") }
     var chosen by rememberSaveable { mutableStateOf(Choice.Hour.name) }
-    var picked by remember { mutableStateOf<ZonedDateTime?>(null) }
+    var picked by rememberSaveable { mutableStateOf<ZonedDateTime?>(null) }
     var repeat by rememberSaveable { mutableStateOf(RepeatChoice.None.name) }
     var nudge by rememberSaveable { mutableStateOf(false) }
     val at = if (chosen == PICK) picked else options.firstOrNull { it.choice.name == chosen }?.at
@@ -283,18 +289,14 @@ private fun NewReminderForm(zone: ZoneId, onSet: (title: String, at: ZonedDateTi
             BasicTextField(title, { title = it.take(MAX_TITLE) }, Modifier.fillMaxWidth(), textStyle = HqType.Body.copy(color = Mts.Ink), cursorBrush = SolidColor(Mts.Ink), keyboardOptions = HqKeyboard.Sentences)
         }
         Text(stringResource(R.string.reminders_when_label), style = HqType.BodyBold, color = Mts.Ink)
-        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            options.chunked(2).forEach { row ->
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) { row.forEach { o -> ChoiceChip(stringResource(choiceLabel(o.choice)), chosen == o.choice.name) { chosen = o.choice.name } } }
-            }
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            options.forEach { o -> ChoiceChip(stringResource(choiceLabel(o.choice)), chosen == o.choice.name) { chosen = o.choice.name } }
             ChoiceChip(stringResource(R.string.reminders_when_pick), chosen == PICK) { pick() }
         }
         at?.let { Text(stringResource(R.string.reminders_picked, DateTimeFormatter.ofLocalizedDateTime(FormatStyle.MEDIUM, FormatStyle.SHORT).format(it)), style = HqType.BodySm, color = Mts.InkMuted) }
         Text(stringResource(R.string.reminders_repeat_label), style = HqType.BodyBold, color = Mts.Ink)
-        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            RepeatChoice.entries.chunked(2).forEach { row ->
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) { row.forEach { r -> ChoiceChip(stringResource(repeatLabel(r)), repeat == r.name) { repeat = r.name } } }
-            }
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            RepeatChoice.entries.forEach { r -> ChoiceChip(stringResource(repeatLabel(r)), repeat == r.name) { repeat = r.name } }
         }
         Row(horizontalArrangement = Arrangement.spacedBy(16.dp), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {

@@ -50,6 +50,11 @@ import example.hq.spike.data.suitePlot
 import example.hq.spike.data.suiteSheet
 import example.hq.spike.data.suiteTile
 import example.hq.spike.ui.theme.HqKeyboard
+import example.hq.spike.ui.shell.rememberLeaveTyped
+import example.hq.spike.ui.notes.editProblem
+import example.hq.spike.ui.notes.keepShown
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.mutableIntStateOf
 
 /** Counts the sheet edits made in the note being read, so its tiles and plots ask hq again. Null where nothing can be edited. */
 val LocalBlocksRevision = compositionLocalOf<androidx.compose.runtime.MutableIntState?> { null }
@@ -89,18 +94,25 @@ fun SheetBlockView(block: Block.Sheet, onCopied: () -> Unit) {
     val revision = LocalBlocksRevision.current
     // The revision moves when the note was written by someone else (a `note_changed` event), so the cells are asked for again.
     val outside = revision?.intValue
-    val loaded by produceState<Result<SheetView>?>(fixed?.let { Result.success(it) }, path, block.index, outside) {
-        if (fixed == null && path != null) value = runCatching { client.suiteSheet(path, block.index) }
-    }
-    // What hq sent back after an edit replaces what was first loaded.
-    var edited by remember(path, block.index, outside) { mutableStateOf<SheetView?>(null) }
+    var loaded by remember(path, block.index) { mutableStateOf(fixed?.let { Result.success(it) }) }
     var editing by remember { mutableStateOf<EditTarget?>(null) }
     val scope = rememberCoroutineScope()
+    var again by remember { mutableIntStateOf(0) }
+    LaunchedEffect(path, block.index, outside, again) {
+        if (fixed == null && path != null) loaded = keepShown(loaded, runCatching { client.suiteSheet(path, block.index) })
+    }
+    val offline = stringResource(R.string.notes_edit_offline)
+    val refused = stringResource(R.string.suite_sheet_edit_failed)
+    fun saved(fresh: SheetView?) {
+        fresh?.let { loaded = Result.success(it) }
+        editing = null
+        if (revision != null) revision.intValue++ else again++
+    }
     when (val r = loaded) {
         null -> BlockFrame { Text(stringResource(R.string.suite_sheet_drawing), style = HqType.BodySm, color = Mts.InkMuted, modifier = Modifier.padding(12.dp)) }
         else -> r.fold({
             val canEdit = path != null && fixed == null
-            SheetGrid(edited ?: it, canEdit) { row, col, cell -> editing = EditTarget(row, col, cell.raw) }
+            SheetGrid(it, canEdit) { row, col, cell -> editing = EditTarget(row, col, cell.raw) }
             // The note reader's text selection reaches into a dialog (a different window), and its sorting then fails; selection is off for it.
             editing?.let { target ->
                 DisableSelection {
@@ -111,19 +123,19 @@ fun SheetBlockView(block: Block.Sheet, onCopied: () -> Unit) {
                         scope.launch {
                             runCatching {
                                 // Table row 1 is the first row under the header, so "below this row" is before row + 1.
-                                if (column) client.suiteAddColumn(path!!, block.index, context.getString(R.string.suite_sheet_new_column, (edited ?: it).rows.firstOrNull()?.size?.plus(1) ?: 1))
-                                else client.suiteAddRow(path!!, block.index, (target.row + 1).takeIf { row -> row <= (edited ?: it).rowCount })
-                                client.suiteSheet(path, block.index)
+                                if (column) client.suiteAddColumn(path!!, block.index, context.getString(R.string.suite_sheet_new_column, it.rows.firstOrNull()?.size?.plus(1) ?: 1))
+                                else client.suiteAddRow(path!!, block.index, (target.row + 1).takeIf { row -> row <= it.rowCount })
                             }
-                                .onSuccess { fresh -> edited = fresh; editing = null; revision?.let { r -> r.intValue++ } }
-                                .onFailure { failed() }
+                                // It is in the note now. A failed read after this is no reason to say otherwise, or the next tap adds a second one.
+                                .onSuccess { saved(null) }
+                                .onFailure { e -> failed(editProblem(e, offline, refused)) }
                         }
                     },
                     onSave = { text, failed ->
                         scope.launch {
                             runCatching { client.suiteEditCell(path!!, block.index, target.row, target.col, target.raw, text) }
-                                .onSuccess { fresh -> edited = fresh; editing = null; revision?.let { it.intValue++ } }
-                                .onFailure { failed() }
+                                .onSuccess { fresh -> saved(fresh) }
+                                .onFailure { e -> failed(editProblem(e, offline, refused)) }
                         }
                     },
                 )
@@ -147,23 +159,25 @@ private fun columnLetters(col: Int): String {
 }
 
 @Composable
-private fun CellEditDialog(target: EditTarget, onDismiss: () -> Unit, onStructure: (column: Boolean, failed: () -> Unit) -> Unit, onSave: (String, () -> Unit) -> Unit) {
+private fun CellEditDialog(target: EditTarget, onDismiss: () -> Unit, onStructure: (column: Boolean, failed: (String) -> Unit) -> Unit, onSave: (String, (String) -> Unit) -> Unit) {
     var text by remember(target) { mutableStateOf(target.raw) }
-    var failed by remember(target) { mutableStateOf(false) }
+    var failed by remember(target) { mutableStateOf<String?>(null) }
     var saving by remember(target) { mutableStateOf(false) }
+    val typed = text != target.raw
+    val leave = rememberLeaveTyped(typed, saving, onDismiss)
     AlertDialog(
-        onDismissRequest = onDismiss,
+        onDismissRequest = leave,
         title = { Text(stringResource(R.string.suite_sheet_edit_title, columnLetters(target.col) + (target.row + 1)), style = HqType.BodyBold, color = Mts.Ink) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedTextField(text, { text = it; failed = false }, singleLine = true, modifier = Modifier.fillMaxWidth(), keyboardOptions = HqKeyboard.Plain)
-                if (failed) Text(stringResource(R.string.suite_sheet_edit_failed), style = HqType.BodySm, color = Mts.InkMuted)
+                OutlinedTextField(text, { text = it; failed = null }, singleLine = true, modifier = Modifier.fillMaxWidth(), keyboardOptions = HqKeyboard.Plain)
+                failed?.let { Text(it, style = HqType.BodySm, color = Mts.Amber) }
                 // Structure: the header row has no "row below" that means anything to a person, so it only offers a column.
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    if (target.row > 0) TextButton({ saving = true; onStructure(false) { saving = false; failed = true } }, Modifier.heightIn(min = 48.dp), enabled = !saving) {
+                    if (target.row > 0) TextButton({ saving = true; onStructure(false) { why -> saving = false; failed = why } }, Modifier.heightIn(min = 48.dp), enabled = !saving && !typed) {
                         Text(stringResource(R.string.suite_sheet_add_row), style = HqType.BodySmBold, color = Mts.BrandBlue)
                     }
-                    TextButton({ saving = true; onStructure(true) { saving = false; failed = true } }, Modifier.heightIn(min = 48.dp), enabled = !saving) {
+                    TextButton({ saving = true; onStructure(true) { why -> saving = false; failed = why } }, Modifier.heightIn(min = 48.dp), enabled = !saving && !typed) {
                         Text(stringResource(R.string.suite_sheet_add_column), style = HqType.BodySmBold, color = Mts.BrandBlue)
                     }
                 }
@@ -171,12 +185,12 @@ private fun CellEditDialog(target: EditTarget, onDismiss: () -> Unit, onStructur
         },
         confirmButton = {
             TextButton(
-                onClick = { saving = true; onSave(text) { saving = false; failed = true } },
-                enabled = !saving && text != target.raw,
+                onClick = { saving = true; onSave(text) { why -> saving = false; failed = why } },
+                enabled = !saving && typed,
                 modifier = Modifier.heightIn(min = 48.dp),
             ) { Text(stringResource(R.string.suite_sheet_save), style = HqType.BodyBold, color = Mts.BrandBlue) }
         },
-        dismissButton = { TextButton(onDismiss, Modifier.heightIn(min = 48.dp)) { Text(stringResource(R.string.suite_sheet_cancel), style = HqType.BodyBold, color = Mts.InkMuted) } },
+        dismissButton = { TextButton(leave, Modifier.heightIn(min = 48.dp)) { Text(stringResource(R.string.suite_sheet_cancel), style = HqType.BodyBold, color = Mts.InkMuted) } },
         containerColor = Mts.Surface100,
     )
 }

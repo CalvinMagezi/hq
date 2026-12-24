@@ -1,6 +1,9 @@
 package example.hq.spike.ui.inbox
 
 import androidx.activity.ComponentActivity
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
@@ -11,6 +14,7 @@ import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import example.hq.spike.data.HqClient.TaskItem
 import example.hq.spike.data.WatchedSession
 import example.hq.spike.testing.testWords
@@ -178,6 +182,14 @@ class WorkPanesTest {
         for (name in listOf("Needs you", "Activity", "Tasks", "Helpers")) tab(name).assertIsDisplayed()
     }
 
+    @Test @Config(sdk = [35], qualifiers = "w360dp-h800dp-xxhdpi", fontScale = 1.6f)
+    fun atLargeTextTheLastTabCanStillBeReached() {
+        val chosen = mutableListOf<InboxTab>()
+        sheet(InboxUi(loaded = true, tab = InboxTab.Needs), InboxActions(onTab = { chosen += it }))
+        tab("Helpers").performScrollTo().assertIsDisplayed().performClick()
+        assertEquals(listOf(InboxTab.Helpers), chosen)
+    }
+
     @Test fun withoutThePanesTheSheetKeepsItsTwoTabs() {
         sheet(InboxUi(loaded = true, tab = InboxTab.Needs), work = false)
         assertEquals(0, rule.onAllNodesWithText("Tasks").fetchSemanticsNodes().size)
@@ -235,9 +247,12 @@ class WorkPanesTest {
         rule.onNodeWithText("Update q1").assertIsDisplayed()
     }
 
-    @Test fun aChipWithNothingUnderItSaysThereAreNoUpdates() {
-        sheet(InboxUi(loaded = true, tab = InboxTab.Updates, updates = listOf(update("q1"))))
-        rule.onNodeWithText("Tasks 0").performClick()
+    @Test fun aChipEmptiedWhileItIsOnSaysThereAreNoUpdates() {
+        var ui by mutableStateOf(InboxUi(loaded = true, tab = InboxTab.Updates, updates = listOf(update("t1", "task_ready_for_review"), update("q1"))))
+        rule.setContent { HqTheme { InboxScreen(ui, InboxActions(), onTakeLook = {}) } }
+        rule.onNodeWithText("Tasks 1").performClick()
+        ui = ui.copy(updates = listOf(update("q1")))
+        rule.onNodeWithText("Tasks 0").assertIsSelected()
         rule.onNodeWithText("No updates.").assertIsDisplayed()
         // Marking all read and clearing all still reach every update, so they stay.
         rule.onNodeWithText("Clear all updates").assertIsDisplayed()

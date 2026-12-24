@@ -9,7 +9,6 @@ import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.ZoneOffset
 import java.time.format.DateTimeFormatter
-import java.time.format.FormatStyle
 import example.hq.spike.R
 import java.time.format.DateTimeParseException
 import java.time.temporal.TemporalAdjusters
@@ -17,7 +16,7 @@ import java.util.Locale
 
 enum class TaskTab { Today, Upcoming, All }
 
-/** The lists on the All tab: what is open, the two states that need a person, what is finished, and what was put away. */
+/** The lists on the All tab: what is open, the two states that need a person, what is finished, and what was deleted and can still be restored. */
 enum class AllChip {
     Active, Stuck, Review, Done, Archived;
 
@@ -26,7 +25,7 @@ enum class AllChip {
         Stuck -> R.string.task_stuck
         Review -> R.string.tasks_status_ready
         Done -> R.string.tasks_status_complete
-        Archived -> R.string.tasks_chip_archived
+        Archived -> R.string.tasks_chip_deleted
     })
 }
 
@@ -111,7 +110,7 @@ object TasksLogic {
 
     fun emptyAll(w: Words, chip: AllChip) = w.s(when (chip) {
         AllChip.Active -> R.string.tasks_empty_active; AllChip.Stuck -> R.string.tasks_empty_stuck; AllChip.Review -> R.string.tasks_empty_review
-        AllChip.Done -> R.string.tasks_empty_done; AllChip.Archived -> R.string.tasks_empty_archived
+        AllChip.Done -> R.string.tasks_empty_done; AllChip.Archived -> R.string.tasks_empty_deleted
     })
 
     /** "Blocked 2d" while stuck, else the priority when it is Urgent or High. */
@@ -143,7 +142,7 @@ object TasksLogic {
         val forWho = t.assignees.firstOrNull()?.let { if (it.equals("hq", ignoreCase = true)) w.s(R.string.tasks_for_hq) else w.s(R.string.tasks_for_who, it) }
         val tag = t.tags.firstOrNull()
         val parts = when {
-            t.archivedAt != null -> listOfNotNull(w.s(R.string.tasks_archived_ago, readyAgo(w, t.archivedAt, now) ?: w.s(R.string.tasks_earlier)))
+            t.archivedAt != null -> listOfNotNull(w.s(R.string.tasks_deleted_ago, readyAgo(w, t.archivedAt, now) ?: w.s(R.string.tasks_earlier)))
             t.status == "complete" -> listOfNotNull(w.s(R.string.tasks_done_ago, readyAgo(w, t.completedAt ?: t.updatedAt, now) ?: w.s(R.string.tasks_earlier)))
             t.status == "blocked" -> listOfNotNull(t.waitingOn?.takeIf { it.isNotBlank() }?.let { w.s(R.string.tasks_waiting_on, it) }, t.blockedReason?.takeIf { it.isNotBlank() })
             t.status == "ready_for_review" -> listOfNotNull(forWho, readyAgo(w, t.readyAt, now)?.let { w.s(R.string.tasks_moved_ago, it) })
@@ -156,9 +155,16 @@ object TasksLogic {
         return parts.joinToString(" \u00b7 ")
     }
 
+    /** "Thu 24 Dec", in the phone's own order. The year is left out while it is this year. */
+    fun day(d: LocalDate, today: LocalDate, weekday: Boolean = false): String {
+        val skeleton = (if (weekday) "EEE" else "") + "dMMM" + (if (d.year == today.year) "" else "yyyy")
+        val locale = Locale.getDefault()
+        return d.format(DateTimeFormatter.ofPattern(android.text.format.DateFormat.getBestDateTimePattern(locale, skeleton), locale))
+    }
+
     private fun dayLabel(w: Words, d: LocalDate, today: LocalDate): String {
-        val long = d.format(DateTimeFormatter.ofLocalizedDate(FormatStyle.MEDIUM))
-        return if (d == today.plusDays(1)) w.s(R.string.tasks_tomorrow_day, long) else long
+        val day = day(d, today, weekday = true)
+        return if (d == today.plusDays(1)) w.s(R.string.tasks_tomorrow_day, day) else day
     }
 
     /** "due today", "due tomorrow", "due Thursday" within a week, else "due Oct 24". */
@@ -167,9 +173,9 @@ object TasksLogic {
         return when {
             d == today -> w.s(R.string.tasks_due_today)
             d == today.plusDays(1) -> w.s(R.string.tasks_due_tomorrow)
-            d.isBefore(today) -> w.s(R.string.tasks_overdue_since, d.format(DateTimeFormatter.ofLocalizedDate(FormatStyle.MEDIUM)))
+            d.isBefore(today) -> w.s(R.string.tasks_overdue_since, day(d, today))
             !d.isAfter(today.plusDays(SOON_DAYS - 1)) -> w.s(R.string.tasks_due_on, d.format(DateTimeFormatter.ofPattern("EEEE", Locale.getDefault())))
-            else -> w.s(R.string.tasks_due_on, d.format(DateTimeFormatter.ofLocalizedDate(FormatStyle.MEDIUM)))
+            else -> w.s(R.string.tasks_due_on, day(d, today))
         }
     }
 
@@ -181,7 +187,7 @@ object TasksLogic {
         if (t.status != "to_do" || (due != null && !due.isAfter(today))) return null
         return when {
             start == today -> w.s(R.string.tasks_starts_today)
-            start.isBefore(today) -> w.s(R.string.tasks_started_on, start.format(DateTimeFormatter.ofLocalizedDate(FormatStyle.MEDIUM)))
+            start.isBefore(today) -> w.s(R.string.tasks_started_on, day(start, today))
             else -> null
         }
     }
@@ -190,12 +196,21 @@ object TasksLogic {
         "urgent" -> w.s(R.string.tasks_priority_urgent); "high" -> w.s(R.string.tasks_priority_high); "low" -> w.s(R.string.tasks_priority_low); else -> null
     }
 
-    /** The second line of a row, in the board's words: Stuck and Ready to check in amber, the rest plain. */
+    /** The second line of a row, in the board's words: Stuck and Ready to check in amber, the rest plain. A task nobody has touched for long ends with Old. */
     fun meta(w: Words, t: TaskItem, today: LocalDate, now: LocalDateTime = LocalDateTime.now(ZoneOffset.UTC)): List<Run> {
+        val line = metaOf(w, t, today, now)
+        // A row that is ready to check already says how long ago that was, and a task planned for a coming day is not forgotten.
+        val dated = t.status == "ready_for_review" && readyAgo(w, t.readyAt, now) != null
+        val planned = listOfNotNull(parse(t.startDate), parse(t.dueDate)).any { it.isAfter(today) }
+        val old = Aging.isOld(t.updatedAt, now) && !dated && !planned
+        return if (!old) line else line + listOfNotNull(Run(" · ").takeIf { line.isNotEmpty() }, Run(w.s(R.string.tasks_old), bold = true, amber = true))
+    }
+
+    private fun metaOf(w: Words, t: TaskItem, today: LocalDate, now: LocalDateTime): List<Run> {
         val sep = Run(" · ")
         return when (t.status) {
             "blocked" -> listOf(Run(statusWords(w, "blocked"), bold = true, amber = true)) + listOfNotNull(t.blockedReason?.takeIf { it.isNotBlank() }?.let { listOf(sep, Run(it)) }).flatten()
-            "ready_for_review" -> listOf(Run(statusWords(w, "ready_for_review"), bold = true, amber = true)) + (readyAgo(w, t.readyAt, now)?.let { listOf(sep, Run(w.s(R.string.tasks_hq_finished, it.replace(' ', NBSP)))) } ?: emptyList())
+            "ready_for_review" -> listOf(Run(statusWords(w, "ready_for_review"), bold = true, amber = true)) + (readyAgo(w, t.readyAt, now)?.let { listOf(sep, Run(it.replace(' ', NBSP))) } ?: emptyList())
             else -> {
                 val parts = mutableListOf<List<Run>>()
                 priorityWords(w, t.priority)?.let { parts += listOf(Run(it, bold = true)) }
