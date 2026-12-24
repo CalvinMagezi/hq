@@ -48,6 +48,11 @@ pub(super) fn always_ask_reason(tool: &str, args: &Value) -> Option<String> {
     if tool == hq_tools::host_run::TOOL && hq_tools::host_run::changes_computer(args) {
         return Some("would run a command on a computer with its own logins".into());
     }
+    // Typing into the owner's own shell is never silent either, except where the owner allowed it
+    // for that terminal (`OwnerApproval::command_cover`).
+    if tool == hq_tools::host_terminal::TOOL && hq_tools::host_terminal::needs_yes(args) {
+        return Some("would type into a terminal on a computer with its own logins".into());
+    }
     // Replacing the program a computer's host runs is never silent, in a clean chat too.
     if tool == hq_tools::host_update::TOOL && hq_tools::host_update::changes_computer(args) {
         return Some("would update the hq program a computer's host runs and restart it".into());

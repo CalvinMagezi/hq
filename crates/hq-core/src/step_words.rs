@@ -111,7 +111,7 @@ fn plain(tool: &str) -> Option<&'static str> {
         "spawn_subagents" | "agent_delegate" => "helper_asked",
         "harness_session_spawn" => "helper_started",
         "list_agents" => "helper_checked",
-        "bash" | "run_command" => "command_ran",
+        "bash" | "run_command" | "host_terminal" => "command_ran",
         "read_file" | "list_dir" | "find_files" | "grep" | "document_symbols"
         | "workspace_symbols" | "goto_definition" | "find_references" | "hover" => "files_looked",
         "write_file" | "edit_file" | "file_edit_batch" | "rollback_file" => "files_changed",

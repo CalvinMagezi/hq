@@ -1313,6 +1313,11 @@ impl HostBackend for NativeBackend {
         serde_json::from_value(v).map_err(|e| bad_reply("host.exec", e))
     }
 
+    fn terminal_open(&self, name: &str, cwd: Option<&str>) -> Result<String, AgentHostError> {
+        let v = self.call("host.terminal_open", json!({ "name": name, "cwd": cwd }))?;
+        Ok(v["cwd"].as_str().unwrap_or_default().to_string())
+    }
+
     fn tool_run(&self, ask: &super::ToolRunAsk) -> Result<ExecOutcome, AgentHostError> {
         let params = serde_json::to_value(ask).map_err(|e| bad_reply("host.tool_run", e))?;
         let within = Duration::from_secs(ask.timeout_secs.unwrap_or(EXEC_DEFAULT_SECS).min(120))

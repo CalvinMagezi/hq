@@ -442,11 +442,11 @@ impl TurnRecord {
 
     /// Records what tainted the turn writing this reply. The first source is kept.
     pub(super) fn set_taint(&mut self, source: &str) {
-        // The first source stays, except that a soft one gives way to a hard one.
+        // The first source stays, unless it gives way to this one.
         if self
             .taint
             .as_deref()
-            .is_none_or(hq_agent::governance::is_soft_source)
+            .is_none_or(|old| hq_agent::governance::source_gives_way(old, source))
         {
             self.taint = Some(source.to_string());
         }

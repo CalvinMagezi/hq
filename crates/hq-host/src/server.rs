@@ -895,6 +895,13 @@ impl Conn {
                 let report = crate::exec::run(&req).map_err(|e| body(e.code(), e.message()))?;
                 Ok(json!(report))
             }
+            // A shell for HQ's chat that stays open. `spawn` refuses it on a locked-down host.
+            "host.terminal_open" => {
+                let p: TerminalParams = parse(&params)?;
+                let opened = crate::terminal::open(&self.host, &p.name, p.cwd.as_deref())
+                    .map_err(host_err)?;
+                Ok(json!(opened))
+            }
             // Self-made tools the owner approved by digest, run in a sandbox (`tool_run`).
             "host.tool_run" | "host.tool_clear" => {
                 crate::tool_run::call(&self.host, method, &params)

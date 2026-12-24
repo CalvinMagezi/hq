@@ -64,6 +64,7 @@ pub mod host_fix;
 pub mod host_overview;
 pub mod host_ready;
 pub mod host_run;
+pub mod host_terminal;
 pub mod host_undo;
 pub mod host_update;
 pub mod identity_note;
