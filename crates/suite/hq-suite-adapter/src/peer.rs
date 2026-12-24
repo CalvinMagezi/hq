@@ -29,6 +29,9 @@ pub const MAX_OBJECT_BYTES: usize = 256 * 1024 * 1024;
 /// The largest description file.
 const MAX_META_BYTES: usize = 4096;
 const MAX_HEADER_BYTES: usize = 8 * 1024;
+/// The name every caller asks for. A web page can only send its own site's name or an address, so
+/// the store never answers one.
+const HOST: &str = "sink";
 const IO_TIMEOUT: Duration = Duration::from_secs(30);
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
 const MAX_CONNECTIONS: usize = 8;
@@ -51,6 +54,7 @@ fn reason(status: u16) -> &'static str {
         200 => "OK",
         201 => "Created",
         400 => "Bad Request",
+        403 => "Forbidden",
         404 => "Not Found",
         409 => "Conflict",
         413 => "Payload Too Large",
@@ -73,18 +77,19 @@ fn write_reply(stream: &mut TcpStream, r: &Reply, head_only: bool) -> std::io::R
 }
 
 /// The request line and headers, read with a cap. Returns the method, the path and the declared
-/// body length.
+/// body length. A request that does not name [`HOST`] is refused.
 fn read_head<R: BufRead>(reader: &mut R) -> Result<(String, String, usize), u16> {
-    let mut total = 0usize;
+    let mut reader = reader.take(MAX_HEADER_BYTES as u64);
     let mut line = String::new();
     let mut next = |line: &mut String| -> Result<(), u16> {
         line.clear();
-        let n = reader.read_line(line).map_err(|_| 400u16)?;
-        total += n;
-        if n == 0 || total > MAX_HEADER_BYTES {
-            return Err(400);
+        reader.read_line(line).map_err(|_| 400u16)?;
+        // Without its line end the head was cut off, by the caller or by the cap.
+        if line.ends_with('\n') {
+            Ok(())
+        } else {
+            Err(400)
         }
-        Ok(())
     };
     next(&mut line)?;
     let mut parts = line.split_whitespace();
@@ -93,16 +98,24 @@ fn read_head<R: BufRead>(reader: &mut R) -> Result<(String, String, usize), u16>
         _ => return Err(400),
     };
     let mut length = 0usize;
+    let mut hosts = Vec::new();
     loop {
         next(&mut line)?;
         if line == "\r\n" || line == "\n" {
             break;
         }
-        if let Some((name, value)) = line.split_once(':')
-            && name.trim().eq_ignore_ascii_case("content-length")
-        {
-            length = value.trim().parse().map_err(|_| 400u16)?;
+        let Some((name, value)) = line.split_once(':') else {
+            continue;
+        };
+        let (name, value) = (name.trim(), value.trim());
+        if name.eq_ignore_ascii_case("content-length") {
+            length = value.parse().map_err(|_| 400u16)?;
+        } else if name.eq_ignore_ascii_case("host") {
+            hosts.push(value.to_string());
         }
+    }
+    if hosts != [HOST] {
+        return Err(403);
     }
     Ok((method, path, length))
 }
@@ -279,7 +292,7 @@ fn request(addr: SocketAddr, method: &str, path: &str, body: &[u8]) -> ColdResul
         .map_err(unreachable)?;
     write!(
         stream,
-        "{method} {path} HTTP/1.1\r\nHost: sink\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+        "{method} {path} HTTP/1.1\r\nHost: {HOST}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
         body.len()
     )
     .and_then(|()| stream.write_all(body))
@@ -488,6 +501,39 @@ mod tests {
     }
 
     #[test]
+    fn a_request_that_does_not_name_the_store_is_refused() {
+        let store = Store::start();
+        let status = |hosts: &str| {
+            let mut stream = TcpStream::connect(store.addr).unwrap();
+            write!(
+                stream,
+                "PUT /meta HTTP/1.1\r\n{hosts}Content-Length: 2\r\n\r\n{{}}"
+            )
+            .unwrap();
+            let mut line = String::new();
+            BufReader::new(stream).read_line(&mut line).unwrap();
+            line.split_whitespace().nth(1).unwrap().to_string()
+        };
+        let address = format!("Host: {}\r\n", store.addr);
+        for hosts in [
+            "",
+            address.as_str(),
+            "Host: example.com\r\n",
+            "Host: sink\r\nHost: example.com\r\n",
+        ] {
+            assert_eq!(status(hosts), "403", "{hosts:?}");
+            assert!(!store.dir.path().join(META).exists(), "{hosts:?}");
+        }
+        assert_eq!(status("Host: sink\r\n"), "201");
+    }
+
+    #[test]
+    fn a_head_that_never_ends_is_cut_at_the_cap() {
+        let endless = std::io::repeat(b'a').take(1 << 30);
+        assert_eq!(read_head(&mut BufReader::new(endless)), Err(400));
+    }
+
+    #[test]
     fn an_original_is_sealed_before_it_leaves_and_comes_back_whole() {
         let store = Store::start();
         let (sink, _, _) = sink(&store);
@@ -602,13 +648,13 @@ mod tests {
         let mut s = TcpStream::connect(store.addr).unwrap();
         write!(
             s,
-            "PUT /o/{} HTTP/1.1\r\nContent-Length: 999999999999\r\n\r\n",
+            "PUT /o/{} HTTP/1.1\r\nHost: {HOST}\r\nContent-Length: 999999999999\r\n\r\n",
             "b".repeat(64)
         )
         .unwrap();
         let mut out = String::new();
         BufReader::new(s).read_line(&mut out).unwrap();
-        assert!(out.contains("413") || out.contains("400"), "{out}");
+        assert!(out.contains("413"), "{out}");
         let mut s2 = TcpStream::connect(store.addr).unwrap();
         s2.write_all(b"NOT HTTP AT ALL\r\n\r\n").unwrap();
         let mut out2 = String::new();
