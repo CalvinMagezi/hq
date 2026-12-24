@@ -45,6 +45,9 @@ pub struct DaemonTask {
     /// A due time that replaces `last_run + interval` while it is set, for a task whose next
     /// work is in the database (a reminder). Cleared when the task runs.
     pub deadline: Option<tokio::time::Instant>,
+    /// When it last ran by the wall clock (epoch seconds, 0 for never). `last_run` stands still
+    /// while a phone sleeps, so it cannot say whether the task ran since a time on the calendar.
+    pub last_run_ts: i64,
 }
 
 impl DaemonTask {
@@ -71,6 +74,7 @@ impl DaemonTask {
             skipped_count: 0,
             last_error: None,
             deadline: None,
+            last_run_ts: 0,
         }
     }
 
@@ -95,6 +99,7 @@ impl DaemonTask {
             skipped_count: 0,
             last_error: None,
             deadline: None,
+            last_run_ts: 0,
         }
     }
 }
@@ -347,17 +352,20 @@ fn set_deadlines(tasks: &mut [DaemonTask], db: &Database) {
             continue;
         }
         let next = hq_db::reminders::next_due_at(db).unwrap_or(None);
-        task.deadline = Some(now + reminder_wait(next, now_ts));
+        task.deadline = Some(now + reminder_wait(next, task.last_run_ts, now_ts));
     }
 }
 
-/// How long until the reminders task should look, given the soonest active reminder's time.
-fn reminder_wait(next_due_at: Option<i64>, now_ts: i64) -> Duration {
+/// How long until the reminders task should look, given the soonest active reminder's time and
+/// when the task last looked. One that came due since then rings at once: the timer this wait
+/// feeds stands still while a phone sleeps, so the loop can find out late.
+fn reminder_wait(next_due_at: Option<i64>, looked_at: i64, now_ts: i64) -> Duration {
     const RETRY: Duration = Duration::from_secs(30);
     const NONE_WAITING: Duration = Duration::from_secs(3600);
     match next_due_at {
         None => NONE_WAITING,
-        // Due already: it was tried (or is being) and is still active, so try again in a bit.
+        Some(at) if at <= now_ts && looked_at < at => Duration::ZERO,
+        // It was tried and is still active, so try again in a bit.
         Some(at) if at <= now_ts => RETRY,
         Some(at) => Duration::from_secs((at - now_ts) as u64).min(NONE_WAITING),
     }
@@ -702,6 +710,7 @@ async fn run_due_tasks(
             continue;
         }
         task.last_run = now;
+        task.last_run_ts = chrono::Utc::now().timestamp();
         task.deadline = None;
         if config.profile.is_mobile()
             && MOBILE_NEEDS_HOST_DAEMON_TASKS.contains(&task.name)
@@ -1438,14 +1447,20 @@ mod status_tests {
     /// that is still active is retried in 30 s and not in a tight loop; a later one is waited for.
     #[test]
     fn the_reminders_task_wakes_when_the_next_reminder_is_due() {
-        assert_eq!(reminder_wait(None, 1000), Duration::from_secs(3600));
-        assert_eq!(reminder_wait(Some(900), 1000), Duration::from_secs(30));
-        assert_eq!(reminder_wait(Some(1000), 1000), Duration::from_secs(30));
-        assert_eq!(reminder_wait(Some(1090), 1000), Duration::from_secs(90));
-        assert_eq!(
-            reminder_wait(Some(1_000_000), 1000),
-            Duration::from_secs(3600)
-        );
+        let wait = |next, looked_at| reminder_wait(next, looked_at, 1000);
+        assert_eq!(wait(None, 990), Duration::from_secs(3600));
+        assert_eq!(wait(Some(900), 990), Duration::from_secs(30));
+        assert_eq!(wait(Some(1000), 1000), Duration::from_secs(30));
+        assert_eq!(wait(Some(1090), 990), Duration::from_secs(90));
+        assert_eq!(wait(Some(1_000_000), 990), Duration::from_secs(3600));
+    }
+
+    /// A phone that slept past a reminder's time finds it due and not yet tried: it rings on that
+    /// wake, not after the retry wait.
+    #[test]
+    fn a_reminder_that_came_due_while_the_phone_slept_rings_at_once() {
+        assert_eq!(reminder_wait(Some(900), 600, 1000), Duration::ZERO);
+        assert_eq!(reminder_wait(Some(900), 0, 1000), Duration::ZERO);
     }
 
     /// A phone with no computer paired skips the host tasks; a paired one, and every other

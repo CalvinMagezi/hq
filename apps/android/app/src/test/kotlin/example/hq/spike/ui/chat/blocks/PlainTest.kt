@@ -28,7 +28,7 @@ class PlainTest {
     }
 
     @Test fun aCellKeepsBoldAsStyleNotAsStars() {
-        val cell = Plain.cell("**Done**, open")
+        val cell = inlineText("**Done**, open", null)
         assertEquals("Done, open", cell.text)
         val bold = cell.spanStyles.single()
         assertEquals(FontWeight.Bold, bold.item.fontWeight)
@@ -37,8 +37,8 @@ class PlainTest {
     }
 
     @Test fun aCellShowsOnlyTheWordsOfALink() {
-        assertEquals("the design", Plain.cell("[the design](Design.md)").text)
-        assertTrue(Plain.cell("[the design](Design.md)").spanStyles.isEmpty())
+        assertEquals("the design", inlineText("[the design](Design.md)", null).text)
+        assertTrue(inlineText("[the design](Design.md)", null).spanStyles.isEmpty())
     }
 
     @Test fun aFencedBlockKeepsItsLinesWithoutTheFences() {

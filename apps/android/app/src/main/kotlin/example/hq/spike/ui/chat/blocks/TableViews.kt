@@ -31,11 +31,14 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextLinkStyles
 import androidx.compose.ui.text.TextMeasurer
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.Density
@@ -62,14 +65,19 @@ private val CellStyle = HqType.BodySm
 private val CellPadV = 10.dp
 private val CellPadH = 12.dp
 private const val MAX_CELL_LINES = 4
+/** Not bold, unlike a link in a sentence: a cell is measured before its links are styled, and bold words would not fit the width found. */
+private val CellLinkStyle = TextLinkStyles(SpanStyle(color = Mts.BrandBlue, textDecoration = TextDecoration.Underline))
+
+/** A cell's words with their bold, italics and code; its links are live only with [links]. */
+private fun cellText(text: String, links: InlineLinks? = null) = inlineText(text, links, outside = false)
 
 /** How wide each column is: its widest cell plus padding, kept between 72 and 200 dp (the board does not say how it chooses). */
 private fun columnWidths(t: Block.Table, tm: TextMeasurer, d: Density): List<Dp> = t.headers.indices.map { c ->
     val cells = t.rows.map { row ->
         val word = Results.of(row[c])
-        if (word == null) tm.measure(Plain.cell(row[c]), CellStyle).size.width else tm.measure(Plain.strip(row[c]), CellStyle.copy(fontWeight = FontWeight.Bold)).size.width + with(d) { (ResultIcon + ResultGap).roundToPx() }
+        if (word == null) tm.measure(cellText(row[c]), CellStyle).size.width else tm.measure(Plain.strip(row[c]), CellStyle.copy(fontWeight = FontWeight.Bold)).size.width + with(d) { (ResultIcon + ResultGap).roundToPx() }
     }
-    val widest = (listOf(tm.measure(Plain.cell(t.headers[c]), HeaderStyle).size.width) + cells).max()
+    val widest = (listOf(tm.measure(cellText(t.headers[c]), HeaderStyle).size.width) + cells).max()
     with(d) { (widest.toDp() + CellPad).coerceIn(MinColumn, MaxColumn) }
 }
 
@@ -80,7 +88,7 @@ private fun columnWidths(t: Block.Table, tm: TextMeasurer, d: Density): List<Dp>
 private fun rowHeights(t: Block.Table, widths: List<Dp>, tm: TextMeasurer, d: Density): List<Dp> = t.rows.map { row ->
     val text = row.indices.maxOf { c ->
         val room = with(d) { (widths[c] - CellPadH * 2).roundToPx() }.coerceAtLeast(1)
-        tm.measure(Plain.cell(row[c]), CellStyle, overflow = TextOverflow.Ellipsis, maxLines = MAX_CELL_LINES, constraints = androidx.compose.ui.unit.Constraints(maxWidth = room)).size.height
+        tm.measure(cellText(row[c]), CellStyle, overflow = TextOverflow.Ellipsis, maxLines = MAX_CELL_LINES, constraints = androidx.compose.ui.unit.Constraints(maxWidth = room)).size.height
     }
     maxOf(BodyRowHeight, with(d) { text.toDp() } + CellPadV * 2)
 }
@@ -97,7 +105,7 @@ private fun pinned(widths: List<Dp>): List<Dp> = listOf(PinnedColumn) + widths.d
 private fun Align.toAlignment() = when (this) { Align.Start -> Alignment.CenterStart; Align.End -> Alignment.CenterEnd; Align.Center -> Alignment.Center }
 
 @Composable
-private fun Cell(text: String, width: Dp, align: Align, header: Boolean, height: Dp = if (header) HeaderRowHeight else BodyRowHeight, maxLines: Int = if (header) 1 else MAX_CELL_LINES) {
+private fun Cell(text: String, width: Dp, align: Align, header: Boolean, height: Dp = if (header) HeaderRowHeight else BodyRowHeight, maxLines: Int = if (header) 1 else MAX_CELL_LINES, links: InlineLinks? = null) {
     val result = if (header) null else Results.of(text)
     Box(Modifier.width(width).height(height).padding(horizontal = CellPadH), contentAlignment = align.toAlignment()) {
         if (result != null) {
@@ -106,7 +114,7 @@ private fun Cell(text: String, width: Dp, align: Align, header: Boolean, height:
                 Text(text, style = CellStyle.copy(fontWeight = FontWeight.Bold), color = result.color, maxLines = 1)
             }
         } else {
-            Text(Plain.cell(text), style = if (header) HeaderStyle else CellStyle, color = if (header) Mts.InkMuted else Mts.Ink, maxLines = maxLines, overflow = TextOverflow.Ellipsis,
+            Text(remember(text, links) { cellText(text, links) }, style = if (header) HeaderStyle else CellStyle, color = if (header) Mts.InkMuted else Mts.Ink, maxLines = maxLines, overflow = TextOverflow.Ellipsis,
                 textAlign = if (align == Align.End) TextAlign.End else TextAlign.Start)
         }
     }
@@ -127,11 +135,11 @@ private object Results {
  * body in a vertical scroll with the heading row held at the top. Both parts share [hs] so heading and rows move together.
  */
 @Composable
-private fun TableLayout(t: Block.Table, widths: List<Dp>, heights: List<Dp>, pin: Boolean, hs: ScrollState, vs: ScrollState?, modifier: Modifier = Modifier) {
+private fun TableLayout(t: Block.Table, widths: List<Dp>, heights: List<Dp>, pin: Boolean, hs: ScrollState, vs: ScrollState?, links: InlineLinks, modifier: Modifier = Modifier) {
     val firstScrolling = if (pin) 1 else 0
     @Composable fun column(c: Int) = Column {
         t.rows.forEachIndexed { r, row ->
-            Box(Modifier.drawBehind { drawLine(Mts.Hairline, Offset(0f, 0f), Offset(size.width, 0f), 1.dp.toPx()) }) { Cell(row[c], widths[c], t.aligns[c], false, heights[r]) }
+            Box(Modifier.drawBehind { drawLine(Mts.Hairline, Offset(0f, 0f), Offset(size.width, 0f), 1.dp.toPx()) }) { Cell(row[c], widths[c], t.aligns[c], false, heights[r], links = links) }
         }
     }
     Column(modifier) {
@@ -157,7 +165,8 @@ private fun Modifier.pinEdge(): Modifier = drawBehind {
 
 /** The table in a reply. Narrower than the box: plain. Wider: a bar with the size and Expand, a pinned first column, a fade at the edge. */
 @Composable
-fun TableBlockView(t: Block.Table, onExpand: () -> Unit) {
+fun TableBlockView(t: Block.Table, onOpenNote: (String) -> Unit, onExpand: () -> Unit) {
+    val links = rememberInlineLinks(onOpenNote, style = CellLinkStyle)
     val tm = rememberTextMeasurer()
     val density = LocalDensity.current
     val natural = remember(t) { columnWidths(t, tm, density) }
@@ -174,7 +183,7 @@ fun TableBlockView(t: Block.Table, onExpand: () -> Unit) {
                 BlockHeader(HqIcons.Table, "${t.rows.size} rows · ${t.headers.size} columns", HeaderLabel, Mts.InkMuted) { IconAction(HqIcons.Expand, "Expand table", onClick = onExpand) }
             }
             Box {
-                TableLayout(t, widths, heights, pin = !fits, hs = hs, vs = null)
+                TableLayout(t, widths, heights, pin = !fits, hs = hs, vs = null, links = links)
                 if (!fits && hs.canScrollForward) RightFade()
             }
         }
@@ -183,7 +192,8 @@ fun TableBlockView(t: Block.Table, onExpand: () -> Unit) {
 
 /** The table on its own page: heading row and first column stay put, the rest scrolls both ways. */
 @Composable
-fun TablePageBody(t: Block.Table, modifier: Modifier = Modifier) {
+fun TablePageBody(t: Block.Table, onOpenNote: (String) -> Unit, modifier: Modifier = Modifier) {
+    val links = rememberInlineLinks(onOpenNote, style = CellLinkStyle)
     val tm = rememberTextMeasurer()
     val density = LocalDensity.current
     val natural = remember(t) { pinned(columnWidths(t, tm, density)) }
@@ -194,7 +204,7 @@ fun TablePageBody(t: Block.Table, modifier: Modifier = Modifier) {
         val heights = remember(t, widths) { rowHeights(t, widths, tm, density) }
         Column {
             Box(Modifier.fillMaxWidth().height(1.dp).background(Mts.Hairline))
-            TableLayout(t, widths, heights, pin = true, hs = hs, vs = vs, modifier = Modifier.weight(1f, fill = false))
+            TableLayout(t, widths, heights, pin = true, hs = hs, vs = vs, links = links, modifier = Modifier.weight(1f, fill = false))
             ScrollHint(hs)
         }
     }
@@ -212,8 +222,8 @@ private fun ScrollHint(hs: ScrollState) {
         modifier = Modifier.padding(start = 16.dp, top = 28.dp, end = 16.dp))
 }
 
-/** Tab separated, so it pastes into a spreadsheet. */
-fun Block.Table.toTsv(): String = (listOf(headers) + rows).joinToString("\n") { it.joinToString("\t") }
+/** The words of each cell, tab separated, so it pastes into a spreadsheet. A line break inside a cell would start a new row there. */
+fun Block.Table.toTsv(): String = (listOf(headers) + rows).joinToString("\n") { row -> row.joinToString("\t") { cellText(it).text.replace('\n', ' ') } }
 
 /** The numbers table on a chart page: first column, then one column per series (or value and share for a pie). */
 fun ChartSpec.numbersTable(): Block.Table {

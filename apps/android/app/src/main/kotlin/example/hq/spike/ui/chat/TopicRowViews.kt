@@ -201,7 +201,7 @@ fun ScrolledBackLabel(date: String, modifier: Modifier = Modifier) {
 @Composable
 fun TopicGroupSheet(group: TopicItem.Group, onOpen: OpenTopic, onClose: () -> Unit) {
     val title = pluralStringResource(R.plurals.topic_group_title, group.count, group.count)
-    SheetFrame(onClose, top = null) {
+    SheetFrame(onClose, top = null, scrolls = true) {
         Text(title, style = HqType.ScreenTitle, color = Mts.Ink, modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 8.dp))
         group.topics.forEach { t -> ActionRow(HqIcons.Topic, t.name, "#${t.tag}", { onClose(); onOpen(t, null) }) }
         if (group.count > group.topics.size) Text(stringResource(R.string.topic_group_sheet_note), style = HqType.Caption, color = Mts.InkMuted, modifier = Modifier.padding(horizontal = 24.dp, vertical = 8.dp))

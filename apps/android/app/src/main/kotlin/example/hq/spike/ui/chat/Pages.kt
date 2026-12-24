@@ -102,14 +102,14 @@ fun ChartPage(spec: ChartSpec, onBack: () -> Unit) {
 
 /** A table on its own page: the heading row and first column stay put, the rest scrolls both ways. Copy puts it on the clipboard for a spreadsheet. */
 @Composable
-fun TablePage(page: Page.Table, onBack: () -> Unit, onCopied: () -> Unit) {
+fun TablePage(page: Page.Table, onBack: () -> Unit, onOpenNote: (String) -> Unit, onCopied: () -> Unit) {
     val copy = rememberCopier()
     PageFrame("Table", onBack, trailing = {
         IconAction(HqIcons.Copy, "Copy table", iconSize = 24.dp) { copy(page.table.toTsv()); onCopied() }
     }) {
         Column(Modifier.fillMaxSize()) {
             Text(page.caption, style = HqType.BodySm, color = Mts.InkMuted, modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
-            TablePageBody(page.table, Modifier.weight(1f))
+            TablePageBody(page.table, onOpenNote, Modifier.weight(1f))
         }
     }
 }

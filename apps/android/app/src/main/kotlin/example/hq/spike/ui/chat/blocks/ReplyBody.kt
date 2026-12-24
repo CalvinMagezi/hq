@@ -43,7 +43,7 @@ fun BlockView(block: Block, actions: BlockActions) {
         is Block.Items -> ListView(block.items, actions.onOpenNote, actions.onOpenId)
         is Block.Code -> CodeBlockView(block.lang, block.text, actions.onCopied)
         is Block.ChartBlock -> ChartBlockView(block, actions)
-        is Block.Table -> TableBlockView(block) { actions.onOpenTable(block) }
+        is Block.Table -> TableBlockView(block, actions.onOpenNote) { actions.onOpenTable(block) }
         is Block.Image -> VaultImageView(block.src)
         is Block.Sheet -> SheetBlockView(block, actions.onCopied)
         is Block.Tile -> TileBlockView(block)

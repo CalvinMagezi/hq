@@ -144,6 +144,7 @@ class HqServices private constructor(private val app: Context) {
         connection.onFrame = { frame ->
             if (ChangeFrames.wakesAlerts(frame)) {
                 example.hq.spike.home.HqStateFeed.changed()
+                example.hq.spike.ReminderWake.hqMoved()
                 HubService.wakeAlerts()
             }
             if (ChangeFrames.movesInbox(frame)) _inboxMoved.update { it + 1 }
