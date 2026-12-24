@@ -96,7 +96,8 @@ pub(super) fn session_port(session_id: &str) -> u16 {
 
 /// Starts the agents a restarted built-in host (local or remote) is holding for
 /// their env, matching them to the sessions placed on that host.
-/// Best effort: one that cannot be resumed stays held and is tried next sweep.
+/// Best effort: one that cannot be resumed stays held and is tried next sweep. One whose
+/// approval to run without its sandbox is over is ended instead.
 pub fn resume_awaiting(db: &Arc<Database>, rows: &[HarnessSessionRow], host: &Host) {
     let Ok(waiting) = host.awaiting() else { return };
     for agent in waiting {
@@ -104,6 +105,16 @@ pub fn resume_awaiting(db: &Arc<Database>, rows: &[HarnessSessionRow], host: &Ho
         let Some(row) = rows.iter().find(on_host) else {
             continue;
         };
+        let now = chrono::Utc::now().timestamp();
+        match super::unsandboxed::end_held(db, host, row, &agent_host_config(), now) {
+            Ok(false) => {}
+            Ok(true) => continue,
+            // It stays held, which is safe: nothing runs.
+            Err(e) => {
+                tracing::warn!(session = %row.id, error = %e, "a held agent's sandbox approval could not be checked or ended");
+                continue;
+            }
+        }
         let Ok(harness) = resolve(&row.harness) else {
             continue;
         };
@@ -212,11 +223,19 @@ pub(super) fn restart_args_into(
     session_id: &str,
     token: &str,
 ) -> Vec<String> {
+    // Only reads the approval. The helper is running, so ending the record here would leave it
+    // running without its sandbox and nothing that would ever stop it.
+    let now = chrono::Utc::now().timestamp();
+    let unsandboxed = super::unsandboxed::standing(db, &agent_host_config(), session_id, now)
+        .unwrap_or_else(|e| {
+            tracing::warn!(session = %session_id, error = %e, "could not read an unsandboxed approval");
+            None
+        });
     guarded_args(
         harness,
         build_args(harness, session_id, Some(token), true),
         super::policy::of(db, session_id).as_ref(),
-        still_unsandboxed(db, session_id),
+        unsandboxed,
     )
 }
 
