@@ -333,6 +333,14 @@ private fun Conversation(state: ChatUiState, actions: ChatActions, onMarkReviewe
         snapshotFlow { list.layoutInfo.visibleItemsInfo.lastOrNull()?.index to list.layoutInfo.totalItemsCount }
             .collect { (last, total) -> if (last != null && last >= total - OLDER_AHEAD) actions.onLoadOlder() }
     }
+    // What the list's rows read, taken out of [state] here. The list builds its rows again whenever the block below captures something
+    // new, and [state] is new for every key typed: capturing it rebuilt every row on screen per letter.
+    val failed = state.failed
+    val live = state.live
+    val helpers = state.sessions.sessions
+    val foldingBusy = state.topics.away?.busy == true
+    val topicIntro = state.topics.chat?.takeIf { !state.hasOlder }
+    val topicDetail = state.topics.chatDetail
     // The way back to the latest sits in its own row under the list, so it never lies over a message.
     Column(Modifier.fillMaxSize()) {
         Box(Modifier.weight(1f).fillMaxWidth()) {
@@ -342,8 +350,8 @@ private fun Conversation(state: ChatUiState, actions: ChatActions, onMarkReviewe
         ) {
             // Messages waiting on the phone sit below a reply that is still being written: they go after it.
             items(waitingFirst, key = { it.id }, contentType = { Speaker.User }) { m -> PickableMessage(m.id, TopicPicks.pickable(m), foldPick, actions.topicEdits.onToggle) { MessageItem(m, ctx, actions, blocks) } }
-            if (state.failed && state.live == null) item(key = "failed", contentType = "failed") { FailedCard(actions.onRetry) }
-            state.live?.let { item(key = "live", contentType = "live") { LiveReplyBubble(it, blocks) } }
+            if (failed && live == null) item(key = "failed", contentType = "failed") { FailedCard(actions.onRetry) }
+            live?.let { item(key = "live", contentType = "live") { LiveReplyBubble(it, blocks) } }
             // A row is reused for a row of its own kind, so scrolling back through a long chat does not rebuild a reply as a day label.
             items(newestFirst, key = { it.key }, contentType = { ChatItems.contentType(it) }) { entry ->
                 when (entry) {
@@ -351,16 +359,16 @@ private fun Conversation(state: ChatUiState, actions: ChatActions, onMarkReviewe
                         MessageItem(entry.message, ctx, actions, blocks, lit = entry.message.id == lit)
                     }
                     is ChatItem.Work -> WorkRowView(
-                        entry, WorkRows.info(state.sessions.sessions, entry.sessionId), opened[entry.key] == true,
+                        entry, WorkRows.info(helpers, entry.sessionId), opened[entry.key] == true,
                         { opened[entry.key] = opened[entry.key] != true }, blocks,
                     )
                     is ChatItem.Topic -> TopicRowView(entry.item, entry.item.itemId == lit, actions.onOpenTopic, actions.onOpenGroup, actions.topicEdits.onOpenFix)
                     is ChatItem.Day -> DayLabelView(entry.at)
-                    is ChatItem.Fold -> FoldLineView(entry.folds, state.topics.away?.busy == true, actions.onUndoFolds)
+                    is ChatItem.Fold -> FoldLineView(entry.folds, foldingBusy, actions.onUndoFolds)
                 }
             }
             // The first thing in a topic's chat is where the topic stands: what came before this chat is one tap away.
-            state.topics.chat?.takeIf { !state.hasOlder }?.let { ref -> item(key = "topic-intro", contentType = "topic-intro") { TopicChatIntro(state.topics.chatDetail, blocks) { actions.onOpenTopic(ref, null) } } }
+            topicIntro?.let { ref -> item(key = "topic-intro", contentType = "topic-intro") { TopicChatIntro(topicDetail, blocks) { actions.onOpenTopic(ref, null) } } }
         }
         // Reading old history: the day the top of the screen is on, so a long scroll back keeps its bearings.
         if (state.topics.on) {
