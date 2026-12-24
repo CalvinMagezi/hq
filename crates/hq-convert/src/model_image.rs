@@ -95,8 +95,16 @@ fn prepare(src: &Path, out_dir: &Path) -> Result<(PathBuf, &'static str), String
     }
 
     let mut decoder = open()?.into_decoder().map_err(|e| e.to_string())?;
-    // The camera's own notes (place, time, which way up) are in EXIF. A file with any is copied.
-    let noted = !matches!(decoder.exif_metadata(), Ok(None));
+    // The camera's own notes (place, time, which way up) are in EXIF, and photo apps write them as
+    // XMP or IPTC too. A file with any is copied.
+    let noted = !matches!(
+        (
+            decoder.exif_metadata(),
+            decoder.xmp_metadata(),
+            decoder.iptc_metadata()
+        ),
+        (Ok(None), Ok(None), Ok(None))
+    );
     let as_it_is = as_it_is.filter(|_| !noted && w.max(h) <= MAX_SENT_EDGE);
     if let Some(mime) = as_it_is
         && w.max(h) <= MAX_EDGE
@@ -285,6 +293,26 @@ mod tests {
             let sent = std::fs::read(&copy).unwrap();
             assert!(!sent.windows(4).any(|b| b == b"Exif"));
         }
+    }
+
+    /// A photo app may leave the place in XMP alone.
+    #[test]
+    fn a_small_photo_with_only_an_apps_notes_is_copied_without_them() {
+        let dir = tempfile::tempdir().unwrap();
+        let src = dir.path().join("edited.jpg");
+        write_jpeg(&src, &noisy(240, 160), 60);
+        let mut jpeg = std::fs::read(&src).unwrap();
+        let xmp = b"http://ns.adobe.com/xap/1.0/\0<x:xmpmeta exif:GPSLatitude=\"0,18N\"/>";
+        let mut app1 = vec![0xFF, 0xE1];
+        app1.extend(((xmp.len() + 2) as u16).to_be_bytes());
+        app1.extend(xmp);
+        jpeg.splice(2..2, app1);
+        std::fs::write(&src, jpeg).unwrap();
+
+        let (copy, _) = prepare(&src, &dir.path().join("out")).unwrap();
+        assert_ne!(copy, src);
+        let sent = std::fs::read(&copy).unwrap();
+        assert!(!sent.windows(11).any(|b| b == b"GPSLatitude"));
     }
 
     #[test]
