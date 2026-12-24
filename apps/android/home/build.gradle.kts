@@ -9,10 +9,8 @@ plugins {
 
 // The HQ home screen is its own package so an update of the hub app can never take the phone's home down,
 // and so it can be built with no network permission at all: it sees every app the owner opens.
-val releaseKeystore = providers.environmentVariable("HQ_RELEASE_KEYSTORE")
-val releaseKeystorePassword = providers.environmentVariable("HQ_RELEASE_KEYSTORE_PASSWORD")
-val releaseKeyAlias = providers.environmentVariable("HQ_RELEASE_KEY_ALIAS")
 
+// A release APK comes out unsigned; scripts/release/android-sign.sh signs it in a CI job that builds nothing.
 android {
     namespace = "online.agenthq.home"
     compileSdk = 36
@@ -26,23 +24,11 @@ android {
         versionName = providers.gradleProperty("hq.versionName").getOrElse("dev")
     }
 
-    signingConfigs {
-        create("release") {
-            releaseKeystore.orNull?.let { storeFile = file(it) }
-            storePassword = releaseKeystorePassword.orNull
-            keyAlias = releaseKeyAlias.orNull
-            keyPassword = releaseKeystorePassword.orNull
-            enableV1Signing = true
-            enableV2Signing = true
-            enableV3Signing = true
-        }
-    }
     buildTypes {
         release {
             isDebuggable = false
             isMinifyEnabled = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
-            if (releaseKeystore.isPresent) signingConfig = signingConfigs.getByName("release")
         }
     }
 
