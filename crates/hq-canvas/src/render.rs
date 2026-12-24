@@ -225,7 +225,9 @@ pub(crate) fn render(
             // The page was filled white first, so every pixel is opaque.
             let rgb: Vec<u8> = pixmap
                 .data()
-                .chunks_exact(4)
+                .as_chunks::<4>()
+                .0
+                .iter()
                 .flat_map(|p| [p[0], p[1], p[2]])
                 .collect();
             let mut out = Vec::new();
