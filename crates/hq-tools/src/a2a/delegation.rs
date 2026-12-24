@@ -6,6 +6,7 @@ use serde_json::Value;
 use super::contract::{self, Contract};
 use super::{SPAWN_TITLE_CHARS, sanitize};
 use crate::harness_session::Purpose;
+use crate::harness_session::weight::{self, Signals, Weight, Work};
 use hq_tool_api::util::arg_str;
 
 /// What a delegator asks for: the work, and which agent, model and role should do it.
@@ -32,6 +33,8 @@ pub struct Delegation {
     pub role: Option<super::role::RoleUse>,
     /// Fold its finished work into the team's one integration branch (`team_branch`).
     pub integrate: bool,
+    /// How demanding the caller said the work is; otherwise judged from the brief.
+    pub weight: Option<Weight>,
 }
 
 /// Where a delegated session writes.
@@ -98,6 +101,10 @@ impl Delegation {
             report_when_settled: report_when_settled(args)?,
             role: None,
             integrate: args.get("integrate").and_then(Value::as_bool) == Some(true),
+            weight: args
+                .get("weight")
+                .and_then(Value::as_str)
+                .and_then(Weight::parse),
         };
         if request.title.trim().is_empty() || request.description.trim().is_empty() {
             bail!("a delegation needs a title and a description");
@@ -113,6 +120,24 @@ impl Delegation {
             bail!("integrate needs the worker on a branch, not a detached checkout");
         }
         Ok(request)
+    }
+
+    /// How heavy the work is, judged as a start from chat is, so a large piece handed on goes to an
+    /// agent trusted with it.
+    pub(super) fn work(&self) -> Work {
+        let criteria: usize = self
+            .contract
+            .done_criteria
+            .iter()
+            .map(|c| c.chars().count())
+            .sum();
+        weight::assess(&Signals {
+            purpose: self.purpose,
+            hint: self.weight,
+            brief_chars: self.description.chars().count() + criteria,
+            owns: self.owns.len(),
+            review: None,
+        })
     }
 }
 

@@ -283,6 +283,46 @@ async fn a_helper_sitting_still_at_its_prompt_is_spoken_to_once_before_anyone_he
 }
 
 #[tokio::test]
+async fn the_lead_of_a_stuck_worker_hears_that_it_is_stuck() {
+    let tmp = tempfile::tempdir().unwrap();
+    let db = Database::open_memory().unwrap();
+    let task = seed_failing(&db, "hs-still");
+    db.with_conn(|c| {
+        c.execute(
+            "UPDATE harness_sessions SET parent_session_id = 'hs-lead' WHERE id = 'hs-still'",
+            [],
+        )?;
+        Ok(())
+    })
+    .unwrap();
+    let host = host(
+        tmp.path(),
+        "hs-still",
+        "working",
+        "Running the migration",
+        0,
+    );
+    for _ in 0..4 {
+        sweep_stalled(&db, &host).await;
+    }
+    let told: Vec<(String, String)> = db
+        .with_conn(move |c| {
+            let mut stmt = c.prepare(
+                "SELECT to_session_id, body FROM task_comments WHERE task_id = ?1 AND to_session_id IS NOT NULL",
+            )?;
+            let rows = stmt
+                .query_map([task], |r| Ok((r.get(0)?, r.get(1)?)))?
+                .collect::<rusqlite::Result<Vec<_>>>()?;
+            Ok(rows)
+        })
+        .unwrap();
+    assert_eq!(told.len(), 1, "once per stall: {told:?}");
+    assert_eq!(told[0].0, "hs-lead");
+    assert!(told[0].1.contains("may be stuck"), "{told:?}");
+    assert!(told[0].1.contains("Running the migration"), "{told:?}");
+}
+
+#[tokio::test]
 async fn a_helper_stuck_on_a_usage_limit_that_changed_nothing_moves_when_it_sits_still() {
     let tmp = tempfile::tempdir().unwrap();
     let db = Database::open_memory().unwrap();

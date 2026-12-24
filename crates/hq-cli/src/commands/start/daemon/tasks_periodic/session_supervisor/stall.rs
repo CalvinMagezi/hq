@@ -258,6 +258,16 @@ fn tell(
         serde_json::json!({ "minutes": minutes, "status": agent.status.as_str() }),
     );
     tracing::info!(session = %row.id, minutes, status = agent.status.as_str(), "session-supervisor: screen unchanged, session may be stuck");
+    // Whoever started it is waiting for it, and a team that hears once, when it has settled, never
+    // settles while this one sits. Told as a block is: a monitor watching for blocks means this too.
+    let event = format!("may be stuck: its screen has not changed for {minutes} minutes");
+    let excerpt = tail_excerpt(screen, MAX_TAIL_BYTES);
+    if row.parent_session_id.is_some()
+        && let Err(e) = hq_tools::a2a::report_to_parent(db, row, &event, &excerpt)
+    {
+        tracing::warn!(session = %row.id, error = %e, "session-supervisor: could not tell the lead about the stall");
+    }
+    report_to_observers(db, row, "blocked", &event, &excerpt);
     if hand_to_chat(db, row, registry::WAKE_STALLED) {
         return;
     }
