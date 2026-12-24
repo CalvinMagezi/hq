@@ -123,6 +123,8 @@ mod merge;
 #[cfg(unix)]
 mod ops;
 #[cfg(unix)]
+mod owner_files;
+#[cfg(unix)]
 mod pane;
 #[cfg(unix)]
 mod phone_adb;
@@ -222,6 +224,8 @@ pub use lockdown::{
 };
 #[cfg(unix)]
 pub use merge::{Report as MergeReport, Request as MergeRequest, merge as merge_pull_request};
+// The chat side splits a file into pieces on any system, also one that cannot be a host itself.
+pub use proto::{MAX_FILE_BYTES, MAX_PIECE_BYTES};
 #[cfg(unix)]
 pub use proto::{MAX_LINE_BYTES, PROTOCOL_VERSION, Request, Response};
 #[cfg(unix)]

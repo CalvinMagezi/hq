@@ -20,6 +20,8 @@ mod hub_term;
 mod native;
 #[cfg(unix)]
 pub mod pairing;
+#[cfg(all(test, unix))]
+pub(crate) mod test_computer;
 // Builds on the SSH transport, which is Unix-only.
 pub(crate) mod sandbox;
 #[cfg(all(unix, any(test, feature = "test-support")))]

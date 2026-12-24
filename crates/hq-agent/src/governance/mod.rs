@@ -463,6 +463,8 @@ mod charter_gate_tests;
 mod charter_host_run_tests;
 
 #[cfg(test)]
+mod host_file_tests;
+#[cfg(test)]
 mod terminal_tests;
 
 #[cfg(test)]

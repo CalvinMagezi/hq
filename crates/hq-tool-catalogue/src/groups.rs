@@ -254,7 +254,11 @@ fn harness_session(s: &ToolServices) -> Tools {
 }
 
 fn host(s: &ToolServices) -> Tools {
-    hq_tools::host_overview::create_host_tools_in_chat(s.db(), s.web_thread())
+    let mut tools = hq_tools::host_overview::create_host_tools_in_chat(s.db(), s.web_thread());
+    tools.push(Box::new(hq_tools::host_file::HostFileTool::new(
+        s.vault_path.clone(),
+    )));
+    tools
 }
 
 /// Can HQ be left running tonight: a read from stored facts, chat only.

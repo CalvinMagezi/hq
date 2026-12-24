@@ -114,7 +114,9 @@ fn plain(tool: &str) -> Option<&'static str> {
         "bash" | "run_command" | "host_terminal" => "command_ran",
         "read_file" | "list_dir" | "find_files" | "grep" | "document_symbols"
         | "workspace_symbols" | "goto_definition" | "find_references" | "hover" => "files_looked",
-        "write_file" | "edit_file" | "file_edit_batch" | "rollback_file" => "files_changed",
+        "write_file" | "edit_file" | "file_edit_batch" | "rollback_file" | "host_file" => {
+            "files_changed"
+        }
         "git_status" | "git_diff" | "git_log" | "github_read" | "github_clone" => "code_looked",
         "git_commit" | "git_pr" | "github_write" => "code_saved",
         "google_workspace" => "google_used",

@@ -14,7 +14,7 @@ use serde_json::Value;
 pub const KEY: &str = "_hq_pictures";
 
 /// The tools that may return pictures.
-pub const TOOLS: &[&str] = &["look_at_image", "office_check", "canvas_look"];
+pub const TOOLS: &[&str] = &["look_at_image", "office_check", "host_file", "canvas_look"];
 
 /// The picture files `tool` returned in `value`, taken out of it so they are not printed as text.
 /// Empty, and `value` untouched, for a tool that may not return pictures.

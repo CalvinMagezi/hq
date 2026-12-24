@@ -10,6 +10,12 @@ pub const PROTOCOL_VERSION: u32 = 1;
 /// Longest request or response line the socket accepts.
 pub const MAX_LINE_BYTES: usize = 1024 * 1024;
 
+/// Bytes of a file in one `host.file_read` or `host.file_write`. Small enough that a piece gets
+/// over a slow connection well within the call's time.
+pub const MAX_PIECE_BYTES: usize = 256 * 1024;
+/// Largest file those calls move.
+pub const MAX_FILE_BYTES: u64 = 64 * 1024 * 1024;
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Request {
     pub id: Value,
