@@ -86,7 +86,7 @@ fn inside(path: &str) -> Option<(&str, bool)> {
     }
     ROOTS_OF_ONE.iter().find_map(|r| {
         let rest = path.strip_prefix(r)?;
-        // `/Users/name` itself is the home folder, with nothing after it.
+        // A home folder named with no slash after it has nothing further inside.
         let (_, inner) = rest.split_once('/').unwrap_or((rest, ""));
         Some((inner, matches!(*r, "/Users/" | "/home/")))
     })
