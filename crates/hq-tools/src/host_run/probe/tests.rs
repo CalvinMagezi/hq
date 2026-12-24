@@ -678,8 +678,8 @@ fn a_search_of_a_revision_and_the_other_plain_git_looks_are_reads() {
         classify(&json!({"cwd": "/Users/alice/Documents/GitHub", "argv": argv}))
     };
     for line in [
-        "git -C /Users/alice/Documents/GitHub/app grep -n getPublicDetail origin/main -- packages/backend/convex/academy/detail.ts",
-        "git -C /Users/alice/Documents/GitHub/app show origin/main:packages/backend/convex/chats/chats.ts",
+        "git -C /Users/alice/Documents/GitHub/app grep -n loadDetail origin/main -- src/server/detail.ts",
+        "git -C /Users/alice/Documents/GitHub/app show origin/main:src/server/chats.ts",
         "git grep -n x origin/main -- *.ts packages/web",
         "git grep x -- src",
         "git merge-base origin/main HEAD",
@@ -727,9 +727,9 @@ fn a_filtered_history_and_a_listing_of_the_owners_notes_are_reads() {
     for (cwd, line) in [
         (
             code,
-            "git -C /Users/alice/Documents/GitHub/app log --all --oneline --grep=refugee --regexp-ignore-case -20",
+            "git -C /Users/alice/Documents/GitHub/app log --all --oneline --grep=invoice --regexp-ignore-case -20",
         ),
-        (code, "git -C app log -Srefugee --oneline"),
+        (code, "git -C app log -Sinvoice --oneline"),
         (
             home,
             "ls -la /Users/alice/.vault/Notebooks/Projects/Acme/Branding",

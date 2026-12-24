@@ -415,10 +415,10 @@ async fn looks_with_git_dash_c_run_with_and_without_walk_away() {
             &away.root,
             "grep",
             "-n",
-            "getPublicDetail",
+            "loadDetail",
             "origin/main",
             "--",
-            "packages/backend/convex/academy/detail.ts",
+            "src/server/detail.ts",
         ],
         vec![
             "git",
