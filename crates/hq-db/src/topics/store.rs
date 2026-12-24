@@ -367,6 +367,9 @@ pub fn to_wire(conn: &Connection, topic: &TopicRow) -> Result<Topic> {
         folded: is_folded(conn, &topic.id)?,
         needs_owner: needs_owner(conn, topic)?,
         running: running(conn, topic)?,
+        line: super::summary::valid(conn, &topic.id)?
+            .map(|s| s.line)
+            .filter(|l| !l.trim().is_empty()),
     })
 }
 

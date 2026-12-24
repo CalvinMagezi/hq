@@ -68,7 +68,7 @@ impl AnthropicProvider {
     /// that speaks the same Messages wire format).
     pub fn new_with_base(api_key: &str, base_url: &str) -> Self {
         Self {
-            http: crate::http::SHARED_HTTP_CLIENT.clone(),
+            http: crate::http::chat_client(),
             api_key: api_key.to_string(),
             api_base: base_url.trim_end_matches('/').to_string(),
             version: ANTHROPIC_VERSION.to_string(),

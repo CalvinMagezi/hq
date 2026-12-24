@@ -2,7 +2,7 @@
 audience: owner
 order: 86
 summary: "How much HQ asks you, how to measure it, and what walk-away mode will and will not do."
-updated: 2026-12-20
+updated: 2026-12-24
 ---
 
 # Walking away from HQ
@@ -13,8 +13,9 @@ for you. This page says how to **measure** that load now, what is **known to cau
 **walk-away mode** will do. Design: vault note
 `HQ-Walk-Away-Hosts-Tiny-Models-Kibiina-2026-12-20`, sections H.0 and 2.
 
-**Status:** measuring is built. Walk-away mode, the trusted runner, lock-screen answers and the
-rest of the plan are not. Nothing below describes a switch you can press yet.
+**Status:** measuring and walk-away mode are built. What the mode does is in
+`docs/security/WALK_AWAY.md`: while it is on nothing asks, and what HQ does not do without you is one
+list at the end. The trusted runner, lock-screen answers and the rest of the plan are not built.
 
 ## Measure it
 
@@ -67,9 +68,9 @@ Read from the code on 2026-12-20, volumes not yet measured on the real hub:
 5. **HQ holds no wake lock while helpers run**, and the hour-long unplugged, screen-off test has
    never been run.
 
-## What walk-away mode will be
+## What walk-away mode is
 
-Built (server and phone header; unit tested only): `docs/security/WALK_AWAY.md` has what it covers and the floor. Restore points and Undo (below) are not built yet; until they are, a delete, move or copy still asks.
+`docs/security/WALK_AWAY.md` has what it covers, the floor, restore points and what happens to the things it sets aside.
 
 One toggle in the chat header with a duration (1 hour, 3 hours, until 07:00, custom; never more
 than 24 hours, never indefinite). While on, HQ carries on without asking for everything under a
@@ -77,11 +78,11 @@ small hard floor, records a restore point before each writing step, and ends wit
 was done, what waits for you, what failed, and Undo on each reversible step. It switches itself off
 at the end time without exception.
 
-It still asks, even then: spending money, messages to other people in your name, production deploys
+It does not do these without you, even then: spending money, messages to other people in your name, production deploys
 and publishes, merges and pushes to `main` or a release branch, HQ changing its own security, deletes
 no restore point covers, and anything outside text asked for beyond the work you gave. Helpers stay
-sandboxed; walk-away removes questions, not walls. Those items queue for the end summary instead
-of pinging you.
+sandboxed; walk-away removes questions, not walls. Those items are set aside for the list at the
+end.
 
 The plan, in order: gate fix and the mode itself, then the trusted runner with `hq undo`, Codex
 parity, lock-screen answers, a wake lock, and a learned risk score that starts in shadow. None of it

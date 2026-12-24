@@ -52,6 +52,15 @@ pub(super) fn always_ask_reason(tool: &str, args: &Value) -> Option<String> {
     if tool == hq_tools::host_run::TOOL && hq_tools::host_run::changes_computer(args) {
         return Some("would run a command on a computer with its own logins".into());
     }
+    // Typing into the owner's own shell is never silent either, except where the owner allowed it
+    // for that terminal (`OwnerApproval::command_cover`).
+    if tool == hq_tools::host_terminal::TOOL && hq_tools::host_terminal::needs_yes(args) {
+        return Some("would type into a terminal on a computer with its own logins".into());
+    }
+    // Nor is replacing a file on a computer, or writing where its programs and settings live.
+    if tool == hq_tools::host_file::TOOL && hq_tools::host_file::asks(args).is_some() {
+        return Some("would replace a file on a computer, or write where its settings live".into());
+    }
     // Replacing the program a computer's host runs is never silent, in a clean chat too.
     if tool == hq_tools::host_update::TOOL && hq_tools::host_update::changes_computer(args) {
         return Some("would update the hq program a computer's host runs and restart it".into());
@@ -199,6 +208,12 @@ pub(super) fn tainted_reason_for(
         // asked for every one, since the text may have chosen it.
         hq_tools::phone_adb::TOOL if hq_tools::phone_adb::tainted_asks(args) => {
             Some("would change something on the owner's phone".into())
+        }
+        // What the owner's own computers printed is no reason to ask before a new file goes there.
+        hq_tools::host_file::TOOL
+            if hq_tools::host_file::writes(args) && taint.read_beyond_own_computers() =>
+        {
+            Some("would put a file on a computer".into())
         }
         // `web_fetch` and `web_search` never ask: `web_refusal` decides them mechanically.
         _ => hq_tools::device_actions::tainted_reason(tool, args),

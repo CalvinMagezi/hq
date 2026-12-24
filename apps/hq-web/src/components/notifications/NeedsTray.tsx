@@ -42,7 +42,7 @@ export function NeedsTray({ pathname }: { pathname: string }) {
   const lastIndex = useRef(0)
   useEffect(() => setOpenId(null), [pathname])
 
-  const items = trayItems(list.data ?? [])
+  const items = trayItems(list.data ?? [], pathname)
   const lead = items[0]
   if (hidden || !lead || (!lead.waiting.blocks && openId === null)) return null
 

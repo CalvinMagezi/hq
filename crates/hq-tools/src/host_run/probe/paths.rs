@@ -16,7 +16,8 @@ pub fn look_folder(dir: &str) -> bool {
 }
 
 /// The parts of `path` below a home folder, when it is written in full and lies in one that a look
-/// may read: nothing hidden at the top of the home folder (where logins and histories sit), no
+/// may read: nothing hidden at the top of the home folder (where logins and histories sit) but the
+/// owner's notes, no
 /// `Library` (mail, keychains, app data), no `..` and nothing secret-shaped.
 pub fn below_home(path: &str) -> Option<Vec<&str>> {
     let rest = path.strip_prefix('/')?;
@@ -31,8 +32,14 @@ pub fn below_home(path: &str) -> Option<Vec<&str>> {
     fine.then(|| parts[skip..].to_vec())
 }
 
-/// The same rule for the parts below the home folder once links are followed.
+/// The same rule for the parts below the home folder once links are followed. The owner's own notes
+/// are the one hidden folder a look may read: the vault's `Notebooks`, never what lies beside it
+/// (HQ's database and settings).
 pub fn readable_below_home(parts: &[&str]) -> bool {
+    let parts = match parts {
+        [".vault", "Notebooks", notes @ ..] => notes,
+        _ => parts,
+    };
     // A Mac's disk ignores case, so the home `Library` is matched however it is spelled.
     !parts
         .first()

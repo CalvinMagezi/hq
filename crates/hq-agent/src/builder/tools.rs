@@ -97,8 +97,12 @@ impl SessionBuilder {
         // native sessions need. Invariant: a tool named in a daemon task's
         // prompt must be registered here too, or the call silently no-ops
         // (see the trello/clickup/remote_mcp/convert/git comments below).
-        vec![
-            Box::new(crate::coding::BashTool::new(self.bash_settings(vault_path))),
+        let mut tools: Vec<Box<dyn AgentTool>> = Vec::new();
+        // Not on a device that has no sandbox to run it in (`BashTool::if_usable`).
+        if let Some(bash) = crate::coding::BashTool::if_usable(self.bash_settings(vault_path)) {
+            tools.push(Box::new(bash));
+        }
+        tools.extend::<Vec<Box<dyn AgentTool>>>(vec![
             Box::new(crate::coding::ReadTool::new(state_cache.clone())),
             Box::new(crate::coding::WriteTool::new(
                 state_cache.clone(),
@@ -118,7 +122,8 @@ impl SessionBuilder {
                 self.config.web_search_native,
             )),
             Box::new(crate::web::WebFetchTool),
-        ]
+        ]);
+        tools
     }
 
     /// Delegation tools, unless this session is already at max sub-agent depth.

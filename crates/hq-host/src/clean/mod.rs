@@ -11,7 +11,7 @@
 //! - `target:<repo>/<session>`: a Rust `target` folder (it carries cargo's own `CACHEDIR.TAG`) in a
 //!   checkout HQ made, which no pane uses, untouched for a while.
 //! - `worktree:<repo>/<session>`: a whole checkout HQ made that no pane uses, untouched for days,
-//!   with nothing uncommitted, whose commit is on some branch or tag (so none is lost).
+//!   with nothing uncommitted and no finished file git ignores, whose commit is on some branch or tag (so none is lost).
 //! - `cache:<name>`: a tool's own cache under the owner's home (`hq_core::machine_clean::CACHE_NAMES`),
 //!   not while a helper is working, since a build may be reading it.
 
@@ -173,12 +173,17 @@ fn last_activity(session: &Path, now: SystemTime) -> Duration {
     ages.into_iter().flatten().min().unwrap_or(Duration::ZERO)
 }
 
-/// Nothing uncommitted, and the commit it stands on is on some branch or tag, so removing the
+/// Nothing uncommitted, no finished file that git ignores, and the commit it stands on is on some branch or tag, so removing the
 /// checkout loses no work.
 fn nothing_to_lose(session: &Path) -> Result<(), &'static str> {
-    match git(session, &["status", "--porcelain"]) {
-        Ok(s) if s.trim().is_empty() => {}
-        Ok(_) => return Err("it has changes nobody saved"),
+    match crate::worktree::uncommitted(session) {
+        Ok(false) => {}
+        Ok(true) => return Err("it has changes nobody saved"),
+        Err(_) => return Err("git could not read it"),
+    }
+    match crate::worktree_leftovers::left_behind(session) {
+        Ok(files) if files.is_empty() => {}
+        Ok(_) => return Err("it has files that git ignores and nobody saved"),
         Err(_) => return Err("git could not read it"),
     }
     match git(
@@ -376,7 +381,7 @@ fn clean_one(env: &Env, entry: &Entry) -> Result<(), String> {
             nothing_to_lose(path).map_err(str::to_string)?;
             match crate::worktree::remove(&env.root, path) {
                 Ok(r) if r.removed => Ok(()),
-                Ok(_) => Err("it has changes nobody saved".into()),
+                Ok(_) => Err("it has files nobody saved".into()),
                 Err(e) => Err(e.message().to_string()),
             }
         }

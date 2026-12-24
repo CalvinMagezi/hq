@@ -148,7 +148,7 @@ governance:
 
 | Mode | Sandbox works | Sandbox missing or broken |
 |------|---------------|---------------------------|
-| `required` (default) | every command wrapped | **every command refused** with a tool result that names the opt-outs |
+| `required` (default) | every command wrapped | **`bash` is not offered** to chats or to helpers HQ runs itself; a call to it anyway is refused with the other ways to do the job |
 | `best_effort` | every command wrapped | runs unwrapped with layers 1 and 2 |
 | `off` | not used | not used |
 

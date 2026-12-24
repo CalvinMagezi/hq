@@ -13,10 +13,17 @@ export function trayHiddenOn(pathname: string): boolean {
   return COVERED.some((re) => re.test(pathname))
 }
 
-/** Everything that waits, what holds work up first, each group oldest first. A silenced topic stays quiet. */
-export function trayItems(items: NotificationItem[]): TrayItem[] {
+/** The topic whose chat is on screen, which shows its own requests above its message box. */
+const openTopic = (pathname: string): string | undefined => /^\/topics\/([^/]+)/.exec(pathname)?.[1]
+
+/**
+ * Everything that waits, what holds work up first, each group oldest first. A silenced topic stays quiet, and so does the
+ * topic open at [pathname]: one request is never answered in two places on one screen.
+ */
+export function trayItems(items: NotificationItem[], pathname = ''): TrayItem[] {
+  const open = openTopic(pathname)
   return items
-    .filter((i): i is TrayItem => i.state === 'pending' && !i.silenced && Boolean(i.waiting))
+    .filter((i): i is TrayItem => i.state === 'pending' && !i.silenced && Boolean(i.waiting) && !(open && i.chat_topic?.id === open))
     .sort((a, b) => Number(b.waiting.blocks) - Number(a.waiting.blocks) || Date.parse(a.created_at) - Date.parse(b.created_at))
 }
 
@@ -33,6 +40,12 @@ const HELPER_AT_PROMPT = /^Session \S+ on \S+ is (blocked on a prompt or approva
  * the request, else the first line of it.
  */
 export function trayLine(item: NotificationItem): string {
+  const line = askLine(item)
+  // Raised in a topic's own chat: the tag says which, since the owner may be reading something else.
+  return item.chat_topic ? [`#${item.chat_topic.tag}`, line].filter(Boolean).join(' · ') : line
+}
+
+function askLine(item: NotificationItem): string {
   const quote = item.waiting?.quote
   if (quote) return [quote.to, quote.lines.join(' ')].filter(Boolean).join(': ')
   const dialog = item.metadata.dialog

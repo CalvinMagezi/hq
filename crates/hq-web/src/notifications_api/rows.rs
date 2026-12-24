@@ -7,7 +7,7 @@ use super::{NotificationItem, notification_from_row};
 pub(super) const VALUE_ITEM_COLUMNS: &str = "SELECT v.id, v.source_task, v.kind, v.title, v.body, v.artifact_path, v.score, v.state, v.created_at, v.link, \
      d.session_id, d.pending_seq, d.kind, d.question, d.command, d.options, d.approve_option, d.answered_at IS NOT NULL, \
      v.dedup_key, o.tool, o.args, v.read_at IS NOT NULL, v.owner_only, v.expired_reason, o.tainted, \
-     c.project, c.destination, c.offered AND c.countable, c.shape, v.expires_at \
+     c.project, c.destination, c.offered AND c.countable, c.shape, v.expires_at, o.taint_source \
      FROM value_items v LEFT JOIN dialog_alerts d ON d.item_id = v.id \
      LEFT JOIN owner_approvals o ON o.item_id = v.id \
      LEFT JOIN approval_rule_candidates c ON c.item_id = v.id";
@@ -41,7 +41,19 @@ pub(crate) fn scan_value_items(
     enrich_items(db, scan_value_rows(db, state_filter)?)
 }
 
-/// Adds the per-card lookups (`with_site_approvals`, `with_folder_nudge`) to `items`. Each is one
+/// The item with the topic its chat belongs to.
+fn with_chat_topic(conn: &rusqlite::Connection, mut item: NotificationItem) -> NotificationItem {
+    item.chat_topic = item.chat.as_deref().and_then(|chat| {
+        hq_db::topics::chat::topic_of(conn, chat)
+            .inspect_err(|e| tracing::debug!("inbox: a card's topic was not read: {e:#}"))
+            .ok()
+            .flatten()
+            .map(|t| t.as_ref())
+    });
+    item
+}
+
+/// Adds the per-card lookups (`with_site_approvals`, `with_folder_nudge`, `with_chat_topic`) to `items`. Each is one
 /// or two queries, so a list that will be cut down does it after the cut.
 pub(super) fn enrich_items(
     db: &hq_db::Database,
@@ -50,7 +62,10 @@ pub(super) fn enrich_items(
     db.with_conn(|conn| {
         Ok(items
             .into_iter()
-            .map(|item| with_folder_nudge(conn, with_site_approvals(conn, item)))
+            .map(|item| {
+                let item = with_folder_nudge(conn, with_site_approvals(conn, item));
+                with_chat_topic(conn, item)
+            })
             .collect())
     })
 }

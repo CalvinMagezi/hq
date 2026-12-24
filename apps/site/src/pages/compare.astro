@@ -1,27 +1,33 @@
 ---
 import Layout from '../layouts/Layout.astro';
-import { links, REPO_BLOB } from '../data/site';
+import { links } from '../data/site';
 
-const AS_OF = '2026-10-05';
+const AS_OF = '2026-12-24';
 
 const OC = 'https://github.com/openclaw/openclaw';
 const OC_DOCS = 'https://docs.openclaw.ai';
+const OC_INSTALL = 'https://docs.openclaw.ai/install';
+const OC_MEMORY = 'https://docs.openclaw.ai/concepts/memory';
 const OC_SANDBOX = 'https://docs.openclaw.ai/gateway/sandboxing';
+const OC_UPDATING = 'https://docs.openclaw.ai/install/updating';
 const OC_RELEASES = 'https://github.com/openclaw/openclaw/releases';
+const OC_ADVISORIES = 'https://github.com/openclaw/openclaw/security/advisories';
 const HA = 'https://github.com/NousResearch/hermes-agent';
 const HA_DOCS = 'https://hermes-agent.nousresearch.com/docs';
+const HA_INSTALL = `${HA_DOCS}/getting-started/installation`;
+const HA_MESSAGING = `${HA_DOCS}/user-guide/messaging`;
+const HA_SECURITY = `${HA_DOCS}/user-guide/security`;
 const HA_RELEASES = 'https://github.com/NousResearch/hermes-agent/releases';
+const HA_ADVISORIES = 'https://github.com/NousResearch/hermes-agent/security/advisories';
 
 type Cell = { text: string; src?: [string, string] };
 type Row = { topic: string; hq: Cell; oc: Cell; ha: Cell };
-
-const NOT_REVIEWED: Cell = { text: 'Not reviewed for this page.' };
 
 const rows: Row[] = [
   {
     topic: 'What it is',
     hq: { text: 'An AI assistant that lives on your phone and works with your computers. One Rust binary, a markdown vault, and coding agents you can start from the phone.', src: ['README', links.readme] },
-    oc: { text: 'A self-hosted personal assistant. One local Gateway process holds sessions, routing and channel connections.', src: ['docs', OC_DOCS] },
+    oc: { text: 'A self-hosted AI assistant. One local Gateway process holds sessions, tools and channel connections, for personal or shared use.', src: ['repo', OC] },
     ha: { text: 'A self-improving agent with a learning loop that creates skills from experience and refines them.', src: ['repo', HA] },
   },
   {
@@ -32,27 +38,27 @@ const rows: Row[] = [
   },
   {
     topic: 'Installing',
-    hq: { text: 'An install script for Linux (x86_64 and ARM) and macOS (Apple Silicon and Intel), Homebrew, npx agent-hq-cli, and a Docker image, all from signed releases. Windows gets a PowerShell installer for Full HQ in WSL2 or HQ Lite. There is also a one-form Hetzner server, servers that update themselves, and building from source with cargo.', src: ['install guide', '/install/'] },
-    oc: { text: 'Install script, PowerShell installer, npm, Docker and Nix.', src: ['docs', OC_DOCS] },
-    ha: { text: 'Install script, PowerShell installer and an APT route for Termux.', src: ['repo', HA] },
+    hq: { text: 'Install script for Linux (x86_64 and ARM) and macOS (Apple Silicon and Intel), Homebrew, npx agent-hq-cli, and a Docker image; binary releases are minisign-signed. Windows gets a PowerShell installer for Full HQ in WSL2 or HQ Lite. Also a signed Android APK (not on the Play Store), a one-form Hetzner server, and building from source with cargo.', src: ['install guide', '/install/'] },
+    oc: { text: 'Install script, PowerShell installer, npm (Node 24 or 26), Docker, Nix, plus native desktop and mobile apps.', src: ['install docs', OC_INSTALL] },
+    ha: { text: 'Desktop apps for macOS, Windows (MSIX and Microsoft Store) and Linux, mobile apps on the App Store and Google Play, plus CLI install scripts (Linux, macOS, native Windows) and an APT repo for Termux.', src: ['install docs', HA_INSTALL] },
   },
   {
     topic: 'Chat channels',
-    hq: { text: 'Discord, Telegram, a web PWA and the terminal. No Slack or WhatsApp.', src: ['README', links.readme] },
-    oc: { text: 'Discord, iMessage, Slack, Teams, Telegram, WhatsApp, Google Chat, Signal and more. Plugins add others.', src: ['docs', OC_DOCS] },
-    ha: { text: 'Telegram, Discord, Slack, WhatsApp, Signal, Email and a CLI, through one gateway process. The docs list more platforms.', src: ['repo', HA] },
+    hq: { text: 'Android app, web app (PWA), Mac app (AgentHQ), Discord, Telegram and the terminal. No Slack or WhatsApp.', src: ['README', links.readme] },
+    oc: { text: 'Discord, iMessage, Slack, Teams, Telegram, WhatsApp, Google Chat, Signal and 20+ more, plus plugins and native apps.', src: ['docs', OC_DOCS] },
+    ha: { text: 'Telegram, Discord, Slack, WhatsApp, Signal, SMS, Email, Matrix, Mattermost, Home Assistant, BlueBubbles (iMessage) and more, plus CLI, desktop and mobile apps, through one gateway process.', src: ['messaging docs', HA_MESSAGING] },
   },
   {
     topic: 'Memory',
     hq: { text: 'Markdown vault plus SQLite with FTS5 and embeddings. A forgetter tidies it over time, and an optional consolidator, off by default, writes summaries.', src: ['architecture', '/architecture/#vault'] },
-    oc: NOT_REVIEWED,
+    oc: { text: 'Plain Markdown files in the agent workspace (long-term MEMORY.md and daily notes), searchable with memory tools. Can import local Markdown memory from Codex, Claude Code and Hermes.', src: ['memory docs', OC_MEMORY] },
     ha: { text: 'Persistent memory, FTS5 cross-session search with LLM summarization, and Honcho user modeling.', src: ['repo', HA] },
   },
   {
     topic: 'Extending it',
-    hq: { text: 'About 100 internal tools behind a two-tool MCP gateway, markdown skills, remote MCP servers bridged in. HQ is also an MCP server other agents can call. Claude Code, Claude Desktop and Claude Code Remote Control reach it through your laptop.', src: ['README', links.readme] },
+    hq: { text: 'More than 200 tools behind an MCP gateway (hq_discover and hq_call, plus hq_read and hq_write for clients that separate reads from writes), markdown skills, and remote MCP servers bridged in. Claude Code, Claude Desktop, Cursor, VS Code and other MCP clients can call HQ.', src: ['README', links.readme] },
     oc: { text: 'Skills, a plugin SDK for channels, providers and tools, the ClawHub marketplace, and companion apps for voice, Canvas, camera and screen.', src: ['docs', OC_DOCS] },
-    ha: { text: 'Skills compatible with agentskills.io and a Skills Hub, subagents, built-in cron and an MCP client.', src: ['repo', HA] },
+    ha: { text: 'Skills compatible with agentskills.io and a Skills Hub, plugins, subagents, built-in cron and an MCP client.', src: ['repo', HA] },
   },
   {
     topic: 'Supervising coding agents',
@@ -68,33 +74,33 @@ const rows: Row[] = [
   },
   {
     topic: 'Isolating what the agent runs',
-    hq: { text: 'Agent shell commands run in a bubblewrap or sandbox-exec sandbox, required by default after 0.9.0, with an environment allowlist and taint tracking after untrusted reads.', src: ['bash sandbox', links.sec.bashSandbox] },
+    hq: { text: 'Agent shell commands run in a bubblewrap or sandbox-exec sandbox, required by default (refused where no sandbox exists, such as on a phone), with an environment allowlist and taint tracking after untrusted reads.', src: ['bash sandbox', links.sec.bashSandbox] },
     oc: { text: 'Sandboxing is off by default. When enabled, only tool execution moves into Docker, Podman, SSH, OpenShell or Crabbox while the Gateway stays on the host. The docs call it "not a perfect security boundary".', src: ['sandboxing docs', OC_SANDBOX] },
-    ha: { text: 'Command approval and container isolation. Execution backends include local, Docker, SSH, Singularity, Modal, Daytona and Vercel Sandbox.', src: ['docs', HA_DOCS] },
+    ha: { text: 'Dangerous-command approval, file-write denylists and container isolation. Terminal backends include local, Docker, SSH, Modal, Daytona, Vercel Sandbox, plus plugins such as Singularity/Apptainer.', src: ['security docs', HA_SECURITY] },
   },
   {
     topic: 'Updates',
-    hq: { text: 'Servers pull minisign-signed releases on a timer and roll back on a failed health check.', src: ['update system', links.updateSystem] },
-    oc: NOT_REVIEWED,
-    ha: NOT_REVIEWED,
+    hq: { text: 'Servers pull minisign-signed releases on a timer and roll back on a failed health check. The Android app checks signed releases and prompts you to install updates.', src: ['update system', links.updateSystem] },
+    oc: { text: 'Daily update check on by default (can be turned off). openclaw update swaps releases and rolls back if the new Gateway fails to start.', src: ['updating docs', OC_UPDATING] },
+    ha: { text: 'hermes update for the CLI, in-app updater on macOS, and MSIX or Store updates on Windows and mobile.', src: ['repo', HA] },
   },
   {
     topic: 'Where it runs',
-    hq: { text: `A Mac or Linux machine, a VPS, Docker, or Windows (WSL2 or HQ Lite). An Android phone is the home base: install the signed app from ${links.androidApk}, and whether a sleeping, unplugged phone answers in time is not verified yet, so keep it on a charger. Laptops and servers join the phone with a QR code and talk to it over an encrypted peer-to-peer link, with no VPN. hq net (a self-hosted WireGuard network) and hq edge (a public forwarder you run yourself for a device behind NAT) are optional. There is no hosted service.`, src: ['mobile docs', `${REPO_BLOB}/docs/HQ_MOBILE.md`] },
-    oc: { text: 'Self-hosted.', src: ['docs', OC_DOCS] },
-    ha: { text: 'Local, or on serverless backends such as Modal and Daytona.', src: ['docs', HA_DOCS] },
+    hq: { text: `A Mac or Linux machine, a VPS, Docker, or Windows (WSL2 or HQ Lite). An Android phone is the home base: install the signed APK (not on the Play Store; optional HQ Home launcher and HQ Keys keyboard install from Settings, Updates, with no network permission). Whether a sleeping, unplugged phone answers in time is not verified yet, so keep it on a charger. The Mac app (AgentHQ) is ad hoc signed, not notarized. Laptops and servers join the phone with a QR code over an encrypted peer-to-peer link, with no VPN. hq net and hq edge are optional. There is no hosted service.`, src: ['mobile docs', links.hqMobile] },
+    oc: { text: 'Self-hosted on macOS, Linux, Windows or a server, with companion apps for desktop, iOS and Android. No hosted service.', src: ['repo', OC] },
+    ha: { text: 'Local, on a VPS, or on serverless backends such as Modal, Daytona and Vercel Sandbox, with desktop and iPhone/Android apps.', src: ['repo', HA] },
   },
   {
     topic: 'Size and maturity',
-    hq: { text: 'Small and early: version 0.9.x, no outside audit.', src: ['changelog', links.changelog] },
-    oc: { text: `A very large community and frequent releases. At ${AS_OF} the latest was v2026.9.8, from 2026-10-03.`, src: ['releases', OC_RELEASES] },
-    ha: { text: `A large community and frequent releases. At ${AS_OF} the latest was v0.21.5, from 2026-09-24. Reported to have first shipped in February 2026.`, src: ['releases', HA_RELEASES] },
+    hq: { text: 'Small and early: version 0.9.2, pre-1.0, no outside audit.', src: ['changelog', links.changelog] },
+    oc: { text: `A very large community, stewarded by the OpenClaw Foundation, with frequent releases. At ${AS_OF} the latest was v2026.12.20, from 2026-12-24.`, src: ['releases', OC_RELEASES] },
+    ha: { text: `A large community, backed by Nous Research, with frequent releases. At ${AS_OF} the latest was v1.1.0, from 2026-12-23.`, src: ['releases', HA_RELEASES] },
   },
   {
     topic: 'Security record',
     hq: { text: 'Too young to have one. The model and its known gaps are written down.', src: ['security page', '/security/'] },
-    oc: { text: 'Reported by third parties, and not verified by us: past vulnerabilities and malicious skills on its marketplace. Read the project advisories yourself.', src: ['repo', OC] },
-    ha: { text: 'Reported by third-party aggregators, and not verified by us: a number of mostly moderate CVEs in 2026. Read the project advisories yourself.', src: ['repo', HA] },
+    oc: { text: 'Publishes GitHub Security Advisories for past vulnerabilities. Read the project advisories and security guide yourself.', src: ['advisories', OC_ADVISORIES] },
+    ha: { text: 'Publishes GitHub Security Advisories for past vulnerabilities. Read the project advisories and security guide yourself.', src: ['advisories', HA_ADVISORIES] },
   },
 ];
 
@@ -120,7 +126,7 @@ const picks = [
     points: [
       'Your main job for an agent is running and watching coding agents from your phone or a chat.',
       'You want your memory as plain markdown on your own disk, in one small binary.',
-      'Discord, Telegram, the web and a terminal are enough channels, and you accept early software.',
+      'The Android app, web app, Mac app, Discord, Telegram and a terminal are enough channels, and you accept early software.',
       'You already use Hermes Agent or OpenClaw and want them sandboxed and supervised next to your coding agents.',
     ],
   },
@@ -169,7 +175,7 @@ const picks = [
       <ul class="method list-plain">
         <li class="gcard reveal"><span class="num num-green">HQ</span><p class="body">HQ facts come from HQ's own repository and docs. That is not an outside audit.</p></li>
         <li class="gcard reveal reveal-2"><span class="num num-blue">Docs</span><p class="body">Facts about OpenClaw and Hermes Agent come from their official repositories and docs, checked on {AS_OF}, and each cell links its source. Both projects ship often, so details will age.</p></li>
-        <li class="gcard reveal reveal-3"><span class="num glass-light">Terms</span><p class="body">"Reported" means we saw it from third parties and did not verify it. "Not reviewed" means we did not look.</p></li>
+        <li class="gcard reveal reveal-3"><span class="num glass-light">Scope</span><p class="body">Where we did not test a feature ourselves, the cell says so plainly instead of guessing.</p></li>
         <li class="gcard gcard-indigo reveal"><span class="num num-green">Fix</span><p class="body">Found a mistake? <a href={links.issues}>Open an issue</a> and we will fix it.</p></li>
       </ul>
     </div>
@@ -266,8 +272,9 @@ const picks = [
         }
       </div>
       <p class="body closing reveal">
-        These are not exclusive. Hermes Agent can import from OpenClaw (<a href={HA}>its repository</a> documents
-        <code>hermes claw migrate</code>), and HQ can run either one for you as a personal agent: sandboxed, with
+        These are not exclusive. Hermes Agent can import settings, memories and skills from OpenClaw (<a href={HA}>its repository</a> documents
+        <code>hermes import-agent openclaw</code>, formerly <code>hermes claw migrate</code>), OpenClaw can import
+        Markdown memory from Hermes, and HQ can run either one for you as a personal agent: sandboxed, with
         its own provider key, kept away from code, and handed research or review tasks from your board. The
         <a href={links.personalAgents}>personal agents guide</a> covers setup and removal. If you are unsure,
         start with the one whose channels you already use.

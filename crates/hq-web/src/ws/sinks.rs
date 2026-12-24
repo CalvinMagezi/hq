@@ -10,14 +10,25 @@ impl ChatTurn {
     ) -> Box<dyn Fn(SessionEvent) + Send + Sync + 'static> {
         let (tx, tid, record) = (self.tx.clone(), self.tid.clone(), self.record.clone());
         let db = self.db.clone();
+        let sent = std::sync::atomic::AtomicUsize::new(0);
         Box::new(move |event| {
-            if matches!(event, SessionEvent::TextDelta(_)) {
-                streamed.store(true, Ordering::Relaxed);
+            let is_text = matches!(event, SessionEvent::TextDelta(_));
+            let event = {
+                let mut record = record.lock().unwrap_or_else(|e| e.into_inner());
+                record.observe(&event);
+                if is_text {
+                    streamed.store(true, Ordering::Relaxed);
+                    // A closing `Quick replies:` line becomes buttons, so no screen gets it as text.
+                    let fresh = record.unsent(sent.load(Ordering::Relaxed)).to_string();
+                    sent.fetch_add(fresh.len(), Ordering::Relaxed);
+                    SessionEvent::TextDelta(fresh)
+                } else {
+                    event
+                }
+            };
+            if matches!(&event, SessionEvent::TextDelta(t) if t.is_empty()) {
+                return;
             }
-            record
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .observe(&event);
             if let SessionEvent::Steered { text } = &event {
                 steer::applied(&record, text);
             }

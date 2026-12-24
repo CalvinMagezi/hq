@@ -36,6 +36,8 @@ fn facts(now: i64) -> Facts {
         progress_hash: "p1".into(),
         lane_free_at: None,
         charter: None,
+        daily: Daily::No,
+        walk_away: false,
     }
 }
 
@@ -273,6 +275,7 @@ fn with_ask(mut f: Facts, created: i64, defaults: u32) -> Facts {
         waiting: 1,
         oldest: created,
         defaults,
+        newest_default: if defaults > 0 { created } else { 0 },
     };
     f
 }

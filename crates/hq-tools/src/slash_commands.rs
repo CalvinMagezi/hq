@@ -233,6 +233,9 @@ impl HqTool for SlashCommandManageTool {
         "terminal"
     }
 
+    fn checks_arguments(&self) -> bool {
+        true
+    }
     async fn execute(&self, args: Value) -> Result<Value> {
         let action = args
             .get("action")

@@ -182,7 +182,7 @@ export function TaskFormModal({ open, onClose, spaces, folders, initiatives, tas
     >
       <div className="tk-stack">
         <input
-          autoFocus
+          autoFocus data-autofocus
           value={title}
           onChange={(e) => setTitle(e.target.value)}
           onKeyDown={(e) => {

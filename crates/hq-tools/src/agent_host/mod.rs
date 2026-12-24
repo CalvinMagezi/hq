@@ -20,6 +20,8 @@ mod hub_term;
 mod native;
 #[cfg(unix)]
 pub mod pairing;
+#[cfg(all(test, unix))]
+pub(crate) mod test_computer;
 // Builds on the SSH transport, which is Unix-only.
 pub(crate) mod sandbox;
 #[cfg(all(unix, any(test, feature = "test-support")))]
@@ -561,11 +563,15 @@ pub struct GitHead {
 }
 
 /// What removing a worktree did.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Deserialize)]
 pub struct WorktreeRemoved {
     pub removed: bool,
     /// It has changes nobody committed, so it was kept.
     pub dirty: bool,
+    /// It was kept because of these: finished files git ignores (empty from an older host, which
+    /// does not look).
+    #[serde(default)]
+    pub ignored: Vec<String>,
 }
 
 /// A host reply that did not have the shape its method promises.

@@ -18,6 +18,7 @@ import example.hq.spike.ui.chat.blocks.NoteRefs
 import example.hq.spike.ui.chat.blocks.StepCards
 import java.io.File
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -38,15 +39,17 @@ class NoteFileController(
         if (s.openingNote != null) return
         state.update { it.copy(openingNote = path) }
         scope.launch {
+            // Asked for beside the note and not waited on: HQ reads every pinned note to answer, and only the menu's Pin word needs it.
+            val pins = async { try { client.pinned() } catch (e: HqUnavailable) { null } }
             try {
                 val body = client.note(path)
-                val pinned = try { body.path in client.pinned() } catch (e: HqUnavailable) { false }
                 state.update { st ->
                     val writer = st.messages.lastOrNull { m -> StepCards.of(m.tools).written.any { it.path == body.path } }
                     val age = writer?.let { if (it.createdAt.isBlank()) "just now" else ChatTime.since(it.createdAt) }
-                    val sheet = NoteSheet(body.path, NoteRefs.title(body.path), NoteRefs.folderTrail(body.path), body.content, body.truncated, age, pinned)
+                    val sheet = NoteSheet(body.path, NoteRefs.title(body.path), NoteRefs.folderTrail(body.path), body.content, body.truncated, age, false)
                     st.copy(openingNote = null, note = sheet)
                 }
+                if (pins.await()?.contains(body.path) == true) state.update { st -> st.copy(note = st.note?.takeIf { it.path == body.path }?.copy(pinned = true) ?: st.note) }
             } catch (e: NoteNotFound) {
                 state.update { it.copy(openingNote = null, missingNotes = it.missingNotes + path, notice = Notice(NOTE_GONE)) }
             } catch (e: HqUnavailable) {

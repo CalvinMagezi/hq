@@ -34,6 +34,7 @@ mod ask_owner;
 mod batch;
 #[cfg(test)]
 mod bypass_corpus_tests;
+mod card_close;
 mod charter_cover;
 mod egress;
 mod fleet_s1;
@@ -41,11 +42,13 @@ pub mod folder_scope;
 mod governed_tool;
 mod injection;
 mod local_reads;
+mod markers;
 mod owner_approval;
 mod owner_ask;
 pub mod park_raiser;
 pub mod parked;
 mod paths;
+mod ready;
 mod secret_request;
 pub(crate) mod secrets;
 pub mod seen_urls;
@@ -68,7 +71,8 @@ pub use secrets::{SecretTier, always_denied_roots, classify_path};
 pub use taint::{
     AutoFixRoundTracker, INTERNAL_CI_FAILURE_SOURCE, INTERNAL_REVIEW_VERDICT_SOURCE,
     InternalRepoEvent, MAX_AUTO_FIX_ROUNDS, SOFT_SOURCE, TaintProvenance, TaintSink, TaintTracker,
-    classify_source_provenance, is_hq_branch, is_soft_source, is_untrusted_source,
+    classify_source_provenance, is_hq_branch, is_own_computer_source, is_soft_source,
+    is_untrusted_source, source_gives_way,
 };
 pub use tainted_calls::fetch_site;
 pub use trackers::{DenialTracker, RepeatCallTracker};
@@ -459,6 +463,11 @@ mod charter_gate_tests;
 
 #[cfg(test)]
 mod charter_host_run_tests;
+
+#[cfg(test)]
+mod host_file_tests;
+#[cfg(test)]
+mod terminal_tests;
 
 #[cfg(test)]
 mod walk_away_gate_tests;

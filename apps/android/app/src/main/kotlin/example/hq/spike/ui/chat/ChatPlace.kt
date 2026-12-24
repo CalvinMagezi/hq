@@ -14,14 +14,14 @@ object ChatPlace {
         threadId = id, savedAtMs = null, earlier = chat == null && mainThreadId != null && id != mainThreadId, title = titleOf(s, id),
         messages = emptyList(), live = null, failed = false, hasOlder = false, hasNewer = false, focus = null, pressed = null, offerResult = null,
         replyCompletedInSession = false, sessions = SessionsUi(),
-        topics = TopicsUi(config = s.topics.config, offerGone = s.topics.offerGone, chat = chat, chats = s.topics.chats),
+        topics = TopicsUi(config = s.topics.config, offerGone = s.topics.offerGone, chat = chat, chats = s.topics.chats, list = s.topics.list, said = s.topics.said),
     ).box(draft)
 
-    /** The chat [id] at one message, for a search result. In the chat that is already open the box is left as it is. */
+    /** The chat [id] at one message, for a search result. In the chat that is already open the box is left as it is. A topic's own chat says so in [topics]. */
     fun landed(s: ChatUiState, id: String, mainThreadId: String?, draft: String, messages: List<UiMessage>, hasOlder: Boolean, hasNewer: Boolean, focus: Focus, topics: TopicsUi): ChatUiState {
         val same = s.threadId == id
         val moved = s.copy(
-            threadId = id, earlier = mainThreadId != null && id != mainThreadId, title = titleOf(s, id), messages = messages, hasOlder = hasOlder, hasNewer = hasNewer,
+            threadId = id, earlier = topics.chat == null && mainThreadId != null && id != mainThreadId, title = titleOf(s, id), messages = messages, hasOlder = hasOlder, hasNewer = hasNewer,
             // Live words would land in the middle of old messages. A place that reaches the newest message keeps the reply being written there.
             focus = focus, topics = topics, live = s.live.takeIf { same && !hasNewer }, failed = s.failed && same && !hasNewer, pressed = null, offerResult = null,
         )

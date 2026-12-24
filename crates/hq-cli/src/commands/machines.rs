@@ -114,7 +114,7 @@ pub fn run(config: &HqConfig, action: MachinesAction) -> Result<()> {
         MachinesAction::Clean { host, json } => {
             let host = match host {
                 Some(name) => hq_tools::agent_host::host(Some(&name))?,
-                None => hq_tools::helper_setup::only_reachable_host()?,
+                None => hq_tools::host_ready::only_reachable_host()?,
             };
             let reply = hq_tools::host_clean::look(&host)?;
             if json {
@@ -127,7 +127,7 @@ pub fn run(config: &HqConfig, action: MachinesAction) -> Result<()> {
         MachinesAction::Fix { host, json } => {
             let host = match host {
                 Some(name) => hq_tools::agent_host::host(Some(&name))?,
-                None => hq_tools::helper_setup::only_reachable_host()?,
+                None => hq_tools::host_ready::only_reachable_host()?,
             };
             let reply = hq_tools::host_fix::look(&host)?;
             if json {

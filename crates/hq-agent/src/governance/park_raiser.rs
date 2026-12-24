@@ -32,14 +32,9 @@ impl ParkRaiser {
         })
     }
 
-    /// What the chat's charter covers of this call, for a turn nobody is in (`charter_cover.rs`).
-    pub(super) fn charter_cover(
-        &self,
-        tool: &str,
-        args: &Value,
-        tainted: bool,
-    ) -> Option<super::charter_cover::CharterCover> {
-        self.approval.charter_cover(tool, args, tainted)
+    /// The chat whose charter and inbox this turn acts under (`charter_cover.rs`).
+    pub(super) fn approval(&self) -> &OwnerApproval {
+        &self.approval
     }
 
     /// Puts `tool` with `args` on a card for the owner and says what the model is told instead of

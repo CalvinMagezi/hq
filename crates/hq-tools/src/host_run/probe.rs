@@ -702,8 +702,69 @@ fn git_listing(sub: &str, rest: &[&str]) -> Option<Kind> {
         "branch" => branches(rest),
         "remote" => matches!(rest, [] | ["-v"]),
         "tag" => matches!(rest, [] | ["-l"] | ["--list"]),
-        "stash" => rest == ["list"],
-        "worktree" => rest == ["list"],
+        "stash" => matches!(rest, ["list"] | ["show"] | ["show", "-p" | "--stat"]),
+        "worktree" => matches!(rest, ["list"] | ["list", "--porcelain"]),
+        "merge-base" => match rest {
+            ["--is-ancestor", a, b] | [a, b] => revision(a) && revision(b),
+            _ => false,
+        },
+        "ls-tree" => {
+            let flags = rest.iter().take_while(|w| w.starts_with('-')).count();
+            rest[..flags].iter().all(|w| {
+                matches!(
+                    *w,
+                    "-r" | "-t" | "-l" | "-d" | "--name-only" | "--name-status"
+                )
+            }) && rest
+                .get(flags)
+                .is_some_and(|w| revision(w) || revision_path(w))
+                && within(&rest[flags + 1..])
+        }
+        "cat-file" => {
+            matches!(rest, ["-p" | "-t" | "-s" | "-e", what] if revision_path(what))
+        }
+        "describe" => rest.iter().all(|w| {
+            matches!(
+                *w,
+                "--tags" | "--always" | "--dirty" | "--all" | "--long" | "--abbrev=0"
+            ) || revision(w)
+        }),
+        "name-rev" => match rest {
+            ["--name-only", rev] | [rev] => revision(rev),
+            _ => false,
+        },
+        "show-ref" => rest.iter().all(|w| {
+            matches!(
+                *w,
+                "--heads" | "--tags" | "--verify" | "--quiet" | "-q" | "--head" | "-s"
+            ) || revision(w)
+        }),
+        "for-each-ref" => rest.iter().all(|w| {
+            w.strip_prefix("--format=").is_some_and(log_format)
+                || w.strip_prefix("--sort=").is_some_and(plain)
+                || w.strip_prefix("--count=")
+                    .is_some_and(|n| number(n, MAX_LOG_COUNT))
+                || (!w.starts_with('-') && glob(w))
+        }),
+        "shortlog" => {
+            rest.iter().all(|w| {
+                matches!(
+                    *w,
+                    "-s" | "-n" | "-e" | "-sn" | "-ns" | "-sne" | "--all" | "--no-merges"
+                ) || revision(w)
+            }) && rest.iter().any(|w| !w.starts_with('-') || *w == "--all")
+        }
+        "config" => {
+            matches!(
+                rest,
+                [
+                    "--get" | "--get-all",
+                    "init.defaultBranch" | "user.name" | "user.email"
+                ]
+            ) || matches!(rest, ["--get", key] if key.strip_prefix("branch.").is_some_and(|k| {
+                (k.ends_with(".remote") || k.ends_with(".merge")) && plain(k)
+            }))
+        }
         "rev-parse" => {
             rest.len() <= 3
                 && rest.iter().all(|w| {
@@ -724,7 +785,9 @@ fn git_listing(sub: &str, rest: &[&str]) -> Option<Kind> {
                 })
         }
         "rev-list" => match rest {
-            ["--count", rev] => revision(rev),
+            ["--count", revs @ ..] | ["--left-right", "--count", revs @ ..] => {
+                (1..=3).contains(&revs.len()) && revs.iter().all(|w| revision(w))
+            }
             _ => false,
         },
         "ls-files" => rest.iter().all(|w| {
@@ -745,12 +808,30 @@ fn git_listing(sub: &str, rest: &[&str]) -> Option<Kind> {
                 && rest.get(flags).is_some_and(|p| {
                     !p.is_empty() && p.chars().count() <= 200 && !p.chars().any(char::is_control)
                 })
-                && rest[flags + 1..].len() <= MAX_PATHS
-                && rest[flags + 1..].iter().all(|w| inside_path(w))
+                && grepped(&rest[flags + 1..])
         }
         _ => false,
     };
     ok.then_some(Kind::Reads)
+}
+
+/// Where `git grep` looks, after its pattern: revisions, then `--` and paths (`origin/main -- src`).
+/// Without `--` each word may be either, and git says so itself when it is neither.
+fn grepped(rest: &[&str]) -> bool {
+    match rest.iter().position(|w| *w == "--") {
+        Some(at) => {
+            let paths = &rest[at + 1..];
+            at <= MAX_PATHS && rest[..at].iter().all(|w| revision(w)) && within(paths)
+        }
+        None => rest.len() <= MAX_PATHS && rest.iter().all(|w| inside_path(w) || revision(w)),
+    }
+}
+
+/// Paths and patterns inside the folder, none of them naming a file that holds secrets.
+fn within(paths: &[&str]) -> bool {
+    let pattern =
+        |w: &str| glob(w) && !w.starts_with(['/', '-']) && !w.split('/').any(sensitive_name);
+    paths.len() <= MAX_PATHS && paths.iter().all(|w| inside_path(w) || pattern(w))
 }
 
 /// `git branch` in its listing forms. A bare name would create a branch, so a word that is not a
@@ -834,8 +915,29 @@ fn log_flag(rest: &[&str], i: &mut usize) -> bool {
             | "--color=never"
             | "--summary"
             | "--numstat"
+            // How a search reads, and in what order commits come.
+            | "-i"
+            | "--regexp-ignore-case"
+            | "-E"
+            | "--extended-regexp"
+            | "-F"
+            | "--fixed-strings"
+            | "--all-match"
+            | "--invert-grep"
+            | "-s"
+            | "--no-patch"
+            | "--no-decorate"
+            | "--no-renames"
+            | "--topo-order"
+            | "--date-order"
+            | "--cherry-pick"
+            | "--left-right"
     ) {
         return true;
+    }
+    // `-Sword` and `-Gword`: commits that touched the text.
+    if let Some(text) = w.strip_prefix("-S").or_else(|| w.strip_prefix("-G")) {
+        return search_text(text);
     }
     if let Some((flag, value)) = w.split_once('=') {
         match flag {

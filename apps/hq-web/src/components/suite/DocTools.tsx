@@ -158,7 +158,7 @@ function FindPanel({ text, apply, onClose }: { text: string; apply: (c: (s: stri
       <div className="su-form">
         <label className="su-field">
           <span className="a-body-sm-b">{t('suite_doc_find_label')}</span>
-          <input className="su-select" value={q} onChange={(e) => setQ(e.target.value)} autoFocus />
+          <input className="su-select" value={q} onChange={(e) => setQ(e.target.value)} autoFocus data-autofocus />
         </label>
         <label className="su-field">
           <span className="a-body-sm-b">{t('suite_doc_replace_label')}</span>

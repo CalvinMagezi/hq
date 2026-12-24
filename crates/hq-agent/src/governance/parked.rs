@@ -30,6 +30,20 @@ pub fn parked_text(tool: &str) -> String {
     )
 }
 
+/// What the model is told when a call is set aside because the owner is walking away.
+pub fn set_aside_text(tool: &str) -> String {
+    format!(
+        "Set aside: the owner is away and asked not to be disturbed, and this {tool} call is one HQ \
+         does not make without them. Nothing ran. It is on the list they get when they are back; \
+         do not make it again, do not ask about it in your reply and do not wait for it. Carry on \
+         with everything that does not depend on it. Ordinary work in a project folder needs \
+         nobody: reads, edits, builds, tests, installs, commits and pushes of a feature branch, \
+         one plain command per call. If this was such work in a form HQ could not read (a shell \
+         line with variables, a redirect to a file, several things at once), make it again as \
+         plain commands."
+    )
+}
+
 /// Parks the call and returns what the model is told, or `None` when this chat cannot be resumed
 /// or no parked row exists for this request (the caller then keeps the older "ask again" words).
 pub(super) fn park(
@@ -44,7 +58,7 @@ pub(super) fn park(
         return None;
     }
     let held = super::owner_approval::without_runtime_keys(args);
-    let expires = chrono::Utc::now().timestamp() + super::owner_approval::APPROVAL_TTL_HOURS * 3600;
+    let expires = approval.lasts_until().timestamp();
     hq_db::parked_calls::park(
         &approval.db,
         &approval.scope,
@@ -81,7 +95,7 @@ pub(super) fn reserve(
         return Ok(());
     }
     let held = super::owner_approval::without_runtime_keys(args);
-    let expires = chrono::Utc::now().timestamp() + super::owner_approval::APPROVAL_TTL_HOURS * 3600;
+    let expires = approval.lasts_until().timestamp();
     let json = serde_json::to_string(&held).map_err(|_| lookup_failed())?;
     match hq_db::parked_calls::reserve(
         &approval.db,

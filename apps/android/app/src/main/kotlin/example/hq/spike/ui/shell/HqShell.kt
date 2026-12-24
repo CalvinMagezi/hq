@@ -81,7 +81,7 @@ import example.hq.spike.ui.theme.Mts
 import example.hq.spike.ui.theme.sideSafe
 
 /**
- * Every place the shell can show. Two are on the bar, left to right: Vault and Chat. Inbox ("Needs you") is a layer over the
+ * Every place the shell can show. Three are on the bar, left to right: Vault, Chat and Topics. Inbox ("Needs you") is a layer over the
  * Chat that the Needs-you pill in the Chat head opens, and `hq://inbox` still lands on it. Tasks and Helpers are where HQ
  * and its agents work: they keep their pages and open from an Inbox item, a chat card, search, a link or Settings, never
  * from the bar.
@@ -90,6 +90,7 @@ enum class Place(@StringRes val label: Int, val icon: ImageVector?, val onBar: B
     Notes(R.string.place_notes, HqIcons.Notes),
     Tasks(R.string.place_tasks, HqIcons.Tasks, onBar = false),
     Chat(R.string.place_chat, null),
+    Topics(R.string.place_topics, HqIcons.Topic),
     Helpers(R.string.place_helpers, HqIcons.Helpers, onBar = false),
     Inbox(R.string.place_inbox, HqIcons.Inbox, onBar = false),
     ;
@@ -145,6 +146,14 @@ fun HqShell(
     updateDot: Boolean = false,
     /** A quiet dot on the Notes place when HQ filed something new; data comes later. */
     notesDot: Boolean = false,
+    /** HQ is at work in a topic: the dot on the Topics tab. */
+    topicsDot: Boolean = false,
+    /** How many topics have an answer the owner has not looked at: the number on the Topics tab, in place of the dot. */
+    topicsUnread: Int = 0,
+    /** A topic's own chat is what the Topics place shows, so the Chat's head and cards belong there too. */
+    topicOpen: Boolean = false,
+    /** The person moves to a place by a tab, Back or a button (not a link), before it shows. A second tap on the open tab says so too. */
+    onGo: (Place) -> Unit = {},
     attention: AttentionBudget = remember { AttentionBudget() },
     request: Place? = null,
     onRequestHandled: () -> Unit = {},
@@ -158,21 +167,25 @@ fun HqShell(
 ) {
     var current by rememberSaveable { mutableStateOf(startAt) }
     LaunchedEffect(request) { if (request != null) { current = request; onRequestHandled() } }
-    BackHandler(enabled = current != Place.Chat) { current = Place.Chat }
-    // The Needs-you layer sits over the Chat, so the head and the bar treat Chat as the place beneath it.
-    val head = ChatHead.headPlace(current)
+    val go: (Place) -> Unit = { onGo(it); current = it }
+    // The Needs-you layer sits over the chat it was opened from: the main chat, or a topic's.
+    var under by rememberSaveable { mutableStateOf(Place.Chat) }
+    val closeNeeds = { current = under; under = Place.Chat }
+    BackHandler(enabled = current != Place.Chat) { if (current == Place.Inbox) closeNeeds() else go(Place.Chat) }
+    val head = ChatHead.headPlace(current, under)
+    val inChat = head == Place.Chat || (head == Place.Topics && topicOpen)
     val narrow = ChatHead.narrow(LocalConfiguration.current.screenWidthDp)
     val shortPill = ChatHead.shortPill(LocalConfiguration.current.screenWidthDp, LocalDensity.current.fontScale, connected = status is Connection.Connected)
     // Under 360 dp Search, Spending and Settings fold into one More menu; it closes by itself when the phone turns wide.
     var moreOpen by rememberSaveable { mutableStateOf(false) }
     val moreShown = moreOpen && narrow
-    val shownUsage = usage?.takeIf { head == Place.Chat && status is Connection.Connected }
+    val shownUsage = usage?.takeIf { inChat && status is Connection.Connected }
     val words = ConnectionWords.of(status)
     val statusText = stringResource(words.res, *words.args.toTypedArray())
     val statusColor = when (words.tone) { ConnectionTone.Quiet -> Mts.InkMuted; ConnectionTone.Working -> Mts.BrandBlue; ConnectionTone.Warn -> Mts.Amber }
     val bus = remember { ReselectBus() }
     val wordsOf = rememberWords()
-    CompositionLocalProvider(LocalGoTo provides { current = it }, LocalReselect provides bus.taps, LocalOpenSearch provides onOpenSearch, LocalAttention provides attention, LocalNeedsLayerOpen provides (current == Place.Inbox)) {
+    CompositionLocalProvider(LocalGoTo provides go, LocalReselect provides bus.taps, LocalOpenSearch provides onOpenSearch, LocalAttention provides attention, LocalNeedsLayerOpen provides (current == Place.Inbox)) {
         Box(Modifier.fillMaxSize().background(Mts.Surface000).sideSafe()) {
             Column(Modifier.fillMaxSize().statusBarsPadding()) {
                 TopBar(
@@ -185,8 +198,8 @@ fun HqShell(
                     onStatus = shownUsage?.let { line -> { onUsage(line.target) } } ?: onStatus,
                     dotColor = shownUsage?.let { ChatHead.dot(it.tone) },
                     openWords = shownUsage?.let { ChatHead.usageWords(wordsOf, it) },
-                    stackStatus = head == Place.Chat,
-                    pill = { if (head == Place.Chat) NeedsPill(needs, shortPill, onClick = { current = if (current == Place.Inbox) Place.Chat else Place.Inbox }, Modifier.padding(start = 8.dp, end = 4.dp)) },
+                    stackStatus = inChat,
+                    pill = { if (inChat) NeedsPill(needs, shortPill, onClick = { if (current == Place.Inbox) closeNeeds() else { under = current; current = Place.Inbox } }, Modifier.padding(start = 8.dp, end = 4.dp)) },
                 )
                 strip(current)
                 BannerSlot(attention)
@@ -202,11 +215,11 @@ fun HqShell(
                         val height = ImeBar.height(placeable.height, ime.getBottom(this))
                         layout(placeable.width, height) { placeable.place(0, 0) }
                     }.clipToBounds()) {
-                        BottomBar(head, ChatHead.tabCount(current, needs), notesDot) { if (it == current) bus.tap(it) else current = it }
+                        BottomBar(head, ChatHead.tabCount(current, needs, topicOpen), notesDot, topicsDot, topicsUnread) { if (it == current) { onGo(it); bus.tap(it) } else go(it) }
                     }
                 }
             }
-            if (current == Place.Inbox) NeedsLayer(onClose = { current = Place.Chat }) { content(Place.Inbox) }
+            if (current == Place.Inbox) NeedsLayer(onClose = closeNeeds) { content(Place.Inbox) }
             if (moreShown) {
                 MoreMenuLayer(
                     showSearch = head in SEARCH_PLACES, onSearch = onSearch, onSpending = onSpending?.takeIf { status is Connection.Connected }, spendingHint = spendingHint,
@@ -215,7 +228,7 @@ fun HqShell(
             }
             overlay()
             // The Chat and the Needs-you layer show these as cards already; everywhere else the tray brings them along.
-            if (tray != null && (trayCovered || (current != Place.Chat && current != Place.Inbox))) AttentionPost(AttentionKind.Approval, "needs", content = tray)
+            if (tray != null && (trayCovered || (!inChat && current != Place.Inbox))) AttentionPost(AttentionKind.Approval, "needs", content = tray)
             // Above the overlays, so an Undo from a page that covers the bar still shows; lifted over the bar while it is there.
             val navInset = with(LocalDensity.current) { WindowInsets.navigationBars.getBottom(this).toDp() }
             val lift = if (WindowInsets.isImeVisible) 0.dp else SlimBarHeight + SlimBarLine + navInset
@@ -295,11 +308,11 @@ fun TopBar(
 private val SEARCH_PLACES = setOf(Place.Notes, Place.Chat)
 
 /**
- * The slim bar: Vault and Chat, one 56 dp row under a line. The selected place has a green bar on top of it. [chatCount] is the
- * number of requests that need the person; the shell passes it only while they are in the Vault, where the pill is not on screen.
+ * The slim bar: Vault, Chat and Topics, one 56 dp row under a line. The selected place has a green bar on top of it. [chatCount] is the
+ * number of requests that need the person; the shell passes it only where the pill is not on screen.
  */
 @Composable
-fun BottomBar(current: Place, chatCount: Int, notesDot: Boolean = false, onSelect: (Place) -> Unit) {
+fun BottomBar(current: Place, chatCount: Int, notesDot: Boolean = false, topicsDot: Boolean = false, topicsUnread: Int = 0, onSelect: (Place) -> Unit) {
     val navInset = with(LocalDensity.current) { WindowInsets.navigationBars.getBottom(this).toDp() }
     val w = rememberWords()
     Column(Modifier.fillMaxWidth().background(Mts.Surface100).testTag("slim-bar")) {
@@ -311,13 +324,17 @@ fun BottomBar(current: Place, chatCount: Int, notesDot: Boolean = false, onSelec
                 Box(
                     Modifier.weight(1f).fillMaxHeight()
                         .selectable(selected, role = Role.Tab, onClick = { onSelect(place) })
-                        .semantics { if (count > 0) contentDescription = ChatHead.tabWords(w, w.s(place.label), count) },
+                        .semantics {
+                            if (count > 0) contentDescription = ChatHead.tabWords(w, w.s(place.label), count)
+                            else if (place == Place.Topics && topicsUnread > 0) contentDescription = w.n(R.plurals.topic_list_tab_unread, topicsUnread, topicsUnread.toString())
+                            else if (place == Place.Topics && topicsDot) contentDescription = w.s(R.string.topic_list_tab_working)
+                        },
                     contentAlignment = Alignment.Center,
                 ) {
                     // The green bar over the selected place, 32 dp in from each side, hanging from the line.
                     if (selected) Box(Modifier.align(Alignment.TopCenter).fillMaxWidth().padding(horizontal = 32.dp).height(3.dp).background(Mts.BrandGreen, RoundedCornerShape(bottomStart = 3.dp, bottomEnd = 3.dp)))
                     Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
-                        if (place == Place.Chat) ChatMark(selected, count) else PlaceIcon(place, selected, place == Place.Notes && notesDot)
+                        if (place == Place.Chat) ChatMark(selected, count) else PlaceIcon(place, selected, place == Place.Notes && notesDot, place == Place.Topics && topicsDot, if (place == Place.Topics) topicsUnread else 0)
                         Text(stringResource(place.label), style = HqType.BodyBold.copy(fontSize = 15.sp, lineHeight = 20.sp), color = if (selected) Mts.Ink else Mts.InkMuted, maxLines = 1)
                     }
                 }
@@ -328,11 +345,12 @@ fun BottomBar(current: Place, chatCount: Int, notesDot: Boolean = false, onSelec
 }
 
 @Composable
-private fun PlaceIcon(place: Place, selected: Boolean, dot: Boolean = false) {
+private fun PlaceIcon(place: Place, selected: Boolean, dot: Boolean = false, working: Boolean = false, count: Int = 0) {
     val notesDotWords = stringResource(R.string.notes_dot_new)
     Box {
         Icon(place.icon!!, null, Modifier.size(24.dp), tint = if (selected) Mts.BrandGreen else Mts.InkMuted)
         if (dot) Box(Modifier.align(Alignment.TopEnd).offset(x = 4.dp, y = (-2).dp).size(8.dp).background(Mts.BrandGreen, CircleShape).testTag("notes-dot").semantics { contentDescription = notesDotWords })
+        if (count > 0) TabCount(count, "topics-count") else if (working) Box(Modifier.align(Alignment.TopEnd).offset(x = 4.dp, y = (-2).dp).size(8.dp).background(Mts.BrandGreen, CircleShape).testTag("topics-dot"))
     }
 }
 
@@ -343,14 +361,18 @@ private fun ChatMark(selected: Boolean, count: Int) {
         Box(Modifier.size(ChatMark).clip(CircleShape).background(Mts.LauncherGround).border(2.dp, if (selected) Mts.BrandGreen else Mts.Hairline, CircleShape)) {
             Image(painterResource(R.drawable.hq_mark), null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
         }
-        if (count > 0) {
-            Text(
-                Counts.navBadge(count), style = HqType.Badge, color = Mts.OnGreen, textAlign = TextAlign.Center,
-                modifier = Modifier.align(Alignment.TopEnd).offset(x = 10.dp, y = (-8).dp).testTag("chat-count")
-                    .widthIn(min = 16.dp).heightIn(min = 16.dp).background(Mts.BrandGreen, RoundedCornerShape(8.dp)).padding(horizontal = 4.dp),
-            )
-        }
+        if (count > 0) TabCount(count, "chat-count")
     }
+}
+
+/** The number on the corner of a tab's mark. */
+@Composable
+private fun BoxScope.TabCount(count: Int, tag: String) {
+    Text(
+        Counts.navBadge(count), style = HqType.Badge, color = Mts.OnGreen, textAlign = TextAlign.Center,
+        modifier = Modifier.align(Alignment.TopEnd).offset(x = 10.dp, y = (-8).dp).testTag(tag)
+            .widthIn(min = 16.dp).heightIn(min = 16.dp).background(Mts.BrandGreen, RoundedCornerShape(8.dp)).padding(horizontal = 4.dp),
+    )
 }
 
 private val TitleMinWidth = 72.dp

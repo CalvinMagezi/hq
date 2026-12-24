@@ -38,7 +38,7 @@ pub(super) async fn nudge(state: &Arc<WsState>, thread: &str, try_n: u32, now: i
         .to_string(),
     );
     if let Some(push) = state.web_push.clone() {
-        match push.push_reply(&state.db, waiting.len(), true).await {
+        match push.push_reply(&state.db, waiting.len(), true, None).await {
             Ok(n) => tracing::debug!(delivered = n, try_n, "pulse: a question was pushed again"),
             Err(e) => tracing::warn!("pulse: a repeated question was not pushed: {e:#}"),
         }

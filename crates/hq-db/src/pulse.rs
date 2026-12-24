@@ -18,6 +18,10 @@ const LEASE_FRESH_SECS: i64 = 30 * 60;
 pub const KIND_WRAP: &str = "wrap";
 /// A turn that carried a charter's work on, not only wrapped it up.
 pub const KIND_CONTINUE: &str = "continue";
+/// Today's summary message was started; `detail` is the brief's id.
+pub const KIND_DAILY: &str = "daily";
+/// The summary was said in fixed words, because its turn left nothing or no lane had room.
+pub const KIND_DAILY_PLAIN: &str = "daily_plain";
 pub const KIND_ASKED: &str = "asked";
 pub const KIND_QUIET_TURN: &str = "quiet_turn";
 pub const KIND_OUTREACH: &str = "outreach";
@@ -154,6 +158,27 @@ pub fn summary(conn: &Connection, thread: &str, now: i64) -> Result<String> {
     Ok(out)
 }
 
+/// When HQ last said what had finished: a wrap turn or the day's summary. A turn under a charter
+/// does not count, because it is silent.
+pub fn told_at(conn: &Connection, thread: &str) -> Result<i64> {
+    Ok(conn.query_row(
+        "SELECT COALESCE(MAX(at), 0) FROM pulse_ledger WHERE thread = ?1 AND kind IN (?2, ?3, ?4)",
+        params![thread, KIND_WRAP, KIND_DAILY, KIND_DAILY_PLAIN],
+        |r| r.get(0),
+    )?)
+}
+
+/// Where the summary built from brief `brief_id` stands: when its turn started, and whether it was
+/// said in fixed words.
+pub fn daily_said(conn: &Connection, thread: &str, brief_id: &str) -> Result<(Option<i64>, bool)> {
+    Ok(conn.query_row(
+        "SELECT MAX(CASE WHEN kind = ?3 THEN at END), COALESCE(MAX(kind = ?4), 0)
+         FROM pulse_ledger WHERE thread = ?1 AND detail = ?2 AND kind IN (?3, ?4)",
+        params![thread, brief_id, KIND_DAILY, KIND_DAILY_PLAIN],
+        |r| Ok((r.get(0)?, r.get(1)?)),
+    )?)
+}
+
 /// What one pass reads for a thread, minus whether a chat turn is running (the caller knows).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Gathered {
@@ -283,6 +308,12 @@ fn asks_facts(conn: &Connection, now: i64) -> Result<Asks> {
             .iter()
             .filter(|w| default_of(&w.ask).is_some())
             .count() as u32,
+        newest_default: waiting
+            .iter()
+            .filter(|w| default_of(&w.ask).is_some())
+            .map(|w| w.ask.created_at)
+            .max()
+            .unwrap_or(0),
     })
 }
 

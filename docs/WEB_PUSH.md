@@ -171,7 +171,7 @@ One rule, so a busy HQ stays quiet. The owner hears from HQ, not from helpers.
 |------|---------|
 | A reply to what you typed or said in the main chat | Yes, once, when no device of yours is showing the chat |
 | HQ ends a turn with "Needs you:" (a helper stuck that HQ cannot answer, a question) | Yes, as a need |
-| HQ proposes a next step on its own and ends the reply with a `Quick replies:` line (the wake after a helper finished) | Yes, as a need. Only the explicit line counts; the app's yes/no guess for a plain question does not |
+| HQ proposes a next step on its own and ends the reply with a `Quick replies:` line (the wake after a helper finished) | Yes, as a need. Only the explicit line counts; the app's yes/no guess for a plain question does not. On a turn that only steers a helper or runs a routine, the line counts only when the reply also asks something |
 | A decision only you can make (a sign-in, a connector, an approval from a chat turn, a helper block the policy escalated or that nobody else answers) | Yes |
 | A task or HQ's own approval that is not a dismiss-only notice | Yes |
 | `notify_owner` from your own agents, a due reminder, a reminder you set | Yes |
@@ -189,10 +189,11 @@ each item's `alert` field, so the phone posts a notice only for those.
 
 `crates/hq-web/src/reply_notice.rs` is the one place that decides about replies.
 
-- Each device that shows the chat sends `{"type":"presence","client":<random id>,"looking":true}`
-  on the socket, again every 20 seconds while it does, and `looking:false` when it stops. HQ believes
+- Each device that shows the chat sends `{"type":"presence","client":<random id>,"looking":true,"chats":[...]}`
+  on the socket, again every 20 seconds while it does, and `looking:false` when it stops. `chats` names
+  what is on screen: a topic chat's thread id, or `main`. HQ believes
   a device for 45 seconds, so a closed lid or a killed app stops counting by itself. Any device
-  looking means nothing alerts anywhere: the reply is in front of you.
+  showing the chat that was answered means nothing alerts anywhere: the reply is in front of you.
 - Otherwise the replies of a 15 second window fold into one notice, and notices come at most once a
   minute, so replies that arrive meanwhile join the next one: "HQ replied (3)", or "HQ needs you (2)"
   when one of them asks you something.
@@ -208,7 +209,22 @@ each item's `alert` field, so the phone posts a notice only for those.
 No setting was added. The Updates switch on a browser (and the phone's Updates channel) controls the
 reply notice, and Needs you controls the "needs you" one.
 
-### The pulse: what HQ does while you are away
+### The three moments
+
+`hq_core::pulse::moments` is how the pulse decides unless the owner picked the daily cards
+(`briefs.style: cards`, `docs/BRIEFS.md`). HQ reaches out:
+
+- **When work is done.** Helpers finished since HQ last told you, nothing is running and you have been away for
+  20 minutes: one turn says the outcome with a link. It alerts even when it asks nothing. At most 8 in one away stretch.
+- **When it is blocked.** The card's own first push, and nothing after it. Neither 30 minutes nor 2 hours
+  later is there another. A question with a reversible default is still answered with it as late as before.
+- **Once a day.** The morning message (`docs/BRIEFS.md`).
+
+Everything else is silent: tasks that only wait are left for the morning (`left_for_summary` in the
+ledger), and there is no "While you were away" card when you come back. During a walk-away nothing is
+said, and the summary raised when it or a charter ends counts as "done", so it is not said twice.
+
+### The pulse with the daily cards: what HQ does while you are away
 
 `hq_core::pulse` (pure planner), `hq_db::pulse` (tables `pulse_episodes` and `pulse_ledger`, facts)
 and `hq_web::pulse` (the runner, the last step of each driver pass) are HQ's one answer to "the
@@ -220,7 +236,7 @@ helpers finished at night and nobody looked".
 - When you are away, no work is live, some work is open (review, blocked, idle in progress, a helper
   finished and unseen) and the picture changed since the last wrap, HQ runs one short turn in the main
   chat (a "wrap", at most 3 per away stretch, only when the model lane has room). The turn writes the
-  next step and ends with `Quick replies:` if it asks you something, or with exactly `NO_REPLY`, which
+  next step and ends with `Quick replies:` and the steps as buttons, or with exactly `NO_REPLY`, which
   saves nothing and sends nothing.
 - A reply that asks you something rides the reply notice above. If it goes unseen HQ repeats it twice
   more, 30 minutes and then 2 hours later, and never inside quiet hours (those tries move to the end of

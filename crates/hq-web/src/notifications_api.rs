@@ -114,6 +114,14 @@ fn approval_from_row(row: &rusqlite::Row) -> rusqlite::Result<Option<serde_json:
         };
     // The chat had read outside text when it asked: the apps then keep the card's full words in view before Allow.
     let tainted = row.get::<_, Option<bool>>(24)?.unwrap_or(false);
+    let taint_source = row.get::<_, Option<String>>(30)?;
+    let pattern = pattern.or_else(|| {
+        crate::standing_allow::typing_offer(
+            &tool,
+            &args,
+            tainted.then_some(taint_source.as_deref()),
+        )
+    });
     let read_first = read_first(summary.is_some(), summary_complete, tainted, verb.is_some());
     // The card offers "always allow this here" when the computer's own reading and the owner's
     // earlier approvals earned it. Nothing about the offer comes from the model.
@@ -256,6 +264,10 @@ pub(crate) struct NotificationItem {
     pub(crate) held: bool,
     /// The web chat this notification belongs to, or `null` when it does not belong to one chat.
     pub(crate) chat: Option<String>,
+    /// The topic whose own chat that is, so a card can say what it is about. Absent for the main
+    /// chat, and from an older HQ.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) chat_topic: Option<hq_db::topics::wire::TopicRef>,
     /// Why it left Needs you by itself (`auto_tidy:<rule>`), for the Done list's "No longer
     /// waiting". Absent for every other item.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -289,6 +301,9 @@ pub(crate) struct NotificationsResponse {
     pub(crate) needs_you_helpers: usize,
     /// Items the tidy moved out of Needs you that can still be restored.
     pub(crate) expired_count: usize,
+    /// While the owner is walking away: how many questions wait for the end. They are in no list and
+    /// no count until then (`docs/security/WALK_AWAY.md`).
+    pub(crate) set_aside: usize,
 }
 
 #[derive(Debug, Deserialize)]
@@ -337,6 +352,20 @@ fn needs_a_human(n: &NotificationItem) -> bool {
 /// helpers, but it never counts toward Needs you.
 fn fleet_handled(n: &NotificationItem) -> bool {
     n.source_group == "helpers" && !n.owner_only
+}
+
+/// Whether an item is one of the questions held back while the owner is walking away: a permission
+/// or a choice that is theirs. A reminder, a sign-in and a notice that something broke are not.
+fn set_aside_while_away(n: &NotificationItem) -> bool {
+    let source = n
+        .metadata
+        .extra
+        .get("source_task")
+        .map_or("", String::as_str);
+    n.state == NotificationState::Pending
+        && n.kind == NotificationKind::ActionNeeded
+        && !fleet_handled(n)
+        && hq_db::approval_requests::waits_for_an_answer(source)
 }
 
 /// A sub-agent run's alert is read in plain words whatever text the row was stored with: rows
@@ -545,6 +574,7 @@ fn notification_from_row(
         ),
         held: false,
         chat,
+        chat_topic: None,
         expired_reason: row.get(23)?,
         notice_words,
         reach: None,
@@ -564,9 +594,19 @@ pub(crate) fn aggregate_notifications(
     include_agent: bool,
 ) -> Result<NotificationsResponse, anyhow::Error> {
     let category = category_filter.filter(|c| *c != "all");
+    let away = hq_db::charters::walking_away(db, Utc::now().timestamp());
+    let held = std::cell::Cell::new(0);
     let mut all = scan_for_list(db, state_filter, limit, |n| {
-        (include_agent || n.audience == "owner") && category.is_none_or(|c| n.category == c)
+        if !include_agent && n.audience != "owner" {
+            return false;
+        }
+        if away && set_aside_while_away(n) {
+            held.set(held.get() + 1);
+            return false;
+        }
+        category.is_none_or(|c| n.category == c)
     })?;
+    let set_aside = held.get();
     all.sort_by_key(|a| std::cmp::Reverse(a.created_at));
     let quiet = hq_db::inbox_prefs::Silenced::load(db)?;
     for n in &mut all {
@@ -600,6 +640,7 @@ pub(crate) fn aggregate_notifications(
         needs_you_owner_only,
         needs_you_helpers,
         expired_count,
+        set_aside,
     })
 }
 

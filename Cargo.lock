@@ -4502,6 +4502,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "hq-canvas"
+version = "0.9.2"
+dependencies = [
+ "base64 0.22.1",
+ "image",
+ "resvg",
+ "roxmltree 0.21.1",
+ "rustybuzz",
+ "taffy",
+ "tempfile",
+ "thiserror 2.0.21",
+]
+
+[[package]]
 name = "hq-cli"
 version = "0.9.2"
 dependencies = [
@@ -5218,6 +5232,7 @@ dependencies = [
  "hq-db",
  "hq-tool-api",
  "hq-tools",
+ "hq-tools-canvas",
  "hq-tools-coding",
  "hq-tools-office",
  "hq-tools-web",
@@ -5281,6 +5296,21 @@ dependencies = [
  "which",
  "wiremock",
  "zip",
+]
+
+[[package]]
+name = "hq-tools-canvas"
+version = "0.9.2"
+dependencies = [
+ "anyhow",
+ "async-trait",
+ "hq-canvas",
+ "hq-tool-api",
+ "hq-vault",
+ "image",
+ "serde_json",
+ "tempfile",
+ "tokio",
 ]
 
 [[package]]
@@ -5451,6 +5481,7 @@ dependencies = [
  "hq-suite-adapter",
  "hq-tool-api",
  "hq-tools",
+ "hq-tools-canvas",
  "hq-tools-office",
  "hq-vault",
  "http",
@@ -10575,6 +10606,18 @@ checksum = "8e1d1b10ced5ca923a1fcb8d03e96b8d3268065d724548c0211415ff6ac6bac4"
 dependencies = [
  "core-foundation-sys",
  "libc",
+]
+
+[[package]]
+name = "taffy"
+version = "0.17.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "53d148f24fdaab91dc43a46c92c0f7e5723ed36d5a6b1f3c7bda93203420a574"
+dependencies = [
+ "rustc-hash",
+ "serde",
+ "slotmap",
+ "smallvec",
 ]
 
 [[package]]

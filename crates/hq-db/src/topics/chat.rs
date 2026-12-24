@@ -116,11 +116,12 @@ pub fn file_message(
     Ok(n > 0)
 }
 
-/// When HQ last wrote in the topic's chat.
+/// When HQ last wrote in the topic's chat. The `+` keeps SQLite on the chat's own index: left to
+/// choose, it walks every reply of every chat, newest first, until it meets one of this chat.
 pub fn last_reply_at(conn: &Connection, thread_id: &str) -> Result<Option<String>> {
     Ok(conn.query_row(
         "SELECT MAX(created_at) FROM chat_messages
-          WHERE thread_id = ?1 AND role = 'assistant' AND off_record = 0",
+          WHERE thread_id = ?1 AND +role = 'assistant' AND off_record = 0",
         params![thread_id],
         |r| r.get(0),
     )?)

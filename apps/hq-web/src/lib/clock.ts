@@ -40,13 +40,25 @@ export function isValidTimeZone(zone: unknown): zone is string {
   }
 }
 
+// Asking the browser builds a formatter, and every time on a screen asks. A computer that has moved
+// zones shows it in its offset from UTC, or at the latest within this long.
+const ZONE_HELD_MS = 10_000
+let held: { zone: string; at: number; offset: number; from: typeof Intl.DateTimeFormat } | null = null
+
 /** The zone this browser runs in, or UTC when it will not say. */
 export function deviceTimeZone(): string {
+  const now = Date.now()
+  const offset = new Date(now).getTimezoneOffset()
+  // `from` lets a test that puts its own formatter in place be heard at once.
+  if (held && held.from === Intl.DateTimeFormat && held.offset === offset && now >= held.at && now - held.at < ZONE_HELD_MS) return held.zone
+  let zone = 'UTC'
   try {
-    return Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC'
+    zone = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC'
   } catch {
-    return 'UTC'
+    // Kept as UTC.
   }
+  held = { zone, at: now, offset, from: Intl.DateTimeFormat }
+  return zone
 }
 
 /** Every IANA zone the browser knows, UTC included, sorted. */

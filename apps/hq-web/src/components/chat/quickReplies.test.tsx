@@ -32,6 +32,35 @@ describe('quick replies', () => {
     expect(quickState([c, user('u1', 'Yes', 'other')], c, now)?.kind).toBe('open')
   })
 
+  test('steps are ticked off one by one, whether the tap went at once or waited in line', () => {
+    const c = card({ meta: { quick_replies: ['Get the preview', 'Send a helper'], quick_kind: 'steps' } })
+    expect(quickState([c], c, now)).toEqual({ kind: 'open', options: ['Get the preview', 'Send a helper'], done: [] })
+    const one = [c, user('u1', 'Get the preview', 'c1'), user('u2', 'something of my own')]
+    expect(quickState(one, c, now)).toEqual({ kind: 'open', options: ['Send a helper'], done: ['Get the preview'] })
+    expect(quickState([...one, user('u3', 'Send a helper')], c, now)).toEqual({ kind: 'open', options: [], done: ['Get the preview', 'Send a helper'] })
+    // The same words sent before the card, or as the answer to another one, tick nothing.
+    expect(quickState([user('u0', 'Send a helper'), c, user('u1', 'Send a helper', 'other')], c, now)).toMatchObject({ done: [] })
+    // A day later what was not tapped is no longer offered.
+    expect(quickState([c], c, now + QUICK_REPLY_MAX_AGE_MS)).toBeNull()
+    expect(quickState(one, c, now + QUICK_REPLY_MAX_AGE_MS)).toMatchObject({ options: [], done: ['Get the preview'] })
+  })
+
+  test('what to say next is offered only until the owner says something', () => {
+    const c = card({ meta: { quick_replies: ['Show me the numbers'], quick_kind: 'next' } })
+    expect(quickState([user('u0', 'hi'), c], c, now)).toEqual({ kind: 'open', options: ['Show me the numbers'], next: true })
+    expect(quickState([c, user('u1', 'thanks')], c, now)).toBeNull()
+  })
+
+  test('ticked steps are not buttons, and a guess at what comes next has no Something else', () => {
+    const draw = (state: NonNullable<ReturnType<typeof quickState>>) =>
+      renderToStaticMarkup(createElement(QuickReplies, { state, onPick: () => {}, onOther: () => {} }))
+    const steps = draw({ kind: 'open', options: ['Send a helper'], done: ['Get the preview'] })
+    expect(steps.match(/<button/g)?.length).toBe(2)
+    expect(steps).toContain(t('chat_quick_sent', { text: 'Get the preview' }))
+    expect(draw({ kind: 'open', options: ['Show me'], next: true })).not.toContain(t('chat_quick_other'))
+    expect(draw({ kind: 'open', options: [], done: ['A'] })).not.toContain('<button')
+  })
+
   test('a stale card, or a message without options, shows nothing', () => {
     const c = card()
     expect(quickState([c], c, now + QUICK_REPLY_MAX_AGE_MS)).toBeNull()

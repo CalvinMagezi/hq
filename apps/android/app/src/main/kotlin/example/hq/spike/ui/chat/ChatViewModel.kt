@@ -17,11 +17,13 @@ import org.json.JSONObject
 import example.hq.spike.data.HqServices
 import example.hq.spike.data.Connection
 import example.hq.spike.data.HqUnavailable
+import example.hq.spike.data.QuickKind
 import example.hq.spike.data.SendMarks
 import example.hq.spike.data.TopicRef
 import example.hq.spike.data.bringTopicBack
 import example.hq.spike.data.editImpact
 import example.hq.spike.data.topicChats
+import example.hq.spike.data.topicDetail
 import example.hq.spike.data.StoredMessage
 import example.hq.spike.data.SavedChat
 import example.hq.spike.data.SavedCopy
@@ -132,7 +134,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
         onAskNote = ::askAboutNote,
         onOpenTopic = topics::openTopic, onFocusComposer = ::focusComposer, onFocusServed = ::focusServed, onCloseTopic = topics::closeTopic, onRetryTopic = topics::retryPage,
         onTopicOlder = topics::pageOlder, onTopicNewer = topics::pageNewer, onOpenGroup = topics::openGroup, onCloseGroup = topics::closeGroup,
-        onOpenTopicChat = ::openTopicChat, onTopicsAll = topicChats::openList, onCloseTopicsAll = topicChats::closeList,
+        onTopicsRefresh = topicChats::refresh, onTopicsSearch = topicChats::search,
         onUndoFolds = topicActions::undoFolds,
         topicEdits = TopicEditActions(
             onStartFold = edits::startFold, onToggle = edits::toggle, onCancelPick = edits::cancelPick, onName = edits::setName, onClearInto = edits::clearInto,
@@ -437,13 +439,13 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /** Shows a topic's own chat on this screen, making it on first use. */
-    private fun openTopicChat(ref: TopicRef) {
-        topicChats.closeList()
-        if (_state.value.topics.chat?.id == ref.id) return topics.closeTopic()
+    private fun openTopicChat(ref: TopicRef, at: String? = null) {
+        if (_state.value.topics.chat?.id == ref.id) return if (at == null) topics.closeTopic() else topics.openTopic(ref, at)
         viewModelScope.launch {
             val id = topicChats.threadOf(ref.id)
                 ?: return@launch _state.update { it.copy(notice = Notice(getApplication<Application>().getString(R.string.topic_failed))) }
             openThread(id, chat = ref)
+            if (at != null) topics.openTopic(ref, at)
             topicChats.refresh()
         }
     }
@@ -492,15 +494,20 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /**
-     * A quick-reply button sends its text as the reply to its card. While a reply runs or HQ cannot be reached the text goes into
-     * the field on that card instead, so the tap is never lost.
+     * A quick-reply button sends its text as the reply to its card. While a reply runs or HQ cannot be reached, a suggestion waits in
+     * line like any message, so several can be tapped one after the other. An answer to a question goes into the field on that card
+     * instead, as a message that waits cannot carry the card it answers.
      */
     private fun quickReply(cardId: String, text: String) {
         val s = _state.value
-        if (s.findMessage(cardId)?.takeIf { !it.id.startsWith("local-") } == null) return
-        if (s.connected && !s.running && !s.offline) submit(text, replaceFrom = null, files = emptyList(), contexts = emptyList(), replyTo = cardId)
-        // The words go after what is already typed; an edit in the box is ended first, so its old files do not travel with the answer.
-        else _state.update { (if (it.editing != null) leaveEdit(it) else it).let { left -> left.copy(replyingTo = cardId, draft = draftWith(left.draft, text), focusDraft = left.focusDraft + 1) } }
+        val card = s.findMessage(cardId)?.takeIf { !it.id.startsWith("local-") } ?: return
+        val open = s.connected && !s.running && !s.offline && outbox.all().none { it.threadId == s.threadId }
+        when {
+            card.quickKind == QuickKind.Next || (card.quickKind == QuickKind.Steps && !open) -> sendPrompt(text)
+            s.connected && !s.running && !s.offline -> submit(text, replaceFrom = null, files = emptyList(), contexts = emptyList(), replyTo = cardId)
+            // The words go after what is already typed; an edit in the box is ended first, so its old files do not travel with the answer.
+            else -> _state.update { (if (it.editing != null) leaveEdit(it) else it).let { left -> left.copy(replyingTo = cardId, draft = draftWith(left.draft, text), focusDraft = left.focusDraft + 1) } }
+        }
     }
 
     private fun sendPrompt(text: String) {
@@ -830,10 +837,12 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
 
     /**
      * Opens a chat at one message, for a search result: the stretch around it is shown, the list scrolls to it, and the way back to the
-     * latest stays one tap away. The main chat stays the main chat; a result in an earlier chat opens there, with the bar back to main.
+     * latest stays one tap away. The main chat stays the main chat; a result in a topic's own chat opens as that topic, and one in an earlier
+     * chat opens there, with the bar back to main.
      */
     fun openAt(threadId: String, messageId: String) {
         viewModelScope.launch {
+            val topic = if (threadId == mainThreadId) null else topicChats.topicOf(threadId)
             var around: TopicsAround? = null
             val w = try {
                 if (topics.feeds(threadId)) { around = topics.around(threadId, messageId); null }
@@ -852,9 +861,10 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
                 ChatPlace.landed(
                     it, threadId, mainThreadId, drafts.read(draftKey(threadId)), shown,
                     hasOlder = if (found != null) found.view.older != null else w?.hasOlder == true, hasNewer = if (found != null) found.view.newer != null else w?.hasNewer == true,
-                    focus = Focus(messageId, ++focusCount, found?.itemId), topics = if (found != null) topics.placed(it.topics.copy(page = null), found) else it.topics,
+                    focus = Focus(messageId, ++focusCount, found?.itemId), topics = if (found != null) topics.placed(it.topics.copy(page = null, chat = null), found) else it.topics.copy(page = null, chat = topic, chatDetail = it.topics.chatDetail.takeIf { _ -> it.threadId == threadId }),
                 )
             }
+            if (topic != null) topicChats.readDetail(topic)
             mergeQueued()
             launch { sessions.refresh(threadId) }
             launch { resumeIfRunning(threadId) }
@@ -977,6 +987,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
         mergeQueued()
         viewModelScope.launch { loadMessages(id) }
         viewModelScope.launch { resumeIfRunning(id) }
+        if (chat != null) topicChats.readDetail(chat)
     }
 
     private fun showNewest(id: String) {
@@ -1056,8 +1067,18 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
             refreshChats()
             if (_state.value.chats.any { it.id == id }) return@launch openThread(id)
             // A topic's chat is not in the list of chats: an alert's link finds it among the topics.
-            val topic = try { client.topicChats() } catch (e: HqUnavailable) { emptyList() }.firstOrNull { it.chat?.threadId == id }
-            if (topic != null) openThread(id, chat = topic.ref) else _state.update { it.copy(notice = Notice(CHAT_GONE)) }
+            val topic = topicChats.topicOf(id)
+            if (topic != null) openThread(id, chat = topic) else _state.update { it.copy(notice = Notice(CHAT_GONE)) }
+        }
+    }
+
+    /** A topic a link names by its id. An unknown one says so and leaves the list on screen. */
+    fun openLinkedTopic(id: String) {
+        viewModelScope.launch {
+            var missing = R.string.topic_err_unknown_topic
+            val ref = _state.value.topics.list.topics?.firstOrNull { it.id == id }?.ref
+                ?: try { client.topicDetail(id)?.topic?.ref } catch (e: HqUnavailable) { missing = R.string.topic_failed; null }
+            if (ref != null) openTopicChat(ref) else _state.update { it.copy(notice = Notice(getApplication<Application>().getString(missing))) }
         }
     }
 
@@ -1116,7 +1137,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
         mergeQueued()
     }
 
-    private fun toUi(m: StoredMessage) = UiMessage.saved(m.id, if (m.role == "user") Speaker.User else Speaker.Reply, m.content, m.tools, m.createdAt, spoken = m.spoken, offer = m.offer, clientId = m.clientId, replyFiles = m.files.map { Attachment(it.name, it.path, it.mime, it.size, it.note, it.fidelity) }, marks = Marks(m.replyTo, m.starredAt != null, m.offRecord), quickReplies = m.quickReplies, work = m.workMeta, settingsCards = m.settingsCards, taint = m.taint, advice = m.advice)
+    private fun toUi(m: StoredMessage) = UiMessage.saved(m.id, if (m.role == "user") Speaker.User else Speaker.Reply, m.content, m.tools, m.createdAt, spoken = m.spoken, offer = m.offer, clientId = m.clientId, replyFiles = m.files.map { Attachment(it.name, it.path, it.mime, it.size, it.note, it.fidelity) }, marks = Marks(m.replyTo, m.starredAt != null, m.offRecord), quickReplies = m.quickReplies, quickKind = m.quickKind, work = m.workMeta, settingsCards = m.settingsCards, taint = m.taint, advice = m.advice)
 
     /**
      * Collapses the offer to its result line at once and tells HQ. Yes acts after HQ has taken the answer (or has no route for it),
@@ -1203,11 +1224,41 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
         _state.update { it.copy(contexts = items.take(MAX_ATTACHED)) }
     }
 
-    /** A topic found in search: the main chat is shown and the topic opens over it. */
-    fun showTopic(ref: TopicRef) {
+    /** A topic found in search or in the Vault: its own chat, on the Topics tab. True for that; false on an HQ without topic chats, where it opens over the main chat. */
+    fun showTopic(ref: TopicRef): Boolean {
+        if (_state.value.topics.hasChats) {
+            openTopicChat(ref)
+            return true
+        }
         val main = mainThreadId
         if (main != null && _state.value.threadId != main) openThread(main)
         topics.openTopic(ref, null)
+        return false
+    }
+
+    /**
+     * A message found on the Topics screen: the topic's own chat at that message when it was written there; else, for one said in the main
+     * chat, everything said about the topic, open at it over the topic's chat. False on an HQ without topic chats, where that lies over the main chat.
+     */
+    fun openHit(hit: example.hq.spike.data.MessageHit): Boolean {
+        val ref = hit.topic
+        when {
+            ref == null || isTopicChat(hit.threadId) -> openAt(hit.threadId, hit.messageId)
+            _state.value.topics.hasChats -> openTopicChat(ref, at = hit.messageId)
+            else -> {
+                showTopic(ref)
+                topics.openTopic(ref, hit.messageId)
+            }
+        }
+        return _state.value.topics.hasChats
+    }
+
+    /** True when [threadId] is known to be a topic's own chat, which the Topics tab shows. */
+    fun isTopicChat(threadId: String): Boolean = _state.value.topics.chats.any { it.chat?.threadId == threadId }
+
+    /** Out of a topic's chat: this screen holds the main chat again, which is what the Chat tab shows. */
+    fun leaveTopicChat() {
+        if (_state.value.topics.chat != null) backToMain()
     }
 
     /** A settled topic found in search comes back as a card at the latest place; the line at the bottom says so, with Undo. */

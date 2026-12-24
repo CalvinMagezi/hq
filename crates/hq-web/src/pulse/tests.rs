@@ -2,13 +2,20 @@ use super::*;
 use hq_core::pulse::{Facts, Live, Open};
 use hq_db::harness_sessions_registry::{self as reg, NewSession, Placement};
 
+mod moments;
+
 const NOW: i64 = 1_800_000_000;
 
+/// HQ with the daily cards and the repeated asks: what these tests are about. The three moments
+/// have their own (`moments`).
 fn state() -> Arc<WsState> {
-    Arc::new(WsState::new(
+    use hq_db::owner_prefs::{BRIEFS_STYLE, STYLE_CARDS, set};
+    let state = Arc::new(WsState::new(
         std::env::temp_dir().join(format!("hq-pulse-test-{}", uuid::Uuid::new_v4())),
         None,
-    ))
+    ));
+    set(&state.db, BRIEFS_STYLE, STYLE_CARDS).unwrap();
+    state
 }
 
 fn main_thread(state: &WsState) -> String {
@@ -59,6 +66,8 @@ fn facts(open: Open) -> Facts {
         progress_hash: "p".into(),
         lane_free_at: None,
         charter: None,
+        daily: hq_core::pulse::Daily::No,
+        walk_away: false,
     }
 }
 
@@ -100,7 +109,7 @@ fn a_wrap_that_proposes_something_starts_the_ladder_and_one_that_does_not_ends_q
         "Both PRs are green.\nQuick replies: Start 023 | Review first",
         true,
     );
-    let asked = settle_wrap(&state, &thread, waking(NOW), NOW + 30, None);
+    let asked = settle_wrap(&state, &thread, waking(NOW), NOW + 30, None, false);
     assert_eq!(asked.state, State::NeedsOwner);
     assert_eq!(
         (asked.tries, asked.ask_ref.as_deref()),
@@ -123,13 +132,13 @@ fn a_wrap_that_proposes_something_starts_the_ladder_and_one_that_does_not_ends_q
         "Two helpers finished; nothing needs you.",
         false,
     );
-    let quiet = settle_wrap(&state, &thread, waking(NOW), NOW + 30, None);
+    let quiet = settle_wrap(&state, &thread, waking(NOW), NOW + 30, None, false);
     assert_eq!((quiet.state, quiet.tries), (State::Idle, 0));
 
     // NO_REPLY saves nothing at all.
     let state = self::state();
     let thread = main_thread(&state);
-    let quiet = settle_wrap(&state, &thread, waking(NOW), NOW + 30, None);
+    let quiet = settle_wrap(&state, &thread, waking(NOW), NOW + 30, None, false);
     assert_eq!(quiet.state, State::Idle);
     let rows = state
         .db
@@ -156,7 +165,7 @@ fn an_outreach_repeats_the_same_ask_as_a_notice_frame_and_goes_dormant_after_the
     assert!(matches!(step.action, Action::Outreach { try_n: 3, .. }));
     let mut rx = state.tx.subscribe();
     let (s, t, e) = (state.clone(), thread.clone(), ep.clone());
-    futures_lite_block(async move { act(&s, &t, e, step, &f).await });
+    futures_lite_block(async move { act(&s, &t, e, step, &f, None, "").await });
     let frame = rx.try_recv().expect("a notice frame");
     let reply = crate::reply_notice::reply_in(&frame).expect("the notice listener reads it");
     assert!(reply.needs);
@@ -213,7 +222,7 @@ fn the_return_card_after_a_dormant_stretch_is_one_card_with_counts_only() {
     let step = pulse::plan(&ep, &f);
     assert_eq!(step.action, Action::Return);
     let (s, t, e) = (state.clone(), thread.clone(), ep.clone());
-    futures_lite_block(async move { act(&s, &t, e, step, &f).await });
+    futures_lite_block(async move { act(&s, &t, e, step, &f, None, "").await });
     let items: Vec<(String, String, String)> = state
         .db
         .with_conn(|c| {

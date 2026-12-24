@@ -1,0 +1,150 @@
+use std::path::Path;
+
+use super::*;
+
+const SHOP: &str = r##"<canvas accent="#0f766e">
+<board name="Home">
+  <nav title="Shop"/>
+  <col pad="16" gap="12" grow="1">
+    <text id="hello" style="title">Good morning</text>
+    <button id="sell">New sale</button>
+  </col>
+</board>
+<board name="Stock"><text>Sugar</text></board>
+</canvas>"##;
+
+fn tools(vault: &Path) -> (Box<dyn HqTool>, Box<dyn HqTool>) {
+    let mut all = create_canvas_tools(vault.to_path_buf(), None).into_iter();
+    (all.next().unwrap(), all.next().unwrap())
+}
+
+#[tokio::test]
+async fn draw_look_edit_and_export_a_canvas() {
+    let v = tempfile::tempdir().unwrap();
+    let (canvas, look) = tools(v.path());
+    let out = canvas
+        .execute(json!({"action": "draw", "title": "Shop app", "markup": SHOP}))
+        .await
+        .unwrap();
+    let rel = out["path"].as_str().unwrap().to_string();
+    assert_eq!(rel, "Notebooks/Design/Shop app.md");
+    assert_eq!(out["boards"].as_array().unwrap().len(), 2);
+    assert_eq!(out["findings"], json!([]), "{out}");
+    let note = std::fs::read_to_string(v.path().join(&rel)).unwrap();
+    assert!(note.contains("suite_kind: canvas") && is_canvas(&note));
+
+    let seen = look.execute(json!({"path": rel})).await.unwrap();
+    assert!(seen["elements"].as_str().unwrap().contains("button sell"));
+    let pictures = seen[hq_tool_api::pictures::KEY].as_array().unwrap();
+    assert_eq!(pictures.len(), 2);
+    assert!(Path::new(pictures[0].as_str().unwrap()).is_file());
+
+    let edited = canvas
+        .execute(json!({"action": "edit", "path": rel, "changes": [
+            {"op": "text", "id": "hello", "text": "Good evening"},
+            {"op": "set", "id": "sell", "attrs": {"variant": "outline"}},
+        ]}))
+        .await
+        .unwrap();
+    assert_eq!(edited["findings"], json!([]), "{edited}");
+    let note = std::fs::read_to_string(v.path().join(&rel)).unwrap();
+    assert!(note.contains("Good evening") && note.contains(r#"variant="outline""#));
+
+    let made = canvas
+        .execute(json!({"action": "export", "path": rel, "format": "png"}))
+        .await
+        .unwrap();
+    let files = made["files"].as_array().unwrap();
+    assert_eq!(files.len(), 2);
+    assert_eq!(files[0]["kind"], "image");
+    assert_eq!(files[0]["note"], rel.as_str());
+    let first = v.path().join(files[0]["path"].as_str().unwrap());
+    let drawn = image::open(first).unwrap();
+    assert_eq!((drawn.width(), drawn.height()), (780, 1688));
+
+    for format in ["jpg", "svg"] {
+        let made = canvas
+            .execute(json!({"action": "export", "path": rel, "format": format, "board": "sheet"}))
+            .await
+            .unwrap();
+        let file = &made["files"][0];
+        assert!(file["path"].as_str().unwrap().ends_with(format), "{made}");
+        assert!(file["size"].as_u64().unwrap() > 500);
+    }
+
+    let pages = pages(v.path(), &rel, 12).unwrap();
+    assert_eq!((pages.boards, pages.images.len()), (2, 2));
+}
+
+#[tokio::test]
+async fn a_mistake_in_the_markup_writes_nothing() {
+    let v = tempfile::tempdir().unwrap();
+    let (canvas, _) = tools(v.path());
+    let e = canvas
+        .execute(json!({"action": "draw", "path": "Notebooks/x.md", "markup": "<board><buton/></board>"}))
+        .await
+        .unwrap_err();
+    assert!(e.to_string().contains("<button>"), "{e}");
+    assert!(!v.path().join("Notebooks/x.md").exists());
+
+    canvas
+        .execute(json!({"action": "draw", "path": "Notebooks/x.md", "markup": "<board><text id=\"a\">one</text></board>"}))
+        .await
+        .unwrap();
+    let before = std::fs::read_to_string(v.path().join("Notebooks/x.md")).unwrap();
+    let e = canvas
+        .execute(
+            json!({"action": "edit", "path": "Notebooks/x.md", "changes": [
+                {"op": "text", "id": "a", "text": "two"},
+                {"op": "remove", "id": "nope"},
+            ]}),
+        )
+        .await
+        .unwrap_err();
+    assert!(e.to_string().contains("change 2"), "{e}");
+    assert_eq!(
+        std::fs::read_to_string(v.path().join("Notebooks/x.md")).unwrap(),
+        before
+    );
+}
+
+#[tokio::test]
+async fn a_second_canvas_with_the_same_title_does_not_replace_the_first() {
+    let v = tempfile::tempdir().unwrap();
+    let (canvas, _) = tools(v.path());
+    let draw = json!({"action": "draw", "markup": "<mindmap name=\"Plan\"><node text=\"Plan\"/></mindmap>"});
+    let a = canvas.execute(draw.clone()).await.unwrap();
+    let b = canvas.execute(draw).await.unwrap();
+    assert_eq!(a["path"], "Notebooks/Design/Plan.md");
+    assert_eq!(b["path"], "Notebooks/Design/Plan-2.md");
+}
+
+#[tokio::test]
+async fn help_names_the_parts_and_the_icons() {
+    let v = tempfile::tempdir().unwrap();
+    let (canvas, _) = tools(v.path());
+    let out = canvas.execute(json!({"action": "help"})).await.unwrap();
+    assert!(out["reference"].as_str().unwrap().contains("<tabbar>"));
+    assert!(out["icons"].as_str().unwrap().contains("home"));
+}
+
+/// Every example in the reference must draw, so the model is never taught something that fails.
+#[tokio::test]
+async fn every_example_in_the_reference_draws_cleanly() {
+    let v = tempfile::tempdir().unwrap();
+    let (canvas, _) = tools(v.path());
+    let examples: Vec<&str> = hq_canvas::REFERENCE
+        .split("\n```")
+        .skip(1)
+        .step_by(2)
+        .map(|b| b.trim_start_matches('\n'))
+        .collect();
+    assert_eq!(examples.len(), 3);
+    for (i, markup) in examples.iter().enumerate() {
+        let out = canvas
+            .execute(json!({"action": "draw", "title": format!("e{i}"), "markup": markup}))
+            .await
+            .unwrap_or_else(|e| panic!("example {i}: {e}"));
+        assert_eq!(out["findings"], json!([]), "example {i}: {out}");
+    }
+}

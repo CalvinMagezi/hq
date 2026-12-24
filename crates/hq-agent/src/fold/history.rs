@@ -82,6 +82,8 @@ pub fn history_from(db: &Database, thread_id: &str, view: Result<ThreadView>) ->
 /// - A reply-to quotes only what is itself in view, so a quote never brings back a message that
 ///   left it (an ended off-the-record stretch, or one folded away).
 /// - A question an MCP client asked stays marked as untrusted.
+/// - A reply that offered things to tap ends with that line again, as it was written: a tapped
+///   answer then makes sense, and a history without the line would teach the model to leave it out.
 pub fn view_messages(view: &ThreadView) -> Vec<ChatMessage> {
     let shown: std::collections::HashMap<&str, &str> = view
         .tail
@@ -105,6 +107,7 @@ pub fn view_messages(view: &ThreadView) -> Vec<ChatMessage> {
                 Some(place) => passed_on(place, &text),
                 None => text,
             },
+            ("assistant", _) => with_quick_replies(text, stored.meta.as_ref()),
             _ => text,
         };
         ChatMessage {
@@ -124,6 +127,20 @@ pub fn view_messages(view: &ThreadView) -> Vec<ChatMessage> {
         .into_iter()
         .chain(tail)
         .collect()
+}
+
+/// A reply with the `Quick replies:` line that was taken off it when it was saved.
+fn with_quick_replies(text: String, meta: Option<&serde_json::Value>) -> String {
+    let options: Vec<&str> = meta
+        .and_then(|m| m.get("quick_replies")?.as_array())
+        .into_iter()
+        .flatten()
+        .filter_map(|o| o.as_str())
+        .collect();
+    if options.is_empty() {
+        return text;
+    }
+    format!("{text}\n\nQuick replies: {}", options.join(" | "))
 }
 
 /// The MCP client that asked a stored user message, from its meta.
@@ -319,6 +336,16 @@ mod tests {
             Some(crate::fold::UNTRUSTED_QUESTION_SOURCE),
             "an MCP client's question in view taints the turn"
         );
+    }
+
+    #[test]
+    fn what_a_reply_offered_is_back_on_it_for_the_model() {
+        let meta = serde_json::json!({"quick_replies": ["Get me the preview", "Not now"]});
+        assert_eq!(
+            with_quick_replies("No preview is linked.".into(), Some(&meta)),
+            "No preview is linked.\n\nQuick replies: Get me the preview | Not now"
+        );
+        assert_eq!(with_quick_replies("Done.".into(), None), "Done.");
     }
 
     #[test]

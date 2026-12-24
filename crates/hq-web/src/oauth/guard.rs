@@ -280,6 +280,11 @@ async fn confirmation(
     let prefix = format!("connector:{}:", grant.grant_id);
     let digest = hq_tools::approval_note::bound_digest(&call.digest, stored.as_deref());
     let key = format!("{prefix}{}:{digest}", call.tool);
+    // Before the approval is looked up, since looking uses it up: a call that could not run now
+    // (its computer is off, a program is missing) raises no card and leaves a yes unused.
+    if let Some(stop) = cannot_run_now(registry, call).await {
+        return Some(stop);
+    }
     match gate(&state.db, &key) {
         None => return Some(lookup_failed()),
         Some(Gate::Run) => return unchanged(state, call, stored.as_deref()),
@@ -325,6 +330,33 @@ async fn cannot_run(
         }),
         _ => None,
     }
+}
+
+/// Why the call, or a step of it, could not run on this device or its computer right now.
+async fn cannot_run_now(
+    registry: &hq_tool_api::registry::ToolRegistry,
+    call: &Call,
+) -> Option<Stop> {
+    let why = match hq_tools::run_steps::parse(&call.args) {
+        Ok(steps) if call.tool == hq_tools::run_steps::TOOL => {
+            let mut found = None;
+            for (i, step) in steps.iter().enumerate() {
+                if let Some(tool) = registry.get(&step.tool)
+                    && let Some(why) = tool.cannot_run_now(&step.args).await
+                {
+                    found = Some(format!("step {}: {why}", i + 1));
+                    break;
+                }
+            }
+            found
+        }
+        _ => registry.get(&call.tool)?.cannot_run_now(&call.args).await,
+    }?;
+    Some(Stop {
+        outcome: "refused",
+        is_error: true,
+        text: format!("{why} {}", hq_tool_api::registry::NOT_ASKED),
+    })
 }
 
 /// What the call acts on beyond its arguments, as stored now. `None` when it cannot be read.

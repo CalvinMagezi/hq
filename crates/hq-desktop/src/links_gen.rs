@@ -6,6 +6,8 @@ pub(crate) const LINKS: &[(&str, &str)] = &[
     ("chat", "/chat"),
     ("chat/{id}", "/chat/{id}"),
     ("chat?compose=1", "/chat?compose=1"),
+    ("topics", "/topics"),
+    ("topics/{id}", "/topics/{id}"),
     ("notes", "/notes"),
     ("tasks", "/tasks"),
     ("tasks/{id}", "/tasks/{id}"),

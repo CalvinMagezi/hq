@@ -756,6 +756,34 @@ impl HqTool for PrMergeTool {
         "harness"
     }
 
+    async fn cannot_run_now(&self, args: &Value) -> Option<String> {
+        if !changes_repository(args) {
+            return None;
+        }
+        // The computers `merge` will use: the ones that read the pull requests.
+        let mut asked: Vec<Option<String>> = Vec::new();
+        for facts in requests(args)
+            .ok()?
+            .iter()
+            .filter_map(|r| recall(&r.repo, r.number))
+        {
+            if asked.contains(&facts.host) {
+                continue;
+            }
+            let host = match &facts.host {
+                Some(name) => name.clone(),
+                None => HqConfig::load_cached().ok()?.agent_host.default_host,
+            };
+            if let Some(why) =
+                crate::host_ready::blocked(&host, crate::host_ready::Needs::Answering).await
+            {
+                return Some(why);
+            }
+            asked.push(facts.host);
+        }
+        None
+    }
+
     async fn execute(&self, args: Value) -> Result<Value> {
         let action = arg_str(&args, "action");
         if action != "check" && action != "merge" {

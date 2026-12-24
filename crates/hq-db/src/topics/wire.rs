@@ -115,6 +115,10 @@ pub struct Topic {
     pub needs_owner: bool,
     /// A helper or task of this topic is running.
     pub running: bool,
+    /// One line of where it stands, as on its card. Absent until a summary exists and while it is
+    /// out of date.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub line: Option<String>,
 }
 
 /// One entry of the mixed list `view=topics` returns, oldest first. `item_id` is stable across
@@ -280,6 +284,9 @@ pub struct TopicChat {
     pub running: bool,
     /// An approval or a question raised in it waits for the owner.
     pub needs_owner: bool,
+    /// HQ has written in it since the owner last had it in front of them, on any device.
+    #[serde(default)]
+    pub unread: bool,
     /// When HQ last wrote in it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub last_reply_at: Option<String>,
@@ -506,8 +513,10 @@ mod tests {
             folded: true,
             needs_owner: false,
             running: false,
+            line: None,
         };
         let v = serde_json::to_value(&topic).unwrap();
+        assert!(v.get("line").is_none());
         assert_eq!(v["id"], "t1");
         assert_eq!(v["tag"], "website");
         assert_eq!(v["state"], "open");

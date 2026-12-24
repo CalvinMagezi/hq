@@ -1,0 +1,1 @@
+`hq host reload` on a host started by an older HQ now says to restart it once, gives the command and says whether an agent is working. It used to answer `unknown_method: no method "host.reload"`. The help lists `reload` too.

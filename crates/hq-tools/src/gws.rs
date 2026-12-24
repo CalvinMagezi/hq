@@ -43,6 +43,16 @@ fn command(args: &Value) -> Result<&str> {
     Ok(command)
 }
 
+/// Whether the `gws` program is on this device (a phone has none).
+fn installed(program: &str) -> bool {
+    which::which(program).is_ok()
+}
+
+const NO_GWS: &str = "The Google Workspace program (`gws`) is not on this device. It runs on a \
+    connected computer where the owner is signed in: use `host_run` there with the same command as \
+    words, for example [\"gws\", \"drive\", \"files\", \"list\"] (`host_list` shows which computers \
+    are on).";
+
 #[async_trait]
 impl HqTool for GoogleWorkspaceTool {
     fn name(&self) -> &str {
@@ -72,6 +82,10 @@ impl HqTool for GoogleWorkspaceTool {
 
     async fn validate(&self, args: &Value) -> ValidationResult {
         ValidationResult::of(command(args))
+    }
+
+    async fn cannot_run_now(&self, _args: &Value) -> Option<String> {
+        (!installed(hq_core::paths::resolve_gws_binary())).then(|| NO_GWS.to_string())
     }
 
     async fn execute(&self, args: Value) -> Result<Value> {
@@ -144,4 +158,16 @@ fn shell_words(input: &str) -> Vec<String> {
         words.push(current);
     }
     words
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_device_without_the_program_is_told_before_any_card() {
+        assert!(!installed("hq-no-such-program"));
+        assert!(installed("sh"));
+        assert!(NO_GWS.contains("host_run"));
+    }
 }

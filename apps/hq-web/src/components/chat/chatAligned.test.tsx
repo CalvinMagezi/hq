@@ -25,7 +25,7 @@ describe('Chat on the panes', () => {
   test('the one chat is the detail pane and the work pane the side pane; search is a sheet, and there is no chats list', () => {
     const view = read('ChatView.tsx')
     expect(view).toContain('<Panes')
-    expect(view).toMatch(/detail=\{detail\}[\s\S]*side=\{topicSide \?\? \(pane\.open \? side : undefined\)\}/)
+    expect(view).toMatch(/detail=\{detail\}[\s\S]*side=\{topicPage \?\? \(pane\.open \? side : undefined\)\}/)
     expect(view).not.toMatch(/list=\{|ChatList|NewChatButton|startNewThread|a-ib a-back/)
     expect(view).toContain('<ChatFind')
     expect(read('ChatFind.tsx')).toContain('placement="bottom"')
@@ -231,6 +231,8 @@ describe('WorkPane tabs', () => {
     expect(aligned).toMatch(/\.a-meta\{[^}]*flex-wrap:wrap/)
     expect(css).toMatch(/\.hq-msg-actions\{[^}]*flex-wrap:wrap/)
     expect(css).toContain('@media (hover:none),(pointer:coarse){.hq-msg-actions{display:none}}')
+    // With a mouse the actions float over the bubble, so hidden buttons keep no empty row under each message.
+    expect(css).toMatch(/@media \(hover:hover\) and \(pointer:fine\)\{\s*\.hq-msg\{position:relative\}\s*\.hq-msg-actions\{position:absolute/)
     // Narrow non-embedded screens hide the duplicate chat pane head and portal panel/needs/lock into .a-top.
     expect(css).toContain('html:not([data-embed="1"]) .hq-chat-head{display:none}')
     expect(css).toContain('.hq-top-chat-actions:not(:empty){display:inline-flex}')

@@ -275,7 +275,7 @@ pub fn view_taint(view: &ThreadView, legacy: Result<Option<String>, ()>) -> Opti
         return Some(TAINTED_FOLD_SOURCE.to_string());
     }
     let mut unstamped = false;
-    let mut soft = None;
+    let mut own: Option<String> = None;
     let mut unanswered_outside = false;
     for m in &view.tail {
         if is_untrusted(m) {
@@ -287,9 +287,15 @@ pub fn view_taint(view: &ThreadView, legacy: Result<Option<String>, ()>) -> Opti
         }
         unanswered_outside &= m.is_notice();
         match view_reply_taint(m) {
-            // A soft source (a local look on the owner's computer) never hides a hard one later.
-            ReplyTaint::Tainted(source) if crate::governance::is_soft_source(&source) => {
-                soft.get_or_insert(source);
+            // A soft source (a local look on the owner's computer) never hides a hard one later, nor
+            // the owner's own computer somebody else's text.
+            ReplyTaint::Tainted(source) if crate::governance::is_own_computer_source(&source) => {
+                if own
+                    .as_deref()
+                    .is_none_or(|old| crate::governance::source_gives_way(old, &source))
+                {
+                    own = Some(source);
+                }
             }
             ReplyTaint::Tainted(source) => return Some(source),
             ReplyTaint::Unstamped => unstamped = true,
@@ -300,10 +306,10 @@ pub fn view_taint(view: &ThreadView, legacy: Result<Option<String>, ()>) -> Opti
         return Some(OUTSIDE_MESSAGE_SOURCE.to_string());
     }
     if !unstamped {
-        return soft;
+        return own;
     }
     match legacy {
-        Ok(source) => source.or(soft),
+        Ok(source) => source.or(own),
         Err(()) => Some(UNREADABLE_TAINT_SOURCE.to_string()),
     }
 }
