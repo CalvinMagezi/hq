@@ -79,6 +79,7 @@ interface ApiMessageMeta {
   source?: ApiSource | null
   offer?: ApiOffer | null
   next_steps?: unknown
+  quick_kind?: unknown
   quick_replies?: unknown
   settings_cards?: unknown
   files?: unknown
@@ -219,6 +220,7 @@ export function toThreadMessage(m: ApiMessage): ThreadMessage {
     offer: toOffer(m.meta?.offer),
     nextSteps: toNextSteps(m.meta?.next_steps),
     quickReplies: toQuickReplies(m.meta?.quick_replies),
+    quickKind: m.meta?.quick_kind === 'steps' || m.meta?.quick_kind === 'next' ? m.meta.quick_kind : undefined,
     settingsCards: toSettingsCards(m.meta?.settings_cards),
     files: toReplyFiles(m.meta?.files),
     advice: toAdviceList(m.meta?.advice),

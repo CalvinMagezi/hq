@@ -39,6 +39,20 @@ impl HqTool for HarnessSessionSendTool {
     fn category(&self) -> &str {
         "harness"
     }
+    fn checks_arguments(&self) -> bool {
+        true
+    }
+    async fn validate(&self, args: &Value) -> hq_core::types::ValidationResult {
+        // The owner is not asked to approve a message to a helper there is no record of.
+        let (db, id) = (self.db.clone(), arg_str(args, "session_id"));
+        let known =
+            tokio::task::spawn_blocking(move || crate::harness_session::control::get_row(&db, &id))
+                .await;
+        hq_core::types::ValidationResult::unless(match known {
+            Ok(Err(e)) => Some(e.to_string()),
+            _ => None,
+        })
+    }
     async fn execute(&self, args: Value) -> Result<Value> {
         let db = self.db.clone();
         let id = arg_str(&args, "session_id");
@@ -102,6 +116,9 @@ impl HqTool for HarnessSessionAnswerTool {
     fn category(&self) -> &str {
         "harness"
     }
+    fn checks_arguments(&self) -> bool {
+        true
+    }
     async fn execute(&self, args: Value) -> Result<Value> {
         use crate::harness_session::answer::{Answerer, Choice};
         let db = self.db.clone();
@@ -154,6 +171,9 @@ impl HqTool for HarnessSessionStopTool {
     }
     fn category(&self) -> &str {
         "harness"
+    }
+    fn checks_arguments(&self) -> bool {
+        true
     }
     async fn execute(&self, args: Value) -> Result<Value> {
         let db = self.db.clone();

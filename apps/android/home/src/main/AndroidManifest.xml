@@ -3,6 +3,8 @@
   <uses-permission android:name="online.agenthq.app.permission.READ_STATE"/>
   <uses-permission android:name="online.agenthq.app.permission.APPROVE_REQUEST"/>
   <uses-permission android:name="android.permission.SET_WALLPAPER"/>
+  <!-- "timer 10" in search hands the length to the clock app, which shows it. -->
+  <uses-permission android:name="com.android.alarm.permission.SET_ALARM"/>
   <!-- A launcher must list every installed app. Without this, package visibility hides all but a few system apps. -->
   <uses-permission android:name="android.permission.QUERY_ALL_PACKAGES" tools:ignore="QueryAllPackagesPermission"/>
   <queries>

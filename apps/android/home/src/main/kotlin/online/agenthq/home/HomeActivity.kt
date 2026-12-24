@@ -19,6 +19,7 @@ import androidx.activity.enableEdgeToEdge
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.toArgb
 import androidx.core.content.ContextCompat
@@ -83,7 +84,9 @@ class HomeActivity : ComponentActivity() {
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
-        home?.closeDrawer()
+        // As Android's own launcher tells it: home pressed while home was already in front.
+        val alreadyHome = hasWindowFocus() && intent.flags and Intent.FLAG_ACTIVITY_BROUGHT_TO_FRONT == 0
+        home?.goHome(alreadyHome)
     }
 
     private fun onActingStop() {
@@ -133,6 +136,7 @@ private class HomeSession(
     private var locked by mutableStateOf(true)
     private var notified by mutableStateOf(emptySet<String>())
     private var drawerOpening by mutableStateOf<DrawerOpening?>(null)
+    private var returned by mutableStateOf(HomeReturn())
     private var observingLock = false
     private val lockReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) = updateLocked()
@@ -147,11 +151,15 @@ private class HomeSession(
         activity.enableEdgeToEdge(statusBarStyle = bars, navigationBarStyle = bars)
         activity.setContent {
             CompositionLocalProvider(LocalNotified provides notified) {
-                HomeIcons(repository.iconStyle, repository.snapshot) {
+                val warm = remember(repository.snapshot, repository.homeStyle, repository.favourites, repository.rankedApps) {
+                    iconsToWarm(repository.snapshot, repository.homeStyle, repository.favourites, repository.rankedApps)
+                }
+                HomeIcons(repository.iconStyle, repository.snapshot, warm) {
                     HomeScreen(
                         repository, widgets, hqFeed, locked, drawerOpening, { drawerOpening = it },
                         HomeHqControls(mode, ::persistMode, digest, hqFeed.isActing(), onStopActing),
                         wallpaper,
+                        returned,
                     )
                 }
             }
@@ -198,8 +206,10 @@ private class HomeSession(
         if (!modeSource.save(mode)) activity.showMessage(R.string.mode_save_failed)
     }
 
-    fun closeDrawer() {
+    /** The home button: search closes, and home goes back to its first page. */
+    fun goHome(alreadyHome: Boolean) {
         drawerOpening = null
+        returned = HomeReturn(returned.times + 1, alreadyHome)
     }
 
     fun rankApps() = repository.rankApps()

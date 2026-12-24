@@ -218,9 +218,50 @@ impl TurnRecord {
         (!self.saved).then_some((self.content.len(), self.steps.len(), finished))
     }
 
-    /// The reply's text so far, for a page that lost its socket mid-reply.
+    /// The reply's text so far, for a page that lost its socket mid-reply. Like the stream, it
+    /// leaves out a `Quick replies:` line that is still being written.
     pub(super) fn content_so_far(&self) -> &str {
-        &self.content
+        &self.content[..hq_core::quick_replies::shown_len(&self.content)]
+    }
+
+    /// The part of the reply no screen has had yet, given how much of it was sent.
+    pub(super) fn unsent(&self, sent: usize) -> &str {
+        self.content_so_far().get(sent..).unwrap_or_default()
+    }
+
+    /// Who is speaking, for what the reply may offer under it.
+    fn writer(&self) -> hq_core::quick_replies::Writer {
+        use hq_core::quick_replies::Writer;
+        let reason = |d: &Value| d.get("reason").and_then(Value::as_str).map(str::to_string);
+        match &self.driver {
+            None => Writer::Answer,
+            // A continue turn says what it started and proposes nothing.
+            Some(d) if self.is_pulse_wrap() && reason(d).as_deref() != Some("pulse_continue") => {
+                Writer::Pulse
+            }
+            Some(_) if self.driver_mode() == Some(crate::session_driver::MODE_DRIVE) => {
+                Writer::Steering
+            }
+            Some(_) => Writer::Driver,
+        }
+    }
+
+    fn driver_mode(&self) -> Option<&str> {
+        self.driver.as_ref()?.get("mode")?.as_str()
+    }
+
+    /// Whether a reply the owner did not start wants them: it asks, or it is a turn that was told
+    /// to propose what is next and did. Any reply may suggest something to tap, and that alone is
+    /// not worth an alert.
+    pub(super) fn wants_owner(&self, content: &str) -> bool {
+        use hq_core::quick_replies::{asks, split_trailer};
+        let (text, options) = split_trailer(content);
+        let proposes = matches!(
+            self.driver_mode(),
+            None | Some(hq_db::pulse::WRAP_MODE | crate::session_driver::MODE_CHAIN)
+        );
+        crate::reply_notice::asks_owner(content)
+            || (!options.is_empty() && (proposes || asks(&text)))
     }
 
     /// A record for a turn whose message was written at `via`.
@@ -335,9 +376,7 @@ impl TurnRecord {
 
     /// Whether the pulse started this reply to see if anything is left for the owner.
     pub(super) fn is_pulse_wrap(&self) -> bool {
-        self.driver
-            .as_ref()
-            .is_some_and(|d| d.get("mode").and_then(Value::as_str) == Some(hq_db::pulse::WRAP_MODE))
+        self.driver_mode() == Some(hq_db::pulse::WRAP_MODE)
     }
 
     /// Drops everything this reply has so far, so that nothing is saved for it. A wrap turn that
@@ -642,16 +681,25 @@ impl TurnRecord {
         // The reply's own `Quick replies:` line becomes buttons and leaves the text; a plain
         // yes/no question gets Yes and No. A stopped reply was cut short and offers nothing.
         let (content, quick) = if stopped {
-            (content, Vec::new())
+            let shown = hq_core::quick_replies::shown_len(&content);
+            (content[..shown].to_string(), None)
         } else {
-            hq_core::quick_replies::for_reply(&content)
+            let (text, quick) = hq_core::quick_replies::for_reply(&content, self.writer());
+            (text, Some(quick))
         };
+        // One thing to tap at a time: when HQ makes an offer, what the owner might say next waits.
+        let quick = quick.filter(|q| {
+            !q.options.is_empty()
+                && !(offer.is_some() && q.kind == hq_core::quick_replies::Kind::Next)
+        });
         let mut meta = self.meta(stopped);
-        if !quick.is_empty() {
+        if let Some(quick) = &quick {
             let obj = meta.get_or_insert_with(|| Value::Object(Map::new()));
-            obj["quick_replies"] = json!(quick);
+            obj["quick_replies"] = json!(quick.options);
+            obj["quick_kind"] = json!(quick.kind.as_str());
         }
-        if !stopped {
+        // The fixed next steps are for a reply that suggested nothing itself.
+        if !stopped && quick.is_none() {
             let kinds: Vec<&str> = self
                 .files
                 .iter()
@@ -984,6 +1032,83 @@ mod tests {
             let saved = TurnRecord::default().take(Some(text), stopped).unwrap();
             let meta = saved.meta.unwrap();
             assert!(meta.get("quick_replies").is_none(), "{text}");
+        }
+    }
+
+    fn test_offer() -> hq_tools::capabilities::offers::TurnOffer {
+        hq_tools::capabilities::offers::TurnOffer {
+            kind: "pasted_list",
+            line: "I can turn that into tasks.".into(),
+            reply: "Turn that list into separate tasks.".into(),
+            send: true,
+        }
+    }
+
+    #[test]
+    fn a_reply_says_what_kind_of_thing_it_offers_and_offers_one_thing_at_a_time() {
+        let text = "No preview is linked.\nQuick replies: Get me the preview | Send a helper";
+        let kind = |mut rec: TurnRecord, text: &str| {
+            let meta = rec.take(Some(text), false).unwrap().meta.unwrap();
+            meta.get("quick_kind")
+                .map(|k| k.as_str().unwrap().to_string())
+        };
+        let by = |d: Value| TurnRecord::with_driver(d);
+        let pulse = json!({"mode": hq_db::pulse::WRAP_MODE, "reason": "pulse"});
+        assert_eq!(kind(TurnRecord::default(), text).as_deref(), Some("next"));
+        assert_eq!(kind(by(pulse.clone()), text).as_deref(), Some("steps"));
+        // The heartbeat left the line out: there is still something to tap, except when it only
+        // says what it started.
+        let bare = "Best next step: get the preview in front of you.";
+        assert_eq!(kind(by(pulse), bare).as_deref(), Some("ask"));
+        let going_on = json!({"mode": hq_db::pulse::WRAP_MODE, "reason": "pulse_continue"});
+        assert_eq!(kind(by(going_on), bare), None);
+        // Steering a helper is history, not something to tap.
+        assert_eq!(
+            kind(by(json!({"session_id": "s", "mode": "drive"})), text),
+            None
+        );
+        // An offer is already asking, so what the owner might say next is left out.
+        let mut rec = TurnRecord::default();
+        rec.set_offer(test_offer());
+        assert_eq!(kind(rec, text), None);
+        let mut rec = TurnRecord::default();
+        rec.set_offer(test_offer());
+        assert_eq!(
+            kind(rec, "Which?\nQuick replies: A | B").as_deref(),
+            Some("ask")
+        );
+        // The fixed next steps step back for the reply's own.
+        for (text, fixed) in [(text, false), ("Found it.", true)] {
+            let mut rec = TurnRecord::default();
+            rec.observe(&SessionEvent::ToolStart {
+                tool_name: "web_search".into(),
+                tool_call_id: "t1".into(),
+                arguments: json!({"query": "rain"}),
+            });
+            let meta = rec.take(Some(text), false).unwrap().meta.unwrap();
+            assert_eq!(meta.get("next_steps").is_some(), fixed, "{text}");
+        }
+        // Cut short in the middle of the line: the half line is not shown.
+        let mut rec = TurnRecord::default();
+        let saved = rec
+            .take(Some("Half done.\nQuick replies: Get"), true)
+            .unwrap();
+        assert_eq!(saved.content, "Half done.\n");
+    }
+
+    #[test]
+    fn only_a_question_or_a_turn_told_to_propose_wants_the_owner() {
+        let next = "Sent the note.\nQuick replies: Show me the note | Stop it";
+        let asks = "Which repo?\nQuick replies: Site | Portal";
+        let by = |mode: &str| TurnRecord::with_driver(json!({"session_id": "s", "mode": mode}));
+        for mode in ["drive", "followup", "routine"] {
+            assert!(!by(mode).wants_owner(next), "{mode}");
+            assert!(by(mode).wants_owner(asks), "{mode}");
+            assert!(by(mode).wants_owner("Needs you: it is stuck."), "{mode}");
+        }
+        for mode in ["chain", hq_db::pulse::WRAP_MODE] {
+            assert!(by(mode).wants_owner(next), "{mode}");
+            assert!(!by(mode).wants_owner("Done."), "{mode}");
         }
     }
 

@@ -171,7 +171,7 @@ One rule, so a busy HQ stays quiet. The owner hears from HQ, not from helpers.
 |------|---------|
 | A reply to what you typed or said in the main chat | Yes, once, when no device of yours is showing the chat |
 | HQ ends a turn with "Needs you:" (a helper stuck that HQ cannot answer, a question) | Yes, as a need |
-| HQ proposes a next step on its own and ends the reply with a `Quick replies:` line (the wake after a helper finished) | Yes, as a need. Only the explicit line counts; the app's yes/no guess for a plain question does not |
+| HQ proposes a next step on its own and ends the reply with a `Quick replies:` line (the wake after a helper finished) | Yes, as a need. Only the explicit line counts; the app's yes/no guess for a plain question does not. On a turn that only steers a helper or runs a routine, the line counts only when the reply also asks something |
 | A decision only you can make (a sign-in, a connector, an approval from a chat turn, a helper block the policy escalated or that nobody else answers) | Yes |
 | A task or HQ's own approval that is not a dismiss-only notice | Yes |
 | `notify_owner` from your own agents, a due reminder, a reminder you set | Yes |
@@ -236,7 +236,7 @@ helpers finished at night and nobody looked".
 - When you are away, no work is live, some work is open (review, blocked, idle in progress, a helper
   finished and unseen) and the picture changed since the last wrap, HQ runs one short turn in the main
   chat (a "wrap", at most 3 per away stretch, only when the model lane has room). The turn writes the
-  next step and ends with `Quick replies:` if it asks you something, or with exactly `NO_REPLY`, which
+  next step and ends with `Quick replies:` and the steps as buttons, or with exactly `NO_REPLY`, which
   saves nothing and sends nothing.
 - A reply that asks you something rides the reply notice above. If it goes unseen HQ repeats it twice
   more, 30 minutes and then 2 hours later, and never inside quiet hours (those tries move to the end of
