@@ -48,7 +48,7 @@ new_repo
 for bad in "$mailbox" "$mail" "see $house" "C:\\Us""ers\\quill" "call +2567""81934265" "for ZorBlatt Ltd" "$key" "Quills-Mac""Book-Air.local"; do
     no text "a line with $bad in it"; quiet "$bad"
 done
-for good in "me${at}example.com" "you${at}anything.org" "/ho""me/user/x" "+256 772 000 001" "apps/android/home/src/a.kt" "git${at}github.com:o/r.git" "C:\\Us""ers\\me\\x" "$key # gitleaks:allow" "Co-authored-by: Bot <$noreply>"; do
+for good in "me${at}example.com" "you${at}anything.org" "/ho""me/user/x" "+256 772 000 001" "apps/android/ho""me/src/a.kt" "git${at}github.com:o/r.git" "C:\\Us""ers\\me\\x" "$key # gitleaks:allow" "Co-authored-by: Bot <$noreply>"; do
     ok text "a line with $good in it"
 done
 no text "$mailbox # gitleaks:allow"
