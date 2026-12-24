@@ -95,6 +95,14 @@ pub(super) struct PrChecksParams {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
+pub(super) struct TerminalParams {
+    pub(super) name: String,
+    #[serde(default)]
+    pub(super) cwd: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 pub(super) struct ExecParams {
     pub(super) argv: Vec<String>,
     pub(super) cwd: String,

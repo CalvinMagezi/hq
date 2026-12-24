@@ -599,6 +599,7 @@ pub fn create_host_tools_in_chat(
     tools.push(Box::new(
         crate::host_run::HostRunTool::new().with_db(db.clone()),
     ));
+    tools.push(Box::new(crate::host_terminal::HostTerminalTool));
     tools.push(Box::new(crate::my_tool::MyTool::new(db.clone())));
     tools.push(Box::new(crate::pr_merge::PrMergeTool::new(db.clone())));
     tools.push(Box::new(

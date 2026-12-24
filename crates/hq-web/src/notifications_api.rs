@@ -114,6 +114,14 @@ fn approval_from_row(row: &rusqlite::Row) -> rusqlite::Result<Option<serde_json:
         };
     // The chat had read outside text when it asked: the apps then keep the card's full words in view before Allow.
     let tainted = row.get::<_, Option<bool>>(24)?.unwrap_or(false);
+    let taint_source = row.get::<_, Option<String>>(30)?;
+    let pattern = pattern.or_else(|| {
+        crate::standing_allow::typing_offer(
+            &tool,
+            &args,
+            tainted.then_some(taint_source.as_deref()),
+        )
+    });
     let read_first = read_first(summary.is_some(), summary_complete, tainted, verb.is_some());
     // The card offers "always allow this here" when the computer's own reading and the owner's
     // earlier approvals earned it. Nothing about the offer comes from the model.

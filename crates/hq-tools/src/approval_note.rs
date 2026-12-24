@@ -48,6 +48,7 @@ pub fn for_call(tool: &str, args: &Value) -> Option<String> {
         crate::pr_merge::TOOL => crate::pr_merge::describe(args),
         crate::helper_setup::TOOL => crate::helper_setup::describe(args),
         crate::host_run::TOOL => crate::host_run::describe(args),
+        crate::host_terminal::TOOL => crate::host_terminal::describe(args),
         crate::my_tool::TOOL => crate::my_tool::describe(args),
         crate::routines::TOOL => crate::routines::describe(args),
         crate::host_update::TOOL => crate::host_update::describe(args),
@@ -99,6 +100,7 @@ pub fn summary_with_completeness(tool: &str, args: &Value) -> Option<(Value, boo
             crate::browser::sign_in::summary(args).map(Some)
         }
         crate::host_run::TOOL => Some(crate::host_run::summary(args)),
+        crate::host_terminal::TOOL => Some(crate::host_terminal::summary(args)),
         crate::config_edit::CONFIG_TOOL => Some(crate::config_edit::summary(args)),
         crate::harness_session::unsandboxed::SPAWN_TOOL => {
             Some(Some(crate::harness_session::spawn_card::summary(args)))
@@ -331,6 +333,12 @@ pub fn title_for(tool: &str, args: &Value) -> Option<String> {
             return Some(match host() {
                 Some(h) => format!("HQ wants to run a command on {h}"),
                 None => "HQ wants to run a command on a computer".into(),
+            });
+        }
+        crate::host_terminal::TOOL => {
+            return Some(match host() {
+                Some(h) => format!("HQ wants to type into a terminal on {h}"),
+                None => "HQ wants to type into a terminal on a computer".into(),
             });
         }
         crate::host_update::TOOL => {
