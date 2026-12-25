@@ -1,5 +1,9 @@
 package example.hq.spike.ui.settings
 
+import android.content.Context
+import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -40,6 +44,7 @@ import example.hq.spike.data.LockboxState
 import example.hq.spike.data.NewLockboxKey
 import example.hq.spike.data.connectGoogle
 import example.hq.spike.data.finishGoogle
+import example.hq.spike.data.importLogins
 import example.hq.spike.data.lockbox
 import example.hq.spike.data.putLockboxKey
 import example.hq.spike.data.removeLockboxKey
@@ -55,14 +60,21 @@ import example.hq.spike.ui.shell.HqIcons
 import example.hq.spike.ui.shell.rememberWords
 import example.hq.spike.ui.theme.HqType
 import example.hq.spike.ui.theme.Mts
+import java.io.ByteArrayOutputStream
+import java.io.IOException
+import java.io.InputStream
 import java.time.Instant
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 private val Small = HqType.Caption.copy(fontSize = 13.sp, lineHeight = 18.sp)
 
 // Shapes to copy, the same in every language.
 private const val SITE_EXAMPLE = "api.example.com"
 private const val HEADER_EXAMPLE = "X-Api-Key"
+
+private const val LOGINS_FILE_MAX = 2 * 1024 * 1024
 
 /** What the owner can do on the page. Each change answers whether HQ took it. */
 internal class LockboxActions(
@@ -75,6 +87,8 @@ internal class LockboxActions(
     /** Begins a sign-in and opens Google; whether it got that far. */
     val onGoogle: suspend (GoogleSignIn) -> Boolean = { false },
     val onFinishGoogle: suspend (String) -> Boolean = { false },
+    /** Lets the owner pick the file a password manager exported. */
+    val onImport: () -> Unit = {},
 )
 
 /** Settings, Lockbox: the owner's keys for online tools, who else may use them and what did. The same page as the web's. */
@@ -107,6 +121,12 @@ internal fun LockboxPage() {
             busy = false
         }
     }
+    val pick = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) scope.launch {
+            val csv = withContext(Dispatchers.IO) { readLogins(context, uri) }
+            if (csv == null) error = failed else change { importLogins(csv) }
+        }
+    }
     LaunchedEffect(Unit) { load() }
     // The owner comes back from Google's page in the browser: what it put in is read then.
     LifecycleResumeEffect(Unit) {
@@ -133,8 +153,31 @@ internal fun LockboxPage() {
                 }
             },
             onFinishGoogle = { address -> change { finishGoogle(address) } },
+            // File apps name a CSV in several ways.
+            onImport = { pick.launch(arrayOf("text/*", "application/csv", "application/vnd.ms-excel", "application/octet-stream")) },
         ),
     )
+}
+
+/** The picked file's text, or null when it cannot be read or is far larger than a list of logins. */
+private fun readLogins(context: Context, uri: Uri): String? = try {
+    context.contentResolver.openInputStream(uri)?.use { it.readNBytesUpTo(LOGINS_FILE_MAX + 1) }?.takeIf { it.size <= LOGINS_FILE_MAX }?.toString(Charsets.UTF_8)
+} catch (e: IOException) {
+    null
+} catch (e: SecurityException) {
+    null
+}
+
+/** `InputStream.readNBytes` needs Android 13. */
+private fun InputStream.readNBytesUpTo(max: Int): ByteArray {
+    val out = ByteArrayOutputStream()
+    val piece = ByteArray(8 * 1024)
+    while (out.size() < max) {
+        val n = read(piece, 0, minOf(piece.size, max - out.size()))
+        if (n < 0) break
+        out.write(piece, 0, n)
+    }
+    return out.toByteArray()
 }
 
 /** The page drawn from what was read; tested without a server. */
@@ -161,9 +204,10 @@ internal fun LockboxContent(box: LockboxState?, unread: Boolean, busy: Boolean, 
         } else if (box.trouble != null) Words(box.trouble, warn = true)
 
         Label(stringResource(R.string.lockbox_items))
-        if (box.items.isEmpty()) Words(stringResource(R.string.lockbox_empty))
+        val keys = box.items.filterNot { it.login }
+        if (keys.isEmpty()) Words(stringResource(R.string.lockbox_empty))
         else Group {
-            box.items.forEachIndexed { i, item ->
+            keys.forEachIndexed { i, item ->
                 if (i > 0) Divider()
                 ItemRow(item, busy, actions, onAgain = { google = item.name })
             }
@@ -176,6 +220,8 @@ internal fun LockboxContent(box: LockboxState?, unread: Boolean, busy: Boolean, 
             Under { OutlineButton(stringResource(R.string.lockbox_google), Modifier.testTag("lockbox-google"), enabled = !busy) { google = "" } }
             Under { OutlineButton(stringResource(R.string.lockbox_add), Modifier.testTag("lockbox-add"), enabled = !busy) { adding = true } }
         }
+
+        Logins(box, busy, actions)
 
         if (box.permissions.isNotEmpty()) {
             Label(stringResource(R.string.lockbox_who))
@@ -201,13 +247,42 @@ internal fun LockboxContent(box: LockboxState?, unread: Boolean, busy: Boolean, 
     }
 }
 
+/** Logins HQ types into their own sites, and the way to bring them in. */
+@Composable
+private fun Logins(box: LockboxState, busy: Boolean, actions: LockboxActions) {
+    var find by remember { mutableStateOf("") }
+    Label(stringResource(R.string.lockbox_logins))
+    Words(stringResource(R.string.lockbox_logins_body))
+    box.imported?.let {
+        Words(stringResource(R.string.lockbox_imported, it.added.toString(), it.changed.toString(), it.same.toString(), it.leftOut.toString()))
+        Words(stringResource(R.string.lockbox_import_delete), warn = true)
+    }
+    if (box.items.count { it.login } > LockboxFacts.LOGINS_SHOWN) {
+        Column(Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
+            PlainField(stringResource(R.string.lockbox_find), find, "", true, fieldModifier = Modifier.testTag("lockbox-find")) { find = it }
+        }
+    }
+    val found = LockboxFacts.logins(box, find)
+    if (found.isNotEmpty()) Group {
+        found.take(LockboxFacts.LOGINS_SHOWN).forEachIndexed { i, item ->
+            if (i > 0) Divider()
+            ItemRow(item, busy, actions, onAgain = {})
+        }
+    }
+    val more = found.size - LockboxFacts.LOGINS_SHOWN
+    if (more > 0) Words(stringResource(R.string.lockbox_find_more, more.toString()))
+    Words(stringResource(R.string.lockbox_import_body))
+    Under { OutlineButton(stringResource(R.string.lockbox_import), Modifier.testTag("lockbox-import"), enabled = !busy) { actions.onImport() } }
+}
+
 /** A key by what the owner calls it, where it goes, and its two switches. Removing asks once more, since a key that is gone has to be typed again. */
 @Composable
 private fun ItemRow(item: LockboxItem, busy: Boolean, actions: LockboxActions, onAgain: () -> Unit) {
     var removing by remember(item.name) { mutableStateOf(false) }
     Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Text(item.label, style = HqType.BodyBold, color = Mts.Ink)
-        Text(stringResource(R.string.lockbox_only_to, item.sites.joinToString(", ")), style = Small, color = Mts.InkMuted)
+        if (item.account.isNotEmpty()) Text(item.account, style = Small, color = Mts.InkMuted)
+        Text(stringResource(if (item.login) R.string.lockbox_only_on else R.string.lockbox_only_to, item.sites.joinToString(", ")), style = Small, color = Mts.InkMuted)
         if (!item.on) Text(stringResource(R.string.lockbox_off), style = Small, color = Mts.Amber)
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             if (removing) {
@@ -238,10 +313,10 @@ private fun AddKey(box: LockboxState, busy: Boolean, onAdd: suspend (NewLockboxK
     val words = mapOf("key" to R.string.lockbox_key, "username" to R.string.lockbox_username, "password" to R.string.lockbox_password)
     Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp).testTag("lockbox-form"), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         PlainField(stringResource(R.string.lockbox_label), label, stringResource(R.string.lockbox_label_example), !busy, fieldModifier = Modifier.testTag("lockbox-label")) { label = it }
-        val name = LockboxFacts.nameFrom(label)
+        val name = LockboxFacts.nameFrom(label, send)
         if (box.items.any { it.name == name }) Text(stringResource(R.string.lockbox_replaces, name), style = HqType.BodySm, color = Mts.Amber)
         PlainField(stringResource(R.string.lockbox_sites), sites, SITE_EXAMPLE, !busy, fieldModifier = Modifier.testTag("lockbox-sites")) { sites = it }
-        Text(stringResource(R.string.lockbox_sites_hint), style = Small, color = Mts.InkMuted)
+        Text(stringResource(if (send == LockboxSend.Typed) R.string.lockbox_site_page_hint else R.string.lockbox_sites_hint), style = Small, color = Mts.InkMuted)
         Text(stringResource(R.string.lockbox_send), style = HqType.BodySmBold, color = Mts.Ink)
         LockboxSend.entries.forEach { s ->
             Row(

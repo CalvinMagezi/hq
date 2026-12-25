@@ -80,6 +80,7 @@ export function LockboxSection() {
       onGoogle={showGoogle}
       onBeginGoogle={begin}
       onFinishGoogle={(address) => void run(() => lockboxApi.finishGoogle(address), () => setGoogle(null))}
+      onImport={(csv) => void run(() => lockboxApi.importLogins(csv))}
       onDisallow={(p) => void run(() => lockboxApi.disallow(p))}
     />
   )

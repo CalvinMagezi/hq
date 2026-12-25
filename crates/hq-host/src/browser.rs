@@ -578,7 +578,7 @@ impl Progress {
 struct Under {
     ticket: Option<Ticket>,
     since: Option<(String, Seen)>,
-    store: Option<fill::Store>,
+    store: Option<fill::Source>,
     /// A helper's lend: its session, the lend's number and the sites it may act on.
     lent: Option<(String, u64, Vec<String>)>,
 }
@@ -736,7 +736,7 @@ fn act(
             let since = (session.clone(), GRANT.revokes(&session));
             browser_approval::consume(&method, params).map_err(approval_fail)?;
             let store = if steps.iter().any(fill::is_secret) {
-                let store = open()?;
+                let store = fill::Source::of(params, &steps, open)?;
                 fill::check_all(&store, &steps, &target.1)?;
                 Some(store)
             } else {

@@ -1,7 +1,7 @@
 // The Lockbox: the owner's keys for online tools (`/api/lockbox`, docs/security/LOCKBOX.md). Only the
 // owner's own apps may call these routes, and no answer ever holds a key.
 
-import { hqJson } from './hqAuth'
+import { hqFetch, hqJson, readJson } from './hqAuth'
 
 export const LOCKBOX_QUERY_KEY = ['lockbox'] as const
 
@@ -35,8 +35,20 @@ export interface LockboxUse {
   ok: boolean
 }
 
+/** What became of a file of logins: numbers only. */
+export interface Imported {
+  added: number
+  changed: number
+  same: number
+  left_out: number
+}
+
 export interface Lockbox {
   items: LockboxItem[]
+  /** Whose each website login is, by its name. */
+  accounts?: Record<string, string>
+  /** Only on the answer to an import. */
+  imported?: Imported
   shut: boolean
   /** Why nothing in it can be used now, in words. */
   trouble: string | null
@@ -72,6 +84,8 @@ const item = (name: string) => `/api/lockbox/items/${encodeURIComponent(name)}`
 export const lockboxApi = {
   show: () => hqJson<Lockbox>('/api/lockbox'),
   put: (key: NewKey) => hqJson<Lockbox>('/api/lockbox/items', 'POST', key),
+  /** The file a password manager exported, as it is. */
+  importLogins: (csv: string) => hqFetch('/api/lockbox/logins/import', { method: 'POST', body: csv }).then((r) => readJson<Lockbox>(r)),
   remove: (name: string) => hqJson<Lockbox>(item(name), 'DELETE'),
   setOn: (name: string, on: boolean) => hqJson<Lockbox>(`${item(name)}/on`, 'POST', { on }),
   setShut: (shut: boolean) => hqJson<Lockbox>('/api/lockbox/shut', 'POST', { shut }),
@@ -87,6 +101,8 @@ export const whoName = (who: LockboxWho): string =>
 const GOOGLE_SITE = 'oauth2.googleapis.com'
 export const isGoogle = (i: LockboxItem): boolean => i.kind === 'sign_in' && i.origins.some((o) => siteName(o) === GOOGLE_SITE)
 
+export const isLogin = (i: LockboxItem): boolean => i.kind === 'website_login'
+
 /** A site without the part every site has. */
 export const siteName = (origin: string): string => origin.replace(/^https:\/\//, '')
 
@@ -100,6 +116,10 @@ export function nameFrom(label: string): string {
     .slice(0, 48)
     .replace(/-+$/, '')
 }
+
+/** A website login's name is stricter: `my_shop`, starting with a letter, 32 at most. */
+export const loginNameFrom = (label: string): string =>
+  nameFrom(label).replace(/-/g, '_').replace(/^(?=\d)/, 'site_').slice(0, 32).replace(/_+$/, '')
 
 /** The sites typed in one box: separated by commas, spaces or lines. */
 export const sitesFrom = (text: string): string[] => text.split(/[\s,]+/).filter(Boolean)

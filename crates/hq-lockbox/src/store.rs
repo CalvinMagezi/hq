@@ -1,12 +1,14 @@
 //! The Lockbox itself: a folder of sealed items, the permissions, the record and the freeze.
 
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, OnceLock};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use crate::error::{LockboxError, Result};
 use crate::grants::{Access, Grant, Who};
-use crate::item::{Kind, Meta, NewItem, Secret, check_name};
+use crate::import::{Found, name_for};
+use crate::item::{Kind, Meta, NewItem, Secret, SendAs, check_name, field};
 use crate::keys::{Cached, KeySource, MasterKey, private_dir, write_private};
 use crate::record::{self, Use};
 use crate::seal::{SealedItem, open_file, seal_file};
@@ -42,6 +44,16 @@ pub struct Lockbox {
 pub struct Opened {
     pub meta: Meta,
     pub secret: Secret,
+}
+
+/// What [`Lockbox::import`] did, in numbers.
+#[derive(Debug, Default, PartialEq, Eq, serde::Serialize)]
+pub struct Imported {
+    pub added: usize,
+    pub changed: usize,
+    pub same: usize,
+    /// Values no item can hold.
+    pub refused: usize,
 }
 
 fn system_now() -> i64 {
@@ -196,6 +208,98 @@ impl Lockbox {
         self.write_item(&meta, secret, &self.key_or_new()?)?;
         self.note(&Who::Owner, &meta.name, "put in", true)?;
         Ok(meta)
+    }
+
+    /// Puts away the website logins a password manager exported. A new one starts switched off. One that
+    /// is here already gets the file's password and keeps its name and its switch.
+    pub fn import(&self, found: &[Found]) -> Result<Imported> {
+        let _lock = self.lock()?;
+        let key = self.key_or_new()?;
+        let mut taken: HashSet<String> = self.names().into_iter().collect();
+        let mut here: HashMap<(String, String), (Meta, Secret)> = HashMap::new();
+        for name in &taken {
+            // A broken one is passed over: it stays as it is, and the file's comes in beside it.
+            let Some((meta, secret)) = self.read_item(name).ok().and_then(|i| i.open(&key)) else {
+                continue;
+            };
+            if meta.kind == Kind::WebsiteLogin
+                && let Some(user) = secret.get(field::USERNAME).map(str::to_string)
+            {
+                for origin in &meta.origins {
+                    here.insert(
+                        (origin.clone(), user.clone()),
+                        (meta.clone(), secret.clone()),
+                    );
+                }
+            }
+        }
+        let mut done = Imported::default();
+        for one in found {
+            let old = here.get(&(one.origin.clone(), one.username.to_string()));
+            if let Some((meta, secret)) = old {
+                if secret.get(field::PASSWORD) == Some(one.password.as_str()) {
+                    done.same += 1;
+                    continue;
+                }
+                let (mut meta, mut secret) = (meta.clone(), secret.clone());
+                if secret.set(field::PASSWORD, one.password.clone()).is_err() {
+                    done.refused += 1;
+                    continue;
+                }
+                meta.updated_at = self.now();
+                self.write_item(&meta, &secret, &key)?;
+                done.changed += 1;
+                continue;
+            }
+            let name = name_for(&one.origin, |n| taken.contains(n));
+            let new = NewItem {
+                name: name.clone(),
+                label: one.origin.trim_start_matches("https://").to_string(),
+                kind: Kind::WebsiteLogin,
+                origins: vec![one.origin.clone()],
+                send_as: SendAs::Nowhere,
+                on: false,
+            };
+            let secret = Secret::new()
+                .with(field::USERNAME, one.username.clone())
+                .and_then(|s| s.with(field::PASSWORD, one.password.clone()));
+            // One odd row does not stop the rest.
+            let (Ok(meta), Ok(secret)) = (new.check(self.now()), secret) else {
+                done.refused += 1;
+                continue;
+            };
+            self.write_item(&meta, &secret, &key)?;
+            taken.insert(name);
+            done.added += 1;
+        }
+        self.note(
+            &Who::Owner,
+            "website logins",
+            &format!("{} brought in, {} changed", done.added, done.changed),
+            true,
+        )?;
+        Ok(done)
+    }
+
+    /// The account name of each website login, for the owner's own screen: two logins for one site look
+    /// alike without it. No tool may call this.
+    pub fn accounts_for_owner(&self) -> Result<HashMap<String, String>> {
+        let logins: Vec<Meta> = self
+            .list()
+            .into_iter()
+            .filter(|m| m.kind == Kind::WebsiteLogin)
+            .collect();
+        if logins.is_empty() || self.is_frozen() {
+            return Ok(HashMap::new());
+        }
+        let key = self.key()?;
+        Ok(logins
+            .into_iter()
+            .filter_map(|m| {
+                let (_, secret) = self.read_item(&m.name).ok()?.open(&key)?;
+                Some((m.name, secret.get(field::USERNAME)?.to_string()))
+            })
+            .collect())
     }
 
     /// Writes new values into an item that is there, for a sign-in that renewed itself.

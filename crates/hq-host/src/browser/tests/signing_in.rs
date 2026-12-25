@@ -326,3 +326,52 @@ fn listing_names_the_logins_and_no_value() {
     assert!(!text.contains("canary"), "{text}");
     assert!(saved.reads().is_empty());
 }
+
+/// A login out of HQ's Lockbox comes with the call: this computer's own store stays shut, the same
+/// site check holds, and the page cannot hand the value back.
+#[test]
+fn a_login_that_came_with_the_call_is_typed_and_kept_nowhere() {
+    let saved = Saved::new("other", ORIGIN, "not-this-one");
+    let dir = short_dir();
+    let s = server(dir.path());
+    let ext = fake_extension(s.socket_path(), "p1", echoing_reply);
+    wait_for_profiles(&s, 1);
+    let with = |origins: Value| {
+        let mut params = sign_in("acme");
+        params["lent_logins"] = json!({"acme": {
+            "origins": origins, "username": "owner-canary@example.com", "password": CANARY,
+        }});
+        params
+    };
+    let call = |session: &str, params: Value| {
+        let params = approved("browser.act_batch", session, params);
+        let shut = || panic!("this computer's own logins were opened");
+        answer_with(&s, "browser.act_batch", &params, &shut)
+    };
+    let done = call("s-lent", with(json!([ORIGIN]))).unwrap();
+    assert_eq!(done["ok"], true, "{done}");
+    assert!(!done.to_string().contains("canary"), "{done}");
+
+    for (origins, code) in [
+        (json!(["https://b.example"]), "origin_not_listed"),
+        (json!(["not a site"]), "invalid_params"),
+    ] {
+        assert_eq!(call("s-lent2", with(origins)).unwrap_err().0, code);
+    }
+    // One of its own beside a lent one still comes from this computer.
+    let mut both = with(json!([ORIGIN]));
+    both["steps"][0]["secret"]["name"] = json!("other");
+    let both = approved("browser.act_batch", "s-both", both);
+    saved.call(&s, "browser.act_batch", &both).unwrap();
+    assert_eq!(saved.reads(), ["other__username"]);
+    drop(s);
+    let typed: Vec<Value> = ext
+        .join()
+        .unwrap()
+        .into_iter()
+        .filter(|m| m["step"]["kind"] == "fill_secret")
+        .collect();
+    assert_eq!(typed.len(), 4);
+    assert_eq!(typed[1]["step"]["value"], CANARY);
+    assert_eq!(typed[1]["step"]["allow_origins"], json!([ORIGIN]));
+}

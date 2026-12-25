@@ -203,3 +203,30 @@ fn private_hosts_go_in_allow_private_and_public_ones_in_allow() {
         Some("https://app.example.com")
     );
 }
+
+/// A login that came with the call is used instead of a file of that name, and leaves none behind.
+#[test]
+fn a_login_from_the_lockbox_reaches_the_lane_and_no_file() {
+    let (l, dir) = lanes_with(FAKE);
+    let mut p = json!({"target": "http://localhost:3000", "profiles": ["shop"], "lent_logins": {"shop": {
+        "origins": ["http://localhost:3000"], "username": "sam@example.com", "password": "s3cret-word"}}});
+    let r = l.open(&p).unwrap();
+    assert!(!r.to_string().contains("s3cret"));
+    fn files(dir: &std::path::Path, out: &mut Vec<String>) {
+        for e in std::fs::read_dir(dir).unwrap().flatten() {
+            if e.path().is_dir() {
+                files(&e.path(), out);
+            } else {
+                out.push(String::from_utf8_lossy(&std::fs::read(e.path()).unwrap()).into());
+            }
+        }
+    }
+    let mut kept = Vec::new();
+    files(dir.path(), &mut kept);
+    assert!(
+        kept.iter()
+            .all(|t| !t.contains("s3cret") && !t.contains("sam@"))
+    );
+    p["lent_logins"]["shop"]["origins"] = json!([]);
+    assert_eq!(l.open(&p).unwrap_err().0, "bad_profile");
+}
