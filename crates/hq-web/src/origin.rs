@@ -169,6 +169,7 @@ const ALWAYS_NEEDS_HEADER: &[&str] = &[
     "/api/harness-sessions/*/unwatch",
     "/api/harness-sessions/*/answer",
     "/api/workbench/",
+    "/api/screen/",
     "/api/notifications/*/answer",
     "/api/notifications/*/action",
     // The owner's "I checked this, it is safe" clears what taints the chat's next turn.

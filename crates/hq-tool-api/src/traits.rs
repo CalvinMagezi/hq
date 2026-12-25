@@ -286,6 +286,11 @@ mod tests {
             // agents. `canvas` writes design notes and obeys the folder rules (`VaultWrite`).
             "canvas",
             "canvas_look",
+            // The owner's keys and sign-ins. Neither answers an outside agent until the owner has
+            // tapped a card for that item (`hq_tools::lockbox::door`), and then it only looks.
+            "google",
+            "lockbox",
+            "lockbox_call",
             // What one agent warns the next about. An agent with its own key is who it is for.
             "trail_marks",
         ];
@@ -321,8 +326,15 @@ mod tests {
         for name in names(Trait::KeyTasks) {
             assert!(has(name, Trait::KeyAgent), "agent lost {name} from tasks");
         }
-        // Nothing the owner must approve, nothing that starts or reaches outside HQ.
+        // Nothing the owner must approve, nothing that starts or reaches outside HQ. The two that use
+        // the owner's keys can do both for HQ itself; for an agent's key they refuse every call that
+        // sends, shares, changes or deletes (`hq-mcp/tests/lockbox_from_outside.rs`).
+        let refuses_outsiders = ["google", "lockbox_call"];
         for name in names(Trait::KeyAgent) {
+            if refuses_outsiders.contains(name) {
+                assert!(has(name, Trait::OwnerAttested), "{name}");
+                continue;
+            }
             for t in [
                 Trait::ZoneB,
                 Trait::ZoneC,

@@ -33,6 +33,10 @@ fn call(args: Value) -> Call {
     Call::parse(&args).unwrap()
 }
 
+async fn sent(lockbox: &Lockbox, call: Call) -> Result<Value> {
+    send(lockbox, call, &Door::Chat, &Value::Null).await
+}
+
 #[tokio::test]
 async fn the_key_goes_out_and_never_comes_back() {
     let server = MockServer::start().await;
@@ -46,7 +50,7 @@ async fn the_key_goes_out_and_never_comes_back() {
         .mount(&server)
         .await;
     let (_tmp, lockbox) = rig(&server.uri());
-    let out = send(
+    let out = sent(
         &lockbox,
         call(json!({"item": "acme", "url": format!("{}/v1/me", server.uri())})),
     )
@@ -75,14 +79,14 @@ async fn a_redirect_or_another_site_never_gets_the_key() {
         .mount(&server)
         .await;
     let (_tmp, lockbox) = rig(&server.uri());
-    let err = send(
+    let err = sent(
         &lockbox,
         call(json!({"item": "acme", "url": format!("{}/x", server.uri())})),
     )
     .await
     .unwrap_err();
     assert!(err.to_string().contains("redirect"), "{err}");
-    let err = send(
+    let err = sent(
         &lockbox,
         call(json!({"item": "acme", "url": format!("{}/x", elsewhere.uri())})),
     )
@@ -101,7 +105,7 @@ async fn an_error_that_names_the_key_is_cleaned_too() {
         .mount(&server)
         .await;
     let (_tmp, lockbox) = rig(&server.uri());
-    let out = send(&lockbox, call(json!({"item": "acme", "url": server.uri()})))
+    let out = sent(&lockbox, call(json!({"item": "acme", "url": server.uri()})))
         .await
         .unwrap();
     assert_eq!(out["status"], 401);
@@ -197,7 +201,7 @@ fn headers_that_change_the_request_are_refused() {
 
 #[tokio::test]
 async fn a_change_without_the_owners_yes_does_not_run() {
-    let err = LockboxCallTool
+    let err = LockboxCallTool { door: Door::Chat }
         .execute(json!({
             "item": "acme", "method": "DELETE", "url": "https://api.example.com/x",
             "_hq_owner_approved": "guess"

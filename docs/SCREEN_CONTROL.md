@@ -1,0 +1,72 @@
+---
+audience: owner
+order: 33
+summary: "See a computer's screen and click and type on it from your phone, or let HQ do it."
+updated: 2026-12-24
+---
+
+# Controlling a computer's screen
+
+You can see the screen of any computer HQ is connected to, and click and type on it, from the
+phone app or the web. HQ can do the same in chat. Nothing else is installed: the computer's own HQ
+host does the work and the pictures travel over the link you already have to it. There is no relay
+and no third-party remote desktop.
+
+## Set up a computer, once
+
+**macOS.** Run `hq host install` once if you have not. It gives `hq` a signing identity that stays
+the same across updates, so macOS keeps the permissions. Then, in System Settings, Privacy and
+Security, turn on `hq` under **Screen Recording** and under **Accessibility**, and restart the
+host. The Screen page says which of the two is missing.
+
+**Linux.** The host needs an X11 session and must know where it is. If it runs as a user service
+and the Screen page says there is no screen, run
+`systemctl --user import-environment DISPLAY XAUTHORITY` from a terminal inside the desktop, then
+restart the service. Wayland is not supported yet.
+
+A computer needs a release with screen control before it shows up as able to do it.
+
+## From your phone or the web
+
+Open **Settings, Devices, Computer screens** (or `/screen`), and pick a computer.
+
+| Do this | To |
+|---|---|
+| Tap | click |
+| Tap twice | double click |
+| Hold | right click |
+| Hold, then move | drag |
+| Swipe | scroll |
+| Pinch with two fingers | zoom your view (nothing is sent) |
+
+Type in the box and press **Type** or **Type and Enter**. The keys row has Enter, Tab, Escape,
+Backspace, copy, paste and the arrows. The picture refreshes by itself and stops while the page is
+hidden. It is a series of still pictures, not video.
+
+## HQ doing it
+
+Ask in chat, for example "open the sign-in page on the laptop and click Authorize". HQ uses the
+`computer_screen` tool. The first time it wants to click or type on a computer you get one card,
+good for 30 minutes on that computer. **Stop everything** ends it at once. HQ looking at a screen
+needs no card, and the picture goes to the model you are chatting with, like any other picture HQ
+looks at.
+
+A step that pays, sends or deletes is marked by HQ and asks again, even inside those 30 minutes.
+
+While HQ is clicking or typing, and for five seconds after, HQ's server takes no yes: an Approve or
+an answer pressed then is turned down with "press again". This stops HQ answering its own card
+through a window on that computer. It does not stop HQ typing into its own chat or changing some
+other setting on screen, so do not leave HQ's app open on a computer you let it drive for work you
+would not trust it with.
+
+With **Skip permissions** on there is no card. See
+[security/SKIP_PERMISSIONS.md](security/SKIP_PERMISSIONS.md#screens) for what still waits.
+
+The tool is only offered to HQ's own chat. Helpers and outside agents cannot use it.
+
+## Limits
+
+- A computer in lockdown refuses both looking and clicking.
+- No live video, no finding a button by its name, no phones, no voice yet.
+- A locked Mac or a sleeping laptop lid can stop screen capture. The host keeps the display awake
+  while you are looking, but it does not unlock the computer.

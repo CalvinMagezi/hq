@@ -998,6 +998,8 @@ private fun Devices(ui: SettingsUi, actions: SettingsActions) {
     Page {
         // Pairing does not need the web app to be up, so its rows come before the check for it.
         PairRows()
+        val openWeb = LocalOpenWeb.current
+        ScreenRow { openWeb(WebPage.Screen) }
         AccountRows(ui, actions)
         serverRow(example.hq.spike.ui.shell.rememberWords(), androidx.compose.ui.platform.LocalContext.current)?.let { Box(Modifier.padding(top = 12.dp)) { Facts(listOf(FactRow(it.title, it.status))) } }
         val d = ui.snap.devices

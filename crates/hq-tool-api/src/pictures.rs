@@ -24,6 +24,7 @@ pub const TOOLS: &[&str] = &[
     "pdf_sign",
     "browser",
     "helper_browser",
+    "computer_screen",
 ];
 
 /// The picture files `tool` returned in `value`, taken out of it so they are not printed as text.

@@ -144,15 +144,23 @@ async fn a_pass_in_memory_still_goes_through_the_lockbox() {
     keep(&lockbox, &pending, &answer(Some("planted-refresh"))).unwrap();
     let meta = lockbox.meta("frozen").unwrap();
     seed_pass("frozen", meta.updated_at, "planted-pass");
-    let signed = pass(&lockbox, "frozen", Access::Read, "look")
-        .await
-        .unwrap();
+    let open = || lockbox.open("frozen", &hq_lockbox::Who::Hq, Access::Read, "look");
+    let signed = pass(&open().unwrap()).await.unwrap();
     assert_eq!(signed.token.as_str(), "planted-pass");
     assert!(signed.edits_only_its_own_files());
     lockbox.freeze().unwrap();
-    assert!(
-        pass(&lockbox, "frozen", Access::Read, "look")
-            .await
-            .is_err()
-    );
+    assert!(open().is_err());
+}
+
+#[test]
+fn a_pass_that_leaves_hq_can_only_look() {
+    let all = Reach::ReadAndSave.scopes();
+    let only = looking_scopes(&all).unwrap();
+    assert!(only.contains("gmail.readonly") && only.contains("drive.readonly"));
+    assert!(only.split(' ').all(|s| s.ends_with(".readonly")), "{only}");
+    assert!(only_looks(&only));
+    // Google said it gave more than was asked for, or did not say.
+    assert!(!only_looks(&all));
+    assert!(!only_looks(""));
+    assert!(looking_scopes("https://www.googleapis.com/auth/drive").is_err());
 }

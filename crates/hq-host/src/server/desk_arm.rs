@@ -1,5 +1,6 @@
-//! The `desktop.*`, `e2e.*` and `browser.*` arm of the request match, kept out of `server.rs` (at its line
-//! cap) so it can also know whether the host is locked down: a locked host opens no browser lane.
+//! The `desktop.*`, `e2e.*`, `browser.*` and `screen.*` arm of the request match, kept out of `server.rs` (at its line
+//! cap) so it can also know whether the host is locked down: a locked host opens no browser lane
+//! and neither shows its screen nor takes clicks and keys.
 
 use super::{Conn, body};
 use crate::proto::ErrorBody;
@@ -17,6 +18,20 @@ impl Conn {
                     lock.reason
                 ),
             ));
+        }
+        if method.starts_with("screen.") {
+            if method != "screen.status"
+                && let Some(lock) = self.host.lockdown_status()
+            {
+                return Err(body(
+                    "locked_down",
+                    format!(
+                        "this host is locked down ({}); its screen is closed until it is unlocked there",
+                        lock.reason
+                    ),
+                ));
+            }
+            return hq_screen::call(method, params).map_err(|(code, message)| body(code, message));
         }
         if method.starts_with("browser.") {
             if let Some(lock) = self.host.lockdown_status() {

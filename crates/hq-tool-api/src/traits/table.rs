@@ -130,6 +130,7 @@ pub(super) const TABLE: &[(&str, &[Trait])] = &[
     ("host_update", &[]),
     ("job_card", &[ZoneC, OwnerAttested]),
     ("my_tool", &[UntrustedSource, ZoneC, NoticeR3, OwnerAttested]),
+    ("computer_screen", &[UntrustedSource, OwnerAttested]),
     ("phone_adb", &[OwnerAttested]),
     ("pr_merge", &[ZoneB, OwnerAttested]),
     ("report_blocked", &[KeySession, OwnToolNoAsk]),
@@ -281,9 +282,9 @@ pub(super) const TABLE: &[(&str, &[Trait])] = &[
     ("web_fetch", &[UntrustedSource, SeenUrlSource, NoticeR1, EagerPhone]),
     ("web_search", &[UntrustedSource, SeenUrlSource, EagerPhone, CapabilityFloor]),
     // lockbox
-    ("google", &[UntrustedSource, Outward, OwnerAttested]),
-    ("lockbox", &[]),
-    ("lockbox_call", &[UntrustedSource, Outward, OwnerAttested]),
+    ("google", &[KeyAgent, KeySession, OwnToolNoAsk, UntrustedSource, Outward, OwnerAttested]),
+    ("lockbox", &[KeyAgent, KeySession, OwnToolNoAsk]),
+    ("lockbox_call", &[KeyAgent, KeySession, OwnToolNoAsk, UntrustedSource, Outward, OwnerAttested]),
     // workspace
     ("google_workspace", &[ConnectorConfirm, UntrustedSource, ZoneB, Outward]),
     // (the chat's own tools, not HqTools)

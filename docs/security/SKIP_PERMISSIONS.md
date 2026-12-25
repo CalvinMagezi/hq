@@ -56,6 +56,15 @@ such check; its own guide keeps that mode for isolated machines because of it.
 The two lists are two constants in `crates/hq-tools/src/skip_rules.rs`: `ALWAYS_HELD` and
 `HELD_AFTER_OUTSIDE_TEXT`. The gate, the helpers and the list in the app all read them.
 
+## Screens
+
+HQ clicking on a computer's screen (`docs/SCREEN_CONTROL.md`) is covered like a command, with one
+limit that matters: a click is only a place on a picture, so HQ cannot tell a Send or Pay button from
+any other. It holds what the step says of itself (`effect`: pay or send always, delete after outside
+text) and what the typed words say, read as a command. **A click or a keystroke HQ does not mark runs.**
+A look at a screen counts as text from outside, since a screen can show a web page or a mail. And
+while HQ's hands are on a screen the server takes no yes, so it cannot press its own buttons.
+
 ## What nothing opens
 
 - Wiping a whole disk, a home folder or the vault. HQ refuses and nobody is asked.

@@ -246,6 +246,25 @@ internal fun ActivityRow(onOpen: () -> Unit) {
     }
 }
 
+/** Opens the web page that shows a computer's screen. */
+@Composable
+internal fun ScreenRow(onOpen: () -> Unit) {
+    Column(Modifier.padding(top = 12.dp)) {
+        Group {
+            Row(
+                Modifier.fillMaxWidth().heightIn(min = 64.dp).clickable(role = Role.Button, onClick = onOpen).padding(horizontal = 16.dp, vertical = 8.dp),
+                horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(Modifier.weight(1f)) {
+                    Text(stringResource(R.string.web_screen), style = HqType.BodyBold, color = Mts.Ink)
+                    Text(stringResource(R.string.screen_row_text), style = Small, color = Mts.InkMuted)
+                }
+                Icon(HqIcons.ChevronRight, null, Modifier.size(18.dp), tint = Mts.InkMuted)
+            }
+        }
+    }
+}
+
 @Composable
 private fun TapRow(onClick: () -> Unit, content: @Composable () -> Unit) {
     Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).clickable(role = Role.Button, onClick = onClick).padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) { content() }

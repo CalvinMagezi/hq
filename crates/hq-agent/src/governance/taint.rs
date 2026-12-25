@@ -187,12 +187,14 @@ pub fn is_soft_source(source: &str) -> bool {
 }
 
 /// Tools whose output comes from the owner's own computers and what is plugged into them. It counts
-/// as outside text for every rule but two: an allow to type in a terminal would end at the first line
-/// the terminal printed if that alone paused it, and a new file would ask after any look around.
+/// as outside text for every rule but these: an allow to type in a terminal would end at the first
+/// line the terminal printed if that alone paused it, a new file would ask after any look around, and
+/// a look at a screen would end HQ's control of it at the first picture.
 const OWN_COMPUTER_SOURCES: &[&str] = &[
     hq_tools::host_run::TOOL,
     hq_tools::host_terminal::TOOL,
     hq_tools::host_file::TOOL,
+    hq_tools::computer_screen::TOOL,
 ];
 
 /// Whether `source` is only the owner's own computer speaking.

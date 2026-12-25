@@ -45,7 +45,7 @@ async fn rig(name: &str, scopes: &str) -> Rig {
     sign_in::seed_pass(name, lockbox.meta(name).unwrap().updated_at, TOKEN);
     let service = methods::Service::read("drive", &methods::sample(&server.uri())).unwrap();
     Rig {
-        tool: GoogleTool::new(vault),
+        tool: GoogleTool::new(vault, Door::Chat),
         _tmp: tmp,
         lockbox,
         server,
@@ -60,6 +60,7 @@ impl Rig {
             .run_with(
                 &self.lockbox,
                 &call,
+                &args,
                 asked,
                 &self.service,
                 &self.server.uri(),

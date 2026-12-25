@@ -1,0 +1,227 @@
+//! Who is at the Lockbox, and what they need before it opens for them.
+//!
+//! HQ in the owner's own chat needs nothing: the owner put the item in for it. Everybody who comes in
+//! over MCP (a coding helper, an outside agent with its own key, a claude.ai connection, a program on
+//! another of the owner's devices) is named from what the gateway proved, never from what the call
+//! says, and needs the owner's permission for each item. The first use files one card; the owner's
+//! signed yes becomes a permission that lasts until they take it back in Settings.
+
+use std::sync::Arc;
+use std::time::Duration;
+
+use anyhow::{Context as _, Result, bail};
+use hq_core::types::{ValueItem, ValueKind};
+use hq_db::actors::{self, Kind};
+use hq_db::{Database, approval_requests, value_items};
+use hq_lockbox::{Access, Lockbox, Meta, Opened, Who};
+use serde_json::Value;
+use value_items::RequestState;
+
+pub const SOURCE: &str = "lockbox";
+const KEY_PREFIX: &str = "lockbox:";
+const KEY_SEP: char = '\u{1f}';
+/// Cards one caller may have waiting at once.
+const MAX_WAITING_PER_CALLER: i64 = 3;
+/// How long a card, and a decline, lasts.
+const REQUEST_TTL_HOURS: i64 = 24;
+/// How long a tool call waits for the owner. An MCP client gives up near a minute.
+const WAIT: Duration = if cfg!(test) {
+    Duration::from_millis(50)
+} else {
+    Duration::from_secs(30)
+};
+const POLL: Duration = Duration::from_millis(500);
+/// Characters of a name put on a card.
+const MAX_NAME_CHARS: usize = 40;
+
+/// What a caller with no card of its own hears about a change.
+pub(crate) const NOT_FROM_HERE: &str = "Not done: from here only looking runs. Sending, sharing, \
+    deleting and other changes to the owner's accounts are done by HQ in the owner's chat, which asks \
+    them first. Say in your report what should be done.";
+
+/// The way a call came in.
+#[derive(Clone)]
+pub enum Door {
+    /// HQ's own chat.
+    Chat,
+    /// The MCP server.
+    Mcp(Arc<Database>),
+}
+
+impl Door {
+    pub fn is_outside(&self) -> bool {
+        matches!(self, Self::Mcp(_))
+    }
+
+    /// Opens `item` for whoever made the call. `approved`: the owner said yes to exactly this call.
+    pub async fn open(
+        &self,
+        lockbox: &Lockbox,
+        args: &Value,
+        item: &Meta,
+        access: Access,
+        what: &str,
+        approved: bool,
+    ) -> Result<Opened> {
+        let Self::Mcp(db) = self else {
+            return Ok(lockbox.open(&item.name, &Who::Hq, access, what)?);
+        };
+        let who = caller(db, args.get(actors::ACTOR_ARG).and_then(Value::as_str))?;
+        if approved {
+            return Ok(lockbox.open_approved(&item.name, &who, what)?);
+        }
+        let deadline = tokio::time::Instant::now() + WAIT;
+        loop {
+            match ask(db, lockbox, &who, item, access)? {
+                Answer::Yes => return Ok(lockbox.open(&item.name, &who, access, what)?),
+                Answer::No => bail!(
+                    "The owner declined this for {}. Do not ask again; ask them what they want instead.",
+                    item.label
+                ),
+                Answer::Waiting if tokio::time::Instant::now() >= deadline => bail!(
+                    "Not done yet: HQ asked the owner whether {who} may use {}. Tell them it waits in \
+                     HQ, then make the same call again: it runs once they approve.",
+                    item.label
+                ),
+                Answer::Waiting => tokio::time::sleep(POLL).await,
+            }
+        }
+    }
+}
+
+/// The name the owner knows a caller by, one per kind of caller, so an agent key called like a device
+/// is never taken for it. All helpers of one kind on one computer share a name: a new helper is not a
+/// new question.
+pub fn caller(db: &Database, actor: Option<&str>) -> Result<Who> {
+    let actor = actor.context("HQ could not tell who is asking, so nothing was opened")?;
+    let id = actor.split_once([':', '@']).map_or(actor, |(_, id)| id);
+    Ok(match actors::kind_of(actor) {
+        Some(Kind::Helper) => {
+            let row = db
+                .with_conn(|c| hq_db::harness_sessions_registry::get(c, id))?
+                .context("that helper is not running")?;
+            Who::Agent(format!(
+                "{} helpers on {}",
+                shown(&row.harness),
+                shown(&row.host)
+            ))
+        }
+        Some(Kind::AgentKey) => Who::Agent(format!("{} (its own key)", shown(id))),
+        Some(Kind::Grant) => {
+            let label = db
+                .with_conn(|c| hq_db::mcp_connector::list_grants(c, false, 0))?
+                .into_iter()
+                .find(|g| g.id == id)
+                .context("that connection has ended")?
+                .label;
+            Who::Agent(format!("{} (connection {})", shown(&label), short(id)))
+        }
+        Some(Kind::OwnerDevice) => {
+            let label = hq_db::bridge::list(db, false)?
+                .into_iter()
+                .find(|p| p.id.starts_with(id))
+                .context("that device is not paired")?
+                .label;
+            Who::Device(format!("{} (device {})", shown(&label), short(id)))
+        }
+        Some(Kind::Env) if actor == actors::env("full") => {
+            Who::Agent("a program with HQ's main key".into())
+        }
+        _ => bail!("this key may not use the Lockbox"),
+    })
+}
+
+fn shown(name: &str) -> String {
+    name.chars()
+        .filter(|c| !c.is_control() && !hq_db::tasks::has_hidden_chars(&c.to_string()))
+        .take(MAX_NAME_CHARS)
+        .collect()
+}
+
+fn short(id: &str) -> String {
+    id.chars().take(6).collect()
+}
+
+/// Where a permission stands.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Answer {
+    Yes,
+    No,
+    /// A card waits for the owner.
+    Waiting,
+}
+
+/// Whether `who` may use `item`, filing a card the first time. A yes the owner has signed becomes the
+/// permission here and nowhere else.
+pub fn ask(
+    db: &Database,
+    lockbox: &Lockbox,
+    who: &Who,
+    item: &Meta,
+    access: Access,
+) -> Result<Answer> {
+    if lockbox.may(who, &item.name, access)? {
+        return Ok(Answer::Yes);
+    }
+    let word = match access {
+        Access::Read => "read",
+        Access::Change => "change",
+    };
+    let prefix = format!("{KEY_PREFIX}{who}{KEY_SEP}");
+    // The item's own time is part of the key: a yes for one key is not a yes for its successor.
+    let key = format!(
+        "{prefix}{}{KEY_SEP}{word}{KEY_SEP}{}",
+        item.name, item.created_at
+    );
+    let latest = value_items::latest_engagement_by_dedup(db, &key)?;
+    let now = chrono::Utc::now();
+    let unspent = latest.as_ref().is_some_and(|l| {
+        l.engagement.as_deref() == Some("approved") && l.expires_at.is_none_or(|at| at > now)
+    });
+    if unspent && value_items::is_signed_approval(db, &key)? {
+        // Written before the yes is used up, so a failed write loses nothing.
+        lockbox.allow(who.clone(), &item.name, access, None)?;
+        value_items::consume_approval(db, &key)?;
+        return Ok(Answer::Yes);
+    }
+    match RequestState::from_latest(latest, now) {
+        RequestState::Declined => return Ok(Answer::No),
+        RequestState::Wait => return Ok(Answer::Waiting),
+        RequestState::Ask => {}
+    }
+    if value_items::count_waiting_with_prefix(db, &prefix)? >= MAX_WAITING_PER_CALLER {
+        bail!("{MAX_WAITING_PER_CALLER} requests from {who} already wait for the owner");
+    }
+    let mut card = ValueItem::new(
+        SOURCE,
+        ValueKind::ActionNeeded,
+        format!("Let {who} use {}?", item.label),
+        words(who, item, access),
+    )
+    .with_dedup_key(key);
+    card.expires_at = Some(now + chrono::Duration::hours(REQUEST_TTL_HOURS));
+    approval_requests::file(db, &card)?;
+    Ok(Answer::Waiting)
+}
+
+fn words(who: &Who, item: &Meta, access: Access) -> String {
+    let may = match access {
+        Access::Read => {
+            "It could read whatever this sign-in or key can read. It could not send, share, change or \
+             delete anything."
+        }
+        Access::Change => {
+            "It could read whatever this sign-in or key can read, and save things only you can see. \
+             Sending, sharing and deleting would still ask you each time."
+        }
+    };
+    format!(
+        "{who} asks to use \"{}\", for {}. {may} It never gets the key itself. This lasts until you \
+         take it back in Settings, Lockbox. If you did not ask for this, dismiss it.",
+        item.label,
+        item.origins.join(", ")
+    )
+}
+
+#[cfg(test)]
+mod tests;

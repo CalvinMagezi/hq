@@ -1,0 +1,36 @@
+[package]
+name = "hq-screen"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "See and control the screen of the computer it runs on: stills, pointer and keys (a leaf crate)"
+
+[lib]
+name = "hq_screen"
+path = "src/lib.rs"
+
+[dependencies]
+base64 = { workspace = true }
+hex = { workspace = true }
+image = { version = "0.25", default-features = false, features = ["jpeg"] }
+serde = { workspace = true }
+serde_json = { workspace = true }
+sha2 = { workspace = true }
+
+# Linux desktops over X11. Android is `target_os = "android"`, so it is not included.
+[target.'cfg(target_os = "linux")'.dependencies]
+x11rb = { version = "0.14", default-features = false, features = ["randr", "xtest"] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2-core-foundation = { version = "0.3.2", default-features = false, features = ["std", "CFCGTypes"] }
+objc2-core-graphics = { version = "0.3.2", default-features = false, features = [
+    "std",
+    "CGDirectDisplay",
+    "CGError",
+    "CGEvent",
+    "CGEventSource",
+    "CGEventTypes",
+    "CGRemoteOperation",
+    "CGWindow",
+] }
+tempfile = { workspace = true }

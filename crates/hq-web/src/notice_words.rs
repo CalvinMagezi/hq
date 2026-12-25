@@ -55,6 +55,7 @@ fn tool_label(tool: &str) -> &'static str {
         "host_run" => "Run a command on a computer",
         "host_file" => "Put a file on a computer",
         "host_terminal" => "Type into a terminal on a computer",
+        "computer_screen" => "Click and type on a computer",
         "host_update" => "Update HQ on a computer",
         "host_send" => "Type into a helper",
         "bash" => "Run a command",

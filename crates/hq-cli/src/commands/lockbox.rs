@@ -39,6 +39,19 @@ pub enum LockboxAction {
     Shut,
     /// Open it again after `shut` or Stop everything
     Open,
+    /// Run a program with a one-hour pass to your Google account, such as `hq lockbox run -- gws
+    /// drive files list`. The pass can only look
+    Run {
+        /// Which Google sign-in, when there are several
+        #[arg(long, default_value = "")]
+        account: String,
+        /// The variable the program reads its pass from
+        #[arg(long = "env", default_value = "GOOGLE_WORKSPACE_CLI_TOKEN")]
+        variable: String,
+        /// The program and its words, after `--`
+        #[arg(last = true, required = true)]
+        command: Vec<String>,
+    },
 }
 
 #[cfg(not(unix))]
@@ -144,6 +157,7 @@ pub fn run(action: LockboxAction) -> Result<()> {
             lockbox.freeze()?;
             println!("The Lockbox is shut.");
         }
+        LockboxAction::Run { .. } => bail!("run by `lockbox_run`"),
         LockboxAction::Open => {
             lockbox.unfreeze()?;
             println!("The Lockbox is open.");

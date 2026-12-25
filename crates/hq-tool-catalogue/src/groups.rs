@@ -55,6 +55,7 @@ pub(crate) const CATALOGUE: &[ToolSpec] = &[
     spec("trace", Surfaces::Mcp, trace).db(),
     spec("egress_report", Surfaces::Both, egress_report).db(),
     spec("browser", Surfaces::Chat, browser).db(),
+    spec("computer_screen", Surfaces::Chat, computer_screen),
     spec("helper_browser", Surfaces::Mcp, helper_browser),
     spec("background_turns", Surfaces::Both, background_turns).db(),
     spec("subagent_runs", Surfaces::Both, subagent_runs).db(),
@@ -81,7 +82,7 @@ pub(crate) const CATALOGUE: &[ToolSpec] = &[
     #[cfg(feature = "gws")]
     spec("google_workspace", Surfaces::Mcp, google_workspace),
     spec("github", Surfaces::Both, github),
-    spec("lockbox", Surfaces::Chat, lockbox),
+    spec("lockbox", Surfaces::Both, lockbox),
     spec("advisor", Surfaces::Chat, advisor).db(),
     // The machine.
     spec("coding", Surfaces::Both, coding_files),
@@ -133,6 +134,12 @@ fn look_at_image(s: &ToolServices) -> Tools {
     vec![Box::new(hq_tools::look_at_image::LookAtImageTool::new(
         s.vault_path.clone(),
     ))]
+}
+
+/// The owner's computers' screens, to see and to click and type on. Chat only: it shows pictures,
+/// and nothing outside the owner's own chat may drive their computer.
+fn computer_screen(_: &ToolServices) -> Tools {
+    vec![Box::new(hq_tools::computer_screen::ComputerScreenTool)]
 }
 
 /// Fill and sign PDF forms. Chat only: a connector or helper over MCP never writes on a form in
@@ -522,12 +529,21 @@ fn github(s: &ToolServices) -> Tools {
     hq_tools::github::create_github_tools(&repos)
 }
 
-/// The owner's keys, by name. The chat only: a helper or an outside agent asks for its own.
+/// The owner's keys, by name. HQ's own chat uses them as it is; whoever comes in over MCP needs the
+/// owner's permission for each one (`lockbox::door`).
 fn lockbox(s: &ToolServices) -> Tools {
+    use hq_tools::lockbox::door::Door;
+    let door = match s.surface {
+        Surface::Chat => Door::Chat,
+        Surface::Mcp => Door::Mcp(s.db()),
+    };
     vec![
-        Box::new(hq_tools::google::GoogleTool::new(s.vault_path.clone())),
-        Box::new(hq_tools::lockbox::LockboxTool),
-        Box::new(hq_tools::lockbox::LockboxCallTool),
+        Box::new(hq_tools::google::GoogleTool::new(
+            s.vault_path.clone(),
+            door.clone(),
+        )),
+        Box::new(hq_tools::lockbox::LockboxTool { door: door.clone() }),
+        Box::new(hq_tools::lockbox::LockboxCallTool { door }),
     ]
 }
 

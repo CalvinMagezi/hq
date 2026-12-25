@@ -32,6 +32,7 @@ pub mod capabilities;
 pub mod charter;
 pub mod chat_scrub;
 pub mod collection_tip;
+pub mod computer_screen;
 pub mod config_edit;
 pub mod contacts;
 pub mod context_gateway;

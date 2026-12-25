@@ -11,6 +11,7 @@ members = [
     "crates/hq-bridge",
     "crates/hq-net",
     "crates/hq-mods",
+    "crates/hq-screen",
     "crates/hq-tunnel",
     "crates/hq-edge",
     "crates/hq-syntax",
