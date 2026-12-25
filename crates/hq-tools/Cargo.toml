@@ -43,6 +43,7 @@ sha2 = { workspace = true }
 gix = { optional = true, version = "0.91", default-features = false, features = ["sha1", "blocking-network-client", "blocking-http-transport-reqwest-rust-tls", "worktree-mutation"] }
 # Hand-tuned SHA-256 for the Mojeek proof of work; already in the tree through rustls.
 ring = "0.17"
+zeroize = "1"
 hex = { workspace = true }
 tar = { workspace = true }
 flate2 = { workspace = true }
