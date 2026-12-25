@@ -55,6 +55,7 @@ pub(crate) const CATALOGUE: &[ToolSpec] = &[
     spec("trace", Surfaces::Mcp, trace).db(),
     spec("egress_report", Surfaces::Both, egress_report).db(),
     spec("browser", Surfaces::Chat, browser).db(),
+    spec("computer_screen", Surfaces::Chat, computer_screen),
     spec("helper_browser", Surfaces::Mcp, helper_browser),
     spec("background_turns", Surfaces::Both, background_turns).db(),
     spec("subagent_runs", Surfaces::Both, subagent_runs).db(),
@@ -133,6 +134,12 @@ fn look_at_image(s: &ToolServices) -> Tools {
     vec![Box::new(hq_tools::look_at_image::LookAtImageTool::new(
         s.vault_path.clone(),
     ))]
+}
+
+/// The owner's computers' screens, to see and to click and type on. Chat only: it shows pictures,
+/// and nothing outside the owner's own chat may drive their computer.
+fn computer_screen(_: &ToolServices) -> Tools {
+    vec![Box::new(hq_tools::computer_screen::ComputerScreenTool)]
 }
 
 /// Fill and sign PDF forms. Chat only: a connector or helper over MCP never writes on a form in

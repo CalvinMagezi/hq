@@ -1,0 +1,385 @@
+//! macOS: `screencapture` for pictures, Quartz events for the pointer and keys. The person allows
+//! both once in System Settings, Privacy and Security: Screen Recording and Accessibility.
+
+use std::process::{Command, Stdio};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::{Duration, Instant};
+
+use image::RgbImage;
+use objc2_core_foundation::{CFRetained, CGPoint};
+use objc2_core_graphics::{
+    CGDirectDisplayID, CGDisplayBounds, CGError, CGEvent, CGEventField, CGEventFlags,
+    CGEventSource, CGEventSourceStateID, CGEventTapLocation, CGEventType, CGGetActiveDisplayList,
+    CGMainDisplayID, CGMouseButton, CGPreflightPostEventAccess, CGPreflightScreenCaptureAccess,
+    CGRequestPostEventAccess, CGRequestScreenCaptureAccess, CGScrollEventUnit,
+};
+
+use crate::{Button, Display, Fail, Key, Modifier, Screen};
+
+const MAX_DISPLAYS: usize = 16;
+const CAPTURE_LIMIT: Duration = Duration::from_secs(10);
+/// How long one `caffeinate` keeps the display on, and how often a new one is started.
+const AWAKE_SECS: u64 = 30;
+
+pub(crate) struct Mac {
+    source: Option<CFRetained<CGEventSource>>,
+    flags: CGEventFlags,
+}
+
+fn failed(what: &str) -> Fail {
+    ("screen_failed", format!("macOS would not {what}"))
+}
+
+impl Mac {
+    pub(crate) fn open() -> Result<Self, Fail> {
+        Ok(Self {
+            source: CGEventSource::new(CGEventSourceStateID::HIDSystemState),
+            flags: CGEventFlags::empty(),
+        })
+    }
+
+    fn post(&self, event: Option<CFRetained<CGEvent>>) -> Result<(), Fail> {
+        let event = event.ok_or_else(|| failed("make that input"))?;
+        CGEvent::set_flags(Some(&event), self.flags);
+        CGEvent::post(CGEventTapLocation::HIDEventTap, Some(&event));
+        Ok(())
+    }
+
+    fn mouse(
+        &self,
+        kind: CGEventType,
+        at: (i32, i32),
+        button: CGMouseButton,
+        click: Option<u8>,
+    ) -> Result<(), Fail> {
+        let point = CGPoint {
+            x: f64::from(at.0),
+            y: f64::from(at.1),
+        };
+        let event = CGEvent::new_mouse_event(self.source.as_deref(), kind, point, button);
+        if let (Some(event), Some(count)) = (event.as_deref(), click) {
+            CGEvent::set_integer_value_field(
+                Some(event),
+                CGEventField::MouseEventClickState,
+                i64::from(count),
+            );
+        }
+        self.post(event)
+    }
+
+    fn keycode(&self, code: u16, down: bool) -> Result<(), Fail> {
+        self.post(CGEvent::new_keyboard_event(
+            self.source.as_deref(),
+            code,
+            down,
+        ))
+    }
+
+    fn unicode(&self, text: &str, down: bool) -> Result<(), Fail> {
+        let units: Vec<u16> = text.encode_utf16().collect();
+        let event = CGEvent::new_keyboard_event(self.source.as_deref(), 0, down);
+        if let Some(event) = event.as_deref() {
+            // SAFETY: `units` outlives the call and its length is passed with it; the event
+            // copies the string.
+            unsafe {
+                CGEvent::keyboard_set_unicode_string(Some(event), units.len() as _, units.as_ptr());
+            }
+        }
+        self.post(event)
+    }
+}
+
+fn bounds(id: CGDirectDisplayID, index: usize, main: CGDirectDisplayID) -> Display {
+    let rect = CGDisplayBounds(id);
+    Display {
+        index,
+        x: rect.origin.x as i32,
+        y: rect.origin.y as i32,
+        width: rect.size.width.max(0.0) as u32,
+        height: rect.size.height.max(0.0) as u32,
+        main: id == main,
+    }
+}
+
+/// Virtual key codes of the US (ANSI) layout, for shortcuts such as Command V.
+fn char_code(c: char) -> Option<u16> {
+    const CODES: &[(char, u16)] = &[
+        ('a', 0),
+        ('s', 1),
+        ('d', 2),
+        ('f', 3),
+        ('h', 4),
+        ('g', 5),
+        ('z', 6),
+        ('x', 7),
+        ('c', 8),
+        ('v', 9),
+        ('b', 11),
+        ('q', 12),
+        ('w', 13),
+        ('e', 14),
+        ('r', 15),
+        ('y', 16),
+        ('t', 17),
+        ('1', 18),
+        ('2', 19),
+        ('3', 20),
+        ('4', 21),
+        ('6', 22),
+        ('5', 23),
+        ('=', 24),
+        ('9', 25),
+        ('7', 26),
+        ('-', 27),
+        ('8', 28),
+        ('0', 29),
+        (']', 30),
+        ('o', 31),
+        ('u', 32),
+        ('[', 33),
+        ('i', 34),
+        ('p', 35),
+        ('l', 37),
+        ('j', 38),
+        ('\'', 39),
+        ('k', 40),
+        (';', 41),
+        ('\\', 42),
+        (',', 43),
+        ('/', 44),
+        ('n', 45),
+        ('m', 46),
+        ('.', 47),
+        ('`', 50),
+    ];
+    CODES.iter().find(|(k, _)| *k == c).map(|(_, code)| *code)
+}
+
+fn key_code(key: Key) -> Option<u16> {
+    Some(match key {
+        Key::Return => 36,
+        Key::Tab => 48,
+        Key::Space => 49,
+        Key::Backspace => 51,
+        Key::Escape => 53,
+        Key::Delete => 117,
+        Key::Home => 115,
+        Key::End => 119,
+        Key::PageUp => 116,
+        Key::PageDown => 121,
+        Key::Left => 123,
+        Key::Right => 124,
+        Key::Down => 125,
+        Key::Up => 126,
+        Key::Function(n) => *[122, 120, 99, 118, 96, 97, 98, 100, 101, 109, 103, 111]
+            .get(usize::from(n).checked_sub(1)?)?,
+        Key::Char(c) => return char_code(c),
+    })
+}
+
+fn mouse_parts(button: Button) -> (CGMouseButton, [CGEventType; 3]) {
+    match button {
+        Button::Left => (
+            CGMouseButton::Left,
+            [
+                CGEventType::LeftMouseDown,
+                CGEventType::LeftMouseUp,
+                CGEventType::LeftMouseDragged,
+            ],
+        ),
+        Button::Right => (
+            CGMouseButton::Right,
+            [
+                CGEventType::RightMouseDown,
+                CGEventType::RightMouseUp,
+                CGEventType::RightMouseDragged,
+            ],
+        ),
+        Button::Middle => (
+            CGMouseButton::Center,
+            [
+                CGEventType::OtherMouseDown,
+                CGEventType::OtherMouseUp,
+                CGEventType::OtherMouseDragged,
+            ],
+        ),
+    }
+}
+
+impl Screen for Mac {
+    fn platform(&self) -> &'static str {
+        "macos"
+    }
+
+    fn displays(&mut self) -> Result<Vec<Display>, Fail> {
+        let mut ids = [0 as CGDirectDisplayID; MAX_DISPLAYS];
+        let mut count = 0u32;
+        // SAFETY: the list has room for MAX_DISPLAYS entries, which is the limit passed.
+        let result =
+            unsafe { CGGetActiveDisplayList(MAX_DISPLAYS as u32, ids.as_mut_ptr(), &mut count) };
+        if result != CGError::Success {
+            return Err(failed("list the displays"));
+        }
+        let main = CGMainDisplayID();
+        Ok(ids[..(count as usize).min(MAX_DISPLAYS)]
+            .iter()
+            .enumerate()
+            .map(|(index, id)| bounds(*id, index, main))
+            .collect())
+    }
+
+    fn missing(&mut self) -> Vec<&'static str> {
+        let mut missing = Vec::new();
+        if !CGPreflightScreenCaptureAccess() {
+            missing.push("screen_recording");
+        }
+        if !CGPreflightPostEventAccess() {
+            // Puts hq in the list in System Settings, so the person only has to switch it on.
+            CGRequestPostEventAccess();
+            missing.push("accessibility");
+        }
+        missing
+    }
+
+    fn capture(&mut self, display: &Display) -> Result<RgbImage, Fail> {
+        if !CGPreflightScreenCaptureAccess() {
+            CGRequestScreenCaptureAccess();
+            return Err((
+                "screen_recording_permission",
+                "HQ is not allowed to see this screen yet. On the Mac: System Settings, Privacy \
+                 and Security, Screen Recording, then turn on hq and restart it."
+                    .into(),
+            ));
+        }
+        let broke = |e: String| ("capture_failed", format!("could not take the picture: {e}"));
+        // Private to this user, and gone when this returns.
+        let dir = tempfile::tempdir().map_err(|e| broke(e.to_string()))?;
+        let file = dir.path().join("screen.jpg");
+        let area = format!(
+            "{},{},{},{}",
+            display.x, display.y, display.width, display.height
+        );
+        let mut child = Command::new("/usr/sbin/screencapture")
+            .args(["-x", "-C", "-t", "jpg", "-R", &area])
+            .arg(&file)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .map_err(|e| broke(e.to_string()))?;
+        let started = Instant::now();
+        loop {
+            match child.try_wait().map_err(|e| broke(e.to_string()))? {
+                Some(status) if status.success() => break,
+                Some(status) => return Err(broke(format!("screencapture ended with {status}"))),
+                None if started.elapsed() > CAPTURE_LIMIT => {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    return Err(broke("it took too long".into()));
+                }
+                None => std::thread::sleep(Duration::from_millis(10)),
+            }
+        }
+        let bytes = std::fs::read(&file).map_err(|e| broke(e.to_string()))?;
+        image::load_from_memory_with_format(&bytes, image::ImageFormat::Jpeg)
+            .map(|picture| picture.into_rgb8())
+            .map_err(|e| broke(e.to_string()))
+    }
+
+    fn pointer(&mut self, at: (i32, i32), held: Option<Button>) -> Result<(), Fail> {
+        match held {
+            Some(button) => {
+                let (code, [_, _, dragged]) = mouse_parts(button);
+                self.mouse(dragged, at, code, None)
+            }
+            None => self.mouse(CGEventType::MouseMoved, at, CGMouseButton::Left, None),
+        }
+    }
+
+    fn button(
+        &mut self,
+        at: (i32, i32),
+        button: Button,
+        down: bool,
+        count: u8,
+    ) -> Result<(), Fail> {
+        let (code, [press, release, _]) = mouse_parts(button);
+        self.mouse(if down { press } else { release }, at, code, Some(count))
+    }
+
+    fn scroll(&mut self, _at: (i32, i32), dx: i32, dy: i32) -> Result<(), Fail> {
+        // Quartz counts up and left as positive.
+        self.post(CGEvent::new_scroll_wheel_event2(
+            self.source.as_deref(),
+            CGScrollEventUnit::Line,
+            2,
+            -dy,
+            -dx,
+            0,
+        ))
+    }
+
+    fn modifier(&mut self, modifier: Modifier, down: bool) -> Result<(), Fail> {
+        let (code, flag) = match modifier {
+            Modifier::Cmd => (55, CGEventFlags::MaskCommand),
+            Modifier::Shift => (56, CGEventFlags::MaskShift),
+            Modifier::Alt => (58, CGEventFlags::MaskAlternate),
+            Modifier::Ctrl => (59, CGEventFlags::MaskControl),
+        };
+        self.flags.set(flag, down);
+        self.keycode(code, down)
+    }
+
+    fn key(&mut self, key: Key, down: bool) -> Result<(), Fail> {
+        match (key_code(key), key) {
+            (Some(code), _) => self.keycode(code, down),
+            (None, Key::Char(c)) => self.unicode(&c.to_string(), down),
+            (None, _) => Err(failed("press that key")),
+        }
+    }
+
+    fn text(&mut self, text: &str) -> Result<(), Fail> {
+        // One event carries at most 20 UTF-16 units, and never half a character.
+        let mut chunk = String::new();
+        let mut units = 0;
+        let mut chunks = Vec::new();
+        for c in text.chars() {
+            if units + c.len_utf16() > 20 {
+                chunks.push(std::mem::take(&mut chunk));
+                units = 0;
+            }
+            units += c.len_utf16();
+            chunk.push(c);
+        }
+        chunks.push(chunk);
+        for chunk in chunks.iter().filter(|c| !c.is_empty()) {
+            self.unicode(chunk, true)?;
+            self.unicode(chunk, false)?;
+            self.pause(10);
+        }
+        Ok(())
+    }
+
+    fn wake(&mut self) {
+        static LAST: AtomicU64 = AtomicU64::new(0);
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.as_secs());
+        if now.saturating_sub(LAST.load(Ordering::Relaxed)) < AWAKE_SECS * 2 / 3 {
+            return;
+        }
+        LAST.store(now, Ordering::Relaxed);
+        // `-u` says a person is active, which also turns a sleeping display back on.
+        let child = Command::new("/usr/bin/caffeinate")
+            .args(["-u", "-t", &AWAKE_SECS.to_string()])
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn();
+        if let Ok(mut child) = child {
+            std::thread::spawn(move || {
+                let _ = child.wait();
+            });
+        }
+    }
+}

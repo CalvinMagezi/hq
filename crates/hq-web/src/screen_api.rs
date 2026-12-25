@@ -1,0 +1,169 @@
+//! REST behind the Screen page: see a computer's screen and click and type on it, from wherever
+//! the owner is. Everything goes to that computer's own host (`screen.*`, `hq_screen`), over the
+//! same link HQ already uses for it. No picture is kept here or written down: it passes through.
+//!
+//! These are the owner's routes. They sit behind the web credential, need the client header on
+//! anything that changes something (`origin`), and Lite does not serve them (`profile_gate`).
+
+use axum::{
+    Json,
+    extract::Path as AxumPath,
+    response::{IntoResponse, Response},
+};
+use hq_tools::agent_host::{self, AgentHostError, Host};
+use serde_json::{Map, Value, json};
+
+use crate::error::ApiError;
+
+const UNKNOWN_HOST: &str = "no such computer";
+const TOO_OLD: &str = "HQ on that computer is too old to show its screen. Update HQ there.";
+/// The only things a page may pass on to a host.
+const LOOK_PARAMS: &[&str] = &["display", "max_width", "quality", "since"];
+const ACT_PARAMS: &[&str] = &["display", "actions"];
+
+fn only(body: &Value, keys: &[&str]) -> Value {
+    let mut out = Map::new();
+    for key in keys {
+        if let Some(value) = body.get(*key) {
+            out.insert((*key).to_string(), value.clone());
+        }
+    }
+    Value::Object(out)
+}
+
+fn host_error(e: AgentHostError) -> ApiError {
+    match &e {
+        AgentHostError::Api { code, message } => match code.as_str() {
+            "invalid" => ApiError::BadRequest(message.clone()),
+            "unknown_method" | "gate_denied" => ApiError::Conflict(TOO_OLD.into()),
+            // The host's own words: what is missing there and how to allow it.
+            "unsupported"
+            | "display"
+            | "locked_down"
+            | "not_leader"
+            | "screen_failed"
+            | "capture_failed"
+            | "screen_recording_permission"
+            | "accessibility_permission" => ApiError::Conflict(message.clone()),
+            _ => internal(&e),
+        },
+        err if err.is_unreachable() => {
+            ApiError::Unavailable("that computer is unreachable right now".into())
+        }
+        _ => internal(&e),
+    }
+}
+
+fn internal(e: &AgentHostError) -> ApiError {
+    tracing::warn!(error = %e, "screen api: host call failed");
+    ApiError::Internal("the computer could not do that; the server log has the details".into())
+}
+
+fn row(host: &Host) -> Value {
+    match host.screen("screen.status", &json!({})) {
+        Ok(mut status) if status.is_object() => {
+            status["host"] = json!(host.name());
+            status["reachable"] = json!(true);
+            status
+        }
+        Ok(_) => json!({ "host": host.name(), "reachable": true, "supported": false }),
+        Err(e) => {
+            let reachable = !e.is_unreachable();
+            json!({
+                "host": host.name(),
+                "reachable": reachable,
+                "supported": false,
+                "note": host_error(e).to_string(),
+            })
+        }
+    }
+}
+
+async fn blocking<T: Send + 'static>(
+    work: impl FnOnce() -> Result<T, ApiError> + Send + 'static,
+) -> Result<T, ApiError> {
+    tokio::task::spawn_blocking(work)
+        .await
+        .map_err(|e| ApiError::Internal(e.to_string()))?
+}
+
+/// `GET /api/screen`: every computer HQ knows, and whether its screen can be seen and used.
+pub(crate) async fn list_handler() -> Response {
+    let rows = blocking(|| {
+        let hosts = agent_host::all_hosts().map_err(ApiError::internal)?;
+        // One thread per computer, so offline ones do not add up their timeouts.
+        Ok(std::thread::scope(|scope| {
+            let rows: Vec<_> = hosts.iter().map(|h| scope.spawn(move || row(h))).collect();
+            rows.into_iter()
+                .filter_map(|r| r.join().ok())
+                .collect::<Vec<_>>()
+        }))
+    })
+    .await;
+    match rows {
+        Ok(rows) => Json(json!({ "computers": rows })).into_response(),
+        Err(e) => e.into_response(),
+    }
+}
+
+async fn forward(name: String, method: &'static str, params: Value) -> Response {
+    let reply = blocking(move || {
+        let host = agent_host::all_hosts()
+            .map_err(ApiError::internal)?
+            .into_iter()
+            .find(|h| h.name() == name)
+            .ok_or_else(|| ApiError::NotFound(UNKNOWN_HOST.into()))?;
+        host.screen(method, &params).map_err(host_error)
+    })
+    .await;
+    match reply {
+        // A picture of the owner's screen is never kept by anything between here and the page.
+        Ok(value) => ([("cache-control", "no-store")], Json(value)).into_response(),
+        Err(e) => e.into_response(),
+    }
+}
+
+/// `POST /api/screen/{host}/look`: one picture, or `unchanged` when the page already has it.
+pub(crate) async fn look_handler(
+    AxumPath(name): AxumPath<String>,
+    Json(body): Json<Value>,
+) -> Response {
+    forward(name, "screen.look", only(&body, LOOK_PARAMS)).await
+}
+
+/// `POST /api/screen/{host}/act`: clicks, drags, scrolls and typing.
+pub(crate) async fn act_handler(
+    AxumPath(name): AxumPath<String>,
+    Json(body): Json<Value>,
+) -> Response {
+    forward(name, "screen.act", only(&body, ACT_PARAMS)).await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_page_passes_on_only_what_the_screen_takes() {
+        let body = json!({ "display": 1, "actions": [], "method": "host.exec", "term": 9 });
+        assert_eq!(
+            only(&body, ACT_PARAMS),
+            json!({ "display": 1, "actions": [] })
+        );
+        assert_eq!(only(&body, LOOK_PARAMS), json!({ "display": 1 }));
+    }
+
+    #[test]
+    fn a_missing_permission_reaches_the_page_in_the_hosts_words() {
+        let told = host_error(AgentHostError::Api {
+            code: "screen_recording_permission".into(),
+            message: "turn on Screen Recording".into(),
+        });
+        assert!(matches!(told, ApiError::Conflict(m) if m == "turn on Screen Recording"));
+        let old = host_error(AgentHostError::Api {
+            code: "unknown_method".into(),
+            message: "no method".into(),
+        });
+        assert!(matches!(old, ApiError::Conflict(m) if m == TOO_OLD));
+    }
+}

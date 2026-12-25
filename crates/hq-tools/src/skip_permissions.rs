@@ -21,7 +21,9 @@ use serde_json::Value;
 use hq_tool_api::util::arg_str;
 
 pub use crate::skip_rules::{ALWAYS_HELD, HELD_AFTER_OUTSIDE_TEXT, Step, Verdict, still_waits};
-use crate::skip_rules::{CHAT_HOSTS, Lines, PAYMENT_HOSTS, WIPE_REFUSAL, pays, writes_to_people};
+use crate::skip_rules::{
+    CHAT_HOSTS, Lines, PAYMENT_HOSTS, WIPE_REFUSAL, pays, screen_typed, writes_to_people,
+};
 use crate::{google, lockbox};
 
 /// Judges one call the switch covers. `outside_text`: the chat has read something a stranger could
@@ -142,10 +144,20 @@ fn sensitive_step(args: &Value) -> bool {
             .is_some_and(|s| s.iter().any(one))
 }
 
+/// Whether a click or a key on a screen is marked as doing this. The call holds only places on a
+/// picture, so the model's own mark is all there is to go on.
+fn screen_step(tool: &str, args: &Value, effect: &str) -> bool {
+    tool == crate::computer_screen::TOOL
+        && args["actions"]
+            .as_array()
+            .is_some_and(|a| a.iter().any(|s| s["effect"] == effect))
+}
+
 fn spends(tool: &str, remote_mcp: bool, args: &Value, lines: &Lines) -> bool {
     app_tool(remote_mcp, args, PAYS)
         || key_reaches(tool, args, PAYMENT_HOSTS, PAYS)
         || tool == crate::browser::TOOL && sensitive_step(args)
+        || screen_step(tool, args, "pay")
         || pays(lines)
 }
 
@@ -154,6 +166,7 @@ fn messages(tool: &str, remote_mcp: bool, args: &Value, lines: &Lines) -> bool {
         || key_reaches(tool, args, CHAT_HOSTS, REACHES_PEOPLE)
         || tool == google::TOOL && google::reaches_people(args)
         || crate::device_actions::reaches_someone(tool)
+        || screen_step(tool, args, "send")
         || writes_to_people(lines)
 }
 
@@ -221,7 +234,9 @@ fn sends_keys(tool: &str, remote_mcp: bool, args: &Value, lines: &Lines) -> bool
             _ => false,
         }
     });
-    goes_out && has_key || prints_a_login
+    // Typed into a window, which may be a stranger's page.
+    let typed = tool == crate::computer_screen::TOOL && looks_like_credential(&screen_typed(args));
+    goes_out && has_key || prints_a_login || typed
 }
 
 /// Programs that bring in a stranger's words: a page, a mail, somebody's comment.
@@ -306,6 +321,9 @@ fn deletes_outside(tool: &str, args: &Value, lines: &Lines) -> bool {
     if tool == crate::host_file::TOOL {
         // The file that stood there cannot be brought back.
         return args["replace"] == true && !in_a_project(&arg_str(args, "path"), "~");
+    }
+    if screen_step(tool, args, "delete") {
+        return true;
     }
     if tool == "vault_bulk" {
         return arg_str(args, "action").contains("trash")

@@ -785,6 +785,11 @@ fn session_routes(router: Router<Arc<WsState>>) -> Router<Arc<WsState>> {
             "/api/desktop/pairing-pending",
             post(pairing_pending::pending_handler),
         )
+        // The owner sees a computer's screen and clicks and types on it. Owner-only; Lite does not
+        // serve it.
+        .route("/api/screen", get(screen_api::list_handler))
+        .route("/api/screen/{host}/look", post(screen_api::look_handler))
+        .route("/api/screen/{host}/act", post(screen_api::act_handler))
         .route("/api/workbench/hosts", get(workbench_api::hosts_handler))
         .route(
             "/api/workbench/lockdown",
@@ -972,6 +977,10 @@ pub fn create_router(state: Arc<WsState>) -> Router {
         .layer(axum::middleware::from_fn(no_cache_shell))
         // Slow mobile links: gzip/brotli the PWA's JS and CSS and every JSON response.
         .layer(tower_http::compression::CompressionLayer::new())
+        // No yes is taken while HQ's own hands are on a screen.
+        .layer(axum::middleware::from_fn(
+            screen_hands::refuse_while_driving,
+        ))
         // A Private chat's routes need a live unlock once a PIN is set, and are never cached.
         .layer(axum::middleware::from_fn_with_state(
             state.clone(),

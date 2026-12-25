@@ -1,0 +1,51 @@
+// The owner's computers' screens: which there are, one picture, and clicks and keys (screen_api.rs).
+import { hqJson } from './hqAuth'
+
+export interface ScreenDisplay {
+  index: number
+  width: number
+  height: number
+  main: boolean
+}
+
+export interface ScreenComputer {
+  host: string
+  reachable: boolean
+  supported: boolean
+  platform?: string
+  displays?: ScreenDisplay[]
+  can_look?: boolean
+  can_act?: boolean
+  missing?: string[]
+  note?: string
+}
+
+export interface ScreenPicture {
+  display: number
+  width: number
+  height: number
+  etag: string
+  unchanged: boolean
+  jpeg_b64?: string
+}
+
+export type ScreenButton = 'left' | 'right' | 'middle'
+export type ScreenModifier = 'cmd' | 'ctrl' | 'alt' | 'shift'
+
+/** What the computer is asked to do. Places are fractions of the picture, 0 to 1. */
+export type ScreenAction =
+  | { type: 'click'; x: number; y: number; button?: ScreenButton; first?: number; mods?: ScreenModifier[] }
+  | { type: 'drag'; x: number; y: number; to_x: number; to_y: number; button?: ScreenButton }
+  | { type: 'scroll'; x: number; y: number; dx: number; dy: number }
+  | { type: 'type'; text: string }
+  | { type: 'key'; key: string; mods?: ScreenModifier[] }
+
+const at = (host: string) => `/api/screen/${encodeURIComponent(host)}`
+
+export const fetchScreens = () => hqJson<{ computers: ScreenComputer[] }>('/api/screen')
+
+export const lookAtScreen = (host: string, ask: { display?: number; max_width: number; since?: string }) =>
+  hqJson<ScreenPicture>(`${at(host)}/look`, 'POST', ask)
+
+export const actOnScreen = (host: string, display: number | undefined, actions: ScreenAction[]) =>
+  hqJson<{ done: number }>(`${at(host)}/act`, 'POST', { display, actions })

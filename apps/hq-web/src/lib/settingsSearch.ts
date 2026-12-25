@@ -32,6 +32,7 @@ const HINT: Record<string, StringKey> = {
   work_tasks: 'sethint_work_tasks',
   work_reminders: 'sethint_work_reminders',
   work_helpers: 'sethint_work_helpers',
+  work_screen: 'sethint_work_screen',
 }
 
 /** Every row of Settings with its group and hint, including the ones Home no longer lists. */

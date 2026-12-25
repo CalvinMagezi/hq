@@ -1,0 +1,107 @@
+//! See and control the screen of the computer this runs on. The host answers three methods with
+//! it, for the owner's Screen page and for HQ's own chat:
+//!
+//! - `screen.status`: which displays there are, and what is missing to look or to act.
+//! - `screen.look`: one still picture of one display, as a JPEG. A caller that sends back the
+//!   `etag` it already has gets `unchanged` and no picture, so a still screen costs nothing.
+//! - `screen.act`: move, click, drag, scroll, type and press keys. Places are fractions of the
+//!   picture (0 to 1), so a caller never has to know the screen's real size.
+//!
+//! Nothing here runs on its own, keeps a picture, or listens. Each call opens the display, does
+//! its one thing and lets go, and every key or button it presses it also releases, also when it
+//! fails halfway. Who may call is the host's business (`hq-host`: the gate, lockdown).
+
+mod action;
+mod picture;
+mod run;
+
+#[cfg(target_os = "macos")]
+mod mac;
+#[cfg(target_os = "linux")]
+mod x11;
+
+#[cfg(test)]
+mod tests;
+
+pub use action::{Action, Button, Key, Modifier};
+use image::RgbImage;
+use serde::Serialize;
+use serde_json::{Value, json};
+
+/// Why a call failed: a stable code and a sentence for the person.
+pub type Fail = (&'static str, String);
+
+/// One display, in the units the pointer moves in (pixels on X11, points on macOS). A picture of
+/// it may have more pixels than that (a Retina screen), which is why places are fractions.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Display {
+    pub index: usize,
+    pub x: i32,
+    pub y: i32,
+    pub width: u32,
+    pub height: u32,
+    pub main: bool,
+}
+
+/// What a platform can do. One implementation per system, and a fake one in the tests.
+pub(crate) trait Screen {
+    fn platform(&self) -> &'static str;
+    fn displays(&mut self) -> Result<Vec<Display>, Fail>;
+    /// Permissions or parts that are missing: `screen_recording`, `accessibility`, `input`.
+    fn missing(&mut self) -> Vec<&'static str>;
+    fn capture(&mut self, display: &Display) -> Result<RgbImage, Fail>;
+    /// Moves the pointer, dragging when a button is held.
+    fn pointer(&mut self, at: (i32, i32), held: Option<Button>) -> Result<(), Fail>;
+    /// `count` is which click of a double or triple click this is.
+    fn button(&mut self, at: (i32, i32), button: Button, down: bool, count: u8)
+    -> Result<(), Fail>;
+    /// Lines to scroll. Positive `dy` goes down the page, positive `dx` to the right.
+    fn scroll(&mut self, at: (i32, i32), dx: i32, dy: i32) -> Result<(), Fail>;
+    fn modifier(&mut self, modifier: Modifier, down: bool) -> Result<(), Fail>;
+    fn key(&mut self, key: Key, down: bool) -> Result<(), Fail>;
+    /// Types text that has no control characters in it.
+    fn text(&mut self, text: &str) -> Result<(), Fail>;
+    fn pause(&mut self, millis: u64) {
+        std::thread::sleep(std::time::Duration::from_millis(millis));
+    }
+    /// Keeps the display on while somebody is looking at it.
+    fn wake(&mut self) {}
+}
+
+#[cfg(target_os = "linux")]
+fn open() -> Result<x11::X11, Fail> {
+    x11::X11::open()
+}
+
+#[cfg(target_os = "macos")]
+fn open() -> Result<mac::Mac, Fail> {
+    mac::Mac::open()
+}
+
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
+fn open() -> Result<run::Unsupported, Fail> {
+    Err((
+        "unsupported",
+        "HQ cannot see or control this kind of device's screen".into(),
+    ))
+}
+
+/// One call at a time, so two callers never interleave their clicks and keys.
+static TURN: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+/// Answers a `screen.*` method.
+pub fn call(method: &str, params: &Value) -> Result<Value, Fail> {
+    let _turn = TURN.lock().unwrap_or_else(|e| e.into_inner());
+    match open() {
+        Ok(mut screen) => run::call(&mut screen, method, params),
+        Err((code, message)) if method == "screen.status" => Ok(json!({
+            "supported": false,
+            "can_look": false,
+            "can_act": false,
+            "displays": [],
+            "missing": [code],
+            "note": message,
+        })),
+        Err(fail) => Err(fail),
+    }
+}
