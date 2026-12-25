@@ -87,7 +87,11 @@ impl LockboxTarget {
         hq_lockbox::NewItem {
             name: self.name.clone(),
             label: self.label.clone(),
-            kind: hq_lockbox::Kind::ApiKey,
+            kind: if self.send_as == hq_lockbox::SendAs::Nowhere {
+                hq_lockbox::Kind::WebsiteLogin
+            } else {
+                hq_lockbox::Kind::ApiKey
+            },
             origins: self.sites.clone(),
             send_as: self.send_as.clone(),
             on: true,
@@ -111,19 +115,22 @@ impl LockboxTarget {
 
     /// The one line every card shows, old app builds included: what it is and where it may go.
     fn line(&self) -> String {
+        let typed = self.send_as == hq_lockbox::SendAs::Nowhere;
         let sites: Vec<&str> = self
             .sites
             .iter()
             .map(|s| s.strip_prefix("https://").unwrap_or(s))
             .collect();
         format!(
-            "{LOCKBOX_LINE} {}{}, sent only to {}",
+            "{LOCKBOX_LINE} {}{}, {} only {} {}",
             self.name,
             if self.replaces {
                 " (replaces the one there)"
             } else {
                 ""
             },
+            if typed { "typed" } else { "sent" },
+            if typed { "on" } else { "to" },
             sites.join(" and ")
         )
     }

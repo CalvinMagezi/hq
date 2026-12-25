@@ -8,6 +8,7 @@ description = "The Lockbox: the owner's API keys, tool sign-ins and website logi
 [dependencies]
 base64 = { workspace = true }
 chacha20poly1305 = "0.10"
+csv = "1"
 rand = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }

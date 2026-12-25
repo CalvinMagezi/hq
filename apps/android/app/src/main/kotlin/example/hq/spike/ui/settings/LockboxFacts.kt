@@ -1,6 +1,7 @@
 package example.hq.spike.ui.settings
 
 import example.hq.spike.R
+import example.hq.spike.data.LockboxItem
 import example.hq.spike.data.LockboxState
 import example.hq.spike.data.LockboxUse
 import example.hq.spike.data.NewLockboxKey
@@ -13,17 +14,33 @@ enum class LockboxSend(val label: Int, val fields: List<String>) {
     Bearer(R.string.lockbox_send_bearer, listOf("key")),
     Header(R.string.lockbox_send_header, listOf("key")),
     Basic(R.string.lockbox_send_basic, listOf("username", "password")),
+    Typed(R.string.lockbox_send_typed, listOf("username", "password")),
 }
 
 /** The words and rules of the Lockbox page, tested without a screen. */
 object LockboxFacts {
     private const val NAME_MAX = 48
+    private const val LOGIN_NAME_MAX = 32
+
+    /** Website logins shown before the owner searches: an import can bring hundreds. */
+    const val LOGINS_SHOWN = 8
     private val NOT_NAME = Regex("[^a-z0-9]+")
     private val BETWEEN = Regex("[\\s,]+")
 
     /** The short name HQ calls a key by, from what the owner calls it: "Notion, work" gives `notion-work`. */
     fun nameFrom(label: String): String =
         Normalizer.normalize(label.lowercase(), Normalizer.Form.NFKD).replace(NOT_NAME, "-").trim('-').take(NAME_MAX).trimEnd('-')
+
+    /** A website login's name is stricter: `my_shop`, starting with a letter. */
+    fun nameFrom(label: String, send: LockboxSend): String {
+        val name = nameFrom(label)
+        if (send != LockboxSend.Typed || name.isEmpty()) return name
+        val login = name.replace('-', '_')
+        return (if (login[0].isDigit()) "site_$login" else login).take(LOGIN_NAME_MAX).trimEnd('_')
+    }
+
+    fun logins(box: LockboxState, find: String): List<LockboxItem> =
+        box.items.filter { it.login && "${it.label} ${it.sites.joinToString(" ")} ${it.account}".contains(find.trim(), ignoreCase = true) }
 
     fun sites(text: String): List<String> = text.split(BETWEEN).filter { it.isNotEmpty() }
 
@@ -32,7 +49,7 @@ object LockboxFacts {
 
     /** What the form sends, or null while something it needs is missing. */
     fun newKey(label: String, sites: String, send: LockboxSend, header: String, values: Map<String, String>, box: LockboxState?): NewLockboxKey? {
-        val name = nameFrom(label)
+        val name = nameFrom(label, send)
         val where = sites(sites)
         val typed = send.fields.associateWith { values[it].orEmpty().trim() }
         if (name.isEmpty() || where.isEmpty() || typed.values.any { it.isEmpty() }) return null

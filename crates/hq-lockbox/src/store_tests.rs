@@ -1,5 +1,4 @@
 use super::*;
-use crate::item::{SendAs, field};
 use crate::keys::{FileKey, NoKey};
 use std::sync::atomic::{AtomicI64, Ordering};
 use url::Url;
@@ -428,5 +427,62 @@ fn names_cannot_leave_the_folder() {
     for bad in ["", "../x", "a/b", "A", ".hidden", "-x", &"a".repeat(49)] {
         assert!(r.lockbox.meta(bad).is_err(), "{bad}");
         assert!(r.lockbox.put(&new_key(bad), &value(VALUE), false).is_err());
+    }
+}
+
+#[test]
+fn an_export_comes_in_switched_off_and_again_only_as_what_changed() {
+    let r = rig();
+    let b = &r.lockbox;
+    let read = |text: &str| crate::import::read_export(text).unwrap().logins;
+    let first = read(
+        "url,username,password\n\
+         https://shop.example.com/,sam@example.com,planted-pass-1\n\
+         https://shop.example.com/,kim@example.com,planted-pass-2\n\
+         https://news.example.com/,sam@example.com,planted-pass-3\n",
+    );
+    let done = b.import(&first).unwrap();
+    assert_eq!((done.added, done.changed, done.same), (3, 0, 0));
+    let names: Vec<_> = b.list().into_iter().map(|m| m.name).collect();
+    assert_eq!(names, ["news_example", "shop_example", "shop_example_2"]);
+    assert!(b.list().iter().all(|m| !m.on));
+    let open = |name: &str| b.open(name, &Who::Hq, Access::Change, "sign in");
+    assert!(matches!(open("shop_example"), Err(LockboxError::Off(_))));
+
+    // The owner sees whose each one is; nothing readable on disk says it.
+    let whose = b.accounts_for_owner().unwrap();
+    assert_eq!(whose["shop_example_2"], "kim@example.com");
+    for f in all_files(r.tmp.path()) {
+        let text = String::from_utf8_lossy(&std::fs::read(&f).unwrap()).to_string();
+        assert!(
+            !text.contains("planted-pass") && !text.contains("sam@"),
+            "{f:?}"
+        );
+    }
+
+    b.set_on("shop_example", true).unwrap();
+    let again = read(
+        "url,username,password\n\
+         https://shop.example.com/,sam@example.com,planted-pass-9\n\
+         https://shop.example.com/,kim@example.com,planted-pass-2\n",
+    );
+    let done = b.import(&again).unwrap();
+    assert_eq!((done.added, done.changed, done.same), (0, 1, 1));
+    let got = open("shop_example").unwrap();
+    assert_eq!(got.secret.get(field::PASSWORD), Some("planted-pass-9"));
+    assert_eq!(b.list().len(), 3);
+}
+
+#[test]
+fn a_login_has_a_name_the_browser_tool_takes() {
+    for (name, ok) in [
+        ("shop", true),
+        ("9gag", false),
+        ("my-shop", false),
+        ("a__b", false),
+    ] {
+        let mut item = new_key(name);
+        (item.kind, item.send_as) = (Kind::WebsiteLogin, SendAs::Nowhere);
+        assert_eq!(item.check(0).is_ok(), ok, "{name}");
     }
 }
