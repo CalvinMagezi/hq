@@ -57,6 +57,8 @@ pub(super) const TABLE: &[(&str, &[Trait])] = &[
     ("convert_to_markdown", &[ConnectorConfirm, UntrustedSource]),
     ("file_deliver", &[]),
     ("look_at_image", &[UntrustedSource]),
+    ("pdf_form", &[UntrustedSource]),
+    ("pdf_sign", &[UntrustedSource]),
     ("ocr_extract_text", &[ConnectorConfirm, UntrustedSource]),
     ("vault_export", &[Export]),
     ("vault_export_pdf", &[Export]),
@@ -75,7 +77,7 @@ pub(super) const TABLE: &[(&str, &[Trait])] = &[
     // handoff
     ("handoff", &[TaskWrite]),
     // harness
-    ("allowance", &[]),
+    ("allowance", &[ReadOnly]),
     ("browser", &[UntrustedSource]),
     ("helper_browser", &[KeySession, UntrustedSource, OwnToolNoAsk]),
     ("charter", &[ZoneC, OwnerAttested]),
@@ -112,14 +114,14 @@ pub(super) const TABLE: &[(&str, &[Trait])] = &[
     ("host_add", &[ConnectorConfirm, ZoneC, NoticeR3]),
     ("device_apps", &[KeyAgent, UntrustedSource]),
     ("device_state", &[KeyAgent]),
-    ("host_agents", &[]),
+    ("host_agents", &[ReadOnly]),
     ("host_clean", &[]),
     ("host_fix", &[]),
-    ("host_check", &[]),
-    ("host_list", &[]),
+    ("host_check", &[ReadOnly]),
+    ("host_list", &[ReadOnly]),
     ("host_lockdown", &[ConnectorConfirm]),
     ("host_undo", &[]),
-    ("host_overview", &[]),
+    ("host_overview", &[ReadOnly]),
     ("host_read", &[ConnectorConfirm, UntrustedSource]),
     ("host_run", &[UntrustedSource, ZoneB]),
     ("host_send", &[ConnectorConfirm, ZoneB, Outward]),
@@ -178,6 +180,7 @@ pub(super) const TABLE: &[(&str, &[Trait])] = &[
     ("watch_cancel", &[]),
     ("watch_create", &[ZoneC, NoticeR1]),
     ("watch_list", &[]),
+    ("watcher", &[]),
     // self_update
     ("self_update_begin", &[]),
     ("self_update_check", &[]),
@@ -277,6 +280,9 @@ pub(super) const TABLE: &[(&str, &[Trait])] = &[
     ("github_read", &[UntrustedSource]),
     ("web_fetch", &[UntrustedSource, SeenUrlSource, NoticeR1, EagerPhone]),
     ("web_search", &[UntrustedSource, SeenUrlSource, EagerPhone, CapabilityFloor]),
+    // lockbox
+    ("lockbox", &[]),
+    ("lockbox_call", &[UntrustedSource, Outward, OwnerAttested]),
     // workspace
     ("google_workspace", &[ConnectorConfirm, UntrustedSource, ZoneB, Outward]),
     // (the chat's own tools, not HqTools)

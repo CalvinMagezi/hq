@@ -16,6 +16,7 @@ export type SettingsPath =
   | '/settings/safety'
   | '/settings/folders'
   | '/settings/access'
+  | '/settings/lockbox'
   | '/settings/memory'
   | '/settings/backup'
 
@@ -92,6 +93,7 @@ export function allSettingsGroups({ lite, hub }: WhereHqRuns): SettingsGroupDef[
         { id: 'safety', label: 'row_safety', path: '/settings/safety' },
         { id: 'folders', label: 'row_folders', path: '/settings/folders' },
         { id: 'access', label: 'row_access', path: '/settings/access' },
+        { id: 'lockbox', label: 'row_lockbox', path: '/settings/lockbox' },
         { id: 'activity', label: 'row_activity', path: '/activity' },
         { id: 'memory', label: 'row_memory', path: '/settings/memory' },
       ],
@@ -113,7 +115,7 @@ export function allSettingsGroups({ lite, hub }: WhereHqRuns): SettingsGroupDef[
 }
 
 /** The rows Home lists: the short screen. The rest hang off these pages (see `relatedRows`) or are found by search. */
-const SHOWN = new Set(['work_tasks', 'work_helpers', 'devices', 'keys', 'notifications', 'time', 'version', 'data', 'signout', 'safety', 'folders', 'access', 'activity', 'backup'])
+const SHOWN = new Set(['work_tasks', 'work_helpers', 'devices', 'keys', 'notifications', 'time', 'version', 'data', 'signout', 'safety', 'folders', 'access', 'lockbox', 'activity', 'backup'])
 
 /** Lite has no other door to its tasks and reminders, so Lite keeps both on Home. */
 const LITE_SHOWN = new Set(['work_reminders'])

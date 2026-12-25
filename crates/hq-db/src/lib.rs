@@ -153,6 +153,7 @@ pub mod vault_bulk;
 pub mod vault_cache;
 pub mod vault_health;
 pub mod wake_waits;
+pub mod watches;
 pub mod web_auth;
 pub mod wire_time;
 pub mod work_stamp;

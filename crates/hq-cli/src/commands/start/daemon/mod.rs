@@ -287,6 +287,8 @@ const LITE_DAEMON_TASKS: &[&str] = &[
     "scheduled-offers",
     // Calls no model, so Lite keeps it: a reminder the owner set must still ring.
     "reminders",
+    // Also no model: a watch the owner asked for must still be looked at.
+    "watchers",
 ];
 
 /// Whether the memory-consolidation task may call a model. It sends saved notes out, so it runs
@@ -643,6 +645,8 @@ fn default_tasks() -> Vec<DaemonTask> {
         DaemonTask::with_default_timeout("due-reminders", Duration::from_secs(3600)),
         // Reminders the owner set: rings the due ones and follows up on nudges; `daemon.reminders`.
         DaemonTask::with_default_timeout("reminders", Duration::from_secs(30)),
+        // Watches the owner set up (`watcher`): pages, sites, mail, computers, notes, deadlines.
+        DaemonTask::with_default_timeout("watchers", Duration::from_secs(60)),
         // Next steps the owner scheduled, back in their chat at the chosen time.
         DaemonTask::with_default_timeout("scheduled-offers", Duration::from_secs(60)),
         // Links the owner shared, summarised into their notes; `daemon.link_capture`.
@@ -816,6 +820,7 @@ async fn dispatch_task(
             }
             tasks_periodic::session_supervisor::run_session_supervisor(db, config).await
         }
+        "watchers" => tasks_periodic::run_watchers(vault_path, db).await,
         "stack-dispatch" => tasks_periodic::run_stack_dispatch(db, config).await,
         "verify-dispatch" => tasks_periodic::run_verify_dispatch(vault_path, db, config).await,
         "verify-audit" => tasks_periodic::run_verify_audit(vault_path, db, config).await,

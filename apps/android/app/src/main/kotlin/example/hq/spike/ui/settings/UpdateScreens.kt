@@ -258,8 +258,8 @@ private fun SecondaryUpdateRow(
     }
     Column(Modifier.padding(horizontal = 16.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text(stringResource(title), style = HqType.BodyBold, color = Mts.Ink, modifier = Modifier.semantics { heading() })
-        val body = if (failed != null) UpdateLogic.wordsFor(context, UpdateState.Problem(failed.kind))
-            else stringResource(if (working != null) updating else ready)
+        val body = if (failed != null) UpdateLogic.wordsFor(context, UpdateState.Problem(failed.kind, reason = failed.reason))
+            else stringResource(if (working?.confirm != null) R.string.upd_waiting_ok else if (working != null) updating else ready)
         Text(body, style = HqType.BodySm, color = if (failed != null) Mts.Amber else Mts.InkMuted)
         if (working == null) {
             CardButton(stringResource(button), false) {

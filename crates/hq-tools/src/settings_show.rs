@@ -101,15 +101,19 @@ impl HqTool for SettingsShowTool {
 }
 
 /// The card ids one `settings_show` result asks for, checked against the known cards. Only this
-/// tool's own result counts, and at most [`MAX_PER_REPLY`] are kept across the reply (`already`
-/// is how many the reply has).
+/// tool's own result counts, plus `pdf_sign` asking for the signature pad, and at most
+/// [`MAX_PER_REPLY`] are kept across the reply (`already` is how many the reply has).
 pub fn cards_in_result(tool: &str, result: &str, already: &[String]) -> Option<String> {
-    if tool != TOOL || already.len() >= MAX_PER_REPLY {
+    let signing = tool == crate::pdf_form::SIGN_TOOL;
+    if (tool != TOOL && !signing) || already.len() >= MAX_PER_REPLY {
         return None;
     }
     let value: Value = serde_json::from_str(result).ok()?;
     let id = value.get("settings_card")?.as_str()?;
     let card = Card::from_id(id)?;
+    if signing && card != Card::Signature {
+        return None;
+    }
     (!already.iter().any(|a| a == card.id())).then(|| card.id().to_string())
 }
 
@@ -163,6 +167,13 @@ mod tests {
         // A page or another tool that happens to print the same words is not this tool.
         assert_eq!(cards_in_result("web_fetch", &result, &[]), None);
         assert_eq!(cards_in_result("history_restore", &result, &[]), None);
+        // Signing may ask for the signature pad and nothing else.
+        assert_eq!(cards_in_result("pdf_sign", &result, &[]), None);
+        let pad = json!({"settings_card": "signature"}).to_string();
+        assert_eq!(
+            cards_in_result("pdf_sign", &pad, &[]),
+            Some("signature".to_string())
+        );
     }
 
     #[test]

@@ -16,6 +16,8 @@ import example.hq.spike.download.Item
 import example.hq.spike.measure.DataPurpose
 import java.io.File
 import java.io.IOException
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.update
@@ -30,12 +32,15 @@ sealed interface SecondaryState {
         val verifying: Boolean = false,
         val confirm: Intent? = null,
     ) : SecondaryState
-    data class Failed(val kind: ProblemKind, val entry: SecondaryEntry) : SecondaryState
+    /** [reason] is Android's own word for a refusal, kept so it can be read back. */
+    data class Failed(val kind: ProblemKind, val entry: SecondaryEntry, val reason: String? = null) : SecondaryState
 }
 
 /**
  * Downloads an upgrade, verifies the archive and hands it to Android's installer. The owner's tap starts it, or
- * [tryAuto] does when [UpdateLogic.secondaryAutoOk] says nobody would notice.
+ * [tryAuto] does when [UpdateLogic.secondaryAutoOk] says nobody would notice. No state here can last for ever: an
+ * install Android never answers is ended by [recover], and a refused one keeps the checked file, so trying again
+ * costs no data.
  */
 class SecondaryUpdater private constructor(private val pkg: SecondaryPackage) {
     companion object {
@@ -50,12 +55,14 @@ class SecondaryUpdater private constructor(private val pkg: SecondaryPackage) {
         private const val BUFFER_BYTES = 64 * 1024
 
         private val updaters = SecondaryPackage.entries.associateWith(::SecondaryUpdater)
+        private val scheduler = Executors.newSingleThreadScheduledExecutor { r -> Thread(r, TAG).apply { isDaemon = true } }
 
         fun forPackage(pkg: SecondaryPackage): SecondaryUpdater = updaters.getValue(pkg)
     }
 
     private val itemId = "update-${pkg.manifestKey}"
     private val sessionKey = "${pkg.manifestKey}_session"
+    private val installAtKey = "${pkg.manifestKey}_install_at"
     private val requestCode = when (pkg) {
         SecondaryPackage.Home -> HOME_REQUEST_CODE
         SecondaryPackage.Keys -> KEYS_REQUEST_CODE
@@ -68,6 +75,8 @@ class SecondaryUpdater private constructor(private val pkg: SecondaryPackage) {
     private val listening = java.util.concurrent.atomic.AtomicBoolean()
     private val policyLock = Any()
     private var authorized: SecondaryEntry? = null
+    /** Starts the download; a test replaces it, since the real one asks Android about storage and the network. */
+    internal var request: (Context, Item) -> Unit = { context, item -> Downloads.engine(context, item).request() }
 
     /** Refresh the offer using an already verified channel manifest. */
     fun consider(context: Context, m: ChannelManifest, sdk: Int, bucket: Int, ignoreRollout: Boolean) {
@@ -133,18 +142,21 @@ class SecondaryUpdater private constructor(private val pkg: SecondaryPackage) {
 
     private fun offerState(): SecondaryState = authorized?.let { SecondaryState.Offered(it) } ?: SecondaryState.None
 
-    private fun settle(entry: SecondaryEntry, problem: ProblemKind? = null) = synchronized(policyLock) {
-        flow.value = if (authorized == entry && problem != null) SecondaryState.Failed(problem, entry) else offerState()
+    private fun settle(entry: SecondaryEntry, problem: ProblemKind? = null, reason: String? = null) = synchronized(policyLock) {
+        flow.value = if (authorized == entry && problem != null) SecondaryState.Failed(problem, entry, reason) else offerState()
     }
 
     /** Start the download in response to the owner's tap. Call off the main thread. */
     fun install(context: Context) = start(context, byItself = false)
 
     private fun start(context: Context, byItself: Boolean) {
-        val current = flow.value
+        var current = flow.value
+        // "Confirm install": the screen Android gave before may have been closed for good, so a new one is asked for.
+        // The checked file is still here, so nothing is downloaded again.
         if (!byItself && current is SecondaryState.Working && current.confirm != null) {
-            showConfirm(context, current.confirm)
-            return
+            dropSession(context, abandon = true)
+            synchronized(policyLock) { flow.value = offerState() }
+            current = flow.value
         }
         val entry = when (current) {
             is SecondaryState.Offered -> current.entry
@@ -161,20 +173,25 @@ class SecondaryUpdater private constructor(private val pkg: SecondaryPackage) {
                 settle(entry, ProblemKind.NotAllowed)
                 return
             }
+            // A session left by an earlier run of the app would otherwise turn the owner's tap into nothing.
             val id = prefs(app).getInt(sessionKey, NO_SESSION)
-            if (id != NO_SESSION && app.packageManager.packageInstaller.getSessionInfo(id) != null) {
-                settle(entry)
-                return
+            if (id != NO_SESSION) {
+                val alive = app.packageManager.packageInstaller.getSessionInfo(id) != null
+                if (UpdateLogic.keepSavedSession(alive, byItself, prefs(app).getLong(installAtKey, 0), System.currentTimeMillis())) {
+                    settle(entry)
+                    return
+                }
+                dropSession(app, abandon = alive)
             }
             if (listening.compareAndSet(false, true)) {
                 Downloads.listen { changed, state -> if (changed.id == itemId) onDownload(app, changed, state) }
             }
-            // A file fetched earlier and not installed (the phone was in use by then) goes straight to the check.
+            // A file fetched earlier and not installed (refused, stopped, or the phone was in use) goes straight to the check.
             if (File(Downloads.dirOf(app), pkg.apkName).length() == entry.size && flow.compareAndSet(working, working.copy(verifying = true))) {
-                Thread({ verifyThenCommit(app, entry) }, TAG).start()
+                Thread({ verifyThenCommit(app, entry, keptFile = true) }, TAG).start()
                 return
             }
-            Downloads.engine(app, item).request()
+            request(app, item)
         } catch (e: RuntimeException) {
             Log.w(TAG, "download request stopped: ${e.javaClass.simpleName}")
             settle(entry, ProblemKind.NotInstalled)
@@ -199,12 +216,13 @@ class SecondaryUpdater private constructor(private val pkg: SecondaryPackage) {
         }
     }
 
-    private fun verifyThenCommit(app: Context, entry: SecondaryEntry) {
+    private fun verifyThenCommit(app: Context, entry: SecondaryEntry, keptFile: Boolean = false) {
         val apk = File(Downloads.dirOf(app), pkg.apkName)
         try {
             if (!verified(app, apk, entry)) {
                 discard(apk)
-                settle(entry, ProblemKind.NotVerified)
+                // A kept file can belong to an older offer of the same size: fetch this one instead of reporting it.
+                if (keptFile) refetch(app, entry) else settle(entry, ProblemKind.NotVerified)
                 return
             }
             val installed = installedCode(app)
@@ -222,6 +240,8 @@ class SecondaryUpdater private constructor(private val pkg: SecondaryPackage) {
             if (!commit(app, apk, entry)) {
                 discard(apk)
                 settle(entry)
+            } else {
+                watch(app, UpdateLogic.INSTALL_QUIET_MS)
             }
         } catch (e: IOException) {
             fail(app, apk, e, ProblemKind.NotInstalled, entry)
@@ -230,6 +250,12 @@ class SecondaryUpdater private constructor(private val pkg: SecondaryPackage) {
         } catch (e: RuntimeException) {
             fail(app, apk, e, ProblemKind.NotInstalled, entry)
         }
+    }
+
+    private fun refetch(app: Context, entry: SecondaryEntry) {
+        val checking = flow.value as? SecondaryState.Working ?: return
+        val downloading = checking.copy(verifying = false)
+        if (flow.compareAndSet(checking, downloading)) request(app, downloading.item) else settle(entry)
     }
 
     private fun verified(app: Context, apk: File, entry: SecondaryEntry): Boolean {
@@ -241,9 +267,8 @@ class SecondaryUpdater private constructor(private val pkg: SecondaryPackage) {
 
     private fun fail(app: Context, apk: File, e: Exception, kind: ProblemKind, entry: SecondaryEntry) {
         Log.w(TAG, "install stopped: ${e.javaClass.simpleName}")
-        prefs(app).edit().remove(sessionKey).apply()
-        discard(apk)
-        settle(entry, kind)
+        dropSession(app, abandon = false)
+        settle(entry, kind, e.javaClass.simpleName)
     }
 
     private fun discard(apk: File) {
@@ -270,7 +295,7 @@ class SecondaryUpdater private constructor(private val pkg: SecondaryPackage) {
                 val pending = PendingIntent.getBroadcast(app, requestCode, result, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_MUTABLE)
                 synchronized(policyLock) {
                     if (authorized != entry) return false
-                    prefs(app).edit().putInt(sessionKey, id).apply()
+                    prefs(app).edit().putInt(sessionKey, id).putLong(installAtKey, System.currentTimeMillis()).apply()
                     session.commit(pending.intentSender)
                     committed = true
                 }
@@ -289,20 +314,57 @@ class SecondaryUpdater private constructor(private val pkg: SecondaryPackage) {
     fun onResult(context: Context, status: Int, confirm: Intent?, message: String?) {
         when (status) {
             PackageInstaller.STATUS_PENDING_USER_ACTION -> {
+                prefs(context).edit().putLong(installAtKey, System.currentTimeMillis()).apply()
                 flow.update { current -> if (current is SecondaryState.Working) current.copy(confirm = confirm) else current }
+                watch(context, UpdateLogic.CONFIRM_WAIT_MS)
                 if (!auto) showConfirm(context, confirm)
             }
             PackageInstaller.STATUS_SUCCESS -> {
-                val entry = (flow.value as? SecondaryState.Working)?.entry
-                done(context)
-                retire(entry)
+                dropSession(context, abandon = false)
+                discard(File(Downloads.dirOf(context), pkg.apkName))
+                retire((flow.value as? SecondaryState.Working)?.entry, installedCode(context))
                 if (pkg == SecondaryPackage.Engine) restartOnNewEngine(context.applicationContext)
             }
             else -> {
-                val entry = (flow.value as? SecondaryState.Working)?.entry
-                done(context)
-                if (entry != null) settle(entry, UpdateLogic.problemOf(status, message) ?: ProblemKind.NotInstalled)
+                Log.w(TAG, "${pkg.manifestKey}: Android refused the install, status $status: $message")
+                // After a restart of the app no install is "working" here, but the answer is still worth telling.
+                val entry = (flow.value as? SecondaryState.Working)?.entry ?: synchronized(policyLock) { authorized }
+                dropSession(context, abandon = false)
+                if (entry != null) settle(entry, UpdateLogic.problemOf(status, message) ?: ProblemKind.NotInstalled, UpdateLogic.reasonOf(status, message))
             }
+        }
+    }
+
+    /**
+     * Ends an install that Android neither finished nor refused. A confirm nobody tapped goes back to the offer; an
+     * install that went quiet is shown as one that did not finish. Safe to call at any time.
+     */
+    fun recover(context: Context) {
+        val working = flow.value as? SecondaryState.Working ?: return
+        val p = prefs(context)
+        if (p.getInt(sessionKey, NO_SESSION) == NO_SESSION) return
+        val asked = working.confirm != null
+        if (!UpdateLogic.installQuiet(p.getLong(installAtKey, 0), System.currentTimeMillis(), asked)) return
+        dropSession(context, abandon = true)
+        settle(working.entry, if (asked) null else ProblemKind.NoAnswer)
+    }
+
+    private fun watch(context: Context, afterMs: Long) {
+        val app = context.applicationContext
+        scheduler.schedule(
+            Runnable { try { recover(app) } catch (e: RuntimeException) { Log.w(TAG, "install watch stopped: ${e.javaClass.simpleName}") } },
+            afterMs + 1_000, TimeUnit.MILLISECONDS,
+        )
+    }
+
+    /** Forgets the install session and, when asked, has Android drop it too. */
+    private fun dropSession(context: Context, abandon: Boolean) {
+        val p = prefs(context)
+        val id = p.getInt(sessionKey, NO_SESSION)
+        // The record goes first: abandoning makes Android answer "aborted", and that answer must find nothing it matches.
+        p.edit().remove(sessionKey).remove(installAtKey).apply()
+        if (abandon && id != NO_SESSION) {
+            try { context.packageManager.packageInstaller.abandonSession(id) } catch (e: Exception) { Log.w(TAG, "abandon refused: ${e.javaClass.simpleName}") }
         }
     }
 
@@ -317,8 +379,10 @@ class SecondaryUpdater private constructor(private val pkg: SecondaryPackage) {
         }, TAG).start()
     }
 
-    private fun retire(entry: SecondaryEntry?) = synchronized(policyLock) {
-        if (authorized == entry) authorized = null
+    /** [installed] also retires an offer whose install began before the app was restarted. */
+    private fun retire(entry: SecondaryEntry?, installed: Long? = null) = synchronized(policyLock) {
+        val done = authorized?.let { it == entry || installed != null && installed >= it.versionCode } == true
+        if (done) authorized = null
         flow.value = offerState()
     }
 
@@ -329,11 +393,6 @@ class SecondaryUpdater private constructor(private val pkg: SecondaryPackage) {
         } catch (e: Exception) {
             Log.w(TAG, "confirm screen would not open: ${e.javaClass.simpleName}")
         }
-    }
-
-    private fun done(context: Context) {
-        prefs(context).edit().remove(sessionKey).apply()
-        discard(File(Downloads.dirOf(context), pkg.apkName))
     }
 
     private fun codeOf(info: PackageInfo?): Long = when {

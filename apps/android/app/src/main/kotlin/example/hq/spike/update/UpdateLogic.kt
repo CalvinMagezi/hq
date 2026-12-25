@@ -113,7 +113,7 @@ sealed interface UpdateState {
     /** The file is here and checked; Android's install is the only step left. */
     data class Downloaded(val manifest: ChannelManifest) : UpdateState
     /** The install or the check could not go on; [manifest] is what a tap tries again. */
-    data class Problem(val kind: ProblemKind, val manifest: ChannelManifest? = null) : UpdateState
+    data class Problem(val kind: ProblemKind, val manifest: ChannelManifest? = null, val reason: String? = null) : UpdateState
     /** The file went to Android's installer and nothing is asked of the owner; Android answers, or [UpdateLogic.installQuiet] ends the wait. */
     data object Installing : UpdateState
     /** Android's installer is waiting for the owner's OK; one tap ([Updater.confirm]) shows it again, and a wait this long clears itself. */
@@ -174,6 +174,23 @@ object UpdateLogic {
 
     /** At the app's start: a saved install session that is not fresh was left by a run that never heard the answer, so it is dropped. */
     fun sessionStale(startedAt: Long, now: Long): Boolean = startedAt <= 0 || now < startedAt || now - startedAt >= SESSION_FRESH_MS
+
+    /**
+     * Whether a saved install session found as a new one is about to start is left alone: only one that started moments
+     * ago, and only against an install starting by itself. The owner's tap always gets a fresh one.
+     */
+    fun keepSavedSession(alive: Boolean, byItself: Boolean, startedAt: Long, now: Long): Boolean =
+        alive && byItself && !sessionStale(startedAt, now)
+
+    private const val REASON_MAX_CHARS = 80
+
+    /** Android's word for why it refused, such as INSTALL_FAILED_INSUFFICIENT_STORAGE; its status number when it says nothing. */
+    fun reasonOf(status: Int, message: String?): String? {
+        if (status == PackageInstaller.STATUS_SUCCESS) return null
+        val text = message.orEmpty().trim()
+        return Regex("INSTALL_[A-Z0-9_]+").find(text)?.value
+            ?: text.replace(Regex("\\s+"), " ").take(REASON_MAX_CHARS).ifEmpty { "status $status" }
+    }
 
     /** Stable is "the latest release", which the Promote workflow keeps pointing at `channel-stable`; main is its own prerelease. */
     fun manifestUrl(channel: UpdateChannel): String = when (channel) {
@@ -477,7 +494,7 @@ object UpdateLogic {
             is UpdateState.Downloaded -> context.getString(example.hq.spike.R.string.upd_l_downloaded, state.manifest.version)
             is UpdateState.NeedsConfirm -> context.getString(example.hq.spike.R.string.upd_l_confirm, state.manifest.version)
             UpdateState.Installing -> context.getString(example.hq.spike.R.string.upd_l_installing)
-            is UpdateState.Problem -> context.getString(
+            is UpdateState.Problem -> withReason(context, state, context.getString(
                 when (state.kind) {
                     ProblemKind.Stopped -> example.hq.spike.R.string.upd_l_stopped
                     ProblemKind.Blocked -> example.hq.spike.R.string.upd_l_blocked
@@ -488,7 +505,7 @@ object UpdateLogic {
                     ProblemKind.NotInstalled -> example.hq.spike.R.string.upd_l_not_installed
                     ProblemKind.NoAnswer -> example.hq.spike.R.string.upd_l_no_answer
                 },
-            )
+            ))
             UpdateState.Idle -> context.getString(example.hq.spike.R.string.upd_l_not_checked)
             UpdateState.Checking -> context.getString(example.hq.spike.R.string.upd_l_checking)
             UpdateState.UpToDate -> context.getString(example.hq.spike.R.string.upd_l_up_to_date)
@@ -496,4 +513,8 @@ object UpdateLogic {
             else -> words(state)
         }
     }
+
+    /** The owner stopping an install needs no explaining; every other refusal shows what Android said. */
+    private fun withReason(context: android.content.Context, state: UpdateState.Problem, line: String): String =
+        state.reason?.takeIf { state.kind != ProblemKind.Stopped }?.let { line + " " + context.getString(example.hq.spike.R.string.upd_l_reason, it) } ?: line
 }

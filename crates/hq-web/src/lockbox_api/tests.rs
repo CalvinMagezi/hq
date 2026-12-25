@@ -1,0 +1,240 @@
+use std::sync::{Arc, OnceLock};
+
+use axum::body::Body;
+use axum::http::{Request, StatusCode};
+use hq_lockbox::{Access, FileKey, Lockbox, Who, field};
+use hq_tools::secret_intake::{LockboxTarget, SecretRequestCreate, TARGET_LOCKBOX};
+use serde_json::{Value, json};
+use tower::ServiceExt;
+
+use crate::WsState;
+use crate::router::create_router;
+
+const TOKEN: &str = "owner-secret-token";
+const VALUE: &str = "planted-fake-key-0123456789";
+
+/// One Lockbox for this test process, as in a real one. Each test uses names of its own; the ones
+/// that shut it hold the lock.
+fn lockbox() -> (Arc<Lockbox>, std::path::PathBuf) {
+    static DIR: OnceLock<tempfile::TempDir> = OnceLock::new();
+    let dir = DIR.get_or_init(|| {
+        let tmp = tempfile::tempdir().unwrap();
+        hq_lockbox::install(Lockbox::new(
+            tmp.path().join("lockbox"),
+            Arc::new(FileKey(tmp.path().join("key"))),
+        ));
+        tmp
+    });
+    (hq_lockbox::installed().unwrap(), dir.path().to_path_buf())
+}
+
+static TURN: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
+struct Rig {
+    state: Arc<WsState>,
+    app: axum::Router,
+    vault: tempfile::TempDir,
+    db: hq_db::Database,
+}
+
+fn rig() -> Rig {
+    lockbox();
+    let vault = tempfile::TempDir::new().unwrap();
+    let mut state = WsState::new(vault.path().to_path_buf(), None);
+    state.web_auth_token = Some(TOKEN.into());
+    let db = state.db.clone();
+    let state = Arc::new(state);
+    Rig {
+        app: create_router(state.clone()),
+        state,
+        vault,
+        db,
+    }
+}
+
+async fn call(app: &axum::Router, method: &str, uri: &str, body: Value) -> (StatusCode, String) {
+    let req = Request::builder()
+        .method(method)
+        .uri(uri)
+        .header("authorization", format!("Bearer {TOKEN}"))
+        .header("content-type", "application/json")
+        .body(Body::from(if body.is_null() {
+            String::new()
+        } else {
+            body.to_string()
+        }))
+        .unwrap();
+    let res = app.clone().oneshot(req).await.unwrap();
+    let status = res.status();
+    let bytes = axum::body::to_bytes(res.into_body(), 1 << 20)
+        .await
+        .unwrap();
+    (status, String::from_utf8(bytes.to_vec()).unwrap())
+}
+
+fn form(name: &str) -> Value {
+    json!({
+        "name": name, "label": "Acme", "sites": ["https://api.example.com"],
+        "values": {"key": VALUE}
+    })
+}
+
+#[tokio::test]
+async fn only_the_owner_gets_in() {
+    let r = rig();
+    for (method, uri) in [
+        ("GET", "/api/lockbox"),
+        ("POST", "/api/lockbox/items"),
+        ("DELETE", "/api/lockbox/items/x"),
+        ("POST", "/api/lockbox/items/x/on"),
+        ("POST", "/api/lockbox/shut"),
+        ("POST", "/api/lockbox/permissions/remove"),
+    ] {
+        let ask = |token: Option<&str>, api_key: bool| {
+            let mut b = Request::builder()
+                .method(method)
+                .uri(uri)
+                .header("content-type", "application/json");
+            if let Some(t) = token {
+                b = b.header("authorization", format!("Bearer {t}"));
+            }
+            if api_key {
+                b = b.header("x-api-key", "k");
+            }
+            b.body(Body::from(
+                json!({"on": true, "shut": true, "who": "hq", "item": "x"}).to_string(),
+            ))
+            .unwrap()
+        };
+        let res = r.app.clone().oneshot(ask(None, false)).await.unwrap();
+        assert_eq!(res.status(), StatusCode::UNAUTHORIZED, "{method} {uri}");
+        let res = r.app.clone().oneshot(ask(Some(TOKEN), true)).await.unwrap();
+        assert_eq!(res.status(), StatusCode::FORBIDDEN, "{method} {uri}");
+    }
+}
+
+#[tokio::test]
+async fn a_key_is_put_in_switched_off_and_taken_out() {
+    let _turn = TURN.lock().await;
+    let r = rig();
+    let (status, text) = call(&r.app, "POST", "/api/lockbox/items", form("screen")).await;
+    assert_eq!(status, StatusCode::OK, "{text}");
+    assert!(!text.contains(VALUE));
+    let (status, _) = call(&r.app, "POST", "/api/lockbox/items", form("screen")).await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    let mut wrong = form("other");
+    wrong["sites"] = json!(["*.example.com"]);
+    let (status, text) = call(&r.app, "POST", "/api/lockbox/items", wrong).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert!(!text.contains(VALUE), "{text}");
+
+    let on = "/api/lockbox/items/screen/on";
+    let (status, _) = call(&r.app, "POST", on, json!({"on": false})).await;
+    assert_eq!(status, StatusCode::OK);
+    let (b, _) = lockbox();
+    assert!(b.open("screen", &Who::Hq, Access::Read, "x").is_err());
+    let (status, _) = call(&r.app, "DELETE", "/api/lockbox/items/screen", Value::Null).await;
+    assert_eq!(status, StatusCode::OK);
+    let (status, _) = call(&r.app, "DELETE", "/api/lockbox/items/screen", Value::Null).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+}
+
+/// A body that is not a form is refused without a word of it in the answer.
+#[tokio::test]
+async fn a_broken_form_is_not_quoted_back() {
+    let r = rig();
+    let (status, text) = call(
+        &r.app,
+        "POST",
+        "/api/lockbox/items",
+        json!({"name": "x", "sites": VALUE, "values": VALUE}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert!(!text.contains("planted"), "{text}");
+}
+
+/// The done test of the design: a planted value typed on a card is used, and is then in no answer,
+/// no broadcast, no note, no database and no file.
+#[tokio::test]
+async fn a_key_typed_on_a_card_is_kept_and_is_nowhere_else() {
+    let _turn = TURN.lock().await;
+    let r = rig();
+    let (b, dir) = lockbox();
+    let mut heard = r.state.tx.subscribe();
+    let (view, _rx) = r
+        .state
+        .secret_requests
+        .create(SecretRequestCreate {
+            host: "HQ".into(),
+            target_kind: TARGET_LOCKBOX.into(),
+            reason: "To read your boards".into(),
+            ttl_secs: 900,
+            lockbox: Some(LockboxTarget {
+                name: "card".into(),
+                label: "Acme".into(),
+                sites: vec!["api.example.com".into()],
+                send_as: hq_lockbox::SendAs::Bearer,
+                replaces: false,
+            }),
+            ..Default::default()
+        })
+        .unwrap();
+    assert_eq!(view.vars.len(), 1);
+    assert_eq!(view.env_file, "Lockbox: card, sent only to api.example.com");
+    let (status, text) = call(
+        &r.app,
+        "POST",
+        &format!("/api/secrets/fulfill/{}", view.request_id),
+        json!({"values": {"key": VALUE}}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{text}");
+    let got = b.open("card", &Who::Hq, Access::Read, "x").unwrap();
+    assert_eq!(got.secret.get(field::KEY), Some(VALUE));
+
+    let (_, screen) = call(&r.app, "GET", "/api/lockbox", Value::Null).await;
+    assert!(screen.contains("\"card\""));
+    let mut seen = vec![text, screen];
+    while let Ok(m) = heard.try_recv() {
+        seen.push(m);
+    }
+    r.db.with_conn(|c| Ok(c.execute_batch("PRAGMA wal_checkpoint(TRUNCATE)")?))
+        .unwrap();
+    let mut folders = vec![r.vault.path().to_path_buf(), dir];
+    while let Some(folder) = folders.pop() {
+        for f in std::fs::read_dir(folder).unwrap().flatten() {
+            if f.path().is_dir() {
+                folders.push(f.path());
+            } else if f.path().is_file() {
+                seen.push(String::from_utf8_lossy(&std::fs::read(f.path()).unwrap()).into_owned());
+            }
+        }
+    }
+    assert!(seen.len() > 5);
+    assert!(seen.iter().all(|s| !s.contains(VALUE)));
+    b.remove("card").unwrap();
+}
+
+#[tokio::test]
+async fn stop_everything_shuts_it_and_only_the_owner_opens_it() {
+    let _turn = TURN.lock().await;
+    let r = rig();
+    let (b, _) = lockbox();
+    call(&r.app, "POST", "/api/lockbox/items", form("stopped")).await;
+    let db = r.db.clone();
+    let report = tokio::task::spawn_blocking(move || crate::stop_everything::run(&db))
+        .await
+        .unwrap();
+    assert_eq!(report.lockbox_items, 1);
+    assert!(
+        report.summary().contains("shut the Lockbox"),
+        "{}",
+        report.summary()
+    );
+    assert!(b.open("stopped", &Who::Hq, Access::Read, "x").is_err());
+    let (status, _) = call(&r.app, "POST", "/api/lockbox/shut", json!({"shut": false})).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(b.open("stopped", &Who::Hq, Access::Read, "x").is_ok());
+    b.remove("stopped").unwrap();
+}

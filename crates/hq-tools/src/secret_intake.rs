@@ -20,6 +20,8 @@ pub const TARGET_HOST_KEYCHAIN: &str = "host_keychain";
 pub const TARGET_HELPER_ENV: &str = "helper_env";
 pub const TARGET_CONVEX_ENV: &str = "convex_env";
 pub const TARGET_VERCEL_ENV: &str = "vercel_env";
+/// Into the Lockbox on the machine HQ runs on (`docs/security/LOCKBOX.md`).
+pub const TARGET_LOCKBOX: &str = "lockbox";
 /// Every accepted `target_kind`.
 pub const TARGET_KINDS: &[&str] = &[
     TARGET_REPO_ENV,
@@ -27,6 +29,7 @@ pub const TARGET_KINDS: &[&str] = &[
     TARGET_HELPER_ENV,
     TARGET_CONVEX_ENV,
     TARGET_VERCEL_ENV,
+    TARGET_LOCKBOX,
 ];
 const ENVIRONMENTS: &[&str] = &["development", "preview", "production"];
 const MAX_TARGET_TOKEN_LEN: usize = 64;
@@ -66,6 +69,84 @@ pub struct SecretVarSpec {
     pub optional: bool,
 }
 
+/// What a `lockbox` request makes. The owner sees all of it on the card before typing anything.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LockboxTarget {
+    pub name: String,
+    pub label: String,
+    /// The only places the value may ever be sent.
+    pub sites: Vec<String>,
+    pub send_as: hq_lockbox::SendAs,
+    /// Something of that name is there already.
+    #[serde(default)]
+    pub replaces: bool,
+}
+
+impl LockboxTarget {
+    fn item(&self) -> hq_lockbox::NewItem {
+        hq_lockbox::NewItem {
+            name: self.name.clone(),
+            label: self.label.clone(),
+            kind: hq_lockbox::Kind::ApiKey,
+            origins: self.sites.clone(),
+            send_as: self.send_as.clone(),
+            on: true,
+        }
+    }
+
+    /// Checked and in its normal form, as it will be stored.
+    fn checked(&self) -> Result<Self, SecretStoreError> {
+        let meta = self
+            .item()
+            .check(0)
+            .map_err(|e| SecretStoreError::Invalid(e.to_string()))?;
+        Ok(Self {
+            name: meta.name,
+            label: meta.label,
+            sites: meta.origins,
+            send_as: meta.send_as,
+            replaces: self.replaces,
+        })
+    }
+
+    /// The one line every card shows, old app builds included: what it is and where it may go.
+    fn line(&self) -> String {
+        let sites: Vec<&str> = self
+            .sites
+            .iter()
+            .map(|s| s.strip_prefix("https://").unwrap_or(s))
+            .collect();
+        format!(
+            "{LOCKBOX_LINE} {}{}, sent only to {}",
+            self.name,
+            if self.replaces {
+                " (replaces the one there)"
+            } else {
+                ""
+            },
+            sites.join(" and ")
+        )
+    }
+
+    /// Puts the values the owner typed into `lockbox`. Returns the names of what was kept.
+    pub fn store(
+        &self,
+        lockbox: &hq_lockbox::Lockbox,
+        values: &[(&str, &str)],
+    ) -> hq_lockbox::Result<Vec<String>> {
+        let mut secret = hq_lockbox::Secret::new();
+        for (name, value) in values {
+            secret.set(name, value.trim().to_string())?;
+        }
+        // An item that turned up since the card was made is not overwritten: the card did not say so.
+        lockbox.put(&self.item(), &secret, self.replaces)?;
+        Ok(values.iter().map(|(n, _)| n.to_string()).collect())
+    }
+}
+
+/// How a `lockbox` request's line starts.
+const LOCKBOX_LINE: &str = "Lockbox:";
+
 /// Input to create a pending secret request.
 #[derive(Debug, Clone, Default)]
 pub struct SecretRequestCreate {
@@ -80,6 +161,7 @@ pub struct SecretRequestCreate {
     pub environment: Option<String>,
     pub session_id: Option<String>,
     pub service_name: Option<String>,
+    pub lockbox: Option<LockboxTarget>,
 }
 
 /// Public metadata view of a pending secret request (returned to Web UI / Inbox).
@@ -102,6 +184,8 @@ pub struct PendingSecretView {
     pub session_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub service_name: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lockbox: Option<LockboxTarget>,
 }
 
 /// Terminal state of a secret request.
@@ -208,6 +292,7 @@ struct Target {
     environment: Option<String>,
     session_id: Option<String>,
     service_name: Option<String>,
+    lockbox: Option<LockboxTarget>,
 }
 
 fn clean_opt(value: &Option<String>) -> Option<String> {
@@ -263,7 +348,16 @@ fn normalize_target(req: &SecretRequestCreate) -> Result<Target, SecretStoreErro
         Some(e) => format!("{base}:{e}"),
         None => base.to_string(),
     };
+    let lockbox = match (kind, &req.lockbox) {
+        (TARGET_LOCKBOX, Some(l)) => Some(l.checked()?),
+        (TARGET_LOCKBOX, None) => return Err(invalid("name the item and the sites it is for")),
+        _ => None,
+    };
     let label = match kind {
+        TARGET_LOCKBOX => lockbox
+            .as_ref()
+            .map(LockboxTarget::line)
+            .unwrap_or_default(),
         TARGET_REPO_ENV => {
             validate_env_file_path(&req.env_file).map_err(SecretStoreError::Invalid)?
         }
@@ -292,11 +386,15 @@ fn normalize_target(req: &SecretRequestCreate) -> Result<Target, SecretStoreErro
         environment,
         session_id,
         service_name,
+        lockbox,
     })
 }
 
 /// Builds a concise metadata-only target summary (`host:repo/env_file`).
 pub fn target_summary(host: &str, cwd: &str, env_file: &str) -> String {
+    if cwd.is_empty() && env_file.starts_with(LOCKBOX_LINE) {
+        return env_file.to_string();
+    }
     if cwd.is_empty() {
         return format!("{host}:{env_file}");
     }
@@ -385,14 +483,28 @@ impl SecretRequestStore {
                 TARGET_KINDS.join(", ")
             )));
         }
-        let host = req.host.trim();
+        let host = req.host.trim().to_string();
         if host.is_empty() {
             return Err(SecretStoreError::Invalid("host is required".into()));
         }
         let target = normalize_target(&req)?;
-        let reason = req.reason.trim();
+        let reason = req.reason.trim().to_string();
         if reason.is_empty() {
             return Err(SecretStoreError::Invalid("reason is required".into()));
+        }
+        let mut req = req;
+        if let Some(l) = &target.lockbox {
+            // What is asked for follows from how it is sent, so a request cannot ask for more.
+            req.vars = l
+                .send_as
+                .fields()
+                .iter()
+                .map(|(name, label)| SecretVarSpec {
+                    name: name.to_string(),
+                    label: Some(label.to_string()),
+                    optional: false,
+                })
+                .collect();
         }
         if req.vars.is_empty() || req.vars.len() > MAX_SECRET_VARS {
             return Err(SecretStoreError::Invalid(format!(
@@ -443,17 +555,18 @@ impl SecretRequestStore {
         let view = PendingSecretView {
             request_id: request_id.clone(),
             thread_id: req.thread_id.filter(|s| !s.trim().is_empty()),
-            host: host.to_string(),
+            host,
             target_kind: req.target_kind,
             cwd: target.cwd,
             env_file: target.label,
             vars: clean_vars,
-            reason: reason.to_string(),
+            reason,
             created_at: now,
             expires_at: now + TimeDelta::seconds(ttl),
             environment: target.environment,
             session_id: target.session_id,
             service_name: target.service_name,
+            lockbox: target.lockbox,
         };
         let (tx, rx) = watch::channel(None);
         map.insert(

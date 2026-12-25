@@ -199,6 +199,10 @@ pub(super) fn tainted_reason_for(
         hq_tools::topic_manage::TOOL if hq_tools::topic_manage::needs_clean_chat(args) => {
             Some("would file or hide the owner's messages in topics".into())
         }
+        // What it does later runs on its own, so words the chat only read must not have set it up.
+        hq_tools::watcher::TOOL if hq_tools::watcher::sets_up_an_action(args) => {
+            Some("would set up something HQ does on its own when a watch fires".into())
+        }
         // A tool the owner allowed to read or write folders may carry what the injected text
         // chose in its input; one with no folders can only turn input into output.
         hq_tools::my_tool::TOOL if hq_tools::my_tool::run_touches_folders(args) => {
@@ -385,6 +389,8 @@ pub(super) fn web_refusal(tool: &str, args: &Value, taint: &TaintTracker) -> Opt
                 )
             })
         }
+        // A watch reads its address again and again, so it is held to the same rule as a fetch.
+        hq_tools::watcher::TOOL => fetch_refusal(hq_tools::watcher::watched_url(args)?, taint),
         // Making a tool that reaches folders, in a chat that read outside text, is refused by
         // code: the owner would read the code, but the model can ask for less.
         hq_tools::my_tool::TOOL => hq_tools::my_tool::tainted_refusal(args),
@@ -404,10 +410,14 @@ pub(super) fn web_refusal(tool: &str, args: &Value, taint: &TaintTracker) -> Opt
 /// (the one refusal of [`web_refusal`] a person can sensibly override). `None` for a seen or named
 /// address, a malformed one, or any other call.
 pub(super) fn web_ask_note(tool: &str, args: &Value, taint: &TaintTracker) -> Option<String> {
-    if tool != "web_fetch" || !taint.is_tainted() {
+    if !taint.is_tainted() {
         return None;
     }
-    let raw = args.get("url").and_then(Value::as_str)?;
+    let raw = match tool {
+        "web_fetch" => args.get("url").and_then(Value::as_str)?,
+        hq_tools::watcher::TOOL => hq_tools::watcher::watched_url(args)?,
+        _ => return None,
+    };
     let url = url::Url::parse(raw.trim()).ok()?;
     fetch_refusal(raw, taint)?;
     let host = url.host_str()?;

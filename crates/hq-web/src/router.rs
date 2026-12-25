@@ -277,6 +277,8 @@ fn chat_routes(router: Router<Arc<WsState>>) -> Router<Arc<WsState>> {
         .route("/api/pin", axum::routing::post(api::pin_toggle_handler))
         .route("/api/vault-asset", get(api::vault_asset_handler))
         .route("/api/chat/uploads", chat_uploads::route())
+        .route("/api/signature", signature_api::route())
+        .route("/api/signature/photo", signature_api::photo_route())
         .route(
             "/api/threads",
             get(threads_api::list_threads_handler).post(threads_api::create_thread_handler),
@@ -917,7 +919,9 @@ pub fn create_router(state: Arc<WsState>) -> Router {
     topic_idle::spawn(state.clone());
     tasks_watch::spawn_tasks_watcher(state.clone());
     routine_runner::spawn_routine_runner(state.clone());
+    watcher_api::spawn_watcher_turns(state.clone());
     owner_resume::spawn_owner_resume(state.clone());
+    parked_work_wake::spawn_parked_work_wake(state.clone());
     // Both act on coding-agent sessions and sub-agent runs, which Lite does not have.
     if !state.profile().is_lite() {
         session_driver::spawn_session_driver(state.clone());
@@ -925,8 +929,9 @@ pub fn create_router(state: Arc<WsState>) -> Router {
         pr_watch_wake::spawn_pr_watch_wake(state.clone());
     }
 
-    let finance = finance_api::routes(Router::new());
+    let finance = finance_api::routes(lockbox_api::routes(Router::new()));
     let router = device_actions_api::routes(oauth::routes(finance, &state));
+    let router = watcher_api::routes(router);
     let router = core_routes(router);
     let router = note_routes(router);
     let router = settings_routes(router);

@@ -42,6 +42,9 @@ pub const HOME_SECRET_PATHS: &[&str] = &[
     ".hq/desktop/terminals",
     // This device's pairing identity: whoever holds it is this device to every paired machine.
     ".hq/bridge",
+    // The Lockbox, and on Linux the key that opens it.
+    ".hq/lockbox",
+    ".hq/secrets",
     ".hq/wallet.enc",
     ".hq/seed.enc",
     ".hq/secret.key",

@@ -24,7 +24,11 @@ object SecretWords {
         else -> "Expired secret request for ${res.targetSummary}"
     }
 
-    fun target(req: PendingSecret): String = "${req.host} -> ${req.cwd}/${req.envFile}"
+    /** The Lockbox line says by itself what the key is for and the only places it may go. */
+    fun target(req: PendingSecret): String =
+        if (req.targetKind == LOCKBOX) req.envFile else "${req.host} -> ${req.cwd}/${req.envFile}"
+
+    const val LOCKBOX = "lockbox"
 }
 
 /** The requests a chat shows: its own, and those tied to no chat. A request of another chat waits in the Inbox. */

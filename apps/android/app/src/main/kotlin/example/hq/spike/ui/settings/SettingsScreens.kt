@@ -156,9 +156,11 @@ internal fun icon(key: String): ImageVector = when (key) {
     GITHUB_ROW -> HqIcons.Code
     SUGGESTS_ROW -> HqIcons.Spark
     MEMORY_ROW -> HqIcons.Notes
+    LOCKBOX_ROW -> HqIcons.Lock
     TOPICS_ROW -> HqIcons.Topic
     WORK_TASKS_ROW -> HqIcons.Tasks
     REMINDERS_ROW -> HqIcons.Clock
+    WATCHES_ROW -> HqIcons.Eye
     WORK_HELPERS_ROW -> HqIcons.Helpers
     else -> HqIcons.Archive
 }
@@ -198,7 +200,9 @@ internal fun title(page: SettingsPage) = when (page) {
     SettingsPage.Suggests -> stringResource(R.string.row_suggests)
     SettingsPage.Memory -> stringResource(R.string.row_memory)
     SettingsPage.Reminders -> stringResource(R.string.reminders_title)
+    SettingsPage.Watches -> stringResource(R.string.watches_title)
     SettingsPage.Access -> stringResource(R.string.grants_timeline_title)
+    SettingsPage.Lockbox -> stringResource(R.string.row_lockbox)
     SettingsPage.Topics -> stringResource(R.string.topic_set_title)
     SettingsPage.Privacy -> stringResource(R.string.row_privacy)
 }
@@ -248,7 +252,9 @@ fun SettingsHost(ui: SettingsUi, actions: SettingsActions, onTopicsChanged: () -
                 SettingsPage.Suggests -> SuggestsPage()
                 SettingsPage.Memory -> MemoryPage()
                 SettingsPage.Reminders -> RemindersPage()
+                SettingsPage.Watches -> WatchesPage()
                 SettingsPage.Access -> AccessPage(ui, actions)
+                SettingsPage.Lockbox -> LockboxPage()
                 SettingsPage.Topics -> TopicsPage(onTopicsChanged)
                 SettingsPage.Privacy -> PrivacyPage(ui, actions)
                 SettingsPage.Noticed -> NoticedPage(Counters.get(androidx.compose.ui.platform.LocalContext.current))
@@ -657,6 +663,7 @@ private fun Safety(ui: SettingsUi, actions: SettingsActions) {
                 else Facts(rows, actions.onPage, scroller) { if (it.opens == SettingsPage.Origins) ScrollTarget.SafetyAllowedAddresses else null }
             }
             if (ui.safetyTab == SettingsWords.SafetyTab.Safety) AccessRow { actions.onPage(SettingsPage.Access) }
+            if (ui.safetyTab == SettingsWords.SafetyTab.Safety) LockboxRow { actions.onPage(SettingsPage.Lockbox) }
             val openWeb = LocalOpenWeb.current
             if (ui.safetyTab == SettingsWords.SafetyTab.Safety) ActivityRow { openWeb(WebPage.Activity) }
             if (ui.safetyTab == SettingsWords.SafetyTab.Safety) DoesByItselfRows(actions.onPage)

@@ -80,12 +80,14 @@ mod state;
 mod tests;
 mod tools;
 mod types;
+mod watch;
 
 pub(crate) use fetch::read_limited;
 pub use health::probe_search_backends;
 #[cfg(test)]
 use hq_core::public_ip::is_non_public_ip;
 use ssrf::{GuardedResolver, validate_url};
+pub use watch::WatchReach;
 
 const FETCH_TIMEOUT: Duration = Duration::from_secs(30);
 /// The longest a file being saved may take to arrive.

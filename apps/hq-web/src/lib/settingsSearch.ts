@@ -24,6 +24,7 @@ const HINT: Record<string, StringKey> = {
   safety: 'sethint_safety',
   folders: 'sethint_folders',
   access: 'sethint_access',
+  lockbox: 'sethint_lockbox',
   activity: 'sethint_activity',
   memory: 'sethint_memory',
   backup: 'sethint_backup',

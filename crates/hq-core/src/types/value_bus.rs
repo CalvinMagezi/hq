@@ -117,6 +117,11 @@ pub const REMINDER_SOURCE: &str = "reminder";
 /// repository and pull request numbers, never a title or anything a check printed.
 pub const PR_WATCH_SOURCE: &str = "pr_watch";
 
+/// Source of the word a watcher (`watcher`) sends when what it waits for happens, or does not by
+/// its deadline. The owner asked for it, so it is pushed like a reminder; it carries the watch's
+/// own words, never text from a page or a message.
+pub const WATCHER_SOURCE: &str = "watcher";
+
 /// Source of the weekly adoption digest: how the person uses HQ.
 pub const ADOPTION_DIGEST_SOURCE: &str = "adoption_digest";
 

@@ -42,6 +42,13 @@
   tools: [remind_create]
   needs: [model]
 
+- id: watch-for-it
+  group: tasks
+  says: Tell you when something happens
+  example: Tell me when MTN texts me 100,000
+  tools: [watcher]
+  needs: [model]
+
 - id: whats-next
   group: tasks
   says: Tell you what needs you today
@@ -69,6 +76,13 @@
   says: Turn a PDF, Word or Excel into a note
   example: Keep this PDF as a searchable note
   tools: [vault_import]
+  needs: [model]
+
+- id: fill-form
+  group: documents
+  says: Fill in and sign a PDF form
+  example: Fill in the PDF form I just sent
+  tools: [pdf_form, pdf_sign]
   needs: [model]
 
 - id: tidy-notes

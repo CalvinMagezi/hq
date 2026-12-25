@@ -401,11 +401,15 @@ impl TurnRecord {
             .is_some_and(|d| d.get("session_id").is_some())
     }
 
-    /// Whether the owner's answer to a parked request started this reply
-    /// (`hq_agent::governance::parked::RESUME_MODE`).
+    /// Whether this reply carries on something the owner asked for and nobody typed it: their
+    /// answer to a parked request (`hq_agent::governance::parked::RESUME_MODE`), or work they
+    /// parked until a computer was back (`parked_work_wake::MODE`).
     pub(super) fn is_owner_resume_turn(&self) -> bool {
         self.driver.as_ref().is_some_and(|d| {
-            d.get("mode").and_then(Value::as_str) == Some(hq_agent::governance::parked::RESUME_MODE)
+            matches!(
+                d.get("mode").and_then(Value::as_str),
+                Some(hq_agent::governance::parked::RESUME_MODE | crate::parked_work_wake::MODE)
+            )
         })
     }
 

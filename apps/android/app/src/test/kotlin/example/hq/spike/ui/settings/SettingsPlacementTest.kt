@@ -68,7 +68,7 @@ class SettingsPlacementTest {
             SettingsPage.Privacy to SettingsWords.PRIVACY_PAGES,
             SettingsPage.Keys to listOf(SettingsPage.Spending),
             SettingsPage.Finance to listOf(SettingsPage.FinanceReview),
-            SettingsPage.Safety to listOf(SettingsPage.Memory, SettingsPage.Suggests, SettingsPage.Topics, SettingsPage.Reminders, SettingsPage.Origins, SettingsPage.Access),
+            SettingsPage.Safety to listOf(SettingsPage.Memory, SettingsPage.Suggests, SettingsPage.Topics, SettingsPage.Reminders, SettingsPage.Watches, SettingsPage.Origins, SettingsPage.Access, SettingsPage.Lockbox),
             SettingsPage.Devices to listOf(SettingsPage.Messaging, SettingsPage.Computers),
         )
         holds.forEach { (parent, children) -> assertEquals(children.toSet(), SettingsRoutes.CHILDREN[parent].orEmpty().toSet()) }
@@ -195,7 +195,7 @@ class SettingsPlacementTest {
         val indexedKeys = SettingsIndex.build(testWords()).filter { it.sectionTitle == null }.map { it.rowKey }
         assertEquals(SettingsWords.HOME_SPECS.map { it.key }, indexedKeys)
         assertTrue(home().flatMap { it.rows }.all { it.key in indexedKeys })
-        assertEquals(24, indexedKeys.size)
+        assertEquals(26, indexedKeys.size)
     }
 
     @Test fun everyIndexedSectionHasAScrollTargetAndIsWiredInScreens() {

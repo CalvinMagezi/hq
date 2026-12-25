@@ -49,7 +49,7 @@ impl Tier {
             Tier::Basic => &["power", "storage", "memory", "network"],
             Tier::Detail => &[
                 "power", "storage", "memory", "network", "data", "load", "thermal", "uptime",
-                "tools",
+                "tools", "attached",
             ],
         }
     }

@@ -1,6 +1,8 @@
 package example.hq.spike.update
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Test
@@ -145,5 +147,20 @@ class SecondaryUpdateLogicTest {
 
     private companion object {
         const val NOW = 100_000_000L
+    }
+
+    @Test fun androidsReasonForARefusalIsKeptShort() {
+        assertEquals("INSTALL_FAILED_INVALID_APK", UpdateLogic.reasonOf(4, "INSTALL_FAILED_INVALID_APK: failed to parse /data/app/x.tmp"))
+        assertEquals("Package appears to be invalid", UpdateLogic.reasonOf(4, "Package appears\nto be invalid"))
+        assertEquals(80, UpdateLogic.reasonOf(1, "x".repeat(200))!!.length)
+        assertEquals("status 6", UpdateLogic.reasonOf(6, null))
+        assertNull(UpdateLogic.reasonOf(0, "INSTALL_SUCCEEDED"))
+    }
+
+    @Test fun onlyAVeryNewSessionHoldsBackAnInstallThatStartsByItself() {
+        assertTrue(UpdateLogic.keepSavedSession(alive = true, byItself = true, startedAt = 1_000, now = 2_000))
+        assertFalse(UpdateLogic.keepSavedSession(alive = true, byItself = false, startedAt = 1_000, now = 2_000))
+        assertFalse(UpdateLogic.keepSavedSession(alive = false, byItself = true, startedAt = 1_000, now = 2_000))
+        assertFalse(UpdateLogic.keepSavedSession(alive = true, byItself = true, startedAt = 1_000, now = 1_000 + UpdateLogic.SESSION_FRESH_MS))
     }
 }
