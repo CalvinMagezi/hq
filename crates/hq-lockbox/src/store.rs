@@ -20,6 +20,7 @@ const USES_FILE: &str = "uses.jsonl";
 /// Present while the Lockbox is shut. A plain file, so shutting it never needs the key.
 const FROZEN_FILE: &str = "shut";
 const LOCK_FILE: &str = "lock";
+const RENEW_FILE: &str = "renew.lock";
 
 static INSTALLED: OnceLock<Arc<Lockbox>> = OnceLock::new();
 
@@ -40,7 +41,7 @@ pub struct Lockbox {
 }
 
 /// An item opened for one use.
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct Opened {
     pub meta: Meta,
     pub secret: Secret,
@@ -88,12 +89,23 @@ impl Lockbox {
 
     /// Held while something is read, changed and written back, across processes.
     fn lock(&self) -> Result<std::fs::File> {
+        self.hold(LOCK_FILE)
+    }
+
+    /// Held while a sign-in is renewed at its service, across processes. Many services hand out a new
+    /// long-lived token each time and end the whole sign-in when an old one comes back, so two
+    /// programs must never renew at once. Waits for the other one: not for an async thread.
+    pub fn hold_renewal(&self) -> Result<std::fs::File> {
+        self.hold(RENEW_FILE)
+    }
+
+    fn hold(&self, name: &str) -> Result<std::fs::File> {
         private_dir(&self.dir)?;
         let file = std::fs::OpenOptions::new()
             .create(true)
             .truncate(false)
             .write(true)
-            .open(self.dir.join(LOCK_FILE))?;
+            .open(self.dir.join(name))?;
         file.lock()?;
         Ok(file)
     }

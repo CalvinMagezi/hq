@@ -14,9 +14,9 @@ const box = (over: Partial<Lockbox> = {}): Lockbox => ({
   uses: [],
   ...over,
 })
-const show = (b: Lockbox, adding = false, google: string | null = null) =>
+const show = (b: Lockbox, adding = false, google: string | null = null, tool: string | null = null) =>
   renderToStaticMarkup(
-    <LockboxView box={b} busy={false} canChange error={null} adding={adding} onAdding={none} onAdd={none} onRemove={none} onSwitch={none} onShut={none} onDisallow={none} onImport={none} google={google} onGoogle={none} onBeginGoogle={async () => null} onFinishGoogle={none} />,
+    <LockboxView box={b} busy={false} canChange error={null} adding={adding} onAdding={none} onAdd={none} onRemove={none} onSwitch={none} onShut={none} onDisallow={none} onImport={none} google={google} onGoogle={none} onBeginGoogle={async () => null} onFinishGoogle={none} tool={tool} onTool={none} onBeginTool={async () => null} onFinishTool={none} />,
   )
 
 describe('the Lockbox screen', () => {
@@ -42,6 +42,19 @@ describe('the Lockbox screen', () => {
   test('a refused use is said to be refused', () => {
     const html = show(box({ uses: [{ at: 1_700_000_000, who: 'Claude', item: 'notes', what: 'GET api.example.com', ok: false }] }))
     expect(html).toContain('refused')
+  })
+
+  test('a tool can be connected by its name or by its address, and signed in to again', () => {
+    const notion = { name: 'notion', label: 'Notion', kind: 'sign_in', origins: ['https://mcp.example.com'], send_as: 'bearer', on: true, updated_at: 0 } as const
+    const b = box({ items: [{ ...notion, origins: [...notion.origins] }], known_tools: [{ label: 'Linear', url: 'https://mcp.example.com/l' }] })
+    expect(show(b)).toContain('Connect a tool')
+    expect(show(b)).toContain('Sign in again')
+    const fresh = show(b, false, null, '')
+    for (const words of ['Linear', 'Another tool', 'Address', 'I have a client ID']) expect(fresh).toContain(words)
+    // Again: the address and the client are known, so there is nothing to type.
+    const again = show(b, false, null, 'notion')
+    expect(again).toContain('Continue to Notion')
+    expect(again).not.toContain('Address')
   })
 
   test('a Google sign-in can be made, and made again without typing the client again', () => {

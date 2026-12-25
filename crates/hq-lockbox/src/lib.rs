@@ -20,6 +20,7 @@ mod grants;
 mod import;
 mod item;
 mod keys;
+pub mod oauth;
 mod origin;
 mod record;
 mod seal;

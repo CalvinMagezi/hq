@@ -491,7 +491,8 @@ mod tests {
         .await
         .unwrap();
         assert_eq!(value["ok"], true);
-        let req = &server.received_requests().await.unwrap()[0];
+        // The first contact also asks which revision of MCP the peer speaks.
+        let req = &server.received_requests().await.unwrap().pop().unwrap();
         assert_eq!(
             req.headers.get("authorization").unwrap(),
             "Bearer tasks-key"

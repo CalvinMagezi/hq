@@ -2,13 +2,12 @@
 //! `remote_mcp:` as two gateway tools, `<name>_discover` (tools/list with an
 //! optional substring filter) and `<name>_call` (tools/call).
 //!
-//! Requests are stateless JSON-RPC POSTs with a bearer token; no `initialize`
-//! handshake is sent, so the server must accept bare `tools/list` and
-//! `tools/call` calls.
+//! `wire` speaks to the server, `sign_in` gets and renews the sign-in of one that wants it.
 
 use std::collections::{HashMap, HashSet};
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, LazyLock, RwLock};
+use std::time::Duration;
 
 use anyhow::Result;
 use async_trait::async_trait;
@@ -18,108 +17,202 @@ use serde_json::{Value, json};
 
 use crate::registry::HqTool;
 
-/// The most a server reply may be. A tool reply is cut far below this before a model
-/// sees it; the cap only keeps a hostile or broken server from filling memory.
-const MAX_RESPONSE_BYTES: usize = 10 * 1024 * 1024;
+mod params;
+pub mod sign_in;
+mod wire;
+
+use wire::{Fault, Wire};
+
+const CONNECT_TIMEOUT: Duration = Duration::from_secs(20);
+/// How long a server may say nothing. A slow tool keeps its caller waiting; a dead one must not.
+const SILENCE: Duration = Duration::from_secs(10 * 60);
 
 /// A client that never follows a redirect: a 307 or 308 would send the same POST, with
 /// the tool arguments and the bearer token for this server, to whatever host it names.
 fn http_client() -> Result<reqwest::Client> {
     Ok(reqwest::Client::builder()
         .redirect(reqwest::redirect::Policy::none())
+        .connect_timeout(CONNECT_TIMEOUT)
+        .read_timeout(SILENCE)
         .build()?)
 }
 
 /// `api_key: lockbox:<name>` in `remote_mcp` names an item of the Lockbox instead of holding a key.
 const LOCKBOX_REF: &str = "lockbox:";
 
-/// The header that carries `item` to `url`, and the opened item.
-fn from_lockbox(
-    item: &str,
-    url: &str,
-) -> Result<(
-    reqwest::header::HeaderName,
-    reqwest::header::HeaderValue,
-    hq_lockbox::Opened,
-)> {
-    let url = reqwest::Url::parse(url)?;
-    let opened = hq_lockbox::installed()?.open(
-        item,
-        &hq_lockbox::Who::Hq,
-        hq_lockbox::Access::Change,
-        &format!("MCP {}", url.host_str().unwrap_or("?")),
-    )?;
-    opened.meta.require(&url)?;
-    let (name, value) = opened.secret.header(&opened.meta)?;
-    let mut value = reqwest::header::HeaderValue::from_str(&value)
-        .map_err(|_| anyhow::anyhow!("the key holds a character a header cannot carry"))?;
-    value.set_sensitive(true);
-    Ok((name.as_str().parse()?, value, opened))
+/// Who stands between a caller from outside HQ and the owner's sign-ins (`hq_tools::lockbox::door`).
+#[async_trait]
+pub trait Keeper: Send + Sync {
+    /// Opens `item` for whoever made the call with `args`, or says why not. `looks`: the call
+    /// changes nothing.
+    async fn open(
+        &self,
+        item: &str,
+        args: &Value,
+        looks: bool,
+        what: &str,
+    ) -> Result<hq_lockbox::Opened>;
 }
 
 struct RemoteMcpClient {
     http: reqwest::Client,
     server: RemoteMcpServer,
-    counter: AtomicU64,
+    /// None where only HQ itself calls.
+    keeper: Option<Arc<dyn Keeper>>,
+}
+
+/// What opens a server for one piece of work.
+#[derive(Default)]
+struct Pass {
+    header: Option<(reqwest::header::HeaderName, reqwest::header::HeaderValue)>,
+    /// Kept only to clean the reply.
+    opened: Option<hq_lockbox::Opened>,
+}
+
+enum Work<'a> {
+    List,
+    Call(&'a str, &'a Value),
 }
 
 impl RemoteMcpClient {
-    async fn rpc(&self, method: &str, params: Value) -> Result<Value> {
-        let id = self.counter.fetch_add(1, Ordering::Relaxed);
-        let req = json!({ "jsonrpc": "2.0", "id": id, "method": method, "params": params });
+    /// The Lockbox item this server is used with.
+    fn item(&self) -> Option<&str> {
+        Some(
+            self.server
+                .api_key
+                .as_ref()?
+                .strip_prefix(LOCKBOX_REF)?
+                .trim(),
+        )
+    }
 
-        let mut builder = self
-            .http
-            .post(&self.server.url)
-            .header("Accept", "application/json, text/event-stream")
-            .json(&req);
-        // A key of the Lockbox is opened for this one request and kept only to clean the reply.
-        let mut opened = None;
-        if let Some(key) = &self.server.api_key {
-            if let Some(item) = key.strip_prefix(LOCKBOX_REF) {
-                let (name, value, item) = from_lockbox(item.trim(), &self.server.url)?;
-                builder = builder.header(name, value);
-                opened = Some(item);
-            } else {
-                builder = builder.bearer_auth(key);
-            }
-        }
-        let resp = builder.send().await?;
+    fn what(&self) -> String {
+        let host = reqwest::Url::parse(&self.server.url)
+            .ok()
+            .and_then(|u| u.host_str().map(String::from));
+        format!("MCP {}", host.as_deref().unwrap_or("?"))
+    }
 
-        let status = resp.status();
-        let name = &self.server.name;
-        if status.is_redirection() {
-            anyhow::bail!(
-                "{name} MCP server answered {method} with a redirect ({status}), which is not followed: set the final URL in remote_mcp"
-            );
-        }
-        let mut bytes = crate::web::read_limited(resp, MAX_RESPONSE_BYTES).await?;
-        if let Some(item) = &opened {
-            bytes = item.secret.scrub(&String::from_utf8_lossy(&bytes)).into();
-        }
-        let body: Value = match serde_json::from_slice(&bytes) {
-            Ok(body) => body,
-            Err(_) if !status.is_success() => {
-                let text: String = String::from_utf8_lossy(&bytes).chars().take(500).collect();
-                anyhow::bail!("{name} MCP HTTP error {status} for {method}: {text}");
+    /// What the keeper opened for a caller from outside; none when HQ itself calls, or no item is used.
+    async fn asked(&self, args: &Value, looks: bool) -> Result<Option<hq_lockbox::Opened>> {
+        match (&self.keeper, self.item()) {
+            (Some(keeper), Some(item)) => {
+                let opened = keeper.open(item, args, looks, &self.what()).await?;
+                Ok(Some(opened))
             }
-            Err(e) => anyhow::bail!("{name} MCP reply to {method} is not JSON: {e}"),
+            _ => Ok(None),
+        }
+    }
+
+    /// `refused` is the pass the server has just turned away; `asked` is what a keeper opened.
+    async fn pass(
+        &self,
+        refused: Option<&Pass>,
+        asked: Option<hq_lockbox::Opened>,
+    ) -> Result<Pass> {
+        let Some(key) = &self.server.api_key else {
+            return Ok(Pass::default());
         };
-        if !status.is_success() {
-            anyhow::bail!("{name} MCP HTTP error {status} for {method}: {body}");
+        let Some(item) = self.item() else {
+            let mut value = reqwest::header::HeaderValue::from_str(&format!("Bearer {key}"))
+                .map_err(|_| anyhow::anyhow!("the key holds a character a header cannot carry"))?;
+            value.set_sensitive(true);
+            return Ok(Pass {
+                header: Some((reqwest::header::AUTHORIZATION, value)),
+                opened: None,
+            });
+        };
+        let url = reqwest::Url::parse(&self.server.url)?;
+        let lockbox = hq_lockbox::installed()?;
+        let mut opened = match (asked, refused.and_then(|p| p.opened.as_ref())) {
+            (Some(opened), _) => opened,
+            (None, Some(before)) => before.clone(),
+            (None, None) => lockbox.open(
+                item,
+                &hq_lockbox::Who::Hq,
+                hq_lockbox::Access::Change,
+                &self.what(),
+            )?,
+        };
+        opened.meta.require(&url)?;
+        if sign_in::is_tool_sign_in(&opened) {
+            opened = sign_in::fresh(&lockbox, opened, &url, refused.is_some()).await?;
         }
-        if let Some(err) = body.get("error") {
-            anyhow::bail!("{name} MCP error for {method}: {err}");
+        let (name, value) = opened.secret.header(&opened.meta)?;
+        let mut value = reqwest::header::HeaderValue::from_str(&value)
+            .map_err(|_| anyhow::anyhow!("the key holds a character a header cannot carry"))?;
+        value.set_sensitive(true);
+        Ok(Pass {
+            header: Some((name.as_str().parse()?, value)),
+            opened: Some(opened),
+        })
+    }
+
+    async fn once(&self, pass: &Pass, work: &Work<'_>) -> std::result::Result<Value, Fault> {
+        let wire = Wire {
+            http: &self.http,
+            name: &self.server.name,
+            url: &self.server.url,
+            auth: pass.header.clone(),
+            secret: pass.opened.as_ref().map(|o| &o.secret),
+        };
+        match work {
+            Work::List => wire.list().await.map(Value::Array),
+            Work::Call(tool, args) => wire.call(tool, args).await,
         }
-        Ok(body["result"].clone())
+    }
+
+    async fn run(&self, work: Work<'_>, asked: Option<hq_lockbox::Opened>) -> Result<Value> {
+        let mut pass = self.pass(None, asked).await?;
+        let mut done = self.once(&pass, &work).await;
+        // A sign-in can end before its time. The server looked at nothing, so asking again is safe.
+        if matches!(done, Err(Fault::SignIn { .. }))
+            && pass.opened.as_ref().is_some_and(sign_in::is_tool_sign_in)
+        {
+            pass = self.pass(Some(&pass), None).await?;
+            done = self.once(&pass, &work).await;
+        }
+        let name = &self.server.name;
+        done.map_err(|e| match e {
+            Fault::SignIn { .. } => anyhow::anyhow!(
+                "{name} wants a sign-in. The owner connects it in Settings, Lockbox, Connect a tool."
+            ),
+            Fault::Scope { needs } => {
+                if let Some(item) = &pass.opened {
+                    sign_in::wants_more(&item.meta.name, &needs);
+                }
+                anyhow::anyhow!(
+                    "HQ's sign-in to {name} does not allow this. The owner signs in again in \
+                     Settings, Lockbox, and {name} then asks them for more ({needs})."
+                )
+            }
+            e => anyhow::anyhow!("{name} MCP server: {e}"),
+        })
+    }
+
+    async fn list(&self, asked: Option<hq_lockbox::Opened>) -> Result<Vec<Value>> {
+        let tools = self.run(Work::List, asked).await?;
+        let tools = tools.as_array().cloned().unwrap_or_default();
+        record_tool_list(&self.server.name, &tools);
+        Ok(tools)
     }
 
     /// Text blocks are joined and parsed as JSON when possible; an image
     /// block is surfaced separately instead of inlined as base64 text.
-    async fn call_tool(&self, tool: &str, args: Value) -> Result<Value> {
-        let result = self
-            .rpc("tools/call", json!({ "name": tool, "arguments": args }))
-            .await?;
+    async fn call_tool(
+        &self,
+        tool: &str,
+        args: Value,
+        asked: Option<hq_lockbox::Opened>,
+    ) -> Result<Value> {
+        let result = self.run(Work::Call(tool, &args), asked).await?;
+        if result["resultType"] == "input_required" {
+            anyhow::bail!(
+                "{} did not do it: it wants an answer from a person first, which HQ cannot pass on. \
+                 The owner can do this step at the tool itself.",
+                self.server.name
+            );
+        }
 
         let content = result["content"].as_array().cloned().unwrap_or_default();
         let text: String = content
@@ -130,8 +223,10 @@ impl RemoteMcpClient {
             .join("\n");
         let image = content.iter().find(|b| b["type"] == "image").cloned();
 
-        let mut out =
-            serde_json::from_str::<Value>(&text).unwrap_or_else(|_| json!({ "text": text }));
+        let mut out = match result.get("structuredContent") {
+            Some(v) if text.is_empty() && !v.is_null() => v.clone(),
+            _ => serde_json::from_str::<Value>(&text).unwrap_or_else(|_| json!({ "text": text })),
+        };
         if let (Some(img), Some(obj)) = (image, out.as_object_mut()) {
             obj.insert("image".to_string(), img);
         }
@@ -233,9 +328,9 @@ pub async fn call_named_server(server: &RemoteMcpServer, tool: &str, args: Value
     let client = RemoteMcpClient {
         http: http_client()?,
         server: server.clone(),
-        counter: AtomicU64::new(1),
+        keeper: None,
     };
-    client.call_tool(tool, args).await
+    client.call_tool(tool, args, None).await
 }
 
 struct RemoteMcpTool {
@@ -297,12 +392,18 @@ impl HqTool for RemoteMcpTool {
         if !self.discover {
             let tool = remote_tool(&args)?;
             let tool_args = args.get("args").cloned().unwrap_or_else(|| json!({}));
-            return self.client.call_tool(tool, tool_args).await;
+            let looks = !call_asks_owner(
+                RemoteMcpCaller::Agent,
+                RemoteMcpAsk::Writes,
+                &self.name,
+                &args,
+            );
+            let asked = self.client.asked(&args, looks).await?;
+            return self.client.call_tool(tool, tool_args, asked).await;
         }
 
-        let result = self.client.rpc("tools/list", json!({})).await?;
-        let tools = result["tools"].as_array().cloned().unwrap_or_default();
-        record_tool_list(&self.client.server.name, &tools);
+        let asked = self.client.asked(&args, true).await?;
+        let tools = self.client.list(asked).await?;
         let Some(q) = args
             .get("query")
             .and_then(|v| v.as_str())
@@ -328,10 +429,12 @@ fn remote_tool(args: &Value) -> Result<&str> {
         .ok_or_else(|| anyhow::anyhow!("'tool' is required"))
 }
 
-/// Build the discover/call tool pair for every configured remote MCP server.
+/// Build the discover/call tool pair for every configured remote MCP server. `keeper` guards the
+/// owner's sign-ins wherever somebody other than HQ can call.
 pub fn create_remote_mcp_tools(
     servers: &[RemoteMcpServer],
     ask: RemoteMcpAsk,
+    keeper: Option<Arc<dyn Keeper>>,
 ) -> Vec<Box<dyn HqTool>> {
     ASK_FOR_ALL.store(ask == RemoteMcpAsk::All, Ordering::Relaxed);
     let mut tools: Vec<Box<dyn HqTool>> = Vec::new();
@@ -350,7 +453,7 @@ pub fn create_remote_mcp_tools(
         let client = Arc::new(RemoteMcpClient {
             http: http.clone(),
             server: server.clone(),
-            counter: AtomicU64::new(1),
+            keeper: keeper.clone(),
         });
         tools.push(Box::new(RemoteMcpTool {
             name: format!("{name}_discover"),
@@ -384,7 +487,7 @@ mod tests {
             api_key: None,
             live_user_turn_only: true,
         }];
-        let tools = create_remote_mcp_tools(&servers, RemoteMcpAsk::Writes);
+        let tools = create_remote_mcp_tools(&servers, RemoteMcpAsk::Writes, None);
         let names: Vec<&str> = tools.iter().map(|t| t.name()).collect();
         assert_eq!(names, ["diagrams_discover", "diagrams_call"]);
         assert!(tools.iter().all(|t| t.category() == REMOTE_MCP_CATEGORY));
@@ -432,9 +535,11 @@ mod tests {
         use wiremock::{Mock, MockServer, ResponseTemplate};
         let server = MockServer::start().await;
         Mock::given(method("POST"))
-            .respond_with(
-                ResponseTemplate::new(200).set_body_bytes(vec![b' '; MAX_RESPONSE_BYTES + 1]),
-            )
+            .respond_with(ResponseTemplate::new(200).set_body_bytes(vec![
+                b' ';
+                wire::MAX_RESPONSE_BYTES
+                    + 1
+            ]))
             .mount(&server)
             .await;
         let err = call_named_server(&server_at(server.uri()), "t", json!({}))
@@ -588,7 +693,7 @@ mod tests {
             api_key: None,
             live_user_turn_only: false,
         }];
-        let tools = create_remote_mcp_tools(&servers, RemoteMcpAsk::Writes);
+        let tools = create_remote_mcp_tools(&servers, RemoteMcpAsk::Writes, None);
         let discover = tools
             .iter()
             .find(|t| t.name() == "listed_discover")
@@ -600,5 +705,50 @@ mod tests {
         assert!(!asks_owner(RemoteMcpCaller::Agent, "listed_call", &read));
         assert!(asks_owner(RemoteMcpCaller::Agent, "listed_call", &change));
         assert!(asks_owner(RemoteMcpCaller::Connector, "listed_call", &read));
+    }
+
+    /// Asked before anything is sent, and told whether the call only looks.
+    #[tokio::test]
+    async fn a_keeper_is_asked_first_and_its_no_ends_the_call() {
+        #[derive(Default)]
+        struct No(std::sync::Mutex<Vec<(String, bool)>>);
+        #[async_trait]
+        impl Keeper for No {
+            async fn open(
+                &self,
+                item: &str,
+                _: &Value,
+                looks: bool,
+                _: &str,
+            ) -> Result<hq_lockbox::Opened> {
+                self.0.lock().unwrap().push((item.into(), looks));
+                anyhow::bail!("not for you")
+            }
+        }
+        let mock = wiremock::MockServer::start().await;
+        let server = |name: &str, key: &str| RemoteMcpServer {
+            name: name.into(),
+            url: mock.uri(),
+            api_key: Some(key.into()),
+            live_user_turn_only: false,
+        };
+        let keeper = Arc::new(No::default());
+        let servers = [server("kept", "lockbox:garden")];
+        let tools = create_remote_mcp_tools(&servers, RemoteMcpAsk::Writes, Some(keeper.clone()));
+        record_tool_list(
+            "kept",
+            &[json!({"name": "get", "annotations": {"readOnlyHint": true}})],
+        );
+        assert!(tools[0].execute(json!({})).await.is_err());
+        for tool in ["get", "put"] {
+            let said = tools[1].execute(json!({"tool": tool})).await.unwrap_err();
+            assert_eq!(said.to_string(), "not for you");
+        }
+        let asked = keeper.0.lock().unwrap().clone();
+        assert_eq!(
+            asked,
+            [true, true, false].map(|looks| ("garden".to_string(), looks))
+        );
+        assert!(mock.received_requests().await.unwrap().is_empty());
     }
 }

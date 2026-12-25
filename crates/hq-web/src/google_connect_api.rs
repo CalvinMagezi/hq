@@ -99,7 +99,7 @@ fn local_port(headers: &HeaderMap) -> Option<u16> {
 }
 
 /// Where the browser comes back to. Google takes any port on the loopback address.
-fn base(state: &WsState, headers: &HeaderMap) -> String {
+pub(crate) fn base(state: &WsState, headers: &HeaderMap) -> String {
     let port = local_port(headers).unwrap_or_else(|| {
         state
             .hq_config
@@ -168,6 +168,16 @@ struct ReturnQuery {
     code: String,
 }
 
+/// The page a browser ends on, with a way back into the phone app where there is one.
+pub(crate) fn finished(headers: &HeaderMap, title: &str, words: &str) -> Response {
+    let on_phone = headers
+        .get(axum::http::header::USER_AGENT)
+        .and_then(|v| v.to_str().ok())
+        .is_some_and(|ua| ua.contains("Android"));
+    let back = on_phone.then_some(("Back to HQ", BACK_TO_APP));
+    page(StatusCode::OK, finished_page(title, words, back))
+}
+
 async fn returned(headers: HeaderMap, Query(q): Query<ReturnQuery>) -> Response {
     let done = match hq_lockbox::installed() {
         Ok(lockbox) => FLOWS.finish(&lockbox, &q.state, &q.code).await,
@@ -175,16 +185,8 @@ async fn returned(headers: HeaderMap, Query(q): Query<ReturnQuery>) -> Response 
     };
     match done {
         Ok(account) => {
-            let on_phone = headers
-                .get(axum::http::header::USER_AGENT)
-                .and_then(|v| v.to_str().ok())
-                .is_some_and(|ua| ua.contains("Android"));
             let words = format!("{account} is in your Lockbox. Go back to HQ.");
-            let back = on_phone.then_some(("Back to HQ", BACK_TO_APP));
-            page(
-                StatusCode::OK,
-                finished_page("Google is connected", &words, back),
-            )
+            finished(&headers, "Google is connected", &words)
         }
         Err(e) => page(
             StatusCode::FORBIDDEN,

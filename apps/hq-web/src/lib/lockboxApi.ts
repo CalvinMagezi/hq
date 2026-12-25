@@ -54,6 +54,7 @@ export interface Lockbox {
   trouble: string | null
   permissions: LockboxPermission[]
   uses: LockboxUse[]
+  known_tools?: KnownTool[]
 }
 
 export interface NewKey {
@@ -75,9 +76,32 @@ export interface GoogleSignIn {
 /** Gives the address at Google to open, or null when HQ said no. */
 export type BeginGoogle = (s: GoogleSignIn) => Promise<string | null>
 
+/** A tool with an MCP server to connect, or `again` with the name of one that is there. */
+export interface ToolSignIn {
+  again?: string
+  label?: string
+  url?: string
+  client_id?: string
+  client_secret?: string
+  on_its_own?: boolean
+}
+/** The address to sign in at, `'open'` when the tool wanted no sign-in, or null when HQ said no. */
+export type BeginTool = (s: ToolSignIn) => Promise<string | null>
+export const TOOL_OPEN = 'open'
+
+/** A tool whose address HQ knows. */
+export interface KnownTool {
+  label: string
+  url: string
+}
+
 /** One change; HQ answers it with the whole Lockbox as it now is. */
 export type LockboxChange = () => Promise<Lockbox>
 export type Done = () => void
+/** Asks HQ for the address to sign in at. */
+export type Begin = () => Promise<string>
+/** Which sign-in is being made: a name to renew, empty for a new one, null for none. */
+export type SetAgain = (again: string | null) => void
 
 const item = (name: string) => `/api/lockbox/items/${encodeURIComponent(name)}`
 
@@ -92,6 +116,8 @@ export const lockboxApi = {
   /** The address at Google the owner signs in at. */
   connectGoogle: (s: GoogleSignIn) => hqJson<{ url: string }>('/api/lockbox/google/connect', 'POST', s).then((r) => r.url),
   finishGoogle: (address: string) => hqJson<Lockbox>('/api/lockbox/google/finish', 'POST', { address }),
+  connectTool: (s: ToolSignIn) => hqJson<{ url: string | null }>('/api/lockbox/tools/connect', 'POST', s).then((r) => r.url ?? TOOL_OPEN),
+  finishTool: (address: string) => hqJson<Lockbox>('/api/lockbox/tools/finish', 'POST', { address }),
   disallow: (p: LockboxPermission) => hqJson<Lockbox>('/api/lockbox/permissions/remove', 'POST', { who: p.who, item: p.item }),
 }
 
@@ -100,6 +126,9 @@ export const whoName = (who: LockboxWho): string =>
 
 const GOOGLE_SITE = 'oauth2.googleapis.com'
 export const isGoogle = (i: LockboxItem): boolean => i.kind === 'sign_in' && i.origins.some((o) => siteName(o) === GOOGLE_SITE)
+
+/** A sign-in to a tool that is not Google. */
+export const isTool = (i: LockboxItem): boolean => i.kind === 'sign_in' && !isGoogle(i)
 
 export const isLogin = (i: LockboxItem): boolean => i.kind === 'website_login'
 

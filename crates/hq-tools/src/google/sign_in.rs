@@ -12,10 +12,9 @@ use std::time::{Duration, Instant};
 use anyhow::{Context as _, Result, bail};
 use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+use hq_lockbox::oauth::{Returned, Waiting, challenge, random};
 use hq_lockbox::{Access, Kind, Lockbox, NewItem, Secret, SendAs, Who};
-use ring::rand::{SecureRandom, SystemRandom};
 use serde_json::{Value, json};
-use sha2::{Digest, Sha256};
 use url::Url;
 use zeroize::Zeroizing;
 
@@ -37,13 +36,9 @@ const SITES: &[&str] = &[
     "people.googleapis.com",
 ];
 
-const FLOW_TTL: Duration = Duration::from_secs(20 * 60);
-const MAX_FLOWS: usize = 8;
-const RANDOM_BYTES: usize = 32;
 const TIMEOUT: Duration = Duration::from_secs(30);
 /// A pass is renewed this long before Google ends it.
 const RENEW_BEFORE: Duration = Duration::from_secs(120);
-const MAX_PASTE: usize = 4_000;
 
 mod part {
     pub const CLIENT_ID: &str = "client_id";
@@ -132,28 +127,18 @@ struct Pending {
     item: String,
     verifier: Zeroizing<String>,
     redirect: String,
-    born: Instant,
 }
 
 /// Sign-ins the owner began and Google has not answered. Each works once.
 #[derive(Default)]
-pub struct Flows(Mutex<HashMap<String, Pending>>);
-
-fn random() -> String {
-    let mut bytes = Zeroizing::new([0u8; RANDOM_BYTES]);
-    SystemRandom::new()
-        .fill(&mut *bytes)
-        .expect("the system random source failed");
-    URL_SAFE_NO_PAD.encode(*bytes)
-}
+pub struct Flows(Waiting<Pending>);
 
 impl Flows {
     /// The address to open. Owner paths only. `base` is this HQ's loopback address.
     pub fn begin(&self, client: Client, item: &str, reach: Reach, base: &str) -> Result<String> {
         hq_lockbox::check_name(item)?;
-        let (state, verifier) = (random(), Zeroizing::new(random()));
+        let (state, verifier) = (random(), random());
         let redirect = format!("{base}{RETURN_PATH}");
-        let challenge = URL_SAFE_NO_PAD.encode(Sha256::digest(verifier.as_bytes()));
         let url = Url::parse_with_params(
             AUTH_URL,
             &[
@@ -161,42 +146,29 @@ impl Flows {
                 ("redirect_uri", &redirect),
                 ("response_type", "code"),
                 ("scope", &reach.scopes()),
-                ("state", &state),
-                ("code_challenge", &challenge),
+                ("state", state.as_str()),
+                ("code_challenge", &challenge(&verifier)),
                 ("code_challenge_method", "S256"),
                 ("access_type", "offline"),
                 // Without it Google gives no lasting sign-in to a client that had one before.
                 ("prompt", "consent"),
             ],
         )?;
-        let mut flows = self.0.lock().unwrap_or_else(|e| e.into_inner());
-        flows.retain(|_, p| p.born.elapsed() < FLOW_TTL);
-        if flows.len() >= MAX_FLOWS {
-            flows.clear();
-        }
-        flows.insert(
-            state,
+        self.0.add(
+            &state,
             Pending {
                 client,
                 item: item.to_string(),
                 verifier,
                 redirect,
-                born: Instant::now(),
             },
         );
         Ok(url.into())
     }
 
-    fn take(&self, state: &str) -> Option<Pending> {
-        let mut flows = self.0.lock().unwrap_or_else(|e| e.into_inner());
-        flows.remove(state).filter(|p| p.born.elapsed() < FLOW_TTL)
-    }
-
     /// Google's answer, from the browser. Returns the account that is now signed in.
     pub async fn finish(&self, lockbox: &Lockbox, state: &str, code: &str) -> Result<String> {
-        let pending = self
-            .take(state)
-            .context("This sign-in was not started here, or has expired. Start it again.")?;
+        let pending = self.0.take(state)?;
         if code.is_empty() {
             bail!("Google did not let HQ in. Start again when you want to.");
         }
@@ -214,24 +186,9 @@ impl Flows {
 
     /// The same from the address the owner copied out of a browser on another device.
     pub async fn finish_pasted(&self, lockbox: &Lockbox, address: &str) -> Result<String> {
-        let (state, code) = read_address(address)?;
-        self.finish(lockbox, &state, &code).await
+        let back = Returned::read(address)?;
+        self.finish(lockbox, &back.state, &back.code).await
     }
-}
-
-fn read_address(address: &str) -> Result<(String, String)> {
-    let bad = "Copy the whole address the browser stopped at. It starts with http://127.0.0.1";
-    if address.len() > MAX_PASTE {
-        bail!(bad);
-    }
-    let url = Url::parse(address.trim()).map_err(|_| anyhow::anyhow!(bad))?;
-    let get = |k: &str| {
-        url.query_pairs()
-            .find(|(n, _)| n == k)
-            .map(|(_, v)| v.into_owned())
-    };
-    let state = get("state").context(bad)?;
-    Ok((state, get("code").unwrap_or_default()))
 }
 
 /// Google's answer to one form. Its error code is safe to show; the rest of the answer is not.

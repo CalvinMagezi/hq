@@ -117,6 +117,7 @@ const BRAVE_MAX_PAGE: u32 = 10;
 const MIN_PDF_TEXT_CHARS: usize = 50;
 
 pub use chain::{web_search, web_search_parameters};
+pub(crate) use client::guarded_client_no_redirects;
 pub use client::{check_public_url, guarded_client};
 pub use fetch::{FetchedPage, html_to_text, web_fetch, web_fetch_direct, web_save};
 pub use peer::set_search_peer;

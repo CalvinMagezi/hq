@@ -606,3 +606,30 @@ async fn a_tool_the_owner_approves_refuses_an_empty_call_before_asking() {
          `checks_arguments`: {silent:?}"
     );
 }
+
+/// A tool connected with the owner's sign-in opens for a caller from outside only through the door
+/// `google` and `lockbox_call` use, and for a change not at all without a yes to that call.
+#[tokio::test]
+async fn a_connected_tool_is_guarded_over_mcp() {
+    let dir = tempfile::tempdir().unwrap();
+    let config = HqConfig {
+        remote_mcp: vec![hq_core::config::RemoteMcpServer {
+            name: "garden".into(),
+            url: "https://mcp.example.com/mcp".into(),
+            api_key: Some("lockbox:garden".into()),
+            live_user_turn_only: false,
+        }],
+        ..rich_config(dir.path())
+    };
+    let tools = build_tools(&mcp_services(dir.path(), &config));
+    let call = tools.iter().find(|t| t.name() == "garden_call").unwrap();
+    let said = call
+        .execute(serde_json::json!({"tool": "add_page", "args": {}, "_hq_actor": "agent:x"}))
+        .await
+        .unwrap_err()
+        .to_string();
+    assert!(
+        said.starts_with(hq_tools::lockbox::door::NOT_FROM_HERE),
+        "{said}"
+    );
+}

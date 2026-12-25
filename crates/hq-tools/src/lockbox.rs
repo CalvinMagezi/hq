@@ -498,6 +498,12 @@ fn check(args: &Value) -> Result<()> {
     if crate::google::sign_in::is_google(&meta) {
         bail!("{:?} is a Google sign-in: use the `google` tool", meta.name);
     }
+    if meta.kind == Kind::SignIn {
+        bail!(
+            "{0:?} is a sign-in to a tool with tools of its own: use `{0}_discover` and `{0}_call`",
+            meta.name
+        );
+    }
     if !meta.on {
         return Err(hq_lockbox::LockboxError::Off(meta.name).into());
     }
