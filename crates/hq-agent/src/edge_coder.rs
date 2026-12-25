@@ -36,13 +36,20 @@ impl AgentCoder {
 /// beyond the task: nothing else of the CI log reaches it.
 pub(crate) fn brief(run: &CoderRun) -> String {
     let mut text = format!(
-        "Work only inside {path}. Do not run commands and do not use a shell. Do not touch .github/. \
-         Finish with the list of files you changed and why. \
-         If the work needs a local build, native toolchain, device or cache that cannot run here, \
-         start your reply with `local_build_needed: <reason>`.\n\
+        "Work only inside {path}. It is a snapshot of {source}, already checked out. It has no .git \
+         folder, so do not try to verify the branch or the commit. Do not run commands and do not \
+         use a shell. Do not touch .github/.\n\
+         Nothing can be run here, and that is normal: make the change and write its tests by \
+         reading the code. HQ publishes it as a pull request and CI runs the tests, so a request \
+         to run tests, commit or push is HQ's step, not a reason to stop. Reply \
+         `local_build_needed: <reason>` only when you cannot write the change at all without \
+         running something, such as a code generator, a device or a native toolchain.\n\
+         If the work only asks you to review or verify, change nothing and report what you found. \
+         Finish with a short report: what you found, and each file you changed and why.\n\
          To find your way in a large source file without reading all of it, use `document_outline` \
          for its declarations and `read_symbol` for one declaration.\n",
-        path = run.checkout.display()
+        path = run.checkout.display(),
+        source = run.source
     );
     if let Some(report) = &run.syntax {
         text.push_str(
@@ -69,7 +76,7 @@ pub(crate) fn brief(run: &CoderRun) -> String {
         text.push('\n');
     }
     if !run.steering.is_empty() {
-        text.push_str("\nThe owner added, while you were working:\n");
+        text.push_str("\nAdded while you were working:\n");
         for note in &run.steering {
             text.push_str(&format!("- {note}\n"));
         }
@@ -258,6 +265,7 @@ mod tests {
             goal: "fix it".into(),
             ci_tail: None,
             steering: vec![],
+            source: "o/r at its default branch".into(),
             model: None,
             attempt: 0,
             syntax: None,
@@ -270,6 +278,8 @@ mod tests {
         assert!(first.contains("Work only inside /scratch/edge-work/hs-x/o/r"));
         assert!(first.contains("do not use a shell") && first.contains(".github/"));
         assert!(first.contains("local_build_needed:"));
+        // No shell and no git is normal there, so neither is a reason to give up.
+        assert!(first.contains("o/r at its default branch") && first.contains("CI runs the tests"));
         assert!(!first.contains("CI failed"));
         let mut fix = run();
         fix.ci_tail = Some("error[E0425]: cannot find value `x`\n".into());

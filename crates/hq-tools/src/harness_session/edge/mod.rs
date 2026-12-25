@@ -130,6 +130,42 @@ fn repo_in(text: &str) -> Option<String> {
     valid_repo(found).then(|| found.to_string())
 }
 
+/// A branch named in free text: after the word "branch" or "origin/", with a usual prefix or one
+/// of the usual long-lived names. `hq/` branches are what a session writes to, never its start.
+fn branch_in(text: &str) -> Option<String> {
+    static RE: LazyLock<regex::Regex> = LazyLock::new(|| {
+        regex::Regex::new(
+            r#"(?i)(?:\bbranch:?\s+|\borigin/)[`'"]?((?:feat|feature|fix|chore|release|hotfix|refactor|docs|claude|codex)/[A-Za-z0-9._/-]+|staging\b|develop\b)"#,
+        )
+        .unwrap()
+    });
+    let found = RE.captures(text)?.get(1)?.as_str();
+    Some(found.trim_end_matches(['.', '/']).to_string())
+}
+
+/// Where the checkout starts: the `base` argument, `None` for the default branch. Work that names
+/// another branch and passes no `base` is refused, so it is never quietly done on the wrong code.
+fn base_for(args: &Value, texts: &[&str]) -> Result<Option<String>> {
+    let base = arg(args, "base");
+    if base.eq_ignore_ascii_case("default") {
+        return Ok(None);
+    }
+    if !base.is_empty() {
+        static REF: LazyLock<regex::Regex> =
+            LazyLock::new(|| regex::Regex::new(r"^[A-Za-z0-9_][A-Za-z0-9._/-]{0,200}$").unwrap());
+        if !REF.is_match(base) || base.contains("..") || base.ends_with('/') {
+            bail!("`base` must be a plain branch name, tag or commit id");
+        }
+        return Ok(Some(base.to_string()));
+    }
+    if let Some(named) = texts.iter().find_map(|t| branch_in(t)) {
+        bail!(
+            "the work names the branch `{named}`, and hq-edge starts from the default branch unless told: call again with base: \"{named}\", or base: \"default\" if the default branch is meant"
+        );
+    }
+    Ok(None)
+}
+
 /// The repository: the `repo` argument, else the task's text, else the prompt.
 pub(crate) fn repo_for(args: &Value, task_text: &str) -> Result<String> {
     let explicit = arg(args, "repo");
@@ -386,6 +422,11 @@ async fn spawn_inner(
     let brief = coder_brief(args, &goal, &task_text);
     let id = crate::harness_session::new_session_id(HARNESS);
     let takeover = Takeover::parse(args, &repo)?;
+    // A job card or a takeover already names the branch the work is on.
+    let base = match job_card.is_some() || takeover.is_some() {
+        true => None,
+        false => base_for(args, &[&goal, arg(args, "prompt"), &task_text])?,
+    };
     let branch = match (&job_card, &takeover.branch) {
         (Some(card), _) => card.branch.clone(),
         (None, Some(b)) => b.clone(),
@@ -399,6 +440,7 @@ async fn spawn_inner(
     };
     // Where its checkout will be, as a label; the real folder is made by `github_clone`.
     let cwd = format!("edge-work/{id}");
+    let watched;
     let done = match arg(args, "done_criteria") {
         "" => "CI passes on the pull request, or the session says exactly why it is blocked"
             .to_string(),
@@ -417,6 +459,7 @@ async fn spawn_inner(
             cwd,
         );
         let watch_owned = watch.map(|w| (w.thread.to_string(), w.drive));
+        watched = watch_owned.is_some();
         let fixes = i64::from(env.limits.max_fixes);
         db.with_conn(move |c| {
             registry::insert(
@@ -447,6 +490,9 @@ async fn spawn_inner(
                 "cloning",
                 fixes,
             )?;
+            if let Some(base) = &base {
+                hq_db::edge_sessions::set_base_ref(c, &id, base)?;
+            }
             if scope_json != "[]" {
                 hq_db::edge_sessions::set_scope(c, &id, &scope_json)?;
             }
@@ -499,7 +545,10 @@ async fn spawn_inner(
         "repo": repo,
         "branch": branch,
         "task": task_display,
-        "note": "A native session: it clones, edits, publishes and watches CI itself. Follow it with harness_session_status and harness_session_events; steer it with harness_session_send.",
+        "note": match watched {
+            true => "A native session: it clones, edits, publishes and watches CI itself, and reports to this chat when it ends. Do not wait for it, poll it or ask it to wrap up: tell the owner it is running and end your reply.",
+            false => "A native session: it clones, edits, publishes and watches CI itself. Follow it with harness_session_status and harness_session_events; steer it with harness_session_send.",
+        },
     }))
 }
 
@@ -563,6 +612,9 @@ pub fn view(db: &Arc<Database>, id: &str) -> Option<Value> {
         "phase": row.phase,
         "repo": row.repo,
         "branch": row.branch,
+        "base": row.base_ref,
+        "base_commit": row.base_commit,
+        "report": row.report,
         "pr_url": row.pr_url,
         "fix_attempts": row.fix_attempts,
         "max_fixes": row.max_fixes,
@@ -613,7 +665,7 @@ pub fn notify_network(db: &Arc<Database>, online: bool) -> Vec<String> {
 
 /// `harness_session_send`: held for the next coder turn. A session in a phase that uses no model
 /// keeps it until the next edit or fix.
-pub fn send(db: &Arc<Database>, id: &str, text: &str) -> Result<Value> {
+pub fn send(db: &Arc<Database>, id: &str, text: &str, from_hq: bool) -> Result<Value> {
     let row = edge_row(db, id)?;
     let phase = Phase::parse(&row.phase).unwrap_or(Phase::Blocked);
     if phase.is_terminal() {
@@ -622,7 +674,13 @@ pub fn send(db: &Arc<Database>, id: &str, text: &str) -> Result<Value> {
     if text.trim().is_empty() {
         bail!("nothing to send");
     }
-    let (key, body) = (id.to_string(), text.to_string());
+    // The coder treats the owner's words as instructions, so HQ's own notes say whose they are.
+    let who = if from_hq {
+        "HQ, your lead"
+    } else {
+        "The owner"
+    };
+    let (key, body) = (id.to_string(), format!("{who}: {text}"));
     let pending = db.with_conn(move |c| {
         let n = hq_db::edge_sessions::queue_steering(c, &key, &body)?;
         registry::record_event(
@@ -640,6 +698,7 @@ pub fn send(db: &Arc<Database>, id: &str, text: &str) -> Result<Value> {
         "pending": pending,
         "phase": row.phase,
         "applies": if phase.uses_model() { "after the current coder turn" } else { "at the next coder turn" },
+        "note": "Read only if the coder runs again. It cannot be hurried: do not ask it to wrap up or wait for it; its result arrives when it ends.",
     }))
 }
 

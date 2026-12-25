@@ -715,6 +715,44 @@ fn an_edge_summary_carries_the_diff_stats_and_the_files_hq_approved() {
 }
 
 #[test]
+fn an_edge_run_that_changed_nothing_says_so_and_carries_its_report() {
+    let state = test_state();
+    let id = format!("hs-edge-unchanged-{}", uuid::Uuid::new_v4());
+    edge_terminal_session(
+        &state,
+        &id,
+        "ready_for_review",
+        registry::STATUS_EXITED,
+        None,
+        None,
+        false,
+    );
+    let er = state
+        .db
+        .with_conn(|c| {
+            hq_db::edge_sessions::set_report(
+                c,
+                &id,
+                "The gate is already there.\nNo change needed.",
+            )?;
+            Ok(hq_db::edge_sessions::get(c, &id)?.unwrap())
+        })
+        .unwrap();
+    let row = state
+        .db
+        .with_conn(|c| registry::get(c, &id))
+        .unwrap()
+        .unwrap();
+    let text = edge_terminal_summary(&row, &er, None, "ready_for_review", &[]);
+    assert!(text.contains("without changing any file"), "{text}");
+    assert!(
+        text.contains("- Report: The gate is already there. No change needed."),
+        "{text}"
+    );
+    assert!(!text.contains("ready for review"), "{text}");
+}
+
+#[test]
 fn a_reported_block_is_checked_for_unfinished_work_and_routine_follow_ups_are_not_asked_about() {
     let prompt = driver_prompt(&row(true), None, registry::WAKE_REPORTED_BLOCKED, 8);
     assert!(prompt.contains("did everything it could without the missing thing"));

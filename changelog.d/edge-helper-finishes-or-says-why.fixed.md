@@ -1,0 +1,3 @@
+**Quick edge helpers start from the branch you name, and finish or say why.** An hq-edge helper always copied the repository's default branch, even when the work named another, and its pull request went back to the default branch. It now takes `base` for the branch, tag or commit to start from, and asks for it when the work names a branch and none is given.
+
+It is also told plainly that it has no shell, so it writes the change and leaves tests to CI instead of giving up. A run that only checked something now ends with its report in the chat rather than as blocked, and notes HQ passes on mid-run no longer read as if you wrote them.

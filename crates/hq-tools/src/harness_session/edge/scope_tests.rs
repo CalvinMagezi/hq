@@ -56,7 +56,12 @@ impl Rig {
 
 #[async_trait]
 impl Steps for Arc<Rig> {
-    async fn clone_repo(&self, workspace: &str, _repo: &str) -> Result<PathBuf> {
+    async fn clone_repo(
+        &self,
+        workspace: &str,
+        _repo: &str,
+        _base: Option<&str>,
+    ) -> Result<PathBuf> {
         let dir = std::env::temp_dir().join(format!("hq-scope-test-{workspace}"));
         std::fs::create_dir_all(&dir)?;
         Ok(dir)
