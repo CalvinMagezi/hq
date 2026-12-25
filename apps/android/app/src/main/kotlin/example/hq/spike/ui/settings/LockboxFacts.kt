@@ -27,6 +27,9 @@ object LockboxFacts {
 
     fun sites(text: String): List<String> = text.split(BETWEEN).filter { it.isNotEmpty() }
 
+    /** Google's downloaded file, pasted whole, holds the secret too. */
+    fun needsClientSecret(clientId: String): Boolean = clientId.isNotBlank() && !clientId.trimStart().startsWith("{")
+
     /** What the form sends, or null while something it needs is missing. */
     fun newKey(label: String, sites: String, send: LockboxSend, header: String, values: Map<String, String>, box: LockboxState?): NewLockboxKey? {
         val name = nameFrom(label)

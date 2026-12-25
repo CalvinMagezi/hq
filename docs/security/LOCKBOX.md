@@ -5,7 +5,7 @@ uses them for the owner and for the helpers the owner allows. No model, provider
 given a value.
 
 Code: `crates/hq-lockbox` (the store), `crates/hq-tools/src/lockbox.rs` (the two tools),
-`crates/hq-web/src/lockbox_api.rs` (the owner's screen), `crates/hq-cli/src/lockbox_key.rs` (where the
+`crates/hq-tools/src/google/` (Google), `crates/hq-web/src/lockbox_api.rs` (the owner's screen), `crates/hq-cli/src/lockbox_key.rs` (where the
 key that opens it lives).
 
 ## What is in an item
@@ -55,6 +55,41 @@ query) runs without asking. Anything that changes something at the tool shows th
 While **Skip permissions** is on, a change runs without a card too, except one that pays or writes to
 somebody else, judged by the site, the address and a GraphQL change's own words. Once the chat has read
 text from outside, a delete waits as well (`docs/security/SKIP_PERMISSIONS.md`).
+
+### Google
+
+Settings, Lockbox, **Connect Google** signs HQ in with the owner's own Google Cloud client, once:
+
+1. In the owner's Google Cloud project, switch on the APIs HQ should use (Drive, Gmail, Calendar, Docs,
+   Sheets, Slides, Tasks, People), and set the consent screen to "In production". A project left in
+   "Testing" ends every sign-in after seven days.
+2. Under Credentials make an OAuth client of the kind "Desktop app", and paste the file Google gives into
+   HQ.
+3. Continue to Google and allow what it asks. The browser comes back to HQ on this machine. From
+   another device it stops at an address starting `http://127.0.0.1`: copy that into HQ.
+
+What is kept is one item. HQ makes a pass from it that lasts an hour and stays in memory. The `google`
+tool calls any method of those services, spelled as Google spells it, from Google's own published
+descriptions, so nothing else has to be installed and it works the same on a phone.
+
+"Read and save" lets HQ change only the files it made itself (`drive.file`), and never holds a right to
+delete mail.
+
+| Call | Asks the owner |
+|---|---|
+| Looking at anything | no |
+| A new file, or a change to a file HQ made, where nobody else can open it | no |
+| A mail draft, a task, an event in the owner's calendar with no guests | no |
+| The same in a folder or file others can open | yes |
+| Sending, sharing, inviting, deleting, and every method not listed in `google/care.rs` | yes |
+
+HQ asks Google whether a file or folder is shared before each unasked save. What makes Google fetch an
+address (a picture by link, a formula) also asks, since an address can carry text out.
+
+While **Skip permissions** is on, only what reaches somebody else waits: sending, sharing, inviting,
+forwarding, commenting. Once the chat has read text from outside, deleting for good waits too.
+
+### Remote MCP servers
 
 A remote MCP server can use an item too: `api_key: lockbox:<name>` in its settings.
 

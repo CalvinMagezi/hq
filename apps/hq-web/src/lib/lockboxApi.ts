@@ -53,6 +53,16 @@ export interface NewKey {
   replace: boolean
 }
 
+/** A Google sign-in to begin: a new one, or `again` with the name of one that is there. */
+export interface GoogleSignIn {
+  again: string
+  client_id: string
+  client_secret: string
+  reach: 'read' | 'read_and_save'
+}
+/** Gives the address at Google to open, or null when HQ said no. */
+export type BeginGoogle = (s: GoogleSignIn) => Promise<string | null>
+
 /** One change; HQ answers it with the whole Lockbox as it now is. */
 export type LockboxChange = () => Promise<Lockbox>
 export type Done = () => void
@@ -65,11 +75,17 @@ export const lockboxApi = {
   remove: (name: string) => hqJson<Lockbox>(item(name), 'DELETE'),
   setOn: (name: string, on: boolean) => hqJson<Lockbox>(`${item(name)}/on`, 'POST', { on }),
   setShut: (shut: boolean) => hqJson<Lockbox>('/api/lockbox/shut', 'POST', { shut }),
+  /** The address at Google the owner signs in at. */
+  connectGoogle: (s: GoogleSignIn) => hqJson<{ url: string }>('/api/lockbox/google/connect', 'POST', s).then((r) => r.url),
+  finishGoogle: (address: string) => hqJson<Lockbox>('/api/lockbox/google/finish', 'POST', { address }),
   disallow: (p: LockboxPermission) => hqJson<Lockbox>('/api/lockbox/permissions/remove', 'POST', { who: p.who, item: p.item }),
 }
 
 export const whoName = (who: LockboxWho): string =>
   typeof who === 'string' ? who : 'agent' in who ? who.agent : who.device
+
+const GOOGLE_SITE = 'oauth2.googleapis.com'
+export const isGoogle = (i: LockboxItem): boolean => i.kind === 'sign_in' && i.origins.some((o) => siteName(o) === GOOGLE_SITE)
 
 /** A site without the part every site has. */
 export const siteName = (origin: string): string => origin.replace(/^https:\/\//, '')

@@ -89,6 +89,8 @@ async fn only_the_owner_gets_in() {
         ("POST", "/api/lockbox/items/x/on"),
         ("POST", "/api/lockbox/shut"),
         ("POST", "/api/lockbox/permissions/remove"),
+        ("POST", "/api/lockbox/google/connect"),
+        ("POST", "/api/lockbox/google/finish"),
     ] {
         let ask = |token: Option<&str>, api_key: bool| {
             let mut b = Request::builder()
@@ -102,7 +104,7 @@ async fn only_the_owner_gets_in() {
                 b = b.header("x-api-key", "k");
             }
             b.body(Body::from(
-                json!({"on": true, "shut": true, "who": "hq", "item": "x"}).to_string(),
+                json!({"on": true, "shut": true, "who": "hq", "item": "x", "address": "x", "reach": "read"}).to_string(),
             ))
             .unwrap()
         };
@@ -237,4 +239,39 @@ async fn stop_everything_shuts_it_and_only_the_owner_opens_it() {
     assert_eq!(status, StatusCode::OK);
     assert!(b.open("stopped", &Who::Hq, Access::Read, "x").is_ok());
     b.remove("stopped").unwrap();
+}
+
+/// What the browser does is in the hands of whoever opens the address, so a return the owner did
+/// not begin changes nothing, and the secret of the client is in no answer.
+#[tokio::test]
+async fn google_is_signed_in_only_from_here() {
+    let r = rig();
+    let connect = "/api/lockbox/google/connect";
+    let (status, _) = call(&r.app, "POST", connect, json!({"reach": "read"})).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    let client = json!({
+        "client_id": "0-planted.apps.googleusercontent.com", "client_secret": VALUE,
+        "reach": "read_and_save"
+    });
+    let (status, text) = call(&r.app, "POST", connect, client).await;
+    assert_eq!(status, StatusCode::OK, "{text}");
+    assert!(text.contains("accounts.google.com") && !text.contains(VALUE));
+
+    let open = |uri: &str| Request::builder().uri(uri).body(Body::empty()).unwrap();
+    let guess = open("/google/return?state=guess&code=%3Cb%3E");
+    let res = r.app.clone().oneshot(guess).await.unwrap();
+    assert_eq!(res.status(), StatusCode::FORBIDDEN);
+    assert_eq!(
+        res.headers()["content-security-policy"],
+        "default-src 'none'"
+    );
+    let bytes = axum::body::to_bytes(res.into_body(), 1 << 20)
+        .await
+        .unwrap();
+    assert!(String::from_utf8_lossy(&bytes).contains("not started here"));
+
+    let pasted = json!({"address": "http://127.0.0.1:1/google/return?state=guess&code=x"});
+    let (status, _) = call(&r.app, "POST", "/api/lockbox/google/finish", pasted).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert!(lockbox().0.list().iter().all(|m| m.name != "google"));
 }

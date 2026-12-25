@@ -64,7 +64,12 @@ fn only_the_owners_doors_open_allow_or_switch_on() {
 
 #[test]
 fn values_are_opened_only_where_they_are_put_on_a_request() {
-    const SENDERS: &[&str] = &["hq-tools/src/lockbox.rs", "hq-tools-web/src/remote_mcp.rs"];
+    const SENDERS: &[&str] = &[
+        "hq-tools/src/google/mod.rs",
+        "hq-tools/src/google/sign_in.rs",
+        "hq-tools/src/lockbox.rs",
+        "hq-tools-web/src/remote_mcp.rs",
+    ];
     let mut found: Vec<_> = users()
         .into_iter()
         .filter(|(_, t)| t.contains("Access::"))
@@ -74,6 +79,22 @@ fn values_are_opened_only_where_they_are_put_on_a_request() {
     let mut expected = SENDERS.to_vec();
     expected.sort();
     assert_eq!(found, expected);
+}
+
+/// Signing in puts something in the Lockbox and turns it on, so only the owner's screen begins it.
+#[test]
+fn only_the_owners_screen_signs_in_to_google() {
+    let crates = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+    let mut files = Vec::new();
+    rust_files(&crates, &mut files);
+    let mut found: Vec<_> = files
+        .iter()
+        .filter(|p| !is_test(p))
+        .filter(|p| std::fs::read_to_string(p).is_ok_and(|t| t.contains("google::sign_in::{")))
+        .map(|p| p.strip_prefix(&crates).unwrap().display().to_string())
+        .collect();
+    found.sort();
+    assert_eq!(found, ["hq-web/src/google_connect_api.rs"]);
 }
 
 #[test]
