@@ -618,15 +618,7 @@ impl HqTool for GoogleTool {
         }
         let call = Call::parse(&args)?;
         let ask = call.care() == Care::Ask;
-        if self.door.is_outside() {
-            if ask && !owner_attestation::granted(&args) {
-                bail!(door::NOT_FROM_HERE);
-            }
-            // The vault has rules of its own about who reads and writes there.
-            if !call.file.is_empty() || !call.save_as.is_empty() {
-                bail!("`file` and `save_as` work in HQ's own chat only");
-            }
-        }
+        self.from_here(&call, &args)?;
         owner_attestation::require_when(ask, &args)?;
         let service = methods::service(&call.method).await?;
         self.run_with(
@@ -642,9 +634,26 @@ impl HqTool for GoogleTool {
 }
 
 impl GoogleTool {
+    /// What a caller from outside HQ's own chat may not do. Told from the call alone, so a refusal
+    /// never waits for Google.
+    fn from_here(&self, call: &Call, args: &Value) -> Result<()> {
+        if !self.door.is_outside() {
+            return Ok(());
+        }
+        if call.care() == Care::Ask && !owner_attestation::granted(args) {
+            bail!(door::NOT_FROM_HERE);
+        }
+        // The vault has rules of its own about who reads and writes there.
+        if !call.file.is_empty() || !call.save_as.is_empty() {
+            bail!("`file` and `save_as` work in HQ's own chat only");
+        }
+        Ok(())
+    }
+
     /// A mistake in a call, said before anybody is asked.
     async fn check(&self, args: &Value) -> Result<()> {
         let call = Call::parse(args)?;
+        self.from_here(&call, args)?;
         let meta = pick(&*hq_lockbox::installed()?, &call.account)?;
         if !meta.on {
             return Err(hq_lockbox::LockboxError::Off(meta.name).into());
