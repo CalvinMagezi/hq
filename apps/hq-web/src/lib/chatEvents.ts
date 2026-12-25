@@ -7,6 +7,7 @@ import { isHelperRun, type HelperRunState } from './helperRunsApi'
 import { loadMessages, parseToolArgs, refreshThreads, toRecordedVia, toThreadMessage, type ApiMessage } from './threadApi'
 import { chatOnScreen } from './replyAlerts'
 import { restoreDraft } from '~/components/chat/draftStore'
+import { toStreamMark } from './streams'
 import { noteLocked } from './unlockToken'
 import { toAdvice } from './advice'
 import { SERVER_FRAME_TYPES, type ServerFrame } from '~/gen/serverFrames.gen'
@@ -114,6 +115,21 @@ function applyEvent(frame: Exclude<ChatFrame, { type: 'stream_lag' | 'text_delta
       } finally {
         // A saved message that cannot be read must not keep the reply from showing as running.
         store.startTurn(tid)
+      }
+      break
+    }
+    case 'stream_update': {
+      // A job beside the chat started, moved on or ended. The reply running here goes on streaming.
+      const asked = frame.user_message as ApiMessage | undefined
+      if (asked) store.confirmUserMessage(tid, toThreadMessage(asked), str(frame.client_id))
+      const mark = toStreamMark({ thread_id: frame.stream_thread_id, title: frame.title, status: frame.status })
+      const at = str(frame.message_id)
+      if (mark && at) store.patchMessage(tid, at, { stream: mark })
+      const answer = frame.reply as ApiMessage | undefined
+      if (answer) {
+        store.confirmUserMessage(tid, toThreadMessage(answer))
+        const hq = useHQStore.getState()
+        if (!chatOnScreen(hq.globalChatOpen)) hq.bumpChatUnread()
       }
       break
     }

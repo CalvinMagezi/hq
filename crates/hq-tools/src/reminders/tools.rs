@@ -38,7 +38,11 @@ pub struct ReminderOrigin {
 impl ReminderOrigin {
     pub fn from_identity(db: &Database, identity: &RequestIdentity) -> Self {
         let thread_id = match &identity.source {
-            RequestSource::Web { .. } => identity.web_thread().map(str::to_string),
+            // What is set in a work stream outlives it, so it comes back to the main chat.
+            RequestSource::Web { .. } => identity.web_thread().map(|thread| {
+                db.with_conn(|c| hq_db::streams::home_of(c, thread))
+                    .unwrap_or_else(|_| thread.to_string())
+            }),
             // Relays answer the owner only, so a Telegram or Discord chat is the one main chat.
             RequestSource::Telegram { .. } | RequestSource::Discord { .. } => main_thread(db),
             RequestSource::ProxyApi { .. } | RequestSource::LocalCli => None,

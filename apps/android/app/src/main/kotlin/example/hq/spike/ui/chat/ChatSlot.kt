@@ -38,8 +38,9 @@ object ChatSlot {
     fun schedulable(offer: Offer, laterSupported: Boolean): Boolean = !laterSupported && offer.kind.startsWith("next_")
 
     /** Voice when there is nothing to send, Send when there is, Stop while HQ works, and Stop with Send when a typed message can wait for the reply. */
-    fun sendKey(running: Boolean, draft: String, hasAttachments: Boolean, canQueue: Boolean = false): SendKey = when {
-        running && canQueue && draft.isNotBlank() -> SendKey.StopAndSend
+    fun sendKey(running: Boolean, draft: String, hasAttachments: Boolean, canQueue: Boolean = false, beside: Boolean = false): SendKey = when {
+        // A new job can be files alone: it does not wait to be added to the reply.
+        running && canQueue && (draft.isNotBlank() || (beside && hasAttachments)) -> SendKey.StopAndSend
         running -> SendKey.Stop
         draft.isBlank() && !hasAttachments -> SendKey.Voice
         else -> SendKey.Send

@@ -42,6 +42,9 @@ pub const MAIN_THREAD_TYPE: &str = "main";
 pub const MACHINE_THREAD_TYPE: &str = "machine";
 /// A topic's own chat (`topics::chat`): the owner's chat like the main one, beside it.
 pub const TOPIC_THREAD_TYPE: &str = "topic";
+/// The chat of a work stream (`crate::streams`): a job split off the main chat while it was busy.
+/// The owner's chat like the main one, reached from its card there and listed nowhere.
+pub const STREAM_THREAD_TYPE: &str = "stream";
 /// The places a message can be recorded from. Display provenance only: it grants nothing.
 pub const RECORDED_VIA: &[&str] = &["web", "android", "desktop", "telegram", "discord", "cli"];
 /// The main thread's title until the owner renames it.
@@ -92,40 +95,55 @@ pub fn is_topic_thread(conn: &Connection, thread_id: &str) -> Result<bool> {
         .is_some())
 }
 
-/// Whether `thread_id` is one of the owner's standing chats: the main thread or a topic's own.
-/// Neither is ever Private, archived or named after its first message.
+/// Whether `thread_id` is one of the owner's own chats: the main thread, a topic's or a work
+/// stream's. None is ever Private, archived or named after its first message.
 pub fn is_owner_thread(conn: &Connection, thread_id: &str) -> Result<bool> {
     Ok(conn
         .query_row(
-            "SELECT 1 FROM chat_threads WHERE thread_id = ?1 AND thread_type IN (?2, ?3)",
-            params![thread_id, MAIN_THREAD_TYPE, TOPIC_THREAD_TYPE],
+            "SELECT 1 FROM chat_threads WHERE thread_id = ?1 AND thread_type IN (?2, ?3, ?4)",
+            params![
+                thread_id,
+                MAIN_THREAD_TYPE,
+                TOPIC_THREAD_TYPE,
+                STREAM_THREAD_TYPE
+            ],
             |_| Ok(()),
         )
         .optional()?
         .is_some())
 }
 
-/// The ids of the owner's standing chats, the main thread first.
+/// The ids of the owner's standing chats, the main thread first, then the work streams that are
+/// not over yet.
 pub fn owner_thread_ids(conn: &Connection) -> Result<Vec<String>> {
-    Ok(conn
+    let mut ids: Vec<String> = conn
         .prepare(
             "SELECT thread_id FROM chat_threads WHERE thread_type IN (?1, ?2)
               ORDER BY thread_type <> ?1, created_at, rowid",
         )?
         .query_map(params![MAIN_THREAD_TYPE, TOPIC_THREAD_TYPE], |r| r.get(0))?
-        .collect::<rusqlite::Result<_>>()?)
+        .collect::<rusqlite::Result<_>>()?;
+    ids.extend(
+        crate::streams::unfinished(conn)?
+            .into_iter()
+            .map(|s| s.thread_id),
+    );
+    Ok(ids)
 }
 
 /// The prefix of a web chat's approval scope (`web:<thread>`).
 const WEB_SCOPE_PREFIX: &str = "web:";
 
-/// The scope the owner's allows are kept under. A topic chat shares the main chat's, so an allow
-/// given in one is not asked again in the other. Every other scope is its own, and so is one that
+/// The scope the owner's allows are kept under. A topic chat and a work stream share the main
+/// chat's, so an allow given in one is not asked again in another. Every other scope is its own, and so is one that
 /// cannot be read: a failure only ever means being asked again.
 pub fn allow_scope(conn: &Connection, scope: &str) -> String {
     let shared = scope
         .strip_prefix(WEB_SCOPE_PREFIX)
-        .filter(|t| is_topic_thread(conn, t).unwrap_or(false))
+        .filter(|t| {
+            is_topic_thread(conn, t).unwrap_or(false)
+                || crate::streams::of(conn, t).is_ok_and(|s| s.is_some())
+        })
         .and_then(|_| find_main_thread(conn).ok().flatten())
         .map(|main| format!("{WEB_SCOPE_PREFIX}{}", main.thread_id));
     shared.unwrap_or_else(|| scope.to_string())
@@ -273,7 +291,10 @@ pub fn set_thread_private(conn: &Connection, thread_id: &str, private: bool) -> 
                 |row| row.get(0),
             )
             .optional()?;
-        if matches!(kind.as_deref(), Some(MAIN_THREAD_TYPE | TOPIC_THREAD_TYPE)) {
+        if matches!(
+            kind.as_deref(),
+            Some(MAIN_THREAD_TYPE | TOPIC_THREAD_TYPE | STREAM_THREAD_TYPE)
+        ) {
             anyhow::bail!(
                 "the main chat cannot be made Private; start a Private chat for this instead"
             );
@@ -305,7 +326,7 @@ pub fn list_threads(
 ) -> Result<Vec<ChatThread>> {
     let sql = format!(
         "SELECT {THREAD_COLS} FROM chat_threads
-          WHERE status = 'active' AND thread_type NOT IN ('machine', 'topic')
+          WHERE status = 'active' AND thread_type NOT IN ('machine', 'topic', 'stream')
             AND (?1 IS NULL OR platform = ?1)
           ORDER BY updated_at DESC, created_at DESC, thread_id DESC LIMIT ?2 OFFSET ?3"
     );
@@ -913,7 +934,7 @@ pub fn archive_thread(conn: &Connection, thread_id: &str) -> Result<()> {
     let now = Utc::now().to_rfc3339();
     conn.execute(
         "UPDATE chat_threads SET status = 'archived', updated_at = ?1
-          WHERE thread_id = ?2 AND thread_type NOT IN ('main', 'topic')",
+          WHERE thread_id = ?2 AND thread_type NOT IN ('main', 'topic', 'stream')",
         params![now, thread_id],
     )?;
     Ok(())

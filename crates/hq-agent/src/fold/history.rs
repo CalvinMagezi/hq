@@ -103,10 +103,13 @@ pub fn view_messages(view: &ThreadView) -> Vec<ChatMessage> {
         }
         let content = match (m.role.as_str(), mcp_caller(stored.meta.as_ref())) {
             ("user", Some(caller)) => untrusted_question(&caller, &text),
-            ("user", None) => match super::outside_place(stored.meta.as_ref()) {
-                Some(place) => passed_on(place, &text),
-                None => text,
-            },
+            ("user", None) => {
+                let text = taken_aside(text, stored.meta.as_ref());
+                match super::outside_place(stored.meta.as_ref()) {
+                    Some(place) => passed_on(place, &text),
+                    None => text,
+                }
+            }
             ("assistant", _) => with_quick_replies(text, stored.meta.as_ref()),
             _ => text,
         };
@@ -128,6 +131,18 @@ pub fn view_messages(view: &ThreadView) -> Vec<ChatMessage> {
         .chain(tail)
         .collect()
 }
+
+/// The owner's message as the main chat shows it once it started a work stream, so a later turn
+/// there does not do the job a second time.
+fn taken_aside(text: String, meta: Option<&serde_json::Value>) -> String {
+    if meta.is_none_or(|m| m.get(hq_db::streams::META_KEY).is_none()) {
+        return text;
+    }
+    format!("{text}\n\n{TAKEN_ASIDE}")
+}
+
+const TAKEN_ASIDE: &str = "[HQ took this on as a separate job running beside this chat. Its \
+answer arrives as its own message: do not do it here.]";
 
 /// A reply with the `Quick replies:` line that was taken off it when it was saved.
 fn with_quick_replies(text: String, meta: Option<&serde_json::Value>) -> String {
@@ -188,10 +203,13 @@ fn passed_on(place: &str, text: &str) -> String {
 /// quoted message in front of the owner's words is left out. All of these are told by the line HQ
 /// opens them with, so text that only looks like one is trusted less, never more.
 pub fn owners_own_words(content: &str) -> Option<&str> {
-    if [super::BLOCK_OPEN, UNTRUSTED_OPEN, PASSED_ON_OPEN]
-        .iter()
-        .any(|open| content.starts_with(open))
-    {
+    let not_theirs = [
+        super::BLOCK_OPEN,
+        UNTRUSTED_OPEN,
+        PASSED_ON_OPEN,
+        super::streams::SPLIT_OPEN,
+    ];
+    if not_theirs.iter().any(|open| content.starts_with(open)) {
         return None;
     }
     // The names of attached files stand over the owner's words, and what was read out of them stands

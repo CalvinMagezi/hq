@@ -127,6 +127,7 @@ pub mod skill_invocations;
 pub mod skill_outcomes;
 pub mod standing_rules;
 pub mod storage_report;
+pub mod streams;
 pub mod subagent_runs;
 pub mod task_graph;
 pub mod task_outcomes;

@@ -29,6 +29,7 @@ mod journal;
 #[cfg(test)]
 mod main_chat_tests;
 mod only;
+mod owner_turn;
 mod record;
 #[cfg(test)]
 use record::RESTART_NOTE;
@@ -42,6 +43,9 @@ mod screen_tests;
 mod shared_tests;
 mod sinks;
 mod steer;
+mod stream;
+#[cfg(test)]
+mod stream_tests;
 mod thread;
 mod topic_chat;
 #[cfg(test)]
@@ -53,14 +57,18 @@ mod topic_dispatch_tests;
 mod topic_tests;
 use record::SharedRecord;
 pub(crate) use record::TurnRecord;
-use request::{ChatRequest, app_via, spoken_source, stored_text};
-pub(super) use thread::ThreadHistory;
 #[cfg(test)]
+use request::stored_text;
+use request::{ChatRequest, app_via, spoken_source};
+pub(super) use thread::ThreadHistory;
 use thread::thread_history_before;
 pub(crate) use thread::{fold_config, thread_title};
 use thread::{open_thread, thread_history, with_quote};
 
 pub(crate) use ask::{WebAskRunner, reconcile_asks_after_restart};
+pub(crate) use stream::{
+    report_after_restart as report_streams_after_restart, sweep as sweep_streams,
+};
 pub(crate) use topic_dispatch::{
     Report, WebTopicSender, create as create_topic, report_after_restart, send as send_to_topic,
     sweep as sweep_topic_work, take_back as take_back_topic,
@@ -138,6 +146,10 @@ enum ClientMsg {
         /// Set by the phone's share sheet and Open with: what is quoted or attached came from
         /// another app, so the turn reads it as content and starts tainted. Saved with the message.
         shared: Option<request::SharedFrame>,
+        /// Sent while the main chat is replying, to be done beside that job instead of added to it
+        /// (`docs/WORK_STREAMS.md`). Older apps omit it, and their words steer the running reply.
+        #[serde(default)]
+        new_stream: bool,
     },
     Stop {
         thread_id: Option<String>,
@@ -314,6 +326,7 @@ async fn dispatch(state: &Arc<WsState>, text: &str) {
             confirm_drop,
             screen,
             shared,
+            new_stream,
         } => {
             let text = chat_uploads::strip_marker(&content);
             let files = chat_uploads::resolve(&state.vault_path, attachments).await;
@@ -337,6 +350,7 @@ async fn dispatch(state: &Arc<WsState>, text: &str) {
                         topic: crate::topic_send::TopicSend::new(topic, confirm_drop),
                         screen: request::ScreenShare::from_frame(screen),
                         shared: request::SharedShare::from_frame(shared),
+                        new_stream,
                     },
                 )
                 .await;
@@ -503,6 +517,13 @@ async fn end_chat_turn(state: &Arc<WsState>, thread_id: &str, after: AfterEnd) {
             None,
             topic_dispatch::End::Stopped,
         );
+        stream::report(
+            &state.db,
+            &state.tx,
+            thread_id,
+            None,
+            topic_dispatch::End::Stopped,
+        );
     }
     // After `turn_end`, so every tab shows the old reply as over before the new one starts.
     if let Some(record) = resend {
@@ -597,6 +618,10 @@ async fn handle_chat(state: &Arc<WsState>, mut req: ChatRequest) {
     }
     if let Some(t) = req.thread_id.clone() {
         let t = &t;
+        if stream::wanted(state, &turns, &req) {
+            stream::start(state, &mut turns, req).await;
+            return;
+        }
         if let Some(slot) = turns.get(t) {
             // A plain message steers the running reply; anything else waits for it to end.
             match steer::try_steer(state, slot, req) {
@@ -637,75 +662,20 @@ async fn handle_chat(state: &Arc<WsState>, mut req: ChatRequest) {
         Some(claimed) => claimed,
         None => return,
     };
+    if let Some(t) = req.thread_id.as_deref() {
+        stream::owner_added(state, t);
+    }
     let asked_at = chrono::Utc::now().timestamp();
     let (tid, history, topic, user_message) = open_thread(state, &req, claimed.as_deref());
-    let Some(config) = load_config(state, &tid) else {
-        return;
+    let quote_in = tid.clone();
+    let opened = owner_turn::Opened {
+        tid,
+        quote_in,
+        history,
+        topic,
+        user_message,
     };
-    let record: SharedRecord = Arc::new(std::sync::Mutex::new(TurnRecord::recorded_via(Some(
-        req.via,
-    ))));
-    {
-        let mut r = record.lock().unwrap_or_else(|e| e.into_inner());
-        r.set_vault(state.vault_path.clone());
-        r.set_off_record(req.off_record);
-        r.set_topic(topic);
-        r.set_screen_taint(
-            req.screen
-                .as_ref()
-                .map(request::ScreenShare::taint_source)
-                .or_else(|| req.shared.as_ref().map(request::SharedShare::taint_source))
-                .or_else(|| (!req.files.is_empty()).then(|| request::ATTACHED_SOURCE.to_string())),
-        );
-        r.set_shared_files(req.shared.as_ref().map(request::SharedShare::file_label));
-        r.set_user_message(user_message);
-    }
-    steer::bind(&record, state);
-    if let Some(t) = tid.as_deref() {
-        journal::keep(state, t, &record);
-    }
-    let message = with_quote(state, tid.as_deref(), &req);
-    let message = match &req.screen {
-        Some(screen) => screen.append_to(&message),
-        None => message,
-    };
-    let message = match &req.shared {
-        Some(shared) => shared.append_to(&message),
-        None => message,
-    };
-    let turn = ChatTurn {
-        db: state.db.clone(),
-        tx: state.tx.clone(),
-        turns: state.active_chat_turns.clone(),
-        tid: tid.clone(),
-        record: record.clone(),
-        ask: None,
-        spoken: req
-            .source
-            .map(|_| hq_agent::threads::strip_hq_context(&req.text).to_string()),
-        offer: Some(crate::offers_api::OfferContext {
-            asked_at,
-            text: stored_text(&req),
-            registry: state.registry.clone(),
-            voice: req.source.is_some()
-                || hq_tools::capabilities::offers::is_voice_client_id(req.client_id.as_deref()),
-        }),
-        device: tid.as_deref().and_then(|t| {
-            crate::device_actions_api::device_for_turn(state, t, req.device.as_ref())
-        }),
-        secret_requests: state.secret_requests.clone(),
-    };
-    let abort = spawn_supervised(turn, config, message, history, req.files);
-    if let Some(t) = tid {
-        turns.insert(
-            t,
-            ChatTurnSlot {
-                abort,
-                record,
-                ask_id: None,
-            },
-        );
-    }
+    owner_turn::start(state, &mut turns, req, asked_at, opened).await;
 }
 
 /// An edit or regenerate keeps the marks of the message it replaces: a message sent off the record
@@ -1404,13 +1374,22 @@ impl ChatTurn {
             (record.tells_owner(), record.wants_owner(content))
         };
         let tells = tells && !wants;
-        let for_owner = self.is_owner_reply() || (said && (tells || self.routine_run().is_some()));
+        let mut for_owner =
+            self.is_owner_reply() || (said && (tells || self.routine_run().is_some()));
+        // A work stream alerts when its answer reaches the main chat, not here as well.
+        let in_stream = self
+            .tid
+            .as_deref()
+            .is_some_and(|t| stream::is_stream(&self.db, t));
+        for_owner &= !in_stream;
         self.send(TurnEnd {
             thread_id: self.tid.clone(),
             message_id,
             waiting_for_owner: Some(waiting),
             for_owner: Some(for_owner),
-            needs_owner: Some(!for_owner && failure.is_none() && self.ask.is_none() && wants),
+            needs_owner: Some(
+                !in_stream && !for_owner && failure.is_none() && self.ask.is_none() && wants,
+            ),
             topic_chat: topic_chat::of(&self.db, self.tid.as_deref()),
             ..Default::default()
         });
@@ -1426,6 +1405,7 @@ impl ChatTurn {
                 None => topic_dispatch::End::Finished { waiting },
             };
             topic_dispatch::report(&self.db, &self.tx, t, saved.as_ref(), end);
+            stream::report(&self.db, &self.tx, t, saved.as_ref(), end);
         }
         // A message the reply never took is sent again, so a reply answers it.
         if removed {
@@ -1672,6 +1652,7 @@ mod tests {
             topic: Default::default(),
             screen: None,
             shared: None,
+            new_stream: false,
         }
     }
 

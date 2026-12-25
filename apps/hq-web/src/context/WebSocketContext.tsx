@@ -15,7 +15,7 @@ import { clearRestarting, noteRestarting, onSocketKick, returningSoon, socketDel
 type MessageHandler = (msg: Record<string, unknown>) => void
 
 /** Chat events subscribers also hear: a reply ending, and HQ's answer about a sent message (the outbox waits on these). */
-export const SHARED_CHAT_EVENTS = new Set(['turn_end', 'turn_start', 'chat_duplicate', 'chat_rejected', 'steer_accepted', 'steer_applied'])
+export const SHARED_CHAT_EVENTS = new Set(['turn_end', 'turn_start', 'chat_duplicate', 'chat_rejected', 'steer_accepted', 'steer_applied', 'stream_update'])
 /** What changed on HQ: a page that shows it refetches instead of polling (data budget, rule 5). */
 export const CHANGE_EVENTS = new Set(['inbox:change', 'walk_away:change', 'skip_permissions:change', 'notes:change', 'helpers:change', 'budget:change', 'briefs:change', 'settings:change', 'task:sync', 'sessions:sync', 'note_changed'])
 
