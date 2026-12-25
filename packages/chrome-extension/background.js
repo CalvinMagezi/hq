@@ -1164,34 +1164,35 @@ async function screenshot(msg) {
     throw new CmdError("restricted_tab", `Cannot capture this kind of page: ${tab.url}`);
   }
   await ensureReader(tab.id);
-  await everyFrame(tab.id, { hq: "shot_mask" });
-  try {
-    return await captureScreenshot(msg, tab);
-  } finally {
-    await everyFrame(tab.id, { hq: "shot_unmask" });
-  }
+  // Masked only once it is this command's turn: the one before takes its own mask off when done.
+  return await withDebugger(tab.id, async (target) => {
+    await everyFrame(tab.id, { hq: "shot_mask" });
+    try {
+      return await captureScreenshot(msg, tab, target);
+    } finally {
+      await everyFrame(tab.id, { hq: "shot_unmask" });
+    }
+  });
 }
 
-async function captureScreenshot(msg, tab) {
-  return await withDebugger(tab.id, async (target) => {
-    const metrics = await cdp(target, "Page.getLayoutMetrics");
-    const view = metrics.cssVisualViewport ?? metrics.visualViewport;
-    const clip = msg.clip ?? {
-      x: view.pageX, y: view.pageY, width: view.clientWidth, height: view.clientHeight,
-    };
-    const fit = Math.min(1, SHOT_MAX_WIDTH / clip.width);
-    for (const shrink of SHOT_RETRY_SCALES) {
-      const data = await shootOnce(target, clip, fit * shrink, Boolean(msg.clip));
-      if (data.length <= MAX_IMAGE_B64_CHARS) {
-        const scale = fit * shrink;
-        return {
-          tab_id: tab.id, mime: "image/jpeg", data_b64: data,
-          width: Math.round(clip.width * scale), height: Math.round(clip.height * scale),
-        };
-      }
+async function captureScreenshot(msg, tab, target) {
+  const metrics = await cdp(target, "Page.getLayoutMetrics");
+  const view = metrics.cssVisualViewport ?? metrics.visualViewport;
+  const clip = msg.clip ?? {
+    x: view.pageX, y: view.pageY, width: view.clientWidth, height: view.clientHeight,
+  };
+  const fit = Math.min(1, SHOT_MAX_WIDTH / clip.width);
+  for (const shrink of SHOT_RETRY_SCALES) {
+    const data = await shootOnce(target, clip, fit * shrink, Boolean(msg.clip));
+    if (data.length <= MAX_IMAGE_B64_CHARS) {
+      const scale = fit * shrink;
+      return {
+        tab_id: tab.id, mime: "image/jpeg", data_b64: data,
+        width: Math.round(clip.width * scale), height: Math.round(clip.height * scale),
+      };
     }
-    throw new CmdError("image_too_large", "the screenshot is too large: clip a smaller area");
-  });
+  }
+  throw new CmdError("image_too_large", "the screenshot is too large: clip a smaller area");
 }
 
 // Console and exception text is free to read, so anything shaped like a secret is cut out first:
