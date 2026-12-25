@@ -202,6 +202,15 @@ fn only_a_service_that_restarts_the_host_counts() {
         "com.hq.host"
     ));
     assert!(!service_managed(&env(&[]), "com.hq.host"));
+    // A script's own restart loop, where there is no service manager.
+    assert!(service_managed(
+        &env(&[("HQ_HOST_SUPERVISED", "1")]),
+        "com.hq.host"
+    ));
+    assert!(!service_managed(
+        &env(&[("HQ_HOST_SUPERVISED", "0")]),
+        "com.hq.host"
+    ));
 }
 
 struct FakeUpdater {

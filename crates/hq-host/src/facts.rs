@@ -12,7 +12,7 @@ use std::time::{Duration, Instant};
 
 use hq_core::machine_facts::{
     Disk, HqHost, MAX_DISKS, MAX_PROCESSES, MachineFacts, Memory, Network, NetworkKind, Power,
-    Process, SCHEMA, Thermal,
+    Process, SCHEMA, Thermal, program_name,
 };
 
 /// A reading is reused this long, so a burst of asks reads the machine once.
@@ -404,10 +404,10 @@ pub(crate) fn parse_ps(text: &str, take: usize) -> Vec<Process> {
             let l = l.trim();
             let (cpu, comm) = l.split_once(char::is_whitespace)?;
             let cpu: f32 = cpu.parse().ok()?;
-            let name = comm.trim().rsplit('/').next()?.trim();
+            let name = program_name(comm);
             // `ps` is this look itself, and on a quiet machine it tops its own list.
-            (cpu > 0.0 && !name.is_empty() && name != "ps").then(|| Process {
-                name: name.chars().take(48).collect(),
+            (cpu > 0.0 && !name.is_empty() && name != "ps").then_some(Process {
+                name,
                 cpu_percent: cpu,
             })
         })
@@ -532,6 +532,7 @@ fn measure(hq: Option<HqHost>) -> MachineFacts {
         network: iface.map(|i| network_of(&i, wifi_device.as_deref())),
         hq,
         installed,
+        sandbox: Some(hq_sandbox::backend().is_some()),
         attached: crate::attached::read(),
         top_processes: run(&["ps", "-Ao", "pcpu=,comm="])
             .as_deref()
@@ -825,6 +826,7 @@ mod tests {
             build_sha: String::new(),
             agents: 2,
             agents_working: 1,
+            service: None,
         }));
         assert_eq!(facts.schema, SCHEMA);
         assert!(facts.cpus >= 1);

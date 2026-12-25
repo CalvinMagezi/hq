@@ -72,7 +72,8 @@ pub fn sanitize(mut f: MachineFacts) -> MachineFacts {
     f.disks.retain(|d| d.total_bytes > 0 && !d.mount.is_empty());
     f.top_processes.truncate(MAX_PROCESSES);
     for p in &mut f.top_processes {
-        p.name = text(&p.name);
+        // An older host sends whatever `ps` said, arguments included.
+        p.name = text(&machine_facts::program_name(&p.name));
         if !(0.0..=100_000.0).contains(&p.cpu_percent) || p.cpu_percent.is_nan() {
             p.cpu_percent = 0.0;
         }
@@ -494,6 +495,7 @@ pub fn view(m: &Machine, now: i64) -> Value {
             "installed": f.installed,
             "top_processes": f.top_processes,
             "attached": f.attached,
+            "sandbox": f.sandbox,
         });
     }
     out

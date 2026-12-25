@@ -66,6 +66,15 @@ fn same_commit(a: &str, b: &str) -> bool {
             .is_some_and(|(x, y)| x.eq_ignore_ascii_case(y))
 }
 
+/// The first release whose Mac `hq` looks for updates in the Mac list. An older one reads the
+/// shared list, which no longer carries Mac builds, so it can never update itself.
+pub(crate) const FIRST_MAC_POINTER_BUILD: u64 = 1563;
+
+/// `1654` for `0.9.2-main.1654`; `None` for any other kind of version.
+pub(crate) fn main_build(version: &str) -> Option<u64> {
+    version.rsplit_once("-main.")?.1.parse().ok()
+}
+
 /// The numbers of a release version such as `0.9.1-main.824`, or `None` for one with no channel
 /// build number (a source build counts as newer than every release of its line, so it has no order).
 fn sequence(version: &str) -> Option<Vec<u64>> {

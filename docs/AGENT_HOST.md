@@ -761,6 +761,21 @@ regular file owned by you with mode 0600 inside a directory you own; otherwise i
 is ignored and reported. A file that does not parse is moved to
 `session.json.unreadable`.
 
+### A computer with no service manager
+
+A host updates itself only when something will start it again afterwards: launchd, systemd,
+or your own loop that sets `HQ_HOST_SUPERVISED=1` (Ubuntu under PRoot on a phone has neither
+service manager). The loop must restart the host when it exits:
+
+```sh
+while true; do HQ_HOST_SUPERVISED=1 hq host serve; sleep 5; done
+```
+
+Keep the flags you already start it with. Without a sandbox program such a computer also needs
+`--allow-unsandboxed`, and a helper there starts only with `sandbox: "none"`: approved in HQ's own
+chat, or from your connector once you list the computer in `agent_host.unsandboxed.trusted_hosts`
+(see "Starting a helper unsandboxed" in `AGENT_SESSIONS.md`).
+
 ### Reloading without stopping terminals
 
 `hq host reload` (and a host update from chat, and the desktop app's update) moves the host to the
@@ -876,6 +891,10 @@ lane quota rows.
   reason for a host too old to know the method (update it with `host_update`). This is how HQ
   answers "what is my Mac doing" from the phone.
 - It does not scan any filesystem and reads no credentials.
+- `mode: brief` is one row per computer for "what is connected and what can run where":
+  reachability, build and how far behind, whether a helper can start there, the agents
+  installed, whether it updates itself and what would fix it. It stays short enough to reach
+  an outside agent whole. An outside agent gets no disk or battery readings in it.
 
 #### What is plugged in
 

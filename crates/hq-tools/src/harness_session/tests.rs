@@ -6292,6 +6292,7 @@ fn a_resume_keeps_an_unsandboxed_approval_until_it_ends_and_a_child_never_has_it
         reason: "r".into(),
         asked_by: None,
         lifetime_secs,
+        on_trust: false,
     };
     unsandboxed::record_approved(&db, "hs-a", &grant(Lift::Full, 3600), &at).unwrap();
     assert_eq!(
