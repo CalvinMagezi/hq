@@ -132,6 +132,21 @@ internal fun rememberInlineLinks(onOpenNote: (String) -> Unit, onOpenId: ((Strin
     }
 }
 
+/** Words shown exactly as typed, with no Markdown, and each web address in them ready to tap. */
+fun typedText(text: String, links: InlineLinks): AnnotatedString = buildAnnotatedString {
+    append(text)
+    for (at in Inline.addresses(text)) {
+        val url = text.substring(at)
+        addLink(LinkAnnotation.Clickable("url:$url", links.style) { links.onOpenUrl(url) }, at.first, at.last + 1)
+    }
+}
+
+@Composable
+fun rememberTypedText(text: String): AnnotatedString {
+    val links = rememberInlineLinks(onOpenNote = {})
+    return remember(text, links) { typedText(text, links) }
+}
+
 /** Opens a web address. With no browser on the phone the handler throws, and then nothing happens. */
 private fun openUrl(uri: UriHandler, url: String) {
     try { uri.openUri(url) } catch (e: IllegalArgumentException) { }

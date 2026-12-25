@@ -209,7 +209,7 @@ fun ChatOverlays(state: ChatUiState, actions: ChatActions, onOpenHelper: (String
     LaunchedEffect(menuUp) { if (menuUp) { focusManager.clearFocus(); keyboard?.hide() } }
     Box(Modifier.fillMaxSize()) {
         when (val page = state.page) {
-            is Page.SelectText -> SelectTextPage(page.text, actions.onClosePage)
+            is Page.SelectText -> SelectTextPage(page.text, actions.onClosePage, blocks.takeIf { page.formatted })
             is Page.Chart -> ChartPage(page.spec, actions.onClosePage)
             is Page.Table -> TablePage(page, actions.onClosePage, blocks.onOpenNote) { actions.onNotice("Copied the table") }
             null -> {}
@@ -292,6 +292,10 @@ private fun Conversation(state: ChatUiState, actions: ChatActions, onMarkReviewe
     val list = rememberLazyListState(back?.let { it.first + below } ?: 0, back?.second ?: 0)
     example.hq.spike.ui.shell.ReselectEffect(Place.Chat, list, readsAgain = false)
     val away by remember { derivedStateOf { list.firstVisibleItemIndex > LATEST_AFTER } }
+    // A reply that lands while the reader is further back is said on the button that leads down to it.
+    val newestReply = remember(state.messages) { state.messages.lastOrNull { it.speaker == Speaker.Reply }?.id }
+    var seenReply by remember { mutableStateOf(newestReply) }
+    LaunchedEffect(away, newestReply) { if (!away) seenReply = newestReply }
     // Where the reader is, kept for the resume point: the message at the top edge once they have read back, nothing at the latest.
     val itemsNow by androidx.compose.runtime.rememberUpdatedState(newestFirst)
     val belowNow by androidx.compose.runtime.rememberUpdatedState(below)
@@ -390,7 +394,7 @@ private fun Conversation(state: ChatUiState, actions: ChatActions, onMarkReviewe
             if (state.hasNewer || away) {
                 Box(Modifier.padding(vertical = 4.dp)) {
                     if (state.hasNewer) LatestPill(Modifier, R.string.chat_back_to_latest, actions.onToLatest)
-                    else LatestPill(Modifier, R.string.chat_latest) { scope.launch { list.animateScrollToItem(0) } }
+                    else LatestPill(Modifier, LatestLabel.of(seenReply, newestReply, writing = live != null)) { scope.launch { list.animateScrollToItem(0) } }
                 }
             }
         }
@@ -418,6 +422,7 @@ internal fun MessageItem(m: UiMessage, ctx: MessageContext, actions: ChatActions
                 onRemove = { actions.onRemoveQueued(m.id) },
                 onSendNow = actions.onSendNow,
                 refused = m.refused,
+                onHold = if (m.sending || m.queued) null else ({ actions.onLongPress(m.id) }),
             )
         } else {
             val quick = remember(ctx.messages, m) { if (saved) QuickReplies.stateOf(ctx.messages, m) else null }
@@ -449,6 +454,11 @@ private fun LatestPill(modifier: Modifier, label: Int, onClick: () -> Unit) {
 }
 
 private const val LATEST_AFTER = 2
+
+/** What the button back to the latest says: that there is something the reader has not seen, when there is. */
+internal object LatestLabel {
+    fun of(seen: String?, newest: String?, writing: Boolean): Int = if (writing || seen != newest) R.string.chat_new_reply else R.string.chat_latest
+}
 
 /** The message a row stands for when the reader's place is kept; a card or marker has none. */
 private fun anchorOf(item: ChatItem?): String? = when (item) {
