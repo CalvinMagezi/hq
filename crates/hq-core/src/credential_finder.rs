@@ -355,7 +355,7 @@ fn is_secret_word(word: &str) -> bool {
     SECRET_WORDS.contains(&word.as_str()) || SECRET_STEMS.iter().any(|stem| word.contains(stem))
 }
 
-fn words(text: &str) -> impl DoubleEndedIterator<Item = &str> {
+fn words(text: &str) -> impl Iterator<Item = &str> {
     text.split(|c: char| !c.is_alphanumeric())
         .filter(|word| !word.is_empty())
 }
@@ -364,21 +364,31 @@ fn names_a_secret(text: &str) -> bool {
     words(text).any(is_secret_word)
 }
 
+/// Whether a value was found on the line, or stands behind a label there. `hits` is in order.
+fn holds_a_value(line: &Line<'_>, hits: &[Hit]) -> bool {
+    let next = hits.partition_point(|hit| hit.span.start < line.start);
+    hits.get(next)
+        .is_some_and(|hit| hit.span.start < line.start + line.raw.len())
+        || ASSIGNMENT
+            .captures(line.raw)
+            .is_some_and(|caps| words(&caps["value"]).next().is_some())
+}
+
 /// Marks the lines on which an address may be a password: those that name a secret, and the one after
-/// a line such as `Password:` that ends without its value.
-fn mark_suspects(lines: &mut [Line<'_>]) {
+/// a line such as `Password (work)` that names one and does not hold it.
+fn mark_suspects(lines: &mut [Line<'_>], hits: &[Hit]) {
     let mut announced = false;
     for line in lines {
         let said = ANY_EMAIL.replace_all(line.raw, " ");
         // A blank line or a code fence may stand between the two.
-        let Some(last) = words(&said).next_back() else {
+        if words(&said).next().is_none() {
             line.suspect |= announced;
             announced &= !ANY_EMAIL.is_match(line.raw);
             continue;
-        };
+        }
         let named = names_a_secret(&said);
         line.suspect |= named || announced;
-        announced = named && (is_secret_word(last) || said.trim_end().ends_with([':', '*']));
+        announced = named && !holds_a_value(line, hits);
     }
 }
 
@@ -633,8 +643,8 @@ fn scan(text: &str) -> Scan<'_> {
         })
         .collect();
     let mut hits = structured_hits(text, &mut lines);
-    mark_suspects(&mut lines);
     hits.sort_by_key(|hit| hit.span.start);
+    mark_suspects(&mut lines, &hits);
     let shaped = shaped_hits(text);
     expand_private_keys(&mut hits, &shaped);
     let covered = merge_ranges(
