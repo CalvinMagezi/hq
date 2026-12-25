@@ -45,12 +45,13 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import example.hq.spike.R
 import example.hq.spike.data.ToolStep
+import example.hq.spike.ui.chat.blocks.AttachedFile
 import example.hq.spike.ui.chat.blocks.Attachment
 import example.hq.spike.ui.chat.blocks.BlockActions
-import example.hq.spike.ui.chat.blocks.FileCardView
 import example.hq.spike.ui.chat.blocks.ReplyBody
 import example.hq.spike.ui.chat.blocks.ReplyCards
 import example.hq.spike.ui.chat.blocks.StepCards
+import example.hq.spike.ui.chat.blocks.rememberTypedText
 import example.hq.spike.ui.shell.HqIcons
 import example.hq.spike.ui.theme.HqType
 import example.hq.spike.ui.theme.Mts
@@ -85,17 +86,19 @@ fun UserBubble(
     onSendNow: () -> Unit = {},
     /** HQ's reason when it would not take a waiting message. */
     refused: String? = null,
+    /** Press and hold on a picture, which covers the bubble's own. */
+    onHold: (() -> Unit)? = null,
 ) {
     Box(modifier.fillMaxWidth()) {
         Column(Modifier.align(Alignment.CenterEnd).maxWidthShare(USER_BUBBLE_SHARE).alpha(if (sending) 0.7f else 1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             if (text.isNotBlank()) {
-                Text(text, style = HqType.Body, color = Mts.Ink, modifier = Modifier.align(Alignment.End).background(Mts.Surface200, UserShape).padding(horizontal = 16.dp, vertical = 12.dp))
+                Text(rememberTypedText(text), style = HqType.Body, color = Mts.Ink, modifier = Modifier.align(Alignment.End).background(Mts.Surface200, UserShape).padding(horizontal = 16.dp, vertical = 12.dp))
             }
             if (spoken) {
                 val byVoice = stringResource(R.string.chat_asked_by_voice)
                 Text(stringResource(R.string.chat_spoken), style = HqType.Caption, color = Mts.InkMuted, modifier = Modifier.align(Alignment.End).semantics { contentDescription = byVoice })
             }
-            files.forEach { FileCardView(it, { onOpenFile(it) }) }
+            files.forEach { AttachedFile(it, { onOpenFile(it) }, Modifier.align(Alignment.End), onHold = onHold) }
             when (sendStatus) {
                 SendStatus.Sending -> Text(stringResource(R.string.chat_sending), style = HqType.Caption, color = Mts.InkMuted, modifier = Modifier.align(Alignment.End))
                 SendStatus.SteerWaiting -> Row(Modifier.align(Alignment.End), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -162,7 +165,7 @@ fun ReplyBubble(
 ) = ReplyFrame(modifier, if (lifted) Mts.Line else Mts.Hairline) {
     if (message.text.isNotBlank()) ReplyBody(message.text, blocks)
     val cards = remember(message.tools) { StepCards.of(message.tools) }
-    message.files.forEach { f -> FileCardView(f, { blocks.onOpenFile(f) }, Modifier.padding(top = 12.dp), onExport = { format -> blocks.onExportFile(f, format) }) }
+    message.files.forEach { f -> AttachedFile(f, { blocks.onOpenFile(f) }, Modifier.padding(top = 12.dp), onExport = { format -> blocks.onExportFile(f, format) }) }
     ReplyCards(cards, message.createdAt.let { if (it.isBlank()) "just now" else ChatTime.since(it) }, blocks, Modifier.padding(top = 12.dp))
     // A notice is an owner-facing line, not an answer: it carries no footer.
     if (message.tools.isNotEmpty() && message.work.notice == null) QuietFooter(message.tools, if (onUsed != null && !lifted) ({ onUsed(message.id) }) else null)

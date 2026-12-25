@@ -1044,6 +1044,7 @@
     <string name="chat_open_failed">Couldn\'t open this chat. HQ did not answer.</string>
     <string name="chat_what_would_you_like">What would you like to do\?</string>
     <string name="chat_latest">Latest</string>
+    <string name="chat_new_reply">New reply</string>
     <string name="chat_back_to_latest">Back to latest</string>
     <string name="chat_result_gone">That message is no longer there.</string>
     <string name="chat_result_failed">Couldn\'t open that message.</string>

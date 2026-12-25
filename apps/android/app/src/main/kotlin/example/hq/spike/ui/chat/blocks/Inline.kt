@@ -34,6 +34,12 @@ sealed interface Inline {
 
         fun parse(text: String): List<Inline> = parse(text, 0)
 
+        private val ADDRESS = Regex("""https?://[^\s<>"`]+""")
+
+        /** Where the web addresses in plain words are, each without the punctuation that only ends the sentence. */
+        fun addresses(text: String): List<IntRange> = ADDRESS.findAll(text).map { m -> m.range.first until m.range.first + trimmed(m.value).length }
+            .filter { text.substring(it).substringAfter("://").isNotEmpty() }.toList()
+
         private fun parse(text: String, depth: Int): List<Inline> {
             if (depth > MAX_DEPTH) return listOf(Words(text))
             val out = mutableListOf<Inline>()

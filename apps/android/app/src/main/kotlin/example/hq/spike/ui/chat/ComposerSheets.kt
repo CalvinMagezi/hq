@@ -8,6 +8,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
@@ -19,6 +20,7 @@ import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
@@ -60,7 +62,8 @@ import example.hq.spike.ui.theme.HqKeyboard
 
 private val SheetShape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
 private val PickerTop = 152.dp
-private val LiftedTop = 190.dp
+/** What the message sheet leaves above its rows for the message itself. */
+private val LiftedRoom = 220.dp
 private val SmallText = HqType.Caption.copy(fontSize = 13.sp, lineHeight = 18.sp)
 
 /**
@@ -196,28 +199,35 @@ fun MessageActionsSheet(state: ChatUiState, message: UiMessage, blocks: BlockAct
     // Reply and star need the server's id, which a message still on its way does not have yet.
     val saved = MessageSheetRules.saved(message)
     val canEdit = MessageSheetRules.canEdit(message, state.running, inTopic)
-    Box(Modifier.fillMaxSize()) {
+    BoxWithConstraints(Modifier.fillMaxSize()) {
         SheetScrim(drag)
+        // The message being acted on keeps its room above the rows, however many there are: on a short screen the rows scroll.
+        val rowsAtMost = (maxHeight - LiftedRoom).coerceAtLeast(maxHeight / 2)
         Column(Modifier.fillMaxSize()) {
-            Box(Modifier.padding(top = LiftedTop, start = 16.dp, end = 16.dp, bottom = 12.dp).weight(1f).verticalScroll(rememberScrollState())) {
-                val lift = Modifier.shadow(24.dp, RoundedCornerShape(20.dp), ambientColor = Color.Black, spotColor = Color.Black)
-                if (isReply) ReplyBubble(message, blocks, lifted = true, modifier = lift) else UserBubble(message.text, false, message.files, modifier = lift)
+            Box(Modifier.weight(1f).fillMaxWidth().statusBarsPadding().padding(start = 16.dp, top = 12.dp, end = 16.dp, bottom = 12.dp), contentAlignment = Alignment.BottomStart) {
+                // It sits right above the sheet, and a long one scrolls in the room there is.
+                Box(Modifier.verticalScroll(rememberScrollState())) {
+                    val lift = Modifier.shadow(24.dp, RoundedCornerShape(20.dp), ambientColor = Color.Black, spotColor = Color.Black)
+                    if (isReply) ReplyBubble(message, blocks, lifted = true, modifier = lift) else UserBubble(message.text, false, message.files, modifier = lift)
+                }
             }
-            Column(Modifier.fillMaxWidth().sheetDrag(drag).clip(SheetShape).background(Mts.Surface100).navigationBarsPadding().padding(bottom = 24.dp)) {
+            Column(Modifier.fillMaxWidth().heightIn(max = rowsAtMost).sheetDrag(drag).clip(SheetShape).background(Mts.Surface100).navigationBarsPadding()) {
                 Box(Modifier.padding(top = 12.dp, bottom = 12.dp).size(width = 32.dp, height = 4.dp).align(Alignment.CenterHorizontally).background(Mts.Line, RoundedCornerShape(2.dp)))
                 Text(header.uppercase(), style = HqType.Group.copy(letterSpacing = 0.06.em), color = Mts.InkMuted, modifier = Modifier.padding(start = 24.dp, end = 24.dp, bottom = 8.dp))
-                // The board's six rows first, in its order; the rest of what a message can do follows.
-                if (saved) ActionRow(HqIcons.Reply, stringResource(R.string.chat_reply), null, { actions.onReply(message.id) })
-                if (saved) ActionRow(HqIcons.Star, stringResource(if (message.starred) R.string.chat_unstar else R.string.chat_star), null, { actions.onStar(message.id) }, tint = if (message.starred) Mts.Amber else Mts.Ink)
-                ActionRow(HqIcons.Copy, "Copy text", null, { copy(message.text); actions.onCloseSheet(); actions.onNotice("Copied") })
-                if (saved) ActionRow(HqIcons.Notes, stringResource(R.string.chat_save_vault), null, { actions.onSaveToVault(message.id) })
-                if (saved) ActionRow(HqIcons.Tasks, stringResource(R.string.chat_make_task), null, { actions.onMakeTask(message.id) })
-                // Fold by hand: only from the main chat, and never a message off the record (the server never groups those).
-                if (saved && state.topics.on && !inTopic && !message.offRecord) ActionRow(HqIcons.Topic, stringResource(R.string.topic_fold_action), null, { actions.topicEdits.onStartFold(message.id) })
-                if (saved && isReply) ActionRow(HqIcons.Spark, stringResource(R.string.chat_what_used), null, { actions.onUsed(message.id) })
-                ActionRow(HqIcons.TextCursor, "Select text", null, { actions.onSelectText(message.text) })
-                if (canRegenerate) ActionRow(HqIcons.RotateCw, "Regenerate reply", "Runs the last question again. This reply is replaced.", { actions.onRegenerate(message.id) })
-                if (canEdit) ActionRow(HqIcons.Edit, "Edit and resend", "Puts the question back in the box. Sending it replaces what came after.", { actions.onEditResend(message.id) })
+                Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()).padding(bottom = 24.dp)) {
+                    // The board's six rows first, in its order; the rest of what a message can do follows.
+                    if (saved) ActionRow(HqIcons.Reply, stringResource(R.string.chat_reply), null, { actions.onReply(message.id) })
+                    if (saved) ActionRow(HqIcons.Star, stringResource(if (message.starred) R.string.chat_unstar else R.string.chat_star), null, { actions.onStar(message.id) }, tint = if (message.starred) Mts.Amber else Mts.Ink)
+                    ActionRow(HqIcons.Copy, "Copy text", null, { copy(message.text); actions.onCloseSheet(); actions.onNotice("Copied") })
+                    if (saved) ActionRow(HqIcons.Notes, stringResource(R.string.chat_save_vault), null, { actions.onSaveToVault(message.id) })
+                    if (saved) ActionRow(HqIcons.Tasks, stringResource(R.string.chat_make_task), null, { actions.onMakeTask(message.id) })
+                    // Fold by hand: only from the main chat, and never a message off the record (the server never groups those).
+                    if (saved && state.topics.on && !inTopic && !message.offRecord) ActionRow(HqIcons.Topic, stringResource(R.string.topic_fold_action), null, { actions.topicEdits.onStartFold(message.id) })
+                    if (saved && isReply) ActionRow(HqIcons.Spark, stringResource(R.string.chat_what_used), null, { actions.onUsed(message.id) })
+                    ActionRow(HqIcons.TextCursor, "Select text", null, { actions.onSelectText(message.text) })
+                    if (canRegenerate) ActionRow(HqIcons.RotateCw, "Regenerate reply", "Runs the last question again. This reply is replaced.", { actions.onRegenerate(message.id) })
+                    if (canEdit) ActionRow(HqIcons.Edit, "Edit and resend", "Puts the question back in the box. Sending it replaces what came after.", { actions.onEditResend(message.id) })
+                }
             }
         }
     }

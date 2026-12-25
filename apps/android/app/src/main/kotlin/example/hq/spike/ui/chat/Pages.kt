@@ -70,10 +70,13 @@ private fun ChartSpec.kindLine(): String {
 
 /** The full text of a message, which can be selected by touch. */
 @Composable
-fun SelectTextPage(text: String, onBack: () -> Unit) {
+fun SelectTextPage(text: String, onBack: () -> Unit, formatted: example.hq.spike.ui.chat.blocks.BlockActions? = null) {
     PageFrame("Select text", onBack) {
         androidx.compose.foundation.text.selection.SelectionContainer {
-            Text(text, style = HqType.Body, color = Mts.Ink, modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp))
+            val whole = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp)
+            // A reply reads here as it did in the chat: headings and bold, not the marks that make them.
+            if (formatted != null) example.hq.spike.ui.chat.blocks.ReplyBody(text, formatted, whole)
+            else Text(text, style = HqType.Body, color = Mts.Ink, modifier = whole)
         }
     }
 }
