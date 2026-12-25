@@ -1,0 +1,363 @@
+use super::*;
+use rand::{Rng, RngCore, SeedableRng, rngs::StdRng};
+use std::time::{Duration, Instant};
+
+const ALICE: &str = "alice@example.com";
+
+fn planted(parts: &[&str]) -> String {
+    parts.concat()
+}
+
+fn assert_hidden(findings: &[Finding], values: &[&str]) {
+    let json = serde_json::to_string(findings).unwrap();
+    let debug = format!("{findings:#?}");
+    for value in values {
+        assert!(!json.contains(value), "value leaked into JSON");
+        assert!(!debug.contains(value), "value leaked into Debug");
+    }
+}
+
+fn assert_take(text: &str, finding: &Finding, expected: &str) {
+    let taken = take(text, &finding.id).unwrap();
+    assert!(taken.value == expected, "wrong credential");
+    assert!(text[taken.span.clone()] == *expected, "wrong byte span");
+    let debug = format!("{taken:?}");
+    assert!(!debug.is_empty());
+    assert!(!debug.contains(expected), "value leaked into Taken Debug");
+}
+
+#[test]
+fn finds_label_variants_and_exact_values() {
+    let values = [
+        (planted(&["ac", "me"]), "Password: ", "", ""),
+        (planted(&["alice", " acme!?"]), "pass = ", "'", "'"),
+        (
+            planted(&["alice", " acme🦀"]),
+            "**Password**: ",
+            "\x60",
+            "\x60 trailing prose",
+        ),
+        (
+            planted(&["alice", ":acme="]),
+            "- **Password**: ",
+            "\"",
+            "\"",
+        ),
+        (planted(&["é", "界", "☃", "🦀"]), "Password: ", "", ""),
+    ];
+    for (value, label, open, close) in values {
+        let text = format!("é\r\n## acme\r\n{label}{open}{value}{close}\r\n");
+        let findings = look(&text);
+        assert_eq!(findings.len(), 1);
+        assert_eq!(findings[0].kind, Kind::Password);
+        assert_eq!(findings[0].line, 3);
+        assert!(findings[0].section.as_ref().unwrap().starts_with("#"));
+        assert!(findings[0].accounts.is_empty());
+        assert_take(&text, &findings[0], &value);
+        assert_hidden(&findings, &[&value]);
+    }
+}
+
+#[test]
+fn recognizes_redactor_provider_shapes() {
+    let body = planted(&["a1B2c3D4"]).repeat(10);
+    let hex = ["01234567", "89abcdef"].concat().repeat(4);
+    let cases = [
+        ("sk-", &body[..24], Kind::ApiKey),
+        ("ghp_", &body[..36], Kind::Token),
+        ("gho_", &body[..36], Kind::Token),
+        ("AKIA", "ABCD0123EFGH4567", Kind::ApiKey),
+        ("github_pat_", &body[..32], Kind::Token),
+        ("hqw_", hex.as_str(), Kind::Token),
+        ("sk_live_", &body[..24], Kind::ApiKey),
+        ("AIza", &body[..35], Kind::ApiKey),
+        ("xoxb-", &body[..20], Kind::Token),
+        ("123456789:", &body[..35], Kind::Token),
+        ("glpat-", &body[..20], Kind::Token),
+        ("hf_", &body[..30], Kind::Token),
+        ("npm_", &body[..36], Kind::Token),
+        ("ya29.", &body[..20], Kind::Token),
+        ("GOCSPX-", &body[..24], Kind::ApiKey),
+        ("gsk_", &body[..40], Kind::ApiKey),
+        ("xai-", &body[..40], Kind::ApiKey),
+        ("pplx-", &body[..40], Kind::ApiKey),
+        ("tskey-auth-", &body[..12], Kind::ApiKey),
+        ("sbp_", &hex[..40], Kind::Token),
+        ("sb_secret_", &body[..24], Kind::ApiKey),
+        ("whsec_", &body[..24], Kind::ApiKey),
+    ];
+    for (prefix, body, kind) in cases {
+        let value = planted(&[prefix, body]);
+        let text = format!("use {value} now");
+        let findings = look(&text);
+        assert_eq!(findings.len(), 1);
+        assert_eq!(findings[0].kind, kind);
+        assert_take(&text, &findings[0], &value);
+        assert_hidden(&findings, &[&value]);
+    }
+}
+
+#[test]
+fn recognizes_other_redactor_shapes() {
+    let body = ["a1B2", "c3D4"].concat().repeat(4);
+    let bot = format!("{}.{:.6}.{}", &body[..24], body, &body[..28]);
+    let pem = format!("-----BEGIN RSA PRIVATE KEY-----\n{body}\n-----END RSA PRIVATE KEY-----");
+    let url_password = planted(&["ac", "me"]);
+    let assignment = planted(&["acme", "0123", "alice"]);
+    let cases = [
+        (format!("use {bot} now"), bot.as_str(), Kind::Token),
+        (
+            format!("Authorization: Bearer {body}"),
+            body.as_str(),
+            Kind::Token,
+        ),
+        (format!("PRIVATE_KEY={pem}"), pem.as_str(), Kind::PrivateKey),
+        (
+            format!("https://alice:{url_password}@example.com"),
+            url_password.as_str(),
+            Kind::UrlPassword,
+        ),
+        (
+            format!("use ACME_TOKEN={assignment} now"),
+            assignment.as_str(),
+            Kind::Token,
+        ),
+    ];
+    for (text, value, kind) in cases {
+        let findings = look(&text);
+        assert_eq!(findings.len(), 1);
+        assert_eq!(findings[0].kind, kind);
+        assert_take(&text, &findings[0], value);
+        assert_hidden(&findings, &[value]);
+    }
+}
+
+#[test]
+fn pairs_only_clear_note_blocks_under_the_same_heading() {
+    let value = planted(&["acme", " alice"]);
+    for label in ["Email", "Username", "User", "Login"] {
+        let text = format!("# acme\n{label}: {ALICE}\nPassword: {value}\n");
+        let findings = look(&text);
+        assert_eq!(findings[0].accounts[0].name, ALICE);
+        assert_eq!(findings[0].accounts[0].line, 2);
+        assert!(!findings[0].shared);
+    }
+    for between in ["## acme\n", "acme\n====\n", "User: alice\n"] {
+        let text = format!("Email: {ALICE}\n{between}Password: {value}");
+        assert!(look(&text)[0].accounts.is_empty());
+    }
+}
+
+#[test]
+fn shared_lists_are_ordered_deduplicated_and_section_scoped() {
+    let value = planted(&["acme", " alice"]);
+    let text = format!(
+        "# acme\n- alice@example.com\nShared password: {value}\n- alice+acme@example.com (acme)\n1. {ALICE}\n- {ALICE}\n## acme\n- acme@example.com"
+    );
+    let findings = look(&text);
+    assert_eq!(findings.len(), 1);
+    assert!(findings[0].shared);
+    assert_eq!(findings[0].accounts.len(), 2);
+    assert_eq!(findings[0].accounts[0].line, 4);
+    assert_eq!(findings[0].accounts[1].name, ALICE);
+    assert_eq!(findings[0].accounts[1].line, 5);
+    assert_hidden(&findings, &[&value]);
+    let ambiguous = format!(
+        "Shared password: {value}\n- {ALICE}\nShared password: {value}\n- acme@example.com"
+    );
+    assert!(look(&ambiguous).iter().all(|hit| hit.accounts.is_empty()));
+}
+
+#[test]
+fn tables_pair_by_header_and_row() {
+    let first = planted(&["acme", "|alice"]);
+    let second = planted(&["alice", " acme"]);
+    let text = format!(
+        "# acme\n| Password | acme | Email |\n| :--- | --- | ---: |\n| \x60{first}\x60 | acme | {ALICE} |\n| {second} | acme | acme@example.com |\n## acme | alice\n| acme | acme | {ALICE} |"
+    );
+    let findings = look(&text);
+    assert_eq!(findings.len(), 2);
+    assert_eq!(findings[0].accounts[0].name, ALICE);
+    assert_eq!(findings[0].accounts[0].line, 4);
+    assert_eq!(findings[1].accounts[0].name, "acme@example.com");
+    assert_take(&text, &findings[0], &first);
+    assert_take(&text, &findings[1], &second);
+    assert_hidden(&findings, &[&first, &second]);
+    let no_edge_pipes = format!("User | Password\n--- | ---\nalice | {second}");
+    assert_eq!(look(&no_edge_pipes)[0].accounts[0].name, "alice");
+}
+
+#[test]
+fn json_pairs_objects_and_env_pairs_lines() {
+    let first = planted(&["acme", " alice"]);
+    let second = planted(&["acme", "+alice"]);
+    let third = planted(&["alice", "-acme"]);
+    let text = format!(
+        "# acme\n{{\n\"user\":\"alice\", \"acme\":{{\"password\":\"{second}\"}},\n\"password\":\"{first}\"\n}}\n\nLOGIN=alice\nexport PASSWORD='{third}'\nACME_API_KEY='{}'\n",
+        planted(&["acme", "🦀 alice"])
+    );
+    let findings = look(&text);
+    assert_eq!(findings.len(), 4);
+    assert!(findings[0].accounts.is_empty());
+    assert_eq!(findings[1].accounts[0].line, 3);
+    assert_eq!(findings[2].accounts[0].line, 7);
+    assert_eq!(findings[3].kind, Kind::ApiKey);
+    for (hit, value) in findings.iter().zip([second.as_str(), &first, &third]) {
+        assert_take(&text, hit, value);
+    }
+    assert_hidden(&findings, &[&first, &second, &third]);
+}
+
+#[test]
+fn reused_values_cannot_escape_their_original_span() {
+    let email = planted(&["alice", "@example.com"]);
+    let host = planted(&["example", ".com"]);
+    let url = format!("https://{host}/acme");
+    let label = planted(&["pass", "word"]);
+    let mask = planted(&["[RE", "DACTED]"]);
+    for value in [&email, &host, &url, &label, &mask] {
+        let other = planted(&["alice", " acme"]);
+        let text = format!(
+            "# {value}\nPassword: \x60{value}\x60\n# acme {email} {value}\nUser: {email}\nPassword: \x60{other}\x60 prose {value} {url}"
+        );
+        let findings = look(&text);
+        assert_eq!(findings.len(), 2);
+        assert_take(&text, &findings[0], value);
+        assert_hidden(&findings, &[value, &other]);
+    }
+}
+
+#[test]
+fn allowlist_exposes_only_safe_context() {
+    let value = planted(&["alice", " acme"]);
+    let text = format!(
+        "# acme {ALICE} https://example.com/acme\nPassword: \x60{value}\x60 https://example.com/acme?alice=acme"
+    );
+    let findings = look(&text);
+    assert_eq!(findings[0].context, "Password : [REDACTED] example.com");
+    assert_eq!(
+        findings[0].section.as_deref(),
+        Some("# [REDACTED] alice@example.com example.com")
+    );
+    assert_hidden(&findings, &[&value, "/acme", "?alice"]);
+}
+
+#[test]
+fn escaped_literals_return_source_bytes_and_suppress_decoded_reuse() {
+    let value = planted(&["alice", "\\u0040", "example.com"]);
+    let other = planted(&["acme", " alice"]);
+    let text = format!("# {ALICE}\n{{\"password\":\"{value}\"}}\nUser: {ALICE}\nPassword: {other}");
+    let findings = look(&text);
+    assert_eq!(findings.len(), 2);
+    assert_take(&text, &findings[0], &value);
+    assert_hidden(&findings, &[&value, ALICE, &other]);
+}
+
+#[test]
+fn ids_are_stable_unique_and_change_with_any_edit() {
+    let value = planted(&["ab", "12", "cd"]);
+    let text = format!("Password: {value}\nPassword: {value}");
+    let first = look(&text);
+    let again = look(&text);
+    let edited = format!("{text}\nacme");
+    let changed = look(&edited);
+    assert_eq!(first[0].id, again[0].id);
+    assert_ne!(first[0].id, first[1].id);
+    assert_ne!(first[0].id, changed[0].id);
+    assert!(take(&edited, &first[0].id).is_none());
+    assert!(take(&text, "acme").is_none());
+    assert_take(&text, &first[0], &value);
+    assert_hidden(&first, &[&value]);
+}
+
+#[test]
+fn randomized_files_never_redisplay_planted_values() {
+    let mut rng = StdRng::seed_from_u64(94);
+    for _ in 0..160 {
+        let mut text = String::new();
+        let mut values = Vec::new();
+        for _ in 0..rng.gen_range(2..10) {
+            let suffix: u64 = rng.next_u64();
+            let value = match rng.gen_range(0..5) {
+                0 => format!("alice+{suffix:x}@example.com"),
+                1 => format!("https://{suffix:x}.example.com/acme"),
+                2 => format!("alice {suffix:x} acme !🦀"),
+                3 => format!("{suffix:016x}"),
+                _ => format!("acme-{suffix:x}"),
+            };
+            text.push_str(&format!(
+                "# {value}\nUser: {ALICE}\nPassword: \x60{value}\x60 {value}\n"
+            ));
+            values.push(value);
+        }
+        let findings = look(&text);
+        assert_eq!(findings.len(), values.len());
+        for (finding, value) in findings.iter().zip(&values) {
+            assert_take(&text, finding, value);
+        }
+        assert_hidden(
+            &findings,
+            &values.iter().map(String::as_str).collect::<Vec<_>>(),
+        );
+    }
+}
+
+#[test]
+fn empty_and_unremarkable_text_have_no_findings() {
+    assert!(look("").is_empty());
+    assert!(take("", "acme").is_none());
+    assert!(
+        look("# acme\nEmail: alice@example.com\nhttps://example.com\nmax_tokens: 4096").is_empty()
+    );
+}
+
+#[test]
+fn scans_a_megabyte_in_reasonable_time() {
+    const MEBIBYTE: usize = 1024 * 1024;
+    let value = planted(&["acme", "🦀alice"]);
+    let line = "acme https://example.com/acme alice@example.com\n";
+    let text = format!("{}Password: {value}\n", line.repeat(MEBIBYTE / line.len()));
+    let start = Instant::now();
+    let findings = look(&text);
+    assert_eq!(findings.len(), 1);
+    assert_take(&text, &findings[0], &value);
+    assert!(start.elapsed() < Duration::from_secs(15));
+}
+
+#[test]
+fn masks_protocol_fields_that_coincide_with_a_value() {
+    for parts in [
+        ["Pass", "word"],
+        ["con", "text"],
+        ["na", "me"],
+        ["n", "ull"],
+    ] {
+        let value = planted(&parts);
+        let text = format!("User: alice\nPassword: {value}");
+        let findings = look(&text);
+        assert_take(&text, &findings[0], &value);
+        assert_hidden(&findings, &[&value]);
+    }
+}
+
+#[test]
+fn matches_the_width_of_markdown_code_delimiters() {
+    let value = planted(&["alice", "\x60\x60\x60", "acme"]);
+    let text = format!("Password: \x60\x60{value}\x60\x60 after");
+    let findings = look(&text);
+    assert_eq!(findings.len(), 1);
+    assert_take(&text, &findings[0], &value);
+    assert_hidden(&findings, &[&value]);
+}
+
+#[test]
+fn malformed_json_does_not_hide_following_notes() {
+    const MEBIBYTE: usize = 1024 * 1024;
+    let value = planted(&["acme", "🦀alice"]);
+    let text = format!("{}Password: {value}\n", "[\n".repeat(MEBIBYTE / 2));
+    let start = Instant::now();
+    let findings = look(&text);
+    assert_eq!(findings.len(), 1);
+    assert_take(&text, &findings[0], &value);
+    assert!(start.elapsed() < Duration::from_secs(15));
+}

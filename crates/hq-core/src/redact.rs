@@ -1,6 +1,7 @@
 //! Backstop redaction for secrets before text leaves the process or lands in a store.
 
 use regex::Regex;
+use std::ops::Range;
 use std::sync::LazyLock;
 
 /// Key shapes recognised by a fixed prefix. One list for this redaction and for the paste guard on
@@ -68,7 +69,7 @@ static SECRET_PATTERNS: LazyLock<Vec<Regex>> = LazyLock::new(|| {
     let mut shapes: Vec<&str> = KEY_SHAPES.to_vec();
     shapes.insert(
         BEARER_AT,
-        r"(?i)(?:bearer|authorization:\s*bearer)\s+[A-Za-z0-9._~+/-]{16,}=*",
+        r"(?i)(?:bearer|authorization:\s*bearer)\s+([A-Za-z0-9._~+/-]{16,}=*)",
     );
     shapes.insert(
         BEARER_AT + 1,
@@ -112,13 +113,7 @@ static URL_PASSWORD: LazyLock<Regex> = LazyLock::new(|| {
 pub fn redact_secrets(text: &str) -> String {
     let mut out = BOT_TOKEN_PATTERN
         .replace_all(text, |caps: &regex::Captures| {
-            // Digit + uppercase in both outer segments: real base64url
-            // tokens mix case and digits; a lowercase-hex UUID (which does
-            // contain digits) or a lowercase dotted identifier does not.
-            let looks_token_like = |s: &str| {
-                s.bytes().any(|b| b.is_ascii_digit()) && s.bytes().any(|b| b.is_ascii_uppercase())
-            };
-            if looks_token_like(&caps[1]) && looks_token_like(&caps[3]) {
+            if bot_token_part(&caps[1]) && bot_token_part(&caps[3]) {
                 "[REDACTED]".to_string()
             } else {
                 caps[0].to_string()
@@ -152,9 +147,6 @@ pub fn credential_spans(text: &str) -> Vec<String> {
             && value.bytes().any(|b| b.is_ascii_digit())
             && value.bytes().any(|b| b.is_ascii_alphabetic())
     };
-    let tokenish = |s: &str| {
-        s.bytes().any(|b| b.is_ascii_digit()) && s.bytes().any(|b| b.is_ascii_uppercase())
-    };
     let mut spans: Vec<String> = SECRET_PATTERNS
         .iter()
         .enumerate()
@@ -164,7 +156,7 @@ pub fn credential_spans(text: &str) -> Vec<String> {
         .collect();
     let bot_tokens = BOT_TOKEN_PATTERN
         .captures_iter(text)
-        .filter(|c| tokenish(&c[1]) && tokenish(&c[3]));
+        .filter(|c| bot_token_part(&c[1]) && bot_token_part(&c[3]));
     spans.extend(bot_tokens.map(|c| c[0].to_string()));
     let assigned = SECRET_ASSIGNMENT
         .captures_iter(text)
@@ -179,6 +171,71 @@ pub fn credential_spans(text: &str) -> Vec<String> {
         .filter(|c| credential_like(&c[1]));
     spans.extend(bearers.map(|c| c[1].to_string()));
     spans
+}
+
+fn bot_token_part(value: &str) -> bool {
+    value.bytes().any(|b| b.is_ascii_digit()) && value.bytes().any(|b| b.is_ascii_uppercase())
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum SecretShape<'a> {
+    ApiKey,
+    Token,
+    PrivateKey,
+    UrlPassword,
+    Assignment(&'a str),
+}
+
+/// All shapes redaction covers, with byte ranges for the values alone.
+pub(crate) fn secret_value_spans(text: &str) -> Vec<(SecretShape<'_>, Range<usize>)> {
+    let mut spans = Vec::new();
+    for (index, pattern) in SECRET_PATTERNS.iter().enumerate() {
+        if index == BEARER_AT {
+            spans.extend(
+                pattern
+                    .captures_iter(text)
+                    .map(|c| (SecretShape::Token, c.get(1).unwrap().range())),
+            );
+        } else {
+            spans.extend(
+                pattern
+                    .find_iter(text)
+                    .map(|m| (key_shape(index), m.range())),
+            );
+        }
+    }
+    spans.extend(
+        BOT_TOKEN_PATTERN
+            .captures_iter(text)
+            .filter(|c| bot_token_part(&c[1]) && bot_token_part(&c[3]))
+            .map(|c| (SecretShape::Token, c.get(0).unwrap().range())),
+    );
+    spans.extend(
+        URL_PASSWORD
+            .captures_iter(text)
+            .map(|c| (SecretShape::UrlPassword, c.get(2).unwrap().range())),
+    );
+    spans.extend(SECRET_ASSIGNMENT.captures_iter(text).map(|c| {
+        (
+            SecretShape::Assignment(c.get(1).unwrap().as_str()),
+            c.get(4).unwrap().range(),
+        )
+    }));
+    spans
+}
+
+fn key_shape(index: usize) -> SecretShape<'static> {
+    if index == BEARER_AT + 1 || index == KEY_SHAPES.len() + 2 {
+        return SecretShape::PrivateKey;
+    }
+    let key_index = if index < BEARER_AT { index } else { index - 2 };
+    // These positions in KEY_SHAPES identify provider tokens.
+    const TOKEN_SHAPES: [usize; 11] = [1, 2, 4, 5, 8, 9, 10, 11, 12, 13, 19];
+    if TOKEN_SHAPES.contains(&key_index) {
+        SecretShape::Token
+    } else {
+        SecretShape::ApiKey
+    }
 }
 
 /// The value after `Bearer`, for [`looks_like_credential`].
