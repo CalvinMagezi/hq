@@ -14,8 +14,8 @@ const MAX_CONFIRM_SECS: u64 = 1800;
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct HostUpdateConfig {
     /// Whether this host answers `host.update_apply` at all. Off: HQ is told the host cannot
-    /// update itself, and nothing is downloaded. The update is still only ever started by a
-    /// request the owner approved on a card, and only for a release signed with the project key.
+    /// update itself, and nothing is downloaded. Whoever asks, it only ever moves forward to the
+    /// release its channel offers, signed with the project key.
     #[serde(default = "yes")]
     pub enabled: bool,
     /// The release channel this host follows: `main` or `stable`.
@@ -28,6 +28,12 @@ pub struct HostUpdateConfig {
     /// 60 to 1800.
     #[serde(default = "default_confirm_secs")]
     pub confirm_secs: u64,
+    /// Whether HQ on this machine keeps the hosts it reaches on your other computers up to date by
+    /// itself: one that is about a day behind, or too old for something HQ asked of it, moves to
+    /// the release its own channel offers, only while no helper and no command runs there. Off: HQ
+    /// tells you a computer is behind and asks on a card before it updates one.
+    #[serde(default = "yes")]
+    pub keep_others_current: bool,
 }
 
 fn yes() -> bool {
@@ -49,6 +55,7 @@ impl Default for HostUpdateConfig {
             channel: default_channel(),
             repo: None,
             confirm_secs: DEFAULT_CONFIRM_SECS,
+            keep_others_current: true,
         }
     }
 }
@@ -74,7 +81,7 @@ mod tests {
     #[test]
     fn on_by_default_from_the_projects_own_main_channel() {
         let c: HostUpdateConfig = serde_yaml::from_str("{}").unwrap();
-        assert!(c.enabled);
+        assert!(c.enabled && c.keep_others_current);
         assert_eq!(c.channel, "main");
         assert_eq!(c.repo(), DEFAULT_REPO);
         assert_eq!(c.confirm_window_secs(), 300);

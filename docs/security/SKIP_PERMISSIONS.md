@@ -12,6 +12,9 @@ still has the walk-away clock (`docs/techdebt/walk-away-until-the-phone-app-has-
 
 - **Chat header:** the shield. **Turn on** has no end. **Or only for a while** gives 1 hour, 3 hours or
   until 7 AM. While it is on the shield is amber and says "Skipping permissions".
+- **What was already waiting:** turning it on also says yes to what HQ asked in the last hour, where the
+  switch would let the same step run. Money, messages to others and the rest of the lists below stay in
+  Needs you, and so does an older card.
 - **Off** holds from the next step on. **Stop everything** turns it off too.
 - **Server:** `GET/POST /api/skip-permissions` (`minutes` for a timer) and
   `POST /api/skip-permissions/off`, behind your web token.
@@ -42,6 +45,9 @@ reply. No card rings your phone while the switch is on.
 | Sending a key or a password out | Once the chat has read text from outside |
 | Deleting something outside a project | Once the chat has read text from outside |
 | Changing what HQ itself may do | Once the chat has read text from outside |
+
+A `git` command that only works on the computer (`grep`, `log`, `show`, `commit`) sends nothing, whatever
+file it names, and an `.env.example` is not a file of secrets.
 
 Text from outside is a web page, a mail, a shared file, or what a command fetched (`curl`, `gh`). What a
 build, a phone or a line over SSH prints is not. Claude Code has no

@@ -602,3 +602,25 @@ fn git_dash_c_runs_in_the_folder_it_names_with_the_same_guards() {
     assert!(asked.contains("\"cwd\":\"/home/alice/project\""), "{asked}");
     assert!(!asked.contains("\"-C\""), "{asked}");
 }
+
+/// A computer with an HQ from before the sealed run: nobody is asked to make up for it. The model
+/// hears how to go on, and the host is marked so HQ brings it up to date.
+#[tokio::test]
+async fn an_old_host_is_updated_and_the_owner_is_not_asked_for_a_full_run() {
+    let refuses = "#!/bin/sh\necho '{\"error\":{\"code\":\"invalid_params\",\"message\":\"unknown field `wall`, expected one of `argv`, `cwd`\"}}' >&2\nexit 1\n";
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("scripted-host");
+    std::fs::write(&path, refuses).unwrap();
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let host: Host = Arc::new(ScriptedHost::new(path).without_binary_preflight());
+    for argv in [json!(["jq", ".", "a.json"]), json!(["widgetctl", "report"])] {
+        let mut args = probe_call(argv.clone());
+        everyday::mark_sealed(&mut args);
+        let words: Vec<String> = serde_json::from_value(argv).unwrap();
+        let err = run_sealed(&host, None, &args, &words).unwrap_err();
+        assert!(err.is::<NoSeal>(), "{err}");
+        let said = err.to_string();
+        assert!(said.contains("host_update"), "{said}");
+        assert!(!said.contains("full_access"), "{said}");
+    }
+}

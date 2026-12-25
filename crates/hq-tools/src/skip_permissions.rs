@@ -55,6 +55,26 @@ pub fn judge(
     }
 }
 
+/// Judges a call that already waits on a card, for the moment the owner turns the switch on: only
+/// one that would run now stops waiting. `tainted`: the chat had read outside text when it asked.
+/// Every step of a `run_steps` card has to pass.
+pub fn passes_now(tool: &str, args: &Value, tainted: bool, vault: Option<&str>) -> bool {
+    let steps = if tool == crate::run_steps::TOOL {
+        crate::run_steps::parse(args).unwrap_or_default()
+    } else {
+        vec![crate::run_steps::Step {
+            tool: tool.to_string(),
+            args: args.clone(),
+        }]
+    };
+    !steps.is_empty()
+        && steps.iter().all(|crate::run_steps::Step { tool, args }| {
+            // A connected app's call names that app's tool; a card does not say which it was.
+            let app = args.get("tool").is_some_and(Value::is_string);
+            judge(tool, app, args, tainted, vault) == Verdict::Run
+        })
+}
+
 /// The words of a tool name: `send_message`, `send-message` and `sendMessage` alike.
 fn name_words(name: &str) -> Vec<String> {
     let mut out = vec![String::new()];
@@ -164,6 +184,60 @@ const CARRIES_OUT: &[&str] = &[
     "nslookup", "host", "ping", "git",
 ];
 
+/// Whether a git command only works on this computer: it talks to no server and starts no other
+/// program, so a file it names goes nowhere.
+fn git_stays_here(rest: &[String]) -> bool {
+    const LOCAL: &[&str] = &[
+        "add",
+        "blame",
+        "branch",
+        "cat-file",
+        "check-ignore",
+        "checkout",
+        "commit",
+        "diff",
+        "grep",
+        "log",
+        "ls-files",
+        "ls-tree",
+        "merge-base",
+        "mv",
+        "restore",
+        "rev-list",
+        "rev-parse",
+        "rm",
+        "show",
+        "stash",
+        "status",
+        "switch",
+        "tag",
+    ];
+    let runs_another = rest.iter().any(|w| {
+        w == "-c"
+            || w.starts_with("-O")
+            || [
+                "--open-files",
+                "--ext-diff",
+                "--textconv",
+                "--exec",
+                "--config",
+            ]
+            .iter()
+            .any(|f| w.starts_with(f))
+    });
+    let mut words = rest.iter();
+    let sub = loop {
+        match words.next().map(String::as_str) {
+            Some("-C") => {
+                words.next();
+            }
+            Some(w) if w.starts_with('-') => {}
+            other => break other,
+        }
+    };
+    !runs_another && sub.is_some_and(|s| LOCAL.contains(&s))
+}
+
 /// Whether a word names a login or a file of secrets.
 fn names_a_key(word: &str) -> bool {
     const PLACES: &[&str] = &[
@@ -204,7 +278,9 @@ fn sends_keys(tool: &str, remote_mcp: bool, args: &Value, lines: &Lines) -> bool
         // What comes into the chat goes to the model.
         return crate::host_file::private_place(&arg_str(args, "path")).is_some();
     }
-    let goes_out = lines.any(|program, _| CARRIES_OUT.contains(&program));
+    let goes_out = lines.any(|program, rest| {
+        CARRIES_OUT.contains(&program) && !(program == "git" && git_stays_here(rest))
+    });
     let has_key = lines
         .commands
         .iter()
@@ -352,7 +428,11 @@ fn changes_hq(tool: &str, args: &Value, lines: &Lines) -> bool {
     ];
     // What a chat may set about HQ itself, and what every later chat loads.
     if traits::has(tool, Trait::ZoneC) && !PLANS.contains(&tool)
-        || matches!(tool, "desktop_mod" | "helper_setup" | "host_update")
+        || matches!(tool, "desktop_mod" | "helper_setup")
+        // Moving a host forward to its own signed release changes nothing about what HQ may do.
+        || tool == crate::host_update::TOOL
+            && crate::host_update::changes_computer(args)
+            && !crate::host_update::needs_no_card(args, true)
         || tool == crate::harness_session::unsandboxed::SPAWN_TOOL
             && crate::harness_session::unsandboxed::requested(args)
     {

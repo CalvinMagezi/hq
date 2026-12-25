@@ -141,6 +141,47 @@ pub fn waiting_calls(
     })
 }
 
+/// A held call that still waits for the owner.
+#[derive(Debug, Clone, PartialEq)]
+pub struct WaitingCall {
+    pub item_id: String,
+    pub tool: String,
+    pub args: serde_json::Value,
+    /// The chat had read outside text when it asked.
+    pub tainted: bool,
+}
+
+/// Every held call raised at or after `since` that still waits, oldest first.
+pub fn waiting_since(
+    db: &Database,
+    since: chrono::DateTime<chrono::Utc>,
+) -> Result<Vec<WaitingCall>> {
+    db.with_conn(|c| {
+        let mut stmt = c.prepare(
+            "SELECT o.item_id, o.tool, o.args, o.tainted FROM owner_approvals o
+             JOIN value_items v ON v.id = o.item_id
+             WHERE v.state IN ('pending','routed','delivered') AND v.created_at >= ?1
+             ORDER BY v.created_at, v.id",
+        )?;
+        let rows = stmt.query_map(params![since.to_rfc3339()], |r| {
+            Ok((r.get(0)?, r.get(1)?, r.get::<_, String>(2)?, r.get(3)?))
+        })?;
+        let mut calls = Vec::new();
+        for row in rows {
+            let (item_id, tool, args, tainted) = row?;
+            if let Ok(args) = serde_json::from_str(&args) {
+                calls.push(WaitingCall {
+                    item_id,
+                    tool,
+                    args,
+                    tainted,
+                });
+            }
+        }
+        Ok(calls)
+    })
+}
+
 /// What became of an approval request.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, serde::Serialize)]
 #[serde(rename_all = "snake_case")]

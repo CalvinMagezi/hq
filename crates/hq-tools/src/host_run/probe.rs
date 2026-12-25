@@ -34,6 +34,8 @@ pub enum Kind {
 }
 
 const MAX_PATHS: usize = 8;
+/// Words after `git rev-parse`: several questions in one call are still one look.
+const MAX_REV_WORDS: usize = 24;
 const MAX_LOG_COUNT: u32 = 200;
 const MAX_HEAD_LINES: u32 = 1000;
 
@@ -114,6 +116,9 @@ const RUNNING_SUBCOMMANDS: &[&str] = &[
 /// A folder or file name that holds secrets, so a probe never reads into it.
 pub fn sensitive_name(component: &str) -> bool {
     let c = component.to_ascii_lowercase();
+    if hq_core::private_details::is_env_template(&c) {
+        return false;
+    }
     const EXACT: &[&str] = &[
         ".ssh",
         ".aws",
@@ -766,23 +771,18 @@ fn git_listing(sub: &str, rest: &[&str]) -> Option<Kind> {
                 (k.ends_with(".remote") || k.ends_with(".merge")) && plain(k)
             }))
         }
+        // Prints names, folders and commit ids: it opens no file, and no switch of it runs a
+        // program or writes one. `--git-path` and its like only say where something would be.
         "rev-parse" => {
-            rest.len() <= 3
+            rest.len() <= MAX_REV_WORDS
                 && rest.iter().all(|w| {
-                    matches!(
-                        *w,
-                        "--show-toplevel"
-                            | "--abbrev-ref"
-                            | "--short"
-                            | "--git-dir"
-                            | "--is-inside-work-tree"
-                            | "--verify"
-                            | "--quiet"
-                            | "-q"
-                            | "--symbolic-full-name"
-                            | "--show-prefix"
-                            | "--git-common-dir"
-                    ) || revision(w)
+                    revision(w)
+                        || (w.starts_with("--") || *w == "-q") && plain(w)
+                        || w.strip_prefix('^').is_some_and(revision)
+                        || w.split_once("^{").is_some_and(|(rev, kind)| {
+                            revision(rev)
+                                && matches!(kind, "commit}" | "tree}" | "tag}" | "object}" | "}")
+                        })
                 })
         }
         "rev-list" => match rest {
