@@ -361,3 +361,163 @@ fn malformed_json_does_not_hide_following_notes() {
     assert_take(&text, &findings[0], &value);
     assert!(start.elapsed() < Duration::from_secs(15));
 }
+
+#[test]
+fn a_shared_password_is_paired_however_the_note_is_written() {
+    let value = planted(&["acme", "-0123"]);
+    for (label, quote) in [
+        ("Shared password: ", ""),
+        ("**Shared password**: ", "\x60"),
+        ("**Shared password:** ", "\x60"),
+        ("- **Shared password:** ", ""),
+        ("Password (all accounts): ", ""),
+        ("**Password** (same for all): ", "\x60"),
+        ("Shared password for staging: ", ""),
+    ] {
+        for item in [
+            "- alice@example.com",
+            "- \x60alice@example.com\x60",
+            "- Learner: alice@example.com",
+            "- **Learner**: \x60alice@example.com\x60 (staging)",
+            "1. **Learner:** alice@example.com",
+        ] {
+            let text = format!("# acme\n{label}{quote}{value}{quote}\n\n{item}\n");
+            let findings = look(&text);
+            assert_eq!(findings.len(), 1, "{label} {item}");
+            assert_take(&text, &findings[0], &value);
+            assert_eq!(findings[0].accounts.len(), 1, "{label} {item}");
+            assert_eq!(findings[0].accounts[0].name, ALICE);
+            assert!(!findings[0].doubtful);
+            assert_hidden(&findings, &[&value]);
+        }
+    }
+}
+
+#[test]
+fn a_value_that_may_hold_more_than_the_password_is_marked() {
+    let value = planted(&["acme", "0123"]);
+    for (text, doubtful) in [
+        (format!("Password: {value} (staging)"), true),
+        (format!("Password: {value}\\n"), true),
+        (format!("Password: \x60{value}\x60 (staging)"), false),
+        (format!("Password: {value}"), false),
+    ] {
+        assert_eq!(look(&text)[0].doubtful, doubtful);
+    }
+}
+
+#[test]
+fn every_address_beside_a_credential_is_listed_and_none_without_one() {
+    let value = planted(&["acme", "@example.com"]);
+    let text = format!(
+        "# acme\nPassword: {value}\n## People\n| Role | Email |\n|---|---|\n| Learner | {ALICE} |\nand bob@example.com, {ALICE}\n"
+    );
+    let found: Vec<_> = accounts(&text)
+        .into_iter()
+        .map(|a| (a.name, a.line))
+        .collect();
+    assert_eq!(found, [(ALICE.into(), 6), ("bob@example.com".into(), 7)]);
+    assert!(accounts(&format!("write to {ALICE}")).is_empty());
+}
+
+#[test]
+fn an_address_that_may_be_part_of_a_password_is_not_shown() {
+    let value = planted(&["acme", "-0123"]);
+    for line in [
+        "alice:sunshine@example.com",
+        "proxy alice:sunshine@example.com:8080",
+        "the old one was moon!sunshine@example.com",
+        "Password: \"moon\"sunshine@example.com",
+        "pw: sunshine@example.com",
+        "pwd = sunshine@example.com",
+        "Passcode: sunshine@example.com",
+        "Database password: sunshine@example.com",
+        "Wifi password is sunshine@example.com",
+        "# Password: sunshine@example.com",
+        "## Our password is sunshine@example.com",
+        "Password: sunshine@example.com\n---",
+        "sunshine@example.com is the password",
+        "sunshine@example.com is the password, api_key: abcdefgh",
+        "Authorization: Bearer sunshine@example.com",
+        "adminpassword is sunshine@example.com",
+        "Password:\nsunshine@example.com",
+        "Password (all accounts)\nsunshine@example.com",
+        "**Password for work**\n\n- sunshine@example.com",
+        "<b>Password:</b>\nsunshine@example.com",
+        "### Password\n\n\x60\x60\x60\nsunshine@example.com\n\x60\x60\x60",
+        "| User | Old password | New password |\n|---|---|---|\n| alice | sunshine@example.com | moon |",
+        "| User | Password |\n|---|---|\n| alice | sunshine@example.com | moon |",
+    ] {
+        let text = format!("# acme\nPassword: {value}\n\n{line}\n");
+        let shown = format!("{:?} {:?}", look(&text), accounts(&text));
+        assert!(!shown.contains("sunshine"), "{line}: {shown}");
+    }
+}
+
+#[test]
+fn a_quote_inside_a_password_is_marked_as_doubtful() {
+    assert!(look("Password: 'moon's light'")[0].doubtful);
+    assert!(look("Password: \"moon\"light\"")[0].doubtful);
+    assert!(!look("Password: \"moonlight\", ask alice")[0].doubtful);
+}
+
+#[test]
+fn a_label_word_that_is_the_password_is_not_shown() {
+    for text in [
+        "# Password: secret\nAPI key: abcdefgh",
+        "Door password is secret, API key: abcdefgh",
+    ] {
+        assert!(!format!("{:?}", look(text)).contains("secret"), "{text}");
+    }
+}
+
+#[test]
+fn a_value_that_may_not_be_exact_is_marked() {
+    for text in [
+        "Password: \"moonlight",
+        "Password: \x60moonlight",
+        "Password: moonlight\"",
+        "https://alice:p%40ss@example.com",
+        "https://alice:moon@light@example.com",
+        r#"{"private_key":"-----BEGIN PRIVATE KEY-----\nAAAA\n-----END PRIVATE KEY-----"}"#,
+    ] {
+        assert!(look(text)[0].doubtful, "{text}");
+    }
+    assert!(!look("https://alice:moonlight@example.com/a@b")[0].doubtful);
+}
+
+#[test]
+fn a_shared_password_goes_only_with_the_list_under_it() {
+    let names = |text: &str| -> Vec<String> {
+        let mut found = look(text);
+        found
+            .remove(0)
+            .accounts
+            .into_iter()
+            .map(|a| a.name)
+            .collect()
+    };
+    let start = "# acme\nShared password: moonlight\n";
+    let list = "- alice@example.com\n  a note\n- bob@example.com\n";
+    let other = "- carol@example.com\n";
+    let both = ["alice@example.com", "bob@example.com"];
+    assert_eq!(names(&format!("{start}\nThe accounts:\n\n{list}")), both);
+    assert_eq!(names(&format!("{start}{list}\nContacts:\n{other}")), both);
+    assert!(names(&format!("{start}\nContacts:\n{other}")).is_empty());
+    for own in ["Password: starlight", "User: dave@example.com"] {
+        assert_eq!(names(&format!("{start}{list}\n{own}\n{other}")), both);
+    }
+    assert!(names(&format!("{start}{{\"a\": 1}}\n{other}")).is_empty());
+}
+
+#[test]
+fn a_password_in_a_heading_is_not_under_the_heading_before() {
+    let found = look("# Old\n# Password: moonlight\nAPI key: abcdefgh");
+    assert_eq!(found[0].section, None);
+    assert!(
+        found[1]
+            .section
+            .as_ref()
+            .is_some_and(|s| !s.contains("moonlight"))
+    );
+}

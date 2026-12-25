@@ -95,7 +95,8 @@ impl SecretDeliverer for LockboxDeliverer {
         let values: Vec<(&str, &str)> = ask
             .vars
             .iter()
-            .map(|v| (v.name.as_str(), v.value.as_str()))
+            // A paste often brings a space or a line end with it.
+            .map(|v| (v.name.as_str(), v.value.trim()))
             .collect();
         let kept = self
             .0

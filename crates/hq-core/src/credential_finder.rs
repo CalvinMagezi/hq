@@ -15,6 +15,7 @@ use crate::redact::{SecretShape, secret_value_spans};
 const MASK: &str = "[REDACTED]";
 const MIN_VALUE_CHARS: usize = 4;
 const MAX_DISPLAY_BYTES: usize = 512;
+const MAX_ACCOUNTS: usize = 100;
 
 const EMAIL: &str =
     r"[A-Za-z0-9_+%-]+(?:\.[A-Za-z0-9_+%-]+)*@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}";
@@ -31,18 +32,26 @@ static HTTPS_HOST: LazyLock<Regex> = LazyLock::new(|| {
 });
 static LIST_EMAIL: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(&format!(
-        r"^\s*(?:[-+*]|[0-9]+[.)])\s+({EMAIL})(?:$|[\s,;:.)>])"
+        r"^\s*(?:[-+*]|[0-9]+[.)])\s+(?:[^@:]{{1,60}}:\**\s+)?[\x60<]?({EMAIL})(?:$|[\s,;:.)>\x60])"
     ))
     .expect("static list pattern")
 });
+static LIST_ITEM: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"^(?:[-+*]|[0-9]+[.)])\s").expect("static list item pattern"));
+static INTRODUCES: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"(?i)\b(?:accounts?|users?|logins?|emails?)\b").expect("static intro pattern")
+});
+static ANY_EMAIL: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(EMAIL).expect("static email pattern"));
 static ACCOUNT_NAME: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"\A[\p{L}\p{N}][\p{L}\p{N}_.@+%-]*\z").expect("static account pattern")
 });
 static ASSIGNMENT: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(
         r#"(?ix)^\s*(?:[-+*]\s+|[0-9]+[.)]\s+)?(?:export\s+)?
-        (?P<label>\*\*[\w\x20\t-]+\*\*|[a-z0-9_\x20\t-]+?)
-        \s*[:=]\s*(?P<value>.*)$"#,
+        (?:\*\*(?P<bold>[\w\x20\t()-]+)[:=]\s*\*\*
+        |(?P<label>\*\*[\w\x20\t()-]+\*\*(?:\s*\([^)]*\))?|[a-z0-9_\x20\t()./&-]+?)\s*[:=])
+        \s*(?P<value>.*)$"#,
     )
     .expect("static label pattern")
 });
@@ -100,6 +109,8 @@ pub struct Finding {
     pub accounts: Vec<Account>,
     /// Whether the declaration applies to multiple distinct accounts.
     pub shared: bool,
+    /// The value holds a space, a quote or an escape, or ends early: it may not be the password exactly.
+    pub doubtful: bool,
     wire: Option<Value>,
 }
 
@@ -113,6 +124,7 @@ struct FindingFields {
     section: Option<String>,
     accounts: Vec<Account>,
     shared: bool,
+    doubtful: bool,
 }
 
 impl Serialize for Finding {
@@ -191,6 +203,8 @@ struct Line<'a> {
     raw: &'a str,
     start: usize,
     section: Option<usize>,
+    /// An address on it may be a password.
+    suspect: bool,
 }
 
 struct Scan<'a> {
@@ -239,10 +253,41 @@ pub fn look(text: &str) -> Vec<Finding> {
                     })
                     .collect(),
                 shared: hit.accounts.len() > 1,
+                doubtful: is_doubtful(text, hit),
                 wire: None,
             };
             finding.protect_wire(&guard);
             finding
+        })
+        .collect()
+}
+
+/// The email addresses in a text that holds a credential, each once with its first line, masked as in
+/// [`look`]. For a caller that has to say which account a value belongs to when the text does not.
+pub fn accounts(text: &str) -> Vec<Account> {
+    let scan = scan(text);
+    if scan.hits.is_empty() {
+        return Vec::new();
+    }
+    let guard = Guard::new(text, &scan);
+    let mut seen = HashSet::new();
+    ANY_EMAIL
+        .find_iter(text)
+        .filter(|m| {
+            let next = scan.covered.partition_point(|span| span.end <= m.start());
+            scan.covered
+                .get(next)
+                .is_none_or(|span| span.start >= m.end())
+        })
+        .filter(|m| {
+            let line = &scan.lines[scan.line_at(m.start())];
+            !line.suspect && stands_alone(line.raw, span_of(line.raw, m.as_str()))
+        })
+        .filter(|m| seen.insert(m.as_str()))
+        .take(MAX_ACCOUNTS)
+        .map(|m| Account {
+            name: guard.field(m.as_str()),
+            line: scan.line_at(m.start()) + 1,
         })
         .collect()
 }
@@ -277,6 +322,114 @@ impl Scan<'_> {
     }
 }
 
+#[derive(PartialEq)]
+enum Label {
+    Before,
+    In,
+    Past,
+}
+
+/// Pieces of words that say a line is about a secret, also inside a longer word.
+const SECRET_STEMS: &[&str] = &[
+    "password",
+    "passwd",
+    "passphrase",
+    "passcode",
+    "passwort",
+    "kennwort",
+    "contrase",
+    "secret",
+    "token",
+    "apikey",
+    "credential",
+    "bearer",
+    "authorization",
+];
+/// The same, only as whole words.
+const SECRET_WORDS: &[&str] = &[
+    "pass", "passe", "pwd", "pw", "mdp", "pin", "code", "key", "keys", "auth", "senha",
+];
+
+fn is_secret_word(word: &str) -> bool {
+    let word = word.to_ascii_lowercase();
+    SECRET_WORDS.contains(&word.as_str()) || SECRET_STEMS.iter().any(|stem| word.contains(stem))
+}
+
+fn words(text: &str) -> impl Iterator<Item = &str> {
+    text.split(|c: char| !c.is_alphanumeric())
+        .filter(|word| !word.is_empty())
+}
+
+fn names_a_secret(text: &str) -> bool {
+    words(text).any(is_secret_word)
+}
+
+/// Whether a value was found on the line, or stands behind a label there. `hits` is in order.
+fn holds_a_value(line: &Line<'_>, hits: &[Hit]) -> bool {
+    let next = hits.partition_point(|hit| hit.span.start < line.start);
+    hits.get(next)
+        .is_some_and(|hit| hit.span.start < line.start + line.raw.len())
+        || ASSIGNMENT
+            .captures(line.raw)
+            .is_some_and(|caps| words(&caps["value"]).next().is_some())
+}
+
+/// Marks the lines on which an address may be a password: those that name a secret, and the one after
+/// a line such as `Password (work)` that names one and does not hold it.
+fn mark_suspects(lines: &mut [Line<'_>], hits: &[Hit]) {
+    let mut announced = false;
+    for line in lines {
+        let said = ANY_EMAIL.replace_all(line.raw, " ");
+        // A blank line or a code fence may stand between the two.
+        if words(&said).next().is_none() {
+            line.suspect |= announced;
+            announced &= !ANY_EMAIL.is_match(line.raw);
+            continue;
+        }
+        let named = names_a_secret(&said);
+        line.suspect |= named || announced;
+        announced = named && !holds_a_value(line, hits);
+    }
+}
+
+/// Whether an address is a word of its own. In `alice:pass@host` and `p!ss@host` the front of what
+/// looks like an address is a password.
+fn stands_alone(text: &str, address: Range<usize>) -> bool {
+    let before =
+        text[..address.start].trim_end_matches(['<', '(', '[', '|', '\x60', '"', '\'', '*']);
+    let after = text[address.end..].chars().next();
+    before.chars().next_back().is_none_or(char::is_whitespace)
+        && after.is_none_or(|c| c.is_whitespace() || ">)]|\x60\"'*,;.".contains(c))
+}
+
+/// Whether the source goes on right behind a quoted value, as in `'it's'`: then the quote that ended it
+/// may be part of the password.
+fn goes_on(text: &str, hit: &Hit) -> bool {
+    let rest = &text[hit.span.end..];
+    if hit.kind == Kind::UrlPassword {
+        // The first @ may be part of the password.
+        let end = rest.find(|c: char| c.is_whitespace() || "/?#\"'<>".contains(c));
+        return rest[..end.unwrap_or(rest.len())].matches('@').count() > 1;
+    }
+    let behind = rest.trim_start_matches(['\'', '"', '\x60']);
+    behind.len() < rest.len()
+        && behind
+            .chars()
+            .next()
+            .is_some_and(|c| !c.is_whitespace() && !",;.|)]}*".contains(c))
+}
+
+/// Whether the value may not be the password exactly.
+fn is_doubtful(text: &str, hit: &Hit) -> bool {
+    let value = &text[hit.span.clone()];
+    let odd = |c: char| match hit.kind {
+        Kind::PrivateKey => c == '\\',
+        Kind::UrlPassword => c == '%' || c == '\\',
+        _ => c.is_whitespace() || "\\\"'\x60".contains(c),
+    };
+    value.contains(odd) || goes_on(text, hit)
+}
+
 fn push_mask(parts: &mut Vec<String>) {
     if parts.last().is_none_or(|last| last != MASK) {
         parts.push(MASK.to_owned());
@@ -285,12 +438,17 @@ fn push_mask(parts: &mut Vec<String>) {
 
 fn display_parts(line: &Line<'_>, mut covered: &[Range<usize>]) -> Vec<String> {
     let mut parts = Vec::new();
+    // A label is one run of words. A label word further on may be a password.
+    let mut label = Label::Before;
     for caps in DISPLAY.captures_iter(line.raw) {
         let matched = caps.get(0).unwrap();
         let start = line.start + matched.start();
         let end = line.start + matched.end();
         covered = &covered[covered.partition_point(|span| span.end <= start)..];
         let token = matched.as_str();
+        if label == Label::In && caps.name("label").is_none() && !token.trim().is_empty() {
+            label = Label::Past;
+        }
         if let Some(url) = caps.name("url") {
             if let Some(host) = https_host(line.raw, url.as_str(), line.start, covered) {
                 parts.push(host.to_owned());
@@ -299,8 +457,12 @@ fn display_parts(line: &Line<'_>, mut covered: &[Range<usize>]) -> Vec<String> {
             }
         } else if covered.first().is_some_and(|span| span.start < end) {
             push_mask(&mut parts);
+        } else if caps.name("label").is_some() && label != Label::Past {
+            label = Label::In;
+            parts.push(token.to_owned());
         } else if caps.name("email").is_some()
-            || caps.name("label").is_some()
+            && !line.suspect
+            && stands_alone(line.raw, matched.range())
             || token.len() == 1 && "#*|:=-".contains(token)
         {
             parts.push(token.to_owned());
@@ -477,10 +639,12 @@ fn scan(text: &str) -> Scan<'_> {
             raw,
             start: span_of(text, raw).start,
             section: None,
+            suspect: false,
         })
         .collect();
     let mut hits = structured_hits(text, &mut lines);
     hits.sort_by_key(|hit| hit.span.start);
+    mark_suspects(&mut lines, &hits);
     let shaped = shaped_hits(text);
     expand_private_keys(&mut hits, &shaped);
     let covered = merge_ranges(
@@ -572,14 +736,25 @@ fn secret_kind(label: &str) -> Option<Kind> {
         names.iter().any(|name| {
             label == *name
                 || label.strip_suffix(name).is_some_and(|prefix| {
-                    prefix.ends_with('_')
-                        && prefix
-                            .bytes()
-                            .all(|b| b.is_ascii_alphanumeric() || b == b'_')
+                    if prefix.ends_with('_') {
+                        // `use ACME_TOKEN=...` is a line of prose or a command around a variable.
+                        !prefix.contains(char::is_whitespace)
+                    } else {
+                        prefix.ends_with(|c: char| !c.is_alphanumeric())
+                    }
                 })
         })
     };
-    if suffix(&["password", "passwd", "passphrase", "pass"]) || is_shared(&label) {
+    if suffix(&[
+        "password",
+        "passwd",
+        "passphrase",
+        "passcode",
+        "pass",
+        "pwd",
+        "pw",
+    ]) || is_shared(&label)
+    {
         Some(Kind::Password)
     } else if suffix(&["private_key", "private key"]) {
         Some(Kind::PrivateKey)
@@ -592,15 +767,14 @@ fn secret_kind(label: &str) -> Option<Kind> {
     }
 }
 
+/// "Shared password", "Password (all accounts)", "Same password for everyone".
 fn is_shared(label: &str) -> bool {
-    let mut words = label.split_whitespace();
-    words
-        .next()
-        .is_some_and(|word| word.eq_ignore_ascii_case("shared"))
-        && words
-            .next()
-            .is_some_and(|word| word.eq_ignore_ascii_case("password"))
-        && words.next().is_none()
+    let names = |wanted: &[&str]| {
+        label
+            .split(|c: char| !c.is_alphanumeric())
+            .any(|word| wanted.iter().any(|w| word.eq_ignore_ascii_case(w)))
+    };
+    names(&["password", "passphrase"]) && names(&["shared", "same", "common", "all", "both"])
 }
 
 fn is_account(label: &str) -> bool {
@@ -650,6 +824,15 @@ fn long_enough(value: &str) -> bool {
     value.chars().take(MIN_VALUE_CHARS).count() == MIN_VALUE_CHARS
 }
 
+/// Whether a line declares an account or a password, so a rule under it does not make it a heading.
+fn names_a_value(line: &str) -> bool {
+    ASSIGNMENT.captures(line).is_some_and(|caps| {
+        let label = caps.name("bold").or_else(|| caps.name("label"));
+        let label = label.map_or("", |m| m.as_str()).trim_matches('*').trim();
+        is_account(label) || names_a_secret(label)
+    })
+}
+
 fn is_heading(line: &str, next: &str) -> bool {
     let trimmed = line.trim_start();
     let hashes = trimmed.bytes().take_while(|&b| b == b'#').count();
@@ -663,6 +846,7 @@ fn is_heading(line: &str, next: &str) -> bool {
     }
     let underline = next.trim();
     !trimmed.is_empty()
+        && !names_a_value(trimmed)
         && !trimmed.contains('|')
         && !underline.is_empty()
         && (underline.bytes().all(|b| b == b'=') || underline.bytes().all(|b| b == b'-'))
@@ -688,10 +872,28 @@ impl Block {
 #[derive(Default)]
 struct Shared {
     declarations: Vec<usize>,
+    /// The list under the declaration is over. A later one may be about something else.
+    closed: bool,
     accounts: Vec<Range<usize>>,
 }
 
 impl Shared {
+    /// Takes the accounts of the list right under the declaration, after at most a line that
+    /// introduces it.
+    fn line(&mut self, text: &str, raw: &str) {
+        if self.declarations.is_empty() || self.closed || raw.trim().is_empty() {
+            return;
+        }
+        if let Some(caps) = LIST_EMAIL.captures(raw) {
+            self.accounts
+                .push(span_of(text, caps.get(1).unwrap().as_str()));
+            return;
+        }
+        let in_list = raw.starts_with(char::is_whitespace) || LIST_ITEM.is_match(raw);
+        let introduces = self.accounts.is_empty() && INTRODUCES.is_match(raw);
+        self.closed = !in_list && !introduces;
+    }
+
     fn finish(&mut self, text: &str, hits: &mut [Hit]) {
         if let [index] = self.declarations.as_slice() {
             let hit = &mut hits[*index];
@@ -719,11 +921,16 @@ fn structured_hits(text: &str, lines: &mut [Line<'_>]) -> Vec<Hit> {
         if is_heading(raw, next) {
             ctx.finish_section(text, &mut hits);
             section = Some(index);
+            lines[index].section = None;
+            // A password may stand in the heading itself. It belongs to nothing below it.
+            ctx.line(text, raw.trim_start().trim_start_matches('#'), &mut hits);
+            ctx.finish_section(text, &mut hits);
             index += 1;
             continue;
         }
         if let Some(json) = ctx.json(text, &lines[index], index) {
             ctx.block.finish(&mut hits);
+            ctx.shared.closed = true;
             json_hits(text, json, &mut hits);
             let end = span_of(text, json).end;
             let after = lines.partition_point(|line| line.start < end);
@@ -735,6 +942,7 @@ fn structured_hits(text: &str, lines: &mut [Line<'_>]) -> Vec<Hit> {
         }
         if let Some(table) = table_header(raw, next) {
             ctx.block.finish(&mut hits);
+            ctx.shared.closed = true;
             lines[index + 1].section = section;
             index = table_hits(text, lines, index + 2, section, table, &mut hits);
             continue;
@@ -774,17 +982,14 @@ impl Notes {
     }
 
     fn line(&mut self, text: &str, raw: &str, hits: &mut Vec<Hit>) {
+        let declared = self.shared.declarations.len();
         if self.assignment(text, raw, hits) {
+            // Another account or password begins, so a list from here on is not the shared one's.
+            self.shared.closed |= self.shared.declarations.len() == declared;
             return;
         }
         self.block.finish(hits);
-        if !self.shared.declarations.is_empty()
-            && let Some(caps) = LIST_EMAIL.captures(raw)
-        {
-            self.shared
-                .accounts
-                .push(span_of(text, caps.get(1).unwrap().as_str()));
-        }
+        self.shared.line(text, raw);
     }
 
     fn assignment(&mut self, text: &str, raw: &str, hits: &mut Vec<Hit>) -> bool {
@@ -792,23 +997,27 @@ impl Notes {
             return false;
         };
         let label = caps
-            .name("label")
+            .name("bold")
+            .or_else(|| caps.name("label"))
             .unwrap()
-            .as_str()
-            .trim_matches('*')
-            .trim();
+            .as_str();
+        let shared = is_shared(label);
+        // A remark in brackets after a label is not part of it.
+        let label = label.split('(').next().unwrap_or_default();
+        let label = label.trim().trim_matches('*').trim();
         let raw_value = caps.name("value").unwrap().as_str();
         let value = value_inner(raw_value);
         if is_account(label) {
             self.block.accounts.push(span_of(text, value));
             return true;
         }
-        let Some(kind) = secret_kind(label).filter(|_| long_enough(value)) else {
+        let kind = secret_kind(label).or(shared.then_some(Kind::Password));
+        let Some(kind) = kind.filter(|_| long_enough(value)) else {
             return false;
         };
         let index = hits.len();
         hits.push(Hit::new(kind, span_of(text, value)));
-        if is_shared(label) {
+        if shared {
             self.shared.declarations.push(index);
         } else if kind == Kind::Password {
             self.block.passwords.push(index);
@@ -869,10 +1078,9 @@ fn json_pair(text: &str, key: &str, literal: &str, block: Option<&mut Block>, hi
     hits.push(Hit::new(kind, span));
 }
 
-#[derive(Clone, Copy)]
 struct Table {
     user: Option<usize>,
-    password: usize,
+    passwords: Vec<usize>,
     width: usize,
 }
 
@@ -921,10 +1129,14 @@ fn table_header(line: &str, separator: &str) -> Option<Table> {
         .clone()
         .enumerate()
         .filter(|(_, name)| secret_kind(name) == Some(Kind::Password));
+    let passwords: Vec<usize> = passwords.map(|(index, _)| index).collect();
+    if passwords.is_empty() {
+        return None;
+    }
     let users = labels.enumerate().filter(|(_, name)| is_account(name));
     Some(Table {
         user: unique_column(users),
-        password: unique_column(passwords)?,
+        passwords,
         width: columns.len(),
     })
 }
@@ -949,15 +1161,22 @@ fn table_hits(
             break;
         }
         let cells = table_cells(raw);
-        if cells.len() != table.width {
-            break;
-        }
         lines[index].section = section;
-        let value = value_inner(cells[table.password]);
-        if long_enough(value) {
+        if cells.len() != table.width {
+            lines[index].suspect = true;
+            index += 1;
+            continue;
+        }
+        for &column in &table.passwords {
+            let value = value_inner(cells[column]);
+            if !long_enough(value) {
+                lines[index].suspect = true;
+                continue;
+            }
             let mut hit = Hit::new(Kind::Password, span_of(text, value));
             if let Some(account) = table
                 .user
+                .filter(|_| table.passwords.len() == 1)
                 .map(|i| value_inner(cells[i]))
                 .filter(|name| !name.is_empty())
             {

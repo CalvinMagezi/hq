@@ -354,6 +354,20 @@ pub trait HostBackend: Send + Sync + std::fmt::Debug {
         })
     }
 
+    /// `host.credential_look` or `host.credential_take`: a login or key in a file of the owner's, on
+    /// its way to the Lockbox (`credential_move`). Only the built-in host can, and only a build that
+    /// knows them.
+    fn credential(
+        &self,
+        _method: &str,
+        _params: &serde_json::Value,
+    ) -> Result<serde_json::Value, AgentHostError> {
+        Err(AgentHostError::Api {
+            code: "unsupported".into(),
+            message: format!("host '{}' cannot look for logins in a file", self.name()),
+        })
+    }
+
     /// One of the three file methods (`host.file_look`, `_read`, `_write`): a file of the owner's
     /// own moved to or from this machine, a piece at a time (`host_file`). Only the built-in host
     /// can, and only a build that knows them.
@@ -962,6 +976,13 @@ impl<T: HostBackend + ?Sized> HostBackend for Arc<T> {
     }
     fn facts(&self) -> Result<serde_json::Value, AgentHostError> {
         (**self).facts()
+    }
+    fn credential(
+        &self,
+        method: &str,
+        params: &serde_json::Value,
+    ) -> Result<serde_json::Value, AgentHostError> {
+        (**self).credential(method, params)
     }
     fn clean_look(&self) -> Result<serde_json::Value, AgentHostError> {
         (**self).clean_look()

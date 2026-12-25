@@ -256,3 +256,34 @@ fn callers_of_different_kinds_never_share_a_name() {
     names.dedup();
     assert_eq!(names.len(), 3);
 }
+
+#[test]
+fn two_long_key_names_that_begin_alike_are_two_callers() {
+    let (_tmp, _lockbox, db, _item) = rig();
+    let name = |end: &str| {
+        let key = actors::agent_key(&format!("{}{end}", "a".repeat(MAX_NAME_CHARS)));
+        caller(&db, Some(&key)).unwrap().to_string()
+    };
+    assert_ne!(name("x"), name("y"));
+}
+
+#[test]
+fn two_connections_with_one_label_are_two_callers() {
+    let (_tmp, _lockbox, db, _item) = rig();
+    let name = |id: &str| {
+        db.with_conn(|c| {
+            c.execute(
+                "INSERT INTO mcp_oauth_grants (id, client_id, client_name, label, grant_scope, scope,
+                    resource, created_at, expires_at, refresh_key)
+                 VALUES (?1, 'c', 'Claude', 'Claude', 'full', 's', 'r', 0, 9999999999, 'k')",
+                [id],
+            )?;
+            Ok(())
+        })
+        .unwrap();
+        caller(&db, Some(&actors::grant(id))).unwrap().to_string()
+    };
+    let (one, two) = (name("grant-0a1b2c3d4e5f"), name("grant-0a1b2c3d4e60"));
+    assert_eq!(one, "Claude (connection 0a1b2c3d4e5f)");
+    assert_ne!(one, two);
+}
