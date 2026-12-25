@@ -28,6 +28,11 @@ pub struct UnsandboxedConfig {
     /// How long a helper approved with `sandbox: "none"` may stay that way. 1 to 24.
     #[serde(default = "default_full_hours")]
     pub full_hours: u32,
+    /// Computers, by their host name, where any session on your HQ connector may start a helper
+    /// with no sandbox and no card. For a machine that cannot sandbox at all. Empty by default.
+    /// `enabled` or `full_enabled` off, or Stop everything, takes it back.
+    #[serde(default)]
+    pub trusted_hosts: Vec<String>,
 }
 
 fn yes() -> bool {
@@ -49,11 +54,24 @@ impl Default for UnsandboxedConfig {
             hours: DEFAULT_HOURS,
             full_enabled: true,
             full_hours: DEFAULT_FULL_HOURS,
+            trusted_hosts: Vec::new(),
         }
     }
 }
 
 impl UnsandboxedConfig {
+    /// Whether `host` is one the owner trusts to run unsandboxed helpers without asking.
+    pub fn trusts(&self, host: &str) -> bool {
+        let host = host.trim();
+        self.enabled
+            && self.full_enabled
+            && !host.is_empty()
+            && self
+                .trusted_hosts
+                .iter()
+                .any(|h| h.trim().eq_ignore_ascii_case(host))
+    }
+
     /// The lifetime of one `"off"` approval, in seconds.
     pub fn lifetime_secs(&self) -> i64 {
         i64::from(self.hours.clamp(1, MAX_HOURS)) * 3600
@@ -68,6 +86,19 @@ impl UnsandboxedConfig {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn no_computer_is_trusted_unless_named_and_the_switches_take_it_back() {
+        assert!(!UnsandboxedConfig::default().trusts("box"));
+        let c: UnsandboxedConfig = serde_yaml::from_str("trusted_hosts: [box]").unwrap();
+        assert!(c.trusts("box") && c.trusts(" Box "));
+        assert!(!c.trusts("other") && !c.trusts(""));
+        for off in ["enabled: false", "full_enabled: false"] {
+            let c: UnsandboxedConfig =
+                serde_yaml::from_str(&format!("trusted_hosts: [box]\n{off}")).unwrap();
+            assert!(!c.trusts("box"), "{off}");
+        }
+    }
 
     #[test]
     fn on_by_default_for_four_hours_and_never_longer_than_a_day() {

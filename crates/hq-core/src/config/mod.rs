@@ -132,7 +132,7 @@ pub use tasks::{
 };
 pub use tiny_models::TinyModelsConfig;
 pub use topics::{TopicRoute, TopicsConfig};
-pub use unsandboxed::UnsandboxedConfig;
+pub use unsandboxed::{MAX_HOURS as UNSANDBOXED_MAX_HOURS, UnsandboxedConfig};
 pub use usage_ledger::UsageLedgerConfig;
 pub use vault_watch::{VaultWatchConfig, VaultWatchMode};
 pub use web_push::{PUSH_SERVICE_HOSTS, WebPushConfig};

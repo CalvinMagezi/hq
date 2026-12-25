@@ -351,12 +351,18 @@ pub trait Updater: Send + Sync {
     fn prepare(&self, expect_version: &str) -> Result<Staged, String>;
 }
 
-/// Whether a service manager will start this host again after it exits. A host run by hand
-/// would simply end, so the update then stays a manual step. `launchd_label` is the label
-/// `hq host install` writes.
+/// Set by a script that starts the host again when it exits, on a machine with no service
+/// manager (Ubuntu under PRoot on a phone).
+pub const SUPERVISED_ENV: &str = "HQ_HOST_SUPERVISED";
+
+/// Whether something will start this host again after it exits. A host run by hand would simply
+/// end, so the update then stays a manual step. `launchd_label` is the label `hq host install`
+/// writes.
 pub fn service_managed(env: &dyn Fn(&str) -> Option<String>, launchd_label: &str) -> bool {
     let set = |k: &str| env(k).filter(|v| !v.is_empty());
-    set("XPC_SERVICE_NAME").is_some_and(|v| v == launchd_label) || set("INVOCATION_ID").is_some()
+    set("XPC_SERVICE_NAME").is_some_and(|v| v == launchd_label)
+        || set("INVOCATION_ID").is_some()
+        || set(SUPERVISED_ENV).is_some_and(|v| v == "1")
 }
 
 /// What an update is doing right now, in this process.
@@ -489,6 +495,10 @@ impl State {
             support,
             run: Mutex::new(Run::Idle),
         }
+    }
+
+    pub fn service_managed(&self) -> bool {
+        self.support.service_managed
     }
 
     fn run(&self) -> std::sync::MutexGuard<'_, Run> {

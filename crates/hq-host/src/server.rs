@@ -691,6 +691,11 @@ impl Conn {
                     build_sha: running_build().git_sha,
                     agents: agents.len() as u32,
                     agents_working: working as u32,
+                    service: self
+                        .updates
+                        .as_ref()
+                        .map(|u| u.service_managed())
+                        .or_else(|| self.updates_off.as_ref().map(|o| o.service_managed)),
                 };
                 serde_json::to_value(crate::facts::read(Some(hq)))
                     .map_err(|e| body("internal", format!("encoding facts: {e}")))

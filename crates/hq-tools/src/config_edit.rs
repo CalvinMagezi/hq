@@ -91,6 +91,8 @@ pub struct Key {
 /// allows. The last two are the repository lists `github_write.repos` and
 /// `agent_host.publish.repos` (2026-12-20): a refusal "that repository is not allowed" must have a
 /// way through from a phone, and the card names the one repository and what it lets HQ do.
+/// `agent_host.unsandboxed.trusted_hosts` (2026-12-25) is the owner's standing yes for a computer
+/// that cannot sandbox at all; its card says so in capitals.
 /// `egress.rules` can tighten or loosen who reads a folder, so its card says which way loosens.
 pub const KEYS: &[Key] = &[
     Key {
@@ -212,6 +214,11 @@ pub const KEYS: &[Key] = &[
         path: "agent_host.sandbox.allow_domains",
         ty: Ty::List(ListKind::Domain),
         what: "hosts a strict-sandboxed helper may reach besides the model API and HQ (name, *.name or name:port)",
+    },
+    Key {
+        path: "agent_host.unsandboxed.trusted_hosts",
+        ty: Ty::List(ListKind::Name),
+        what: "computers, by their host name, where any session on your HQ connector may start a helper with no sandbox and no card. For a machine that cannot sandbox. Empty: only your own chat can, with a card each time",
     },
     Key {
         path: "agent_host.publish.merge.on_green",
@@ -569,6 +576,25 @@ pub fn write_key(path: &Path, key: &Key, value: &Value) -> Result<(Value, Value,
     Ok((before, now, done))
 }
 
+const TRUSTED_HOSTS_KEY: &str = "agent_host.unsandboxed.trusted_hosts";
+
+/// Stop everything: empties the list of computers trusted to start unsandboxed helpers with no
+/// card. Returns how many were on it. Nothing is written when it was already empty.
+pub fn forget_trusted_hosts() -> Result<usize> {
+    forget_trusted_hosts_in(&HqConfig::config_file_path())
+}
+
+fn forget_trusted_hosts_in(path: &Path) -> Result<usize> {
+    let Some(key) = key(TRUSTED_HOSTS_KEY) else {
+        bail!("{TRUSTED_HOSTS_KEY} is not a setting HQ knows");
+    };
+    let held = current(path, key.path).as_array().map_or(0, Vec::len);
+    if held > 0 {
+        write_key(path, key, &json!([]))?;
+    }
+    Ok(held)
+}
+
 /// The value in force for a listed key in the real config file, `null` when it cannot be read.
 pub fn read_key(key: &Key) -> Value {
     current(&HqConfig::config_file_path(), key.path)
@@ -607,6 +633,12 @@ fn sandbox_warning(key: &Key, rendered: &str) -> Option<&'static str> {
         ("agent_host.sandbox.hide_credentials", "false") => Some(
             "This loosens every helper started from now on: under the open profile they can read \
              your ssh keys, cloud and gh logins, and anything they read they can send anywhere.",
+        ),
+        ("agent_host.unsandboxed.trusted_hosts", list) if list != "[]" => Some(
+            "THIS ALLOWS UNSANDBOXED HELPERS WITH NO CARD. On each computer listed, any session on \
+             your HQ connector can start a helper with no sandbox, which can read every file and \
+             saved login there and reach any network. Stop everything takes this back, and so does \
+             removing the computer from the list.",
         ),
         ("agent_host.publish.merge.on_green", list) if list != "[]" => Some(
             "THIS ALLOWS MERGES WITH NO CARD. In the repositories listed, when HQ's own pipeline's \

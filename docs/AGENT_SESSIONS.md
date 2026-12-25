@@ -1552,7 +1552,18 @@ lasts 24 hours unspent (`docs/security/OWNER_APPROVAL.md`).
 `agent_delegate`, a team, a claude.ai connector and the handoff key cannot
 start one, and bypass mode cannot either: the tool starts nothing without a marker that only the
 governance layer sets after it spent an approval of exactly that call (`_hq_native_sandbox_off`, dropped
-from anything a model or an MCP caller sends). No standing rule, profile or starter covers it.
+from anything a model or an MCP caller sends). No standing rule, profile or starter covers it. The one
+exception is a computer you trust, below.
+
+**A computer you trust.** A machine that cannot sandbox at all (a phone running Linux under proot) can
+only run a helper with `none`, and a card for every start means only your own chat can use it. List its
+host name in `agent_host.unsandboxed.trusted_hosts` (ask your chat to set it, which shows one card) and
+a session on your HQ connector may start helpers there with `sandbox: "none"` and no card. The call
+still names the computer, the harness and `sandbox_reason`. A helper there runs for up to 24 hours, can
+read every file and saved login on that computer, and is not given a worktree unless the call asks for
+one. Helpers, teams and the tasks and handoff keys still cannot. Your own chat still shows its card.
+Removing the computer from the list, `enabled: false`, `full_enabled: false` or Stop everything ends it
+and stops the helpers that relied on it. Stop everything empties the list, so you set it again by hand.
 
 **One session, then it ends.** The approval is recorded on the session (`unsandboxed_approved` event,
 with the approval digest, the chat, harness, computer, folder, task, reason and expiry) and read again at

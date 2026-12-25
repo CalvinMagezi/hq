@@ -1,0 +1,1 @@
+**Trust a computer that cannot sandbox.** List it in `agent_host.unsandboxed.trusted_hosts` and sessions on your HQ connector can start helpers there with no card. Those helpers can read every file and saved login on that computer. Empty by default, and Stop everything empties it again.

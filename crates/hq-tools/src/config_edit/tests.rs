@@ -305,7 +305,7 @@ fn the_owner_can_switch_on_the_stable_prompt_from_the_chat() {
 /// `readable` and `agent_readable` can lift credential hiding, `writable` and `loopback_ports`
 /// widen a strict helper: none of them, nor any other host setting, may join the list.
 #[test]
-fn the_only_host_settings_the_chat_may_change_are_the_sandbox_ones_and_merge_on_green() {
+fn the_only_host_settings_the_chat_may_change_are_the_listed_ones() {
     let host: Vec<&str> = KEYS
         .iter()
         .map(|k| k.path)
@@ -319,10 +319,28 @@ fn the_only_host_settings_the_chat_may_change_are_the_sandbox_ones_and_merge_on_
             "agent_host.sandbox.hide_credentials",
             "agent_host.sandbox.strict_paths",
             "agent_host.sandbox.allow_domains",
+            "agent_host.unsandboxed.trusted_hosts",
             "agent_host.publish.merge.on_green",
             "agent_host.publish.repos",
         ]
     );
+}
+
+#[test]
+fn trusting_a_computer_says_what_it_allows() {
+    let (_dir, path) = file_with("theme: dark\n");
+    let key = "agent_host.unsandboxed.trusted_hosts";
+    let card =
+        describe_config(&json!({"action": "set", "key": key, "value": ["termux-box"]})).unwrap();
+    assert!(card.contains("UNSANDBOXED HELPERS WITH NO CARD"), "{card}");
+    set(&path, key, json!(["termux-box"])).unwrap();
+    let config = HqConfig::load_from_path(&path).unwrap();
+    assert!(config.agent_host.unsandboxed.trusts("termux-box"));
+    // Stop everything empties the list, and writes nothing when it is empty already.
+    assert_eq!(forget_trusted_hosts_in(&path).unwrap(), 1);
+    let config = HqConfig::load_from_path(&path).unwrap();
+    assert!(!config.agent_host.unsandboxed.trusts("termux-box"));
+    assert_eq!(forget_trusted_hosts_in(&path).unwrap(), 0);
 }
 
 #[test]

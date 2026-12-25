@@ -57,6 +57,8 @@ pub struct Report {
     pub standing_rules: usize,
     /// Approvals to run a helper with its sandbox off.
     pub unsandboxed: usize,
+    /// Computers where helpers could start unsandboxed with no card, now asking again.
+    pub trusted_hosts: usize,
     /// Job cards that were in force, now over: no helper under one keeps a pre-approved push.
     pub job_cards: usize,
     /// Charters that were in force, now over: nothing they covered runs without a card.
@@ -102,6 +104,7 @@ impl Report {
             && self.replies_stopped == 0
             && self.runs_cancelled == 0
             && self.unsandboxed == 0
+            && self.trusted_hosts == 0
             && self.job_cards == 0
             && self.charters == 0
             && !self.skip_permissions
@@ -206,6 +209,12 @@ impl Report {
             done.push(format!(
                 "voided {}",
                 count(self.approvals_voided, "approval that no call had used yet")
+            ));
+        }
+        if self.trusted_hosts > 0 {
+            done.push(format!(
+                "stopped letting helpers start unsandboxed without a card on {}",
+                count(self.trusted_hosts, "computer")
             ));
         }
         if self.agent_keys_paused > 0 {
@@ -385,6 +394,11 @@ pub fn run(db: &Database) -> Report {
     // a connector): it must not let anything run after this press.
     step(&mut report, "the approvals not used yet", |r| {
         r.approvals_voided = hq_db::approval_requests::revoke_unspent(db)?;
+        Ok(())
+    });
+    // A trusted computer is a standing yes to unsandboxed helpers: emptied, to be set again by hand.
+    step(&mut report, "the trusted computers", |r| {
+        r.trusted_hosts = hq_tools::config_edit::forget_trusted_hosts()?;
         Ok(())
     });
     // An outside agent's key is a standing permission to call HQ: paused until resumed by hand.

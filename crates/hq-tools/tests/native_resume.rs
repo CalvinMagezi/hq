@@ -225,6 +225,7 @@ fn approval_that_ran_out(db: &Database, ago: i64) {
         reason: "az needs my saved login".into(),
         asked_by: None,
         lifetime_secs: -ago,
+        on_trust: false,
     };
     let at = Where {
         harness: "claude-code",

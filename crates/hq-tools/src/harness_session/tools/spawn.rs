@@ -249,7 +249,7 @@ impl HqTool for HarnessSessionSpawnTool {
                 "goal": { "type": "string", "description": "What the session should accomplish. A session on a task takes the task as its goal and its acceptance criteria (or a standard definition of done) when you give none, and a session with no task takes your first message, so HQ drives it either way. Give both for a tighter bar." },
                 "done_criteria": { "type": "string", "description": "Observable conditions that show the goal is met, e.g. a named test passing." },
                 "job_card": { "type": "boolean", "description": "Start the helper under this chat's job card (see job_card): it runs under the strict sandbox with no credentials, can reach the package registries, writes only in the card's folder (pass it as cwd), works on the card's one branch in a worktree of its own, and its publish to the card's repository and branch needs no further yes. Everything else still asks. Refused when the chat has no card in force, when the card's helpers were all started, or with policy or sandbox set." },
-                "sandbox": { "type": "string", "enum": ["on", "off", "none"], "description": "Leave it out for the normal sandbox. \"off\" asks the owner to start this helper without its sandbox (it can then use the owner's saved logins such as az, gh and ssh, and any network host; HQ's own files stay walled). \"none\" is a second, wider level with no sandbox at all, which also lets the helper read HQ's own tokens, ~/.hq and the vault database; use it only when the owner asked for it or \"off\" failed because the work needs those, and say so in sandbox_reason. Use either only when the work is blocked by the sandbox and a sandbox_request would not do, never on your own initiative for a task that can run sandboxed. It always waits for the owner's approval of exactly this call, which only the owner's own chat can get: Drive, a watch, a helper, a team or a connector cannot, and a helper this one starts is sandboxed as usual. It needs harness (not auto), sandbox_reason and a command policy, runs in a git worktree of its own unless you name one, and ends after a few hours." },
+                "sandbox": { "type": "string", "enum": ["on", "off", "none"], "description": "Leave it out for the normal sandbox. \"off\" asks the owner to start this helper without its sandbox (it can then use the owner's saved logins such as az, gh and ssh, and any network host; HQ's own files stay walled). \"none\" is a second, wider level with no sandbox at all, which also lets the helper read HQ's own tokens, ~/.hq and the vault database; use it only when the owner asked for it or \"off\" failed because the work needs those, and say so in sandbox_reason. Use either only when the work is blocked by the sandbox and a sandbox_request would not do, never on your own initiative for a task that can run sandboxed. It always waits for the owner's approval of exactly this call, which only the owner's own chat can get: Drive, a watch, a helper or a team cannot, and a helper this one starts is sandboxed as usual. One exception: on a computer the owner listed in agent_host.unsandboxed.trusted_hosts, a connector may pass \"none\" with no card (name the computer in host). It needs harness (not auto), sandbox_reason and a command policy, runs in a git worktree of its own unless you name one, and ends after a few hours." },
                 "sandbox_reason": { "type": "string", "description": "With sandbox off: one plain line (at most 300 characters) saying what the helper needs that its sandbox blocks. The owner reads it on the approval card as your words." },
                 "from_session": { "type": "string", "description": "Set this to your own HQ session id (the HQ_SESSION_ID environment variable) when you run inside a session HQ launched. The new session then joins your team as your worker: it gets a sub-task under your task, runs in your folder and host, reports back to you when it finishes, stops when you stop, and counts against the team's limits. cwd, host and task_id are then ignored." }
             },
@@ -319,7 +319,8 @@ impl HarnessSessionSpawnTool {
         if let Some(why) = unsandboxed::refusal(&args, &cfg.agent_host) {
             anyhow::bail!(why);
         }
-        if !unsandboxed::authorised(&args) {
+        let approved = unsandboxed::authorised(&args);
+        if !approved && !unsandboxed::trusted(&args, &cfg.agent_host) {
             anyhow::bail!(
                 "Starting a helper without its sandbox needs the owner's approval of exactly this call, which only the owner's own chat in its normal permission mode can get. Nothing started. Start it with its sandbox, or ask the owner."
             );
@@ -331,9 +332,11 @@ impl HarnessSessionSpawnTool {
             reason: arg_str(&args, unsandboxed::REASON_ARG).trim().to_string(),
             asked_by: self.chat.as_ref().map(|c| c.thread.clone()),
             lifetime_secs: match level {
+                _ if !approved => unsandboxed::trusted_lifetime_secs(),
                 crate::agent_host::Lift::Wide => cfg.agent_host.unsandboxed.lifetime_secs(),
                 crate::agent_host::Lift::Full => cfg.agent_host.unsandboxed.full_lifetime_secs(),
             },
+            on_trust: !approved,
             level,
         };
         let lifetime = grant.lifetime_secs;
@@ -412,10 +415,14 @@ impl HarnessSessionSpawnTool {
         }
         crate::harness_session::subscribe::check_spawn_observe(&self.db, &args, &observe)?;
         let off = unsandboxed::requested(&args);
+        // A helper on a trusted computer works where any helper would: no copy is forced on it.
+        let on_trust = off
+            && hq_core::config::HqConfig::load_cached()
+                .is_ok_and(|c| unsandboxed::trusted(&args, &c.agent_host));
         // An unsandboxed helper works in a copy of the repository unless the caller named one.
         // If the folder is not a repository the start fails rather than editing it in place.
         let worktree = match crate::harness_session::checkout::parse_worktree(&args)? {
-            None if off => Some(crate::agent_host::WorktreeBase::Branch {
+            None if off && !on_trust => Some(crate::agent_host::WorktreeBase::Branch {
                 name: unsandboxed::default_branch(),
                 from: None,
             }),

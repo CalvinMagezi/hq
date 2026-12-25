@@ -144,6 +144,40 @@ pub struct Process {
     pub cpu_percent: f32,
 }
 
+/// The longest process name kept.
+const MAX_PROGRAM_CHARS: usize = 48;
+/// A word this long that mixes letters and digits reads as a key, not as part of a name.
+const KEY_LIKE_CHARS: usize = 20;
+
+/// The program's own name out of what `ps` calls it: no folder, and nothing that looks like its
+/// arguments. A program may rewrite its own title (Node does), and then `ps` answers with the
+/// whole command line, keys and all. So the text ends at the first later word that is a flag, an
+/// assignment, a header, an address or a long run of letters and digits, and known key shapes are
+/// removed from what is left.
+pub fn program_name(comm: &str) -> String {
+    let looks_like_argument = |w: &str| {
+        w.starts_with('-')
+            || w.contains('=')
+            || w.ends_with(':')
+            || w.contains("://")
+            // A folder name in a path with spaces is not a key, however long.
+            || (!w.contains('/')
+                && w.len() >= KEY_LIKE_CHARS
+                && w.chars().any(|c| c.is_ascii_digit())
+                && w.chars().any(|c| c.is_ascii_alphabetic()))
+    };
+    let mut words = comm.split_whitespace();
+    let mut kept: Vec<&str> = words.next().into_iter().collect();
+    kept.extend(words.take_while(|w| !looks_like_argument(w)));
+    let text = kept.join(" ");
+    let name = text.rsplit('/').next().unwrap_or_default().trim();
+    crate::redact::redact_secrets(name)
+        .chars()
+        .filter(|c| !c.is_control())
+        .take(MAX_PROGRAM_CHARS)
+        .collect()
+}
+
 /// HQ's own host on the machine.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct HqHost {
@@ -152,6 +186,10 @@ pub struct HqHost {
     pub build_sha: String,
     pub agents: u32,
     pub agents_working: u32,
+    /// A service manager starts this host again when it exits, so it can update itself. `None`
+    /// from a host that does not say.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub service: Option<bool>,
 }
 
 /// Bytes one app moved, by the kind of link they took.
@@ -285,6 +323,10 @@ pub struct MachineFacts {
     pub installed: Vec<String>,
     #[serde(default)]
     pub top_processes: Vec<Process>,
+    /// Whether this computer has a sandbox program, so a helper can start here the normal way.
+    /// `None` from a build that does not say.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sandbox: Option<bool>,
     /// Boards and phones plugged in. `None` when the machine's build does not look.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub attached: Option<Attached>,
@@ -398,6 +440,50 @@ pub fn breach_set_changed(before: &[Breach], now: &[Breach]) -> bool {
         k
     };
     kinds(before) != kinds(now)
+}
+
+#[cfg(test)]
+mod program_name_tests {
+    use super::program_name;
+
+    #[test]
+    fn a_rewritten_process_title_never_carries_its_arguments() {
+        for (title, name) in [
+            // What a Node program does with `process.title`: the key must not survive.
+            (
+                "mcp --header X-Goog-Api-Key: AQ.not-a-real-key-000000000000",
+                "mcp",
+            ),
+            ("mcp X-Goog-Api-Key: AQ.not-a-real-key-000000000000", "mcp"),
+            ("server API_KEY=abc123", "server"),
+            ("fetch https://user:pw@example.com/x", "fetch"),
+            ("run 0123456789abcdef0123456789", "run"),
+        ] {
+            assert_eq!(program_name(title), name, "{title}");
+        }
+    }
+
+    #[test]
+    fn ordinary_names_and_paths_keep_their_name() {
+        for (comm, name) in [
+            ("/usr/sbin/notifyd", "notifyd"),
+            ("WindowServer", "WindowServer"),
+            (
+                "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome Helper (Renderer)",
+                "Google Chrome Helper (Renderer)",
+            ),
+            (
+                "/Library/Application Support/tool-1.2.3-arm64/bin/tool",
+                "tool",
+            ),
+            (
+                "npm exec chrome-devtools-mcp@latest",
+                "npm exec chrome-devtools-mcp@latest",
+            ),
+        ] {
+            assert_eq!(program_name(comm), name, "{comm}");
+        }
+    }
 }
 
 #[cfg(test)]

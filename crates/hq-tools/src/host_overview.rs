@@ -549,13 +549,13 @@ impl HqTool for HostOverviewTool {
         "host_overview"
     }
     fn description(&self) -> &str {
-        "One read-only snapshot of every configured host: whether it answers right now (reachable, unreachable, or unknown when it did not answer in time, never assumed from config), when that was checked, its version, the coding agents it runs, what the desktop app on that computer shows in the owner's own terminals (`desk`: spaces, folders, the agent in each pane and its state, never terminal titles; `app` is running, stale or not_running; where the app is, `terminals_host` names the host to read and type into those terminals with: host_agents, host_read and host_send take it), which agent programs it can start where it can tell (otherwise unknown), and each lane's allowance with status (available, not_exposed, check_failed, stale), metric, units, source and observed_at. Reachable means the host answered; it does not mean an agent is signed in or can start a session. A configured limit is not a remaining balance, and an old reading is stale, never live. One host failing keeps the others. `machines`: machine facts. It asks the hosts only: it does not scan any filesystem and reads no credentials. `mode` is cached (default: readings within the sampling interval, with their age) or refresh (ask now); both obey the time limits. To read only how much allowance is left, call allowance."
+        "One read-only snapshot of every configured computer. `mode: brief` is the short answer to what is connected and what can run where: one row each with reachability, build, whether a helper can start there, its agents, and what would fix it. The other modes give everything: whether it answers now (never assumed from config), version, its coding agents, the desktop app's own terminals (`desk`; `terminals_host` names the host for host_agents, host_read and host_send), programs it can start, lane allowances with status and observed_at, and `machines` facts. Reachable does not mean an agent is signed in. It reads no files and no credentials. `cached` (default) reuses recent readings; `refresh` asks now. For allowance only, call allowance."
     }
     fn parameters(&self) -> Value {
         json!({
             "type": "object",
             "properties": {
-                "mode": { "type": "string", "enum": ["cached", "refresh"], "default": "cached", "description": "cached reuses quota readings taken within the sampling interval; refresh asks the hosts now" }
+                "mode": { "type": "string", "enum": ["brief", "cached", "refresh"], "default": "cached", "description": "brief: one row per computer; cached: everything, recent readings; refresh: ask the hosts now" }
             }
         })
     }
@@ -567,10 +567,11 @@ impl HqTool for HostOverviewTool {
     }
     async fn execute(&self, args: Value) -> Result<Value> {
         let caller = crate::device_state::access::classify(&args);
-        let refresh = match arg_str(&args, "mode").as_str() {
-            "" | "cached" => false,
-            "refresh" => true,
-            other => bail!("mode must be 'cached' or 'refresh', not '{other}'"),
+        let (refresh, short) = match arg_str(&args, "mode").as_str() {
+            "" | "cached" => (false, false),
+            "refresh" => (true, false),
+            "brief" => (false, true),
+            other => bail!("mode must be 'brief', 'cached' or 'refresh', not '{other}'"),
         };
         let inputs = Inputs {
             db: self.db.clone(),
@@ -580,13 +581,18 @@ impl HqTool for HostOverviewTool {
         };
         let hosts = all_hosts()?;
         let mut out = blocking(move || overview(hosts, &inputs)).await?;
-        if matches!(caller, crate::device_state::access::Caller::Outside(_)) {
+        let outside = matches!(caller, crate::device_state::access::Caller::Outside(_));
+        if short {
+            return Ok(brief::brief(&out, hq_core::build_info::version(), !outside));
+        }
+        if outside {
             withhold_machine_state(&mut out);
         }
         Ok(out)
     }
 }
 
+mod brief;
 #[cfg(test)]
 mod tests;
 
