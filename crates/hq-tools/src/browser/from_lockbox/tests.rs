@@ -1,12 +1,8 @@
-use std::sync::Arc;
-
-use hq_lockbox::{FileKey, Kind, Lockbox, NewItem, Secret, SendAs, field};
 use serde_json::json;
 
 use super::*;
 use crate::browser::{needs_owner_card, needs_signed_yes};
-
-const PASSWORD: &str = "planted-pass-word-1";
+use crate::lockbox::test_logins::{self, PASSWORD};
 
 fn call(name: &str, last: Value) -> Value {
     json!({"action": "act_batch", "steps": [
@@ -16,30 +12,9 @@ fn call(name: &str, last: Value) -> Value {
     ]})
 }
 
-// One test: the Lockbox is installed once per process.
 #[test]
 fn one_yes_covers_a_login_until_it_ends_and_no_other() {
-    let tmp = tempfile::tempdir().unwrap();
-    let lockbox = Lockbox::new(
-        tmp.path().join("lockbox"),
-        Arc::new(FileKey(tmp.path().join("key"))),
-    );
-    for (name, on) in [("shop", true), ("news", true), ("old", false)] {
-        let item = NewItem {
-            name: name.into(),
-            label: format!("{name}.example.com"),
-            kind: Kind::WebsiteLogin,
-            origins: vec![format!("https://{name}.example.com")],
-            send_as: SendAs::Nowhere,
-            on,
-        };
-        let secret = Secret::new()
-            .with(field::USERNAME, "sam@example.com".to_string())
-            .and_then(|s| s.with(field::PASSWORD, PASSWORD.to_string()))
-            .unwrap();
-        lockbox.put(&item, &secret, false).unwrap();
-    }
-    hq_lockbox::install(lockbox);
+    test_logins::install();
 
     // What the model hears: names and sites, never whose; a login that is off only when asked by site.
     let names = |site: &str| -> Vec<String> {
@@ -48,7 +23,7 @@ fn one_yes_covers_a_login_until_it_ends_and_no_other() {
             .map(|l| l["name"].as_str().unwrap().to_string())
             .collect()
     };
-    assert_eq!(names(""), ["news", "shop"]);
+    assert_eq!(names(""), ["news", "shop", "staging"]);
     assert_eq!(names("https://old.example.com/login"), ["old"]);
     assert!(!json!(logins::list("")).to_string().contains("sam@"));
 

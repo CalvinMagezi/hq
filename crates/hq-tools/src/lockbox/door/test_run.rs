@@ -1,0 +1,109 @@
+//! The owner's yes to a test browser for somebody other than HQ's own chat (`test_browser`).
+//!
+//! One card names who asks, the computer, every address and every login. The signed yes is itself the
+//! permission, for exactly that and for as long as the card lives, so a tester that starts the same run
+//! again the same day asks nothing. It is never turned into a lasting permission for the login: outside
+//! such a run the caller still cannot use it. Stop everything voids it (`revoke_unspent`).
+
+use super::*;
+
+/// What a run may do: all the owner sees on the card, and all the yes covers.
+pub(crate) struct Run {
+    pub computer: String,
+    /// The app's address first, then the others the browser may go to.
+    pub addresses: Vec<String>,
+    /// Pages may load what they are built on from other public addresses.
+    pub services: bool,
+    pub logins: Vec<Meta>,
+}
+
+impl Run {
+    /// A login's own time is in it: a yes for one is not a yes for the login that replaces it.
+    pub(crate) fn key(&self, who: &Who) -> String {
+        let mut others: Vec<&str> = self.addresses.iter().skip(1).map(String::as_str).collect();
+        others.sort_unstable();
+        let mut logins: Vec<String> = self
+            .logins
+            .iter()
+            .map(|m| format!("{}@{}", m.name, m.created_at))
+            .collect();
+        logins.sort_unstable();
+        [
+            format!("{}test", prefix(who)),
+            self.computer.clone(),
+            self.addresses.first().cloned().unwrap_or_default(),
+            others.join(","),
+            self.services.to_string(),
+            logins.join(","),
+        ]
+        .join(&KEY_SEP.to_string())
+    }
+
+    fn title(&self, who: &Who) -> String {
+        let site = self.addresses.first().map_or("a web app", String::as_str);
+        let site = site.split_once("://").map_or(site, |(_, s)| s);
+        match self.labels().as_str() {
+            "" => format!("Let {who} test {site}?"),
+            labels => format!("Let {who} test {site}, signed in with {labels}?"),
+        }
+    }
+
+    fn labels(&self) -> String {
+        let labels: Vec<String> = self
+            .logins
+            .iter()
+            .map(|m| format!("\"{}\"", m.label))
+            .collect();
+        labels.join(" and ")
+    }
+
+    fn words(&self, who: &Who) -> String {
+        let login = match self.labels().as_str() {
+            "" => "It has no saved login, so it cannot sign in.".to_string(),
+            labels => format!(
+                "HQ signs in with {labels} for it: neither it nor its model ever sees the password."
+            ),
+        };
+        let services = if self.services {
+            " The pages may load what they are built on from other public addresses."
+        } else {
+            ""
+        };
+        format!(
+            "{who} asks to test a web app in a test browser on {}. There it can read pages, press \
+             buttons and fill in forms, only on {}.{services} {login} The browser is not your own Chrome: \
+             it starts empty and keeps nothing. If that computer has no browser driver yet, HQ fetches \
+             one from npm the first time. Your yes covers the same test for {REQUEST_TTL_HOURS} hours, and \
+             Stop everything ends it. If you did not ask for this, dismiss it.",
+            self.computer,
+            self.addresses.join(", ")
+        )
+    }
+}
+
+/// Whether `who` may start `run` now, filing a card when nobody has asked yet.
+pub(crate) fn ask(db: &Database, who: &Who, run: &Run) -> Result<Answer> {
+    let key = run.key(who);
+    match standing(db, &key)? {
+        Some(answer) => Ok(answer),
+        None => file(db, who, key, run.title(who), run.words(who)),
+    }
+}
+
+/// One of the run's logins, for the browser that types it. The yes is read again here.
+pub(crate) fn open(db: &Database, who: &Who, run: &Run, login: &str, what: &str) -> Result<Opened> {
+    if standing(db, &run.key(who))? != Some(Answer::Yes) {
+        bail!("the owner's yes to this test is over: start again");
+    }
+    let opened = hq_lockbox::installed()?.open_approved(login, who, what)?;
+    let same = |m: &Meta| m.name == opened.meta.name && m.created_at == opened.meta.created_at;
+    if !run.logins.iter().any(same) {
+        bail!("{login:?} was changed just now: start again");
+    }
+    Ok(opened)
+}
+
+/// Where a card filed by [`ask`] stands, by its key.
+pub(crate) fn answer(db: &Database, key: &str) -> Result<Option<Answer>> {
+    standing(db, key)
+}

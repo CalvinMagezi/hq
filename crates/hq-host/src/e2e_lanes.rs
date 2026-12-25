@@ -14,8 +14,10 @@
 //! - One small file per lane, `~/.hq/desktop/lanes/<id>.json`, tells the desktop app what is
 //!   running. It holds titles and origins HQ chose, never page text and never a secret.
 //!
-//! The model never reaches this module by itself: `e2e` (hq-tools) asks the owner on one card per
-//! run before `e2e.open`, and the gate lists these four methods.
+//! - A lane belongs to whoever opened it (`holder`), as HQ proved who that is. Nobody else can use it.
+//!
+//! The model never reaches this module by itself: `e2e` and `test_browser` (hq-tools) have the owner's
+//! yes before `e2e.open`, and the gate lists these four methods.
 
 use crate::browser_policy::LENT_LOGINS;
 use serde_json::{Map, Value, json};
@@ -27,6 +29,8 @@ use std::sync::mpsc::{Receiver, RecvTimeoutError, channel};
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
+mod setup;
+
 type Failure = (&'static str, String);
 
 /// Most lanes alive at once on one computer.
@@ -35,13 +39,16 @@ pub const MAX_LANES: usize = 8;
 const IDLE_SECS: u64 = 15 * 60;
 /// One reply must arrive within this long, or the lane is killed.
 const REPLY_WAIT: Duration = Duration::from_secs(60);
+const HELLO_WAIT: Duration = Duration::from_secs(10);
 /// An ended lane's file stays this long so the owner sees how it ended.
 const ENDED_KEEP_SECS: u64 = 24 * 60 * 60;
 const MAX_TEXT: usize = 120;
 const MAX_REPLY_BYTES: usize = 2 * 1024 * 1024;
 const PROTOCOL: u64 = 1;
-/// The Chromium worker, speaking the same protocol as the Ekyuma engine.
-const CHROMIUM_WORKER: &str = include_str!("e2e_lanes/chromium_worker.cjs");
+/// Lanes one tester that is not HQ's own chat may have open, so it cannot take them all.
+const MAX_PER_HOLDER: usize = 3;
+/// Who holds a lane when the caller names nobody: HQ's own chat.
+const HQ: &str = "hq";
 /// What the Chromium worker may inherit: where node and the browser are, and nothing else.
 const CHROMIUM_ENV: [&str; 5] = [
     "PATH",
@@ -50,23 +57,6 @@ const CHROMIUM_ENV: [&str; 5] = [
     "PLAYWRIGHT_BROWSERS_PATH",
     "HQ_E2E_NO_SANDBOX",
 ];
-
-/// A node program: on PATH, or in the places Homebrew and the installers put it.
-fn find_node() -> Option<String> {
-    which::which("node")
-        .ok()
-        .or_else(|| {
-            [
-                "/opt/homebrew/bin/node",
-                "/usr/local/bin/node",
-                "/usr/bin/node",
-            ]
-            .iter()
-            .map(PathBuf::from)
-            .find(|p| p.is_file())
-        })
-        .map(|p| p.to_string_lossy().into_owned())
-}
 
 fn now() -> u64 {
     std::time::SystemTime::now()
@@ -127,11 +117,25 @@ fn is_private_host(origin: &str) -> bool {
             .is_some_and(|n| (16..32).contains(&n))
 }
 
-struct Lane {
-    id: String,
+/// A lane's process, with its lines in and out.
+struct Worker {
     child: Child,
     stdin: ChildStdin,
     replies: Receiver<String>,
+}
+
+impl Worker {
+    fn kill(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+
+struct Lane {
+    id: String,
+    /// Who opened it: nobody else can use, close or see it.
+    holder: String,
+    worker: Worker,
     next_id: u64,
     last_used: Instant,
     meta: Map<String, Value>,
@@ -148,14 +152,14 @@ impl Lane {
         let mut request = op.clone();
         request["id"] = json!(id);
         let line = request.to_string();
-        if writeln!(self.stdin, "{line}")
-            .and_then(|()| self.stdin.flush())
+        if writeln!(self.worker.stdin, "{line}")
+            .and_then(|()| self.worker.stdin.flush())
             .is_err()
         {
             return Err(("lane_gone", "the lane's process has stopped".into()));
         }
         self.last_used = Instant::now();
-        match self.replies.recv_timeout(REPLY_WAIT) {
+        match self.worker.replies.recv_timeout(REPLY_WAIT) {
             Ok(reply) => {
                 let v: Value = serde_json::from_str(&reply).map_err(|_| {
                     (
@@ -182,8 +186,7 @@ impl Lane {
     }
 
     fn kill(&mut self) {
-        let _ = self.child.kill();
-        let _ = self.child.wait();
+        self.worker.kill();
     }
 }
 
@@ -199,6 +202,10 @@ fn lent_profile(name: &str, lent: &Value) -> Result<Value, Failure> {
             format!("the login {name} came without its sites or values"),
         )),
     }
+}
+
+fn holder_of(p: &Value) -> &str {
+    p["holder"].as_str().filter(|h| !h.is_empty()).unwrap_or(HQ)
 }
 
 /// The lanes of one host: where their files go, where profiles live, and what to run.
@@ -229,26 +236,6 @@ impl Lanes {
     pub fn with_node(mut self, node: &str) -> Self {
         self.node = Some(node.to_string());
         self
-    }
-
-    /// The command that runs the Chromium worker: node and the worker file, which is written fresh
-    /// beside the owner's Playwright install so a host update brings the new worker with it.
-    fn chromium_command(&self) -> Result<Vec<String>, Failure> {
-        let node = self.node.clone().or_else(find_node).ok_or((
-            "unsupported",
-            "the chromium engine needs node: install it, then ask again".to_string(),
-        ))?;
-        let dir = self.browser.join("chromium");
-        std::fs::create_dir_all(&dir).map_err(|e| {
-            (
-                "spawn_failed",
-                format!("could not make {}: {e}", dir.display()),
-            )
-        })?;
-        let worker = dir.join("worker.cjs");
-        std::fs::write(&worker, CHROMIUM_WORKER)
-            .map_err(|e| ("spawn_failed", format!("could not write the worker: {e}")))?;
-        Ok(vec![node, worker.to_string_lossy().into_owned()])
     }
 
     fn lock(&self) -> std::sync::MutexGuard<'_, HashMap<String, Lane>> {
@@ -360,61 +347,10 @@ impl Lanes {
         Ok(v)
     }
 
-    /// `e2e.open`: starts a lane. Returns its id and its first reply.
-    pub fn open(&self, p: &Value) -> Result<Value, Failure> {
-        self.tidy();
-        let engine = p.get("engine").and_then(Value::as_str).unwrap_or("ekyuma");
-        if engine != "ekyuma" && engine != "chromium" {
-            return Err(("unsupported", format!("there is no {engine} engine")));
-        }
-        let target = p.get("target").and_then(Value::as_str).unwrap_or("");
-        let target = origin_of(target).ok_or((
-            "bad_target",
-            "target is an origin like http://localhost:3000".into(),
-        ))?;
-        let mut allow = vec![target.clone()];
-        for extra in p
-            .get("allow")
-            .and_then(Value::as_array)
-            .into_iter()
-            .flatten()
-        {
-            let o = extra.as_str().and_then(origin_of).ok_or((
-                "bad_target",
-                "allow lists origins like https://api.example.com".to_string(),
-            ))?;
-            if !allow.contains(&o) {
-                allow.push(o);
-            }
-        }
-        if allow.len() > 6 {
-            return Err(("bad_target", "at most 6 origins per lane".into()));
-        }
-        let mut profiles = Vec::new();
-        for name in p
-            .get("profiles")
-            .and_then(Value::as_array)
-            .into_iter()
-            .flatten()
-        {
-            let name = name.as_str().unwrap_or("");
-            profiles.push(match p[LENT_LOGINS].get(name) {
-                Some(lent) => lent_profile(name, lent)?,
-                None => self.profile(name)?,
-            });
-        }
-        if self.lock().len() >= MAX_LANES {
-            return Err((
-                "too_many_lanes",
-                format!("{MAX_LANES} lanes are already running on this computer"),
-            ));
-        }
-        let id = {
-            let mut n = self.counter.lock().unwrap_or_else(|p| p.into_inner());
-            *n += 1;
-            format!("l{}-{}", now(), *n)
-        };
-        let command = if engine == "chromium" {
+    /// Starts the engine's process and reads its first line, which says who it is.
+    fn start_worker(&self, engine: &str) -> Result<(Worker, Value), Failure> {
+        let chromium = engine == "chromium";
+        let command = if chromium {
             self.chromium_command()?
         } else {
             self.command.clone()
@@ -424,7 +360,7 @@ impl Lanes {
             .ok_or(("unsupported", "no worker command".into()))?;
         let mut cmd = Command::new(program);
         cmd.args(args).env_clear();
-        if engine == "chromium" {
+        if chromium {
             for key in CHROMIUM_ENV {
                 if let Some(v) = std::env::var_os(key) {
                     cmd.env(key, v);
@@ -461,6 +397,120 @@ impl Lanes {
                 }
             }
         });
+        let hello = replies
+            .recv_timeout(HELLO_WAIT)
+            .ok()
+            .and_then(|l| serde_json::from_str(&l).ok())
+            .unwrap_or(Value::Null);
+        Ok((
+            Worker {
+                child,
+                stdin,
+                replies,
+            },
+            hello,
+        ))
+    }
+
+    /// Takes a lane out of the map for one call, when it is the caller's. HQ's own chat may also end
+    /// (`any`) a lane somebody else holds.
+    fn take(&self, p: &Value, any: bool) -> Result<Lane, Failure> {
+        let id = p["lane"].as_str().unwrap_or("");
+        let holder = holder_of(p);
+        let mut map = self.lock();
+        map.get(id)
+            .is_some_and(|l| l.holder == holder || (any && holder == HQ))
+            .then(|| map.remove(id))
+            .flatten()
+            .ok_or(("no_lane", "there is no running lane with that id".into()))
+    }
+
+    /// `e2e.open`: starts a lane. Returns its id and its first reply.
+    pub fn open(&self, p: &Value) -> Result<Value, Failure> {
+        self.tidy();
+        let engine = p.get("engine").and_then(Value::as_str).unwrap_or("ekyuma");
+        if engine != "ekyuma" && engine != "chromium" {
+            return Err(("unsupported", format!("there is no {engine} engine")));
+        }
+        let target = p.get("target").and_then(Value::as_str).unwrap_or("");
+        let target = origin_of(target).ok_or((
+            "bad_target",
+            "target is an origin like http://localhost:3000".into(),
+        ))?;
+        let mut allow = vec![target.clone()];
+        for extra in p
+            .get("allow")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+        {
+            let o = extra.as_str().and_then(origin_of).ok_or((
+                "bad_target",
+                "allow lists origins like https://api.example.com".to_string(),
+            ))?;
+            if !allow.contains(&o) {
+                allow.push(o);
+            }
+        }
+        if allow.len() > 6 {
+            return Err(("bad_target", "at most 6 origins per lane".into()));
+        }
+        let holder = holder_of(p).to_string();
+        let mut profiles = Vec::new();
+        for name in p
+            .get("profiles")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+        {
+            let name = name.as_str().unwrap_or("");
+            profiles.push(match p[LENT_LOGINS].get(name) {
+                Some(lent) => lent_profile(name, lent)?,
+                // A login kept on this computer is for the owner's own chat.
+                None if holder != HQ => {
+                    return Err((
+                        "no_profile",
+                        format!("there is no login named {name} to use"),
+                    ));
+                }
+                None => self.profile(name)?,
+            });
+        }
+        let (all, theirs) = {
+            let map = self.lock();
+            let theirs = map.values().filter(|l| l.holder == holder).count();
+            (map.len(), theirs)
+        };
+        if all >= MAX_LANES {
+            return Err((
+                "too_many_lanes",
+                format!("{MAX_LANES} lanes are already running on this computer"),
+            ));
+        }
+        if holder != HQ && theirs >= MAX_PER_HOLDER {
+            return Err((
+                "too_many_lanes",
+                format!("you have {MAX_PER_HOLDER} runs open: finish one first"),
+            ));
+        }
+        let id = {
+            let mut n = self.counter.lock().unwrap_or_else(|p| p.into_inner());
+            *n += 1;
+            format!("l{}-{}", now(), *n)
+        };
+        let (mut worker, mut hello) = self.start_worker(engine)?;
+        if hello["error"] == json!(setup::NO_DRIVER) {
+            worker.kill();
+            self.fetch_driver()?;
+            (worker, hello) = self.start_worker(engine)?;
+        }
+        if hello["hello"] != json!("ekyuma") || hello["protocol"] != json!(PROTOCOL) {
+            worker.kill();
+            return Err((
+                "lane_protocol",
+                "the lane did not say hello in a protocol this host knows".into(),
+            ));
+        }
         let started = now();
         let mut meta = Map::new();
         meta.insert("id".into(), json!(id));
@@ -492,38 +542,27 @@ impl Lanes {
         meta.insert("pane".into(), Value::Null);
         let mut lane = Lane {
             id: id.clone(),
-            child,
-            stdin,
-            replies,
+            holder: holder.clone(),
+            worker,
             next_id: 0,
             last_used: Instant::now(),
             meta,
         };
-        // The worker's first line says who it is; a protocol HQ does not know is not started.
-        let hello = lane.replies.recv_timeout(Duration::from_secs(10)).ok();
-        let hello: Value = hello
-            .as_deref()
-            .and_then(|l| serde_json::from_str(l).ok())
-            .unwrap_or(Value::Null);
-        if hello["hello"] != json!("ekyuma") || hello["protocol"] != json!(PROTOCOL) {
-            lane.kill();
-            return Err((
-                "lane_protocol",
-                "the lane did not say hello in a protocol this host knows".into(),
-            ));
-        }
         let (own, private): (Vec<_>, Vec<_>) =
             allow.iter().cloned().partition(|o| !is_private_host(o));
-        let init = json!({
-            "op": "init",
-            "policy": {
-                "scope": "listed",
-                "allow": own,
-                "allow_private": private,
-                "scripts": engine == "ekyuma" && p.get("scripts").and_then(Value::as_bool) == Some(true),
-            },
-            "profiles": profiles,
+        let on = |key: &str| p.get(key).and_then(Value::as_bool) == Some(true);
+        let mut policy = json!({
+            "scope": "listed",
+            "allow": own,
+            "allow_private": private,
+            "scripts": engine == "ekyuma" && on("scripts"),
         });
+        // Our own engine refuses a request with words it does not know.
+        if engine == "chromium" {
+            policy["services"] = json!(on("services"));
+            policy["target"] = json!(target);
+        }
+        let init = json!({ "op": "init", "policy": policy, "profiles": profiles });
         let reply = match lane.ask(&init) {
             Ok(r) if r["ok"] == json!(true) => r,
             Ok(r) => {
@@ -546,11 +585,11 @@ impl Lanes {
         self.write_meta(&lane.meta);
         self.lock().insert(id.clone(), lane);
         Ok(
-            json!({ "lane": id, "engine": engine, "target": target, "profiles": reply["result"]["profiles"] }),
+            json!({ "lane": id, "engine": engine, "target": target, "holder": holder, "profiles": reply["result"]["profiles"] }),
         )
     }
 
-    /// `e2e.call`: one request to a lane (`open`, `snapshot`, `diff`, `act`, `log`). Returns the
+    /// `e2e.call`: one request to a lane (`open`, `snapshot`, `diff`, `act`, `sign_in`, `log`). Returns the
     /// worker's reply as it is: it already scrubs every secret.
     pub fn call(&self, p: &Value) -> Result<Value, Failure> {
         self.tidy();
@@ -567,11 +606,11 @@ impl Lanes {
             .to_string();
         if !matches!(
             op.as_str(),
-            "open" | "snapshot" | "diff" | "act" | "wait" | "log"
+            "open" | "snapshot" | "diff" | "act" | "sign_in" | "wait" | "log"
         ) {
             return Err((
                 "bad_request",
-                "a lane takes open, snapshot, diff, act, wait or log".into(),
+                "a lane takes open, snapshot, diff, act, sign_in, wait or log".into(),
             ));
         }
         // The host chooses the request id; nothing but the op's own fields passes through.
@@ -579,10 +618,7 @@ impl Lanes {
         if let Some(o) = clean.as_object_mut() {
             o.remove("id");
         }
-        let mut lane = self
-            .lock()
-            .remove(&id)
-            .ok_or(("no_lane", "there is no running lane with that id".into()))?;
+        let mut lane = self.take(p, false)?;
         let result = lane.ask(&clean);
         match result {
             Ok(reply) => {
@@ -605,6 +641,7 @@ impl Lanes {
                             .take(20)
                             .collect::<String>()
                     ),
+                    "sign_in" => "sign in".to_string(),
                     other => other.to_string(),
                 };
                 lane.set("step", json!(short(&step)));
@@ -632,10 +669,7 @@ impl Lanes {
             Some("failed") => "failed",
             _ => "stopped",
         };
-        let mut lane = self
-            .lock()
-            .remove(&id)
-            .ok_or(("no_lane", "there is no running lane with that id".into()))?;
+        let mut lane = self.take(p, true)?;
         let mut trace = Value::Null;
         if let Ok(log) = lane.ask(&json!({ "op": "log", "since": 0 })) {
             let dir = self.browser.join("runs").join(&lane.id);
@@ -652,16 +686,41 @@ impl Lanes {
         Ok(json!({ "closed": id, "state": state, "steps": steps, "trace": trace }))
     }
 
-    /// `e2e.list`: the running lanes, as their files say.
-    pub fn list(&self) -> Value {
+    /// `e2e.list`: the caller's running lanes, as their files say. HQ's own chat sees them all.
+    pub fn list(&self, p: &Value) -> Value {
         self.tidy();
+        let holder = holder_of(p);
         let map = self.lock();
         let mut lanes: Vec<Value> = map
             .values()
+            .filter(|l| holder == HQ || l.holder == holder)
             .map(|l| Value::Object(l.meta.clone()))
             .collect();
         lanes.sort_by_key(|v| v["started_at"].as_u64());
-        json!({ "lanes": lanes, "max": MAX_LANES })
+        // `holders`: this host keeps one tester's lanes from another, which HQ checks before it lets
+        // anybody but its own chat start one.
+        let mut out = json!({ "lanes": lanes, "max": MAX_LANES, "holders": true });
+        if holder == HQ {
+            out["profiles"] = json!(self.profile_names());
+        }
+        out
+    }
+
+    /// The logins kept on this computer, by name, so that a run naming one that is not here is
+    /// stopped before the owner is asked about it.
+    fn profile_names(&self) -> Vec<String> {
+        let Ok(dir) = std::fs::read_dir(self.browser.join("profiles")) else {
+            return Vec::new();
+        };
+        let mut names: Vec<String> = dir
+            .flatten()
+            .filter_map(|e| {
+                let name = e.file_name().into_string().ok()?;
+                name.strip_suffix(".json").map(str::to_string)
+            })
+            .collect();
+        names.sort_unstable();
+        names
     }
 
     /// Stops every lane. A host that dies needs no call: each worker's stdin closes with it and
@@ -710,7 +769,7 @@ pub(crate) fn run(lanes: &Lanes, method: &str, p: &Value) -> Result<Value, Failu
         "e2e.open" => lanes.open(p),
         "e2e.call" => lanes.call(p),
         "e2e.close" => lanes.close(p),
-        "e2e.list" => Ok(lanes.list()),
+        "e2e.list" => Ok(lanes.list(p)),
         other => Err(("unknown_method", format!("no method {other:?}"))),
     }
 }

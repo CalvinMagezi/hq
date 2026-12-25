@@ -512,4 +512,6 @@ fn check(args: &Value) -> Result<()> {
 }
 
 #[cfg(test)]
+pub(crate) mod test_logins;
+#[cfg(test)]
 mod tests;
