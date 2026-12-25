@@ -598,6 +598,9 @@ upd_l_check_failed: "Couldn't check for updates. Couldn't reach the download ser
 upd_l_too_old: "Version {version} needs Android {name} or newer"
 upd_l_too_old_unnamed: "Version {version} needs a newer Android"
 upd_l_not_installed: "Android did not install the update."
+upd_l_reason: "Reason: {reason}"
+upd_l_app_up_to_date: "The app is up to date. Another HQ update is waiting."
+upd_waiting_ok: "Android is waiting for your OK."
 
 # Updates wait for HQ to be free, and a bad version can be pulled (same spec, section 5)
 update_busy_title: "Install now?"

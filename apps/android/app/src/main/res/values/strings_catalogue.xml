@@ -576,6 +576,9 @@
     <string name="upd_l_too_old">Version %1$s needs Android %2$s or newer</string>
     <string name="upd_l_too_old_unnamed">Version %1$s needs a newer Android</string>
     <string name="upd_l_not_installed">Android did not install the update.</string>
+    <string name="upd_l_reason">Reason: %1$s</string>
+    <string name="upd_l_app_up_to_date">The app is up to date. Another HQ update is waiting.</string>
+    <string name="upd_waiting_ok">Android is waiting for your OK.</string>
     <string name="update_busy_title">Install now\?</string>
     <string name="update_busy_chat">HQ is answering a chat.</string>
     <string name="update_busy_backup">HQ is making a backup.</string>

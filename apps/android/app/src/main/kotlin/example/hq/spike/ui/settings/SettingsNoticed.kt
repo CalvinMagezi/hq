@@ -218,7 +218,9 @@ internal fun UpdateGroup(ui: SettingsUi, actions: SettingsActions, checkRow: Boo
         if (checkRow) Row(Modifier.fillMaxWidth().heightIn(min = 56.dp).clickable(enabled = !working, role = Role.Button) { if (confirm) actions.onConfirmInstall() else if (waiting) actions.onPage(SettingsPage.Update) else actions.onCheckUpdate() }.padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(16.dp), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f).padding(vertical = 8.dp)) {
                 Text(stringResource(if (confirm) R.string.upd_row_confirm else if (waiting) R.string.upd_row_install else if (state is UpdateState.Installing) R.string.upd_row_installing else R.string.upd_row_check), style = HqType.BodyBold, color = Mts.Ink)
-                Text(UpdateLogic.wordsFor(context, state), style = HqType.BodySm, color = if (state is UpdateState.Problem || state is UpdateState.Failed) Mts.Amber else Mts.InkMuted)
+                // "Up to date" speaks for the app alone, so it says so while the keyboard, launcher or HQ itself has one waiting.
+                val others = state == UpdateState.UpToDate && ui.secondaryUpdates.values.any { it != example.hq.spike.update.SecondaryState.None }
+                Text(if (others) stringResource(R.string.upd_l_app_up_to_date) else UpdateLogic.wordsFor(context, state), style = HqType.BodySm, color = if (state is UpdateState.Problem || state is UpdateState.Failed) Mts.Amber else Mts.InkMuted)
             }
             if (working) Spinner(20) else Icon(HqIcons.ChevronRight, null, Modifier.size(20.dp), tint = Mts.InkMuted)
         }
