@@ -126,6 +126,7 @@ mod vault_health_api;
 mod verification_api;
 mod waiting;
 mod walk_away_api;
+mod watcher_api;
 mod web_push;
 mod workbench_api;
 mod ws;

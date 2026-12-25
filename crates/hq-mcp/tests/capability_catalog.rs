@@ -7,8 +7,16 @@ use hq_mcp::registry::create_default_registry;
 
 /// Tools the owner's own chat has and the MCP registry does not, on purpose: adding an MCP server
 /// changes HQ itself, and `hq_core::self_management` keeps that to a turn the owner is
-/// behind. `every_advertised_tool_is_in_the_native_catalogue` (hq-agent) holds them to the chat.
-const CHAT_ONLY_TOOLS: &[&str] = &["remote_mcp_add", "settings_show", "pdf_form", "pdf_sign"];
+/// behind. `watcher` is chat only too: what it sets up runs later on its own, so an outside client
+/// does not get to set it up. `every_advertised_tool_is_in_the_native_catalogue` (hq-agent) holds
+/// them to the chat.
+const CHAT_ONLY_TOOLS: &[&str] = &[
+    "remote_mcp_add",
+    "settings_show",
+    "watcher",
+    "pdf_form",
+    "pdf_sign",
+];
 
 #[test]
 fn every_catalog_tool_is_registered() {

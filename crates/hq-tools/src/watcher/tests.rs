@@ -1,0 +1,374 @@
+use std::collections::HashMap;
+use std::sync::Mutex;
+
+use hq_core::watch::{PageRead, WatchWeb};
+use hq_db::watches::{self, Watch};
+
+use super::*;
+
+/// A web that serves what the test put there.
+#[derive(Default)]
+struct FakeWeb {
+    pages: Mutex<HashMap<String, String>>,
+    /// Addresses that answer "not modified" once a copy was read.
+    cached: Mutex<Vec<String>>,
+    down: Mutex<Vec<String>>,
+}
+
+impl FakeWeb {
+    fn set(&self, url: &str, body: &str) {
+        self.pages.lock().unwrap().insert(url.into(), body.into());
+    }
+}
+
+impl WatchWeb for FakeWeb {
+    fn page(&self, url: &str, etag: Option<&str>, _: Option<&str>) -> Result<PageRead, String> {
+        if etag.is_some() && self.cached.lock().unwrap().iter().any(|u| u == url) {
+            return Ok(PageRead {
+                not_modified: true,
+                ..PageRead::default()
+            });
+        }
+        let text = self
+            .pages
+            .lock()
+            .unwrap()
+            .get(url)
+            .cloned()
+            .ok_or("HTTP 404")?;
+        Ok(PageRead {
+            text,
+            etag: Some("v1".into()),
+            ..PageRead::default()
+        })
+    }
+
+    fn site(&self, url: &str) -> Result<bool, String> {
+        Ok(!self.down.lock().unwrap().iter().any(|u| u == url))
+    }
+}
+
+struct Fixture {
+    db: Arc<Database>,
+    vault: tempfile::TempDir,
+    web: Arc<FakeWeb>,
+    senses: Arc<Senses>,
+    tool: WatcherTool,
+}
+
+fn fixture() -> Fixture {
+    let db = Arc::new(Database::open_memory().unwrap());
+    let vault = tempfile::tempdir().unwrap();
+    let web = Arc::new(FakeWeb::default());
+    let senses = Arc::new(Senses {
+        web: web.clone(),
+        vault: vault.path().to_path_buf(),
+        resolve: Arc::new(|_| bail!("no computer is paired")),
+    });
+    let tool = WatcherTool {
+        db: db.clone(),
+        senses: senses.clone(),
+    };
+    Fixture {
+        db,
+        vault,
+        web,
+        senses,
+        tool,
+    }
+}
+
+impl Fixture {
+    async fn make(&self, args: Value) -> Result<Value> {
+        let mut args = args;
+        args["action"] = json!("create");
+        self.tool.execute(args).await
+    }
+
+    fn only(&self) -> Watch {
+        let open = watches::open(&self.db).unwrap();
+        assert_eq!(open.len(), 1, "{open:?}");
+        open[0].clone()
+    }
+
+    fn get(&self, id: &str) -> Watch {
+        watches::get(&self.db, id).unwrap().unwrap()
+    }
+
+    /// Runs a pass as if `secs` had gone by since `id` was due.
+    fn pass(&self, id: &str, secs: i64) -> Swept {
+        let due = self.get(id).next_check_at;
+        sweep(&self.db, &self.senses, due + secs).unwrap()
+    }
+
+    fn lines(&self) -> Vec<String> {
+        self.db
+            .with_conn(|c| {
+                let mut stmt = c.prepare("SELECT line FROM watch_events ORDER BY id")?;
+                let rows = stmt
+                    .query_map([], |r| r.get::<_, String>(0))?
+                    .collect::<rusqlite::Result<Vec<_>>>()?;
+                Ok(rows)
+            })
+            .unwrap()
+    }
+}
+
+#[tokio::test]
+async fn a_page_change_counts_once_two_reads_agree_and_a_clock_never_does() {
+    let f = fixture();
+    f.web
+        .set("https://example.com/p", "Prices\nBean: 10\nRead at 12:00");
+    f.make(json!({"kind": "page", "url": "https://example.com/p", "title": "Prices"}))
+        .await
+        .unwrap();
+    let w = f.only();
+
+    // Only the clock moves: two reads never agree.
+    for minute in 1..=3 {
+        f.web.set(
+            "https://example.com/p",
+            &format!("Prices\nBean: 10\nRead at 12:0{minute}"),
+        );
+        assert_eq!(f.pass(&w.id, 0).fired, 0);
+    }
+
+    f.web
+        .set("https://example.com/p", "Prices\nBean: 12\nRead at 12:05");
+    assert_eq!(f.pass(&w.id, 0).fired, 0, "one read is not enough");
+    f.web
+        .set("https://example.com/p", "Prices\nBean: 12\nRead at 12:06");
+    assert_eq!(f.pass(&w.id, 0).fired, 1);
+    let done = f.get(&w.id);
+    assert_eq!(done.status, watches::DONE);
+    let lines = f.lines();
+    assert!(
+        lines[0].starts_with("Prices: the page changed"),
+        "{lines:?}"
+    );
+    assert!(!lines[0].contains("Bean"), "no page text in the line");
+}
+
+#[tokio::test]
+async fn an_unchanged_reply_confirms_a_change_that_was_waiting() {
+    let f = fixture();
+    f.web.set("https://example.com/p", "one");
+    f.make(json!({"kind": "page", "url": "https://example.com/p"}))
+        .await
+        .unwrap();
+    let w = f.only();
+    f.web.set("https://example.com/p", "one\ntwo");
+    assert_eq!(f.pass(&w.id, 0).fired, 0);
+    f.web
+        .cached
+        .lock()
+        .unwrap()
+        .push("https://example.com/p".into());
+    assert_eq!(f.pass(&w.id, 0).fired, 1);
+}
+
+#[tokio::test]
+async fn a_phrase_that_is_already_there_is_refused_and_one_that_appears_fires() {
+    let f = fixture();
+    f.web
+        .set("https://example.com/j", "Applications are closed");
+    let err = f
+        .make(json!({"kind": "page", "url": "https://example.com/j", "when": "appears", "phrase": "closed"}))
+        .await
+        .unwrap_err()
+        .to_string();
+    assert!(err.contains("already"), "{err}");
+    assert!(watches::open(&f.db).unwrap().is_empty());
+
+    f.make(json!({"kind": "page", "url": "https://example.com/j", "when": "appears", "phrase": "Now  Open"}))
+        .await
+        .unwrap();
+    let w = f.only();
+    f.web
+        .set("https://example.com/j", "Applications are now open");
+    assert_eq!(f.pass(&w.id, 0).fired, 1);
+}
+
+#[tokio::test]
+async fn a_site_is_down_after_three_looks_and_says_when_it_is_back() {
+    let f = fixture();
+    f.make(json!({"kind": "site", "url": "https://example.com"}))
+        .await
+        .unwrap();
+    let w = f.only();
+    f.web
+        .down
+        .lock()
+        .unwrap()
+        .push("https://example.com".into());
+    assert_eq!(f.pass(&w.id, 0).fired, 0);
+    assert_eq!(f.pass(&w.id, 0).fired, 0);
+    assert_eq!(f.pass(&w.id, 0).fired, 1);
+    assert_eq!(f.pass(&w.id, 0).fired, 0, "said once");
+    f.web.down.lock().unwrap().clear();
+    assert_eq!(f.pass(&w.id, 0).fired, 1);
+    assert_eq!(
+        f.get(&w.id).status,
+        watches::WATCHING,
+        "a site watch repeats"
+    );
+    assert_eq!(f.lines().len(), 2);
+}
+
+#[tokio::test]
+async fn a_note_watch_sees_a_write() {
+    let f = fixture();
+    std::fs::create_dir_all(f.vault.path().join("Projects")).unwrap();
+    f.make(json!({"kind": "note", "path": "Projects"}))
+        .await
+        .unwrap();
+    let w = f.only();
+    assert_eq!(f.pass(&w.id, 0).fired, 0);
+    std::fs::write(f.vault.path().join("Projects/a.md"), "hello").unwrap();
+    assert_eq!(f.pass(&w.id, 0).fired, 1);
+}
+
+#[tokio::test]
+async fn a_deadline_and_an_end_are_each_said_once() {
+    let f = fixture();
+    f.web.set("https://example.com/p", "one");
+    f.make(json!({"kind": "page", "url": "https://example.com/p", "title": "Reply", "days": 2}))
+        .await
+        .unwrap();
+    let w = f.only();
+    f.db.with_conn(|c| {
+        c.execute("UPDATE watches SET deadline_at = created_at + 100", [])?;
+        Ok(())
+    })
+    .unwrap();
+    sweep(&f.db, &f.senses, w.created_at + 101).unwrap();
+    sweep(&f.db, &f.senses, w.created_at + 102).unwrap();
+    assert_eq!(f.lines().len(), 1);
+    assert!(f.lines()[0].contains("has not happened"), "{:?}", f.lines());
+    assert_eq!(sweep(&f.db, &f.senses, w.expires_at).unwrap().ended, 1);
+    assert_eq!(f.get(&w.id).status, watches::EXPIRED);
+    assert_eq!(f.lines().len(), 2);
+}
+
+#[tokio::test]
+async fn a_message_watch_waits_for_the_phone_and_only_then_can_fire() {
+    let f = fixture();
+    let out = f
+        .make(json!({"kind": "sms", "from": "Bank", "then": "Add it to the sheet", "repeat": true}))
+        .await
+        .unwrap();
+    assert_eq!(out["status"], "waiting_phone");
+    let w = f.only();
+    let now = w.created_at;
+    assert!(!phone_fired(&f.db, &w.id, now).unwrap(), "not armed yet");
+    assert!(watches::arm(&f.db, &w.id, now).unwrap());
+    assert!(phone_fired(&f.db, &w.id, now + 100).unwrap());
+    assert!(!phone_fired(&f.db, &w.id, now + 101).unwrap(), "too soon");
+    assert!(phone_fired(&f.db, &w.id, now + 200).unwrap());
+
+    let then = watches::claim_then(&f.db).unwrap().unwrap();
+    let prompt = then_prompt(&f.get(&then.watch_id)).unwrap();
+    assert!(prompt.contains("Add it to the sheet"), "{prompt}");
+    assert!(prompt.contains("stays on the owner's phone"), "{prompt}");
+}
+
+#[tokio::test]
+async fn the_server_never_lets_the_phone_fire_a_watch_of_its_own() {
+    let f = fixture();
+    f.make(json!({"kind": "site", "url": "https://example.com"}))
+        .await
+        .unwrap();
+    let w = f.only();
+    assert!(!phone_fired(&f.db, &w.id, w.created_at + 100).unwrap());
+}
+
+#[tokio::test]
+async fn an_unreadable_address_is_refused_and_a_twin_is_not_made() {
+    let f = fixture();
+    let err = f
+        .make(json!({"kind": "page", "url": "https://example.com/missing"}))
+        .await
+        .unwrap_err()
+        .to_string();
+    assert!(err.contains("404"), "{err}");
+    f.make(json!({"kind": "battery", "when": "low", "level": 15}))
+        .await
+        .unwrap();
+    let again = f
+        .make(json!({"kind": "battery", "when": "low", "level": 15}))
+        .await
+        .unwrap();
+    assert!(again["note"].as_str().unwrap().starts_with("Already"));
+    let id = f.only().short_ref().to_string();
+    let out = f
+        .tool
+        .execute(json!({"action": "stop", "id": id}))
+        .await
+        .unwrap();
+    assert_eq!(out["stopped"].as_array().unwrap().len(), 1);
+    assert!(watches::open(&f.db).unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn mail_with_the_computer_asleep_is_kept_and_compared_later() {
+    let f = fixture();
+    let out = f
+        .make(json!({"kind": "mail", "query": "from:someone@example.com"}))
+        .await
+        .unwrap();
+    assert!(out["warning"].as_str().unwrap().contains("could not check"));
+    let w = f.only();
+    assert_eq!(f.pass(&w.id, 0).fired, 0);
+    assert!(f.get(&w.id).failing_since.is_some());
+    // A day of failures is worth one line.
+    let w = f.get(&w.id);
+    let later = w.failing_since.unwrap() + 24 * 60 * 60 + 1;
+    sweep(&f.db, &f.senses, later.max(w.next_check_at)).unwrap();
+    assert_eq!(f.lines().len(), 1);
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn new_mail_fires_once_for_what_was_not_there_before() {
+    use std::os::unix::fs::PermissionsExt;
+
+    use crate::agent_host::scripted::ScriptedHost;
+
+    let dir = tempfile::tempdir().unwrap();
+    let script =
+        "#!/bin/sh\nd=\"$(dirname \"$0\")\"\n[ \"$1\" = exec ] || exit 0\ncat \"$d/mail.json\"\n";
+    let path = dir.path().join("scripted-host");
+    std::fs::write(&path, script).unwrap();
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let inbox = |ids: &[&str]| {
+        let list: Vec<Value> = ids.iter().map(|i| json!({"id": i})).collect();
+        let stdout = json!({ "messages": list }).to_string();
+        let outcome = json!({"program": "gws", "exit_code": 0, "stdout": stdout});
+        std::fs::write(
+            dir.path().join("mail.json"),
+            json!({"id": "1", "result": outcome}).to_string(),
+        )
+        .unwrap();
+    };
+    inbox(&["a"]);
+
+    let db = Arc::new(Database::open_memory().unwrap());
+    let binary = path.clone();
+    let senses = Arc::new(Senses {
+        web: Arc::new(FakeWeb::default()),
+        vault: dir.path().to_path_buf(),
+        resolve: Arc::new(move |_| Ok(Arc::new(ScriptedHost::new(binary.clone())) as _)),
+    });
+    let tool = WatcherTool {
+        db: db.clone(),
+        senses: senses.clone(),
+    };
+    tool.execute(json!({"action": "create", "kind": "mail", "query": "is:unread"}))
+        .await
+        .unwrap();
+    let w = watches::open(&db).unwrap().remove(0);
+    assert_eq!(sweep(&db, &senses, w.next_check_at).unwrap().fired, 0);
+    inbox(&["b", "a"]);
+    let due = watches::get(&db, &w.id).unwrap().unwrap().next_check_at;
+    assert_eq!(sweep(&db, &senses, due).unwrap().fired, 1);
+}

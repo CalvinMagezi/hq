@@ -308,6 +308,8 @@
     <string name="channel_updates_name">Updates</string>
     <string name="channel_updates_description">What HQ finished or noticed</string>
     <string name="channel_updates_line">Silent</string>
+    <string name="channel_watches_name">Watches</string>
+    <string name="channel_watches_description">When something you asked HQ to watch on this phone happens</string>
     <string name="channel_app_updates_name">App updates</string>
     <string name="channel_app_updates_description">A new version of AgentHQ.</string>
     <string name="channel_app_updates_line">Silent</string>
@@ -6949,4 +6951,29 @@
     <string name="term_no_terminals">No terminals yet.</string>
     <string name="term_press_cmd_n">Press Cmd N to open a folder.</string>
     <string name="term_name">Name</string>
+    <string name="watches_title">Watches</string>
+    <string name="watches_home_status">What HQ is waiting to happen</string>
+    <string name="watches_loading">Reading your watches</string>
+    <string name="watches_offline">HQ isn\'t answering, so this list may be old.</string>
+    <string name="watches_empty">Nothing is being watched. Ask HQ in chat, for example: tell me when MTN texts about 100,000 or more.</string>
+    <string name="watches_waiting_until">Waiting until %1$s</string>
+    <string name="watches_needs_tap">Waiting for your tap</string>
+    <string name="watches_on_phone_note">Matched on this phone. Message words never leave it.</string>
+    <plurals name="watches_fired_count">
+        <item quantity="one">Happened %1$s time</item>
+        <item quantity="other">Happened %1$s times</item>
+    </plurals>
+    <string name="watches_turn_on">Turn on</string>
+    <string name="watches_stop">Stop</string>
+    <string name="watches_stop_aria">Stop watching: %1$s</string>
+    <string name="watches_allow_sms">To watch text messages, HQ needs to read them. They stay on this phone.</string>
+    <string name="watches_allow_sms_button">Allow</string>
+    <string name="watches_allow_notifications">To watch app notifications, turn on notification access. Bank and money apps are never read.</string>
+    <string name="watches_allow_notifications_button">Open settings</string>
+    <string name="watch_turn_on_title">Turn on a watch\?</string>
+    <string name="watch_turn_on_body">%1$s: this phone will watch until %2$s. Message words stay on this phone.</string>
+    <string name="watch_fired_public">A watch you set happened</string>
+    <string name="watch_fired_battery">Battery at %1$s%</string>
+    <string name="watch_fired_plugged">Charger plugged in</string>
+    <string name="watch_fired_unplugged">Charger unplugged</string>
 </resources>

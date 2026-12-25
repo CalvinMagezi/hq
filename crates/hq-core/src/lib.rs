@@ -69,6 +69,7 @@ pub mod tokens;
 pub mod tool_bundle;
 pub mod types;
 pub mod walk_away;
+pub mod watch;
 pub mod work_folder;
 
 pub use config::HqConfig;

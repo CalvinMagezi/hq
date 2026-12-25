@@ -133,6 +133,7 @@ pub mod vault_health;
 pub mod vault_reorg;
 pub mod vault_repair;
 pub mod wake;
+pub mod watcher;
 pub mod write_policy;
 
 pub use external_runner::run_external_cli_harness_strict;

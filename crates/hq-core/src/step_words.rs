@@ -289,6 +289,13 @@ fn helper_line(tool: &str, args: &Value) -> Option<StepWords> {
 /// The plain line for one tool call.
 pub fn words(tool_name: &str, arguments: &Value) -> StepWords {
     let (name, args) = unwrap(tool_name, arguments);
+    if name == "watcher" {
+        return StepWords::plain(match args.get("action").and_then(Value::as_str) {
+            Some("create") => "watch_set",
+            Some("stop") => "watch_stopped",
+            _ => "watch_checked",
+        });
+    }
     if matches!(name, "spawn_subagents" | "agent_delegate")
         && let Some(line) = helper_line(name, args)
     {

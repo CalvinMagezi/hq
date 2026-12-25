@@ -42,6 +42,13 @@
   tools: [remind_create]
   needs: [model]
 
+- id: watch-for-it
+  group: tasks
+  says: Tell you when something happens
+  example: Tell me when MTN texts me 100,000
+  tools: [watcher]
+  needs: [model]
+
 - id: whats-next
   group: tasks
   says: Tell you what needs you today

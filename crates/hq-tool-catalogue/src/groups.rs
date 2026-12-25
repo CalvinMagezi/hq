@@ -73,6 +73,7 @@ pub(crate) const CATALOGUE: &[ToolSpec] = &[
     spec("model_control", Surfaces::Chat, model_control).gated(),
     spec("settings_show", Surfaces::Chat, settings_show).gated(),
     spec("routines", Surfaces::Chat, routines).db().gated(),
+    spec("watcher", Surfaces::Chat, watcher).db(),
     // The outside world.
     spec("remote_mcp", Surfaces::Both, remote_mcp_tools),
     spec("web", Surfaces::Mcp, web_tools),
@@ -452,6 +453,13 @@ fn routines(s: &ToolServices) -> Tools {
         hq_tools::reminders::tools::ReminderOrigin::from_identity(&s.db(), id).thread_id
     });
     hq_tools::routines::create_routine_tools(s.db(), s.vault_path.clone(), thread)
+}
+
+/// `watcher`: waits for a page, mail, a computer, a note or the phone, with no model call.
+fn watcher(s: &ToolServices) -> Tools {
+    let senses =
+        hq_tools::watcher::senses(std::sync::Arc::new(web::WatchReach), s.vault_path.clone());
+    hq_tools::watcher::create_watcher_tools(s.db(), senses)
 }
 
 /// Remote MCP servers from `remote_mcp:`. The guardian drops the ones marked
