@@ -1,6 +1,7 @@
 package example.hq.spike.ui.chat
 
 import example.hq.spike.data.ChatEvent
+import java.time.Instant
 
 /** Applies one server event to the open chat. Pure, so the rules can be tested without a phone. */
 object ChatReducer {
@@ -42,7 +43,7 @@ object ChatReducer {
         if (e.threadId == null || e.threadId != state.threadId || e.clientId == null) return state
         val mine = state.messages.any { it.id == e.clientId }
         val messages = if (mine) state.messages.map { if (it.id == e.clientId) it.copy(steer = Steer.Waiting, queued = false) else it }
-        else state.messages + UiMessage(e.clientId, Speaker.User, e.content, steer = Steer.Waiting)
+        else state.messages + UiMessage(e.clientId, Speaker.User, e.content, createdAt = Instant.now().toString(), steer = Steer.Waiting)
         return state.copy(messages = messages)
     }
 
@@ -50,7 +51,7 @@ object ChatReducer {
     private fun steerApplied(state: ChatUiState, e: ChatEvent.SteerApplied): ChatUiState {
         val saved = e.userMessage ?: return state
         if (e.threadId == null || e.threadId != state.threadId) return state
-        val copy = UiMessage.saved(saved.id, Speaker.User, saved.content, marks = Marks(saved.replyTo, saved.starredAt != null, saved.offRecord)).copy(steer = Steer.Used)
+        val copy = UiMessage.saved(saved.id, Speaker.User, saved.content, createdAt = saved.createdAt, marks = Marks(saved.replyTo, saved.starredAt != null, saved.offRecord)).copy(steer = Steer.Used)
         val held = state.messages.any { it.id == e.clientId }
         val messages = when {
             held -> state.messages.map { if (it.id == e.clientId) copy else it }.distinctBy { it.id }
@@ -74,7 +75,7 @@ object ChatReducer {
         val mine = e.clientId != null && e.clientId in pending
         val here = e.threadId != null && (e.threadId == state.threadId || (state.threadId == null && mine))
         if (!here) return state
-        val saved = e.userMessage?.let { UiMessage.saved(it.id, Speaker.User, it.content, marks = Marks(it.replyTo, it.starredAt != null, it.offRecord)) }
+        val saved = e.userMessage?.let { UiMessage.saved(it.id, Speaker.User, it.content, createdAt = it.createdAt, marks = Marks(it.replyTo, it.starredAt != null, it.offRecord)) }
         // An edit made in another tab or on another device replaced a question and what followed it.
         val base = if (!mine && e.replaceFrom != null) state.messages.takeWhile { it.id != e.replaceFrom } else state.messages
         val messages = when {
@@ -123,7 +124,7 @@ object ChatReducer {
         val empty = live.text.isBlank() && steps.isEmpty()
         // HQ's reply to an off-the-record message is off the record too; the saved copy that replaces this one says so as well.
         val offRecord = state.messages.lastOrNull { it.speaker == Speaker.User }?.offRecord == true
-        val message = UiMessage(e.messageId ?: "reply-${state.messages.size}", Speaker.Reply, live.text, steps, offRecord = offRecord, advice = live.advice)
+        val message = UiMessage(e.messageId ?: "reply-${state.messages.size}", Speaker.Reply, live.text, steps, createdAt = Instant.now().toString(), offRecord = offRecord, advice = live.advice)
         val added = !empty && state.messages.none { it.id == message.id }
         return state.copy(
             live = null,

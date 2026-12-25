@@ -276,7 +276,7 @@ private fun Conversation(state: ChatUiState, actions: ChatActions, onMarkReviewe
     val waitingFirst = remember(state.messages) { state.messages.filter { it.queued && it.topic == null }.asReversed() }
     // Helper lines of one piece of work fold into one row; everything else is a bubble. With topics on, the server's cards and markers stand in the list too.
     val folds = remember(state.topics.items, state.topics.away) { state.topics.away?.let { TopicAway.folds(state.topics.items, it.leftAt, it.now) } }
-    val newestFirst = remember(state.messages, state.topics.items, folds) { TopicItems.build(state.messages.filterNot { it.queued }, state.topics.items, folds = folds).asReversed() }
+    val newestFirst = remember(state.messages, state.topics.items, folds) { ChatDays.mark(TopicItems.build(state.messages.filterNot { it.queued }, state.topics.items, folds = folds)).asReversed() }
     val opened = remember { mutableStateMapOf<String, Boolean>() }
     val blocks = rememberBlockActions(state, actions)
     // What a row reads of the chat besides its message: the same object while the draft or the streamed words change, so a row is not drawn again for them.
@@ -437,6 +437,7 @@ internal fun MessageItem(m: UiMessage, ctx: MessageContext, actions: ChatActions
                 onRefreshThread = ctx.onRefreshThread,
             )
         }
+        MessageTime(m)
     }
 }
 

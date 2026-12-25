@@ -1573,6 +1573,7 @@ export const en = {
   chat_off_record_off: "Send off the record",
   chat_off_record_label: "Off the record",
   chat_off_record_waits: "Off-the-record messages send only while HQ is reachable",
+  chat_reply_waits: "A reply goes only when HQ is reachable and idle",
   chat_acted_for_you: "HQ acted for you",
   chat_via_mcp: "via {caller}",
   chat_via_mcp_title: "Asked through HQ's connector by an outside app",
