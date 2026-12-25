@@ -20,6 +20,7 @@ use crate::value_items::{self, RequestState};
 /// Every `source_task` whose action-needed items ask for a permission.
 pub const SOURCES: &[&str] = &[
     crate::owner_approvals::SOURCE,
+    "lockbox",
     "machine-read",
     "mcp-connector",
     "sandbox-grants",
@@ -37,7 +38,7 @@ const WAITING: &str = "state IN ('pending','routed','delivered')";
 /// The sources are written out so the text is constant; a test holds the two lists together.
 const PERMISSION: &str = "(id IN (SELECT item_id FROM owner_approvals)
     OR (kind = 'action_needed' AND source_task IN
-        ('owner-approval','machine-read','mcp-connector','sandbox-grants','self-update',
+        ('owner-approval','lockbox','machine-read','mcp-connector','sandbox-grants','self-update',
          'session-command','session-folders','session-merge','session-publish','spawn-limits')))";
 
 /// The source of a question HQ asks (`ask_owner`): it lets nothing run, but it waits for the owner.

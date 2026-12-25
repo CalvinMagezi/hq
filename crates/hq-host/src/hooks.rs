@@ -147,12 +147,7 @@ pub fn claude_mcp_config_path(dir: &Path, name: &str) -> Option<PathBuf> {
 /// The address and secret in the MCP file of `name`, if it holds them.
 fn session_endpoint(dir: &Path, name: &str) -> Option<(String, String)> {
     let path = claude_mcp_config_path(dir, name)?;
-    let cfg: Value = serde_json::from_str(&fs::read_to_string(path).ok()?).ok()?;
-    let server = cfg.get("mcpServers")?.get(MCP_SERVER_NAME)?;
-    let url = server.get("url")?.as_str()?.to_string();
-    let auth = server.get("headers")?.get("Authorization")?.as_str()?;
-    let token = auth.strip_prefix("Bearer ")?.to_string();
-    Some((url, token))
+    crate::session_mcp::endpoint_in(&fs::read_to_string(path).ok()?)
 }
 
 /// The address and secret stored for `name`, or `None` when the name is not valid or nothing was
@@ -228,25 +223,37 @@ pub fn session_mcp_flags(dir: &Path, name: &str, agent: &str) -> Vec<String> {
     flags
 }
 
-/// The variables that connect `agent` to HQ as session `name`, for the kinds that read their
-/// secret from the environment. Read from the file at every start, so a restarted agent has the
+/// The variables that connect `agent`, and what it runs in its shell, to HQ as session `name`. Read from the file at every start, so a restarted agent has the
 /// secret again without HQ sending it.
 pub fn session_mcp_env(dir: &Path, name: &str, agent: &str) -> Vec<(String, String)> {
     use crate::session_mcp::{
-        OPENCODE_CONFIG_ENV, SESSION_TOKEN_ENV, SessionMcp, opencode_config, session_mcp,
+        OPENCODE_CONFIG_ENV, SESSION_FILE_ENV, SESSION_TOKEN_ENV, SESSION_URL_ENV, SessionMcp,
+        opencode_config, session_mcp,
     };
     let mut env = if is_isolated(dir, name) {
         crate::isolation::env(agent)
     } else {
         Vec::new()
     };
-    let Some(how @ (SessionMcp::CodexFlags | SessionMcp::OpenCodeEnv)) = session_mcp(agent) else {
+    let Some(how) = session_mcp(agent) else {
         return env;
     };
     let Some((url, token)) = session_endpoint(dir, name) else {
         return env;
     };
+    if matches!(how, SessionMcp::ClaudeFile | SessionMcp::CopilotFile) {
+        // These read their secret from a file, so it stays out of the environment: only where the
+        // file is goes there, for `hq lockbox run` in the agent's shell.
+        if let Some(path) = claude_mcp_config_path(dir, name) {
+            env.push((
+                SESSION_FILE_ENV.to_string(),
+                path.to_string_lossy().into_owned(),
+            ));
+        }
+        return env;
+    }
     env.push((SESSION_TOKEN_ENV.to_string(), token));
+    env.push((SESSION_URL_ENV.to_string(), url.clone()));
     if how == SessionMcp::OpenCodeEnv {
         env.push((OPENCODE_CONFIG_ENV.to_string(), opencode_config(&url)));
     }
@@ -409,7 +416,12 @@ mod tests {
         write_mcp_config(dir, "a", "claude", "https://hq.example/mcp", "hqs_abc").unwrap();
         let plain = session_mcp_flags(dir, "a", "claude");
         assert_eq!(plain[0], "--mcp-config");
-        assert!(session_mcp_env(dir, "a", "claude").is_empty());
+        let file = claude_mcp_config_path(dir, "a").unwrap();
+        let hq = [(
+            "HQ_SESSION_FILE".to_string(),
+            file.to_string_lossy().into_owned(),
+        )];
+        assert_eq!(session_mcp_env(dir, "a", "claude"), hq);
 
         set_isolated(dir, "a", true).unwrap();
         let flags = session_mcp_flags(dir, "a", "claude");
@@ -417,10 +429,14 @@ mod tests {
         assert_eq!(flags[2], "--mcp-config");
         assert_eq!(
             session_mcp_env(dir, "a", "claude"),
-            [(
-                "ENABLE_CLAUDEAI_MCP_SERVERS".to_string(),
-                "false".to_string()
-            )]
+            [
+                &[(
+                    "ENABLE_CLAUDEAI_MCP_SERVERS".to_string(),
+                    "false".to_string()
+                )][..],
+                &hq
+            ]
+            .concat()
         );
         // Asked again with nothing said (a restart), it is still isolated.
         assert_eq!(session_mcp_flags(dir, "a", "claude"), flags);

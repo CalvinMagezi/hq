@@ -48,6 +48,9 @@ fn only_the_owners_doors_open_allow_or_switch_on() {
     const DOORS: &[&str] = &[
         "hq-web/src/lockbox_api.rs",
         "hq-cli/src/commands/lockbox.rs",
+        // Turns the owner's signed yes on a card into the permission it was for. The next test holds
+        // it to that.
+        "hq-tools/src/lockbox/door.rs",
     ];
     let found: Vec<_> = users()
         .into_iter()
@@ -63,11 +66,57 @@ fn only_the_owners_doors_open_allow_or_switch_on() {
 }
 
 #[test]
+fn the_card_gives_a_permission_only_for_a_signed_yes() {
+    let (_, text) = users()
+        .into_iter()
+        .find(|(p, _)| p == "hq-tools/src/lockbox/door.rs")
+        .unwrap();
+    let signed = "value_items::is_signed_approval(db, &key)?";
+    let at = text.find("lockbox.allow(").unwrap();
+    assert_eq!(text.matches(".allow(").count(), 1);
+    assert!(!text.contains(".unfreeze(") && !text.contains(".set_on("));
+    // The check is the condition right above.
+    assert!(text[..at].rfind(signed).is_some_and(|c| at - c < 200));
+}
+
+/// Opening without a permission is for a call the owner has just approved, and a pass is the only
+/// thing that leaves: each is named in one place.
+#[test]
+fn opening_on_a_yes_and_lending_a_pass_have_one_door_each() {
+    let naming = |word: &str| -> Vec<String> {
+        let mut out: Vec<_> = users()
+            .into_iter()
+            .filter(|(_, t)| t.contains(word))
+            .map(|(p, _)| p)
+            .collect();
+        out.sort();
+        out
+    };
+    assert_eq!(naming(".open_approved("), ["hq-tools/src/lockbox/door.rs"]);
+    assert_eq!(
+        naming("looking_pass("),
+        [
+            "hq-tools/src/google/lend.rs",
+            "hq-tools/src/google/sign_in.rs"
+        ]
+    );
+    assert_eq!(
+        naming("lend::to_"),
+        [
+            "hq-cli/src/commands/lockbox_run.rs",
+            "hq-web/src/lockbox_pass.rs"
+        ]
+    );
+}
+
+#[test]
 fn values_are_opened_only_where_they_are_put_on_a_request() {
     const SENDERS: &[&str] = &[
         "hq-tools/src/google/mod.rs",
+        "hq-tools/src/google/lend.rs",
         "hq-tools/src/google/sign_in.rs",
         "hq-tools/src/lockbox.rs",
+        "hq-tools/src/lockbox/door.rs",
         "hq-tools-web/src/remote_mcp.rs",
     ];
     let mut found: Vec<_> = users()

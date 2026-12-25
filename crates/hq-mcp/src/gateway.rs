@@ -1048,6 +1048,14 @@ pub fn needs_owner_confirmation(registry: &ToolRegistry, tool: &str, args: &Valu
             .unwrap_or_default();
         return hq_tool_api::office::moves_original(action);
     }
+    // With the owner's keys and sign-ins, looking needs their permission once (`lockbox::door`); what
+    // sends, shares, changes or deletes waits for them each time.
+    if tool == hq_tools::google::TOOL {
+        return hq_tools::google::needs_owner(args);
+    }
+    if tool == hq_tools::lockbox::CALL_TOOL {
+        return hq_tools::lockbox::changes_something(args);
+    }
     if traits::has(tool, Trait::VaultWrite) {
         return touches_system_folder(tool, args);
     }
@@ -3211,6 +3219,11 @@ mod tests {
             "helper_browser",
             // Reviewed: reaches only the part a helper holds a lease on, in a note HQ opened.
             "office_part",
+            // Reviewed: the owner's keys and sign-ins. One card per item before the first look, and
+            // every change is refused (`tests/lockbox_from_outside.rs`).
+            "google",
+            "lockbox",
+            "lockbox_call",
             "report_blocked",
             "report_done",
             "report_review",
@@ -3246,7 +3259,7 @@ mod tests {
             "config_",
             "publish_artifact",
             "artifact",
-            "google",
+            "google_",
         ] {
             assert!(
                 session_allowlist()

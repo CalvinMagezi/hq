@@ -9,6 +9,7 @@
 //! save HQ looks whether the file or folder is shared, and stops if it is.
 
 mod care;
+pub mod lend;
 mod methods;
 mod reply;
 pub mod sign_in;
@@ -24,6 +25,7 @@ use reqwest::{Method, StatusCode};
 use serde_json::{Map, Value, json};
 use url::Url;
 
+use crate::lockbox::door::{self, Door};
 use crate::owner_attestation;
 use care::Care;
 use hq_tool_api::registry::HqTool;
@@ -409,24 +411,22 @@ const DRIVE: &str = "https://www.googleapis.com";
 /// HQ in the owner's Google account.
 pub struct GoogleTool {
     vault: PathBuf,
+    door: Door,
 }
 
 impl GoogleTool {
-    pub fn new(vault: impl Into<PathBuf>) -> Self {
+    pub fn new(vault: impl Into<PathBuf>, door: Door) -> Self {
         Self {
             vault: vault.into(),
+            door,
         }
-    }
-
-    async fn run(&self, lockbox: &Lockbox, call: &Call, asked: bool) -> Result<Value> {
-        let service = methods::service(&call.method).await?;
-        self.run_with(lockbox, call, asked, &service, DRIVE).await
     }
 
     async fn run_with(
         &self,
         lockbox: &Lockbox,
         call: &Call,
+        args: &Value,
         asked: bool,
         service: &methods::Service,
         drive: &str,
@@ -463,17 +463,21 @@ impl GoogleTool {
             (None, None) => None,
         };
 
-        let item = pick(lockbox, &call.account)?.name;
+        let item = pick(lockbox, &call.account)?;
         let access = if looks { Access::Read } else { Access::Change };
-        let mut signed = sign_in::pass(lockbox, &item, access, &call.method).await?;
+        let open = || {
+            self.door
+                .open(lockbox, args, &item, access, &call.method, asked)
+        };
+        let mut signed = sign_in::pass(&open().await?).await?;
         if !looks && !asked {
             stays_private(call, &signed, drive).await?;
         }
         let mut answer = send(&signed, &described.verb, &url, body.clone()).await?;
         if answer.status == StatusCode::UNAUTHORIZED {
             // Google ended the pass early. Nothing was done, so once more with a new one.
-            sign_in::forget_pass(&item);
-            signed = sign_in::pass(lockbox, &item, access, &call.method).await?;
+            sign_in::forget_pass(&item.name);
+            signed = sign_in::pass(&open().await?).await?;
             answer = send(&signed, &described.verb, &url, body).await?;
         }
         if !answer.status.is_success() {
@@ -614,15 +618,42 @@ impl HqTool for GoogleTool {
         }
         let call = Call::parse(&args)?;
         let ask = call.care() == Care::Ask;
+        self.outside_limits(&call, &args)?;
         owner_attestation::require_when(ask, &args)?;
-        self.run(&*hq_lockbox::installed()?, &call, ask).await
+        let service = methods::service(&call.method).await?;
+        self.run_with(
+            &*hq_lockbox::installed()?,
+            &call,
+            &args,
+            ask,
+            &service,
+            DRIVE,
+        )
+        .await
     }
 }
 
 impl GoogleTool {
+    /// What a caller from outside HQ's own chat may not do. Told from the call alone, so a refusal
+    /// never waits for Google.
+    fn outside_limits(&self, call: &Call, args: &Value) -> Result<()> {
+        if !self.door.is_outside() {
+            return Ok(());
+        }
+        if call.care() == Care::Ask && !owner_attestation::granted(args) {
+            bail!(door::NOT_FROM_HERE);
+        }
+        // The vault has rules of its own about who reads and writes there.
+        if !call.file.is_empty() || !call.save_as.is_empty() {
+            bail!("`file` and `save_as` work in HQ's own chat only");
+        }
+        Ok(())
+    }
+
     /// A mistake in a call, said before anybody is asked.
     async fn check(&self, args: &Value) -> Result<()> {
         let call = Call::parse(args)?;
+        self.outside_limits(&call, args)?;
         let meta = pick(&*hq_lockbox::installed()?, &call.account)?;
         if !meta.on {
             return Err(hq_lockbox::LockboxError::Off(meta.name).into());

@@ -392,6 +392,12 @@ pub(crate) async fn dispatch(command: Commands, config: &HqConfig) -> Result<()>
         Commands::Kill => commands::kill::run(config).await,
         Commands::Clean => commands::clean::run(config).await,
         Commands::Browser(action) => commands::browser_login::run(action),
+        #[cfg(unix)]
+        Commands::Lockbox(commands::lockbox::LockboxAction::Run {
+            account,
+            variable,
+            command,
+        }) => commands::lockbox_run::run(config, &account, &variable, &command).await,
         Commands::Lockbox(action) => commands::lockbox::run(action),
         Commands::Chrome { sub, hosts_dir } => commands::chrome::run(&sub, hosts_dir),
         Commands::Service { sub, target } => commands::service::run(config, &sub, &target).await,

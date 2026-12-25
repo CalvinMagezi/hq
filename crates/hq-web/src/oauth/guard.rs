@@ -24,6 +24,7 @@ pub(crate) const MAX_PRINCIPAL_CALLS_PER_MINUTE: i64 = 120;
 /// Session and principal rows share the connector call log, kept apart by these id prefixes.
 const SESSION_LOG_PREFIX: &str = "session:";
 const PRINCIPAL_LOG_PREFIX: &str = "principal:";
+const PASS_LOG_PREFIX: &str = "pass:";
 const RATE_WINDOW_SECS: i64 = 60;
 /// How long a call that needs approval waits before answering "pending". claude.ai's own
 /// tool timeout is not published, so this stays well under a minute.
@@ -182,6 +183,21 @@ pub(crate) async fn principal_call(
     let failed = reply.0.get("error").is_some() || reply.0["result"]["isError"] == true;
     log(&state.db, &key, &call, if failed { "error" } else { "ok" });
     reply
+}
+
+/// Counts one ask for a pass from the Lockbox and says whether it is within `max` a minute.
+pub(crate) fn pass_allowed(db: &hq_db::Database, actor: &str, max: i64) -> bool {
+    let key = format!("{PASS_LOG_PREFIX}{actor}");
+    let call = Call {
+        tool: hq_tools::google::lend::METHOD.into(),
+        args: Value::Null,
+        digest: String::new(),
+        via_hq_call: false,
+        through_read: false,
+    };
+    let ok = !over_limit(db, &key, max, super::now());
+    log(db, &key, &call, if ok { "ok" } else { "rate_limited" });
+    ok
 }
 
 /// An unreadable count fails closed, like the limit itself.

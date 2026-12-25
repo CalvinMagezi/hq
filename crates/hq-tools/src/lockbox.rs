@@ -18,12 +18,14 @@ use std::time::Duration;
 use anyhow::{Context as _, Result, bail};
 use async_trait::async_trait;
 use hq_core::types::ValidationResult;
-use hq_lockbox::{Access, Kind, Lockbox, SendAs, Who};
+use hq_lockbox::{Access, Kind, Lockbox, SendAs};
 use reqwest::Method;
 use serde_json::{Value, json};
 use url::Url;
 
 use crate::owner_attestation;
+pub mod door;
+use door::Door;
 use hq_tool_api::registry::HqTool;
 use hq_tool_api::util::arg_str;
 
@@ -260,14 +262,17 @@ async fn read_reply(mut resp: reqwest::Response) -> Result<Vec<u8>> {
 }
 
 /// Sends `call` with its item on it. The value lives from here to the end of this function.
-async fn send(lockbox: &Lockbox, call: Call) -> Result<Value> {
-    let access = if call.only_reads() {
-        Access::Read
-    } else {
-        Access::Change
-    };
-    // The place is checked on the opened item: only there are its sites proven.
-    let opened = lockbox.open(&call.item, &Who::Hq, access, &call.what())?;
+async fn send(lockbox: &Lockbox, call: Call, door: &Door, args: &Value) -> Result<Value> {
+    let looks = call.only_reads();
+    let access = if looks { Access::Read } else { Access::Change };
+    let item = lockbox.meta(&call.item)?;
+    // Before anybody is asked: a card for a place the item never goes to is no use to the owner.
+    item.require(&call.url)?;
+    // A change got here with the owner's yes to exactly this call (`execute`).
+    let opened = door
+        .open(lockbox, args, &item, access, &call.what(), !looks)
+        .await?;
+    // And again on the opened item: only there are its sites proven.
     opened.meta.require(&call.url)?;
     let (name, value) = opened.secret.header(&opened.meta)?;
     let mut auth = reqwest::header::HeaderValue::from_str(&value)
@@ -356,7 +361,9 @@ fn send_words(send: &SendAs) -> String {
 }
 
 /// What is in the Lockbox, by name.
-pub struct LockboxTool;
+pub struct LockboxTool {
+    pub door: Door,
+}
 
 #[async_trait]
 impl HqTool for LockboxTool {
@@ -388,6 +395,9 @@ impl HqTool for LockboxTool {
     async fn execute(&self, args: Value) -> Result<Value> {
         let lockbox = hq_lockbox::installed()?;
         if arg_str(&args, "action") == "uses" {
+            if self.door.is_outside() {
+                bail!("the record of uses is shown in HQ only");
+            }
             return Ok(json!({"uses": lockbox.uses(MAX_USES)}));
         }
         let items: Vec<Value> = lockbox
@@ -413,7 +423,9 @@ impl HqTool for LockboxTool {
 }
 
 /// One request to a tool of the owner's, with their key on it.
-pub struct LockboxCallTool;
+pub struct LockboxCallTool {
+    pub door: Door,
+}
 
 #[async_trait]
 impl HqTool for LockboxCallTool {
@@ -458,8 +470,11 @@ impl HqTool for LockboxCallTool {
 
     async fn execute(&self, args: Value) -> Result<Value> {
         let call = Call::parse(&args)?;
+        if self.door.is_outside() && !call.only_reads() && !owner_attestation::granted(&args) {
+            bail!(door::NOT_FROM_HERE);
+        }
         owner_attestation::require_when(!call.only_reads(), &args)?;
-        send(&*hq_lockbox::installed()?, call).await
+        send(&*hq_lockbox::installed()?, call, &self.door, &args).await
     }
 }
 

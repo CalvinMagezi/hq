@@ -82,7 +82,7 @@ pub(crate) const CATALOGUE: &[ToolSpec] = &[
     #[cfg(feature = "gws")]
     spec("google_workspace", Surfaces::Mcp, google_workspace),
     spec("github", Surfaces::Both, github),
-    spec("lockbox", Surfaces::Chat, lockbox),
+    spec("lockbox", Surfaces::Both, lockbox),
     spec("advisor", Surfaces::Chat, advisor).db(),
     // The machine.
     spec("coding", Surfaces::Both, coding_files),
@@ -529,12 +529,21 @@ fn github(s: &ToolServices) -> Tools {
     hq_tools::github::create_github_tools(&repos)
 }
 
-/// The owner's keys, by name. The chat only: a helper or an outside agent asks for its own.
+/// The owner's keys, by name. HQ's own chat uses them as it is; whoever comes in over MCP needs the
+/// owner's permission for each one (`lockbox::door`).
 fn lockbox(s: &ToolServices) -> Tools {
+    use hq_tools::lockbox::door::Door;
+    let door = match s.surface {
+        Surface::Chat => Door::Chat,
+        Surface::Mcp => Door::Mcp(s.db()),
+    };
     vec![
-        Box::new(hq_tools::google::GoogleTool::new(s.vault_path.clone())),
-        Box::new(hq_tools::lockbox::LockboxTool),
-        Box::new(hq_tools::lockbox::LockboxCallTool),
+        Box::new(hq_tools::google::GoogleTool::new(
+            s.vault_path.clone(),
+            door.clone(),
+        )),
+        Box::new(hq_tools::lockbox::LockboxTool { door: door.clone() }),
+        Box::new(hq_tools::lockbox::LockboxCallTool { door }),
     ]
 }
 

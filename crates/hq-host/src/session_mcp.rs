@@ -24,6 +24,23 @@ pub const SESSION_MCP_SERVER: &str = "hq-session";
 /// environment.
 pub const SESSION_TOKEN_ENV: &str = "HQ_SESSION_TOKEN";
 
+/// The variable that carries HQ's address beside the secret, for `hq lockbox run` in the agent's shell.
+pub const SESSION_URL_ENV: &str = "HQ_SESSION_URL";
+
+/// The same for the agents whose secret stays in a file: where that file is.
+pub const SESSION_FILE_ENV: &str = "HQ_SESSION_FILE";
+
+/// The address and the secret in such a file.
+pub fn endpoint_in(config: &str) -> Option<(String, String)> {
+    let v: serde_json::Value = serde_json::from_str(config).ok()?;
+    let server = v.get("mcpServers")?.get(SESSION_MCP_SERVER)?;
+    let auth = server.pointer("/headers/Authorization")?.as_str()?;
+    Some((
+        server.get("url")?.as_str()?.to_string(),
+        auth.strip_prefix("Bearer ")?.to_string(),
+    ))
+}
+
 /// The variable opencode reads an inline config from.
 pub const OPENCODE_CONFIG_ENV: &str = "OPENCODE_CONFIG_CONTENT";
 
