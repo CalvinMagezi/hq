@@ -226,16 +226,12 @@ impl LockboxTarget {
                 }
             }
         }
-        let mut kept: Vec<&str> = Vec::new();
+        let mut kept: Vec<hq_lockbox::Meta> = Vec::new();
         for item in &items {
             match self.put_one(lockbox, item, values) {
-                Ok(()) => kept.push(&item.name),
+                Ok(meta) => kept.push(meta),
                 Err(e) => {
-                    // Each of these was absent when this began, so taking it out loses nothing.
-                    for name in kept {
-                        let _ = lockbox.remove(name);
-                    }
-                    return Err(e);
+                    return Err(take_out(lockbox, &kept).unwrap_or(e));
                 }
             }
         }
@@ -247,18 +243,37 @@ impl LockboxTarget {
         lockbox: &hq_lockbox::Lockbox,
         item: &LockboxExtra,
         values: &[(&str, &str)],
-    ) -> hq_lockbox::Result<()> {
+    ) -> hq_lockbox::Result<hq_lockbox::Meta> {
         let mut secret = hq_lockbox::Secret::new();
         for (name, value) in values {
-            secret.set(name, value.trim().to_string())?;
+            secret.set(name, value.to_string())?;
         }
         if let Some(account) = &item.account {
             secret.set(hq_lockbox::field::USERNAME, account.clone())?;
         }
         // An item that turned up since the card was made is not overwritten: the card did not say so.
-        lockbox.put(&self.item_of(item), &secret, self.replaces)?;
-        Ok(())
+        lockbox.put(&self.item_of(item), &secret, self.replaces)
     }
+}
+
+/// Takes out what a store that failed part way had put in, and nothing somebody put there since. Says
+/// what could not be taken out.
+fn take_out(
+    lockbox: &hq_lockbox::Lockbox,
+    kept: &[hq_lockbox::Meta],
+) -> Option<hq_lockbox::LockboxError> {
+    let stayed: Vec<&str> = kept
+        .iter()
+        .filter(|meta| lockbox.meta(&meta.name).is_ok_and(|now| now == **meta))
+        .filter(|meta| lockbox.remove(&meta.name).is_err())
+        .map(|meta| meta.name.as_str())
+        .collect();
+    (!stayed.is_empty()).then(|| {
+        hq_lockbox::LockboxError::Invalid(format!(
+            "not all of it could be stored, and {} stayed in the Lockbox: remove it there",
+            stayed.join(", ")
+        ))
+    })
 }
 
 /// How a `lockbox` request's line starts.

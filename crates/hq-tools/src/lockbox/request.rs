@@ -224,29 +224,13 @@ impl Ask {
 
     /// The same request from the same caller makes the same key. The reason is not in it.
     fn key(&self) -> String {
-        let mut items: Vec<String> = self
-            .target
-            .items()
-            .iter()
-            .map(|i| {
-                format!(
-                    "{}:{}:{}",
-                    i.name,
-                    i.label,
-                    i.account.as_deref().unwrap_or("")
-                )
-            })
-            .collect();
-        items.sort_unstable();
-        let mut sites = self.target.sites.clone();
-        sites.sort_unstable();
-        let parts = [
-            format!("{}ask", door::prefix(&self.who)),
-            format!("{:?}", self.target.send_as),
-            sites.join(","),
-            items.join(","),
-        ];
-        parts.join(&KEY_SEP.to_string())
+        let mut target = self.target.clone();
+        target.sites.sort_unstable();
+        let mut items: Vec<Value> = target.items().iter().map(|i| json!(i)).collect();
+        items.sort_unstable_by_key(Value::to_string);
+        // As JSON, so no label can be written to look like two items.
+        let what = json!([target.send_as, target.sites, items]);
+        format!("{}ask{KEY_SEP}{what}", door::prefix(&self.who))
     }
 
     fn keyed(&self) -> Keyed {

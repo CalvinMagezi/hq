@@ -321,3 +321,18 @@ async fn names_and_reasons_cannot_pretend_to_be_part_of_the_card() {
     }
     assert!(r.cards().is_empty());
 }
+
+#[tokio::test]
+async fn a_value_is_kept_with_its_own_spaces() {
+    let r = rig();
+    *r.computer.file.lock().unwrap() = format!("Password: \" {} \"\n", r.value);
+    let name = unique("acme");
+    let args = r.take_args(&[(&name, "alice")]).await;
+    r.call(args.clone()).await.unwrap();
+    r.approve(0);
+    assert_eq!(r.call(args).await.unwrap()["status"], "saved");
+    let lockbox = installed().unwrap();
+    let got = lockbox.open(&name, &Who::Hq, Access::Read, "test").unwrap();
+    let kept = got.secret.get(field::PASSWORD).unwrap();
+    assert!(kept == format!(" {} ", r.value));
+}

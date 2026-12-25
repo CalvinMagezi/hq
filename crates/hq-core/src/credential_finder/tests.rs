@@ -431,6 +431,13 @@ fn an_address_that_may_be_part_of_a_password_is_not_shown() {
         "pw: sunshine@example.com",
         "pwd = sunshine@example.com",
         "Passcode: sunshine@example.com",
+        "Database password: sunshine@example.com",
+        "Wifi password is sunshine@example.com",
+        "# Password: sunshine@example.com",
+        "## Our password is sunshine@example.com",
+        "Password: sunshine@example.com\n---",
+        "| User | Old password | New password |\n|---|---|---|\n| alice | sunshine@example.com | moon |",
+        "| User | Password |\n|---|---|\n| alice | sunshine@example.com | moon |",
     ] {
         let text = format!("# acme\nPassword: {value}\n\n{line}\n");
         let shown = format!("{:?} {:?}", look(&text), accounts(&text));
@@ -443,4 +450,50 @@ fn a_quote_inside_a_password_is_marked_as_doubtful() {
     assert!(look("Password: 'moon's light'")[0].doubtful);
     assert!(look("Password: \"moon\"light\"")[0].doubtful);
     assert!(!look("Password: \"moonlight\", ask alice")[0].doubtful);
+}
+
+#[test]
+fn a_label_word_that_is_the_password_is_not_shown() {
+    for text in [
+        "# Password: secret\nAPI key: abcdefgh",
+        "Door password is secret, API key: abcdefgh",
+    ] {
+        assert!(!format!("{:?}", look(text)).contains("secret"), "{text}");
+    }
+}
+
+#[test]
+fn a_value_that_may_not_be_exact_is_marked() {
+    for text in [
+        "Password: \"moonlight",
+        "Password: \x60moonlight",
+        "Password: moonlight\"",
+        "https://alice:p%40ss@example.com",
+        "https://alice:moon@light@example.com",
+        r#"{"private_key":"-----BEGIN PRIVATE KEY-----\nAAAA\n-----END PRIVATE KEY-----"}"#,
+    ] {
+        assert!(look(text)[0].doubtful, "{text}");
+    }
+    assert!(!look("https://alice:moonlight@example.com/a@b")[0].doubtful);
+}
+
+#[test]
+fn a_shared_password_goes_only_with_the_list_under_it() {
+    let names = |text: &str| -> Vec<String> {
+        let mut found = look(text);
+        found
+            .remove(0)
+            .accounts
+            .into_iter()
+            .map(|a| a.name)
+            .collect()
+    };
+    let start = "# acme\nShared password: moonlight\n";
+    let list = "- alice@example.com\n  a note\n- bob@example.com\n";
+    let other = "- carol@example.com\n";
+    let both = ["alice@example.com", "bob@example.com"];
+    assert_eq!(names(&format!("{start}\nThe accounts:\n\n{list}")), both);
+    assert_eq!(names(&format!("{start}{list}\nContacts:\n{other}")), both);
+    assert!(names(&format!("{start}\nContacts:\n{other}")).is_empty());
+    assert!(names(&format!("{start}{{\"a\": 1}}\n{other}")).is_empty());
 }

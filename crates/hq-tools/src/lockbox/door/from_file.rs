@@ -101,8 +101,8 @@ impl Move {
             "HQ would only send it, over https, to"
         };
         let doubtful = if self.doubtful {
-            " The value there may not be the password exactly: it holds a space or a backslash, or a \
-             quote ends it early, so part of it may be a note."
+            " The value there may not be the password exactly: it holds a space, a quote or an \
+             escape, or ends early, so part of it may be a note."
         } else {
             ""
         };
@@ -143,8 +143,10 @@ pub(crate) fn store(
     }
     let value = fetch()?;
     // Used up before anything is kept: of two calls at once one goes on, and a stop in between counts.
-    if !value_items::consume_approval(db, &key)? {
-        bail!("the owner's yes to this is over: ask again");
+    spend(db, &key)?;
+    // Stop everything may have shut the Lockbox while the file was read.
+    if let Some(why) = lockbox.trouble() {
+        bail!(why);
     }
     let field = match mv.target.send_as {
         SendAs::Bearer | SendAs::Header(_) => hq_lockbox::field::KEY,

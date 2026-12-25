@@ -33,6 +33,7 @@ const WAIT: Duration = if cfg!(test) {
 const POLL: Duration = Duration::from_millis(500);
 /// Characters of a name put on a card.
 const MAX_NAME_CHARS: usize = 40;
+const KEY_MARK_CHARS: usize = 12;
 
 /// What a caller with no card of its own hears about a change.
 pub const NOT_FROM_HERE: &str = "Not done: from here only looking runs. Sending, sharing, \
@@ -106,7 +107,7 @@ pub fn caller(db: &Database, actor: Option<&str>) -> Result<Who> {
                 shown(&row.host)
             ))
         }
-        Some(Kind::AgentKey) => Who::Agent(format!("{} (its own key)", shown(id))),
+        Some(Kind::AgentKey) => Who::Agent(format!("{} (its own key)", told_apart(id))),
         Some(Kind::Grant) => {
             let label = db
                 .with_conn(|c| hq_db::mcp_connector::list_grants(c, false, 0))?
@@ -136,6 +137,17 @@ pub(crate) fn shown(name: &str) -> String {
         .filter(|c| !c.is_control() && !hq_db::tasks::has_hidden_chars(&c.to_string()))
         .take(MAX_NAME_CHARS)
         .collect()
+}
+
+/// A key's name, with a mark of the whole of it when the card cannot show it whole: two long names that
+/// begin alike are not one caller.
+fn told_apart(id: &str) -> String {
+    let name = shown(id);
+    if name == id {
+        return name;
+    }
+    let digest = hex::encode(<sha2::Sha256 as sha2::Digest>::digest(id));
+    format!("{name}~{}", &digest[..KEY_MARK_CHARS])
 }
 
 fn short(id: &str) -> String {
@@ -209,6 +221,14 @@ fn standing(db: &Database, key: &str) -> Result<Option<Answer>> {
         RequestState::Wait => Some(Answer::Waiting),
         RequestState::Ask => None,
     })
+}
+
+/// Uses up a signed yes that is good for one time, or says that it is over.
+fn spend(db: &Database, key: &str) -> Result<()> {
+    if !value_items::consume_approval(db, key)? {
+        bail!("the owner's yes to this is over: ask again");
+    }
+    Ok(())
 }
 
 /// Puts one card in front of the owner.

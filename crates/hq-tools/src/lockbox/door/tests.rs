@@ -256,3 +256,13 @@ fn callers_of_different_kinds_never_share_a_name() {
     names.dedup();
     assert_eq!(names.len(), 3);
 }
+
+#[test]
+fn two_long_key_names_that_begin_alike_are_two_callers() {
+    let (_tmp, _lockbox, db, _item) = rig();
+    let name = |end: &str| {
+        let key = actors::agent_key(&format!("{}{end}", "a".repeat(MAX_NAME_CHARS)));
+        caller(&db, Some(&key)).unwrap().to_string()
+    };
+    assert_ne!(name("x"), name("y"));
+}

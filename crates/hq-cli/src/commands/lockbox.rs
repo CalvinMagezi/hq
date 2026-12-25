@@ -91,7 +91,7 @@ pub fn run(action: LockboxAction) -> Result<()> {
                 let value = super::browser_login::prompt(&format!("{words} (not shown): "), true)?;
                 typed.push((*field, zeroize::Zeroizing::new(value)));
             }
-            let values: Vec<(&str, &str)> = typed.iter().map(|(f, v)| (*f, v.as_str())).collect();
+            let values: Vec<(&str, &str)> = typed.iter().map(|(f, v)| (*f, v.trim())).collect();
             LockboxTarget {
                 name: name.clone(),
                 label,
