@@ -136,6 +136,10 @@ fn the_prompts_name_ids_and_never_a_title() {
         assert!(p.len() < 2500, "{} bytes", p.len());
     }
     assert!(morning.contains("Stuck on the owner: WK-001"), "{morning}");
+    // The first real one ran three bold paragraphs together, and its first button needed a laptop
+    // that was off.
+    assert!(morning.contains("one task to a line"), "{morning}");
+    assert!(morning.contains("`host_overview`"), "{morning}");
 }
 
 #[test]
