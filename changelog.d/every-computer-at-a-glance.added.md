@@ -1,0 +1,1 @@
+**Every computer at a glance.** `host_overview` with `mode: brief` gives one row per computer: whether it answers, its build, whether a helper can start there, and what would fix it. It is short enough to reach an outside agent whole. A host can now say whether it can sandbox a helper and whether it can update itself.

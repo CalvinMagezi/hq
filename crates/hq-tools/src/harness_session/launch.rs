@@ -866,7 +866,9 @@ async fn launch_with(
     };
     let began = std::time::Instant::now();
     let host = l.host.clone();
-    let launched = blocking(move || host.launch(&request)).await??;
+    let launched = blocking(move || host.launch(&request))
+        .await?
+        .map_err(crate::agent_host::no_sandbox_hint)?;
     let (host, h, name) = (l.host.clone(), harness.clone(), l.session_id.to_string());
     let launched =
         blocking(move || preflight::ensure_started(&host, &h, &name, launched, began)).await??;

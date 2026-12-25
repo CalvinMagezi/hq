@@ -59,6 +59,23 @@ pub enum AgentHostError {
     Api { code: String, message: String },
 }
 
+/// A computer with no sandbox program refuses a normal start. Say what works instead, so the
+/// caller does not try the same thing again.
+pub(crate) fn no_sandbox_hint(error: AgentHostError) -> AgentHostError {
+    match error {
+        AgentHostError::Api { code, message }
+            if code == "sandbox_unavailable" && message.contains("no sandbox program") =>
+        {
+            AgentHostError::Api {
+                code,
+                message: format!(
+                    "{message}. A helper can only run there with sandbox \"off\", which only the owner's own HQ chat can ask them to approve. Start it on another computer, or ask the owner to ask for it there."
+                ),
+            }
+        }
+        other => other,
+    }
+}
 /// `AgentHostError::Api` code for a key name that failed `validate_keys`.
 pub const INVALID_KEYS_CODE: &str = "invalid_keys";
 

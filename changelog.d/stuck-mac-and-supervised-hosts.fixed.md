@@ -1,0 +1,1 @@
+**An old Mac host is no longer stuck for good.** A Mac build from before Mac releases got their own update list could never see a newer one. `host_update` now says so and offers the one reinstall. A start refused for lack of a sandbox says what works instead, and a host restarted by a script's own loop (`HQ_HOST_SUPERVISED=1`) can update itself.

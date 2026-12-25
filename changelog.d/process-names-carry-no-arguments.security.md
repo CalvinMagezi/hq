@@ -1,0 +1,1 @@
+**Process names no longer carry their arguments.** A program that rewrites its own title could put a command line, keys included, into the "busiest programs" list HQ keeps for each computer. The name is now cut before anything that looks like an argument, on the computer and again where HQ stores it.

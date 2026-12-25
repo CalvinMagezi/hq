@@ -260,6 +260,37 @@ fn cannot_update_itself(host: &Host, why: &str, off: Option<&Value>) -> Value {
     })
 }
 
+/// A Mac whose build is too old to ever see another Mac build. Only a Mac can be missing from a
+/// release (Linux builds are published with it), and only a build this old reads the list that has
+/// none.
+fn stranded_mac(found: &Value) -> bool {
+    found["platform_published"] == false
+        && found["update_available"] == true
+        && found["current"]["version"]
+            .as_str()
+            .and_then(crate::host_builds::main_build)
+            .is_some_and(|n| n < crate::host_builds::FIRST_MAC_POINTER_BUILD)
+}
+
+/// The one reinstall that gets a stranded Mac updating again, as a command for `host_run`.
+fn stranded(host: &Host, current: &str) -> Value {
+    let name = host.name();
+    let args = json!({
+        "host": name,
+        "cwd": "/private/tmp",
+        "argv": ["sh", "-c", "curl -fsSL https://agent-hq.online/install.sh | bash -s -- --channel main --no-web && { (sleep 2; launchctl kickstart -k gui/$(id -u)/com.hq.host) >/dev/null 2>&1 & }"],
+        "timeout_secs": 300,
+        "restarts_the_host": true,
+    });
+    json!({
+        "host": name,
+        "can_update": false,
+        "cannot_because": format!("{current} looks for updates in a list that no longer has Mac builds, so it will never see one"),
+        "host_run_args": args,
+        "next": format!("{name} needs one reinstall, then it updates itself again. Call host_run with exactly host_run_args: the owner approves that one command on a card, the installer checks its signature, and the host restarts. Then call host_update check again."),
+    })
+}
+
 /// What the host says about its build and the channel, shaped for the owner's chat.
 pub fn check(host: &Host) -> Result<Value> {
     let found = match host.update_call(UpdateOp::Check, &json!({})) {
@@ -282,6 +313,9 @@ pub fn check(host: &Host) -> Result<Value> {
             .map(str::to_string)
     };
     let (current, latest) = (version("current"), version("latest"));
+    if stranded_mac(&found) {
+        return Ok(stranded(host, current.as_deref().unwrap_or("?")));
+    }
     let can = found["can_update"].as_bool().unwrap_or(false);
     let next = if can {
         format!(
