@@ -1,5 +1,6 @@
 use super::machine::{
-    Ci, CoderDone, CoderRun, Limits, ModelUnavailable, Publish, Steps, SyntaxRejected,
+    Ci, CoderDone, CoderRun, Limits, ModelUnavailable, NothingChanged, Publish, Steps,
+    SyntaxRejected,
 };
 use super::*;
 use crate::harness_session::failover::Kind;
@@ -24,6 +25,10 @@ struct Script {
     clone_error: Option<String>,
     gate: Option<Arc<tokio::sync::Notify>>,
     resumed: Mutex<Vec<(String, String)>>,
+    /// The branch each clone was asked for.
+    bases: Mutex<Vec<Option<String>>>,
+    /// The coder changes no file, so the publish finds nothing.
+    unchanged: bool,
 }
 
 fn done(model: &str) -> CoderDone {
@@ -38,7 +43,13 @@ fn done(model: &str) -> CoderDone {
 
 #[async_trait]
 impl Steps for Script {
-    async fn clone_repo(&self, workspace: &str, _repo: &str) -> Result<PathBuf> {
+    async fn clone_repo(
+        &self,
+        workspace: &str,
+        _repo: &str,
+        base: Option<&str>,
+    ) -> Result<PathBuf> {
+        self.bases.lock().unwrap().push(base.map(str::to_string));
         self.clones.fetch_add(1, Ordering::SeqCst);
         match &self.clone_error {
             Some(e) => bail!("{e}"),
@@ -79,6 +90,12 @@ impl Steps for Script {
             .syntax_rejects
             .fetch_update(Ordering::SeqCst, Ordering::SeqCst, |n| n.checked_sub(1))
             .is_ok();
+        if self.unchanged {
+            return Err(NothingChanged {
+                commit: "abc".into(),
+            }
+            .into());
+        }
         if refused {
             return Err(SyntaxRejected {
                 report: "src/a.rs:2:11: syntax error: unexpected `=`".into(),
@@ -570,14 +587,14 @@ async fn a_message_sent_mid_flight_reaches_the_next_coder_turn_once() {
         finished(&id).await;
         script.code_runs.lock().unwrap()[0]
             .steering
-            .contains(&"use tabs, not spaces".to_string())
+            .contains(&"The owner: use tabs, not spaces".to_string())
     };
     finished(&id).await;
     let runs = script.code_runs.lock().unwrap();
     let carriers = runs.iter().filter(|r| !r.steering.is_empty()).count();
     if reply.is_ok() {
         assert_eq!(carriers, 1, "taken exactly once");
-        assert!(first_had_it || runs[1].steering == ["use tabs, not spaces"]);
+        assert!(first_had_it || runs[1].steering == ["The owner: use tabs, not spaces"]);
     }
 }
 
@@ -600,7 +617,7 @@ async fn steering_sent_while_the_coder_runs_goes_to_the_following_turn_and_a_fin
         }
         tokio::time::sleep(Duration::from_millis(5)).await;
     }
-    let sent = send(&db, &id, "also add a test").unwrap();
+    let sent = send(&db, &id, "also add a test", false).unwrap();
     assert_eq!(sent["pending"], 1);
     assert_eq!(sent["applies"], "after the current coder turn");
     gate.notify_one();
@@ -614,7 +631,7 @@ async fn steering_sent_while_the_coder_runs_goes_to_the_following_turn_and_a_fin
     finished(&id).await;
     let runs = script.code_runs.lock().unwrap();
     assert!(runs[0].steering.is_empty());
-    assert_eq!(runs[1].steering, ["also add a test"]);
+    assert_eq!(runs[1].steering, ["The owner: also add a test"]);
     assert!(events(&db, &id).iter().any(|(k, _)| k == "steering_queued"));
     assert!(
         events(&db, &id)
@@ -622,7 +639,7 @@ async fn steering_sent_while_the_coder_runs_goes_to_the_following_turn_and_a_fin
             .any(|(k, _)| k == "steering_applied")
     );
     assert!(
-        send(&db, &id, "more")
+        send(&db, &id, "more", false)
             .unwrap_err()
             .to_string()
             .contains("has finished")
@@ -935,8 +952,8 @@ async fn a_takeover_that_cannot_reach_its_branch_blocks_with_the_reason() {
     // The default `resume_branch` refuses; a plain session never calls it.
     #[async_trait]
     impl Steps for NoResume {
-        async fn clone_repo(&self, w: &str, r: &str) -> Result<PathBuf> {
-            self.0.clone_repo(w, r).await
+        async fn clone_repo(&self, w: &str, r: &str, _base: Option<&str>) -> Result<PathBuf> {
+            self.0.clone_repo(w, r, _base).await
         }
         fn models(&self) -> Vec<String> {
             vec![]
@@ -1346,4 +1363,82 @@ async fn a_failure_while_online_is_reported_not_retried() {
         .await;
     assert!(out.ok().unwrap().is_err());
     assert_eq!(calls.load(Ordering::SeqCst), 1);
+}
+
+#[tokio::test]
+async fn a_run_that_changes_nothing_reports_what_it_found_instead_of_blocking() {
+    let db = db();
+    let display = task(&db);
+    let script = Arc::new(Script {
+        unchanged: true,
+        ..Script::default()
+    });
+    script.code_results.lock().unwrap().push_back(Ok(CoderDone {
+        summary: "The form skips the check at app/form.ts:12.".into(),
+        ..done("m")
+    }));
+    let id = start(
+        &db,
+        script.clone(),
+        prompt_args(json!({ "task_id": display })),
+    )
+    .await
+    .unwrap();
+    finished(&id).await;
+    let row = edge(&db, &id);
+    assert_eq!(row.phase, "ready_for_review");
+    assert_eq!(row.blocked_reason, None);
+    assert_eq!(row.pr_url, None);
+    assert_eq!(
+        row.report.as_deref(),
+        Some("The form skips the check at app/form.ts:12.")
+    );
+    assert!(!events(&db, &id).iter().any(|(k, _)| k == "blocked"));
+    assert_eq!(task_of(&db, &display).status, t::STATUS_READY_FOR_REVIEW);
+    assert_eq!(view(&db, &id).unwrap()["report"], row.report.unwrap());
+}
+
+#[tokio::test]
+async fn work_that_names_another_branch_starts_only_once_it_says_which_to_start_from() {
+    let db = db();
+    let script = Arc::new(Script::default());
+    let ask = json!({ "goal": "Fix the gate on branch feat/website-final-spec" });
+    let e = start(&db, script.clone(), prompt_args(ask.clone()))
+        .await
+        .unwrap_err()
+        .to_string();
+    assert!(e.contains("base: \"feat/website-final-spec\""), "{e}");
+    assert_eq!(script.clones.load(Ordering::SeqCst), 0);
+
+    let mut args = prompt_args(ask);
+    args["base"] = json!("feat/website-final-spec");
+    let id = start(&db, script.clone(), args).await.unwrap();
+    finished(&id).await;
+    assert_eq!(
+        script.bases.lock().unwrap().as_slice(),
+        [Some("feat/website-final-spec".to_string())]
+    );
+    assert_eq!(
+        script.code_runs.lock().unwrap()[0].source,
+        "example/app at `feat/website-final-spec`"
+    );
+}
+
+#[test]
+fn only_a_branch_named_as_one_is_read_from_the_text() {
+    for (text, want) in [
+        ("audit origin/staging today", Some("staging")),
+        (
+            "verify the branch `fix/login-redirect`.",
+            Some("fix/login-redirect"),
+        ),
+        ("push a new branch hq/fix-login", None),
+        ("branch protection is off; fix feat of the parser", None),
+        ("fix the login", None),
+    ] {
+        assert_eq!(branch_in(text).as_deref(), want, "{text}");
+    }
+    let base = |v: Value| base_for(&v, &["see branch feat/x"]);
+    assert_eq!(base(json!({ "base": "default" })).unwrap(), None);
+    assert!(base(json!({ "base": "../x" })).is_err());
 }

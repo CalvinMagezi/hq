@@ -161,7 +161,12 @@ pub fn summary(args: &Value) -> Vec<(&'static str, String)> {
     );
     push(
         "Repository",
-        arg(args, "repo").map(|r| one_line(r, MAX_VALUE_CHARS)),
+        arg(args, "repo").map(|r| {
+            let base = arg(args, "base")
+                .map(|b| format!(" (from {b})"))
+                .unwrap_or_default();
+            one_line(&format!("{r}{base}"), MAX_VALUE_CHARS)
+        }),
     );
     push("Branch", branch_row(args));
     push("Task", task_row(args));

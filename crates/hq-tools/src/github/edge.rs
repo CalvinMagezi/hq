@@ -19,6 +19,8 @@ pub struct Live {
     write_repos: Vec<String>,
     /// Bytes each session's clone downloaded, by workspace, until the machine reads them.
     downloaded: std::sync::Mutex<std::collections::HashMap<String, u64>>,
+    /// The commit each session's clone turned out to be, by workspace.
+    commits: std::sync::Mutex<std::collections::HashMap<String, String>>,
 }
 
 impl Live {
@@ -27,6 +29,7 @@ impl Live {
             coder,
             write_repos,
             downloaded: Default::default(),
+            commits: Default::default(),
         }
     }
 }
@@ -51,10 +54,18 @@ pub(super) fn tail_text(reply: &Value) -> String {
 
 #[async_trait]
 impl Steps for Live {
-    async fn clone_repo(&self, workspace: &str, repo: &str) -> Result<PathBuf> {
-        let reply = GithubCloneTool
-            .execute(json!({ "repo": repo, "refresh": true, "workspace": workspace }))
-            .await?;
+    async fn clone_repo(&self, workspace: &str, repo: &str, base: Option<&str>) -> Result<PathBuf> {
+        let mut args = json!({ "repo": repo, "refresh": true, "workspace": workspace });
+        if let Some(base) = base {
+            args["branch"] = json!(base);
+        }
+        let reply = GithubCloneTool.execute(args).await?;
+        if let Some(commit) = reply["commit"].as_str() {
+            self.commits
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .insert(workspace.to_string(), commit.to_string());
+        }
         let path = reply["path"]
             .as_str()
             .map(PathBuf::from)
@@ -70,6 +81,13 @@ impl Steps for Live {
             .unwrap_or_else(|e| e.into_inner())
             .insert(workspace.to_string(), bytes);
         Ok(path)
+    }
+
+    fn cloned_commit(&self, workspace: &str) -> Option<String> {
+        self.commits
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .remove(workspace)
     }
 
     async fn clone_bytes(&self, workspace: &str) -> u64 {

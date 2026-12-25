@@ -15,7 +15,7 @@ use super::app::{AppClient, AppRecord, Step, Store};
 use super::changes::{Change, changes};
 use super::tarball::{Base, load_base};
 use super::{API_HOST_URL, InFlight, clone_root, records_root, repo, text};
-use crate::harness_session::edge::machine::SyntaxRejected;
+use crate::harness_session::edge::machine::{NothingChanged, SyntaxRejected};
 use hq_tool_api::registry::HqTool;
 
 /// The token's own variable, never the read-only `GH_TOKEN` or `GITHUB_TOKEN`.
@@ -210,7 +210,10 @@ impl GithubWriteTool {
                 .await??
         };
         if found.is_empty() {
-            bail!("nothing changed since commit {}", base.commit);
+            return Err(NothingChanged {
+                commit: base.commit,
+            }
+            .into());
         }
         syntax_gate(&found).await?;
         let api = Api::new(&self.api_base, &request.repo, token)?;
@@ -218,7 +221,7 @@ impl GithubWriteTool {
         let pushed = publish(&api, &request, &base, &found, &records).await?;
         // Even when nothing new was pushed: an earlier call may have pushed and then failed to open it.
         let pr = match request.open_pr {
-            true => Some(open_pr(&api, &request).await?),
+            true => Some(open_pr(&api, &request, base.git_ref.as_deref()).await?),
             false => None,
         };
         Ok(reply(&request, pushed.as_ref(), &found, pr))
@@ -608,15 +611,28 @@ async fn open_pr_url(api: &Api, req: &Request) -> Result<Option<String>> {
         .map(str::to_string))
 }
 
-/// The open pull request for the branch, or a new one against the default branch.
-async fn open_pr(api: &Api, req: &Request) -> Result<String> {
+/// The open pull request for the branch, or a new one. A checkout fetched from another branch of
+/// the owner's asks to merge back into that branch; anything else, into the default branch.
+async fn open_pr(api: &Api, req: &Request, fetched_from: Option<&str>) -> Result<String> {
     if let Some(url) = open_pr_url(api, req).await? {
         return Ok(url);
     }
-    let info = api.need(Method::GET, "", None, &[200]).await?;
-    let default_branch = str_field(&info, "/default_branch")?;
-    let body =
-        json!({"title": req.title, "head": req.branch, "base": default_branch, "body": req.body});
+    let base = match fetched_from.filter(|r| !r.starts_with("hq/")) {
+        // A tag or a commit id is not a branch, and no pull request can point at one.
+        Some(r)
+            if api
+                .call(Method::GET, &format!("git/ref/heads/{r}"), None, &[200])
+                .await?
+                .is_some() =>
+        {
+            r.to_string()
+        }
+        _ => {
+            let info = api.need(Method::GET, "", None, &[200]).await?;
+            str_field(&info, "/default_branch")?.to_string()
+        }
+    };
+    let body = json!({"title": req.title, "head": req.branch, "base": base, "body": req.body});
     let pr = api.need(Method::POST, "pulls", Some(body), &[201]).await?;
     Ok(str_field(&pr, "/html_url")?.to_string())
 }
