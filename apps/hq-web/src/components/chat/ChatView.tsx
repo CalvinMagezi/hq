@@ -52,6 +52,8 @@ import { lookupMessages } from '~/lib/topicsFeed'
 import { useTopicsChat } from './useTopicsChat'
 import { useOpenTopicFromRoute } from './useOpenTopicFromRoute'
 import { TopicPane } from './TopicPane'
+import { StreamPane } from './StreamPane'
+import { useStreamView } from '~/lib/streams'
 import { newestSaved } from './useTopicsFeed'
 import { useChatOpen } from './useChatOpen'
 import { loadMessages } from '~/lib/threadApi'
@@ -160,6 +162,22 @@ export function ChatView({ active, threadId, openTopic }: Props) {
   useOpenTopicFromRoute(topics.on, openTopic?.id, openTopic?.at, topics.open)
   const { card: awayCard, clear: clearAway, foldsUndone } = useAwayCard(topics.list?.feed.items)
 
+  // While the main chat replies, a send starts its own job unless the owner says it is for this one. A
+  // reply that is asking for something gets the answer by default.
+  const [busyChoice, setBusyChoice] = useState<'new' | 'add' | null>(null)
+  useEffect(() => {
+    if (!liveTurn) setBusyChoice(null)
+  }, [liveTurn])
+  const busy =
+    liveTurn && activeThreadId && activeThreadId === mainThreadId && !editing && !offRecord ? (busyChoice ?? (waitingRequests > 0 ? 'add' : 'new')) : undefined
+  const streamOpen = useStreamView((s) => s.opened)
+  const closeStream = useStreamView((s) => s.close)
+  // Its state moves on while the pane is open: read it from the card's message.
+  const streamMark = useMemo(
+    () => (streamOpen ? ([...messages].reverse().find((m) => m.stream?.threadId === streamOpen.threadId)?.stream ?? streamOpen) : null),
+    [streamOpen, messages],
+  )
+
   const guard = useEditGuard(topics.on, activeThreadId)
   const { sendChat, handleSend, startEdit, regenerate, handleStop, handleSendNow, editLast } = useChatSend({
     activeThreadId,
@@ -167,6 +185,7 @@ export function ChatView({ active, threadId, openTopic }: Props) {
     setActiveThread,
     messages,
     liveTurn,
+    beside: busy === 'new',
     connected,
     connState,
     send,
@@ -464,6 +483,8 @@ export function ChatView({ active, threadId, openTopic }: Props) {
           onEditLast={editLast}
           onCancelEdit={editing ? stopEditing : undefined}
           running={!!liveTurn}
+          busy={busy}
+          onBusy={setBusyChoice}
           canQueue={outboxChat.enabled && !!activeThreadId && !editing && !replyTo && !offRecord}
           replyTo={replyTo ? { role: replyTo.role, text: replyTo.content } : null}
           onCancelReply={() => setReplyTo(null)}
@@ -495,6 +516,10 @@ export function ChatView({ active, threadId, openTopic }: Props) {
       onOpen={topics.open}
     />
   ) : undefined
+  // A job's card opens its own chat in the same place.
+  const streamPage = streamMark ? (
+    <StreamPane key={streamMark.threadId} stream={streamMark} connected={connected} connState={connState} send={send} outbox={outboxChat} onClose={closeStream} />
+  ) : undefined
   const side = activeThreadId ? (
     <WorkPane
       pane={pane}
@@ -519,10 +544,10 @@ export function ChatView({ active, threadId, openTopic }: Props) {
       <Panes
         detail={detail}
         detailLabel={title}
-        side={topicPage ?? (pane.open ? side : undefined)}
+        side={streamPage ?? topicPage ?? (pane.open ? side : undefined)}
         sideLabel={t('chat_pane_toggle')}
         showDetail
-        sideOpen={pane.open || !!topicPage}
+        sideOpen={pane.open || !!topicPage || !!streamPage}
         className="hq-chat-panes"
         resizeKey="chat"
       />

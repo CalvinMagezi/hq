@@ -31,6 +31,7 @@ fn request_with(screen: Option<ScreenShare>) -> ChatRequest {
         topic: Default::default(),
         screen,
         shared: None,
+        new_stream: false,
     }
 }
 

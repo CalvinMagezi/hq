@@ -226,7 +226,7 @@ const MESSAGE_WHERE: &str = "WHERE chat_fts MATCH ?1
             AND m.off_record = 0
             AND (?7 IS NULL OR COALESCE(m.recorded_via, th.platform) = ?7)
             AND (?10 IS NULL OR th.platform = ?10)
-            AND (?2 IS NOT NULL OR th.thread_type <> 'machine')
+            AND (?2 IS NOT NULL OR th.thread_type NOT IN ('machine', 'stream'))
             AND (?8 IS NULL
                  OR (?8 = 'files' AND (instr(m.content, '<hq-attachments>') > 0
                                        OR instr(COALESCE(m.meta, ''), '\"files\"') > 0))
@@ -460,7 +460,7 @@ fn run_fold_query(conn: &Connection, fts: &str, f: &Filters) -> Result<Vec<FoldH
            JOIN chat_threads th ON th.thread_id = t.thread_id
           WHERE fold_fts MATCH ?1 AND (?2 IS NULL OR t.thread_id = ?2)
             AND (?4 IS NULL OR th.platform = ?4)
-            AND (?2 IS NOT NULL OR th.thread_type <> 'machine')
+            AND (?2 IS NOT NULL OR th.thread_type NOT IN ('machine', 'stream'))
             AND (?5 OR th.private = 0)
             AND (?6 IS NULL OR th.platform = ?6)
           ORDER BY bm25(fold_fts)
@@ -522,7 +522,7 @@ pub fn search_folds_by_meaning(
            JOIN thread_folds t ON t.id = e.fold_id
            JOIN chat_threads th ON th.thread_id = t.thread_id
           WHERE e.model = ?1 AND (?2 IS NULL OR e.thread_id = ?2)
-            AND (?2 IS NOT NULL OR th.thread_type <> 'machine')
+            AND (?2 IS NOT NULL OR th.thread_type NOT IN ('machine', 'stream'))
             AND (?3 OR th.private = 0)
             AND (?4 IS NULL OR th.platform = ?4)
           LIMIT 5000",

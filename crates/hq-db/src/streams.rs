@@ -1,0 +1,163 @@
+//! Work streams (`docs/WORK_STREAMS.md`): a job the owner gave while the main chat was still
+//! replying, answered in a chat of its own beside it. The row says where it came from and how far
+//! it got. Its state is also written on the owner's message that started it (`meta.stream`), so
+//! every app draws the same card from the chat it already loads.
+
+use anyhow::Result;
+use rusqlite::{Connection, OptionalExtension, Row, params};
+use serde_json::{Value, json};
+
+use crate::chat::STREAM_THREAD_TYPE;
+
+/// A reply is running there, or a helper it started still is.
+pub const RUNNING: &str = "running";
+/// It left a request for the owner's OK.
+pub const WAITING: &str = "waiting";
+pub const DONE: &str = "done";
+pub const FAILED: &str = "failed";
+pub const STOPPED: &str = "stopped";
+
+/// The message meta key, on the owner's message and on the answer that comes back.
+pub const META_KEY: &str = "stream";
+
+/// The most that run beside the main chat at once. HQ can be a phone: each one is a model call, its
+/// tools and its memory, and more than a few answers at once are hard to follow anyway.
+pub const MAX_RUNNING: i64 = 3;
+
+/// One stream.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Stream {
+    pub thread_id: String,
+    pub home_thread: String,
+    pub fork_message_id: String,
+    pub title: String,
+    pub status: String,
+}
+
+impl Stream {
+    /// Whether the home chat still waits for its answer.
+    pub fn open(&self) -> bool {
+        matches!(self.status.as_str(), RUNNING | WAITING)
+    }
+}
+
+/// The mark written on a message about a stream.
+pub fn mark(thread_id: &str, title: &str, status: &str) -> Value {
+    json!({ "thread_id": thread_id, "title": title, "status": status })
+}
+
+/// Makes the chat a stream runs in. It becomes a stream with [`add`], once the message that
+/// started it is saved.
+pub fn create_chat(conn: &Connection, title: &str) -> Result<String> {
+    Ok(crate::chat::create_thread(conn, title, "user", STREAM_THREAD_TYPE)?.thread_id)
+}
+
+/// Records a running stream.
+pub fn add(
+    conn: &Connection,
+    thread_id: &str,
+    home_thread: &str,
+    fork_message_id: &str,
+    title: &str,
+    now: &str,
+) -> Result<()> {
+    conn.execute(
+        "INSERT INTO work_streams (thread_id, home_thread, fork_message_id, title, status, created_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+        params![thread_id, home_thread, fork_message_id, title, RUNNING, now],
+    )?;
+    Ok(())
+}
+
+const COLUMNS: &str = "thread_id, home_thread, fork_message_id, title, status";
+
+fn from_row(row: &Row) -> rusqlite::Result<Stream> {
+    Ok(Stream {
+        thread_id: row.get(0)?,
+        home_thread: row.get(1)?,
+        fork_message_id: row.get(2)?,
+        title: row.get(3)?,
+        status: row.get(4)?,
+    })
+}
+
+/// The stream whose chat is `thread_id`, if it is one.
+pub fn of(conn: &Connection, thread_id: &str) -> Result<Option<Stream>> {
+    Ok(conn
+        .query_row(
+            &format!("SELECT {COLUMNS} FROM work_streams WHERE thread_id = ?1"),
+            [thread_id],
+            from_row,
+        )
+        .optional()?)
+}
+
+/// The chat `thread_id` reports to: the main chat for a stream, itself for every other chat. What
+/// outlives a job (a reminder, a routine) belongs there.
+pub fn home_of(conn: &Connection, thread_id: &str) -> Result<String> {
+    Ok(of(conn, thread_id)?.map_or_else(|| thread_id.to_string(), |s| s.home_thread))
+}
+
+/// How many streams are at work.
+pub fn running_count(conn: &Connection) -> Result<i64> {
+    Ok(conn.query_row(
+        "SELECT COUNT(*) FROM work_streams WHERE status = ?1",
+        [RUNNING],
+        |r| r.get(0),
+    )?)
+}
+
+/// The streams whose answer the home chat still waits for, oldest first.
+pub fn unfinished(conn: &Connection) -> Result<Vec<Stream>> {
+    let mut stmt = conn.prepare(&format!(
+        "SELECT {COLUMNS} FROM work_streams WHERE status IN (?1, ?2) ORDER BY created_at, rowid"
+    ))?;
+    let rows = stmt.query_map([RUNNING, WAITING], from_row)?;
+    Ok(rows.collect::<rusqlite::Result<_>>()?)
+}
+
+/// Moves an unfinished stream to `status`. False when it was already over, so two callers cannot
+/// both report its end.
+pub fn settle(conn: &Connection, stream: &Stream, status: &str, now: &str) -> Result<bool> {
+    let ended = (!matches!(status, RUNNING | WAITING)).then_some(now);
+    let moved = conn.execute(
+        "UPDATE work_streams SET status = ?2, ended_at = ?3
+          WHERE thread_id = ?1 AND status IN (?4, ?5)",
+        params![stream.thread_id, status, ended, RUNNING, WAITING],
+    )? > 0;
+    if moved {
+        remark(conn, stream, status)?;
+    }
+    Ok(moved)
+}
+
+/// Puts a stream back to work: the owner added to it. False when it was running already.
+pub fn reopen(conn: &Connection, stream: &Stream) -> Result<bool> {
+    let moved = conn.execute(
+        "UPDATE work_streams SET status = ?2, ended_at = NULL
+          WHERE thread_id = ?1 AND status <> ?2",
+        params![stream.thread_id, RUNNING],
+    )? > 0;
+    if moved {
+        remark(conn, stream, RUNNING)?;
+    }
+    Ok(moved)
+}
+
+/// Writes the state on the message that started the stream.
+fn remark(conn: &Connection, stream: &Stream, status: &str) -> Result<()> {
+    conn.execute(
+        "UPDATE chat_messages SET meta = json_set(meta, '$.stream.status', ?2)
+          WHERE message_id = ?1 AND json_valid(meta)",
+        params![stream.fork_message_id, status],
+    )?;
+    Ok(())
+}
+
+/// Whether nothing was written in the stream since `before` (RFC 3339).
+pub fn quiet_since(conn: &Connection, thread_id: &str, before: &str) -> Result<bool> {
+    crate::topics::dispatch::quiet_since(conn, thread_id, before)
+}
+
+#[cfg(test)]
+mod tests;

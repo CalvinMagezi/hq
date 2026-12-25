@@ -47,7 +47,7 @@ class HqServices private constructor(private val app: Context) {
 
     /** Chat messages written offline or behind a running reply; [chatSender] sends them when the phone is back online or the reply ends. */
     val chatOutbox = ChatOutbox(java.io.File(app.filesDir, CHAT_OUTBOX_FILE))
-    val chatSender = ChatOutboxSender(chatOutbox, send = { e -> connection.sendChat(e.content, e.threadId, e.clientId, files = e.files, source = e.source, marks = SendMarks(topic = e.topic), shared = e.shared) })
+    val chatSender = ChatOutboxSender(chatOutbox, send = { e -> connection.sendChat(e.content, e.threadId, e.clientId, files = e.files, source = e.source, marks = SendMarks(topic = e.topic, newStream = e.newStream), shared = e.shared) })
 
     private val financePrefs = FinancePrefs(app)
     private val smsInbox = AndroidSmsReader(app)

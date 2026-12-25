@@ -1,4 +1,5 @@
 import { memo } from 'react'
+import { StreamCard, StreamFrom } from './StreamCard'
 import { Zap } from 'lucide-react'
 import { t } from '~/strings'
 import type { ThreadMessage } from '~/store/threadStore'
@@ -81,6 +82,7 @@ export const MessageRow = memo(function MessageRow({ m, quoted, quick, picking, 
   return (
     <StreamErrorBoundary plainText={m.content} resetKey={m.content}>
       <PickRow id={m.messageId} picking={picking} pickable={pickable}>
+        {m.stream && m.role === 'assistant' && <StreamFrom mark={m.stream} />}
         <ChatBubble
           message={{
             id: m.messageId,
@@ -126,6 +128,7 @@ export const MessageRow = memo(function MessageRow({ m, quoted, quick, picking, 
           onScrub={can.scrub ? () => acts.scrub(m) : undefined}
           onFold={can.fold ? () => acts.fold(m.messageId) : undefined}
         />
+        {m.stream && m.role === 'user' && <StreamCard mark={m.stream} />}
         {m.steering && (
           <p className="hq-steer-line" role="status">
             {t(m.steering === 'waiting' ? 'chat_steer_waiting' : 'chat_steer_used')}

@@ -30,6 +30,7 @@ fn request(tid: &str, text: &str, client_id: &str) -> ChatRequest {
         topic: Default::default(),
         screen: None,
         shared: None,
+        new_stream: false,
     }
 }
 

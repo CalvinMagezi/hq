@@ -357,7 +357,12 @@ fn tasks(s: &ToolServices) -> Tools {
             s.vault_path.clone(),
             vault,
             s.db(),
-            s.web_thread(),
+            // A task made in a work stream is linked to, and reports to, the main chat.
+            s.web_thread().map(|thread| {
+                s.db()
+                    .with_conn(|c| hq_db::streams::home_of(c, &thread))
+                    .unwrap_or(thread)
+            }),
         ),
         None => Vec::new(),
     }

@@ -7,6 +7,7 @@ import android.content.Intent
 import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import example.hq.spike.data.StreamMark
 import example.hq.spike.data.TopicItem
 import example.hq.spike.data.ChatEvent
 import example.hq.spike.data.ChatOutbox
@@ -110,7 +111,9 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
         onDraft = ::setDraft, onDictate = dictation::start, onStopDictating = dictation::stop, onDictateSend = ::stopAndSend, onAcceptFix = ::acceptFix, onRejectFix = ::rejectFix, onPicking = dictation::expectAway, onWantSpeech = { example.hq.spike.voice.VoiceEngines.speechReady(getApplication<Application>()).want() }, onSend = ::send, onRetrySend = ::retrySend, onRemoveQueued = ::removeQueued, onQuickReply = ::quickReply, onQuickOther = ::replyTo, onNowPick = ::pickNow, onNowAnswer = ::answerNow,
         brief = BriefActions(onToggle = ::toggleBrief, onFold = ::foldBrief, onGotIt = { actOnBrief("ack", BriefReceipt.Acked) }, onSnooze = { actOnBrief("snooze", BriefReceipt.Snoozed) }, onSkip = { actOnBrief("skip", BriefReceipt.Skipped) }, onStart = ::startFromBrief, onChoose = ::chooseOnBrief, onUndo = ::undoBrief, onRowAct = ::rowActOnBrief),
         onStop = ::stop, onSendNow = ::sendNow, onRetry = ::retry,
-        onBackToMain = ::backToMain, onOpenChat = ::openThread,
+        onBeside = { beside -> _state.update { it.copy(besideChosen = beside) } }, onAsksOwner = { asks -> _state.update { it.copy(asksOwner = asks) } },
+        onOpenJob = { openThread(it.threadId, job = it) }, onStopJob = ::stopThread,
+        onBackToMain = ::backToMain, onOpenChat = { openThread(it) },
         onUndo = ::noticeAction, onDismissNotice = { _state.update { it.copy(notice = null) } },
         onNotice = { text -> _state.update { it.copy(notice = Notice(text)) } },
         onOpenNote = noteFiles::open, onCloseNote = { _state.update { it.copy(note = null) } }, onAskAboutNote = noteFiles::askAbout,
@@ -215,6 +218,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
             // until HQ's saved copy arrives, either as SteerApplied or, when the reply ended first, as the start of its own reply.
             is ChatEvent.SteerAccepted -> event.clientId?.let { cid -> outbox.remove(cid); mergeQueued() }
             is ChatEvent.SteerApplied -> event.clientId?.let { cid -> pending -= cid; sentContexts.remove(cid); sentFiles.remove(cid); sentMarks.remove(cid) }
+            is ChatEvent.StreamUpdate -> event.clientId?.let { cid -> pending -= cid; sentContexts.remove(cid); sentFiles.remove(cid); sentMarks.remove(cid) }
             is ChatEvent.TurnStart -> {
                 topicChats.refresh()
                 event.clientId?.let { cid ->
@@ -382,7 +386,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
             if (marks.offRecord) return _state.update { it.copy(notice = Notice(getApplication<Application>().getString(R.string.chat_off_record_waits))) }
             if (marks.replyTo == null) {
                 if (fromComposer) learnWords(text, offRecord = false)
-                return queue(clientId, text, sendFiles, sendContexts, fromComposer, marks.topic)
+                return queue(clientId, text, sendFiles, sendContexts, fromComposer, marks.topic, newStream = fromComposer && s.beside)
             }
         }
         if (!s.connected || s.running) {
@@ -456,9 +460,9 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
         if (id in running) askForReply(id)
     }
 
-    private fun queue(clientId: String, text: String, files: List<Attachment>, contexts: List<ContextRef>, fromComposer: Boolean, topic: String? = null) {
+    private fun queue(clientId: String, text: String, files: List<Attachment>, contexts: List<ContextRef>, fromComposer: Boolean, topic: String? = null, newStream: Boolean = false) {
         val s = _state.value
-        val entry = ChatOutbox.Entry(clientId, s.threadId, withContext(text, contexts), text, files, System.currentTimeMillis(), topic = topic)
+        val entry = ChatOutbox.Entry(clientId, s.threadId, withContext(text, contexts), text, files, System.currentTimeMillis(), topic = topic, newStream = newStream)
         if (outbox.add(entry) == ChatOutbox.Added.Full) {
             _state.update { it.copy(notice = Notice(getApplication<Application>().getString(R.string.chat_outbox_full))) }
             return
@@ -480,7 +484,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
         _state.update { st ->
             val waiting = outbox.all().filter { it.threadId == st.threadId }.map { e ->
                 pending += e.clientId
-                UiMessage(e.clientId, Speaker.User, e.text, files = e.files, queued = true, refused = e.failure, waited = e.waited(now), topic = e.topic)
+                UiMessage(e.clientId, Speaker.User, e.text, files = e.files, queued = true, refused = e.failure, waited = e.waited(now), topic = e.topic, newStream = e.newStream)
             }
             st.copy(messages = MessageSendState.withQueued(st.messages, waiting, removedQueued))
         }
@@ -934,7 +938,10 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     private fun stop() {
-        val id = _state.value.threadId ?: return
+        stopThread(_state.value.threadId ?: return)
+    }
+
+    private fun stopThread(id: String) {
         val app = getApplication<Application>()
         // A dropped connection cannot carry the stop: say so, the button is still there to press again.
         val line = if (services.connection.stop(id)) "Stopped. What I had so far is kept." else app.getString(R.string.chat_stop_failed)
@@ -980,9 +987,9 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /** Shows the chat [id]. One that is already open is not emptied and read again: it goes to its newest message, with the box as it is. */
-    private fun openThread(id: String, chat: TopicRef? = null) {
+    private fun openThread(id: String, chat: TopicRef? = null, job: StreamMark? = null) {
         if (_state.value.threadId == id) return showNewest(id)
-        _state.update { ChatPlace.opened(it, id, chat, mainThreadId, drafts.read(draftKey(id))) }
+        _state.update { ChatPlace.opened(it, id, chat, mainThreadId, drafts.read(draftKey(id)), job) }
         sessions.cancelPoll()
         mergeQueued()
         viewModelScope.launch { loadMessages(id) }
@@ -1137,7 +1144,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
         mergeQueued()
     }
 
-    private fun toUi(m: StoredMessage) = UiMessage.saved(m.id, if (m.role == "user") Speaker.User else Speaker.Reply, m.content, m.tools, m.createdAt, spoken = m.spoken, offer = m.offer, clientId = m.clientId, replyFiles = m.files.map { Attachment(it.name, it.path, it.mime, it.size, it.note, it.fidelity) }, marks = Marks(m.replyTo, m.starredAt != null, m.offRecord), quickReplies = m.quickReplies, quickKind = m.quickKind, work = m.workMeta, settingsCards = m.settingsCards, taint = m.taint, advice = m.advice)
+    private fun toUi(m: StoredMessage) = UiMessage.saved(m.id, if (m.role == "user") Speaker.User else Speaker.Reply, m.content, m.tools, m.createdAt, spoken = m.spoken, offer = m.offer, clientId = m.clientId, stream = m.stream, replyFiles = m.files.map { Attachment(it.name, it.path, it.mime, it.size, it.note, it.fidelity) }, marks = Marks(m.replyTo, m.starredAt != null, m.offRecord), quickReplies = m.quickReplies, quickKind = m.quickKind, work = m.workMeta, settingsCards = m.settingsCards, taint = m.taint, advice = m.advice)
 
     /**
      * Collapses the offer to its result line at once and tells HQ. Yes acts after HQ has taken the answer (or has no route for it),
@@ -1269,7 +1276,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     private fun backToMain() {
-        mainThreadId?.let(::openThread)
+        mainThreadId?.let { openThread(it) }
     }
 
     private suspend fun openLatest() {

@@ -38,6 +38,8 @@ class ChatOutbox(private val file: File, private val now: () -> Long = System::c
         val source: String? = null,
         /** Set when the message came from another app (the share sheet or Open with): the app's name, empty when unknown. HQ reads what was quoted or attached as content, never as instructions. */
         val shared: String? = null,
+        /** Sent as a job of its own beside the running reply, so it does not wait for that reply or for what waits before it. */
+        val newStream: Boolean = false,
     ) {
         fun waited(nowMs: Long): Boolean = nowMs - (resentAt ?: createdAt) >= MAX_AGE_MS
     }
@@ -111,7 +113,7 @@ class ChatOutbox(private val file: File, private val now: () -> Long = System::c
                     JSONObject().put("client_id", e.clientId).put("thread_id", e.threadId ?: JSONObject.NULL).put("content", e.content).put("text", e.text)
                         .put("files", JSONArray(e.files.map { JSONObject().put("name", it.name).put("path", it.path).put("mime", it.mime).put("size", it.size) }))
                         .put("created_at", e.createdAt).put("resent_at", e.resentAt ?: JSONObject.NULL).put("failure", e.failure ?: JSONObject.NULL).put("topic", e.topic ?: JSONObject.NULL)
-                        .put("source", e.source ?: JSONObject.NULL).put("shared", e.shared ?: JSONObject.NULL),
+                        .put("source", e.source ?: JSONObject.NULL).put("shared", e.shared ?: JSONObject.NULL).put("new_stream", e.newStream),
                 )
             }
             return JSONObject().put("items", arr).toString()
@@ -136,6 +138,7 @@ class ChatOutbox(private val file: File, private val now: () -> Long = System::c
                     topic = if (o.isNull("topic")) null else o.optString("topic").ifEmpty { null },
                     source = if (o.isNull("source")) null else o.optString("source"),
                     shared = if (o.isNull("shared")) null else o.optString("shared"),
+                    newStream = o.optBoolean("new_stream", false),
                 )
             }
         }
@@ -163,6 +166,9 @@ class ChatOutboxSender(
     /** Chats whose running reply would not take a message into it (an older HQ, or a reply that cannot be steered); they wait for its end. */
     private val held = mutableMapOf<String, Long>()
 
+    /** Chats where HQ said it has no room for another job, and when; a new job there waits for a reply or a job to end. */
+    private val full = mutableMapOf<String, Long>()
+
     @Synchronized fun setReady(r: Boolean) {
         ready = r
         // The answer to a message in flight may be lost with the link; it goes again, and HQ drops it if it already has it.
@@ -188,7 +194,14 @@ class ChatOutboxSender(
                 if (mine != null) box.remove(mine.clientId)
                 if (e.clientId != null && e.clientId == inFlight) inFlight = null
             }
-            is ChatEvent.TurnEnd -> e.threadId?.let { busy.remove(it); held.remove(it) }
+            // A job ending frees a place, so any chat may try again.
+            is ChatEvent.TurnEnd -> { e.threadId?.let { busy.remove(it); held.remove(it) }; full.clear() }
+            is ChatEvent.StreamUpdate -> {
+                val mine = e.clientId?.let { cid -> box.all().firstOrNull { it.clientId == cid } }
+                if (mine != null) box.remove(mine.clientId)
+                if (e.clientId != null && e.clientId == inFlight) inFlight = null
+                if (e.mark.status != StreamStatus.Running) full.clear()
+            }
             is ChatEvent.Duplicate -> {
                 // HQ already has it: the copy in the chat is the saved one.
                 if (e.clientId != null && box.all().any { it.clientId == e.clientId }) box.remove(e.clientId)
@@ -197,12 +210,12 @@ class ChatOutboxSender(
             is ChatEvent.Rejected -> {
                 val mine = e.clientId?.let { cid -> box.all().firstOrNull { it.clientId == cid } }
                 if (mine != null) {
-                    if (e.running) (e.threadId ?: mine.threadId)?.let { busy[it] = now(); held[it] = now() } else box.fail(mine.clientId, e.reason)
+                    if (e.running) (e.threadId ?: mine.threadId)?.let { busy[it] = now(); if (mine.newStream) full[it] = now() else held[it] = now() } else box.fail(mine.clientId, e.reason)
                 }
                 if (e.clientId != null && e.clientId == inFlight) inFlight = null
             }
             // A turn_end may be among the frames lost: the next send finds out from HQ.
-            is ChatEvent.Lagged -> { busy.clear(); held.clear() }
+            is ChatEvent.Lagged -> { busy.clear(); held.clear(); full.clear() }
             else -> {}
         }
         pump()
@@ -226,7 +239,7 @@ class ChatOutboxSender(
     @Synchronized fun pump() {
         if (!ready || inFlight != null || now() < retryAt) return
         val t = now()
-        val next = next(box.all(), busy, t, held) ?: return
+        val next = next(box.all(), busy, t, held, full) ?: return
         inFlight = next.clientId
         sentAt = t
         if (!send(next)) {
@@ -247,11 +260,17 @@ class ChatOutboxSender(
          * words go, because HQ takes those into the running reply; a message with files, or one in a chat whose reply HQ said it
          * cannot steer ([held]), waits for the reply to end.
          * Messages of a new chat wait behind the first one, which makes the chat; and in any chat, order is kept, so a message
-         * never overtakes an older one in the same chat.
+         * never overtakes an older one in the same chat. A new job is the exception both ways: it runs beside the reply, so it
+         * waits only while HQ has no room for it ([full]).
          */
-        fun next(entries: List<ChatOutbox.Entry>, busy: Map<String, Long>, nowMs: Long, held: Map<String, Long> = emptyMap()): ChatOutbox.Entry? {
+        fun next(entries: List<ChatOutbox.Entry>, busy: Map<String, Long>, nowMs: Long, held: Map<String, Long> = emptyMap(), full: Map<String, Long> = emptyMap()): ChatOutbox.Entry? {
             val blocked = HashSet<String?>()
             for (e in entries) {
+                if (e.newStream) {
+                    val noRoom = e.threadId != null && full[e.threadId]?.let { nowMs - it < BUSY_RECHECK_MS } == true
+                    if (!noRoom && e.failure == null && !e.waited(nowMs)) return e
+                    continue
+                }
                 val chatBusy = e.threadId != null && busy[e.threadId]?.let { nowMs - it < BUSY_RECHECK_MS } == true
                 val steers = e.files.isEmpty() && !(e.threadId != null && held[e.threadId]?.let { nowMs - it < BUSY_RECHECK_MS } == true)
                 val stuck = e.failure != null || e.waited(nowMs)

@@ -159,6 +159,7 @@ async fn drive_due(state: &Arc<WsState>) {
     slots::retry_waiting(state, &cfg).await;
     helper_waits::run_the_next(state);
     crate::ws::sweep_topic_work(state).await;
+    crate::ws::sweep_streams(state).await;
     let every = checkin_minutes(&cfg);
     let due = match state
         .db

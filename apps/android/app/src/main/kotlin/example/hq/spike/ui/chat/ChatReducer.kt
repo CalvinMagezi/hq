@@ -1,6 +1,7 @@
 package example.hq.spike.ui.chat
 
 import example.hq.spike.data.ChatEvent
+import example.hq.spike.ui.chat.blocks.Attachment
 
 /** Applies one server event to the open chat. Pure, so the rules can be tested without a phone. */
 object ChatReducer {
@@ -32,6 +33,7 @@ object ChatReducer {
         is ChatEvent.Titled -> if (event.threadId == state.threadId) state.copy(title = event.title) else state
         is ChatEvent.SteerAccepted -> steerAccepted(state, event)
         is ChatEvent.SteerApplied -> steerApplied(state, event)
+        is ChatEvent.StreamUpdate -> streamUpdate(state, event)
         is ChatEvent.ReplySoFar -> replySoFar(state, event)
         is ChatEvent.Starred -> if (event.threadId == state.threadId) state.copy(messages = state.messages.map { if (it.id == event.messageId) it.copy(starred = event.starredAt != null) else it }) else state
         else -> if (event.threadOf() != null && event.threadOf() == state.threadId) reply(state, event) else state
@@ -56,6 +58,28 @@ object ChatReducer {
             held -> state.messages.map { if (it.id == e.clientId) copy else it }.distinctBy { it.id }
             state.messages.none { it.id == saved.id } -> state.messages + copy
             else -> state.messages
+        }
+        return state.copy(messages = messages)
+    }
+
+    /**
+     * A job beside the chat started or changed: its card goes on the message that started it, and its answer is added when it comes.
+     * The reply being written here is left as it is.
+     */
+    private fun streamUpdate(state: ChatUiState, e: ChatEvent.StreamUpdate): ChatUiState {
+        if (state.job?.threadId == e.mark.threadId) return state.copy(job = e.mark)
+        if (e.threadId == null || e.threadId != state.threadId) return state
+        var messages = state.messages.map { if (it.id == e.messageId) it.copy(stream = e.mark) else it }
+        e.userMessage?.let { saved ->
+            val copy = UiMessage.saved(saved.id, Speaker.User, saved.content, createdAt = saved.createdAt, marks = Marks(saved.replyTo, saved.starredAt != null, saved.offRecord), stream = e.mark)
+            messages = when {
+                messages.any { it.id == saved.id } -> messages.filterNot { it.id == e.clientId }
+                messages.any { it.id == e.clientId } -> messages.map { if (it.id == e.clientId) copy else it }
+                else -> messages + copy
+            }
+        }
+        e.reply?.let { r ->
+            if (messages.none { it.id == r.id }) messages = messages + UiMessage.saved(r.id, Speaker.Reply, r.content, r.tools, r.createdAt, replyFiles = r.files.map { Attachment(it.name, it.path, it.mime, it.size, it.note, it.fidelity) }, marks = Marks(r.replyTo, r.starredAt != null, r.offRecord), quickReplies = r.quickReplies, quickKind = r.quickKind, taint = r.taint, stream = e.mark)
         }
         return state.copy(messages = messages)
     }
@@ -126,7 +150,8 @@ object ChatReducer {
         val message = UiMessage(e.messageId ?: "reply-${state.messages.size}", Speaker.Reply, live.text, steps, offRecord = offRecord, advice = live.advice)
         val added = !empty && state.messages.none { it.id == message.id }
         return state.copy(
-            live = null,
+            // The next message written while HQ replies starts from the usual choice again.
+            live = null, besideChosen = null,
             messages = if (added) state.messages + message else state.messages,
             failed = state.failed || (empty && !e.stopped),
             replyCompletedInSession = state.replyCompletedInSession || (!empty && !e.stopped),

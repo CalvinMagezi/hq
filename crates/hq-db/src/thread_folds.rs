@@ -113,7 +113,8 @@ pub fn owner_active(conn: &Connection) -> Result<Vec<(Fold, String)>> {
         "SELECT {FOLD_COLUMNS}, th.title FROM thread_folds f
            JOIN chat_threads th ON th.thread_id = f.thread_id
           WHERE f.superseded_by IS NULL AND f.tainted = 0
-            AND th.platform = 'web' AND th.thread_type <> 'machine' AND th.private = 0
+            AND th.platform = 'web' AND th.thread_type NOT IN ('machine', 'stream')
+            AND th.private = 0
             AND th.status <> 'archived'
           ORDER BY f.created_at ASC, f.rowid ASC"
     );
@@ -185,6 +186,52 @@ pub fn history_after(
     limit: i64,
 ) -> Result<Vec<StoredMessage>> {
     newest_after(conn, thread_id, after, limit, NOT_A_NOTICE)
+}
+
+/// The part of a thread a chat split off at `before` starts from: the active blocks that end
+/// before that message, then the messages after them and before it, as [`history_after`] takes
+/// them. `before` not in the thread gives nothing.
+pub fn history_before(
+    conn: &Connection,
+    thread_id: &str,
+    before: &str,
+    with_blocks: bool,
+    limit: i64,
+) -> Result<(Vec<Fold>, Vec<StoredMessage>)> {
+    let Some(end) = position(conn, thread_id, before)? else {
+        return Ok(Default::default());
+    };
+    let mut blocks = Vec::new();
+    if with_blocks {
+        for block in active(conn, thread_id)? {
+            match position(conn, thread_id, &block.last_msg_id)? {
+                Some(last) if last < end => blocks.push(block),
+                _ => break,
+            }
+        }
+    }
+    let after = blocks.last().map(|b| b.last_msg_id.as_str());
+    let cursor = match after {
+        Some(id) => position(conn, thread_id, id)?,
+        None => None,
+    };
+    let (created, rowid) = cursor.unzip();
+    let mut stmt = conn.prepare(&format!(
+        "SELECT {STORED_COLUMNS} FROM (
+            SELECT rowid AS rid, {STORED_COLUMNS}
+              FROM chat_messages
+             WHERE thread_id = ?1 AND (?2 IS NULL OR (created_at, rowid) > (?2, ?3))
+               AND (created_at, rowid) < (?4, ?5) AND {NOT_A_NOTICE}
+             ORDER BY created_at DESC, rowid DESC
+             LIMIT ?6
+         ) ORDER BY created_at ASC, rid ASC"
+    ))?;
+    let rows = stmt.query_map(
+        params![thread_id, created, rowid, end.0, end.1, limit],
+        stored_from_row,
+    )?;
+    let tail = rows.collect::<rusqlite::Result<Vec<_>>>()?;
+    Ok((blocks, tail))
 }
 
 /// `chat::StoredMessage::is_notice`, in SQL.
