@@ -44,6 +44,7 @@ const OWNER_SOURCES: &[&str] = &[
     "owner-approval",
     "helper-setup",
     "helper-setup-offer",
+    "lockbox",
     "sandbox-grants",
     "session-folders",
     "session-publish",

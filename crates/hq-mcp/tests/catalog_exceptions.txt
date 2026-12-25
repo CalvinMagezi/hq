@@ -12,6 +12,7 @@ gateway
 git
 github
 handoff
+lockbox
 memory
 quality
 session

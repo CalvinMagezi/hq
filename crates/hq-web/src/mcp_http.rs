@@ -360,6 +360,9 @@ async fn handle_mcp(
                 }
             }
         },
+        hq_tools::google::lend::METHOD => {
+            crate::lockbox_pass::answer(state, id, &body, &actor).await
+        }
         // Load-bearing: claude.ai probes `server/discover` first and falls back to
         // `initialize` only on this error.
         _ => rpc_err(id, -32601, "Method not found"),

@@ -256,7 +256,29 @@ impl Lockbox {
 
     /// The one way to a value. `what` goes in the record, such as `GET api.example.com`.
     pub fn open(&self, name: &str, who: &Who, access: Access, what: &str) -> Result<Opened> {
-        let found = self.try_open(name, who, access);
+        self.recorded(name, who, what, self.try_open(name, who, Some(access)))
+    }
+
+    /// [`Self::open`] for one request the owner has just said yes to, exactly as it stands: `who` needs
+    /// no permission of its own for it. Only code that has checked that yes may call this.
+    pub fn open_approved(&self, name: &str, who: &Who, what: &str) -> Result<Opened> {
+        self.recorded(name, who, what, self.try_open(name, who, None))
+    }
+
+    /// Whether `who` may use an item now, for a caller that asks the owner if not.
+    pub fn may(&self, who: &Who, name: &str, access: Access) -> Result<bool> {
+        Ok(match who {
+            Who::Hq | Who::Owner => true,
+            Who::Agent(_) | Who::Device(_) => {
+                let now = self.now();
+                self.grants()?
+                    .iter()
+                    .any(|g| g.covers(who, name, access, now))
+            }
+        })
+    }
+
+    fn recorded(&self, name: &str, who: &Who, what: &str, found: Result<Opened>) -> Result<Opened> {
         match &found {
             // A name nobody has is not a use, and writing it down would let a caller fill the record.
             Err(LockboxError::NotFound(_) | LockboxError::Invalid(_)) => {}
@@ -265,7 +287,9 @@ impl Lockbox {
         found
     }
 
-    fn try_open(&self, name: &str, who: &Who, access: Access) -> Result<Opened> {
+    /// `needs` is the permission a caller other than HQ and the owner must hold; `None` when the owner
+    /// approved this very request.
+    fn try_open(&self, name: &str, who: &Who, needs: Option<Access>) -> Result<Opened> {
         if self.is_frozen() {
             return Err(LockboxError::Frozen);
         }
@@ -278,9 +302,9 @@ impl Lockbox {
         if !meta.on {
             return Err(LockboxError::Off(name.into()));
         }
-        let allowed = match who {
-            Who::Hq | Who::Owner => true,
-            Who::Agent(_) | Who::Device(_) => self
+        let allowed = match (who, needs) {
+            (Who::Hq | Who::Owner, _) | (_, None) => true,
+            (Who::Agent(_) | Who::Device(_), Some(access)) => self
                 .read_grants(&key)?
                 .iter()
                 .any(|g| g.covers(who, name, access, self.now())),

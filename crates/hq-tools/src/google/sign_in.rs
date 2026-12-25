@@ -372,12 +372,9 @@ impl Signed {
     }
 }
 
-/// Opens the sign-in for one use, which the Lockbox checks and records every time, and returns a
-/// pass: the one in memory while it is good, else a new one.
-pub async fn pass(lockbox: &Lockbox, item: &str, access: Access, what: &str) -> Result<Signed> {
-    let opened = lockbox.open(item, &Who::Hq, access, what)?;
-    let get = |k| opened.secret.get(k).context("that is not a Google sign-in");
-    let refresh = get(part::REFRESH)?;
+/// A pass for one use of an opened sign-in: the one in memory while it is good, else a new one.
+pub async fn pass(opened: &hq_lockbox::Opened) -> Result<Signed> {
+    let item = opened.meta.name.as_str();
     let signed = |token| Signed {
         meta: opened.meta.clone(),
         token,
@@ -386,13 +383,38 @@ pub async fn pass(lockbox: &Lockbox, item: &str, access: Access, what: &str) -> 
     if let Some(token) = passes().get(item, opened.meta.updated_at) {
         return Ok(signed(token));
     }
+    let NewPass { token, secs, .. } = new_pass(opened, None).await?;
+    let lasts = Duration::from_secs(secs).saturating_sub(RENEW_BEFORE);
+    passes().set(
+        item,
+        Pass {
+            of: opened.meta.updated_at,
+            token: token.clone(),
+            until: Instant::now() + lasts,
+        },
+    );
+    Ok(signed(token))
+}
+
+struct NewPass {
+    token: Zeroizing<String>,
+    secs: u64,
+    /// What Google says it may do.
+    scopes: String,
+}
+
+/// Asks Google for a pass. `only`: the few permissions it may carry, all of which the sign-in has.
+async fn new_pass(opened: &hq_lockbox::Opened, only: Option<&str>) -> Result<NewPass> {
+    let get = |k| opened.secret.get(k).context("that is not a Google sign-in");
+    let refresh = get(part::REFRESH)?;
     opened.meta.require(&Url::parse(TOKEN_URL)?)?;
-    let form = [
+    let mut form = vec![
         ("grant_type", "refresh_token"),
         ("refresh_token", refresh),
         ("client_id", get(part::CLIENT_ID)?),
         ("client_secret", get(part::CLIENT_SECRET)?),
     ];
+    form.extend(only.map(|s| ("scope", s)));
     let answer = ask_google(TOKEN_URL, &form).await?;
     let answer: Value = serde_json::from_str(&answer)
         .map_err(|_| anyhow::anyhow!("Google's answer was not understood"))?;
@@ -405,16 +427,38 @@ pub async fn pass(lockbox: &Lockbox, item: &str, access: Access, what: &str) -> 
         .get("expires_in")
         .and_then(Value::as_u64)
         .unwrap_or(0);
-    let lasts = Duration::from_secs(secs).saturating_sub(RENEW_BEFORE);
-    passes().set(
-        item,
-        Pass {
-            of: opened.meta.updated_at,
-            token: token.clone(),
-            until: Instant::now() + lasts,
-        },
-    );
-    Ok(signed(token))
+    let scopes = answer.get("scope").and_then(Value::as_str).unwrap_or("");
+    Ok(NewPass {
+        token,
+        secs,
+        scopes: scopes.to_string(),
+    })
+}
+
+/// A pass that leaves HQ, for one program on one of the owner's devices (`hq lockbox run`): it can
+/// only look, whatever the sign-in can do, and Google ends it within the hour. Never kept.
+pub async fn looking_pass(opened: &hq_lockbox::Opened) -> Result<(Zeroizing<String>, u64)> {
+    let only = looking_scopes(opened.secret.get(part::SCOPES).unwrap_or(""))?;
+    let new = new_pass(opened, Some(&only)).await?;
+    if !only_looks(&new.scopes) {
+        bail!("Google gave a pass that can do more than look, so it was not used");
+    }
+    Ok((new.token, new.secs))
+}
+
+fn looking_scopes(granted: &str) -> Result<String> {
+    let only: Vec<&str> = granted
+        .split_whitespace()
+        .filter(|s| s.ends_with(".readonly"))
+        .collect();
+    if only.is_empty() {
+        bail!("this sign-in has no permission that only looks: sign in again in Settings, Lockbox");
+    }
+    Ok(only.join(" "))
+}
+
+fn only_looks(scopes: &str) -> bool {
+    !scopes.trim().is_empty() && scopes.split_whitespace().all(|s| s.ends_with(".readonly"))
 }
 
 /// Drops a pass Google no longer takes.

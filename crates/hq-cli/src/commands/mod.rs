@@ -122,6 +122,8 @@ pub mod finance;
 pub mod grants;
 pub mod lock;
 pub mod lockbox;
+#[cfg(unix)]
+pub mod lockbox_run;
 pub mod quota;
 pub mod rules;
 pub mod scorecard;

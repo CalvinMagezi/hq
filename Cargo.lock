@@ -5018,6 +5018,7 @@ dependencies = [
  "chrono",
  "hq-core",
  "hq-db",
+ "hq-lockbox",
  "hq-tool-api",
  "hq-tool-catalogue",
  "hq-tools",

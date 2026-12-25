@@ -19,6 +19,10 @@ On top of that the agent gets what HQ passes in the spawn request:
 
 - `HQ_SESSION_ID`, and its own `HQ_HOST_TOKEN` and `HQ_HOST_DIR` so its hooks can report to
   the host. The token works only on the agent socket and only for that agent.
+- `HQ_SESSION_TOKEN` and `HQ_SESSION_URL`, for an agent HQ connects to its own tools: the agent's own
+  session secret, which reaches only what a helper may use and ends with the session. Claude Code and
+  Copilot read theirs from a private file, so they get only its path, in `HQ_SESSION_FILE`. `hq lockbox run`
+  asks for a one-hour pass with it (`LOCKBOX.md`, "Passes").
 - The `env:` of the harness profile it was started with (`agent_host.harness_profiles`).
   These values are written into `config.yaml` as plain text, so use them for non-secret
   settings such as `CLAUDE_CONFIG_DIR`, not for keys.

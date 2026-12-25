@@ -93,8 +93,42 @@ forwarding, commenting. Once the chat has read text from outside, deleting for g
 
 A remote MCP server can use an item too: `api_key: lockbox:<name>` in its settings.
 
-HQ itself and the owner need no permission. A helper or another device does: who, which item, reading
-or changing, and until when. The owner takes one back in Settings.
+## Who may use it
+
+HQ in the owner's own chat and the owner need no permission. Everybody who comes in over MCP does: a
+coding helper, an outside agent with its own key, a claude.ai connection, another of the owner's
+devices. Who it is comes from what the gateway proved, never from what the call says
+(`lockbox/door.rs`). Helpers of one kind on one computer count as one ("claude helpers on air").
+
+| They ask to | What the owner sees |
+|---|---|
+| look, with an item they have not used | one card, then nothing until the owner takes it back |
+| save something only the owner can see | one more card, of the same kind |
+| send, share, change or delete, from a claude.ai connection | a card for that exact call, each time |
+| the same, from a helper or an agent key | nothing: it is refused, and HQ does it in the owner's chat |
+
+A yes counts only when it is signed (`docs/security/OWNER_APPROVAL.md`), is for that item and not for a
+later one of the same name, and is used up when it becomes a permission. `file` and `save_as` of the
+`google` tool, which read and write the vault, work in HQ's own chat only. The owner takes a permission
+back in Settings, Lockbox.
+
+## Passes
+
+Some programs want a sign-in of their own, such as Google's `gws` command. `hq lockbox run -- gws drive
+files list` runs one program with a pass: Google's own short key, narrowed to the permissions that only
+look, which Google ends within the hour.
+
+- In a helper's shell HQ is asked with the helper's own session secret, on a paired device with that
+  device's key. The first time, the owner sees the card above. On the Lockbox's own machine it is the
+  owner's terminal and asks nobody.
+- The pass goes into that program's environment (`GOOGLE_WORKSPACE_CLI_TOKEN`, or the variable named with
+  `--env`), not into its arguments. It is taken out of what the program prints through a pipe.
+- It comes from a method on the MCP address (`hq/lockbox/pass`), not from a tool, so a model is never
+  handed one. A helper that sets out to read its own environment could: this is a key that can only look
+  and soon ends, which is why nothing stronger is ever lent.
+- Saving, sending and sharing go through HQ. No pass can do them.
+- Stop everything ends every new pass at once. One already out runs until its hour is over: Google can end
+  only the whole sign-in early, which the owner does at myaccount.google.com, Security.
 
 ## The record
 
@@ -108,7 +142,9 @@ no key and no network. Only the owner opens it again.
 
 ## Rules for code that touches it
 
-- `Lockbox::open` is the only way to a value. Do not add a tool, route or command that returns one.
+- `Lockbox::open` is the only way to a value (`open_approved` for one call the owner has just approved, in
+  `lockbox/door.rs` alone). Do not add a tool, route or command that returns one. `google/lend.rs` is the
+  one exception, and gives only a pass that looks.
 - Put the value on the request at the last moment, and pass what came back through `Secret::scrub`.
 - Never put a value in an error, a log line, a process argument or a file.
 - `crates/hq-web/tests/lockbox_stays_with_the_owner.rs` holds the owner's routes to the owner. A new route
