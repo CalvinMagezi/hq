@@ -618,7 +618,7 @@ impl HqTool for GoogleTool {
         }
         let call = Call::parse(&args)?;
         let ask = call.care() == Care::Ask;
-        self.from_here(&call, &args)?;
+        self.outside_limits(&call, &args)?;
         owner_attestation::require_when(ask, &args)?;
         let service = methods::service(&call.method).await?;
         self.run_with(
@@ -636,7 +636,7 @@ impl HqTool for GoogleTool {
 impl GoogleTool {
     /// What a caller from outside HQ's own chat may not do. Told from the call alone, so a refusal
     /// never waits for Google.
-    fn from_here(&self, call: &Call, args: &Value) -> Result<()> {
+    fn outside_limits(&self, call: &Call, args: &Value) -> Result<()> {
         if !self.door.is_outside() {
             return Ok(());
         }
@@ -653,7 +653,7 @@ impl GoogleTool {
     /// A mistake in a call, said before anybody is asked.
     async fn check(&self, args: &Value) -> Result<()> {
         let call = Call::parse(args)?;
-        self.from_here(&call, args)?;
+        self.outside_limits(&call, args)?;
         let meta = pick(&*hq_lockbox::installed()?, &call.account)?;
         if !meta.on {
             return Err(hq_lockbox::LockboxError::Off(meta.name).into());
