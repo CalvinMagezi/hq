@@ -32,6 +32,7 @@ fn is_a_yes(method: &Method, path: &str) -> bool {
             | ["api", "topics", "cards", _]
             | ["api", "lockbox", "items" | "shut"]
             | ["api", "lockbox", "items", _, "on"]
+            | ["api", "lockbox", "google", "connect" | "finish"]
     )
 }
 
@@ -66,6 +67,8 @@ mod tests {
             "/api/lockbox/items",
             "/api/lockbox/items/k1/on",
             "/api/lockbox/shut",
+            "/api/lockbox/google/connect",
+            "/api/lockbox/google/finish",
         ] {
             assert!(is_a_yes(&Method::POST, path), "{path}");
             assert!(!is_a_yes(&Method::GET, path), "{path}");

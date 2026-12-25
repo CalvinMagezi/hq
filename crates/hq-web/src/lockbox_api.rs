@@ -49,7 +49,7 @@ pub(crate) fn api_error(e: LockboxError) -> ApiError {
     }
 }
 
-type Owner = Option<axum::Extension<WebCredential>>;
+pub(crate) type Owner = Option<axum::Extension<WebCredential>>;
 
 /// Runs `f` on the Lockbox for the owner, off the async runtime: it reads files, and on a Mac the
 /// first use reads the Keychain.
@@ -70,7 +70,7 @@ async fn owner(
     }
 }
 
-fn picture(b: &Lockbox) -> Value {
+pub(crate) fn picture(b: &Lockbox) -> Value {
     json!({
         "items": b.list(),
         "shut": b.is_frozen(),

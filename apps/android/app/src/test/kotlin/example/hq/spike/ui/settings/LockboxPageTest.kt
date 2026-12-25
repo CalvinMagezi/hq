@@ -10,6 +10,7 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
+import example.hq.spike.data.GoogleSignIn
 import example.hq.spike.data.LockboxItem
 import example.hq.spike.data.LockboxPermission
 import example.hq.spike.data.LockboxState
@@ -47,11 +48,13 @@ class LockboxPageTest {
     )
     private val done = mutableListOf<String>()
     private var added: NewLockboxKey? = null
+    private var signIn: GoogleSignIn? = null
 
     private fun show(b: LockboxState? = box, unread: Boolean = false, error: String? = null) {
         val actions = LockboxActions(
             onAdd = { added = it; true }, onRemove = { done += "remove $it" }, onSwitch = { n, on -> done += "$n $on" },
             onShut = { done += "shut $it" }, onTakeBack = { done += "back ${it.whoName}" }, onRetry = { done += "retry" },
+            onGoogle = { signIn = it; true }, onFinishGoogle = { done += it; true },
         )
         rule.setContent { HqTheme { LockboxContent(b, unread, busy = false, error = error, actions = actions, now = now) } }
     }
@@ -109,6 +112,37 @@ class LockboxPageTest {
         assertEquals(mapOf("key" to "sk-test"), key.values)
         assertFalse(key.replace)
         assertFalse(SecretEntryWindow.held(rule.activity.window))
+    }
+
+    @Test fun googleOpensInTheBrowserAndIsFinishedByItsAddress() {
+        show(box.copy(items = emptyList(), permissions = emptyList(), uses = emptyList()))
+        rule.onNodeWithTag("lockbox-google").performScrollTo().performClick()
+        rule.onNodeWithTag("google-go").performScrollTo().assertIsNotEnabled()
+        rule.onNodeWithTag("google-client").performScrollTo().performTextInput("1-a.apps.googleusercontent.com")
+        rule.waitForIdle()
+        assertTrue(SecretEntryWindow.held(rule.activity.window))
+        rule.onNodeWithTag("google-go").assertIsNotEnabled()
+        rule.onNodeWithTag("google-secret").performScrollTo().performTextInput("s")
+        tap("Read only")
+        rule.onNodeWithTag("google-go").performScrollTo().assertIsEnabled().performClick()
+        rule.waitForIdle()
+        assertEquals(listOf("", "1-a.apps.googleusercontent.com", "s", false), signIn!!.run { listOf(again, clientId, clientSecret, maySave) })
+        assertFalse(SecretEntryWindow.held(rule.activity.window))
+        rule.onNodeWithTag("google-address").performScrollTo().performTextInput("http://127.0.0.1/x")
+        rule.onNodeWithTag("google-go").performScrollTo().performClick()
+        rule.waitForIdle()
+        assertEquals(listOf("http://127.0.0.1/x"), done)
+        rule.onNodeWithTag("google-form").assertDoesNotExist()
+    }
+
+    @Test fun signingInAgainNeedsNothingTyped() {
+        val google = LockboxItem("google", "Google, me@example.com", listOf("oauth2.googleapis.com", "www.googleapis.com"), true, signIn = true)
+        show(box.copy(items = listOf(google)))
+        tap("Sign in again")
+        rule.onNodeWithTag("google-go").performScrollTo().assertIsEnabled().performClick()
+        rule.waitForIdle()
+        assertEquals("google", signIn!!.again)
+        assertFalse(LockboxFacts.needsClientSecret(" {\"installed\": {}}"))
     }
 
     @Test fun theFormKnowsWhatEachWayNeeds() {

@@ -1,0 +1,1 @@
+**Google, from any device.** Sign in once in Settings, Lockbox, and HQ reads your Drive, mail, calendar, documents and contacts from any device it runs on, your phone included, with nothing else installed. Saving that stays yours runs at once. Sending, sharing, inviting and deleting wait for you.

@@ -20,11 +20,11 @@ use serde_json::Value;
 
 use hq_tool_api::util::arg_str;
 
-use crate::lockbox;
 pub use crate::skip_rules::{ALWAYS_HELD, HELD_AFTER_OUTSIDE_TEXT, Step, Verdict, still_waits};
 use crate::skip_rules::{
     CHAT_HOSTS, Lines, PAYMENT_HOSTS, WIPE_REFUSAL, pays, screen_typed, writes_to_people,
 };
+use crate::{google, lockbox};
 
 /// Judges one call the switch covers. `outside_text`: the chat has read something a stranger could
 /// have written. `vault`: the vault's folder on this device.
@@ -164,6 +164,7 @@ fn spends(tool: &str, remote_mcp: bool, args: &Value, lines: &Lines) -> bool {
 fn messages(tool: &str, remote_mcp: bool, args: &Value, lines: &Lines) -> bool {
     app_tool(remote_mcp, args, REACHES_PEOPLE)
         || key_reaches(tool, args, CHAT_HOSTS, REACHES_PEOPLE)
+        || tool == google::TOOL && google::reaches_people(args)
         || crate::device_actions::reaches_someone(tool)
         || screen_step(tool, args, "send")
         || writes_to_people(lines)
@@ -202,7 +203,12 @@ fn sends_keys(tool: &str, remote_mcp: bool, args: &Value, lines: &Lines) -> bool
     if remote_mcp
         || matches!(
             tool,
-            "web_fetch" | "web_search" | "browser" | "github_write" | lockbox::CALL_TOOL
+            "web_fetch"
+                | "web_search"
+                | "browser"
+                | "github_write"
+                | lockbox::CALL_TOOL
+                | google::TOOL
         )
     {
         return looks_like_credential(&args.to_string());
@@ -305,6 +311,9 @@ fn deletes_outside(tool: &str, args: &Value, lines: &Lines) -> bool {
     if tool == lockbox::CALL_TOOL {
         return lockbox::change(args)
             .is_some_and(|c| c.deletes || name_words(&c.document).iter().any(|w| w == "delete"));
+    }
+    if tool == google::TOOL {
+        return google::deletes_for_good(args);
     }
     if tool == crate::phone_adb::TOOL {
         return arg_str(args, "action") == "uninstall";

@@ -13,6 +13,11 @@ export const SW_CACHED_API: RegExp[] = [
   /^\/api\/suite\/(sheet|plot|tile|blocks|media|preview)$/,
 ]
 
+/** Pages the server draws itself, which the app's shell must never stand in for: the claude.ai connector's sign-in and its
+ * metadata, and the browser coming back from GitHub or Google. The worker sees a redirect as an opaque, not-ok answer. */
+const SERVER_PAGES = ['/oauth/', '/.well-known/', '/github/connect/', '/google/return']
+export const isServerPage = (pathname: string): boolean => SERVER_PAGES.some((p) => pathname.startsWith(p))
+
 export const isCachedApi = (pathname: string): boolean => SW_CACHED_API.some((re) => re.test(pathname))
 
 /** What the worker posts to a page it answered with a saved shell from another build than HQ now serves. */

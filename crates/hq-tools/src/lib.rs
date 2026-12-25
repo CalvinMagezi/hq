@@ -53,6 +53,7 @@ pub mod external_runner;
 pub mod finance;
 pub mod find;
 pub mod github;
+pub mod google;
 #[cfg(feature = "gws")]
 pub mod gws;
 pub mod handoff;

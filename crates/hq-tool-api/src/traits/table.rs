@@ -282,6 +282,7 @@ pub(super) const TABLE: &[(&str, &[Trait])] = &[
     ("web_fetch", &[UntrustedSource, SeenUrlSource, NoticeR1, EagerPhone]),
     ("web_search", &[UntrustedSource, SeenUrlSource, EagerPhone, CapabilityFloor]),
     // lockbox
+    ("google", &[UntrustedSource, Outward, OwnerAttested]),
     ("lockbox", &[]),
     ("lockbox_call", &[UntrustedSource, Outward, OwnerAttested]),
     // workspace

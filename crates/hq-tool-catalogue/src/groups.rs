@@ -530,8 +530,9 @@ fn github(s: &ToolServices) -> Tools {
 }
 
 /// The owner's keys, by name. The chat only: a helper or an outside agent asks for its own.
-fn lockbox(_: &ToolServices) -> Tools {
+fn lockbox(s: &ToolServices) -> Tools {
     vec![
+        Box::new(hq_tools::google::GoogleTool::new(s.vault_path.clone())),
         Box::new(hq_tools::lockbox::LockboxTool),
         Box::new(hq_tools::lockbox::LockboxCallTool),
     ]

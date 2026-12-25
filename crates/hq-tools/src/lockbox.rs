@@ -421,8 +421,8 @@ impl HqTool for LockboxCallTool {
         CALL_TOOL
     }
     fn description(&self) -> &str {
-        "Send one request to an online tool's API with a key from the Lockbox on it (Notion, Linear, \
-         any REST or GraphQL service). Name the `item`; HQ adds the key itself, so never write an \
+        "Call an online tool's API with a key from the Lockbox. One request, to Notion, Linear or any \
+         REST or GraphQL service. Name the `item`; HQ adds the key itself, so never write an \
          Authorization header or a key. Works only on the sites the owner named for that item. \
          Reading runs at once, POST searches and GraphQL queries included; anything that adds, \
          changes, sends or deletes waits for the owner."
@@ -469,6 +469,9 @@ fn check(args: &Value) -> Result<()> {
     let meta = hq_lockbox::installed()?.meta(&call.item)?;
     if meta.kind == Kind::WebsiteLogin {
         bail!("{:?} is a website login, not a key for requests", meta.name);
+    }
+    if crate::google::sign_in::is_google(&meta) {
+        bail!("{:?} is a Google sign-in: use the `google` tool", meta.name);
     }
     if !meta.on {
         return Err(hq_lockbox::LockboxError::Off(meta.name).into());
