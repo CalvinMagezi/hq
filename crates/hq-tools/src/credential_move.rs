@@ -21,7 +21,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use zeroize::Zeroizing;
 
-use crate::agent_host::{AgentHostError, Host, blocking};
+use crate::agent_host::{AgentHostError, Host, OLD_LINK_CODE, blocking};
 use crate::lockbox::door::{self, Answer, from_file};
 use crate::lockbox::request;
 use hq_tool_api::registry::HqTool;
@@ -155,6 +155,7 @@ fn failed(name: &str, e: &AgentHostError) -> anyhow::Error {
                 "{name} cannot look for logins in a file yet: HQ's host program there needs an update. Tell the owner."
             )
         }
+        AgentHostError::Api { code, message } if code == OLD_LINK_CODE => anyhow!("{message}"),
         AgentHostError::Api { code, message } => {
             anyhow!("{name} did not do it ({code}): {message}")
         }
@@ -218,6 +219,18 @@ pub struct LockboxFromFileTool {
 impl LockboxFromFileTool {
     pub fn new(db: Arc<Database>) -> Self {
         Self { db }
+    }
+
+    async fn on(&self, host: Host, call: Call, actor: Option<&str>) -> Result<Value> {
+        let name = host.name().to_string();
+        if matches!(call, Call::Take(_)) {
+            // Before the owner is asked. The call that brings the value is held to it again.
+            let host = host.clone();
+            let may_travel = blocking(move || host.takes_logins()).await?;
+            may_travel.map_err(|e| failed(&name, &e))?;
+        }
+        let ask: Arc<Ask> = Arc::new(move |method, params| host.credential(method, &params));
+        self.run(name, ask, call, actor).await
     }
 
     async fn run(
@@ -321,9 +334,7 @@ impl HqTool for LockboxFromFileTool {
             None => blocking(crate::host_ready::only_reachable_host).await??,
         };
         let actor = args.get(actors::ACTOR_ARG).and_then(Value::as_str);
-        let name = host.name().to_string();
-        let ask: Arc<Ask> = Arc::new(move |method, params| host.credential(method, &params));
-        self.run(name, ask, call, actor).await
+        self.on(host, call, actor).await
     }
 }
 

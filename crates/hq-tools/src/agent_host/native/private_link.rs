@@ -27,8 +27,14 @@ const SSH_KEX: [&str; 3] = [
 ];
 const ASK_SSH: Duration = Duration::from_secs(5);
 
-/// Whether a call brings a login out of the Lockbox with it.
-pub(super) fn carries_a_login(params: &serde_json::Value) -> bool {
+/// The one host method whose answer is a login or key, on its way into the Lockbox.
+const TAKE: &str = "host.credential_take";
+
+/// Whether a call brings a login out of the Lockbox with it, or one back for it.
+pub(super) fn carries_a_login(method: &str, params: &serde_json::Value) -> bool {
+    if method == TAKE {
+        return true;
+    }
     params
         .get(hq_host::browser_policy::LENT_LOGINS)
         .is_some_and(|lent| !lent.is_null() && *lent != serde_json::json!({}))
@@ -55,7 +61,7 @@ impl NativeBackend {
             Transport::Ssh { .. } => {
                 held.link = Link::Remote {
                     name: name.clone(),
-                    transport: transport.only_kex(ssh_kex(name, ssh_program)?),
+                    transport: transport.only_kex(ssh_kex(ssh_program)?),
                     ssh_program: ssh_program.clone(),
                 };
                 held.version().map_err(|e| ssh_answer(name, e))?;
@@ -65,10 +71,10 @@ impl NativeBackend {
     }
 }
 
-fn refused(host: &str, why: &str) -> AgentHostError {
+fn refused(why: &str) -> AgentHostError {
     AgentHostError::Api {
         code: OLD_LINK_CODE.into(),
-        message: format!("{why} Nothing was sent to {host}."),
+        message: format!("{why} No login was sent."),
     }
 }
 
@@ -97,18 +103,12 @@ impl Road {
     fn judged(self, host: &str) -> Result<(), AgentHostError> {
         match self {
             Self::Safe => Ok(()),
-            Self::Older => Err(refused(
-                host,
-                &format!(
-                    "The Lockbox sends a login only over a quantum-safe link, and the link to {host} is an older one. Tell the owner to update HQ on {host} and on this device, then ask again."
-                ),
-            )),
-            Self::Unknown => Err(refused(
-                host,
-                &format!(
-                    "The Lockbox sends a login only over a quantum-safe link, and {host} is reached at an address HQ cannot vouch for. Tell the owner to pair {host} with this device (Devices), then ask again."
-                ),
-            )),
+            Self::Older => Err(refused(&format!(
+                "A Lockbox login travels only over a quantum-safe link, and the link to {host} is an older one. Tell the owner to update HQ on {host} and on this device, then ask again."
+            ))),
+            Self::Unknown => Err(refused(&format!(
+                "A Lockbox login travels only over a quantum-safe link, and {host} is reached at an address HQ cannot vouch for. Tell the owner to pair {host} with this device (Devices), then ask again."
+            ))),
         }
     }
 }
@@ -147,7 +147,7 @@ fn peer_behind(
 }
 
 /// The value of `KexAlgorithms` that keeps `ssh` to the post-quantum exchanges it knows.
-fn ssh_kex(host: &str, program: &str) -> Result<String, AgentHostError> {
+fn ssh_kex(program: &str) -> Result<String, AgentHostError> {
     let mut ask = std::process::Command::new(program);
     ask.args(["-Q", "kex"]);
     let known = run_with_deadline(&mut ask, None, ASK_SSH)
@@ -160,8 +160,7 @@ fn ssh_kex(host: &str, program: &str) -> Result<String, AgentHostError> {
         .collect();
     if usable.is_empty() {
         return Err(refused(
-            host,
-            "The Lockbox sends a login only over a quantum-safe link, and the ssh program on this device is too old for one. Tell the owner to update it.",
+            "A Lockbox login travels only over a quantum-safe link, and the ssh program on this device is too old for one. Tell the owner to update it.",
         ));
     }
     Ok(usable.join(","))
@@ -173,12 +172,9 @@ fn ssh_answer(host: &str, e: AgentHostError) -> AgentHostError {
         AgentHostError::Unreachable { detail, .. }
             if detail.contains("no matching key exchange method") =>
         {
-            refused(
-                host,
-                &format!(
-                    "The Lockbox sends a login only over a quantum-safe link, and the ssh server on {host} is too old for one. Tell the owner to update it, or to pair {host} with this device (Devices)."
-                ),
-            )
+            refused(&format!(
+                "A Lockbox login travels only over a quantum-safe link, and the ssh server on {host} is too old for one. Tell the owner to update it, or to pair {host} with this device (Devices)."
+            ))
         }
         _ => e,
     }
@@ -317,17 +313,20 @@ mod tests {
             let host = ssh(dir.path(), kex, old_server);
             assert_eq!(host.takes_logins().unwrap_err().code(), Some(OLD_LINK_CODE));
             assert_eq!(lend(&host).unwrap_err().code(), Some(OLD_LINK_CODE));
+            let take = host.credential(TAKE, &serde_json::json!({}));
+            assert_eq!(take.unwrap_err().code(), Some(OLD_LINK_CODE));
             let log = std::fs::read_to_string(dir.path().join("log")).unwrap_or_default();
-            assert!(!log.contains("canary"), "{log}");
+            assert!(!log.contains("canary") && !log.contains(TAKE), "{log}");
         }
     }
 
     #[test]
-    fn each_refusal_names_the_computer_and_says_nothing_was_sent() {
+    fn each_refusal_names_the_computer_and_says_no_login_was_sent() {
         for road in [Road::Older, Road::Unknown] {
             let e = road.judged("laptop").unwrap_err();
             assert_eq!(e.code(), Some(OLD_LINK_CODE));
-            assert!(e.to_string().contains("Nothing was sent to laptop"), "{e}");
+            assert!(e.to_string().contains("laptop"), "{e}");
+            assert!(e.to_string().contains("No login was sent"), "{e}");
         }
     }
 }

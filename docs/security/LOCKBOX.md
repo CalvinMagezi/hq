@@ -176,8 +176,8 @@ without the caller seeing it. Code: `crates/hq-tools/src/credential_move.rs`, `l
   lists it with the value, and the sites.
 - The signed yes is for that computer, file, content (SHA-256), value and items. Any change asks again.
   The computer hands over the value only after the yes, and the yes is used up once it is stored.
-- The value goes from the computer to HQ over the same link that starts agents, and straight into the
-  Lockbox. It is in no argument, reply, card or log line. An item that is there is never replaced.
+- The value goes from the computer to HQ over the same link that starts agents, only when that link is
+  quantum safe ("Travelling to another computer"), and straight into the Lockbox. It is in no argument, reply, card or log line. An item that is there is never replaced.
 - Only ordinary text files up to 1 MB in the home folder are read. Links, hidden files and folders, and
   `Library` are refused, since programs use what is in them.
 - **The file is not changed.** The value still stands there, and the Lockbox is not in the vault backup,
@@ -240,8 +240,9 @@ out of whatever the page hands back.
 ## Travelling to another computer
 
 The Lockbox stays on one device. A website login leaves it only inside the one call that has another
-computer type it, and what crosses a network can be recorded today and opened years later by a quantum
-computer. So a login travels only over a link such a computer cannot open:
+computer type it, and one moved from a file arrives in the answer to one call (`host.credential_take`).
+What crosses a network can be recorded today and opened years later by a quantum computer. So a login
+travels only over a link such a computer cannot open:
 
 - **A paired link** whose newest connection agreed X25519MLKEM768 (`docs/security/PAIRING.md`,
   section 2). The bridge records what each connection agreed on the peer, before anything is sent.
@@ -251,8 +252,8 @@ computer. So a login travels only over a link such a computer cannot open:
 Anything else is refused: a paired device whose HQ is older, an address on a tunnel or a private
 network (this process cannot see what keys carry it), an ssh too old on either side. HQ says which
 computer needs the update, before the owner's card where there is one and again before the login is
-opened. `NativeBackend::call_within` holds every call that carries `lent_logins` to the same rule, so a
-new caller cannot forget it (`crates/hq-tools/src/agent_host/native/private_link.rs`). A computer typing
+opened. `NativeBackend::call_within` holds every call that carries `lent_logins`, and
+`host.credential_take`, to the same rule, so a new caller cannot forget it (`crates/hq-tools/src/agent_host/native/private_link.rs`). A computer typing
 a login into its own browser sends it nowhere and is not asked.
 
 A pass is not held to this: it ends within the hour, so a recording opened years later holds nothing.
