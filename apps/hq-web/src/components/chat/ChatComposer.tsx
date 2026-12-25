@@ -43,6 +43,9 @@ interface Props {
   /** The next send goes off the record. */
   offRecord?: boolean
   onToggleOffRecord?: () => void
+  /** While the main chat replies: whether a send starts its own job (`new`) or joins the running one (`add`). */
+  busy?: 'new' | 'add'
+  onBusy?: (mode: 'new' | 'add') => void
   /** A second box on the same screen (a topic's chat) names itself and takes its own id. */
   id?: string
   label?: string
@@ -55,19 +58,22 @@ interface SendInputs {
   canQueue: boolean
   /** No files attached or kept: only plain text can wait in the outbox. */
   plain: boolean
+  /** A send now starts its own job, so it goes while a reply runs, files and all. */
+  beside?: boolean
   /** A file is still uploading or too big. */
   blocked: boolean
   hasContent: boolean
 }
 
 /** Whether Send is live, and whether pressing it queues the message (HQ out of reach, or a reply still running). */
-export function sendState({ connected, running, canQueue, plain, blocked, hasContent }: SendInputs): { queueing: boolean; canSend: boolean } {
+export function sendState({ connected, running, canQueue, plain, beside = false, blocked, hasContent }: SendInputs): { queueing: boolean; canSend: boolean } {
+  if (beside && connected && running) return { queueing: false, canSend: !blocked && hasContent }
   const queueing = (!connected || running) && canQueue && plain
   return { queueing, canSend: (connected || queueing) && (!running || queueing) && !blocked && hasContent }
 }
 
 export const ChatComposer = forwardRef<HTMLTextAreaElement, Props>(function ChatComposer(
-  { value, onChange, onSend, onStop, onEditLast, onCancelEdit, running, attachments, onAddFiles, onRemoveAttachment, onRetryAttachment, connected, canQueue = false, hasKeptFiles = false, replyTo, onCancelReply, offRecord = false, onToggleOffRecord, id = 'hq-composer', label },
+  { value, onChange, onSend, onStop, onEditLast, onCancelEdit, running, attachments, onAddFiles, onRemoveAttachment, onRetryAttachment, connected, canQueue = false, hasKeptFiles = false, replyTo, onCancelReply, offRecord = false, onToggleOffRecord, busy, onBusy, id = 'hq-composer', label },
   ref,
 ) {
   const textareaRef = useRef<HTMLTextAreaElement>(null)
@@ -99,13 +105,15 @@ export const ChatComposer = forwardRef<HTMLTextAreaElement, Props>(function Chat
   // One reply runs at a time per chat. Plain text can still wait: behind a running reply it goes out
   // the moment that reply ends, and with the socket down it waits in the outbox.
   const hasBigFile = attachments.some((a) => tooBig(a.file))
+  const hasContent = !!value.trim() || hasReady || hasKeptFiles
   const { canSend } = sendState({
     connected,
     running,
     canQueue,
     plain: attachments.length === 0 && !hasKeptFiles,
+    beside: busy === 'new',
     blocked: uploading || hasBigFile,
-    hasContent: !!value.trim() || hasReady || hasKeptFiles,
+    hasContent,
   })
 
   // Something shaped like a key in the draft holds the send until the person chooses what to do.
@@ -241,6 +249,15 @@ export const ChatComposer = forwardRef<HTMLTextAreaElement, Props>(function Chat
         </p>
       )}
 
+      {busy && onBusy && hasContent && (
+        <p className="a-cap a-muted hq-comp-note" data-testid="busy-mode">
+          {t(busy === 'new' ? 'stream_beside_note' : 'stream_add_note')}{' '}
+          <button type="button" className="a-link" onClick={() => onBusy(busy === 'new' ? 'add' : 'new')}>
+            {t(busy === 'new' ? 'stream_beside_add' : 'stream_add_new')}
+          </button>
+        </p>
+      )}
+
       <div className="a-comp" data-off-record={offRecord || undefined}>
       <div className="a-comp-in">
         <input
@@ -297,7 +314,7 @@ export const ChatComposer = forwardRef<HTMLTextAreaElement, Props>(function Chat
         {running ? (
           <>
             {canSend && (
-              <button type="button" className="a-send" onClick={guardedSend} title={t('chat_send_next')} aria-label={t('chat_send_next')}>
+              <button type="button" className="a-send" onClick={guardedSend} title={t(busy === 'new' ? 'stream_start' : 'chat_send_next')} aria-label={t(busy === 'new' ? 'stream_start' : 'chat_send_next')}>
                 <Send className="a-ic sm" aria-hidden="true" />
               </button>
             )}

@@ -27,6 +27,8 @@ data class SendMarks(
     val topic: String? = null,
     /** The owner saw that an edit from main drops messages that belong to topics, and sent it anyway. */
     val confirmDrop: Boolean = false,
+    /** Do this as a job of its own beside the running reply. HQ ignores it when nothing is running. */
+    val newStream: Boolean = false,
 )
 
 /** When the phone tells HQ which chat is in front of the owner, and when it has nothing to say. [last] is what HQ was told last. */
@@ -239,7 +241,7 @@ class ChatConnection(private val client: HqClient, private val scope: CoroutineS
             .put("device", JSONObject().put("tz", zone).put("now_utc", nowUtc.toString()))
             .apply { replaceFrom?.let { put("replace_from", it) }; source?.let { put("source", it) } }
             .apply { marks.replyTo?.let { put("reply_to", it) }; if (marks.offRecord) put("off_record", true) }
-            .apply { marks.topic?.let { put("topic", it) }; if (marks.confirmDrop) put("confirm_drop", true) }
+            .apply { marks.topic?.let { put("topic", it) }; if (marks.confirmDrop) put("confirm_drop", true); if (marks.newStream) put("new_stream", true) }
             .apply { shared?.let { put("shared", JSONObject().apply { if (it.isNotBlank()) put("app", it) }) } }
             .apply { screen?.let { put("screen", JSONObject().put("app", it.app).apply { if (it.text.isNotBlank()) put("text", it.text) }.apply { if (it.picture != null) put("picture", true) }) } }
 

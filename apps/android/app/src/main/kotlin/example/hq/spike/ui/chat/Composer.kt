@@ -86,6 +86,7 @@ fun Composer(state: ChatUiState, actions: ChatActions, onVoice: (Int, Int) -> Un
         // Words that may have been misheard, only while they are still in the box.
         val fixes = remember(state.draft, state.wordFixes) { state.wordFixes.filter { it.placeIn(state.draft) != null } }
         if (fixes.isNotEmpty() && !state.dictation.active) WordFixRow(fixes, actions.onAcceptFix, actions.onRejectFix, Modifier.padding(horizontal = 8.dp))
+        if (state.canBeside && (state.draft.isNotBlank() || state.files.isNotEmpty())) BesideLine(state.beside, actions.onBeside)
         MessageRow(state, actions, onVoice, sendHeld = guarded)
     }
 }
@@ -231,11 +232,11 @@ private fun MessageRow(state: ChatUiState, actions: ChatActions, onVoice: (Int, 
                 // While the model loads the box can still be empty with words waiting, so Send is open then too.
                 val waiting = phase == DictationPhase.Listening && state.dictation.cold
                 SendButton(phase != DictationPhase.Finishing && (state.canSend || waiting) && !sendHeld) { tick(); actions.onDictateSend() }
-            } else when (ChatSlot.sendKey(state.running, state.draft, state.files.isNotEmpty() || state.editing != null, canQueue = state.editing == null)) {
+            } else when (ChatSlot.sendKey(state.running, state.draft, state.files.isNotEmpty() || state.editing != null, canQueue = state.editing == null, beside = state.beside)) {
                 SendKey.Stop -> StopButton { tick(); actions.onStop() }
                 SendKey.StopAndSend -> {
                     StopButton { tick(); actions.onStop() }
-                    SendButton(state.canSend && !sendHeld) { tick(); actions.onSend() }
+                    SendButton(state.canSend && !sendHeld, if (state.beside) stringResource(R.string.stream_start) else "Send") { tick(); actions.onSend() }
                 }
                 SendKey.Send -> {
                     VoiceButton { onVoice(selection.min, selection.max) }
@@ -276,13 +277,13 @@ private fun ComposerRow(tall: Boolean, content: @Composable () -> Unit) {
 private val TALL_INSET = 4.dp
 
 @Composable
-private fun SendButton(enabled: Boolean, onSend: () -> Unit) {
+private fun SendButton(enabled: Boolean, label: String = "Send", onSend: () -> Unit) {
     Box(
         Modifier.size(48.dp).clip(CircleShape).background(if (enabled) Mts.BrandGreen else Mts.Surface200).alpha(if (enabled) 1f else 0.5f)
-            .clickable(enabled = enabled, role = Role.Button, onClickLabel = "Send", onClick = onSend),
+            .clickable(enabled = enabled, role = Role.Button, onClickLabel = label, onClick = onSend),
         contentAlignment = Alignment.Center,
     ) {
-        Icon(HqIcons.Send, "Send", Modifier.size(24.dp), tint = if (enabled) Mts.OnGreen else Mts.InkMuted)
+        Icon(HqIcons.Send, label, Modifier.size(24.dp), tint = if (enabled) Mts.OnGreen else Mts.InkMuted)
     }
 }
 
@@ -368,6 +369,7 @@ private const val MAX_LINES = 6
 /** What the empty box says: the topic it writes to, when a topic's page or chat is open, else HQ. */
 @Composable
 private fun composerHint(state: ChatUiState): String {
+    if (state.job != null) return stringResource(R.string.stream_composer)
     val page = state.topics.page?.topic
     val chat = page?.takeIf { state.topics.hasChats } ?: state.topics.chat.takeIf { page == null }
     return when {

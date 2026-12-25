@@ -255,6 +255,7 @@ fn as_request(thread_id: &str, prompt: &str) -> ChatRequest {
         topic: Default::default(),
         screen: None,
         shared: None,
+        new_stream: false,
     }
 }
 
@@ -270,7 +271,7 @@ pub(super) enum End {
 }
 
 /// Whether a helper of this chat is at work or still waiting for a slot.
-fn helpers_pending(c: &rusqlite::Connection, thread_id: &str) -> anyhow::Result<bool> {
+pub(super) fn helpers_pending(c: &rusqlite::Connection, thread_id: &str) -> anyhow::Result<bool> {
     Ok(dispatch::helpers_working(c, thread_id)? > 0 || hq_db::helper_waits::waiting(c, thread_id)?)
 }
 

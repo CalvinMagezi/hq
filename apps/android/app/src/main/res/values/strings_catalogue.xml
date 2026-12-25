@@ -1130,6 +1130,26 @@
     <string name="chat_back_to_main">Back to main chat</string>
     <string name="chat_new_chat">New chat</string>
     <string name="chat_message_hq">Message HQ</string>
+    <string name="stream_beside_note">Sends as a new job, beside this one.</string>
+    <string name="stream_beside_add">Add to this one instead</string>
+    <string name="stream_add_note">Adds to the job HQ is on.</string>
+    <string name="stream_add_new">Start a new job instead</string>
+    <string name="stream_start">Start a new job</string>
+    <string name="stream_working">Working on it</string>
+    <string name="stream_waiting">Needs your OK</string>
+    <string name="stream_done">Done</string>
+    <string name="stream_failed">Did not finish</string>
+    <string name="stream_stopped">Stopped</string>
+    <plurals name="stream_steps">
+        <item quantity="one">%1$s step</item>
+        <item quantity="other">%1$s steps</item>
+    </plurals>
+    <string name="stream_open">Open</string>
+    <string name="stream_open_named">Open the job: %1$s</string>
+    <string name="stream_stop_failed">That job could not be stopped. Try again.</string>
+    <string name="stream_from">From the job: %1$s</string>
+    <string name="stream_head">A job beside the chat</string>
+    <string name="stream_composer">Add to this job</string>
     <string name="chat_hq_reads_what_you">HQ reads what you add before it answers.</string>
     <string name="chat_add_to_this_chat">Add to this chat</string>
     <string name="chat_could_not_export">Couldn\'t export</string>
