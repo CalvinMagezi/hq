@@ -1,0 +1,428 @@
+//! The Lockbox itself: a folder of sealed items, the permissions, the record and the freeze.
+
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, OnceLock};
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use crate::error::{LockboxError, Result};
+use crate::grants::{Access, Grant, Who};
+use crate::item::{Kind, Meta, NewItem, Secret, check_name};
+use crate::keys::{Cached, KeySource, MasterKey, private_dir, write_private};
+use crate::record::{self, Use};
+use crate::seal::{SealedItem, open_file, seal_file};
+
+const ITEMS_DIR: &str = "items";
+const ITEM_EXT: &str = "json";
+const GRANTS_FILE: &str = "permissions";
+const USES_FILE: &str = "uses.jsonl";
+/// Present while the Lockbox is shut. A plain file, so shutting it never needs the key.
+const FROZEN_FILE: &str = "shut";
+const LOCK_FILE: &str = "lock";
+
+static INSTALLED: OnceLock<Arc<Lockbox>> = OnceLock::new();
+
+/// Sets the Lockbox this process uses. The first call wins.
+pub fn install(lockbox: Lockbox) {
+    let _ = INSTALLED.set(Arc::new(lockbox));
+}
+
+/// The Lockbox this process uses, if it was given one.
+pub fn installed() -> Result<Arc<Lockbox>> {
+    INSTALLED.get().cloned().ok_or(LockboxError::NotHere)
+}
+
+pub struct Lockbox {
+    dir: PathBuf,
+    key: Cached,
+    clock: fn() -> i64,
+}
+
+/// An item opened for one use.
+#[derive(Debug)]
+pub struct Opened {
+    pub meta: Meta,
+    pub secret: Secret,
+}
+
+fn system_now() -> i64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs() as i64)
+}
+
+impl Lockbox {
+    pub fn new(dir: PathBuf, key: Arc<dyn KeySource>) -> Self {
+        Self {
+            dir,
+            key: Cached::new(key),
+            clock: system_now,
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn with_clock(mut self, clock: fn() -> i64) -> Self {
+        self.clock = clock;
+        self
+    }
+
+    pub fn now(&self) -> i64 {
+        (self.clock)()
+    }
+
+    fn item_path(&self, name: &str) -> Result<PathBuf> {
+        check_name(name)?;
+        Ok(self.dir.join(ITEMS_DIR).join(format!("{name}.{ITEM_EXT}")))
+    }
+
+    /// Held while something is read, changed and written back, across processes.
+    fn lock(&self) -> Result<std::fs::File> {
+        private_dir(&self.dir)?;
+        let file = std::fs::OpenOptions::new()
+            .create(true)
+            .truncate(false)
+            .write(true)
+            .open(self.dir.join(LOCK_FILE))?;
+        file.lock()?;
+        Ok(file)
+    }
+
+    fn read_item(&self, name: &str) -> Result<SealedItem> {
+        let path = self.item_path(name)?;
+        let bytes = match std::fs::read(&path) {
+            Ok(b) => b,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                return Err(LockboxError::NotFound(name.into()));
+            }
+            Err(e) => return Err(e.into()),
+        };
+        let item: SealedItem =
+            serde_json::from_slice(&bytes).map_err(|_| LockboxError::Broken(name.into()))?;
+        // A file renamed over another item's would otherwise answer for it.
+        match item.meta() {
+            Some(m) if m.name == name => Ok(item),
+            _ => Err(LockboxError::Broken(name.into())),
+        }
+    }
+
+    fn write_item(&self, meta: &Meta, secret: &Secret, key: &MasterKey) -> Result<()> {
+        let item = SealedItem::new(meta, secret, key);
+        write_private(
+            &self.item_path(&meta.name)?,
+            &serde_json::to_vec_pretty(&item).expect("serialises"),
+        )
+    }
+
+    /// Whether anything here was sealed with a key.
+    fn holds_sealed(&self) -> bool {
+        self.dir.join(GRANTS_FILE).exists() || !self.names().is_empty()
+    }
+
+    fn key(&self) -> Result<MasterKey> {
+        self.key.load()?.ok_or_else(|| {
+            LockboxError::NoKey(if self.holds_sealed() {
+                "it is missing, so what is in the Lockbox cannot be opened on this machine".into()
+            } else {
+                "none has been made yet".into()
+            })
+        })
+    }
+
+    /// The key, made on first use. A key is never made while something sealed with another one is
+    /// here: that would bury it.
+    fn key_or_new(&self) -> Result<MasterKey> {
+        match self.key.load()? {
+            Some(k) => Ok(k),
+            None if self.holds_sealed() => self.key(),
+            None => self.key.create(),
+        }
+    }
+
+    fn names(&self) -> Vec<String> {
+        let mut names: Vec<String> = std::fs::read_dir(self.dir.join(ITEMS_DIR))
+            .into_iter()
+            .flatten()
+            .flatten()
+            .filter_map(|e| {
+                let path = e.path();
+                (path.extension()? == ITEM_EXT)
+                    .then(|| path.file_stem()?.to_str().map(String::from))?
+            })
+            .filter(|n| check_name(n).is_ok())
+            .collect();
+        names.sort();
+        names
+    }
+
+    /// Everything in here by name, without opening anything.
+    pub fn list(&self) -> Vec<Meta> {
+        self.names()
+            .iter()
+            .filter_map(|n| self.read_item(n).ok()?.meta())
+            .collect()
+    }
+
+    /// The readable part of one item.
+    pub fn meta(&self, name: &str) -> Result<Meta> {
+        self.read_item(name)?
+            .meta()
+            .ok_or_else(|| LockboxError::Broken(name.into()))
+    }
+
+    /// Puts an item in. `replace` swaps the value of one that is there and keeps its permissions;
+    /// the sites it may go to are then the new ones, which the owner has just named.
+    pub fn put(&self, new: &NewItem, secret: &Secret, replace: bool) -> Result<Meta> {
+        let mut meta = new.check(self.now())?;
+        if secret.is_empty() {
+            return Err(LockboxError::Invalid("there is no value to keep".into()));
+        }
+        // An item that could never be sent is a mistake to catch now, not on first use. A sign-in
+        // gets its first token when it is used.
+        if meta.kind == Kind::ApiKey {
+            secret.header(&meta)?;
+        }
+        let _lock = self.lock()?;
+        match self.read_item(&meta.name) {
+            Err(LockboxError::NotFound(_)) => {}
+            _ if !replace => return Err(LockboxError::Exists(meta.name)),
+            Ok(old) => {
+                if let Some(old) = old.meta() {
+                    meta.created_at = old.created_at;
+                }
+            }
+            // A broken item may be replaced: that is how the owner repairs it.
+            Err(LockboxError::Broken(_)) => {}
+            Err(e) => return Err(e),
+        }
+        self.write_item(&meta, secret, &self.key_or_new()?)?;
+        self.note(&Who::Owner, &meta.name, "put in", true)?;
+        Ok(meta)
+    }
+
+    /// Writes new values into an item that is there, for a sign-in that renewed itself.
+    pub fn renew(&self, name: &str, change: impl FnOnce(&mut Secret) -> Result<()>) -> Result<()> {
+        let _lock = self.lock()?;
+        let key = self.key()?;
+        let (mut meta, mut secret) = self
+            .read_item(name)?
+            .open(&key)
+            .ok_or_else(|| LockboxError::Broken(name.into()))?;
+        change(&mut secret)?;
+        meta.updated_at = self.now();
+        self.write_item(&meta, &secret, &key)
+    }
+
+    /// The owner's switch for one item.
+    pub fn set_on(&self, name: &str, on: bool) -> Result<Meta> {
+        let _lock = self.lock()?;
+        let key = self.key()?;
+        let (mut meta, secret) = self
+            .read_item(name)?
+            .open(&key)
+            .ok_or_else(|| LockboxError::Broken(name.into()))?;
+        meta.on = on;
+        meta.updated_at = self.now();
+        self.write_item(&meta, &secret, &key)?;
+        self.note(
+            &Who::Owner,
+            name,
+            if on { "switched on" } else { "switched off" },
+            true,
+        )?;
+        Ok(meta)
+    }
+
+    /// Takes an item out for good, with every permission to use it.
+    pub fn remove(&self, name: &str) -> Result<()> {
+        let _lock = self.lock()?;
+        match std::fs::remove_file(self.item_path(name)?) {
+            Ok(()) => {}
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                return Err(LockboxError::NotFound(name.into()));
+            }
+            Err(e) => return Err(e.into()),
+        }
+        // The permissions need the key; an item can go without it, and a permission for nothing
+        // gives nothing. A new item of that name starts clean once the key is back.
+        if self.dir.join(GRANTS_FILE).exists() {
+            let dropped = self
+                .key()
+                .and_then(|k| self.edit_grants(&k, |g| g.retain(|g| g.item != name)));
+            if let Err(e) = dropped {
+                tracing::warn!(error = %e, "lockbox: permissions of a removed item stay listed");
+            }
+        }
+        self.note(&Who::Owner, name, "taken out", true)
+    }
+
+    /// The one way to a value. `what` goes in the record, such as `GET api.example.com`.
+    pub fn open(&self, name: &str, who: &Who, access: Access, what: &str) -> Result<Opened> {
+        let found = self.try_open(name, who, access);
+        match &found {
+            // A name nobody has is not a use, and writing it down would let a caller fill the record.
+            Err(LockboxError::NotFound(_) | LockboxError::Invalid(_)) => {}
+            _ => self.note(who, name, what, found.is_ok())?,
+        }
+        found
+    }
+
+    fn try_open(&self, name: &str, who: &Who, access: Access) -> Result<Opened> {
+        if self.is_frozen() {
+            return Err(LockboxError::Frozen);
+        }
+        let item = self.read_item(name)?;
+        let key = self.key()?;
+        let (meta, secret) = item
+            .open(&key)
+            .ok_or_else(|| LockboxError::Broken(name.into()))?;
+        // Read from the opened item: only then is it proven.
+        if !meta.on {
+            return Err(LockboxError::Off(name.into()));
+        }
+        let allowed = match who {
+            Who::Hq | Who::Owner => true,
+            Who::Agent(_) | Who::Device(_) => self
+                .read_grants(&key)?
+                .iter()
+                .any(|g| g.covers(who, name, access, self.now())),
+        };
+        if !allowed {
+            return Err(LockboxError::NotAllowed {
+                who: who.to_string(),
+                item: name.into(),
+            });
+        }
+        Ok(Opened { meta, secret })
+    }
+
+    fn read_grants(&self, key: &MasterKey) -> Result<Vec<Grant>> {
+        let bytes = match std::fs::read(self.dir.join(GRANTS_FILE)) {
+            Ok(b) => b,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+            Err(e) => return Err(e.into()),
+        };
+        open_file(GRANTS_FILE, &bytes, key)
+            .and_then(|plain| serde_json::from_slice(&plain).ok())
+            .ok_or_else(|| LockboxError::Broken("the list of permissions".into()))
+    }
+
+    fn edit_grants(&self, key: &MasterKey, change: impl FnOnce(&mut Vec<Grant>)) -> Result<()> {
+        let now = self.now();
+        let mut grants = self.read_grants(key)?;
+        change(&mut grants);
+        grants.retain(|g| g.until.is_none_or(|u| now < u));
+        let plain = serde_json::to_vec(&grants).expect("serialises");
+        write_private(
+            &self.dir.join(GRANTS_FILE),
+            &seal_file(GRANTS_FILE, &plain, key),
+        )
+    }
+
+    /// Permissions in force.
+    pub fn grants(&self) -> Result<Vec<Grant>> {
+        if !self.dir.join(GRANTS_FILE).exists() {
+            return Ok(Vec::new());
+        }
+        let now = self.now();
+        let mut grants = self.read_grants(&self.key()?)?;
+        grants.retain(|g| g.until.is_none_or(|u| now < u));
+        Ok(grants)
+    }
+
+    /// The owner lets `who` use an item. A new permission takes the place of the old one.
+    pub fn allow(&self, who: Who, item: &str, access: Access, until: Option<i64>) -> Result<()> {
+        let _lock = self.lock()?;
+        self.meta(item)?;
+        let grant = Grant {
+            who: who.clone(),
+            item: item.into(),
+            access,
+            at: self.now(),
+            until,
+        };
+        self.edit_grants(&self.key()?, |g| {
+            g.retain(|g| !(g.who == grant.who && g.item == grant.item));
+            g.push(grant);
+        })?;
+        self.note(&who, item, "allowed by the owner", true)
+    }
+
+    /// The owner takes it back. Returns whether there was one.
+    pub fn disallow(&self, who: &Who, item: &str) -> Result<bool> {
+        let _lock = self.lock()?;
+        let mut found = false;
+        self.edit_grants(&self.key()?, |g| {
+            let before = g.len();
+            g.retain(|g| !(g.who == *who && g.item == item));
+            found = g.len() != before;
+        })?;
+        if found {
+            self.note(who, item, "permission taken back", true)?;
+        }
+        Ok(found)
+    }
+
+    /// Shuts the Lockbox: nothing in it can be used until the owner opens it. Needs no key, so it
+    /// works when the key does not. Returns how many items were shut in.
+    pub fn freeze(&self) -> Result<usize> {
+        private_dir(&self.dir)?;
+        write_private(
+            &self.dir.join(FROZEN_FILE),
+            self.now().to_string().as_bytes(),
+        )?;
+        Ok(self.names().len())
+    }
+
+    /// The owner opens it again.
+    pub fn unfreeze(&self) -> Result<()> {
+        match std::fs::remove_file(self.dir.join(FROZEN_FILE)) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e.into()),
+            _ => Ok(()),
+        }
+    }
+
+    /// Whether it is shut. A folder that cannot be looked at counts as shut.
+    pub fn is_frozen(&self) -> bool {
+        self.dir.join(FROZEN_FILE).try_exists().unwrap_or(true)
+    }
+
+    /// Why nothing here could be used right now, for a status line. `None` when all is well.
+    pub fn trouble(&self) -> Option<String> {
+        if self.is_frozen() {
+            return Some(LockboxError::Frozen.to_string());
+        }
+        if !self.holds_sealed() {
+            return match self.key.load() {
+                Err(e) => Some(e.to_string()),
+                Ok(_) => None,
+            };
+        }
+        self.key().err().map(|e| e.to_string())
+    }
+
+    /// The newest uses, newest first.
+    pub fn uses(&self, limit: usize) -> Vec<Use> {
+        record::latest(&self.dir.join(USES_FILE), limit)
+    }
+
+    fn note(&self, who: &Who, item: &str, what: &str, ok: bool) -> Result<()> {
+        private_dir(&self.dir)?;
+        record::add(
+            &self.dir.join(USES_FILE),
+            &Use {
+                at: self.now(),
+                who: who.to_string(),
+                item: item.into(),
+                what: what.into(),
+                ok,
+            },
+        )
+    }
+
+    pub fn dir(&self) -> &Path {
+        &self.dir
+    }
+}
+
+#[cfg(test)]
+#[path = "store_tests.rs"]
+mod tests;

@@ -20,8 +20,11 @@ use serde_json::Value;
 
 use hq_tool_api::util::arg_str;
 
+use crate::lockbox;
 pub use crate::skip_rules::{ALWAYS_HELD, HELD_AFTER_OUTSIDE_TEXT, Step, Verdict, still_waits};
-use crate::skip_rules::{Lines, WIPE_REFUSAL, pays, screen_typed, writes_to_people};
+use crate::skip_rules::{
+    CHAT_HOSTS, Lines, PAYMENT_HOSTS, WIPE_REFUSAL, pays, screen_typed, writes_to_people,
+};
 
 /// Judges one call the switch covers. `outside_text`: the chat has read something a stranger could
 /// have written. `vault`: the vault's folder on this device.
@@ -111,6 +114,23 @@ const REACHES_PEOPLE: &[&str] = &[
     "sms", "call", "respond", "notify",
 ];
 
+/// Whether a request sent with a key from the Lockbox changes something at one of `hosts`, or at an
+/// address (or with a GraphQL change) that has one of `words` in it.
+fn key_reaches(tool: &str, args: &Value, hosts: &[&str], words: &[&str]) -> bool {
+    if tool != lockbox::CALL_TOOL {
+        return false;
+    }
+    lockbox::change(args).is_some_and(|c| {
+        hosts
+            .iter()
+            .any(|h| c.place.to_ascii_lowercase().contains(h))
+            || name_words(&c.path)
+                .iter()
+                .chain(&name_words(&c.document))
+                .any(|w| words.contains(&w.as_str()) || words.contains(&w.trim_end_matches('s')))
+    })
+}
+
 /// Whether a browser call holds a step its caller marked `sensitive`: a payment, or a deletion on a
 /// website. Which of the two is not in the call, so both wait. An upload and a saved login do not.
 fn sensitive_step(args: &Value) -> bool {
@@ -135,6 +155,7 @@ fn screen_step(tool: &str, args: &Value, effect: &str) -> bool {
 
 fn spends(tool: &str, remote_mcp: bool, args: &Value, lines: &Lines) -> bool {
     app_tool(remote_mcp, args, PAYS)
+        || key_reaches(tool, args, PAYMENT_HOSTS, PAYS)
         || tool == crate::browser::TOOL && sensitive_step(args)
         || screen_step(tool, args, "pay")
         || pays(lines)
@@ -142,6 +163,7 @@ fn spends(tool: &str, remote_mcp: bool, args: &Value, lines: &Lines) -> bool {
 
 fn messages(tool: &str, remote_mcp: bool, args: &Value, lines: &Lines) -> bool {
     app_tool(remote_mcp, args, REACHES_PEOPLE)
+        || key_reaches(tool, args, CHAT_HOSTS, REACHES_PEOPLE)
         || crate::device_actions::reaches_someone(tool)
         || screen_step(tool, args, "send")
         || writes_to_people(lines)
@@ -180,7 +202,7 @@ fn sends_keys(tool: &str, remote_mcp: bool, args: &Value, lines: &Lines) -> bool
     if remote_mcp
         || matches!(
             tool,
-            "web_fetch" | "web_search" | "browser" | "github_write"
+            "web_fetch" | "web_search" | "browser" | "github_write" | lockbox::CALL_TOOL
         )
     {
         return looks_like_credential(&args.to_string());
@@ -280,6 +302,10 @@ fn in_a_project(word: &str, here: &str) -> bool {
 }
 
 fn deletes_outside(tool: &str, args: &Value, lines: &Lines) -> bool {
+    if tool == lockbox::CALL_TOOL {
+        return lockbox::change(args)
+            .is_some_and(|c| c.deletes || name_words(&c.document).iter().any(|w| w == "delete"));
+    }
     if tool == crate::phone_adb::TOOL {
         return arg_str(args, "action") == "uninstall";
     }

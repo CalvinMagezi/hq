@@ -31,7 +31,7 @@ pub fn grant_minutes(args: &Value) -> u64 {
 /// Steps one `act_batch` may carry.
 pub const MAX_STEPS: usize = 8;
 
-pub const STEP_KINDS: [&str; 11] = [
+pub const STEP_KINDS: [&str; 14] = [
     "click",
     "hover",
     "focus",
@@ -41,9 +41,14 @@ pub const STEP_KINDS: [&str; 11] = [
     "uncheck",
     "press",
     "scroll",
+    "back",
+    "forward",
+    "reload",
     "upload",
     "fill_secret",
 ];
+/// Step kinds that act on the tab itself, so they name no element.
+pub const TAB_STEPS: [&str; 3] = ["back", "forward", "reload"];
 /// Step kinds and action names that would read a password's value or the cookies. None of them
 /// exists; naming one is refused outright instead of reported as an unknown step.
 const READ_KINDS: [&str; 10] = [

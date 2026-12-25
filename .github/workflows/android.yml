@@ -84,7 +84,12 @@ jobs:
         run: |
           sdk="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
           yes | "$sdk/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
-          "$sdk/cmdline-tools/latest/bin/sdkmanager" "ndk;$NDK_VERSION"
+          # The download is large and sometimes breaks off.
+          for wait in 10 30 0; do
+            "$sdk/cmdline-tools/latest/bin/sdkmanager" "ndk;$NDK_VERSION" && break
+            sleep "$wait"
+          done
+          test -f "$sdk/ndk/$NDK_VERSION/source.properties"
           echo "NDK=$sdk/ndk/$NDK_VERSION" >> "$GITHUB_ENV"
 
       - name: Build hq

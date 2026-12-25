@@ -30,6 +30,8 @@ mod acp_pane;
 #[cfg(unix)]
 pub mod attach;
 #[cfg(unix)]
+mod attached;
+#[cfg(unix)]
 mod awake;
 #[cfg(unix)]
 mod browser;
@@ -144,6 +146,8 @@ mod proto;
 mod proxy_env;
 #[cfg(unix)]
 mod publish;
+#[cfg(unix)]
+pub use publish::check_outgoing;
 #[cfg(unix)]
 mod quota;
 #[cfg(unix)]

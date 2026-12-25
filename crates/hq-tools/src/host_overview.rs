@@ -156,7 +156,7 @@ pub(crate) fn overview_on(hosts: Vec<Host>, inputs: &Inputs, phone_hub: bool) ->
         // The registry: what each machine is for and what it last said about itself, with how old
         // that is. A machine that did not answer its last look is marked offline and stale, with
         // one reason from a closed list and, where a host is too old, how to update it.
-        "machines": machine_views(&inputs.db, &rows, now),
+        "machines": machine_views(&inputs.db, &rows, now, phone_hub),
         "hosts": rows,
     })
 }
@@ -181,8 +181,8 @@ fn this_device_row(name: &str) -> Value {
 
 /// The registry's machines, each told why its last look failed (from the host row of the same
 /// name) and, for a host too old to report facts, which build it runs.
-fn machine_views(db: &Database, rows: &[Value], now: i64) -> Vec<Value> {
-    let machines = hq_db::machines::list(db).unwrap_or_default();
+fn machine_views(db: &Database, rows: &[Value], now: i64, phone_hub: bool) -> Vec<Value> {
+    let machines = crate::machines::listed(db, phone_hub);
     machines
         .iter()
         .map(|m| {
@@ -206,6 +206,30 @@ fn machine_views(db: &Database, rows: &[Value], now: i64) -> Vec<Value> {
             v
         })
         .collect()
+}
+
+/// An outside agent reads a machine's state only after the owner's card (`device_state`), so its
+/// overview says which machines there are and whether they answer, and no more about them.
+fn withhold_machine_state(overview: &mut Value) {
+    const KEPT: &[&str] = &[
+        "id",
+        "name",
+        "kind",
+        "status",
+        "reachable",
+        "last_seen",
+        "offline_reason",
+    ];
+    let Some(machines) = overview.get_mut("machines").and_then(Value::as_array_mut) else {
+        return;
+    };
+    for m in machines {
+        if let Some(fields) = m.as_object_mut() {
+            fields.retain(|k, _| KEPT.contains(&k.as_str()));
+        }
+    }
+    overview["machine_state"] =
+        json!("Not in this answer. Ask device_state, which asks the owner once per machine.");
 }
 
 struct Worker {
@@ -542,6 +566,7 @@ impl HqTool for HostOverviewTool {
         true
     }
     async fn execute(&self, args: Value) -> Result<Value> {
+        let caller = crate::device_state::access::classify(&args);
         let refresh = match arg_str(&args, "mode").as_str() {
             "" | "cached" => false,
             "refresh" => true,
@@ -554,7 +579,11 @@ impl HqTool for HostOverviewTool {
             bounds: Bounds::default(),
         };
         let hosts = all_hosts()?;
-        blocking(move || overview(hosts, &inputs)).await
+        let mut out = blocking(move || overview(hosts, &inputs)).await?;
+        if matches!(caller, crate::device_state::access::Caller::Outside(_)) {
+            withhold_machine_state(&mut out);
+        }
+        Ok(out)
     }
 }
 

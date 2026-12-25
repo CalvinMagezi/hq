@@ -255,6 +255,7 @@ pub struct TaintTracker {
     driver_turn: Arc<AtomicBool>,
     resumed_by_answer: Arc<AtomicBool>,
     fetches: Arc<std::sync::atomic::AtomicUsize>,
+    composed: Arc<std::sync::atomic::AtomicUsize>,
     /// Spills this session wrote before any hard taint, and whether the chat was softly tainted
     /// then. Memory only, so no tool argument can add one; the files sit in the vault's `_data`,
     /// which file tools and the sandboxed shell cannot write.
@@ -508,6 +509,19 @@ impl TaintTracker {
             .any(|named| host == *named || host.ends_with(&format!(".{named}")))
     }
 
+    /// Bytes in front of the named site that `host` adds to it (`a.b.` in `a.b.example.com` when the
+    /// owner named `example.com`): the caller chose them, and whoever runs the site sees them.
+    pub fn bytes_before_named_host(&self, host: &str) -> usize {
+        let host = host.trim_end_matches('.').to_ascii_lowercase();
+        let hosts = self.owner_hosts.lock().expect("TaintTracker lock poisoned");
+        hosts
+            .iter()
+            .filter(|named| host == **named || host.ends_with(&format!(".{named}")))
+            .map(|named| host.len() - named.len())
+            .min()
+            .unwrap_or(0)
+    }
+
     /// Whether `host` is exactly one the owner named (`www.` aside): not a subdomain of it, which
     /// anyone who runs a name under that site can point anywhere.
     pub fn owner_named_host_exact(&self, host: &str) -> bool {
@@ -524,6 +538,22 @@ impl TaintTracker {
     /// been, so a run that picks among seen addresses cannot leak more than a few bits.
     pub fn count_fetch(&self) -> usize {
         self.fetches.fetch_add(1, Ordering::Relaxed) + 1
+    }
+
+    /// Bytes this turn has already put into addresses it composed on sites the owner named, after
+    /// the session was tainted.
+    pub fn composed_bytes(&self) -> usize {
+        self.composed.load(Ordering::Relaxed)
+    }
+
+    /// Counts one more such address, unless the turn would then have carried more than `most`.
+    /// One step, so calls made side by side cannot each pass on the same remainder.
+    pub fn spend_composed(&self, bytes: usize, most: usize) -> bool {
+        self.composed
+            .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |spent| {
+                Some(spent + bytes).filter(|total| *total <= most)
+            })
+            .is_ok()
     }
 
     /// Remember that this session ran a cloud read or a command covered by a cloud allow.

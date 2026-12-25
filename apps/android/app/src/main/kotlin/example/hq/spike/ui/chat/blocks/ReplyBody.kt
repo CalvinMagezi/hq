@@ -30,6 +30,10 @@ class BlockActions(
     val onOpenId: ((String) -> Unit)? = null,
     /** Opens a topic a reply drew on, and with true puts the cursor in the composer to continue there; null while topics are off, so no chip is drawn. */
     val onOpenTopic: ((example.hq.spike.data.TopicRef, Boolean) -> Unit)? = null,
+    /** Opens a topic's own chat on the Topics tab; null on an HQ without topic chats, where a card has nowhere to lead. */
+    val onTopicChat: ((example.hq.spike.data.TopicRef) -> Unit)? = null,
+    /** What goes on in a topic right now, by its id; null when nothing does. */
+    val topicNow: (String) -> example.hq.spike.ui.chat.TopicNow? = { null },
     /** Opens a link the app owns (a Settings page from a settings card). */
     val onOpenLink: (String) -> Unit = {},
 )

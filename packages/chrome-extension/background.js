@@ -32,6 +32,7 @@ const MAX_TAB_FIELD_CHARS = 512;
 const DEFAULT_PAGE_CHARS = 12000;
 // A page read is cut well below the native message cap; the host clamps max_chars lower still.
 const MAX_PAGE_CHARS = 40000;
+const MAX_HEAD_URL_CHARS = 200;
 const FRAME_TIMEOUT_MS = 5000;
 const DEBUGGER_TIMEOUT_MS = 10_000;
 
@@ -59,6 +60,8 @@ const POPUP_GRACE_MS = 10000;
 // How long a command gives a tab that was just opened, or just sent to another page, to arrive there.
 const ARRIVE_MS = 5000;
 const ARRIVE_POLL_MS = 100;
+// How long a step waits for another command to be done with the tab's debugger.
+const TURN_MS = 8000;
 const KEY_CODES = {
   Enter: 13, Tab: 9, Escape: 27, Backspace: 8, Delete: 46, " ": 32, ArrowLeft: 37, ArrowUp: 38,
   ArrowRight: 39, ArrowDown: 40, Home: 36, End: 35, PageUp: 33, PageDown: 34,
@@ -75,9 +78,11 @@ const READ_KINDS = new Set([
   "read_password",
 ]);
 const STEP_KINDS = new Set([
-  "click", "hover", "focus", "fill", "select", "check", "uncheck", "press", "scroll", "upload",
-  "fill_secret",
+  "click", "hover", "focus", "fill", "select", "check", "uncheck", "press", "scroll", "back",
+  "forward", "reload", "upload", "fill_secret",
 ]);
+// Steps that act on the tab itself, not on anything in the page.
+const TAB_STEPS = new Set(["back", "forward", "reload"]);
 
 const RESTRICTED_SCHEMES = [
   "chrome://",
@@ -100,6 +105,9 @@ let nativePort = null;
 let connectPromise = null;
 let reconnectTimer = null;
 const attachedTabs = new Set();
+// Commands waiting their turn on a tab, so two agents working at once queue instead of failing.
+const debuggerTurns = new Map();
+const stepTurns = new Map();
 // Tabs whose detach failed: retried by the next step on the tab and by every pause.
 const stuckTabs = new Set();
 
@@ -207,6 +215,11 @@ async function setReconnectAttempt(attempt) {
 // before its JSON size can push a message over the native messaging limit.
 async function listTabsSummary() {
   const all = await chrome.tabs.query({});
+  // Only HQ's own groups are named: they say which helper is working in a tab.
+  const groups = new Map();
+  for (const g of (await chrome.tabGroups?.query({}).catch(() => [])) ?? []) {
+    if (String(g.title).startsWith("HQ ")) groups.set(g.id, g.title);
+  }
   const encoder = new TextEncoder();
   const tabs = [];
   let bytes = 2;
@@ -217,6 +230,7 @@ async function listTabsSummary() {
       active: Boolean(tab.active),
       title: (tab.title ?? "").slice(0, MAX_TAB_FIELD_CHARS),
       url: (tab.url ?? "").slice(0, MAX_TAB_FIELD_CHARS),
+      ...(groups.has(tab.groupId) ? { group: groups.get(tab.groupId) } : {}),
     };
     const size = encoder.encode(JSON.stringify(entry)).length + 1;
     if (bytes + size > MAX_TABS_PAYLOAD_BYTES) {
@@ -514,13 +528,16 @@ async function groupTab(tabId, title) {
   }
 }
 
-async function readFrame(tabId, frameId, kind, msg, budget) {
+async function readFrame(tabId, frameId, kind, msg, budget, more) {
   const request = {
     hq: kind,
     prefix: frameId === 0 ? "" : `f${frameId}:`,
     scope: msg.scope,
     query: msg.query,
     max_chars: budget,
+    links: msg.links,
+    reader: msg.reader,
+    ...more,
   };
   try {
     return await withTimeout(chrome.tabs.sendMessage(tabId, request, { frameId }), FRAME_TIMEOUT_MS);
@@ -530,7 +547,8 @@ async function readFrame(tabId, frameId, kind, msg, budget) {
 }
 
 function frameBlock(frameId, snap, kind) {
-  const head = frameId === 0 ? `page ${snap.url} "${snap.title}"` : `frame f${frameId} ${snap.url}`;
+  const url = String(snap.url).slice(0, MAX_HEAD_URL_CHARS);
+  const head = frameId === 0 ? `page ${url} "${snap.title}"` : `frame f${frameId} ${url}`;
   if (kind === "look" || snap.first) {
     return [head, ...snap.lines];
   }
@@ -548,24 +566,31 @@ async function readPage(kind, msg) {
   const frames = (await chrome.webNavigation.getAllFrames({ tabId: tab.id })) ?? [];
   const ids = frames.map((f) => f.frameId).sort((a, b) => a - b);
   const out = [];
+  // Which of `out` are lines of the page (not the heading over a frame): `from` counts those.
+  const heads = new Set();
   let used = 0;
   let found = false;
   let truncated = false;
+  let skip = kind === "look" ? Math.max(Number(msg.from) || 0, 0) : 0;
+  const from = skip;
   const sites = lentSites(msg);
   for (const frameId of ids) {
     if (sites && !(await frameIsLent(tab.id, frameId, sites))) {
       continue;
     }
-    const snap = await readFrame(tab.id, frameId, kind, msg, Math.max(budget - used, 0));
+    const snap = await readFrame(tab.id, frameId, kind, msg, Math.max(budget - used, 0), { from: skip });
     if (!snap?.found) {
       continue;
     }
     found = true;
     truncated = truncated || snap.truncated;
+    skip -= Math.min(snap.skipped ?? 0, skip);
     const block = frameBlock(frameId, snap, kind);
+    if (block.length) heads.add(out.length);
     used += block.join("\n").length + 1;
     out.push(...block);
-    if (used >= budget) {
+    // Nothing after a cut frame, or a later read from `next_from` would pass over its rest.
+    if (used >= budget || (kind === "look" && snap.truncated)) {
       truncated = true;
       break;
     }
@@ -573,8 +598,15 @@ async function readPage(kind, msg) {
   if (!found && msg.scope) {
     throw new CmdError("scope_not_found", `No ${msg.scope} found on this page`);
   }
-  const text = out.join("\n").slice(0, budget);
-  return { tab_id: tab.id, text, truncated: truncated || out.join("\n").length > budget };
+  // Cut at a whole line, so a later read can start where this one stopped.
+  let size = 0;
+  let kept = 0;
+  while (kept < out.length && size + out[kept].length <= budget) size += out[kept++].length + 1;
+  const lines = out.slice(0, kept);
+  const cut = truncated || kept < out.length;
+  const read = lines.filter((_, i) => !heads.has(i)).length;
+  const next = cut && kind === "look" && read > 0 ? { next_from: from + read } : {};
+  return { tab_id: tab.id, text: lines.join("\n"), truncated: cut, ...next };
 }
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -647,12 +679,38 @@ async function isCrossOriginFrame(tab, frameId) {
   }
 }
 
+// Runs `fn` once everything queued on `key` before it is done, waiting at most `ms` for that.
+async function inTurn(turns, key, ms, busy, fn) {
+  const before = turns.get(key) ?? Promise.resolve();
+  let done;
+  const mine = new Promise((resolve) => (done = resolve));
+  const last = before.then(() => mine);
+  turns.set(key, last);
+  try {
+    await withTimeout(before, ms).catch(() => {
+      throw busy();
+    });
+    return await fn();
+  } finally {
+    done();
+    void last.then(() => {
+      if (turns.get(key) === last) turns.delete(key);
+    });
+  }
+}
+
+const debuggerBusy = () =>
+  new CmdError("debugger_busy", "another Agent HQ step is still using the debugger on this tab");
+
 // Tier B. One attach per call, and a detach in `finally` whether the step worked, threw or the
 // owner closed the tab. Chrome's own onDetach (infobar dismissed, tab closed) already cleared the id.
 async function withDebugger(tabId, fn) {
-  if (attachedTabs.has(tabId)) {
-    throw new CmdError("debugger_busy", "another Agent HQ step is using the debugger on this tab");
-  }
+  return await inTurn(debuggerTurns, tabId, TURN_MS, debuggerBusy, () => attached(tabId, fn));
+}
+
+async function attached(tabId, fn) {
+  // A command whose turn timed out may still hold it.
+  if (attachedTabs.has(tabId)) throw debuggerBusy();
   await detachTab(tabId);
   const target = { tabId };
   try {
@@ -818,7 +876,7 @@ async function cdpStep(tab, frameId, step) {
         type: "mouseWheel", ...WHEEL_ORIGIN, deltaX: step.dx ?? 0, deltaY: step.dy ?? 0,
       });
     }
-    const spot = await frameCall(tab.id, frameId, { hq: "locate", ref: step.ref });
+    const spot = await frameCall(tab.id, frameId, { hq: "locate", ref: step.ref, kind: step.kind });
     if (!spot?.ok) {
       throw new CmdError(spot?.code ?? "not_found", spot?.message ?? "the frame did not answer");
     }
@@ -922,6 +980,7 @@ async function actStep(tab, step, expectOrigin, sites) {
     throw new CmdError("hq_own_page", "This is HQ's own app. HQ reads it but never presses or types in it.");
   }
   if (step.kind === "fill_secret") return await secretStep(tab.id, frameId, local);
+  if (TAB_STEPS.has(step.kind)) return await tabStep(tab.id, step.kind);
   await frameCall(tab.id, frameId, { hq: "act_begin" });
   let tier = "A";
   let res = null;
@@ -941,8 +1000,36 @@ async function actStep(tab, step, expectOrigin, sites) {
     }
   }
   await sleep(ACT_SETTLE_MS);
+  await loaded(tab.id);
   const diff = await frameCall(tab.id, frameId, { hq: "act_end" });
+  // The reader that took the "before" picture is gone, so the page was loaded again.
+  if (diff?.code === "no_baseline" && res.ok) res = { ...res, note: RELOADED };
   return { tier, res, diff: diff?.ok ? diff : null };
+}
+
+const RELOADED = "the page loaded anew: `look` before the next step";
+
+// Waits for a page a step sent somewhere to finish arriving, so the next read is of that page.
+async function loaded(tabId) {
+  const until = Date.now() + ARRIVE_MS;
+  for (;;) {
+    const tab = await chrome.tabs.get(tabId).catch(() => null);
+    if (!tab || tab.status !== "loading" || Date.now() >= until) return;
+    await sleep(ARRIVE_POLL_MS);
+  }
+}
+
+async function tabStep(tabId, kind) {
+  const go = { back: "goBack", forward: "goForward", reload: "reload" }[kind];
+  try {
+    await chrome.tabs[go](tabId);
+  } catch (err) {
+    const res = { ok: false, code: "no_history", message: String(err?.message ?? err) };
+    return { tier: "A", res, diff: null };
+  }
+  await sleep(ACT_SETTLE_MS);
+  await loaded(tabId);
+  return { tier: "A", res: { ok: true, note: RELOADED }, diff: null };
 }
 
 // A saved login is typed by the page reader, which checks the field, the frame and the form's
@@ -996,7 +1083,13 @@ async function runSteps(msg, steps) {
     if (await isPaused()) {
       throw new CmdError("paused", "The owner paused the Agent HQ extension.");
     }
-    const { tier, res, diff: piece } = await actStep(tab, step, expectOrigin, sites);
+    // One step at a time on a tab: two at once would mix up what each of them changed.
+    const tabBusy = () => new CmdError("tab_busy", "another step is still running on this tab");
+    const { tier, res, diff: piece } = await inTurn(stepTurns, tab.id, TURN_MS, tabBusy, async () => {
+      // The pause may have come while this step waited for its turn.
+      if (await isPaused()) throw new CmdError("paused", "The owner paused the Agent HQ extension.");
+      return await actStep(tab, step, expectOrigin, sites);
+    });
     mergeDiff(diff, piece);
     const entry = { kind: step.kind, ref: step.ref ?? null, tier, ok: res.ok === true };
     if (res.note) entry.note = res.note;
@@ -1049,12 +1142,13 @@ async function actCommand(msg) {
   return await runSteps(msg, steps);
 }
 
-async function shootOnce(target, clip, scale) {
+// `beyond` lets a clip reach parts of the page that are scrolled out of view.
+async function shootOnce(target, clip, scale, beyond) {
   const shot = await cdp(target, "Page.captureScreenshot", {
     format: "jpeg",
     quality: SHOT_QUALITY,
     clip: { ...clip, scale },
-    captureBeyondViewport: false,
+    captureBeyondViewport: beyond,
   });
   return shot.data;
 }
@@ -1087,7 +1181,7 @@ async function captureScreenshot(msg, tab) {
     };
     const fit = Math.min(1, SHOT_MAX_WIDTH / clip.width);
     for (const shrink of SHOT_RETRY_SCALES) {
-      const data = await shootOnce(target, clip, fit * shrink);
+      const data = await shootOnce(target, clip, fit * shrink, Boolean(msg.clip));
       if (data.length <= MAX_IMAGE_B64_CHARS) {
         const scale = fit * shrink;
         return {

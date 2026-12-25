@@ -57,7 +57,7 @@ fn named(tool: &str) -> Option<(&'static str, &'static str, Slot)> {
     Some(match tool {
         "web_search" => ("web_search_for", "web_search", Slot::Query),
         "web_fetch" => ("web_fetch_site", "web_fetch", Slot::Site),
-        "vault_search" | "vault_find" => ("notes_search_for", "notes_search", Slot::Query),
+        "vault_search" | "find" => ("notes_search_for", "notes_search", Slot::Query),
         "vault_read" | "vault_read_section" | "vault_outline" => {
             ("note_read_named", "note_read", Slot::Note)
         }
@@ -289,6 +289,13 @@ fn helper_line(tool: &str, args: &Value) -> Option<StepWords> {
 /// The plain line for one tool call.
 pub fn words(tool_name: &str, arguments: &Value) -> StepWords {
     let (name, args) = unwrap(tool_name, arguments);
+    if name == "watcher" {
+        return StepWords::plain(match args.get("action").and_then(Value::as_str) {
+            Some("create") => "watch_set",
+            Some("stop") => "watch_stopped",
+            _ => "watch_checked",
+        });
+    }
     if matches!(name, "spawn_subagents" | "agent_delegate")
         && let Some(line) = helper_line(name, args)
     {

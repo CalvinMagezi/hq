@@ -226,25 +226,46 @@ fn similarities(
 }
 
 /// Search hits for `scored`, in its order, with each note's title and tags from the index.
+/// A note's first words, headings and blank lines left out: what a hit found by meaning shows, since
+/// no word of the query marks a better place to cut.
+fn opening(start: &str) -> String {
+    let words = start
+        .lines()
+        .filter(|l| !l.trim_start().starts_with('#'))
+        .flat_map(str::split_whitespace)
+        .collect::<Vec<_>>()
+        .join(" ");
+    hq_core::text::truncate_chars(&words, OPENING_CHARS).to_string()
+}
+
+const OPENING_CHARS: usize = 160;
+
 fn hits(conn: &Connection, scored: Vec<(String, f32)>) -> Result<Vec<SearchResult>> {
     let mut stmt = conn.prepare(
-        "SELECT title, tags FROM notes_fts
+        "SELECT title, tags, substr(content, 1, 600) FROM notes_fts
           WHERE rowid = (SELECT fts_rowid FROM notes_fts_rows WHERE path = ?1)",
     )?;
     Ok(scored
         .into_iter()
         .map(|(path, score)| {
-            let (title, tags) = stmt
+            let (title, tags, start) = stmt
                 .query_row([&path], |r| {
-                    Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
+                    Ok((
+                        r.get::<_, String>(0)?,
+                        r.get::<_, String>(1)?,
+                        r.get::<_, String>(2)?,
+                    ))
                 })
-                .map(|(title, tags)| (title, tags.split_whitespace().map(String::from).collect()))
-                .unwrap_or_else(|_| (title_from_path(&path), Vec::new()));
+                .map(|(title, tags, start)| {
+                    let tags = tags.split_whitespace().map(String::from).collect();
+                    (title, tags, opening(&start))
+                })
+                .unwrap_or_else(|_| (title_from_path(&path), Vec::new(), String::new()));
             SearchResult {
                 title,
                 notebook: notebook_from_path(&path),
                 note_path: path,
-                snippet: String::new(),
+                snippet: start,
                 tags,
                 relevance: f64::from(score),
                 match_type: MatchType::Semantic,

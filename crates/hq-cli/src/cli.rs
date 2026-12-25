@@ -667,6 +667,10 @@ pub(crate) enum Commands {
     #[command(subcommand)]
     Browser(commands::browser_login::BrowserAction),
 
+    /// Your keys for online tools, sealed on this computer (`hq lockbox add|list|uses|remove`)
+    #[command(subcommand)]
+    Lockbox(commands::lockbox::LockboxAction),
+
     /// Set up the Agent HQ Chrome extension
     Chrome {
         /// Subcommand: install

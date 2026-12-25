@@ -107,6 +107,30 @@ fn parse_window(raw: &str) -> Option<(u32, u32)> {
     (start != end).then_some((start, end))
 }
 
+/// The owner's saved signature (`hq_convert::pdf_form::Signature` as JSON). Not in [`KNOWN`], so
+/// the preferences route cannot read or write it: only the signature routes set it, from the
+/// owner's own drawing or photo, and no tool a model calls can.
+const SIGNATURE: &str = "signature";
+
+pub fn signature(db: &Database) -> Result<Option<String>> {
+    get(db, SIGNATURE)
+}
+
+pub fn save_drawn_signature(db: &Database, json: &str) -> Result<()> {
+    db.with_conn(|c| {
+        c.execute(
+            "INSERT INTO owner_prefs (key, value, updated_at) VALUES (?1, ?2, datetime('now')) \
+             ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at",
+            params![SIGNATURE, json],
+        )?;
+        Ok(())
+    })
+}
+
+pub fn remove_drawn_signature(db: &Database) -> Result<()> {
+    clear(db, SIGNATURE)
+}
+
 /// The stored value, or None when the owner never set it.
 pub fn get(db: &Database, key: &str) -> Result<Option<String>> {
     db.with_conn(|c| {

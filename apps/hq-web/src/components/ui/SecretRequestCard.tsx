@@ -56,7 +56,8 @@ export function SecretRequestCard({ request, onResolved }: SecretRequestCardProp
   const hasAnyValue = request.vars.some((v) => Boolean(values[v.name]))
   const canSubmit = !busy && !missingRequired && hasAnyValue
 
-  const targetLine = t('secret_request_target', { host: request.host, path: request.cwd ? `${request.cwd}/${request.env_file}` : request.env_file })
+  // For the Lockbox the server's line already says what it is and the only places it may go.
+  const targetLine = request.target_kind === 'lockbox' ? request.env_file : t('secret_request_target', { host: request.host, path: request.cwd ? `${request.cwd}/${request.env_file}` : request.env_file })
 
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault()

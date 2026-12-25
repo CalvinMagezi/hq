@@ -28,6 +28,10 @@ fn is_a_yes(method: &Method, path: &str) -> bool {
             | ["api", "skip-permissions"]
             | ["api", "walk-away"]
             | ["api", "walk-away", "extend"]
+            | ["api", "watches", _, "arm"]
+            | ["api", "topics", "cards", _]
+            | ["api", "lockbox", "items" | "shut"]
+            | ["api", "lockbox", "items", _, "on"]
     )
 }
 
@@ -57,6 +61,11 @@ mod tests {
             "/api/skip-permissions",
             "/api/walk-away",
             "/api/walk-away/extend",
+            "/api/watches/w1/arm",
+            "/api/topics/cards/m1",
+            "/api/lockbox/items",
+            "/api/lockbox/items/k1/on",
+            "/api/lockbox/shut",
         ] {
             assert!(is_a_yes(&Method::POST, path), "{path}");
             assert!(!is_a_yes(&Method::GET, path), "{path}");
@@ -68,6 +77,8 @@ mod tests {
             "/api/stop-everything",
             "/api/screen/desk/act",
             "/api/notifications/archive-all",
+            "/api/watches/w1/stop",
+            "/api/lockbox/permissions/remove",
         ] {
             assert!(!is_a_yes(&Method::POST, path), "{path}");
         }

@@ -59,7 +59,8 @@ class NotifsBoundaryTest {
     }
 
     @Test fun nothingThatTalksToHqOrAModelImportsNotifs() {
-        val allowed = setOf("ui/settings/ControlCard.kt", "ui/settings/NotifListenerRow.kt")
+        // The watches' matcher runs on the phone and cannot reach HQ either (watches/WatchesBoundaryTest).
+        val allowed = setOf("ui/settings/ControlCard.kt", "ui/settings/NotifListenerRow.kt", "watches/MessageWatch.kt")
         val root = mainRoot()
         val found = kt(root).filter { !it.relativeTo(root).path.startsWith("notifs") && it.relativeTo(root).path !in allowed }
             .filter { f -> imports(f).any { it.startsWith("example.hq.spike.notifs.") } }.map { it.relativeTo(root).path }

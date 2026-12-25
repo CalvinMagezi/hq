@@ -91,7 +91,9 @@ impl HqTool for TaskListTool {
                 .and_then(Value::as_bool)
                 .unwrap_or(false),
             shelf: t::Shelf::parse(&arg_str(&args, "shelf"))?,
-            assignee: opt_str(&args, "assignee"),
+            assignee: opt_str(&args, "assignee")
+                .map(|name| super::tools_lease::queue_name(&args, &name))
+                .transpose()?,
             search: opt_str(&args, "search"),
             updated_since: opt_str(&args, "updated_since")
                 .map(|s| t::normalize_since(&s))
@@ -151,7 +153,7 @@ impl HqTool for TaskListTool {
         let want_stale = args.get("stale").and_then(Value::as_bool).unwrap_or(false);
         let stale_hours = i64::try_from(self.settings.stale_hours()).unwrap_or(i64::MAX);
         let ttl = super::tools_lease::ttl_secs(&self.settings);
-        let (tasks, total, short_rows) = self
+        let (tasks, total, short_rows, partial) = self
             .db
             .call_waiting(hq_db::pool::INTERACTIVE_WAIT, move |c| {
                 let scope = match &caller {
@@ -198,18 +200,45 @@ impl HqTool for TaskListTool {
                 }
                 filter.limit = Some(limit);
                 filter.offset = offset;
-                let tasks = t::list_tasks(c, &filter)?;
+                let mut tasks = t::list_tasks(c, &filter)?;
+                let mut total = t::count_tasks(c, &filter)?;
+                // `search` asks for every word, so one word too many finds nothing. Rather than
+                // answer "no such task", show the ones that hold some of them.
+                let mut partial = false;
+                if total == 0
+                    && offset == 0
+                    && let Some(search) = &filter.search
+                    && search.split_whitespace().nth(1).is_some()
+                {
+                    let found = t::search_any_word(c, &filter, search)?;
+                    total = found.len() as i64;
+                    partial = total > 0;
+                    tasks = found
+                        .into_iter()
+                        .take(limit)
+                        .map(|(task, _)| task)
+                        .collect();
+                }
                 let short_rows = compact
                     .then(|| super::compact::rows(c, &tasks))
                     .transpose()?;
-                Ok((tasks, t::count_tasks(c, &filter)?, short_rows))
+                Ok((tasks, total, short_rows, partial))
             })
             .await?;
+        // Said only when it happened, so a normal page stays as it was.
+        let noted = |mut out: Value| {
+            if partial {
+                out["partial"] =
+                    json!("no task holds every word searched: these hold some, most first");
+                out["has_more"] = json!(false);
+            }
+            out
+        };
         if let Some(rows) = short_rows {
             let next_offset = offset + rows.len();
             return Ok(with_onboarding(
                 &args,
-                json!({
+                noted(json!({
                     "count": rows.len(),
                     "total": total,
                     "offset": offset,
@@ -218,7 +247,7 @@ impl HqTool for TaskListTool {
                     "as_of": as_of,
                     "columns": super::compact::COLUMNS,
                     "rows": rows
-                }),
+                })),
             ));
         }
         // Full descriptions push a list past the MCP gateway's size cap, which cuts
@@ -237,14 +266,14 @@ impl HqTool for TaskListTool {
         let next_offset = offset + tasks.len();
         Ok(with_onboarding(
             &args,
-            json!({
+            noted(json!({
                 "count": tasks.len(),
                 "total": total,
                 "offset": offset,
                 "has_more": (next_offset as i64) < total,
                 "as_of": as_of,
                 "tasks": rows.collect::<Vec<_>>()
-            }),
+            })),
         ))
     }
 }
@@ -349,7 +378,7 @@ impl HqTool for TaskGetTool {
         let mut value = task_json(&task);
         value["subtasks"] = json!(subtasks.iter().map(task_summary).collect::<Vec<_>>());
         value["dependents"] = json!(dependents.iter().map(task_summary).collect::<Vec<_>>());
-        value["lifecycle_events"] = json!(events);
+        value["lifecycle_events"] = lean(json!(events));
         value["time"] = json!(time);
         value["links"] = json!(links);
         value["stale"] = json!(stale);
@@ -379,12 +408,31 @@ impl HqTool for TaskGetTool {
             value["related_work"] = json!(related);
         }
         value["held_by"] = json!(sessions.iter().find(|s| s.ended_at.is_none()));
-        value["work_sessions"] = json!(sessions);
+        value["work_sessions"] = lean(json!(sessions));
         if scoped {
             hide_work_details_from_tasks_scope(&mut value);
         }
+        // A field with nothing in it says only that it is not set.
+        if let Some(obj) = value.as_object_mut() {
+            obj.retain(|_, v| !v.is_null());
+        }
         Ok(with_onboarding(&args, value))
     }
+}
+
+/// History rows without what a reader of one task cannot use: the task id it asked with, the
+/// rows' own ids, which no tool takes, and empty fields.
+fn lean(mut rows: Value) -> Value {
+    for row in rows.as_array_mut().into_iter().flatten() {
+        if let Some(obj) = row.as_object_mut() {
+            obj.retain(|key, v| {
+                !matches!(key.as_str(), "id" | "task_id" | "work_session_id")
+                    && !v.is_null()
+                    && v.as_str() != Some("")
+            });
+        }
+    }
+    rows
 }
 
 /// A tasks-scope caller runs on a machine the owner may not control, so it learns who holds a

@@ -55,8 +55,10 @@ Left out on purpose: a time zone control (the phone seeds it and the row above n
   call reaches them.
 - Keys and tokens are entered in Settings, never in a card. A card holds no secret.
 - Every card has a `more` link to the Settings page for what it does not show. No dead ends.
-- A card with `Home::Device` is a phone preference: the server names it and the app draws and
-  writes it. The server routes answer 404 for it.
+- A card with `Home::Device` is drawn by the app: the server names it and the card routes answer
+  404 for it. The calendar card is a preference only the phone holds. The signature card is a pad
+  to sign on, saved through `/api/signature` (`docs/PDF_FORMS.md`); `pdf_sign` may put it up when
+  nothing is saved.
 - With no working model the app opens the model and key surfaces by itself; it does not wait for a
   card the model cannot write.
 

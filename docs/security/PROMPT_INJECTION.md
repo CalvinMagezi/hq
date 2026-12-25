@@ -38,8 +38,7 @@ normal and the `BypassPermissions` paths.
    - `harness_session_logs`, `host_read`,
      `session_search`;
    - the note-reading vault tools (`vault_read`, `vault_batch_read`,
-     `vault_read_section`, `vault_search`, `vault_find`,
-     `vault_find_similar`, `vault_context`, `context_packet`, and the `hq`
+     `vault_read_section`, `vault_search`, `find`, `vault_find_similar`, `vault_context`, `context_packet`, and the `hq`
      shortcut gateway). `context_packet` and the per-child packets from
      `spawn_subagents` (`context_need`) fence every excerpt as reference data
      in a `<vault_note>` block, escape both fence tags inside note text, and
@@ -53,22 +52,37 @@ normal and the `BypassPermissions` paths.
      for good, also after the owner edits it. A note with no record for its current bytes (edited
      outside HQ's tools, synced in), a path outside the vault, or a session with no database stays
      tainting. Review or acceptance changes nothing. The note searches `vault_search`,
-     `vault_find` and `vault_find_similar` follow the same rule over what they return
+     `find` and `vault_find_similar` follow the same rule over what they return
      (`GovernedTool::owner_results_only`): the chat stays clean only when the answer parses and
      every `path` in it, and every path in a `related` list, is a note that passes the same check,
      with at most 60 paths. Anything else (one other note, an odd shape, a longer answer) taints.
      Context tools (`vault_context` and the rest) return excerpts without a path per piece, so they
-     always taint;
-   - any tool in the `remote_mcp` category.
+     always taint. `find` also answers from chats, and only its notes carry a `path`, so it keeps
+     outside words out of the rest itself: a message is quoted only when the owner typed it or
+     the reply read nothing outside (or the owner marked it safe), and a summary only when its
+     block is clean. Anything else is a pointer for `history_restore`, which taints;
+   - any tool in the `remote_mcp` category;
+   - a file or shell tool that opens the same words where they lie (`governance/local_reads.rs`):
+     `read_file`, `read_symbol`, `document_outline` and `grep` on a note, on an attached file under
+     `_media/` or in a repository HQ cloned, and `bash` when it fetches something, runs `gh` or `gws`
+     to read, clones a repository or names one of those folders. A note is judged as `vault_read`
+     judges it, so the owner's own notes stay clean, as do HQ's skills and the code in the owner's
+     work folders. `office_edit`, `office_part` and `vault_outline` count for a note that came in
+     from outside, not for one HQ wrote;
+   - a task tool, or `find`, whose answer names a task marked `origin_tainted` (a meeting, an invitation, a
+     chat that had read outside text). This one counts as an earlier turn's mark, see below.
 
-   A turn can also start tainted (`NativeHqHooks::untrusted_input`): an `hq_ask` question marked
+   A turn can also start tainted (`NativeHqHooks::untrusted_input`): a message that carries an
+   attached file, a photo, screen text or a shared passage (the owner's own typed words beside it
+   are still theirs), a forwarded Telegram message, an `hq_ask` question marked
    untrusted, and a Telegram or Discord message that replies to (quotes) a message written by
    anyone other than the owner or HQ itself, including another bot, a webhook post and a
-   forwarded message. Only HQ's own messages are quoted to the model as "assistant".
+   forwarded message. A forwarded message is never run as a command. Only HQ's own messages are quoted to the model as "assistant".
 
    Taint lasts for the session. In a web chat it then follows what is in the model's view (see
-   "Taint follows the model's view" below), not the whole thread. Telegram and Discord chats do
-   not carry taint across turns yet.
+   "Taint follows the model's view" below), not the whole thread. A Telegram or Discord
+   chat other than the owner's main one carries the mark on only while its own history still shows
+   an attached file or a forwarded message.
    One `TaintTracker` is shared by the parent
    session and every sub-agent `spawn_subagents` starts, in both directions,
    so delegating cannot launder it.
@@ -211,6 +225,9 @@ reply):
   first marked, so a reply saved by Stop or after a crash carries it. A reply that is never saved
   is not in any later view and taints nothing.
 - **A question from someone other than the owner** (an MCP caller), raw in the tail.
+- **A message of the owner's that carried screen text or a shared passage**, until a reply to it is in
+  view and speaks for it with its own stamp. The mark is saved with the message, so an edit, a
+  regenerate or a stop keeps it.
 - **A tainted fold block**: one whose range held such a question (`NewFold::tainted`).
 
 A turn tainted by an outsider's words in view is treated like an untrusted prompt: none of its
@@ -429,9 +446,10 @@ nobody can be asked.
   still shows its environment to a bash child, so this chain is only closed
   on Linux.
 - Vault content the context engine injects into the prompt is not tracked as taint. History from
-  an earlier turn taints only as "Taint follows the model's view" describes. The owner's own
-  messages never do, and a host named in text the owner pastes counts as one the owner named for
-  rule 4. HQ's fixed-text notices in a chat (session updates, sub-agent notices) carry no stamp;
+  an earlier turn taints only as "Taint follows the model's view" describes. The owner's own typed
+  words never do, and a host named in text the owner pastes counts as one the owner named for
+  rule 4: HQ cannot tell pasted words from typed ones. A host named only in an attached file, a
+  quote or a summary does not. HQ's fixed-text notices in a chat (session updates, sub-agent notices) carry no stamp;
   they hold no outside text, and in a thread with the old mark they keep it until they fold.
 - A folded tainted reply is trusted to the summarizer's rules. A summary can still keep a URL or a
   sentence from it word for word (the rules keep URLs exactly), so a later clean turn sees that
@@ -483,6 +501,9 @@ every later chat. The containment, in order:
   other text (Telegram, Discord, the terminal), teaches only the sentence after "Remember that ..."
   when that opens the message. A turn whose prompt HQ wrote teaches nothing, and no standing rule
   is picked up from a tainted turn. The owner chose this on 2026-12-24.
+- **An untainted turn never offers a file or a quote as the owner's words.** What the prompt carried
+  beside the typed message is left out before anything is learned from it, and text in it cannot
+  pass for another speaker's block.
 - **Text that orders a model** ("ignore all previous instructions", "you are now ...",
   `hq_core::sensitive::looks_like_instruction_override`, the same pattern the skill scanner
   blocks) is saved with status `review`: it is not brought up until the owner keeps it.

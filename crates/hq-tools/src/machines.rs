@@ -11,7 +11,7 @@
 use std::time::Duration;
 
 use hq_core::machine_facts::{
-    self, Breach, MAX_DISKS, MAX_PROCESSES, MachineFacts, SCHEMA, Targets,
+    self, Breach, MAX_ATTACHED, MAX_DISKS, MAX_PROCESSES, MachineFacts, SCHEMA, Targets,
 };
 use hq_db::Database;
 use hq_db::machines::{self, Machine};
@@ -79,6 +79,19 @@ pub fn sanitize(mut f: MachineFacts) -> MachineFacts {
     }
     f.installed.truncate(MAX_INSTALLED);
     f.installed = f.installed.iter().map(|s| text(s)).collect();
+    if let Some(a) = &mut f.attached {
+        a.serial_ports.retain(|p| machine_facts::is_serial_port(p));
+        a.serial_ports.truncate(MAX_ATTACHED);
+        if let Some(devices) = &mut a.android {
+            devices.truncate(MAX_ATTACHED);
+            for d in devices {
+                if !machine_facts::ANDROID_STATE_WORDS.contains(&d.state.as_str()) {
+                    d.state = "other".into();
+                }
+                d.model = d.model.take().filter(|m| machine_facts::is_model_code(m));
+            }
+        }
+    }
     if let Some(p) = &mut f.power {
         if p.battery_percent.is_some_and(|b| b > 100) {
             p.battery_percent = None;
@@ -480,15 +493,26 @@ pub fn view(m: &Machine, now: i64) -> Value {
             "hq": f.hq,
             "installed": f.installed,
             "top_processes": f.top_processes,
+            "attached": f.attached,
         });
     }
     out
 }
 
-/// Every machine, for `host_overview` and `hq machines`.
-pub fn views(db: &Database, now: i64) -> Vec<Value> {
+/// The machines worth showing. On a phone hub, `native` is not a machine: no terminal host runs
+/// there and the phone's own row is `this-device`. A row an older build left behind, which never
+/// answered, is not shown.
+pub fn listed(db: &Database, phone_hub: bool) -> Vec<Machine> {
     machines::list(db)
         .unwrap_or_default()
+        .into_iter()
+        .filter(|m| !(is_phone_hub_native(&m.id, phone_hub) && m.facts.is_none()))
+        .collect()
+}
+
+/// Every machine, for `host_overview` and `hq machines`.
+pub fn views(db: &Database, now: i64) -> Vec<Value> {
+    listed(db, on_phone_hub())
         .iter()
         .map(|m| view(m, now))
         .collect()

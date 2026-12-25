@@ -49,6 +49,10 @@ pub(super) static HTTP_CLIENT: std::sync::LazyLock<Client> = std::sync::LazyLock
 pub(super) static FETCH_CLIENT: std::sync::LazyLock<Client> =
     std::sync::LazyLock::new(|| fetch_client(FETCH_TIMEOUT, validate_url));
 
+/// The same rules with longer to finish: a file on a slow line takes minutes.
+pub(super) static DOWNLOAD_CLIENT: std::sync::LazyLock<Client> =
+    std::sync::LazyLock::new(|| fetch_client(DOWNLOAD_TIMEOUT, validate_url));
+
 /// A fetch client whose every redirect hop must pass `allow`. Production
 /// passes `validate_url`; tests wrap it to admit only their local server.
 pub(super) fn fetch_client(

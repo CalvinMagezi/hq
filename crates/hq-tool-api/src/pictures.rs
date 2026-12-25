@@ -20,6 +20,10 @@ pub const TOOLS: &[&str] = &[
     "host_file",
     "canvas_look",
     "office_part",
+    "pdf_form",
+    "pdf_sign",
+    "browser",
+    "helper_browser",
     "computer_screen",
 ];
 

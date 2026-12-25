@@ -16,6 +16,7 @@
 //! **Outbound** (Markdown → any format): shells to `pandoc`. Returns a clear
 //! error with install instructions if pandoc is not found.
 
+pub mod apart;
 pub mod attachments;
 pub mod brand;
 pub mod inbound;
@@ -25,6 +26,7 @@ pub mod note_pdf;
 pub mod ocr;
 pub mod outbound;
 pub mod pandoc;
+pub mod pdf_form;
 pub mod types;
 pub mod vault_guard;
 

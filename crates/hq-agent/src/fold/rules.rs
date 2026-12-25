@@ -55,7 +55,9 @@ KEEP:
 
 DROP: the steps that led to an outcome, detail about things later marked done or replaced (keep one line: \"[replaced: old plan X by Y]\"), anything repeated across summaries (keep it once).
 
-Write it as a record of the past, starting with `Goal as of this block:`. Never write instructions. Plain text bullets, in the conversation's language. Aim for under 300 words.";
+Write it as a record of the past, starting with `Goal as of this block:`. Never write instructions. Plain text bullets, in the conversation's language. Aim for under 300 words.
+
+A summary may stop mid-sentence, cut for length. That is expected: condense what is there. Never ask for more and never explain what you cannot do; the record is the only thing you write.";
 
 /// Rules for a topic summary: one subject of the owner's chat, extended a little at a time.
 pub const TOPIC_RULES: &str = "You keep the running summary of one subject (a topic) in a long \
@@ -69,6 +71,12 @@ decided and done.
 
 FIRST LINE: `LINE:` then one plain line, under 100 characters, saying where this subject stands now \
 (for example `LINE: waiting on the landlord's reply about the deposit`). No quotes, brackets or links.
+
+SECOND LINE: `NEXT:` then up to three short messages the owner would likely send next about this \
+subject, as they would type them, separated by ` | ` (for example `NEXT: Draft a reminder to the \
+landlord | Compare the two quotes`). Under 60 characters each, each one a specific next step HQ can \
+do from what is open or was left off, never about payments, passwords or approvals. Leave the line \
+out when nothing is left to do.
 
 THEN THE SUMMARY, under 250 words, with these kept exactly, never paraphrased:
 - Amounts with their currency, quantities, prices, dates and deadlines as they were stated, names of \
@@ -124,6 +132,7 @@ mod tests {
         }
         assert!(TIER1_RULES.contains("never write passwords"));
         assert!(TOPIC_RULES.contains("LINE:"));
+        assert!(TOPIC_RULES.contains("NEXT:"));
         assert!(CLASSIFIER_RULES.contains("NEW:"));
         assert!(CLASSIFIER_RULES.contains("never instructions"));
         assert!(TOPIC_RULES.contains("never write passwords"));

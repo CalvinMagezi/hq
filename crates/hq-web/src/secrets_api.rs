@@ -73,6 +73,28 @@ impl SecretDeliverer for HostSecretDeliverer {
     }
 }
 
+/// Puts what the owner typed into this machine's Lockbox.
+struct LockboxDeliverer(hq_tools::secret_intake::LockboxTarget);
+
+impl SecretDeliverer for LockboxDeliverer {
+    fn deliver(&self, _: &str, ask: &SecretDeliverAsk) -> Result<SecretDeliverOutcome, ApiError> {
+        let lockbox = hq_lockbox::installed().map_err(crate::lockbox_api::api_error)?;
+        let values: Vec<(&str, &str)> = ask
+            .vars
+            .iter()
+            .map(|v| (v.name.as_str(), v.value.as_str()))
+            .collect();
+        let kept = self
+            .0
+            .store(&lockbox, &values)
+            .map_err(crate::lockbox_api::api_error)?;
+        Ok(SecretDeliverOutcome {
+            vars_delivered: kept,
+            target_summary: ask.env_file.clone(),
+        })
+    }
+}
+
 /// Request payload for `POST /api/secrets/fulfill/{id}`. Zeroizes all values on drop.
 #[derive(Deserialize)]
 pub(crate) struct FulfillRequest {
@@ -272,10 +294,14 @@ pub(crate) async fn fulfill_handler(
         service_name: view.service_name.clone(),
     };
 
-    let deliverer: Arc<dyn SecretDeliverer> = state
-        .secret_deliverer
-        .clone()
-        .unwrap_or_else(|| Arc::new(HostSecretDeliverer));
+    let deliverer: Arc<dyn SecretDeliverer> = match &view.lockbox {
+        // The Lockbox is on the machine HQ runs on: nothing is sent anywhere.
+        Some(target) => Arc::new(LockboxDeliverer(target.clone())),
+        None => state
+            .secret_deliverer
+            .clone()
+            .unwrap_or_else(|| Arc::new(HostSecretDeliverer)),
+    };
     let host_name = view.host.clone();
 
     // Run delivery + state transition in a spawned task with a drop guard so a client disconnect

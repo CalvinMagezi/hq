@@ -877,6 +877,18 @@ lane quota rows.
   answers "what is my Mac doing" from the phone.
 - It does not scan any filesystem and reads no credentials.
 
+#### What is plugged in
+
+A host's facts say which serial ports the computer has (`/dev/ttyUSB*`, `/dev/ttyACM*`, a Mac's
+`/dev/cu.usbserial*` and `usbmodem*`) and which Android devices its adb server sees. Ask with
+`device_state` and `groups: ["attached"]`, with `host: "all"` to find the computer that has a board
+or a phone. Nothing is opened or started: an adb server that is not running is left that way and
+reported as `null`, which is not the same as no phone. A device's serial number is never kept, and
+its model is shown only when it reads as a model code.
+
+An outside agent's `host_overview` names the machines and whether they answer, and nothing more
+about them; their state goes through `device_state` and the owner's card.
+
 ### Updating a host from chat
 
 "Update the host on my MacBook" works from HQ on any machine that can reach that host, the

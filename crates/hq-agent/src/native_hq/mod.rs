@@ -235,6 +235,35 @@ pub fn configure_native_hq_builder(
     builder.harness_instructions(base_instructions)
 }
 
+/// What the owner themselves wrote in the messages the model is about to read, and all the text
+/// that came with it. Only the first can name a site as theirs. A fold block, a quoted message, a
+/// passage from another app and the text of an attached file travel in user messages too, but
+/// somebody else may have written those, so their addresses only count as seen.
+fn words_in_view(
+    history: &[hq_core::types::ChatMessage],
+    prompt: &str,
+    typed: Option<&str>,
+) -> (Vec<String>, Vec<String>) {
+    let earlier: Vec<&str> = history
+        .iter()
+        .filter(|m| m.role == MessageRole::User && !hq_core::types::is_context_meter_message(m))
+        .map(|m| m.content.as_str())
+        .collect();
+    let now = typed.or_else(|| crate::fold::owners_own_words(prompt));
+    let own = earlier
+        .iter()
+        .filter_map(|text| crate::fold::owners_own_words(text))
+        .chain(now)
+        .map(str::to_string)
+        .collect();
+    let seen = earlier
+        .into_iter()
+        .chain([prompt])
+        .map(str::to_string)
+        .collect();
+    (own, seen)
+}
+
 /// Build the session builder for a native-hq turn from the surface's hooks.
 /// Takes the child-completion sink out of `hooks`; everything else stays.
 fn native_builder(
@@ -267,12 +296,8 @@ fn native_builder(
         base_builder = base_builder.inherited_taint(source.clone());
     }
     if hooks.untrusted_input.is_none() && !hooks.prompt_by_hq {
-        let earlier = hooks
-            .history
-            .iter()
-            .filter(|m| m.role == MessageRole::User && !hq_core::types::is_context_meter_message(m))
-            .map(|m| m.content.clone());
-        base_builder = base_builder.owner_words(earlier.chain([prompt.to_string()]));
+        let (own, seen) = words_in_view(&hooks.history, prompt, hooks.typed.as_deref());
+        base_builder = base_builder.owner_words(own).seen_words(seen);
     }
     base_builder = base_builder
         .unattended(hooks.unattended)

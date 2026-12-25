@@ -121,6 +121,7 @@ pub mod agent_skill;
 pub mod finance;
 pub mod grants;
 pub mod lock;
+pub mod lockbox;
 pub mod quota;
 pub mod rules;
 pub mod scorecard;

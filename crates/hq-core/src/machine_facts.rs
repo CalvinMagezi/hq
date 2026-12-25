@@ -186,6 +186,69 @@ impl Power {
     }
 }
 
+/// Most serial ports, and most Android devices, one report carries.
+pub const MAX_ATTACHED: usize = 8;
+/// The names a board or adapter's serial port starts with, on Linux and on a Mac.
+const SERIAL_PREFIXES: &[&str] = &[
+    "/dev/ttyUSB",
+    "/dev/ttyACM",
+    "/dev/cu.usbserial",
+    "/dev/cu.usbmodem",
+    "/dev/cu.wchusbserial",
+    "/dev/cu.SLAB_USBtoUART",
+];
+/// The words an attached Android device's state is told in.
+pub const ANDROID_STATE_WORDS: &[&str] = &["ready", "unauthorized", "offline", "other"];
+
+/// What is plugged into a computer that work can be done on.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct Attached {
+    /// Serial ports a board or adapter shows up as, each the path to hand a tool.
+    #[serde(default)]
+    pub serial_ports: Vec<String>,
+    /// Phones and tablets the computer's adb server sees. `None` when no adb server is running,
+    /// which is not the same as none plugged in.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub android: Option<Vec<AndroidDevice>>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct AndroidDevice {
+    /// One of [`ANDROID_STATE_WORDS`].
+    pub state: String,
+    /// The model code, such as `SM_N975F`, only when it reads as a code (see [`is_model_code`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
+    /// Reached over the network (adb over Wi-Fi), not by a cable.
+    #[serde(default)]
+    pub over_network: bool,
+}
+
+/// Whether `path` is a serial port path of a known shape. The end of the name can come from the
+/// board itself, so it is held to letters, digits, `-` and `_`.
+pub fn is_serial_port(path: &str) -> bool {
+    SERIAL_PREFIXES.iter().any(|prefix| {
+        path.strip_prefix(prefix).is_some_and(|rest| {
+            rest.len() <= 24
+                && rest
+                    .chars()
+                    .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+        })
+    })
+}
+
+/// Whether a device's model string reads as a model code. The device chooses it, so anything that
+/// could be a sentence is refused: at most 24 letters, digits, `-` and `_`, with at most two
+/// separators.
+pub fn is_model_code(model: &str) -> bool {
+    !model.is_empty()
+        && model.len() <= 24
+        && model
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+        && model.chars().filter(|c| *c == '-' || *c == '_').count() <= 2
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct MachineFacts {
     pub schema: u32,
@@ -222,6 +285,9 @@ pub struct MachineFacts {
     pub installed: Vec<String>,
     #[serde(default)]
     pub top_processes: Vec<Process>,
+    /// Boards and phones plugged in. `None` when the machine's build does not look.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub attached: Option<Attached>,
     /// When each group (`power`, `thermal`, `memory`, `network`, `data_use`, `disks`) was measured, unix
     /// seconds, where that differs from `taken_at`. A phone's app and its hub measure on different
     /// clocks, so one report can mix readings of different ages. Empty means all at `taken_at`.

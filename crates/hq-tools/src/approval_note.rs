@@ -46,12 +46,14 @@ pub fn for_call(tool: &str, args: &Value) -> Option<String> {
         }
         "model_switch" => crate::model_control::describe_switch(args),
         crate::pr_merge::TOOL => crate::pr_merge::describe(args),
+        crate::lockbox::CALL_TOOL => crate::lockbox::describe(args),
         crate::helper_setup::TOOL => crate::helper_setup::describe(args),
         crate::host_run::TOOL => crate::host_run::describe(args),
         crate::host_terminal::TOOL => crate::host_terminal::describe(args),
         crate::host_file::TOOL => crate::host_file::describe(args),
         crate::my_tool::TOOL => crate::my_tool::describe(args),
         crate::routines::TOOL => crate::routines::describe(args),
+        crate::watcher::TOOL => crate::watcher::describe(args),
         crate::host_update::TOOL => crate::host_update::describe(args),
         crate::host_clean::TOOL => crate::host_clean::describe(args),
         crate::host_fix::TOOL => crate::host_fix::describe(args),
@@ -283,7 +285,7 @@ fn words(key: &str) -> String {
 /// A value as plain text, cut at `limit` characters. The flag is false when it was cut.
 fn plain(value: &Value, limit: usize) -> (String, bool) {
     let text = match value {
-        Value::String(s) => s.trim().to_string(),
+        Value::String(s) => hq_core::text::show_hidden(s.trim()),
         Value::Bool(true) => "Yes".into(),
         Value::Bool(false) => "No".into(),
         Value::Number(n) => n.to_string(),
@@ -391,6 +393,7 @@ pub fn title_for(tool: &str, args: &Value) -> Option<String> {
         "host_send" => "type into a helper",
         "google_workspace" => "use your Google account",
         crate::pr_merge::TOOL => "merge pull requests",
+        crate::lockbox::CALL_TOOL => "change something in one of your online tools",
         "self_update_install" => "install an update to itself",
         "self_update_rollback" => "go back to its earlier version",
         "host_add" => "add a computer",
@@ -404,6 +407,7 @@ pub fn title_for(tool: &str, args: &Value) -> Option<String> {
         crate::config_edit::MCP_REMOVE_TOOL => "disconnect a tool server",
         crate::my_tool::TOOL => "change one of its own tools",
         crate::routines::TOOL => "set up a routine",
+        crate::watcher::TOOL => "set up a watch",
         crate::topic_manage::TOOL => "tidy your topics",
         crate::desktop_mod::TOOL => "change your desktop window",
         crate::job_card::TOOL => "run one long job without asking at every step",

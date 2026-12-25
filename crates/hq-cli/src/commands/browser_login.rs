@@ -101,7 +101,7 @@ pub fn run(action: BrowserAction) -> Result<()> {
 }
 
 #[cfg(unix)]
-fn prompt(text: &str, hidden: bool) -> Result<String> {
+pub(super) fn prompt(text: &str, hidden: bool) -> Result<String> {
     use std::io::{self, IsTerminal, Write};
     if !io::stdin().is_terminal() {
         bail!("this asks for a password: run it in a terminal, not from a pipe or a script");

@@ -36,6 +36,8 @@ final class SecretStore {
     private static final String INTERNAL_PREFS = "internal";
     private static final String WEB_TOKEN = "web_token";
     private static final String SERVER_TOKEN = "server_token";
+    private static final String LOCKBOX_KEY = "lockbox_key";
+    private static final int LOCKBOX_KEY_BYTES = 32;
     private static final int TOKEN_BYTES = 18;
     private static final String TRANSFORM = "AES/GCM/NoPadding";
     private static final int KEY_BITS = 256;
@@ -182,6 +184,27 @@ final class SecretStore {
 
     static synchronized void forgetServerToken(Context c) {
         c.getSharedPreferences(INTERNAL_PREFS, Context.MODE_PRIVATE).edit().remove(SERVER_TOKEN).commit();
+    }
+
+    /**
+     * The key that opens HQ's Lockbox (docs/security/LOCKBOX.md), sealed like the web token and made on first use.
+     * Null when the kept one cannot be opened: a new key would open nothing that is in the Lockbox, so it is never
+     * replaced here and HQ says that the Lockbox cannot be opened.
+     */
+    static synchronized String lockboxKey(Context c) {
+        SharedPreferences internal = c.getSharedPreferences(INTERNAL_PREFS, Context.MODE_PRIVATE);
+        try {
+            String stored = internal.getString(LOCKBOX_KEY, null);
+            if (stored != null) return open(LOCKBOX_KEY, stored);
+            byte[] b = new byte[LOCKBOX_KEY_BYTES];
+            new SecureRandom().nextBytes(b);
+            String key = Base64.encodeToString(b, Base64.NO_WRAP);
+            // Handed over only once it is kept: a key HQ sealed with and the phone forgot would lose what it sealed.
+            return internal.edit().putString(LOCKBOX_KEY, seal(LOCKBOX_KEY, key)).commit() ? key : null;
+        } catch (Exception e) {
+            Log.e(HubService.TAG, "the Lockbox key is not available: " + e.getClass().getSimpleName());
+            return null;
+        }
     }
 
     private static String newToken() {

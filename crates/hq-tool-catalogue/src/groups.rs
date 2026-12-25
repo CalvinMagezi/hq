@@ -36,6 +36,7 @@ pub(crate) const CATALOGUE: &[ToolSpec] = &[
     spec("context", Surfaces::Mcp, context).db(),
     spec("convert", Surfaces::Both, convert),
     spec("look_at_image", Surfaces::Chat, look_at_image),
+    spec("pdf_form", Surfaces::Chat, pdf_form),
     spec("office", Surfaces::Both, office),
     spec("canvas", Surfaces::Both, canvas),
     spec("prose_lint", Surfaces::Both, prose_lint),
@@ -73,6 +74,7 @@ pub(crate) const CATALOGUE: &[ToolSpec] = &[
     spec("model_control", Surfaces::Chat, model_control).gated(),
     spec("settings_show", Surfaces::Chat, settings_show).gated(),
     spec("routines", Surfaces::Chat, routines).db().gated(),
+    spec("watcher", Surfaces::Chat, watcher).db(),
     // The outside world.
     spec("remote_mcp", Surfaces::Both, remote_mcp_tools),
     spec("web", Surfaces::Mcp, web_tools),
@@ -80,6 +82,7 @@ pub(crate) const CATALOGUE: &[ToolSpec] = &[
     #[cfg(feature = "gws")]
     spec("google_workspace", Surfaces::Mcp, google_workspace),
     spec("github", Surfaces::Both, github),
+    spec("lockbox", Surfaces::Chat, lockbox),
     spec("advisor", Surfaces::Chat, advisor).db(),
     // The machine.
     spec("coding", Surfaces::Both, coding_files),
@@ -137,6 +140,12 @@ fn look_at_image(s: &ToolServices) -> Tools {
 /// and nothing outside the owner's own chat may drive their computer.
 fn computer_screen(_: &ToolServices) -> Tools {
     vec![Box::new(hq_tools::computer_screen::ComputerScreenTool)]
+}
+
+/// Fill and sign PDF forms. Chat only: a connector or helper over MCP never writes on a form in
+/// the owner's name. `pdf_sign` needs the database, where the saved signature is.
+fn pdf_form(s: &ToolServices) -> Tools {
+    hq_tools::pdf_form::create_pdf_form_tools(s.vault_path.clone(), s.db.clone())
 }
 
 fn office(s: &ToolServices) -> Tools {
@@ -453,6 +462,13 @@ fn routines(s: &ToolServices) -> Tools {
     hq_tools::routines::create_routine_tools(s.db(), s.vault_path.clone(), thread)
 }
 
+/// `watcher`: waits for a page, mail, a computer, a note or the phone, with no model call.
+fn watcher(s: &ToolServices) -> Tools {
+    let senses =
+        hq_tools::watcher::senses(std::sync::Arc::new(web::WatchReach), s.vault_path.clone());
+    hq_tools::watcher::create_watcher_tools(s.db(), senses)
+}
+
 /// Remote MCP servers from `remote_mcp:`. The guardian drops the ones marked
 /// `live_user_turn_only` from unattended sessions.
 fn remote_mcp_tools(s: &ToolServices) -> Tools {
@@ -482,7 +498,11 @@ fn web_tools(s: &ToolServices) -> Tools {
             brave_api_key,
             native,
         )),
-        Box::new(web::WebFetchHqTool),
+        Box::new(web::WebFetchHqTool::new(Some(web::Keeper::new(
+            s.vault_path.clone(),
+            s.db.clone()
+                .map(|db| hq_tools::provenance::import_recorder(db, s.vault_path.clone())),
+        )))),
     ]
 }
 
@@ -507,6 +527,14 @@ fn github(s: &ToolServices) -> Tools {
         .map(|c| c.github_write.repos.clone())
         .unwrap_or_default();
     hq_tools::github::create_github_tools(&repos)
+}
+
+/// The owner's keys, by name. The chat only: a helper or an outside agent asks for its own.
+fn lockbox(_: &ToolServices) -> Tools {
+    vec![
+        Box::new(hq_tools::lockbox::LockboxTool),
+        Box::new(hq_tools::lockbox::LockboxCallTool),
+    ]
 }
 
 /// A second opinion from another model family, read from `advisor:` in the config.

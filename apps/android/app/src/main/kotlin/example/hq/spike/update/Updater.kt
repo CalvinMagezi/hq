@@ -189,6 +189,7 @@ object Updater {
     fun check(context: Context, quiet: Boolean = false) {
         app = context.applicationContext
         if (!UpdateLogic.enabled()) { set(context, UpdateState.Off); return }
+        recoverOthers(context)
         val before = flow.value
         // An install that has gone quiet ends here, so the row's tap is never a dead end; otherwise the install is left to finish.
         if (before is UpdateState.Installing || before is UpdateState.NeedsConfirm) { recoverInstall(context); return }
@@ -490,8 +491,9 @@ object Updater {
         if (!sessionIsCurrent(context, session)) return
         val kind = UpdateLogic.problemOf(status, message) ?: return
         val m = current ?: manifestOf(flow.value)
+        Log.w(TAG, "Android refused the install, status $status: $message")
         clearInstall(context, abandon = false)
-        set(context, UpdateState.Problem(kind, m))
+        set(context, UpdateState.Problem(kind, m, UpdateLogic.reasonOf(status, message)))
     }
 
     /** The first thing after a restart: an install that went through is told once, and what it left behind is removed. */
@@ -536,10 +538,14 @@ object Updater {
         File(savedDir(context), UpdateLogic.CHANNEL_FILE + ".minisig").delete()
     }
 
+    /** The keyboard, launcher and engine end their own quiet installs, asked at the same moments as the app's. */
+    private fun recoverOthers(context: Context) = SecondaryPackage.entries.forEach { SecondaryUpdater.forPackage(it).recover(context) }
+
     /** The Update page opened: the dot goes, an old check is renewed, and a checked file waiting for its install goes on. */
     fun pageOpened(context: Context) {
         app = context.applicationContext
         recoverInstall(context)
+        recoverOthers(context)
         val m = manifestOf(flow.value) ?: current
         if (m != null) prefs(context).edit().putLong(KEY_OPENED, m.versionCode).apply()
         refreshDot()
@@ -561,6 +567,7 @@ object Updater {
     fun onForeground(context: Context) {
         app = context.applicationContext
         recoverInstall(context)
+        recoverOthers(context)
         val s = flow.value
         val m = (s as? UpdateState.Problem)?.takeIf { it.kind == ProblemKind.NotAllowed }?.manifest
         if (m != null && prefs(context).getLong(KEY_PENDING, 0) == m.versionCode && canInstall(context)) {

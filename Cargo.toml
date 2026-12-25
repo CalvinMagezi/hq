@@ -6,6 +6,7 @@ members = [
     "crates/hq-tools-canvas",
     "crates/hq-gate",
     "crates/hq-lease",
+    "crates/hq-lockbox",
     "crates/hq-panics",
     "crates/hq-bridge",
     "crates/hq-net",
@@ -206,6 +207,7 @@ hq-books = { path = "crates/hq-books" }
 hq-host = { path = "crates/hq-host" }
 hq-gate = { path = "crates/hq-gate" }
 hq-lease = { path = "crates/hq-lease" }
+hq-lockbox = { path = "crates/hq-lockbox" }
 hq-panics = { path = "crates/hq-panics" }
 hq-bridge = { path = "crates/hq-bridge" }
 hq-net = { path = "crates/hq-net" }

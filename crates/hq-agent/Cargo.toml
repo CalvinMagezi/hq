@@ -12,7 +12,9 @@ suite = ["hq-tool-catalogue/suite"]
 
 [dependencies]
 hq-tool-catalogue = { workspace = true }
+hq-lockbox = { workspace = true }
 hq-core = { workspace = true }
+hq-convert = { workspace = true }
 hq-vault = { workspace = true }
 hq-db = { workspace = true }
 hq-llm = { workspace = true }

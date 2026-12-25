@@ -220,6 +220,8 @@ fn blend_recency(rows: &mut [Row]) {
 }
 
 /// The conditions both the hit query and the per-topic count share, as parameters `?1` to `?12`.
+/// The last line leaves out HQ's own "Tidied N messages" notices: housekeeping that names topics
+/// and messages, so it matches many searches and answers none.
 const MESSAGE_WHERE: &str = "WHERE chat_fts MATCH ?1
             AND m.off_record = 0
             AND (?7 IS NULL OR COALESCE(m.recorded_via, th.platform) = ?7)
@@ -236,7 +238,8 @@ const MESSAGE_WHERE: &str = "WHERE chat_fts MATCH ?1
             AND (?5 IS NULL OR m.created_at < ?5)
             AND (?9 OR th.private = 0)
             AND (?11 IS NULL OR m.message_id IN (SELECT message_id FROM topic_messages WHERE topic_id = ?11))
-            AND (NOT ?12 OR EXISTS (SELECT 1 FROM topic_messages filed WHERE filed.message_id = m.message_id))";
+            AND (NOT ?12 OR EXISTS (SELECT 1 FROM topic_messages filed WHERE filed.message_id = m.message_id))
+            AND NOT (CASE WHEN json_valid(m.meta) THEN COALESCE(json_extract(m.meta, '$.notice.kind'), '') = 'tidy' ELSE 0 END)";
 
 fn run_message_query(conn: &Connection, fts: &str, f: &Filters, pool: i64) -> Result<Vec<Row>> {
     if fts.is_empty() {

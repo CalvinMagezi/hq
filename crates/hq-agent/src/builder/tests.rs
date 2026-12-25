@@ -501,9 +501,7 @@ fn harness_block_omits_the_catalog_when_not_weak() {
         crate::tool_policy::Preset::LocalGemma,
         None,
         DerivedPromptBlocks {
-            tool_catalog: Some(
-                "## Your Tools (14 available)\n\n**vault**\n- `vault_find` — search\n",
-            ),
+            tool_catalog: Some("## Your Tools (14 available)\n\n**vault**\n- `find` — search\n"),
             ..Default::default()
         },
     );
@@ -571,9 +569,10 @@ async fn standard_profile_registers_history_tools() {
 }
 
 /// `topic_read` exists only while Topics is on, so a phone that never turned it on pays nothing for
-/// it, and on a phone it is deferred (named in the catalogue, loaded on demand).
+/// it. With it on, a phone sends its schema: the topic list in every turn names it, and loading it
+/// first costs a whole extra request. `topic_manage` is rarely needed and stays deferred.
 #[tokio::test]
-async fn topic_read_is_registered_only_when_topics_are_on_and_is_deferred_on_a_phone() {
+async fn topic_read_is_registered_only_when_topics_are_on_and_a_phone_sends_it() {
     let off = build_measurement_session_with(SessionProfile::Standard, |c| {
         c.topics.enabled = false;
     })
@@ -594,9 +593,8 @@ async fn topic_read_is_registered_only_when_topics_are_on_and_is_deferred_on_a_p
         .into_iter()
         .map(|(n, _)| n)
         .collect();
-    for tool in ["topic_read", "topic_manage"] {
-        assert!(deferred.contains(&tool.to_string()), "{tool}: {deferred:?}");
-    }
+    assert!(!deferred.contains(&"topic_read".to_string()));
+    assert!(deferred.contains(&"topic_manage".to_string()));
 }
 
 /// `daemon.memory_recall` decides whether the system prompt carries the always-on list of the most
@@ -1068,7 +1066,7 @@ async fn a_phone_gets_usage_notes_only_for_the_tools_it_can_call() {
     assert!(named > 0, "the tools that are sent keep their notes");
 }
 
-/// The `hq` alias forwards a fuzzy name to `vault_find`, `vault_note` and `vault_log`. A standard
+/// The `hq` alias forwards a fuzzy name to `find`, `vault_note` and `vault_log`. A standard
 /// session calls those by name, so it only paid for the alias in every request; a weak one keeps it.
 #[tokio::test]
 async fn the_hq_alias_tool_is_for_weak_sessions_only() {
@@ -1090,7 +1088,7 @@ async fn the_hq_alias_tool_is_for_weak_sessions_only() {
             "the alias in a {profile:?} session (mobile: {mobile}): {names:?}"
         );
         if !wants_alias {
-            for t in ["vault_find", "vault_note", "vault_log"] {
+            for t in ["find", "vault_note", "vault_log"] {
                 assert!(
                     names.iter().any(|n| n == t),
                     "{t} is what the alias reached"

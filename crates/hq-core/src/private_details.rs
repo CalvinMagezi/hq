@@ -10,9 +10,8 @@ use std::sync::LazyLock;
 use regex::Regex;
 
 const BASELINE: &str = include_str!("../../../scripts/personal-data-baseline.txt");
-/// A number written with its country code. `+1 555` is the range kept for made-up ones.
+/// A number written with its country code.
 const PHONE: &str = r"(?:^|[^0-9A-Za-z+])\+[1-9][0-9]{0,2}(?:[ -]?[0-9]{2,4}){3,4}\b";
-const MADE_UP_PHONE: &str = r"\+1[ -]?555[0-9 -]*";
 /// Shorter words of a name are left out: they would match ordinary text.
 const MIN_NAME_CHARS: usize = 3;
 
@@ -25,17 +24,24 @@ static SHAPES: LazyLock<Shapes> = LazyLock::new(|| {
     let lines = BASELINE
         .lines()
         .filter(|l| !l.starts_with('#') && !l.trim().is_empty());
-    let (harmless, found): (Vec<&str>, Vec<&str>) = lines.partition(|l| l.starts_with('!'));
+    let (harmless, found): (Vec<&str>, Vec<&str>) = lines.partition(|l| l.starts_with(['!', '%']));
     let compiled = |shapes: Vec<&str>| {
         shapes
             .iter()
             .map(|s| Regex::new(s).expect("a shape of the baseline"))
             .collect()
     };
-    let harmless = harmless.into_iter().map(|l| &l[1..]).chain([MADE_UP_PHONE]);
+    // "%" is harmless only where a mailbox name starts: `me@` is a placeholder, `jo.me@` is not.
+    let harmless: Vec<String> = harmless
+        .into_iter()
+        .map(|l| match (l.strip_prefix('%'), l.strip_prefix('!')) {
+            (Some(shape), _) => format!(r"(?P<before>^|[^A-Za-z0-9._%+'-])(?:{shape})"),
+            (_, shape) => format!("(?P<before>)(?:{})", shape.unwrap_or(l)),
+        })
+        .collect();
     Shapes {
         found: compiled(found.into_iter().chain([PHONE]).collect()),
-        harmless: compiled(harmless.collect()),
+        harmless: compiled(harmless.iter().map(String::as_str).collect()),
     }
 });
 
@@ -57,7 +63,10 @@ pub fn found<'a>(lines: impl IntoIterator<Item = &'a str>, names: &[Regex]) -> b
         for shape in &SHAPES.harmless {
             if shape.is_match(&line) {
                 // What stands in for it keeps the words on both sides apart.
-                line = shape.replace_all(&line, "\u{1}").into_owned().into();
+                line = shape
+                    .replace_all(&line, "${before}\u{1}")
+                    .into_owned()
+                    .into();
             }
         }
         SHAPES.found.iter().chain(names).any(|s| s.is_match(&line))
@@ -80,8 +89,8 @@ mod tests {
             format!("cd /{}/bob", "home"),
             format!("https://box.tail1234.{}.net", "ts"),
             format!("write to bob.k{at}gmail.com"),
-            format!("call +{} 700 123 456", "256"),
-            format!("call +{}700123456", "256"),
+            format!("call +{} 781 934 265", "256"),
+            format!("call +{}781934265", "256"),
             "Ask ada about it".to_string(),
             "fixed for LOVELACE's phone".to_string(),
         ] {

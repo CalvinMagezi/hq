@@ -1011,3 +1011,57 @@ async fn a_push_that_would_be_refused_is_refused_before_the_owner_is_asked() {
             .is_ok()
     );
 }
+
+/// The tool with this text as the owner's private list.
+fn tool_knowing(f: &Fixture, server: &MockServer, list: &str) -> GithubWriteTool {
+    GithubWriteTool {
+        words: list.into(),
+        ..f.tool(server)
+    }
+}
+
+#[tokio::test]
+async fn a_word_from_the_private_list_is_not_pushed_to_a_public_repository() {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path(format!("/repos/{REPO}")))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({"private": false})))
+        .mount(&server)
+        .await;
+    for (file, content, message, says) in [
+        ("edit.txt", "for Zorblatt", "Fix", "edit.txt holds"),
+        ("zorblatt.txt", "x", "Fix", "holds a word"),
+        ("edit.txt", "x", "Fix it for ZORBLATT", "`message` holds"),
+    ] {
+        let f = Fixture::new();
+        fs::write(f.dest.join(file), content).unwrap();
+        let err = tool_knowing(&f, &server, "zorblatt")
+            .run(parse(&args("fix", message)).unwrap(), TOKEN.into())
+            .await
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains(says) && err.contains("is public"), "{err}");
+    }
+    // A list HQ cannot read stops the push as well.
+    let f = Fixture::new();
+    fs::write(f.dest.join("edit.txt"), "x").unwrap();
+    let err = tool_knowing(&f, &server, "broken(")
+        .run(parse(&args("fix", "Fix")).unwrap(), TOKEN.into())
+        .await
+        .unwrap_err()
+        .to_string();
+    assert!(err.contains("line 1 of the private list"), "{err}");
+    let asked = server.received_requests().await.unwrap();
+    assert!(asked.iter().all(|r| r.method.as_str() == "GET"));
+}
+
+#[tokio::test]
+async fn a_private_repository_keeps_its_own_names() {
+    let f = Fixture::new();
+    fs::write(f.dest.join("edit.txt"), "for zorblatt").unwrap();
+    let server = github(None, 200).await;
+    tool_knowing(&f, &server, "zorblatt")
+        .run(parse(&args("fix", "Fix")).unwrap(), TOKEN.into())
+        .await
+        .unwrap();
+}

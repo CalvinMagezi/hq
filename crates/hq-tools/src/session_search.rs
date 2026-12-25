@@ -10,11 +10,12 @@
 use anyhow::Result;
 use async_trait::async_trait;
 use hq_db::chat_search::{self, FoldHit, MessageHit};
-use hq_db::{Database, chat::ChatMessage, thread_folds};
+use hq_db::{Database, chat::ChatMessage, chat_snippet, thread_folds};
 use rusqlite::params;
 use serde_json::{Value, json};
 use std::sync::Arc;
 
+use crate::topic_find;
 use crate::vault::QueryEmbedder;
 use hq_tool_api::registry::HqTool;
 
@@ -40,6 +41,11 @@ pub struct SearchFilters {
 pub struct SearchOutcome {
     pub messages: Vec<MessageHit>,
     pub summaries: Vec<FoldHit>,
+    /// The topics the words are about, best first, as a model may see them. Only when the search
+    /// was not already inside one.
+    pub topics: Vec<Value>,
+    /// The topic each message is filed in, as `#tag`, by message id.
+    pub filed_in: std::collections::HashMap<String, String>,
 }
 
 /// The Provider side of `SessionSearchTool`'s Definition/Consumer split: how a search is run.
@@ -48,6 +54,15 @@ pub struct SearchOutcome {
 pub trait SessionSearchProvider: Send + Sync {
     async fn search(&self, filters: SearchFilters) -> Result<SearchOutcome>;
 }
+
+/// Most topics one search names.
+const MAX_TOPICS: usize = 4;
+
+/// Characters of one message or summary a search shows. The rest is one `history_restore` away,
+/// and whole bodies made an answer so long that its middle was cut out on the way to the model.
+const SHOWN_CHARS: usize = 600;
+
+const DEFAULT_LIMIT: i64 = 10;
 
 /// Similarity under which a meaning match is noise for the local Model2Vec model.
 const MIN_MEANING_SIMILARITY: f32 = 0.45;
@@ -99,6 +114,15 @@ impl SessionSearchProvider for SqliteSessionSearchProvider {
             },
             None => None,
         };
+        let topics_on = crate::topic_read::topics_on(&self.db);
+        let topics = if topics_on && filters.topic_id.is_none() {
+            let found =
+                topic_find::find(&self.db, self.embedder.as_ref(), &filters.query, MAX_TOPICS)
+                    .await?;
+            topic_find::shown_all(&self.db, &found)?
+        } else {
+            Vec::new()
+        };
         self.db.with_conn(|conn| {
             let asked = match &filters.session_id {
                 Some(id) => hq_db::turn_sessions::message_for_session(conn, id)?,
@@ -114,7 +138,7 @@ impl SessionSearchProvider for SqliteSessionSearchProvider {
             messages.truncate(usize::try_from(filters.limit).unwrap_or_default());
             // No topic named: the topic the owner is in is a tiebreaker. Its hits come first in the
             // order the search gave them, and every other hit is still there after them.
-            if filters.topic_id.is_none() && crate::topic_read::topics_on(&self.db) {
+            if filters.topic_id.is_none() && topics_on {
                 prefer_the_topic_in_front(conn, &mut messages);
             }
             // Fold summaries are cut by date and mix subjects, so a topic search has none.
@@ -137,9 +161,20 @@ impl SessionSearchProvider for SqliteSessionSearchProvider {
                 }
             }
             summaries.truncate(5);
+            let mut filed_in = std::collections::HashMap::new();
+            if topics_on {
+                for m in &messages {
+                    let id = &m.message.message_id;
+                    if let Some(t) = hq_db::topics::store::topic_of_message(conn, id)? {
+                        filed_in.insert(id.clone(), format!("#{}", t.tag));
+                    }
+                }
+            }
             Ok(SearchOutcome {
                 messages,
                 summaries,
+                topics,
+                filed_in,
             })
         })
     }
@@ -177,6 +212,7 @@ fn substring_scan(conn: &rusqlite::Connection, f: &SearchFilters) -> Result<Vec<
           WHERE m.content LIKE ?1 ESCAPE '\\'
             AND th.private = 0
             AND m.off_record = 0
+            AND NOT (CASE WHEN json_valid(m.meta) THEN COALESCE(json_extract(m.meta, '$.notice.kind'), '') = 'tidy' ELSE 0 END)
             AND (?2 IS NOT NULL OR th.thread_type <> 'machine')
             AND (?2 IS NULL OR m.thread_id = ?2)
             AND (?3 IS NULL OR m.role = ?3)
@@ -263,9 +299,9 @@ impl HqTool for SessionSearchTool {
     }
 
     fn description(&self) -> &str {
-        "Search earlier chat history: messages by keywords, role, thread and date, plus the \
-         summaries that older parts of long chats were folded into. A folded message says which \
-         summary (f:...) stands for it; history_restore returns the originals."
+        "Search earlier chat history: messages, the summaries older parts were folded into, and the \
+         topics the words are about. A folded message names its summary (f:...); history_restore \
+         returns the originals."
     }
 
     fn behavioral_prompt(&self) -> Option<&str> {
@@ -282,34 +318,32 @@ impl HqTool for SessionSearchTool {
             "type": "object",
             "properties": {
                 "query": {
-                    "type": "string",
-                    "description": "Words to search for in messages and summaries."
+                    "type": "string"
                 },
                 "thread_id": {
                     "type": "string",
-                    "description": "Only this chat thread."
+                    "description": "Only this chat."
                 },
                 "role": {
                     "type": "string",
-                    "description": "Only messages from this role, \"user\" or \"assistant\"."
+                    "enum": ["user", "assistant"]
                 },
                 "after": {
                     "type": "string",
-                    "description": "Only messages after this ISO-8601 time."
+                    "description": "ISO-8601."
                 },
                 "before": {
                     "type": "string",
-                    "description": "Only messages before this ISO-8601 time."
+                    "description": "ISO-8601."
                 },
                 "topic": {
                     "type": "string",
-                    "description": "Only this topic's messages: its tag from the topic list."
+                    "description": "Only this topic, by #tag."
                 },
                 "limit": {
                     "type": "integer",
-                    "default": 20,
-                    "maximum": 100,
-                    "description": "Max messages."
+                    "default": DEFAULT_LIMIT,
+                    "maximum": 100
                 }
             },
             "required": ["query"]
@@ -349,7 +383,7 @@ impl HqTool for SessionSearchTool {
         let limit = args
             .get("limit")
             .and_then(|v| v.as_i64())
-            .unwrap_or(20)
+            .unwrap_or(DEFAULT_LIMIT)
             .clamp(1, 100);
 
         let outcome = self
@@ -372,14 +406,21 @@ impl HqTool for SessionSearchTool {
             .messages
             .into_iter()
             .map(|h| {
+                let (content, cut) = chat_snippet::excerpt(&h.message.content, query, SHOWN_CHARS);
                 let mut v = json!({
                     "message_id": h.message.message_id,
                     "message_ref": h.message_ref,
                     "thread_id": h.message.thread_id,
                     "role": h.message.role,
-                    "content": h.message.content,
+                    "content": content,
                     "created_at": h.message.created_at,
                 });
+                if cut {
+                    v["cut"] = json!(true);
+                }
+                if let Some(tag) = outcome.filed_in.get(&h.message.message_id) {
+                    v["topic"] = json!(tag);
+                }
                 if let Some(f) = h.folded_into {
                     v["folded_into"] = json!(f);
                 }
@@ -392,8 +433,24 @@ impl HqTool for SessionSearchTool {
                 "nothing found in that topic: the tag may be wrong (use one from the topic list) or the words may not appear there"
             );
         }
+        if !outcome.topics.is_empty() {
+            out["topics"] = json!(outcome.topics);
+        }
         if !outcome.summaries.is_empty() {
-            out["summaries"] = json!(outcome.summaries);
+            let summaries: Vec<Value> = outcome
+                .summaries
+                .into_iter()
+                .map(|mut hit| {
+                    let (summary, cut) = chat_snippet::excerpt(&hit.summary, query, SHOWN_CHARS);
+                    hit.summary = summary;
+                    let mut v = json!(hit);
+                    if cut {
+                        v["cut"] = json!(true);
+                    }
+                    v
+                })
+                .collect();
+            out["summaries"] = json!(summaries);
         }
         Ok(out)
     }
@@ -557,8 +614,8 @@ impl HqTool for HistoryRestoreTool {
     }
 
     fn description(&self) -> &str {
-        "Read the original messages behind a summary of an earlier part of a chat (pass its ref, \
-         f:...), or one earlier message with the messages around it (pass m:... and around)."
+        "Read the original messages behind a summary of earlier chat (ref f:...), or one earlier \
+         message and those around it (ref m:...)."
     }
 
     fn parameters(&self) -> Value {
@@ -567,17 +624,16 @@ impl HqTool for HistoryRestoreTool {
             "properties": {
                 "ref": {
                     "type": "string",
-                    "description": "A fold ref (f:1a2b3c4d) from an \"Earlier in this chat\" summary or session_search, a message ref (m:1a2b3c4d), or a topic tag (#website)."
+                    "description": "f:1a2b3c4d, m:1a2b3c4d or a topic's #tag."
                 },
                 "thread_id": {
-                    "type": "string",
-                    "description": "Only look in this chat thread."
+                    "type": "string"
                 },
                 "around": {
                     "type": "integer",
                     "default": 3,
                     "maximum": 20,
-                    "description": "With a message ref: how many messages before and after it to include."
+                    "description": "Messages on each side of m:..."
                 }
             },
             "required": ["ref"]
@@ -642,7 +698,7 @@ mod provider_injection_tests {
                         folded_into: None,
                     })
                     .collect(),
-                summaries: Vec::new(),
+                ..SearchOutcome::default()
             })
         }
     }
@@ -1088,5 +1144,46 @@ mod tests {
         assert_eq!(results.len(), 25);
 
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod size_tests {
+    use super::*;
+    use hq_db::chat::{add_message, add_message_with_meta, create_thread};
+
+    #[tokio::test]
+    async fn long_messages_are_cut_to_the_match_and_tidy_notices_are_left_out() {
+        let db = Arc::new(Database::open_memory().unwrap());
+        db.with_conn(|c| {
+            let t = create_thread(c, "t", "user", "user")?.thread_id;
+            let long = format!(
+                "{}the deposit is due {}",
+                "a ".repeat(900),
+                "b ".repeat(900)
+            );
+            add_message(c, &t, "assistant", &long)?;
+            let notice = json!({"notice": {"kind": "tidy", "subject": "s"}});
+            add_message_with_meta(
+                c,
+                &t,
+                "assistant",
+                "Tidied 3 messages: deposit",
+                Some(&notice),
+            )?;
+            Ok(())
+        })
+        .unwrap();
+        let tool = SessionSearchTool::new(db);
+        // A whole word takes the index, part of one takes the substring scan.
+        for query in ["deposit", "depos"] {
+            let out = tool.execute(json!({"query": query})).await.unwrap();
+            assert_eq!(out["count"], 1, "{query}: {out}");
+            let hit = &out["results"][0];
+            assert_eq!(hit["cut"], true);
+            let content = hit["content"].as_str().unwrap();
+            assert!(content.contains("deposit is due"), "{content}");
+            assert!(content.chars().count() < 700, "{}", content.chars().count());
+        }
     }
 }

@@ -84,6 +84,7 @@ export const SETTINGS_SECTIONS = [
   'devices',
   'github',
   'keys',
+  'lockbox',
   'messaging',
   'safety',
   'folders',

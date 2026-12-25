@@ -1,0 +1,1 @@
+**HQ fills in and signs PDF forms.** Send a form in the chat and ask: HQ fills the fields, or writes on a flat or scanned form, and saves a new copy under `Exports/Forms/`. To sign, draw your signature once on the pad HQ shows; it is used only when you ask, in a message you typed. It all runs inside HQ, with no outside service, on the phone too.

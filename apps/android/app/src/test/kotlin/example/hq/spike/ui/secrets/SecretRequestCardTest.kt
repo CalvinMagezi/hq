@@ -68,6 +68,13 @@ class SecretRequestCardTest {
         assertEquals("\u2022".repeat(4), drawn("secret-input-HOOK"))
     }
 
+    @Test fun aLockboxCardShowsOnlyTheLineThatSaysWhereTheKeyMayGo() {
+        val line = "Lockbox: notes, sent only to api.example.com"
+        val asked = request.copy(host = "", targetKind = SecretWords.LOCKBOX, cwd = "", envFile = line)
+        rule.setContent { HqTheme { SecretRequestCard(asked, { _, _ -> delivered }, { delivered }, {}) } }
+        rule.onNodeWithTag("secret-target").assert(hasText(line))
+    }
+
     @Test fun theEyeRevealsOneLineAndHidesItAgain() {
         show()
         rule.onNodeWithTag("secret-input-API_KEY").performTextInput("sk-test")

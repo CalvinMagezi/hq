@@ -512,6 +512,9 @@ mod rollout;
 #[cfg(test)]
 mod rollout_tests;
 mod rows;
+mod search;
+#[cfg(test)]
+mod search_tests;
 mod shadow;
 mod shelf;
 #[cfg(test)]
@@ -553,7 +556,7 @@ pub use merge::*;
 pub use messages::*;
 pub use now::*;
 pub use org::*;
-pub use origin::{is_origin_tainted, mark_origin_tainted};
+pub use origin::{is_origin_tainted, mark_origin_tainted, names_origin_tainted};
 pub use overview::{INITIATIVE_AGE_COLUMNS, initiative_ages, overview};
 pub use pickup::*;
 pub use queue::*;
@@ -564,6 +567,7 @@ pub use rework::*;
 pub use rollout::*;
 use rows::*;
 pub use rows::{list_task_events, validate_date};
+pub use search::*;
 pub use shadow::*;
 pub use shelf::*;
 pub use stale::*;

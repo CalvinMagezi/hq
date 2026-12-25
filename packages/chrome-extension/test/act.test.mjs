@@ -593,3 +593,62 @@ test("a page stopped by a message box is named as busy instead of hanging the re
   const res = await ext.run({ op: "look", tab_id: 7 }, 8000);
   assert.equal(res.error.code, "page_busy");
 });
+
+test("back goes back in the tab, and says the page loaded anew", async () => {
+  const ext = boot({ onFrame: frames() });
+  const res = await ext.run({ op: "act", step: { kind: "back" } });
+  assert.equal(res.result.ok, true);
+  assert.equal(ext.state.went, "back");
+  assert.match(res.result.steps[0].note, /loaded anew/);
+  ext.state.noHistory = true;
+  const none = await ext.run({ op: "act", step: { kind: "back" } });
+  assert.equal(none.result.error.code, "no_history");
+});
+
+test("a step after which the reader is gone says to look again", async () => {
+  const ext = boot({ onFrame: frames({ act_end: () => ({ ok: false, code: "no_baseline" }) }) });
+  const res = await ext.run({ op: "act", step: click });
+  assert.match(res.result.steps[0].note, /loaded anew/);
+});
+
+test("two commands that need one tab's debugger take turns", async () => {
+  const ext = boot({ onFrame: frames({ locate: () => ({ ok: true, x: 1, y: 1 }) }) });
+  await settle();
+  ext.sent.length = 0;
+  ext.deliver({ type: "cmd", id: "listen", op: "console_errors", wait_ms: 120 });
+  await settle(20);
+  const origin = "https://example.com";
+  ext.deliver({ type: "cmd", id: "press", op: "act", expect_origin: origin, step: { ...click, trusted: true } });
+  await settle(700);
+  const results = ext.sent.filter((m) => m.type === "cmd_result");
+  assert.deepEqual(results.map((m) => m.id), ["listen", "press"]);
+  assert.equal(results[1].result.ok, true, JSON.stringify(results[1]));
+  assert.equal(ext.log.attach, 2);
+  assert.equal(ext.log.detach, 2);
+});
+
+test("a long page says where to read on, across frames, and stops at a cut frame", async () => {
+  const asked = [];
+  const ext = boot({
+    frames: [
+      { frameId: 0, parentFrameId: -1, url: "https://example.com/a" },
+      { frameId: 2, parentFrameId: 0, url: "https://example.com/f" },
+    ],
+    onFrame: (req, frameId) => {
+      if (req.hq !== "look") return { ok: true };
+      asked.push([frameId, req.from]);
+      return { found: true, url: "https://example.com/a", title: "T", lines: ["one", "two"], skipped: 4, truncated: true };
+    },
+  });
+  const res = await ext.run({ op: "look", from: 4 });
+  assert.deepEqual(asked, [[0, 4]], "the frame after a cut one waits for the next read");
+  assert.equal(res.result.next_from, 6);
+  assert.equal(res.result.truncated, true);
+});
+
+test("tabs a helper is working in are named as its group", async () => {
+  const ext = boot({ tab: { groupId: 3 } });
+  ext.chrome.tabGroups = { query: async () => [{ id: 3, title: "HQ hs-1" }, { id: 4, title: "Holiday" }] };
+  const res = await ext.run({ op: "tabs" });
+  assert.equal(res.result.tabs[0].group, "HQ hs-1");
+});

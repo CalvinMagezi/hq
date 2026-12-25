@@ -82,8 +82,7 @@ pub async fn run(vault: &Path, note: &str) -> Result<Value> {
     }
     let hash = office_qa::content_hash(&text);
     let (v, n) = (vault.to_path_buf(), note.to_string());
-    let qa = tokio::task::spawn_blocking(move || hq_suite_adapter::qa::check(&v, &n, MAX_PAGES))
-        .await??;
+    let qa = crate::file_work(move || hq_suite_adapter::qa::check(&v, &n, MAX_PAGES)).await??;
 
     let pages = save_pages(vault, note, &qa.images)?;
     let shown: Vec<usize> = spread(qa.images.len(), SHOWN);

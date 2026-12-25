@@ -755,6 +755,30 @@ impl hq_tool_api::office::NoteWriteSeam for DbWriteSeam {
     }
 }
 
+/// Records a file HQ brought in from an address as imported, so neither reading it nor a later edit
+/// by anyone ever counts it as the owner's own words. Takes the vault-relative path.
+pub fn import_recorder(db: Arc<Database>, vault_path: PathBuf) -> Arc<dyn Fn(&str) + Send + Sync> {
+    Arc::new(move |rel: &str| {
+        let Ok(bytes) = std::fs::read(vault_path.join(rel)) else {
+            return;
+        };
+        let hash = hq_db::search::content_hash(&String::from_utf8_lossy(&bytes));
+        let writer = Writer {
+            actor_id: Some("web_fetch".into()),
+            source_kind: SourceKind::Imported,
+            session_id: None,
+            task_id: None,
+        };
+        let recorded = db.with_conn(|c| {
+            hq_db::provenance::record(c, rel, &hash, &writer.attribution())?;
+            hq_db::provenance::clear_deleted(c, rel)
+        });
+        if let Err(e) = recorded {
+            tracing::warn!(path = rel, error = %e, "provenance: could not record a saved file");
+        }
+    })
+}
+
 /// A seam over `db` for the office tools, or none when there is no database.
 pub fn office_seam(
     db: Option<&Arc<Database>>,

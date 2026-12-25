@@ -34,6 +34,7 @@ pub const COALESCE_SECS: i64 = 30;
 /// The groups a caller may ask for, in the order they are shown.
 pub const GROUPS: &[&str] = &[
     "power", "storage", "memory", "load", "thermal", "network", "data", "uptime", "tools",
+    "attached",
 ];
 /// What a caller gets with no `groups`.
 const SUMMARY: &[&str] = &["power", "storage", "memory", "network"];
@@ -126,6 +127,11 @@ fn group_value(f: &MachineFacts, group: &str) -> Option<Value> {
                 .filter(|p| f.installed.iter().any(|i| i == p))
                 .collect();
             json!({ "installed": found })
+        }),
+        "attached" => f.attached.as_ref().map(|a| {
+            // Port names and model codes are held to fixed shapes (`registry::sanitize`). No
+            // adb server running is `null`, not an empty list.
+            json!({ "serial_ports": a.serial_ports, "android": a.android })
         }),
         _ => None,
     }
@@ -229,13 +235,13 @@ pub fn machine_answer(
 }
 
 /// One line per machine, for "how is everything".
-fn summary_line(m: &Machine, now: i64) -> Value {
+fn summary_line(m: &Machine, groups: &[&str], now: i64) -> Value {
     let (status, _, _) = registry::status(m, now, None);
     let f: Option<MachineFacts> = m
         .facts
         .as_deref()
         .and_then(|j| serde_json::from_str(j).ok());
-    json!({
+    let mut line = json!({
         "host": m.id,
         "kind": m.kind,
         "status": status.word(),
@@ -243,7 +249,15 @@ fn summary_line(m: &Machine, now: i64) -> Value {
         "on_charger": f.as_ref().and_then(|f| f.power.as_ref()).and_then(|p| p.on_charger),
         "free_disk_gb": f.as_ref().and_then(MachineFacts::best_free_gib).map(|g| (g * 10.0).round() / 10.0),
         "age_s": m.facts_at.map(|t| (now - t).max(0)),
-    })
+    });
+    // "Which computer has the board" in one call: only when asked for, so an outside caller's
+    // approval covers it.
+    if groups.contains(&"attached")
+        && let Some(a) = f.as_ref().and_then(|f| f.attached.as_ref())
+    {
+        line["attached"] = json!({ "serial_ports": a.serial_ports, "android": a.android });
+    }
+    line
 }
 
 /// Whether the machine's last look is recent enough to answer a `fresh` ask without a new one.
@@ -296,7 +310,7 @@ pub fn parse(args: &Value) -> Result<Ask> {
 /// `fresh`; `phone_hub` says whether this hub is a phone.
 pub fn answer(db: &Database, ask: &Ask, hosts: Vec<Host>, phone_hub: bool) -> Value {
     let now = Utc::now().timestamp();
-    let all = machines::list(db).unwrap_or_default();
+    let all = registry::listed(db, phone_hub);
     // Ask now the machines that are asked for, can be asked and were not looked at a moment ago.
     let mut source = "cached";
     let mut skipped: Vec<String> = Vec::new();
@@ -354,10 +368,10 @@ pub fn answer(db: &Database, ask: &Ask, hosts: Vec<Host>, phone_hub: bool) -> Va
     }
     // Read again: a fresh look changed the registry.
     let now = Utc::now().timestamp();
-    let all = machines::list(db).unwrap_or_default();
+    let all = registry::listed(db, phone_hub);
     if ask.host.as_deref() == Some("all") {
         return json!({
-            "machines": all.iter().take(MAX_MACHINES).map(|m| summary_line(m, now)).collect::<Vec<_>>(),
+            "machines": all.iter().take(MAX_MACHINES).map(|m| summary_line(m, &ask.groups, now)).collect::<Vec<_>>(),
             "source": source,
         });
     }
@@ -399,7 +413,7 @@ impl HqTool for DeviceStateTool {
         "device_state"
     }
     fn description(&self) -> &str {
-        "How a machine is doing: battery and charger, disk, memory, load, heat, network, data used, uptime and agent programs. host is a machine as host_overview names it (omit for this device; \"all\" for one line each). groups picks any of power, storage, memory, load, thermal, network, data (HQ's own mobile and Wi-Fi use on a phone), uptime, tools (default: power, storage, memory, network). Each group says how old it is; one a machine cannot give says why; an offline machine shows its last facts labelled offline. fresh asks the machine now and updates what everyone sees. Numbers and fixed words only."
+        "How a machine is doing and what is plugged into it. host is a name from host_overview (omit for this device; \"all\" for one line each). groups picks any of power, storage, memory, load, thermal, network, data (HQ's own use on a phone), uptime, tools (agent programs), attached (serial boards and Android devices on a computer; ask with host \"all\" to find which has one). Default: power, storage, memory, network. Each group says how old it is or why it is missing; an offline machine shows its last facts labelled offline. fresh asks the machine now."
     }
     fn parameters(&self) -> Value {
         json!({

@@ -14,6 +14,7 @@ mod android_runtime;
 mod cli;
 mod commands;
 mod dispatch;
+mod lockbox_key;
 mod log_redact;
 mod own_log;
 mod render;
@@ -29,7 +30,13 @@ fn main() -> Result<()> {
     if std::env::args().nth(1).as_deref() == Some("chrome-bridge") {
         std::process::exit(commands::chrome_bridge::run(std::env::args().skip(2)));
     }
+    // Reads one PDF from its input, for the reasons and in the way of the engine worker.
+    if std::env::args().nth(1).as_deref() == Some(hq_convert::apart::COMMAND) {
+        std::process::exit(hq_convert::apart::answer());
+    }
+    hq_convert::apart::use_this_program();
     android_runtime::init();
+    lockbox_key::take_from_stdin();
     // Load .env files BEFORE spawning any tokio threads, so set_var is safe.
     // `update` and `update-db` run as root from a timer: a .env in the current
     // directory must not be able to redirect them.
@@ -155,6 +162,7 @@ async fn async_main() -> Result<()> {
     if let Some(vault) = cli.vault {
         config.vault_path = vault.into();
     }
+    lockbox_key::install();
     // Every command decides from this one config which built-in skills it offers.
     let unknown = hq_tools::skill_model::shipped::configure(&config);
     if !unknown.is_empty() {

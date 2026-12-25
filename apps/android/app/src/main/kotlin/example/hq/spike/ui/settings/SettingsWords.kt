@@ -38,7 +38,7 @@ data class SettingsSnapshot(
 )
 
 /** Keys on this phone, Speech model and Connected tools are sections inside Keys, Assistant and Computers; their old names live on in [SettingsRoutes]. */
-enum class SettingsPage { Home, Safety, Keys, Messaging, Devices, Spending, About, Background, KeepRunning, Notifications, Origins, Computers, CaptureWidgets, SetupApp, PairApp, Technical, Noticed, Update, Assistant, Calendar, Contacts, Finance, FinanceReview, Suggests, Reminders, Memory, Access, Topics, Privacy }
+enum class SettingsPage { Home, Safety, Keys, Messaging, Devices, Spending, About, Background, KeepRunning, Notifications, Origins, Computers, CaptureWidgets, SetupApp, PairApp, Technical, Noticed, Update, Assistant, Calendar, Contacts, Finance, FinanceReview, Suggests, Reminders, Watches, Memory, Access, Lockbox, Topics, Privacy }
 
 /** The Settings row that opens the GitHub connection. */
 const val GITHUB_ROW = "github"
@@ -46,6 +46,7 @@ const val GITHUB_ROW = "github"
 /** The Settings row that opens What HQ suggests; its line is fixed, it needs nothing from HQ to be worded. */
 const val SUGGESTS_ROW = "suggests"
 const val MEMORY_ROW = "memory"
+const val LOCKBOX_ROW = "lockbox"
 
 /** The Settings row that opens Topics; its line is fixed, it needs nothing from HQ to be worded. */
 const val TOPICS_ROW = "topics"
@@ -56,6 +57,7 @@ const val WORK_HELPERS_ROW = "work_helpers"
 
 /** The Settings row that opens Reminders; its line is fixed, it needs nothing from HQ to be worded. */
 const val REMINDERS_ROW = "work_reminders"
+const val WATCHES_ROW = "watches"
 
 /** The Settings row that opens Permissions and privacy. */
 const val PRIVACY_ROW = "privacy"
@@ -234,6 +236,7 @@ object SettingsWords {
         HomeRowSpec(null, WORK_TASKS_ROW, R.string.row_work_tasks),
         HomeRowSpec(SettingsPage.Reminders, REMINDERS_ROW, R.string.row_work_reminders),
         HomeRowSpec(null, WORK_HELPERS_ROW, R.string.row_work_helpers),
+        HomeRowSpec(SettingsPage.Watches, WATCHES_ROW, R.string.watches_title),
     )
 
     val AI_SPECS: List<HomeRowSpec> = listOf(
@@ -253,6 +256,7 @@ object SettingsWords {
         HomeRowSpec(SettingsPage.Safety, "shield", R.string.row_safety),
         HomeRowSpec(SettingsPage.Suggests, SUGGESTS_ROW, R.string.row_suggests),
         HomeRowSpec(SettingsPage.Memory, MEMORY_ROW, R.string.row_memory),
+        HomeRowSpec(SettingsPage.Lockbox, LOCKBOX_ROW, R.string.row_lockbox),
     )
 
     val DATA_SPECS: List<HomeRowSpec> = listOf(
@@ -355,6 +359,7 @@ object SettingsWords {
         row(w, SAFETY_SPECS[1], w.s(R.string.trail_suggests)),
         row(w, CHATS_SPECS[4], w.s(R.string.topic_set_switch)),
         row(w, WORK_SPECS[1], w.s(R.string.reminders_home_status)),
+        row(w, WORK_SPECS[3], w.s(R.string.watches_home_status)),
     ).map { it.copy(status = fit(it.status)) }
 
     /** The Spending limits row shown on AI service and keys, where the money page now sits. */

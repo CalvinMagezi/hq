@@ -285,9 +285,9 @@ class SettingsWordsTest {
         assertEquals(GITHUB_ROW, rows.last().key)
     }
 
-    @Test fun whatHqDoesByItselfKeepsTheFourFullPagesOneTapAway() {
+    @Test fun whatHqDoesByItselfKeepsTheFiveFullPagesOneTapAway() {
         val rows = SettingsWords.doesByItself(testWords())
-        assertEquals(listOf(SettingsPage.Memory, SettingsPage.Suggests, SettingsPage.Topics, SettingsPage.Reminders), rows.map { it.page })
+        assertEquals(listOf(SettingsPage.Memory, SettingsPage.Suggests, SettingsPage.Topics, SettingsPage.Reminders, SettingsPage.Watches), rows.map { it.page })
         assertTrue(rows.all { it.status.length <= SettingsWords.STATE_MAX })
     }
 

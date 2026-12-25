@@ -100,6 +100,11 @@ manifest and the manifest's URL is a release asset of this repository. A build i
 Android itself then refuses an APK signed with any other key. The first install needs "Install unknown apps"
 turned on for the browser or file manager; the app asks once for its own updates.
 
+A refused or stopped install keeps the checked file, so the next try downloads nothing, and Android's own reason is
+shown under the line that says what happened (and logged as `hq-update` or `hq-secondary-update`). No install waits
+for ever: an unanswered one ends after five minutes, an untapped confirm after thirty, and a session left by an
+earlier run of the app is dropped when the owner taps again.
+
 ### The HQ engine package
 
 `online.agenthq.engine` (module `:engine`) holds `libhq.so` and the web files and nothing else: no code, no

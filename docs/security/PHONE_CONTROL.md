@@ -37,6 +37,20 @@ network, HQ, the launcher's state, a log or a file, or if anything that talks to
 - There is no summary, no search by a model and no "ask HQ about this notification". Using a notification with a model would need
   a new, explicit decision from the owner.
 
+### Watches read notifications and text messages, on the phone only
+
+A watch the owner asked for ("tell me when a text from my power company mentions a token") is matched by
+`example.hq.spike.watches.MessageWatch` ([WATCHERS.md](../WATCHERS.md)). It is the one other reader of notifications, and the
+decision above still holds for it: no word goes to HQ or a model.
+
+- It runs only for a message watch the owner turned on with a tap on this phone, whatever Small switches is set to. HQ saying a
+  watch is on is not enough.
+- The listener hands it a notification only when the watch names that app, after the deny list, the mute list and the secret and
+  ongoing rules. Banking and money apps are never read, so money watches use the text message.
+- Matched words are shown in a local notification (hidden on the lock screen) and kept nowhere. HQ is told the watch's id.
+- `WatchesBoundaryTest` fails the build if a file that sees the words can reach HQ or the network, or if the file that talks to HQ
+  reads words.
+
 ## The ladder
 
 Each rung is its own switch, off until the owner turns it on, in Settings under Permissions and privacy.
