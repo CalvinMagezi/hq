@@ -12,14 +12,16 @@ fn start() -> Value {
 fn only_start_waits_for_the_owner_and_only_page_reads_taint() {
     assert!(changes_computer(&start()));
     for a in [
-        "open", "look", "changes", "act", "wait", "log", "finish", "list", "",
+        "sign_in", "open", "look", "changes", "act", "wait", "log", "finish", "list", "logins", "",
     ] {
         assert!(!changes_computer(&json!({ "action": a })), "{a}");
     }
-    for a in ["open", "look", "changes", "act", "wait", "log", "compare"] {
+    for a in [
+        "sign_in", "open", "look", "changes", "act", "wait", "log", "compare",
+    ] {
         assert!(output_taints(&json!({ "action": a })), "{a}");
     }
-    for a in ["start", "finish", "list"] {
+    for a in ["start", "finish", "list", "logins"] {
         assert!(!output_taints(&json!({ "action": a })), "{a}");
     }
 }
@@ -175,7 +177,7 @@ impl Script {
 fn start_sends_only_names_and_origins_to_the_host() {
     let script = Script::new(json!({"lane":"l9-1","target":"http://localhost:3000","profiles":1}));
     let ask = |m: &str, p: Value| script.ask(m, p);
-    let out = act(&ask, "macbook", "start", &start()).unwrap();
+    let out = act(&ask, "macbook", "start", &start(), Map::new()).unwrap();
     let seen = script.seen.lock().unwrap();
     assert_eq!(seen[0].0, "e2e.open");
     assert_eq!(seen[0].1["target"], "http://localhost:3000");
@@ -192,6 +194,7 @@ fn page_calls_become_lane_requests_and_failures_come_back_as_data() {
     let lane = "l9-1";
     for (action, extra, op) in [
         ("open", json!({"url":"http://localhost:3000/login"}), "open"),
+        ("sign_in", json!({"login":"demo"}), "sign_in"),
         ("look", json!({"max_chars": 100}), "snapshot"),
         ("changes", json!({}), "diff"),
         ("act", json!({"act":{"type":"back"}}), "act"),
@@ -202,7 +205,7 @@ fn page_calls_become_lane_requests_and_failures_come_back_as_data() {
         for (k, v) in extra.as_object().unwrap() {
             args[k] = v.clone();
         }
-        let out = act(&ask, "macbook", action, &args).unwrap();
+        let out = act(&ask, "macbook", action, &args, Map::new()).unwrap();
         assert_eq!(out["ok"], true);
         assert!(out["note"].as_str().unwrap().contains("untrusted"));
         let seen = ok.seen.lock().unwrap();
@@ -213,7 +216,11 @@ fn page_calls_become_lane_requests_and_failures_come_back_as_data() {
     }
     // max_chars is clamped, an engine refusal is data the model can act on.
     let seen = ok.seen.lock().unwrap();
-    assert_eq!(seen[1].1["request"]["max_chars"], 500);
+    assert_eq!(
+        seen[1].1["request"],
+        json!({"op":"sign_in","profile":"demo"})
+    );
+    assert_eq!(seen[2].1["request"]["max_chars"], 500);
     drop(seen);
     let bad =
         Script::new(json!({"id":2,"ok":false,"error":{"code":"ref_stale","message":"look again"}}));
@@ -223,6 +230,7 @@ fn page_calls_become_lane_requests_and_failures_come_back_as_data() {
         "macbook",
         "look",
         &json!({"action":"look","lane":lane}),
+        Map::new(),
     )
     .unwrap();
     assert_eq!(out["ok"], false);
@@ -242,7 +250,7 @@ fn compare_lists_only_what_the_two_engines_disagree_on() {
     };
     let args = json!({"action":"compare","lane":"l1-1","other":"l1-2"});
     assert!(refusal(&args).is_none());
-    let out = act(&ask, "macbook", "compare", &args).unwrap();
+    let out = act(&ask, "macbook", "compare", &args, Map::new()).unwrap();
     assert_eq!(out["same"], false);
     assert_eq!(out["only_in_lane"], json!(["  - text \"hello\""]));
     assert_eq!(out["only_in_other"], json!(["  - link \"More\""]));
@@ -256,7 +264,10 @@ fn compare_lists_only_what_the_two_engines_disagree_on() {
         };
         Ok(json!({"ok":true,"result":{"text": format!("- button \"Go\" [{r}]")}}))
     };
-    assert_eq!(act(&same, "m", "compare", &args).unwrap()["same"], true);
+    assert_eq!(
+        act(&same, "m", "compare", &args, Map::new()).unwrap()["same"],
+        true
+    );
     for bad in [
         json!({"action":"compare","lane":"l1-1"}),
         json!({"action":"compare","lane":"l1-1","other":"l1-1"}),
@@ -301,4 +312,66 @@ fn an_old_host_is_told_to_update() {
             .to_string()
             .contains("no profile named demo")
     );
+}
+
+#[test]
+fn a_yes_covers_the_same_run_for_the_day_and_no_other() {
+    let run = json!({"action":"start","target":"http://localhost:3999","title":"one","profiles":["demo"],"allow":["https://b.example","https://a.example"]});
+    assert!(changes_computer(&run));
+    yes::remember(&run, "macbook");
+    let but = |key: &str, value: Value| {
+        let mut other = run.clone();
+        other[key] = value;
+        other
+    };
+    // What is being tested, and the order of the addresses, change nothing the owner agreed to.
+    for same in [
+        but("title", json!("two")),
+        but("allow", json!(["https://a.example/", "https://b.example"])),
+        but("engine", json!("chromium")),
+    ] {
+        assert!(!changes_computer(&same), "{same}");
+    }
+    for other in [
+        but("target", json!("http://localhost:3998")),
+        but("allow", json!(["https://a.example"])),
+        but("profiles", json!(["demo", "admin"])),
+        but("host", json!("mini")),
+        but("engine", json!("ekyuma")),
+        but("services", json!(false)),
+    ] {
+        assert!(changes_computer(&other), "{other}");
+    }
+    assert!(yes::covers_on(&run, "macbook") && !yes::covers_on(&run, "mini"));
+    // The card can still be drawn after the yes.
+    assert!(describe(&run).is_some());
+    forget_all();
+    assert!(changes_computer(&run));
+}
+
+#[test]
+fn a_login_means_a_real_browser_and_the_card_says_what_pages_may_load() {
+    assert_eq!(engine_of(&start()), "chromium");
+    assert!(
+        describe(&start())
+            .unwrap()
+            .contains("other public addresses")
+    );
+    let mut strict = start();
+    strict["services"] = json!(false);
+    assert!(
+        describe(&strict)
+            .unwrap()
+            .contains("blocked from any address")
+    );
+    let bare = json!({"action":"start","target":"http://localhost:3000","title":"t"});
+    assert_eq!(engine_of(&bare), "ekyuma");
+    assert!(!services_on(&bare));
+}
+
+#[test]
+fn a_login_that_is_nowhere_is_noticed_before_the_card() {
+    assert!(nowhere("demo", &json!({"profiles": ["other"]})));
+    assert!(!nowhere("demo", &json!({"profiles": ["demo"]})));
+    assert!(!nowhere("demo", &json!({"lanes": []})), "an older host");
 }

@@ -61,6 +61,7 @@ pub(crate) const CATALOGUE: &[ToolSpec] = &[
     spec("browser", Surfaces::Chat, browser).db(),
     spec("computer_screen", Surfaces::Chat, computer_screen),
     spec("helper_browser", Surfaces::Mcp, helper_browser),
+    spec("test_browser", Surfaces::Mcp, test_browser).db(),
     spec("background_turns", Surfaces::Both, background_turns).db(),
     spec("subagent_runs", Surfaces::Both, subagent_runs).db(),
     spec("watches", Surfaces::Chat, watches).db(),
@@ -325,6 +326,11 @@ fn browser(_: &ToolServices) -> Tools {
 /// the gateway names the caller, and the computer holds the lend.
 fn helper_browser(_: &ToolServices) -> Tools {
     vec![Box::new(hq_tools::browser::HelperBrowserTool::new())]
+}
+
+/// A browser HQ runs for a test, for helpers and outside agents. HQ's own chat has `e2e`.
+fn test_browser(s: &ToolServices) -> Tools {
+    vec![Box::new(hq_tools::e2e::TestBrowserTool::new(s.db()))]
 }
 
 fn watch_origin(s: &ToolServices) -> Option<hq_tools::background_turns::WatchOrigin> {

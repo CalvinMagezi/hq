@@ -1,0 +1,1 @@
+**Ask HQ or a helper to test a staging site and approve once.** HQ types the saved login itself, says how the sign-in went, and the tester carries on. The model never sees the password. The same test needs no second card that day, a waiting helper is told your answer, and outside agents can run one too (`test_browser`). Chromium sets itself up the first time. See `docs/E2E.md`.

@@ -3,6 +3,7 @@
 # inbox_clear only moves requests the owner does not decide into a restorable "no longer waiting" list, refuses everything the owner must decide, and is closed to helpers and background turns.
 # wait_for_host only parks a one-shot reminder for a paired machine: it refuses helper callers, is capped at 10 adds an hour and 50 pending, and the reminder it raises asks the owner to continue, it never runs the work itself.
 # helper_browser asks nothing per call: the owner's card was the `lend`, which names the helper, the sites and the time. It answers only a helper session the gateway proved, and the computer holds it to that lend.
+# test_browser files its own owner card before a run starts, for one tester, computer, app, list of addresses and login; nothing else it does leaves that run, and the computer keeps one tester's runs from another's (`hq_tools::e2e::outside`).
 # config_edit, helper_setup, host_clean (apply), host_fix (everything but look), host_undo (undo), host_update (apply), desktop_mod (put), e2e (start), vault_export and the office tool ask for some arguments;
 # phone_adb asks for start, install and uninstall, and for every step but looking and stopping once the chat has read outside text; each step inside an owner-opened session is bounded by `phone_allow.rs`.
 # device_apps only reads app names: it drops a request file the phone's app answers, deletes the reply once read, and another agent's ask raises an owner card each time, so nothing it does needs a second yes.
@@ -117,6 +118,7 @@ task_unshelve
 task_update
 task_update_many
 task_verify
+test_browser
 todo_write
 trace_export
 trail_marks

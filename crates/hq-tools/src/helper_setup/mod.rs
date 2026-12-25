@@ -137,7 +137,7 @@ pub fn start(db: Database, host: Host, action: &str, ids: &[String]) -> Result<V
 
 /// How a computer is named to the owner, who may be reading on their phone: "this computer" would
 /// be the wrong one there.
-fn place_of(host: &str) -> &str {
+pub(crate) fn place_of(host: &str) -> &str {
     if hq_core::config::is_own_host(host) {
         "the computer HQ runs on"
     } else {

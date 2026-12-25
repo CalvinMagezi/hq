@@ -65,24 +65,46 @@ fn only_the_owners_doors_open_allow_or_switch_on() {
     assert!(found.is_empty(), "{found:?}");
 }
 
-#[test]
-fn the_card_gives_a_permission_only_for_a_signed_yes() {
-    let (_, text) = users()
-        .into_iter()
-        .find(|(p, _)| p == "hq-tools/src/lockbox/door.rs")
-        .unwrap();
-    let signed = "value_items::is_signed_approval(db, &key)?";
-    let at = text.find("lockbox.allow(").unwrap();
-    assert_eq!(text.matches(".allow(").count(), 1);
-    assert!(!text.contains(".unfreeze(") && !text.contains(".set_on("));
-    // The check is the condition right above.
-    assert!(text[..at].rfind(signed).is_some_and(|c| at - c < 200));
+fn text_of(file: &str) -> String {
+    let found = users().into_iter().find(|(p, _)| p == file);
+    found.unwrap().1
 }
 
-/// Opening without a permission is for a call the owner has just approved, and a pass is the only
-/// thing that leaves: each is named in one place.
+/// `wanted` stands in the `within` bytes before the one place that says `word`.
+fn right_above(text: &str, word: &str, wanted: &str, within: usize) -> bool {
+    assert_eq!(text.matches(word).count(), 1, "{word}");
+    let at = text.find(word).unwrap();
+    text[..at].rfind(wanted).is_some_and(|c| at - c < within)
+}
+
 #[test]
-fn opening_on_a_yes_and_lending_a_pass_have_one_door_each() {
+fn the_card_gives_a_permission_only_for_a_signed_yes() {
+    let door = text_of("hq-tools/src/lockbox/door.rs");
+    assert!(!door.contains(".unfreeze(") && !door.contains(".set_on("));
+    // A yes is said in one place, and the signature is the condition right above it.
+    let signed = "if unspent && value_items::is_signed_approval(db, key)? {";
+    assert!(right_above(&door, "Ok(Some(Answer::Yes))", signed, 100));
+    // The permission is written only for that yes.
+    let yes = "match standing(db, &key)? {\n        Some(Answer::Yes) => {";
+    assert!(right_above(&door, ".allow(", yes, 200));
+}
+
+/// A test run's yes opens a login for that run alone: it is read again right above, and it is never
+/// turned into a permission.
+#[test]
+fn a_test_run_opens_a_login_only_on_its_own_signed_yes() {
+    let run = text_of("hq-tools/src/lockbox/door/test_run.rs");
+    let yes = "if standing(db, &run.key(who))? != Some(Answer::Yes) {\n        bail!(";
+    assert!(right_above(&run, ".open_approved(", yes, 250));
+    for word in [".allow(", ".unfreeze(", ".set_on(", "Ok(Answer::Yes)"] {
+        assert!(!run.contains(word), "{word}");
+    }
+}
+
+/// Opening without a permission is for a call or a test run the owner has approved, and a pass is the
+/// only thing that leaves: each is named only here.
+#[test]
+fn opening_on_a_yes_and_lending_a_pass_have_their_own_doors() {
     let naming = |word: &str| -> Vec<String> {
         let mut out: Vec<_> = users()
             .into_iter()
@@ -92,7 +114,13 @@ fn opening_on_a_yes_and_lending_a_pass_have_one_door_each() {
         out.sort();
         out
     };
-    assert_eq!(naming(".open_approved("), ["hq-tools/src/lockbox/door.rs"]);
+    assert_eq!(
+        naming(".open_approved("),
+        [
+            "hq-tools/src/lockbox/door.rs",
+            "hq-tools/src/lockbox/door/test_run.rs"
+        ]
+    );
     assert_eq!(
         naming("looking_pass("),
         [

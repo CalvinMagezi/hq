@@ -1,13 +1,14 @@
 ---
 audience: build
 order: 33
-summary: "Browser tests from chat: HQ drives one of your own web apps in a lane, with the Ekyuma engine or Chromium, and never holds a password."
-updated: 2026-12-08
+summary: "Browser tests from chat: HQ, a helper or an outside agent tests one of your own web apps, signed in, and never sees a password."
+updated: 2026-12-25
 ---
 
-# Browser tests (`e2e`)
+# Browser tests (`e2e` and `test_browser`)
 
-HQ can test one of your own web apps in a browser, from chat, without ever holding a password.
+HQ can test one of your own web apps in a browser, signed in, without its model ever holding a password.
+So can a helper HQ started and an outside agent you gave a key to.
 Design and reasons: `docs/plans/e2e-browser-testing-and-desktop.md` (the study) and
 `docs/plans/agent-engine-pure-rust.md` (the engine).
 
@@ -15,13 +16,55 @@ Design and reasons: `docs/plans/e2e-browser-testing-and-desktop.md` (the study) 
 
 1. You ask HQ in the main chat, for example "test sending a chat message on localhost:3000".
 2. HQ calls `e2e` with `action: start`. **One card** asks you: the app's origin, any other origins
-   the browser may reach, the saved logins it may use, and the computer it runs on. After you
-   approve, HQ opens pages, reads them and presses buttons without asking again for each step.
-3. HQ reads a page with `look` (roles, names and reference codes, not pixels), acts by those codes,
+   the browser may go to, the saved logins it may use, and the computer it runs on. After you
+   approve, HQ opens pages, reads them and presses buttons without asking again for each step. For the next
+   eight hours the same test, on the same addresses with the same logins, starts without a card. The yes is
+   kept in memory: a restart or Stop everything ends it.
+3. `sign_in` does the whole sign-in: HQ finds the form, types the login and says how it went.
+4. HQ reads a page with `look` (roles, names and reference codes, not pixels), acts by those codes,
    and ends with `finish` (`passed`, `failed` or `stopped`).
-4. The desktop app's Browser tests panel shows each lane while it runs (`~/.hq/desktop/lanes/<id>.json`)
+5. The desktop app's Browser tests panel shows each lane while it runs (`~/.hq/desktop/lanes/<id>.json`)
    and for 24 hours after it ends. The run's event log (visited addresses with queries removed, no
    page text) is saved under `~/.hq/browser/runs/<id>/`.
+
+## Testing a staging site
+
+Once, for a site with a sign-in:
+
+1. In Settings, Lockbox, add a website login with the test account's name and password, and list every
+   address that login is for: `https://staging.example.com`, and the sign-in site if it is a separate one.
+2. Switch it on.
+
+Then ask HQ to test it, or ask HQ to have a helper test it. You approve one card, and the tester signs in
+and carries on. If a site and its sign-in page are on different addresses, both are on the card.
+
+`sign_in` answers with one word:
+
+| Outcome | What it means |
+|---|---|
+| `signed_in` | the form is gone and the app is there |
+| `refused` | the site did not take the login; after three times it is not tried again in that run |
+| `needs_code` | the site wants a one-time code, which the tester asks you for |
+| `robot_check` | the site wants proof that a person is there; a test browser cannot give it |
+
+It handles an email and a password on one page, on two pages one after the other, and a form that opens
+from a "Log in" link. It does not press "Continue with Google" and the like: a test account with its own
+password is the way in.
+
+## Who can run one
+
+| Tester | Tool | How often you are asked |
+|---|---|---|
+| HQ, in your own chat | `e2e` | once in eight hours for the same test |
+| a helper HQ started | `test_browser` | once a day for the same test, for all helpers of that kind on that computer |
+| an outside agent with its own key | `test_browser` | once a day for the same test |
+
+A helper that has to wait for your answer is told when it comes, and carries on by itself. Each tester
+sees and uses only the browsers it started. HQ's own chat sees them all and can stop them, and Stop
+everything ends every one.
+
+`test_browser` is always a real browser that starts empty. It is not your own Chrome, which stays closed to
+helpers unless you lend them a site (`helper_browser`), and closed to outside agents.
 
 ## Saved logins
 
@@ -41,29 +84,37 @@ event log (`crates/hq-cli/tests/e2e_lane.rs`).
 
 ## Two engines, one protocol
 
-- **ekyuma** (default): the open-source Rust engine, run as `hq e2e-worker`. It reads pages the
+- **ekyuma** (default without a login): the open-source Rust engine, run as `hq e2e-worker`. It reads pages the
   server renders. With `scripts: true` it also runs the page's own scripts (React apps included,
   with fetch, XHR and WebSocket through the lane's address list). It has no layout and no streams. A live page answers late: `wait` listens for a while, then `look`.
-- **chromium**: a real Chromium driven through Playwright, for pages that need scripts. It needs
-  node and Playwright on that computer:
+- **chromium** (default when the test has a login): a real Chromium driven through Playwright, for pages
+  that need scripts. It needs node 20 or newer on that computer. If Playwright is not there, HQ fetches its
+  driver once, one package held to a known hash with no install script run, into
+  `~/.hq/browser/chromium/driver`. The browser is Playwright's own if it is installed, else the Chrome
+  already on the computer, started with an empty profile that is thrown away. To bring your own:
 
   ```sh
   mkdir -p ~/.hq/browser/chromium && cd ~/.hq/browser/chromium
   npm install playwright@1.63.0 && npx playwright install chromium
   ```
 
-  The host writes `worker.cjs` there itself. The worker blocks every address the lane's list does
-  not name (pages, scripts, images, fetches, websockets), turns off downloads, popups, permissions
-  and service workers, and speaks the same lines as the engine, so one test can run on both and a
-  difference between them is a finding. Start one lane of each on the same target, drive both
-  through the same steps, then `compare` with the two lane ids: it lists the lines only one engine
-  shows (reference codes and engine headers are ignored). That list is the engine's to-do list.
+  The tab goes only to the addresses on the card, and redirects are held to the same rule. With
+  `services` (on unless the call says no, and named on the card) a page may load what it is built on, such
+  as scripts, fonts and its own servers, from other public addresses over https, and never from your
+  computer or your network. With it off, everything is held to the list. Downloads, popups, permissions and
+  service workers are off.
+
+Both speak the same lines, so one test can run on both and a difference between them is a finding. Start
+one lane of each on the same target, drive both through the same steps, then `compare` with the two lane
+ids: it lists the lines only one engine shows (reference codes and engine headers are ignored). That list
+is the engine's to-do list.
 
 ## Limits worth knowing
 
 - Eight lanes at once per computer; a lane idle for 15 minutes is stopped; one reply may take 60 s.
-- Starting a run needs your own chat: a helper, a team or a connector cannot start or drive one.
+- Three at once for a helper or an outside agent.
+- `e2e` is your own chat's: a helper, a team or a connector cannot start or drive its runs.
 - A locked-down host opens no lane.
 - What a page says is untrusted: reading one taints the chat like any web page does.
-- Not yet measured on a Mac: the engine's memory cap (Linux only), running either worker under
+- Not yet tried on a Mac: signing in with the Chrome already there. Not yet measured there: the engine's memory cap (Linux only), running either worker under
   `sandbox-exec`, and Chromium's own sandbox inside it.
