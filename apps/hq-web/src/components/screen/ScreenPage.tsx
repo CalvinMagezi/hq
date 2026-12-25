@@ -4,7 +4,7 @@ import { LoadFailed } from '~/components/ui/LoadFailed'
 import { PaneHead, Panes } from '~/components/ui/Panes'
 import { failWords } from '~/lib/failWords'
 import { actOnScreen, fetchScreens, lookAtScreen, type ScreenAction, type ScreenComputer, type ScreenModifier } from '~/lib/screenApi'
-import { screenTargets, type ScreenTarget } from '~/lib/screenTargets'
+import { screenTargets, THIS_PHONE, type ScreenTarget } from '~/lib/screenTargets'
 import { addAction, Gestures, HOLD_MS, keyAction, type Gesture, type Point } from '~/lib/screenGestures'
 import { t } from '~/strings'
 
@@ -32,7 +32,7 @@ function clampView(view: View, width: number, height: number): View {
 }
 
 /** The name a person reads for a computer. `native` is the one HQ itself runs on. */
-const nameOf = (host: string) => (host === 'native' ? t('screen_here') : host)
+const nameOf = (host: string) => (host === 'native' ? t('screen_here') : host === THIS_PHONE ? t('screen_this_phone') : host)
 
 /** What a screen is called: a computer, or a phone on a computer. */
 const titleOf = (s: ScreenTarget) => (s.phone ? t('screen_phone_on', { phone: s.model ?? s.phone, name: nameOf(s.host) }) : nameOf(s.host))
@@ -62,7 +62,7 @@ export function ScreenPage({ computer, onComputer }: { computer: string | undefi
   const usable = screenTargets(all)
   const chosen = usable.find((s) => s.id === computer) ?? usable[0]
   // With one phone and nothing else, the button is still what says which screen this is.
-  const picking = Boolean(chosen?.phone) || usable.length > 1
+  const picking = Boolean(chosen?.android) || usable.length > 1
   const problems = [
     ...all.filter((c) => !c.supported || c.host === chosen?.host).flatMap((c) => (c.host === chosen?.host && chosen.phone ? [] : missingWords(c))),
     ...all.flatMap(phoneWords),

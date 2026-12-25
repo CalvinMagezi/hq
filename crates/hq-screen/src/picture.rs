@@ -45,6 +45,27 @@ fn jpeg(image: &RgbImage, quality: u8) -> Result<Vec<u8>, Fail> {
     Ok(out)
 }
 
+/// Takes a JPEG made elsewhere, `width` by `height` pixels.
+pub(crate) fn ready(
+    jpeg: &[u8],
+    width: u32,
+    height: u32,
+    since: Option<&str>,
+) -> Result<Picture, Fail> {
+    if !jpeg.starts_with(&[0xff, 0xd8]) || jpeg.len() > MAX_JPEG_BYTES {
+        return Err(("capture_failed", "the picture could not be used".into()));
+    }
+    let etag = hex::encode(&Sha256::digest(jpeg)[..16]);
+    let jpeg_b64 = (since != Some(etag.as_str()))
+        .then(|| base64::engine::general_purpose::STANDARD.encode(jpeg));
+    Ok(Picture {
+        width,
+        height,
+        etag,
+        jpeg_b64,
+    })
+}
+
 pub(crate) fn picture(
     captured: RgbImage,
     max_width: u32,

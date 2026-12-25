@@ -7,9 +7,9 @@ feature keeps. The plan behind it is the vault note `Notebooks/Projects/HQ/Phone
 
 That is the rule for everything the HQ app does, with one exception the owner asked for on 2026-12-24: seeing and
 controlling screens ("both I or hq can control the screens", desktops and phones). HQ's chat may look at a phone's screen
-through a computer's `adb` (`docs/SCREEN_CONTROL.md`), after a yes for that phone, and never while a money, password,
-authenticator or key app, or HQ's own app, is in front. A picture can hold a notification banner; it goes to the model
-like the rest of the picture.
+through a computer's `adb` or through the HQ app's screen service (rung 4, below), after a yes for that phone, and never
+while a money, password, authenticator or key app, or HQ's own app, is in front. A picture can hold a notification banner;
+it goes to the model like the rest of the picture.
 
 Otherwise it holds: notification text and app usage are read on the phone, shown on the phone, and go nowhere
 else: not to a model, not to HQ, not into the vault, not into a log. Using either with a model would need a new, explicit decision
@@ -67,9 +67,27 @@ Each rung is its own switch, off until the owner turns it on, in Settings under 
 | 1 | Modes, notices, small switches | Small switches |
 | 2 | Home control through the HQ launcher | Home screen (shown once the launcher is installed) |
 | 3 | Shell reach from the owner's Mac over adb | Mac shell |
-| 4 | Operator mode (accessibility) | none yet: nothing is built on it |
+| 4 | See and use the screen (accessibility), for the owner and, after a yes, HQ's chat | Screen control |
 
-Rungs 3 and 4 turn themselves off 15 minutes after they are turned on and when the screen goes off. Rungs 1 and 2 stay on until the owner turns them off or presses Stop.
+Rung 3 turns itself off 15 minutes after it is turned on and when the screen goes off. Rung 4 is for using the phone while
+away from it, so it stays on with the screen dark and turns itself off 12 hours after it is turned on (the owner's choice,
+2026-12-25). Rungs 1 and 2 stay on until the owner turns them off. Stop ends them all.
+
+## Screen control (rung 4)
+
+`example.hq.spike.screen.HqScreenService` is an accessibility service. It needs two yeses from the owner: Android's own
+accessibility setting and the Screen control switch. Android 11 or newer.
+
+- **It acts only when asked.** It subscribes to no events. It connects to HQ on this phone over a socket inside the app's own
+  folder (`hq_tools::phone_app`), only while the switch is on, and answers one request at a time.
+- **HQ is kept out** of money, password, authenticator and key apps and HQ's own app, and of a locked phone, by the service
+  itself (`ScreenRules.allow`, the same words as `ScreenContextRules.DENIED_WORDS`, less the parts of Android a screen passes
+  through). Back, Home, Recent apps and Wake always work, so it can leave. The owner's own requests from the Screens page are
+  kept out of nothing.
+- **Every touch, key and typed word, and every look by HQ, goes through `PhoneControl`**: the HQ is acting notice with its
+  Stop, and one audit line of ids and codes. The owner's own looks are not listed one by one.
+- **Nothing is kept or sent elsewhere.** No picture or word is written to a file or a log, and the package opens no network
+  connection (`ScreenBoundaryTest`).
 
 ## What every action goes through
 

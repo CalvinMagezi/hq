@@ -1,6 +1,9 @@
 // Every screen there is to show: each computer's own, and the phones plugged into it.
 import type { ScreenComputer, ScreenDisplay } from './screenApi'
 
+/** The phone HQ itself runs on, shown by the HQ app's screen service (hq_tools::phone_app). */
+export const THIS_PHONE = 'this-phone'
+
 export interface ScreenTarget {
   /** What the address bar holds: the computer, or the computer and the phone. */
   id: string
@@ -18,7 +21,7 @@ export interface ScreenTarget {
 export function screenTargets(computers: ScreenComputer[]): ScreenTarget[] {
   const own = computers
     .filter((c) => c.supported)
-    .map((c) => ({ id: c.host, host: c.host, android: false, platform: c.platform, displays: c.displays ?? [], canAct: c.can_act !== false }))
+    .map((c) => ({ id: c.host, host: c.host, android: c.platform === 'android', platform: c.platform, displays: c.displays ?? [], canAct: c.can_act !== false }))
   const phones = computers.flatMap((c) =>
     (c.phones ?? [])
       .filter((p) => p.state === 'ready')

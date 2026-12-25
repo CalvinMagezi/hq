@@ -134,6 +134,11 @@
     <receiver android:name=".home.ApprovalActionReceiver" android:exported="true" android:permission="${applicationId}.permission.APPROVE_REQUEST">
       <intent-filter><action android:name="online.agenthq.app.action.APPROVAL_VERDICT"/></intent-filter>
     </receiver>
+    <!-- Screen control (rung 4): the owner turns it on in Android's accessibility settings and in HQ. Only Android can bind it. -->
+    <service android:name=".screen.HqScreenService" android:exported="true" android:label="@string/screen_service_label" android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
+      <intent-filter><action android:name="android.accessibilityservice.AccessibilityService"/></intent-filter>
+      <meta-data android:name="android.accessibilityservice" android:resource="@xml/screen_service"/>
+    </service>
     <receiver android:name=".capture.AskWidget" android:exported="false" android:label="@string/widget_ask_text">
       <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE"/></intent-filter>
       <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_ask_info"/>

@@ -12,6 +12,7 @@
 //! fails halfway. Who may call is the host's business (`hq-host`: the gate, lockdown).
 
 mod action;
+mod app;
 mod phone;
 mod picture;
 mod run;
@@ -25,6 +26,7 @@ mod x11;
 mod tests;
 
 pub use action::{Action, Button, Key, Modifier};
+pub use app::{AppLink, call_app};
 use image::RgbImage;
 pub use phone::{Adb, AdbProgram, Guard, call_phone, phones};
 use serde::Serialize;
@@ -52,6 +54,16 @@ pub(crate) trait Screen {
     /// Permissions or parts that are missing: `screen_recording`, `accessibility`, `input`.
     fn missing(&mut self) -> Vec<&'static str>;
     fn capture(&mut self, display: &Display) -> Result<RgbImage, Fail>;
+    /// A picture already made small and encoded, from a screen that does that itself.
+    fn encoded(
+        &mut self,
+        _display: &Display,
+        _max_width: u32,
+        _quality: u8,
+        _since: Option<&str>,
+    ) -> Option<Result<picture::Picture, Fail>> {
+        None
+    }
     /// Moves the pointer, dragging when a button is held.
     fn pointer(&mut self, at: (i32, i32), held: Option<Button>) -> Result<(), Fail>;
     /// `count` is which click of a double or triple click this is.

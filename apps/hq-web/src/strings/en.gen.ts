@@ -4205,6 +4205,7 @@ export const en = {
   screen_key_recents: "Recent apps",
   screen_key_wake: "Wake",
   screen_phone_on: "{phone} on {name}",
+  screen_this_phone: "This phone",
   screen_phone_unauthorized: "To use {phone}, unlock it and tap Allow on \"Allow USB debugging\" for {name}.",
   screen_phone_offline: "{phone} is listed on {name} but not answering. Unplug it and plug it back in.",
   screen_help_phone: "Tap to tap. Hold for a long press, or hold and move to drag. Swipe to scroll. Pinch with two fingers to zoom.",

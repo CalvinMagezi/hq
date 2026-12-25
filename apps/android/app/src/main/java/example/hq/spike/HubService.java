@@ -536,6 +536,8 @@ public class HubService extends Service {
         fixed.put("HQ_WEB_AUTH_TOKEN", token(this));
         fixed.put("HQ_WEB_BIND", "127.0.0.1");
         fixed.put("HQ_WS_PORT", String.valueOf(PORT));
+        // Where hq listens for this app's screen service (screen/ScreenLink.kt), inside the app's own folder.
+        fixed.put("HQ_PHONE_SCREEN_SOCKET", new File(home, example.hq.spike.screen.ScreenLink.SOCKET).getPath());
         // The key itself goes over standard input (`handOver`): other programs of this app can read a variable.
         fixed.put("HQ_LOCKBOX_KEY_STDIN", "1");
         Map<String, String> secrets = SecretStore.load(this);

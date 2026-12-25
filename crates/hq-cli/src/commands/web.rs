@@ -207,6 +207,8 @@ async fn start(config: &HqConfig, mut args: StartArgs) -> Result<()> {
         super::start::build_web_state(&served, &vault, &db, Some(static_dir.clone()), token, &bind);
     starting.progress.at(STEP_ALMOST_READY);
     starting.ready(hq_web::create_router(state.clone()));
+    // On a phone, the HQ app can show and use this phone's own screen.
+    hq_tools::phone_app::listen_if_asked();
     if rings_reminders_here(config) {
         spawn_reminder_ringer(db.clone(), config.clone());
     }

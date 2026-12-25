@@ -105,10 +105,10 @@ object PhoneControl : ControlGate {
         listeners.forEach { runCatching { it.onStop(c) } }
     }
 
-    /** The screen went off: rungs 3 and 4 do not outlive it. */
+    /** The screen went off: rung 3 does not outlive it. */
     fun screenOff(c: Context = ctx()) {
         val before = ControlStore.read(c)
-        if (before.on.keys.none { it.autoOffMs != null } && !before.isActing) return
+        if (before.on.keys.none { it.endsWithScreen } && !before.isActing) return
         val next = ControlStore.update(c) { ControlCore.screenOff(it) }
         ControlChip.sync(c, next)
     }

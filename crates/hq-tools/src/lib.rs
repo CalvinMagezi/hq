@@ -88,6 +88,7 @@ pub mod notify;
 pub mod owner_attestation;
 pub mod pdf_form;
 pub mod phone_adb;
+pub mod phone_app;
 pub mod pr_merge;
 pub mod pr_watch;
 pub mod prose_lint;

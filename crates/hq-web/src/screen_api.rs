@@ -11,6 +11,7 @@ use axum::{
     response::{IntoResponse, Response},
 };
 use hq_tools::agent_host::{self, AgentHostError, Host};
+use hq_tools::phone_app;
 use serde_json::{Map, Value, json};
 
 use crate::error::ApiError;
@@ -119,12 +120,14 @@ pub(crate) async fn list_handler() -> Response {
     let rows = blocking(|| {
         let hosts = agent_host::all_hosts().map_err(ApiError::internal)?;
         // One thread per computer, so offline ones do not add up their timeouts.
-        Ok(std::thread::scope(|scope| {
+        let rows = std::thread::scope(|scope| {
             let rows: Vec<_> = hosts.iter().map(|h| scope.spawn(move || row(h))).collect();
             rows.into_iter()
                 .filter_map(|r| r.join().ok())
                 .collect::<Vec<_>>()
-        }))
+        });
+        // The phone HQ runs on, when the HQ app there can show its screen.
+        Ok(rows.into_iter().chain(phone_app::row()).collect::<Vec<_>>())
     })
     .await;
     match rows {
@@ -133,8 +136,19 @@ pub(crate) async fn list_handler() -> Response {
     }
 }
 
-async fn forward(name: String, method: &'static str, params: Value) -> Response {
+/// The app's refusals are for the owner to read; `app_off` says what to turn on.
+fn this_phone(method: &str, params: &Value, owner: bool) -> Result<Value, ApiError> {
+    phone_app::screen(method, params, owner).map_err(|(code, message)| match code {
+        "invalid" => ApiError::BadRequest(message),
+        _ => ApiError::Conflict(message),
+    })
+}
+
+async fn forward(name: String, method: &'static str, params: Value, owner: bool) -> Response {
     let reply = blocking(move || {
+        if name == phone_app::HOST {
+            return this_phone(method, &params, owner);
+        }
         let host = agent_host::all_hosts()
             .map_err(ApiError::internal)?
             .into_iter()
@@ -157,7 +171,7 @@ pub(crate) async fn look_handler(
 ) -> Response {
     let driving = hq_tools::computer_screen::driving();
     let (method, params) = route(&body, false, driving);
-    forward(name, method, params).await
+    forward(name, method, params, !driving).await
 }
 
 /// `POST /api/screen/{host}/act`: clicks, drags, scrolls and typing.
@@ -167,7 +181,7 @@ pub(crate) async fn act_handler(
 ) -> Response {
     let driving = hq_tools::computer_screen::driving();
     let (method, params) = route(&body, true, driving);
-    forward(name, method, params).await
+    forward(name, method, params, !driving).await
 }
 
 #[cfg(test)]

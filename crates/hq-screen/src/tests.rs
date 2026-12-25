@@ -458,3 +458,78 @@ fn a_phone_is_pictured_and_listed() {
     );
     assert_eq!(listed[1]["state"], "unauthorized");
 }
+
+/// Stands in for the HQ app on a phone: keeps what it was asked.
+#[derive(Default)]
+struct FakeApp {
+    asked: std::cell::RefCell<Vec<Value>>,
+}
+
+impl crate::AppLink for FakeApp {
+    fn ask(&self, request: Value) -> Result<Value, Fail> {
+        self.asked.borrow_mut().push(request.clone());
+        Ok(match request["op"].as_str() {
+            Some("status") => json!({ "width": 1080, "height": 2400 }),
+            Some("screenshot") => {
+                use base64::Engine;
+                let jpeg = base64::engine::general_purpose::STANDARD.encode([0xff, 0xd8, 7, 7]);
+                json!({ "jpeg_b64": jpeg, "width": 576, "height": 1280 })
+            }
+            _ => json!({}),
+        })
+    }
+}
+
+impl FakeApp {
+    fn did(&self) -> Vec<Value> {
+        let mut asked = self.asked.borrow().clone();
+        asked.retain(|r| !matches!(r["op"].as_str(), Some("status" | "wake")));
+        asked
+    }
+}
+
+#[test]
+fn the_phone_app_is_asked_for_gestures_and_told_who_is_asking() {
+    let app = FakeApp::default();
+    let steps = json!({ "actions": [
+        { "type": "click", "x": 0.0, "y": 0.0 },
+        { "type": "click", "x": 0.5, "y": 0.5, "button": "right" },
+        { "type": "type", "text": "héllo\n" },
+        { "type": "key", "key": "back" },
+        { "type": "key", "key": "v", "mods": ["ctrl"] },
+    ]});
+    crate::call_app(&app, "screen.act", &steps, false).unwrap();
+    let did = app.did();
+    let ops: Vec<&str> = did.iter().filter_map(|r| r["op"].as_str()).collect();
+    assert_eq!(ops, ["tap", "hold", "text", "key", "key", "key"]);
+    assert_eq!(did[0]["x"], json!(0));
+    // Any language: the app puts the words in the field itself.
+    assert_eq!(did[2]["text"], json!("héllo"));
+    assert_eq!(did[3]["key"], json!("return"));
+    assert_eq!(did[4]["key"], json!("back"));
+    assert_eq!(did[5]["key"], json!("paste"));
+    assert!(
+        app.asked
+            .borrow()
+            .iter()
+            .all(|r| r["owner"] == json!(false))
+    );
+}
+
+#[test]
+fn the_phone_apps_picture_passes_through_and_is_not_sent_twice() {
+    let app = FakeApp::default();
+    let first = crate::call_app(&app, "screen.look", &json!({ "max_width": 576 }), true).unwrap();
+    assert_eq!(
+        (first["width"].clone(), first["height"].clone()),
+        (json!(576), json!(1280))
+    );
+    assert!(first["jpeg_b64"].is_string());
+    let asked = app.did();
+    assert_eq!(asked[0]["max_width"], json!(576));
+    assert_eq!(asked[0]["owner"], json!(true));
+    let again = json!({ "since": first["etag"] });
+    let second = crate::call_app(&app, "screen.look", &again, true).unwrap();
+    assert_eq!(second["unchanged"], json!(true));
+    assert!(second.get("jpeg_b64").is_none());
+}

@@ -22,15 +22,18 @@ class ControlCoreTest {
         assertNull(s.on.getValue(Rung.Switches).expiresAtMs)
     }
 
-    @Test fun rungsThreeAndFourTurnThemselvesOffAfterFifteenMinutes() {
+    @Test fun theShellRungEndsAfterFifteenMinutesAndScreenControlAfterTwelveHours() {
         val s = ControlCore.enable(ControlCore.enable(off, Rung.Shell, Who.Mac, t0), Rung.Operator, Who.Owner, t0)
-        val limit = t0 + 15 * 60_000L
-        assertEquals(limit, s.on.getValue(Rung.Shell).expiresAtMs)
-        assertTrue(ControlCore.allows(s, Rung.Shell, limit - 1))
-        assertFalse(ControlCore.allows(s, Rung.Shell, limit))
-        assertEquals(limit, s.expiresAtMs)
-        assertTrue(ControlCore.sweep(s, limit).on.isEmpty())
-        assertEquals(setOf(Rung.Shell, Rung.Operator), ControlCore.sweep(s, limit - 1).on.keys)
+        val shell = t0 + 15 * 60_000L
+        val screen = t0 + 12 * 60 * 60_000L
+        assertEquals(shell, s.on.getValue(Rung.Shell).expiresAtMs)
+        assertEquals(screen, s.on.getValue(Rung.Operator).expiresAtMs)
+        assertTrue(ControlCore.allows(s, Rung.Shell, shell - 1))
+        assertFalse(ControlCore.allows(s, Rung.Shell, shell))
+        assertEquals(shell, s.expiresAtMs)
+        assertEquals(setOf(Rung.Operator), ControlCore.sweep(s, shell).on.keys)
+        assertTrue(ControlCore.allows(s, Rung.Operator, screen - 1))
+        assertTrue(ControlCore.sweep(s, screen).on.isEmpty())
     }
 
     @Test fun theSweepEndsTheActionsRunningUnderARungThatRanOut() {
@@ -41,11 +44,12 @@ class ControlCoreTest {
         assertFalse(swept.isActing)
     }
 
-    @Test fun theScreenGoingOffRevokesOnlyTheRungsThatExpire() {
+    @Test fun theScreenGoingOffEndsTheShellRungAndLeavesScreenControlForUseWhileAway() {
         var s = ControlCore.enable(off, Rung.Switches, Who.Owner, t0)
         s = ControlCore.enable(s, Rung.Shell, Who.Mac, t0)
-        val after = ControlCore.screenOff(s)
-        assertEquals(setOf(Rung.Switches), after.on.keys)
+        s = ControlCore.enable(s, Rung.Operator, Who.Owner, t0)
+        assertEquals(setOf(Rung.Switches, Rung.Operator), ControlCore.screenOff(s).on.keys)
+        assertTrue(ControlCore.stop(s).on.isEmpty())
     }
 
     @Test fun anActionNeedsItsRungOnAndAMachineName() {
