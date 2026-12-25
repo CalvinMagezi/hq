@@ -51,10 +51,21 @@ pub(crate) struct Reply {
 /// marked `for_owner` or `needs_owner` by the server that sent it.
 pub(crate) fn reply_in(frame: &str) -> Option<Reply> {
     // Every text delta passes through here; the cheap test first.
-    if !frame.contains(r#""type":"turn_end""#) {
+    let stream = frame.contains(r#""type":"stream_update""#);
+    if !stream && !frame.contains(r#""type":"turn_end""#) {
         return None;
     }
     let v: serde_json::Value = serde_json::from_str(frame).ok()?;
+    // A work stream's answer arriving in the main chat (`ws/stream.rs`).
+    if stream {
+        return v.get("reply").filter(|r| r.is_object()).map(|_| Reply {
+            thread_id: v
+                .get("thread_id")
+                .and_then(|t| t.as_str())
+                .map(str::to_string),
+            needs: false,
+        });
+    }
     let flag = |key: &str| v.get(key).and_then(|x| x.as_bool()).unwrap_or(false);
     if flag("stopped") || flag("waiting_for_owner") {
         return None;

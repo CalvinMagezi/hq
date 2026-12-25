@@ -417,6 +417,7 @@ pub fn install_ask_runner(state: &Arc<WsState>) {
     }
     // The same server answers `send_to_topic`.
     ws::report_after_restart(state);
+    ws::report_streams_after_restart(state);
     if !hq_tools::send_to_topic::install_sender(Arc::new(ws::WebTopicSender::new(state))) {
         tracing::warn!("a topic sender was already installed; keeping it");
     }

@@ -257,7 +257,7 @@ pub(super) fn requeue_unapplied(record: &SharedRecord) {
 
 fn save_and_announce(state: &Arc<WsState>, p: Pending) {
     let Pending { req, claimed, .. } = p;
-    let (saved, topic) = save_user_message(state, &req, claimed.as_deref());
+    let (saved, topic) = save_user_message(state, &req, claimed.as_deref(), None);
     state.broadcast(
         &SteerApplied {
             thread_id: req.thread_id.clone(),
@@ -281,10 +281,17 @@ pub(super) fn save_user_message(
     state: &WsState,
     req: &ChatRequest,
     claimed: Option<&str>,
+    stream: Option<&serde_json::Value>,
 ) -> (Option<hq_db::chat::StoredMessage>, Option<String>) {
     let Some(thread_id) = req.thread_id.as_deref() else {
         return (None, None);
     };
+    let mut meta = super::request::user_meta(req);
+    // The card a message that started a work stream shows (`super::stream`).
+    if let Some(mark) = stream {
+        let meta = meta.get_or_insert_with(|| serde_json::json!({}));
+        meta[hq_db::streams::META_KEY] = mark.clone();
+    }
     let saved = state
         .db
         .with_conn(|conn| {
@@ -293,7 +300,7 @@ pub(super) fn save_user_message(
                 thread_id,
                 "user",
                 &super::request::stored_text(req),
-                super::request::user_meta(req).as_ref(),
+                meta.as_ref(),
                 Some(req.via),
                 &hq_db::chat::Marks {
                     reply_to: req.reply_to.clone(),

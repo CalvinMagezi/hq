@@ -108,13 +108,18 @@ fun ChatScreen(
     val asking = QuickReplies.asking(state.messages)
     val hasBrief = !typing && Briefs.shows(state, hasNeeds, problemBar != null)
     val slot = ChatSlot.pick(hasNeeds, state.offered?.offer, state.offerResult, state.localOffer, now.isNotEmpty(), asking, hasBrief)
+    LaunchedEffect(hasNeeds) { actions.onAsksOwner(hasNeeds) }
     Box(Modifier.fillMaxSize()) {
         Column(Modifier.fillMaxSize()) {
             if (problemBar == null) example.hq.spike.ui.connection.ChatBanner(status, onStartHq, onAiKeys)
             // Until HQ has sent the chat again, what is shown is this phone's copy, and says from when.
             state.savedAtMs?.let { SavedCopyLine(it) }
             // One long chat: no chat name row and no switcher. The bar shows only while an earlier chat is open, from a search result or a link.
-            if (state.earlier) EarlierBar(actions.onBackToMain, Modifier.fillMaxWidth())
+            val job = state.job
+            if (job != null) {
+                BackHandler(enabled = state.pressed == null && state.used == null && !state.addOpen && state.picker == null && state.page == null && state.note == null && !state.sessions.open && state.export == null, onBack = actions.onBackToMain)
+                StreamBar(job, actions.onBackToMain)
+            } else if (state.earlier) EarlierBar(actions.onBackToMain, Modifier.fillMaxWidth())
             // A topic's own chat is on the Topics tab: its bar names it and leads back to the list.
             val topicChat = state.topics.chat
             if (topicChat != null && state.topics.page == null) {
@@ -424,7 +429,9 @@ internal fun MessageItem(m: UiMessage, ctx: MessageContext, actions: ChatActions
                 refused = m.refused,
                 onHold = if (m.sending || m.queued) null else ({ actions.onLongPress(m.id) }),
             )
+            m.stream?.let { StreamCard(it, actions.onOpenJob, actions.onStopJob, Modifier.align(Alignment.End)) }
         } else {
+            m.stream?.let { StreamFrom(it, actions.onOpenJob) }
             val quick = remember(ctx.messages, m) { if (saved) QuickReplies.stateOf(ctx.messages, m) else null }
             val lastReplyId = remember(ctx.messages) { ctx.messages.lastOrNull { it.speaker == Speaker.Reply }?.id }
             val newestRenderedId = remember(ctx.messages) { ctx.messages.lastOrNull { !it.id.startsWith("local-") && !it.sending && !it.queued }?.id }

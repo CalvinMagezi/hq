@@ -1,5 +1,6 @@
 package example.hq.spike.ui.chat
 
+import example.hq.spike.data.StreamMark
 import example.hq.spike.data.Advice
 import example.hq.spike.data.AdviceRunning
 import example.hq.spike.data.Offer
@@ -59,14 +60,18 @@ data class UiMessage(
     val steer: Steer? = null,
     /** Second opinions an advisor gave on this reply, drawn as chips under it. */
     val advice: List<Advice> = emptyList(),
+    /** The job this message started beside the chat, or the one this answer came from. */
+    val stream: StreamMark? = null,
+    /** A waiting message that is to start a job of its own, so it does not wait for the running reply. */
+    val newStream: Boolean = false,
 ) {
     companion object {
         /** A saved message: the attachment marker the server appends is split off into [files]. */
-        fun saved(id: String, speaker: Speaker, content: String, tools: List<ToolStep> = emptyList(), createdAt: String = "", spoken: Boolean = false, offer: Offer? = null, clientId: String? = null, replyFiles: List<Attachment> = emptyList(), marks: Marks = Marks(), quickReplies: List<String> = emptyList(), work: WorkMeta = WorkMeta(), settingsCards: List<String> = emptyList(), taint: String? = null, advice: List<Advice> = emptyList(), quickKind: QuickKind = QuickKind.Ask): UiMessage {
+        fun saved(id: String, speaker: Speaker, content: String, tools: List<ToolStep> = emptyList(), createdAt: String = "", spoken: Boolean = false, offer: Offer? = null, clientId: String? = null, replyFiles: List<Attachment> = emptyList(), marks: Marks = Marks(), quickReplies: List<String> = emptyList(), work: WorkMeta = WorkMeta(), settingsCards: List<String> = emptyList(), taint: String? = null, advice: List<Advice> = emptyList(), quickKind: QuickKind = QuickKind.Ask, stream: StreamMark? = null): UiMessage {
             // Only the user's own messages carry the marker; a model reply that contains one is just text.
-            if (speaker != Speaker.User) return UiMessage(id, speaker, content, tools, createdAt = createdAt, files = replyFiles, offer = offer, quickReplies = quickReplies, quickKind = quickKind, settingsCards = settingsCards, taint = taint, clientId = clientId, replyTo = marks.replyTo, starred = marks.starred, offRecord = marks.offRecord, work = work, advice = advice)
+            if (speaker != Speaker.User) return UiMessage(id, speaker, content, tools, createdAt = createdAt, files = replyFiles, offer = offer, quickReplies = quickReplies, quickKind = quickKind, settingsCards = settingsCards, taint = taint, clientId = clientId, replyTo = marks.replyTo, starred = marks.starred, offRecord = marks.offRecord, work = work, advice = advice, stream = stream)
             val (text, files) = Attachments.split(content)
-            return UiMessage(id, speaker, text, tools, createdAt = createdAt, files = files, spoken = spoken, clientId = clientId, replyTo = marks.replyTo, starred = marks.starred, offRecord = marks.offRecord, work = work)
+            return UiMessage(id, speaker, text, tools, createdAt = createdAt, files = files, spoken = spoken, clientId = clientId, replyTo = marks.replyTo, starred = marks.starred, offRecord = marks.offRecord, work = work, stream = stream)
         }
     }
 }
@@ -206,7 +211,23 @@ data class ChatUiState(
     val sessions: SessionsUi = SessionsUi(),
     /** Topics: the mixed list of the main chat, and the topic open as a page. Empty and null while topics are off. */
     val topics: TopicsUi = TopicsUi(),
+    /** The job whose own chat is shown; null everywhere else. */
+    val job: StreamMark? = null,
+    /** What the owner chose for a message written while HQ replies: true for a job of its own, false to add it; null until they choose. */
+    val besideChosen: Boolean? = null,
+    /** Something in this chat waits for the owner's approval, so a message written now is most likely about that. */
+    val asksOwner: Boolean = false,
 ) {
+    /**
+     * A message written now can be done beside the running reply: only in the main chat, and only as a fresh message of its own.
+     * A reply to one message, an edit, an off-the-record message and one written inside a topic keep their old way.
+     */
+    val canBeside: Boolean get() = running && !earlier && job == null && threadId != null && topics.chat == null && topics.page == null &&
+        editing == null && replyingTo == null && !offRecord && connected && !offline
+
+    /** Send starts a job of its own. */
+    val beside: Boolean get() = canBeside && (besideChosen ?: !asksOwner)
+
     /** A message by id, from the chat or from the page of the open topic (which can hold messages the chat's window does not). */
     fun findMessage(id: String): UiMessage? = messages.firstOrNull { it.id == id } ?: topics.page?.messages?.firstOrNull { it.id == id }
 

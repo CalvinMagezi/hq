@@ -1,5 +1,6 @@
 package example.hq.spike.ui.chat
 
+import example.hq.spike.data.StreamMark
 import example.hq.spike.data.TopicRef
 
 /**
@@ -10,10 +11,10 @@ import example.hq.spike.data.TopicRef
  */
 object ChatPlace {
     /** Another chat is shown: nothing of the last one stays but what belongs to the whole app. [draft] is what was typed there before. */
-    fun opened(s: ChatUiState, id: String, chat: TopicRef?, mainThreadId: String?, draft: String): ChatUiState = s.copy(
+    fun opened(s: ChatUiState, id: String, chat: TopicRef?, mainThreadId: String?, draft: String, job: StreamMark? = null): ChatUiState = s.copy(
         threadId = id, savedAtMs = null, earlier = chat == null && mainThreadId != null && id != mainThreadId, title = titleOf(s, id),
         messages = emptyList(), live = null, failed = false, hasOlder = false, hasNewer = false, focus = null, pressed = null, offerResult = null,
-        replyCompletedInSession = false, sessions = SessionsUi(),
+        replyCompletedInSession = false, sessions = SessionsUi(), job = job, besideChosen = null,
         topics = TopicsUi(config = s.topics.config, offerGone = s.topics.offerGone, chat = chat, chats = s.topics.chats, list = s.topics.list, said = s.topics.said),
     ).box(draft)
 
@@ -23,7 +24,7 @@ object ChatPlace {
         val moved = s.copy(
             threadId = id, earlier = topics.chat == null && mainThreadId != null && id != mainThreadId, title = titleOf(s, id), messages = messages, hasOlder = hasOlder, hasNewer = hasNewer,
             // Live words would land in the middle of old messages. A place that reaches the newest message keeps the reply being written there.
-            focus = focus, topics = topics, live = s.live.takeIf { same && !hasNewer }, failed = s.failed && same && !hasNewer, pressed = null, offerResult = null,
+            focus = focus, topics = topics, job = s.job.takeIf { same }, live = s.live.takeIf { same && !hasNewer }, failed = s.failed && same && !hasNewer, pressed = null, offerResult = null,
         )
         return if (same) moved else moved.copy(replyCompletedInSession = false, sessions = SessionsUi()).box(draft)
     }

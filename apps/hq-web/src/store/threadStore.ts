@@ -1,4 +1,5 @@
 import type { ChangedNotes } from '~/lib/turnUndo'
+import type { StreamMark } from '~/lib/streams'
 import type { StepWords } from '~/lib/stepText'
 import { create } from 'zustand'
 import { createJSONStorage, persist, type PersistStorage } from 'zustand/middleware'
@@ -109,6 +110,8 @@ export interface ThreadMessage {
   work?: WorkStamp
   /** An owner-facing line, never shown to the model: drawn without footers. */
   notice?: NoticeMeta
+  /** The job beside the chat this message started, or the answer came from (`meta.stream`). */
+  stream?: StreamMark
   /** Topics this reply drew on: drawn as "From <topic>" chips. */
   fromTopics?: TopicRef[]
   /** What HQ changed in the notes while answering: the line with the one Undo. */

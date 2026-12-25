@@ -21,6 +21,7 @@ internal sealed interface ServerFrame {
     data class Failed(val threadId: String?, val content: String) : ServerFrame
     data class TurnEnd(val threadId: String?, val messageId: String?, val stopped: Boolean, val waitingForOwner: Boolean, val forOwner: Boolean, val needsOwner: Boolean, val pulseTry: Long?, val topicChat: JSONObject?) : ServerFrame
     data class ReplyNotice(val threadId: String?, val count: Long, val needs: Boolean, val topic: JSONObject?) : ServerFrame
+    data class StreamUpdate(val threadId: String?, val streamThreadId: String, val messageId: String, val title: String, val status: String, val clientId: String?, val userMessage: JSONObject?, val reply: JSONObject?) : ServerFrame
     data class ThreadTitle(val threadId: String?, val title: String) : ServerFrame
     data class ThreadPrivate(val threadId: String?, val private: Boolean) : ServerFrame
     data class MessageStarred(val threadId: String?, val messageId: String, val starredAt: String?) : ServerFrame
@@ -51,6 +52,7 @@ internal sealed interface ServerFrame {
             "error" -> Failed(o.optStringOrNull("thread_id"), o.optString("content"))
             "turn_end" -> TurnEnd(o.optStringOrNull("thread_id"), o.optStringOrNull("message_id"), o.optBoolean("stopped", false), o.optBoolean("waiting_for_owner", false), o.optBoolean("for_owner", false), o.optBoolean("needs_owner", false), if (o.isNull("pulse_try")) null else o.optLong("pulse_try"), o.optJSONObject("topic_chat"))
             "reply_notice" -> ReplyNotice(o.optStringOrNull("thread_id"), o.optLong("count", 0), o.optBoolean("needs", false), o.optJSONObject("topic"))
+            "stream_update" -> StreamUpdate(o.optStringOrNull("thread_id"), o.optString("stream_thread_id"), o.optString("message_id"), o.optString("title"), o.optString("status"), o.optStringOrNull("client_id"), o.optJSONObject("user_message"), o.optJSONObject("reply"))
             "thread_title" -> ThreadTitle(o.optStringOrNull("thread_id"), o.optString("title"))
             "thread_private" -> ThreadPrivate(o.optStringOrNull("thread_id"), o.optBoolean("private", false))
             "message_starred" -> MessageStarred(o.optStringOrNull("thread_id"), o.optString("message_id"), o.optStringOrNull("starred_at"))

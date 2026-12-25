@@ -115,6 +115,18 @@ export interface ReplyNoticeFrame {
   topic?: unknown
 }
 
+export interface StreamUpdateFrame {
+  type: 'stream_update'
+  thread_id?: string
+  stream_thread_id: string
+  message_id: string
+  title: string
+  status: string
+  client_id?: string
+  user_message?: unknown
+  reply?: unknown
+}
+
 export interface ThreadTitleFrame {
   type: 'thread_title'
   thread_id?: string
@@ -227,6 +239,7 @@ export type ServerFrame =
   | FailedFrame
   | TurnEndFrame
   | ReplyNoticeFrame
+  | StreamUpdateFrame
   | ThreadTitleFrame
   | ThreadPrivateFrame
   | MessageStarredFrame
@@ -255,6 +268,7 @@ export const SERVER_FRAME_TYPES = [
   'error',
   'turn_end',
   'reply_notice',
+  'stream_update',
   'thread_title',
   'thread_private',
   'message_starred',
