@@ -12,11 +12,13 @@ import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
 import example.hq.spike.data.GoogleSignIn
 import example.hq.spike.data.LockboxImported
+import example.hq.spike.data.KnownTool
 import example.hq.spike.data.LockboxItem
 import example.hq.spike.data.LockboxPermission
 import example.hq.spike.data.LockboxState
 import example.hq.spike.data.LockboxUse
 import example.hq.spike.data.NewLockboxKey
+import example.hq.spike.data.ToolSignIn
 import example.hq.spike.ui.secrets.SecretEntryWindow
 import example.hq.spike.ui.theme.HqTheme
 import java.time.Instant
@@ -50,12 +52,15 @@ class LockboxPageTest {
     private val done = mutableListOf<String>()
     private var added: NewLockboxKey? = null
     private var signIn: GoogleSignIn? = null
+    private var tool: ToolSignIn? = null
+    private var toolStep = ToolStep.SignIn
 
     private fun show(b: LockboxState? = box, unread: Boolean = false, error: String? = null) {
         val actions = LockboxActions(
             onAdd = { added = it; true }, onRemove = { done += "remove $it" }, onSwitch = { n, on -> done += "$n $on" },
             onShut = { done += "shut $it" }, onTakeBack = { done += "back ${it.whoName}" }, onRetry = { done += "retry" },
             onGoogle = { signIn = it; true }, onFinishGoogle = { done += it; true }, onImport = { done += "import" },
+            onTool = { tool = it; toolStep }, onFinishTool = { done += it; true },
         )
         rule.setContent { HqTheme { LockboxContent(b, unread, busy = false, error = error, actions = actions, now = now) } }
     }
@@ -153,6 +158,33 @@ class LockboxPageTest {
         rule.waitForIdle()
         assertEquals(listOf("http://127.0.0.1/x"), done)
         rule.onNodeWithTag("google-form").assertDoesNotExist()
+    }
+
+    @Test fun aKnownToolIsConnectedWithNothingTyped() {
+        show(box.copy(items = emptyList(), knownTools = listOf(KnownTool("Notion", "https://mcp.example.com/mcp"))))
+        rule.onNodeWithTag("lockbox-tool").performScrollTo().performClick()
+        rule.onNodeWithTag("tool-go").performScrollTo().assertIsNotEnabled()
+        tap("Notion")
+        rule.onNodeWithTag("tool-go").performScrollTo().assertIsEnabled().performClick()
+        rule.waitForIdle()
+        assertEquals(listOf("", "Notion", "https://mcp.example.com/mcp", "", "", true), tool!!.run { listOf(again, label, url, clientId, clientSecret, onItsOwn) })
+        rule.onNodeWithTag("tool-address").performScrollTo().performTextInput("http://127.0.0.1/x")
+        rule.onNodeWithTag("tool-go").performScrollTo().performClick()
+        rule.waitForIdle()
+        assertEquals(listOf("http://127.0.0.1/x"), done)
+        rule.onNodeWithTag("tool-form").assertDoesNotExist()
+    }
+
+    @Test fun aToolThatWantsNoSignInSaysSo() {
+        toolStep = ToolStep.Open
+        val wiki = LockboxItem("wiki", "Wiki", listOf("mcp.example.com"), true, signIn = true)
+        show(box.copy(items = listOf(wiki)))
+        tap("Sign in again")
+        rule.onNodeWithTag("tool-go").performScrollTo().performClick()
+        rule.waitForIdle()
+        assertEquals("wiki", tool!!.again)
+        rule.onNodeWithText("Wiki is connected. It wanted no sign-in.").performScrollTo().assertExists()
+        assertFalse(ToolSignIn(label = "Wiki", clientSecret = "s-test").toString().contains("s-test"))
     }
 
     @Test fun signingInAgainNeedsNothingTyped() {

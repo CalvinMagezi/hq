@@ -277,6 +277,34 @@ async fn google_is_signed_in_only_from_here() {
     assert!(lockbox().0.list().iter().all(|m| m.name != "google"));
 }
 
+/// The same for any other tool, and what the owner typed is in no answer.
+#[tokio::test]
+async fn a_tool_is_connected_only_from_here() {
+    let r = rig();
+    let connect = "/api/lockbox/tools/connect";
+    for body in [
+        json!({}),
+        json!({"label": "Notes", "url": "http://mcp.example.com/mcp", "client_secret": VALUE}),
+        json!({"label": "Lockbox", "url": "https://mcp.example.com/mcp"}),
+        json!({"label": "Notes", "url": format!("https://me:{VALUE}@mcp.example.com/mcp")}),
+        json!({"again": "nothing-there"}),
+        json!({"client_secret": VALUE, "label": 1}),
+    ] {
+        let (status, text) = call(&r.app, "POST", connect, body).await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{text}");
+        assert!(!text.contains(VALUE), "{text}");
+    }
+    let guess = "/connect/return?state=guess&code=%3Cb%3E&iss=%3Ci%3E";
+    let req = Request::builder().uri(guess).body(Body::empty()).unwrap();
+    let res = r.app.clone().oneshot(req).await.unwrap();
+    assert_eq!(res.status(), StatusCode::FORBIDDEN);
+    let pasted = json!({"address": format!("http://127.0.0.1:1{guess}")});
+    let (status, _) = call(&r.app, "POST", "/api/lockbox/tools/finish", pasted).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    let (_, text) = call(&r.app, "GET", "/api/lockbox", Value::Null).await;
+    assert!(text.contains("https://mcp.notion.com/mcp"));
+}
+
 /// The file a password manager exported comes in as text. No answer holds a password, and a file that
 /// is something else is not quoted back.
 #[tokio::test]

@@ -5,8 +5,9 @@ uses them for the owner and for the helpers the owner allows. No model, provider
 given a value.
 
 Code: `crates/hq-lockbox` (the store), `crates/hq-tools/src/lockbox.rs` (the two tools),
-`crates/hq-tools/src/google/` (Google), `crates/hq-web/src/lockbox_api.rs` (the owner's screen), `crates/hq-cli/src/lockbox_key.rs` (where the
-key that opens it lives).
+`crates/hq-tools/src/google/` (Google), `crates/hq-tools-web/src/remote_mcp/` (other tools),
+`crates/hq-web/src/lockbox_api.rs` (the owner's screen), `crates/hq-cli/src/lockbox_key.rs` (where the key
+that opens it lives).
 
 ## What is in an item
 
@@ -92,7 +93,25 @@ forwarding, commenting. Once the chat has read text from outside, deleting for g
 
 ### Remote MCP servers
 
-A remote MCP server can use an item too: `api_key: lockbox:<name>` in its settings.
+Settings, Lockbox, **Connect a tool** connects a service that has an MCP server (Notion, Linear, Todoist
+and their like). Pick it or type its address, continue, and sign in at the tool in your own browser. As
+with Google, the browser comes back to HQ on this machine, and from another device you copy the address it
+stopped at (`http://127.0.0.1…/connect/return`).
+
+- What is kept is one item, for that server alone. HQ renews it before it ends, one renewal at a time
+  across every HQ process on the machine, since many services end the whole sign-in when an old renewal
+  key is used twice.
+- HQ registers itself at the service. Where a service does not allow that, make a client there yourself and
+  tick "I have a client ID for this tool".
+- The server says who runs its sign-in, so those addresses are held to what the owner typed: https and
+  public only, no redirect followed, S256 and the issuer checked.
+- The tool gives HQ `<name>_discover` and `<name>_call`. `lockbox_call` refuses these sign-ins. What the
+  server marks as only looking runs without asking, and everything else shows the owner a card. Helpers
+  and other callers are held to "Who may use it" below.
+- Removing the item, or taking the tool out of the settings, ends HQ's use of it. Take HQ out at the
+  service too: HQ does not do that for you.
+
+A server that takes a plain key uses an item as well: `api_key: lockbox:<name>` in its settings.
 
 ## Who may use it
 

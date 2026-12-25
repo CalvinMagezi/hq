@@ -108,7 +108,6 @@ async fn what_google_gives_becomes_one_item() {
         item: item.into(),
         verifier: Zeroizing::new("v".into()),
         redirect: String::new(),
-        born: Instant::now(),
     };
     assert!(keep(&lockbox, &pending("mine"), &answer(None)).is_err());
     let who = keep(&lockbox, &pending("mine"), &answer(Some("planted-refresh"))).unwrap();
@@ -139,7 +138,6 @@ async fn a_pass_in_memory_still_goes_through_the_lockbox() {
         item: "frozen".into(),
         verifier: Zeroizing::new("v".into()),
         redirect: String::new(),
-        born: Instant::now(),
     };
     keep(&lockbox, &pending, &answer(Some("planted-refresh"))).unwrap();
     let meta = lockbox.meta("frozen").unwrap();

@@ -1,10 +1,14 @@
 //! The groups, in the order the chat lists them.
 
+use std::sync::Arc;
+
 use hq_tool_api::registry::HqTool;
+use hq_tools::lockbox::door::Door;
 use hq_tools_coding::coding;
 use hq_tools_coding::file_edit::{FileHistory, FileStateCache};
 use hq_tools_web::{imagegen, remote_mcp, web};
 
+use crate::keeper::AtTheDoor;
 use crate::{Surface, Surfaces, ToolServices, ToolSpec};
 
 type Tools = Vec<Box<dyn HqTool>>;
@@ -476,7 +480,11 @@ fn remote_mcp_tools(s: &ToolServices) -> Tools {
         return Vec::new();
     };
     let remotes = hq_db::bridge_setup::resolve_remote_mcp(config);
-    remote_mcp::create_remote_mcp_tools(&remotes, config.governance.remote_mcp_ask)
+    let keeper: Option<Arc<dyn remote_mcp::Keeper>> = match lockbox_door(s) {
+        Door::Chat => None,
+        door => Some(Arc::new(AtTheDoor(door))),
+    };
+    remote_mcp::create_remote_mcp_tools(&remotes, config.governance.remote_mcp_ask, keeper)
 }
 
 /// `web_search`: SearxNG when configured, then the built-in keyless engines, then Brave. The chat
@@ -529,14 +537,17 @@ fn github(s: &ToolServices) -> Tools {
     hq_tools::github::create_github_tools(&repos)
 }
 
+fn lockbox_door(s: &ToolServices) -> Door {
+    match s.surface {
+        Surface::Chat => Door::Chat,
+        Surface::Mcp => Door::Mcp(s.db()),
+    }
+}
+
 /// The owner's keys, by name. HQ's own chat uses them as it is; whoever comes in over MCP needs the
 /// owner's permission for each one (`lockbox::door`).
 fn lockbox(s: &ToolServices) -> Tools {
-    use hq_tools::lockbox::door::Door;
-    let door = match s.surface {
-        Surface::Chat => Door::Chat,
-        Surface::Mcp => Door::Mcp(s.db()),
-    };
+    let door = lockbox_door(s);
     vec![
         Box::new(hq_tools::google::GoogleTool::new(
             s.vault_path.clone(),

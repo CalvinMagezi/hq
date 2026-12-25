@@ -31,6 +31,8 @@ hq-llm = { workspace = true }
 hq-mcp = { workspace = true }
 hq-finance = { workspace = true }
 hq-tools = { workspace = true }
+hq-tools-web = { workspace = true }
+url = { workspace = true }
 hq-tool-api = { workspace = true }
 chrono = { workspace = true }
 iana-time-zone = "0.1"
@@ -65,7 +67,6 @@ hq-host = { workspace = true }
 hq-agent = { workspace = true, features = ["test-util"] }
 # The reply-notice test runs on a paused clock.
 tokio = { workspace = true, features = ["test-util"] }
-url = { workspace = true }
 hq-core = { workspace = true, features = ["test-util"] }
 tempfile = "3"
 wiremock = "0.6"

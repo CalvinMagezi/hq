@@ -121,6 +121,15 @@ pub fn guarded_client() -> &'static Client {
     &FETCH_CLIENT
 }
 
+/// [`guarded_client`] that follows no redirect: for a request that carries something of the owner's.
+pub(crate) fn guarded_client_no_redirects() -> Result<Client> {
+    Ok(proxy_policy(Client::builder(), use_proxy_from_env())
+        .dns_resolver(std::sync::Arc::new(GuardedResolver::system()))
+        .user_agent(USER_AGENT)
+        .redirect(reqwest::redirect::Policy::none())
+        .build()?)
+}
+
 /// Syntactic SSRF check for a URL about to go through [`guarded_client`].
 pub fn check_public_url(url: &str) -> Result<()> {
     validate_url(url)

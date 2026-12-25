@@ -8,6 +8,9 @@ import org.json.JSONObject
 /** One key in the Lockbox: what it is called and the only places it goes. HQ never sends the value to any app. */
 data class LockboxItem(val name: String, val label: String, val sites: List<String>, val on: Boolean, val signIn: Boolean = false, val login: Boolean = false, val account: String = "") {
     val isGoogle: Boolean get() = signIn && GOOGLE_SITE in sites
+
+    /** A sign-in to another tool. */
+    val isTool: Boolean get() = signIn && !isGoogle
 }
 
 private const val GOOGLE_SITE = "oauth2.googleapis.com"
@@ -20,6 +23,9 @@ data class LockboxUse(val at: Long, val who: String, val item: String, val what:
 /** What became of a file of logins: numbers only. */
 data class LockboxImported(val added: Int, val changed: Int, val same: Int, val leftOut: Int)
 
+/** A tool whose address HQ knows. */
+data class KnownTool(val label: String, val url: String)
+
 data class LockboxState(
     val items: List<LockboxItem>,
     val shut: Boolean,
@@ -29,6 +35,7 @@ data class LockboxState(
     val uses: List<LockboxUse>,
     /** Only on the answer to an import. */
     val imported: LockboxImported? = null,
+    val knownTools: List<KnownTool> = emptyList(),
 ) {
     fun labelOf(name: String): String = items.firstOrNull { it.name == name }?.label ?: name
 }
@@ -51,6 +58,20 @@ suspend fun HqClient.connectGoogle(s: GoogleSignIn): String {
 }
 
 suspend fun HqClient.finishGoogle(address: String): LockboxState = lockboxPost("google/finish", JSONObject().put("address", address))
+
+/** A tool with an MCP server to connect: a new one, or [again] with the name of one that is there. Its words never carry what was typed. */
+class ToolSignIn(val again: String = "", val label: String = "", val url: String = "", val clientId: String = "", val clientSecret: String = "", val onItsOwn: Boolean = false) {
+    override fun toString() = "ToolSignIn($again$label)"
+}
+
+/** The address the owner signs in at, or null when the tool wanted no sign-in and is connected. */
+suspend fun HqClient.connectTool(s: ToolSignIn): String? {
+    val body = JSONObject().put("again", s.again).put("label", s.label).put("url", s.url).put("client_id", s.clientId)
+        .put("client_secret", s.clientSecret).put("on_its_own", s.onItsOwn)
+    return send(authed("/api/lockbox/tools/connect").post(json(body)).build()) { JSONObject(it).optStringOrNull("url") }
+}
+
+suspend fun HqClient.finishTool(address: String): LockboxState = lockboxPost("tools/finish", JSONObject().put("address", address))
 
 /** `GET /api/lockbox`. Every change below answers with the same whole state. */
 suspend fun HqClient.lockbox(): LockboxState = send(authed("/api/lockbox").build(), parse = ::parseLockbox)
@@ -99,5 +120,6 @@ internal fun parseLockbox(text: String): LockboxState {
             LockboxUse(u.optLong("at", 0), u.optString("who", ""), u.optString("item", ""), u.optString("what", ""), u.optBoolean("ok", false))
         },
         imported = o.optJSONObject("imported")?.let { LockboxImported(it.optInt("added"), it.optInt("changed"), it.optInt("same"), it.optInt("left_out")) },
+        knownTools = o.optJSONArray("known_tools").objects().map { KnownTool(it.optString("label", ""), it.optString("url", "")) },
     )
 }

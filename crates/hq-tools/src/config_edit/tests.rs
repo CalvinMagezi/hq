@@ -665,3 +665,57 @@ fn a_server_that_cannot_be_added_or_removed_is_found_without_writing() {
     assert!(removed(&before, &json!({"name": "gone"})).is_err());
     assert_eq!(std::fs::read_to_string(&path).unwrap(), before);
 }
+
+fn signed_in<'a>(name: &'a str, url: &'a str, on_its_own: bool) -> SignedInServer<'a> {
+    SignedInServer {
+        name,
+        url,
+        item: Some(name),
+        on_its_own,
+    }
+}
+
+#[test]
+fn a_tool_the_owner_signed_in_to_is_put_in_renewed_and_taken_out() {
+    let tmp = tempfile::tempdir().unwrap();
+    let file = tmp.path().join("config.yaml");
+    std::fs::write(&file, "# mine\ndefault_model: relay\n").unwrap();
+    let url = "https://mcp.example.com/mcp";
+    put_signed_in(&file, &signed_in("notes", url, true)).unwrap();
+    // Signing in again replaces the entry, and says what the owner chose this time.
+    put_signed_in(&file, &signed_in("notes", url, false)).unwrap();
+    let servers = HqConfig::load_from_path(&file).unwrap().remote_mcp;
+    assert_eq!(servers.len(), 1);
+    assert_eq!(servers[0].api_key.as_deref(), Some("lockbox:notes"));
+    assert!(servers[0].live_user_turn_only);
+    // The same name for another place is another tool.
+    let other = signed_in("notes", "https://other.example.com/mcp", true);
+    assert!(check_signed_in(&file, &other).is_err());
+    drop_signed_in(&file, "something").unwrap();
+    assert_eq!(HqConfig::load_from_path(&file).unwrap().remote_mcp.len(), 1);
+    drop_signed_in(&file, "notes").unwrap();
+    assert!(
+        HqConfig::load_from_path(&file)
+            .unwrap()
+            .remote_mcp
+            .is_empty()
+    );
+    assert!(
+        std::fs::read_to_string(&file)
+            .unwrap()
+            .starts_with("# mine\n")
+    );
+}
+
+#[test]
+fn a_tool_with_a_key_the_owner_wrote_is_left_alone() {
+    let url = "https://mcp.example.com/mcp";
+    let mine = format!("remote_mcp:\n  - name: notes\n    url: {url}\n    api_key: planted\n");
+    assert!(with_signed_in(&mine, &signed_in("notes", url, true)).is_err());
+    for name in ["lockbox", "hq", "Notes", ""] {
+        assert!(
+            with_signed_in("", &signed_in(name, url, true)).is_err(),
+            "{name}"
+        );
+    }
+}

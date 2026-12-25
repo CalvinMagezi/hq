@@ -1,10 +1,11 @@
 import { useId, useRef, useState, type FormEvent } from 'react'
 import { Sheet } from '~/components/ui/Sheet'
 import { unixToMs } from '~/lib/connectorApi'
-import { isGoogle, isLogin, loginNameFrom, nameFrom, siteName, sitesFrom, whoName, type Lockbox, type LockboxItem, type LockboxPermission, type NewKey, type BeginGoogle } from '~/lib/lockboxApi'
+import { isGoogle, isLogin, isTool, loginNameFrom, nameFrom, siteName, sitesFrom, whoName, type Lockbox, type LockboxItem, type LockboxPermission, type NewKey, type BeginGoogle, type BeginTool } from '~/lib/lockboxApi'
 import { dateByAge } from '~/lib/time'
 import { t } from '~/strings'
 import { ConnectGoogle } from './ConnectGoogle'
+import { ConnectTool } from './ConnectTool'
 
 // Shapes to copy, the same in every language.
 const SITE_EXAMPLE = 'api.example.com'
@@ -134,11 +135,16 @@ export interface LockboxViewProps {
   onGoogle: (again: string | null) => void
   onBeginGoogle: BeginGoogle
   onFinishGoogle: (address: string) => void
+  /** The same for another tool. */
+  tool: string | null
+  onTool: (again: string | null) => void
+  onBeginTool: BeginTool
+  onFinishTool: (address: string) => void
   nowMs?: number
 }
 
 /** Settings > Lockbox: what is in it and where each key may go, who else may use it, and what used it. */
-export function LockboxView({ box, busy, canChange, error, adding, onAdding, onAdd, onRemove, onSwitch, onShut, onDisallow, onImport, google, onGoogle, onBeginGoogle, onFinishGoogle, nowMs = Date.now() }: LockboxViewProps) {
+export function LockboxView({ box, busy, canChange, error, adding, onAdding, onAdd, onRemove, onSwitch, onShut, onDisallow, onImport, google, onGoogle, onBeginGoogle, onFinishGoogle, tool, onTool, onBeginTool, onFinishTool, nowMs = Date.now() }: LockboxViewProps) {
   const [removing, setRemoving] = useState<string | null>(null)
   const [find, setFind] = useState('')
   const picker = useRef<HTMLInputElement>(null)
@@ -166,6 +172,7 @@ export function LockboxView({ box, busy, canChange, error, adding, onAdding, onA
       ) : (
         <>
           {isGoogle(i) && <button type="button" className="a-btn quiet" disabled={off} onClick={() => onGoogle(i.name)}>{t('lockbox_google_again')}</button>}
+          {isTool(i) && <button type="button" className="a-btn quiet" disabled={off} onClick={() => onTool(i.name)}>{t('lockbox_google_again')}</button>}
           <button type="button" className="a-btn quiet" disabled={off} onClick={() => onSwitch(i.name, !i.on)}>{i.on ? t('lockbox_switch_off') : t('lockbox_switch_on')}</button>
           <button type="button" className="a-btn quiet danger" disabled={off} aria-label={t('lockbox_remove_one', { name: i.label })} onClick={() => setRemoving(i.name)}>{t('lockbox_remove')}</button>
         </>
@@ -175,7 +182,7 @@ export function LockboxView({ box, busy, canChange, error, adding, onAdding, onA
   return (
     <div className="flex flex-col gap-4">
       <p className="a-body-sm a-muted">{t('lockbox_intro')}</p>
-      {error && !adding && google === null && <p role="alert" className="a-body-sm a-warn-t">{error}</p>}
+      {error && !adding && google === null && tool === null && <p role="alert" className="a-body-sm a-warn-t">{error}</p>}
 
       {box.shut ? (
         <div className="a-card" data-testid="lockbox-shut">
@@ -198,6 +205,7 @@ export function LockboxView({ box, busy, canChange, error, adding, onAdding, onA
         )}
         <div className="flex flex-wrap gap-2">
           <button type="button" className="a-btn secondary" disabled={off} onClick={() => onGoogle('')}>{t('lockbox_google')}</button>
+          <button type="button" className="a-btn secondary" disabled={off} onClick={() => onTool('')}>{t('lockbox_tool')}</button>
           <button type="button" className="a-btn secondary" disabled={off} onClick={() => onAdding(true)}>{t('lockbox_add')}</button>
         </div>
       </section>
@@ -270,6 +278,9 @@ export function LockboxView({ box, busy, canChange, error, adding, onAdding, onA
       {adding && <AddKey box={box} busy={busy} error={error} onAdd={onAdd} onClose={() => onAdding(false)} />}
       {google !== null && (
         <ConnectGoogle again={google} hasClient={box.items.some(isGoogle)} busy={busy} error={error} onBegin={onBeginGoogle} onFinish={onFinishGoogle} onClose={() => onGoogle(null)} />
+      )}
+      {tool !== null && (
+        <ConnectTool again={box.items.find((i) => i.name === tool)} known={box.known_tools ?? []} busy={busy} error={error} onBegin={onBeginTool} onFinish={onFinishTool} onClose={() => onTool(null)} />
       )}
     </div>
   )

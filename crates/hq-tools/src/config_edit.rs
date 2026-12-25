@@ -17,8 +17,8 @@
 //!    it replaces anything, the old file is kept as `<file>.bak-<time>` (five newest), the swap is a
 //!    rename, and the live file is loaded once more afterwards; if that fails the backup goes back.
 //!
-//! A remote MCP server is added without a key: a key typed into a chat would sit in the
-//! conversation history, so the owner puts it in the config file themselves. A URL that carries
+//! A remote MCP server is added from a chat without a key: a key typed there would sit in the
+//! conversation history. The owner signs in to one on their own screen (`put_signed_in`). A URL that carries
 //! credentials is refused. Its tools stay off for turns the owner did not type
 //! (`live_user_turn_only: true`).
 
@@ -39,6 +39,8 @@ pub const CONFIG_TOOL: &str = "config_edit";
 pub const MCP_ADD_TOOL: &str = "remote_mcp_add";
 pub const MCP_REMOVE_TOOL: &str = "remote_mcp_remove";
 
+/// `<name>_call` and `<name>_discover` of these are HQ's own tools.
+const TAKEN_NAMES: &[&str] = &["hq", "lockbox"];
 /// How many `<file>.bak-<time>` copies are kept.
 const BACKUPS_KEPT: usize = 5;
 /// Most entries a list setting may hold, and the longest one.
@@ -693,6 +695,19 @@ fn valid_name(name: &str) -> bool {
             .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_')
 }
 
+/// Whether a remote server may be called `name`.
+pub fn check_server_name(name: &str) -> Result<()> {
+    if !valid_name(name) {
+        bail!(
+            "name is 1 to 32 characters: lowercase letters, digits and underscores, starting with a letter"
+        );
+    }
+    if TAKEN_NAMES.contains(&name) {
+        bail!("HQ has tools of its own called {name}: choose another name");
+    }
+    Ok(())
+}
+
 /// A URL for a remote server: https (or http to this machine), no credentials in it.
 fn checked_url(raw: &str) -> Result<url::Url> {
     let url = url::Url::parse(raw.trim()).map_err(|e| anyhow::anyhow!("not a URL: {e}"))?;
@@ -730,11 +745,7 @@ fn checked_url(raw: &str) -> Result<url::Url> {
 
 fn server_args(args: &Value) -> Result<(String, url::Url)> {
     let name = args.get("name").and_then(Value::as_str).unwrap_or_default();
-    if !valid_name(name) {
-        bail!(
-            "name is 1 to 32 characters: lowercase letters, digits and underscores, starting with a letter"
-        );
-    }
+    check_server_name(name)?;
     let url = checked_url(args.get("url").and_then(Value::as_str).unwrap_or_default())?;
     Ok((name.to_string(), url))
 }
@@ -961,6 +972,74 @@ pub fn remove_entry_text(content: &str, key: &str, what: &str, name: &str) -> Re
     Ok(text)
 }
 
+/// The server a sign-in in the Lockbox belongs to. Owner paths only.
+pub struct SignedInServer<'a> {
+    pub name: &'a str,
+    pub url: &'a str,
+    /// The Lockbox item that opens it; none for a server that asks for nothing.
+    pub item: Option<&'a str>,
+    /// Whether HQ may also use it in turns the owner did not type.
+    pub on_its_own: bool,
+}
+
+/// `content` with the server in, in place of the entry an earlier sign-in to it left. An entry the
+/// owner wrote with a key of its own is never touched.
+fn with_signed_in(content: &str, s: &SignedInServer<'_>) -> Result<String> {
+    check_server_name(s.name)?;
+    let there = entries_of(&parse(content)?, "remote_mcp")
+        .into_iter()
+        .find(|e| e.get("name").and_then(|n| n.as_str()) == Some(s.name));
+    let text = match there {
+        None => content.to_string(),
+        Some(e) => {
+            let get = |k: &str| e.get(k).and_then(|v| v.as_str()).map(str::to_string);
+            let key = get("api_key");
+            if get("url").as_deref() != Some(s.url)
+                || key.is_some_and(|k| k != format!("lockbox:{}", s.name))
+            {
+                bail!(
+                    "the settings already have a tool called {} with another address or a key of its own: choose another name",
+                    s.name
+                );
+            }
+            remove_server_text(content, s.name)?
+        }
+    };
+    let mut entry = serde_yaml::Mapping::new();
+    entry.insert("name".into(), s.name.into());
+    entry.insert("url".into(), s.url.into());
+    if let Some(item) = s.item {
+        entry.insert("api_key".into(), format!("lockbox:{item}").into());
+    }
+    entry.insert("live_user_turn_only".into(), (!s.on_its_own).into());
+    add_entry_text(&text, "remote_mcp", "remote MCP server", s.name, &entry)
+}
+
+/// Whether [`put_signed_in`] would go through, said before the owner is sent off to sign in.
+pub fn check_signed_in(path: &Path, s: &SignedInServer<'_>) -> Result<()> {
+    let (content, _held) = open_for_edit(path)?;
+    with_signed_in(&content, s).map(drop)
+}
+
+pub fn put_signed_in(path: &Path, s: &SignedInServer<'_>) -> Result<()> {
+    let (content, _held) = open_for_edit(path)?;
+    commit(path, &with_signed_in(&content, s)?).map(drop)
+}
+
+/// Takes out the server that the Lockbox item `item` opened, when there is one.
+pub fn drop_signed_in(path: &Path, item: &str) -> Result<()> {
+    let (content, _held) = open_for_edit(path)?;
+    let key = format!("lockbox:{item}");
+    let ours = entries_of(&parse(&content)?, "remote_mcp").iter().any(|e| {
+        let is = |k: &str, v: &str| e.get(k).and_then(|x| x.as_str()) == Some(v);
+        is("name", item) && is("api_key", &key)
+    });
+    if ours {
+        commit(path, &remove_server_text(&content, item)?)?;
+    }
+    Ok(())
+}
+
 pub struct RemoteMcpAddTool;
 
 #[async_trait]
@@ -970,10 +1049,11 @@ impl HqTool for RemoteMcpAddTool {
     }
 
     fn description(&self) -> &str {
-        "Add a remote MCP server (an https URL) so its tools show up as `<name>_discover` and \
-         `<name>_call`. The owner approves the exact name and URL. No key goes through the chat: \
-         if the server needs one, the owner adds it to the config file, and a URL that carries a \
-         credential is refused. The server's tools stay off for turns the owner did not type."
+        "Add a remote MCP server (an https URL) that needs no sign-in, so its tools show up as \
+         `<name>_discover` and `<name>_call`. The owner approves the exact name and URL. One that \
+         wants a sign-in (Notion, Linear, Todoist and most others) the owner connects themselves in \
+         Settings, Lockbox, Connect a tool: tell them so. A URL that carries a credential is refused. \
+         The server's tools stay off for turns the owner did not type."
     }
 
     fn search_hint(&self) -> Option<&str> {
@@ -1024,7 +1104,7 @@ fn run_add(path: &Path, args: &Value) -> Result<Value> {
         "added": name,
         "url": url.as_str(),
         "backup": done.backup.map(|b| b.display().to_string()),
-        "note": "It has no key and its tools are off for turns the owner did not type. If it needs a key, add api_key to its entry in the config file. They should appear from your next message; no new chat is needed."
+        "note": "It has no key and its tools are off for turns the owner did not type. If it wants a sign-in, the owner connects it in Settings, Lockbox instead. They should appear from your next message; no new chat is needed."
     }))
 }
 
