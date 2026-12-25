@@ -53,10 +53,11 @@ looks at.
 
 A step that pays, sends or deletes is marked by HQ and asks again, even inside those 30 minutes.
 
-While HQ is clicking or typing, and for five seconds after, HQ's server takes no yes: an Approve or
-an answer pressed then is turned down with "press again". This stops HQ answering its own card
-through a window on that computer. It does not stop HQ typing into its own chat or changing some
-other setting on screen, so do not leave HQ's app open on a computer you let it drive for work you
+While HQ is clicking or typing, and for five seconds after, HQ's server takes nothing that only you
+may do: an Approve or an answer, letting an app or device in, letting HQ ask or do more, spending,
+keys and the app lock, deleting for good, or a click through the Screen page. Those are turned down
+with "press again". This stops HQ answering its own card through a window on that computer. It does
+not stop HQ typing into its own chat or writing a note on screen, so do not leave HQ's app open on a computer you let it drive for work you
 would not trust it with.
 
 With **Skip permissions** on there is no card. See
