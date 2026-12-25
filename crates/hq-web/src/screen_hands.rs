@@ -3,8 +3,8 @@
 //! turn on Skip permissions, and both are the owner's alone. The server cannot tell whose finger it
 //! was, so for those few seconds it asks everyone to press again.
 //!
-//! It covers the routes that grant something. It does not stop HQ typing into its own chat or
-//! changing another setting on screen (`docs/SCREEN_CONTROL.md`).
+//! It covers what only the owner may do ([`is_a_yes`]). It does not stop HQ typing into its own
+//! chat or writing a note on screen (`docs/SCREEN_CONTROL.md`).
 
 use axum::{
     Json,
@@ -14,25 +14,85 @@ use axum::{
     response::{IntoResponse, Response},
 };
 
-/// Whether a request is the owner saying yes to something, or letting HQ ask less.
+/// Whether a request is one only the owner may make: it answers for them, lets something or someone
+/// new in, lets HQ ask or do more, spends more, or destroys something for good. Every route that
+/// changes anything is either one of these or named as safe in the test below, which fails when a
+/// new route is in neither.
 fn is_a_yes(method: &Method, path: &str) -> bool {
+    let parts: Vec<&str> = path.trim_matches('/').split('/').collect();
+    if method == Method::DELETE {
+        // A key removed is gone for good.
+        return matches!(parts[..], ["api", "lockbox", "items", _]);
+    }
+    if method == Method::PUT {
+        return matches!(
+            parts[..],
+            ["api", "budgets"]
+                // How often helpers ask is one of the preferences.
+                | ["api", "prefs"]
+                | ["api", "harness-sessions", _, "cap"]
+        );
+    }
     if method != Method::POST {
         return false;
     }
-    let parts: Vec<&str> = path.trim_matches('/').split('/').collect();
     matches!(
         parts[..],
+        // Cards and questions.
         ["api", "notifications", "approve-low-risk"]
             | ["api", "notifications", _, "action" | "answer"]
             | ["api", "asks", _, "answer"]
+            | ["api", "topics", "cards", _]
+            | ["api", "offers", "answer"]
+            | ["api", "suggestions", "now", "answer"]
+            | ["api", "secrets", "fulfill", _]
+            | ["api", "verification", "audits", _]
+            | ["api", "verification", "sweeps", _, "apply"]
+            | ["api", "note", "review"]
+            | ["api", "briefs", _, "row-act" | "kickoff" | "suggestion"]
+            // Asking less, or doing more on its own.
             | ["api", "skip-permissions"]
             | ["api", "walk-away"]
             | ["api", "walk-away", "extend"]
             | ["api", "watches", _, "arm"]
-            | ["api", "topics", "cards", _]
+            | ["api", "memory", _, "standing"]
+            | ["api", "fetch-sites"]
+            | ["api", "sandbox-grants", "profile"]
+            | ["api", "settings", "cards", _]
+            | ["api", "settings", "provider-key"]
+            | ["api", "model"]
+            | ["api", "model", "background"]
+            | ["api", "setup", "test" | "provider"]
+            | ["api", "helper-setup", _, _]
+            | ["api", "harness-sessions"]
+            | ["api", "harness-sessions", _, "send" | "answer" | "adopt" | "goal" | "resume"]
+            | ["api", "agents", _, "resume"]
+            // Letting something or someone in.
+            | ["api", "oauth", "connector", "arm"]
+            | ["api", "oauth", "clients"]
+            | ["api", "oauth", "requests", _, "approve"]
+            | ["api", "auth", "device-code"]
+            | ["api", "auth", "devices", _, "keep"]
+            | ["api", "chat-apps", _]
+            | ["api", "chat-apps", _, "verify" | "pair"]
+            | ["api", "github", "connect"]
+            | ["api", "github", "repos", "confirm"]
+            | ["api", "copilot", "signin"]
+            | ["api", "edge", "network"]
+            | ["api", "suite", "sinks", "peer"]
+            // Keys and the app lock.
             | ["api", "lockbox", "items" | "shut"]
+            | ["api", "lockbox", "logins", "import"]
             | ["api", "lockbox", "items", _, "on"]
             | ["api", "lockbox", "google", "connect" | "finish"]
+            | ["api", "lockbox", "tools", "connect" | "finish"]
+            | ["api", "lock", "unlock" | "pin" | "remove" | "reset"]
+            | ["api", "lock", "reset", "challenge"]
+            // Gone for good.
+            | ["api", "note", "trash", "purge" | "empty"]
+            | ["api", "suite", "confirm" | "offload"]
+            // A click here is a click on another screen, without HQ's own card for that one.
+            | ["api", "screen", _, "act"]
     )
 }
 
@@ -49,41 +109,4 @@ pub(crate) async fn refuse_while_driving(request: Request, next: Next) -> Respon
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_yes_is_told_from_everything_else() {
-        for path in [
-            "/api/notifications/n1/action",
-            "/api/notifications/n1/answer",
-            "/api/notifications/approve-low-risk",
-            "/api/asks/a1/answer",
-            "/api/skip-permissions",
-            "/api/walk-away",
-            "/api/walk-away/extend",
-            "/api/watches/w1/arm",
-            "/api/topics/cards/m1",
-            "/api/lockbox/items",
-            "/api/lockbox/items/k1/on",
-            "/api/lockbox/shut",
-            "/api/lockbox/google/connect",
-            "/api/lockbox/google/finish",
-        ] {
-            assert!(is_a_yes(&Method::POST, path), "{path}");
-            assert!(!is_a_yes(&Method::GET, path), "{path}");
-        }
-        // Taking something back, and everything else, always goes through.
-        for path in [
-            "/api/skip-permissions/off",
-            "/api/walk-away/stop",
-            "/api/stop-everything",
-            "/api/screen/desk/act",
-            "/api/notifications/archive-all",
-            "/api/watches/w1/stop",
-            "/api/lockbox/permissions/remove",
-        ] {
-            assert!(!is_a_yes(&Method::POST, path), "{path}");
-        }
-    }
-}
+mod tests;

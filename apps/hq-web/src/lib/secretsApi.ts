@@ -23,6 +23,27 @@ export interface PendingSecretRequest {
   reason: string
   created_at: string
   expires_at: string
+  /** Lockbox requests: the items, with the account name when the request came with it. */
+  lockbox?: LockboxTarget | null
+}
+
+export interface LockboxItemInfo {
+  name: string
+  label: string
+  account?: string | null
+}
+
+export interface LockboxTarget extends LockboxItemInfo {
+  more?: LockboxItemInfo[]
+}
+
+/** "item: account" for each Lockbox item whose account came with the request. */
+export function lockboxAccounts(request: PendingSecretRequest): string[] {
+  const target = request.lockbox
+  if (!target) return []
+  return [target, ...(target.more ?? [])]
+    .filter((item) => item.account)
+    .map((item) => `${item.name}: ${item.account}`)
 }
 
 export interface SecretResolution {

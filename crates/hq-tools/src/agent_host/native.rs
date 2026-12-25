@@ -866,7 +866,14 @@ impl HostBackend for NativeBackend {
     fn screen(&self, method: &str, params: &Value) -> Result<Value, AgentHostError> {
         // Only the screen methods, and never through a desktop-terminal name.
         if self.desk_name.is_some()
-            || !matches!(method, "screen.status" | "screen.look" | "screen.act")
+            || !matches!(
+                method,
+                "screen.status"
+                    | "screen.look"
+                    | "screen.act"
+                    | "screen.phone_look"
+                    | "screen.phone_act"
+            )
         {
             return Err(AgentHostError::Api {
                 code: "unsupported".into(),

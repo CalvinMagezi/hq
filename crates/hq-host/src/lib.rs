@@ -147,6 +147,8 @@ mod proxy_env;
 #[cfg(unix)]
 mod publish;
 #[cfg(unix)]
+mod screen_phone;
+#[cfg(unix)]
 pub use publish::check_outgoing;
 #[cfg(unix)]
 mod quota;

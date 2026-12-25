@@ -20,7 +20,22 @@ pub fn create_default_registry(
     agents_dir: PathBuf,
     config: Option<&HqConfig>,
 ) -> ToolRegistry {
-    let services = ToolServices::mcp(vault_client, db, skills_dir, agents_dir, config);
+    create_registry_with(vault_client, db, skills_dir, agents_dir, config, None)
+}
+
+/// The same, in a process that runs the web server: `secret_intake` is the server's own pending
+/// store, so a card an MCP tool files is one the owner's route can fulfil. Without it (a stdio
+/// server) `lockbox_request` answers that it cannot ask.
+pub fn create_registry_with(
+    vault_client: Arc<VaultClient>,
+    db: Arc<Database>,
+    skills_dir: PathBuf,
+    agents_dir: PathBuf,
+    config: Option<&HqConfig>,
+    secret_intake: Option<hq_tool_catalogue::SecretIntake>,
+) -> ToolRegistry {
+    let services = ToolServices::mcp(vault_client, db, skills_dir, agents_dir, config)
+        .with_secret_intake(secret_intake);
     let tools = hq_tool_catalogue::build_tools(&services);
 
     let mut registry = ToolRegistry::new();

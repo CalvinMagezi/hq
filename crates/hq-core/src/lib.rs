@@ -10,6 +10,7 @@ pub mod charter;
 pub mod command_policy;
 pub mod config;
 pub mod contributor;
+pub mod credential_finder;
 pub mod critic;
 pub mod daemon_restart;
 pub mod discord_access;

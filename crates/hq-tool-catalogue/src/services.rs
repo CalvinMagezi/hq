@@ -10,6 +10,9 @@ use hq_db::Database;
 use hq_tools_coding::file_edit::{FileHistory, FileStateCache};
 use hq_vault::VaultClient;
 
+/// The web server's pending-secret store, handed to the tools that file a card into it.
+pub use hq_tools::secret_intake::SecretIntake;
+
 /// Where the tools are going.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Surface {
@@ -58,6 +61,9 @@ pub struct ToolServices<'a> {
     pub chat: Option<ChatTurn>,
     /// Set by the chat, which shares one cache between its file tools and `file_edit_batch`.
     pub file_state: Option<FileState>,
+    /// The web server's pending-secret store, for a tool that files a card for somebody outside
+    /// HQ's chat. `None` where this process runs no web server.
+    pub secret_intake: Option<SecretIntake>,
 }
 
 impl<'a> ToolServices<'a> {
@@ -81,7 +87,14 @@ impl<'a> ToolServices<'a> {
             session_id: format!("mcp-{}", uuid::Uuid::new_v4()),
             chat: None,
             file_state: None,
+            secret_intake: None,
         }
+    }
+
+    /// The same, with the pending store this process's web server answers cards from.
+    pub fn with_secret_intake(mut self, intake: Option<SecretIntake>) -> Self {
+        self.secret_intake = intake;
+        self
     }
 
     /// One native chat session.
@@ -106,6 +119,7 @@ impl<'a> ToolServices<'a> {
             session_id: session_id.to_string(),
             chat: Some(turn),
             file_state: Some(file_state),
+            secret_intake: None,
         }
     }
 

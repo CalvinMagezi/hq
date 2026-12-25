@@ -344,13 +344,6 @@ pub(crate) fn build_web_state(
     web_auth_token: Option<String>,
     bind: &str,
 ) -> Arc<hq_web::WsState> {
-    let registry = Arc::new(hq_mcp::registry::create_default_registry(
-        vault.clone(),
-        db.clone(),
-        hq_core::skills_dir(&config.vault_path),
-        config.vault_path.join("Agents"),
-        Some(config),
-    ));
     hq_web::set_discord_built(cfg!(feature = "discord"));
     let vault_path = config.vault_path.clone();
     let repo_root = vault_path.parent().unwrap_or(&vault_path);
@@ -361,9 +354,18 @@ pub(crate) fn build_web_state(
         tracing::warn!(path = %static_dir.display(), "ws: no web UI build yet (index.html missing)");
     }
     info!(path = %static_dir.display(), "ws: serving web UI");
-    let mut state = hq_web::WsState::new(vault_path, Some(static_dir))
-        .with_profile(config.profile)
-        .with_registry(registry);
+    let state = hq_web::WsState::new(vault_path, Some(static_dir)).with_profile(config.profile);
+    // The registry is built from the state's own pending-secret store: a card `lockbox_request` files
+    // is then one this server's owner-only route can fulfil. A stdio server has no such store.
+    let registry = Arc::new(hq_mcp::registry::create_registry_with(
+        vault.clone(),
+        db.clone(),
+        hq_core::skills_dir(&config.vault_path),
+        config.vault_path.join("Agents"),
+        Some(config),
+        Some(state.secret_intake()),
+    ));
+    let mut state = state.with_registry(registry);
     state.web_auth_token = web_auth_token;
     // `hq web --lan` overrides the configured bind, and /mcp's dev switch must follow the real one.
     state.web_bind_is_loopback = hq_web::auth::bind_is_loopback(bind);

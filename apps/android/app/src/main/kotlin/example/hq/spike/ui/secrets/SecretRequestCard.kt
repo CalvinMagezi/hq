@@ -64,6 +64,9 @@ fun SecretRequestCard(
             else stringResource(R.string.secret_request_target, request.host, "${request.cwd}/${request.envFile}"),
             style = HqType.BodySm.copy(fontFamily = FontFamily.Monospace), color = Mts.InkMuted, modifier = Modifier.testTag("secret-target"),
         )
+        for (account in request.accounts) {
+            Text(account, style = HqType.BodySm.copy(fontFamily = FontFamily.Monospace), color = Mts.InkMuted, modifier = Modifier.testTag("secret-account"))
+        }
         if (request.reason.isNotBlank()) Text(request.reason, style = HqType.BodySm, color = Mts.Ink)
         for (v in request.vars) {
             val optional = if (v.optional) " (${stringResource(R.string.secret_request_optional)})" else ""

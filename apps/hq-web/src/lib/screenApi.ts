@@ -8,6 +8,13 @@ export interface ScreenDisplay {
   main: boolean
 }
 
+/** A phone plugged into a computer, or paired with it over Wi-Fi. */
+export interface ScreenPhone {
+  serial: string
+  model: string
+  state: 'ready' | 'unauthorized' | 'offline'
+}
+
 export interface ScreenComputer {
   host: string
   reachable: boolean
@@ -18,6 +25,7 @@ export interface ScreenComputer {
   can_act?: boolean
   missing?: string[]
   note?: string
+  phones?: ScreenPhone[]
 }
 
 export interface ScreenPicture {
@@ -44,8 +52,8 @@ const at = (host: string) => `/api/screen/${encodeURIComponent(host)}`
 
 export const fetchScreens = () => hqJson<{ computers: ScreenComputer[] }>('/api/screen')
 
-export const lookAtScreen = (host: string, ask: { display?: number; max_width: number; since?: string }) =>
+export const lookAtScreen = (host: string, ask: { phone?: string; display?: number; max_width: number; since?: string }) =>
   hqJson<ScreenPicture>(`${at(host)}/look`, 'POST', ask)
 
-export const actOnScreen = (host: string, display: number | undefined, actions: ScreenAction[]) =>
-  hqJson<{ done: number }>(`${at(host)}/act`, 'POST', { display, actions })
+export const actOnScreen = (host: string, display: number | undefined, actions: ScreenAction[], phone?: string) =>
+  hqJson<{ done: number }>(`${at(host)}/act`, 'POST', { phone, display, actions })

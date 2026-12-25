@@ -41,6 +41,16 @@ use std::time::{Duration, Instant};
 
 type Failure = (&'static str, String);
 
+/// The `adb` program on this computer, when there is one.
+pub(crate) fn adb_program() -> Option<PathBuf> {
+    runner::program()
+}
+
+/// The apps the phone's focus lines name; empty when a line names none it can read.
+pub(crate) fn front_apps(dump: &str) -> Vec<String> {
+    read::foreground(dump)
+}
+
 /// How long a session lasts. Fixed: no argument changes it.
 pub use crate::phone_allow::SESSION_SECS;
 /// Operations one session may run, so a loop cannot hammer the phone for the whole quarter hour.

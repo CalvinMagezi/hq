@@ -61,6 +61,7 @@ fn look(screen: &mut dyn Screen, params: &Value) -> Result<Value, Fail> {
         .max(20);
     let since = params.get("since").and_then(Value::as_str);
     screen.wake();
+    screen.may(None)?;
     let display = pick(screen, params)?;
     let captured = screen.capture(&display)?;
     let shot = picture::picture(captured, max_width, quality, since)?;
@@ -89,6 +90,10 @@ fn point(display: &Display, at: Place) -> (i32, i32) {
 
 fn act(screen: &mut dyn Screen, params: &Value) -> Result<Value, Fail> {
     let actions = action::parse(params)?;
+    let phone_key = |a: &Action| matches!(a, Action::Key { key, .. } if key.is_phone_only());
+    if screen.platform() != "android" && actions.iter().any(phone_key) {
+        return Err(("invalid", "that key is only on a phone".into()));
+    }
     if screen.missing().contains(&"accessibility") {
         return Err((
             "accessibility_permission",
@@ -101,7 +106,9 @@ fn act(screen: &mut dyn Screen, params: &Value) -> Result<Value, Fail> {
     let display = pick(screen, params)?;
     for (done, action) in actions.iter().enumerate() {
         let mut held = Held::default();
-        let result = perform(screen, &display, action, &mut held);
+        let result = screen
+            .may(Some(action))
+            .and_then(|()| perform(screen, &display, action, &mut held));
         // Always, also after a failure: nothing HQ pressed stays down.
         let released = held.release(screen);
         if let Err((code, message)) = result.and(released) {

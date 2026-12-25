@@ -3226,6 +3226,9 @@ mod tests {
             "google",
             "lockbox",
             "lockbox_call",
+            // Reviewed: files one masked card for the owner and answers with names only. It has no
+            // field for a value, never replaces an item, and the owner types into their own route.
+            "lockbox_request",
             "report_blocked",
             "report_done",
             "report_review",

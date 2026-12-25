@@ -1,0 +1,28 @@
+// Every screen there is to show: each computer's own, and the phones plugged into it.
+import type { ScreenComputer, ScreenDisplay } from './screenApi'
+
+export interface ScreenTarget {
+  /** What the address bar holds: the computer, or the computer and the phone. */
+  id: string
+  host: string
+  /** The phone's serial, when this is a phone. */
+  phone?: string
+  /** The phone's model, when this is a phone. */
+  model?: string
+  android: boolean
+  platform?: string
+  displays: ScreenDisplay[]
+  canAct: boolean
+}
+
+export function screenTargets(computers: ScreenComputer[]): ScreenTarget[] {
+  const own = computers
+    .filter((c) => c.supported)
+    .map((c) => ({ id: c.host, host: c.host, android: false, platform: c.platform, displays: c.displays ?? [], canAct: c.can_act !== false }))
+  const phones = computers.flatMap((c) =>
+    (c.phones ?? [])
+      .filter((p) => p.state === 'ready')
+      .map((p) => ({ id: `${c.host}/${p.serial}`, host: c.host, phone: p.serial, model: p.model, android: true, platform: 'android', displays: [], canAct: true })),
+  )
+  return [...own, ...phones]
+}

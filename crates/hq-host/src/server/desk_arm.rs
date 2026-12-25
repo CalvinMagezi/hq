@@ -31,7 +31,16 @@ impl Conn {
                     ),
                 ));
             }
-            return hq_screen::call(method, params).map_err(|(code, message)| body(code, message));
+            if method.starts_with("screen.phone_") {
+                return crate::screen_phone::call(method, params)
+                    .map_err(|(code, message)| body(code, message));
+            }
+            let mut answer =
+                hq_screen::call(method, params).map_err(|(code, message)| body(code, message))?;
+            if method == "screen.status" {
+                crate::screen_phone::add_to_status(&mut answer);
+            }
+            return Ok(answer);
         }
         if method.starts_with("browser.") {
             if let Some(lock) = self.host.lockdown_status() {

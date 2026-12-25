@@ -38,6 +38,30 @@ describe('SecretRequestCard', () => {
     expect(out).toContain('Save &amp; Deliver')
   })
 
+  test('lists the accounts of a Lockbox request, and a request without them still shows its line', () => {
+    const lockbox: PendingSecretRequest = {
+      ...sampleRequest,
+      target_kind: 'lockbox',
+      env_file: 'Lockbox: acme_a (account alice), acme_b (account bob), typed on app.example.com only',
+      vars: [{ name: 'password', label: 'Password', optional: false }],
+      lockbox: {
+        name: 'acme_a',
+        label: 'Acme, alice',
+        account: 'alice',
+        more: [{ name: 'acme_b', label: 'Acme, bob', account: 'bob' }],
+      },
+    }
+    const out = renderToStaticMarkup(createElement(SecretRequestCard, { request: lockbox }))
+    expect(out).toContain('acme_a: alice')
+    expect(out).toContain('acme_b: bob')
+    expect(out).not.toContain('secret-input-username')
+    // An older server sends no `lockbox` field: the one line still says it all.
+    const { lockbox: _gone, ...old } = lockbox
+    const older = renderToStaticMarkup(createElement(SecretRequestCard, { request: old }))
+    expect(older).toContain('Lockbox: acme_a (account alice)')
+    expect(older).not.toContain('data-testid="secret-account"')
+  })
+
   test('formats permanent metadata-only receipt without secret values', () => {
     const delivered = secretReceiptText({
       status: 'delivered',
