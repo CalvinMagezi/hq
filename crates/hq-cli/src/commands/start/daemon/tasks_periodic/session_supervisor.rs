@@ -332,6 +332,7 @@ pub async fn run_session_supervisor(db: &Database, config: &HqConfig) -> Result<
     adopt_desktop_panes(db).await;
     apply_sandbox_answers(db).await;
     apply_command_answers(db).await;
+    tell_waiting_testers(db).await;
     end_unsandboxed(db, config).await;
     end_job_cards(db).await;
     end_charters(db).await;
@@ -424,6 +425,15 @@ async fn apply_command_answers(db: &Database) {
     .await;
     if let Err(e) = applied.map_err(anyhow::Error::from).and_then(|r| r) {
         tracing::warn!(error = %e, "session-supervisor: command request answers not applied");
+    }
+}
+
+/// Tells helpers what the owner said to a browser test they wait to start.
+async fn tell_waiting_testers(db: &Database) {
+    let db = db.clone();
+    let told = tokio::task::spawn_blocking(move || hq_tools::e2e::answers::tell_waiting(&db)).await;
+    if let Err(e) = told.map_err(anyhow::Error::from).and_then(|r| r) {
+        tracing::warn!(error = %e, "session-supervisor: browser test answers not told");
     }
 }
 

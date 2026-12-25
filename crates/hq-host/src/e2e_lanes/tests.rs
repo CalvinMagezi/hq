@@ -59,7 +59,7 @@ fn a_lane_opens_runs_steps_and_ends_with_a_file_the_desktop_can_read() {
             .join("events.json")
             .exists()
     );
-    assert_eq!(l.list()["lanes"].as_array().unwrap().len(), 0);
+    assert_eq!(l.list(&json!({}))["lanes"].as_array().unwrap().len(), 0);
 }
 
 #[test]
@@ -94,7 +94,7 @@ fn a_bad_target_or_origin_is_refused_before_anything_starts() {
         .open(&json!({"target":"http://localhost:3000","allow":["not an origin"]}))
         .unwrap_err();
     assert_eq!(e.0, "bad_target");
-    assert_eq!(l.list()["lanes"].as_array().unwrap().len(), 0);
+    assert_eq!(l.list(&json!({}))["lanes"].as_array().unwrap().len(), 0);
 }
 
 #[test]
@@ -187,7 +187,7 @@ fn at_most_eight_lanes_run_at_once() {
         "too_many_lanes"
     );
     l.stop_all();
-    assert_eq!(l.list()["lanes"].as_array().unwrap().len(), 0);
+    assert_eq!(l.list(&json!({}))["lanes"].as_array().unwrap().len(), 0);
 }
 
 #[test]
@@ -229,4 +229,55 @@ fn a_login_from_the_lockbox_reaches_the_lane_and_no_file() {
     );
     p["lent_logins"]["shop"]["origins"] = json!([]);
     assert_eq!(l.open(&p).unwrap_err().0, "bad_profile");
+}
+
+#[test]
+fn a_lane_answers_only_whoever_opened_it() {
+    let (l, _d) = lanes_with(FAKE);
+    let start = |holder: &str| {
+        l.open(&json!({"target":"http://localhost:3000","holder":holder}))
+            .map(|r| r["lane"].as_str().unwrap().to_string())
+    };
+    let mine = start("helper:one").unwrap();
+    let look = |holder: &str| {
+        l.call(&json!({"lane": mine, "holder": holder, "request": {"op":"snapshot"}}))
+            .map_err(|e| e.0)
+    };
+    assert!(look("helper:one").is_ok());
+    assert_eq!(look("helper:two").unwrap_err(), "no_lane");
+    assert_eq!(look("").unwrap_err(), "no_lane");
+    let seen = |holder: &str| {
+        l.list(&json!({"holder": holder}))["lanes"]
+            .as_array()
+            .unwrap()
+            .len()
+    };
+    assert_eq!(
+        (seen("helper:one"), seen("helper:two"), seen("")),
+        (1, 0, 1)
+    );
+    let end = |holder: &str| {
+        l.close(&json!({"lane": mine, "holder": holder}))
+            .map_err(|e| e.0)
+    };
+    assert_eq!(end("helper:two").unwrap_err(), "no_lane");
+    // HQ's own chat may stop anybody's.
+    assert!(end("").is_ok());
+
+    for _ in 0..MAX_PER_HOLDER {
+        start("helper:two").unwrap();
+    }
+    assert_eq!(start("helper:two").unwrap_err().0, "too_many_lanes");
+    assert!(start("helper:one").is_ok());
+    l.stop_all();
+}
+
+#[test]
+fn a_login_kept_on_the_computer_is_for_hqs_own_chat() {
+    let (l, _d) = lanes_with(FAKE);
+    let e = l
+        .open(&json!({"target":"http://localhost:3000","holder":"helper:one","profiles":["demo"]}))
+        .unwrap_err();
+    assert_eq!(e.0, "no_profile");
+    assert!(e.1.contains("to use"), "{}", e.1);
 }

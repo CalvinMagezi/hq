@@ -412,6 +412,10 @@ pub fn run(db: &Database) -> Report {
         r.failed.extend(hq_tools::browser::end_all_grants());
         Ok(())
     });
+    step(&mut report, "the test browsers", |r| {
+        r.failed.extend(hq_tools::e2e::end_all_runs());
+        Ok(())
+    });
     step(&mut report, "the waiting requests", |r| {
         r.declined = hq_db::approval_requests::decline_waiting(db)?;
         Ok(())

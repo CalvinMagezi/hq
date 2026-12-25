@@ -291,6 +291,8 @@ mod tests {
             "google",
             "lockbox",
             "lockbox_call",
+            // A browser HQ runs for a test. It starts only on the owner's card for that very run.
+            "test_browser",
             // What one agent warns the next about. An agent with its own key is who it is for.
             "trail_marks",
         ];

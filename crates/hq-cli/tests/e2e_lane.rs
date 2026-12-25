@@ -26,6 +26,22 @@ fn ref_on(snapshot: &str, needle: &str) -> String {
     line[start..line.len() - 1].to_owned()
 }
 
+/// Whether the Chromium lane can run here, and lets it run without its own sandbox if so.
+fn chromium_is_here() -> bool {
+    let has = std::process::Command::new("node")
+        .args(["-e", "require('playwright')"])
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .status()
+        .is_ok_and(|s| s.success());
+    if has {
+        unsafe { std::env::set_var("HQ_E2E_NO_SANDBOX", "1") };
+    } else {
+        eprintln!("skipped: node with playwright is not installed here");
+    }
+    has
+}
+
 fn call(lanes: &Lanes, lane: &str, request: Value) -> Value {
     lanes
         .call(&json!({ "lane": lane, "request": request }))
@@ -41,17 +57,9 @@ fn a_model_can_sign_in_by_profile_name_and_no_secret_comes_back() {
 /// lane: what the engine's lane does, a real browser does too.
 #[test]
 fn the_chromium_lane_signs_in_the_same_way_and_leaks_nothing() {
-    let has = std::process::Command::new("node")
-        .args(["-e", "require('playwright')"])
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .status()
-        .is_ok_and(|s| s.success());
-    if !has {
-        eprintln!("skipped: node with playwright is not installed here");
+    if !chromium_is_here() {
         return;
     }
-    unsafe { std::env::set_var("HQ_E2E_NO_SANDBOX", "1") };
     sign_in_and_search_for_the_secret("chromium");
 }
 
@@ -136,7 +144,7 @@ fn sign_in_and_search_for_the_secret(engine: &str) {
         "the page's echo of the name is a label"
     );
     seen.push(home.to_string());
-    seen.push(lanes.list().to_string());
+    seen.push(lanes.list(&json!({})).to_string());
     seen.push(
         lanes
             .close(&json!({"lane": lane, "outcome": "passed"}))
@@ -206,17 +214,9 @@ fn a_page_cannot_send_the_lane_to_another_origin() {
 
 #[test]
 fn the_chromium_lane_refuses_an_origin_that_is_not_listed() {
-    let has = std::process::Command::new("node")
-        .args(["-e", "require('playwright')"])
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .status()
-        .is_ok_and(|s| s.success());
-    if !has {
-        eprintln!("skipped: node with playwright is not installed here");
+    if !chromium_is_here() {
         return;
     }
-    unsafe { std::env::set_var("HQ_E2E_NO_SANDBOX", "1") };
     let port = ekyuma_fixtures::start();
     let base = format!("http://127.0.0.1:{port}");
     let dir = tempfile::tempdir().unwrap();
@@ -238,5 +238,150 @@ fn the_chromium_lane_refuses_an_origin_that_is_not_listed() {
     );
     assert_eq!(r["ok"], json!(false));
     assert_eq!(r["error"]["code"], "refused_origin_not_allowed");
+    lanes.close(&json!({"lane": lane})).unwrap();
+}
+
+/// A small site: `answer` gets the request line and gives the whole response.
+fn site(answer: impl Fn(&str) -> String + Send + 'static) -> String {
+    use std::io::{BufRead, BufReader, Read, Write};
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let base = format!("http://{}", listener.local_addr().unwrap());
+    std::thread::spawn(move || {
+        for mut stream in listener.incoming().flatten() {
+            let mut reader = BufReader::new(&stream);
+            let (mut head, mut length) = (String::new(), 0);
+            loop {
+                let mut line = String::new();
+                if reader.read_line(&mut line).unwrap_or(0) == 0 || line.trim().is_empty() {
+                    break;
+                }
+                if let Some(n) = line.to_ascii_lowercase().strip_prefix("content-length:") {
+                    length = n.trim().parse().unwrap_or(0);
+                }
+                head.push_str(&line);
+            }
+            let mut body = vec![0; length];
+            let _ = reader.read_exact(&mut body);
+            head.push_str(&String::from_utf8_lossy(&body));
+            let _ = stream.write_all(answer(&head).as_bytes());
+        }
+    });
+    base
+}
+
+fn html(body: &str) -> String {
+    format!(
+        "HTTP/1.1 200 OK\r\ncontent-type: text/html\r\nconnection: close\r\ncontent-length: {}\r\n\r\n{body}",
+        body.len()
+    )
+}
+
+/// The staging run from end to end: a page drawn by its own script asks for the email, then for the
+/// password. One call signs in, and the login shows nowhere.
+#[test]
+fn sign_in_does_the_whole_form_in_one_step() {
+    if !chromium_is_here() {
+        return;
+    }
+    let app = site(|request| {
+        if request.starts_with("POST /session") {
+            let good = request.ends_with(&format!("{CANARY_USER}|{CANARY_PASS}"));
+            return html(if good { "yes" } else { "no" });
+        }
+        html(
+            r#"<!doctype html><div id="r">Loading</div><script>
+let email;
+const r = document.querySelector('#r');
+function ask(type, name) {
+  r.innerHTML = `<button>Continue with Google</button><form><label>${name} <input type="${type}"></label><button>Continue</button></form>`;
+  r.querySelector('form').onsubmit = async (e) => {
+    e.preventDefault();
+    const value = r.querySelector('input').value;
+    if (type === 'email') { email = value; return setTimeout(() => ask('password', 'Password'), 200); }
+    const reply = await fetch('/session', { method: 'POST', body: email + '|' + value });
+    r.innerHTML = (await reply.text()) === 'yes' ? '<h1>Dashboard</h1><p>' + email + '</p>' : '<p role="alert">Wrong password</p>';
+  };
+}
+setTimeout(() => ask('email', 'Email'), 200);
+</script>"#,
+        )
+    });
+    let dir = tempfile::tempdir().unwrap();
+    let lanes = Lanes::new(
+        dir.path().join("lanes"),
+        dir.path().join("browser"),
+        Vec::new(),
+    );
+    let opened = lanes
+        .open(&json!({
+            "target": app, "engine": "chromium", "holder": "helper:one", "profiles": ["staging"],
+            hq_host::browser_policy::LENT_LOGINS: {"staging": {
+                "origins": [app], "username": CANARY_USER, "password": CANARY_PASS
+            }},
+        }))
+        .unwrap();
+    let ask = |request: Value| {
+        lanes
+            .call(&json!({"lane": opened["lane"], "holder": "helper:one", "request": request}))
+            .unwrap()
+    };
+    let went = ask(json!({"op": "sign_in"}));
+    assert_eq!(went["result"]["outcome"], "signed_in", "{went}");
+    let page = ask(json!({"op": "snapshot"}));
+    assert!(page.to_string().contains("Dashboard"), "{page}");
+    let closed = lanes
+        .close(&json!({"lane": opened["lane"], "holder": "helper:one"}))
+        .unwrap();
+    let mut seen = vec![
+        opened.to_string(),
+        went.to_string(),
+        page.to_string(),
+        closed.to_string(),
+    ];
+    seen.extend(
+        walk(dir.path())
+            .iter()
+            .map(|f| std::fs::read_to_string(f).unwrap_or_default()),
+    );
+    for text in seen {
+        assert!(
+            !text.contains(CANARY_PASS) && !text.contains(CANARY_USER),
+            "{text}"
+        );
+    }
+}
+
+#[test]
+fn a_redirect_cannot_take_the_chromium_lane_off_its_list() {
+    if !chromium_is_here() {
+        return;
+    }
+    let reached = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let hit = reached.clone();
+    let elsewhere = site(move |_| {
+        hit.store(true, std::sync::atomic::Ordering::SeqCst);
+        html("off the list")
+    });
+    let app = site(move |_| {
+        format!(
+            "HTTP/1.1 302 Found\r\nlocation: {elsewhere}/x\r\nconnection: close\r\ncontent-length: 0\r\n\r\n"
+        )
+    });
+    let dir = tempfile::tempdir().unwrap();
+    let lanes = Lanes::new(
+        dir.path().join("lanes"),
+        dir.path().join("browser"),
+        Vec::new(),
+    );
+    let lane = lanes
+        .open(&json!({"target": app, "engine": "chromium", "services": true}))
+        .unwrap()["lane"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let went = call(&lanes, &lane, json!({"op": "open", "url": app}));
+    assert_eq!(went["ok"], json!(false), "{went}");
+    assert_eq!(went["error"]["code"], "sent_elsewhere", "{went}");
+    assert!(!reached.load(std::sync::atomic::Ordering::SeqCst));
     lanes.close(&json!({"lane": lane})).unwrap();
 }

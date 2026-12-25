@@ -1,33 +1,45 @@
 // The Chromium lane: a worker that speaks the same JSON-lines protocol as `hq e2e-worker` (the Ekyuma
 // engine, protocol 1) but drives a real Chromium through Playwright. It is the oracle lane and the
 // one that can run pages that need scripts. HQ's host starts it only when a run asks for the
-// chromium engine; it needs `playwright` and a Chromium installed under ~/.hq/browser/chromium.
+// chromium engine, and puts the driver beside it (`setup.rs`). The browser is Playwright's own when it
+// is installed, else the Chrome on this computer, started with an empty profile that is thrown away.
 //
 // Rules it keeps, the same as the engine's:
 // - Secrets arrive only in `init`, are typed only on the origins their profile lists, and are
 //   scrubbed from everything this process prints (plain, URL-encoded and JSON-escaped forms).
-// - A request to any origin the policy does not list is blocked, whatever the page asks for:
-//   documents, scripts, images, fetches, websockets. Downloads, popups, permissions and service
-//   workers are off.
+// - The tab goes only to an origin the policy lists. With `services` off, everything else a page asks
+//   for is held to that list too: scripts, images, fetches, websockets. With it on, the page may load
+//   what it is built on from public https addresses, and never from this computer or its network.
+//   Every connection goes through `door.cjs`, which holds redirects to the same rule.
+// - Downloads, popups, permissions and service workers are off.
 // - stdout carries protocol lines only. Page text appears only inside `snapshot` and `diff` results.
 // - The event log holds origins and paths with queries removed, never page text.
 'use strict';
 const readline = require('readline');
+const { openDoor, publicAddress } = require('./door.cjs');
+const { signIn } = require('./sign_in.cjs');
 
 const PROTOCOL = 1;
 const MAX_LINE = 1 << 20;
 const DEFAULT_CHARS = 12000;
 
+// The owner's own Playwright first, then the driver HQ fetched.
 let playwright;
-try {
-  playwright = require('playwright');
-} catch (e) {
+let driver = '';
+for (const name of ['playwright', 'playwright-core', './driver/node_modules/playwright-core']) {
+  try {
+    playwright = require(name);
+    driver = name;
+    break;
+  } catch { /* the next one */ }
+}
+if (!playwright) {
   process.stdout.write(JSON.stringify({ hello: 'ekyuma', protocol: PROTOCOL, engine: 'chromium', error: 'playwright_missing' }) + '\n');
   process.exit(2);
 }
 
 const version = (() => {
-  try { return 'chromium-playwright-' + require('playwright/package.json').version; } catch { return 'chromium'; }
+  try { return 'chromium-playwright-' + require(driver + '/package.json').version; } catch { return 'chromium'; }
 })();
 
 let browser = null;
@@ -35,6 +47,10 @@ let context = null;
 let page = null;
 let allowed = new Set();
 let allowedPrivate = new Set();
+let services = false;
+let target = ''; // the app's own address
+let sentElsewhere = null; // the origin a page tried to move the tab to, off the list
+let stopped = new Set(); // origins a page asked for and did not get, since the last reply
 let profiles = new Map();
 let secrets = []; // [{label, value}]
 let epoch = 0;
@@ -77,6 +93,31 @@ function isAllowed(url) {
   return o !== null && (allowed.has(o) || allowedPrivate.has(o));
 }
 
+// Whether a page may load `url` for itself: a listed origin, or a service it is built on.
+async function mayLoad(url) {
+  if (isAllowed(url)) return true;
+  if (!services) return false;
+  try {
+    const u = new URL(url);
+    return u.protocol === 'https:' && (u.port === '' || u.port === '443') && (await publicAddress(u.hostname)) !== null;
+  } catch {
+    return false;
+  }
+}
+
+function stop(url) {
+  note({ kind: 'refused', url: redact(url) });
+  const o = originOf(url);
+  if (o && stopped.size < 12) stopped.add(o);
+}
+
+// What the page was refused since the last reply, for the tester to name to the owner.
+function withStopped(result) {
+  if (stopped.size > 0) result.refused_origins = [...stopped];
+  stopped = new Set();
+  return result;
+}
+
 // Origin and path only: a query can carry a token.
 function redact(url) {
   try {
@@ -98,10 +139,25 @@ class Refusal extends Error {
   }
 }
 
+// Playwright's own Chromium, or the Chrome that is installed. Either starts with an empty profile.
+async function launch() {
+  // Loopback too goes through the door, and nothing goes round it.
+  const args = ['--proxy-bypass-list=<-loopback>', '--force-webrtc-ip-handling-policy=disable_non_proxied_udp'];
+  if (process.env.HQ_E2E_NO_SANDBOX) args.push('--no-sandbox');
+  const proxy = await openDoor({ listed: [...allowed, ...allowedPrivate], services });
+  for (const channel of [undefined, 'chrome', 'msedge']) {
+    try {
+      return await playwright.chromium.launch({ headless: true, args, channel, proxy });
+    } catch (e) {
+      if (process.env.HQ_E2E_DEBUG) console.error(e);
+    }
+  }
+  throw new Refusal('no_browser', 'no browser starts on this computer: install Google Chrome, then ask again');
+}
+
 async function ensureBrowser() {
   if (browser) return;
-  const args = process.env.HQ_E2E_NO_SANDBOX ? ['--no-sandbox'] : [];
-  browser = await playwright.chromium.launch({ headless: true, args });
+  browser = await launch();
   context = await browser.newContext({
     acceptDownloads: false,
     serviceWorkers: 'block',
@@ -112,17 +168,21 @@ async function ensureBrowser() {
   await context.route('**/*', async (route) => {
     const url = route.request().url();
     if (url.startsWith('data:') || url.startsWith('about:')) return route.continue();
-    if (isAllowed(url)) {
-      note({ kind: 'request', method: route.request().method(), url: redact(url) });
+    const request = route.request();
+    // The tab itself goes only to a listed origin, whatever a page asks for.
+    const moves = request.isNavigationRequest() && !request.frame().parentFrame();
+    if (moves ? isAllowed(url) : await mayLoad(url)) {
+      note({ kind: 'request', method: request.method(), url: redact(url) });
       return route.continue();
     }
-    note({ kind: 'refused', url: redact(url) });
+    if (moves) sentElsewhere = originOf(url);
+    stop(url);
     return route.abort('blockedbyclient');
   });
-  await context.routeWebSocket('**/*', (ws) => {
+  await context.routeWebSocket('**/*', async (ws) => {
     const url = ws.url().replace(/^ws/, 'http');
-    if (isAllowed(url)) ws.connectToServer();
-    else { note({ kind: 'refused', url: redact(url) }); ws.close(); }
+    if (await mayLoad(url)) ws.connectToServer();
+    else { stop(url); ws.close(); }
   });
   // A popup (a page another page opened) is closed at once.
   context.on('page', async (p) => {
@@ -130,6 +190,14 @@ async function ensureBrowser() {
     if (opener) { note({ kind: 'refused', url: 'popup' }); await p.close().catch(() => {}); }
   });
   page = await context.newPage();
+  // A redirect is followed without the route above: a tab that ended up off the list is emptied.
+  page.on('framenavigated', (f) => {
+    const url = f.url();
+    if (f.parentFrame() || isAllowed(url) || originOf(url) === null) return;
+    sentElsewhere = originOf(url);
+    stop(url);
+    page.goto('about:blank').catch(() => {});
+  });
   page.on('response', (r) => {
     if (r.request().isNavigationRequest()) {
       lastStatus = r.status();
@@ -138,11 +206,22 @@ async function ensureBrowser() {
   });
 }
 
+function onList() {
+  if (sentElsewhere) {
+    const to = sentElsewhere;
+    sentElsewhere = null;
+    throw new Refusal('sent_elsewhere', 'the page sent the browser to ' + to + ', which is not one of this run\'s addresses. If that is right, start a run that lists it too');
+  }
+  if (originOf(page.url()) !== null && !isAllowed(page.url())) throw new Refusal('sent_elsewhere', 'the browser is not on one of this run\'s addresses');
+}
+
 async function takeSnapshot(maxChars) {
+  onList();
   const body = await page.locator('body').ariaSnapshot({ mode: 'ai' });
   epoch += 1;
   const title = await page.title().catch(() => '');
-  let text = 'page ' + JSON.stringify(title) + ' ' + redact(page.url()) + ' [epoch ' + epoch + ']\n' + body;
+  // Before the cut below, which could otherwise leave the first half of a value on the last line.
+  let text = scrub('page ' + JSON.stringify(title) + ' ' + redact(page.url()) + ' [epoch ' + epoch + ']\n' + body);
   lastSnapshot = text;
   const cap = Math.max(500, Math.min(maxChars || DEFAULT_CHARS, 40000));
   if (text.length > cap) text = text.slice(0, cap) + '\n[truncated at ' + cap + ' characters]';
@@ -234,7 +313,52 @@ async function doAct(a) {
       throw new Refusal('bad_request', 'unknown action type');
   }
   await afterAction();
-  return { navigated: page.url() !== before, status: lastStatus, url: redact(page.url()) };
+  onList();
+  return withStopped({ navigated: page.url() !== before, status: lastStatus, url: redact(page.url()) });
+}
+
+async function goTo(url) {
+  note({ kind: 'navigate', url: redact(url) });
+  sentElsewhere = null;
+  try {
+    // Not `load`: one slow picture or tracker would hold the page back for half a minute.
+    const resp = await page.goto(url, { waitUntil: 'domcontentloaded', timeout: 30000 });
+    lastStatus = resp ? resp.status() : null;
+  } catch (e) {
+    onList();
+    if (/ERR_NAME_NOT_RESOLVED|ERR_CONNECTION|ERR_TUNNEL|ERR_ADDRESS/.test(String(e && e.message))) throw new Refusal('no_answer', 'nothing answers at that address from this computer');
+    throw e;
+  }
+  await page.waitForLoadState('load', { timeout: 5000 }).catch(() => {});
+  onList();
+}
+
+// `sign_in`: the whole form in one step. The reply is one word and an address, nothing the page wrote.
+async function doSignIn(req) {
+  const names = [...profiles.keys()];
+  const name = req.profile ? String(req.profile) : names.length === 1 ? names[0] : '';
+  const profile = profiles.get(name);
+  if (!profile) throw new Refusal('unknown_profile', names.length ? 'name one of this lane\'s logins: ' + names.join(', ') : 'this lane was started without a login');
+  const { user, pass } = profile.secrets;
+  if (typeof user !== 'string' || typeof pass !== 'string') throw new Refusal('unknown_secret', 'that login has no user and pass');
+  // With no page open yet, the app's own address is where its sign-in starts.
+  const url = req.url ? String(req.url) : page.url() === 'about:blank' ? target : '';
+  if (url) await goTo(url);
+  sentElsewhere = null;
+  const outcome = await signIn(page, name, { user, pass }, {
+    Refusal,
+    checkSite: (url) => {
+      const o = originOf(url);
+      if (!o || !profile.origins.includes(o)) throw new Refusal('secret_origin', 'this page is not on a site the login is for');
+    },
+    checkTarget: (url) => {
+      const o = originOf(url);
+      if (!o || !(profile.origins.includes(o) || isAllowed(url))) throw new Refusal('secret_origin', 'the form on this page sends what is typed to another site');
+    },
+  });
+  onList();
+  note({ kind: 'action', verb: 'sign_in', target: name, outcome });
+  return withStopped({ outcome, login: name, url: redact(page.url()) });
 }
 
 async function handle(req) {
@@ -247,6 +371,8 @@ async function handle(req) {
       const pol = req.policy || {};
       allowed = new Set((pol.allow || []).map(originOf).filter(Boolean));
       allowedPrivate = new Set((pol.allow_private || []).map(originOf).filter(Boolean));
+      services = pol.services === true;
+      target = String(pol.target || '');
       profiles = new Map();
       for (const p of req.profiles || []) {
         profiles.set(p.name, { origins: (p.origins || []).map(originOf).filter(Boolean), secrets: p.secrets || {} });
@@ -265,11 +391,12 @@ async function handle(req) {
           note({ kind: 'refused', url: redact(url) });
           return fail('refused_origin_not_allowed', 'that origin is not on this lane\'s list');
         }
-        note({ kind: 'navigate', url: redact(url) });
-        const resp = await page.goto(url, { waitUntil: 'load', timeout: 30000 });
-        lastStatus = resp ? resp.status() : null;
-        return ok({ navigated: true, status: lastStatus, url: redact(page.url()) });
+        await goTo(url);
+        return ok(withStopped({ navigated: true, status: lastStatus, url: redact(page.url()) }));
       }
+      case 'sign_in':
+        if (req.url && !isAllowed(String(req.url))) return fail('refused_origin_not_allowed', 'that origin is not on this lane\'s list');
+        return ok(await doSignIn(req));
       case 'snapshot':
         if (!page.url() || page.url() === 'about:blank') return fail('no_page', 'no page is open');
         return ok({ text: await takeSnapshot(req.max_chars) });

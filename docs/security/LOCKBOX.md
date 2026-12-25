@@ -127,6 +127,8 @@ devices. Who it is comes from what the gateway proved, never from what the call 
 | send, share, change or delete, from a claude.ai connection | a card for that exact call, each time |
 | the same, from a helper or an agent key | nothing: it is refused, and HQ does it in the owner's chat |
 
+| test one of the owner's web apps, signed in (`test_browser`) | one card for that computer, those addresses and that login, then nothing for a day |
+
 A yes counts only when it is signed (`docs/security/OWNER_APPROVAL.md`), is for that item and not for a
 later one of the same name, and is used up when it becomes a permission. `file` and `save_as` of the
 `google` tool, which read and write the vault, work in HQ's own chat only. The owner takes a permission
@@ -154,7 +156,7 @@ look, which Google ends within the hour.
 
 An account name and password for a site, which HQ types into the owner's own Chrome (`browser`) or into a
 test browser (`e2e`) when they ask it to sign in. Code: `lockbox/logins.rs` and
-`browser/from_lockbox.rs` in `hq-tools`, `browser/fill.rs` in `hq-host`.
+`browser/from_lockbox.rs` in `hq-tools`, `browser/fill.rs` and `e2e_lanes/sign_in.cjs` in `hq-host`.
 
 **Bringing them in.** Settings, Lockbox takes the file a password manager exports (Google Password
 Manager, Chrome, Safari, Firefox, Bitwarden: a CSV with a site, an account name and a password), and so
@@ -175,9 +177,14 @@ out of whatever the page hands back.
 - The first use of a login shows a card with the site, the login and each step. The yes covers that login
   for eight hours, in memory: a restart or Stop everything ends it.
 - A step marked `sensitive` beside the password (it confirms a payment or a deletion) always has a card.
-- Only in the owner's own chat, while they are there. No helper, routine or connected app can name one,
-  and `lockbox` does not list them.
-- A browser test names its logins on its one card.
+- In the owner's own Chrome, only from the owner's own chat, while they are there. No helper, routine or
+  connected app can name one there, and `lockbox` does not list them.
+- A browser test names its logins on its one card (`docs/E2E.md`). HQ's own chat uses `e2e`, a helper or an
+  outside agent `test_browser`. The yes is for that tester, computer, app, list of addresses and login. It
+  gives no permission for the login anywhere else, and Stop everything ends it (`lockbox/door/test_run.rs`).
+- In a test, `sign_in` types the password itself, only into a password box on a site the login is for, in
+  a form that sends it to that site or to one of the test's addresses. A helper or an outside agent has no
+  other way to have one typed.
 - A login saved on one computer with `hq browser login add` still works there. The Lockbox's comes first
   when both have the name.
 
@@ -194,7 +201,7 @@ no key and no network. Only the owner opens it again.
 ## Rules for code that touches it
 
 - `Lockbox::open` is the only way to a value (`open_approved` for one call the owner has just approved, in
-  `lockbox/door.rs` alone). Do not add a tool, route or command that returns one. `google/lend.rs` is the
+  `lockbox/door.rs` and `lockbox/door/test_run.rs` alone). Do not add a tool, route or command that returns one. `google/lend.rs` is the
   one exception, and gives only a pass that looks.
 - Put the value on the request at the last moment, and pass what came back through `Secret::scrub`.
 - Never put a value in an error, a log line, a process argument or a file.
