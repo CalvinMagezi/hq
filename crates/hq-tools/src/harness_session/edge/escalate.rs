@@ -94,7 +94,7 @@ impl ParkKind {
                 "HQ paused this work: it needs a build only your computer can run, and no computer is reachable ({why}). The branch and pull request stay as they are; HQ moves it to your computer when one comes back."
             ),
             ParkKind::NeedsBranch => format!(
-                "HQ paused this work: it needs a build only your computer can run, but hq-edge stopped before pushing a branch or pull request ({why}). Push a branch or start a helper on your computer directly."
+                "HQ paused this work: it needs a build only your computer can run, and there is no pushed branch to hand over ({why}). Ask HQ to start a helper on your computer for this task."
             ),
         }
     }

@@ -536,14 +536,25 @@ fn edge_terminal_summary(
     files: &[String],
 ) -> String {
     let (name, task_note) = (session_name(row), task_sentence(task));
+    let pr = er.pr_url.as_deref().filter(|s| !s.is_empty());
+    // A run that opened no pull request and left a report changed nothing: the report is the result.
+    let report = er.report.as_deref().filter(|s| !s.trim().is_empty());
+    let unchanged = report.filter(|_| outcome == "ready_for_review" && pr.is_none());
     let headline = match outcome {
+        "ready_for_review" if unchanged.is_some() => {
+            format!("**Session {name} finished without changing any file.**{task_note}")
+        }
         "ready_for_review" => format!("**Session {name} is ready for review.**{task_note}"),
         "stopped" => format!("**Session {name} stopped.**{task_note}"),
         _ => format!("**Needs you: session {name} is blocked.**{task_note}"),
     };
     let mut lines = vec![headline];
-    if let Some(pr) = er.pr_url.as_deref().filter(|s| !s.is_empty()) {
+    if let Some(pr) = pr {
         lines.push(format!("- PR: {pr}"));
+    }
+    if let Some(report) = unchanged {
+        let clipped = registry::settle::one_line(report, 1500);
+        lines.push(format!("- Report: {clipped}"));
     }
     if !files.is_empty() {
         const SHOW: usize = 12;
@@ -580,6 +591,12 @@ fn edge_terminal_summary(
     {
         let clipped = registry::settle::one_line(reason, 300);
         lines.push(format!("- Reason: {clipped}"));
+        if pr.is_none() && hq_tools::harness_session::edge::escalate::is_flag(Some(reason)) {
+            lines.push(
+                "- Next: hq-edge cannot run code. Ask HQ to start a helper on your computer for this."
+                    .into(),
+            );
+        }
     }
     lines.join("\n")
 }

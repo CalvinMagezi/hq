@@ -57,7 +57,12 @@ impl Rig {
 
 #[async_trait]
 impl Steps for Rig {
-    async fn clone_repo(&self, workspace: &str, _repo: &str) -> Result<PathBuf> {
+    async fn clone_repo(
+        &self,
+        workspace: &str,
+        _repo: &str,
+        _base: Option<&str>,
+    ) -> Result<PathBuf> {
         self.world.clones.fetch_add(1, Ordering::SeqCst);
         let dir = self.world.root.join(workspace).join("app");
         std::fs::create_dir_all(dir.join("src"))?;

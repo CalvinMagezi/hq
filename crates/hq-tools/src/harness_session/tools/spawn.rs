@@ -232,6 +232,7 @@ impl HqTool for HarnessSessionSpawnTool {
             "properties": {
                 "harness": { "type": "string", "description": format!("Optional. Omit it, or pass \"auto\", and HQ picks the agent: the first one in the owner's routing list for the purpose (agent_host.routing) that is installed, under its quota and not overloaded; the reply's `chosen` says which and why. Name one only when the owner asked for it. One of: {} (built-in harnesses plus any agent_host.harness_profiles). Coding agents: {}. General-purpose agents: {}.", crate::harness_session::spec::known_harnesses().join(", "), crate::harness_session::spec::names_in(crate::harness_session::HarnessCategory::Coding).join(", "), crate::harness_session::spec::names_in(crate::harness_session::HarnessCategory::GeneralPurpose).join(", ")) },
                 "repo": { "type": "string", "description": "GitHub owner/name, for harness \"hq-edge\" (HQ's own coding harness: it clones the repository, edits it with one scoped coder loop, opens a pull request and fixes CI itself). Left out, it is read from the task or the prompt. Needs host \"local\" and a repository HQ may publish to." },
+                "base": { "type": "string", "description": "For \"hq-edge\": the branch, tag or commit to start from, and merge back into. Left out, the default branch. Pass it whenever the work is about another branch." },
                 "purpose": { "type": "string", "enum": ["code", "monitor", "research", "review", "general"], "description": "What the session is for. Default: code for a coding agent, general for a general-purpose agent. A general-purpose agent refuses code. monitor and review sessions never move their task's status." },
                 "model": { "type": "string", "description": "Model to start the agent on, passed with its CLI's --model flag (for example sonnet or gpt-5.5 for claude-code, cursor or codex). Omit for the agent's own default. Refused, before anything starts, for an agent with no model flag HQ knows. The result's `model` reports what was passed." },
                 "worktree": { "type": "object", "properties": { "branch": { "type": "string" }, "from": { "type": "string" }, "detached": { "type": "string" } }, "description": "Start in a git worktree of its own, under the host's HQ folder, so it never shares a working tree with another agent: {\"branch\": \"<name>\"} for a writer (made from the folder's current commit if it does not exist; refused while another worktree has it checked out), {\"detached\": \"<commit or ref>\"} for a reviewer. {\"branch\": \"<name>\", \"from\": \"<ref>\"} starts a new branch at that ref instead (ignored when the branch exists). A new worktree gets the gitignored files the repository's .worktreeinclude names (such as .env, node_modules), or the host's default.worktreeinclude when the repository has none, copied as copy-on-write clones, listed in the reply's worktree.copied. Removed at stop or exit unless it holds uncommitted changes or finished files git ignores; the branch keeps every commit." },
@@ -1584,7 +1585,12 @@ mod edge_guard_tests {
 
     #[async_trait]
     impl crate::harness_session::edge::machine::Steps for HoldSteps {
-        async fn clone_repo(&self, _workspace: &str, _repo: &str) -> Result<std::path::PathBuf> {
+        async fn clone_repo(
+            &self,
+            _workspace: &str,
+            _repo: &str,
+            _base: Option<&str>,
+        ) -> Result<std::path::PathBuf> {
             self.0.notified().await;
             anyhow::bail!("cancelled")
         }

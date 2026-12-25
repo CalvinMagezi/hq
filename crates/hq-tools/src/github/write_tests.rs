@@ -1065,3 +1065,34 @@ async fn a_private_repository_keeps_its_own_names() {
         .await
         .unwrap();
 }
+
+#[tokio::test]
+async fn a_checkout_of_another_branch_asks_to_merge_back_into_it() {
+    let f = Fixture::new();
+    fs::write(f.dest.join("edit.txt"), b"different").unwrap();
+    let mut base = f.base();
+    base.git_ref = Some("feat/site".into());
+    fs::write(
+        base_record_path(&f.records),
+        serde_json::to_vec(&base).unwrap(),
+    )
+    .unwrap();
+    let server = github(None, 200).await;
+    mount(
+        &server,
+        "GET",
+        "git/ref/heads/feat/site",
+        200,
+        json!({"object": {"sha": BASE_SHA}}),
+    )
+    .await;
+    mount(&server, "POST", "pulls", 201, json!({"html_url": PR_URL})).await;
+    f.tool(&server)
+        .run(parse(&args("fix", "Fix it")).unwrap(), TOKEN.into())
+        .await
+        .unwrap();
+    assert_eq!(
+        bodies(&server, "POST", "pulls").await[0]["base"],
+        "feat/site"
+    );
+}
