@@ -15,6 +15,7 @@ use crate::redact::{SecretShape, secret_value_spans};
 const MASK: &str = "[REDACTED]";
 const MIN_VALUE_CHARS: usize = 4;
 const MAX_DISPLAY_BYTES: usize = 512;
+const MAX_ACCOUNTS: usize = 100;
 
 const EMAIL: &str =
     r"[A-Za-z0-9_+%-]+(?:\.[A-Za-z0-9_+%-]+)*@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}";
@@ -31,18 +32,21 @@ static HTTPS_HOST: LazyLock<Regex> = LazyLock::new(|| {
 });
 static LIST_EMAIL: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(&format!(
-        r"^\s*(?:[-+*]|[0-9]+[.)])\s+({EMAIL})(?:$|[\s,;:.)>])"
+        r"^\s*(?:[-+*]|[0-9]+[.)])\s+(?:[^@:]{{1,60}}:\**\s+)?[\x60<]?({EMAIL})(?:$|[\s,;:.)>\x60])"
     ))
     .expect("static list pattern")
 });
+static ANY_EMAIL: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(EMAIL).expect("static email pattern"));
 static ACCOUNT_NAME: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"\A[\p{L}\p{N}][\p{L}\p{N}_.@+%-]*\z").expect("static account pattern")
 });
 static ASSIGNMENT: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(
         r#"(?ix)^\s*(?:[-+*]\s+|[0-9]+[.)]\s+)?(?:export\s+)?
-        (?P<label>\*\*[\w\x20\t-]+\*\*|[a-z0-9_\x20\t-]+?)
-        \s*[:=]\s*(?P<value>.*)$"#,
+        (?:\*\*(?P<bold>[\w\x20\t()-]+)[:=]\s*\*\*
+        |(?P<label>\*\*[\w\x20\t()-]+\*\*(?:\s*\([^)]*\))?|[a-z0-9_\x20\t()-]+?)\s*[:=])
+        \s*(?P<value>.*)$"#,
     )
     .expect("static label pattern")
 });
@@ -100,6 +104,8 @@ pub struct Finding {
     pub accounts: Vec<Account>,
     /// Whether the declaration applies to multiple distinct accounts.
     pub shared: bool,
+    /// The value holds a space or a backslash, so part of it may be a note or an escape.
+    pub doubtful: bool,
     wire: Option<Value>,
 }
 
@@ -113,6 +119,7 @@ struct FindingFields {
     section: Option<String>,
     accounts: Vec<Account>,
     shared: bool,
+    doubtful: bool,
 }
 
 impl Serialize for Finding {
@@ -239,10 +246,38 @@ pub fn look(text: &str) -> Vec<Finding> {
                     })
                     .collect(),
                 shared: hit.accounts.len() > 1,
+                doubtful: hit.kind != Kind::PrivateKey
+                    && text[hit.span.clone()].contains(|c: char| c.is_whitespace() || c == '\\'),
                 wire: None,
             };
             finding.protect_wire(&guard);
             finding
+        })
+        .collect()
+}
+
+/// The email addresses in a text that holds a credential, each once with its first line, masked as in
+/// [`look`]. For a caller that has to say which account a value belongs to when the text does not.
+pub fn accounts(text: &str) -> Vec<Account> {
+    let scan = scan(text);
+    if scan.hits.is_empty() {
+        return Vec::new();
+    }
+    let guard = Guard::new(text, &scan);
+    let mut seen = HashSet::new();
+    ANY_EMAIL
+        .find_iter(text)
+        .filter(|m| {
+            let next = scan.covered.partition_point(|span| span.end <= m.start());
+            scan.covered
+                .get(next)
+                .is_none_or(|span| span.start >= m.end())
+        })
+        .filter(|m| seen.insert(m.as_str()))
+        .take(MAX_ACCOUNTS)
+        .map(|m| Account {
+            name: guard.field(m.as_str()),
+            line: scan.line_at(m.start()) + 1,
         })
         .collect()
 }
@@ -592,15 +627,14 @@ fn secret_kind(label: &str) -> Option<Kind> {
     }
 }
 
+/// "Shared password", "Password (all accounts)", "Same password for everyone".
 fn is_shared(label: &str) -> bool {
-    let mut words = label.split_whitespace();
-    words
-        .next()
-        .is_some_and(|word| word.eq_ignore_ascii_case("shared"))
-        && words
-            .next()
-            .is_some_and(|word| word.eq_ignore_ascii_case("password"))
-        && words.next().is_none()
+    let names = |wanted: &[&str]| {
+        label
+            .split(|c: char| !c.is_alphanumeric())
+            .any(|word| wanted.iter().any(|w| word.eq_ignore_ascii_case(w)))
+    };
+    names(&["password", "passphrase"]) && names(&["shared", "same", "common", "all", "both"])
 }
 
 fn is_account(label: &str) -> bool {
@@ -792,23 +826,27 @@ impl Notes {
             return false;
         };
         let label = caps
-            .name("label")
+            .name("bold")
+            .or_else(|| caps.name("label"))
             .unwrap()
-            .as_str()
-            .trim_matches('*')
-            .trim();
+            .as_str();
+        let shared = is_shared(label);
+        // A remark in brackets after a label is not part of it.
+        let label = label.split('(').next().unwrap_or_default();
+        let label = label.trim().trim_matches('*').trim();
         let raw_value = caps.name("value").unwrap().as_str();
         let value = value_inner(raw_value);
         if is_account(label) {
             self.block.accounts.push(span_of(text, value));
             return true;
         }
-        let Some(kind) = secret_kind(label).filter(|_| long_enough(value)) else {
+        let kind = secret_kind(label).or(shared.then_some(Kind::Password));
+        let Some(kind) = kind.filter(|_| long_enough(value)) else {
             return false;
         };
         let index = hits.len();
         hits.push(Hit::new(kind, span_of(text, value)));
-        if is_shared(label) {
+        if shared {
             self.shared.declarations.push(index);
         } else if kind == Kind::Password {
             self.block.passwords.push(index);

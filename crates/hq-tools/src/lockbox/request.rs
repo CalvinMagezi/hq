@@ -64,7 +64,7 @@ struct Call {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct ItemArg {
+pub(crate) struct ItemArg {
     name: String,
     label: String,
     #[serde(default)]
@@ -78,7 +78,7 @@ struct Ask {
     reason: String,
 }
 
-fn plain(text: &str, what: &str, max: usize) -> Result<String> {
+pub(crate) fn plain(text: &str, what: &str, max: usize) -> Result<String> {
     let text = text.trim();
     if text.is_empty() || text.chars().count() > max || hq_db::tasks::has_hidden_chars(text) {
         bail!("{what} is one visible line of up to {max} characters");
@@ -86,11 +86,17 @@ fn plain(text: &str, what: &str, max: usize) -> Result<String> {
     Ok(text.to_string())
 }
 
-/// The call without what the runtime sets, read as the one shape it may have.
-fn read(args: &Value) -> Result<Call> {
-    let mut map = args.as_object().cloned().context(BAD_CALL)?;
+/// A call's own arguments, without what the runtime sets. `None` when they are not an object.
+pub(crate) fn without_runtime(args: &Value) -> Option<Value> {
+    let mut map = args.as_object().cloned()?;
     map.retain(|k, _| !k.starts_with(RUNTIME_PREFIX));
-    serde_json::from_value(Value::Object(map)).map_err(|_| anyhow::anyhow!(BAD_CALL))
+    Some(Value::Object(map))
+}
+
+/// The call read as the one shape it may have.
+fn read(args: &Value) -> Result<Call> {
+    serde_json::from_value(without_runtime(args).context(BAD_CALL)?)
+        .map_err(|_| anyhow::anyhow!(BAD_CALL))
 }
 
 fn sites_of(sites: &[String]) -> Result<Vec<String>> {
@@ -132,42 +138,71 @@ fn item_of(arg: &ItemArg, send_as: &SendAs) -> Result<LockboxExtra> {
 
 impl Call {
     fn target(&self) -> Result<LockboxTarget> {
-        if self.items.is_empty() || self.items.len() > MAX_LOCKBOX_ITEMS {
-            bail!("name 1 to {MAX_LOCKBOX_ITEMS} items");
+        target_of(&self.items, &self.sites, self.send_as.as_deref())
+    }
+}
+
+/// The items, sites and reason of a call that asks for something to go into the Lockbox, checked.
+pub(crate) fn checked(
+    items: &[ItemArg],
+    sites: &[String],
+    send_as: Option<&str>,
+    reason: &str,
+) -> Result<(LockboxTarget, String)> {
+    let target = target_of(items, sites, send_as)?.checked()?;
+    Ok((target, plain(reason, "the reason", MAX_REASON_CHARS)?))
+}
+
+fn target_of(args: &[ItemArg], sites: &[String], send_as: Option<&str>) -> Result<LockboxTarget> {
+    if args.is_empty() || args.len() > MAX_LOCKBOX_ITEMS {
+        bail!("name 1 to {MAX_LOCKBOX_ITEMS} items");
+    }
+    let way = send_as.map(str::trim).filter(|s| !s.is_empty());
+    let send_as = SendAs::parse(way.unwrap_or(WAY_TYPED))?;
+    let mut items = Vec::new();
+    for arg in args {
+        items.push(item_of(arg, &send_as)?);
+    }
+    if items.len() > 1 {
+        // One password goes into each, so it must be a login, and the account is known.
+        if send_as != SendAs::Nowhere || items.iter().any(|i| i.account.is_none()) {
+            bail!("several items share one password only as `typed`, with an account on each");
         }
-        let way = self
-            .send_as
-            .as_deref()
-            .map(str::trim)
-            .filter(|s| !s.is_empty());
-        let send_as = SendAs::parse(way.unwrap_or(WAY_TYPED))?;
-        let mut items = Vec::new();
-        for arg in &self.items {
-            items.push(item_of(arg, &send_as)?);
-        }
-        if items.len() > 1 {
-            // One password goes into each, so it must be a login, and the account is known.
-            if send_as != SendAs::Nowhere || items.iter().any(|i| i.account.is_none()) {
-                bail!("several items share one password only as `typed`, with an account on each");
+    }
+    let mut names: Vec<&str> = items.iter().map(|i| i.name.as_str()).collect();
+    names.sort_unstable();
+    names.dedup();
+    if names.len() != items.len() {
+        bail!("each item has a name of its own");
+    }
+    let first = items.remove(0);
+    Ok(LockboxTarget {
+        name: first.name,
+        label: first.label,
+        sites: sites_of(sites)?,
+        send_as,
+        replaces: false,
+        account: first.account,
+        more: items,
+    })
+}
+
+pub(crate) fn item_schema() -> Value {
+    json!({
+        "type": "array",
+        "minItems": 1,
+        "maxItems": MAX_LOCKBOX_ITEMS,
+        "items": {
+            "type": "object",
+            "required": ["name", "label"],
+            "additionalProperties": false,
+            "properties": {
+                "name": { "type": "string", "description": "Short name: lowercase letters, digits, _ and -." },
+                "label": { "type": "string", "description": "What the owner calls it, such as 'Acme staging, alice'." },
+                "account": { "type": "string", "description": "The account name, when known. Shown on the card and stored." }
             }
         }
-        let mut names: Vec<&str> = items.iter().map(|i| i.name.as_str()).collect();
-        names.sort_unstable();
-        names.dedup();
-        if names.len() != items.len() {
-            bail!("each item has a name of its own");
-        }
-        let first = items.remove(0);
-        Ok(LockboxTarget {
-            name: first.name,
-            label: first.label,
-            sites: sites_of(&self.sites)?,
-            send_as,
-            replaces: false,
-            account: first.account,
-            more: items,
-        })
-    }
+    })
 }
 
 impl Ask {
@@ -304,7 +339,7 @@ impl Ask {
 }
 
 /// An item of that name, or one that cannot be read, is never replaced for somebody outside.
-fn refuse_existing(lockbox: &Lockbox, target: &LockboxTarget) -> Result<()> {
+pub(crate) fn refuse_existing(lockbox: &Lockbox, target: &LockboxTarget) -> Result<()> {
     for item in target.items() {
         match lockbox.meta(&item.name) {
             Err(LockboxError::NotFound(_)) => {}
@@ -433,21 +468,7 @@ impl HqTool for LockboxRequestTool {
             "required": ["items", "sites", "reason"],
             "additionalProperties": false,
             "properties": {
-                "items": {
-                    "type": "array",
-                    "minItems": 1,
-                    "maxItems": MAX_LOCKBOX_ITEMS,
-                    "items": {
-                        "type": "object",
-                        "required": ["name", "label"],
-                        "additionalProperties": false,
-                        "properties": {
-                            "name": { "type": "string", "description": "Short name: lowercase letters, digits, _ and -." },
-                            "label": { "type": "string", "description": "What the owner calls it, such as 'Acme staging, alice'." },
-                            "account": { "type": "string", "description": "The account name, when known. Shown on the card and stored." }
-                        }
-                    }
-                },
+                "items": item_schema(),
                 "sites": { "type": "array", "items": { "type": "string" }, "description": "Every site it is for, whole https origins such as https://app.example.com." },
                 "send_as": { "type": "string", "description": "typed (default, a website login), basic, bearer or header:<name>." },
                 "reason": { "type": "string", "description": "Why, in one line the owner reads on the card." }

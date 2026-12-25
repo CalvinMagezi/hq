@@ -101,6 +101,41 @@ fn a_test_run_opens_a_login_only_on_its_own_signed_yes() {
     }
 }
 
+/// A value leaves a file only on the owner's signed yes to that move, read again right above, and
+/// nothing else asks a computer for one.
+#[test]
+fn a_file_gives_up_a_value_only_on_a_signed_yes() {
+    let door = text_of("hq-tools/src/lockbox/door/from_file.rs");
+    let yes = "if standing(db, &key)? != Some(Answer::Yes) {\n        bail!(";
+    assert!(right_above(&door, "fetch()?", yes, 200));
+    for word in [".allow(", ".unfreeze(", ".set_on(", "Ok(Answer::Yes)"] {
+        assert!(!door.contains(word), "{word}");
+    }
+    let crates = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+    let mut files = Vec::new();
+    rust_files(&crates, &mut files);
+    let mut naming: Vec<String> = files
+        .iter()
+        .filter(|p| !is_test(p))
+        .filter(|p| {
+            let text = std::fs::read_to_string(p).unwrap();
+            text.contains("\"host.credential_take\"") || text.contains("from_file::store(")
+        })
+        .map(|p| p.strip_prefix(&crates).unwrap().display().to_string())
+        .collect();
+    naming.sort();
+    assert_eq!(
+        naming,
+        [
+            "hq-host/src/credential_intake.rs",
+            "hq-host/src/gate.rs",
+            "hq-host/src/server.rs",
+            "hq-tools/src/agent_host/native.rs",
+            "hq-tools/src/credential_move.rs",
+        ]
+    );
+}
+
 /// Opening without a permission is for a call or a test run the owner has approved, and a pass is the
 /// only thing that leaves: each is named only here.
 #[test]

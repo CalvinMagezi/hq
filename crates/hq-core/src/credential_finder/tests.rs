@@ -361,3 +361,61 @@ fn malformed_json_does_not_hide_following_notes() {
     assert_take(&text, &findings[0], &value);
     assert!(start.elapsed() < Duration::from_secs(15));
 }
+
+#[test]
+fn a_shared_password_is_paired_however_the_note_is_written() {
+    let value = planted(&["acme", "-0123"]);
+    for (label, quote) in [
+        ("Shared password: ", ""),
+        ("**Shared password**: ", "\x60"),
+        ("**Shared password:** ", "\x60"),
+        ("- **Shared password:** ", ""),
+        ("Password (all accounts): ", ""),
+        ("**Password** (same for all): ", "\x60"),
+        ("Shared password for staging: ", ""),
+    ] {
+        for item in [
+            "- alice@example.com",
+            "- \x60alice@example.com\x60",
+            "- Learner: alice@example.com",
+            "- **Learner**: \x60alice@example.com\x60 (staging)",
+            "1. **Learner:** alice@example.com",
+        ] {
+            let text = format!("# acme\n{label}{quote}{value}{quote}\n\n{item}\n");
+            let findings = look(&text);
+            assert_eq!(findings.len(), 1, "{label} {item}");
+            assert_take(&text, &findings[0], &value);
+            assert_eq!(findings[0].accounts.len(), 1, "{label} {item}");
+            assert_eq!(findings[0].accounts[0].name, ALICE);
+            assert!(!findings[0].doubtful);
+            assert_hidden(&findings, &[&value]);
+        }
+    }
+}
+
+#[test]
+fn a_value_that_may_hold_more_than_the_password_is_marked() {
+    let value = planted(&["acme", "0123"]);
+    for (text, doubtful) in [
+        (format!("Password: {value} (staging)"), true),
+        (format!("Password: {value}\\n"), true),
+        (format!("Password: \x60{value}\x60 (staging)"), false),
+        (format!("Password: {value}"), false),
+    ] {
+        assert_eq!(look(&text)[0].doubtful, doubtful);
+    }
+}
+
+#[test]
+fn every_address_beside_a_credential_is_listed_and_none_without_one() {
+    let value = planted(&["acme", "@example.com"]);
+    let text = format!(
+        "# acme\nPassword: {value}\n## People\n| Role | Email |\n|---|---|\n| Learner | {ALICE} |\nand bob@example.com, {ALICE}\n"
+    );
+    let found: Vec<_> = accounts(&text)
+        .into_iter()
+        .map(|a| (a.name, a.line))
+        .collect();
+    assert_eq!(found, [(ALICE.into(), 6), ("bob@example.com".into(), 7)]);
+    assert!(accounts(&format!("write to {ALICE}")).is_empty());
+}

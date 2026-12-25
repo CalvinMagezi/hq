@@ -36,7 +36,7 @@ hq-gate = { path = "../hq-gate" }
 hq-lease = { path = "../hq-lease" }
 nix = { version = "0.28", default-features = false, features = ["signal", "user", "poll"] }
 # Safe calls for a terminal's size, a child's exit and descriptor flags (already in the lock file).
-rustix = { version = "1", features = ["termios", "process"] }
+rustix = { version = "1", features = ["fs", "termios", "process"] }
 
 which = "7"
 # Seals the saved logins (already in the tree through rustls and the backup crate).

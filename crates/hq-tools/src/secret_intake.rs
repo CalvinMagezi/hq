@@ -148,7 +148,7 @@ impl LockboxTarget {
     }
 
     /// Checked and in its normal form, as it will be stored.
-    fn checked(&self) -> Result<Self, SecretStoreError> {
+    pub(crate) fn checked(&self) -> Result<Self, SecretStoreError> {
         let invalid = |e: hq_lockbox::LockboxError| SecretStoreError::Invalid(e.to_string());
         let mut out = Vec::new();
         for extra in self.items() {

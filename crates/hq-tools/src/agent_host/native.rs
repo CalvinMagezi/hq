@@ -1364,6 +1364,17 @@ impl HostBackend for NativeBackend {
         Ok(v["cwd"].as_str().unwrap_or_default().to_string())
     }
 
+    fn credential(&self, method: &str, params: &Value) -> Result<Value, AgentHostError> {
+        // Only these two: this is not a way to call any other host method by name.
+        if !matches!(method, "host.credential_look" | "host.credential_take") {
+            return Err(AgentHostError::Api {
+                code: "unsupported".into(),
+                message: format!("{method} is not a credential method"),
+            });
+        }
+        self.call_within(method, params.clone(), FILE_PIECE_TIMEOUT)
+    }
+
     fn owner_file(&self, method: &str, params: &Value) -> Result<Value, AgentHostError> {
         // Only the three file methods: this is not a way to call any other host method by name.
         if !matches!(

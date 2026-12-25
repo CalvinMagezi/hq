@@ -108,6 +108,8 @@ pub mod browser_logins;
 #[cfg(unix)]
 mod clean;
 #[cfg(unix)]
+mod credential_intake;
+#[cfg(unix)]
 mod facts;
 /// This machine's own facts now (cached a few seconds), with no host account attached. A phone hub
 /// reads its own disk, memory, load and uptime this way: it runs no terminal host to ask.
