@@ -32,6 +32,7 @@ pub(crate) fn routes(router: Router<Arc<WsState>>) -> Router<Arc<WsState>> {
     router
         .route("/api/lockbox", get(show))
         .route("/api/lockbox/items", post(put))
+        .route("/api/lockbox/logins/import", post(import))
         .route("/api/lockbox/items/{name}", delete(remove))
         .route("/api/lockbox/items/{name}/on", post(set_on))
         .route("/api/lockbox/shut", post(set_shut))
@@ -73,6 +74,8 @@ async fn owner(
 pub(crate) fn picture(b: &Lockbox) -> Value {
     json!({
         "items": b.list(),
+        // Whose each website login is: two for one site look alike without it.
+        "accounts": b.accounts_for_owner().unwrap_or_default(),
         "shut": b.is_frozen(),
         "trouble": b.trouble(),
         "permissions": b.grants().unwrap_or_default(),
@@ -137,6 +140,25 @@ async fn put(
         }
         .store(b, &values)?;
         Ok(picture(b))
+    })
+    .await
+}
+
+/// The file a password manager exported, as it is. Answers with the Lockbox and what became of the file.
+async fn import(
+    State(state): State<Arc<WsState>>,
+    headers: HeaderMap,
+    who: Owner,
+    body: String,
+) -> Response {
+    let body = Zeroizing::new(body);
+    owner(&state, &headers, who, move |b| {
+        let file = hq_lockbox::read_export(&body)?;
+        let done = b.import(&file.logins)?;
+        let mut out = picture(b);
+        out["imported"] = json!(done);
+        out["imported"]["left_out"] = json!(file.left_out.len());
+        Ok(out)
     })
     .await
 }

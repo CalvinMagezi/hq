@@ -61,6 +61,67 @@ pub(crate) fn begin(
     Ok(row)
 }
 
+/// How long ago HQ may have asked for the switch to answer it. An older card is not what the owner
+/// is looking at when they turn it on, so it stays for them.
+const JUST_ASKED_MINUTES: i64 = 60;
+
+/// Says yes to what HQ asked just before the owner turned the switch on, where the switch would let
+/// the same call run: the step that waits goes on, as in Claude Code. What still waits with the
+/// switch on stays. Returns the cards it answered.
+pub(crate) fn answer_waiting(
+    db: &hq_db::Database,
+    vault: &std::path::Path,
+) -> anyhow::Result<Vec<String>> {
+    use crate::notifications_api::ENGAGEMENT_APPROVED;
+    use hq_db::value_items::Answered;
+    let since = chrono::Utc::now() - chrono::Duration::minutes(JUST_ASKED_MINUTES);
+    let vault = vault.to_string_lossy();
+    let mut answered = Vec::new();
+    for call in hq_db::owner_approvals::waiting_since(db, since)? {
+        if hq_tools::skip_permissions::passes_now(
+            &call.tool,
+            &call.args,
+            call.tainted,
+            Some(&vault),
+        ) && matches!(
+            hq_db::value_items::answer_by_id(db, &call.item_id, ENGAGEMENT_APPROVED)?,
+            Answered::Recorded
+        ) {
+            answered.push(call.item_id);
+        }
+    }
+    Ok(answered)
+}
+
+/// Lets the steps that waited go on now, and takes their cards off every screen.
+fn let_go(state: &WsState) {
+    let answered = match answer_waiting(&state.db, &state.vault_path) {
+        Ok(ids) if ids.is_empty() => return,
+        Ok(ids) => ids,
+        Err(e) => {
+            tracing::warn!(error = %e, "skip permissions: answering what waited failed");
+            return;
+        }
+    };
+    tracing::info!(
+        cards = answered.len(),
+        "skip permissions: answered what waited"
+    );
+    hq_agent::governance::ring_answer_bell();
+    crate::owner_resume::look_now();
+    for id in answered {
+        state.broadcast(
+            &json!({
+                "type": "notification:resolved",
+                "id": format!("val_{id}"),
+                "action": "approve",
+                "new_state": crate::notifications_api::ENGAGEMENT_APPROVED,
+            })
+            .to_string(),
+        );
+    }
+}
+
 /// What the header and the sheet read.
 pub(crate) fn status_json(db: &hq_db::Database, now: i64) -> Value {
     let still_waits = hq_tools::skip_permissions::still_waits();
@@ -101,6 +162,7 @@ pub(crate) async fn on_handler(
     match begin(&state.db, &body, now) {
         Ok(row) => {
             tracing::warn!(id = %row.id, minutes = ?body.minutes, "skip permissions: the owner turned it on");
+            let_go(&state);
             announce(&state);
             Json(status_json(&state.db, now)).into_response()
         }
@@ -214,5 +276,42 @@ mod tests {
         // Turning it off does not make the held ones ring late.
         switch::turn_off(&db, EndWhy::Off, now() + 1).unwrap();
         assert_eq!(held(), expected);
+    }
+
+    #[test]
+    fn turning_it_on_answers_what_was_just_asked_and_leaves_the_rest() {
+        use hq_core::types::{ValueItem, ValueKind};
+        let db = Database::open_memory().unwrap();
+        let ask = |tool: &str, args: Value, minutes_ago: i64| {
+            let mut item = ValueItem::new(
+                hq_db::owner_approvals::SOURCE,
+                ValueKind::ActionNeeded,
+                "t",
+                "b",
+            )
+            .with_dedup_key(format!("owner-approval:web:t1:{tool}:{args}"))
+            .owner_only(true);
+            item.created_at = chrono::Utc::now() - chrono::Duration::minutes(minutes_ago);
+            hq_db::value_items::insert(&db, &item).unwrap();
+            hq_db::owner_approvals::record(&db, &item.id, tool, &args).unwrap();
+            item
+        };
+        let run =
+            |argv: &[&str]| json!({"host": "laptop", "cwd": "/Users/alice/code/app", "argv": argv});
+        let look = ask("host_run", run(&["git", "rev-parse", "HEAD"]), 3);
+        let old = ask("host_run", run(&["git", "status"]), 90);
+        let mail = ask(
+            "google_workspace",
+            json!({"command": "gmail +send --to a@example.com"}),
+            1,
+        );
+        begin(&db, &OnBody::default(), now()).unwrap();
+        let vault = std::path::Path::new("/vault");
+        assert_eq!(answer_waiting(&db, vault).unwrap(), vec![look.id.clone()]);
+        let yes = |item: &ValueItem| {
+            hq_db::value_items::is_signed_approval(&db, item.dedup_key.as_deref().unwrap()).unwrap()
+        };
+        assert!(yes(&look) && !yes(&old) && !yes(&mail));
+        assert!(answer_waiting(&db, vault).unwrap().is_empty());
     }
 }

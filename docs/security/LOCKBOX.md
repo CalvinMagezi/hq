@@ -19,6 +19,7 @@ bound to the seal: an item whose sites were edited on disk no longer opens.
 | `bearer` | `Authorization: Bearer <key>` |
 | `header:<name>` | the key in a header of its own |
 | `basic` | an account name and a password |
+| `typed` | a website login: typed into its site, never put on a request |
 
 ## Sealing
 
@@ -129,6 +130,37 @@ look, which Google ends within the hour.
 - Saving, sending and sharing go through HQ. No pass can do them.
 - Stop everything ends every new pass at once. One already out runs until its hour is over: Google can end
   only the whole sign-in early, which the owner does at myaccount.google.com, Security.
+
+## Website logins
+
+An account name and password for a site, which HQ types into the owner's own Chrome (`browser`) or into a
+test browser (`e2e`) when they ask it to sign in. Code: `lockbox/logins.rs` and
+`browser/from_lockbox.rs` in `hq-tools`, `browser/fill.rs` in `hq-host`.
+
+**Bringing them in.** Settings, Lockbox takes the file a password manager exports (Google Password
+Manager, Chrome, Safari, Firefox, Bitwarden: a CSV with a site, an account name and a password), and so
+does `hq lockbox import <file>`. The file goes to HQ as it is and is not kept.
+
+- Every login that comes in is switched off until the owner switches it on.
+- Banks, mobile money, payment services and the owner's Google account are left out, by the words in
+  the address (`hq-lockbox/src/import.rs`). It is a net, not a wall: a bank with an unusual name comes in,
+  switched off.
+- Bringing in a newer file changes passwords that changed and touches nothing else.
+- HQ says to delete the file and never does it itself.
+
+**Using one.** The model names the login and the box on the page, never a value. HQ's own machine opens it
+and sends it to the computer the browser is on, for that one call, over the same signed connection as
+every other call. That computer checks the site again before it types, keeps nothing, and takes the value
+out of whatever the page hands back.
+
+- The first use of a login shows a card with the site, the login and each step. The yes covers that login
+  for eight hours, in memory: a restart or Stop everything ends it.
+- A step marked `sensitive` beside the password (it confirms a payment or a deletion) always has a card.
+- Only in the owner's own chat, while they are there. No helper, routine or connected app can name one,
+  and `lockbox` does not list them.
+- A browser test names its logins on its one card.
+- A login saved on one computer with `hq browser login add` still works there. The Lockbox's comes first
+  when both have the name.
 
 ## The record
 

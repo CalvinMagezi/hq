@@ -25,6 +25,7 @@ use url::Url;
 
 use crate::owner_attestation;
 pub mod door;
+pub(crate) mod logins;
 use door::Door;
 use hq_tool_api::registry::HqTool;
 use hq_tool_api::util::arg_str;
@@ -266,6 +267,12 @@ async fn send(lockbox: &Lockbox, call: Call, door: &Door, args: &Value) -> Resul
     let looks = call.only_reads();
     let access = if looks { Access::Read } else { Access::Change };
     let item = lockbox.meta(&call.item)?;
+    if item.kind == Kind::WebsiteLogin {
+        bail!(
+            "{:?} is a website login: `browser` types it into its site",
+            item.name
+        );
+    }
     // Before anybody is asked: a card for a place the item never goes to is no use to the owner.
     item.require(&call.url)?;
     // A change got here with the owner's yes to exactly this call (`execute`).
@@ -403,6 +410,9 @@ impl HqTool for LockboxTool {
         let items: Vec<Value> = lockbox
             .list()
             .iter()
+            // There can be hundreds, and which sites the owner has accounts on is nobody's to list:
+            // `browser` names the ones they switched on.
+            .filter(|m| m.kind != Kind::WebsiteLogin)
             .map(|m| {
                 json!({
                     "item": m.name,

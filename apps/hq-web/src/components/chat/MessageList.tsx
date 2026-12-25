@@ -6,6 +6,7 @@ import { useLiveRunning, useThreadStore, type ThreadMessage } from '~/store/thre
 import { loadOlderMessages } from '~/lib/threadApi'
 import type { Quoted } from './ChatBubble'
 import { MessageRow, type RowActs } from './MessageRow'
+import { withDays } from '~/lib/dayRows'
 import { ChatWaiting } from './ChatWaiting'
 import { StartScreen } from './StartScreen'
 import { LiveTurnView } from './LiveTurnView'
@@ -111,7 +112,7 @@ export function MessageList({ threadId, messages, followSignal, onEdit, onRegene
   const contentRef = useRef<HTMLDivElement>(null)
   const sentinelRef = useRef<HTMLDivElement>(null)
   // Helper chatter is one row per piece of work; everything else stays a bubble.
-  const rows: FeedRow[] = useMemo(() => (topics ? feedRows(topics.feed.items, topics.tail) : buildRows(messages)), [messages, topics])
+  const rows: FeedRow[] = useMemo(() => withDays(topics ? feedRows(topics.feed.items, topics.tail) : buildRows(messages)), [messages, topics])
   // Replies quote, and cards of questions look up, the messages that are on screen.
   const lookup = useMemo(() => (topics ? lookupMessages(topics.feed.items, topics.tail) : messages), [messages, topics])
   const activity = `${messages.length}:${liveTurn}:${liveSteps}`

@@ -19,6 +19,9 @@ Where the build differs from the design below:
 - `credential_list` has no `last_used`.
 - A sign-in step returns no before and after difference of the page.
 
+> Since the Lockbox, a login can also come from there, on any computer, with one card a day:
+> `docs/security/LOCKBOX.md`, "Website logins". What follows is how the computer that types it works.
+
 ## The problem
 
 The owner's own Chrome is where the logged-in work is: dashboards, admin panels, supplier and bank

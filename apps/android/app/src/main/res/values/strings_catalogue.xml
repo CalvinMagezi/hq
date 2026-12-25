@@ -6390,6 +6390,17 @@
     <string name="lockbox_open">Open the Lockbox</string>
     <string name="lockbox_shut_now">Shut the Lockbox</string>
     <string name="lockbox_load_failed">Your Lockbox could not be loaded</string>
+    <string name="lockbox_send_typed">Website login: typed into the site</string>
+    <string name="lockbox_only_on">Typed only on %1$s</string>
+    <string name="lockbox_site_page_hint">The address of the sign-in page. HQ never types the password anywhere else.</string>
+    <string name="lockbox_logins">Website logins</string>
+    <string name="lockbox_logins_body">Ask HQ to sign in somewhere and it types these for you. It asks you the first time each day. The ones you bring in start turned off.</string>
+    <string name="lockbox_find">Find a site</string>
+    <string name="lockbox_find_more">%1$s more. Search to find one.</string>
+    <string name="lockbox_import">Bring in from a password manager</string>
+    <string name="lockbox_import_body">Pick the file your password manager exported (CSV). Banks, mobile money and your Google account are left out.</string>
+    <string name="lockbox_imported">%1$s added, %2$s updated, %3$s already here, %4$s left out.</string>
+    <string name="lockbox_import_delete">That file holds your passwords in plain text. Delete it now.</string>
     <string name="lockbox_google">Connect Google</string>
     <string name="lockbox_google_body">HQ then reads your Drive, mail, calendar and contacts for you. It asks before it sends, shares or deletes anything.</string>
     <string name="lockbox_google_again">Sign in again</string>

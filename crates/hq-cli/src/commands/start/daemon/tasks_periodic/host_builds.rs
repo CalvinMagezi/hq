@@ -3,7 +3,8 @@
 //! reaches every host on a timer) and asks each host one small `host.status` question every ten
 //! minutes, side by side, each bounded (and, in the same pass, for the machine registry's facts,
 //! sooner while a machine is outside its targets). Nothing leaves the device: the answers go to one table, and
-//! a host that is far behind HQ (or refused a call for being too old) is raised once in Needs you.
+//! a host that is far behind HQ (or refused a call for being too old) is updated by HQ itself
+//! (`host_update::keep`), or raised once in Needs you when it cannot be.
 
 use anyhow::Result;
 use hq_db::Database;
@@ -52,6 +53,14 @@ pub async fn run_host_builds(db: &Database) -> Result<()> {
             }
             Ok(_) => {}
             Err(e) => tracing::warn!(error = %e, "host-behind: pass failed"),
+        }
+        // And brings the ones on other computers up to date, while nothing is working there.
+        let kept = hq_tools::agent_host::all_hosts().and_then(|hosts| {
+            let now = chrono::Utc::now().timestamp();
+            hq_tools::host_update::keep::pass(&std::sync::Arc::new(db), hosts, &own, now)
+        });
+        if let Err(e) = kept {
+            tracing::warn!(error = %e, "host-keep: pass failed");
         }
     })
     .await?;

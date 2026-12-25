@@ -17,6 +17,7 @@
 //! The model never reaches this module by itself: `e2e` (hq-tools) asks the owner on one card per
 //! run before `e2e.open`, and the gate lists these four methods.
 
+use crate::browser_policy::LENT_LOGINS;
 use serde_json::{Map, Value, json};
 use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Write};
@@ -183,6 +184,20 @@ impl Lane {
     fn kill(&mut self) {
         let _ = self.child.kill();
         let _ = self.child.wait();
+    }
+}
+
+/// A login out of HQ's Lockbox, in the form a lane takes one. It lives as long as the lane.
+fn lent_profile(name: &str, lent: &Value) -> Result<Value, Failure> {
+    let origins = lent["origins"].as_array().filter(|o| !o.is_empty());
+    match (origins, &lent["username"], &lent["password"]) {
+        (Some(origins), Value::String(user), Value::String(pass)) => Ok(json!({
+            "name": name, "origins": origins, "secrets": { "user": user, "pass": pass },
+        })),
+        _ => Err((
+            "bad_profile",
+            format!("the login {name} came without its sites or values"),
+        )),
     }
 }
 
@@ -382,7 +397,11 @@ impl Lanes {
             .into_iter()
             .flatten()
         {
-            profiles.push(self.profile(name.as_str().unwrap_or(""))?);
+            let name = name.as_str().unwrap_or("");
+            profiles.push(match p[LENT_LOGINS].get(name) {
+                Some(lent) => lent_profile(name, lent)?,
+                None => self.profile(name)?,
+            });
         }
         if self.lock().len() >= MAX_LANES {
             return Err((

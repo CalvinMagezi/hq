@@ -11,6 +11,7 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
 import example.hq.spike.data.GoogleSignIn
+import example.hq.spike.data.LockboxImported
 import example.hq.spike.data.LockboxItem
 import example.hq.spike.data.LockboxPermission
 import example.hq.spike.data.LockboxState
@@ -54,7 +55,7 @@ class LockboxPageTest {
         val actions = LockboxActions(
             onAdd = { added = it; true }, onRemove = { done += "remove $it" }, onSwitch = { n, on -> done += "$n $on" },
             onShut = { done += "shut $it" }, onTakeBack = { done += "back ${it.whoName}" }, onRetry = { done += "retry" },
-            onGoogle = { signIn = it; true }, onFinishGoogle = { done += it; true },
+            onGoogle = { signIn = it; true }, onFinishGoogle = { done += it; true }, onImport = { done += "import" },
         )
         rule.setContent { HqTheme { LockboxContent(b, unread, busy = false, error = error, actions = actions, now = now) } }
     }
@@ -70,6 +71,25 @@ class LockboxPageTest {
         tap("Turn off")
         tap("Shut the Lockbox")
         assertEquals(listOf("back Claude", "notes false", "shut true"), done)
+    }
+
+    @Test fun websiteLoginsSayWhoseTheyAreAndALongListIsSearched() {
+        val logins = (1..12).map { LockboxItem("shop_$it", "shop$it.example.com", listOf("shop$it.example.com"), on = false, login = true, account = "sam$it@example.com") }
+        show(box.copy(items = box.items + logins, imported = LockboxImported(12, 0, 1, 3)))
+        rule.onNodeWithText("12 added, 0 updated, 1 already here, 3 left out.").performScrollTo().assertIsDisplayed()
+        rule.onNodeWithText("4 more. Search to find one.").performScrollTo().assertIsDisplayed()
+        rule.onNodeWithText("sam12@example.com").assertDoesNotExist()
+        rule.onNodeWithTag("lockbox-find").performScrollTo().performTextInput("SAM12")
+        rule.onNodeWithText("Typed only on shop12.example.com").performScrollTo().assertIsDisplayed()
+        tap("Turn on")
+        tap("Bring in from a password manager")
+        assertEquals(listOf("shop_12 true", "import"), done)
+    }
+
+    @Test fun aWebsiteLoginIsNamedTheWayTheBrowserToolTakes() {
+        assertEquals("my_shop", LockboxFacts.nameFrom("My shop", LockboxSend.Typed))
+        assertEquals("site_9gag", LockboxFacts.nameFrom("9gag", LockboxSend.Typed))
+        assertEquals("my-shop", LockboxFacts.nameFrom("My shop", LockboxSend.Bearer))
     }
 
     @Test fun removingAsksOnceMore() {

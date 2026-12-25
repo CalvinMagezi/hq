@@ -136,8 +136,95 @@ fn leaves(word: &str, cwd: &str) -> bool {
         || word.starts_with("${HOME")
 }
 
+/// Whether the call asks to run outside the wall. Not for one that only reads the folder it runs in
+/// ([`only_looks`]): it needs nothing the wall takes away, so there is nothing to ask the owner.
 pub fn full_access(args: &Value) -> bool {
-    args.get(FULL_ARG).and_then(Value::as_bool) == Some(true)
+    args.get(FULL_ARG).and_then(Value::as_bool) == Some(true) && !only_looks(args)
+}
+
+/// Programs that only print what they read, as long as no word sends the output to a file or starts
+/// another program.
+const LOOKERS: &[&str] = &[
+    "awk",
+    "basename",
+    "cat",
+    "cd",
+    "cmp",
+    "column",
+    "comm",
+    "cut",
+    "date",
+    "df",
+    "diff",
+    "dirname",
+    "du",
+    "echo",
+    "egrep",
+    "false",
+    "fgrep",
+    "file",
+    "find",
+    "fold",
+    "grep",
+    "head",
+    "jq",
+    "ls",
+    "md5",
+    "md5sum",
+    "nl",
+    "od",
+    "paste",
+    "printf",
+    "pwd",
+    "readlink",
+    "realpath",
+    "rg",
+    "sed",
+    "shasum",
+    "sha256sum",
+    "sort",
+    "stat",
+    "strings",
+    "tail",
+    "test",
+    "tr",
+    "tree",
+    "true",
+    "uname",
+    "uniq",
+    "wc",
+    "which",
+    "whoami",
+    "xxd",
+    "yq",
+];
+
+/// Whether every command in the call is one that only reads, in the folder it runs in. It decides
+/// one thing: that the owner is not asked. What the command may then do is up to the wall, so a
+/// guess that is wrong costs a failed run and nothing else.
+pub fn only_looks(args: &Value) -> bool {
+    let Some(argv) = words(args) else {
+        return false;
+    };
+    let cwd = args.get("cwd").and_then(Value::as_str).unwrap_or_default();
+    if jobs::background(args) || argv.iter().any(|w| names_a_secret(w)) {
+        return false;
+    }
+    let refs: Vec<&str> = argv.iter().map(String::as_str).collect();
+    let steps = match shell_line(&refs) {
+        Some(line) if writes_a_file(line) => return false,
+        Some(line) => commands(line),
+        None => vec![refs.clone()],
+    };
+    !steps.is_empty()
+        && steps.iter().all(|step| {
+            let looks = match name_of(step[0]) {
+                // Judged by its own words: a subcommand that only reads.
+                "git" => true,
+                name => LOOKERS.contains(&name),
+            };
+            looks && need(step) == Need::Nothing && step.iter().skip(1).all(|w| !leaves(w, cwd))
+        })
 }
 
 /// Called by governance on a call that runs sealed.

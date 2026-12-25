@@ -12,6 +12,7 @@ use crate::error::{LockboxError, Result};
 use crate::origin::{origin_of, parse_origin};
 
 const MAX_NAME: usize = 48;
+const MAX_LOGIN_NAME: usize = 32;
 const MAX_LABEL: usize = 80;
 const MAX_ORIGINS: usize = 16;
 const MAX_FIELDS: usize = 16;
@@ -65,19 +66,20 @@ pub enum SendAs {
 }
 
 impl SendAs {
-    /// `bearer`, `basic` or `header:<name>`, as the owner and a model write it.
+    /// `bearer`, `basic`, `header:<name>` or `typed` (a website login), as the owner and a model write it.
     pub fn parse(text: &str) -> Result<Self> {
         let text = text.trim();
         match text.to_ascii_lowercase().as_str() {
             "" | "bearer" => Ok(Self::Bearer),
             "basic" => Ok(Self::Basic),
+            "typed" => Ok(Self::Nowhere),
             lower if lower.starts_with("header:") => {
                 let name = text["header:".len()..].trim();
                 check_header(name)?;
                 Ok(Self::Header(name.to_string()))
             }
             _ => Err(LockboxError::Invalid(format!(
-                "{text:?} is not a way to send a key; use bearer, basic or header:<name>"
+                "{text:?} is not a way to send a key; use bearer, basic, header:<name> or typed"
             ))),
         }
     }
@@ -170,6 +172,9 @@ impl NewItem {
                 "a website login is typed into its site and never sent on a request".into(),
             ));
         }
+        if self.kind == Kind::WebsiteLogin {
+            check_login_name(&self.name)?;
+        }
         Ok(Meta {
             name: self.name.clone(),
             label,
@@ -196,6 +201,23 @@ pub fn check_name(name: &str) -> Result<()> {
     } else {
         Err(LockboxError::Invalid(format!(
             "a name is up to {MAX_NAME} lowercase letters, digits, '_' or '-'"
+        )))
+    }
+}
+
+/// A login's name is also what the browser tool calls it, and that is stricter.
+fn check_login_name(name: &str) -> Result<()> {
+    let ok = name.len() <= MAX_LOGIN_NAME
+        && name.as_bytes()[0].is_ascii_lowercase()
+        && !name.contains('-')
+        && !name.contains("__")
+        && !name.ends_with('_');
+    if ok {
+        Ok(())
+    } else {
+        Err(LockboxError::Invalid(format!(
+            "a website login's name starts with a letter and is up to {MAX_LOGIN_NAME} lowercase \
+             letters, digits and single '_'"
         )))
     }
 }

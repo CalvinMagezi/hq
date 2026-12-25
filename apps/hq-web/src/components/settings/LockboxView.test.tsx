@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test'
 import { renderToStaticMarkup } from 'react-dom/server'
-import { nameFrom, siteName, sitesFrom, whoName, type Lockbox } from '~/lib/lockboxApi'
+import { loginNameFrom, nameFrom, siteName, sitesFrom, whoName, type Lockbox } from '~/lib/lockboxApi'
 import { LockboxView } from './LockboxView'
 
 const none = () => {}
@@ -16,7 +16,7 @@ const box = (over: Partial<Lockbox> = {}): Lockbox => ({
 })
 const show = (b: Lockbox, adding = false, google: string | null = null) =>
   renderToStaticMarkup(
-    <LockboxView box={b} busy={false} canChange error={null} adding={adding} onAdding={none} onAdd={none} onRemove={none} onSwitch={none} onShut={none} onDisallow={none} google={google} onGoogle={none} onBeginGoogle={async () => null} onFinishGoogle={none} />,
+    <LockboxView box={b} busy={false} canChange error={null} adding={adding} onAdding={none} onAdd={none} onRemove={none} onSwitch={none} onShut={none} onDisallow={none} onImport={none} google={google} onGoogle={none} onBeginGoogle={async () => null} onFinishGoogle={none} />,
   )
 
 describe('the Lockbox screen', () => {
@@ -52,10 +52,26 @@ describe('the Lockbox screen', () => {
     expect(show(box({ items: [{ ...google, origins: [...google.origins] }] }), false, 'google')).toContain('Leave this empty')
   })
 
+  test('website logins stand apart, say whose they are, and a long list is searched', () => {
+    const login = (n: number) => ({ name: `shop_${n}`, label: `shop${n}.example.com`, kind: 'website_login', origins: [`https://shop${n}.example.com`], send_as: 'nowhere', on: false, updated_at: 0 }) as const
+    const some = (count: number) => Array.from({ length: count }, (_, n) => ({ ...login(n), origins: [...login(n).origins] }))
+    const few = show(box({ items: some(2), accounts: { shop_1: 'sam@example.com' } }))
+    expect(few).toContain('Typed only on shop1.example.com')
+    expect(few).toContain('sam@example.com')
+    expect(few).not.toContain('Find a site')
+    const many = show(box({ items: some(20), imported: { added: 20, changed: 0, same: 1, left_out: 3 } }))
+    expect(many.match(/"lockbox-item"/g)).toHaveLength(8)
+    expect(many).toContain('12 more')
+    expect(many).toContain('20 added, 0 updated, 1 already here, 3 left out.')
+    expect(many).toContain('Delete it now')
+  })
+
   test('names, sites and holders are read from plain words', () => {
     expect(nameFrom('Notion, Work ')).toBe('notion-work')
     expect(nameFrom('!!')).toBe('')
     expect(nameFrom('a'.repeat(47) + ' b')).toBe('a'.repeat(47))
+    expect(loginNameFrom('My shop')).toBe('my_shop')
+    expect(loginNameFrom('9gag ' + 'a'.repeat(40))).toHaveLength(32)
     expect(sitesFrom('a.example.com, b.example.com\n')).toEqual(['a.example.com', 'b.example.com'])
     expect(siteName('https://a.example.com')).toBe('a.example.com')
     expect(whoName({ device: 'Air' })).toBe('Air')

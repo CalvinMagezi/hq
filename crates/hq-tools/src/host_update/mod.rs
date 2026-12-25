@@ -5,14 +5,18 @@
 //! to start the new one. HQ only signals "update now" and follows. Design, limits and what is
 //! checked: "Updating a host from chat" in `docs/AGENT_HOST.md`.
 //!
-//! `check` and `status` read. `apply` is in the always-ask class (`hq-agent`'s `always_ask_reason`):
-//! in the owner's chat it waits for an approval card that names the computer and the version change
-//! and is bound to the exact arguments; a turn with nobody to ask (Drive, a watch, a follow-up) never
-//! runs it. After a spent approval the governance layer sets [`MARKER_ARG`] to the call's argument
-//! digest, and `apply` does nothing without it. Native sessions drop every `_hq_*` key a model sent
-//! and the MCP gateway drops every `_hq_native_*` key a caller sent, so neither can forge it.
+//! `check` and `status` read. An `apply` in the owner's chat needs no card ([`needs_no_card`]): it
+//! only moves the host forward to the release its own channel offers, starts nothing while a helper
+//! or a command runs there, and the host puts the old build back when the new one fails. With
+//! `force`, which cuts helpers off, it waits for an approval card that names the computer and the
+//! change. A turn with nobody to ask (Drive, a watch, a follow-up) never runs it. Either way the
+//! governance layer sets [`MARKER_ARG`] to the call's argument digest, and `apply` does nothing
+//! without it. Native sessions drop every `_hq_*` key a model sent and the MCP gateway drops every
+//! `_hq_native_*` key a caller sent, so neither can forge it. HQ also does this by itself, with no
+//! model involved: [`keep`].
 
 mod follow;
+pub mod keep;
 #[cfg(test)]
 mod tests;
 
@@ -111,8 +115,19 @@ pub fn refusal(args: &Value) -> Option<String> {
     None
 }
 
-/// Whether the owner approved exactly this call: the marker governance sets after a spent
-/// approval carries the digest of the arguments it approved.
+/// Whether HQ may keep the owner's other computers up to date without asking.
+pub fn keeps_others_current() -> bool {
+    hq_core::config::HqConfig::load_cached().is_ok_and(|c| c.agent_host.update.keep_others_current)
+}
+
+/// Whether this `apply` runs with no card in the owner's own chat: it interrupts nothing there and
+/// the host can put it back, so it is not the owner's to decide each time. `on` is the setting.
+pub fn needs_no_card(args: &Value, on: bool) -> bool {
+    on && changes_computer(args) && !forced(args) && refusal(args).is_none()
+}
+
+/// Whether governance let exactly this call through: the marker it sets carries the digest of
+/// the arguments it saw.
 pub fn authorised(args: &Value) -> bool {
     args.get(MARKER_ARG)
         .and_then(Value::as_str)
@@ -270,7 +285,7 @@ pub fn check(host: &Host) -> Result<Value> {
     let can = found["can_update"].as_bool().unwrap_or(false);
     let next = if can {
         format!(
-            "{} runs {} and the {} channel has {}. To update it, call host_update with action apply, host, from and to; the owner approves it on a card.",
+            "{} runs {} and the {} channel has {}. To update it, call host_update with action apply, host, from and to.",
             host.name(),
             current.as_deref().unwrap_or("?"),
             found["channel"].as_str().unwrap_or("release"),
@@ -368,7 +383,7 @@ impl HqTool for HostUpdateTool {
         TOOL
     }
     fn description(&self) -> &str {
-        "Update the hq build a computer's host runs, for example the owner's laptop while HQ runs on their phone. `check` asks the host what it runs, what the release channel offers, whether it can update now and what is busy (no changes, no approval). `apply` makes the host pull the release itself, verify its signature and checksum, keep the old build as a backup, swap and restart, and puts back the old build if the new one fails; the owner approves it once on a card naming the computer and the change, and HQ never applies without that. `apply` needs host, from and to exactly as `check` showed them, and refuses when a helper there is working or waiting unless the owner said to go ahead anyway (force). It returns at once; HQ confirms the new build, resumes helpers and leaves an inbox note when it ends. `status` shows an update under way or the last one. Always `check` first, and say what you found before you ask to apply."
+        "Update the hq build a computer's host runs, for example the owner's laptop while HQ runs on their phone. `check` asks the host what it runs, what the release channel offers, whether it can update now and what is busy (no changes, no approval). `apply` makes the host pull the release itself, verify its signature and checksum, keep the old build as a backup, swap and restart, and puts back the old build if the new one fails; it needs no card. `apply` needs host, from and to exactly as `check` showed them, and refuses when a helper there is working or waiting unless the owner said to go ahead anyway (force, which the owner approves on a card). It returns at once; HQ confirms the new build, resumes helpers and leaves an inbox note when it ends. `status` shows an update under way or the last one. Always `check` first. HQ also updates a computer that is far behind by itself once nothing is working there."
     }
     fn parameters(&self) -> Value {
         json!({

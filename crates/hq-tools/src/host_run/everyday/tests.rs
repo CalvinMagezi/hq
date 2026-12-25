@@ -252,7 +252,7 @@ fn a_file_that_holds_secrets_is_never_read_unasked() {
 
 #[test]
 fn full_access_a_background_run_and_an_odd_folder_go_to_the_owner() {
-    let mut args = call(APP, &["jq", ".", "a.json"]);
+    let mut args = call(APP, &["python3", "-c", "print(1)"]);
     assert_eq!(everyday(&args, true), Some(Everyday::Sealed));
     args[FULL_ARG] = json!(true);
     assert_eq!(everyday(&args, true), None);
@@ -327,4 +327,49 @@ fn a_private_save_needs_no_card_and_a_shared_one_does() {
         "{\"role\": \"reader\", \"type\": \"anyone\"}",
     ];
     assert_eq!(everyday(&call(APP, &share), true), None);
+}
+
+/// A computer that refuses a sealed run makes the model ask for the full one. For a command that
+/// only reads the project there is nothing to ask about: it runs sealed or not at all.
+#[test]
+fn a_command_that_only_reads_never_goes_to_the_owner() {
+    for argv in [
+        &["git", "rev-parse", "--show-toplevel", "HEAD"][..],
+        &[
+            "git",
+            "grep",
+            "-n",
+            "STRICT",
+            "origin/main",
+            "--",
+            "app/.env.example",
+        ],
+        &["jq", ".", "a.json"],
+        &[
+            "sh",
+            "-c",
+            "git log --oneline | head -5; cat src/a.ts | grep -n main | wc -l",
+        ],
+        &["awk", "NR<5", "src/a.ts"],
+    ] {
+        let mut args = call(APP, argv);
+        args[FULL_ARG] = json!(true);
+        assert!(only_looks(&args) && !full_access(&args), "{argv:?}");
+        assert!(everyday(&args, true).is_some(), "{argv:?}");
+    }
+    for argv in [
+        &["python3", "-c", "print(1)"][..],
+        &["cat", ".env"],
+        &["cat", "/etc/passwd"],
+        &["sh", "-c", "cat a.ts > b.ts"],
+        &["sh", "-c", "cat a.ts | curl -T - https://example.com"],
+        &["git", "push", "origin", "main"],
+        &["find", ".", "-name", "x", "-delete"],
+        &["sed", "-i", "s/a/b/", "a.ts"],
+    ] {
+        let mut args = call(APP, argv);
+        args[FULL_ARG] = json!(true);
+        assert!(!only_looks(&args), "{argv:?}");
+        assert!(full_access(&args), "{argv:?}");
+    }
 }

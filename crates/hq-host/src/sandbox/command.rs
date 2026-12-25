@@ -250,7 +250,10 @@ fn env_files(project: &Path) -> Vec<PathBuf> {
                 let is_dir = entry.file_type().is_ok_and(|t| t.is_dir());
                 if is_dir && !NOT_THERE.contains(&&*name) {
                     below.push(entry.path());
-                } else if !is_dir && (name == ".env" || name.starts_with(".env.")) {
+                } else if !is_dir
+                    && (name == ".env" || name.starts_with(".env."))
+                    && !hq_core::private_details::is_env_template(&name)
+                {
                     // Behind a link it is the file itself that is closed.
                     found.extend(entry.path().canonicalize());
                 }

@@ -76,6 +76,8 @@ fun WorkRowView(item: ChatItem.Work, info: WorkInfo, open: Boolean, onToggle: ()
                 Text(title, style = HqType.BodySmBold, color = Mts.Ink, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Text(sub, style = HqType.BodySm, color = Mts.InkMuted, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
+            // When the latest of these came in.
+            item.messages.lastOrNull()?.let { Text(ChatTime.clock(it.createdAt), style = HqType.Caption, color = Mts.InkMuted, maxLines = 1) }
             Icon(HqIcons.ChevronDown, null, Modifier.size(18.dp).rotate(if (open) 180f else 0f), tint = Mts.InkMuted)
         }
         if (open) {
