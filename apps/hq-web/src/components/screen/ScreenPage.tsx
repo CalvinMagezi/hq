@@ -61,6 +61,8 @@ export function ScreenPage({ computer, onComputer }: { computer: string | undefi
   const all = screens.data?.computers ?? []
   const usable = screenTargets(all)
   const chosen = usable.find((s) => s.id === computer) ?? usable[0]
+  // With one phone and nothing else, the button is still what says which screen this is.
+  const picking = Boolean(chosen?.phone) || usable.length > 1
   const problems = [
     ...all.filter((c) => !c.supported || c.host === chosen?.host).flatMap((c) => (c.host === chosen?.host && chosen.phone ? [] : missingWords(c))),
     ...all.flatMap(phoneWords),
@@ -80,7 +82,7 @@ export function ScreenPage({ computer, onComputer }: { computer: string | undefi
             {screens.isPending && <p className="hq-screen-note a-body-sm">{t('screen_looking')}</p>}
             {screens.isError && <LoadFailed text={failWords(screens.error)} onRetry={() => void screens.refetch()} />}
             {screens.data && usable.length === 0 && <p className="a-body-sm">{t('screen_none')}</p>}
-            {(usable.length > 1 || chosen?.phone) && (
+            {picking && (
               <div className="hq-screen-pick" role="group" aria-label={t('screen_computer')}>
                 {usable.map((s) => (
                   <button key={s.id} type="button" className={`a-btn compact ${s.id === chosen?.id ? '' : 'secondary'}`} aria-pressed={s.id === chosen?.id} onClick={() => onComputer(s.id)}>
