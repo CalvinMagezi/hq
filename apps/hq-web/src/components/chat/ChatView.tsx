@@ -220,6 +220,10 @@ export function ChatView({ active, threadId, openTopic }: Props) {
     />
   )
 
+  const stopEditing = () => {
+    draft.setText(editing?.typed ?? '')
+    setEditing(null)
+  }
   const activeThread = threads.find((t) => t.threadId === activeThreadId)
   const topicOpen = !!topics.opened
   const renderedMessages = useMemo(
@@ -439,10 +443,7 @@ export function ChatView({ active, threadId, openTopic }: Props) {
           <button
             type="button"
             className="a-btn quiet compact"
-            onClick={() => {
-              setEditing(null)
-              draft.setText('')
-            }}
+            onClick={stopEditing}
           >
             <X className="a-ic sm" aria-hidden="true" />
             {t('chat_stop_editing')}
@@ -461,6 +462,7 @@ export function ChatView({ active, threadId, openTopic }: Props) {
           onSend={(content) => void handleSend(content)}
           onStop={handleStop}
           onEditLast={editLast}
+          onCancelEdit={editing ? stopEditing : undefined}
           running={!!liveTurn}
           canQueue={outboxChat.enabled && !!activeThreadId && !editing && !replyTo && !offRecord}
           replyTo={replyTo ? { role: replyTo.role, text: replyTo.content } : null}

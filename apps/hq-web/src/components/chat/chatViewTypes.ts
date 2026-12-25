@@ -7,6 +7,8 @@ export interface Editing {
   /** The edited message's marks, kept on its replacement. */
   replyTo?: string
   offRecord?: boolean
+  /** What was half typed in the box when the edit began; it comes back when the edit ends. */
+  typed?: string
 }
 
 /** How a message goes out beyond its words: what it answers, and whether it is off the record. */

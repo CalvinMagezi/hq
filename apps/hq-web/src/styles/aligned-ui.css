@@ -379,6 +379,7 @@ textarea.a-input{min-height:96px;resize:vertical}
 .a-search{display:flex;align-items:center;gap:12px;min-height:52px;padding:0 8px 0 18px;border-radius:26px;background:var(--surface-100);border:1px solid var(--line);color:var(--ink-muted)}
 .a-search input{flex:1 1 0;min-width:0;height:48px;background:none;border:0;outline:0;font:400 16px/24px var(--font-sans);color:var(--ink)}
 .a-search input::placeholder{color:var(--ink-muted);opacity:1}
+.a-search input:focus-visible{outline:0}
 .a-search:focus-within{border:2px solid var(--focus-ring);padding-left:17px}
 
 /* ---------- switch, check box, radio card ---------- */

@@ -194,6 +194,10 @@ body {
   margin-bottom: 1em;
 }
 
+/* A tick box is its own marker. */
+.markdown-viewer li:has(> input[type='checkbox']:first-child),
+.markdown-viewer li:has(> p:first-child > input[type='checkbox']:first-child) { list-style: none; }
+
 .markdown-viewer ol {
   list-style-type: decimal;
   padding-left: 2em;

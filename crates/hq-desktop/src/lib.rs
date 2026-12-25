@@ -24,6 +24,7 @@ mod links_gen;
 pub mod logfile;
 pub mod menu;
 pub mod mods;
+pub mod outside_links;
 pub mod pairing;
 pub mod plain;
 pub mod port_holder;

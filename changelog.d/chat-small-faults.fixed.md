@@ -1,0 +1,1 @@
+Links in the chat and in notes open in your browser from the Mac app, where they did nothing before (this needs the new Mac app). In the chat, links you type are clickable, a search result keeps its Close button in view and reads without Markdown marks, Esc stops editing without losing what you had typed, and the side pane no longer covers the message box on a half-screen window.

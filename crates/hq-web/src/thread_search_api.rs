@@ -232,7 +232,11 @@ pub(crate) async fn search_threads_handler(
                 .map(|hit| {
                     let (thread_title, in_main) = chat(&hit.thread_id);
                     MatterResult {
-                        snippet: hq_db::chat_snippet::snippet(&hit.summary, &text, MATTER_SNIPPET),
+                        snippet: hq_db::chat_snippet::snippet(
+                            &hq_db::chat_snippet::readable(&hit.summary),
+                            &text,
+                            MATTER_SNIPPET,
+                        ),
                         fold_ref: hit.fold_ref,
                         thread_id: hit.thread_id,
                         thread_title,
@@ -250,7 +254,7 @@ pub(crate) async fn search_threads_handler(
                     let message_id = hit.message.message_id.clone();
                     MessageResult {
                         snippet: hq_db::chat_snippet::snippet(
-                            &hit.message.content,
+                            &hq_db::chat_snippet::readable(&hit.message.content),
                             &text,
                             MESSAGE_SNIPPET,
                         ),
