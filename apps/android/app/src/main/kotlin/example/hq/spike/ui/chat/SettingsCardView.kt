@@ -67,6 +67,8 @@ private val ChoiceShape = RoundedCornerShape(20.dp)
  */
 @Composable
 fun SettingsCardHost(id: String, onOpenLink: (String) -> Unit, modifier: Modifier = Modifier) {
+    // The signature is drawn, not picked from rows, so it has a card of its own.
+    if (id == SignaturePad.CARD) return SignatureCardHost(modifier)
     val context = LocalContext.current
     val client = remember { HqServices.get(context).client }
     val scope = rememberCoroutineScope()

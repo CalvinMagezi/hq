@@ -13,7 +13,9 @@ import {
   staysOpen,
   stepped,
 } from '~/lib/settingsCards'
+import { SIGNATURE_CARD } from '~/lib/signature'
 import { t } from '~/strings'
+import { SignatureCard } from './SignatureCard'
 
 type State =
   | { kind: 'loading' }
@@ -30,6 +32,11 @@ const PHONE_CARDS = new Set(['calendar'])
  * read is refused by HQ, and the card shows itself again as it is.
  */
 export function SettingsCard({ id }: { id: string }) {
+  // The signature is drawn, not picked from rows, so it has a card of its own.
+  return id === SIGNATURE_CARD ? <SignatureCard /> : <RowsCard id={id} />
+}
+
+function RowsCard({ id }: { id: string }) {
   const [state, setState] = useState<State>({ kind: 'loading' })
   const alive = useRef(true)
 

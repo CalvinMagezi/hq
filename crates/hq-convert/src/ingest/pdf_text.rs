@@ -113,6 +113,55 @@ pub fn read(bytes: &Arc<Vec<u8>>) -> Result<Parsed, ConvertError> {
     Ok(parsed)
 }
 
+/// One run of words on a page, where it is in points from the top left of the page as shown.
+pub(crate) struct Placed {
+    pub text: String,
+    pub left: f64,
+    pub right: f64,
+    /// Down to the line the letters stand on.
+    pub baseline: f64,
+}
+
+/// The level text of each page with its place, for a form that has to be written on. A page that
+/// asks for too much drawing comes back empty. Call only on bytes [`pdf_limits::is_sound`] passed.
+pub(crate) fn places(pdf: &Pdf, pages: usize) -> Vec<Vec<Placed>> {
+    let cache = InterpreterCache::new();
+    let mut taken = Letters::default();
+    let (mut work, mut left) = (pdf_limits::Work::default(), MAX_WORK);
+    let mut out = Vec::new();
+    for page in pdf.pages().iter().take(pages) {
+        let Some(more) = work.of_page(page, left) else {
+            out.push(Vec::new());
+            continue;
+        };
+        left -= more;
+        let (width, height) = page.render_dimensions();
+        let mut context = Context::new(
+            page.initial_transform(true).to_kurbo(),
+            Rect::new(0.0, 0.0, f64::from(width), f64::from(height)),
+            &cache,
+            pdf.xref(),
+            InterpreterSettings::default(),
+        );
+        interpret_page(page, &mut context, &mut taken);
+        let lines = taken.end_page().into_iter().filter(|l| l.along.x > 0.99);
+        out.push(
+            lines
+                .map(|l| Placed {
+                    text: l.text,
+                    left: l.left,
+                    right: l.right,
+                    baseline: l.down,
+                })
+                .collect(),
+        );
+        if taken.count >= MAX_LETTERS {
+            break;
+        }
+    }
+    out
+}
+
 /// Lines as plain text whose columns line up, as `pdftotext -layout` writes it, so that tables are
 /// found the way they are with that installed.
 fn on_a_grid(page: &[Line]) -> String {

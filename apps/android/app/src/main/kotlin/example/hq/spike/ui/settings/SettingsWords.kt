@@ -38,7 +38,7 @@ data class SettingsSnapshot(
 )
 
 /** Keys on this phone, Speech model and Connected tools are sections inside Keys, Assistant and Computers; their old names live on in [SettingsRoutes]. */
-enum class SettingsPage { Home, Safety, Keys, Messaging, Devices, Spending, About, Background, KeepRunning, Notifications, Origins, Computers, CaptureWidgets, SetupApp, PairApp, Technical, Noticed, Update, Assistant, Calendar, Contacts, Finance, FinanceReview, Suggests, Reminders, Watches, Memory, Access, Topics, Privacy }
+enum class SettingsPage { Home, Safety, Keys, Messaging, Devices, Spending, About, Background, KeepRunning, Notifications, Origins, Computers, CaptureWidgets, SetupApp, PairApp, Technical, Noticed, Update, Assistant, Calendar, Contacts, Finance, FinanceReview, Suggests, Reminders, Watches, Memory, Access, Lockbox, Topics, Privacy }
 
 /** The Settings row that opens the GitHub connection. */
 const val GITHUB_ROW = "github"
@@ -46,6 +46,7 @@ const val GITHUB_ROW = "github"
 /** The Settings row that opens What HQ suggests; its line is fixed, it needs nothing from HQ to be worded. */
 const val SUGGESTS_ROW = "suggests"
 const val MEMORY_ROW = "memory"
+const val LOCKBOX_ROW = "lockbox"
 
 /** The Settings row that opens Topics; its line is fixed, it needs nothing from HQ to be worded. */
 const val TOPICS_ROW = "topics"
@@ -255,6 +256,7 @@ object SettingsWords {
         HomeRowSpec(SettingsPage.Safety, "shield", R.string.row_safety),
         HomeRowSpec(SettingsPage.Suggests, SUGGESTS_ROW, R.string.row_suggests),
         HomeRowSpec(SettingsPage.Memory, MEMORY_ROW, R.string.row_memory),
+        HomeRowSpec(SettingsPage.Lockbox, LOCKBOX_ROW, R.string.row_lockbox),
     )
 
     val DATA_SPECS: List<HomeRowSpec> = listOf(

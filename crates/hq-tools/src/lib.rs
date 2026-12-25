@@ -14,6 +14,7 @@ pub mod harness_alias;
 pub mod lane_gate;
 pub mod lane_pace;
 pub mod lane_quotas;
+pub mod lockbox;
 pub mod presence;
 pub mod subagent_runs;
 
@@ -83,6 +84,7 @@ pub mod night;
 pub mod note_index;
 pub mod notify;
 pub mod owner_attestation;
+pub mod pdf_form;
 pub mod phone_adb;
 pub mod pr_merge;
 pub mod pr_watch;

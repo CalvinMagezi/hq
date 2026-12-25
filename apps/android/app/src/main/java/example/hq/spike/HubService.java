@@ -437,6 +437,7 @@ public class HubService extends Service {
                 long t0 = System.currentTimeMillis();
                 Process p = launch(gen, pb, isHq);
                 if (p == null) return;
+                if (isHq) handOver(p, SecretStore.lockboxKey(this));
                 Log.i(TAG, name + " started");
                 if (isHq) hubPrefs().edit().putLong(LAST_START, System.currentTimeMillis()).remove(LAST_EXIT).apply();
                 int rc = p.waitFor();
@@ -483,6 +484,15 @@ public class HubService extends Service {
         }
     }
 
+    /** Gives hq the key of its Lockbox as one line and closes the pipe, so hq never waits on it. An hq that ended first says so through its exit. */
+    private static void handOver(Process hq, String key) {
+        try (java.io.OutputStream in = hq.getOutputStream()) {
+            if (key != null) in.write((key + "\n").getBytes(StandardCharsets.US_ASCII));
+        } catch (IOException e) {
+            Log.w(TAG, "the Lockbox key was not handed over: " + e.getClass().getSimpleName());
+        }
+    }
+
     private static boolean pause(int gen, long ms) {
         try {
             Thread.sleep(ms);
@@ -526,6 +536,8 @@ public class HubService extends Service {
         fixed.put("HQ_WEB_AUTH_TOKEN", token(this));
         fixed.put("HQ_WEB_BIND", "127.0.0.1");
         fixed.put("HQ_WS_PORT", String.valueOf(PORT));
+        // The key itself goes over standard input (`handOver`): other programs of this app can read a variable.
+        fixed.put("HQ_LOCKBOX_KEY_STDIN", "1");
         Map<String, String> secrets = SecretStore.load(this);
         fixed.putAll(HubConfig.relaySwitches(secrets));
         pb.environment().putAll(HubConfig.childEnv(secrets, fixed));

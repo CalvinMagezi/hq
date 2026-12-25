@@ -57,6 +57,8 @@ pub(super) const TABLE: &[(&str, &[Trait])] = &[
     ("convert_to_markdown", &[ConnectorConfirm, UntrustedSource]),
     ("file_deliver", &[]),
     ("look_at_image", &[UntrustedSource]),
+    ("pdf_form", &[UntrustedSource]),
+    ("pdf_sign", &[UntrustedSource]),
     ("ocr_extract_text", &[ConnectorConfirm, UntrustedSource]),
     ("vault_export", &[Export]),
     ("vault_export_pdf", &[Export]),
@@ -278,6 +280,9 @@ pub(super) const TABLE: &[(&str, &[Trait])] = &[
     ("github_read", &[UntrustedSource]),
     ("web_fetch", &[UntrustedSource, SeenUrlSource, NoticeR1, EagerPhone]),
     ("web_search", &[UntrustedSource, SeenUrlSource, EagerPhone, CapabilityFloor]),
+    // lockbox
+    ("lockbox", &[]),
+    ("lockbox_call", &[UntrustedSource, Outward, OwnerAttested]),
     // workspace
     ("google_workspace", &[ConnectorConfirm, UntrustedSource, ZoneB, Outward]),
     // (the chat's own tools, not HqTools)

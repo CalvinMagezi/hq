@@ -1,0 +1,72 @@
+package example.hq.spike.data
+
+import org.json.JSONArray
+import org.json.JSONObject
+
+/** One key in the Lockbox: what it is called and the only places it goes. HQ never sends the value to any app. */
+data class LockboxItem(val name: String, val label: String, val sites: List<String>, val on: Boolean)
+
+/** Somebody other than HQ and the owner who may use an item. [who] goes back to HQ as it came. */
+data class LockboxPermission(val who: JSONObject, val whoName: String, val item: String, val mayChange: Boolean)
+
+data class LockboxUse(val at: Long, val who: String, val item: String, val what: String, val ok: Boolean)
+
+data class LockboxState(
+    val items: List<LockboxItem>,
+    val shut: Boolean,
+    /** Why nothing in it can be used now, in HQ's words. */
+    val trouble: String?,
+    val permissions: List<LockboxPermission>,
+    val uses: List<LockboxUse>,
+) {
+    fun labelOf(name: String): String = items.firstOrNull { it.name == name }?.label ?: name
+}
+
+/** A key to put in. The values are in this object and the request only; its words never carry them. */
+class NewLockboxKey(val name: String, val label: String, val sites: List<String>, val sendAs: String, val values: Map<String, String>, val replace: Boolean) {
+    override fun toString() = "NewLockboxKey($name)"
+}
+
+/** `GET /api/lockbox`. Every change below answers with the same whole state. */
+suspend fun HqClient.lockbox(): LockboxState = send(authed("/api/lockbox").build(), parse = ::parseLockbox)
+
+suspend fun HqClient.putLockboxKey(key: NewLockboxKey): LockboxState = lockboxPost(
+    "items",
+    JSONObject().put("name", key.name).put("label", key.label).put("sites", JSONArray(key.sites)).put("send_as", key.sendAs)
+        .put("values", JSONObject(key.values)).put("replace", key.replace),
+)
+
+suspend fun HqClient.removeLockboxKey(name: String): LockboxState =
+    send(authed("/api/lockbox/items/${encoded(name)}").delete().build(), parse = ::parseLockbox)
+
+suspend fun HqClient.switchLockboxKey(name: String, on: Boolean): LockboxState = lockboxPost("items/${encoded(name)}/on", JSONObject().put("on", on))
+
+suspend fun HqClient.shutLockbox(shut: Boolean): LockboxState = lockboxPost("shut", JSONObject().put("shut", shut))
+
+suspend fun HqClient.takeBackLockbox(p: LockboxPermission): LockboxState =
+    lockboxPost("permissions/remove", JSONObject().put("who", p.who).put("item", p.item))
+
+private suspend fun HqClient.lockboxPost(path: String, body: JSONObject): LockboxState =
+    send(authed("/api/lockbox/$path").post(json(body)).build(), parse = ::parseLockbox)
+
+private fun encoded(name: String) = java.net.URLEncoder.encode(name, "UTF-8")
+
+internal fun parseLockbox(text: String): LockboxState {
+    val o = JSONObject(text)
+    return LockboxState(
+        items = o.optJSONArray("items").objects().map { i ->
+            LockboxItem(i.getString("name"), i.optString("label", i.getString("name")), i.optJSONArray("origins").strings().map { it.removePrefix("https://") }, i.optBoolean("on", false))
+        },
+        shut = o.optBoolean("shut", false),
+        trouble = o.optStringOrNull("trouble"),
+        permissions = o.optJSONArray("permissions").objects().mapNotNull { p ->
+            // HQ and the owner need none, so what is listed is always a helper or a device: {"agent": name} or {"device": name}.
+            val who = p.optJSONObject("who") ?: return@mapNotNull null
+            val name = who.optStringOrNull("agent") ?: who.optStringOrNull("device") ?: return@mapNotNull null
+            LockboxPermission(who, name, p.optString("item", ""), p.optString("access", "") == "change")
+        },
+        uses = o.optJSONArray("uses").objects().map { u ->
+            LockboxUse(u.optLong("at", 0), u.optString("who", ""), u.optString("item", ""), u.optString("what", ""), u.optBoolean("ok", false))
+        },
+    )
+}

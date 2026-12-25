@@ -67,14 +67,14 @@ fun TextAction(text: String, enabled: Boolean = true, onClick: () -> Unit) {
 
 /** One labelled line of plain text, with a hint while it is empty. */
 @Composable
-fun PlainField(label: String, value: String, hint: String, enabled: Boolean = true, keyboard: KeyboardType = KeyboardType.Text, onChange: (String) -> Unit) {
+fun PlainField(label: String, value: String, hint: String, enabled: Boolean = true, keyboard: KeyboardType = KeyboardType.Text, fieldModifier: Modifier = Modifier, onChange: (String) -> Unit) {
     val field = RoundedCornerShape(12.dp)
     Column(Modifier.fillMaxWidth().heightIn(min = 64.dp).clip(field).background(Mts.Surface000).border(2.dp, Mts.Line, field).padding(horizontal = 16.dp, vertical = 8.dp)) {
         Text(label, style = HqType.Caption.copy(fontWeight = androidx.compose.ui.text.font.FontWeight.Bold), color = Mts.InkMuted)
         Box {
             if (value.isEmpty()) Text(hint, style = HqType.Body, color = Mts.InkMuted)
             BasicTextField(
-                value, onChange, Modifier.fillMaxWidth(), enabled = enabled, singleLine = true,
+                value, onChange, fieldModifier.fillMaxWidth(), enabled = enabled, singleLine = true,
                 textStyle = HqType.Body.copy(color = Mts.Ink), cursorBrush = SolidColor(Mts.Ink),
                 keyboardOptions = HqKeyboard.Plain.copy(keyboardType = keyboard),
             )

@@ -39,6 +39,7 @@ import { Route as SettingsSpendingRouteImport } from './routes/settings/spending
 import { Route as SettingsSafetyRouteImport } from './routes/settings/safety'
 import { Route as SettingsMessagingRouteImport } from './routes/settings/messaging'
 import { Route as SettingsMemoryRouteImport } from './routes/settings/memory'
+import { Route as SettingsLockboxRouteImport } from './routes/settings/lockbox'
 import { Route as SettingsKeysRouteImport } from './routes/settings/keys'
 import { Route as SettingsGithubRouteImport } from './routes/settings/github'
 import { Route as SettingsFoldersRouteImport } from './routes/settings/folders'
@@ -208,6 +209,11 @@ const SettingsMemoryRoute = SettingsMemoryRouteImport.update({
   path: '/memory',
   getParentRoute: () => SettingsRoute,
 } as any)
+const SettingsLockboxRoute = SettingsLockboxRouteImport.update({
+  id: '/lockbox',
+  path: '/lockbox',
+  getParentRoute: () => SettingsRoute,
+} as any)
 const SettingsKeysRoute = SettingsKeysRouteImport.update({
   id: '/keys',
   path: '/keys',
@@ -334,6 +340,7 @@ export interface FileRoutesByFullPath {
   '/settings/folders': typeof SettingsFoldersRoute
   '/settings/github': typeof SettingsGithubRoute
   '/settings/keys': typeof SettingsKeysRoute
+  '/settings/lockbox': typeof SettingsLockboxRoute
   '/settings/memory': typeof SettingsMemoryRoute
   '/settings/messaging': typeof SettingsMessagingRoute
   '/settings/safety': typeof SettingsSafetyRoute
@@ -382,6 +389,7 @@ export interface FileRoutesByTo {
   '/settings/folders': typeof SettingsFoldersRoute
   '/settings/github': typeof SettingsGithubRoute
   '/settings/keys': typeof SettingsKeysRoute
+  '/settings/lockbox': typeof SettingsLockboxRoute
   '/settings/memory': typeof SettingsMemoryRoute
   '/settings/messaging': typeof SettingsMessagingRoute
   '/settings/safety': typeof SettingsSafetyRoute
@@ -433,6 +441,7 @@ export interface FileRoutesById {
   '/settings/folders': typeof SettingsFoldersRoute
   '/settings/github': typeof SettingsGithubRoute
   '/settings/keys': typeof SettingsKeysRoute
+  '/settings/lockbox': typeof SettingsLockboxRoute
   '/settings/memory': typeof SettingsMemoryRoute
   '/settings/messaging': typeof SettingsMessagingRoute
   '/settings/safety': typeof SettingsSafetyRoute
@@ -485,6 +494,7 @@ export interface FileRouteTypes {
     | '/settings/folders'
     | '/settings/github'
     | '/settings/keys'
+    | '/settings/lockbox'
     | '/settings/memory'
     | '/settings/messaging'
     | '/settings/safety'
@@ -533,6 +543,7 @@ export interface FileRouteTypes {
     | '/settings/folders'
     | '/settings/github'
     | '/settings/keys'
+    | '/settings/lockbox'
     | '/settings/memory'
     | '/settings/messaging'
     | '/settings/safety'
@@ -583,6 +594,7 @@ export interface FileRouteTypes {
     | '/settings/folders'
     | '/settings/github'
     | '/settings/keys'
+    | '/settings/lockbox'
     | '/settings/memory'
     | '/settings/messaging'
     | '/settings/safety'
@@ -832,6 +844,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof SettingsMemoryRouteImport
       parentRoute: typeof SettingsRoute
     }
+    '/settings/lockbox': {
+      id: '/settings/lockbox'
+      path: '/lockbox'
+      fullPath: '/settings/lockbox'
+      preLoaderRoute: typeof SettingsLockboxRouteImport
+      parentRoute: typeof SettingsRoute
+    }
     '/settings/keys': {
       id: '/settings/keys'
       path: '/keys'
@@ -1024,6 +1043,7 @@ interface SettingsRouteChildren {
   SettingsFoldersRoute: typeof SettingsFoldersRoute
   SettingsGithubRoute: typeof SettingsGithubRoute
   SettingsKeysRoute: typeof SettingsKeysRoute
+  SettingsLockboxRoute: typeof SettingsLockboxRoute
   SettingsMemoryRoute: typeof SettingsMemoryRoute
   SettingsMessagingRoute: typeof SettingsMessagingRoute
   SettingsSafetyRoute: typeof SettingsSafetyRoute
@@ -1043,6 +1063,7 @@ const SettingsRouteChildren: SettingsRouteChildren = {
   SettingsFoldersRoute: SettingsFoldersRoute,
   SettingsGithubRoute: SettingsGithubRoute,
   SettingsKeysRoute: SettingsKeysRoute,
+  SettingsLockboxRoute: SettingsLockboxRoute,
   SettingsMemoryRoute: SettingsMemoryRoute,
   SettingsMessagingRoute: SettingsMessagingRoute,
   SettingsSafetyRoute: SettingsSafetyRoute,

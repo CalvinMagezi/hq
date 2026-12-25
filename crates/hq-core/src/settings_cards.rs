@@ -27,8 +27,8 @@ pub const MAX_PER_REPLY: usize = 3;
 pub enum Home {
     /// HQ's own state: config or the owner's preferences. The server describes and changes it.
     Server,
-    /// A preference only the phone holds (the calendar it reads, where a share lands). The server
-    /// names the card; the app draws and writes it on the phone.
+    /// A card the app draws itself (the calendar a phone reads, a pad to sign on). The server only
+    /// names it: there is no card route for it.
     Device,
 }
 
@@ -51,6 +51,9 @@ pub enum Card {
     Spending,
     /// Which calendar HQ saves events to. The phone holds it, so the phone draws and writes it.
     Calendar,
+    /// The signature HQ puts on forms: a pad to draw it on. The app draws the card and saves
+    /// through the signature routes, so the model never sends or sees it.
+    Signature,
 }
 
 impl Card {
@@ -64,6 +67,7 @@ impl Card {
         Card::Briefs,
         Card::Spending,
         Card::Calendar,
+        Card::Signature,
     ];
 
     /// The id the tool, the routes and the apps use.
@@ -77,6 +81,7 @@ impl Card {
             Card::Briefs => "briefs",
             Card::Spending => "spending",
             Card::Calendar => "calendar",
+            Card::Signature => "signature",
         }
     }
 
@@ -97,6 +102,7 @@ impl Card {
             Card::Briefs => "Daily briefs",
             Card::Spending => "Spending limits",
             Card::Calendar => "Calendar",
+            Card::Signature => "Your signature",
         }
     }
 
@@ -115,6 +121,7 @@ impl Card {
                 "a spending limit, lower only (raising one is done on the Spending page)"
             }
             Card::Calendar => "the calendar on your phone that HQ saves events to",
+            Card::Signature => "the signature HQ puts on forms you ask it to sign",
         }
     }
 
@@ -128,7 +135,7 @@ impl Card {
             | Card::Notifications
             | Card::Briefs
             | Card::Spending => Home::Server,
-            Card::Calendar => Home::Device,
+            Card::Calendar | Card::Signature => Home::Device,
         }
     }
 
@@ -144,6 +151,7 @@ impl Card {
             Card::Briefs => "hq://settings/suggests",
             Card::Spending => "hq://settings/spending",
             Card::Calendar => "hq://settings/calendar",
+            Card::Signature => "hq://settings/suggests",
         }
     }
 }

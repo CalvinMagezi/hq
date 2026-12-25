@@ -13,7 +13,7 @@ export interface PendingSecretRequest {
   request_id: string
   thread_id?: string | null
   host: string
-  target_kind: 'repo_env' | 'host_keychain' | 'helper_env' | 'convex_env' | 'vercel_env' | string
+  target_kind: 'lockbox' | 'repo_env' | 'host_keychain' | 'helper_env' | 'convex_env' | 'vercel_env' | string
   cwd: string
   env_file: string
   environment?: string

@@ -48,6 +48,8 @@ pub const FILE_TOOLS: &[&str] = &[
     "convert_from_markdown",
     "vault_export",
     "vault_export_pdf",
+    "pdf_form",
+    "pdf_sign",
     "web_fetch",
 ];
 

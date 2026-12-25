@@ -309,3 +309,82 @@ fn the_owner_is_told_every_kind_of_step_that_still_waits() {
     assert!(told[0].contains("money") && told[0].contains("other people"));
     assert!(told[1].contains("key") && told[1].contains("outside a project"));
 }
+
+fn with_a_key(method: &str, url: &str, body: Value) -> Value {
+    let mut args = json!({"item": "acme", "method": method, "url": url});
+    if !body.is_null() {
+        args["body"] = body;
+    }
+    args
+}
+
+#[test]
+fn a_key_from_the_lockbox_waits_for_money_and_messages_only() {
+    let judged = |args: &Value, outside| judge("lockbox_call", false, args, outside, VAULT);
+    for (method, url, body, clean, after) in [
+        (
+            "GET",
+            "https://api.stripe.com/v1/charges",
+            Value::Null,
+            Verdict::Run,
+            Verdict::Run,
+        ),
+        (
+            "POST",
+            "https://api.stripe.com/v1/customers",
+            json!({}),
+            Verdict::Hold(Step::Money),
+            Verdict::Hold(Step::Money),
+        ),
+        (
+            "POST",
+            "https://api.example.com/v2/payouts",
+            json!({}),
+            Verdict::Hold(Step::Money),
+            Verdict::Hold(Step::Money),
+        ),
+        (
+            "POST",
+            "https://slack.com/api/chat.postMessage",
+            json!({}),
+            Verdict::Hold(Step::Message),
+            Verdict::Hold(Step::Message),
+        ),
+        (
+            "POST",
+            "https://api.example.com/v1/comments",
+            json!({}),
+            Verdict::Hold(Step::Message),
+            Verdict::Hold(Step::Message),
+        ),
+        (
+            "POST",
+            "https://api.example.com/graphql",
+            json!({"query": "mutation { commentCreate(input: {}) { success } }"}),
+            Verdict::Hold(Step::Message),
+            Verdict::Hold(Step::Message),
+        ),
+        (
+            "PATCH",
+            "https://api.example.com/v1/pages/1",
+            json!({"title": "x"}),
+            Verdict::Run,
+            Verdict::Run,
+        ),
+        (
+            "DELETE",
+            "https://api.example.com/v1/pages/1",
+            Value::Null,
+            Verdict::Run,
+            Verdict::Hold(Step::DeleteOutside),
+        ),
+    ] {
+        let args = with_a_key(method, url, body);
+        assert_eq!(judged(&args, false), clean, "{method} {url}");
+        assert_eq!(
+            judged(&args, true),
+            after,
+            "{method} {url} after outside text"
+        );
+    }
+}

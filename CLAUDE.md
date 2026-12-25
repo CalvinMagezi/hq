@@ -118,6 +118,7 @@ assistant loads when it works there. Start from the file nearest the code you ar
 | `crates/hq-edge/CLAUDE.md` | The public forwarder |
 | `crates/hq-finance/CLAUDE.md` | Personal finance from mobile-money messages |
 | `crates/hq-export/CLAUDE.md` | Note export |
+| `crates/hq-lockbox/CLAUDE.md` | Keys and logins |
 | `crates/hq-mcp/CLAUDE.md` | The MCP server |
 | `crates/hq-memory/CLAUDE.md` | The memory system |
 | `crates/hq-net/CLAUDE.md` | The private network |
@@ -255,7 +256,7 @@ a document.
 | `hq-db` | SQLite pool, FTS5, embeddings, graph links |
 | `hq-llm` | LLM provider trait, OpenRouter, Ollama, backend chains |
 | `hq-agent` | Session loop, sub-agents, coding tools, governance, 5-layer context engine (`context/`) |
-| `hq-tools` | HQ tools (vault, tasks, skills, agents, harness sessions, git). Its modules are layered: `crates/hq-tools/layers.toml` gives each top-level module a layer and `tests/layering.rs` fails when one reaches up to a higher layer outside `allowed_back_edges`, a list that only shrinks (a new module needs a layer; `python3 -I scripts/ci/module-graph.py` measures) |
+| `hq-tools` | HQ tools (vault, tasks, skills, agents, harness sessions, git). Its modules are layered: a new top-level module needs a layer in `crates/hq-tools/layers.toml`, and `tests/layering.rs` fails when one reaches up outside `allowed_back_edges`, which only shrinks |
 | `hq-tool-catalogue` | The one list of tools (groups of `ToolSpec`), built for the MCP server and the native chat; a new tool goes into a group there, never a registry |
 | `hq-tool-api` | The `HqTool` trait and `ToolRegistry` (`registry`), shared helpers (`util`). Depends only on `hq-core`; name it as `hq_tool_api::...` |
 | `hq-tools-office` | The `office_file` tool over `hq-suite-adapter`, split out so a Suite change does not rebuild every tool; built under the `suite` feature. Its name and the actions that move an original are in `hq-tool-api::office` |
@@ -274,6 +275,7 @@ a document.
 | `hq-host` | Built-in coding-agent host: pty panes, emulated screen, control socket, state detection |
 | `hq-gate` | Signed TCP transport for the host gate over a private tunnel (Ed25519 challenge, unix only); used by `hq host serve` and the `tcp` host transport |
 | `hq-lease` | Hub term, lease and fence |
+| `hq-lockbox` | Sealed keys and logins |
 | `hq-panics` | What a panic ends |
 | `hq-net` | `hq net`: the WireGuard private plane (keys, subnet, peer store, device configs, QR) and `hq-net-apply`, the Linux-only root applier. Root-only code is `cfg(target_os = "linux")`, not `cfg(unix)` |
 | `hq-pack`, `hq-rights` | Parked: not in the workspace (nothing calls them), kept in git with tests. `docs/techdebt/parked-rights-and-pack.md` |
