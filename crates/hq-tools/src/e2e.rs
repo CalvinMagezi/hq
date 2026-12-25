@@ -26,7 +26,7 @@ use anyhow::{Result, bail};
 use async_trait::async_trait;
 use serde_json::{Map, Value, json};
 
-use crate::agent_host::{AgentHostError, Host, blocking};
+use crate::agent_host::{AgentHostError, Host, OLD_LINK_CODE, blocking};
 use crate::{lockbox, owner_attestation};
 use hq_host::browser_policy;
 use hq_tool_api::registry::HqTool;
@@ -358,6 +358,16 @@ fn login_trouble(args: &Value, only_here: bool) -> Option<String> {
     lockbox::logins::trouble(&list_of(args, "profiles"), &addresses(args), only_here)
 }
 
+/// Why the logins of `names` that are in the Lockbox may not travel to `host`, asked before the owner
+/// is and again before they are opened.
+fn kept_here(host: &Host, names: &[String]) -> Option<String> {
+    if !names.iter().any(|n| lockbox::logins::find(n).is_some()) {
+        return None;
+    }
+    let refused = host.takes_logins().err()?;
+    Some(host_error(host, &refused).to_string())
+}
+
 /// Whether a login is neither in the Lockbox nor on the computer, whose host said what it has. An older
 /// host does not say.
 fn nowhere(name: &str, there: &Value) -> bool {
@@ -388,6 +398,7 @@ fn host_error(host: &Host, e: &AgentHostError) -> anyhow::Error {
             if matches!(
                 code.as_str(),
                 "no_profile"
+                    | OLD_LINK_CODE
                     | "profile_too_open"
                     | "bad_profile"
                     | "bad_target"
@@ -741,14 +752,15 @@ impl HqTool for E2eTool {
         let named = list_of(args, "profiles");
         crate::host_ready::blocked_then(&host, crate::host_ready::Needs::Unlocked, move |host| {
             // A host too old to know how says so to any call, so a look finds out.
-            match host.lane("e2e.list", &json!({})) {
+            let there = match host.lane("e2e.list", &json!({})) {
                 Ok(there) => named
                     .iter()
                     .find(|n| nowhere(n, &there))
                     .map(|n| format!("There is no login named {n:?}: `logins` with the target lists the ones for a site, and the owner adds one in Settings, Lockbox.")),
                 Err(e) if crate::host_ready::too_old(&e) => Some(host_error(host, &e).to_string()),
                 Err(_) => None,
-            }
+            };
+            there.or_else(|| kept_here(host, &named))
         })
         .await
     }
@@ -778,7 +790,11 @@ impl HqTool for E2eTool {
         }
         blocking(move || {
             let lent = if starts(&args) {
-                lockbox::logins::lend(list_of(&args, "profiles"), &addresses(&args))?
+                let names = list_of(&args, "profiles");
+                if let Some(why) = kept_here(&host, &names) {
+                    bail!(why);
+                }
+                lockbox::logins::lend(names, &addresses(&args))?
             } else {
                 Map::new()
             };

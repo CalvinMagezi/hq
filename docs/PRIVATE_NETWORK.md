@@ -181,8 +181,15 @@ nothing, so the file reads as before; once a device has the line, an older `hq n
 whole file (it reads it strictly), revokes included. Do not roll `hq` back on the hub while a
 device carries the line; if you must, delete the `keepalive` lines from `peers.toml` first.
 
-`--psk` also makes a preshared key for the device. It is shown once, in the config, and kept in
-`peers.toml`. Treat it like a password.
+Each device also gets a preshared key. WireGuard's own key agreement can be recorded today and opened
+later with a quantum computer; the preshared key closes that. It is shown once, in the config, and kept
+in `peers.toml`. Treat it like a password, and take it to the device from this screen (the QR code) or
+over a link that is already quantum safe, never through a chat or an email. `--no-psk` leaves it out.
+
+A device added before this has none, and `hq net peer list` and `hq net status` name it. With the device
+at hand, run `hq net peer secure <label>`: it makes the key, writes the applier's input and prints the
+config again. Only the `PresharedKey` line is new to the device; until it is in the device's own config
+the device is cut off. The same command replaces a key that got out.
 
 A device config always has one peer, the hub, and `AllowedIPs` is the hub's single address. HQ never
 produces a full-tunnel config (`0.0.0.0/0`).
@@ -191,6 +198,7 @@ Other commands:
 
 ```
 hq net peer list              devices, kinds, addresses, short key fingerprints, keepalive
+hq net peer secure <label>    give a device a preshared key, or a new one
 hq net peer revoke <label>    remove a device; its address is retired and hq net never reuses it
 hq net peer forget <address>  retire an address no device owns and remove what the hub has on it
 hq net status                 each device's last handshake

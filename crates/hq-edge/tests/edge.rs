@@ -46,6 +46,11 @@ async fn a_tls_client_reaches_the_device_behind_the_nat_through_the_edge() {
     assert!(response.ends_with(BODY));
     assert_eq!(device.streams(), 1);
     assert_eq!(rig.edge.stats().forwarded, 1);
+    let link = device.connections.lock().unwrap()[0].handshake_data();
+    let agreed = link
+        .and_then(|data| data.downcast::<noq::crypto::rustls::HandshakeData>().ok())
+        .and_then(|data| data.negotiated_key_exchange_group);
+    assert_eq!(agreed, Some(rustls::NamedGroup::X25519MLKEM768));
 
     // A second request reuses the same QUIC connection to the device.
     let (again, _) = https_get(rig.addr(), &connector, &device.name()).await;

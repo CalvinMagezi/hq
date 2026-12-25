@@ -28,6 +28,8 @@ interface Peer {
   name: string
   paired_at: number
   last_seen_at: number | null
+  /** Whether the newest connection agreed quantum-safe keys; null before there was one. */
+  quantum_safe: boolean | null
 }
 export interface Forward {
   service: string
@@ -185,13 +187,19 @@ function seenWords(peer: Peer): string {
   return t('dev_row', { id: peer.short_id, seen: agoWords(peer.last_seen_at, nowSeconds()) })
 }
 
+/** Says which links the Lockbox sends logins over. Nothing until there was a connection to judge. */
+function linkWords(safe: boolean | null): string {
+  if (safe === null) return ''
+  return ` · ${t(safe ? 'dev_link_safe' : 'dev_link_old')}`
+}
+
 function peerRow(peer: Peer): HTMLElement {
   const item = el('div', '', 'a-li')
   const label = el('div', '', 'a-li-main')
   const known = hostRows.get(peer.name)
   const words = known ? hostStateWords(known.state, known.last_seen, nowSeconds()) : null
   // The state says when it was seen, so the line under the name does not say it again.
-  label.append(el('b', peer.name), el('span', words ? peer.short_id : seenWords(peer)))
+  label.append(el('b', peer.name), el('span', (words ? peer.short_id : seenWords(peer)) + linkWords(peer.quantum_safe)))
   const remove = button(t('dev_remove'), () => void guarded('devices-error', () => revokePeer(peer)))
   remove.className = 'a-btn compact quiet'
   if (words) item.append(label, el('span', words.text, `a-state ${words.tone}`), remove)

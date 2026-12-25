@@ -1040,6 +1040,8 @@ export const en = {
   dev_just_paired: "Paired with “{name}” ({id}). Check that this is the device you meant.",
   dev_row: "{id} · seen {seen}",
   dev_row_never: "{id} · not seen yet",
+  dev_link_safe: "quantum-safe link",
+  dev_link_old: "older link, update HQ there",
   dev_remove: "Remove",
   dev_shared_title: "Shared with paired devices",
   dev_shared_helpers: "Helpers on this computer",

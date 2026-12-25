@@ -347,7 +347,10 @@ impl Edge {
             .max_concurrent_uni_streams(0u32.into())
             .datagram_receive_buffer_size(None)
             .build();
+        // aws-lc-rs with ML-KEM first, as every bridge endpoint has it: iroh's preset picks ring.
+        let provider = rustls::crypto::aws_lc_rs::default_provider();
         let mut builder = Endpoint::builder(presets::Minimal)
+            .crypto_provider(Arc::new(provider))
             .secret_key(key)
             .relay_mode(relay_mode)
             .transport_config(transport)

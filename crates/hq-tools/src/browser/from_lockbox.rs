@@ -15,8 +15,10 @@ use std::time::{Duration, Instant};
 use anyhow::Result;
 use serde_json::{Map, Value};
 
+use crate::agent_host::Host;
 use crate::lockbox::logins;
 
+use super::host_error;
 use super::sign_in::{steps, types_a_login};
 
 pub(super) const OPEN_FOR: Duration = Duration::from_secs(8 * 60 * 60);
@@ -36,6 +38,20 @@ fn named(args: &Value) -> BTreeSet<String> {
         .filter(|s| s["kind"] == "fill_secret")
         .filter_map(|s| s["secret"]["name"].as_str().map(str::to_string))
         .collect()
+}
+
+/// Whether a login the call types is in the Lockbox, so it has to travel to the computer.
+fn any_here(args: &Value) -> bool {
+    named(args).iter().any(|n| logins::find(n).is_some())
+}
+
+/// Refuses a call whose login would travel to `host` over a link that is not safe for one. Asked
+/// before the owner's card and again before the login is opened.
+pub(super) fn may_travel(host: &Host, args: &Value) -> Result<()> {
+    if any_here(args) {
+        host.takes_logins().map_err(|e| host_error(host, &e))?;
+    }
+    Ok(())
 }
 
 /// Whether every login the call types is in the Lockbox.
@@ -75,8 +91,9 @@ pub(super) fn close_all() {
     open_now().clear();
 }
 
-/// The Lockbox's logins this call types, for the host to type on `origin`.
-pub(super) fn lend(args: &Value, origin: &str) -> Result<Map<String, Value>> {
+/// The Lockbox's logins this call types, for `host` to type on `origin`.
+pub(super) fn lend(host: &Host, args: &Value, origin: &str) -> Result<Map<String, Value>> {
+    may_travel(host, args)?;
     logins::lend(named(args), &[origin.to_string()])
 }
 

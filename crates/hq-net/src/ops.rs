@@ -5,8 +5,8 @@ use crate::device;
 use crate::files;
 use crate::status;
 use crate::store::{
-    Kind, NetError, NewPeer, RETIRED_FILE, Result, Store, add_link, add_peer, remove_link,
-    render_applier_input, revoke_peer,
+    Kind, NetError, NewPeer, RETIRED_FILE, Result, Store, add_link, add_peer, rekey_peer,
+    remove_link, render_applier_input, revoke_peer,
 };
 use std::io::Write;
 use std::path::Path;
@@ -292,6 +292,47 @@ pub fn peer_add(
         )?;
     }
     say(out, &format!("\n{description}"))
+}
+
+/// Gives a device that is on the plane a preshared key and prints its config again. The hub asks
+/// for the key as soon as the applier has run, so the device is cut off until it has it too.
+pub fn peer_secure(
+    store: &Store,
+    spool_dir: &Path,
+    label: &str,
+    with_qr: bool,
+    out: &mut dyn Write,
+) -> Result<()> {
+    let net = store.require_net()?;
+    if store.hub_key_staged() {
+        return Err(staged_key_error(store));
+    }
+    let mut peers = load_peers_noted(store, out)?;
+    let record = rekey_peer(&mut peers, label)?;
+    let description = device::describe(&net, &record, with_qr)?;
+    let checked = checked_input(
+        &net,
+        &peers,
+        &store.load_retired()?,
+        &net.spool_file(spool_dir),
+        Guard::Enforce,
+    )?;
+    say_warnings(out, &checked.warnings)?;
+    say(
+        out,
+        &format!(
+            "Giving \"{label}\" a new preshared key. It is cut off from the plane until the PresharedKey line below is in its own config, so have the device at hand.\n"
+        ),
+    )?;
+    store.save_peers(&peers)?;
+    // The key is saved, so it is shown whatever happens next.
+    let applied = apply(store, spool_dir, out);
+    say(out, &format!("\n{description}"))?;
+    applied.map_err(|e| {
+        NetError(format!(
+            "the new key is saved but NOT yet on the hub: {e}\nFix that, then run: hq net apply"
+        ))
+    })
 }
 
 pub fn peer_revoke(
@@ -593,7 +634,25 @@ pub fn peer_list(store: &Store, out: &mut dyn Write) -> Result<()> {
         net.hub,
         store.load_retired()?.len()
     ));
+    text.push_str(&without_a_key(&peers.peer));
     say(out, &text)
+}
+
+/// Names the devices whose traffic rests on WireGuard's own keys alone, and what to do. Empty when
+/// there is none.
+fn without_a_key(peers: &[crate::store::PeerRecord]) -> String {
+    let bare: Vec<&str> = peers
+        .iter()
+        .filter(|p| p.preshared_key.is_none())
+        .map(|p| p.label.as_str())
+        .collect();
+    if bare.is_empty() {
+        return String::new();
+    }
+    format!(
+        "No preshared key: {}. What they send could be recorded now and opened later with a quantum computer. With the device at hand: hq net peer secure <label>\n",
+        bare.join(", ")
+    )
 }
 
 /// `handshakes` is the output of `wg show <interface> latest-handshakes`, or `None` if it could not
@@ -608,6 +667,7 @@ pub fn peer_status(
     let peers = store.load_peers()?;
     let parsed = handshakes.map(status::parse_handshakes);
     say(out, &status::table(&peers.peer, parsed.as_ref(), now_unix))?;
+    say(out, &without_a_key(&peers.peer))?;
     if handshakes.is_none() {
         say(
             out,
@@ -982,6 +1042,42 @@ mod tests {
                 .contains(&format!("PresharedKey = {psk}"))
         );
         assert!(applier_input(&f).contains(&format!("PresharedKey = {psk}")));
+    }
+
+    #[test]
+    fn a_device_without_a_preshared_key_is_named_until_it_is_given_one() {
+        let f = fixture();
+        run_add(&f, "mac", Kind::Laptop);
+        let shown = |seen: &mut dyn FnMut(&mut Vec<u8>)| {
+            let mut out = Vec::new();
+            seen(&mut out);
+            String::from_utf8(out).unwrap()
+        };
+        let list = shown(&mut |out| peer_list(&f.store, out).unwrap());
+        assert!(list.contains("No preshared key: mac."), "{list}");
+        let status = shown(&mut |out| peer_status(&f.store, None, 100, out).unwrap());
+        assert!(status.contains("No preshared key: mac."), "{status}");
+
+        let secure =
+            || shown(&mut |out| peer_secure(&f.store, &f.spool, "mac", false, out).unwrap());
+        let printed = secure();
+        let first = f.store.load_peers().unwrap().peer[0].clone();
+        let line = format!("PresharedKey = {}", first.preshared_key.as_deref().unwrap());
+        assert!(printed.contains(&line) && printed.contains("cut off"));
+        assert!(applier_input(&f).contains(&line));
+        assert_eq!(first.address, "10.77.0.2", "the device keeps its place");
+        for quiet in [
+            shown(&mut |out| peer_list(&f.store, out).unwrap()),
+            shown(&mut |out| peer_status(&f.store, None, 100, out).unwrap()),
+        ] {
+            assert!(!quiet.contains("No preshared key") && !quiet.contains(&line[15..]));
+        }
+
+        secure();
+        let second = f.store.load_peers().unwrap().peer[0].clone();
+        assert_ne!(first.preshared_key, second.preshared_key);
+        let mut out = Vec::new();
+        assert!(peer_secure(&f.store, &f.spool, "nobody", false, &mut out).is_err());
     }
 
     #[test]

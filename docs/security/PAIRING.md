@@ -35,6 +35,14 @@ alone. The same exchange, under another protocol name, registers a device with a
   the QR code and as copy-paste text; the older `hqpair1.<same body>` form is still read.
 - **Joiner**: the scanning machine. It dials with its own long-term key, so the host learns its id
   from the authenticated connection, not from anything it says.
+- **Session keys**: every connection, for pairing and after it, agrees them with X25519 and ML-KEM-768
+  together (X25519MLKEM768, from aws-lc), so traffic recorded today stays closed to a quantum computer
+  later. Every endpoint starts from `quantum::builder`; iroh's own preset agrees X25519 alone, and a test
+  fails if one is made from it. An older build on the other side still connects, with X25519 alone. What
+  the newest connection agreed is kept on the peer (`bridge_peers.quantum_safe`), written before anything
+  is sent on it, and `hq bridge peers` and the Devices screens show it. The Lockbox sends nothing over an
+  older link (`docs/security/LOCKBOX.md`, "Travelling to another computer"). Endpoint ids stay Ed25519: a
+  signature matters only while the connection is made, so there is nothing to record.
 
 ## 3. Listeners
 

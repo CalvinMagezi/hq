@@ -1287,6 +1287,7 @@ fn list(db: &Database, all: bool, json: bool) -> Result<()> {
                 serde_json::json!({
                     "id": p.id, "name": p.label, "paired_at": p.paired_at,
                     "last_seen_at": p.last_seen_at, "revoked_at": p.revoked_at,
+                    "quantum_safe": p.quantum_safe,
                 })
             })
             .collect();
@@ -1297,7 +1298,12 @@ fn list(db: &Database, all: bool, json: bool) -> Result<()> {
         println!("No paired machines.");
     }
     for p in rows {
-        let state = if p.is_active() { "" } else { "  (revoked)" };
+        let state = match (p.is_active(), p.quantum_safe) {
+            (false, _) => "  (revoked)",
+            (true, Some(true)) => "  quantum-safe link",
+            (true, Some(false)) => "  older link: update HQ on it",
+            (true, None) => "",
+        };
         println!("{}  {}{state}", p.id, printable(&p.label, SHOWN_CHARS));
     }
     Ok(())

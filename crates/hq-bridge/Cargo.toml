@@ -11,7 +11,10 @@ hq-db = { workspace = true }
 hq-lease = { workspace = true }
 # Pinned exactly: the spike's lock file (the phone measurements in docs/plans/native-bridge/spike-f)
 # resolved 1.4.1, and iroh's API still moves between minor versions.
-iroh = "=1.4.1"
+iroh = { version = "=1.4.1", features = ["tls-aws-lc-rs"] }
+# iroh's own transport, for one type: what a finished handshake agreed (`quantum.rs`).
+noq = { version = "=1.4.0", default-features = false, features = ["rustls", "aws-lc-rs"] }
+rustls = { version = "0.23.46", default-features = false, features = ["aws_lc_rs", "prefer-post-quantum", "std"] }
 tokio = { workspace = true }
 anyhow = { workspace = true }
 serde = { workspace = true }

@@ -37,6 +37,8 @@ pub(super) enum Transport {
         /// Private directory holding the shared control sockets; `None` means
         /// every call opens its own connection.
         mux_dir: Option<PathBuf>,
+        /// The only key exchanges allowed (`private_link::ssh_kex`); `None` leaves it to ssh.
+        kex: Option<String>,
     },
     /// The signed TCP gate on a tunnel address (see the `hq-gate` crate).
     Tcp { addr: SocketAddr, key_path: PathBuf },
@@ -97,22 +99,21 @@ impl Transport {
     }
 
     fn without_mux(&self) -> Transport {
-        match self.clone() {
-            Transport::Ssh {
-                target,
-                port,
-                identity_file,
-                gate_command,
-                ..
-            } => Transport::Ssh {
-                target,
-                port,
-                identity_file,
-                gate_command,
-                mux_dir: None,
-            },
-            tcp @ Transport::Tcp { .. } => tcp,
+        let mut fresh = self.clone();
+        if let Transport::Ssh { mux_dir, .. } = &mut fresh {
+            *mux_dir = None;
         }
+        fresh
+    }
+
+    /// This way over ssh, held to the key exchanges in `allowed`. A shared connection may have been
+    /// opened without them, so each call makes its own.
+    pub(super) fn only_kex(&self, allowed: String) -> Transport {
+        let mut held = self.without_mux();
+        if let Transport::Ssh { kex, .. } = &mut held {
+            *kex = Some(allowed);
+        }
+        held
     }
 
     fn command(
@@ -127,11 +128,16 @@ impl Transport {
                 identity_file,
                 gate_command,
                 mux_dir,
+                kex,
             } => {
                 // Arguments travel as JSON on stdin so no remote shell ever
                 // parses prompt text.
                 let payload = serde_json::to_vec(args).map_err(|e| e.to_string())?;
                 let mut c = Command::new(ssh_program);
+                if let Some(kex) = kex {
+                    c.args(["-o", &format!("KexAlgorithms={kex}")]);
+                    c.args(["-o", "ControlMaster=no", "-o", "ControlPath=none"]);
+                }
                 c.args(ssh_args(
                     target,
                     *port,
@@ -578,6 +584,7 @@ mod tests {
             identity_file: None,
             gate_command: "gate".into(),
             mux_dir: Some(dir.path().to_path_buf()),
+            kex: None,
         };
         let runs = |t: &Transport, args: &[&str]| {
             let _ = std::fs::remove_file(&log);

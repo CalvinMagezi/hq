@@ -59,6 +59,10 @@ pub enum AgentHostError {
     Api { code: String, message: String },
 }
 
+/// `AgentHostError::Api` code when the way to a computer is not fit for a login; its message is
+/// written for the owner.
+pub const OLD_LINK_CODE: &str = "old_link";
+
 /// A computer with no sandbox program refuses a normal start. Say what works instead, so the
 /// caller does not try the same thing again.
 pub(crate) fn no_sandbox_hint(error: AgentHostError) -> AgentHostError {

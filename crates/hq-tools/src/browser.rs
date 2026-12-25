@@ -27,7 +27,7 @@ use anyhow::{Result, bail};
 use async_trait::async_trait;
 use serde_json::{Value, json};
 
-use crate::agent_host::{AgentHostError, Host, blocking};
+use crate::agent_host::{AgentHostError, Host, OLD_LINK_CODE, blocking};
 use hq_host::browser_approval;
 use hq_host::browser_policy::{self, Tier};
 use hq_tool_api::registry::HqTool;
@@ -754,6 +754,9 @@ fn host_error(host: &Host, e: &AgentHostError) -> anyhow::Error {
         AgentHostError::Api { code, message } if code == "chrome_not_running" => {
             anyhow::anyhow!("chrome_not_running: {}", clip(message, 300))
         }
+        AgentHostError::Api { code, message } if code == OLD_LINK_CODE => {
+            anyhow::anyhow!("{message}")
+        }
         AgentHostError::Api { code, message } => anyhow::anyhow!("{code}: {}", clip(message, 300)),
     }
 }
@@ -929,7 +932,7 @@ impl HqTool for BrowserTool {
                 params[PINNED_ORIGIN_ARG] = json!(origin);
                 if sign_in::types_a_login(&pinned) {
                     params[browser_policy::LENT_LOGINS] =
-                        Value::Object(from_lockbox::lend(&pinned, &origin)?);
+                        Value::Object(from_lockbox::lend(&host, &pinned, &origin)?);
                 }
             }
             if needs_card && matches!(action.as_str(), "grant" | "lend") && live_profile(&host, &pinned)? != word(&pinned, "profile")

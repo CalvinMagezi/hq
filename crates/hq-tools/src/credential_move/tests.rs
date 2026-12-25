@@ -336,3 +336,27 @@ async fn a_value_is_kept_with_its_own_spaces() {
     let kept = got.secret.get(field::PASSWORD).unwrap();
     assert!(kept == format!(" {} ", r.value));
 }
+
+#[tokio::test]
+async fn over_an_older_link_nothing_is_taken_and_the_owner_is_not_asked() {
+    use crate::agent_host::NativeBackend;
+
+    let r = rig();
+    let name = unique("acme");
+    let args = r.take_args(&[(&name, "alice@example.com")]).await;
+    // `true` stands in for an ssh that knows no quantum-safe key exchange.
+    let host: Host = Arc::new(NativeBackend::remote_with_program(
+        "air",
+        "me@example.com",
+        None,
+        None,
+        "hq host gate",
+        None,
+        "true",
+    ));
+    let actor = actors::agent_key("bot");
+    let call = Call::read(&args).unwrap();
+    let e = r.tool.on(host, call, Some(&actor)).await.unwrap_err();
+    assert!(e.to_string().contains("quantum-safe link"), "{e}");
+    assert!(r.cards().is_empty());
+}

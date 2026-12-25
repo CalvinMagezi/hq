@@ -49,8 +49,6 @@ const RETRY: Duration = Duration::from_secs(30);
 const MAX_BACKOFF: Duration = Duration::from_secs(10 * 60);
 /// A hub that was told is told again this often, in case it lost what it held.
 const REFRESH: Duration = Duration::from_secs(10 * 60);
-/// A hub that does not speak the protocol (an older release) is asked again only this rarely.
-const UNSUPPORTED_RETRY: Duration = Duration::from_secs(60 * 60);
 const EXCHANGE_TIMEOUT: Duration = Duration::from_secs(15);
 const REJECT_SHARE: u32 = 403;
 /// The socket a hub's forward to `name`'s model listens on, in the bridge directory.
@@ -193,20 +191,6 @@ pub async fn announce(dialer: &Dialer, hub: &str, offered: Option<&Offered>) -> 
         .context("the hub did not answer in time")?
 }
 
-/// Whether `e` says the hub does not speak `hq/share/1` (an older release): the handshake
-/// fails on the protocol name (TLS alert 120, "no application protocol").
-pub fn is_unsupported(e: &anyhow::Error) -> bool {
-    let text = format!("{e:#}").to_ascii_lowercase();
-    [
-        "alpn",
-        "no application protocol",
-        "known protocol",
-        "error 120",
-    ]
-    .iter()
-    .any(|needle| text.contains(needle))
-}
-
 /// What the announcer knows about one hub.
 #[derive(Clone)]
 struct Told {
@@ -274,10 +258,6 @@ pub fn spawn_announcer(dialer: Dialer, source: ShareSource, also: Vec<String>) -
                         retry_at: now,
                         backoff: RETRY,
                         refresh_at: now + REFRESH,
-                    },
-                    Err(e) if is_unsupported(&e) => Told {
-                        retry_at: now + UNSUPPORTED_RETRY,
-                        ..state
                     },
                     Err(e) => {
                         tracing::debug!(hub = %hub, "bridge share: {e:#}");

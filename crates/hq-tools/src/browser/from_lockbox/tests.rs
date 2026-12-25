@@ -1,6 +1,7 @@
 use serde_json::json;
 
 use super::*;
+use crate::agent_host::NativeBackend;
 use crate::browser::{needs_owner_card, needs_signed_yes};
 use crate::lockbox::test_logins::{self, PASSWORD};
 
@@ -43,15 +44,26 @@ fn one_yes_covers_a_login_until_it_ends_and_no_other() {
     let upload = json!({"kind": "upload", "ref": "e4", "files": ["/tmp/x"]});
     assert!(needs_owner_card(&call("shop", upload)));
 
-    let lent = lend(&shop, "https://shop.example.com").unwrap();
+    let here: Host = std::sync::Arc::new(NativeBackend::new("/nowhere"));
+    let lent = lend(&here, &shop, "https://shop.example.com").unwrap();
     assert_eq!(lent["shop"]["password"], PASSWORD);
-    let e = lend(&shop, "https://shop.example.org").unwrap_err();
+    let e = lend(&here, &shop, "https://shop.example.org").unwrap_err();
     assert!(e.to_string().contains("may not be sent"), "{e}");
-    let e = lend(&call("old", click.clone()), "https://old.example.com").unwrap_err();
+    let e = lend(
+        &here,
+        &call("old", click.clone()),
+        "https://old.example.com",
+    )
+    .unwrap_err();
     assert!(e.to_string().contains("switched off"), "{e}");
     // One that only that computer has is left to it.
     let own = call("theirs", click);
-    assert!(lend(&own, "https://x.example.com").unwrap().is_empty() && !all_here(&own));
+    assert!(
+        lend(&here, &own, "https://x.example.com")
+            .unwrap()
+            .is_empty()
+            && !all_here(&own)
+    );
     opened(&own);
     assert!(needs_owner_card(&own));
 

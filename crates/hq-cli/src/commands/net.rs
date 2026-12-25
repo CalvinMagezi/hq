@@ -60,8 +60,12 @@ pub enum PeerAction {
         pubkey: String,
         #[arg(long, value_enum, default_value = "laptop")]
         kind: KindArg,
-        /// Also make a preshared key for this device (shown once, in the config)
+        /// Make no preshared key for this device. The key is shown once, in the config, and keeps
+        /// recorded traffic closed to a quantum computer
         #[arg(long)]
+        no_psk: bool,
+        /// Once asked for the preshared key, which every device now gets
+        #[arg(long, hide = true, conflicts_with = "no_psk")]
         psk: bool,
         /// Seconds between the keepalive packets the device sends; 0 for none, or 10 to 300.
         /// Default: 25 for a laptop, none for a phone. A phone that other devices must reach (HQ
@@ -74,6 +78,15 @@ pub enum PeerAction {
         /// The key has the shape of a private key but is a public one (about 1 in 16 public keys do)
         #[arg(long)]
         confirm_public: bool,
+    },
+    /// Give a device that is already on the plane a preshared key, or a new one, and print its
+    /// config again. It is cut off until the key is in its own config
+    Secure {
+        /// The device, as `hq net peer list` shows it
+        label: String,
+        /// Do not print the QR code
+        #[arg(long)]
+        no_qr: bool,
     },
     /// Remove a device; its address is retired and never reused
     Revoke { label: String },
@@ -241,7 +254,8 @@ mod unix {
                         label,
                         pubkey,
                         kind,
-                        psk,
+                        no_psk,
+                        psk: _,
                         keepalive,
                         no_qr,
                         confirm_public,
@@ -251,13 +265,16 @@ mod unix {
                     label: &label,
                     public_key: &pubkey,
                     kind: kind_of(kind),
-                    preshared: psk,
+                    preshared: !no_psk,
                     keepalive,
                     with_qr: !no_qr,
                     confirm_public,
                 };
                 Ok(ops::peer_add(&store, &spool, &request, &mut out)?)
             }
+            NetAction::Peer {
+                action: PeerAction::Secure { label, no_qr },
+            } => Ok(ops::peer_secure(&store, &spool, &label, !no_qr, &mut out)?),
             NetAction::Peer {
                 action: PeerAction::Revoke { label },
             } => Ok(ops::peer_revoke(&store, &spool, &label, &mut out)?),

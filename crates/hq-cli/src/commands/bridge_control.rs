@@ -773,7 +773,7 @@ impl Control {
                         json!({
                             "id": p.id, "name": printable(&p.label, SHOWN_CHARS),
                             "paired_at": p.paired_at, "last_seen_at": p.last_seen_at,
-                            "revoked_at": p.revoked_at,
+                            "revoked_at": p.revoked_at, "quantum_safe": p.quantum_safe,
                         })
                     })
                     .collect();

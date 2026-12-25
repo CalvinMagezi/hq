@@ -141,6 +141,7 @@ pub(super) fn card_facts(
     tab: i64,
     origin: &str,
 ) -> Result<Value> {
+    from_lockbox::may_travel(host, args)?;
     // A login in the Lockbox comes before one of the same name on that computer.
     let mut saved = crate::lockbox::logins::list("");
     if !from_lockbox::all_here(args) {

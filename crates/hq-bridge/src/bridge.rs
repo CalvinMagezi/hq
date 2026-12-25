@@ -8,7 +8,7 @@ use crate::door::{EDGE_ALPN, EdgeDoor, EdgeService, LABEL_BYTES};
 use crate::host::{self, OpenTicket, PairingSpec, Registrar, Tuning};
 use crate::join::{self, JoinOptions, JoinResult, target_from};
 use crate::key::load_or_create_key;
-use crate::seen::{SEEN_EVERY, note_seen, note_up};
+use crate::seen::{SEEN_EVERY, note_keys, note_seen, note_up};
 use crate::services::{SVC_ALPN, ServiceProtocol, Services};
 use crate::setup::{
     Role, SETUP_ALPN, SetupConfig, SetupOutcome, SetupProtocol, SetupState, machine_setup,
@@ -23,7 +23,7 @@ use iroh::{
     Endpoint, EndpointId, RelayMode,
     endpoint::{
         AfterHandshakeOutcome, ConnectError, Connection, ConnectionError, EndpointHooks,
-        RecvStream, SendStream, WeakConnectionHandle, presets,
+        RecvStream, SendStream, WeakConnectionHandle,
     },
     protocol::{AcceptError, ProtocolHandler, Router},
 };
@@ -281,6 +281,12 @@ impl EndpointHooks for ServiceGate {
                 // Every inbound connection from a paired machine passes here, whichever protocol
                 // it speaks, so this is where "last seen" is recorded for all of them.
                 if paired_only.contains(&conn.alpn()) {
+                    if !note_keys(&self.db, conn).await {
+                        return AfterHandshakeOutcome::Reject {
+                            error_code: REJECT_UNAVAILABLE.into(),
+                            reason: REASON_UNAVAILABLE.to_vec(),
+                        };
+                    }
                     note_up(&self.db, conn.remote_id(), direct_addr(conn));
                 }
                 AfterHandshakeOutcome::accept()
@@ -634,6 +640,10 @@ impl Dialer {
         if refused(&self.db, &conn, id).await {
             bail!("{peer} is not a paired peer");
         }
+        if !note_keys(&self.db, &conn).await {
+            conn.close(REJECT_UNAVAILABLE.into(), REASON_UNAVAILABLE);
+            bail!("how this connection is protected could not be recorded; try again");
+        }
         note_up(&self.db, id, direct_addr(&conn));
         Ok(conn)
     }
@@ -737,7 +747,7 @@ impl Bridge {
             services.validate()?;
         }
         let key = load_or_create_key(&cfg.key)?;
-        let mut builder = Endpoint::builder(presets::Minimal)
+        let mut builder = crate::quantum::builder()
             .secret_key(key)
             .dns_resolver(crate::dns::resolver())
             .relay_mode(cfg.relay.clone())
@@ -1284,7 +1294,7 @@ mod tests {
     }
 
     async fn refusing_peer(code: u32, reason: &'static [u8]) -> Endpoint {
-        let peer = Endpoint::builder(presets::Minimal)
+        let peer = Endpoint::builder(iroh::endpoint::presets::Minimal)
             .secret_key(SecretKey::generate())
             .relay_mode(RelayMode::Disabled)
             .clear_ip_transports()

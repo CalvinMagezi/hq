@@ -219,7 +219,12 @@ object PairingWords {
 
     fun peerLine(p: BridgePeer, nowSecs: Long): String {
         val seen = p.lastSeenAt?.let { "seen ${ago(nowSecs - it)}" } ?: "not seen yet"
-        return "${PairLink.shortId(p.id)} · $seen"
+        val link = when (p.quantumSafe) {
+            true -> " · quantum-safe link"
+            false -> " · older link, update HQ there"
+            null -> ""
+        }
+        return "${PairLink.shortId(p.id)} · $seen$link"
     }
 
     fun ago(secs: Long): String {
