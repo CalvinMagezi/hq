@@ -44,6 +44,7 @@ On Linux whoever can read the owner's files can open the Lockbox. Keep the disk 
 Never in a chat. Three ways, and a value typed into any of them goes straight to HQ:
 
 - the masked card HQ shows when it needs a key (`secret_request` with the target `lockbox`),
+- the same card, filed by a helper or an outside agent with `lockbox_request` (below),
 - Settings, Lockbox, in the web app,
 - `hq lockbox add` in a terminal on the machine HQ runs on, which asks without showing what is typed.
 
@@ -133,6 +134,31 @@ A yes counts only when it is signed (`docs/security/OWNER_APPROVAL.md`), is for 
 later one of the same name, and is used up when it becomes a permission. `file` and `save_as` of the
 `google` tool, which read and write the vault, work in HQ's own chat only. The owner takes a permission
 back in Settings, Lockbox.
+
+### Asking from outside
+
+`lockbox_request` is the door for everybody who is not HQ's own chat (a helper, an outside agent with its
+own key). Code: `crates/hq-tools/src/lockbox/request.rs`, `secret_intake/outside.rs`.
+
+- The call is `items` (1 to 5 of `name`, `label`, optional `account`), `sites` (whole https origins),
+  `send_as` (default `typed`, a website login) and `reason`. There is no field for a value: any other
+  field is refused, so a caller cannot send one. With `account` given, the card shows it, it is stored as
+  the account name, and the owner types only the password.
+- Several items share one password the owner types once. That is allowed only as `typed`, with an
+  `account` on every item.
+- The reply is names only: `waiting`, `saved` (with the item names), `declined` or `expired`. A call waits
+  about 25 seconds, then says the card waits in HQ. The same call again finds the same card and files no
+  second; a no is remembered for a day, and one caller has three cards waiting at most.
+- The card's title names who asks (from what the gateway proved, as `lockbox/door.rs` does) and the site.
+  The body lists every item and account, says where it may be typed or sent, and says to dismiss it if
+  the owner did not ask. A hostile site is the main abuse, so read the sites before you type.
+- An item that is there is never replaced for a caller from outside: refused before a card is filed, and
+  checked again when storing. With several items every name is checked before any is stored, and one
+  stored here is taken out if a later one fails.
+- The value goes only through the owner's route (`/api/secrets/fulfill`), which an API key cannot use.
+  The tool shares the web server's own pending store. In a process with no web server (a stdio MCP
+  server) it refuses in plain words, since nobody could answer the card.
+- Stop everything cancels these cards. A decline is kept in memory: a restart forgets it.
 
 ## Passes
 

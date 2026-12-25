@@ -138,6 +138,8 @@ async fn put(
             sites: body.sites.clone(),
             send_as,
             replaces: body.replace,
+            account: None,
+            more: Vec::new(),
         }
         .store(b, &values)?;
         Ok(picture(b))
@@ -241,5 +243,7 @@ async fn disallow(
     .await
 }
 
+#[cfg(all(test, unix))]
+mod request_tests;
 #[cfg(all(test, unix))]
 mod tests;

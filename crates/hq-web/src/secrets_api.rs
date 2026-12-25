@@ -26,6 +26,19 @@ use crate::WsState;
 use crate::auth::WebCredential;
 use crate::error::ApiError;
 
+impl WsState {
+    /// This server's pending-secret store and how it tells the owner's open apps about a new card.
+    /// A tool that files a card for somebody outside HQ's chat (`lockbox_request`) is given this one,
+    /// so the owner's route here is the only way the card is ever fulfilled.
+    pub fn secret_intake(&self) -> hq_tools::secret_intake::SecretIntake {
+        let tx = self.tx.clone();
+        hq_tools::secret_intake::SecretIntake {
+            store: self.secret_requests.clone(),
+            on_created: Some(Arc::new(move |view| broadcast_created(&tx, view))),
+        }
+    }
+}
+
 /// Seam for delivering secrets to a target host (`hq-host` over encrypted RPC in production,
 /// injectable in tests).
 pub trait SecretDeliverer: Send + Sync {

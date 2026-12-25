@@ -62,6 +62,7 @@ pub(crate) const CATALOGUE: &[ToolSpec] = &[
     spec("computer_screen", Surfaces::Chat, computer_screen),
     spec("helper_browser", Surfaces::Mcp, helper_browser),
     spec("test_browser", Surfaces::Mcp, test_browser).db(),
+    spec("lockbox_request", Surfaces::Mcp, lockbox_request).db(),
     spec("background_turns", Surfaces::Both, background_turns).db(),
     spec("subagent_runs", Surfaces::Both, subagent_runs).db(),
     spec("watches", Surfaces::Chat, watches).db(),
@@ -331,6 +332,14 @@ fn helper_browser(_: &ToolServices) -> Tools {
 /// A browser HQ runs for a test, for helpers and outside agents. HQ's own chat has `e2e`.
 fn test_browser(s: &ToolServices) -> Tools {
     vec![Box::new(hq_tools::e2e::TestBrowserTool::new(s.db()))]
+}
+
+/// A card for the owner to put a login or key in the Lockbox, for helpers and outside agents. HQ's
+/// own chat has `secret_request`. It files into the web server's own store, and refuses without one.
+fn lockbox_request(s: &ToolServices) -> Tools {
+    vec![Box::new(
+        hq_tools::lockbox::request::LockboxRequestTool::new(s.db(), s.secret_intake.clone()),
+    )]
 }
 
 fn watch_origin(s: &ToolServices) -> Option<hq_tools::background_turns::WatchOrigin> {

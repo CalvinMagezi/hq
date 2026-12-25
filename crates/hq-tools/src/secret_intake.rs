@@ -46,6 +46,21 @@ pub const MAX_PENDING_REQUESTS: usize = 64;
 /// How long resolved records are kept in memory so repeat calls get `410 Gone` instead of `404`.
 const RESOLVED_KEEP_SECS: i64 = 3600;
 
+mod outside;
+pub use outside::{Keyed, Made};
+
+/// Called when a request is filed, so the web server can tell the owner's open apps.
+pub type CreatedCallback = Arc<dyn Fn(&PendingSecretView) + Send + Sync>;
+
+/// The pending store of the process, and what to do when a card is filed in it. The web server owns
+/// it; a tool that files a card for somebody outside gets the same one, or none in a process with no
+/// web server, since a card nobody can answer is a lie.
+#[derive(Clone)]
+pub struct SecretIntake {
+    pub store: Arc<SecretRequestStore>,
+    pub on_created: Option<CreatedCallback>,
+}
+
 /// Clock seam so tests can advance time deterministically without sleeping.
 pub trait Clock: Send + Sync {
     fn now(&self) -> DateTime<Utc>;
@@ -69,7 +84,20 @@ pub struct SecretVarSpec {
     pub optional: bool,
 }
 
+/// One more item of a request that asks for several. The first is the target's own name and label.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LockboxExtra {
+    pub name: String,
+    pub label: String,
+    /// The account name, shown on the card and stored, so the owner types only the password.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub account: Option<String>,
+}
+
 /// What a `lockbox` request makes. The owner sees all of it on the card before typing anything.
+///
+/// `account` and `more` are for a request from outside (`lockbox_request`). Both default, so a build
+/// that does not know them still reads the card, and its one line (`line`) names every item.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LockboxTarget {
     pub name: String,
@@ -80,13 +108,34 @@ pub struct LockboxTarget {
     /// Something of that name is there already.
     #[serde(default)]
     pub replaces: bool,
+    /// The first item's account name, when the caller gave it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub account: Option<String>,
+    /// Further items that get the same password.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub more: Vec<LockboxExtra>,
 }
 
+/// The most items one request names.
+pub const MAX_LOCKBOX_ITEMS: usize = 5;
+
 impl LockboxTarget {
-    fn item(&self) -> hq_lockbox::NewItem {
-        hq_lockbox::NewItem {
+    /// Every item the request makes, the first one included.
+    pub fn items(&self) -> Vec<LockboxExtra> {
+        let first = LockboxExtra {
             name: self.name.clone(),
             label: self.label.clone(),
+            account: self.account.clone(),
+        };
+        std::iter::once(first)
+            .chain(self.more.iter().cloned())
+            .collect()
+    }
+
+    fn item_of(&self, extra: &LockboxExtra) -> hq_lockbox::NewItem {
+        hq_lockbox::NewItem {
+            name: extra.name.clone(),
+            label: extra.label.clone(),
             kind: if self.send_as == hq_lockbox::SendAs::Nowhere {
                 hq_lockbox::Kind::WebsiteLogin
             } else {
@@ -100,17 +149,34 @@ impl LockboxTarget {
 
     /// Checked and in its normal form, as it will be stored.
     fn checked(&self) -> Result<Self, SecretStoreError> {
-        let meta = self
-            .item()
-            .check(0)
-            .map_err(|e| SecretStoreError::Invalid(e.to_string()))?;
+        let invalid = |e: hq_lockbox::LockboxError| SecretStoreError::Invalid(e.to_string());
+        let mut out = Vec::new();
+        for extra in self.items() {
+            let meta = self.item_of(&extra).check(0).map_err(invalid)?;
+            out.push((meta, extra.account));
+        }
+        let (first, account) = out.remove(0);
         Ok(Self {
-            name: meta.name,
-            label: meta.label,
-            sites: meta.origins,
-            send_as: meta.send_as,
+            name: first.name,
+            label: first.label,
+            sites: first.origins,
+            send_as: first.send_as,
             replaces: self.replaces,
+            account,
+            more: out
+                .into_iter()
+                .map(|(m, account)| LockboxExtra {
+                    name: m.name,
+                    label: m.label,
+                    account,
+                })
+                .collect(),
         })
+    }
+
+    /// Whether the owner types an account name: not when every item came with its own.
+    fn asks_account(&self) -> bool {
+        self.items().iter().any(|i| i.account.is_none())
     }
 
     /// The one line every card shows, old app builds included: what it is and where it may go.
@@ -121,9 +187,17 @@ impl LockboxTarget {
             .iter()
             .map(|s| s.strip_prefix("https://").unwrap_or(s))
             .collect();
+        let items: Vec<String> = self
+            .items()
+            .iter()
+            .map(|i| match &i.account {
+                Some(account) => format!("{} (account {account})", i.name),
+                None => i.name.clone(),
+            })
+            .collect();
         format!(
             "{LOCKBOX_LINE} {}{}, {} only {} {}",
-            self.name,
+            items.join(", "),
             if self.replaces {
                 " (replaces the one there)"
             } else {
@@ -136,18 +210,54 @@ impl LockboxTarget {
     }
 
     /// Puts the values the owner typed into `lockbox`. Returns the names of what was kept.
+    ///
+    /// Several items get the same values. Every name is looked at before the first is stored, and an
+    /// item stored here is taken out again if a later one fails, so a failure leaves none of them.
     pub fn store(
         &self,
         lockbox: &hq_lockbox::Lockbox,
         values: &[(&str, &str)],
     ) -> hq_lockbox::Result<Vec<String>> {
+        let items = self.items();
+        if !self.replaces {
+            for item in &items {
+                if lockbox.meta(&item.name).is_ok() {
+                    return Err(hq_lockbox::LockboxError::Exists(item.name.clone()));
+                }
+            }
+        }
+        let mut kept: Vec<&str> = Vec::new();
+        for item in &items {
+            match self.put_one(lockbox, item, values) {
+                Ok(()) => kept.push(&item.name),
+                Err(e) => {
+                    // Each of these was absent when this began, so taking it out loses nothing.
+                    for name in kept {
+                        let _ = lockbox.remove(name);
+                    }
+                    return Err(e);
+                }
+            }
+        }
+        Ok(values.iter().map(|(n, _)| n.to_string()).collect())
+    }
+
+    fn put_one(
+        &self,
+        lockbox: &hq_lockbox::Lockbox,
+        item: &LockboxExtra,
+        values: &[(&str, &str)],
+    ) -> hq_lockbox::Result<()> {
         let mut secret = hq_lockbox::Secret::new();
         for (name, value) in values {
             secret.set(name, value.trim().to_string())?;
         }
+        if let Some(account) = &item.account {
+            secret.set(hq_lockbox::field::USERNAME, account.clone())?;
+        }
         // An item that turned up since the card was made is not overwritten: the card did not say so.
-        lockbox.put(&self.item(), &secret, self.replaces)?;
-        Ok(values.iter().map(|(n, _)| n.to_string()).collect())
+        lockbox.put(&self.item_of(item), &secret, self.replaces)?;
+        Ok(())
     }
 }
 
@@ -243,6 +353,8 @@ struct Record {
     view: PendingSecretView,
     phase: Phase,
     tx: watch::Sender<Option<SecretResolution>>,
+    /// Set for a request from outside, so the same call finds the same card (`outside`).
+    key: Option<String>,
 }
 
 /// Validates a POSIX environment variable name: `[A-Za-z_][A-Za-z0-9_]*`.
@@ -463,8 +575,8 @@ impl SecretRequestStore {
                     let _ = rec.tx.send(Some(res.clone()));
                     rec.phase = Phase::Resolved(res, now);
                 }
-                Phase::Resolved(_, resolved_at)
-                    if (now - *resolved_at).num_seconds() > RESOLVED_KEEP_SECS =>
+                Phase::Resolved(res, resolved_at)
+                    if (now - *resolved_at).num_seconds() > outside::keep_secs(res, &rec.key) =>
                 {
                     drop_ids.push(id.clone());
                 }
@@ -483,6 +595,15 @@ impl SecretRequestStore {
         req: SecretRequestCreate,
     ) -> Result<(PendingSecretView, watch::Receiver<Option<SecretResolution>>), SecretStoreError>
     {
+        let made = self.create_inner(req, None)?;
+        Ok((made.view, made.rx))
+    }
+
+    fn create_inner(
+        &self,
+        req: SecretRequestCreate,
+        keyed: Option<&outside::Keyed>,
+    ) -> Result<outside::Made, SecretStoreError> {
         if !TARGET_KINDS.contains(&req.target_kind.as_str()) {
             return Err(SecretStoreError::Invalid(format!(
                 "unsupported target_kind {:?}; use one of {}",
@@ -502,10 +623,12 @@ impl SecretRequestStore {
         let mut req = req;
         if let Some(l) = &target.lockbox {
             // What is asked for follows from how it is sent, so a request cannot ask for more.
+            let ask_account = l.asks_account();
             req.vars = l
                 .send_as
                 .fields()
                 .iter()
+                .filter(|(name, _)| ask_account || *name != hq_lockbox::field::USERNAME)
                 .map(|(name, label)| SecretVarSpec {
                     name: name.to_string(),
                     label: Some(label.to_string()),
@@ -547,6 +670,11 @@ impl SecretRequestStore {
         let now = self.clock.now();
         let mut map = self.lock();
         Self::sweep_locked(&mut map, now);
+        if let Some(keyed) = keyed
+            && let Some(found) = outside::find(&map, keyed)?
+        {
+            return Ok(found);
+        }
 
         let open_count = map
             .values()
@@ -582,9 +710,14 @@ impl SecretRequestStore {
                 view: view.clone(),
                 phase: Phase::Pending,
                 tx,
+                key: keyed.map(|k| k.key.clone()),
             },
         );
-        Ok((view, rx))
+        Ok(outside::Made {
+            view,
+            rx,
+            fresh: true,
+        })
     }
 
     /// Lists all active pending requests (oldest first), sweeping expired ones first.

@@ -182,6 +182,8 @@ impl SecretRequestTool {
                 label: text("label").to_string(),
                 sites,
                 send_as: hq_lockbox::SendAs::parse(text("send_as")).map_err(|e| e.to_string())?,
+                account: None,
+                more: Vec::new(),
             }),
             ..Default::default()
         })

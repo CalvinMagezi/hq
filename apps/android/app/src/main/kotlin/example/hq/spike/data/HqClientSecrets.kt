@@ -25,6 +25,8 @@ data class PendingSecret(
     val vars: List<SecretVar>,
     val reason: String,
     val expiresAt: String,
+    /** "item: account" for each Lockbox item whose account name came with the request. */
+    val accounts: List<String> = emptyList(),
 )
 
 /** The metadata-only answer to a fulfil or a cancel. [status] is delivered, cancelled or expired. */
@@ -43,6 +45,9 @@ suspend fun HqClient.pendingSecrets(): List<PendingSecret> =
                 vars = r.optJSONArray("vars").objects().map { v -> SecretVar(v.getString("name"), v.optStringOrNull("label"), v.optBoolean("optional", false)) },
                 reason = r.optString("reason", ""),
                 expiresAt = r.optString("expires_at", ""),
+                accounts = r.optJSONObject("lockbox")?.let { l ->
+                    (listOf(l) + l.optJSONArray("more").objects()).mapNotNull { i -> i.optStringOrNull("account")?.let { a -> "${i.optString("name")}: $a" } }
+                }.orEmpty(),
             )
         }
     }

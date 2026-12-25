@@ -4,6 +4,7 @@ import { t } from '~/strings'
 import {
   cancelSecretRequest,
   fulfillSecretRequest,
+  lockboxAccounts,
   secretReceiptText,
   type PendingSecretRequest,
   type SecretResolution,
@@ -113,6 +114,11 @@ export function SecretRequestCard({ request, onResolved }: SecretRequestCardProp
       <p className="text-xs font-mono break-all a-muted mb-1" data-testid="secret-target">
         {targetLine}
       </p>
+      {lockboxAccounts(request).map((line) => (
+        <p key={line} className="text-xs font-mono break-all a-muted mb-1" data-testid="secret-account">
+          {line}
+        </p>
+      ))}
       <p className="text-xs mb-3" data-testid="secret-reason">
         {request.reason}
       </p>

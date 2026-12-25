@@ -10,12 +10,12 @@ use tower::ServiceExt;
 use crate::WsState;
 use crate::router::create_router;
 
-const TOKEN: &str = "owner-secret-token";
+pub(super) const TOKEN: &str = "owner-secret-token";
 const VALUE: &str = "planted-fake-key-0123456789";
 
 /// One Lockbox for this test process, as in a real one. Each test uses names of its own; the ones
 /// that shut it hold the lock.
-fn lockbox() -> (Arc<Lockbox>, std::path::PathBuf) {
+pub(super) fn lockbox() -> (Arc<Lockbox>, std::path::PathBuf) {
     static DIR: OnceLock<tempfile::TempDir> = OnceLock::new();
     let dir = DIR.get_or_init(|| {
         let tmp = tempfile::tempdir().unwrap();
@@ -28,16 +28,16 @@ fn lockbox() -> (Arc<Lockbox>, std::path::PathBuf) {
     (hq_lockbox::installed().unwrap(), dir.path().to_path_buf())
 }
 
-static TURN: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+pub(super) static TURN: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
-struct Rig {
-    state: Arc<WsState>,
-    app: axum::Router,
-    vault: tempfile::TempDir,
-    db: hq_db::Database,
+pub(super) struct Rig {
+    pub(super) state: Arc<WsState>,
+    pub(super) app: axum::Router,
+    pub(super) vault: tempfile::TempDir,
+    pub(super) db: hq_db::Database,
 }
 
-fn rig() -> Rig {
+pub(super) fn rig() -> Rig {
     lockbox();
     let vault = tempfile::TempDir::new().unwrap();
     let mut state = WsState::new(vault.path().to_path_buf(), None);
@@ -52,7 +52,12 @@ fn rig() -> Rig {
     }
 }
 
-async fn call(app: &axum::Router, method: &str, uri: &str, body: Value) -> (StatusCode, String) {
+pub(super) async fn call(
+    app: &axum::Router,
+    method: &str,
+    uri: &str,
+    body: Value,
+) -> (StatusCode, String) {
     let req = Request::builder()
         .method(method)
         .uri(uri)
@@ -179,6 +184,8 @@ async fn a_key_typed_on_a_card_is_kept_and_is_nowhere_else() {
                 sites: vec!["api.example.com".into()],
                 send_as: hq_lockbox::SendAs::Bearer,
                 replaces: false,
+                account: None,
+                more: Vec::new(),
             }),
             ..Default::default()
         })
