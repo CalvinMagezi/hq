@@ -69,7 +69,7 @@ pub(crate) fn no_sandbox_hint(error: AgentHostError) -> AgentHostError {
             AgentHostError::Api {
                 code,
                 message: format!(
-                    "{message}. A helper can only run there with sandbox \"off\", which only the owner's own HQ chat can ask them to approve. Start it on another computer, or ask the owner to ask for it there."
+                    "{message}. A helper can only run there with sandbox \"none\". If the owner trusts this computer (agent_host.unsandboxed.trusted_hosts), start it again with sandbox \"none\", sandbox_reason, the computer and a named harness. Otherwise only the owner's own HQ chat can ask them to approve it."
                 ),
             }
         }

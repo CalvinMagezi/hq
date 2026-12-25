@@ -109,21 +109,23 @@ pub fn refusal(args: &Value, cfg: &AgentHostConfig) -> Option<String> {
         );
     }
     // A helper, a connector, the handoff key and a team all start helpers on behalf of someone
-    // else. None of them may ask for a wider sandbox than their own, whatever a marker says.
+    // else. None of them may ask for a wider sandbox than their own, whatever a marker says. The
+    // one exception is a connector on a computer the owner listed in `trusted_hosts`.
     let others = [
         super::FROM_SESSION_ARG,
         super::CALLER_SESSION_ARG,
-        super::CONNECTOR_ARG,
+        super::SPAWNED_SESSION_ARG,
         super::HANDOFF_SCOPE_ARG,
         super::TASKS_SCOPE_ARG,
         "team",
     ];
-    if others.iter().any(|k| {
-        args.get(*k)
+    let set = |k: &str| {
+        args.get(k)
             .is_some_and(|v| !v.is_null() && v.as_str().is_none_or(|s| !s.trim().is_empty()))
-    }) {
+    };
+    if others.iter().any(|k| set(k)) || (set(super::CONNECTOR_ARG) && !trusted(args, cfg)) {
         return Some(
-            "A helper started by a helper, a team or a connector always runs in its normal sandbox. Only the owner's own chat can start one without it.".into(),
+            "A helper started by a helper, a team or a connector always runs in its normal sandbox. Only the owner's own chat can start one without it, or a connector on a computer the owner trusts (agent_host.unsandboxed.trusted_hosts).".into(),
         );
     }
     let reason = text(args, REASON_ARG);
@@ -144,6 +146,18 @@ pub fn refusal(args: &Value, cfg: &AgentHostConfig) -> Option<String> {
         );
     }
     None
+}
+
+/// Whether the call names a computer the owner trusts to run unsandboxed helpers without a card.
+/// The computer must be named: HQ never picks one for an unsandboxed start.
+pub fn trusted(args: &Value, cfg: &AgentHostConfig) -> bool {
+    cfg.unsandboxed.trusts(text(args, "host"))
+}
+
+/// How long a start on a trusted computer lasts. Such a computer has no sandbox to fall back to,
+/// so the helper gets the longest an approval may last.
+pub fn trusted_lifetime_secs() -> i64 {
+    i64::from(hq_core::config::UNSANDBOXED_MAX_HOURS) * 3600
 }
 
 /// Whether the owner approved exactly this call: the marker governance sets after a spent
@@ -220,6 +234,8 @@ pub struct Grant {
     /// The web chat that asked, when there is one.
     pub asked_by: Option<String>,
     pub lifetime_secs: i64,
+    /// No card: the computer was in `trusted_hosts`. Taking it off the list ends the helper.
+    pub on_trust: bool,
 }
 
 tokio::task_local! {
@@ -278,6 +294,7 @@ pub fn record_approved(db: &Database, session: &str, grant: &Grant, at: &Where<'
         "host": at.host,
         "cwd": at.cwd,
         "task": at.task,
+        "on_trust": grant.on_trust,
         "expires_at": now + grant.lifetime_secs,
     });
     db.with_conn(|c| {
@@ -344,9 +361,20 @@ pub fn standing(
     session: &str,
     now: i64,
 ) -> Result<Option<Lift>> {
-    Ok(in_force(db, session, now)?
-        .map(|a| a.level)
-        .filter(|level| allowed(cfg, *level)))
+    Ok(db
+        .with_conn(|c| read(c, session))?
+        .filter(|(a, detail)| {
+            now < a.expires_at && allowed(cfg, a.level) && !trust_withdrawn(cfg, detail)
+        })
+        .map(|(a, _)| a.level))
+}
+
+/// Whether the approval rested on a trusted computer that is no longer trusted.
+fn trust_withdrawn(cfg: &AgentHostConfig, detail: &Value) -> bool {
+    detail["on_trust"] == json!(true)
+        && !cfg
+            .unsandboxed
+            .trusts(detail["host"].as_str().unwrap_or_default())
 }
 
 /// Why the approval still on record for `session` no longer counts, if that is so.
@@ -356,7 +384,7 @@ fn over(cfg: &AgentHostConfig, active: &Active, detail: &Value, now: i64) -> Opt
             Some("disabled") => "disabled",
             _ => "revoked",
         })
-    } else if !allowed(cfg, active.level) {
+    } else if !allowed(cfg, active.level) || trust_withdrawn(cfg, detail) {
         Some("disabled")
     } else if now >= active.expires_at {
         Some("expired")
@@ -625,6 +653,7 @@ mod tests {
             reason: "az".into(),
             asked_by: None,
             lifetime_secs: 3600,
+            on_trust: false,
             level: Lift::Wide,
         }
     }
@@ -691,6 +720,63 @@ mod tests {
             a[key] = json!("x");
             assert!(refusal(&a, &cfg()).is_some(), "{key}");
         }
+    }
+
+    #[test]
+    fn a_connector_may_ask_only_for_a_computer_the_owner_trusts() {
+        let mut trusting = cfg();
+        trusting.unsandboxed.trusted_hosts = vec!["termux-box".into()];
+        let mut a = call();
+        a["sandbox"] = json!("none");
+        a["host"] = json!("termux-box");
+        a["_hq_connector"] = json!("Claude");
+        assert!(trusted(&a, &trusting));
+        assert_eq!(refusal(&a, &trusting), None);
+        // Another computer, no computer named, or nothing trusted: still refused.
+        for host in [json!("laptop"), json!("")] {
+            let mut other = a.clone();
+            other["host"] = host;
+            assert!(refusal(&other, &trusting).is_some());
+        }
+        assert!(refusal(&a, &cfg()).is_some());
+        // Trust never reaches a helper, a team or a narrowed key.
+        for key in [
+            "from_session",
+            "_hq_caller_session",
+            "_hq_handoff_scope",
+            "_hq_tasks_scope",
+            "team",
+        ] {
+            let mut proxy = a.clone();
+            proxy[key] = json!("x");
+            assert!(refusal(&proxy, &trusting).is_some(), "{key}");
+        }
+        trusting.unsandboxed.full_enabled = false;
+        assert!(refusal(&a, &trusting).is_some());
+    }
+
+    #[test]
+    fn a_start_on_trust_ends_when_the_computer_is_taken_off_the_list() {
+        let db = Database::open_memory().unwrap();
+        session(&db, "hs-t");
+        let at = Where {
+            harness: "claude-code",
+            host: "termux-box",
+            cwd: "/t",
+            task: None,
+        };
+        let mut on_trust = grant();
+        on_trust.level = Lift::Full;
+        on_trust.on_trust = true;
+        record_approved(&db, "hs-t", &on_trust, &at).unwrap();
+        let now = chrono::Utc::now().timestamp();
+        let mut trusting = cfg();
+        trusting.unsandboxed.trusted_hosts = vec!["termux-box".into()];
+        assert_eq!(
+            standing(&db, &trusting, "hs-t", now).unwrap(),
+            Some(Lift::Full)
+        );
+        assert_eq!(standing(&db, &cfg(), "hs-t", now).unwrap(), None);
     }
 
     #[test]

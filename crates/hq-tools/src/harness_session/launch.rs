@@ -568,24 +568,21 @@ fn launch_is_narrowed(db: &Arc<Database>, l: &Launch<'_>) -> bool {
             })
 }
 
-/// Whether a resumed session is still approved to run unsandboxed. An approval that ran out, or
-/// that the owner switched off in config, is ended here, so the next start is sandboxed. A store
-/// that cannot be read means sandboxed.
+/// Whether a resumed session is still approved to run unsandboxed. An approval that ran out, that
+/// the owner switched off in config, or that rested on a computer no longer trusted, is ended
+/// here, so the next start is sandboxed. A store that cannot be read means sandboxed.
 pub(super) fn still_unsandboxed(
     db: &Arc<Database>,
     session_id: &str,
 ) -> Option<crate::agent_host::Lift> {
-    let cfg = agent_host_config().unsandboxed;
+    let cfg = agent_host_config();
     let now = chrono::Utc::now().timestamp();
-    match super::unsandboxed::in_force(db, session_id, now) {
-        Ok(Some(a))
-            if cfg.enabled && (a.level != crate::agent_host::Lift::Full || cfg.full_enabled) =>
-        {
-            Some(a.level)
-        }
-        Ok(_) => {
-            let disabled = !cfg.enabled || !cfg.full_enabled;
-            let why = if disabled { "disabled" } else { "expired" };
+    match super::unsandboxed::standing(db, &cfg, session_id, now) {
+        Ok(Some(level)) => Some(level),
+        Ok(None) => {
+            let in_time =
+                super::unsandboxed::in_force(db, session_id, now).is_ok_and(|a| a.is_some());
+            let why = if in_time { "disabled" } else { "expired" };
             if let Err(e) = super::unsandboxed::end(db, session_id, why) {
                 tracing::warn!(session = %session_id, error = %e, "could not end an unsandboxed approval");
             }

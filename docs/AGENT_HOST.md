@@ -772,7 +772,9 @@ while true; do HQ_HOST_SUPERVISED=1 hq host serve; sleep 5; done
 ```
 
 Keep the flags you already start it with. Without a sandbox program such a computer also needs
-`--allow-unsandboxed`, and only a helper you approve in HQ's own chat can start there.
+`--allow-unsandboxed`, and a helper there starts only with `sandbox: "none"`: approved in HQ's own
+chat, or from your connector once you list the computer in `agent_host.unsandboxed.trusted_hosts`
+(see "Starting a helper unsandboxed" in `AGENT_SESSIONS.md`).
 
 ### Reloading without stopping terminals
 

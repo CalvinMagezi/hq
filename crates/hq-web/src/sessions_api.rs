@@ -1017,6 +1017,7 @@ mod tests {
             reason: "r".into(),
             asked_by: None,
             lifetime_secs: 3600,
+            on_trust: false,
         };
         let at = Where {
             harness: "claude-code",
