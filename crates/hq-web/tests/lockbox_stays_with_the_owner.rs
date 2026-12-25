@@ -131,6 +131,8 @@ fn a_file_gives_up_a_value_only_on_a_signed_yes() {
             "hq-host/src/gate.rs",
             "hq-host/src/server.rs",
             "hq-tools/src/agent_host/native.rs",
+            // Never asks for one: it refuses the call over a link that is not quantum safe.
+            "hq-tools/src/agent_host/native/private_link.rs",
             "hq-tools/src/credential_move.rs",
         ]
     );
