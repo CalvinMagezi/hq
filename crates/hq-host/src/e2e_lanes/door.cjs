@@ -27,7 +27,10 @@ function publicAddress(host) {
   const name = bare(host);
   if (!publicAddresses.has(name)) {
     const all = net.isIP(name) ? Promise.resolve([{ address: name }]) : dns.promises.lookup(name, { all: true });
-    publicAddresses.set(name, all.then((found) => (found.length > 0 && found.every((a) => !isPrivateIp(a.address)) ? found[0].address : null), () => null));
+    publicAddresses.set(name, all.then((found) => (found.length > 0 && found.every((a) => !isPrivateIp(a.address)) ? found[0].address : null), () => {
+      publicAddresses.delete(name); // a name that did not resolve just now may in a moment
+      return null;
+    }));
   }
   return publicAddresses.get(name);
 }

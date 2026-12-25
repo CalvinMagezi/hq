@@ -504,6 +504,13 @@ impl Lanes {
             self.fetch_driver()?;
             (worker, hello) = self.start_worker(engine)?;
         }
+        if hello["error"] == json!(setup::NO_DRIVER) {
+            worker.kill();
+            return Err((
+                "needs_setup",
+                "the browser driver does not start on this computer: it needs node 20 or newer (nodejs.org)".into(),
+            ));
+        }
         if hello["hello"] != json!("ekyuma") || hello["protocol"] != json!(PROTOCOL) {
             worker.kill();
             return Err((

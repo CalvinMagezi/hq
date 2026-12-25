@@ -40,7 +40,7 @@ fn io(what: &str, e: std::io::Error) -> Failure {
 impl Lanes {
     fn node_program(&self) -> Result<PathBuf, Failure> {
         self.node.as_ref().map(PathBuf::from).or_else(|| find("node")).ok_or((
-            "unsupported",
+            "needs_setup",
             "the chromium engine needs node on this computer: install it (nodejs.org), then ask again"
                 .to_string(),
         ))
@@ -80,7 +80,7 @@ impl Lanes {
                 Ok(Some(status)) if status.success() => return Ok(()),
                 Ok(Some(_)) | Err(_) => {
                     return Err((
-                        "unsupported",
+                        "needs_setup",
                         format!(
                             "this computer could not fetch the browser driver (playwright-core {DRIVER_VERSION} from npm). Check that it is online, then ask again"
                         ),
@@ -104,7 +104,7 @@ fn start_fetch(node: &Path, dir: &Path) -> Result<Child, Failure> {
     let beside = node.with_file_name("npm");
     let npm = Some(beside).filter(|p| p.is_file()).or_else(|| find("npm"));
     let npm = npm.ok_or((
-        "unsupported",
+        "needs_setup",
         "the browser driver is fetched with npm, which is not on this computer: install node with npm, then ask again"
             .to_string(),
     ))?;

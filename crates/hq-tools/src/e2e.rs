@@ -394,6 +394,7 @@ fn host_error(host: &Host, e: &AgentHostError) -> anyhow::Error {
                     | "too_many_lanes"
                     | "no_lane"
                     | "setting_up"
+                    | "needs_setup"
                     | "locked_down"
                     | "lane_timeout"
                     | "lane_gone"
