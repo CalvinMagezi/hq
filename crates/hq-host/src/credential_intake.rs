@@ -85,24 +85,50 @@ fn place(home: &Path, path: &str) -> Result<PathBuf, ErrorBody> {
     };
     let gone = |_| err("not_found", "there is no such folder on this computer");
     let real = folder.canonicalize().map_err(gone)?.join(name);
-    let home = home.canonicalize().map_err(gone)?;
-    let inside = real
-        .strip_prefix(&home)
-        .map_err(|_| err("not_here", "only files in the owner's home folder are read"))?;
-    let mut parts = inside
+    allowed(home, &real)?;
+    Ok(real)
+}
+
+/// Whether the real place `path` is one files are read from.
+fn allowed(home: &Path, path: &Path) -> Result<(), ErrorBody> {
+    let elsewhere = || err("not_here", "only files in the owner's home folder are read");
+    let home = home.canonicalize().map_err(|_| elsewhere())?;
+    let inside = path.strip_prefix(&home).map_err(|_| elsewhere())?;
+    let parts: Vec<String> = inside
         .components()
-        .map(|c| c.as_os_str().to_string_lossy().into_owned());
-    if inside.starts_with("Library") || parts.any(|p| p.starts_with('.')) {
+        .map(|c| c.as_os_str().to_string_lossy().into_owned())
+        .collect();
+    // A Mac's disk reads `library` as `Library`.
+    let library = parts
+        .first()
+        .is_some_and(|p| p.eq_ignore_ascii_case("Library"));
+    if library || parts.iter().any(|p| p.starts_with('.')) {
         return Err(err(
             "not_here",
             "hidden places and Library hold what programs use themselves, so nothing is moved from there",
         ));
     }
-    Ok(real)
+    Ok(())
+}
+
+/// Where an open file really is, from the system and not from the path that opened it.
+#[cfg(target_vendor = "apple")]
+fn opened_at(file: &File) -> Option<PathBuf> {
+    use std::os::unix::ffi::OsStringExt;
+    let path = rustix::fs::getpath(file).ok()?;
+    Some(PathBuf::from(std::ffi::OsString::from_vec(
+        path.into_bytes(),
+    )))
+}
+
+#[cfg(not(target_vendor = "apple"))]
+fn opened_at(file: &File) -> Option<PathBuf> {
+    use std::os::fd::AsRawFd;
+    std::fs::read_link(format!("/proc/self/fd/{}", file.as_raw_fd())).ok()
 }
 
 /// The file's text and its SHA-256, both from one open handle.
-fn text_of(path: &Path) -> Result<(String, String), ErrorBody> {
+fn text_of(home: &Path, path: &Path) -> Result<(String, String), ErrorBody> {
     let not_a_file = || {
         err(
             "not_a_file",
@@ -127,6 +153,8 @@ fn text_of(path: &Path) -> Result<(String, String), ErrorBody> {
     if !meta.is_file() {
         return Err(not_a_file());
     }
+    // A folder on the way may have become a link between the check and the opening.
+    allowed(home, &opened_at(&file).ok_or_else(not_a_file)?)?;
     let mut bytes = Vec::new();
     file.take(MAX_BYTES + 1)
         .read_to_end(&mut bytes)
@@ -144,7 +172,7 @@ fn text_of(path: &Path) -> Result<(String, String), ErrorBody> {
 
 fn look(home: &Path, p: &LookParams) -> Result<Value, ErrorBody> {
     let path = place(home, &p.path)?;
-    let (text, sha256) = text_of(&path)?;
+    let (text, sha256) = text_of(home, &path)?;
     let mut findings = finder::look(&text);
     let left_out = findings.len().saturating_sub(MAX_FINDINGS);
     findings.truncate(MAX_FINDINGS);
@@ -164,7 +192,7 @@ fn take(home: &Path, p: &TakeParams) -> Result<Value, ErrorBody> {
             "the file is not what it was at the look; look again",
         )
     };
-    let (text, sha256) = text_of(&place(home, &p.path)?)?;
+    let (text, sha256) = text_of(home, &place(home, &p.path)?)?;
     if sha256 != p.sha256 {
         return Err(changed());
     }
@@ -258,6 +286,14 @@ mod tests {
             ("~/Documents/.keys/notes.md", "not_here"),
             ("~/Documents/.env", "not_here"),
             ("~/Library/notes.md", "not_here"),
+            (
+                "~/library/notes.md",
+                if cfg!(target_os = "macos") {
+                    "not_here"
+                } else {
+                    "not_found"
+                },
+            ),
             ("~/Documents/keys/notes.md", "not_here"),
             ("~/Documents/link.md", "not_a_file"),
             ("~/Documents", "not_a_file"),
@@ -267,6 +303,18 @@ mod tests {
         ] {
             assert_eq!(look_at(&home, path).unwrap_err().code, code, "{path}");
         }
+    }
+
+    #[test]
+    fn a_folder_that_became_a_link_after_the_check_gives_nothing() {
+        let (_tmp, home) = home();
+        std::fs::create_dir_all(home.join(".keys")).unwrap();
+        std::fs::write(home.join(".keys/notes.md"), note()).unwrap();
+        std::fs::write(home.join("Documents/notes.md"), note()).unwrap();
+        let checked = place(&home, "~/Documents/notes.md").unwrap();
+        std::fs::remove_dir_all(home.join("Documents")).unwrap();
+        std::os::unix::fs::symlink(home.join(".keys"), home.join("Documents")).unwrap();
+        assert_eq!(text_of(&home, &checked).unwrap_err().code, "not_here");
     }
 
     #[test]

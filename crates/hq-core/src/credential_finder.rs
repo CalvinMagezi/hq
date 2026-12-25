@@ -104,7 +104,8 @@ pub struct Finding {
     pub accounts: Vec<Account>,
     /// Whether the declaration applies to multiple distinct accounts.
     pub shared: bool,
-    /// The value holds a space or a backslash, so part of it may be a note or an escape.
+    /// The value holds a space or a backslash, or a quote ends it early: it may not be the password
+    /// exactly.
     pub doubtful: bool,
     wire: Option<Value>,
 }
@@ -247,7 +248,9 @@ pub fn look(text: &str) -> Vec<Finding> {
                     .collect(),
                 shared: hit.accounts.len() > 1,
                 doubtful: hit.kind != Kind::PrivateKey
-                    && text[hit.span.clone()].contains(|c: char| c.is_whitespace() || c == '\\'),
+                    && (goes_on(text, hit)
+                        || text[hit.span.clone()]
+                            .contains(|c: char| c.is_whitespace() || c == '\\')),
                 wire: None,
             };
             finding.protect_wire(&guard);
@@ -273,6 +276,7 @@ pub fn accounts(text: &str) -> Vec<Account> {
                 .get(next)
                 .is_none_or(|span| span.start >= m.end())
         })
+        .filter(|m| stands_alone(text, m.range()))
         .filter(|m| seen.insert(m.as_str()))
         .take(MAX_ACCOUNTS)
         .map(|m| Account {
@@ -312,6 +316,31 @@ impl Scan<'_> {
     }
 }
 
+/// Whether an address is a word of its own. In `alice:pass@host` and `p!ss@host` the front of what
+/// looks like an address is a password.
+fn stands_alone(text: &str, address: Range<usize>) -> bool {
+    let before =
+        text[..address.start].trim_end_matches(['<', '(', '[', '|', '\x60', '"', '\'', '*']);
+    let after = text[address.end..].chars().next();
+    before.chars().next_back().is_none_or(char::is_whitespace)
+        && after.is_none_or(|c| c.is_whitespace() || ">)]|\x60\"'*,;.".contains(c))
+}
+
+/// Whether the source goes on right behind a quoted value, as in `'it's'`: then the quote that ended it
+/// may be part of the password.
+fn goes_on(text: &str, hit: &Hit) -> bool {
+    if hit.kind == Kind::UrlPassword {
+        return false;
+    }
+    let rest = &text[hit.span.end..];
+    let behind = rest.trim_start_matches(['\'', '"', '\x60']);
+    behind.len() < rest.len()
+        && behind
+            .chars()
+            .next()
+            .is_some_and(|c| !c.is_whitespace() && !",;.|)]}*".contains(c))
+}
+
 fn push_mask(parts: &mut Vec<String>) {
     if parts.last().is_none_or(|last| last != MASK) {
         parts.push(MASK.to_owned());
@@ -334,7 +363,7 @@ fn display_parts(line: &Line<'_>, mut covered: &[Range<usize>]) -> Vec<String> {
             }
         } else if covered.first().is_some_and(|span| span.start < end) {
             push_mask(&mut parts);
-        } else if caps.name("email").is_some()
+        } else if caps.name("email").is_some() && stands_alone(line.raw, matched.range())
             || caps.name("label").is_some()
             || token.len() == 1 && "#*|:=-".contains(token)
         {
@@ -614,7 +643,16 @@ fn secret_kind(label: &str) -> Option<Kind> {
                 })
         })
     };
-    if suffix(&["password", "passwd", "passphrase", "pass"]) || is_shared(&label) {
+    if suffix(&[
+        "password",
+        "passwd",
+        "passphrase",
+        "passcode",
+        "pass",
+        "pwd",
+        "pw",
+    ]) || is_shared(&label)
+    {
         Some(Kind::Password)
     } else if suffix(&["private_key", "private key"]) {
         Some(Kind::PrivateKey)

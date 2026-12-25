@@ -419,3 +419,28 @@ fn every_address_beside_a_credential_is_listed_and_none_without_one() {
     assert_eq!(found, [(ALICE.into(), 6), ("bob@example.com".into(), 7)]);
     assert!(accounts(&format!("write to {ALICE}")).is_empty());
 }
+
+#[test]
+fn an_address_that_may_be_part_of_a_password_is_not_shown() {
+    let value = planted(&["acme", "-0123"]);
+    for line in [
+        "alice:sunshine@example.com",
+        "proxy alice:sunshine@example.com:8080",
+        "the old one was moon!sunshine@example.com",
+        "Password: \"moon\"sunshine@example.com",
+        "pw: sunshine@example.com",
+        "pwd = sunshine@example.com",
+        "Passcode: sunshine@example.com",
+    ] {
+        let text = format!("# acme\nPassword: {value}\n\n{line}\n");
+        let shown = format!("{:?} {:?}", look(&text), accounts(&text));
+        assert!(!shown.contains("sunshine"), "{line}: {shown}");
+    }
+}
+
+#[test]
+fn a_quote_inside_a_password_is_marked_as_doubtful() {
+    assert!(look("Password: 'moon's light'")[0].doubtful);
+    assert!(look("Password: \"moon\"light\"")[0].doubtful);
+    assert!(!look("Password: \"moonlight\", ask alice")[0].doubtful);
+}

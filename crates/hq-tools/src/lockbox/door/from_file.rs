@@ -3,7 +3,7 @@
 //!
 //! One card names who asks, the file and line, every item and account, and the site. The signed yes is
 //! for exactly that: the file as it was, that value in it and those items. HQ reads the value only
-//! after the yes, puts it away, and then the yes is used up. The value is in no card and no reply.
+//! after the yes, and one yes puts it away once. The value is in no card and no reply.
 
 use hq_lockbox::SendAs;
 use sha2::{Digest, Sha256};
@@ -101,8 +101,8 @@ impl Move {
             "HQ would only send it, over https, to"
         };
         let doubtful = if self.doubtful {
-            " The value there holds a space or a backslash, so part of it may be a note and not the \
-             password itself."
+            " The value there may not be the password exactly: it holds a space or a backslash, or a \
+             quote ends it early, so part of it may be a note."
         } else {
             ""
         };
@@ -129,7 +129,7 @@ pub(crate) fn ask(db: &Database, who: &Who, mv: &Move, reason: &str) -> Result<A
 }
 
 /// Reads the value and puts it away. The yes is read again here, right before `fetch` runs, and is
-/// used up once the items are there.
+/// used up before anything is kept.
 pub(crate) fn store(
     db: &Database,
     lockbox: &Lockbox,
@@ -142,11 +142,14 @@ pub(crate) fn store(
         bail!("the owner's yes to this is over: ask again");
     }
     let value = fetch()?;
+    // Used up before anything is kept: of two calls at once one goes on, and a stop in between counts.
+    if !value_items::consume_approval(db, &key)? {
+        bail!("the owner's yes to this is over: ask again");
+    }
     let field = match mv.target.send_as {
         SendAs::Bearer | SendAs::Header(_) => hq_lockbox::field::KEY,
         SendAs::Basic | SendAs::Nowhere => hq_lockbox::field::PASSWORD,
     };
     mv.target.store(lockbox, &[(field, value.as_str())])?;
-    value_items::consume_approval(db, &key)?;
     Ok(())
 }

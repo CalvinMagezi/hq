@@ -78,8 +78,14 @@ struct Ask {
     reason: String,
 }
 
+/// What a caller could write to end a quoted name early on a card, or to make a link or markup.
+const NOT_ON_A_CARD: &[char] = &['"', '<', '>', '[', ']', '`', '*', '\u{201c}', '\u{201d}'];
+
 pub(crate) fn plain(text: &str, what: &str, max: usize) -> Result<String> {
     let text = text.trim();
+    if text.contains(NOT_ON_A_CARD) {
+        bail!("{what} has no quotes, brackets, backticks or asterisks in it");
+    }
     if text.is_empty() || text.chars().count() > max || hq_db::tasks::has_hidden_chars(text) {
         bail!("{what} is one visible line of up to {max} characters");
     }

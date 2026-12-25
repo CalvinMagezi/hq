@@ -175,6 +175,8 @@ fn planned(name: &str, ask: &Ask, take: &Take) -> Result<from_file::Move> {
     let (Some(seen), true) = (seen, look.sha256 == take.sha256) else {
         bail!("the file is not what it was at that look: look again and take its new id");
     };
+    // The computer's own name for the place goes on the card, and whoever made the folder chose it.
+    let path = request::plain(&look.path, "the file's path", MAX_PATH_CHARS)?;
     let is_in = |list: &[Named], account: &str| list.iter().any(|a| a.name == account);
     let known = target
         .items()
@@ -187,7 +189,7 @@ fn planned(name: &str, ask: &Ask, take: &Take) -> Result<from_file::Move> {
         .collect();
     Ok(from_file::Move {
         computer: crate::helper_setup::place_of(name).to_string(),
-        path: look.path,
+        path,
         sha256: look.sha256,
         id: take.id.clone(),
         line: seen.line,

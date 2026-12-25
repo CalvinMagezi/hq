@@ -274,3 +274,50 @@ async fn a_call_with_a_value_an_unknown_field_or_no_account_is_refused() {
     }
     assert!(r.cards().is_empty());
 }
+
+#[tokio::test]
+async fn two_calls_on_one_yes_store_once_and_a_stop_before_storing_counts() {
+    let r = rig();
+    let name = unique("acme");
+    let args = r.take_args(&[(&name, "alice@example.com")]).await;
+    r.call(args.clone()).await.unwrap();
+    r.approve(0);
+    let (one, two) = tokio::join!(r.call(args.clone()), r.call(args));
+    let saved = |v: &Result<Value>| v.as_ref().is_ok_and(|v| v["status"] == "saved");
+    assert!(saved(&one) != saved(&two), "{one:?} {two:?}");
+
+    let name = unique("acme");
+    let args = r.take_args(&[(&name, "alice@example.com")]).await;
+    r.call(args.clone()).await.unwrap();
+    r.approve(r.cards().len() - 1);
+    // The owner stops everything while the computer reads the file.
+    let (computer, db) = (r.computer.clone(), r.db.clone());
+    let ask: Arc<Ask> = Arc::new(move |method, params| {
+        if method == TAKE {
+            hq_db::approval_requests::revoke_unspent(&db).unwrap();
+        }
+        computer.answer(method, &params)
+    });
+    let actor = actors::agent_key("bot");
+    let call = Call::read(&args).unwrap();
+    let e = r.tool.run("air".into(), ask, call, Some(&actor)).await;
+    assert!(e.unwrap_err().to_string().contains("is over"));
+    assert!(installed().unwrap().meta(&name).is_err());
+}
+
+#[tokio::test]
+async fn names_and_reasons_cannot_pretend_to_be_part_of_the_card() {
+    let r = rig();
+    let good = r.take_args(&[(&unique("acme"), "alice@example.com")]).await;
+    let trick = "x\" for https://good.example.com. [Details](https://evil.example.net)";
+    let mut label = good.clone();
+    label["items"][0]["label"] = json!(trick);
+    let mut account = good.clone();
+    account["items"][0]["account"] = json!(trick);
+    let mut reason = good;
+    reason["reason"] = json!(trick);
+    for bad in [label, account, reason] {
+        assert!(r.call(bad).await.is_err());
+    }
+    assert!(r.cards().is_empty());
+}
