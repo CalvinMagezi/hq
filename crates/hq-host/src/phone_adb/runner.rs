@@ -89,6 +89,11 @@ fn search_path() -> OsString {
     std::env::join_paths(dirs).unwrap_or_default()
 }
 
+/// The `adb` found on that search path.
+pub(super) fn program() -> Option<PathBuf> {
+    crate::exec::find_program("adb", &search_path(), &std::env::temp_dir()).ok()
+}
+
 /// Where the commands run from: a folder that always exists.
 fn workdir() -> String {
     std::env::temp_dir().to_string_lossy().into_owned()

@@ -6,7 +6,11 @@ only way in: `screen.status`, `screen.look`, `screen.act`. It is served by the h
 from two places: `hq-web/src/screen_api.rs` (the owner) and `hq-tools/src/computer_screen.rs` (HQ,
 chat only, one owner card per computer). Keep it out of the MCP registry.
 
-- `x11.rs` and `mac.rs` implement `trait Screen`. Another platform adds a file, not a branch.
+- `x11.rs`, `mac.rs` and `phone.rs` (an Android phone over `adb`) implement `trait Screen`. Another
+  platform adds a file, not a branch.
+- Phones have their own methods (`screen.phone_look`, `screen.phone_act`), so a host too old to know
+  them refuses instead of acting on its own screen. `hq-host/src/screen_phone.rs` finds `adb` and
+  keeps HQ out of some apps unless the call is marked `owner`, which only the web routes do.
 - Test against a real X server: `xvfb-run -a cargo test -p hq-screen -- --ignored`.
 - Coordinates on the wire are fractions of the display (0 to 1), never pixels.
 - A failed action releases whatever it was holding down. Keep that when adding actions.

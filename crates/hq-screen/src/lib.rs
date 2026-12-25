@@ -12,6 +12,7 @@
 //! fails halfway. Who may call is the host's business (`hq-host`: the gate, lockdown).
 
 mod action;
+mod phone;
 mod picture;
 mod run;
 
@@ -25,6 +26,7 @@ mod tests;
 
 pub use action::{Action, Button, Key, Modifier};
 use image::RgbImage;
+pub use phone::{Adb, AdbProgram, Guard, call_phone, phones};
 use serde::Serialize;
 use serde_json::{Value, json};
 
@@ -66,6 +68,10 @@ pub(crate) trait Screen {
     }
     /// Keeps the display on while somebody is looking at it.
     fn wake(&mut self) {}
+    /// Asked before a look (`None`) and before each action: a screen may refuse either.
+    fn may(&mut self, _action: Option<&Action>) -> Result<(), Fail> {
+        Ok(())
+    }
 }
 
 #[cfg(target_os = "linux")]

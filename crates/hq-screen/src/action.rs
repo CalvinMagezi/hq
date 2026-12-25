@@ -48,12 +48,21 @@ pub enum Key {
     End,
     PageUp,
     PageDown,
+    /// A phone's own keys.
+    Back,
+    HomeScreen,
+    Recents,
+    Wake,
     /// F1 to F12.
     Function(u8),
     Char(char),
 }
 
 impl Key {
+    pub(crate) fn is_phone_only(self) -> bool {
+        matches!(self, Key::Back | Key::HomeScreen | Key::Recents | Key::Wake)
+    }
+
     fn parse(name: &str) -> Option<Key> {
         let mut chars = name.chars();
         if let (Some(c), None) = (chars.next(), chars.next()) {
@@ -75,6 +84,10 @@ impl Key {
             "end" => Key::End,
             "pageup" => Key::PageUp,
             "pagedown" => Key::PageDown,
+            "back" => Key::Back,
+            "homescreen" => Key::HomeScreen,
+            "recents" => Key::Recents,
+            "wake" => Key::Wake,
             f => {
                 let n: u8 = f.strip_prefix('f')?.parse().ok()?;
                 (1..=12).contains(&n).then_some(Key::Function(n))?

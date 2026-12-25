@@ -1,11 +1,11 @@
 ---
 audience: owner
 order: 33
-summary: "See a computer's screen and click and type on it from your phone, or let HQ do it."
-updated: 2026-12-24
+summary: "See and control a computer's screen, or a phone plugged into one, yourself or through HQ."
+updated: 2026-12-25
 ---
 
-# Controlling a computer's screen
+# Controlling screens
 
 You can see the screen of any computer HQ is connected to, and click and type on it, from the
 phone app or the web. HQ can do the same in chat. Nothing else is installed: the computer's own HQ
@@ -25,6 +25,22 @@ and the Screen page says there is no screen, run
 restart the service. Wayland is not supported yet.
 
 A computer needs a release with screen control before it shows up as able to do it.
+
+## Set up an Android phone, once
+
+A phone is reached through a computer that HQ is already connected to, over a cable or wireless
+debugging. Nothing is installed on the phone.
+
+1. On the computer, install `adb` (`brew install android-platform-tools` on a Mac).
+2. On the phone, turn on Developer options, then USB debugging.
+3. Plug it in, unlock it, and tap **Allow** on "Allow USB debugging" with "Always allow" ticked.
+
+It then shows on the Screen page as "<model> on <computer>". For no cable, pair it with Android's
+Wireless debugging and `adb connect`; that does not survive a reboot of the phone. iPhones cannot be
+controlled this way.
+
+On a phone, tap taps, hold is a long press, and there are keys for Back, Home, Recent apps and Wake.
+Typing takes plain English characters only. A banking app and some lock screens picture black.
 
 ## From your phone or the web
 
@@ -63,11 +79,20 @@ would not trust it with.
 With **Skip permissions** on there is no card. See
 [security/SKIP_PERMISSIONS.md](security/SKIP_PERMISSIONS.md#screens) for what still waits.
 
+A yes covers one computer, or one phone: saying yes to a computer does not open the phone plugged
+into it.
+
+On a phone HQ is also kept out of money, password and authenticator apps, and HQ's own app and key
+store. It can still press Home to leave one. You are not kept out of anything from the Screen page.
+HQ cannot unlock a locked phone.
+
 The tool is only offered to HQ's own chat. Helpers and outside agents cannot use it.
 
 ## Limits
 
 - A computer in lockdown refuses both looking and clicking.
-- No live video, no finding a button by its name, no phones, no voice yet.
+- No live video, no finding a button by its name, no voice yet.
+- A phone needs a computer next to it. Control with no computer, through the HQ app itself, is not
+  built.
 - A locked Mac or a sleeping laptop lid can stop screen capture. The host keeps the display awake
   while you are looking, but it does not unlock the computer.
