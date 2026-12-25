@@ -2377,6 +2377,34 @@ mod tests {
         assert!(with_quote(&state, Some(&tid), &quoting).starts_with("[Replying to: \"noted\"]"));
     }
     #[tokio::test]
+    async fn the_announced_copy_of_a_reply_keeps_what_it_answers() {
+        let state = test_state();
+        let (tid, asked) = state
+            .db
+            .with_conn(|c| {
+                let t = hq_db::chat::create_thread(c, "t", "user", "user")?.thread_id;
+                let m = hq_db::chat::add_message(c, &t, "assistant", "shall I send it?")?;
+                Ok((t, m.message_id))
+            })
+            .unwrap();
+        let mut rx = state.tx.subscribe();
+        let mut req = request(&tid, "yes, send it", None);
+        req.reply_to = Some(asked.clone());
+        req.off_record = true;
+        handle_chat(&state, req).await;
+
+        let started = loop {
+            let ev = next_event(&mut rx);
+            if ev["type"] == "turn_start" {
+                break ev;
+            }
+        };
+        // Each app swaps its own copy for this one, so a field missing here vanishes from screen.
+        assert_eq!(started["user_message"]["reply_to"], asked);
+        assert_eq!(started["user_message"]["off_record"], true);
+    }
+
+    #[tokio::test]
     async fn an_edit_of_an_off_the_record_message_stays_off_the_record() {
         let state = test_state();
         let (tid, old) = state

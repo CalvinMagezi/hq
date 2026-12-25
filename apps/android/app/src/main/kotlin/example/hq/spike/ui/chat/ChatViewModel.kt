@@ -44,6 +44,7 @@ import kotlinx.coroutines.withTimeoutOrNull
 import online.agenthq.lexicon.WordFix
 import example.hq.spike.data.createNote
 import example.hq.spike.data.note
+import java.time.Instant
 
 class ChatViewModel(app: Application) : AndroidViewModel(app) {
     private val services = HqServices.get(app)
@@ -399,7 +400,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
         val replaced = replaceFrom?.let { id -> s.messages.firstOrNull { it.id == id } }
         _state.update {
             val sent = it.copy(
-                messages = kept + UiMessage(clientId, Speaker.User, text, sending = true, files = sendFiles, replyTo = marks.replyTo ?: replaced?.replyTo, offRecord = marks.offRecord || replaced?.offRecord == true, topic = marks.topic),
+                messages = kept + UiMessage(clientId, Speaker.User, text, sending = true, createdAt = Instant.now().toString(), files = sendFiles, replyTo = marks.replyTo ?: replaced?.replyTo, offRecord = marks.offRecord || replaced?.offRecord == true, topic = marks.topic),
                 failed = false,
                 editing = null,
                 offerResult = null,

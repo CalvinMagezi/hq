@@ -7,6 +7,8 @@ import { ChatBubble } from './ChatBubble'
 import { IdText } from './IdChip'
 import { quotedFor } from './MessageList'
 import { sessionWorkInfo } from '~/lib/workRows'
+import { withDays } from '~/lib/dayRows'
+import { DayLabel } from './TopicRows'
 import type { WatchedSession } from '~/lib/sessionsApi'
 import type { TopicRef } from '~/lib/topicsApi'
 import { pickable } from '~/lib/topicPick'
@@ -77,7 +79,7 @@ export function TopicPane({ opened, sessions, connected, connState, send, outbox
   useEffect(() => setChatSaved(String(newest ?? '')), [newest])
   // What this chat holds that the topic's page has not listed yet. A page opened in the middle stays as it is.
   const tail = useMemo(() => (view.hasNewer ? [] : pendingTail(view.feed.items, chat.messages)), [view.feed.items, view.hasNewer, chat.messages])
-  const rows = useMemo(() => feedRows(view.feed.items, tail), [view.feed.items, tail])
+  const rows = useMemo(() => withDays(feedRows(view.feed.items, tail)), [view.feed.items, tail])
   const lookup = useMemo(() => [...feedMessages(view.feed.items), ...tail], [view.feed.items, tail])
   const count = view.detail?.topic.messageCount ?? lookup.length
   const waiting = outbox.all.filter((e) => e.thread_id === chat.threadId || (e.payload as { topic?: string }).topic === topic.id)
@@ -202,6 +204,7 @@ export function TopicPane({ opened, sessions, connected, connState, send, outbox
                 const info = sessionWorkInfo(sessions, row.sessionId)
                 return <WorkRow key={row.id} id={row.id} messages={row.messages} name={info.name} running={info.running} />
               }
+              if (row.kind === 'day') return <DayLabel key={row.id} at={row.at} />
               if (row.kind !== 'message') return null
               const m = row.message
               return (

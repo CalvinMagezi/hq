@@ -5,7 +5,8 @@ import { t } from '~/strings'
 import { threadApi, toThreadMessage } from '~/lib/threadApi'
 import { getMessageWindow, type MessageWindow } from '~/lib/threadSearchApi'
 import type { ThreadMessage } from '~/store/threadStore'
-import { ChatBubble } from './ChatBubble'
+import { ChatBubble, type Quoted } from './ChatBubble'
+import { quotedFor } from './MessageList'
 import './chat.css'
 import { HqHttpError } from '~/lib/hqAuth'
 import { lockNow } from '~/lib/appLock'
@@ -98,7 +99,7 @@ export function MessageWindowSheet({ threadId, messageId, title, onClose, onOpen
           {win.hasOlder && <LoadButton busy={busy === 'older'} label={t('chat_window_earlier')} onClick={() => void more('older')} />}
           {win.messages.map((m) => (
             <div key={m.messageId} ref={m.messageId === messageId ? targetRef : undefined} className={m.messageId === messageId ? 'hq-window-hit' : undefined} aria-current={m.messageId === messageId ? 'true' : undefined}>
-              <Bubble m={m} />
+              <Bubble m={m} quoted={quotedFor(win.messages, m.replyTo)} />
             </div>
           ))}
           {win.hasNewer && <LoadButton busy={busy === 'newer'} label={t('chat_window_later')} onClick={() => void more('newer')} />}
@@ -108,7 +109,7 @@ export function MessageWindowSheet({ threadId, messageId, title, onClose, onOpen
   )
 }
 
-function Bubble({ m }: { m: ThreadMessage }) {
+function Bubble({ m, quoted }: { m: ThreadMessage; quoted: Quoted | undefined }) {
   return (
     <ChatBubble
       message={{
@@ -126,6 +127,7 @@ function Bubble({ m }: { m: ThreadMessage }) {
         recordedVia: m.recordedVia,
         spoken: m.spoken,
       }}
+      quoted={quoted}
     />
   )
 }

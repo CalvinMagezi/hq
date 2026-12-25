@@ -134,8 +134,9 @@ export function useChatSend(a: Args) {
     // The outbox keeps plain words only. An off-the-record message must never go out as an ordinary
     // one, so it waits in the composer instead.
     if (offRecord || replyTo) {
-      if (offRecord) useHQStore.getState().setSystemNotice(t('chat_off_record_waits'))
-      return offRecord
+      // Said out loud, or pressing send on a reply while HQ is busy looks like nothing happened.
+      useHQStore.getState().setSystemNotice(t(offRecord ? 'chat_off_record_waits' : 'chat_reply_waits'))
+      return true
     }
     const refused = await outboxChat.queue(activeThreadId, content)
     if (refused) {

@@ -26,6 +26,7 @@ export function WorkRow({ id, messages, name, running }: Props) {
   const state = running ? t('work_row_running') : t('work_row_finished')
   const n = updateCount(messages)
   const line = latestLine(messages)
+  const latest = messages[messages.length - 1]
   const sub = line ? tn('work_row_sub', n, { line }) : tn('work_row_sub', n, { line: state })
   return (
     <div className="hq-work" data-running={running || undefined}>
@@ -43,6 +44,7 @@ export function WorkRow({ id, messages, name, running }: Props) {
             {sub}
           </span>
         </span>
+        {latest && <span className="a-cap a-muted hq-work-at">{clockTime(latest.createdAt)}</span>}
         <ChevronDown className={`a-ic sm hq-work-chev${open ? ' is-open' : ''}`} aria-hidden="true" />
       </button>
       {open && (
