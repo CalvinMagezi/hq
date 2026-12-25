@@ -21,6 +21,29 @@ const TOO_OLD: &str = "HQ on that computer is too old to show its screen. Update
 const LOOK_PARAMS: &[&str] = &["display", "max_width", "quality", "since"];
 const ACT_PARAMS: &[&str] = &["display", "actions"];
 
+/// What goes to the host for one look or act: the computer's own screen, or a phone plugged into
+/// it when the page names one. These routes are the owner's, which a phone is told, except while
+/// HQ is at a screen: it could be HQ looking through this page, so the phone keeps its guard.
+fn route(body: &Value, act: bool, hq_driving: bool) -> (&'static str, Value) {
+    let keys = if act { ACT_PARAMS } else { LOOK_PARAMS };
+    let mut params = only(body, keys);
+    let phone = body
+        .get("phone")
+        .and_then(Value::as_str)
+        .unwrap_or_default();
+    let method = match (phone.is_empty(), act) {
+        (true, false) => "screen.look",
+        (true, true) => "screen.act",
+        (false, false) => "screen.phone_look",
+        (false, true) => "screen.phone_act",
+    };
+    if !phone.is_empty() {
+        params["phone"] = json!(phone);
+        params["owner"] = json!(!hq_driving);
+    }
+    (method, params)
+}
+
 fn only(body: &Value, keys: &[&str]) -> Value {
     let mut out = Map::new();
     for key in keys {
@@ -40,6 +63,10 @@ fn host_error(e: AgentHostError) -> ApiError {
             "unsupported"
             | "display"
             | "locked_down"
+            | "adb_missing"
+            | "phone_gone"
+            | "phone_unauthorized"
+            | "screen_denied"
             | "not_leader"
             | "screen_failed"
             | "capture_failed"
@@ -128,7 +155,9 @@ pub(crate) async fn look_handler(
     AxumPath(name): AxumPath<String>,
     Json(body): Json<Value>,
 ) -> Response {
-    forward(name, "screen.look", only(&body, LOOK_PARAMS)).await
+    let driving = hq_tools::computer_screen::driving();
+    let (method, params) = route(&body, false, driving);
+    forward(name, method, params).await
 }
 
 /// `POST /api/screen/{host}/act`: clicks, drags, scrolls and typing.
@@ -136,7 +165,9 @@ pub(crate) async fn act_handler(
     AxumPath(name): AxumPath<String>,
     Json(body): Json<Value>,
 ) -> Response {
-    forward(name, "screen.act", only(&body, ACT_PARAMS)).await
+    let driving = hq_tools::computer_screen::driving();
+    let (method, params) = route(&body, true, driving);
+    forward(name, method, params).await
 }
 
 #[cfg(test)]
@@ -151,6 +182,20 @@ mod tests {
             json!({ "display": 1, "actions": [] })
         );
         assert_eq!(only(&body, LOOK_PARAMS), json!({ "display": 1 }));
+    }
+
+    #[test]
+    fn a_named_phone_goes_to_the_phone_methods_as_the_owner() {
+        let (method, params) = route(&json!({"display": 1, "owner": true, "x": 1}), true, false);
+        assert_eq!((method, params), ("screen.act", json!({"display": 1})));
+        let (method, params) = route(&json!({"phone": "R58AB12", "max_width": 800}), false, false);
+        assert_eq!(method, "screen.phone_look");
+        assert_eq!(
+            params,
+            json!({"max_width": 800, "phone": "R58AB12", "owner": true})
+        );
+        let (_, while_hq_drives) = route(&json!({"phone": "R58AB12"}), false, true);
+        assert_eq!(while_hq_drives["owner"], json!(false));
     }
 
     #[test]

@@ -4,7 +4,7 @@
 use image::{Rgb, RgbImage};
 use serde_json::{Value, json};
 
-use crate::{Button, Display, Fail, Key, Modifier, Screen, run};
+use crate::{Adb, Button, Display, Fail, Key, Modifier, Screen, call_phone, phones, run};
 
 #[derive(Default)]
 struct Fake {
@@ -280,4 +280,181 @@ fn a_real_x_display_takes_a_click_and_typing() {
     assert_eq!(done.unwrap()["done"], 3);
     assert_eq!(typed.unwrap(), "Hello, HQ! {é ☃} 123\nsecond line\n");
     assert_eq!(after.unwrap()["unchanged"], false);
+}
+
+/// An `adb` that writes down what it is asked and answers from a script.
+#[derive(Default)]
+struct FakeAdb {
+    asked: std::cell::RefCell<Vec<String>>,
+    front: String,
+}
+
+impl Adb for FakeAdb {
+    fn run(&self, args: &[&str]) -> Result<Vec<u8>, Fail> {
+        let line = args.join(" ");
+        self.asked.borrow_mut().push(line.clone());
+        Ok(if line.ends_with("window displays") {
+            b"  init=1080x2400 420dpi cur=1081x2401 app=1081x2300\n".to_vec()
+        } else if line.ends_with("screencap -p") {
+            let mut png = std::io::Cursor::new(Vec::new());
+            RgbImage::new(108, 240)
+                .write_to(&mut png, image::ImageFormat::Png)
+                .expect("a small png");
+            png.into_inner()
+        } else if line.contains("mCurrentFocus") {
+            self.front.clone().into_bytes()
+        } else if line.starts_with("devices") {
+            b"List of devices attached\nR58AB12 device usb:1-1 product:x model:SM_N975F\n\
+              192.0.2.7:5555 unauthorized\n-rf device\n"
+                .to_vec()
+        } else {
+            Vec::new()
+        })
+    }
+}
+
+impl FakeAdb {
+    /// What was typed or tapped, without the looks at the screen.
+    fn inputs(&self) -> Vec<String> {
+        let asked = self.asked.borrow();
+        asked
+            .iter()
+            .filter_map(|l| l.strip_prefix("-s S1 shell input ").map(str::to_string))
+            .filter(|l| l != "keyevent 224")
+            .collect()
+    }
+}
+
+fn on_phone(adb: &FakeAdb, actions: Value) -> Result<Value, Fail> {
+    call_phone(
+        adb,
+        "S1",
+        "screen.phone_act",
+        &json!({ "actions": actions }),
+        None,
+    )
+}
+
+#[test]
+fn a_tap_a_hold_a_drag_and_a_scroll_become_the_phones_own_gestures() {
+    let adb = FakeAdb::default();
+    on_phone(
+        &adb,
+        json!([
+            {"type": "click", "x": 0.5, "y": 0.5},
+            {"type": "click", "x": 0.0, "y": 0.0, "button": "right"},
+            {"type": "drag", "x": 0.0, "y": 0.0, "to_x": 1.0, "to_y": 1.0},
+            {"type": "scroll", "x": 0.5, "y": 0.5, "dx": 0, "dy": 3},
+        ]),
+    )
+    .unwrap();
+    assert_eq!(
+        adb.inputs(),
+        [
+            "tap 540 1200",
+            "swipe 0 0 0 0 700",
+            "draganddrop 0 0 1080 2400 700",
+            // Down the page is a finger going up.
+            "swipe 540 1200 540 960 300",
+        ]
+    );
+}
+
+#[test]
+fn typed_words_reach_the_phones_shell_as_one_word_whatever_they_hold() {
+    let adb = FakeAdb::default();
+    let text = "it's 50%s off; $(reboot) `x` \"y\"";
+    on_phone(&adb, json!([{"type": "type", "text": text}])).unwrap();
+    let mut typed = String::new();
+    for command in adb.inputs() {
+        let word = command.strip_prefix("text ").expect("only typing");
+        // A real shell reads the word back, and `input` turns %s into a space.
+        let out = std::process::Command::new("sh")
+            .args(["-c", &format!("printf '%s' {word}")])
+            .output()
+            .unwrap();
+        typed.push_str(&String::from_utf8(out.stdout).unwrap().replace("%s", " "));
+    }
+    assert_eq!(typed, text);
+    let refused = on_phone(&adb, json!([{"type": "type", "text": "né"}]));
+    assert!(refused.unwrap_err().1.contains("plain English"));
+}
+
+#[test]
+fn a_phones_keys_and_copy_and_paste_work_and_other_combinations_are_refused() {
+    let adb = FakeAdb::default();
+    on_phone(
+        &adb,
+        json!([
+            {"type": "key", "key": "back"},
+            {"type": "key", "key": "homescreen"},
+            {"type": "key", "key": "enter"},
+            {"type": "key", "key": "v", "mods": ["cmd"]},
+        ]),
+    )
+    .unwrap();
+    assert_eq!(
+        adb.inputs(),
+        ["keyevent 4", "keyevent 3", "keyevent 66", "keyevent 279"]
+    );
+    assert!(
+        on_phone(
+            &adb,
+            json!([{"type": "key", "key": "tab", "mods": ["alt"]}])
+        )
+        .is_err()
+    );
+    // And a computer has no Back key.
+    let mut computer = Fake::default();
+    let back = json!({"actions": [{"type": "key", "key": "back"}]});
+    assert_eq!(
+        run::call(&mut computer, "screen.act", &back).unwrap_err().0,
+        "invalid"
+    );
+    assert!(computer.log.is_empty());
+}
+
+#[test]
+fn a_guarded_app_is_neither_seen_nor_touched_but_can_be_left() {
+    let adb = FakeAdb {
+        front: "bank".into(),
+        ..FakeAdb::default()
+    };
+    let guard = |front: &str| {
+        if front == "bank" {
+            Err("not this app".to_string())
+        } else {
+            Ok(())
+        }
+    };
+    let ask = |method: &str, params: Value| call_phone(&adb, "S1", method, &params, Some(&guard));
+    assert_eq!(
+        ask("screen.phone_look", json!({})).unwrap_err().0,
+        "screen_denied"
+    );
+    let tap = json!({"actions": [{"type": "click", "x": 0.5, "y": 0.5}]});
+    assert_eq!(ask("screen.phone_act", tap).unwrap_err().0, "screen_denied");
+    assert!(adb.inputs().is_empty());
+    assert!(!adb.asked.borrow().iter().any(|l| l.contains("screencap")));
+    let leave = json!({"actions": [{"type": "key", "key": "homescreen"}]});
+    ask("screen.phone_act", leave).unwrap();
+    assert_eq!(adb.inputs(), ["keyevent 3"]);
+}
+
+#[test]
+fn a_phone_is_pictured_and_listed() {
+    let adb = FakeAdb::default();
+    let shot = call_phone(&adb, "S1", "screen.phone_look", &json!({}), None).unwrap();
+    assert_eq!(
+        (shot["width"].as_u64(), shot["height"].as_u64()),
+        (Some(108), Some(240))
+    );
+    assert!(shot["jpeg_b64"].is_string());
+    let listed = phones(&adb);
+    assert_eq!(listed.len(), 2, "{listed:?}");
+    assert_eq!(
+        listed[0],
+        json!({"serial": "R58AB12", "model": "SM N975F", "state": "ready"})
+    );
+    assert_eq!(listed[1]["state"], "unauthorized");
 }

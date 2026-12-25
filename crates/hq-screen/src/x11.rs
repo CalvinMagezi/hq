@@ -215,6 +215,8 @@ fn key_keysym(key: Key) -> u32 {
         Key::PageUp => 0xff55,
         Key::PageDown => 0xff56,
         Key::Function(n) => 0xffbe + u32::from(n) - 1,
+        // A phone's keys, refused before they get here.
+        Key::Back | Key::HomeScreen | Key::Recents | Key::Wake => 0,
         Key::Char(c) => char_keysym(c),
     }
 }

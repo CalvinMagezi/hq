@@ -5,7 +5,13 @@ feature keeps. The plan behind it is the vault note `Notebooks/Projects/HQ/Phone
 
 ## The model never sees the phone's screen, notifications or app use
 
-That is the default and the only mode. Notification text and app usage are read on the phone, shown on the phone, and go nowhere
+That is the rule for everything the HQ app does, with one exception the owner asked for on 2026-12-24: seeing and
+controlling screens ("both I or hq can control the screens", desktops and phones). HQ's chat may look at a phone's screen
+through a computer's `adb` (`docs/SCREEN_CONTROL.md`), after a yes for that phone, and never while a money, password,
+authenticator or key app, or HQ's own app, is in front. A picture can hold a notification banner; it goes to the model
+like the rest of the picture.
+
+Otherwise it holds: notification text and app usage are read on the phone, shown on the phone, and go nowhere
 else: not to a model, not to HQ, not into the vault, not into a log. Using either with a model would need a new, explicit decision
 from the owner; nothing here assumes it. App usage also falls under `docs/security/ADOPTION_DATA.md`. The control package's own
 guard is `apps/android/app/src/test/kotlin/example/hq/spike/control/ControlBoundaryTest.kt`: it fails the build if that package

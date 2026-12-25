@@ -4,6 +4,7 @@ import { LoadFailed } from '~/components/ui/LoadFailed'
 import { PaneHead, Panes } from '~/components/ui/Panes'
 import { failWords } from '~/lib/failWords'
 import { actOnScreen, fetchScreens, lookAtScreen, type ScreenAction, type ScreenComputer, type ScreenModifier } from '~/lib/screenApi'
+import { screenTargets, type ScreenTarget } from '~/lib/screenTargets'
 import { addAction, Gestures, HOLD_MS, keyAction, type Gesture, type Point } from '~/lib/screenGestures'
 import { t } from '~/strings'
 
@@ -33,6 +34,9 @@ function clampView(view: View, width: number, height: number): View {
 /** The name a person reads for a computer. `native` is the one HQ itself runs on. */
 const nameOf = (host: string) => (host === 'native' ? t('screen_here') : host)
 
+/** What a screen is called: a computer, or a phone on a computer. */
+const titleOf = (s: ScreenTarget) => (s.phone ? t('screen_phone_on', { phone: s.model ?? s.phone, name: nameOf(s.host) }) : nameOf(s.host))
+
 function missingWords(c: ScreenComputer): string[] {
   const name = nameOf(c.host)
   if (!c.reachable) return [t('screen_unreachable', { name })]
@@ -45,11 +49,24 @@ function missingWords(c: ScreenComputer): string[] {
   return words
 }
 
+/** The phones on a computer that cannot be shown yet, and what to do about each. */
+function phoneWords(c: ScreenComputer): string[] {
+  return (c.phones ?? [])
+    .filter((p) => p.state !== 'ready')
+    .map((p) => t(p.state === 'unauthorized' ? 'screen_phone_unauthorized' : 'screen_phone_offline', { phone: p.model, name: nameOf(c.host) }))
+}
+
 export function ScreenPage({ computer, onComputer }: { computer: string | undefined; onComputer: (host: string) => void }) {
   const screens = useQuery({ queryKey: ['screens'], queryFn: fetchScreens, staleTime: 10_000 })
   const all = screens.data?.computers ?? []
-  const usable = all.filter((c) => c.supported)
-  const chosen = usable.find((c) => c.host === computer) ?? usable[0]
+  const usable = screenTargets(all)
+  const chosen = usable.find((s) => s.id === computer) ?? usable[0]
+  // With one phone and nothing else, the button is still what says which screen this is.
+  const picking = Boolean(chosen?.phone) || usable.length > 1
+  const problems = [
+    ...all.filter((c) => !c.supported || c.host === chosen?.host).flatMap((c) => (c.host === chosen?.host && chosen.phone ? [] : missingWords(c))),
+    ...all.flatMap(phoneWords),
+  ]
 
   return (
     <Panes
@@ -65,25 +82,21 @@ export function ScreenPage({ computer, onComputer }: { computer: string | undefi
             {screens.isPending && <p className="hq-screen-note a-body-sm">{t('screen_looking')}</p>}
             {screens.isError && <LoadFailed text={failWords(screens.error)} onRetry={() => void screens.refetch()} />}
             {screens.data && usable.length === 0 && <p className="a-body-sm">{t('screen_none')}</p>}
-            {usable.length > 1 && (
+            {picking && (
               <div className="hq-screen-pick" role="group" aria-label={t('screen_computer')}>
-                {usable.map((c) => (
-                  <button key={c.host} type="button" className={`a-btn compact ${c.host === chosen?.host ? '' : 'secondary'}`} aria-pressed={c.host === chosen?.host} onClick={() => onComputer(c.host)}>
-                    {nameOf(c.host)}
+                {usable.map((s) => (
+                  <button key={s.id} type="button" className={`a-btn compact ${s.id === chosen?.id ? '' : 'secondary'}`} aria-pressed={s.id === chosen?.id} onClick={() => onComputer(s.id)}>
+                    {titleOf(s)}
                   </button>
                 ))}
               </div>
             )}
-            {chosen && <Remote key={chosen.host} computer={chosen} />}
-            {all
-              .filter((c) => c !== chosen && !c.supported)
-              .concat(chosen ? [chosen] : [])
-              .flatMap(missingWords)
-              .map((words) => (
-                <p key={words} className="hq-screen-note a-body-sm">
-                  {words}
-                </p>
-              ))}
+            {chosen && <Remote key={chosen.id} target={chosen} />}
+            {problems.map((words) => (
+              <p key={words} className="hq-screen-note a-body-sm">
+                {words}
+              </p>
+            ))}
           </div>
         </>
       }
@@ -91,12 +104,13 @@ export function ScreenPage({ computer, onComputer }: { computer: string | undefi
   )
 }
 
-/** One computer: its picture, and what fingers, a mouse and keys do to it. */
-function Remote({ computer }: { computer: ScreenComputer }) {
-  const host = computer.host
-  const displays = computer.displays ?? []
+/** One screen: its picture, and what fingers, a mouse and keys do to it. */
+function Remote({ target }: { target: ScreenTarget }) {
+  const { host, phone, displays, canAct } = target
   const [display, setDisplay] = useState<number | undefined>(undefined)
   const [picture, setPicture] = useState<string | null>(null)
+  /** Width over height of what is shown: a tall picture is narrowed so its keys stay in reach. */
+  const [shape, setShape] = useState(1)
   const [failure, setFailure] = useState<string | null>(null)
   const [view, setView] = useState<View>(FIT)
   const [text, setText] = useState('')
@@ -109,8 +123,7 @@ function Remote({ computer }: { computer: ScreenComputer }) {
   /** Ends the wait before the next look, so the result of a click shows at once. */
   const poke = useRef<() => void>(() => {})
   const zoomed = view.zoom > 1.3
-  const canAct = computer.can_act !== false
-  const mod: ScreenModifier = computer.platform === 'macos' ? 'cmd' : 'ctrl'
+  const mod: ScreenModifier = target.platform === 'macos' ? 'cmd' : 'ctrl'
 
   useEffect(() => {
     let alive = true
@@ -143,9 +156,10 @@ function Remote({ computer }: { computer: ScreenComputer }) {
         try {
           const width = (stage.current?.clientWidth ?? 800) * window.devicePixelRatio * (zoomed ? 2 : 1)
           const max_width = Math.min(2560, Math.max(800, Math.round(width / 200) * 200))
-          const got = await lookAtScreen(host, { display, max_width, since })
+          const got = await lookAtScreen(host, { phone, display, max_width, since })
           if (!alive) return
           since = got.etag
+          setShape(got.width / got.height)
           if (got.jpeg_b64) setPicture(`data:image/jpeg;base64,${got.jpeg_b64}`)
           setFailure(null)
           if (!poked) await pause(got.unchanged ? STILL_MS : BUSY_MS)
@@ -160,7 +174,7 @@ function Remote({ computer }: { computer: ScreenComputer }) {
       alive = false
       wake?.()
     }
-  }, [host, display, zoomed])
+  }, [host, phone, display, zoomed])
 
   const flush = async () => {
     if (sending.current) return
@@ -168,7 +182,7 @@ function Remote({ computer }: { computer: ScreenComputer }) {
     try {
       while (queue.current.length > 0) {
         const batch = queue.current.splice(0, BATCH)
-        await actOnScreen(host, display, batch)
+        await actOnScreen(host, display, batch, phone)
         poke.current()
       }
     } catch (e) {
@@ -270,14 +284,21 @@ function Remote({ computer }: { computer: ScreenComputer }) {
     setText('')
   }
 
+  const phoneKeys = (['back', 'homescreen', 'recents', 'wake'] as const).map((key) => ({ label: t(`screen_key_${key}`), action: { type: 'key', key } as ScreenAction }))
+  // A phone takes no Tab, Escape or Select all from a cable: it has its own four keys instead.
   const keys: { label: string; action: ScreenAction }[] = [
+    ...(target.android ? phoneKeys : []),
     { label: t('screen_key_enter'), action: { type: 'key', key: 'return' } },
-    { label: t('screen_key_tab'), action: { type: 'key', key: 'tab' } },
-    { label: t('screen_key_esc'), action: { type: 'key', key: 'escape' } },
+    ...(target.android
+      ? []
+      : [
+          { label: t('screen_key_tab'), action: { type: 'key', key: 'tab' } as ScreenAction },
+          { label: t('screen_key_esc'), action: { type: 'key', key: 'escape' } as ScreenAction },
+        ]),
     { label: t('screen_key_backspace'), action: { type: 'key', key: 'backspace' } },
     { label: t('screen_key_copy'), action: { type: 'key', key: 'c', mods: [mod] } },
     { label: t('screen_key_paste'), action: { type: 'key', key: 'v', mods: [mod] } },
-    { label: t('screen_key_select_all'), action: { type: 'key', key: 'a', mods: [mod] } },
+    ...(target.android ? [] : [{ label: t('screen_key_select_all'), action: { type: 'key', key: 'a', mods: [mod] } as ScreenAction }]),
     { label: '←', action: { type: 'key', key: 'left' } },
     { label: '↑', action: { type: 'key', key: 'up' } },
     { label: '↓', action: { type: 'key', key: 'down' } },
@@ -311,9 +332,10 @@ function Remote({ computer }: { computer: ScreenComputer }) {
       <div
         ref={stage}
         className="hq-screen-stage"
+        style={shape < 1 ? { maxWidth: `calc(58dvh * ${shape})` } : undefined}
         tabIndex={0}
         role="application"
-        aria-label={t('screen_picture_label', { name: nameOf(host) })}
+        aria-label={t('screen_picture_label', { name: titleOf(target) })}
         onPointerDown={onDown}
         onPointerMove={onMove}
         onPointerUp={onUp}
@@ -358,7 +380,7 @@ function Remote({ computer }: { computer: ScreenComputer }) {
               {t('screen_type_enter')}
             </button>
           </form>
-          <p className="hq-screen-note a-body-sm">{t('screen_help')}</p>
+          <p className="hq-screen-note a-body-sm">{t(target.android ? 'screen_help_phone' : 'screen_help')}</p>
         </>
       ) : (
         <p className="hq-screen-note a-body-sm">{t('screen_view_only')}</p>

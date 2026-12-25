@@ -386,6 +386,23 @@ pub fn screen_denied(package: &str) -> bool {
         || DENIED_WORDS.iter().any(|w| p.contains(w))
 }
 
+/// The words of [`DENIED_WORDS`] that name parts of Android rather than somebody's secrets. A
+/// screen HQ is driving has to pass through them.
+const WAY_THROUGH: &[&str] = &["launcher", "systemui", "keyguard", "lockscreen"];
+
+/// Whether HQ is kept out of an app while it drives the phone's screen: the money, password and
+/// code words of the deny list, and HQ's own app and key store (where approvals and keys are).
+pub fn drive_denied(package: &str) -> bool {
+    let p = package.to_ascii_lowercase();
+    ["online.agenthq.app", "online.agenthq.keys"]
+        .iter()
+        .any(|own| p == *own || p.starts_with(&format!("{own}.")))
+        || DENIED_WORDS
+            .iter()
+            .filter(|w| !WAY_THROUGH.contains(w))
+            .any(|w| p.contains(w))
+}
+
 /// Reads and checks one request the way the host will, without a phone: it parses as exactly one
 /// typed operation, every name is on a list, every value is in range. The chat side runs this
 /// before it makes an approval card, so the owner is never asked about a request that cannot run.

@@ -174,6 +174,8 @@ fn key_code(key: Key) -> Option<u16> {
         Key::Function(n) => *[122, 120, 99, 118, 96, 97, 98, 100, 101, 109, 103, 111]
             .get(usize::from(n).checked_sub(1)?)?,
         Key::Char(c) => return char_code(c),
+        // A phone's keys, refused before they get here.
+        Key::Back | Key::HomeScreen | Key::Recents | Key::Wake => return None,
     })
 }
 
