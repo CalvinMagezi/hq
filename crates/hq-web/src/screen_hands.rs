@@ -82,6 +82,7 @@ fn is_a_yes(method: &Method, path: &str) -> bool {
             | ["api", "suite", "sinks", "peer"]
             // Keys and the app lock.
             | ["api", "lockbox", "items" | "shut"]
+            | ["api", "lockbox", "logins", "import"]
             | ["api", "lockbox", "items", _, "on"]
             | ["api", "lockbox", "google", "connect" | "finish"]
             | ["api", "lock", "unlock" | "pin" | "remove" | "reset"]
