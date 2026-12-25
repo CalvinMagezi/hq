@@ -14,7 +14,8 @@ about the third, and about the three daily cards it replaced.
 ## The morning message
 
 One ordinary message in your chat: at most three things that matter, what HQ would do first, and
-buttons that answer it. It scrolls away like any reply.
+buttons that answer it. It scrolls away like any reply. What it offers to do first can start right then:
+work that needs a computer that is off is said to wait for it, and gets no button.
 
 - **When.** At `briefs.morning` (07:30 unless you chose another time), whether or not you are in the app.
   It waits for a reply that is being written and for a walk-away to end, and it is skipped when it would be more than three hours late.
