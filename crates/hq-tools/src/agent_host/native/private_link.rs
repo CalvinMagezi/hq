@@ -283,14 +283,16 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let host = ssh(
             dir.path(),
-            "curve25519-sha256\nmlkem768x25519-sha256",
+            "curve25519-sha256\nsntrup761x25519-sha512@example.com\nmlkem768x25519-sha256",
             false,
         );
         lend(&host).unwrap();
         let log = std::fs::read_to_string(dir.path().join("log")).unwrap();
         for call in log.lines().filter(|l| l.contains("BatchMode")) {
             assert!(
-                call.contains("-o KexAlgorithms=mlkem768x25519-sha256 "),
+                call.contains(
+                    "-o KexAlgorithms=sntrup761x25519-sha512@example.com,mlkem768x25519-sha256 "
+                ),
                 "{call}"
             );
             assert!(call.contains("ControlPath=none") && !call.contains("ControlMaster=auto"));
