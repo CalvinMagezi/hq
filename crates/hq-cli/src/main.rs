@@ -96,8 +96,8 @@ async fn async_main() -> Result<()> {
         _ => {}
     }
 
-    // The host's hook reporter and ssh gate need no config, and the reporter
-    // runs where the config is unreadable. `sign` runs under `hq update`, where a Lite
+    // The host's hooks and ssh gate need no config, and the hooks run where the config is
+    // unreadable. Failing there would let every command past the policy check. `sign` runs under `hq update`, where a Lite
     // profile or a bad config must not turn into a warning on every macOS update.
     if let Some(Commands::Host {
         sub,
@@ -117,6 +117,7 @@ async fn async_main() -> Result<()> {
         && matches!(
             sub.as_str(),
             "report"
+                | "policy-check"
                 | "gate"
                 | "relay"
                 | "sandbox-init"

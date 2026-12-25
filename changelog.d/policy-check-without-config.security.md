@@ -1,0 +1,1 @@
+**A sandboxed helper's command policy applies again.** The check that runs before each command stopped at HQ's config file, which the sandbox hides, and the command then ran unchecked. The check no longer reads that file.
