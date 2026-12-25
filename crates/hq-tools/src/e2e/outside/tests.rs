@@ -125,7 +125,7 @@ async fn one_yes_starts_the_same_run_all_day_and_nothing_else() {
 }
 
 #[tokio::test]
-async fn stop_everything_ends_the_yes() {
+async fn the_owners_stop_ends_the_yes() {
     let (dir, tool) = tester();
     let host = host(dir.path(), true);
     let _ = tool.run(host.clone(), start("robin")).await;
