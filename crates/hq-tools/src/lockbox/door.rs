@@ -21,7 +21,7 @@ pub const SOURCE: &str = "lockbox";
 const KEY_PREFIX: &str = "lockbox:";
 const KEY_SEP: char = '\u{1f}';
 /// Cards one caller may have waiting at once.
-const MAX_WAITING_PER_CALLER: i64 = 3;
+pub(crate) const MAX_WAITING_PER_CALLER: i64 = 3;
 /// How long a card, and a decline, lasts.
 const REQUEST_TTL_HOURS: i64 = 24;
 /// How long a tool call waits for the owner. An MCP client gives up near a minute.
@@ -131,7 +131,7 @@ pub fn caller(db: &Database, actor: Option<&str>) -> Result<Who> {
     })
 }
 
-fn shown(name: &str) -> String {
+pub(crate) fn shown(name: &str) -> String {
     name.chars()
         .filter(|c| !c.is_control() && !hq_db::tasks::has_hidden_chars(&c.to_string()))
         .take(MAX_NAME_CHARS)
@@ -189,7 +189,7 @@ pub fn ask(
     }
 }
 
-fn prefix(who: &Who) -> String {
+pub(crate) fn prefix(who: &Who) -> String {
     format!("{KEY_PREFIX}{who}{KEY_SEP}")
 }
 

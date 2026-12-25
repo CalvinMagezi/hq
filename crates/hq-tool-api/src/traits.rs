@@ -291,6 +291,8 @@ mod tests {
             "google",
             "lockbox",
             "lockbox_call",
+            // A card for the owner to type a login or key into. Nothing is sent or received but names.
+            "lockbox_request",
             // A browser HQ runs for a test. It starts only on the owner's card for that very run.
             "test_browser",
             // What one agent warns the next about. An agent with its own key is who it is for.

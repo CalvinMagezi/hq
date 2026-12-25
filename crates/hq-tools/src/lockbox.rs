@@ -26,6 +26,7 @@ use url::Url;
 use crate::owner_attestation;
 pub mod door;
 pub(crate) mod logins;
+pub mod request;
 use door::Door;
 use hq_tool_api::registry::HqTool;
 use hq_tool_api::util::arg_str;
@@ -381,7 +382,7 @@ impl HqTool for LockboxTool {
         "The Lockbox: the owner's API keys and tool sign-ins, kept on this machine. `list` (default) \
          names what is there and which sites each works on; `uses` shows what was used, when and by \
          whom. Values are never shown to anyone. To use a key call `lockbox_call`. To add one call \
-         `secret_request` with target_kind `lockbox`: the owner types it on a card. Never ask for a \
+         `secret_request` with target_kind `lockbox` (a helper or outside agent calls `lockbox_request`): the owner types it on a card. Never ask for a \
          key in the chat."
     }
     fn category(&self) -> &str {

@@ -580,6 +580,8 @@ async fn stop_replies(state: &Arc<WsState>) -> usize {
 /// `POST /api/stop-everything`. No body: there is nothing to choose.
 pub(crate) async fn stop_handler(State(state): State<Arc<WsState>>) -> Response {
     let mut replies_stopped = stop_replies(&state).await;
+    // Cards an outside agent filed for the owner to type a login or key into end with the rest.
+    state.secret_requests.cancel_outside();
     let db = state.db.clone();
     let work = tokio::task::spawn_blocking(move || run(&db)).await;
     // A reply that began while permissions were being taken back (a wake that was already on its

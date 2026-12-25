@@ -98,6 +98,8 @@ pub fn run(action: LockboxAction) -> Result<()> {
                 sites,
                 send_as,
                 replaces: replace,
+                account: None,
+                more: Vec::new(),
             }
             .store(&lockbox, &values)?;
             let meta = lockbox.meta(&name)?;

@@ -21,7 +21,7 @@ mod keeper;
 mod services;
 
 pub use chat::run_origin;
-pub use services::{ChatTurn, FileState, Surface, ToolServices};
+pub use services::{ChatTurn, FileState, SecretIntake, Surface, ToolServices};
 
 use hq_tool_api::registry::HqTool;
 
