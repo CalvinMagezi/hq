@@ -62,7 +62,7 @@ internal fun ConnectGoogle(again: String, hasClient: Boolean, busy: Boolean, act
         if (waiting) {
             Text(stringResource(R.string.lockbox_google_waiting), style = HqType.BodySm, color = Mts.Ink)
             PlainField(stringResource(R.string.lockbox_google_paste), address, "", !busy, fieldModifier = Modifier.testTag("google-address")) { address = it }
-            Buttons(busy, onClose, stringResource(R.string.lockbox_google_paste_done), address.isNotBlank()) {
+            SignInButtons("google-go", busy, onClose, stringResource(R.string.lockbox_google_paste_done), address.isNotBlank()) {
                 scope.launch { if (actions.onFinishGoogle(address.trim())) onClose() }
             }
             return@Column
@@ -90,7 +90,7 @@ internal fun ConnectGoogle(again: String, hasClient: Boolean, busy: Boolean, act
             }
         }
         val ready = if (clientId.isBlank()) hasClient else !needsSecret || secret.isNotBlank()
-        Buttons(busy, onClose, stringResource(R.string.lockbox_google_go), ready) {
+        SignInButtons("google-go", busy, onClose, stringResource(R.string.lockbox_google_go), ready) {
             val s = GoogleSignIn(again, clientId.trim(), secret.trim(), save)
             scope.launch {
                 if (actions.onGoogle(s)) {
@@ -104,9 +104,9 @@ internal fun ConnectGoogle(again: String, hasClient: Boolean, busy: Boolean, act
 }
 
 @Composable
-private fun Buttons(busy: Boolean, onClose: () -> Unit, go: String, ready: Boolean, onGo: () -> Unit) {
+internal fun SignInButtons(tag: String, busy: Boolean, onClose: () -> Unit, go: String, ready: Boolean, onGo: () -> Unit) {
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         OutlineButton(stringResource(R.string.spend_cancel), enabled = !busy, onClick = onClose)
-        PrimaryButton(go, Modifier.testTag("google-go"), enabled = ready && !busy, busy = busy) { onGo() }
+        PrimaryButton(go, Modifier.testTag(tag), enabled = ready && !busy, busy = busy) { onGo() }
     }
 }

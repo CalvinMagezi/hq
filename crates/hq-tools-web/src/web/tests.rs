@@ -1004,7 +1004,8 @@ async fn a_peer_answers_when_nothing_local_is_enabled_and_is_told_not_to_forward
         r.results[1].flagged,
         "a peer's results are sanitised like any engine's"
     );
-    let req = &peer.received_requests().await.unwrap()[0];
+    // The first contact also asks which revision of MCP the peer speaks.
+    let req = &peer.received_requests().await.unwrap().pop().unwrap();
     assert_eq!(req.headers.get("authorization").unwrap(), "Bearer peer-key");
     let body: Value = serde_json::from_slice(&req.body).unwrap();
     assert_eq!(body["params"]["name"], "hq_call");

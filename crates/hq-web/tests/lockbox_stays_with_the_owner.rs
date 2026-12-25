@@ -123,12 +123,15 @@ fn opening_on_a_yes_and_lending_a_pass_have_one_door_each() {
 #[test]
 fn values_are_opened_only_where_they_are_put_on_a_request() {
     const SENDERS: &[&str] = &[
+        // Asks the door for a caller from outside, and hands what it opens to `remote_mcp`.
+        "hq-tool-catalogue/src/keeper.rs",
         "hq-tools/src/google/mod.rs",
         "hq-tools/src/google/lend.rs",
         "hq-tools/src/google/sign_in.rs",
         "hq-tools/src/lockbox.rs",
         "hq-tools/src/lockbox/door.rs",
         "hq-tools-web/src/remote_mcp.rs",
+        "hq-tools-web/src/remote_mcp/sign_in.rs",
         // Lends a website login to the computer that types it, for one call or one test.
         "hq-tools/src/lockbox/logins.rs",
     ];
@@ -145,18 +148,30 @@ fn values_are_opened_only_where_they_are_put_on_a_request() {
 
 /// Signing in puts something in the Lockbox and turns it on, so only the owner's screen begins it.
 #[test]
-fn only_the_owners_screen_signs_in_to_google() {
+fn only_the_owners_screens_begin_a_sign_in() {
     let crates = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
     let mut files = Vec::new();
     rust_files(&crates, &mut files);
-    let mut found: Vec<_> = files
+    let texts: Vec<(String, String)> = files
         .iter()
         .filter(|p| !is_test(p))
-        .filter(|p| std::fs::read_to_string(p).is_ok_and(|t| t.contains("google::sign_in::{")))
-        .map(|p| p.strip_prefix(&crates).unwrap().display().to_string())
+        .map(|p| {
+            let name = p.strip_prefix(&crates).unwrap().display().to_string();
+            (name, std::fs::read_to_string(p).unwrap())
+        })
         .collect();
-    found.sort();
-    assert_eq!(found, ["hq-web/src/google_connect_api.rs"]);
+    for (word, screen) in [
+        ("google::sign_in::{", "hq-web/src/google_connect_api.rs"),
+        ("remote_mcp::sign_in::{", "hq-web/src/tool_connect_api.rs"),
+        ("    SignedInServer, ", "hq-web/src/tool_connect_api.rs"),
+    ] {
+        let found: Vec<_> = texts
+            .iter()
+            .filter(|(_, t)| t.contains(word))
+            .map(|(p, _)| p.as_str())
+            .collect();
+        assert_eq!(found, [screen], "{word}");
+    }
 }
 
 #[test]

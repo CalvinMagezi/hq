@@ -80,6 +80,7 @@ pub(crate) fn picture(b: &Lockbox) -> Value {
         "trouble": b.trouble(),
         "permissions": b.grants().unwrap_or_default(),
         "uses": b.uses(USES_SHOWN),
+        "known_tools": crate::tool_connect_api::known_tools(),
     })
 }
 
@@ -170,7 +171,11 @@ async fn remove(
     Path(name): Path<String>,
 ) -> Response {
     owner(&state, &headers, who, move |b| {
+        let was = b.meta(&name).ok();
         b.remove(&name)?;
+        if was.is_some_and(|m| m.kind == hq_lockbox::Kind::SignIn) {
+            crate::tool_connect_api::forget(&name);
+        }
         Ok(picture(b))
     })
     .await

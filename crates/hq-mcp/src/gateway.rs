@@ -1957,7 +1957,7 @@ mod tests {
             live_user_turn_only: false,
         };
         let mut registry = ToolRegistry::new();
-        for tool in create_remote_mcp_tools(&[server], RemoteMcpAsk::Writes) {
+        for tool in create_remote_mcp_tools(&[server], RemoteMcpAsk::Writes, None) {
             registry.register(tool);
         }
         record_tool_list(

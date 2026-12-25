@@ -35,7 +35,7 @@ const POLL: Duration = Duration::from_millis(500);
 const MAX_NAME_CHARS: usize = 40;
 
 /// What a caller with no card of its own hears about a change.
-pub(crate) const NOT_FROM_HERE: &str = "Not done: from here only looking runs. Sending, sharing, \
+pub const NOT_FROM_HERE: &str = "Not done: from here only looking runs. Sending, sharing, \
     deleting and other changes to the owner's accounts are done by HQ in the owner's chat, which asks \
     them first. Say in your report what should be done.";
 

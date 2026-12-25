@@ -18,6 +18,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -42,8 +43,11 @@ import example.hq.spike.data.LockboxItem
 import example.hq.spike.data.LockboxPermission
 import example.hq.spike.data.LockboxState
 import example.hq.spike.data.NewLockboxKey
+import example.hq.spike.data.ToolSignIn
 import example.hq.spike.data.connectGoogle
+import example.hq.spike.data.connectTool
 import example.hq.spike.data.finishGoogle
+import example.hq.spike.data.finishTool
 import example.hq.spike.data.importLogins
 import example.hq.spike.data.lockbox
 import example.hq.spike.data.putLockboxKey
@@ -87,6 +91,9 @@ internal class LockboxActions(
     /** Begins a sign-in and opens Google; whether it got that far. */
     val onGoogle: suspend (GoogleSignIn) -> Boolean = { false },
     val onFinishGoogle: suspend (String) -> Boolean = { false },
+    /** The same for another tool, which may want no sign-in at all. */
+    val onTool: suspend (ToolSignIn) -> ToolStep = { ToolStep.Failed },
+    val onFinishTool: suspend (String) -> Boolean = { false },
     /** Lets the owner pick the file a password manager exported. */
     val onImport: () -> Unit = {},
 )
@@ -153,6 +160,24 @@ internal fun LockboxPage() {
                 }
             },
             onFinishGoogle = { address -> change { finishGoogle(address) } },
+            onTool = { s ->
+                error = null
+                busy = true
+                try {
+                    val url = client.connectTool(s)
+                    if (url == null) ToolStep.Open
+                    else {
+                        openWeb(context, url)
+                        ToolStep.SignIn
+                    }
+                } catch (e: HqUnavailable) {
+                    error = e.serverMessage ?: failed
+                    ToolStep.Failed
+                } finally {
+                    busy = false
+                }
+            },
+            onFinishTool = { address -> change { finishTool(address) } },
             // File apps name a CSV in several ways.
             onImport = { pick.launch(arrayOf("text/*", "application/csv", "application/vnd.ms-excel", "application/octet-stream")) },
         ),
@@ -187,6 +212,8 @@ internal fun LockboxContent(box: LockboxState?, unread: Boolean, busy: Boolean, 
     var adding by remember { mutableStateOf(false) }
     // The Google sign-in being made: a name to renew, empty for a new one.
     var google by remember { mutableStateOf<String?>(null) }
+    // The same for another tool.
+    var tool by remember { mutableStateOf<String?>(null) }
     Page {
         Words(stringResource(R.string.lockbox_intro))
         if (box == null) {
@@ -209,15 +236,19 @@ internal fun LockboxContent(box: LockboxState?, unread: Boolean, busy: Boolean, 
         else Group {
             keys.forEachIndexed { i, item ->
                 if (i > 0) Divider()
-                ItemRow(item, busy, actions, onAgain = { google = item.name })
+                ItemRow(item, busy, actions, onAgain = { if (item.isTool) { google = null; tool = item.name } else { tool = null; google = item.name } })
             }
         }
         if (adding) AddKey(box, busy, onAdd = { key -> actions.onAdd(key).also { if (it) adding = false } }, onCancel = { adding = false })
         val signIn = google
-        if (signIn != null) {
+        val connect = tool
+        if (connect != null) {
+            key(connect) { ConnectTool(box.items.firstOrNull { it.name == connect }, box.knownTools, busy, actions, onClose = { tool = null }) }
+        } else if (signIn != null) {
             ConnectGoogle(signIn, box.items.any { it.isGoogle }, busy, actions, onClose = { google = null })
         } else if (!adding) {
             Under { OutlineButton(stringResource(R.string.lockbox_google), Modifier.testTag("lockbox-google"), enabled = !busy) { google = "" } }
+            Under { OutlineButton(stringResource(R.string.lockbox_tool), Modifier.testTag("lockbox-tool"), enabled = !busy) { tool = "" } }
             Under { OutlineButton(stringResource(R.string.lockbox_add), Modifier.testTag("lockbox-add"), enabled = !busy) { adding = true } }
         }
 
@@ -290,7 +321,7 @@ private fun ItemRow(item: LockboxItem, busy: Boolean, actions: LockboxActions, o
                 OutlineButton(stringResource(R.string.lockbox_remove_yes), enabled = !busy, color = Mts.Danger) { removing = false; actions.onRemove(item.name) }
             } else {
                 val remove = stringResource(R.string.lockbox_remove_one, item.label)
-                if (item.isGoogle) OutlineButton(stringResource(R.string.lockbox_google_again), enabled = !busy) { onAgain() }
+                if (item.signIn) OutlineButton(stringResource(R.string.lockbox_google_again), enabled = !busy) { onAgain() }
                 OutlineButton(stringResource(if (item.on) R.string.lockbox_switch_off else R.string.lockbox_switch_on), enabled = !busy) { actions.onSwitch(item.name, !item.on) }
                 OutlineButton(stringResource(R.string.lockbox_remove), Modifier.semantics { contentDescription = remove }, enabled = !busy, color = Mts.Danger) { removing = true }
             }

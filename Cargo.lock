@@ -5389,6 +5389,7 @@ dependencies = [
  "async-trait",
  "hq-core",
  "hq-db",
+ "hq-lockbox",
  "hq-tool-api",
  "hq-tools",
  "hq-tools-canvas",
@@ -5543,11 +5544,13 @@ dependencies = [
  "serde_json",
  "sha2 0.10.9",
  "tempfile",
+ "thiserror 2.0.21",
  "tokio",
  "tracing",
  "url",
  "uuid",
  "wiremock",
+ "zeroize",
 ]
 
 [[package]]
@@ -5649,6 +5652,7 @@ dependencies = [
  "hq-tools",
  "hq-tools-canvas",
  "hq-tools-office",
+ "hq-tools-web",
  "hq-vault",
  "http",
  "http-body-util",

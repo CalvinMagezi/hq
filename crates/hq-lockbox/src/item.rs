@@ -35,9 +35,27 @@ pub mod field {
     pub const EXPIRES_AT: &str = "expires_at";
     pub const TOKEN_URL: &str = "token_url";
     pub const SCOPES: &str = "scopes";
+    /// Who runs the sign-in of a remote tool, by the name it gives itself.
+    pub const ISSUER: &str = "issuer";
+    /// The address of the remote tool a sign-in is for.
+    pub const SERVER: &str = "server";
+    /// What the sign-in's own service calls that tool.
+    pub const RESOURCE: &str = "resource";
+    /// How the client's secret is sent when the sign-in is renewed.
+    pub const CLIENT_AUTH: &str = "client_auth";
 
     /// Fields that are not themselves secret, so they are not searched for in text.
-    pub(super) const PLAIN: &[&str] = &[CLIENT_ID, EXPIRES_AT, TOKEN_URL, SCOPES, USERNAME];
+    pub(super) const PLAIN: &[&str] = &[
+        CLIENT_ID,
+        EXPIRES_AT,
+        TOKEN_URL,
+        SCOPES,
+        USERNAME,
+        ISSUER,
+        SERVER,
+        RESOURCE,
+        CLIENT_AUTH,
+    ];
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

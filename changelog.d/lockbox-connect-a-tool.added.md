@@ -1,0 +1,1 @@
+**Connect Notion, Linear, Todoist and other tools by signing in.** Settings, Lockbox, Connect a tool opens the tool's own sign-in page in your browser. HQ keeps the sign-in sealed and renews it by itself, so there is no key to make or paste. HQ also speaks the newest version of MCP now, as well as the older ones.

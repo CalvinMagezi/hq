@@ -17,6 +17,7 @@
 mod chat;
 mod explain;
 mod groups;
+mod keeper;
 mod services;
 
 pub use chat::run_origin;
