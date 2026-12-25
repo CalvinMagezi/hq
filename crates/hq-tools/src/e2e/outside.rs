@@ -206,9 +206,11 @@ impl TestBrowserTool {
                 bail!(why);
             }
             let (asked, holder) = (host.clone(), holder.clone());
+            let names = list_of(&args, "profiles");
             if let Some(why) = blocking(move || {
                 crate::host_ready::blocked_on(&asked, crate::host_ready::Needs::Unlocked)
                     .or_else(|| cannot_hold(&asked, &holder))
+                    .or_else(|| kept_here(&asked, &names))
             })
             .await?
             {
@@ -231,11 +233,15 @@ impl TestBrowserTool {
         let db = self.db.clone();
         blocking(move || {
             let lent = match &run {
-                Some(run) => lockbox::logins::lend_with(
-                    run.logins.iter().map(|m| m.name.clone()),
-                    &run.addresses,
-                    |meta, what| test_run::open(&db, &who, run, &meta.name, what),
-                )?,
+                Some(run) => {
+                    let names: Vec<String> = run.logins.iter().map(|m| m.name.clone()).collect();
+                    if let Some(why) = kept_here(&host, &names) {
+                        bail!(why);
+                    }
+                    lockbox::logins::lend_with(names, &run.addresses, |meta, what| {
+                        test_run::open(&db, &who, run, &meta.name, what)
+                    })?
+                }
                 None => Map::new(),
             };
             let ask = |method: &str, mut params: Value| {

@@ -145,6 +145,9 @@ pub trait HostBackend: Send + Sync + std::fmt::Debug {
     fn launch_bound(&self) -> Duration;
 
     fn version(&self) -> Result<String, AgentHostError>;
+    /// Whether a login may travel to this computer now: `Ok`, or why not in words for the owner.
+    /// The call that brings one is held to the same answer.
+    fn takes_logins(&self) -> Result<(), AgentHostError>;
     fn agents(&self) -> Result<Vec<AgentInfo>, AgentHostError>;
     fn agent(&self, target: &str) -> Result<Option<AgentInfo>, AgentHostError>;
     fn launch(&self, req: &LaunchRequest) -> Result<Launched, AgentHostError>;
@@ -781,6 +784,9 @@ impl<T: HostBackend + ?Sized> HostBackend for Arc<T> {
     }
     fn version(&self) -> Result<String, AgentHostError> {
         (**self).version()
+    }
+    fn takes_logins(&self) -> Result<(), AgentHostError> {
+        (**self).takes_logins()
     }
     fn agents(&self) -> Result<Vec<AgentInfo>, AgentHostError> {
         (**self).agents()

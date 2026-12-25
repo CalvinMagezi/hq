@@ -14,6 +14,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+mod private_link;
 mod start_params;
 use start_params::*;
 
@@ -201,6 +202,7 @@ impl NativeBackend {
                 identity_file,
                 gate_command: gate_command.to_string(),
                 mux_dir,
+                kex: None,
             },
             ssh_program: ssh_program.to_string(),
         })
@@ -336,6 +338,18 @@ impl NativeBackend {
                 message: "this is a test and that host is a real machine's: give the test a host directory of its own or a scripted host".into(),
             });
         }
+        if private_link::carries_a_login(&params) {
+            return self.for_logins()?.send(method, params, timeout);
+        }
+        self.send(method, params, timeout)
+    }
+
+    fn send(
+        &self,
+        method: &str,
+        params: Value,
+        timeout: Duration,
+    ) -> Result<Value, AgentHostError> {
         let (method, params) = if self.desk_name.is_some() {
             (
                 "desktop.term",
@@ -695,6 +709,10 @@ impl HostBackend for NativeBackend {
             .and_then(Value::as_str)
             .unwrap_or("unknown")
             .to_string())
+    }
+
+    fn takes_logins(&self) -> Result<(), AgentHostError> {
+        self.for_logins().map(drop)
     }
 
     fn dir_exists(&self, path: &Path) -> Option<bool> {

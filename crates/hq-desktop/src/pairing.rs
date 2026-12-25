@@ -151,6 +151,8 @@ pub struct PeerView {
     pub name: String,
     pub paired_at: i64,
     pub last_seen_at: Option<i64>,
+    /// Whether the newest connection agreed quantum-safe keys; `None` before there was one.
+    pub quantum_safe: Option<bool>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -667,6 +669,7 @@ impl PairingController {
                 id: p.id,
                 paired_at: p.paired_at,
                 last_seen_at: p.last_seen_at,
+                quantum_safe: p.quantum_safe,
             })
             .collect())
     }

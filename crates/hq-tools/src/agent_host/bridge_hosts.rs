@@ -46,16 +46,18 @@ pub fn from_rows(setups: &[rows::Setup]) -> Vec<SetupHost> {
 /// read, a missing file or a database without the setup table is no hosts, never an error: a
 /// configured host must keep working whatever the database says.
 pub fn load() -> Vec<SetupHost> {
-    let Ok(config) = HqConfig::load_cached() else {
-        return Vec::new();
-    };
-    let flags =
-        rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX;
-    rusqlite::Connection::open_with_flags(config.db_path(), flags)
-        .ok()
+    read_only()
         .and_then(|conn| rows::list_in(&conn).ok())
         .map(|setups| from_rows(&setups))
         .unwrap_or_default()
+}
+
+/// This machine's database, for reading only: opening it here never runs migrations or creates it.
+pub(super) fn read_only() -> Option<rusqlite::Connection> {
+    let config = HqConfig::load_cached().ok()?;
+    let flags =
+        rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX;
+    rusqlite::Connection::open_with_flags(config.db_path(), flags).ok()
 }
 
 /// `cfg` with every setup host it does not already name added as a `tcp` host.

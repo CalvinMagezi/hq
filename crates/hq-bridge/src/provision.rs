@@ -16,7 +16,7 @@ use crate::ticket::{Purpose, Ticket};
 use crate::wire::{Card, MAX_NAME_CHARS};
 use anyhow::{Result, anyhow, bail};
 use hq_core::setup_provider::{SetupProvider, clean_key};
-use iroh::{Endpoint, RelayMode, SecretKey, endpoint::presets};
+use iroh::{RelayMode, SecretKey};
 use serde::{Deserialize, Serialize};
 use std::{net::SocketAddr, sync::Arc, sync::Mutex, time::Duration};
 
@@ -172,7 +172,7 @@ pub async fn receive(
     if ticket.k != Purpose::Provision {
         bail!("this code is for pairing or an edge, not for receiving model access");
     }
-    let mut builder = Endpoint::builder(presets::Minimal)
+    let mut builder = crate::quantum::builder()
         .secret_key(SecretKey::generate())
         .dns_resolver(crate::dns::resolver())
         .relay_mode(net.relay.clone())

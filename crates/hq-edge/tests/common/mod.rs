@@ -154,6 +154,7 @@ pub async fn start_device(
     acceptor: TlsAcceptor,
 ) -> Device {
     let endpoint = Endpoint::builder(presets::Minimal)
+        .crypto_provider(Arc::new(rustls::crypto::aws_lc_rs::default_provider()))
         .secret_key(key.clone())
         .relay_mode(RelayMode::custom([relay.clone()]))
         .clear_ip_transports()

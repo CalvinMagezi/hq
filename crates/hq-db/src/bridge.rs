@@ -18,6 +18,9 @@ pub struct Peer {
     pub paired_at: i64,
     pub last_seen_at: Option<i64>,
     pub revoked_at: Option<i64>,
+    /// Whether the newest connection agreed its keys with ML-KEM. `None`: none was made yet by a
+    /// build that asks.
+    pub quantum_safe: Option<bool>,
 }
 
 impl Peer {
@@ -187,6 +190,30 @@ pub fn touch(db: &Database, id: &str) -> Result<()> {
     })
 }
 
+/// Records whether a connection just made with `id` agreed quantum-safe keys.
+pub fn set_quantum_safe(db: &Database, id: &str, safe: bool) -> Result<()> {
+    db.with_conn(|c| {
+        c.execute(
+            "UPDATE bridge_peers SET quantum_safe = ?2 WHERE id = ?1 AND quantum_safe IS NOT ?2",
+            params![id, safe],
+        )?;
+        Ok(())
+    })
+}
+
+/// Whether the newest connection with `id` was quantum safe. For a caller that holds only a
+/// read-only connection; `None` also for a peer that is not on the list any more.
+pub fn quantum_safe_in(conn: &rusqlite::Connection, id: &str) -> Result<Option<bool>> {
+    Ok(conn
+        .query_row(
+            "SELECT quantum_safe FROM bridge_peers WHERE id = ?1 AND revoked_at IS NULL",
+            params![id],
+            |r| r.get(0),
+        )
+        .optional()?
+        .flatten())
+}
+
 /// The `hq edge` this device is registered with.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct EdgeRecord {
@@ -264,10 +291,11 @@ fn row(r: &rusqlite::Row<'_>) -> rusqlite::Result<Peer> {
         paired_at: r.get(4)?,
         last_seen_at: r.get(5)?,
         revoked_at: r.get(6)?,
+        quantum_safe: r.get(7)?,
     })
 }
 
-const COLUMNS: &str = "id, label, relays, addrs, paired_at, last_seen_at, revoked_at";
+const COLUMNS: &str = "id, label, relays, addrs, paired_at, last_seen_at, revoked_at, quantum_safe";
 
 pub fn get(db: &Database, id: &str) -> Result<Option<Peer>> {
     db.with_conn(|c| {

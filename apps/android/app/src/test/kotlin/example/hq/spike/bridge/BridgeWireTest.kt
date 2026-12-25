@@ -30,7 +30,7 @@ class BridgeWireTest {
     }
 
     @Test fun peersKeepTheirTimesAndRevocations() {
-        val e = parse("""{"event":"peers","peers":[{"id":"aa","name":"Desk","paired_at":100,"last_seen_at":null,"revoked_at":null},{"id":"bb","name":"Old","paired_at":50,"last_seen_at":60,"revoked_at":70}]}""") as BridgeEvent.Peers
+        val e = parse("""{"event":"peers","peers":[{"id":"aa","name":"Desk","paired_at":100,"last_seen_at":null,"revoked_at":null},{"id":"bb","name":"Old","paired_at":50,"last_seen_at":60,"revoked_at":70,"quantum_safe":false}]}""") as BridgeEvent.Peers
         assertEquals(2, e.peers.size)
         assertEquals(BridgePeer("aa", "Desk", 100, null, null), e.peers[0])
         assertTrue(e.peers[0].active)

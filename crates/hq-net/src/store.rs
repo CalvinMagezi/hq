@@ -711,6 +711,18 @@ pub fn add_peer(
     Ok(record)
 }
 
+/// Gives a device that is on the plane a preshared key, or a new one in place of the one it has.
+/// Nothing is written; the caller saves `peers` and applies it.
+pub fn rekey_peer(peers: &mut PeersFile, label: &str) -> Result<PeerRecord> {
+    let Some(peer) = peers.peer.iter_mut().find(|p| p.label == label) else {
+        return fail(format!(
+            "there is no device called {label}; `hq net peer list` shows them"
+        ));
+    };
+    peer.preshared_key = Some(key::new_preshared_key());
+    Ok(peer.clone())
+}
+
 /// Removes a device from the list, and every link that names it, so a revoked device cannot leave
 /// a pair behind for whatever takes its place. The caller retires its address before it saves.
 pub fn revoke_peer(peers: &mut PeersFile, label: &str) -> Result<(PeerRecord, Vec<LinkRecord>)> {

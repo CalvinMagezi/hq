@@ -33,6 +33,22 @@ fn short_timeouts() -> Timeouts {
 }
 
 #[tokio::test]
+async fn the_door_and_every_client_here_agree_quantum_safe_keys() {
+    let w = world();
+    let door = door(&w).await;
+    door.tls.order_now().await;
+
+    let config = client_config(&door.ca.root, &[b"http/1.1"]);
+    let stream = connect(door.addr, HOST, config).await.unwrap();
+
+    let agreed = stream.get_ref().1.negotiated_key_exchange_group().unwrap();
+    assert_eq!(
+        agreed.name(),
+        tokio_rustls::rustls::NamedGroup::X25519MLKEM768
+    );
+}
+
+#[tokio::test]
 async fn a_certificate_from_the_acme_flow_serves_the_oauth_metadata_over_real_tls() {
     let w = world();
     let door = door(&w).await;

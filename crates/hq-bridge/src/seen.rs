@@ -3,7 +3,7 @@
 //! a long-lived connection stays open (a forward can sit idle for days and the peer is still there).
 
 use hq_db::{Database, bridge as peers};
-use iroh::EndpointId;
+use iroh::{EndpointId, endpoint::Connection};
 use std::{
     net::SocketAddr,
     time::{Duration, Instant},
@@ -36,6 +36,17 @@ pub(crate) fn note_up(db: &Database, id: EndpointId, addr: Option<SocketAddr>) {
         }
         wake_waiters(&db, &id);
     });
+}
+
+/// Records whether the connection just made has quantum-safe keys, before anything is sent on it: the
+/// Lockbox reads this when it has a login to hand over. False when a connection that is not safe could
+/// not be recorded as such, and then it must not be used, or the last safe one would vouch for it.
+pub(crate) async fn note_keys(db: &Database, conn: &Connection) -> bool {
+    let (db, id, safe) = (db.clone(), conn.remote_id(), crate::quantum::is_safe(conn));
+    let noted =
+        tokio::task::spawn_blocking(move || peers::set_quantum_safe(&db, &id.to_string(), safe))
+            .await;
+    safe || matches!(noted, Ok(Ok(())))
 }
 
 /// A paired machine just proved it is there, so anything waiting for its host to come back can

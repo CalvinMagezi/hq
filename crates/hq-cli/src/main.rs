@@ -36,6 +36,9 @@ fn main() -> Result<()> {
     }
     hq_convert::apart::use_this_program();
     android_runtime::init();
+    // Before any TLS client is built, in every command: the tree has both aws-lc-rs and ring, so rustls
+    // cannot pick by itself, and only aws-lc-rs has the quantum-safe key agreement.
+    hq_web::install_default_crypto_provider();
     lockbox_key::take_from_stdin();
     // Load .env files BEFORE spawning any tokio threads, so set_var is safe.
     // `update` and `update-db` run as root from a timer: a .env in the current

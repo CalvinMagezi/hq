@@ -2114,6 +2114,8 @@
     <string name="dev_just_paired">Paired with “%1$s” (%2$s). Check that this is the device you meant.</string>
     <string name="dev_row">%1$s · seen %2$s</string>
     <string name="dev_row_never">%1$s · not seen yet</string>
+    <string name="dev_link_safe">quantum-safe link</string>
+    <string name="dev_link_old">older link, update HQ there</string>
     <string name="dev_remove">Remove</string>
     <string name="dev_shared_title">Shared with paired devices</string>
     <string name="dev_shared_helpers">Helpers on this computer</string>

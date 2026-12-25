@@ -59,6 +59,10 @@ pub enum AgentHostError {
     Api { code: String, message: String },
 }
 
+/// `AgentHostError::Api` code when the way to a computer is not fit for a login; its message is
+/// written for the owner.
+pub const OLD_LINK_CODE: &str = "old_link";
+
 /// `AgentHostError::Api` code for a key name that failed `validate_keys`.
 pub const INVALID_KEYS_CODE: &str = "invalid_keys";
 

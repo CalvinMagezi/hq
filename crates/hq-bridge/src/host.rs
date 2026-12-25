@@ -17,7 +17,7 @@ use crate::wire::{
 use anyhow::{Result, anyhow, bail};
 use iroh::{
     Endpoint, EndpointId, RelayMode, SecretKey, TransportAddr,
-    endpoint::{AfterHandshakeOutcome, Connection, EndpointHooks, presets},
+    endpoint::{AfterHandshakeOutcome, Connection, EndpointHooks},
     protocol::{AcceptError, ProtocolHandler, Router},
 };
 use std::{
@@ -567,7 +567,7 @@ impl OpenTicket {
             purpose: spec.purpose,
             shared: shared.clone(),
         };
-        let mut builder = Endpoint::builder(presets::Minimal)
+        let mut builder = crate::quantum::builder()
             .secret_key(SecretKey::generate())
             .dns_resolver(crate::dns::resolver())
             .relay_mode(spec.relay.clone())

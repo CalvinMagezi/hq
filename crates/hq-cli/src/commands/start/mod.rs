@@ -351,9 +351,6 @@ pub(crate) fn build_web_state(
         config.vault_path.join("Agents"),
         Some(config),
     ));
-    // Before any TLS client is built: the dep tree enables both aws-lc-rs
-    // and ring, so rustls cannot auto-pick and would panic.
-    hq_web::install_default_crypto_provider();
     hq_web::set_discord_built(cfg!(feature = "discord"));
     let vault_path = config.vault_path.clone();
     let repo_root = vault_path.parent().unwrap_or(&vault_path);

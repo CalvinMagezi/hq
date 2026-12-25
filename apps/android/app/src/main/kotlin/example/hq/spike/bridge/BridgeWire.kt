@@ -5,7 +5,15 @@ import org.json.JSONObject
 
 /** One paired device, as `hq bridge run` reports it. [name] is text the other device chose: show it, never trust it. */
 /** Times are seconds since 1970, as the database keeps them. */
-data class BridgePeer(val id: String, val name: String, val pairedAt: Long, val lastSeenAt: Long?, val revokedAt: Long?) {
+data class BridgePeer(
+    val id: String,
+    val name: String,
+    val pairedAt: Long,
+    val lastSeenAt: Long?,
+    val revokedAt: Long?,
+    /** Whether the newest connection agreed quantum-safe keys; null before there was one. */
+    val quantumSafe: Boolean? = null,
+) {
     val active: Boolean get() = revokedAt == null
 }
 
@@ -167,7 +175,7 @@ object BridgeWire {
 
     private fun peers(a: JSONArray?): List<BridgePeer> = (0 until (a?.length() ?: 0)).mapNotNull { i ->
         val p = a?.optJSONObject(i) ?: return@mapNotNull null
-        BridgePeer(p.optString("id"), p.optString("name"), p.optLong("paired_at"), p.longOrNull("last_seen_at"), p.longOrNull("revoked_at"))
+        BridgePeer(p.optString("id"), p.optString("name"), p.optLong("paired_at"), p.longOrNull("last_seen_at"), p.longOrNull("revoked_at"), p.opt("quantum_safe") as? Boolean)
     }
 
     private fun grants(a: JSONArray?): List<ConnectorGrant> = (0 until (a?.length() ?: 0)).mapNotNull { i ->

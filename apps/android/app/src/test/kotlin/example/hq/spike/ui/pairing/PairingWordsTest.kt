@@ -59,6 +59,12 @@ class PairingWordsTest {
         assertEquals("not seen yet", PairingWords.peerLine(BridgePeer("aabbccdd11", "x", 1, null, null), 100).substringAfter("· "))
     }
 
+    @Test fun aPeerLineSaysWhichLinksTheLockboxUses() {
+        val peer = BridgePeer("aabbccdd11", "x", 1, null, null)
+        assertTrue(PairingWords.peerLine(peer.copy(quantumSafe = true), 100).endsWith("quantum-safe link"))
+        assertTrue(PairingWords.peerLine(peer.copy(quantumSafe = false), 100).endsWith("update HQ there"))
+    }
+
     @Test fun theBatteryNoticeShowsOnlyForAPhoneThatIsOnAndPausable() {
         assertEquals(false, PairingWords.showBatteryNotice(BridgeState(), false))
         assertEquals(false, PairingWords.showBatteryNotice(BridgeState(enabled = true), true))

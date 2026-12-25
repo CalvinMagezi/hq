@@ -780,6 +780,9 @@ impl HostBackend for ScriptedHost {
     fn name(&self) -> &str {
         ScriptedHost::name(self)
     }
+    fn takes_logins(&self) -> Result<(), AgentHostError> {
+        Ok(())
+    }
     fn checks_binaries(&self) -> bool {
         ScriptedHost::checks_binaries(self)
     }
