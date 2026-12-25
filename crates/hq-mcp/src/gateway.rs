@@ -3229,6 +3229,9 @@ mod tests {
             // Reviewed: files one masked card for the owner and answers with names only. It has no
             // field for a value, never replaces an item, and the owner types into their own route.
             "lockbox_request",
+            // Reviewed: says where a credential stands in one file, never the value, and moves it to the
+            // Lockbox only on the owner's signed card for that file, value, account and site.
+            "lockbox_from_file",
             "report_blocked",
             "report_done",
             "report_review",

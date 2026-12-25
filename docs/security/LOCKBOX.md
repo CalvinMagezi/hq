@@ -160,6 +160,29 @@ own key). Code: `crates/hq-tools/src/lockbox/request.rs`, `secret_intake/outside
   server) it refuses in plain words, since nobody could answer the card.
 - Stop everything cancels these cards. A decline is kept in memory: a restart forgets it.
 
+### Moving one from a file
+
+`lockbox_from_file` takes a login or key that already stands in a file on one of the owner's computers,
+without the caller seeing it. Code: `crates/hq-tools/src/credential_move.rs`, `lockbox/door/from_file.rs`,
+`crates/hq-host/src/credential_intake.rs`, and the finder `crates/hq-core/src/credential_finder.rs`.
+
+- `look` reads one named file on that computer and answers with an id, the line, the kind, the accounts
+  and a masked line. The masked line starts from nothing and adds only what it knows to be harmless.
+  Emails are listed only when the file also holds a credential.
+  An email is hidden when its line, or the one right above it when that holds no value, names a secret, since
+  it may be the password. A password shaped like an email with no such word there cannot be told from an address.
+- `take` names an id, the items, the accounts and the sites. HQ looks at the file again itself and builds
+  the card from that. The card names who asks, the file and line, every account and whether the file
+  lists it with the value, and the sites.
+- The signed yes is for that computer, file, content (SHA-256), value and items. Any change asks again.
+  The computer hands over the value only after the yes, and the yes is used up once it is stored.
+- The value goes from the computer to HQ over the same link that starts agents, and straight into the
+  Lockbox. It is in no argument, reply, card or log line. An item that is there is never replaced.
+- Only ordinary text files up to 1 MB in the home folder are read. Links, hidden files and folders, and
+  `Library` are refused, since programs use what is in them.
+- **The file is not changed.** The value still stands there, and the Lockbox is not in the vault backup,
+  so keep a copy in a password manager before you delete it from the file.
+
 ## Passes
 
 Some programs want a sign-in of their own, such as Google's `gws` command. `hq lockbox run -- gws drive
@@ -246,7 +269,8 @@ in it. Without that line the item is not opened.
 ## Shutting it
 
 **Stop everything** shuts the Lockbox, and so does the button in Settings or `hq lockbox shut`. It needs
-no key and no network. Only the owner opens it again.
+no key and no network. Only the owner opens it again. While it is shut nothing is used, and no single item
+goes in, not even one the owner had already said yes to.
 
 ## Rules for code that touches it
 

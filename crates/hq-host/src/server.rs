@@ -916,6 +916,19 @@ impl Conn {
                 }
                 crate::owner_files::call(method, &params)
             }
+            // A login or key in a file of the owner's, on its way to the Lockbox.
+            "host.credential_look" | "host.credential_take" => {
+                if let Some(lock) = self.host.lockdown_status() {
+                    return Err(body(
+                        "locked_down",
+                        format!(
+                            "this host is locked down ({}); nothing is read until it is unlocked there",
+                            lock.reason
+                        ),
+                    ));
+                }
+                crate::credential_intake::call(method, &params)
+            }
             // A shell for HQ's chat that stays open. `spawn` refuses it on a locked-down host.
             "host.terminal_open" => {
                 let p: TerminalParams = parse(&params)?;

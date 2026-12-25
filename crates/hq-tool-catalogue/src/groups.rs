@@ -63,6 +63,7 @@ pub(crate) const CATALOGUE: &[ToolSpec] = &[
     spec("helper_browser", Surfaces::Mcp, helper_browser),
     spec("test_browser", Surfaces::Mcp, test_browser).db(),
     spec("lockbox_request", Surfaces::Mcp, lockbox_request).db(),
+    spec("lockbox_from_file", Surfaces::Mcp, lockbox_from_file).db(),
     spec("background_turns", Surfaces::Both, background_turns).db(),
     spec("subagent_runs", Surfaces::Both, subagent_runs).db(),
     spec("watches", Surfaces::Chat, watches).db(),
@@ -339,6 +340,13 @@ fn test_browser(s: &ToolServices) -> Tools {
 fn lockbox_request(s: &ToolServices) -> Tools {
     vec![Box::new(
         hq_tools::lockbox::request::LockboxRequestTool::new(s.db(), s.secret_intake.clone()),
+    )]
+}
+
+/// A login or key in a file on one of the owner's computers, moved to the Lockbox on their card.
+fn lockbox_from_file(s: &ToolServices) -> Tools {
+    vec![Box::new(
+        hq_tools::credential_move::LockboxFromFileTool::new(s.db()),
     )]
 }
 

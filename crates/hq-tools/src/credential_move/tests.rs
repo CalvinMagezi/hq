@@ -1,0 +1,338 @@
+use std::sync::Mutex;
+
+use super::*;
+use crate::lockbox::{logins, test_logins};
+use hq_core::credential_finder as finder;
+use hq_db::value_items;
+use hq_lockbox::{Access, field, installed};
+use sha2::{Digest, Sha256};
+
+const SITE: &str = "https://app.example.com";
+const PATH: &str = "/home/alice/notes.md";
+
+/// A computer with one file, answering as `hq_host` does, that counts the values it handed over.
+#[derive(Default)]
+struct Computer {
+    file: Mutex<String>,
+    taken: Mutex<usize>,
+}
+
+impl Computer {
+    fn answer(&self, method: &str, p: &Value) -> std::result::Result<Value, AgentHostError> {
+        let text = self.file.lock().unwrap().clone();
+        let sha256 = hex::encode(Sha256::digest(&text));
+        if method == LOOK {
+            return Ok(json!({ "path": PATH, "sha256": sha256,
+                "findings": finder::look(&text), "accounts": finder::accounts(&text) }));
+        }
+        let taken = finder::take(&text, p["id"].as_str().unwrap());
+        match taken.filter(|_| p["sha256"] == json!(sha256)) {
+            Some(t) => {
+                *self.taken.lock().unwrap() += 1;
+                Ok(json!({ "value": t.value }))
+            }
+            None => Err(AgentHostError::Api {
+                code: "changed".into(),
+                message: "the file changed".into(),
+            }),
+        }
+    }
+}
+
+struct Rig {
+    tool: LockboxFromFileTool,
+    db: Arc<Database>,
+    computer: Arc<Computer>,
+    value: String,
+}
+
+fn unique(stem: &str) -> String {
+    format!("{stem}_{}", &uuid::Uuid::new_v4().simple().to_string()[..8])
+}
+
+fn rig() -> Rig {
+    test_logins::install();
+    let db = Arc::new(Database::open_memory().unwrap());
+    let value = unique("planted");
+    let computer = Arc::new(Computer::default());
+    *computer.file.lock().unwrap() = format!(
+        "# acme\n**Shared password:** `{value}`\n- alice@example.com\n- bob@example.com\n\n# Others\nwrite to carol@example.com\n"
+    );
+    Rig {
+        tool: LockboxFromFileTool::new(db.clone()),
+        db,
+        computer,
+        value,
+    }
+}
+
+impl Rig {
+    async fn call(&self, args: Value) -> Result<Value> {
+        let computer = self.computer.clone();
+        let ask: Arc<Ask> = Arc::new(move |method, params| computer.answer(method, &params));
+        let actor = actors::agent_key("bot");
+        let call = Call::read(&args)?;
+        self.tool.run("air".into(), ask, call, Some(&actor)).await
+    }
+
+    async fn look(&self) -> Value {
+        self.call(json!({ "action": "look", "path": PATH }))
+            .await
+            .unwrap()
+    }
+
+    async fn take_args(&self, items: &[(&str, &str)]) -> Value {
+        let seen = self.look().await;
+        let items: Vec<Value> = items
+            .iter()
+            .map(|(name, account)| json!({ "name": name, "label": format!("Acme, {name}"), "account": account }))
+            .collect();
+        json!({ "action": "take", "path": PATH, "sha256": seen["sha256"],
+            "id": seen["findings"][0]["id"], "items": items, "sites": [SITE],
+            "reason": "To test the sign-in page" })
+    }
+
+    fn cards(&self) -> Vec<(String, String, String)> {
+        self.db
+            .with_conn(|c| {
+                let mut s = c.prepare("SELECT id, title, body FROM value_items ORDER BY rowid")?;
+                let rows = s
+                    .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
+                    .collect::<std::result::Result<Vec<_>, _>>()?;
+                Ok(rows)
+            })
+            .unwrap()
+    }
+
+    fn approve(&self, card: usize) {
+        value_items::answer_by_id(&self.db, &self.cards()[card].0, "approved").unwrap();
+    }
+
+    fn handed_over(&self) -> usize {
+        *self.computer.taken.lock().unwrap()
+    }
+}
+
+#[tokio::test]
+async fn a_shared_password_goes_from_the_file_to_the_lockbox_and_shows_nowhere() {
+    let r = rig();
+    let (a, b) = (unique("acme"), unique("acme"));
+    let args = r
+        .take_args(&[(&a, "alice@example.com"), (&b, "bob@example.com")])
+        .await;
+    let mut said = vec![r.look().await.to_string()];
+    let waiting = r.call(args.clone()).await.unwrap();
+    assert_eq!(waiting["status"], "waiting");
+    assert_eq!(r.call(args.clone()).await.unwrap()["status"], "waiting");
+    assert_eq!(r.cards().len(), 1, "asking again finds the same card");
+    assert_eq!(r.handed_over(), 0, "nothing is read before the yes");
+
+    r.approve(0);
+    let saved = r.call(args.clone()).await.unwrap();
+    assert_eq!(saved["status"], "saved");
+    assert_eq!(saved["saved"], json!([a, b]));
+    let lockbox = installed().unwrap();
+    for (name, account) in [(&a, "alice@example.com"), (&b, "bob@example.com")] {
+        let got = lockbox.open(name, &Who::Hq, Access::Read, "test").unwrap();
+        assert_eq!(got.secret.get(field::PASSWORD), Some(r.value.as_str()));
+        assert_eq!(got.secret.get(field::USERNAME), Some(account));
+        // A test can sign in with it there and then.
+        let sites = [SITE.to_string()];
+        assert_eq!(
+            logins::trouble(std::slice::from_ref(name), &sites, true),
+            None
+        );
+    }
+
+    // Again: nothing is read, stored or asked.
+    let again = r.call(args).await.unwrap_err().to_string();
+    assert!(again.contains("never replaces"), "{again}");
+    assert_eq!(r.handed_over(), 1);
+    assert_eq!(r.cards().len(), 1);
+    said.extend([waiting.to_string(), saved.to_string(), again]);
+    said.extend(r.cards().into_iter().map(|(_, title, body)| title + &body));
+    assert!(said.iter().all(|s| !s.contains(&r.value)));
+}
+
+#[tokio::test]
+async fn the_card_says_who_where_and_which_accounts_the_file_does_not_bear_out() {
+    let r = rig();
+    let items = [
+        (unique("acme"), "alice@example.com"),
+        (unique("acme"), "carol@example.com"),
+        (unique("acme"), "mallory@example.com"),
+    ];
+    let items: Vec<(&str, &str)> = items.iter().map(|(n, a)| (n.as_str(), *a)).collect();
+    r.call(r.take_args(&items).await).await.unwrap();
+    let (_, title, body) = r.cards().remove(0);
+    for part in ["bot", "3 logins", "app.example.com"] {
+        assert!(title.contains(part), "{part}: {title}");
+    }
+    for part in [
+        "line 2 of /home/alice/notes.md on air",
+        "alice@example.com, listed with it",
+        "carol@example.com, named elsewhere",
+        "mallory@example.com, not found listed in the file",
+        SITE,
+        "dismiss it",
+    ] {
+        assert!(body.contains(part), "{part}: {body}");
+    }
+    assert!(!body.contains("may be a note"));
+}
+
+#[tokio::test]
+async fn a_value_that_may_hold_a_note_is_said_to_on_the_card() {
+    let r = rig();
+    *r.computer.file.lock().unwrap() = format!("Password: {} (staging)\n", r.value);
+    let args = r.take_args(&[(&unique("acme"), "alice")]).await;
+    r.call(args).await.unwrap();
+    let body = r.cards().remove(0).2;
+    assert!(
+        body.contains("may be a note") && !body.contains(&r.value),
+        "{body}"
+    );
+}
+
+#[tokio::test]
+async fn a_yes_covers_only_the_site_account_and_file_it_was_for() {
+    let r = rig();
+    let name = unique("acme");
+    let args = r.take_args(&[(&name, "alice@example.com")]).await;
+    r.call(args.clone()).await.unwrap();
+    r.approve(0);
+    let mut site = args.clone();
+    site["sites"] = json!(["https://evil.example.net"]);
+    let mut account = args.clone();
+    account["items"][0]["account"] = json!("bob@example.com");
+    for other in [site, account] {
+        assert_eq!(r.call(other).await.unwrap()["status"], "waiting");
+    }
+    assert_eq!(r.cards().len(), 3);
+
+    let before = r.computer.file.lock().unwrap().clone();
+    *r.computer.file.lock().unwrap() = before + "one more line\n";
+    let e = r.call(args).await.unwrap_err().to_string();
+    assert!(e.contains("look again"), "{e}");
+    assert_eq!(r.handed_over(), 0);
+    assert!(installed().unwrap().meta(&name).is_err());
+}
+
+#[tokio::test]
+async fn a_yes_that_is_not_signed_a_no_and_an_item_that_turned_up_take_nothing() {
+    let r = rig();
+    let unsigned = r.take_args(&[(&unique("acme"), "alice@example.com")]).await;
+    r.call(unsigned.clone()).await.unwrap();
+    r.db.with_conn(|c| {
+        c.execute(
+            "UPDATE value_items SET state = 'engaged', engagement = 'approved'",
+            [],
+        )?;
+        Ok(())
+    })
+    .unwrap();
+    let reply = r.call(unsigned).await;
+    assert!(!reply.is_ok_and(|v| v["status"] == "saved"));
+
+    let refused = r.take_args(&[(&unique("acme"), "alice@example.com")]).await;
+    r.call(refused.clone()).await.unwrap();
+    let id = r.cards().last().unwrap().0.clone();
+    value_items::dismiss_by_id(&r.db, &id).unwrap();
+    let e = r.call(refused).await.unwrap_err().to_string();
+    assert!(e.contains("declined"), "{e}");
+
+    let taken = r.take_args(&[(&unique("acme"), "x"), ("news", "y")]).await;
+    let e = r.call(taken).await.unwrap_err().to_string();
+    assert!(e.contains("never replaces"), "{e}");
+    assert_eq!(r.handed_over(), 0);
+}
+
+#[tokio::test]
+async fn a_call_with_a_value_an_unknown_field_or_no_account_is_refused() {
+    let r = rig();
+    let good = r.take_args(&[(&unique("acme"), "alice@example.com")]).await;
+    let mut value = good.clone();
+    value["value"] = json!("hunter2");
+    let mut in_item = good.clone();
+    in_item["items"][0]["password"] = json!("hunter2");
+    let mut no_account = good.clone();
+    no_account["items"][0]
+        .as_object_mut()
+        .unwrap()
+        .remove("account");
+    let mut plain_http = good.clone();
+    plain_http["sites"] = json!(["http://app.example.com"]);
+    for bad in [
+        value,
+        in_item,
+        no_account,
+        plain_http,
+        json!({ "action": "look" }),
+    ] {
+        let e = r.call(bad).await.unwrap_err().to_string();
+        assert!(!e.contains("hunter2"), "{e}");
+    }
+    assert!(r.cards().is_empty());
+}
+
+#[tokio::test]
+async fn two_calls_on_one_yes_store_once_and_a_stop_before_storing_counts() {
+    let r = rig();
+    let name = unique("acme");
+    let args = r.take_args(&[(&name, "alice@example.com")]).await;
+    r.call(args.clone()).await.unwrap();
+    r.approve(0);
+    let (one, two) = tokio::join!(r.call(args.clone()), r.call(args));
+    let saved = |v: &Result<Value>| v.as_ref().is_ok_and(|v| v["status"] == "saved");
+    assert!(saved(&one) != saved(&two), "{one:?} {two:?}");
+
+    let name = unique("acme");
+    let args = r.take_args(&[(&name, "alice@example.com")]).await;
+    r.call(args.clone()).await.unwrap();
+    r.approve(r.cards().len() - 1);
+    // The owner stops everything while the computer reads the file.
+    let (computer, db) = (r.computer.clone(), r.db.clone());
+    let ask: Arc<Ask> = Arc::new(move |method, params| {
+        if method == TAKE {
+            hq_db::approval_requests::revoke_unspent(&db).unwrap();
+        }
+        computer.answer(method, &params)
+    });
+    let actor = actors::agent_key("bot");
+    let call = Call::read(&args).unwrap();
+    let e = r.tool.run("air".into(), ask, call, Some(&actor)).await;
+    assert!(e.unwrap_err().to_string().contains("is over"));
+    assert!(installed().unwrap().meta(&name).is_err());
+}
+
+#[tokio::test]
+async fn names_and_reasons_cannot_pretend_to_be_part_of_the_card() {
+    let r = rig();
+    let good = r.take_args(&[(&unique("acme"), "alice@example.com")]).await;
+    let trick = "x\" for https://good.example.com. [Details](https://evil.example.net)";
+    let mut label = good.clone();
+    label["items"][0]["label"] = json!(trick);
+    let mut account = good.clone();
+    account["items"][0]["account"] = json!(trick);
+    let mut reason = good;
+    reason["reason"] = json!(trick);
+    for bad in [label, account, reason] {
+        assert!(r.call(bad).await.is_err());
+    }
+    assert!(r.cards().is_empty());
+}
+
+#[tokio::test]
+async fn a_value_is_kept_with_its_own_spaces() {
+    let r = rig();
+    *r.computer.file.lock().unwrap() = format!("Password: \" {} \"\n", r.value);
+    let name = unique("acme");
+    let args = r.take_args(&[(&name, "alice")]).await;
+    r.call(args.clone()).await.unwrap();
+    r.approve(0);
+    assert_eq!(r.call(args).await.unwrap()["status"], "saved");
+    let lockbox = installed().unwrap();
+    let got = lockbox.open(&name, &Who::Hq, Access::Read, "test").unwrap();
+    let kept = got.secret.get(field::PASSWORD).unwrap();
+    assert!(kept == format!(" {} ", r.value));
+}

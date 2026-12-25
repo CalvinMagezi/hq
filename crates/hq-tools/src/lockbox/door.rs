@@ -33,6 +33,7 @@ const WAIT: Duration = if cfg!(test) {
 const POLL: Duration = Duration::from_millis(500);
 /// Characters of a name put on a card.
 const MAX_NAME_CHARS: usize = 40;
+const KEY_MARK_CHARS: usize = 12;
 
 /// What a caller with no card of its own hears about a change.
 pub const NOT_FROM_HERE: &str = "Not done: from here only looking runs. Sending, sharing, \
@@ -102,11 +103,11 @@ pub fn caller(db: &Database, actor: Option<&str>) -> Result<Who> {
                 .context("that helper is not running")?;
             Who::Agent(format!(
                 "{} helpers on {}",
-                shown(&row.harness),
-                shown(&row.host)
+                told_apart(&row.harness),
+                told_apart(&row.host)
             ))
         }
-        Some(Kind::AgentKey) => Who::Agent(format!("{} (its own key)", shown(id))),
+        Some(Kind::AgentKey) => Who::Agent(format!("{} (its own key)", told_apart(id))),
         Some(Kind::Grant) => {
             let label = db
                 .with_conn(|c| hq_db::mcp_connector::list_grants(c, false, 0))?
@@ -114,7 +115,12 @@ pub fn caller(db: &Database, actor: Option<&str>) -> Result<Who> {
                 .find(|g| g.id == id)
                 .context("that connection has ended")?
                 .label;
-            Who::Agent(format!("{} (connection {})", shown(&label), short(id)))
+            let mark = id.strip_prefix("grant-").unwrap_or(id);
+            Who::Agent(format!(
+                "{} (connection {})",
+                shown(&label),
+                told_apart(mark)
+            ))
         }
         Some(Kind::OwnerDevice) => {
             let label = hq_db::bridge::list(db, false)?
@@ -122,7 +128,7 @@ pub fn caller(db: &Database, actor: Option<&str>) -> Result<Who> {
                 .find(|p| p.id.starts_with(id))
                 .context("that device is not paired")?
                 .label;
-            Who::Device(format!("{} (device {})", shown(&label), short(id)))
+            Who::Device(format!("{} (device {})", shown(&label), told_apart(id)))
         }
         Some(Kind::Env) if actor == actors::env("full") => {
             Who::Agent("a program with HQ's main key".into())
@@ -138,8 +144,15 @@ pub(crate) fn shown(name: &str) -> String {
         .collect()
 }
 
-fn short(id: &str) -> String {
-    id.chars().take(6).collect()
+/// A name or id, with a mark of the whole of it when the card cannot show it whole: two long names that
+/// begin alike are not one caller.
+fn told_apart(id: &str) -> String {
+    let name = shown(id);
+    if name == id {
+        return name;
+    }
+    let digest = hex::encode(<sha2::Sha256 as sha2::Digest>::digest(id));
+    format!("{name}~{}", &digest[..KEY_MARK_CHARS])
 }
 
 /// Where a permission stands.
@@ -211,6 +224,14 @@ fn standing(db: &Database, key: &str) -> Result<Option<Answer>> {
     })
 }
 
+/// Uses up a signed yes that is good for one time, or says that it is over.
+fn spend(db: &Database, key: &str) -> Result<()> {
+    if !value_items::consume_approval(db, key)? {
+        bail!("the owner's yes to this is over: ask again");
+    }
+    Ok(())
+}
+
 /// Puts one card in front of the owner.
 fn file(db: &Database, who: &Who, key: String, title: String, body: String) -> Result<Answer> {
     if value_items::count_waiting_with_prefix(db, &prefix(who))? >= MAX_WAITING_PER_CALLER {
@@ -241,6 +262,7 @@ fn words(who: &Who, item: &Meta, access: Access) -> String {
     )
 }
 
+pub(crate) mod from_file;
 pub(crate) mod test_run;
 
 #[cfg(test)]

@@ -107,6 +107,7 @@ host_file = 15
 my_tool = 15
 host_update = 15
 host_clean = 15
+credential_move = 15
 host_fix = 15
 host_undo = 15
 phone_adb = 15

@@ -38,6 +38,7 @@ pub mod contacts;
 pub mod context_gateway;
 pub mod convert;
 pub mod copilot_credits;
+pub mod credential_move;
 pub mod deliver;
 pub mod desk_cap;
 pub mod desktop_mod;

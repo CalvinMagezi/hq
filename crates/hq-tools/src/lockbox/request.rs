@@ -64,7 +64,7 @@ struct Call {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct ItemArg {
+pub(crate) struct ItemArg {
     name: String,
     label: String,
     #[serde(default)]
@@ -78,19 +78,31 @@ struct Ask {
     reason: String,
 }
 
-fn plain(text: &str, what: &str, max: usize) -> Result<String> {
+/// What a caller could write to end a quoted name early on a card, or to make a link or markup.
+const NOT_ON_A_CARD: &[char] = &['"', '<', '>', '[', ']', '`', '*', '\u{201c}', '\u{201d}'];
+
+pub(crate) fn plain(text: &str, what: &str, max: usize) -> Result<String> {
     let text = text.trim();
+    if text.contains(NOT_ON_A_CARD) {
+        bail!("{what} has no quotes, brackets, backticks or asterisks in it");
+    }
     if text.is_empty() || text.chars().count() > max || hq_db::tasks::has_hidden_chars(text) {
         bail!("{what} is one visible line of up to {max} characters");
     }
     Ok(text.to_string())
 }
 
-/// The call without what the runtime sets, read as the one shape it may have.
-fn read(args: &Value) -> Result<Call> {
-    let mut map = args.as_object().cloned().context(BAD_CALL)?;
+/// A call's own arguments, without what the runtime sets. `None` when they are not an object.
+pub(crate) fn without_runtime(args: &Value) -> Option<Value> {
+    let mut map = args.as_object().cloned()?;
     map.retain(|k, _| !k.starts_with(RUNTIME_PREFIX));
-    serde_json::from_value(Value::Object(map)).map_err(|_| anyhow::anyhow!(BAD_CALL))
+    Some(Value::Object(map))
+}
+
+/// The call read as the one shape it may have.
+fn read(args: &Value) -> Result<Call> {
+    serde_json::from_value(without_runtime(args).context(BAD_CALL)?)
+        .map_err(|_| anyhow::anyhow!(BAD_CALL))
 }
 
 fn sites_of(sites: &[String]) -> Result<Vec<String>> {
@@ -132,42 +144,71 @@ fn item_of(arg: &ItemArg, send_as: &SendAs) -> Result<LockboxExtra> {
 
 impl Call {
     fn target(&self) -> Result<LockboxTarget> {
-        if self.items.is_empty() || self.items.len() > MAX_LOCKBOX_ITEMS {
-            bail!("name 1 to {MAX_LOCKBOX_ITEMS} items");
+        target_of(&self.items, &self.sites, self.send_as.as_deref())
+    }
+}
+
+/// The items, sites and reason of a call that asks for something to go into the Lockbox, checked.
+pub(crate) fn checked(
+    items: &[ItemArg],
+    sites: &[String],
+    send_as: Option<&str>,
+    reason: &str,
+) -> Result<(LockboxTarget, String)> {
+    let target = target_of(items, sites, send_as)?.checked()?;
+    Ok((target, plain(reason, "the reason", MAX_REASON_CHARS)?))
+}
+
+fn target_of(args: &[ItemArg], sites: &[String], send_as: Option<&str>) -> Result<LockboxTarget> {
+    if args.is_empty() || args.len() > MAX_LOCKBOX_ITEMS {
+        bail!("name 1 to {MAX_LOCKBOX_ITEMS} items");
+    }
+    let way = send_as.map(str::trim).filter(|s| !s.is_empty());
+    let send_as = SendAs::parse(way.unwrap_or(WAY_TYPED))?;
+    let mut items = Vec::new();
+    for arg in args {
+        items.push(item_of(arg, &send_as)?);
+    }
+    if items.len() > 1 {
+        // One password goes into each, so it must be a login, and the account is known.
+        if send_as != SendAs::Nowhere || items.iter().any(|i| i.account.is_none()) {
+            bail!("several items share one password only as `typed`, with an account on each");
         }
-        let way = self
-            .send_as
-            .as_deref()
-            .map(str::trim)
-            .filter(|s| !s.is_empty());
-        let send_as = SendAs::parse(way.unwrap_or(WAY_TYPED))?;
-        let mut items = Vec::new();
-        for arg in &self.items {
-            items.push(item_of(arg, &send_as)?);
-        }
-        if items.len() > 1 {
-            // One password goes into each, so it must be a login, and the account is known.
-            if send_as != SendAs::Nowhere || items.iter().any(|i| i.account.is_none()) {
-                bail!("several items share one password only as `typed`, with an account on each");
+    }
+    let mut names: Vec<&str> = items.iter().map(|i| i.name.as_str()).collect();
+    names.sort_unstable();
+    names.dedup();
+    if names.len() != items.len() {
+        bail!("each item has a name of its own");
+    }
+    let first = items.remove(0);
+    Ok(LockboxTarget {
+        name: first.name,
+        label: first.label,
+        sites: sites_of(sites)?,
+        send_as,
+        replaces: false,
+        account: first.account,
+        more: items,
+    })
+}
+
+pub(crate) fn item_schema() -> Value {
+    json!({
+        "type": "array",
+        "minItems": 1,
+        "maxItems": MAX_LOCKBOX_ITEMS,
+        "items": {
+            "type": "object",
+            "required": ["name", "label"],
+            "additionalProperties": false,
+            "properties": {
+                "name": { "type": "string", "description": "Short name: lowercase letters, digits, _ and -." },
+                "label": { "type": "string", "description": "What the owner calls it, such as 'Acme staging, alice'." },
+                "account": { "type": "string", "description": "The account name, when known. Shown on the card and stored." }
             }
         }
-        let mut names: Vec<&str> = items.iter().map(|i| i.name.as_str()).collect();
-        names.sort_unstable();
-        names.dedup();
-        if names.len() != items.len() {
-            bail!("each item has a name of its own");
-        }
-        let first = items.remove(0);
-        Ok(LockboxTarget {
-            name: first.name,
-            label: first.label,
-            sites: sites_of(&self.sites)?,
-            send_as,
-            replaces: false,
-            account: first.account,
-            more: items,
-        })
-    }
+    })
 }
 
 impl Ask {
@@ -183,29 +224,13 @@ impl Ask {
 
     /// The same request from the same caller makes the same key. The reason is not in it.
     fn key(&self) -> String {
-        let mut items: Vec<String> = self
-            .target
-            .items()
-            .iter()
-            .map(|i| {
-                format!(
-                    "{}:{}:{}",
-                    i.name,
-                    i.label,
-                    i.account.as_deref().unwrap_or("")
-                )
-            })
-            .collect();
-        items.sort_unstable();
-        let mut sites = self.target.sites.clone();
-        sites.sort_unstable();
-        let parts = [
-            format!("{}ask", door::prefix(&self.who)),
-            format!("{:?}", self.target.send_as),
-            sites.join(","),
-            items.join(","),
-        ];
-        parts.join(&KEY_SEP.to_string())
+        let mut target = self.target.clone();
+        target.sites.sort_unstable();
+        let mut items: Vec<Value> = target.items().iter().map(|i| json!(i)).collect();
+        items.sort_unstable_by_key(Value::to_string);
+        // As JSON, so no label can be written to look like two items.
+        let what = json!([target.send_as, target.sites, items]);
+        format!("{}ask{KEY_SEP}{what}", door::prefix(&self.who))
     }
 
     fn keyed(&self) -> Keyed {
@@ -244,10 +269,7 @@ impl Ask {
             1 => String::new(),
             n => format!(" and {} more", n - 1),
         };
-        format!(
-            "{} asks you for {thing} for {site}{more}",
-            door::shown(&self.who.to_string())
-        )
+        format!("{} asks you for {thing} for {site}{more}", self.who)
     }
 
     /// The card's line of reasons: who, what it says, and that nothing is lost by dismissing it.
@@ -255,8 +277,7 @@ impl Ask {
         format!(
             "{} asks for this. Its reason: \"{}\". It never sees what you type. If you did not ask \
              for this, dismiss it.",
-            door::shown(&self.who.to_string()),
-            self.reason
+            self.who, self.reason
         )
     }
 
@@ -284,7 +305,7 @@ impl Ask {
         format!(
             "{} asks you to put into the Lockbox: {}. {way} {}.{same} It never sees what you type. \
              Its reason: \"{}\". If you did not ask for this, dismiss it.",
-            door::shown(&self.who.to_string()),
+            self.who,
             items.join("; "),
             self.sites(),
             self.reason
@@ -304,7 +325,7 @@ impl Ask {
 }
 
 /// An item of that name, or one that cannot be read, is never replaced for somebody outside.
-fn refuse_existing(lockbox: &Lockbox, target: &LockboxTarget) -> Result<()> {
+pub(crate) fn refuse_existing(lockbox: &Lockbox, target: &LockboxTarget) -> Result<()> {
     for item in target.items() {
         match lockbox.meta(&item.name) {
             Err(LockboxError::NotFound(_)) => {}
@@ -433,21 +454,7 @@ impl HqTool for LockboxRequestTool {
             "required": ["items", "sites", "reason"],
             "additionalProperties": false,
             "properties": {
-                "items": {
-                    "type": "array",
-                    "minItems": 1,
-                    "maxItems": MAX_LOCKBOX_ITEMS,
-                    "items": {
-                        "type": "object",
-                        "required": ["name", "label"],
-                        "additionalProperties": false,
-                        "properties": {
-                            "name": { "type": "string", "description": "Short name: lowercase letters, digits, _ and -." },
-                            "label": { "type": "string", "description": "What the owner calls it, such as 'Acme staging, alice'." },
-                            "account": { "type": "string", "description": "The account name, when known. Shown on the card and stored." }
-                        }
-                    }
-                },
+                "items": item_schema(),
                 "sites": { "type": "array", "items": { "type": "string" }, "description": "Every site it is for, whole https origins such as https://app.example.com." },
                 "send_as": { "type": "string", "description": "typed (default, a website login), basic, bearer or header:<name>." },
                 "reason": { "type": "string", "description": "Why, in one line the owner reads on the card." }

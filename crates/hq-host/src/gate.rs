@@ -70,6 +70,10 @@ const ALLOWED: &[&str] = &[
     "host.file_look",
     "host.file_read",
     "host.file_write",
+    // One login or key from a file of the owner's to the Lockbox (`crate::credential_intake`): less
+    // than `host.file_read` gives.
+    "host.credential_look",
+    "host.credential_take",
     "host.tool_run",
     "host.tool_clear",
     "secret.deliver",

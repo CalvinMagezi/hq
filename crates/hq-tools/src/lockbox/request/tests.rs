@@ -423,3 +423,14 @@ fn an_older_app_still_reads_the_target_and_a_new_one_reads_an_old_target() {
         serde_json::to_value(SendAs::Nowhere).unwrap()
     );
 }
+
+#[tokio::test]
+async fn a_label_cannot_make_one_request_look_like_another() {
+    let r = rig();
+    let item = |name: &str, label: &str, account: &str| json!({"name": name, "label": label, "account": account});
+    let two = vec![item("a", "b", "c"), item("d", "e", "f")];
+    let one = vec![item("a", "b:c,d:e", "f")];
+    status(&r, call("bot", two)).await;
+    status(&r, call("bot", one)).await;
+    assert_eq!(r.store.list_pending().len(), 2);
+}
