@@ -36,7 +36,8 @@ data class Picker(val kind: ContextRef.Kind, val query: String = "", val results
 )
 
 sealed interface Page {
-    data class SelectText(val text: String) : Page
+    /** [formatted] for a reply, which is drawn as it was on screen; the owner's own words stay as typed. */
+    data class SelectText(val text: String, val formatted: Boolean = false) : Page
     data class Chart(val spec: ChartSpec) : Page
     data class Table(val table: Block.Table, val caption: String) : Page
 }
