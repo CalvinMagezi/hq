@@ -269,10 +269,7 @@ impl Ask {
             1 => String::new(),
             n => format!(" and {} more", n - 1),
         };
-        format!(
-            "{} asks you for {thing} for {site}{more}",
-            door::shown(&self.who.to_string())
-        )
+        format!("{} asks you for {thing} for {site}{more}", self.who)
     }
 
     /// The card's line of reasons: who, what it says, and that nothing is lost by dismissing it.
@@ -280,8 +277,7 @@ impl Ask {
         format!(
             "{} asks for this. Its reason: \"{}\". It never sees what you type. If you did not ask \
              for this, dismiss it.",
-            door::shown(&self.who.to_string()),
-            self.reason
+            self.who, self.reason
         )
     }
 
@@ -309,7 +305,7 @@ impl Ask {
         format!(
             "{} asks you to put into the Lockbox: {}. {way} {}.{same} It never sees what you type. \
              Its reason: \"{}\". If you did not ask for this, dismiss it.",
-            door::shown(&self.who.to_string()),
+            self.who,
             items.join("; "),
             self.sites(),
             self.reason

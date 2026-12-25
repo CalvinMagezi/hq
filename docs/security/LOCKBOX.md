@@ -169,8 +169,8 @@ without the caller seeing it. Code: `crates/hq-tools/src/credential_move.rs`, `l
 - `look` reads one named file on that computer and answers with an id, the line, the kind, the accounts
   and a masked line. The masked line starts from nothing and adds only what it knows to be harmless.
   Emails are listed only when the file also holds a credential.
-  An email with a password word before it on its line is hidden, since it may be the password. A password
-  shaped like an email on a line that says nothing of it cannot be told from an address.
+  An email is hidden when its line, or a line such as `Password:` right above it, names a secret, since it
+  may be the password. A password shaped like an email with no such word there cannot be told from an address.
 - `take` names an id, the items, the accounts and the sites. HQ looks at the file again itself and builds
   the card from that. The card names who asks, the file and line, every account and whether the file
   lists it with the value, and the sites.
@@ -245,7 +245,8 @@ in it. Without that line the item is not opened.
 ## Shutting it
 
 **Stop everything** shuts the Lockbox, and so does the button in Settings or `hq lockbox shut`. It needs
-no key and no network. Only the owner opens it again.
+no key and no network. Only the owner opens it again. While it is shut nothing is used, and no single item
+goes in, not even one the owner had already said yes to.
 
 ## Rules for code that touches it
 

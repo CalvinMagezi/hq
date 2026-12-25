@@ -103,8 +103,8 @@ pub fn caller(db: &Database, actor: Option<&str>) -> Result<Who> {
                 .context("that helper is not running")?;
             Who::Agent(format!(
                 "{} helpers on {}",
-                shown(&row.harness),
-                shown(&row.host)
+                told_apart(&row.harness),
+                told_apart(&row.host)
             ))
         }
         Some(Kind::AgentKey) => Who::Agent(format!("{} (its own key)", told_apart(id))),
@@ -115,7 +115,12 @@ pub fn caller(db: &Database, actor: Option<&str>) -> Result<Who> {
                 .find(|g| g.id == id)
                 .context("that connection has ended")?
                 .label;
-            Who::Agent(format!("{} (connection {})", shown(&label), short(id)))
+            let mark = id.strip_prefix("grant-").unwrap_or(id);
+            Who::Agent(format!(
+                "{} (connection {})",
+                shown(&label),
+                told_apart(mark)
+            ))
         }
         Some(Kind::OwnerDevice) => {
             let label = hq_db::bridge::list(db, false)?
@@ -123,7 +128,7 @@ pub fn caller(db: &Database, actor: Option<&str>) -> Result<Who> {
                 .find(|p| p.id.starts_with(id))
                 .context("that device is not paired")?
                 .label;
-            Who::Device(format!("{} (device {})", shown(&label), short(id)))
+            Who::Device(format!("{} (device {})", shown(&label), told_apart(id)))
         }
         Some(Kind::Env) if actor == actors::env("full") => {
             Who::Agent("a program with HQ's main key".into())
@@ -139,7 +144,7 @@ pub(crate) fn shown(name: &str) -> String {
         .collect()
 }
 
-/// A key's name, with a mark of the whole of it when the card cannot show it whole: two long names that
+/// A name or id, with a mark of the whole of it when the card cannot show it whole: two long names that
 /// begin alike are not one caller.
 fn told_apart(id: &str) -> String {
     let name = shown(id);
@@ -148,10 +153,6 @@ fn told_apart(id: &str) -> String {
     }
     let digest = hex::encode(<sha2::Sha256 as sha2::Digest>::digest(id));
     format!("{name}~{}", &digest[..KEY_MARK_CHARS])
-}
-
-fn short(id: &str) -> String {
-    id.chars().take(6).collect()
 }
 
 /// Where a permission stands.

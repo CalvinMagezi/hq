@@ -1,0 +1,1 @@
+**Two connections with the same name no longer share a Lockbox permission.** HQ now tells apart two Claude connections, or two agent keys with long names that start alike. A connection or device you had already allowed asks you once more. Nothing new goes into the Lockbox while it is shut.

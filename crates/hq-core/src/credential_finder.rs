@@ -203,7 +203,7 @@ struct Line<'a> {
     raw: &'a str,
     start: usize,
     section: Option<usize>,
-    /// A row of a table with passwords in it that does not fit the table: any word may be one.
+    /// An address on it may be a password.
     suspect: bool,
 }
 
@@ -281,7 +281,7 @@ pub fn accounts(text: &str) -> Vec<Account> {
         })
         .filter(|m| {
             let line = &scan.lines[scan.line_at(m.start())];
-            !line.suspect && is_plain(line.raw, span_of(line.raw, m.as_str()))
+            !line.suspect && stands_alone(line.raw, span_of(line.raw, m.as_str()))
         })
         .filter(|m| seen.insert(m.as_str()))
         .take(MAX_ACCOUNTS)
@@ -329,38 +329,57 @@ enum Label {
     Past,
 }
 
-/// Words that may stand in front of a value the finder did not take for one.
-const SECRET_WORDS: &[&str] = &[
+/// Pieces of words that say a line is about a secret, also inside a longer word.
+const SECRET_STEMS: &[&str] = &[
     "password",
-    "passwords",
     "passwd",
     "passphrase",
     "passcode",
-    "pass",
-    "pwd",
-    "pw",
-    "pin",
-    "code",
+    "passwort",
+    "kennwort",
+    "contrase",
     "secret",
-    "secrets",
     "token",
-    "tokens",
-    "key",
-    "keys",
     "apikey",
     "credential",
-    "credentials",
+    "bearer",
+    "authorization",
+];
+/// The same, only as whole words.
+const SECRET_WORDS: &[&str] = &[
+    "pass", "passe", "pwd", "pw", "mdp", "pin", "code", "key", "keys", "auth", "senha",
 ];
 
-fn names_a_secret(text: &str) -> bool {
-    text.split(|c: char| !c.is_alphanumeric())
-        .any(|word| SECRET_WORDS.iter().any(|w| word.eq_ignore_ascii_case(w)))
+fn is_secret_word(word: &str) -> bool {
+    let word = word.to_ascii_lowercase();
+    SECRET_WORDS.contains(&word.as_str()) || SECRET_STEMS.iter().any(|stem| word.contains(stem))
 }
 
-/// Whether an address can be shown: a word of its own, with nothing before it on the line that says it
-/// is a password.
-fn is_plain(line: &str, address: Range<usize>) -> bool {
-    !names_a_secret(&line[..address.start]) && stands_alone(line, address)
+fn words(text: &str) -> impl DoubleEndedIterator<Item = &str> {
+    text.split(|c: char| !c.is_alphanumeric())
+        .filter(|word| !word.is_empty())
+}
+
+fn names_a_secret(text: &str) -> bool {
+    words(text).any(is_secret_word)
+}
+
+/// Marks the lines on which an address may be a password: those that name a secret, and the one after
+/// a line such as `Password:` that ends without its value.
+fn mark_suspects(lines: &mut [Line<'_>]) {
+    let mut announced = false;
+    for line in lines {
+        let said = ANY_EMAIL.replace_all(line.raw, " ");
+        // A blank line or a code fence may stand between the two.
+        let Some(last) = words(&said).next_back() else {
+            line.suspect |= announced;
+            announced &= !ANY_EMAIL.is_match(line.raw);
+            continue;
+        };
+        let named = names_a_secret(&said);
+        line.suspect |= named || announced;
+        announced = named && (is_secret_word(last) || said.trim_end().ends_with([':', '*']));
+    }
 }
 
 /// Whether an address is a word of its own. In `alice:pass@host` and `p!ss@host` the front of what
@@ -433,7 +452,7 @@ fn display_parts(line: &Line<'_>, mut covered: &[Range<usize>]) -> Vec<String> {
             parts.push(token.to_owned());
         } else if caps.name("email").is_some()
             && !line.suspect
-            && is_plain(line.raw, matched.range())
+            && stands_alone(line.raw, matched.range())
             || token.len() == 1 && "#*|:=-".contains(token)
         {
             parts.push(token.to_owned());
@@ -614,6 +633,7 @@ fn scan(text: &str) -> Scan<'_> {
         })
         .collect();
     let mut hits = structured_hits(text, &mut lines);
+    mark_suspects(&mut lines);
     hits.sort_by_key(|hit| hit.span.start);
     let shaped = shaped_hits(text);
     expand_private_keys(&mut hits, &shaped);
@@ -891,6 +911,7 @@ fn structured_hits(text: &str, lines: &mut [Line<'_>]) -> Vec<Hit> {
         if is_heading(raw, next) {
             ctx.finish_section(text, &mut hits);
             section = Some(index);
+            lines[index].section = None;
             // A password may stand in the heading itself. It belongs to nothing below it.
             ctx.line(text, raw.trim_start().trim_start_matches('#'), &mut hits);
             ctx.finish_section(text, &mut hits);
@@ -951,7 +972,10 @@ impl Notes {
     }
 
     fn line(&mut self, text: &str, raw: &str, hits: &mut Vec<Hit>) {
+        let declared = self.shared.declarations.len();
         if self.assignment(text, raw, hits) {
+            // Another account or password begins, so a list from here on is not the shared one's.
+            self.shared.closed |= self.shared.declarations.len() == declared;
             return;
         }
         self.block.finish(hits);

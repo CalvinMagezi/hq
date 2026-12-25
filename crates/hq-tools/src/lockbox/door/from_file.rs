@@ -83,7 +83,7 @@ impl Move {
                 let from = match known {
                     Known::WithValue => "listed with it in the file",
                     Known::InFile => "named elsewhere in the file, so check that it belongs",
-                    Known::No => "not in the file, named by whoever asks, so check that it belongs",
+                    Known::No => "not found listed in the file, named by whoever asks, so check that it belongs",
                 };
                 format!(
                     "{} (\"{}\", account {account}, {from})",

@@ -193,7 +193,8 @@ impl Lockbox {
     }
 
     /// Puts an item in. `replace` swaps the value of one that is there and keeps its permissions;
-    /// the sites it may go to are then the new ones, which the owner has just named.
+    /// the sites it may go to are then the new ones, which the owner has just named. Nothing goes into
+    /// a Lockbox that is shut.
     pub fn put(&self, new: &NewItem, secret: &Secret, replace: bool) -> Result<Meta> {
         let mut meta = new.check(self.now())?;
         if secret.is_empty() {
@@ -217,7 +218,12 @@ impl Lockbox {
             Err(LockboxError::Broken(_)) => {}
             Err(e) => return Err(e),
         }
-        self.write_item(&meta, secret, &self.key_or_new()?)?;
+        let key = self.key_or_new()?;
+        // Last, so that a stop while this waited for the lock or the key counts.
+        if self.is_frozen() {
+            return Err(LockboxError::Frozen);
+        }
+        self.write_item(&meta, secret, &key)?;
         self.note(&Who::Owner, &meta.name, "put in", true)?;
         Ok(meta)
     }

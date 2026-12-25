@@ -172,7 +172,7 @@ async fn the_card_says_who_where_and_which_accounts_the_file_does_not_bear_out()
         "line 2 of /home/alice/notes.md on air",
         "alice@example.com, listed with it",
         "carol@example.com, named elsewhere",
-        "mallory@example.com, not in the file",
+        "mallory@example.com, not found listed in the file",
         SITE,
         "dismiss it",
     ] {

@@ -189,6 +189,11 @@ fn shut_means_nobody_and_needs_no_key() {
         b.open("acme", &Who::Hq, Access::Read, "x"),
         Err(LockboxError::Frozen)
     ));
+    for (name, replace) in [("acme", true), ("other", false)] {
+        let put = b.put(&new_key(name), &value(VALUE), replace);
+        assert!(matches!(put, Err(LockboxError::Frozen)));
+    }
+    assert!(b.meta("other").is_err());
     b.unfreeze().unwrap();
     b.unfreeze().unwrap();
     assert!(b.open("acme", &Who::Hq, Access::Read, "x").is_ok());

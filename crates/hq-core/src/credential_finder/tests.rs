@@ -436,6 +436,12 @@ fn an_address_that_may_be_part_of_a_password_is_not_shown() {
         "# Password: sunshine@example.com",
         "## Our password is sunshine@example.com",
         "Password: sunshine@example.com\n---",
+        "sunshine@example.com is the password",
+        "sunshine@example.com is the password, api_key: abcdefgh",
+        "Authorization: Bearer sunshine@example.com",
+        "adminpassword is sunshine@example.com",
+        "Password:\nsunshine@example.com",
+        "### Password\n\n\x60\x60\x60\nsunshine@example.com\n\x60\x60\x60",
         "| User | Old password | New password |\n|---|---|---|\n| alice | sunshine@example.com | moon |",
         "| User | Password |\n|---|---|\n| alice | sunshine@example.com | moon |",
     ] {
@@ -495,5 +501,20 @@ fn a_shared_password_goes_only_with_the_list_under_it() {
     assert_eq!(names(&format!("{start}\nThe accounts:\n\n{list}")), both);
     assert_eq!(names(&format!("{start}{list}\nContacts:\n{other}")), both);
     assert!(names(&format!("{start}\nContacts:\n{other}")).is_empty());
+    for own in ["Password: starlight", "User: dave@example.com"] {
+        assert_eq!(names(&format!("{start}{list}\n{own}\n{other}")), both);
+    }
     assert!(names(&format!("{start}{{\"a\": 1}}\n{other}")).is_empty());
+}
+
+#[test]
+fn a_password_in_a_heading_is_not_under_the_heading_before() {
+    let found = look("# Old\n# Password: moonlight\nAPI key: abcdefgh");
+    assert_eq!(found[0].section, None);
+    assert!(
+        found[1]
+            .section
+            .as_ref()
+            .is_some_and(|s| !s.contains("moonlight"))
+    );
 }
