@@ -440,6 +440,7 @@ async fn show_main_page(
         .parse()
         .map_err(|_| "the proxy address is not a URL".to_string())?;
     let download_origin = origin.clone();
+    let link_key = hq_desktop::outside_links::key();
     let pending = Arc::new(hq_desktop::downloads::PendingDownloads::default());
     let saved_files = pending.clone();
     let size = logical_size(window).map_err(|e| e.to_string())?;
@@ -463,6 +464,7 @@ async fn show_main_page(
                 })
                 // The window's sidebar is the one navigation: hide the page's own rail and bottom bar.
                 .initialization_script(hq_desktop::window::ONE_NAVIGATION_SCRIPT)
+                .initialization_script(hq_desktop::outside_links::script(&link_key))
                 .on_page_load(move |_, payload| {
                     let finished = payload.event() == PageLoadEvent::Finished;
                     // A new page in this view starts at actual size on some systems.
@@ -483,6 +485,13 @@ async fn show_main_page(
                         if saved_files.is_saved(&path) {
                             open_saved_file(action, &path);
                         }
+                        return false;
+                    }
+                    // A link to somewhere else: the system browser opens it.
+                    if let Some(link) =
+                        hq_desktop::outside_links::target(url.as_str(), &link_key, &origin)
+                    {
+                        open_link_outside(&link);
                         return false;
                     }
                     hq_desktop::window::navigation_allowed(url.as_str(), &origin)
@@ -537,6 +546,18 @@ async fn show_main_page(
         .map_err(|e| e.to_string())?;
     view.hide().map_err(|e| e.to_string())?;
     Ok(MainView::Loading)
+}
+
+/// Opens a checked web or mail address in the default browser. Only macOS has `open`.
+fn open_link_outside(link: &str) {
+    #[cfg(target_os = "macos")]
+    {
+        let _ = std::process::Command::new("open").arg(link).spawn();
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = link;
+    }
 }
 
 /// Hands a file the shell saved to the system: Finder shows it, or the program for its kind opens

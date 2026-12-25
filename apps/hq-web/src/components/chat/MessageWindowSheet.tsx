@@ -56,7 +56,10 @@ export function MessageWindowSheet({ threadId, messageId, title, onClose, onOpen
   useEffect(() => {
     if (win && !landed.current) {
       landed.current = true
-      targetRef.current?.scrollIntoView({ block: 'center' })
+      const hit = targetRef.current
+      // A message taller than the sheet starts at its first line, not somewhere in its middle.
+      const tall = !!hit && hit.offsetHeight > (hit.closest('.a-sheet-body')?.clientHeight ?? Infinity)
+      hit?.scrollIntoView({ block: tall ? 'start' : 'center' })
     }
   }, [win])
 
@@ -85,6 +88,7 @@ export function MessageWindowSheet({ threadId, messageId, title, onClose, onOpen
       title={t('chat_window_title', { title: title || t('chat_new_chat') })}
       onClose={onClose}
       placement="side"
+      className="hq-window-sheet"
       footer={
         <button type="button" className="a-btn" onClick={() => onOpenChat(threadId)}>
           {t('chat_window_open')}

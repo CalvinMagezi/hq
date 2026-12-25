@@ -35,6 +35,7 @@ dialog.hq-sheet.hq-chats-sheet{top:120px;max-height:none}
 .hq-thread-older{display:flex;justify-content:center}
 .hq-msg{min-width:0;overflow-wrap:anywhere}
 .hq-msg-text{white-space:pre-wrap;margin:0}
+.hq-msg-link{color:var(--text-blue);text-decoration:underline;text-underline-offset:3px;overflow-wrap:anywhere}
 .hq-msg-label{display:flex;align-items:center;gap:6px;margin:0 0 6px}
 .hq-meta-gap{margin-left:8px}
 /* Hover shows a message's actions on a desktop; a touch screen has no hover, so they stay. */
@@ -107,9 +108,11 @@ dialog.hq-sheet.hq-chats-sheet{top:120px;max-height:none}
 /* The chat's panes at desktop width: a narrow list, the thread, and the work pane when it is open. */
 @container app (min-width:1024px){.hq-chat-panes{--list-w:280px}}
 @container app (min-width:1400px){.hq-chat-panes{--side-w:420px}}
-/* The chat has no list, so there is room beside it on a laptop: the pane docks there instead of lying over the messages. */
-@container app (min-width:1100px) and (max-width:1399px){
-  .hq-chat-panes{--side-w:380px}
+/* The chat has no list, so there is room beside it from a half-screen window up: the pane docks there instead of
+   lying over the messages and the message box. */
+@container app (min-width:1100px) and (max-width:1399px){.hq-chat-panes{--side-w:380px}}
+@container app (min-width:960px) and (max-width:1099px){.hq-chat-panes{--side-w:340px}}
+@container app (min-width:960px) and (max-width:1399px){
   .hq-chat-panes.has-side.side-open{grid-template-columns:minmax(0,1fr) var(--side-w)}
   .hq-panes.hq-chat-panes.has-side.side-open .a-pane-side{position:static;width:auto}
   .hq-panes.hq-chat-panes.has-side.side-open>.hq-split-side{display:block}
@@ -184,7 +187,11 @@ dialog.hq-sheet.hq-html-fullscreen .a-sheet-body{display:flex;flex-direction:col
 .hq-find-row{width:100%;text-align:left;background:none;border:0;cursor:pointer}
 .hq-find-row mark{background:var(--a-accent-soft, rgba(255,200,0,.35));color:inherit;border-radius:2px;padding:0 1px}
 .hq-window{display:flex;flex-direction:column;gap:12px}
-.hq-window-hit{border-radius:12px;outline:2px solid var(--a-accent, currentColor);outline-offset:6px}
+.hq-window-hit{border-radius:12px;outline:2px solid var(--focus-ring);outline-offset:6px;scroll-margin-top:8px}
+/* Only the messages scroll, so the title, Close and Open chat stay in view wherever the search landed. */
+dialog.hq-sheet.hq-window-sheet{overflow:hidden}
+dialog.hq-sheet.hq-window-sheet .a-sheet-body{flex:1 1 auto;min-height:0;overflow:auto;padding-top:8px;padding-bottom:8px}
+dialog.hq-sheet.hq-window-sheet .a-sheet-body>*{flex-shrink:0}
 .hq-find-row .a-row-main .hq-find-text>*{display:inline;white-space:inherit;overflow:visible;text-overflow:clip;font:inherit;color:inherit}
 .hq-find-row .a-row-main .hq-find-text{white-space:normal;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden}
 /* The Shelf: files and links the chats hold, each with the chat it came from. */

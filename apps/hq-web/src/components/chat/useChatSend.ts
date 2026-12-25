@@ -15,7 +15,7 @@ import { parseSlashCommand, isSlashInput } from './slashInput'
 import { isSaved } from './MessageList'
 import { type useChatOutbox } from './useChatOutbox'
 import { type useEditGuard } from './useEditGuard'
-import { type useDraft } from './draftStore'
+import { restoreDraft, type useDraft } from './draftStore'
 import { type Editing, type SendMarks } from './chatViewTypes'
 
 interface Args {
@@ -125,6 +125,8 @@ export function useChatSend(a: Args) {
     }
     if (!replaceFrom && files.length === 0 && isSlashInput(content) && runSlashCommand(content)) return
     sendChat(tid, content, files, replaceFrom, marks, replaceFrom ? guard.take() : false)
+    // Only into an empty box: a send that failed has already put its own words back.
+    if (replaceFrom && editing?.typed) restoreDraft(tid, editing.typed)
   }
 
   /** Puts a typed message in "Waiting to send" while HQ cannot be reached. Returns whether it did. */
@@ -147,7 +149,8 @@ export function useChatSend(a: Args) {
   }
 
   const startEdit = (m: ThreadMessage) => {
-    setEditing({ messageId: m.messageId, attachments: m.attachments ?? [], replyTo: m.replyTo, offRecord: m.offRecord })
+    // Moving to another message mid-edit keeps what was typed before the first one.
+    setEditing({ messageId: m.messageId, attachments: m.attachments ?? [], replyTo: m.replyTo, offRecord: m.offRecord, typed: editing ? editing.typed : draft.text })
     draft.setText(m.content)
     focusInput()
   }

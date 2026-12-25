@@ -23,6 +23,8 @@ interface Props {
   onStop: () => void
   /** Up Arrow in an empty box takes the last message back to change. */
   onEditLast?: () => void
+  /** Set while a sent message is being changed: Esc leaves the edit. */
+  onCancelEdit?: () => void
   /** A reply is streaming, so the button stops it instead of sending. */
   running: boolean
   attachments: PendingAttachment[]
@@ -65,7 +67,7 @@ export function sendState({ connected, running, canQueue, plain, blocked, hasCon
 }
 
 export const ChatComposer = forwardRef<HTMLTextAreaElement, Props>(function ChatComposer(
-  { value, onChange, onSend, onStop, onEditLast, running, attachments, onAddFiles, onRemoveAttachment, onRetryAttachment, connected, canQueue = false, hasKeptFiles = false, replyTo, onCancelReply, offRecord = false, onToggleOffRecord, id = 'hq-composer', label },
+  { value, onChange, onSend, onStop, onEditLast, onCancelEdit, running, attachments, onAddFiles, onRemoveAttachment, onRetryAttachment, connected, canQueue = false, hasKeptFiles = false, replyTo, onCancelReply, offRecord = false, onToggleOffRecord, id = 'hq-composer', label },
   ref,
 ) {
   const textareaRef = useRef<HTMLTextAreaElement>(null)
@@ -153,6 +155,11 @@ export const ChatComposer = forwardRef<HTMLTextAreaElement, Props>(function Chat
     if (e.key === 'Escape' && replyTo && onCancelReply) {
       e.preventDefault()
       onCancelReply()
+      return
+    }
+    if (e.key === 'Escape' && onCancelEdit) {
+      e.preventDefault()
+      onCancelEdit()
       return
     }
     if (e.key === 'Escape' && running) {

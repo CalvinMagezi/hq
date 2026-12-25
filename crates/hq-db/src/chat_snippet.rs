@@ -86,6 +86,51 @@ fn mark(text: &str, stems: &[String]) -> Vec<Part> {
     joined
 }
 
+/// A message as a person reads it, for a search result's one line: heading hashes, table borders,
+/// code fences, tick boxes, quote marks and bold stars go. Code inside a fence is left alone.
+pub fn readable(text: &str) -> String {
+    let mut fenced = false;
+    let mut out: Vec<String> = Vec::new();
+    for line in text.lines() {
+        let line = line.trim();
+        if line.starts_with("```") || line.starts_with("~~~") {
+            fenced = !fenced;
+            continue;
+        }
+        if fenced {
+            out.push(line.to_string());
+            continue;
+        }
+        let mut line = line;
+        while let Some(rest) = line.strip_prefix('>') {
+            line = rest.trim_start();
+        }
+        let hashes = line.len() - line.trim_start_matches('#').len();
+        if hashes > 0 && line[hashes..].starts_with(' ') {
+            line = line[hashes..].trim_start();
+        }
+        for boxed in ["- [ ] ", "- [x] ", "- [X] "] {
+            line = line.strip_prefix(boxed).unwrap_or(line);
+        }
+        let plain = if line.starts_with('|') && line.ends_with('|') && line.len() > 1 {
+            // The row under a table's head holds no words.
+            if line.chars().all(|c| matches!(c, '|' | '-' | ':' | ' ')) {
+                continue;
+            }
+            let cells: Vec<&str> = line
+                .split('|')
+                .map(str::trim)
+                .filter(|c| !c.is_empty())
+                .collect();
+            cells.join(", ")
+        } else {
+            line.to_string()
+        };
+        out.push(plain.replace("**", "").replace('`', ""));
+    }
+    out.join("\n")
+}
+
 /// [`snippet`] as plain text for a model, and whether any of `text` was left out. A short text
 /// comes back whole, line breaks and all.
 pub fn excerpt(text: &str, query: &str, max: usize) -> (String, bool) {
@@ -225,6 +270,15 @@ mod tests {
         assert_eq!(marked(&parts), ["UGX"]);
         let cut = snippet(&"é🙂".repeat(100), "zzz", 11);
         assert!(joined(&cut).chars().count() <= 12);
+    }
+
+    #[test]
+    fn a_search_line_drops_markdown_marks_and_keeps_the_words() {
+        let text = "## Steps\n> **Call** the `supplier`\n- [ ] count\n\n| Item | Qty |\n|---|:--:|\n| Matooke | 12 |\n\n```py\n# a ** b\n```\n#tag C# 2 > 1";
+        assert_eq!(
+            joined(&snippet(&readable(text), "zzz", 200)),
+            "Steps Call the supplier count Item, Qty Matooke, 12 # a ** b #tag C# 2 > 1"
+        );
     }
 
     #[test]

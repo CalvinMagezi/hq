@@ -33,6 +33,7 @@ import { MessageAttachments } from './AttachmentChips'
 import { t, type StringKey } from '~/strings'
 import type { RecordedVia } from '~/lib/threadApi'
 import { MarkdownViewer } from '../MarkdownViewer'
+import { Linked } from './Linked'
 import { useSwipeToReply } from './useSwipeToReply'
 import { QuickReplies } from './QuickReplies'
 import type { QuickState } from '~/lib/quickReplies'
@@ -197,7 +198,7 @@ export function ChatBubble({ message, live = false, startedAt, onEdit, onRegener
 
       {message.content && (
         isUser
-          ? <p className="hq-msg-text">{message.content}</p>
+          ? <p className="hq-msg-text"><Linked text={message.content} /></p>
           : <MarkdownViewer content={message.content} bare onOpenFile={(path) => onOpenMade?.({ title: path.split('/').pop() ?? path, path })} />
       )}
       {!isUser && !live && steps.length > 0 && <ToolCallBlock steps={steps} credits={message.stepCredits} onOpenUsed={usedOpen} />}
