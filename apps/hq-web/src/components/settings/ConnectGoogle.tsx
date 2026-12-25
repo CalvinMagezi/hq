@@ -1,0 +1,99 @@
+import { useId, useState, type FormEvent } from 'react'
+import { Sheet } from '~/components/ui/Sheet'
+import type { BeginGoogle, GoogleSignIn } from '~/lib/lockboxApi'
+import { t } from '~/strings'
+
+// The shape to copy, the same in every language.
+const CLIENT_EXAMPLE = '1234-abc.apps.googleusercontent.com'
+
+/** Signing in to Google with the owner's own client. Google's page opens in a tab of its own and comes back to HQ by itself, or the owner pastes the address it stopped at. */
+export function ConnectGoogle({ again, hasClient, busy, error, onBegin, onFinish, onClose }: {
+  /** The sign-in to renew; empty for a new one. */
+  again: string
+  hasClient: boolean
+  busy: boolean
+  error: string | null
+  onBegin: BeginGoogle
+  onFinish: (address: string) => void
+  onClose: () => void
+}) {
+  const [clientId, setClientId] = useState('')
+  const [secret, setSecret] = useState('')
+  const [reach, setReach] = useState<GoogleSignIn['reach']>('read_and_save')
+  const [url, setUrl] = useState<string | null>(null)
+  const [address, setAddress] = useState('')
+  const id = useId()
+  const wholeFile = clientId.trim().startsWith('{')
+  const typed = clientId.trim() !== ''
+  const ready = url !== null ? address.trim() !== '' : typed ? wholeFile || secret.trim() !== '' : hasClient
+
+  const submit = async (e: FormEvent) => {
+    e.preventDefault()
+    if (!ready || busy) return
+    if (url !== null) {
+      onFinish(address.trim())
+      return
+    }
+    const to = await onBegin({ again, client_id: clientId.trim(), client_secret: secret.trim(), reach })
+    if (to === null) return
+    setClientId('')
+    setSecret('')
+    setUrl(to)
+    window.open(to, '_blank', 'noopener,noreferrer')
+  }
+
+  return (
+    <Sheet
+      title={t('lockbox_google')}
+      placement="side"
+      busy={busy}
+      onClose={onClose}
+      footer={
+        <>
+          <button type="button" className="a-btn secondary" disabled={busy} onClick={onClose}>
+            {t('spend_cancel')}
+          </button>
+          <button type="submit" form={id} className="a-btn" disabled={busy || !ready}>
+            {url !== null ? t('lockbox_google_paste_done') : t('lockbox_google_go')}
+          </button>
+        </>
+      }
+    >
+      <form id={id} onSubmit={(e) => void submit(e)} autoComplete="off" className="flex flex-col gap-3">
+        {url === null ? (
+          <>
+            <p className="a-body-sm a-muted">{t('lockbox_google_body')}</p>
+            <div className="a-field">
+              <label className="a-field-label" htmlFor={`${id}-client`}>{t('lockbox_google_client')}</label>
+              <input id={`${id}-client`} className="a-input a-mono" value={clientId} onChange={(e) => setClientId(e.target.value)} placeholder={CLIENT_EXAMPLE} spellCheck={false} />
+              <span className="a-muted a-body-sm">{t(hasClient ? 'lockbox_google_client_kept' : 'lockbox_google_client_hint')}</span>
+            </div>
+            {typed && !wholeFile && (
+              <div className="a-field">
+                <label className="a-field-label" htmlFor={`${id}-secret`}>{t('lockbox_google_secret')}</label>
+                <input id={`${id}-secret`} type="password" autoComplete="off" spellCheck={false} className="a-input a-mono" value={secret} onChange={(e) => setSecret(e.target.value)} />
+              </div>
+            )}
+            <div className="a-field">
+              <label className="a-field-label" htmlFor={`${id}-reach`}>{t('lockbox_google_reach')}</label>
+              <select id={`${id}-reach`} className="a-input" value={reach} onChange={(e) => setReach(e.target.value as GoogleSignIn['reach'])}>
+                <option value="read_and_save">{t('lockbox_google_save')}</option>
+                <option value="read">{t('lockbox_google_read')}</option>
+              </select>
+            </div>
+          </>
+        ) : (
+          <>
+            <p className="a-body-sm">{t('lockbox_google_waiting')}</p>
+            <a className="a-btn secondary self-start" href={url} target="_blank" rel="noopener noreferrer">{t('lockbox_google_go')}</a>
+            <div className="a-field">
+              <label className="a-field-label" htmlFor={`${id}-address`}>{t('lockbox_google_paste')}</label>
+              <input id={`${id}-address`} className="a-input a-mono" value={address} onChange={(e) => setAddress(e.target.value)} spellCheck={false} />
+            </div>
+          </>
+        )}
+        {error && <p role="alert" className="a-warn-t a-body-sm">{error}</p>}
+      </form>
+    </Sheet>
+  )
+}

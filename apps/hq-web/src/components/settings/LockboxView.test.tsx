@@ -14,9 +14,9 @@ const box = (over: Partial<Lockbox> = {}): Lockbox => ({
   uses: [],
   ...over,
 })
-const show = (b: Lockbox, adding = false) =>
+const show = (b: Lockbox, adding = false, google: string | null = null) =>
   renderToStaticMarkup(
-    <LockboxView box={b} busy={false} canChange error={null} adding={adding} onAdding={none} onAdd={none} onRemove={none} onSwitch={none} onShut={none} onDisallow={none} />,
+    <LockboxView box={b} busy={false} canChange error={null} adding={adding} onAdding={none} onAdd={none} onRemove={none} onSwitch={none} onShut={none} onDisallow={none} google={google} onGoogle={none} onBeginGoogle={async () => null} onFinishGoogle={none} />,
   )
 
 describe('the Lockbox screen', () => {
@@ -42,6 +42,14 @@ describe('the Lockbox screen', () => {
   test('a refused use is said to be refused', () => {
     const html = show(box({ uses: [{ at: 1_700_000_000, who: 'Claude', item: 'notes', what: 'GET api.example.com', ok: false }] }))
     expect(html).toContain('refused')
+  })
+
+  test('a Google sign-in can be made, and made again without typing the client again', () => {
+    const google = { name: 'google', label: 'Google, me@example.com', kind: 'sign_in', origins: ['https://oauth2.googleapis.com'], send_as: 'bearer', on: true, updated_at: 0 } as const
+    expect(show(box())).not.toContain('Sign in again')
+    expect(show(box({ items: [{ ...google, origins: [...google.origins] }] }))).toContain('Sign in again')
+    expect(show(box(), false, '')).toContain('OAuth client, Desktop app')
+    expect(show(box({ items: [{ ...google, origins: [...google.origins] }] }), false, 'google')).toContain('Leave this empty')
   })
 
   test('names, sites and holders are read from plain words', () => {

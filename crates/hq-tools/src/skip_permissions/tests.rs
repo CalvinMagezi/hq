@@ -388,3 +388,35 @@ fn a_key_from_the_lockbox_waits_for_money_and_messages_only() {
         );
     }
 }
+
+#[test]
+fn the_google_account_waits_for_what_reaches_somebody_else() {
+    let judged = |args: &Value, outside| judge("google", false, args, outside, VAULT);
+    for args in [
+        json!({"method": "gmail.users.messages.send", "params": {"userId": "me"}, "body": {"raw": "eA"}}),
+        json!({"method": "gmail.users.drafts.send", "params": {"userId": "me"}, "body": {"message": {"raw": "eA"}}}),
+        json!({"method": "drive.permissions.create", "params": {"fileId": "f"}, "body": {"type": "anyone", "role": "reader"}}),
+        json!({"method": "drive.comments.create", "params": {"fileId": "f"}, "body": {"content": "x"}}),
+        json!({"method": "drive.files.update", "params": {"fileId": "f", "addParents": "p"}}),
+        json!({"method": "drive.files.create", "body": {"name": "x"}, "shared_place": true}),
+        json!({"method": "calendar.events.insert", "params": {"calendarId": "primary"}, "body": {"attendees": [{"email": "sam@example.com"}]}}),
+        json!({"method": "calendar.events.delete", "params": {"calendarId": "primary", "eventId": "e", "sendUpdates": "all"}}),
+        json!({"method": "gmail.users.settings.updateAutoForwarding", "params": {"userId": "me"}, "body": {"enabled": true}}),
+        json!({"method": "drive.files.watch", "params": {"fileId": "f"}, "body": {"address": "https://example.com"}}),
+    ] {
+        assert_eq!(judged(&args, false), Verdict::Hold(Step::Message), "{args}");
+    }
+    for args in [
+        json!({"method": "drive.files.list"}),
+        json!({"method": "drive.files.create", "body": {"name": "x"}}),
+        json!({"method": "drive.files.update", "params": {"fileId": "f"}, "body": {"trashed": true}}),
+        json!({"method": "calendar.events.patch", "params": {"calendarId": "primary", "eventId": "e"}, "body": {"summary": "x"}}),
+        json!({"method": "gmail.users.messages.modify", "params": {"userId": "me", "id": "m"}, "body": {"addLabelIds": ["STARRED"]}}),
+    ] {
+        assert_eq!(judged(&args, false), Verdict::Run, "{args}");
+        assert_eq!(judged(&args, true), Verdict::Run, "{args}");
+    }
+    let gone = json!({"method": "drive.files.delete", "params": {"fileId": "f"}});
+    assert_eq!(judged(&gone, false), Verdict::Run);
+    assert_eq!(judged(&gone, true), Verdict::Hold(Step::DeleteOutside));
+}

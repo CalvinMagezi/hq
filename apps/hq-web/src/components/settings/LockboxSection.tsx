@@ -2,7 +2,7 @@ import { useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { SettingsSkeleton } from '~/components/settings/SettingsSkeleton'
 import { useHqAnswers } from '~/lib/connection'
-import { LOCKBOX_QUERY_KEY, lockboxApi, type Done, type LockboxChange } from '~/lib/lockboxApi'
+import { LOCKBOX_QUERY_KEY, lockboxApi, type BeginGoogle, type Done, type LockboxChange } from '~/lib/lockboxApi'
 import { t } from '~/strings'
 import { LockboxView } from './LockboxView'
 
@@ -13,6 +13,7 @@ export function LockboxSection() {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [adding, setAdding] = useState(false)
+  const [google, setGoogle] = useState<string | null>(null)
   const box = useQuery({ queryKey: LOCKBOX_QUERY_KEY, queryFn: lockboxApi.show, retry: 1 })
 
   const run = async (change: LockboxChange, done?: Done) => {
@@ -26,6 +27,25 @@ export function LockboxSection() {
     } finally {
       setBusy(false)
     }
+  }
+
+  const begin: BeginGoogle = async (s) => {
+    setBusy(true)
+    setError(null)
+    try {
+      return await lockboxApi.connectGoogle(s)
+    } catch (e) {
+      setError(e instanceof Error && e.message ? e.message : t('memory_action_failed'))
+      return null
+    } finally {
+      setBusy(false)
+    }
+  }
+  const showGoogle = (again: string | null) => {
+    setError(null)
+    setGoogle(again)
+    // Google may have come back to HQ in its own tab, which this page does not hear about.
+    if (again === null) void box.refetch()
   }
 
   if (!box.data) {
@@ -56,6 +76,10 @@ export function LockboxSection() {
       onRemove={(name) => void run(() => lockboxApi.remove(name))}
       onSwitch={(name, on) => void run(() => lockboxApi.setOn(name, on))}
       onShut={(shut) => void run(() => lockboxApi.setShut(shut))}
+      google={google}
+      onGoogle={showGoogle}
+      onBeginGoogle={begin}
+      onFinishGoogle={(address) => void run(() => lockboxApi.finishGoogle(address), () => setGoogle(null))}
       onDisallow={(p) => void run(() => lockboxApi.disallow(p))}
     />
   )

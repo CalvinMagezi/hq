@@ -71,7 +71,7 @@ pub fn browser_routes<S>(flow: Arc<BrowserFlow>) -> Router<S> {
         .with_state(flow)
 }
 
-fn page(status: StatusCode, page: Page) -> Response {
+pub(crate) fn page(status: StatusCode, page: Page) -> Response {
     let mut response = (status, axum::response::Html(page.html)).into_response();
     let headers = response.headers_mut();
     for (name, value) in PAGE_HEADERS {

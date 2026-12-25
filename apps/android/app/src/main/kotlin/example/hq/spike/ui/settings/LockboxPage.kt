@@ -28,7 +28,9 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.LifecycleResumeEffect
 import example.hq.spike.R
+import example.hq.spike.data.GoogleSignIn
 import example.hq.spike.data.HqClient
 import example.hq.spike.data.HqServices
 import example.hq.spike.data.HqUnavailable
@@ -36,6 +38,8 @@ import example.hq.spike.data.LockboxItem
 import example.hq.spike.data.LockboxPermission
 import example.hq.spike.data.LockboxState
 import example.hq.spike.data.NewLockboxKey
+import example.hq.spike.data.connectGoogle
+import example.hq.spike.data.finishGoogle
 import example.hq.spike.data.lockbox
 import example.hq.spike.data.putLockboxKey
 import example.hq.spike.data.removeLockboxKey
@@ -68,6 +72,9 @@ internal class LockboxActions(
     val onShut: (Boolean) -> Unit,
     val onTakeBack: (LockboxPermission) -> Unit,
     val onRetry: () -> Unit,
+    /** Begins a sign-in and opens Google; whether it got that far. */
+    val onGoogle: suspend (GoogleSignIn) -> Boolean = { false },
+    val onFinishGoogle: suspend (String) -> Boolean = { false },
 )
 
 /** Settings, Lockbox: the owner's keys for online tools, who else may use them and what did. The same page as the web's. */
@@ -101,6 +108,11 @@ internal fun LockboxPage() {
         }
     }
     LaunchedEffect(Unit) { load() }
+    // The owner comes back from Google's page in the browser: what it put in is read then.
+    LifecycleResumeEffect(Unit) {
+        scope.launch { if (box != null) load() }
+        onPauseOrDispose {}
+    }
     LockboxContent(
         box, unread, busy, error,
         LockboxActions(
@@ -110,6 +122,17 @@ internal fun LockboxPage() {
             onShut = { shut -> scope.launch { change { shutLockbox(shut) } } },
             onTakeBack = { p -> scope.launch { change { takeBackLockbox(p) } } },
             onRetry = { scope.launch { load() } },
+            onGoogle = { s ->
+                error = null
+                try {
+                    openWeb(context, client.connectGoogle(s))
+                    true
+                } catch (e: HqUnavailable) {
+                    error = e.serverMessage ?: failed
+                    false
+                }
+            },
+            onFinishGoogle = { address -> change { finishGoogle(address) } },
         ),
     )
 }
@@ -119,6 +142,8 @@ internal fun LockboxPage() {
 internal fun LockboxContent(box: LockboxState?, unread: Boolean, busy: Boolean, error: String?, actions: LockboxActions, now: Instant = Instant.now()) {
     val w = rememberWords()
     var adding by remember { mutableStateOf(false) }
+    // The Google sign-in being made: a name to renew, empty for a new one.
+    var google by remember { mutableStateOf<String?>(null) }
     Page {
         Words(stringResource(R.string.lockbox_intro))
         if (box == null) {
@@ -140,11 +165,17 @@ internal fun LockboxContent(box: LockboxState?, unread: Boolean, busy: Boolean, 
         else Group {
             box.items.forEachIndexed { i, item ->
                 if (i > 0) Divider()
-                ItemRow(item, busy, actions)
+                ItemRow(item, busy, actions, onAgain = { google = item.name })
             }
         }
         if (adding) AddKey(box, busy, onAdd = { key -> actions.onAdd(key).also { if (it) adding = false } }, onCancel = { adding = false })
-        else Under { OutlineButton(stringResource(R.string.lockbox_add), Modifier.testTag("lockbox-add"), enabled = !busy) { adding = true } }
+        val signIn = google
+        if (signIn != null) {
+            ConnectGoogle(signIn, box.items.any { it.isGoogle }, busy, actions, onClose = { google = null })
+        } else if (!adding) {
+            Under { OutlineButton(stringResource(R.string.lockbox_google), Modifier.testTag("lockbox-google"), enabled = !busy) { google = "" } }
+            Under { OutlineButton(stringResource(R.string.lockbox_add), Modifier.testTag("lockbox-add"), enabled = !busy) { adding = true } }
+        }
 
         if (box.permissions.isNotEmpty()) {
             Label(stringResource(R.string.lockbox_who))
@@ -172,7 +203,7 @@ internal fun LockboxContent(box: LockboxState?, unread: Boolean, busy: Boolean, 
 
 /** A key by what the owner calls it, where it goes, and its two switches. Removing asks once more, since a key that is gone has to be typed again. */
 @Composable
-private fun ItemRow(item: LockboxItem, busy: Boolean, actions: LockboxActions) {
+private fun ItemRow(item: LockboxItem, busy: Boolean, actions: LockboxActions, onAgain: () -> Unit) {
     var removing by remember(item.name) { mutableStateOf(false) }
     Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Text(item.label, style = HqType.BodyBold, color = Mts.Ink)
@@ -184,6 +215,7 @@ private fun ItemRow(item: LockboxItem, busy: Boolean, actions: LockboxActions) {
                 OutlineButton(stringResource(R.string.lockbox_remove_yes), enabled = !busy, color = Mts.Danger) { removing = false; actions.onRemove(item.name) }
             } else {
                 val remove = stringResource(R.string.lockbox_remove_one, item.label)
+                if (item.isGoogle) OutlineButton(stringResource(R.string.lockbox_google_again), enabled = !busy) { onAgain() }
                 OutlineButton(stringResource(if (item.on) R.string.lockbox_switch_off else R.string.lockbox_switch_on), enabled = !busy) { actions.onSwitch(item.name, !item.on) }
                 OutlineButton(stringResource(R.string.lockbox_remove), Modifier.semantics { contentDescription = remove }, enabled = !busy, color = Mts.Danger) { removing = true }
             }

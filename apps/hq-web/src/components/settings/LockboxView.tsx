@@ -1,9 +1,10 @@
 import { useId, useState, type FormEvent } from 'react'
 import { Sheet } from '~/components/ui/Sheet'
 import { unixToMs } from '~/lib/connectorApi'
-import { nameFrom, siteName, sitesFrom, whoName, type Lockbox, type LockboxPermission, type NewKey } from '~/lib/lockboxApi'
+import { isGoogle, nameFrom, siteName, sitesFrom, whoName, type Lockbox, type LockboxPermission, type NewKey, type BeginGoogle } from '~/lib/lockboxApi'
 import { dateByAge } from '~/lib/time'
 import { t } from '~/strings'
+import { ConnectGoogle } from './ConnectGoogle'
 
 // Shapes to copy, the same in every language.
 const SITE_EXAMPLE = 'api.example.com'
@@ -121,18 +122,23 @@ export interface LockboxViewProps {
   onSwitch: (name: string, on: boolean) => void
   onShut: (shut: boolean) => void
   onDisallow: (p: LockboxPermission) => void
+  /** The Google sign-in being made: a name to renew, empty for a new one, null for none. */
+  google: string | null
+  onGoogle: (again: string | null) => void
+  onBeginGoogle: BeginGoogle
+  onFinishGoogle: (address: string) => void
   nowMs?: number
 }
 
 /** Settings > Lockbox: what is in it and where each key may go, who else may use it, and what used it. */
-export function LockboxView({ box, busy, canChange, error, adding, onAdding, onAdd, onRemove, onSwitch, onShut, onDisallow, nowMs = Date.now() }: LockboxViewProps) {
+export function LockboxView({ box, busy, canChange, error, adding, onAdding, onAdd, onRemove, onSwitch, onShut, onDisallow, google, onGoogle, onBeginGoogle, onFinishGoogle, nowMs = Date.now() }: LockboxViewProps) {
   const [removing, setRemoving] = useState<string | null>(null)
   const off = busy || !canChange
   const labelOf = (name: string) => box.items.find((i) => i.name === name)?.label ?? name
   return (
     <div className="flex flex-col gap-4">
       <p className="a-body-sm a-muted">{t('lockbox_intro')}</p>
-      {error && !adding && <p role="alert" className="a-body-sm a-warn-t">{error}</p>}
+      {error && !adding && google === null && <p role="alert" className="a-body-sm a-warn-t">{error}</p>}
 
       {box.shut ? (
         <div className="a-card" data-testid="lockbox-shut">
@@ -164,6 +170,7 @@ export function LockboxView({ box, busy, canChange, error, adding, onAdding, onA
                   </>
                 ) : (
                   <>
+                    {isGoogle(i) && <button type="button" className="a-btn quiet" disabled={off} onClick={() => onGoogle(i.name)}>{t('lockbox_google_again')}</button>}
                     <button type="button" className="a-btn quiet" disabled={off} onClick={() => onSwitch(i.name, !i.on)}>{i.on ? t('lockbox_switch_off') : t('lockbox_switch_on')}</button>
                     <button type="button" className="a-btn quiet danger" disabled={off} aria-label={t('lockbox_remove_one', { name: i.label })} onClick={() => setRemoving(i.name)}>{t('lockbox_remove')}</button>
                   </>
@@ -172,7 +179,10 @@ export function LockboxView({ box, busy, canChange, error, adding, onAdding, onA
             ))}
           </div>
         )}
-        <button type="button" className="a-btn secondary self-start" disabled={off} onClick={() => onAdding(true)}>{t('lockbox_add')}</button>
+        <div className="flex flex-wrap gap-2">
+          <button type="button" className="a-btn secondary" disabled={off} onClick={() => onGoogle('')}>{t('lockbox_google')}</button>
+          <button type="button" className="a-btn secondary" disabled={off} onClick={() => onAdding(true)}>{t('lockbox_add')}</button>
+        </div>
       </section>
 
       {box.permissions.length > 0 && (
@@ -212,6 +222,9 @@ export function LockboxView({ box, busy, canChange, error, adding, onAdding, onA
         <button type="button" className="a-btn quiet danger self-start" disabled={off} onClick={() => onShut(true)}>{t('lockbox_shut_now')}</button>
       )}
       {adding && <AddKey box={box} busy={busy} error={error} onAdd={onAdd} onClose={() => onAdding(false)} />}
+      {google !== null && (
+        <ConnectGoogle again={google} hasClient={box.items.some(isGoogle)} busy={busy} error={error} onBegin={onBeginGoogle} onFinish={onFinishGoogle} onClose={() => onGoogle(null)} />
+      )}
     </div>
   )
 }

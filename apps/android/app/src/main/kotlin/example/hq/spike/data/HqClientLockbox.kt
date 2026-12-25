@@ -4,7 +4,11 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 /** One key in the Lockbox: what it is called and the only places it goes. HQ never sends the value to any app. */
-data class LockboxItem(val name: String, val label: String, val sites: List<String>, val on: Boolean)
+data class LockboxItem(val name: String, val label: String, val sites: List<String>, val on: Boolean, val signIn: Boolean = false) {
+    val isGoogle: Boolean get() = signIn && GOOGLE_SITE in sites
+}
+
+private const val GOOGLE_SITE = "oauth2.googleapis.com"
 
 /** Somebody other than HQ and the owner who may use an item. [who] goes back to HQ as it came. */
 data class LockboxPermission(val who: JSONObject, val whoName: String, val item: String, val mayChange: Boolean)
@@ -26,6 +30,20 @@ data class LockboxState(
 class NewLockboxKey(val name: String, val label: String, val sites: List<String>, val sendAs: String, val values: Map<String, String>, val replace: Boolean) {
     override fun toString() = "NewLockboxKey($name)"
 }
+
+/** A Google sign-in to begin: a new one, or [again] with the name of one that is there. Its words never carry what was typed. */
+class GoogleSignIn(val again: String, val clientId: String, val clientSecret: String, val maySave: Boolean) {
+    override fun toString() = "GoogleSignIn($again)"
+}
+
+/** The address at Google the owner signs in at. */
+suspend fun HqClient.connectGoogle(s: GoogleSignIn): String {
+    val body = JSONObject().put("again", s.again).put("client_id", s.clientId).put("client_secret", s.clientSecret)
+        .put("reach", if (s.maySave) "read_and_save" else "read")
+    return send(authed("/api/lockbox/google/connect").post(json(body)).build()) { JSONObject(it).getString("url") }
+}
+
+suspend fun HqClient.finishGoogle(address: String): LockboxState = lockboxPost("google/finish", JSONObject().put("address", address))
 
 /** `GET /api/lockbox`. Every change below answers with the same whole state. */
 suspend fun HqClient.lockbox(): LockboxState = send(authed("/api/lockbox").build(), parse = ::parseLockbox)
@@ -55,7 +73,7 @@ internal fun parseLockbox(text: String): LockboxState {
     val o = JSONObject(text)
     return LockboxState(
         items = o.optJSONArray("items").objects().map { i ->
-            LockboxItem(i.getString("name"), i.optString("label", i.getString("name")), i.optJSONArray("origins").strings().map { it.removePrefix("https://") }, i.optBoolean("on", false))
+            LockboxItem(i.getString("name"), i.optString("label", i.getString("name")), i.optJSONArray("origins").strings().map { it.removePrefix("https://") }, i.optBoolean("on", false), signIn = i.optString("kind", "") == "sign_in")
         },
         shut = o.optBoolean("shut", false),
         trouble = o.optStringOrNull("trouble"),
