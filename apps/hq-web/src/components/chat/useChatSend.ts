@@ -25,6 +25,8 @@ interface Args {
   messages: ThreadMessage[]
   /** A reply is streaming into this chat. */
   liveTurn: boolean
+  /** A message sent now starts a job beside the running reply instead of being added to it. */
+  beside: boolean
   connected: boolean
   connState: ReturnType<typeof useSharedConnection>
   send: ReturnType<typeof useWS>['send']
@@ -43,7 +45,7 @@ interface Args {
 
 /** Everything that puts a message on its way: the send, the offline wait, edit, regenerate and stop. */
 export function useChatSend(a: Args) {
-  const { activeThreadId, mainThreadId, setActiveThread, messages, liveTurn, connected, connState, send, draft, outboxChat, editing, setEditing } = a
+  const { activeThreadId, mainThreadId, setActiveThread, messages, liveTurn, beside, connected, connState, send, draft, outboxChat, editing, setEditing } = a
   const { replyTo, setReplyTo, offRecord, setFollowSignal, focusInput, guard } = a
   const { attachments, takeReady } = draft
   const input = draft.text
@@ -85,12 +87,23 @@ export function useChatSend(a: Args) {
     if (!sent) rejectSend(tid, clientId, t(sendFailureKey(connState)), false)
   }
 
+  /** Shows the message and asks for a job beside the running reply. HQ says which chat answers (`stream_update`). */
+  const sendBeside = (tid: string, content: string, files: ChatAttachment[], replyToId?: string) => {
+    const store = useThreadStore.getState()
+    const clientId = `local-${newClientId()}`
+    store.appendMessage(tid, { messageId: clientId, threadId: tid, role: 'user', content, createdAt: Date.now(), attachments: files.length > 0 ? files : undefined, replyTo: replyToId })
+    setFollowSignal((n) => n + 1)
+    const sent = send(chatFrame({ threadId: tid, content, clientId, files, replyTo: replyToId, newStream: true }))
+    if (!sent) rejectSend(tid, clientId, t(sendFailureKey(connState)), true)
+  }
+
   const handleSend = async (overrideContent?: string) => {
     // With the socket down a plain message waits in the outbox; anything else waits for the socket.
     // The same wait holds while a reply runs: a plain message goes out when that reply ends.
-    if ((!connected || liveTurn) && (await queueOffline(overrideContent))) return
+    const aside = beside && connected
+    if (!aside && (!connected || liveTurn) && (await queueOffline(overrideContent))) return
     // A send on a closed socket is dropped, which would leave the chat stuck on "working".
-    if (!connected || liveTurn || attachments.some((a) => a.status === 'uploading')) return
+    if (!connected || (liveTurn && !aside) || attachments.some((a) => a.status === 'uploading')) return
     const content = overrideContent ?? input.trim()
     const kept = overrideContent ? [] : editing?.attachments ?? []
     if (!content && kept.length === 0 && !attachments.some((a) => a.status === 'ready')) return
@@ -124,7 +137,8 @@ export function useChatSend(a: Args) {
       }
     }
     if (!replaceFrom && files.length === 0 && isSlashInput(content) && runSlashCommand(content)) return
-    sendChat(tid, content, files, replaceFrom, marks, replaceFrom ? guard.take() : false)
+    if (aside && !replaceFrom) sendBeside(tid, content, files, marks.replyTo)
+    else sendChat(tid, content, files, replaceFrom, marks, replaceFrom ? guard.take() : false)
     // Only into an empty box: a send that failed has already put its own words back.
     if (replaceFrom && editing?.typed) restoreDraft(tid, editing.typed)
   }
@@ -140,7 +154,7 @@ export function useChatSend(a: Args) {
       useHQStore.getState().setSystemNotice(t(offRecord ? 'chat_off_record_waits' : 'chat_reply_waits'))
       return true
     }
-    const refused = await outboxChat.queue(activeThreadId, content)
+    const refused = await outboxChat.queue(activeThreadId, content, undefined, beside)
     if (refused) {
       useHQStore.getState().setSystemNotice(refused)
       return true

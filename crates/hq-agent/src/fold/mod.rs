@@ -19,6 +19,7 @@ pub mod history;
 mod model_text;
 pub mod open_matters;
 pub mod rules;
+pub mod streams;
 pub mod topic_card;
 pub mod topic_classify;
 pub mod topic_fold;

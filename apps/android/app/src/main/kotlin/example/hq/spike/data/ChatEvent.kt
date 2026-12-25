@@ -86,6 +86,12 @@ sealed interface ChatEvent {
     /** HQ took the message into the reply it is writing; [userMessage] is the saved copy. The reply is not restarted. */
     data class SteerApplied(val threadId: String?, val clientId: String?, val userMessage: StoredMessage?) : ChatEvent
 
+    /**
+     * A job beside the chat [threadId] started or changed. [userMessage] comes once, when it starts: the owner's saved message
+     * with its card. [reply] comes when it ends: the answer, posted into the main chat.
+     */
+    data class StreamUpdate(val threadId: String?, val messageId: String, val mark: StreamMark, val clientId: String?, val userMessage: StoredMessage?, val reply: StoredMessage?) : ChatEvent
+
     /** HQ already has a message with this client id (a resend whose first answer was lost): no second copy, no second reply. */
     data class Duplicate(val clientId: String?, val threadId: String?, val messageId: String?) : ChatEvent
     /** The owner starred a message or took the star off, here or on another device; [starredAt] is null when it is off. */
@@ -162,6 +168,9 @@ sealed interface ChatEvent {
             is ServerFrame.SteerAccepted -> SteerAccepted(f.threadId, f.clientId, f.content)
             is ServerFrame.SteerApplied -> SteerApplied(f.threadId, f.clientId, f.userMessage?.let(StoredMessage::from))
             is ServerFrame.ChatDuplicate -> Duplicate(f.clientId.takeIf { it.isNotEmpty() }, f.threadId, f.messageId)
+            is ServerFrame.StreamUpdate -> StreamStatus.from(f.status)?.let {
+                StreamUpdate(f.threadId, f.messageId, StreamMark(f.streamThreadId, f.title, it), f.clientId, f.userMessage?.let(StoredMessage::from), f.reply?.let(StoredMessage::from))
+            }
             is ServerFrame.ThreadTitle -> f.threadId?.let { Titled(it, f.title) }
             is ServerFrame.SessionsSync -> SessionsChanged(f.threadId)
             is ServerFrame.MessageStarred -> f.messageId.takeIf { it.isNotEmpty() }?.let { Starred(f.threadId, it, f.starredAt) }

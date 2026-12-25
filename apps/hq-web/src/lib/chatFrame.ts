@@ -10,6 +10,8 @@ export interface ChatFrameInput {
   confirmDrop?: boolean
   replyTo?: string
   offRecord?: boolean
+  /** The chat is replying: do this beside that job, in a chat of its own, instead of adding to it. */
+  newStream?: boolean
 }
 
 /** The socket frame that sends one chat message. The chat's composer and the desktop desk bar build it here, so the two cannot drift. */
@@ -25,5 +27,6 @@ export function chatFrame(m: ChatFrameInput): object {
     via: appVia(),
     reply_to: m.replyTo,
     off_record: m.offRecord || undefined,
+    new_stream: m.newStream || undefined,
   }
 }

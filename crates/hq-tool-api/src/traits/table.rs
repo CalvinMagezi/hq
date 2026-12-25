@@ -80,6 +80,7 @@ pub(super) const TABLE: &[(&str, &[Trait])] = &[
     ("allowance", &[ReadOnly]),
     ("browser", &[UntrustedSource]),
     ("helper_browser", &[KeySession, UntrustedSource, OwnToolNoAsk]),
+    ("test_browser", &[KeyAgent, KeySession, UntrustedSource, OwnToolNoAsk]),
     ("charter", &[ZoneC, OwnerAttested]),
     ("command_request", &[KeySession, OwnToolNoAsk]),
     ("desktop_mod", &[OwnerAttested]),

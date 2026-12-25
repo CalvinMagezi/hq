@@ -18,7 +18,8 @@ object MessageSendState {
             msg.refused != null -> SendStatus.Refused
             msg.waited -> SendStatus.Waited
             offline -> SendStatus.WaitOffline
-            running -> SendStatus.WaitReply
+            // A new job does not wait for the reply that is running.
+            running && !msg.newStream -> SendStatus.WaitReply
             else -> SendStatus.WaitNext
         }
         if (msg.steer == Steer.Waiting) return SendStatus.SteerWaiting

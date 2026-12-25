@@ -21,6 +21,12 @@ class ChatActions(
     val onAcceptFix: (online.agenthq.lexicon.WordFix, String) -> Unit = { _, _ -> },
     val onRejectFix: (online.agenthq.lexicon.WordFix, String) -> Unit = { _, _ -> },
     val onSend: () -> Unit = {},
+    /** What to do with a message written while HQ replies: true for a job of its own. */
+    val onBeside: (Boolean) -> Unit = {},
+    /** Whether something in the open chat waits for the owner's approval. */
+    val onAsksOwner: (Boolean) -> Unit = {},
+    val onOpenJob: (example.hq.spike.data.StreamMark) -> Unit = {},
+    val onStopJob: (String) -> Unit = {},
     val onRetrySend: (String) -> Unit = {},
     /** Removes a message still waiting on the phone to be sent. */
     val onRemoveQueued: (String) -> Unit = {},

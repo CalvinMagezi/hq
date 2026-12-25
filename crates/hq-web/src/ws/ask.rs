@@ -918,6 +918,7 @@ mod tests {
                 topic: Default::default(),
                 screen: None,
                 shared: None,
+                new_stream: false,
             },
         )
         .await;

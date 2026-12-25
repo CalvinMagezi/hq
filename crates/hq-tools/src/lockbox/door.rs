@@ -167,39 +167,57 @@ pub fn ask(
         Access::Read => "read",
         Access::Change => "change",
     };
-    let prefix = format!("{KEY_PREFIX}{who}{KEY_SEP}");
     // The item's own time is part of the key: a yes for one key is not a yes for its successor.
     let key = format!(
-        "{prefix}{}{KEY_SEP}{word}{KEY_SEP}{}",
-        item.name, item.created_at
+        "{}{}{KEY_SEP}{word}{KEY_SEP}{}",
+        prefix(who),
+        item.name,
+        item.created_at
     );
-    let latest = value_items::latest_engagement_by_dedup(db, &key)?;
+    match standing(db, &key)? {
+        Some(Answer::Yes) => {
+            // Written before the yes is used up, so a failed write loses nothing.
+            lockbox.allow(who.clone(), &item.name, access, None)?;
+            value_items::consume_approval(db, &key)?;
+            Ok(Answer::Yes)
+        }
+        Some(answer) => Ok(answer),
+        None => {
+            let title = format!("Let {who} use {}?", item.label);
+            file(db, who, key, title, words(who, item, access))
+        }
+    }
+}
+
+fn prefix(who: &Who) -> String {
+    format!("{KEY_PREFIX}{who}{KEY_SEP}")
+}
+
+/// What the owner said to the newest card with this key: a yes they signed that is neither used nor
+/// too old, a no, or nothing so far. `None` when no such card is open.
+fn standing(db: &Database, key: &str) -> Result<Option<Answer>> {
+    let latest = value_items::latest_engagement_by_dedup(db, key)?;
     let now = chrono::Utc::now();
     let unspent = latest.as_ref().is_some_and(|l| {
         l.engagement.as_deref() == Some("approved") && l.expires_at.is_none_or(|at| at > now)
     });
-    if unspent && value_items::is_signed_approval(db, &key)? {
-        // Written before the yes is used up, so a failed write loses nothing.
-        lockbox.allow(who.clone(), &item.name, access, None)?;
-        value_items::consume_approval(db, &key)?;
-        return Ok(Answer::Yes);
+    if unspent && value_items::is_signed_approval(db, key)? {
+        return Ok(Some(Answer::Yes));
     }
-    match RequestState::from_latest(latest, now) {
-        RequestState::Declined => return Ok(Answer::No),
-        RequestState::Wait => return Ok(Answer::Waiting),
-        RequestState::Ask => {}
-    }
-    if value_items::count_waiting_with_prefix(db, &prefix)? >= MAX_WAITING_PER_CALLER {
+    Ok(match RequestState::from_latest(latest, now) {
+        RequestState::Declined => Some(Answer::No),
+        RequestState::Wait => Some(Answer::Waiting),
+        RequestState::Ask => None,
+    })
+}
+
+/// Puts one card in front of the owner.
+fn file(db: &Database, who: &Who, key: String, title: String, body: String) -> Result<Answer> {
+    if value_items::count_waiting_with_prefix(db, &prefix(who))? >= MAX_WAITING_PER_CALLER {
         bail!("{MAX_WAITING_PER_CALLER} requests from {who} already wait for the owner");
     }
-    let mut card = ValueItem::new(
-        SOURCE,
-        ValueKind::ActionNeeded,
-        format!("Let {who} use {}?", item.label),
-        words(who, item, access),
-    )
-    .with_dedup_key(key);
-    card.expires_at = Some(now + chrono::Duration::hours(REQUEST_TTL_HOURS));
+    let mut card = ValueItem::new(SOURCE, ValueKind::ActionNeeded, title, body).with_dedup_key(key);
+    card.expires_at = Some(chrono::Utc::now() + chrono::Duration::hours(REQUEST_TTL_HOURS));
     approval_requests::file(db, &card)?;
     Ok(Answer::Waiting)
 }
@@ -222,6 +240,8 @@ fn words(who: &Who, item: &Meta, access: Access) -> String {
         item.origins.join(", ")
     )
 }
+
+pub(crate) mod test_run;
 
 #[cfg(test)]
 mod tests;

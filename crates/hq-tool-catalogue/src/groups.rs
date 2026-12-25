@@ -61,6 +61,7 @@ pub(crate) const CATALOGUE: &[ToolSpec] = &[
     spec("browser", Surfaces::Chat, browser).db(),
     spec("computer_screen", Surfaces::Chat, computer_screen),
     spec("helper_browser", Surfaces::Mcp, helper_browser),
+    spec("test_browser", Surfaces::Mcp, test_browser).db(),
     spec("background_turns", Surfaces::Both, background_turns).db(),
     spec("subagent_runs", Surfaces::Both, subagent_runs).db(),
     spec("watches", Surfaces::Chat, watches).db(),
@@ -327,6 +328,11 @@ fn helper_browser(_: &ToolServices) -> Tools {
     vec![Box::new(hq_tools::browser::HelperBrowserTool::new())]
 }
 
+/// A browser HQ runs for a test, for helpers and outside agents. HQ's own chat has `e2e`.
+fn test_browser(s: &ToolServices) -> Tools {
+    vec![Box::new(hq_tools::e2e::TestBrowserTool::new(s.db()))]
+}
+
 fn watch_origin(s: &ToolServices) -> Option<hq_tools::background_turns::WatchOrigin> {
     s.identity()
         .and_then(hq_tools::background_turns::WatchOrigin::from_identity)
@@ -361,7 +367,12 @@ fn tasks(s: &ToolServices) -> Tools {
             s.vault_path.clone(),
             vault,
             s.db(),
-            s.web_thread(),
+            // A task made in a work stream is linked to, and reports to, the main chat.
+            s.web_thread().map(|thread| {
+                s.db()
+                    .with_conn(|c| hq_db::streams::home_of(c, &thread))
+                    .unwrap_or(thread)
+            }),
         ),
         None => Vec::new(),
     }

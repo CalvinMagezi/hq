@@ -23,7 +23,7 @@ reason = "`filter` is either \"\" or the literal `WHERE revoked_at IS NULL`, pic
 
 [[allow]]
 file = "crates/hq-db/src/chat_shelf.rs"
-id = "26c8ed1946f6"
+id = "eb9fe342f96a"
 kind = "identifier"
 reason = "`condition` and `order` come from a match on the closed `Source` enum; `columns` is STORED_COLUMNS with a `m.` prefix. The visitor flags are bound."
 

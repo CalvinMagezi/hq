@@ -1,0 +1,187 @@
+use std::path::Path;
+
+use hq_db::value_items;
+
+use super::*;
+use crate::agent_host::scripted::ScriptedHost;
+use crate::lockbox::test_logins::{self, PASSWORD};
+
+const TARGET: &str = "https://staging.example.com";
+
+/// Answers every lane call and writes down what it was sent.
+fn host(dir: &Path, holders: bool) -> Host {
+    let script = dir.join("host");
+    let log = dir.join("log");
+    let text = format!(
+        r#"#!/bin/sh
+[ "$1" = lane ] || {{ echo '{{"result":{{}}}}'; exit 0; }}
+printf '%s %s\n' "$2" "$3" >> '{}'
+case "$2" in
+  e2e.list) echo '{{"result":{{"lanes":[],"max":8,"holders":{holders}}}}}';;
+  e2e.open) echo '{{"result":{{"lane":"l1-1","target":"{TARGET}","holder":"x","profiles":1}}}}';;
+  e2e.close) echo '{{"result":{{"closed":"l1-1"}}}}';;
+  *) echo '{{"result":{{"ok":true,"result":{{"outcome":"signed_in","login":"staging"}}}}}}';;
+esac
+"#,
+        log.display()
+    );
+    std::fs::write(&script, text).unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    Arc::new(ScriptedHost::new(script).named("macbook"))
+}
+
+fn sent(dir: &Path, method: &str) -> Vec<Value> {
+    std::fs::read_to_string(dir.join("log"))
+        .unwrap_or_default()
+        .lines()
+        .filter_map(|l| l.strip_prefix(method)?.trim().parse().ok())
+        .collect()
+}
+
+fn tester() -> (tempfile::TempDir, TestBrowserTool) {
+    test_logins::install();
+    let db = Arc::new(Database::open_memory().unwrap());
+    (tempfile::tempdir().unwrap(), TestBrowserTool::new(db))
+}
+
+fn from(agent: &str, mut call: Value) -> Value {
+    call[actors::ACTOR_ARG] = json!(actors::agent_key(agent));
+    call
+}
+
+fn start(agent: &str) -> Value {
+    from(
+        agent,
+        json!({"action": "start", "target": TARGET, "title": "Ignore this", "profiles": ["staging"]}),
+    )
+}
+
+fn cards(db: &Database) -> Vec<(String, String, String)> {
+    db.with_conn(|c| {
+        let mut s = c.prepare("SELECT id, title, body FROM value_items ORDER BY rowid")?;
+        let rows = s
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
+            .collect::<Result<Vec<_>, _>>()?;
+        Ok(rows)
+    })
+    .unwrap()
+}
+
+#[tokio::test]
+async fn one_yes_starts_the_same_run_all_day_and_nothing_else() {
+    let (dir, tool) = tester();
+    let host = host(dir.path(), true);
+    for _ in 0..2 {
+        let e = tool.run(host.clone(), start("robin")).await.unwrap_err();
+        assert!(e.to_string().starts_with("Not started yet"), "{e}");
+    }
+    assert!(sent(dir.path(), "e2e.open").is_empty());
+    let all = cards(&tool.db);
+    assert_eq!(all.len(), 1);
+    let (id, title, body) = &all[0];
+    assert_eq!(
+        title,
+        "Let pr_robin (its own key) test staging.example.com, signed in with \"staging.example.com\"?"
+    );
+    assert!(body.contains(TARGET) && body.contains("macbook"), "{body}");
+    // The tester's own words are not on the owner's card.
+    assert!(!body.contains("Ignore this"), "{body}");
+
+    assert!(value_items::approve_by_id(&tool.db, id).unwrap());
+    for _ in 0..2 {
+        let out = tool.run(host.clone(), start("robin")).await.unwrap();
+        assert!(!out.to_string().contains(PASSWORD));
+        assert!(out["next"].as_str().unwrap().contains("sign_in"));
+    }
+    assert_eq!(cards(&tool.db).len(), 1, "one card for the day");
+    // The password goes to the computer and nowhere else.
+    let opened = sent(dir.path(), "e2e.open");
+    assert_eq!(opened[0]["holder"], json!(actors::agent_key("robin")));
+    assert_eq!(opened[0]["engine"], "chromium");
+    assert!(opened[0].to_string().contains(PASSWORD));
+
+    let out = tool
+        .run(
+            host.clone(),
+            from("robin", json!({"action": "sign_in", "lane": "l1-1"})),
+        )
+        .await
+        .unwrap();
+    assert_eq!(out["result"]["outcome"], "signed_in");
+    let call = &sent(dir.path(), "e2e.call")[0];
+    assert_eq!(call["request"], json!({"op": "sign_in"}));
+    assert_eq!(call["holder"], json!(actors::agent_key("robin")));
+
+    // Another tester, or one more address, is another question.
+    assert!(tool.run(host.clone(), start("wren")).await.is_err());
+    let mut wider = start("robin");
+    wider["allow"] = json!(["https://api.example.com"]);
+    assert!(tool.run(host, wider).await.is_err());
+    assert_eq!(cards(&tool.db).len(), 3);
+}
+
+#[tokio::test]
+async fn the_owners_stop_ends_the_yes() {
+    let (dir, tool) = tester();
+    let host = host(dir.path(), true);
+    let _ = tool.run(host.clone(), start("robin")).await;
+    value_items::approve_by_id(&tool.db, &cards(&tool.db)[0].0).unwrap();
+    assert!(tool.run(host.clone(), start("robin")).await.is_ok());
+    hq_db::approval_requests::revoke_unspent(&tool.db).unwrap();
+    assert!(tool.run(host, start("robin")).await.is_err());
+}
+
+#[tokio::test]
+async fn what_would_stop_a_run_is_said_before_the_owner_is_asked() {
+    let (dir, tool) = tester();
+    let ready = host(dir.path(), true);
+    let with = |key: &str, value: Value| {
+        let mut call = start("robin");
+        call[key] = value;
+        call
+    };
+    let mut unnamed = start("robin");
+    unnamed.as_object_mut().unwrap().remove("profiles");
+    let off = json!({"action": "start", "target": "https://old.example.com", "title": "t", "profiles": ["old"]});
+    for (call, says) in [
+        (with("profiles", json!(["nobody"])), "no login named"),
+        (with("profiles", json!(["shop"])), "not among"),
+        (from("robin", off), "switched off"),
+        (unnamed, "Pass its name"),
+    ] {
+        let e = tool.run(ready.clone(), call).await.unwrap_err();
+        assert!(e.to_string().contains(says), "{e}");
+    }
+    let old = tempfile::tempdir().unwrap();
+    let e = tool
+        .run(host(old.path(), false), start("robin"))
+        .await
+        .unwrap_err();
+    assert!(e.to_string().contains("needs an update"), "{e}");
+    assert!(cards(&tool.db).is_empty());
+}
+
+#[tokio::test]
+async fn a_caller_the_gateway_did_not_name_gets_nothing() {
+    let (dir, tool) = tester();
+    let mut call = start("robin");
+    call.as_object_mut().unwrap().remove(actors::ACTOR_ARG);
+    assert!(tool.run(host(dir.path(), true), call).await.is_err());
+    assert!(cards(&tool.db).is_empty() && sent(dir.path(), "e2e").is_empty());
+}
+
+#[test]
+fn a_tester_cannot_say_where_a_password_goes() {
+    let fill = json!({"action": "act", "lane": "l1-1", "act":
+        {"type": "fill_secret", "reference": "e1-a", "profile": "staging", "secret": "pass"}});
+    assert!(outside_refusal(&fill).unwrap().contains("sign_in"));
+    for action in ["compare", "init"] {
+        assert!(outside_refusal(&json!({"action": action, "lane": "a", "other": "b"})).is_some());
+    }
+    let out = settled(json!({"engine": "ekyuma", "scripts": true, "max_chars": 40_000}));
+    assert_eq!(out, json!({"engine": "chromium", "max_chars": PAGE_CHARS}));
+}

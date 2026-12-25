@@ -48,7 +48,7 @@ pub(super) fn open_thread(
     };
     let user_clean = hq_agent::threads::strip_hq_context(message);
     let metas: Vec<ChatAttachment> = files.iter().map(|f| f.meta.clone()).collect();
-    let (saved, topic) = steer::save_user_message(state, req, claimed);
+    let (saved, topic) = steer::save_user_message(state, req, claimed, None);
     // Ack before the first token. Carrying the saved message lets every other
     // tab show the question, and the sender swap its local copy for this one;
     // `replace_from` tells the other tabs which messages an edit replaced.
@@ -104,7 +104,8 @@ pub(super) fn thread_history(
     fold: &hq_core::config::ContextFoldConfig,
 ) -> ThreadHistory {
     let view = hq_agent::fold::load_view(db, thread_id, fold);
-    hq_agent::fold::history_from(db, thread_id, view)
+    let own = hq_agent::fold::history_from(db, thread_id, view);
+    hq_agent::fold::streams::seeded(db, thread_id, fold, own)
 }
 
 /// [`thread_history`] for the owner's message about to be saved, sent on or off the record: an
@@ -116,7 +117,8 @@ pub(super) fn thread_history_before(
     off_record: bool,
 ) -> ThreadHistory {
     let view = hq_agent::fold::load_view_before(db, thread_id, fold, off_record);
-    hq_agent::fold::history_from(db, thread_id, view)
+    let own = hq_agent::fold::history_from(db, thread_id, view);
+    hq_agent::fold::streams::seeded(db, thread_id, fold, own)
 }
 
 /// The turn's text for the model, with the message it answers quoted. The quote is dropped when

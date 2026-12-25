@@ -213,7 +213,7 @@ fn substring_scan(conn: &rusqlite::Connection, f: &SearchFilters) -> Result<Vec<
             AND th.private = 0
             AND m.off_record = 0
             AND NOT (CASE WHEN json_valid(m.meta) THEN COALESCE(json_extract(m.meta, '$.notice.kind'), '') = 'tidy' ELSE 0 END)
-            AND (?2 IS NOT NULL OR th.thread_type <> 'machine')
+            AND (?2 IS NOT NULL OR th.thread_type NOT IN ('machine', 'stream'))
             AND (?2 IS NULL OR m.thread_id = ?2)
             AND (?3 IS NULL OR m.role = ?3)
             AND (?4 IS NULL OR m.created_at > ?4)

@@ -63,7 +63,7 @@ pub fn rows(
         "SELECT {columns}, th.title
            FROM chat_messages m
            JOIN chat_threads th ON th.thread_id = m.thread_id
-          WHERE th.platform = 'web' AND th.thread_type <> 'machine' AND (?2 OR th.private = 0)
+          WHERE th.platform = 'web' AND th.thread_type NOT IN ('machine', 'stream') AND (?2 OR th.private = 0)
             AND m.off_record = 0 AND {condition}
           ORDER BY {order}
           LIMIT ?1"

@@ -155,6 +155,22 @@ server_frames! {
         /// The topic whose own chat every counted reply is in (`{id, tag, name}`), else null.
         topic: Value,
     }
+    /// A work stream started, moved on or ended (`docs/WORK_STREAMS.md`). `thread_id` is the chat
+    /// it reports to.
+    StreamUpdate = "stream_update" {
+        thread_id: Option<String>,
+        stream_thread_id: String,
+        /// The owner's message that started it.
+        message_id: String,
+        title: String,
+        status: String,
+        /// Set when it starts, so the sender can drop its local copy.
+        client_id: Option<String>,
+        /// The owner's saved message, sent when it starts.
+        user_message: Value,
+        /// The answer now in the chat, sent when it ends.
+        reply: Value,
+    }
     ThreadTitle = "thread_title" {
         thread_id: Option<String>,
         title: String,

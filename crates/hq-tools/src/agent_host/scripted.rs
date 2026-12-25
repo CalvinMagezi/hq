@@ -774,6 +774,9 @@ fn api_error(out: &RawOutput) -> AgentHostError {
 }
 
 impl HostBackend for ScriptedHost {
+    fn lane(&self, method: &str, params: &Value) -> Result<Value, AgentHostError> {
+        self.json(&["lane", method, &params.to_string()], self.command_timeout)
+    }
     fn name(&self) -> &str {
         ScriptedHost::name(self)
     }

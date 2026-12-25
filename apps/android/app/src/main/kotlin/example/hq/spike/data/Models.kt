@@ -93,6 +93,8 @@ data class StoredMessage(
     val taint: String? = null,
     /** Second opinions an advisor gave on this reply (`meta.advice`). */
     val advice: List<Advice> = emptyList(),
+    /** The job this message started, or the one this answer came from (`meta.stream`). */
+    val stream: StreamMark? = null,
 ) {
     val spoken: Boolean get() = role == "user" && source == SPOKEN
 
@@ -122,6 +124,7 @@ data class StoredMessage(
                 workMeta = WorkMeta.from(meta),
                 taint = meta?.optStringOrNull("taint"),
                 advice = Advice.listFrom(meta?.optJSONArray("advice")),
+                stream = StreamMark.from(meta?.optJSONObject("stream")),
             )
         }
     }

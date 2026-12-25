@@ -27,6 +27,8 @@ pub(super) struct ChatRequest {
     /// Set when the message carries something the owner sent from another app: a passage, a file or
     /// a picture from the share sheet or Open with.
     pub(super) shared: Option<SharedShare>,
+    /// Asks for a work stream when the main chat is busy (`super::stream`).
+    pub(super) new_stream: bool,
 }
 
 /// The `screen` object of a chat frame, as the phone sent it.

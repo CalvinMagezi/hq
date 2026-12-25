@@ -71,6 +71,31 @@ fn a_hook_event_in_a_pane_reaches_the_host_through_hq_host_report() {
     assert_eq!(info["rule"], "hook:UserPromptSubmit");
 }
 
+/// Claude Code runs the command anyway when a hook fails, so a check that stops at a config it
+/// cannot use would turn the policy off.
+#[test]
+fn the_policy_check_answers_without_a_usable_config() {
+    use std::io::Write;
+    let tmp = tempfile::tempdir().unwrap();
+    let config = tmp.path().join("config.yaml");
+    std::fs::write(&config, "vault_path: [").unwrap();
+    let mut check = std::process::Command::new(hq())
+        .args(["host", "policy-check"])
+        .arg(tmp.path().join("no-policy.json"))
+        .env("HQ_CONFIG_PATH", &config)
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    let call = json!({ "tool_name": "Bash", "tool_input": { "command": "ls" } });
+    write!(check.stdin.take().unwrap(), "{call}").unwrap();
+    let out = check.wait_with_output().unwrap();
+    assert!(out.status.success(), "{out:?}");
+    let answer: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(answer["hookSpecificOutput"]["permissionDecision"], "deny");
+}
+
 /// Inside the sandbox the user's config and env files are unreadable, which
 /// once made every hook fail before it reached the host. Runs only where a
 /// sandbox program works.

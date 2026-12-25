@@ -3216,6 +3216,9 @@ mod tests {
             "harness_session_wait",
             // Reviewed: only the sites the owner lent this helper on a card, in tabs it opened.
             "helper_browser",
+            // Reviewed: a browser HQ runs, empty, on the addresses one owner's card named. It names a
+            // login and never gets one.
+            "test_browser",
             // Reviewed: reaches only the part a helper holds a lease on, in a note HQ opened.
             "office_part",
             // Reviewed: the owner's keys and sign-ins. One card per item before the first look, and

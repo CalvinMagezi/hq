@@ -1,5 +1,6 @@
 import { toStepWords } from './stepText'
 import { toReportsOn, toTopicCards } from './topicCards'
+import { toStreamMark } from './streams'
 import { toChangedNotes } from './turnUndo'
 import { hqJson } from './hqAuth'
 import { useThreadStore, type NextStep, type Thread, type ThreadMessage, type ToolStep } from '~/store/threadStore'
@@ -72,6 +73,7 @@ interface ApiSourceMeta {
 }
 
 interface ApiMessageMeta {
+  stream?: unknown
   reasoning?: string
   tool_steps?: ApiToolStep[]
   step_credits?: unknown
@@ -241,6 +243,7 @@ export function toThreadMessage(m: ApiMessage): ThreadMessage {
     topicCards: toTopicCards(m.meta?.topic_cards),
     reportsOn: toReportsOn(m.meta?.topic_rollup),
     taint: typeof m.meta?.taint === 'string' && m.meta.taint.trim() !== '' ? m.meta.taint : undefined,
+    stream: toStreamMark(m.meta?.stream),
   }
 }
 
